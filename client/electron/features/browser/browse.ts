@@ -235,10 +235,15 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
           // Kept for this member only, in memory: the card is the one place what the operator read is shown.
           if (deps.userId() !== userId) { outcome = 'stopped'; reason = 'context-changed'; return refused(W.interrupted) }
           const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, items.map(i => i.label), read) ?? []
-          keep(key(userId, companyId, runId), {
-            card: browseCard({ host, items: input.items, outcome: end, unread: answer.unread, carried }),
-            readAt: new Date(now()).toISOString(), siteLabel: host, trail: [trail.view()],
+          const k = key(userId, companyId, runId)
+          const readAt = new Date(now()).toISOString()
+          const view = (values: typeof carried): BrowserInspectionView => ({
+            card: browseCard({ host, items: input.items, outcome: end, unread: answer.unread, carried: values }),
+            readAt, siteLabel: host, trail: [trail.view()],
           })
+          keep(k, view(carried))
+          // The card's copy of the values goes when they do; the rest of the card stays.
+          if (carried.length > 0) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([])) })
           return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : { kind: 'stopped', why: end.why }, input.items, answer.unread), carriedWordsForAi(carried)].filter(w => w !== '').join('\n') }
         }
         const action: BrowserBrowseAction = answer

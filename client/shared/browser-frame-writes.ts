@@ -24,7 +24,9 @@ import { BROWSER_CARD_CHECKED_BY_WORDS, type BrowserCard, type BrowserCardCheck,
 import type { BrowserFrameView } from '../../shared/types/browser-frames'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from './browser-runner'
 import type { HeldPart } from './browser-attach'
-import { answerProblemWords, stopQuestion, type BrowserAnswerProblem, type BrowserStopNext } from './browser-operator-trail'
+import { BROWSER_WORDS } from './browser-operation'
+import { BROWSER_WRITE_CARD_WORDS, type BrowserWriteView } from './browser-line-writes'
+import { answerProblemWords, BROWSER_STOP_WORDS, DRAFT_FIX_WORDS, stopQuestion, type BrowserAnswerProblem, type BrowserStopNext } from './browser-operator-trail'
 import type { BrowserOperatorToolset } from './browser-operator-toolset-choice'
 import {
   BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, operatorReason, optionsLeftOutWords, parseBrowseAnswer,
@@ -1136,7 +1138,7 @@ export type WorkStopReason = typeof WORK_STOP_REASONS[number]
  * site): its card offers ［AI に手順を直してもらう］. Not a login, a question, the time, the network or a stop by a person.
  */
 const DRAFT_MENDABLE: readonly WorkStopReason[] = ['not-found', 'blocked', 'refused', 'operator', 'server-refused', 'rounds']
-export const draftCanMend = (end: { kind: string; why?: WorkStopReason }): boolean => end.kind === 'stopped' && end.why !== undefined && DRAFT_MENDABLE.includes(end.why)
+export const draftCanMend = (end: { kind: string; why?: WorkStopReason; refusedWrite?: true }): boolean => end.kind === 'stopped' && end.why !== undefined && (end.refusedWrite === true || DRAFT_MENDABLE.includes(end.why))
 
 /**
  * What reading back says of a finished run (agent-browser.md "Sent is not done"): every write the site took read again and
@@ -1155,7 +1157,8 @@ export type WorkEnd =
   | { kind: 'done'; business?: WorkBusiness; notReached?: readonly string[] }
   /** `signedOut`: the site's sign-in page came right after the send. */
   | { kind: 'unknown'; signedOut?: true }
-  | { kind: 'stopped'; why: WorkStopReason }
+  /** `refusedWrite`: the operator's own reason stands, and a write of the run was refused before that: both are told. */
+  | { kind: 'stopped'; why: WorkStopReason; refusedWrite?: true }
 
 /** Why one of the work's files cannot go, and what the consultation AI does next (fixed words; never the path). */
 const WORK_ATTACH_REFUSED = {
@@ -1265,6 +1268,8 @@ export const BROWSER_WORK_WORDS = {
     'draft-steps-missing': '始めませんでした：手順の下書きを読めませんでした（サーバーに届かなかった、または下書きが消えた）。サイトには何も書いていません。少しあとで、もう一度頼んでください。',
     'draft-steps-changed': '始めませんでした：頼んだあとで、手順の下書きが直されました。サイトには何も書いていません。今の下書きを読んで、その版でもう一度頼んでください。',
   } satisfies Record<WorkStopReason, string>,
+  /** Beside the operator's own reason (`refusedWrite`), on the card and to the AI. */
+  alsoRefused: 'その前に、承認した範囲に合わない書き込みがあり、送らずに止めています。',
   stoppedFooter: 'ユーザーにカードを見て、サイトの画面で確かめてもらってください。',
   /**
    * In place of the footer when the card asks the member to decide (its question is never in these words). Only said for a
@@ -1275,6 +1280,12 @@ export const BROWSER_WORK_WORDS = {
   loginFooter: 'この作業では、サイトにまだ何も書いていません。カードに［開いてログインする］を出しました。ユーザーの返事を待ってください。ユーザーがログインして ACB の画面に戻ると、「続きから進めてください」という決まった言葉が届きます。そのときは同じ頼みをもう一度してください（decision は入れません）。',
   /** A login stop after a write was held: the card offers the window only; the member asks again (no going on by itself). */
   loginAgainFooter: 'カードに［開いてログインする］を出しました。この作業はもうサイトに書いているので、続きからは再開しません。ユーザーにカードを見て、ログインしてからもう一度頼むよう伝えてください（済んだことも書いてもらってください）。',
+  /** The buttons that stand on the ended card (`workCardButtons`), so none is named that is not there. */
+  buttons: ({ now, later }: WorkCardButtons) => {
+    const named = (labels: readonly string[]) => labels.map(l => `［${l}］`).join('')
+    const first = now.length > 0 ? `カードに今出ているボタンは${named(now)}だけです。` : 'カードに今、ボタンは出ていません。'
+    return `${first}${later.length > 0 ? `${named(later)}は、カードに書いてある時刻から出ます。` : ''}ほかのボタンを案内しないでください。`
+  },
   /** A `decision` that names no stopped card the member answered here (or one already used, or of another site or Skill). */
   badDecision: 'decision のカードの番号は、ユーザーが［そのまま進める］を押した、または［開いてログインする］から戻ったカードのものではありません（もう使った、別のサイトや Skill のもの、時間が過ぎたなど）。何もしていません。ユーザーにカードで答えてもらうか、新しく頼み直してください。',
   unread: (headings: readonly string[]) => `読めなかったもの：${headings.map(h => `「${h}」`).join('、')}`,
@@ -1288,10 +1299,11 @@ const WW = BROWSER_WORK_WORDS
  * the chat AI's own `items` by number, and the Skill's `after_read` patterns that could not be read (company-reviewed text,
  * shown as written) — never anything of the page, nor the operator's question (`asked` only says the card asks one).
  */
-export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false, receipts: readonly WorkReceipt[] = []): string {
+export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false, receipts: readonly WorkReceipt[] = [], buttons: WorkCardButtons = { now: [], later: [] }): string {
   const headings = [...unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string'), ...unreadAddresses]
   const doneWords = end.kind === 'done' ? (end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : end.business === 'nothing-sent' ? (end.notReached?.length ? WW.doneNotReached(end.notReached) : WW.doneNothingSent) : WW.doneUnconfirmed) : ''
-  const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [WW.unknown, ...(end.signedOut ? [WW.unknownSignedOut] : [])] : [WW.stoppedBy[end.why], asked === 'login' ? WW.loginFooter : asked ? WW.askedFooter : end.why === 'need-login' ? WW.loginAgainFooter : WW.stoppedFooter]
+  const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [WW.unknown, ...(end.signedOut ? [WW.unknownSignedOut] : [])] : [`${WW.stoppedBy[end.why]}${end.refusedWrite ? WW.alsoRefused : ''}`, asked === 'login' ? WW.loginFooter : asked ? WW.askedFooter : end.why === 'need-login' ? WW.loginAgainFooter : WW.stoppedFooter]
+  if (end.kind !== 'done' || buttons.now.length + buttons.later.length > 0) lines.push(WW.buttons(buttons))
   if (headings.length > 0) lines.push(WW.unread(headings))
   // Only a run that sent something: a receipt is the site's answer to a write it took.
   if (end.kind === 'done' && end.business !== 'nothing-sent') for (const r of receipts) lines.push(WW.receipt(r))
@@ -1428,8 +1440,7 @@ const CW = BROWSER_WORK_CARD_WORDS
 /**
  * What a stopped write task's card asks of the member first (agent-browser.md "The stopped card asks one thing"): the
  * operator's question for its own `need-person` stop (`decide`), the window for a `need-login` stop (`login`), else
- * nothing. Only the operator's own stop words ask: the app's stops (a refused write, the time, a button…) never do —
- * a `need-person` turned into `refused` by `workEndAfterRefusals` asks nothing.
+ * nothing. Only the operator's own stop words ask: the app's stops (a refused write, the time, a button…) never do.
  *
  * `held`: how many page writes this run held. The answers start the work over as a new run (Codex review): the once-rules
  * hold within a run, not across runs, so after any write the card shows the question without them (`question`) and the
@@ -1444,6 +1455,29 @@ export function workStopNext(end: WorkEnd, question: string | null, held = 0): B
   const q = end.why === 'need-person' ? stopQuestion(question) : null
   if (q === null) return null
   return held === 0 ? { kind: 'decide', question: q } : { kind: 'question', question: q }
+}
+
+/** The labels of an ended card's buttons: those it shows now, and those that come at the time written on it. */
+export interface WorkCardButtons { now: readonly string[]; later: readonly string[] }
+
+/**
+ * The buttons an ended write card shows, in its order (BrowserWriteCard.tsx, StopAsk.tsx), each by its own label: what the
+ * consultation AI is told stands on the card (trial 12/24: it sent the person to a button that was not there).
+ * `browser-inspection-card.spec.ts` holds the drawn cards to this list.
+ */
+export function workCardButtons(view: Partial<Pick<BrowserWriteView, 'next' | 'fixDraft' | 'result'>>): WorkCardButtons {
+  const next = view.next
+  const doubt = view.result?.confirm ? [BROWSER_WRITE_CARD_WORDS.confirmDone, BROWSER_WRITE_CARD_WORDS.confirmNotDone] : []
+  return {
+    now: [
+      ...(next?.kind === 'decide' ? [BROWSER_STOP_WORDS.proceed, BROWSER_STOP_WORDS.cancel] : []),
+      ...(next?.kind === 'decide' || next?.kind === 'question' ? [BROWSER_WORDS.showWindow] : []),
+      ...(next?.kind === 'login' ? [BROWSER_STOP_WORDS.openSite] : []),
+      ...(view.fixDraft ? [DRAFT_FIX_WORDS.press] : []),
+      ...(view.result?.confirm?.canNow ? doubt : []),
+    ],
+    later: view.result?.confirm?.canNow ? [] : doubt,
+  }
 }
 
 /** The plan card's sentences: what will be done, who else is affected, each frame with its count. */
@@ -1595,7 +1629,7 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
     // A stop: its fixed reason once, then whether anything was sent at all (no write held: nothing reached the site).
     headline: input.end.kind === 'done' ? (business === 'matched' ? `${CW.done}${receiptsLine(input.receipts)}` : business === 'differs' ? `${CW.doneDiffers}${receiptsLine(input.receipts)}` : business === 'nothing-sent' ? (input.end.notReached?.length ? CW.doneNotReached(input.end.notReached) : CW.doneNothingSent)
       : input.receipts?.length ? CW.doneReceipt(input.receipts) : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
-      : `${WW.stoppedBy[input.end.why]}${input.writes.length === 0 ? CW.stoppedNothingSent : CW.stoppedSplit}`,
+      : `${WW.stoppedBy[input.end.why]}${input.end.refusedWrite ? WW.alsoRefused : ''}${input.writes.length === 0 ? CW.stoppedNothingSent : CW.stoppedSplit}`,
     sections,
     checks,
     notes: unknown.map(w => CW.byHand(w.line)),
@@ -1651,14 +1685,16 @@ export function workBrokenWriteLine(line: string, frame: BrowserPromiseFrame, br
 }
 
 /**
- * Why a write run stopped, as the AI and the card say it: a held write refused as outside the frames comes first when the
- * operator then stopped on its own word (`blocked`, `need-person`, `not-found` — what the refusal led to), so the person
- * hears 「承認した範囲に合わなかった」 rather than 「画面が先に進めませんでした」 (incident 2026-11-27). The app's own stops (a
- * button, the time, the network…), `done` and `unknown` are kept as they are.
+ * Why a write run stopped, as the AI and the card say it, when a held write was refused as outside the frames. The operator
+ * could not go on (`blocked`): the refusal is the reason, so the person hears 「承認した範囲に合わなかった」 rather than
+ * 「画面が先に進めませんでした」 (incident 2026-11-27). It asks the person or did not find something: its own reason and
+ * question stand and the refusal is told beside it (a page that saves by itself is refused without that being why it
+ * stopped). The app's own stops (a button, the time, the network…), `done` and `unknown` are kept as they are.
  */
 export function workEndAfterRefusals(end: WorkEnd, outcomes: readonly BrowserRunWriteOutcome[]): WorkEnd {
   if (end.kind !== 'stopped' || !outcomes.includes('refused')) return end
-  return end.why === 'blocked' || end.why === 'need-person' || end.why === 'not-found' ? { kind: 'stopped', why: 'refused' } : end
+  if (end.why === 'need-person' || end.why === 'not-found') return { ...end, refusedWrite: true }
+  return end.why === 'blocked' ? { kind: 'stopped', why: 'refused' } : end
 }
 
 // ── 事前テスト (design memo 「段14 事前テスト」 12-23; shared/core/browser-trial.ts) ─────────────────────────────────────

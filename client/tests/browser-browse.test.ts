@@ -772,7 +772,7 @@ const pointed = JSON.stringify({ answers: [
 ] })
 
 test('the values the app read: the AI hears a number and a date, of an identifier only that there is one, of free text and the rows nothing; the card shows each with its row', async () => {
-  const carried = createCarriedValues(undefined, 1)
+  const carried = createCarriedValues({ first: 1 })
   const { run, wiring, prompts, materials, images, w } = world({ words: ROWS, carried, answers: [done('読みました'), pointed] })
   const r = await run({ items: HEADINGS })
   const words = r.kind === 'card' ? r.words : ''
@@ -811,7 +811,7 @@ test('no value is read without headings, a consultation, or for a heading the op
 
 test('stopped while the values are read: the card of what was read stays, with no value and none held', async () => {
   const stop = new AbortController()
-  const { run, prompts, w } = world({ words: ROWS, carried: createCarriedValues(undefined, 1), answers: [done('読みました'), pointed], continue: n => { if (n === 2) stop.abort(); return { kind: 'ok', value: {} } } })
+  const { run, prompts, w } = world({ words: ROWS, carried: createCarriedValues({ first: 1 }), answers: [done('読みました'), pointed], continue: n => { if (n === 2) stop.abort(); return { kind: 'ok', value: {} } } })
   const r = await run({ items: HEADINGS, signal: stop.signal })
   assert.equal(r.kind === 'card' && r.words, W.done)
   assert.deepEqual(prompts, ['browse'])
@@ -820,7 +820,7 @@ test('stopped while the values are read: the card of what was read stays, with n
 
 test('a reference becomes the value only for the member, company and consultation that read it, in time; anything else starts nothing', async () => {
   let t = Date.parse('2026-12-24T01:12:00Z')
-  const carried = createCarriedValues(() => t, 1)
+  const carried = createCarriedValues({ now: () => t, first: 1 })
   const scope = { userId: 'u-1', companyId: COMPANY, conversationId: 'conv-1' }
   const at = { value: { kind: 'code' as const, value: '0012' }, line: '取引先コード | 0012' }
   carried.keep(scope, HOST, ['取引先コード'], [at])
@@ -855,13 +855,50 @@ test('a reference becomes the value only for the member, company and consultatio
   assert.equal(carried.find(scope, 2), null)
   // Not after a sign-out, nor by an app started again on the same chat.
   assert.equal(carried.keep(scope, HOST, ['取引先コード'], [at])[0].number, 3)
-  const before = createCarriedValues(() => t)
+  const before = createCarriedValues({ now: () => t })
   const many = Array.from({ length: 150 }, () => before.keep(scope, HOST, ['取引先コード'], [at])[0].number)
-  const [later] = createCarriedValues(() => t + 1_000).keep(scope, HOST, ['取引先コード'], [at])
+  const [later] = createCarriedValues({ now: () => t + 1_000 }).keep(scope, HOST, ['取引先コード'], [at])
   assert.ok(later.number > Math.max(...many))
   // The number is one a reference can hold.
   assert.ok('values' in withCarriedValues({ task: '', items: [], values: [{ label: 'コード', value: `<<読んだ値${later.number}>>` }] }, () => later))
   assert.deepEqual(got, [])
+})
+
+test('after two hours a value is deleted, not only refused: from what is held and from the read card, which keeps the rest; nothing is looked for once all is gone', async () => {
+  let t = Date.parse('2026-12-24T01:12:00Z')
+  const ticks = new Set<() => void>()
+  const every = (fn: () => void) => { ticks.add(fn); return () => { ticks.delete(fn) } }
+  const tick = () => { for (const fn of [...ticks]) fn() }
+  const carried = createCarriedValues({ now: () => t, first: 1, every })
+  const { run, wiring } = world({ words: ROWS, carried, answers: [done('読みました'), pointed] })
+  await run({ items: HEADINGS })
+  const scope = { userId: 'u-1', companyId: COMPANY, conversationId: 'conv-1' }
+  const card = () => JSON.stringify(wiring.card('u-1', COMPANY, RUN))
+  t += CARRIED_LIMITS.ms
+  tick()
+  assert.equal(carried.find(scope, 1)?.text, '1200000')
+  assert.ok(card().includes('R-1042'))
+  t += 1
+  tick()
+  for (const s of ['1200000', '1,200,000', 'R-1042']) assert.ok(!card().includes(s), s)
+  assert.ok(card().includes('読みました'))
+  assert.equal(ticks.size, 0)
+  // Deleted: a clock set back brings nothing again.
+  t -= CARRIED_LIMITS.ms
+  assert.equal(carried.find(scope, 1), null)
+  // Of one consultation's values only the old one goes.
+  const seven = { value: { kind: 'number' as const, value: 7 }, line: '値 | 7' }
+  const [old] = carried.keep(scope, HOST, ['値'], [seven])
+  t += CARRIED_LIMITS.ms
+  const [young] = carried.keep(scope, HOST, ['値'], [seven])
+  t += 1
+  tick()
+  t -= 1
+  assert.deepEqual([carried.find(scope, old.number), carried.find(scope, young.number)?.text], [null, '7'])
+  // A sign-out leaves nothing to look for either.
+  assert.equal(ticks.size, 1)
+  carried.clear()
+  assert.equal(ticks.size, 0)
 })
 
 test('two unlike subjects go through the same parts, nothing of either known to them: a stock list\'s part and count, a clinic\'s booking and day', async () => {

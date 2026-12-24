@@ -213,6 +213,51 @@ test('a set that is over, or broken by a request taken back and a mail sent by h
   }
 })
 
+test('an attached proposal is read in the card, without a press; the one press waits for its pages and names that file', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'file' })
+  const c = card(page)
+  const send = c.getByRole('button', { name: '確かめて送る' })
+  await expect(c).toContainText('中身を読み込んでいます')
+  await expect(send).toHaveAttribute('disabled', '')
+  await page.evaluate(() => (window as unknown as { givePages: () => void }).givePages())
+  const pages = c.getByRole('region', { name: '提案書（架空商事様）.pdfの中身（3ページ）' })
+  await expect(pages.getByRole('img')).toHaveCount(3)
+  // Pictures only: nothing in them can be pressed.
+  await expect(pages.locator('a, button, iframe, object, embed')).toHaveCount(0)
+  // The last page is reached by scrolling inside the card.
+  await pages.getByRole('img', { name: '提案書（架空商事様）.pdfの3ページ目（全3ページ）' }).scrollIntoViewIfNeeded()
+  await expect(pages.getByRole('img').nth(2)).toBeInViewport()
+  // What the AI assumed stands open before the press.
+  await expect(c.getByRole('list', { name: '確かめられなかったこと' })).toContainText('開始の時期（2月と想定しました）')
+  if (process.env.SET_CARD_SCREENSHOT) await c.screenshot({ path: process.env.SET_CARD_SCREENSHOT })
+  await pressMailSend(send)
+  await expect(c.locator('[data-slot-state="sent"]')).toHaveCount(2)
+  expect(await pressed(page)).toEqual([{ hash: H('5'), slots: [{ slot: 'amount', hash: H('a') }, { slot: 'thanks', hash: H('b') }], attachmentsShown: ['e'.repeat(64)] }])
+  expectNoPageErrors(state)
+})
+
+test('a proposal whose pages cannot be shown keeps ［開いて確かめる］ and can be sent, as before', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'nofile' })
+  const c = card(page)
+  await expect(c).toContainText('中身をここに出せませんでした。「開いて確かめる」で見てください。')
+  await expect(c.getByRole('button', { name: '提案書（架空商事様）.pdfを開いて確かめる' })).toBeEnabled()
+  await expect(c.getByRole('button', { name: '確かめて送る' })).not.toHaveAttribute('disabled')
+  expectNoPageErrors(state)
+})
+
+test('what was read is not the file that will be sent: nothing of it is shown and nothing can be sent, until it is read again and is', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'otherfile' })
+  const c = card(page)
+  await expect(c.getByRole('alert')).toContainText('送るファイルと同じ物か、確かめられませんでした。このままでは送れません。')
+  await expect(c.getByRole('img', { name: /ページ目/ })).toHaveCount(0)
+  await expect(c.getByRole('button', { name: '確かめて送る' })).toHaveAttribute('disabled', '')
+  await c.getByRole('button', { name: '読み直す' }).click()
+  await expect(c.getByRole('img', { name: /ページ目/ })).toHaveCount(3)
+  await expect(c).toContainText('2ページ目は、空か、前のページと同じに見えます。')
+  await expect(c.getByRole('button', { name: '確かめて送る' })).not.toHaveAttribute('disabled')
+  expectNoPageErrors(state)
+})
+
 test('a change shows what it rests on, as its own card does: the quote from the meeting, folded under the change', async ({ page }) => {
   const state = await openPreview(page, 'prepared-set-card')
   const change = card(page).locator('[data-slot]').nth(0)

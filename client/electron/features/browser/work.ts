@@ -24,8 +24,8 @@ import { browserPageAsksSignIn, type BrowserBrowseStop, type BrowserBrowseSurfac
 import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, parseWorkAnswer,
   readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workFrameOf, workMaterial, workPersonButtons, workPlanSentences, workPreviewStoppedCard, workResultCard, workReceipts, workStopNext, draftCanMend,
-  workWordsForAi, workWriteLine, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen,
-  type AfterReadResult, type WorkAnswer, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkStopReason,
+  workCardButtons, type WorkCardButtons, workWordsForAi, workWriteLine, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen,
+  type AfterReadResult, type WorkAnswer, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkReceipt, type WorkStopReason,
 } from '../../../shared/browser-frame-writes'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
 import { browserSkillRef, parseBrowserSkillDeclaration } from '../../../../shared/core/browser-skill'
@@ -120,6 +120,8 @@ export interface BrowserWorkDeps {
    * folder. Absent: a request naming files is refused before anything opens.
    */
   attachments?(companyId: string, companyRoot: string | null): RunAttachments
+  /** Keeps the numbers a site answered to this run's writes for the consultation's next write task; what the AI hears of them. Absent: not kept. */
+  carryReceipts?(scope: { userId: string; companyId: string; conversationId: string | null }, site: string, receipts: readonly WorkReceipt[]): string
 }
 
 export interface BrowserWorkInput {
@@ -869,9 +871,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const previewNext = previewEnd && previewed.kind === 'answer' && previewed.answer.do === 'stop'
           ? workStopNext(previewEnd, operatorQuestion(previewed.answer, previewTrail)) : previewEnd ? workStopNext(previewEnd, null) : null
         let asked = false
+        let buttons: WorkCardButtons | undefined
         if (previewEnd && previewRan.runId && deps.userId() === userId) {
           const shot = previewed.kind === 'answer' ? stopScreen(previewed.screen) : null
-          keepPreview(userId, companyId, previewRan.runId, previewStoppedView(host, previewEnd, now(), previewTrail.view(), previewNext, shot, draft !== null))
+          const view = previewStoppedView(host, previewEnd, now(), previewTrail.view(), previewNext, shot, draft !== null)
+          keepPreview(userId, companyId, previewRan.runId, view)
+          buttons = workCardButtons(view)
           if (previewNext?.kind === 'decide') keepDecidable(userId, companyId, previewRan.runId, { host, skill: follows, conversationId: input.conversationId, question: previewNext.question, trial, task: sameTask(input.task) })
           if (previewNext?.kind === 'login' && previewNext.resume) keepDecidable(userId, companyId, previewRan.runId, { host, skill: follows, conversationId: input.conversationId, question: '', login: 'shown', trial, task: sameTask(input.task), signInAt: previewed.kind === 'answer' ? previewed.signInAt : null })
           input.onCard(previewRan.runId)
@@ -879,8 +884,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         }
         // The preview's run must have let the domain go before the frames run starts (one lock across both, Codex review).
         if (!previewFinished.ok) return said(W.offline)
-        if (previewed.kind === 'end') return said(workWordsForAi(previewed.end, input.items, []))
-        if (previewed.answer.do === 'stop') return said(workWordsForAi({ kind: 'stopped', why: previewed.answer.why }, input.items, previewed.answer.unread, [], asked && previewed.answer.why === 'need-login' ? 'login' : asked))
+        if (previewed.kind === 'end') return said(workWordsForAi(previewed.end, input.items, [], [], false, [], buttons))
+        if (previewed.answer.do === 'stop') return said(workWordsForAi({ kind: 'stopped', why: previewed.answer.why }, input.items, previewed.answer.unread, [], asked && previewed.answer.why === 'need-login' ? 'login' : asked, [], buttons))
         if (previewed.answer.do !== 'plan') return said(W.failed)
         plan = previewed.answer
         // [ad hoc] the frames from the plan, checked by the server with the declaration's rules; never pre-approvable.
@@ -1198,7 +1203,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const business = workBusinessOf(doneRecords.length, reads, records.filter(r => r.outcome === 'done' || r.outcome === 'unknown' || r.outcome === 'site-refused').length)
       // The page made no write at all, so no card the person sends from came up: which ones the approved frames have.
       const notReached = held.length === 0 ? workPersonButtons(run.frames) : []
-      // A held write refused as outside the frames is why the operator then stopped: said first (incident 2026-11-27).
+      // A held write refused as outside the frames is why the operator could not go on: said (incident 2026-11-27).
       const end: WorkEnd = writer.locked() && records.some(r => r.outcome === 'unknown') ? { kind: 'unknown', ...(records.some(r => r.signedOut) ? { signedOut: true as const } : {}) }
         : worked.kind === 'refused' ? { kind: 'stopped', why: worked.why }
           // The work stopped at the lost answer; the read-back found that write landed.
@@ -1229,7 +1234,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // A draft's run that stopped where the draft can be mended, asking nothing else and with nothing written (done, in doubt
       // or answered by the site): the AI's fix is one press on this card. After a write, none: the card says what was done.
       const wrote = records.some(r => r.outcome === 'done' || r.outcome === 'unknown' || r.outcome === 'site-refused')
-      e.fixDraft = draft !== null && e.next === null && !wrote && draftCanMend(end) ? true : null
+      e.fixDraft = draft !== null && (e.next === null || e.next.kind === 'question') && !wrote && draftCanMend(end) ? true : null
       // The write in doubt the server knows (it had a permit): the person may answer about it on the card, past its window —
       // an unknown one, else a refused one nobody found unchanged (agent-browser.md "Sent is not done").
       const doubt = records.find(r => r.outcome === 'unknown' && typeof r.write === 'number') ?? openRefusals(records).find(r => typeof r.write === 'number')
@@ -1237,7 +1242,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // The server's own time for the answer (and whatever it already knows of that write) drives the card's buttons.
       if (e.inDoubt) await syncDoubt(e)
       const unread = answer && answer.do !== 'plan' ? answer.unread : []
-      return said(worked.kind === 'refused' ? worked.words : workWordsForAi(end, input.items, unread, unreadAddresses, e.next?.kind === 'decide' ? true : e.next?.kind === 'login' && e.next.resume ? 'login' : false, receipts))
+      if (worked.kind === 'refused') return said(worked.words)
+      const words = workWordsForAi(end, input.items, unread, unreadAddresses, e.next?.kind === 'decide' ? true : e.next?.kind === 'login' && e.next.resume ? 'login' : false, receipts, workCardButtons(viewOf(e)))
+      // The numbers the site answered go on to the consultation's next site like any value read there.
+      const carried = receipts.length > 0 && deps.userId() === userId ? deps.carryReceipts?.({ userId, companyId, conversationId: input.conversationId }, host, receipts) : ''
+      return said([words, carried].filter(Boolean).join('\n'))
     } finally {
       clearInterval(watchStop)
       input.signal.removeEventListener('abort', onTurn)
