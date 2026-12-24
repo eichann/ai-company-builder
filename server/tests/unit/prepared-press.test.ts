@@ -121,17 +121,11 @@ function world(o: {
   pluginOps?: Record<string, string>
   approve?: (id: string) => ReturnType<PressApprovals['approve']>
   send?: (id: string) => ReturnType<PressMail['send']>
-  /**
-   * The meeting whose request the run answered (`meetingOfRun`; null: not known) and the member's mails of it, each with
-   * when it was made (the run started 08:00 and ended 09:00). `runBy`: whose run it is (default the member's).
-   */
-  thanks?: { meetingId: string | null; mails: Array<{ draft: OutboundMailView; createdAt: string }> }
-  runBy?: string
 }) {
   const calls: string[] = []
   const seenByApprove: { id: string; hash: string; showsOkReasons: boolean }[] = []
   const approvals = new Map([...o.approvals, ...(o.elsewhere ?? [])].map(a => [a.id, a]))
-  const drafts = new Map([...o.drafts, ...(o.thanks?.mails ?? []).map(m => m.draft)].map(d => [d.id, d]))
+  const drafts = new Map(o.drafts.map(d => [d.id, d]))
   const ops = [
     ...o.approvals.map((a, i) => op({ key: `a${i}`, kind: 'plugin-operation', refKind: 'approval', refId: a.id })),
     ...o.drafts.map((d, i) => op({ key: `m${i}`, kind: 'mail-draft', refKind: 'outbound', refId: d.id })),
@@ -143,10 +137,7 @@ function world(o: {
     runsOf: () => o.runsOf ?? [],
     closedOnRecordsSince: () => o.closed ?? [],
     newestRunsOf: () => [...(o.runsOf ?? [])].reverse(),
-    byId: () => ({
-      id: 'run-1', userId: o.runBy ?? 'u1', step: 'p__after_meeting', state: o.runState ?? 'done', subject: { kind: 'record', id: 'deal-abc123' },
-      createdAt: '2026-12-20T08:00:00.000Z', closedAt: (o.runState ?? 'done') === 'done' ? '2026-12-20T09:00:00.000Z' : null, updatedAt: '2026-12-20T09:00:00.000Z',
-    }),
+    byId: () => ({ id: 'run-1', step: 'p__after_meeting', state: o.runState ?? 'done', updatedAt: '2026-12-20T09:00:00.000Z' }),
     press: () => press,
     claimPress: (_r: string, p: { hash: string; claim: string; by: string; at: string; leaseUntil: string }, nowIso: string) => {
       calls.push('claim')
@@ -161,15 +152,7 @@ function world(o: {
     },
   }
   const plugins = { operation: (id: string) => (o.pluginOps?.[id] ? { id, state: o.pluginOps[id] } : null) }
-  /** What `meetingOfRun` was asked: the まとまり, the plugin, the step and when the run started. */
-  const meetingAsks: string[] = []
-  const pluginSteps = {
-    meetingOfRun: (recordId: string, pluginId: string, step: string, startedAt: string) => {
-      meetingAsks.push(`${recordId}:${pluginId}:${step}:${startedAt}`)
-      return o.thanks?.meetingId ?? null
-    },
-  }
-  const companyData = { forCompany: () => ({ aiRuns, plugins, pluginSteps }) } as unknown as CompanyDataSource
+  const companyData = { forCompany: () => ({ aiRuns, plugins }) } as unknown as CompanyDataSource
   /** The requests whose card (`get`) was read. */
   const cards: string[] = []
   const presses: PressApprovals = {
@@ -192,8 +175,6 @@ function world(o: {
     },
   }
   const mail: PressMail = {
-    ownMailsOfMeeting: (_m, meetingId, bundleId) => (meetingId === o.thanks?.meetingId && bundleId === 'deal-abc123' ? o.thanks.mails : [])
-      .map(m => ({ view: drafts.get(m.draft.id)!, createdAt: m.createdAt })).filter(m => m.view.state !== 'discarded'),
     get: (_m, id) => {
       const d = drafts.get(id as string)
       return d && !o.unreadable?.includes(id as string) ? ok({ draft: d }) : refuse('not-found', 'ありません')
@@ -215,7 +196,7 @@ function world(o: {
   /** What the person saw: the set's hash and each slot's, as the app sends them back with the press. */
   const hash = async () => { const v = await service.view(member, 'run-1'); if (!v.ok) throw new Error(JSON.stringify(v)); return { hash: v.value.prepared.hash, slots: v.value.prepared.slots.map(x => ({ slot: x.slot, hash: x.hash })) } }
   return {
-    service, calls, cards, hash, approvals, drafts, seenByApprove, meetingAsks,
+    service, calls, cards, hash, approvals, drafts, seenByApprove,
     pressNow: async () => service.press(member, 'run-1', await hash()),
     /** A crash: a press took the claim and the process died (its finally never ran). */
     leftClaim: () => { press = { state: 'pressing', hash: 'h', claim: 'claim-dead', by: 'u1', at: new Date(clock).toISOString(), leaseUntil: new Date(clock + PRESS_LEASE_MS).toISOString() } },
@@ -611,104 +592,5 @@ describe('a write the outside refused for sure is 送れていない, with its w
     const none = world({ sends: [AMOUNT], approvals: [approval('apr-1', failedBy('op-gone'))], drafts: [] })
     const v2 = await none.service.view(member, 'run-1')
     expect(v2.ok && v2.value.prepared.slots[0]!.state).toBe('unknown')
-  })
-})
-
-describe('the thank-you the meeting\'s reading drafted fills the run\'s empty mail slot (the run kept it as it was)', () => {
-  // The trial's step: the deal's change and the thank-you, both optional; the run changed the deal and only read the mail.
-  const DEAL: PluginStepSend = { slot: 'deal', kind: 'operation', operation: 'update_deal', optional: true }
-  const THANKS: PluginStepSend = { slot: 'thanks', kind: 'mail', optional: true }
-  const BEFORE_END = '2026-12-20T07:30:00.000Z'
-  const one = (over: Partial<Parameters<typeof world>[0]> = {}) => world({
-    sends: [DEAL, THANKS], approvals: [approval('apr-1')], drafts: [],
-    thanks: { meetingId: 'meeting-abc123', mails: [{ draft: draft('outbound_message-1'), createdAt: BEFORE_END }] }, ...over,
-  })
-  const slotsOf = async (w: ReturnType<typeof world>) => {
-    const v = await w.service.view(member, 'run-1')
-    if (!v.ok) throw new Error(JSON.stringify(v))
-    return v.value.prepared
-  }
-
-  it('the meeting that asked for this run, its one mail made before the run ended: in the slot, pressed once in the declared order', async () => {
-    const w = one()
-    const set = await slotsOf(w)
-    expect(set.readiness).toBe('ready')
-    expect(set.slots.map(s => [s.slot, s.id, s.state])).toEqual([['deal', 'apr-1', 'ready'], ['thanks', 'outbound_message-1', 'ready']])
-    // Asked of the request this very run answered: its まとまり, its plugin and step, when it started.
-    expect(w.meetingAsks).toContain('deal-abc123:p:after_meeting:2026-12-20T08:00:00.000Z')
-    const r = await w.pressNow()
-    expect(r.ok && r.value.press.outcome).toBe('done')
-    expect(w.calls).toEqual(['claim', `approve:apr-1:${PRESSED_REASON}`, 'send:outbound_message-1'])
-  })
-
-  it('left empty when the meeting is not known, the run is someone else\'s or not finished, or the mail was made after it ended', async () => {
-    const empty = async (w: ReturnType<typeof world>) => (await slotsOf(w)).slots.find(s => s.slot === 'thanks')
-    expect(await empty(one({ thanks: { meetingId: null, mails: [] } }))).toMatchObject({ id: null, state: 'absent' })
-    expect(await empty(one({ runBy: 'u2' }))).toMatchObject({ id: null, state: 'absent' })
-    const later = one({ thanks: { meetingId: 'meeting-abc123', mails: [{ draft: draft('outbound_message-1'), createdAt: '2026-12-20T09:00:01.000Z' }] } })
-    expect(await empty(later)).toMatchObject({ id: null, state: 'absent' })
-    const working = one({ runState: 'running' })
-    expect((await slotsOf(working)).readiness).toBe('preparing')
-    expect(working.meetingAsks).toEqual([])
-    // Nothing of it is sent by the press: the deal's change alone goes.
-    const r = await later.pressNow()
-    expect(r.ok && r.value.press.outcome).toBe('done')
-    expect(later.calls).toEqual(['claim', `approve:apr-1:${PRESSED_REASON}`])
-  })
-
-  it('two mails of the meeting: neither is taken, and the slot says there are several', async () => {
-    const w = one({ thanks: { meetingId: 'meeting-abc123', mails: [{ draft: draft('outbound_message-1'), createdAt: BEFORE_END }, { draft: draft('outbound_message-2'), createdAt: BEFORE_END }] } })
-    const thanks = (await slotsOf(w)).slots.find(s => s.slot === 'thanks')
-    expect(thanks).toMatchObject({ id: null, state: 'absent', absentWhy: 'several' })
-    const r = await w.pressNow()
-    expect(r.ok && r.value.press.outcome).toBe('done')
-    expect(w.calls.filter(c => c.startsWith('send:'))).toEqual([])
-  })
-
-  it('a run that drafted or rewrote its own mail keeps it: the meeting\'s other mail is not looked for', async () => {
-    const w = one({ drafts: [draft('outbound_message-own')] })
-    expect((await slotsOf(w)).slots.find(s => s.slot === 'thanks')).toMatchObject({ id: 'outbound_message-own' })
-    expect(w.meetingAsks).toEqual([])
-  })
-
-  it('a second mail of the meeting made after it was shown: the press starts nothing (the set changed)', async () => {
-    const thanks = { meetingId: 'meeting-abc123', mails: [{ draft: draft('outbound_message-1'), createdAt: BEFORE_END }] }
-    const w = one({ thanks })
-    const shown = await w.hash()
-    thanks.mails.push({ draft: draft('outbound_message-2'), createdAt: '2026-12-20T10:00:00.000Z' })
-    w.drafts.set('outbound_message-2', draft('outbound_message-2'))
-    const r = await w.service.press(member, 'run-1', shown)
-    expect(r.ok && r.value.press.outcome).toBe('changed')
-    expect(w.calls).toEqual([])
-  })
-
-  it('the mail changed, thrown away, or sent from its own card after it was shown: never sent by the set', async () => {
-    const edited = one()
-    const shownEdited = await edited.hash()
-    edited.drafts.set('outbound_message-1', draft('outbound_message-1', { hash: 'sha256:edited' }))
-    expect(await edited.service.press(member, 'run-1', shownEdited)).toMatchObject({ ok: true, value: { press: { outcome: 'changed' } } })
-    expect(edited.calls).toEqual([])
-
-    const thrown = one()
-    const shownThrown = await thrown.hash()
-    thrown.drafts.set('outbound_message-1', draft('outbound_message-1', { state: 'discarded' }))
-    expect(await thrown.service.press(member, 'run-1', shownThrown)).toMatchObject({ ok: true, value: { press: { outcome: 'changed' } } })
-    expect(thrown.calls).toEqual([])
-
-    // Sent on its own card first: the set reads it back as sent, and its press sends only the deal's change.
-    const card = one()
-    card.drafts.set('outbound_message-1', draft('outbound_message-1', { state: 'sent' }))
-    expect((await slotsOf(card)).slots.find(s => s.slot === 'thanks')).toMatchObject({ id: 'outbound_message-1', state: 'sent' })
-    const r = await card.pressNow()
-    expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['sent', 'sent'])
-    expect(card.calls).toEqual(['claim', `approve:apr-1:${PRESSED_REASON}`])
-  })
-
-  it('pressed again after the mail went: it is sent once (its own record says sent; a second set holding it reads the same)', async () => {
-    const w = one()
-    expect((await w.pressNow()).ok).toBe(true)
-    const again = await w.pressNow()
-    expect(again.ok && again.value.press.slots.map(s => s.state)).toEqual(['sent', 'sent'])
-    expect(w.calls.filter(c => c.startsWith('send:'))).toEqual(['send:outbound_message-1'])
   })
 })

@@ -21,12 +21,6 @@ export interface PreparedSlotView {
   hash: string | null
   /** What it is now: `sent` / `not-sent` / `unknown` once decided, `waiting` for someone else's OK, `ready` to go, `absent`. */
   state: SlotState | 'ready'
-  /**
-   * Why an empty mail slot is empty, when it is not simply that nothing was prepared: `several` — the meeting has more than
-   * one mail of the member's that could go here, so none is taken (each is sent from its own card). Absent otherwise (and
-   * from an older server).
-   */
-  absentWhy?: 'several'
 }
 
 export interface PreparedSetView {

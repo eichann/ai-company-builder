@@ -1457,29 +1457,6 @@ describe('one send per source: what was already sent is shown, a reason lets it 
       expect(listed('m-sato')).not.toContain(draft.id)
     })
 
-    it('a meeting\'s own mails (「確かめて送る」 takes its one thank-you): the author\'s alone, not thrown away, of a meeting they read, about this まとまり or none', async () => {
-      const m = meeting('お礼を1通だけ書いた商談')
-      const ofMeeting = (userId: string, bundle = bundleId) => services.outboundMail.ownMailsOfMeeting({ companyId: CO, userId, role: 'member' }, m, bundle)
-        .map((x: Json) => [x.view.id, typeof x.createdAt]) as Array<[string, string]>
-      const { draft } = await drafted(satoToken, { meetingId: m })
-      expect(ofMeeting('m-sato')).toEqual([[draft.id, 'string']])
-      // Not someone else's, though they read the meeting and drafted their own.
-      const theirs = await drafted(tanakaToken, { meetingId: m })
-      expect(ofMeeting('m-sato')).toEqual([[draft.id, 'string']])
-      expect(ofMeeting('m-tanaka')).toEqual([[theirs.draft.id, 'string']])
-      // A mail tied to another まとまり is not this one's.
-      db.prepare('UPDATE outbound_mails SET deal_id = ? WHERE company_id = ? AND message_id = ?').run('deal-other000001', CO, draft.id)
-      expect(ofMeeting('m-sato')).toEqual([])
-      db.prepare('UPDATE outbound_mails SET deal_id = NULL WHERE company_id = ? AND message_id = ?').run(CO, draft.id)
-      // A meeting its author no longer reads: nothing.
-      db.prepare('UPDATE records SET folder = NULL, personal_owner = ? WHERE company_id = ? AND id = ?').run('m-tanaka', CO, m)
-      expect(ofMeeting('m-sato')).toEqual([])
-      db.prepare('UPDATE records SET folder = ?, personal_owner = NULL WHERE company_id = ? AND id = ?').run('営業部', CO, m)
-      // Thrown away: gone from it.
-      expect((await person('m-sato', 'POST', `/outbound/${draft.id}/discard`, {})).body.data.draft.state).toBe('discarded')
-      expect(ofMeeting('m-sato')).toEqual([])
-    })
-
     it('the author\'s draft is tied to the まとまり, so its screen lists it — same place, same words, nobody else sees it', async () => {
       const m = meeting('先にお礼を書いた商談')
       const { draft } = await drafted(satoToken, { meetingId: m })

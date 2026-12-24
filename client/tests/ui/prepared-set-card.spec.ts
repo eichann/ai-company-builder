@@ -232,8 +232,3 @@ test('no mail in the set: said plainly, and only the change is pressed', async (
   expectNoPageErrors(state)
 })
 
-test('two mails of the meeting: none is in the set, and the member is told to send each from its own card', async ({ page }) => {
-  const state = await openPreview(page, 'prepared-set-card', { case: 'several' })
-  await expect(card(page).locator('[data-slot-absent]')).toHaveText('2. メールの下書きが2通以上あるので、ここには入れていません。それぞれのメールのカードで確かめて送ってください')
-  expectNoPageErrors(state)
-})

@@ -786,45 +786,6 @@ describe('a person\'s step the company starts by itself (「自動で始める�
     db.prepare("DELETE FROM plugin_step_requests WHERE company_id = ? AND record_id = ?").run(CO, deal)
   })
 
-  it('the meeting that asked for a finished run is known (「確かめて送る」 takes its thank-you): only the one its run answered', async () => {
-    const deal = recordOf('1000000001')
-    release(deal)
-    services.pluginSteps.setStepSettings(owner, 'sample-sales', 'propose', { autoStart: true })
-    db.prepare("DELETE FROM plugin_step_requests WHERE company_id = ? AND record_id = ?").run(CO, deal)
-    const steps = companyData.forCompany(CO).pluginSteps
-    setState(deal, 'talking')
-    expect(await readMeeting(deal)).toMatchObject({ ok: true })
-    const asked = `meeting-auto${String(n).padStart(8, '0')}`
-    setState(deal, 'open')
-    // The run left open by the test before (retried) started before this meeting asked: finished, it answers nothing.
-    const old = await claimPropose(member, deal, 'meeting-of-run-old')
-    expect(old.value.run.createdAt < (db.prepare('SELECT requested_at FROM plugin_step_requests WHERE company_id = ? AND record_id = ?').get(CO, deal) as Json).requested_at).toBe(true)
-    services.aiRuns.finish(member, old.value.run.id, { generation: old.value.run.generation, outcome: 'done' })
-    expect(steps.meetingOfRun(deal, 'sample-sales', 'propose', old.value.run.createdAt)).toBeNull()
-    const claimed = await claimPropose(member, deal, 'meeting-of-run')
-    const run = claimed.value.run
-    // Still running: no request answered yet.
-    expect(steps.meetingOfRun(deal, 'sample-sales', 'propose', run.createdAt)).toBeNull()
-    expect(services.aiRuns.finish(member, run.id, { generation: run.generation, outcome: 'done' })).toMatchObject({ ok: true })
-    expect(steps.meetingOfRun(deal, 'sample-sales', 'propose', run.createdAt)).toBe(asked)
-    // Never the run that started before the meeting asked, though the request is answered now.
-    expect(steps.meetingOfRun(deal, 'sample-sales', 'propose', old.value.run.createdAt)).toBeNull()
-    // Another step is not answered by it.
-    expect(steps.meetingOfRun(deal, 'sample-sales', 'prepare', run.createdAt)).toBeNull()
-    // A later meeting asks again: the finished run's meeting is no longer known (never the later one's).
-    await new Promise(r => setTimeout(r, 5))
-    setState(deal, 'talking')
-    expect(await readMeeting(deal)).toMatchObject({ ok: true })
-    setState(deal, 'open')
-    expect(steps.meetingOfRun(deal, 'sample-sales', 'propose', run.createdAt)).toBeNull()
-    // A meeting a set watch took over (closed by that job at once) is no run's.
-    const at = ts()
-    steps.requestTakenByJob({ recordId: deal, pluginId: 'sample-sales', step: 'propose', at, meetingId: asked, jobId: 'job-meeting-of-run' })
-    expect(steps.meetingOfRun(deal, 'sample-sales', 'propose', at)).toBeNull()
-    services.pluginSteps.setStepSettings(owner, 'sample-sales', 'propose', { autoStart: false })
-    db.prepare("DELETE FROM plugin_step_requests WHERE company_id = ? AND record_id = ?").run(CO, deal)
-  })
-
   it('what the run made reaches the deal as one やること: its questions and files for the member, no trace of their .personal files for anyone else', async () => {
     const deal = recordOf('1000000001')
     const ai = { kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-auto-report', runId: null }

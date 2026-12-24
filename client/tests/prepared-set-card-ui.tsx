@@ -24,7 +24,6 @@
 //   over       everything of it went before the card opened: nothing is shown
 //   broken     the request was taken back and the mail sent by hand (the set no longer whole): nothing is shown
 //   nomail     the run prepared no mail (an optional slot left empty): said plainly, only the change is pressed
-//   several    the meeting has two mails of the member's, so none is in the set: said, each is sent from its own card
 //   (any)      ［…のカードを開く］ writes the card it opened into `#opened` (`card.open`)
 // `?theme=dark` for dark mode. Fictional data only.
 import { createRoot } from 'react-dom/client'
@@ -74,7 +73,7 @@ const draft: OutboundMailView = {
 
 type Slot = PreparedSetView['slots'][number]
 let states: { amount: Slot['state']; thanks: Slot['state'] } = CASE === 'over' ? { amount: 'sent', thanks: 'sent' } : CASE === 'broken' ? { amount: 'not-sent', thanks: 'absent' } : CASE === 'allwait' ? { amount: 'waiting', thanks: 'waiting' } : CASE === 'unknown' ? { amount: 'sent', thanks: 'unknown' } : { amount: 'ready', thanks: 'ready' }
-const noMail = CASE === 'nomail' || CASE === 'several'
+const noMail = CASE === 'nomail'
 if (noMail) states = { ...states, thanks: 'absent' }
 let reads = 0
 let presses = 0
@@ -82,7 +81,7 @@ const set = (): PreparedSetView => ({
   runId: 'run-preview01', readiness: CASE === 'broken' ? 'incomplete' : 'ready', hash: SET_HASH, pressing: CASE === 'pressing' && reads === 1 ? { pressAgainAt: '2099-01-01T01:10:00.000Z' } : null,
   slots: [
     { slot: 'amount', kind: 'operation', id: approval.id, hash: approval.hash, state: states.amount },
-    noMail ? { slot: 'thanks', kind: 'mail', id: null, hash: null, state: 'absent', ...(CASE === 'several' ? { absentWhy: 'several' as const } : {}) }
+    noMail ? { slot: 'thanks', kind: 'mail', id: null, hash: null, state: 'absent' }
       : { slot: 'thanks', kind: 'mail', id: draft.id, hash: draft.hash, state: states.thanks },
   ],
 })

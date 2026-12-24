@@ -1873,24 +1873,6 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       return views.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : a.id < b.id ? 1 : -1)).slice(0, OWN_MAILS_ABOUT_MAX)
     },
 
-    /**
-     * The member's own mails of one meeting — drafts and the ones whose send started, not those thrown away — about the
-     * まとまり `bundleId` or about none, each with when it was made (「確かめて送る」 takes the meeting's one thank-you
-     * drafted when its minutes were read, prepared-press.ts). Their author's alone, and only of a meeting they read now;
-     * read, never written, nothing awaited.
-     */
-    ownMailsOfMeeting(member: Member, meetingId: string, bundleId: string): Array<{ view: OutboundMailView; createdAt: string }> {
-      if (enabled(member.companyId) || !readable(member, meetingId, 'meeting')) return []
-      const handle = companyData.forCompany(member.companyId)
-      const ids = [...new Set(handle.records.linksTo([meetingId]).filter(l => l.name === 'meeting' && l.sourceId.startsWith('outbound_message-')).map(l => l.sourceId))]
-      return handle.records.byIds(ids).filter(r => r.removedAt === null).flatMap(r => {
-        const d = ownDraft(member, r.id)
-        if (!d || d.state === 'discarded' || d.mail.meetingId !== meetingId || (d.mail.bundleId !== null && d.mail.bundleId !== bundleId)) return []
-        const view = viewOf(member, d.mail, r.id)
-        return view ? [{ view, createdAt: r.createdAt }] : []
-      })
-    },
-
     /** A new version (person or their AI): PUT /outbound/:id { expectedVersion, toRefs?, ccRefs?, subject?, body? }. */
     async update(member: Member, actor: ActorInput, messageId: unknown, rawBody: unknown): Promise<Outcome<{ draft: OutboundMailView }>> {
       const off = enabled(member.companyId)

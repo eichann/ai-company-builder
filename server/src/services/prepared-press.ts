@@ -63,8 +63,6 @@ export interface PressApprovals {
 /** What the press needs of the outgoing mail (services/mail/outbound-mail.ts). */
 export interface PressMail {
   get(member: Member, messageId: unknown): Outcome<{ draft: OutboundMailView }>
-  /** The member's own mails of a meeting (not thrown away), about the まとまり or none, with when each was made. */
-  ownMailsOfMeeting(member: Member, meetingId: string, bundleId: string): Array<{ view: OutboundMailView; createdAt: string }>
   send(member: Member, messageId: unknown, body: unknown): Promise<Outcome<MailSendAnswer>>
 }
 
@@ -147,8 +145,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
   const { runs, approvals, mail } = deps
   const now = () => (deps.now ? deps.now() : new Date())
 
-  /** `several`: a mail slot left empty because the meeting has more than one mail of the member's that could fill it. */
-  type Filled = { slot: PluginStepSend; approval?: PressRequest; draft?: OutboundMailView; absentWhy?: 'several' }
+  type Filled = { slot: PluginStepSend; approval?: PressRequest; draft?: OutboundMailView }
   type SetRead = { readiness: PreparedSetView['readiness']; hash: string; filled: Filled[] }
 
   /**
@@ -189,7 +186,6 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       }
       unmatched = true
     }
-    gatherThanks(member, run, pluginId!, stepName!, filled)
     const empty = filled.some(f => !f.slot.optional && !f.approval && !f.draft)
     const readiness: PreparedSetView['readiness'] = STILL_WORKING.has(run.state) ? 'preparing'
       : run.state !== 'done' ? 'stopped'
@@ -199,26 +195,6 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       slots: filled.map(f => ({ ...f.slot, id: idOf(f), hash: f.approval?.hash ?? f.draft?.hash ?? null })),
     }))
     return ok({ readiness, hash, filled })
-  }
-
-  /**
-   * A mail slot the run left empty takes the thank-you its meeting's reading drafted (the run looked at it and kept it as it
-   * was: no write of the run names it). Only when everything says it is that one: the run is the member's and finished, the
-   * meeting is the one whose request this run answered, and the member has exactly one mail of that meeting (about this
-   * まとまり or none, not thrown away), made before the run ended. Anything else leaves the slot empty — a second mail
-   * appearing later empties it again, which changes the set's hash, so a press carrying the old one starts nothing. A mail
-   * that went already reads back as sent, never sent again (its own send row).
-   */
-  function gatherThanks(member: Member, run: { userId: string; state: string; closedAt: string | null; createdAt: string; subject: { kind: string; id: string } },
-    pluginId: string, step: string, filled: Filled[]): void {
-    const at = filled.findIndex(f => f.slot.kind === 'mail')
-    if (at < 0 || filled[at].draft || filled.some(f => f.draft)) return
-    if (run.userId !== member.userId || run.state !== 'done' || run.closedAt === null || run.subject.kind !== 'record') return
-    const meetingId = deps.companyData.forCompany(member.companyId).pluginSteps.meetingOfRun(run.subject.id, pluginId, step, run.createdAt)
-    if (meetingId === null) return
-    const mails = mail.ownMailsOfMeeting(member, meetingId, run.subject.id)
-    if (mails.length > 1) { filled[at].absentWhy = 'several'; return }
-    if (mails.length === 1 && mails[0].createdAt <= run.closedAt) filled[at].draft = mails[0].view
   }
 
   const idOf = (f: Filled): string | null => f.approval?.id ?? f.draft?.id ?? null
@@ -325,7 +301,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       const gate = back === null ? slotGate(slots, i, before) : null
       const state: SlotState | 'ready' = back ?? (gate === 'hold' ? 'held' : gate === 'wait' ? 'waiting' : 'ready')
       before.push(state === 'ready' ? 'sent' : state)
-      return { slot: f.slot.slot, kind: f.slot.kind, id: idOf(f), hash: itemHash(f), state, ...(f.absentWhy ? { absentWhy: f.absentWhy } : {}) }
+      return { slot: f.slot.slot, kind: f.slot.kind, id: idOf(f), hash: itemHash(f), state }
     })
   }
 

@@ -41,10 +41,8 @@ const SET_WORDS = {
   waitingAfter: 'ほかの人の OK が出てから送ります。OK が出たら、もう一度［確かめて送る］を押してください',
   held: '前のものが送れてから送ります',
   absent: '今回はありません',
-  // A mail slot left empty: nothing of a mail goes with this press (said plainly, never as something missing).
+  // A mail slot left empty: this press sends no mail (said as what is true of this set, not as something missing).
   noMail: 'この確かめで送るメールはありません',
-  // The meeting has more than one mail of the member's: none is taken here, each goes from its own card.
-  severalMails: 'メールの下書きが2通以上あるので、ここには入れていません。それぞれのメールのカードで確かめて送ってください',
   changed: '内容が変わったので、読み直しました。もう一度確かめてください',
   lost: '届いたか分かりません。いまの様子を読み直しています',
   inProgress: (at: string) => `いま送っています。終わらないままなら ${at} からもう一度押せます`,
@@ -248,7 +246,7 @@ function RereadButton({ busy, onRead }: { busy: boolean; onRead: () => void }) {
 
 function SlotItem({ n, slot, item, companyId, onResolved }: { n: number; slot: PreparedSlotView; item: Item | undefined; companyId: string; onResolved: () => void }) {
   if (!item) {
-    const text = slot.kind !== 'mail' ? SET_WORDS.absent : slot.absentWhy === 'several' ? SET_WORDS.severalMails : SET_WORDS.noMail
+    const text = slot.kind === 'mail' ? SET_WORDS.noMail : SET_WORDS.absent
     return <p data-slot-absent className="text-small text-text-muted">{n}. {text}</p>
   }
   if (item.kind === 'operation') {
