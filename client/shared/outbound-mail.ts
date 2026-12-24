@@ -83,6 +83,7 @@ export const MAIL_WORDS = {
   /** The draft changed while its card was open: the card shows the new one, or keeps what the member is writing and says so. */
   movedShown: (byAi: boolean) => `${byAi ? 'AI が下書きを直した' : '下書きが変わった'}ので、新しい内容を出しました。`,
   movedKept: (byAi: boolean) => `${byAi ? 'AI が下書きを直しました' : '下書きが変わりました'}。書きかけの文は残しています。`,
+  filesMoved: '付いているファイルが変わりました。確かめてください。',
   seeMoved: '新しい下書きを見る（書きかけの文は消えます）',
   /** The draft changed elsewhere since it was drawn: what is shown now has not been sent. */
   changedShown: '内容が変わったので、新しい内容を出しました。まだ送っていません。確かめてから、もう一度押してください。',

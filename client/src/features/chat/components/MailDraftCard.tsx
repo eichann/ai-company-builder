@@ -320,7 +320,14 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   // The open card follows the draft: read again as it comes on screen and when the company's records changed (the AI
   // rewrote it, another window). Nothing typed: the draft of now takes its place. What the member typed is never dropped by it.
   const sameContent = (a: OutboundMailView, b: OutboundMailView) => a.state === b.state && textOf(a) === textOf(b) && recipientsKey(a) === recipientsKey(b)
-  const typing = step === 'edit' || [...fills.subject, ...fills.body].some(v => v?.trim()) || (replyBox && body !== boxFrom.current) || resendReason.trim() !== ''
+  const written = [...fills.subject, ...fills.body].some(v => v?.trim()) || (replyBox && body !== boxFrom.current) || resendReason.trim() !== ''
+  const typing = step === 'edit' || written
+  // Another set of files, unless each new one's own line says that it was made again.
+  const filesToSay = (fresh: OutboundMailView) => {
+    const [was, is] = [draft.attachments ?? [], fresh.attachments ?? []]
+    const added = is.filter(f => !was.some(o => o.sha256 === f.sha256))
+    return (added.length > 0 || is.length !== was.length) && !(is.length === was.length && added.every(f => f.record?.changed || f.made?.remade))
+  }
   const moved = newer && draft.state === 'draft' && newer.version >= draft.version && !sameContent(newer, draft) ? newer : null
   const show = (fresh: OutboundMailView) => {
     setDraft(fresh)
@@ -336,8 +343,12 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     // Pressed or settled here while it was read: that answer is the newer one.
     if (following.current.busy) { following.current.owed = true; return }
     if (draft.state !== 'draft' || fresh.version < draft.version) return
-    // Only its files (a PDF made again says so itself) or nothing: no word, and what is typed stands on the version of now.
-    if (sameContent(fresh, draft)) { setDraft(fresh); return }
+    // Only its files, or nothing: what is typed stands on the version of now.
+    if (sameContent(fresh, draft)) {
+      setDraft(fresh)
+      if (!opening && filesToSay(fresh)) setNotice({ tone: 'warn', text: MAIL_WORDS.filesMoved })
+      return
+    }
     if (typing) { setNewer(fresh); return }
     show(fresh)
     if (!opening && fresh.state === 'draft') setNotice({ tone: 'info', text: `${recipientsKey(fresh) !== recipientsKey(draft) ? MAIL_WORDS.recipientsChanged : ''}${MAIL_WORDS.movedShown(fresh.lastChangedBy === 'ai')}` })
@@ -497,7 +508,8 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     try {
       const r = await outbound.openOutboundMailAttachment(card.companyId, draft.id, f.sha256)
       // Its copy was removed since this card was drawn: back to the draft, read again (no send offered on it).
-      if (!r.success && r.code === 'ATTACHMENT_GONE') {
+      // (Not under the open form: what is typed there stays.)
+      if (!r.success && r.code === 'ATTACHMENT_GONE' && step !== 'edit') {
         const now = await outbound.getOutboundMail(card.companyId, draft.id).catch(() => null)
         if (now?.success) setDraft(now.draft)
         setStep('view')
@@ -572,9 +584,11 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           </fieldset>}
           {!slack && <label className="block">件名<input value={subject} onChange={e => setSubject(e.target.value)} className="mt-0.5 w-full rounded-small border border-gray-300 px-2 py-1 dark:border-zinc-600 dark:bg-zinc-900" /></label>}
           <label className="block">本文<textarea value={body} onChange={e => setBody(e.target.value)} rows={10} className="mt-0.5 w-full rounded-small border border-gray-300 px-2 py-1 font-sans dark:border-zinc-600 dark:bg-zinc-900" /></label>
+          {/* Saving says the words were written beside these files: what changed of them is said here too. */}
+          <AttachmentList files={files} busy={busy} onOpen={f => void openFile(f)} onRemove={null} />
           <div className="flex gap-2">
             <button type="button" className={PRIMARY} disabled={busy} onClick={() => void save()}>{MAIL_WORDS.save}</button>
-            <button type="button" className={BUTTON} disabled={busy} onClick={() => { if (moved) show(moved); else setStep('view') }}>やめる</button>
+            <button type="button" className={BUTTON} disabled={busy} onClick={() => { if (moved && !written) show(moved); else setStep('view') }}>やめる</button>
           </div>
         </div>
       ) : (
@@ -593,10 +607,6 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       )}
 
       {checking && files.length > 0 && <p role="status" className="mt-1 text-caption text-text-muted">{MAIL_WORDS.attachmentsChecking}</p>}
-      {moved && <div role="status" className={`mt-2 flex flex-wrap items-center gap-2 rounded-control border px-2 py-1.5 text-xs ${NOTICE_CLASS.warn}`}>
-        {MAIL_WORDS.movedKept(moved.lastChangedBy === 'ai')}
-        <button type="button" className={BUTTON} disabled={busy} onClick={() => show(moved)}>{MAIL_WORDS.seeMoved}</button>
-      </div>}
       {notice && <div role="status" className={`mt-2 rounded-control border px-2 py-1.5 text-xs ${NOTICE_CLASS[notice.tone]}`}>{notice.text}</div>}
       {draft.state === 'sent' && draft.awaitReply?.chosenUntil && <p className="mt-2 text-xs text-gray-600 dark:text-zinc-400">{MAIL_WORDS.waitingReply(awaitDayLabel(draft.awaitReply.chosenUntil))}</p>}
       {draft.state === 'unknown' && !notice && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{unknownText(draft.channel, draft.byMe !== false)}</p>}
@@ -654,6 +664,11 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           <button type="button" className={BUTTON} disabled={busy} onClick={() => void resolve(false)}>{MAIL_WORDS.wasNotSent}</button>
         </>}
       </div>
+      {/* Below the buttons: one that appeared above would push the send button under the pointer. */}
+      {moved && <div role="status" className={`mt-2 flex flex-wrap items-center gap-2 rounded-control border px-2 py-1.5 text-xs ${NOTICE_CLASS.warn}`}>
+        {MAIL_WORDS.movedKept(moved.lastChangedBy === 'ai')}
+        <button type="button" className={BUTTON} disabled={busy} onClick={() => show(moved)}>{MAIL_WORDS.seeMoved}</button>
+      </div>}
     </div>
   )
 }, (prev, next) => prev.card.id === next.card.id)
