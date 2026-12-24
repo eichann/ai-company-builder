@@ -78,7 +78,7 @@ import { implementsInterface } from '../../../shared/core/record-types'
 import { draftScheduleSlot, parseDraftSchedule, type DraftSchedule } from '../../../shared/core/reply-schedule'
 import { parseDraftBasis, type StoredDraftBasis } from '../../../shared/core/reply-context'
 import { createReplyContextService } from './reply-context'
-import { linkedFile, type LinkedFilesDeps } from './linked-files'
+import { attachLinkedFile, type LinkedFilesDeps } from './linked-files'
 import { documentAsked, documentFileName, type DocumentPlugin } from './record-documents'
 import type { Role } from '../../../shared/core/roles'
 
@@ -2475,11 +2475,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
      * /outbound/:id/attachments { linked, expectedVersion, replaces? } → the new version and the file's sha256 (rules: linked-files.ts).
      */
     async attachLinked(asked: Member, actor: ActorInput, messageId: unknown, body: { linked: unknown; expectedVersion?: unknown; replaces?: unknown }, signal?: AbortSignal): Promise<Outcome<{ draft: OutboundMailView; attached: string }>> {
-      const taken = await linkedFile(deps.linked, asked, actor, member => service.get(member, messageId), body, signal)
-      if (!taken.ok) return taken
-      const { member, sha256, file } = taken.value
-      const done = service.attach(member, actor, messageId, { ...file, expectedVersion: body.expectedVersion, replaces: body.replaces })
-      return done.ok ? ok({ ...done.value, attached: sha256 }) : done
+      return attachLinkedFile(deps.linked, asked, actor, member => service.get(member, messageId), body,
+        (member, file) => service.attach(member, actor, messageId, { ...file, expectedVersion: body.expectedVersion, replaces: body.replaces }), signal)
     },
   }
 }

@@ -4,7 +4,7 @@
  * (outbound-mail.ts `attach`: PDF only, the limits, the retention, the fixed sha256), so what was read, what the card opens
  * and what is sent are the same bytes; they pass through neither the app nor the AI.
  *
- * The file must be linked to the mail's own まとまり, as the member reads it now — asked before the copy and after it.
+ * The file must be linked to the mail's own まとまり, as the member reads it now — asked before the copy, and again after the last await, right before `put`.
  *
  * To take the feature out: this file, `attachLinked` and its route, `pdfForMail` and the tool's `driveFileId`.
  */
@@ -22,7 +22,7 @@ export interface LinkedFilesDeps {
   pdf: (member: Member, fileId: string, still: () => boolean, signal?: AbortSignal) => Promise<Outcome<{ name: string; sha256: string; bytesBase64: string; origin?: 'private' | 'unknown' }>>
 }
 
-interface Taken { member: Member; sha256: string; file: { name: string; contentBase64: string; origin?: 'private' | 'unknown' } }
+export interface LinkedCopy { name: string; contentBase64: string; origin?: 'private' | 'unknown' }
 
 const NOT_LINKED = () => refuse('forbidden', 'このメールの案件につないだファイルだけを付けられます。付けていません。', { code: 'FILE_NOT_LINKED_HERE' })
 
@@ -44,11 +44,15 @@ function linkedHere(deps: LinkedFilesDeps, member: Member, draft: OutboundMailVi
   return about?.ok === true && about.value.links.some(l => l.direction === 'out' && l.drive?.fileId === fileId)
 }
 
-/** The linked file's copy for the draft `draftFor` gives, with the member as they are after it was read. */
-export async function linkedFile(
+/**
+ * The linked file's copy, put on the draft `draftFor` gives by `put`: with the member as they are after it was read, and
+ * only while they may still have it. `put` runs with nothing awaited in between.
+ */
+export async function attachLinkedFile<T>(
   deps: LinkedFilesDeps | undefined, asked: Member, actor: { runId?: string | null; held?: () => boolean },
-  draftFor: (member: Member) => Outcome<{ draft: OutboundMailView }>, body: { linked: unknown; expectedVersion?: unknown }, signal?: AbortSignal,
-): Promise<Outcome<Taken>> {
+  draftFor: (member: Member) => Outcome<{ draft: OutboundMailView }>, body: { linked: unknown; expectedVersion?: unknown },
+  put: (member: Member, file: LinkedCopy) => Outcome<T>, signal?: AbortSignal,
+): Promise<Outcome<T & { attached: string }>> {
   if (!deps) return refuse('unavailable', 'いまはファイルを付けられません。', { code: 'ATTACHMENTS_UNAVAILABLE' })
   // Nobody is there in a step or a scheduled run: no file is read for it.
   if (actor.runId) return refuse('forbidden', '本人がいない間は、つないだファイルを読みに行けません。付けていません。付けるときは、本人との相談の中で頼んでもらってください。', { code: 'FILE_NEEDS_PERSON' })
@@ -70,7 +74,8 @@ export async function linkedFile(
   const copy = await deps.pdf(asked, fileId, still, signal)
   if (!copy.ok) return copy
   const member = now()
-  if (!member) return NOT_LINKED()
+  if (!member || !still()) return NOT_LINKED()
   const { name, sha256, bytesBase64, origin } = copy.value
-  return ok({ member, sha256, file: { name: documentFileName(name.replace(/\.pdf$/i, '')), contentBase64: bytesBase64, ...(origin ? { origin } : {}) } })
+  const done = put(member, { name: documentFileName(name.replace(/\.pdf$/i, '')), contentBase64: bytesBase64, ...(origin ? { origin } : {}) })
+  return done.ok ? ok({ ...done.value, attached: sha256 }) : done
 }
