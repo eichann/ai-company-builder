@@ -56,7 +56,7 @@ const port = {
   async getBrowserList() { return { ok: true as const, view: live } },
   async actBrowserList(_c: string, _id: string, a: BrowserListAction) {
     calls.push(JSON.stringify(a))
-    if (a.do === 'first') live = { ...live, first: undefined, phase: 'rest', states: { 0: { state: 'done' }, 7: { state: 'done' } } }
+    if (a.do === 'first') live = { ...live, first: undefined, phase: 'rest', beside: [{ name: 'status', value: 'open' }, { name: 'title', column: '会社名' }], states: { 0: { state: 'done' }, 7: { state: 'done' } } }
     if (a.do === 'edit') live = { ...live, edits: a.edits }
     if (a.do === 'press') live = { ...live, phase: 'running' }
     if (a.do === 'go-on') live = { ...live, phase: 'running', stop: undefined }

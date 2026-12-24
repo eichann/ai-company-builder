@@ -267,6 +267,7 @@ export const LIST_WORDS = Object.freeze({
   firstColumns: ['表の列', 'サイトの欄', '入れる値'],
   firstNoColumn: '（表にない値）',
   firstPress: (verb: string) => `この1件を${verb}`,
+  beside: (places: ReadonlyArray<{ name: string } & ({ column: string } | { value: string })>) => `どの行にも、次も入ります：${places.map(p => ('column' in p ? `${p.name}（「${p.column}」と同じ値）` : `${p.name}「${p.value || '（空）'}」`)).join('・')}`,
   respelled: (columns: ReadonlyArray<{ column: string; from: string; to: string }>) => `${columns.map(c => `${c.column}（${c.from} → ${c.to}）`).join('・')}を、サイトの書き方にそろえました。値は同じです。`,
   leftOut: (columns: readonly string[]) => `ファイルの${columns.map(c => `「${c}」`).join('・')}の列は、サイトに入れません。`,
   again: '残りをもう一度確かめる',

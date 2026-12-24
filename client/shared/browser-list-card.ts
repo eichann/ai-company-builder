@@ -25,6 +25,8 @@ export interface BrowserListView {
   busy: boolean
   /** Columns rewritten the way the site writes a number or a day: one cell before and after. */
   respelled?: Array<{ column: string; from: string; to: string }>
+  /** What every row carries that no heading of the table shows: the column it repeats, or its one value. */
+  beside?: Array<{ name: string; column: string } | { name: string; value: string }>
   /** Columns of the file that go nowhere. */
   leftOut: string[]
   /** A first row being entered; `places`: its write as it is held, waiting for the member's press (null: not yet). */
