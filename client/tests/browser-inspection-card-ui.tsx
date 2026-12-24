@@ -18,6 +18,7 @@ import { BROWSER_INSPECTION_CARD_WORDS, BROWSER_INSPECTION_PART_TYPE, type Brows
 import type { BrowserWriteView } from '../shared/browser-line-writes'
 import type { BrowserCard, BrowserCardValue } from '../../shared/core/browser-card'
 import { installElectronAPI } from './ui/fixtures/electron-api'
+import { CardWaitContext, type CardWait } from '../src/features/chat/cardWait'
 import { ReviewActionsContext, type ReviewActions } from '../src/features/chat/review-context'
 import { workPreviewStoppedCard, workResultCard } from '../shared/browser-frame-writes'
 import { BROWSER_STOP_WORDS, type BrowserOperatorTrail, type BrowserStopNext } from '../shared/browser-operator-trail'
@@ -80,11 +81,24 @@ const afterCard: BrowserCard = {
   checks: [{ label: '「前の回」と違う項目があります。意図した変更か確かめてください。', mark: 'ng', fields: ['名前'] }],
   notes: [],
 }
+// `?rows=6` | `30` | `long` | `file` (with `press=1`): how the card holds many rows, a long text and an attached file.
+const ROWS = params.get('rows')
+type PressRow = NonNullable<BrowserWriteView['press']>['items'][number]
+function pressRows(kind: string): PressRow[] {
+  const six: PressRow[] = [
+    { label: '金額（税込・円）', value: '88,000 円', byAi: true }, { label: '申請の種類', value: '契約・発注', byAi: true }, { label: '件名', value: '社内報の印刷 500部', byAi: true },
+    { label: '取引先', value: '株式会社みほん食品', byAi: true }, { label: 'level（画面で見た覚えのない項目）', value: '（空）', byAi: true }, { label: '希望日', value: '2027-01-29', byAi: true },
+  ]
+  if (kind === '30') return [...six, ...Array.from({ length: 24 }, (_, i): PressRow => ({ label: `明細 ${i + 1}`, value: `品目 ${i + 1}・見本`, byAi: i === 11 }))]
+  if (kind === 'long') return [...six, { label: '申請の理由', value: Array.from({ length: 45 }, (_, i) => `${i + 1}行目：取引先から依頼が来たため、社内報の印刷をお願いします。`).join('\n'), byAi: true }]
+  if (kind === 'file') return [...six, { label: '付けるファイル', value: '見積書_みほん食品.pdf\n1.2 MB・営業部/見積・12/20 更新', byAi: false }]
+  return six
+}
 const PRESS = FRAME && params.get('press') === '1'
 let pressed: boolean | null = null
 const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? {
   seq: 7, line: 'POST /api/orders/register', verb: '申請する',
-  items: [{ label: '金額', value: '12,000 円', byAi: false }, { label: '件名', value: '冬の研修の申し込み', byAi: false }, { label: '承認経路', value: '部長', byAi: true }],
+  items: ROWS ? pressRows(ROWS) : [{ label: '金額', value: '12,000 円', byAi: false }, { label: '件名', value: '冬の研修の申し込み', byAi: false }, { label: '承認経路', value: '部長', byAi: true }],
 } : undefined)
 const frameView = (): BrowserWriteView => ({
   title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shop.example.test',
@@ -162,6 +176,13 @@ installElectronAPI({
 
 const actions: ReviewActions = { confirm: () => {}, requestChanges: () => {}, say: (text: string) => { said.push(text) } }
 
+// What the consultation around the card knows (ChatConversation hands it in): the member's own words and the time it ends.
+const cardWait: CardWait = {
+  until: () => (PRESS ? new Date(2026, 11, 24, 11, 17).toISOString() : null),
+  written: () => (ROWS ? ['株式会社みほん食品に、社内報の印刷 500部を 88,000円で頼みたい。契約・発注で、2027年1月29日までに。'] : []),
+  onWaits: () => {},
+}
+
 function Preview() {
   const id = STOP ? STOP_ID : PLAN
   const ref: BrowserInspectionRef = { id, companyId: 'co-preview', conversationId: 'conv-1', planId: id, at: new Date().toISOString() }
@@ -170,7 +191,7 @@ function Preview() {
     <main className="min-h-screen bg-bg p-8 text-text">
       <p className="mb-4 text-small text-text-muted">表示確認用の人工データ。本番の相談やサイトには接続しません。</p>
       <ReviewActionsContext.Provider value={actions}>
-        <section className="mx-auto max-w-xl"><AssistantMessageParts parts={parts} isStreaming={false} markdown /></section>
+        <CardWaitContext.Provider value={cardWait}><section className="mx-auto max-w-xl"><AssistantMessageParts parts={parts} isStreaming={false} markdown /></section></CardWaitContext.Provider>
       </ReviewActionsContext.Provider>
     </main>
   )
