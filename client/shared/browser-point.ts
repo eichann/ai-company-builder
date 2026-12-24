@@ -228,21 +228,34 @@ const PLAIN_MARKS = /^[○◯◎●•・■□◆◇★☆✓✔☑✕ ]+$/u
 const ONLY_MARKS = /^[^\p{L}\p{N}]+$/u
 const CURRENCY = /^[¥$€£]$/
 
-/** What stands before `at` on its own place, and whether a place before that is a sign of its own (▲ | 1,200, - | ¥ | 1,200). */
-function placeBefore(line: string, at: number): { text: string; signs: boolean } {
+/**
+ * A scale written anywhere in a place's words: 千円（税抜）, 千円/月, 【千円】, 単位：千円, 売上高（百万円）, 税率(%). None where a digit
+ * is right before it, which makes it a number of its own (10%, 3万円コース), nor in a name (千葉県, 万年筆).
+ */
+const SCALE = /(?<![\p{N}十百千万億兆] ?)(?:[十百千万億兆]+(?:[円個件名人点枚台本冊部回箱]|[\p{Script=Katakana}\p{Script=Latin}]|(?!\p{L}))|[%‰])/u
+/** The same as the whole of the place after a number, with a counter nobody listed (千株, 3 | 割). */
+const SCALE_ALONE = /^\(?[十百千万億兆割]+\p{L}{0,2}\)?$/u
+
+const written = (places: readonly string[]) => places.map(p => p.trim()).filter(p => p !== '')
+
+/**
+ * What stands before `at` on its own place; `signs`: the nearest place before that with anything in it is a sign of its own
+ * (▲ | 1,200, マイナス | 1,200, - | ¥ | 1,200); `scaled`: a scale is written before it (売上高（千円） | 1,200).
+ */
+function placeBefore(line: string, at: number): { text: string; signs: boolean; scaled: boolean } {
   const places = line.slice(Math.max(0, at - BESIDE), at).split(/ \| ?/)
   const text = places.pop() as string
-  if (text.trim() !== '' && !/^ *[¥$€£] *$/.test(text)) return { text, signs: false }
-  while (CURRENCY.test(places.at(-1)?.trim() ?? '')) places.pop()
-  const next = places.at(-1)?.trim() ?? ''
-  return { text, signs: ONLY_MARKS.test(next) && !PLAIN_MARKS.test(next) && !/^[:=]$/.test(next) }
+  const scaled = [...places, text].some(p => SCALE.test(p))
+  if (text.trim() !== '' && !/^ *[¥$€£] *$/.test(text)) return { text, signs: false, scaled }
+  const next = written(places).filter(p => !CURRENCY.test(p)).at(-1) ?? ''
+  return { text, signs: /マイナス$/.test(next) || (ONLY_MARKS.test(next) && !PLAIN_MARKS.test(next) && !/^[:=]$/.test(next)), scaled }
 }
 
-/** Whether the places after a number leave it as it is: no scale (千円, %, (百万円)) and no sign, a dash only when no number follows it (a range; else 「none」). */
-function placesAfterPlain([next, then]: string[]): boolean {
-  const t = (next ?? '').trim()
-  if (/^\(?(?:[十百千万億兆割]+\p{L}{0,2}|[%‰])\)?$/u.test(t)) return false
-  return !ONLY_MARKS.test(t) || PLAIN_MARKS.test(t) || CURRENCY.test(t) || (t === '-' && !/^\W{0,2}\d/.test((then ?? '').trim()))
+/** Whether the places after a number leave it as it is: in the nearest with anything in it no scale and no sign, a dash only when no number follows it (a range; else 「none」). */
+function placesAfterPlain(places: readonly string[]): boolean {
+  const [t = '', then = ''] = written(places)
+  if (SCALE.test(t) || SCALE_ALONE.test(t)) return false
+  return !ONLY_MARKS.test(t) || PLAIN_MARKS.test(t) || CURRENCY.test(t) || (t === '-' && !/^\W{0,2}\d/.test(then))
 }
 
 /** Nothing unexplained before a value: `text` is what is left of its place (for a number, without its sign and currency). */
@@ -282,14 +295,14 @@ function numberAt(line: string, at: Span, label: string): number | null {
   if (!NUMBER.test(run) || digitsAsWritten(run.replace(/,/g, ''))) return null
   // 第1042号: the pair says a number of its own.
   const pair = line[at.from - 1] === '第' && line[at.to] === '号'
-  const { text, signs } = placeBefore(line, at.from - (pair ? 1 : 0))
+  const { text, signs, scaled } = placeBefore(line, at.from - (pair ? 1 : 0))
   // -1,200 -¥1,200 ¥-1,200; a dash apart from its number is a minus only where nothing is before it.
   const m = /(?:(-)( ?))?(?:([¥$€£]) ?(-)?)?$/.exec(text) as RegExpExecArray
   const own = text.slice(0, m.index)
   // A currency begins a number whatever word is before it (残高¥1,200), but for a letter that makes it another one (A$).
   const before = m[3] && !m[1] && /\p{L}$/u.test(own) && !/\p{Script=Latin}$/u.test(own) ? `${own} ` : own
   const minus = m[1] ?? m[4]
-  if (signs || (m[1] && m[4]) || !explainedBefore(before, label, false)) return null
+  if (signs || scaled || (m[1] && m[4]) || !explainedBefore(before, label, false)) return null
   if (m[1] && /[\p{L}\p{N}]$/u.test(before)) return null
   if (m[2] === ' ' && !/^$|[:=] ?$/.test(before)) return null
   if (!explainedAfter(line.slice(at.to + (pair ? 1 : 0)), false)) return null

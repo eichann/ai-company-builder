@@ -1144,7 +1144,7 @@ test('a pre-approved Skill runs without the card or a preview; one whose text ch
 })
 
 test('a value carried from another site: the card names where it was read before ［任せる］, the operator types it, the consultation AI is told nothing of it', async () => {
-  const carried = createCarriedValues(undefined, 1)
+  const carried = createCarriedValues({ first: 1 })
   carried.keep({ userId: 'u-1', companyId: COMPANY, conversationId: 'conv-1' }, 'keihi.example.test', ['申請番号'], [{ value: { kind: 'code', value: '0012' }, line: '申請番号 | 0012' }])
   const ask = (world: ReturnType<typeof workWorld>, skill: string | null) => workWithCarried(world.wiring.work, carried, () => 'u-1')({
     companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: '番号を入れる', skill, items: [], values: [{ label: '名前', value: '<<読んだ値1>>' }, { label: '件名', value: '見本' }],
