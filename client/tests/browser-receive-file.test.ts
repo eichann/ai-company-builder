@@ -127,6 +127,17 @@ test('a file cut off, too large, given up or stopped hands over nothing and leav
     assert.deepEqual(w.files, [], what)
     assert.deepEqual(await w.gone(), [], what)
   }
+  // Stopped when the file was already whole: still not handed over.
+  const late = world()
+  const stop = new AbortController()
+  late.receiver.open()
+  const whole = new Item()
+  late.receiver.take(whole, PAGE, allowed)
+  whole.done(SJIS)
+  await late.gone()
+  stop.abort()
+  assert.equal(await late.receiver.settled(stop.signal), 'broken-off')
+  assert.deepEqual(late.files, [])
   // The run's end while one is on its way, asked by nobody.
   const w = world()
   w.receiver.open()

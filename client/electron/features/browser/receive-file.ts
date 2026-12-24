@@ -112,7 +112,7 @@ export function createFileReceiver(deps: {
       if (signal.aborted) stop()
       signal.addEventListener('abort', stop, { once: true })
       const came = await ended
-      const e: Ended = one.several ? { why: 'several-files' } : came
+      const e: Ended = one.several ? { why: 'several-files' } : signal.aborted ? { why: 'broken-off' } : came
       signal.removeEventListener('abort', stop)
       arrival = null
       const kind = 'bytes' in e ? fileKind(e.bytes) : null
