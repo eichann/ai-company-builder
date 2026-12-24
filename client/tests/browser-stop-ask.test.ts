@@ -164,8 +164,11 @@ test('a window on a company account screen (「ログインの時に移る先」
   const on = workWorld([], null, true)
   await on.work()
   assert.deepEqual(on.wiring.previewCard('u-1', COMPANY, RUN)?.next, { kind: 'login', resume: true })
+  // The run's own reason says so too: the server tells an absent member only of a run that needs a sign-in.
+  assert.equal((JSON.parse(on.finished[0]) as { reason?: string }).reason, 'need-login')
   const off = workWorld([], null, false)
   await off.work()
+  assert.equal((JSON.parse(off.finished[0]) as { reason?: string }).reason, 'refused')
   assert.equal(off.wiring.previewCard('u-1', COMPANY, RUN)?.next, undefined)
 })
 
@@ -204,10 +207,10 @@ test('the question is one clean line within 300 (cut, never refused); anything b
   assert.ok('answer' in none && none.answer.do === 'stop' && none.answer.question === null)
   for (const bad of [3, ['x'], { q: 'x' }]) assert.deepEqual(parseWorkAnswer(step({ do: 'stop', why: 'need-person', unread: [], question: bad }), ctx), { problem: 'stop' })
   assert.deepEqual(readBrowserStopNext({ kind: 'decide', question: QUESTION }), { kind: 'decide', question: QUESTION })
-  assert.deepEqual(readBrowserStopNext({ kind: 'login' }), { kind: 'login' })
+  for (const login of [{ kind: 'login' }, { kind: 'login', resume: true }, { kind: 'login', look: true }]) assert.deepEqual(readBrowserStopNext(login), login)
   for (const bad of [
     { kind: 'decide', question: 'a\nb' }, { kind: 'decide', question: 'x'.repeat(301) }, { kind: 'decide', question: 'a‮b' }, { kind: 'decide', question: '' },
-    { kind: 'decide', question: QUESTION, send: 'x' }, { kind: 'login', host: 'x' }, { kind: 'run' }, 'decide', null,
+    { kind: 'decide', question: QUESTION, send: 'x' }, { kind: 'login', host: 'x' }, { kind: 'login', resume: true, look: true }, { kind: 'run' }, 'decide', null,
   ]) assert.equal(readBrowserStopNext(bad), null, JSON.stringify(bad))
   // A bad `next` is left off; the card itself still shows.
   const card = workPreviewStoppedCard({ kind: 'stopped', why: 'need-person' })

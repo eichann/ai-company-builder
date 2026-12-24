@@ -37,6 +37,11 @@ describe('finding the receipt in the site\'s answer', () => {
     expect(browserReceiptIn(R, '<h1>申請しました</h1><p>番号：R-0001</p><a href="/requests/R-0001">見る</a>')).toBe('R-0001')
     expect(browserReceiptIn({ label: '番号', number: 'ORD{x}' }, '{"id":"ORDab12"}')).toBe('ORDab12')
   })
+  it('two different numbers of the shape are no receipt (never the first by guess); the same one twice is', () => {
+    expect(browserReceiptIn(R, '<p>前回の申請：R-0007</p><p>番号：R-0042</p>')).toBeNull()
+    expect(browserReceiptIn(R, '<p>番号：R-0042</p><a href="/requests/R-0042">見る</a>')).toBe('R-0042')
+    expect(browserReceiptIn({ label: '取れた日', number: '{n}-{n}-{n}' }, '{"today":"2026-12-24","day":"2027-01-15"}')).toBeNull()
+  })
   it('never more than the shape: a longer word, a different prefix or none is no receipt', () => {
     expect(browserReceiptIn(R, 'XR-0001 R-0001A R-abc')).toBeNull()
     expect(browserReceiptIn(R, '申請しました')).toBeNull()

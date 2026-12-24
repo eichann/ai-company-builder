@@ -18,13 +18,17 @@ export function inPlainSight(el: HTMLElement | null): boolean {
 /**
  * A button whose one press cannot be taken back: only a press meant for what is shown counts. The button (and what
  * `also` says must be seen with it) has been in plain sight for `SETTLE_MS`, and is so at the press; the rest of a double
- * click and a key held down never count. A press too early is answered (`onEarly`), not swallowed; assistive tools hear
- * that it is not ready. Key the component that uses it by what the press sends, so other content is a new button.
+ * click and a key held down never count. A press too early is answered (`onEarly`), never swallowed, and when it was too early
+ * because part of the button (or of `also`) is hidden, the button is brought to the middle of the screen: looking a
+ * moment and pressing again is then enough. Assistive tools hear that it is not ready. Key the component that uses it by
+ * what the press sends, so other content is a new button.
  */
 export function useSettledPress({ also, onPress, onEarly }: { also?: () => boolean; onPress: () => void; onEarly: () => void }) {
   const [settled, setSettled] = useState(false)
   const button = useRef<HTMLButtonElement | null>(null)
   const timer = useRef<number>()
+  // The press that went (its own second click asks nothing more).
+  const went = useRef(false)
   const seen = () => (also ? also() : true) && inPlainSight(button.current)
   // The observer only says when to look (not while it is scrolled away); what counts is `seen`.
   const watch = useInView<HTMLButtonElement>(inView => {
@@ -45,9 +49,12 @@ export function useSettledPress({ also, onPress, onEarly }: { also?: () => boole
     'aria-disabled': !settled || undefined,
     onKeyDown: (e: React.KeyboardEvent) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault() },
     onClick: (e: React.MouseEvent) => {
-      if (e.detail > 1) return
-      if (settled && seen()) onPress()
-      else onEarly()
+      const second = e.detail > 1
+      if (second && went.current) return
+      went.current = !second && settled && seen()
+      if (went.current) { onPress(); return }
+      if (!seen()) button.current?.scrollIntoView({ block: 'center' })
+      onEarly()
     },
   }
 }

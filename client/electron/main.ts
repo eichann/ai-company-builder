@@ -26,8 +26,8 @@ import { readCliVersionOutput } from './agents/codex-version'
 import { killAgentProcess, spawnAgentProcess } from './agents/process'
 import { createClaudeCli } from './services/claude-cli'
 import { createClaudeSignIn } from './services/claude-sign-in'
-import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
-import { createDocViewShell, createDrivePlayerShell } from './doc-view'
+import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, personAtApp, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
+import { createDocViewShell, createDrivePlayerShell, createPdfPagesShell } from './doc-view'
 import { createDocFrames } from './features/doc-frames/protocol'
 import { createDocViews } from './features/doc-frames/views'
 import { createDrivePlayers } from './features/doc-frames/players'
@@ -215,9 +215,11 @@ import { wireBrowserWriteLines } from './features/browser/write-lines'
 import { wireBrowserBrowse } from './features/browser/browse'
 import { browserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { wireBrowserWork } from './features/browser/work'
+import { createCarriedValues, workWithCarried } from './features/browser/carried-values'
 import { createRunAttachments } from './features/browser/attach-files'
 import { createPrivateFoldersApi } from './private-folders-api'
 import { createPendingEnds } from './features/browser/pending-ends'
+import { createLoginWaits } from './features/browser/login-wait'
 import { readBrowserSkillSteps } from './features/browser/skill-steps'
 import { createBrowserLinesHttp } from './features/browser/lines-api'
 import { createBrowserBlockedHttp } from './features/browser/blocked-api'
@@ -1293,7 +1295,13 @@ lifecycle.beforeQuit(() => browserPlans.context.quitting())
 // Ends of the operator's and frames runs the server did not hear (a network drop): retried until heard or the run's own
 // time is over, and sent again before this member's next browser task (agent-browser.md "Letting a domain go").
 const browserPendingEnds = createPendingEnds()
+// Values read off a site, held for the same consultation's next write task (carried-values.ts).
+const browserCarried = createCarriedValues()
+const browserRunsHttp = createBrowserLinesHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header })
+// A run stopped at a sign-in while the member is away from ACB: the server tells them outside ACB, once (login-wait.ts).
+const browserLoginWaits = createLoginWaits({ userId: session.userId, person: personAtApp, tell: browserRunsHttp.runLoginWait })
 const browserBrowses = wireBrowserBrowse({
+  carried: browserCarried,
   aiSwitch: browserAiSwitch,
   userId: session.userId,
   context: browserPlans.context,
@@ -1302,7 +1310,7 @@ const browserBrowses = wireBrowserBrowse({
   registered: (companyId, host) => browser.siteNow(companyId, host) !== null,
   // A window closed meanwhile opens again by itself while this app run holds the login (agent-browser.md "The window a run needs").
   openWindow: (companyId, host, signal) => browser.windowForRun(companyId, host, signal),
-  api: createBrowserLinesHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header }),
+  api: browserLoginWaits.watching(browserRunsHttp),
   operator: () => browserOperatorOf(config.authMode()),
   cliPath: () => claudeCli.path(),
   parentEnv: () => shellEnv.env(),
@@ -1324,7 +1332,7 @@ const browserWorks = wireBrowserWork({
   reader: (companyId, host) => browser.previewWindow(companyId, host),
   registered: (companyId, host) => browser.siteNow(companyId, host) !== null,
   openWindow: (companyId, host, signal) => browser.windowForRun(companyId, host, signal),
-  api: createBrowserLinesHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header }),
+  api: browserLoginWaits.watching(browserRunsHttp),
   operator: () => browserOperatorOf(config.authMode()),
   cliPath: () => claudeCli.path(),
   parentEnv: () => shellEnv.env(),
@@ -1409,7 +1417,11 @@ const browserWrites = wireBrowserWriteLines(ipc, {
   },
   // A stopped card's ［そのまま進める］／［やめる］ (a `bo_` or `bf_` card) is the work wiring's too.
   stopCards: {
-    decide: (companyId, cardId, choice) => browserWorks.decide(companyId, cardId, choice),
+    decide: (companyId, cardId, choice) => {
+      const place = browserWorks.decidePlace(companyId, cardId)
+      if (place) browserLoginWaits.answered(companyId, place.conversationId)
+      return browserWorks.decide(companyId, cardId, choice)
+    },
     placeOf: (companyId, cardId) => browserWorks.decidePlace(companyId, cardId),
   },
 })
@@ -1479,8 +1491,10 @@ const auth = registerAuthIpc(ipc, {
     browserPlans.context.advance()
     browserInspections.clear()
     browserBrowses.clear()
+    browserCarried.clear()
     browserWorks.clear()
     browserPendingEnds.clear()
+    browserLoginWaits.clear()
     browserWrites.clear()
     browserDevice.clear()
     browserRecordings.clear()
@@ -1666,7 +1680,7 @@ const madePdfs = createMadePdfs({
   },
 })
 // The chat's mail card: drafts edited and sent by the person, with the session.
-registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell, madePdfs, pagePdf })
+registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell, madePdfs, pagePdf, pdfPages: createPdfPagesShell() })
 // The task list (features/tasks): read and changed with the session here; the server decides who may.
 registerTasksIpc(ipc, {
   baseUrl: getServerApiUrl, cookies: session.cookies,
@@ -1772,7 +1786,7 @@ app.whenReady().then(async () => {
         domains: companyId => browser.sites(companyId).sites.map(s => s.host),
         browse: input => browserBrowses.browse(input),
       },
-      browserWorks: { available: browserWorks.available, work: input => browserWorks.work(input) },
+      browserWorks: { available: browserWorks.available, work: workWithCarried(browserWorks.work, browserCarried, session.userId) },
       // The member's own Skill drafts from their own recordings (agent-browser.md "A Skill's draft from a recording"):
       // the session only, beside `browser_work`.
       browserSkillDrafts: { available: browserWorks.available, ...browserSkillDraftsHttp, offer: input => companySkill.offer(input), askExample: input => showExample.offer(input) },

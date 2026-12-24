@@ -273,7 +273,7 @@ test('each stop says its own fixed words in the card and the AI\'s sentence', as
   assert.equal(await ai.run(), workWordsForAi({ kind: 'stopped', why: 'ai-stopped' }, [], []))
   // The site's login, the operator's own word (nothing written: the card goes on once the member comes back from the login).
   const login = world({ answers: ['{"do":"stop","why":"need-login","unread":[]}'] })
-  assert.equal(await login.run(), workWordsForAi({ kind: 'stopped', why: 'need-login' }, [], [], [], 'login'))
+  assert.equal(await login.run(), workWordsForAi({ kind: 'stopped', why: 'need-login' }, [], [], [], 'login', [], { now: ['開いてログインする'], later: [] }))
   // The operator not answering in its form (asked again once), or not answering at all.
   const garbled = world({ answers: ['not json', 'not json either'] })
   assert.equal(await garbled.run(), workWordsForAi({ kind: 'stopped', why: 'operator' }, [], []))

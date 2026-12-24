@@ -32,3 +32,6 @@ export function attachmentAnswer(c: Context, result: Outcome<{ name: string; byt
 
 /** What the attachments' route is asked for in place of a file: a record's document to print (outbound-mail.ts `askDocument`). */
 export const documentAsk = (body: unknown): unknown => (body && typeof body === 'object' ? (body as { ask?: unknown }).ask : undefined)
+/** … or a file linked to the mail's record, which the server copies itself (services/mail/linked-files.ts); the AI's door only. */
+export const linkedAsk = (body: unknown): { linked: unknown; expectedVersion?: unknown; replaces?: unknown } | null =>
+  (body && typeof body === 'object' && (body as { linked?: unknown }).linked !== undefined ? body as { linked: unknown } : null)

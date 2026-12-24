@@ -72,7 +72,7 @@ import type { DroppedThing, DropLinkResult } from './link-drop'
 import type { TagSuggestions } from './tag-suggest'
 import type { TaskCardResult } from './task-card'
 import type { AiTurnClaimResult, AiTurnSettleResult, AutoTurnSettings } from './ai-turns'
-import type { MailAttachmentOpenResult, MailAwaitReply, MailDraftEdit, MailReplyInput, OutboundMailResult } from './outbound-mail'
+import type { MailAttachmentOpenResult, MailAttachmentPagesResult, MailAwaitReply, MailDraftEdit, MailReplyInput, OutboundMailResult } from './outbound-mail'
 import type { AppCommandAnswer, AppCommandRequest } from './app-commands'
 import type { CompanyFolderKind } from './company-folder'
 import type { DocViewBounds, DocViewEvent, DocViewOpenResult } from './doc-frame'
@@ -872,6 +872,7 @@ export interface IpcInvokeChannels {
   'outboundMail:send': { args: [companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean, asOfShown?: string[] | null]; result: OutboundMailResult }
 
   'outboundMail:openAttachment': { args: [companyId: string, messageId: string, sha256: string]; result: MailAttachmentOpenResult }
+  'outboundMail:attachmentPages': { args: [companyId: string, messageId: string, sha256: string]; result: MailAttachmentPagesResult }
   'outboundMail:removeAttachment': { args: [companyId: string, messageId: string, sha256: string, expectedVersion: number]; result: OutboundMailResult }
   'outboundMail:resolve': { args: [companyId: string, messageId: string, sent: boolean]; result: OutboundMailResult }
   'outboundMail:discard': { args: [companyId: string, messageId: string]; result: OutboundMailResult }
@@ -1641,6 +1642,7 @@ export interface ElectronAPI {
   resolveOutboundMail: Invoke<'outboundMail:resolve'>
   discardOutboundMail: Invoke<'outboundMail:discard'>
   openOutboundMailAttachment: Invoke<'outboundMail:openAttachment'>
+  readOutboundMailAttachmentPages: Invoke<'outboundMail:attachmentPages'>
   removeOutboundMailAttachment: Invoke<'outboundMail:removeAttachment'>
   getReplyRecipients: Invoke<'outboundMail:replyRecipients'>
   createReplyDraft: Invoke<'outboundMail:createReply'>

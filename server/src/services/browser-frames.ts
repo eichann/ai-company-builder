@@ -114,7 +114,7 @@ export interface BrowserFrameDeps {
   /** The person's own level on the registered site (agent-browser.md "Who may use a site"). */
   siteGrants: Pick<BrowserSiteGrants, 'allows'>
   /** 「Skill の承認」 (services/browser-skills.ts): the frames of an approved declaration, read by the server. */
-  skills: Pick<BrowserSkillService, 'resolve' | 'readsSkill' | 'approvedFrames' | 'stillApproved' | 'runCardShown' | 'stepsSeal'>
+  skills: Pick<BrowserSkillService, 'resolve' | 'readsSkill' | 'approvedFrames' | 'stillApproved' | 'approvalMode' | 'runCardShown' | 'stepsSeal'>
   /**
    * Whether an operator run (services/browser-runs.ts, step ④) holds the domain now: step ⑤b joins the two locks, so a
    * frames run never starts while another run operates the domain. Absent: no operator runs (tests of ⑤a).
@@ -370,6 +370,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     repo, clock, monotonic, ids, tokenDigest,
     gate: (member, host, deviceKey) => gate(member, host, deviceKey, null),
     pc: (member, deviceKey) => deps.devices.check(member, deviceKey, null),
+    approvalMode: (member, skill, hash, approval) => deps.skills.approvalMode(member, skill, hash, approval),
   })
 
   /** Permit + 5 s + 30 s on both clocks, from this write's permit (a restart counts from the start). */
@@ -1111,7 +1112,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           // `unknown`: nothing more is sent in this run (the run locks; an ended run stays ended). `refused` (the site said
           // no): the run goes on; the unit stays used, and trying again is a new write with its own permit.
           if (result === 'unknown') r.setRunState(run.id, 'open', 'locked', {})
-          requests.pageReported(member.companyId, run.id, seq, result)
+          requests.pageReported(member.companyId, run.id, seq, result, checked)
           if ((r.run(run.id) as FrameRunRow).state === 'ended') requests.runEnded(member.companyId, run.id)
           return answer('applied')
         }
@@ -1122,7 +1123,10 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
             return refuse('conflict', W.reportConflict, { code: 'BROWSER_REPORT_CONFLICT' })
           }
           // The same refusal again, now read again and found unchanged (its first report's answer lost): kept once.
-          if (checked && w.state === 'refused' && !r.confirms(run.id).some(c => c.seq === seq)) r.insertRefusalCheck(run.id, seq, iso(now))
+          if (checked && w.state === 'refused' && !r.confirms(run.id).some(c => c.seq === seq)) {
+            r.insertRefusalCheck(run.id, seq, iso(now))
+            requests.pageSettled(member.companyId, run.id, seq, false, 'site')
+          }
           return answer('same')
         }
         // Once the person answered about it, no report changes it. One that agrees is kept as it was; one that contradicts
@@ -1140,6 +1144,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           r.setWriteState(run.id, seq, 'unknown', result, { settledAt: iso(now), reason })
           // A late refusal ends the doubt only once the app read it again and found it unchanged ("Sent is not done").
           if (checked && result === 'refused') r.insertRefusalCheck(run.id, seq, iso(now))
+          if (checked || result === 'done') requests.pageSettled(member.companyId, run.id, seq, result === 'done', 'site')
           return answer('applied')
         }
         // `not_sent` after `unknown`: it may have been sent all the same — kept as it was.
@@ -1184,6 +1189,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         if (!r.insertConfirm(run.id, { seq, answer: given, confirmedBy: member.userId, confirmedAt: iso(now) })) {
           return refuse('conflict', W.confirmDone, { code: 'BROWSER_FRAME_CONFIRMED' })
         }
+        requests.pageSettled(member.companyId, run.id, seq, given === 'done', 'person')
         return ok(view(member.companyId, r.run(run.id) as FrameRunRow))
       })
     },
@@ -1272,7 +1278,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     requestGet(member: Member, id: string): Outcome<BrowserRequestView> {
       return transactions.run(() => requests.get(member, id))
     },
-    /** POST /browser-request-presses: one card for 1 to 5 applications of one origin; its one-time value answered only here. */
+    /** POST /browser-request-presses: one card for 1 to 5 applications of one origin, or a list's rest (`list`); its one-time value answered only here. */
     requestRegisterPress(member: Member, body: unknown, deviceKey?: string): Outcome<BrowserRequestPressRegistered> {
       return transactions.run(() => requests.registerPress(member, body, deviceKey))
     },
@@ -1287,7 +1293,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
 
     /**
      * `Admit` — POST /browser-frame-runs/:runId/requests/:id/admit with this PC's key: this open run (its own PC, gate and
-     * Skill still allowing writing) is admitted to send the application, within 10 minutes of its press, once. A closed
+     * Skill still allowing writing) is admitted to send the application, within its press's time, once. A closed
      * gate ends the run, as at a permit.
      */
     async requestAdmit(member: Member, runId: string, id: string, deviceKey?: string): Promise<Outcome<BrowserRequestView>> {

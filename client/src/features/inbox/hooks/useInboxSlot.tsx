@@ -15,7 +15,7 @@ import type { Destination } from '../../../shared/frame/destinations'
 import { NoticeSettingsDialog } from '../components/NoticeSettingsDialog'
 import { hasFullAccessIn, readContact, type ContactReads, type ContactWrites } from '../api'
 import { useInboxBrowserPlans, type InboxBrowserPlanList, type InboxPlanStates } from './useInboxBrowserPlans'
-import type { BrowserWaitingCard } from '../../../../shared/browser-waiting-cards'
+import { pressableAnywhere, type BrowserWaitingCard } from '../../../../shared/browser-waiting-cards'
 import { useContacts } from './useContacts'
 import { ContactCard } from '../components/ContactCard'
 import { CONTACT_ROW_READS, createContactStore, rowContact } from '../contactStore'
@@ -222,7 +222,10 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   const [planReadKey, setPlanReadKey] = useState(0)
   const plans = useInboxBrowserPlans(companyId, browserPlans?.list, planReadKey, browserPlans?.planStates)
   const waitingCards = browserPlans?.waiting
-  const browserInbox = useMemo(() => (waitingCards && waitingCards.length > 0 ? { ...plans.inbox, cards: waitingCards } : plans.inbox), [plans.inbox, waitingCards])
+  const browserInbox = useMemo(() => {
+    const cards = pressableAnywhere(waitingCards ?? [])
+    return cards.length > 0 ? { ...plans.inbox, cards } : plans.inbox
+  }, [plans.inbox, waitingCards])
   // 「連絡」1枚: the contacts the notices name, read into one store the rows and the card share (memory only).
   const contactReads = contactPorts?.reads
   // A contact gone (not the member's to read now): the notices on screen were read before that, so main reads them again;
