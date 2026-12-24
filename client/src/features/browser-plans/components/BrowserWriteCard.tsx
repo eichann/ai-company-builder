@@ -7,6 +7,7 @@ import type { BrowserInspectionView } from '../../../../shared/browser-inspectio
 import { useInterval } from '../../../shared/hooks/useInterval'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
 import { BROWSER_WORK_CARD_WORDS as WW } from '../../../../shared/browser-frame-writes'
+import { CARRIED_WORDS } from '../../../../shared/browser-carried'
 import { BROWSER_WAITING_WORDS } from '../../../../shared/browser-waiting-cards'
 import { allowBrowserWrite, pressBrowserWrite, cancelBrowserWrite, confirmBrowserWrite, confirmBrowserWriteValue, getBrowserWriteCard, openBrowserSite, runBrowserWrite, type BrowserStopDecisions, type BrowserWriteAnswers, type BrowserWriteOutbound, type BrowserWriteReads } from '../api'
 import { WRITE_CARD_UNREADABLE, useBrowserWrite } from '../hooks/useBrowserWrite'
@@ -33,6 +34,11 @@ const time = (iso: string | null) => {
   if (!iso) return ''
   const d = new Date(iso)
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
+}
+
+const dayTime = (iso: string) => {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '' : `${d.getMonth() + 1}/${d.getDate()} ${time(iso)}`
 }
 
 function List({ heading, items, tone }: { heading: string; items: readonly string[]; tone?: 'muted' }) {
@@ -93,6 +99,8 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
     )
   }
   const result = view.result
+  const carried = (view.mine ?? []).filter(v => v.from)
+  const given = (view.mine ?? []).filter(v => !v.from)
   const ready = view.phase === 'ready' && !!view.contentHash
   // A write task's card names its site by the domain; an opened line's card by a label, with the domain beside it.
   const seeHost = view.siteHost ?? (cardId.startsWith('bf_') ? view.siteLabel : null)
@@ -172,12 +180,30 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
         </div>
       )}
 
+      {/* Values the app carried from a site: whole and in sight, each with where it was read. */}
+      {carried.length > 0 && (
+        <div data-carried-values className="mt-2">
+          <p className="text-small font-strong text-text-muted">{CARRIED_WORDS.cardHeading}</p>
+          <dl className="mt-1">
+            {carried.map((v, i) => (
+              <div key={i} className="flex flex-wrap gap-2 py-1">
+                <dt className="w-36 shrink-0 text-small text-text-muted">{v.label}</dt>
+                <dd className="min-w-0 flex-1 break-words text-body text-text">
+                  {v.value}
+                  <p className="text-small text-text-muted">{CARRIED_WORDS.cardFrom(v.from!, dayTime(v.from!.at))}</p>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+
       {/* The member's own values, whole: each label with its length, opening to the full text (line breaks kept). */}
-      {view.mine && (
+      {given.length > 0 && (
         <div data-own-values className="mt-2">
           <p className="text-small font-strong text-text-muted">{W.ownValues}</p>
           <dl className="mt-1">
-            {view.mine.map((v, i) => (
+            {given.map((v, i) => (
               <div key={i} className="flex flex-wrap gap-2 py-1">
                 <dt className="w-36 shrink-0 text-small text-text-muted">{v.label}</dt>
                 <dd className="min-w-0 flex-1 text-body text-text">

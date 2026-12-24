@@ -20,7 +20,7 @@ import type { BrowserCard, BrowserCardValue } from '../../shared/core/browser-ca
 import { installElectronAPI } from './ui/fixtures/electron-api'
 import { CardWaitContext, type CardWait } from '../src/features/chat/cardWait'
 import { ReviewActionsContext, type ReviewActions } from '../src/features/chat/review-context'
-import { workPreviewStoppedCard, workResultCard } from '../shared/browser-frame-writes'
+import { workCardButtons, workPreviewStoppedCard, workResultCard } from '../shared/browser-frame-writes'
 import { BROWSER_STOP_WORDS, type BrowserOperatorTrail, type BrowserStopNext } from '../shared/browser-operator-trail'
 
 const params = new URLSearchParams(location.search)
@@ -108,6 +108,12 @@ const frameView = (): BrowserWriteView => ({
   card: frameStep === 'finished' ? afterCard : null, readAt: frameStep === 'finished' ? new Date().toISOString() : null,
   contentHash: frameStep === 'ready' ? HASH : null, message: null, result: null, ...(frameStep === 'ready' ? { cancellable: true } : {}),
   ...(pressView() ? { press: pressView() } : {}),
+  // `?carried=1`: values the app carried from another site, beside one the member gave.
+  ...(params.get('carried') === '1' ? { mine: [
+    { label: '合計', value: '1200000', from: { site: 'keihi.example.test', at: '2026-12-24T01:12:00.000Z', line: '合計 | 1,200,000円' } },
+    { label: '申請番号', value: 'R-1042', from: { site: 'keihi.example.test', at: '2026-12-24T01:12:00.000Z', line: '申請番号 | R-1042' } },
+    { label: '件名', value: '冬の研修の申し込み' },
+  ] } : {}),
 })
 if (PRESS) frameStep = 'running'
 
@@ -118,10 +124,12 @@ if (PRESS) frameStep = 'running'
 // (`window.__calls`).
 const STOP = params.get('stop')
 const STILL_SIGN_IN = params.get('still') === '1'
-const WORK_STOP = STOP === 'work' || STOP === 'wrote'
+// `doubt` / `doubt-later`: a write nobody knows the end of, its two answers now or from their time; `fix`: a draft's stop.
+const DOUBT = STOP === 'doubt' || STOP === 'doubt-later'
+const WORK_STOP = STOP === 'work' || STOP === 'wrote' || DOUBT
 const STOP_ID = WORK_STOP ? `bf_${'5d'.repeat(16)}` : `bo_${'5d'.repeat(16)}`
 const QUESTION = '同じ名前のタグ「見本セミナー参加」がもうあります。そのタグを使ってよいですか？'
-const stopWhy = STOP === 'login' || STOP === 'look' || STOP === 'resume' ? 'need-login' : STOP === 'blocked' ? 'blocked' : 'need-person'
+const stopWhy = STOP === 'login' || STOP === 'look' || STOP === 'resume' ? 'need-login' : STOP === 'blocked' || STOP === 'fix' ? 'blocked' : 'need-person'
 const stopNext: BrowserStopNext | undefined = STOP === 'login' ? { kind: 'login' } : STOP === 'look' ? { kind: 'login', look: true } : STOP === 'resume' ? { kind: 'login', resume: true } : STOP === 'decide' || STOP === 'work' ? { kind: 'decide', question: QUESTION } : undefined
 const stopTrail: BrowserOperatorTrail = [{
   phase: WORK_STOP ? 'work' : 'preview', steps: [{ action: 'click', page: '/tags', label: 'タグを作る', reason: 'タグの一覧を開くため' }], more: 0,
@@ -131,7 +139,7 @@ const stopTrail: BrowserOperatorTrail = [{
 const STOP_SCREEN = { mediaType: 'image/jpeg' as const, base64: '/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==' }
 const stoppedPreview: BrowserInspectionView = {
   card: workPreviewStoppedCard({ kind: 'stopped', why: stopWhy }), readAt: new Date().toISOString(), siteLabel: 'shop.example.test', trail: stopTrail,
-  ...(stopNext ? { next: stopNext, screen: STOP_SCREEN } : {}),
+  ...(stopNext ? { next: stopNext, screen: STOP_SCREEN } : {}), ...(STOP === 'fix' ? { fixDraft: true as const } : {}),
 }
 const stoppedWork = (): BrowserWriteView => {
   const wrote = STOP === 'wrote'
@@ -140,13 +148,14 @@ const stoppedWork = (): BrowserWriteView => {
   return {
     title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shop.example.test', phase: 'finished', values: [], sentences: ['見本セミナーの申し込みに付けるタグを作ります'],
     card, readAt: new Date().toISOString(), contentHash: null, message: null,
-    result: { outcome: wrote ? 'partial' : 'stopped', headline: card.headline, done: wrote ? ['POST /tags'] : [], notDone: [], unknown: [], byHand: [], confirm: null },
-    trail: stopTrail, next: { kind: wrote ? 'question' : 'decide', question: QUESTION }, screen: STOP_SCREEN,
+    result: { outcome: wrote ? 'partial' : 'stopped', headline: card.headline, done: wrote ? ['POST /tags'] : [], notDone: [], unknown: [], byHand: [], confirm: DOUBT ? { from: new Date(2026, 11, 24, 11, 17).toISOString(), canNow: STOP === 'doubt' } : null },
+    trail: stopTrail, ...(DOUBT ? {} : { next: { kind: wrote ? 'question' as const : 'decide' as const, question: QUESTION }, screen: STOP_SCREEN }),
   }
 }
 const calls: string[] = []
 const said: string[] = []
-Object.assign(window, { __calls: calls, __said: said })
+// `__buttons`: what the consultation AI would be told stands on this very card.
+Object.assign(window, { __calls: calls, __said: said, __buttons: STOP ? workCardButtons(WORK_STOP ? stoppedWork() : stoppedPreview).now : null })
 
 installElectronAPI({
   getBrowserWriteCard: async () => {

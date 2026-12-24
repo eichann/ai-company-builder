@@ -13,6 +13,7 @@ import { useOnOpen } from '../hooks/useOutboundMail'
 import { runCommand } from '../../../shared/commands/commands'
 import { BasisFolds, ChangeSection } from './ApprovalCardParts'
 import { MailDraftCard } from './MailDraftCard'
+import { filesAllRead, withFileRead } from './filesRead'
 import { MailSendButton } from './MailSendButton'
 
 /** What a slot says once the server has said it (never before). */
@@ -104,6 +105,8 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   const [last, setLast] = useState<Record<string, PressSlotResult>>({})
   /** The last press stopped on a slot that did not go: said with what can be done next (below). */
   const [stopped, setStopped] = useState(false)
+  /** The mail's files (sha256) whose pages are shown, or cannot be (`MailAttachmentPages`): the press waits for each. */
+  const [filesRead, setFilesRead] = useState<ReadonlySet<string>>(new Set())
   /** A set was drawn here: a read failing after that is said (a task that never had one stays quiet offline). */
   const shown = useRef(false)
   /** The set was drawn here with something still open: what becomes of it stays on screen. */
@@ -162,6 +165,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   const wait = offer ? awaitReplyDefault(offer, localDay()) : null
   const awaitReply = wait?.on && wait.day ? { until: wait.day } : null
   const canPress = set.readiness === 'ready' && toGo.length > 0 && !pressing && !busy && !reading && blocked === null
+    && filesAllRead(mail?.draft.attachments, filesRead)
   const reread = () => { setNote(null); void read() }
 
   const press = async () => {
@@ -194,7 +198,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
       <p className="text-small text-text-muted">{SET_WORDS.lead}</p>
       <ol className="space-y-3">
         {set.slots.map((s, i) => <li key={s.slot} data-slot={s.slot} className="rounded-control border border-ai-border bg-surface-raised p-2">
-          <SlotItem n={i + 1} slot={s} item={items[s.slot]} companyId={companyId} onResolved={reread} />
+          <SlotItem n={i + 1} slot={s} item={items[s.slot]} companyId={companyId} onResolved={reread} onFileRead={(sha256, ready) => setFilesRead(was => withFileRead(was, sha256, ready))} />
           <SlotLine slot={s} last={last[s.slot]} item={items[s.slot]} />
         </li>)}
       </ol>
@@ -244,7 +248,7 @@ function RereadButton({ busy, onRead }: { busy: boolean; onRead: () => void }) {
   return <button type="button" disabled={busy} onClick={onRead} className="rounded-control border border-border-control px-3 py-1.5 text-small text-text hover:bg-surface-sunken disabled:opacity-disabled">{SET_WORDS.reread}</button>
 }
 
-function SlotItem({ n, slot, item, companyId, onResolved }: { n: number; slot: PreparedSlotView; item: Item | undefined; companyId: string; onResolved: () => void }) {
+function SlotItem({ n, slot, item, companyId, onResolved, onFileRead }: { n: number; slot: PreparedSlotView; item: Item | undefined; companyId: string; onResolved: () => void; onFileRead: (sha256: string, ready: boolean) => void }) {
   if (!item) {
     const text = slot.kind === 'mail' ? SET_WORDS.noMail : SET_WORDS.absent
     return <p data-slot-absent className="text-small text-text-muted">{n}. {text}</p>
@@ -262,7 +266,7 @@ function SlotItem({ n, slot, item, companyId, onResolved }: { n: number; slot: P
   // Keyed by what is drawn: a newer version or text is a new card (MailDraftCard keeps its own copy of the draft).
   return <div>
     <p className="text-small font-strong text-text">{n}. メール</p>
-    <MailDraftCard key={`${d.id}:${d.version}:${d.hash}:${slot.slot}`} card={{ id: `set-${d.id}`, companyId, conversationId: null, draft: d, byAi: true, at: d.updatedAt }} justRead inSet onResolved={onResolved} />
+    <MailDraftCard key={`${d.id}:${d.version}:${d.hash}:${slot.slot}`} card={{ id: `set-${d.id}`, companyId, conversationId: null, draft: d, byAi: true, at: d.updatedAt }} justRead inSet onResolved={onResolved} onFileRead={onFileRead} />
   </div>
 }
 

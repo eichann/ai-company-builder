@@ -168,3 +168,20 @@ describe('browser_requests: admission, pages and the read-back', () => {
     expect(() => set("read_back = 'same'")).toThrow(/only moves forward/)
   })
 })
+
+describe('browser_request_cards: a list\'s card', () => {
+  const card = (hash: string, list: number | null) => conn.prepare(`INSERT INTO browser_request_cards (company_id, token_hash, user_id, registered_mono_ms, registered_boot, created_at, list_approval_seq)
+    VALUES ('co-1', ?, 'u-1', 0, 'b', ?, ?)`).run(hash, T, list)
+  it('is a list\'s from its registration only: a card of 1 to 5 never becomes one (the longer time and the larger number)', () => {
+    card('each', null); card('list', 7)
+    expect(() => card('bad', 0)).toThrow(/CHECK/)
+    expect(() => conn.prepare("UPDATE browser_request_cards SET list_approval_seq = 7 WHERE token_hash = 'each'").run()).toThrow(/kept as made/)
+  })
+  it('a database made before the column gets it, its cards staying cards of 1 to 5', () => {
+    conn.exec('DROP TABLE browser_request_cards')
+    conn.exec('CREATE TABLE browser_request_cards (company_id TEXT NOT NULL, token_hash TEXT NOT NULL, user_id TEXT NOT NULL, registered_mono_ms REAL NOT NULL, registered_boot TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (company_id, token_hash))')
+    conn.exec("INSERT INTO browser_request_cards VALUES ('co-1', 'old', 'u-1', 0, 'b', 'now')")
+    initDatabase(conn); initDatabase(conn)
+    expect(conn.prepare('SELECT token_hash, list_approval_seq FROM browser_request_cards').all()).toEqual([{ token_hash: 'old', list_approval_seq: null }])
+  })
+})

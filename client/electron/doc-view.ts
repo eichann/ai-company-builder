@@ -33,6 +33,9 @@
 // As a PDF (`print`, asked by features/doc-frames/pdf.ts): the same session, guards and page rules in a
 // window that is never shown, gone when the PDF is made. It goes nowhere at all, not even to another
 // page of its folder (the PDF would be of something else), and what it wanted and did not get is told.
+//
+// The pages of a PDF as pictures (`createPdfPagesShell`, for a mail's card): the same guards on a session of its own.
+import { randomBytes } from 'node:crypto'
 import { BrowserWindow, session, WebContentsView, webContents as allWebContents, type Session, type WebContents } from 'electron'
 import { DOC_BLOCKED_PARTS_MAX, DOC_SCHEME, docSessionRequestAllowed, docViewNavigationAllowed, docViewOnScreen, docViewShortcutOf, parseDocFrameUrl } from '../shared/doc-frame'
 import { startRefusingProxy } from './browser-window'
@@ -40,6 +43,7 @@ import type { DocViewBounds } from '../shared/doc-frame'
 import type { DocViewHandle, DocViewHooks, DocViewPort } from './features/doc-frames/views'
 import { REVIEW_WORLD } from './features/doc-frames/review-world'
 import { printAtRest, SETTLE_CODE, WORDS_CODE, type DocPrintOutcome, type DocPrintPort } from './features/doc-frames/pdf'
+import { mayActByItself, oneColour, PAGE_COUNT_CODE, pagePlace, PDF_PAGES_LIMITS, PDF_VIEWER, pdfPagesAllowed, showPageCode, type PagesOfPdf, type PdfPagePicture } from './features/doc-frames/pdf-pages'
 import { DRIVE_PLAYER_SCHEME, parseDrivePlayerUrl } from '../shared/doc-drive-player'
 import type { DrivePlayerHandle, DrivePlayerHooks, DrivePlayerPort } from './features/doc-frames/players'
 import { stageCode, SUSPEND_CODE } from './features/doc-frames/player-page'
@@ -783,5 +787,149 @@ export function createDrivePlayerShell(options: DrivePlayerShellOptions): DriveP
         destroy: finish,
       }
     },
+  }
+}
+
+/** In memory: the PDFs whose pages are drawn, one at a time. */
+const PDF_PARTITION = 'acb-pdf-pages'
+const PDF_SCHEME = 'acb-pdf'
+/** The hidden window a page is drawn in (CSS px): an A4 page whole. */
+const PDF_WINDOW = { width: 1000, height: 1415 } as const
+/** A page is taken once two looks this far apart are the same … */
+const PDF_LOOK_MS = 100
+/** The viewer's scroll bar lies over the window's right edge, this wide at most: it moves before the page is drawn. */
+const PDF_BAR = 16
+/** … and one still a single colour is given this long first (not drawn yet, or really so: it is then told as `unsure`) … */
+const PDF_UNSURE_MS = 1500
+/** … one still what the page before it looked like, this long. One still the viewer's own ground is never taken: it is not drawn. */
+const PDF_SAME_MS = 6000
+
+/**
+ * The pages of a PDF as pictures (features/doc-frames/pdf-pages.ts): Chromium's PDF viewer in a window never shown, on a
+ * session of its own that serves that one PDF at an address nobody else knows and reaches nothing else. The window goes
+ * when the pictures are taken; the PDF is held only that long.
+ */
+export function createPdfPagesShell(options: Pick<DocViewShellOptions, 'refusingProxy' | 'log'> = {}): PagesOfPdf {
+  const log = options.log ?? appLog
+  let prepared: Promise<Session> | null = null
+  let schemesServed = false
+  /** The PDF being drawn. */
+  let current: { address: string; bytes: Uint8Array } | null = null
+  /** The proxy first, the scheme last (as for documents). */
+  async function prepare(): Promise<Session> {
+    const ses = session.fromPartition(PDF_PARTITION)
+    const port = await (options.refusingProxy ?? startRefusingProxy)()
+    await ses.setProxy({ mode: 'pac_script', pacScript: `data:application/x-ns-proxy-autoconfig;base64,${Buffer.from(docProxyScript(port)).toString('base64')}` })
+    ses.webRequest.onBeforeRequest((details, callback) => { callback({ cancel: !pdfPagesAllowed(details.url, current?.address ?? null) }) })
+    ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+    ses.setPermissionCheckHandler(() => false)
+    ses.setDevicePermissionHandler(() => false)
+    ses.on('will-download', event => event.preventDefault())
+    if (!schemesServed) {
+      ses.protocol.handle('file', NOT_FOUND)
+      ses.protocol.handle(PDF_SCHEME, request => (current && request.url.split('#')[0] === current.address
+        ? new Response(Buffer.from(current.bytes), { headers: { 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store' } }) : NOT_FOUND()))
+      schemesServed = true
+    }
+    return ses
+  }
+
+  async function draw(bytes: Uint8Array, until: number): Promise<PdfPagePicture[] | null> {
+    if (Date.now() >= until || mayActByItself(bytes)) return null
+    prepared ??= prepare()
+    try { await prepared } catch { prepared = null; return null }
+    const address = `${PDF_SCHEME}://${randomBytes(16).toString('hex')}/file.pdf`
+    const win = new BrowserWindow({
+      ...PDF_WINDOW, useContentSize: true, enableLargerThanScreen: true, show: false, focusable: false, skipTaskbar: true,
+      // `plugins`: the PDF viewer.
+      webPreferences: { ...DOC_WEB_PREFERENCES, partition: PDF_PARTITION, plugins: true, disableDialogs: true, backgroundThrottling: false },
+    })
+    const contents = win.webContents
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let over = false
+    try {
+      current = { address, bytes }
+      contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
+      contents.setAudioMuted(true)
+      contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+      const stay = (event: { url: string; preventDefault: () => void }) => { if (!pdfPagesAllowed(event.url, address)) event.preventDefault() }
+      contents.on('will-frame-navigate', stay)
+      contents.on('will-redirect', stay)
+      contents.on('will-attach-webview', event => event.preventDefault())
+      const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+      const work = (async (): Promise<PdfPagePicture[] | null> => {
+        await contents.loadURL(`${address}#toolbar=0&navpanes=0`)
+        const viewer = () => contents.mainFrame.framesInSubtree.find(f => f.url.startsWith(PDF_VIEWER))
+        let count: unknown = null
+        while (!over && count === null) {
+          count = await viewer()?.executeJavaScript(PAGE_COUNT_CODE) ?? null
+          if (count === null) await wait(50)
+        }
+        if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > PDF_PAGES_LIMITS.pages) return null
+        const pages: PdfPagePicture[] = []
+        let size = 0
+        /** What the page before left in the window, and where the window then stood. */
+        let before = null as { pixels: Buffer; first: unknown } | null
+        for (let i = 0; i < count; i++) {
+          const shown = await viewer()?.executeJavaScript(showPageCode(i)) as { first?: unknown } | undefined
+          const place = pagePlace(shown)
+          if (!place) return null
+          const from = Date.now()
+          let last = null as Buffer | null
+          let picture: Electron.NativeImage | null = null
+          let unsure = false
+          while (!picture) {
+            if (over) return null
+            await wait(PDF_LOOK_MS)
+            const look = await contents.capturePage(undefined, { stayHidden: true })
+            const { width, height } = look.getSize()
+            const scale = width / PDF_WINDOW.width
+            const bar = Math.ceil(PDF_BAR * scale)
+            // The whole window but its scroll bar is compared: pages of two sizes are cut out of it differently.
+            const pixels = look.crop({ x: 0, y: 0, width: width - bar, height }).toBitmap()
+            if (pixels.length > 0 && last?.equals(pixels)) {
+              const [x, y, w, h] = [Math.ceil(place.x * scale), Math.ceil(place.y * scale), Math.floor(place.width * scale), Math.floor(place.height * scale)]
+              const page = look.crop({ x, y, width: w, height: h })
+              // The window moved and looks as before: not drawn yet, or two pages alike. Not moved (the last pages, short): drawn already.
+              const same = before !== null && before.first !== shown?.first && before.pixels.equals(pixels)
+              const inside = look.crop({ x: x + bar, y: y + bar, width: Math.max(1, w - 2 * bar), height: Math.max(1, h - 2 * bar) }).toBitmap()
+              const plain = oneColour(inside)
+              // The viewer's ground, read beside the page (never a colour of ours): a page all of it is not drawn yet.
+              const ground = look.crop({ x: 0, y: y + Math.floor(h / 2), width: 1, height: 1 }).toBitmap()
+              const undrawn = plain && inside.subarray(0, 4).equals(ground)
+              unsure = same || plain
+              if (!undrawn && Date.now() - from >= (same ? PDF_SAME_MS : plain ? PDF_UNSURE_MS : 0)) picture = page
+            }
+            last = pixels
+          }
+          if (last) before = { pixels: last, first: shown?.first }
+          if (picture.getSize().width > PDF_PAGES_LIMITS.width) picture = picture.resize({ width: PDF_PAGES_LIMITS.width, quality: 'best' })
+          const jpeg = picture.toJPEG(88)
+          size += jpeg.length
+          if (jpeg.length === 0 || size > PDF_PAGES_LIMITS.bytes) return null
+          pages.push({ src: `data:image/jpeg;base64,${jpeg.toString('base64')}`, ...picture.getSize(), ...(unsure ? { unsure: true as const } : {}) })
+        }
+        return pages
+      })().catch(() => null)
+      const ended = new Promise<null>(resolve => {
+        timer = setTimeout(() => resolve(null), until - Date.now())
+        contents.once('render-process-gone', () => resolve(null))
+      })
+      const pages = await Promise.race([work, ended])
+      if (!pages) log.warn('[pdf-pages] the pages of a PDF could not be drawn')
+      return pages
+    } finally {
+      over = true
+      clearTimeout(timer)
+      current = null
+      if (!win.isDestroyed()) win.destroy()
+    }
+  }
+
+  let queue: Promise<unknown> = Promise.resolve()
+  return (bytes, until = Date.now() + PDF_PAGES_LIMITS.ms) => {
+    const mine = queue.then(() => draw(bytes, until)).catch(() => null)
+    queue = mine
+    return mine
   }
 }

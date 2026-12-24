@@ -511,6 +511,14 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       return inForce(repo(member.companyId).latest(place.path), declarationHash)?.seq === approval
     },
 
+    /** How this very approval (`stillApproved`'s question) was given, or null when it is no longer in force. */
+    approvalMode(member: Member, skill: string, declarationHash: string, approval: number): BrowserSkillApprovalMode | null {
+      const place = browserSkillPlaceOf(skill)
+      if (!place || !mayUse(member, place)) return null
+      const now = inForce(repo(member.companyId).latest(place.path), declarationHash)
+      return now?.seq === approval ? now.mode : null
+    },
+
     /**
      * The seal of a Skill's steps at exactly the folder version `approvedFrames` answered (`skill` its path, `files` its
      * fingerprint): what the frames run's start hands the app, which starts the operator only with steps of that very
