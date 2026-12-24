@@ -195,6 +195,8 @@ export interface RecordArrivalRow {
   actorKind: LedgerEntry['actorKind']
   /** The plugin screen it came through (the bridge), or null (the core's screens, an AI, a run, the server). */
   via: { plugin: string; version: string } | null
+  /** An AI's row the member asked for (`LedgerEntry.askedBy`), else null. */
+  askedBy: string | null
 }
 
 /** The columns read access is decided from. */

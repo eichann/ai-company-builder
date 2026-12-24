@@ -9,7 +9,7 @@ import '../src/i18n'
 import '../src/index.css'
 import { AssistantMessageParts } from '../src/features/chat/components/MessageParts'
 import { useAppStore } from '../src/stores/appStore'
-import { SHOW_EXAMPLE_PART_TYPE, type ShowExampleCardRef } from '../shared/browser-show/example-card'
+import { SHOW_EXAMPLE_PART_TYPE, SHOW_EXAMPLE_WORDS, type ShowExampleCardRef } from '../shared/browser-show/example-card'
 import type { BrowserRecordingView } from '../shared/browser-recorder'
 import { installElectronAPI } from './ui/fixtures/electron-api'
 
@@ -38,7 +38,9 @@ installElectronAPI({
     // `?window=closed`: the recording ended with the site's window (the member closed it).
     if (call.kind === 'get' && view.state === 'recording' && new URLSearchParams(location.search).get('window') === 'closed') view = { state: 'none', message: null, notes: [] }
     report(`${companyId} ${conversationId} ${JSON.stringify(call)}`)
-    if (call.kind === 'start') view = { state: 'recording', host: new URLSearchParams(location.search).get('other') ?? HOST, lines: 0, notes: [] }
+    // `?elsewhere=1`: another card's recording is under way, as main tells this one.
+    if (call.kind === 'get' && new URLSearchParams(location.search).get('elsewhere')) return { ok: true, view: { state: 'none', message: SHOW_EXAMPLE_WORDS.elsewhere, notes: [] } }
+    if (call.kind === 'start') view = { state: 'recording', host: HOST, lines: 0, notes: [] }
     if (call.kind === 'stop') view = review([1, 2])
     if (call.kind === 'edit') view = review([1])
     if (call.kind === 'send') view = { state: 'none', message: null, notes: [] }

@@ -43,7 +43,16 @@ export interface RecordViewSummary {
   finished?: true
   /** A meeting's own 「議事録を確認する」: linked to it, but not something its reading made. */
   minutesReview?: true
+  /** On a card's link: a message the member reading it is to check and send themselves (`waitsToBeSent`). */
+  toSend?: true
 }
+
+/**
+ * A message prepared for `me`, not sent yet: only the person it was made for sends it. It is no `work` (never in あなたの番),
+ * so whoever shows 「what waits for the member's press」 asks this too.
+ */
+export const waitsToBeSent = (r: Pick<RecordSummary, 'type' | 'state' | 'fields'>, me: string | null): boolean =>
+  me !== null && r.type === 'outbound_message' && r.state === 'draft' && r.fields.assignee === me
 
 /**
  * The server read only as far as its scan budget (`more` on a query or 探す, records.md "No leaks"): what is shown may

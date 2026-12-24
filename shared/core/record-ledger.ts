@@ -144,7 +144,9 @@ export interface LedgerEntry {
    * 「AI が（本人の頼みで）」 (records.md "The AI at the member's request", owner decision 2026-11-26): the
    * member who asked their own AI, in a conversation they were in, to run this action (an AI entry only;
    * equal to `actorId` today). Set by the server when it allowed the action — never from a body; the
-   * conversation is `conversationId`. Informational afterwards: nothing decides on it. Absent otherwise.
+   * conversation is `conversationId`. Also the AI's move the server makes right after the member's own press (a meeting
+   * they linked), with no conversation. It authorizes nothing afterwards (it only lets the turn it leads to start
+   * without waiting for the automatic ones: `pressedBy`). Absent otherwise.
    */
   askedBy?: string | null
 }

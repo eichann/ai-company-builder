@@ -68,6 +68,15 @@ const PAGES: Record<string, string> = {
   'three.html': page('<p>1</p><p style="break-before: page">2</p><p style="break-before: page">3</p>'),
 }
 
+let slowMedia = false
+app.on('web-contents-created', (_event, contents) => {
+  const send = contents.debugger.sendCommand.bind(contents.debugger)
+  contents.debugger.sendCommand = async (method, ...rest) => {
+    if (slowMedia && method === 'Emulation.setEmulatedMedia') await new Promise(resolve => setTimeout(resolve, 1000))
+    return send(method, ...rest)
+  }
+})
+
 async function run() {
   const root = path.join(dir, 'company')
   const folder = path.join(root, '営業')
@@ -93,6 +102,10 @@ async function run() {
     // Shown by the test when the harness does not finish.
     console.log(name, (result[name] as { ok: boolean; why?: string }).why ?? 'ok', Date.now() - from)
   }
+  // The order to lay out for the paper reaching the page late, as on a busy computer.
+  slowMedia = true
+  result.slowMedia = await print('print-media.html')
+  slowMedia = false
   // Two at a time: each has its own window, grant and report.
   const [first, second] = await Promise.all([print('missing-image.html'), print('a4.html')])
   result.together = [first, second]

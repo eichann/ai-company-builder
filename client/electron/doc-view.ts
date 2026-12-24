@@ -319,8 +319,10 @@ export function createDocViewShell(options: DocViewShellOptions): DocViewPort & 
         missedReporters.set(token, () => { missed++ })
         const work = (async (): Promise<DocPrintOutcome> => {
           // As printed from the start: what only the print shows (its pictures, its layout) loads and settles too.
-          // Not awaited: it is answered only once a page is there.
-          contents.debugger.sendCommand('Emulation.setEmulatedMedia', { media: 'print' }).catch(() => {})
+          // It is answered only once a page is there, so an empty one first: sent without waiting, a busy computer runs the
+          // document's first scripts before it. Kept for every page after. Refused: no PDF rather than one laid out for the screen.
+          await contents.loadURL('about:blank')
+          await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { media: 'print' })
           await contents.loadURL(url)
           const settled = await contents.executeJavaScriptInIsolatedWorld(PRINT_WORLD, [{ code: SETTLE_CODE }]) as { broken: number; hiddenSlides: number }
           // A4 with the default margins unless the page's own @page says otherwise.

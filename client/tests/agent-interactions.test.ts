@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AgentInteractions } from '../electron/agent-interactions'
+import { createToolApprovals } from '../electron/features/agent-interactions/ipc'
 import { describePermissions, readQuestions } from '../electron/agents/codex-interactions'
 import type { AgentInteractionRequest } from '../shared/agent-interaction'
 const questions = readQuestions([{ id: 'format', header: '形式', question: '保存形式は？', options: [{ label: 'Markdown', description: '編集可能' }], isOther: true, isSecret: false }])
@@ -56,4 +57,23 @@ test("a run's screen answers a conversation's one open choice prompt as its card
   assert.equal(interactions.answerChoices('conv-1', [{ selected: ['B'] }]), true)
   assert.deepEqual(await asked, { choices: [{ selected: ['B'] }] })
   assert.equal(interactions.answerChoices('conv-1', [{ selected: ['A'] }]), false, 'answered already')
+})
+
+test('where nobody watches, a command that deletes is refused at once and no banner is shown; every other question is still the person\'s', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const shown: string[] = []
+  const approvals = createToolApprovals(r => { shown.push(r.toolUseId) }, id => id === 'alone')
+  assert.deepEqual(await approvals.request('Bash', { command: 'rm -f old.html' }, 'u1', 'alone'), { approved: false })
+  assert.deepEqual(await approvals.request('Bash', { command: ['bash', '-lc', 'rm old.html'] }, 'u2', 'alone'), { approved: false })
+  assert.deepEqual(shown, [])
+  // Asked as ever: watched, a private folder's question, another tool, a command that is not one of those.
+  const asked = [
+    approvals.request('Bash', { command: 'rm -f old.html' }, 'u3', 'watched'),
+    approvals.request('Bash', { command: 'rm -f old.html' }, 'u4', 'alone', '限られた人だけのフォルダを読みますか？'),
+    approvals.request('Write', { file_path: 'a.md' }, 'u5', 'alone'),
+    approvals.request('Bash', { command: 'ls' }, 'u6', 'alone'),
+  ]
+  assert.deepEqual(shown, ['u3', 'u4', 'u5', 'u6'])
+  for (const id of shown) approvals.respond(id, true)
+  assert.deepEqual(await Promise.all(asked), asked.map(() => ({ approved: true })))
 })

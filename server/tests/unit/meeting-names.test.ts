@@ -1,6 +1,6 @@
 // A meeting's title says a company's or a まとまり's name only as a whole name: the guess 「『…』の会議ですか？」 rests on it.
 import { describe, expect, it } from 'vitest'
-import { companiesNamed, namesBundle } from '../../src/services/meeting-names'
+import { companiesNamed, companiesWritten, namesBundle } from '../../src/services/meeting-names'
 
 const named = (title: string, ...companies: string[]) => [...companiesNamed(companies)(title)]
 
@@ -21,5 +21,13 @@ describe('a name in a meeting\'s title', () => {
     expect(namesBundle('A社 研修導入 定例', 'A社 研修導入')).toBe(true)
     expect(namesBundle('研修導入', 'A社様 研修導入（2期）')).toBe(true)
     expect(namesBundle('NTTデータ 定例', 'NTT')).toBe(false)
+  })
+  it('a company written with its form is read from the title, up to its honorific; one without a form is not guessed', () => {
+    for (const title of ['架空テクノ株式会社 2回目', '株式会社架空テクノ様 ご相談', '【架空テクノ（株）】打合せ', '第2回 株式会社 架空テクノ 会議']) expect(companiesWritten(title), title).toEqual(['架空テクノ'])
+    for (const title of ['架空テクノ 2回目', '株式会社設立のご相談', '定例']) expect(companiesWritten(title), title).not.toContain('架空テクノ')
+    expect(companiesWritten('架空テクノ 2回目')).toEqual([])
+    // Never cut to a shorter company's name.
+    expect(companiesWritten('株式会社架空の森様 打ち合わせ')).toEqual(['架空の森'])
+    expect(companiesWritten('株式会社架空テクノ研修所との会議')).not.toContain('架空テクノ')
   })
 })

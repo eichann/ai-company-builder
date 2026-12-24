@@ -24,7 +24,7 @@ import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import type { NoticesState } from '../shared/notifications-app'
 import { DEFAULT_FEATURES } from '../../shared/core/features'
 import { recordDetailOf } from '../shared/record-details'
-import { summaryView, type RecordCardLink } from '../shared/record-views'
+import { summaryView, waitsToBeSent, type RecordCardLink } from '../shared/record-views'
 import type { TaskListItem } from '../shared/tasks'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
 
@@ -52,13 +52,14 @@ const draft = (): OutboundMailView => ({
   bodyDeleted: false, linkCount: 0, meetingId: MEETING, bundleId: null, sentAt: mail === 'sent' ? '2026-12-22T07:00:00Z' : null, providerMessageId: null,
   lastChangedBy: 'ai', updatedAt: '2026-12-22T06:30:00Z', awaitReply: { expected: false, defaultUntil: '2099-01-07', chosenUntil: null },
 })
-const mailRecord = () => rec(MAIL, 'outbound_message', '本日のお打ち合わせのお礼', mail ?? 'draft')
+const mailRecord = () => rec(MAIL, 'outbound_message', '本日のお打ち合わせのお礼', mail ?? 'draft', { assignee: 'u-abe' })
 const log: string[] = []
 const say = (line: string) => { log.push(line); document.getElementById('log')!.textContent = log.join('\n') }
 const notices = emitter<{ companyId: string }>()
 const waiting = (): NoticesState => ({
   available: true, notices: { available: true, unread: 0, items: [] },
-  myTurn: { total: mail === 'draft' ? 1 : 0, items: mail === 'draft' ? [{ id: MAIL, type: 'outbound_message', title: '本日のお打ち合わせのお礼', state: 'draft', due: null }] : [] },
+  // As the server answers: a message is no `work`, so a prepared mail is never in あなたの番 (trial 12/24).
+  myTurn: { total: 0, items: [] },
 })
 const row: TaskListItem = {
   id: MEETING, type: 'meeting', typeLabel: '会議', title: 'E社 打ち合わせ', turn: 'mine', state: 'read', stateLabel: null, version: 3, due: null, tags: [], personal: false, own: false,
@@ -90,7 +91,7 @@ installElectronAPI({
     if (id !== MEETING) return { success: false, offline: false, error: '見られません' }
     const links: RecordCardLink[] = [
       ...(linked ? [{ label: 'まとまり', bundle: true as const, record: summaryView(rec(DEAL.id, 'deal', DEAL.title, 'open'), undefined) }] : []),
-      ...(mail && params.get('prepared') !== 'unlinked' && (linked || params.get('slowcard') !== '1') ? [{ label: '会議', record: summaryView(mailRecord(), defs.get('outbound_message')) }] : []),
+      ...(mail && params.get('prepared') !== 'unlinked' && (linked || params.get('slowcard') !== '1') ? [{ label: '会議', record: { ...summaryView(mailRecord(), defs.get('outbound_message')), ...(waitsToBeSent(mailRecord(), 'u-abe') ? { toSend: true as const } : {}) } }] : []),
     ]
     return { success: true, card: { record: summaryView(meeting, defs.get('meeting')), version: 3, detail: recordDetailOf(meeting, { 'u-abe': '阿部', 'u-suzuki': '鈴木' }, 'u-abe') ?? undefined,
       fields: [], links, history: [], viewers: { kind: 'people' as const, text: '2人が見られます', count: 2 } } }
