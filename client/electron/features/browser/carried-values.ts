@@ -1,9 +1,9 @@
 // The values read off sites, held for the consultation that read them until it uses them (shared/browser-carried.ts): main's
 // memory only, by member × company × consultation, for two hours — then deleted, not only refused. Numbers start at the app's start in milliseconds (far more than are ever read) and go up for every
 // consultation alike, so one still written in an old chat never names another value, a restart or a sign-out included; without a consultation nothing is held or found.
-import { carriedText, withCarriedValues, type CarriedValue } from '../../../shared/browser-carried'
+import { CARRIED_WORDS, carriedText, carriedWordsForAi, withCarriedValues, type CarriedValue } from '../../../shared/browser-carried'
 import type { Pointed } from '../../../shared/browser-point'
-import type { BrowserWorkInput } from './work'
+import type { BrowserWorkDeps, BrowserWorkInput } from './work'
 
 export const CARRIED_LIMITS = Object.freeze({ ms: 2 * 60 * 60_000, perConversation: 200, conversations: 100 })
 /** How often what is over is looked for: by the clock, so a PC that slept through it deletes on waking. */
@@ -75,3 +75,7 @@ export const workWithCarried = (work: (input: BrowserWorkInput) => Promise<{ wor
     const r = withCarriedValues(input, n => carried.find(scope, n))
     return 'refused' in r ? { words: r.refused } : work({ ...input, values: r.values })
   }
+
+/** The numbers a site answered to a write, kept like any value read there; their source is the app's word, never the answer's text. */
+export const receiptsCarried = (carried: CarriedValues): NonNullable<BrowserWorkDeps['carryReceipts']> => (scope, site, receipts) =>
+  carriedWordsForAi(carried.keep(scope, site, receipts.map(r => r.label), receipts.map(r => ({ value: { kind: 'code', value: r.value }, line: CARRIED_WORDS.answered }))))

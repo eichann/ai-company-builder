@@ -13,7 +13,7 @@ export interface CarriedFrom {
   site: string
   /** When it was read (ISO). */
   at: string
-  /** The page's own line it was read from. */
+  /** What it was read from: the page's own line, or the app's word for the site's answer to a write (`CARRIED_WORDS.answered`). */
   line: string
 }
 export interface CarriedValue { number: number; label: string; kind: 'number' | 'date' | 'code'; text: string; from: CarriedFrom }
@@ -36,15 +36,17 @@ const REF_RE = /^<<読んだ値(\d{1,15})>>$/
 const looksLikeRef = (text: string) => /<<読んだ値/.test(text.normalize('NFKC').replace(/\s+/g, ''))
 
 export const CARRIED_WORDS = {
-  intro: '次の値だけは、アプリが画面の文字から読みました。別のサイトに入れるときは、browser_work の values の value に <<読んだ値N>> とだけ書いてください（アプリが元の値に置き換え、どこで読んだかを送る前のカードに出します）。値を自分で書き写さないでください。',
-  code: '番号（あなたには見せていません）',
+  intro: '次の値だけは、アプリがサイトから読みました。別のサイトに入れるときは、browser_work の values の value に <<読んだ値N>> とだけ書いてください（アプリが元の値に置き換え、どこで読んだかを送る前のカードに出します）。値を自分で書き写さないでください。',
+  code: '番号（ここには書いていません）',
   misplaced: '<<読んだ値N>> は、browser_work の values の value に、それだけを書いてください（ほかの文字と混ぜない・task や said や items や label には書かない）。サイトには何も書いていません。直して、もう一度呼んでください。',
   gone: (n: number) => `読んだ値${n} は、もう使えません（この相談で読んだ値ではないか、読んでから時間がたっています）。サイトには何も書いていません。元のサイトをもう一度読んでから、新しい番号で頼み直してください。`,
   /** A Skill that writes with no card to look at first, given a carried value: what the person can do next. */
   noCard: 'この手順は、送る前のカードを出さずに書く設定なので、サイトで読んだ値を入れる前に止めました。サイトには何も書いていません。続けるには、skill を入れずに同じ作業を頼み直してください。係の AI が下見をして、ユーザーがカードで値を確かめて［任せる］を押すと書きます。そうしてよいか、ユーザーに聞いてください。',
   /** The write card. */
-  cardHeading: 'サイトで読んだ値（送る前に、元の画面の行と合っているか見てください）',
-  cardFrom: (from: CarriedFrom, when: string) => `${from.site} で ${when} に読んだ値（画面の行：「${from.line}」）`,
+  cardHeading: 'サイトで読んだ値（送る前に、元の文と合っているか見てください）',
+  cardFrom: (from: CarriedFrom, when: string) => `${from.site} で ${when} に読んだ値（元の文：「${from.line}」）`,
+  /** In place of a line, for a number the site answered to a write: its answer is no line of a page anyone saw. */
+  answered: '送った時に、サイトが答えた番号',
 } as const
 
 /** What the consultation AI is told of the values just read; '' for none. */

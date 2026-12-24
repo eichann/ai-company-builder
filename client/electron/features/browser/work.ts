@@ -25,7 +25,7 @@ import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, parseWorkAnswer,
   readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workFrameOf, workMaterial, workPersonButtons, workPlanSentences, workPreviewStoppedCard, workResultCard, workReceipts, workStopNext, draftCanMend,
   workCardButtons, type WorkCardButtons, workWordsForAi, workWriteLine, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen,
-  type AfterReadResult, type WorkAnswer, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkStopReason,
+  type AfterReadResult, type WorkAnswer, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkReceipt, type WorkStopReason,
 } from '../../../shared/browser-frame-writes'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
 import { browserSkillRef, parseBrowserSkillDeclaration } from '../../../../shared/core/browser-skill'
@@ -120,6 +120,8 @@ export interface BrowserWorkDeps {
    * folder. Absent: a request naming files is refused before anything opens.
    */
   attachments?(companyId: string, companyRoot: string | null): RunAttachments
+  /** Keeps the numbers a site answered to this run's writes for the consultation's next write task; what the AI hears of them. Absent: not kept. */
+  carryReceipts?(scope: { userId: string; companyId: string; conversationId: string | null }, site: string, receipts: readonly WorkReceipt[]): string
 }
 
 export interface BrowserWorkInput {
@@ -1232,7 +1234,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // The server's own time for the answer (and whatever it already knows of that write) drives the card's buttons.
       if (e.inDoubt) await syncDoubt(e)
       const unread = answer && answer.do !== 'plan' ? answer.unread : []
-      return said(worked.kind === 'refused' ? worked.words : workWordsForAi(end, input.items, unread, unreadAddresses, e.next?.kind === 'decide' ? true : e.next?.kind === 'login' && e.next.resume ? 'login' : false, receipts, workCardButtons(viewOf(e))))
+      if (worked.kind === 'refused') return said(worked.words)
+      const words = workWordsForAi(end, input.items, unread, unreadAddresses, e.next?.kind === 'decide' ? true : e.next?.kind === 'login' && e.next.resume ? 'login' : false, receipts, workCardButtons(viewOf(e)))
+      // The numbers the site answered go on to the consultation's next site like any value read there.
+      const carried = receipts.length > 0 && deps.userId() === userId ? deps.carryReceipts?.({ userId, companyId, conversationId: input.conversationId }, host, receipts) : ''
+      return said([words, carried].filter(Boolean).join('\n'))
     } finally {
       clearInterval(watchStop)
       input.signal.removeEventListener('abort', onTurn)
