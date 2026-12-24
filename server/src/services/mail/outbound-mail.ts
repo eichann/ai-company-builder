@@ -1549,7 +1549,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if ('ok' in checked) return checked
     const basis = draftBasisFor(member, actor, [now.taskId, now.bundleId], wordsOf(body), body.basis, null)
     if (!basis.ok) return basis
-    return insertChatDraft(member, actor, now, from, CHAT_START_WORDS.title(to.name ?? email), checked.canonical, {}, basis.value)
+    return insertChatDraft(member, actor, now, from, CHAT_START_WORDS.title(to.name), checked.canonical, {}, basis.value)
   }
 
   /** A Slack reply's draft: no recipients, no subject; the thread fixed with it. */

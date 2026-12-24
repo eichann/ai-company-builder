@@ -1757,7 +1757,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
   /** What the contacts' `still` answers (the right they were read with, asked again after the last await). */
   const contactsRight = { now: true }
   /** The sender's role and the company's other members as `roleOf` / `members` answer them now (follow-up round 3). */
-  const world = { role: 'member' as string | null, tanaka: true, person: 'U0TANAKA' as string | null, afterSend: null as (() => void) | null }
+  const world = { role: 'member' as string | null, tanaka: true, person: 'U0TANAKA' as string | null, afterSend: null as (() => void) | null, tanakaName: NAMES['m-tanaka'] as string | null }
   /** The service's clock: the real one unless a test sets `at` (the daily send limit's days). */
   const clockAt = { ms: null as number | null }
   const clock = { nowMs: () => clockAt.ms ?? Date.now(), now: () => new Date(clockAt.ms ?? Date.now()).toISOString() }
@@ -1785,7 +1785,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       digest: text => createHash('sha256').update(text).digest('hex'),
       members: () => [
         { userId: 'm-sato', email: EMAILS['m-sato'], name: NAMES['m-sato'] },
-        ...(world.tanaka ? [{ userId: 'm-tanaka', email: EMAILS['m-tanaka'], name: NAMES['m-tanaka'] }] : []),
+        ...(world.tanaka ? [{ userId: 'm-tanaka', email: EMAILS['m-tanaka'], name: world.tanakaName }] : []),
       ],
       meetingAttendees: async () => null,
       bundleContacts: stopBefore('contacts', async () => ({ ok: true, contacts: CONTACTS, still: () => contactsRight.now })),
@@ -2407,6 +2407,15 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
       const kept = JSON.parse(sqliteCompanyData(db).forCompany(CO).records.states([d.id])[0].fields)
       expect(kept.slack_thread).toBe(`D0TANAKA:${kept.provider_message_id}`)
+    })
+
+    it('題名は本文とアドレスが消えた後も残るので、名前の無い相手でもアドレスを入れない', async () => {
+      const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+      const titleOf = async () => sqliteCompanyData(db).forCompany(CO).records.find((await startDraft('題名を確かめる1通')).id)?.title
+      expect(await titleOf()).toBe('田中への Slack')
+      try {
+        for (const name of [null, ' ']) { world.tanakaName = name; expect(await titleOf()).toBe('メンバーへの Slack') }
+      } finally { world.tanakaName = NAMES['m-tanaka'] }
     })
 
     it('相手を表示できない古いアプリの押しでは送らない：the press names whom it was shown', async () => {
