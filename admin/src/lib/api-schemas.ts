@@ -27,6 +27,7 @@ import type { AgentBrowserView } from '../../../shared/types/agent-browser'
 import type { BrowserDeviceView, BrowserDevicesList } from '../../../shared/types/browser-devices'
 import type { BrowserSiteGrantsView } from '../../../shared/types/browser-site-grants'
 import type { BrowserRecordingDetail, BrowserRecordingsList } from '../../../shared/types/browser-recordings'
+import type { BrowserRunsList } from '../../../shared/types/browser-runs'
 import type { BrowserSkillStepsView, BrowserSkillView, BrowserSkillsView } from '../../../shared/types/browser-skills'
 import type { BrowserSkillRequestView, BrowserSkillRequestsView } from '../../../shared/types/browser-skill-requests'
 import type { BrowserBlockedHostsView } from '../../../shared/types/browser-blocked-hosts'
@@ -392,6 +393,8 @@ export const agentBrowserSchema = topLevel<AgentBrowserView>({
 })
 // 「ブラウザ操作に使う PC」 (shared/types/browser-devices.ts) and 「使える人」 (shared/types/browser-lines.ts)
 export const browserDevicesSchema = topLevel<BrowserDevicesList>({ items: list, more: bool, history: list })
+// 「だれがどのサイトを使ったか」 (shared/types/browser-runs.ts)
+export const browserRunsSchema = topLevel<BrowserRunsList>({ runs: list, more: bool, unanswered: list, people: list, hosts: list })
 // 「ブラウザ操作の記録」 (shared/types/browser-recordings.ts)
 export const browserRecordingsSchema = topLevel<BrowserRecordingsList>({ items: list, more: bool })
 export const browserRecordingSchema = topLevel<BrowserRecordingDetail>({

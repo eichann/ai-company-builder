@@ -86,11 +86,23 @@ export function sqliteBrowserRunRepository(conn: Database.Database, companyId: s
         .all(companyId, ...runIds) as Array<{ run_id: string; after_step: number; frame: number | null; method: BrowserRunWriteStep['method']; page: string; outcome: BrowserRunWriteStep['outcome'] }>)
         .map(r => ({ runId: r.run_id, after: r.after_step, frame: r.frame, method: r.method, page: r.page, outcome: r.outcome }))
     },
-    list(limit, userId) {
-      const rows = userId === undefined
-        ? conn.prepare(`SELECT ${COLUMNS} FROM browser_runs WHERE company_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ?`).all(companyId, limit)
-        : conn.prepare(`SELECT ${COLUMNS} FROM browser_runs WHERE company_id = ? AND user_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ?`).all(companyId, userId, limit)
-      return (rows as DbRow[]).map(toRow)
+    list(limit, { userId, host, from, to }) {
+      return (conn.prepare(`SELECT ${COLUMNS} FROM browser_runs WHERE company_id = @companyId
+          AND (@userId IS NULL OR user_id = @userId) AND (@host IS NULL OR host = @host)
+          AND (@from IS NULL OR started_at >= @from) AND (@to IS NULL OR started_at < @to)
+        ORDER BY started_at DESC, rowid DESC LIMIT @limit`)
+        .all({ companyId, limit, userId: userId ?? null, host: host ?? null, from: from ?? null, to: to ?? null }) as DbRow[]).map(toRow)
+    },
+    ofFrameRuns(frameRunIds) {
+      if (frameRunIds.length === 0) return []
+      const marks = frameRunIds.map(() => '?').join(', ')
+      return (conn.prepare(`SELECT ${COLUMNS} FROM browser_runs WHERE company_id = ? AND frame_run_id IN (${marks}) ORDER BY started_at, rowid`)
+        .all(companyId, ...frameRunIds) as DbRow[]).map(toRow)
+    },
+    named(userId) {
+      const distinct = (column: 'user_id' | 'host') => (conn.prepare(`SELECT DISTINCT ${column} AS v FROM browser_runs WHERE company_id = ? AND (? IS NULL OR user_id = ?) ORDER BY v`)
+        .all(companyId, userId ?? null, userId ?? null) as Array<{ v: string }>).map(r => r.v)
+      return { userIds: distinct('user_id'), hosts: distinct('host') }
     },
   }
 }

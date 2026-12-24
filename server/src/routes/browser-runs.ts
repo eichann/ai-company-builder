@@ -9,7 +9,8 @@
  *   POST /browser-runs/:runId/finish       { outcome, reason?, steps }: the run's log (no value), the lock released
  *   POST /browser-runs/:runId/login-wait   no body: the member has not come back to this run's sign-in; they alone are told, once
  *                                          (services/browser-runs.ts `loginWaits`)
- *   GET  /browser-runs                     the member's own runs; owner / admin: everyone's
+ *   GET  /browser-runs ?user=&host=&from=&to=  the member's own runs; owner / admin: everyone's, narrowed; those with a send
+ *                                          nobody knows the end of, apart and whatever their age
  */
 import { Hono } from 'hono'
 import { BROWSER_DEVICE_HEADER } from '../../shared/core/browser-device'
@@ -41,7 +42,7 @@ browserRunsRoute.post('/browser-runs/:runId/login-wait', companyMember, (c) => {
 })
 
 browserRunsRoute.get('/browser-runs', companyMember, (c) => {
-  const r = browserRuns.list(c.var.member)
+  const r = browserRuns.list(c.var.member, c.req.query())
   if (!r.ok) return refusal(c, r)
   c.header('Cache-Control', 'no-store')
   return c.json({ success: true, data: r.value })

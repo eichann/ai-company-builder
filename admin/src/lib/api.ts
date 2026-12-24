@@ -35,6 +35,7 @@ import {
   browserBlockedHostsSchema,
   browserRecordingSchema,
   browserRecordingsSchema,
+  browserRunsSchema,
   agentStopSchema,
   recordSettingsSchema,
   secondOpinionSchema,
@@ -1010,6 +1011,16 @@ export const browserPcsApi = {
   /** 止める: final (the member registers again to use the PC again). */
   revoke: (companyId: string, deviceId: string) =>
     getData(`/api/companies/${enc(companyId)}/browser-devices/${enc(deviceId)}/revoke`, browserDeviceSchema, { method: 'POST' }),
+}
+
+export type { BrowserRunSend, BrowserRunsList, BrowserRunView } from '../../../shared/types/browser-runs'
+
+/** 「だれがどのサイトを使ったか」: the AI's runs in the members' browsers (owner/admin see everyone's; read only). */
+export const browserRunsApi = {
+  list: (companyId: string, query: { user?: string; host?: string; from?: string; to?: string } = {}) => {
+    const search = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined)).toString()
+    return getData(`/api/companies/${enc(companyId)}/browser-runs${search ? `?${search}` : ''}`, browserRunsSchema)
+  },
 }
 
 export type { BrowserRecordingDetail, BrowserRecordingSummary, BrowserRecordingsList } from '../../../shared/types/browser-recordings'

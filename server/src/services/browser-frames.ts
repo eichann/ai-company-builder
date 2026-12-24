@@ -78,6 +78,7 @@ import {
 import type {
   BrowserFrameConfirmAnswer, BrowserFrameDoubt, BrowserFramePermit, BrowserFramePressed, BrowserFramePressRegistered, BrowserFrameReportAnswer, BrowserFrameRunStart, BrowserFrameRunView, BrowserFrameWriteResult,
 } from '../../shared/types/browser-frames'
+import type { BrowserRunSend } from '../../shared/types/browser-runs'
 import type { TokenDigest } from '../ports/key-broker'
 import { BROWSER_REQUEST_MAX_PAGES } from '../../shared/core/browser-request'
 import { createBrowserRequests } from './browser-requests'
@@ -363,6 +364,16 @@ const readinessSkillFact = (code: unknown): Exclude<BrowserReadinessFacts['skill
       : code === 'BROWSER_SKILL_BAD_DECLARATION' ? 'unreadable'
         : code === 'BROWSER_SKILL_NOT_APPROVED' ? 'not-approved'
           : 'not-found'
+
+/** What a frames run sent, as `sendsOf` answers it; `at`: when the server permitted it. */
+export interface BrowserFrameRunSends {
+  skill: string | null
+  approvedAt: string | null
+  sends: Array<BrowserRunSend & { at: string }>
+}
+const SEND_OUTCOME: Readonly<Record<FrameWriteRow['state'], BrowserRunSend['outcome']>> = {
+  permitted: 'sending', done: 'done', verified: 'done', not_sent: 'not-sent', unknown: 'unknown', refused: 'site-refused',
+}
 
 export function createBrowserFrameService(deps: BrowserFrameDeps) {
   const { companyData, transactions, clock, monotonic, ids, tokenDigest } = deps
@@ -778,6 +789,33 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       if (still) return { runId: still.id, userId: still.userId, source: still.source, ...(r.draftRun(still.id) ? { draft: true as const } : {}), state: still.state, endsAt: endsAt(companyId, still) }
       for (const ended of r.runsInFlightOn(host)) settle(companyId, ended, now)
       return r.runsInFlightOn(host).length > 0 ? 'busy' : null
+    },
+
+    /**
+     * What these runs sent, for the list of who used which site (services/browser-runs.ts `list`; it decides who may read
+     * it): each settled first, as on every touch, so a send silent past its time is said to be unknown. Never a value,
+     * a path or a draft's name. A run not of this company is not in the answer.
+     */
+    sendsOf(companyId: string, runIds: readonly string[]): Map<string, BrowserFrameRunSends> {
+      return transactions.run(() => {
+        const now = clock.nowMs()
+        const r = repo(companyId)
+        const found = runIds.map(id => r.run(id)).filter((run): run is FrameRunRow => run !== null).map(run => settle(companyId, run, now))
+        const doubts = new Set(r.writesInDoubt().map(d => `${d.runId}:${d.seq}`))
+        return new Map(found.map((run) => {
+          const answers = new Map(r.confirms(run.id).map(c => [c.seq, c.answer]))
+          const sends = r.writes(run.id).map(w => ({
+            at: w.permittedAt, outcome: SEND_OUTCOME[w.state], answer: answers.get(w.seq) ?? null,
+            inDoubt: w.state !== 'permitted' && doubts.has(`${run.id}:${w.seq}`),
+          }))
+          return [run.id, { skill: run.skill, approvedAt: run.approvedAt, sends }]
+        }))
+      })
+    },
+
+    /** The runs with a send that may be in doubt (one still on its way too: `sendsOf` says which). */
+    runsInDoubt(companyId: string): string[] {
+      return [...new Set(repo(companyId).writesInDoubt().map(d => d.runId))]
     },
 
     /**
