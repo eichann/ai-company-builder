@@ -14,7 +14,8 @@ import { inflateSync } from 'node:zlib'
 
 /** One page as a JPEG `data:` address, and its size in pixels. `unsure`: one colour, or the same as the page before: really so, or not drawn in time. */
 export interface PdfPagePicture { src: string; width: number; height: number; unsure?: true }
-export type PagesOfPdf = (bytes: Uint8Array) => Promise<PdfPagePicture[] | null>
+/** `until` (epoch ms): when the asker stops waiting (else `PDF_PAGES_LIMITS.ms` from now). */
+export type PagesOfPdf = (bytes: Uint8Array, until?: number) => Promise<PdfPagePicture[] | null>
 
 /** One packed part of a PDF is unpacked at most to this. */
 const PACKED_MAX = 32 * 1024 * 1024
@@ -25,15 +26,21 @@ const PACKED_MAX = 32 * 1024 * 1024
  * and in its packed objects (`/ObjStm`); packed another way, damaged or locked is not known.
  */
 export function mayActByItself(bytes: Uint8Array): boolean {
-  const names = (text: string) => /\/Named/.test(text.replace(/#([0-9a-f]{2})/gi, (_all, hex: string) => String.fromCharCode(parseInt(hex, 16))))
+  const plain = (text: string) => text.replace(/#([0-9a-f]{2})/gi, (_all, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+  const names = (text: string) => plain(text).includes('/Named')
   const text = Buffer.from(bytes).toString('latin1')
   if (names(text)) return true
+  const parts = [...text.matchAll(/\/ObjStm/g)]
+  if (parts.length !== plain(text).split('/ObjStm').length - 1) return true
   try {
-    for (const packed of text.matchAll(/\/ObjStm/g)) {
+    for (const packed of parts) {
       const head = /stream\r?\n/g
       head.lastIndex = packed.index
       const from = head.exec(text) ? head.lastIndex : -1
       const to = text.indexOf('endstream', from)
+      // Packed once, the usual way: what is unpacked here is then what the viewer reads.
+      const said = plain(text.slice(text.lastIndexOf('obj', packed.index), from))
+      if ((said.match(/\/(?:\w+Decode|Fl|LZW|A85|AHx|RL|Crypt)\b/g) ?? []).join() !== '/FlateDecode' || /\/(?:DecodeParms|DP|F)\b/.test(said)) return true
       if (from < 0 || to < 0 || names(inflateSync(bytes.subarray(from, to), { maxOutputLength: PACKED_MAX }).toString('latin1'))) return true
     }
     return false
@@ -41,7 +48,7 @@ export function mayActByItself(bytes: Uint8Array): boolean {
 }
 export const PDF_PAGES_LIMITS = {
   pages: 20,
-  /** From being asked to the last page, the wait for another PDF included. */
+  /** From being asked to the last page: fetching the file and the wait for another PDF included. */
   ms: 25_000,
   /** A picture is at most this wide (the card is about half of it: sharp on a Retina screen). */
   width: 1400,

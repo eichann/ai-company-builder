@@ -34,7 +34,7 @@ import type { MailRecipientsView, MailRecipientView, OutboundMailView } from '..
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { DesktopShell } from '../ports'
 import type { PdfOfPage } from '../../records/mail-attachments'
-import type { PagesOfPdf } from '../doc-frames/pdf-pages'
+import { PDF_PAGES_LIMITS, type PagesOfPdf } from '../doc-frames/pdf-pages'
 import type { DraftFiles, MadePdfs } from './made-pdfs'
 import { withRecordPdfsNow } from './record-pdfs'
 import { safeLog, logCode, type SafeLog, logAnswerCode } from '../../app-log'
@@ -82,7 +82,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
    * (the server gives them to the draft's author alone), and only when they are a PDF whose sha256 is the one asked for —
    * the one the draft lists and the send carries. The bytes stay in main.
    */
-  async function readAttachment(companyId: string, messageId: string, sha256: string): Promise<{ success: true; bytes: Uint8Array; name: string } | Extract<MailAttachmentOpenResult, { success: false }>> {
+  async function readAttachment(companyId: string, messageId: string, sha256: string, timeoutMs = deps.timeoutMs ?? 60_000): Promise<{ success: true; bytes: Uint8Array; name: string } | Extract<MailAttachmentOpenResult, { success: false }>> {
     if (!COMPANY.test(companyId) || !MESSAGE_ID_RE.test(messageId) || !isAttachmentId(sha256)) return refused
     const base = deps.baseUrl().replace(/\/+$/, '')
     const cookies = deps.cookies()
@@ -90,7 +90,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
     let res: Response
     try {
       res = await doFetch(`${base}/api/companies/${encodeURIComponent(companyId)}/outbound/${messageId}/attachments/${sha256}`, {
-        method: 'GET', redirect: 'error', signal: AbortSignal.timeout(deps.timeoutMs ?? 60_000), headers: { Cookie: cookies.join('; ') },
+        method: 'GET', redirect: 'error', signal: AbortSignal.timeout(timeoutMs), headers: { Cookie: cookies.join('; ') },
       })
     } catch {
       log.warn('[outbound-mail] attachment: the server could not be reached')
@@ -136,8 +136,11 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
 
   /** The file's pages as pictures; `pages: null`: it is the file, and its pages cannot be shown (too long, locked, broken). */
   async function attachmentPages(companyId: string, messageId: string, sha256: string): Promise<MailAttachmentPagesResult> {
-    const file = await readAttachment(companyId, messageId, sha256)
-    return file.success ? { success: true, pages: await deps.pdfPages?.(file.bytes) ?? null } : file
+    // One time for both, as the send waits for it: a file that comes late leaves the drawing only what is left.
+    const ms = Math.min(deps.timeoutMs ?? PDF_PAGES_LIMITS.ms, PDF_PAGES_LIMITS.ms)
+    const until = Date.now() + ms
+    const file = await readAttachment(companyId, messageId, sha256, ms)
+    return file.success ? { success: true, pages: await deps.pdfPages?.(file.bytes, until) ?? null } : file
   }
 
   /** Folders of files opened more than a day ago (best effort). */

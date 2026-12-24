@@ -799,8 +799,10 @@ const PDF_WINDOW = { width: 1000, height: 1415 } as const
 const PDF_LOOK_MS = 100
 /** The viewer's scroll bar lies over the window's right edge, this wide at most: it moves before the page is drawn. */
 const PDF_BAR = 16
-/** … and one still a single colour, or still what the page before it looked like, is given this long first (not drawn yet, or really so: it is then told as `unsure`). */
+/** … and one still a single colour is given this long first (not drawn yet, or really so: it is then told as `unsure`) … */
 const PDF_UNSURE_MS = 1500
+/** … one still what the page before it looked like, this long. One still the viewer's own ground is never taken: it is not drawn. */
+const PDF_SAME_MS = 6000
 
 /**
  * The pages of a PDF as pictures (features/doc-frames/pdf-pages.ts): Chromium's PDF viewer in a window never shown, on a
@@ -889,8 +891,14 @@ export function createPdfPagesShell(options: Pick<DocViewShellOptions, 'refusing
               const [x, y, w, h] = [Math.ceil(place.x * scale), Math.ceil(place.y * scale), Math.floor(place.width * scale), Math.floor(place.height * scale)]
               const page = look.crop({ x, y, width: w, height: h })
               // The window moved and looks as before: not drawn yet, or two pages alike. Not moved (the last pages, short): drawn already.
-              unsure = (before !== null && before.first !== shown?.first && before.pixels.equals(pixels)) || oneColour(look.crop({ x: x + bar, y: y + bar, width: Math.max(1, w - 2 * bar), height: Math.max(1, h - 2 * bar) }).toBitmap())
-              if (!unsure || Date.now() - from >= PDF_UNSURE_MS) picture = page
+              const same = before !== null && before.first !== shown?.first && before.pixels.equals(pixels)
+              const inside = look.crop({ x: x + bar, y: y + bar, width: Math.max(1, w - 2 * bar), height: Math.max(1, h - 2 * bar) }).toBitmap()
+              const plain = oneColour(inside)
+              // The viewer's ground, read beside the page (never a colour of ours): a page all of it is not drawn yet.
+              const ground = look.crop({ x: 0, y: y + Math.floor(h / 2), width: 1, height: 1 }).toBitmap()
+              const undrawn = plain && inside.subarray(0, 4).equals(ground)
+              unsure = same || plain
+              if (!undrawn && Date.now() - from >= (same ? PDF_SAME_MS : plain ? PDF_UNSURE_MS : 0)) picture = page
             }
             last = pixels
           }
@@ -919,8 +927,7 @@ export function createPdfPagesShell(options: Pick<DocViewShellOptions, 'refusing
   }
 
   let queue: Promise<unknown> = Promise.resolve()
-  return bytes => {
-    const until = Date.now() + PDF_PAGES_LIMITS.ms
+  return (bytes, until = Date.now() + PDF_PAGES_LIMITS.ms) => {
     const mine = queue.then(() => draw(bytes, until)).catch(() => null)
     queue = mine
     return mine

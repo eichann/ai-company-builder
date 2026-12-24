@@ -44,6 +44,9 @@ test('a PDF that names an action of the viewer\'s own is told, in the file or pa
     mayActByItself(Buffer.from(`%PDF-1.7 ${action}`)), mayActByItself(Buffer.from('%PDF-1.7 <</S/N#61med/N/Print>>')),
     mayActByItself(packed(deflateSync(`1 0 ${action}`))), mayActByItself(packed(Buffer.from('locked'))),
   ], [true, true, true, true])
+  // Said in another spelling, or packed twice or shuffled: what is read here would not be what the viewer reads.
+  const said = (from: string, to: string) => mayActByItself(Buffer.from(packed(deflateSync('1 0 <</Type/Font>>')).toString('latin1').replace(from, to), 'latin1'))
+  assert.deepEqual([said('/ObjStm', '/Obj#53tm'), said('/FlateDecode', '[/FlateDecode/FlateDecode]'), said('/FlateDecode', ' 9 0 R'), said('/Length', '/DecodeParms<</Predictor 12>>/Length')], [true, true, true, true])
   assert.deepEqual([mayActByItself(Buffer.from('%PDF-1.7 <</S/URI/URI(https://example.com/)>>')), mayActByItself(packed(deflateSync('1 0 <</Type/Font>>')))], [false, false])
 })
 
@@ -51,7 +54,7 @@ const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
 const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
 interface Page { unsure: boolean; jpeg: boolean; sameSize: boolean; width: number; ratio: number; middle: string }
-let result: { error?: string; prints: unknown; alike: Page[]; three: Page[]; beside: Page[]; broken: unknown; brokenQuick: boolean; tooLong: unknown; field: Page[]; programChangesNothing: boolean; goesNowhere: boolean; windowsLeft: number }
+let result: { error?: string; slow: number[] | null; slowMs: number; prints: unknown; alike: Page[]; three: Page[]; beside: Page[]; broken: unknown; brokenQuick: boolean; tooLong: unknown; field: Page[]; programChangesNothing: boolean; goesNowhere: boolean; windowsLeft: number }
 const reached: string[] = []
 
 before(async () => {
@@ -68,7 +71,7 @@ before(async () => {
     let out = ''
     child.stdout.on('data', chunk => { out += chunk })
     child.stderr.on('data', chunk => { out += chunk })
-    const timer = setTimeout(() => child.kill('SIGKILL'), 120_000)
+    const timer = setTimeout(() => child.kill('SIGKILL'), 170_000)
     child.on('close', () => { clearTimeout(timer); resolve(out.slice(-4000)) })
   })
   outside.close()
@@ -87,6 +90,11 @@ test('every page whole and in order, an empty one too, each a JPEG; two PDFs ask
   assert.equal(result.alike[2].unsure, true, 'a page that leaves the window as the one before did is said to look the same')
   assert.deepEqual(result.beside.map(p => p.middle), ['0,256,0'])
   assert.ok(Math.abs(result.field[0].ratio - 0.71) < 0.02, 'an A4 page is whole')
+})
+
+test('a PDF slow to draw is shown drawn or not at all, never as the viewer\'s ground', { skip }, () => {
+  assert.ok(result.slow === null || result.slow.every(n => n > 20), JSON.stringify(result.slow))
+  assert.ok(result.slowMs < 27_000, String(result.slowMs))
 })
 
 test('a broken PDF and one of more than 20 pages give none, never a part; no window stays', { skip }, () => {

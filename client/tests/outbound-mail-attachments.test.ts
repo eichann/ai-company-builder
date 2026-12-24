@@ -268,18 +268,22 @@ test('a file\'s pages for the card: drawn from the very bytes asked for, as pict
   const seen: Seen[] = []
   const fetch = (async (url: string, init: RequestInit) => {
     seen.push({ url, method: init.method ?? 'GET', headers: init.headers as Record<string, string> })
+    await new Promise(resolve => setTimeout(resolve, 250))
     return new Response(answer, { status: 200, headers: { 'content-type': 'application/pdf' } })
   }) as unknown as typeof globalThis.fetch
   const drawn: Buffer[] = []
+  const left: number[] = []
   const page = { src: 'data:image/jpeg;base64,AA==', width: 1000, height: 1414 }
   let pages: Array<typeof page> | null = [page]
   const api = createOutboundMailApi({
     baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], fetch, log: { warn: () => {} },
-    pdfPages: async b => { drawn.push(Buffer.from(b)); return pages },
+    pdfPages: async (b, until) => { drawn.push(Buffer.from(b)); left.push(until! - Date.now()); return pages },
   })
   assert.deepEqual(await api.attachmentPages('co', MAIL, sha(bytes)), { success: true, pages: [page] })
   assert.deepEqual([seen[0].url, seen[0].headers.Cookie], [`https://acb.example.jp/api/companies/co/outbound/${MAIL}/attachments/${sha(bytes)}`, SESSION])
   assert.deepEqual(drawn, [bytes])
+  // The file took a while to come: the drawing has only what is left of the one time for both.
+  assert.ok(left[0] <= 25_000 - 200 && left[0] > 20_000, String(left[0]))
   // Too long, locked or broken: said as no pages (the card keeps 「開いて確かめる」).
   pages = null
   assert.deepEqual(await api.attachmentPages('co', MAIL, sha(bytes)), { success: true, pages: null })
