@@ -115,17 +115,17 @@ export const BROWSER_SKILL_LIMITS = Object.freeze({
   fieldValue: 100,
   marker: 64,
   /** The body fields a write target lists as free to carry (`body`; agent-browser.md "The run's promise"). */
-  body: 32,
+  body: 64,
   /** The body fields bound to a promised value (`bind`) and each value's label. */
   bind: 8,
   bindLabel: 40,
   /** The body fields shown to the person under a heading before they send (`show`) and each heading's length. */
-  show: 16,
+  show: 64,
   showLabel: 40,
   /** The words on the button the person presses to send a `confirm: person` write (`button`; default 「申請する」). */
   button: 8,
   /** The file fields of a `confirm: person` write (`files`; one file each, from the company folder, shown on the card). */
-  files: 4,
+  files: 8,
   /** A receipt's heading and its shape (`receipt`). */
   receiptLabel: 20,
   receiptNumber: 40,
@@ -267,13 +267,13 @@ export const BROWSER_SKILL_PROBLEM_WORDS: Readonly<Record<BrowserSkillProblem, s
   'bad-fields': '書き込み先の決まった項目の書き方が決まりに合っていません。',
   'bad-query': '書き込み先のアドレスの後ろ（?のあと、query）は、「名前」か「名前=値」（英数字と . _ ~ - だけ。決まっていない値は {n}（数字）か {x}）を & でつないだもの（5つまで、同じ名前は1回）にしてください。method やログイン・合言葉にかかわる名前は書けません。',
   'bad-override': '_method は POST の書き込み先にだけ、PUT・PATCH・DELETE のどれかで書けます。',
-  'bad-body': '書き込み先の body（ほかに送ってよい項目の名前の一覧）は、英字で始まる項目の名前を 32 個まで、重ねずに書いてください。決まった項目・_method・ログインや合言葉にかかわる名前は書けません。',
+  'bad-body': `書き込み先の body（ほかに送ってよい項目の名前の一覧）は、英字で始まる項目の名前を ${BROWSER_SKILL_LIMITS.body} 個まで、重ねずに書いてください。決まった項目・_method・ログインや合言葉にかかわる名前は書けません。`,
   'bad-bind': '書き込み先の bind（約束した値を入れる項目）は、「項目の名前: 値の呼び名（40文字まで）」を 8 個まで書いてください。決まった項目・_method・ログインや合言葉にかかわる項目は書けず、body を書いたときは body にある項目だけです。',
   'bad-confirm': '書き込み先の confirm は person だけが書けます。confirm: person の書き込み先には body を書き、body のどの項目も bind（約束した値）か show（見せる見出し）のどちらかに入れてください（送る前に、送る中身を全部見せるためです）。',
-  'bad-show': '書き込み先の show（送る前に見せる項目）は、confirm: person の書き込み先にだけ、「項目の名前: 見出し（40文字まで）」を 16 個まで書けます。body にある項目だけで、決まった項目・bind の項目・ログインや合言葉にかかわる項目は書けません。',
+  'bad-show': `書き込み先の show（送る前に見せる項目）は、confirm: person の書き込み先にだけ、「項目の名前: 見出し（40文字まで）」を ${BROWSER_SKILL_LIMITS.show} 個まで書けます。body にある項目だけで、決まった項目・bind の項目・ログインや合言葉にかかわる項目は書けません。`,
   'bad-button': '書き込み先の button（人が押すボタンの言葉）は、confirm: person の書き込み先にだけ、8文字までの1行で書けます（例: 注文する）。',
   'bad-money': '書き込み先の money（金額として「1,200 円」と見せる項目）は、confirm: person の書き込み先にだけ、bind か show にある項目の名前を並べて書けます。',
-  'bad-files': '書き込み先の files（添付するファイルの欄）は、confirm: person の書き込み先にだけ、「欄の名前: 見出し（40文字まで）」を 4 個まで書けます。決まった項目・body・bind・show の項目、ログインや合言葉にかかわる名前は書けません。',
+  'bad-files': `書き込み先の files（添付するファイルの欄）は、confirm: person の書き込み先にだけ、「欄の名前: 見出し（40文字まで）」を ${BROWSER_SKILL_LIMITS.files} 個まで書けます。決まった項目・body・bind・show の項目、ログインや合言葉にかかわる名前は書けません。`,
   'bad-receipt': '書き込み先の receipt（サイトが答える受付番号など）は、body を書いた書き込み先にだけ、「label: 見出し（20文字まで）」と「number: 番号の形」を書いてください。番号の形は英数字・_・- と、{n}（数字）か {x}（英数字）を1つ以上つないだもの（40文字まで。例: R-{n}）で、{n}・{x} のすぐ後ろは - か _ か終わりにしてください。',
   'confirm-overlap': 'ACB で人が押してから送る書き込み先（confirm: person）と、押さずに送る書き込み先が、同じところに書ける形になっています。どちらか一方にしてください。',
   'duplicate-write': '同じ書き込み先が2回書かれています。',
@@ -559,7 +559,7 @@ function filesOf(
   return out
 }
 
-/** `money`: 1–16 distinct field names, each a `bind` or `show` field. Absent → undefined; anything else → false. */
+/** `money`: 1–64 distinct field names, each a `bind` or `show` field. Absent → undefined; anything else → false. */
 function moneyOf(v: unknown, bind: Readonly<Record<string, string>> | undefined, show: Readonly<Record<string, string>> | undefined): string[] | undefined | false {
   if (v === undefined) return undefined
   if (!Array.isArray(v) || v.length === 0 || v.length > BROWSER_SKILL_LIMITS.show || new Set(v).size !== v.length) return false
@@ -573,7 +573,7 @@ const isCleanLabel = (label: unknown, max: number): label is string =>
   && label.normalize('NFC') === label && !LABEL_BAD_RE.test(label)
 
 /**
- * `show`: 1–16 `field: heading`; a field listed in `body` (so `body` must be declared), never fixed, never bound, never a
+ * `show`: 1–64 `field: heading`; a field listed in `body` (so `body` must be declared), never fixed, never bound, never a
  * login / CSRF / session one. Absent → undefined; anything else → false.
  */
 function showOf(v: unknown, fixed: Readonly<Record<string, string>>, body: readonly string[] | undefined, bind: Readonly<Record<string, string>> | undefined): Record<string, string> | undefined | false {
@@ -617,7 +617,7 @@ const bindFieldName = (k: unknown): k is string => browserPromiseFieldName(k) &&
 // eslint-disable-next-line no-control-regex
 const LABEL_BAD_RE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/
 
-/** `body`: 1–32 distinct field names, none of them fixed; absent → undefined; anything else → false. */
+/** `body`: 1–64 distinct field names, none of them fixed; absent → undefined; anything else → false. */
 function bodyOf(v: unknown, fixed: Readonly<Record<string, string>>): string[] | undefined | false {
   if (v === undefined) return undefined
   if (!Array.isArray(v) || v.length === 0 || v.length > BROWSER_SKILL_LIMITS.body) return false

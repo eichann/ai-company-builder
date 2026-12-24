@@ -159,21 +159,6 @@ function fileHeadBefore(text: string, boundary: string): { start: number; field:
   return { start: at, field: m[1] }
 }
 
-/** Drops from multipart text every part that is an empty file field (`filename=""`, nothing in it): an optional 添付 left empty. */
-function withoutEmptyFileFields(text: string, boundary: string): string {
-  const parts = text.split(`--${boundary}`)
-  if (parts.length < 2) return text
-  const kept = [parts[0]]
-  for (const part of parts.slice(1, -1)) {
-    const end = part.indexOf('\r\n\r\n')
-    const head = end === -1 ? '' : part.slice(0, end)
-    const empty = end !== -1 && part.slice(end + 4) === '\r\n' && /;\s*filename=""\s*(\r\n|$)/i.test(head)
-    if (!empty) kept.push(part)
-  }
-  kept.push(parts[parts.length - 1])
-  return kept.join(`--${boundary}`)
-}
-
 /**
  * The write to send, built from the parts Chromium held: each file element filled from the approved file of its field.
  * `declared`: the target's `files` (absent: no file may go). `approved`: the file the person will see on the card, per
@@ -234,7 +219,7 @@ export function assembleHeldParts(input: {
   const body = new Uint8Array(size)
   let at = 0
   for (const b of send) { body.set(b, at); at += b.length }
-  const fieldsText = fromUtf8(withoutEmptyFileFields(fields.join(''), boundary))
+  const fieldsText = fromUtf8(fields.join(''))
   if (fieldsText === null) return { ok: false, problem: 'unreadable' }
   return { ok: true, body, fieldsText, files }
 }

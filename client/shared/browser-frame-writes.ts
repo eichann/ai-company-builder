@@ -174,7 +174,10 @@ function jsonFields(text: string): Map<string, string[]> | null {
   return out
 }
 
-/** A multipart body's text parts; a part carrying a file (`filename`) refuses the whole write (design memo 追記). */
+/**
+ * A multipart body's text parts; a part carrying a file (`filename`) refuses the whole write (design memo 追記). A file field
+ * nobody chose a file for (`filename=""` and nothing in it, as every form sends it) carries none: it is left out.
+ */
 function multipartFields(text: string, contentType: string): Map<string, string[]> | 'file' | null {
   const m = /boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(contentType)
   const boundary = m ? (m[1] ?? m[2]) : null
@@ -189,6 +192,7 @@ function multipartFields(text: string, contentType: string): Map<string, string[
     const head = part.slice(0, end)
     const disposition = head.split('\r\n').find(l => /^content-disposition:/i.test(l))
     if (!disposition || !/form-data/i.test(disposition)) return null
+    if (/;\s*filename=""\s*$/i.test(disposition) && part.slice(end + 4) === '\r\n') continue
     if (/;\s*filename\*?=/i.test(disposition)) return 'file'
     const name = /;\s*name="([^"]*)"/i.exec(disposition)?.[1]
     if (name === undefined) return null
@@ -327,6 +331,8 @@ export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' |
   const own = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
   const money = new Set(frame.money ?? [])
   const items: PressCardItem[] = []
+  /** The headings of the fields sent empty: one row for all (a long form leaves most of its fields so). */
+  const empty: string[] = []
   const segments = browserPathSegments(shape.path)
   for (const i of browserOpenSegments(frame.path)) {
     let seg = segments[i] ?? ''
@@ -341,9 +347,11 @@ export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' |
     const values = sent.map(browserValueText)
     const label = bound ? (frame.bind as Record<string, string>)[k] : (frame.show as Record<string, string>)[k]
     if (!values.every(pressValueShowable)) return null
+    if (values.every(v => v === '')) { empty.push(label); continue }
     const shown = values.map(v => (money.has(k) ? pressMoneyText(v) : v))
-    items.push({ label, value: shown.every(v => v === '') ? BROWSER_WORK_CARD_WORDS.pressEmpty : shown.join('、'), byAi: !bound, ...(money.has(k) ? { money: true } : {}) })
+    items.push({ label, value: shown.join('、'), byAi: !bound, ...(money.has(k) ? { money: true } : {}) })
   }
+  if (empty.length > 0) items.push({ label: BROWSER_WORK_CARD_WORDS.pressEmpty, value: empty.join('、'), byAi: false })
   // What changes from one application to the next first (owner 12-23: the person looks at those): amounts, then the values
   // the person did not give (the record it writes to among them), then the person's own; the page's order within each.
   const rank = (i: PressCardItem) => (i.money ? 0 : i.byAi ? 1 : 2)
@@ -1283,7 +1291,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   pressNote: '押すと、このカードの中身のままサイトに送ります（中身が変わっていたら送りません）。送ったあとは、ACB からは取り消せません。',
   pressByAi: 'あなたが入れた値ではありません',
   pressTarget: '書く先',
-  pressEmpty: '（空）',
+  pressEmpty: '空のまま送る欄',
   pressCancel: 'やめる',
   pressGone: 'この申請は、もう押せません（中身が変わったか、作業が終わったか、時間が過ぎました）。',
   pressFailed: '押したことを ACB に記録できませんでした。サイトには送っていません。少し待ってから、もう一度押してください。',

@@ -68,9 +68,12 @@ test('the card shows each row as the page holds it: the person\'s value, the AI-
   // What changes first: the amount, then the values the person did not give, then the person's own.
   assert.deepEqual(pressCardItems(ORDER, shape.shape), [
     { label: '単価', value: '12,000 円', byAi: true },
-    { label: '備考', value: CW.pressEmpty, byAi: true },
     { label: '品名', value: 'コピー用紙', byAi: false },
+    { label: CW.pressEmpty, value: '備考', byAi: false },
   ])
+  // Every field sent empty is named, in one row.
+  const noPrice = readHeldWrite({ method: 'POST', url: `https://${HOST}/orders/submit`, host: HOST, contentType: FORM, body: text('item=a&price=&note=') })
+  assert.deepEqual(noPrice.ok && pressCardItems(ORDER, noPrice.shape), [{ label: '品名', value: 'a', byAi: false }, { label: CW.pressEmpty, value: '単価、備考', byAi: false }])
   // Grouped as digits, never through a float; anything not a whole number as sent.
   assert.equal(pressMoneyText('123456789012345678'), '123,456,789,012,345,678 円')
   assert.equal(pressMoneyText('0012'), '12 円')

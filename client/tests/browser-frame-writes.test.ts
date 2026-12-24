@@ -94,6 +94,11 @@ test('a held write with a file, an unreadable or unknown body, `_method` twice o
   assert.deepEqual([...shape('POST', `https://${HOST}/c`, FORM, text('_method=PUT&name=x')).fields], [['_method', ['PUT']], ['name', ['x']]])
   assert.deepEqual(shape('POST', `https://${HOST}/c`, JSON_TYPE, text('{"_method":"DELETE","n":2}')).fields.get('_method'), ['DELETE'])
   assert.deepEqual(shape('POST', `https://${HOST}/c`, 'multipart/form-data; boundary=b', text(multipart('Content-Disposition: form-data; name="name"\r\n\r\nx'))).fields.get('name'), ['x'])
+  // A file field nobody chose a file for carries none; one with a name or with anything in it is a file.
+  const fileField = (name: string, inside: string) => read('multipart/form-data; boundary=b', text(multipart(`Content-Disposition: form-data; name="t"\r\n\r\nx\r\n--b\r\nContent-Disposition: form-data; name="f"; filename="${name}"\r\nContent-Type: application/octet-stream\r\n\r\n${inside}`)))
+  const none = fileField('', '')
+  assert.deepEqual(none.ok && [...none.shape.fields.keys()], ['t'])
+  assert.deepEqual([fileField('', 'PNG'), fileField('a.png', '')], [{ ok: false, problem: 'file' }, { ok: false, problem: 'file' }])
 })
 
 test('only a frame the held write fits, with a unit left: not another path or method, not an undeclared `_method`, not a query, not past the max', () => {
