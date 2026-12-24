@@ -526,15 +526,21 @@ export function isBrowserSkillReceipt(v: unknown): v is BrowserSkillReceipt {
 }
 
 /**
- * The first number of the receipt's shape in the site's answer to the write (its body as text), standing on its own (no
- * letter, digit, `_` or `-` right before or after it); null when there is none. Only that value ever leaves this function.
+ * The one number of the receipt's shape in the site's answer to the write (its body as text), standing on its own (no
+ * letter, digit, `_` or `-` right before or after it); null when there is none, or when the answer holds two different ones:
+ * which of them this write made cannot be told, and the first would be a guess (an earlier application's number listed
+ * above it went into the record). The same number written twice is one. Only that value ever leaves this function.
  */
 export function browserReceiptIn(receipt: BrowserSkillReceipt, answer: string): string | null {
   if (!isBrowserSkillReceipt(receipt) || typeof answer !== 'string') return null
   const source = receipt.number.split(/(\{[nx]\})/).filter(p => p !== '')
     .map(p => (p === '{n}' ? '[0-9]{1,12}' : p === '{x}' ? '[A-Za-z0-9]{1,24}' : p.replace(/-/g, '\\-'))).join('')
-  const m = new RegExp(`(?<![A-Za-z0-9_-])(${source})(?![A-Za-z0-9_-])`).exec(answer.slice(0, 512 * 1024))
-  return m ? m[1] : null
+  let found: string | null = null
+  for (const m of answer.slice(0, 512 * 1024).matchAll(new RegExp(`(?<![A-Za-z0-9_-])(${source})(?![A-Za-z0-9_-])`, 'g'))) {
+    if (found !== null && m[1] !== found) return null
+    found = m[1]
+  }
+  return found
 }
 
 /**
