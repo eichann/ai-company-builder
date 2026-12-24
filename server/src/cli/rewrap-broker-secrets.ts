@@ -12,7 +12,13 @@
  *
  * Prints counts and the KEK's id, never a key. Exit 0 only when every stored secret was opened under the current KEK:
  * until then both KEKs stay configured. A sign-in to a service started in the last 10 minutes is not counted: wait
- * that long after the restart before taking the other KEK away. For file to file, use rotate-broker-kek.ts.
+ * that long after the restart before taking the other KEK out of the settings.
+ *
+ * What decides that the other KEK can be destroyed is `--check` once more AFTER the api was restarted without it: a
+ * request under way during the move may have read a secret before it moved and stored that copy after it was counted
+ * (a webhook secret being renewed keeps the one before). After that restart no such request is left. If that check
+ * fails, configure the other KEK again and run this.
+ * For file to file, use rotate-broker-kek.ts.
  */
 // Must be the first import: .env names DATA_DIR for a server run outside Docker.
 import '../env'
@@ -48,6 +54,7 @@ async function main(argv: string[]): Promise<number> {
     return 1
   }
   console.log(`Every stored secret is under ${kek}.`)
+  console.log('Before destroying the other key-encryption key: restart the api without it, and run this with --check once more.')
   return 0
 }
 

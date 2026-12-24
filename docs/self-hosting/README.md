@@ -511,7 +511,8 @@ The server asks KMS each time a secret is opened, so while KMS cannot be reached
    ```
 
 5. At least 10 minutes after the restart in step 3, comment out `BROKER_KEK_HOST_FILE`, restart, and run `--check` once
-   more. Then delete the file from the server. Keep its copy in the password manager as long as you keep backups taken before the move.
+   more. Delete the file from the server only when this last check passes too (a request under way during step 4 may have
+   stored an old copy); if it does not, put `BROKER_KEK_HOST_FILE` back, restart and repeat step 4. Keep the file's copy in the password manager as long as you keep backups taken before the move.
 
 **Back to the file**: configure both again with `BROKER_KEK_SOURCE=file`, restart, and run step 4: it ends with `under local:…`.
 Do this **before** going back to a server version without this setting; such a version cannot open what KMS wrapped (nothing is lost:
