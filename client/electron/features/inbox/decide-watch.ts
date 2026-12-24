@@ -17,11 +17,11 @@ export interface DecideWatchDeps {
   /** The company's state changed: main tells the window (`inbox:decideChanged`). */
   onChanged: (companyId: string) => void
   /**
-   * A set became ready to press since the watch began, with the record it was prepared on: each set once, at most
+   * A set became ready to press since the watch began, with the record it was prepared on and its items: each set once, at most
    * `DESKTOP_NOTICES_PER_CHECK` an answer (the PC opened in the morning: the others wait in 受け箱). What the first
    * answer already holds is not news (as the title bar's turn).
    */
-  onSetReady?: (companyId: string, recordId: string) => void
+  onSetReady?: (companyId: string, recordId: string, itemIds: string[]) => void
   /** This PC's clock (tests): the time a read answered, said as 「最後に確かめた時刻」. */
   now?: () => Date
 }
@@ -47,10 +47,10 @@ export function createDecideWatch(deps: DecideWatchDeps) {
     const first = seenSets === null
     seenSets ??= new Set()
     let told = 0
-    for (const [key, recordId] of setsToPress(next)) {
+    for (const [key, { recordId, itemIds }] of setsToPress(next)) {
       if (seenSets.has(key)) continue
       seenSets.add(key)
-      if (!first && told++ < DESKTOP_NOTICES_PER_CHECK) deps.onSetReady?.(companyId, recordId)
+      if (!first && told++ < DESKTOP_NOTICES_PER_CHECK) deps.onSetReady?.(companyId, recordId, itemIds)
     }
   }
 
