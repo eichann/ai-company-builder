@@ -1562,6 +1562,8 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       problem = error.message
     }
     if (!draft) return JSON.stringify({ error: 'サーバーの答えを読めませんでした。' })
+    // Told again now that its files are on it: a card open on the draft read it before them.
+    changed()
     if (options.companyId) options.onAppCard?.(appCardPart(MAIL_DRAFT_CARD, { id: newId(), companyId: options.companyId, conversationId: options.conversationId ?? null, draft, byAi: true, at: now().toISOString() }))
     return JSON.stringify({
       ...aiMailSummary(draft), ...(reused ? { reused: true, note: MEETING_OUTPUT_REUSED_NOTE } : {}),

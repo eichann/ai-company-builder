@@ -10,7 +10,7 @@ import { useLinkDrop } from '../../../shared/hooks/useLinkDrop'
 import { LinkDropNotice } from '../../../shared/ui/LinkDropNotice'
 import { NEXT_STEP } from '../../../../shared/thing-words'
 import { useCalendarToday } from '../hooks/useCalendarToday'
-import { bundleListWord, companyNow, departmentBundleKind, dueText, filterByTag, listEvents, listRows, listSections, nextMondayDue, tagCounts, turnSectionsForNewInbox, workOrder, type RequestPlace, type ListGroup, type ListMode, type ListRow, type ListSection } from '../model'
+import { bundleKindWord, bundleListWord, companyNow, departmentBundleKind, dueText, filterByTag, listEvents, listRows, listSections, nextMondayDue, tagCounts, turnSectionsForNewInbox, workOrder, type RequestPlace, type ListGroup, type ListMode, type ListRow, type ListSection } from '../model'
 import type { RowMark } from '../../../../shared/decide-inbox'
 import { commandArea } from '../../../shared/commands/commands'
 import { workListRef } from '../../../shared/lib/workThrough'
@@ -102,7 +102,7 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
   const askFolder = askPlace.kind === 'department' ? askPlace.folder : null
   const deptKind = departmentBundleKind(kinds, askFolder)
   // 「どの〇〇の会議ですか？」 in the department's kind's name (never 「まとまり」).
-  const meetingWords = meetingBundleWords(deptKind?.name ?? 'プロジェクト')
+  const meetingWords = meetingBundleWords(bundleKindWord(kinds, deptKind))
   // 「〇〇ごと」: the kinds in the member's list; with none linked, the department on screen's kind.
   const bundleWord = useMemo(() => bundleListWord(items, deptKind?.name ?? kinds?.core.name), [items, deptKind, kinds])
   const marks = newInbox?.marks

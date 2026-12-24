@@ -1252,6 +1252,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
         const h = recordEngine.shownHistory(m, recordId)
         return h.ok ? new Map(h.value.entries.map(e => [e.version, {
           note: e.note, changes: e.changes, at: e.at, action: e.action, actorId: e.actorId, cause: e.cause, whole: e.whole,
+          decisionReason: e.decision && e.decision.reason !== '' && e.decision.reason !== e.note ? e.decision.reason : null,
           // Its source records: the materials the 経緯 still names for this reader (evidence.ts scrubs the rest).
           from: (e.decision?.materials ?? []).flatMap(m => (m.kind === 'record' ? [m.id] : [])),
         }])) : null
@@ -1654,7 +1655,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       namesOf: (member, ids) => peopleNames.namesIn(member, ids),
     }),
     // 「決めること」 of the new inbox (decide-list.md): read only, the member's own.
-    decideList: createDecideListService({ ...shared, actsFor, typeOff, concerned }),
+    decideList: createDecideListService({
+      ...shared, actsFor, typeOff, concerned,
+      askedMeetings: member => {
+        const r = minutes.bundleQuestions(member)
+        return new Set(r.ok ? r.value.questions.map(q => q.recordId) : [])
+      },
+    }),
     // とまりの数 (notifications.md "とまりの数"): per-metric day totals only, taken from members whose 「気づき」 is on.
     tomariCounts: createTomariCountService({
       ...shared,

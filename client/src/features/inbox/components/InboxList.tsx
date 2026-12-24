@@ -179,15 +179,17 @@ export function NoticeLine({ item, ask, current, fresh, onOpen, onSeen, onShown,
     <li data-inbox-row={item.key} data-inbox-line data-inbox-current={current ? '' : undefined}
       className={`flex min-w-0 flex-wrap items-center border-b border-[color:var(--color-border)] ${current ? 'bg-selected-bg' : ''}`}>
       <button type="button" data-work-row={item.key} aria-current={current ? 'true' : undefined} onClick={() => { if (opens) onOpen(item) }} title={item.line}
-        className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left hover:bg-surface-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
+        className={`flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left hover:bg-surface-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${item.lineWraps ? 'flex-wrap' : ''}`}>
         {/* Keyed by its unread notices: a new notice about a row already on screen is a new element, so being on screen is
             told again and it is seen like the first (Codex review) — only this mark, so a question under the row stays. */}
         <span key={item.unreadNoticeIds.join(',')} ref={seen} className="flex min-h-2 w-2 shrink-0 justify-center">{fresh ? <NewDot label="新着" /> : null}</span>
         <span className="flex shrink-0 text-text-subtle">{item.thing === 'notice' ? <Bell size={14} aria-hidden /> : <ThingIcon kind={item.thing} size={14} />}</span>
         <span className={`min-w-0 shrink truncate text-body ${dim ? 'text-text-muted' : 'text-text'}`}>{item.title}</span>
         {item.stop && <StatusBadge variant={toneVariant(item.badge.tone)}>{item.badge.word}</StatusBadge>}
-        <span className="min-w-0 flex-1 truncate text-small text-text-muted">{item.line}</span>
-        <span className="shrink-0 text-right text-caption tabular-nums text-text-subtle">{item.at ? shortWhen(item.at) : ''}</span>
+        {!item.lineWraps && <span className="min-w-0 flex-1 truncate text-small text-text-muted">{item.line}</span>}
+        <span className={`shrink-0 text-right text-caption tabular-nums text-text-subtle ${item.lineWraps ? 'ml-auto' : ''}`}>{item.at ? shortWhen(item.at) : ''}</span>
+        {/* What the AI changed: under the name, whole (the member's only chance to notice a wrong write). */}
+        {item.lineWraps && <span data-inbox-line-text className="basis-full break-words pl-8 text-small text-text-muted">{item.line}</span>}
       </button>
       {(item.stop || (item.undo && onUndo)) && (
         <span className="flex shrink-0 items-center gap-1.5 pr-3">

@@ -36,7 +36,8 @@ import { companyNow, DEFAULT_COMPANY_TIME_ZONE, OVERDUE_NOTICE_HOUR } from '../.
 import { jobOutcomeWords, jobStopCauseText } from '../../shared/core/job-words'
 import { isJobStopCause } from '../../shared/core/jobs'
 import type { LedgerEntry, LedgerValue } from '../../shared/core/record-ledger'
-import { aiTurnStates, implementsInterface, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
+import { aiTurnStates, implementsInterface, noTurnStates, type FieldDef, type TypeDefinition } from '../../shared/core/record-types'
+import { parseYen, yenText } from '../../shared/core/money'
 import { addDays, isBusinessDay, nextBusinessDay } from '../../shared/core/business-days'
 import { acceptanceOf, CLOCK_ACTOR, INBOX_ACTIONS, INBOX_ACTOR, INTAKE_UNSURE_STATE, MESSAGE_TYPE, messageOriginLinks, startsAiTurn, WAIT_OVER_ACTION, waitCameBack } from '../../shared/core/core-types'
 import { restingTask, turnTiming } from '../../shared/core/turn-timing'
@@ -504,10 +505,15 @@ export function aiTurnWaitingText(title: string, turn: AiTurnSoFar, who: (userId
     : `AI が「${title}」の変更を準備しました。${waiting}`
 }
 
-/** A value as the member reads it in a notice: a choice by its label, cut short. */
-function shownValue(v: LedgerValue | undefined, labels: Record<string, string> | undefined): string {
+/**
+ * A value as the member reads it in a notice, as the approval card shows it (`approvals.ts` `shownValue`): a choice by its
+ * label, money in yen (「1,500,000円」), a number with its commas, cut short.
+ */
+function shownValue(v: LedgerValue | undefined, field: Pick<FieldDef, 'optionLabels' | 'money'> | undefined): string {
   if (v === null || v === undefined || v === '') return '（なし）'
-  const s = typeof v === 'string' ? (labels?.[v] ?? v) : String(v)
+  const yen = field?.money ? parseYen(v) : null
+  if (yen !== null) return yenText(yen)
+  const s = typeof v === 'string' ? (field?.optionLabels?.[v] ?? v) : typeof v === 'number' ? v.toLocaleString('ja-JP') : String(v)
   return s.length > 40 ? `${s.slice(0, 40)}…` : s
 }
 
@@ -829,7 +835,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
 
   function textOf(row: NotificationRow, rec: RecordRow, def: TypeDefinition | undefined, handle: CompanyData, names: Map<string, { email: string; name: string | null }>): string {
     const t = `「${rec.title}」`
-    const actor = actorText(row, names)
+    // The member's own AI is 「AI」 (their name in their own notice says nothing).
+    const actor = row.kind === 'ai_changed' && row.actorKind === 'ai' && row.actorId === row.userId ? 'AI ' : actorText(row, names)
     const entry = () => handle.records.ledger(rec.id).find(e => e.version === row.recordVersion)
     if (row.kind === 'delegate_stopped') {
       const who = personText(row.forUserId, names)
@@ -918,7 +925,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         const e = entry()
         const what = (e?.changes ?? []).filter(c => c.field !== 'state').map(c => {
           const f = def?.fields[c.field]
-          return `${f?.label ?? c.field} ${shownValue(c.before, f?.optionLabels)} → ${shownValue(c.after, f?.optionLabels)}`
+          return `${f?.label ?? c.field} ${shownValue(c.before, f)} → ${shownValue(c.after, f)}`
         })
         const note = (e?.note ?? '').trim()
         const why = note ? `。理由：${note.length > 120 ? `${note.slice(0, 120)}…` : note}` : ''
@@ -1380,11 +1387,14 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           if (op && op.recordId === rec.id) {
             // What it changed (the type's labels) and where it wrote: the inbox sums a row's changes up 「3か所直しました（顧客の台帳）」.
             const changes = ledgerOf(rec.id).find(e => e.version === r.recordVersion)?.changes ?? []
-            const changed = changes.filter(c => c.field !== 'state').map(c => def?.fields[c.field]?.label ?? c.field)
+            const own = changes.filter(c => c.field !== 'state')
+            const changed = own.map(c => def?.fields[c.field]?.label ?? c.field)
+            // Each change as the member reads it (「確度 C（低）→ B（中）」「金額 800,000円 → 1,500,000円」).
+            const shown = own.map(c => { const f = def?.fields[c.field]; return `${f?.label ?? c.field} ${shownValue(c.before, f)} → ${shownValue(c.after, f)}` })
             const place = placeOf(op.pluginId)
             // Every place it wrote, the outside system first (`place` stays for apps before `places`).
             const places = [...(place ? [place] : []), ...(deps.sheetsWrittenOf?.(member.companyId, op.pluginId, rec.id, r.recordVersion, changes.map(c => c.field), sheetReads) ?? [])]
-            aiChange = { pluginId: op.pluginId, operationId: op.id, undone: op.undoneBy !== null, changed, ...(place ? { place } : {}), ...(places.length > 0 ? { places } : {}) }
+            aiChange = { pluginId: op.pluginId, operationId: op.id, undone: op.undoneBy !== null, changed, ...(shown.length > 0 ? { shown } : {}), ...(place ? { place } : {}), ...(places.length > 0 ? { places } : {}) }
             if (aiChange.undone) text = `${text}（元に戻しました）`
           }
         }

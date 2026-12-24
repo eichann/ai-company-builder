@@ -249,6 +249,8 @@ export const CALM = {
   aiWaitsFor: (who: string) => `${who}の確かめを待っています`,
   /** The AI wrote some and prepared the rest. */
   aiOthersWaitFor: (who: string) => `ほかの変更は、${who}の確かめを待っています`,
+  /** What the AI changed on its own, the changes first (「確度 C（低）→ B（中）、金額 … — AI が変えました（顧客の台帳）」). */
+  aiChanged: (changes: readonly string[], places: readonly string[]) => `${changes.join('、')} — AI が変えました${places.length > 0 ? `（${places.join('・')}）` : ''}`,
 } as const
 
 /**

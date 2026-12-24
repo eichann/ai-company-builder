@@ -38,7 +38,7 @@ const minutesRecord = (over: Record<string, unknown> = {}) => ({
   fields: { meeting_at: '2026-11-05T06:00:00.000Z', assignee: 'usr-7c1e' }, version: 1, updatedAt: 't', ...over,
 })
 
-function fakeServer(opts: { grant: boolean; stale?: string[]; bundleQuestion?: { canChoose: boolean; version: number } }) {
+function fakeServer(opts: { grant: boolean; stale?: string[]; bundleQuestion?: { canChoose: boolean; version: number; suggested?: unknown } }) {
   const seen: Seen[] = []
   const fetch = (async (url: string, init: RequestInit) => {
     seen.push({ url, method: init.method ?? 'GET', headers: init.headers as Record<string, string>, body: init.body as string | undefined })
@@ -143,6 +143,16 @@ test('the card\'s choice (a list shown earlier) never replaces a まとまり li
   const field = fakeServer({ grant: true, bundleQuestion: { canChoose: false, version: 8 } })
   assert.deepEqual(await field.checker.linkBundle('co', MINUTES_ID, 'deal-8f3a2c01'), { success: true })
   assert.deepEqual(field.seen.map(s => `${s.method} ${s.url.replace('https://acb.example.jp/api/companies/co', '')}`), [`POST /me/minutes/item/${MINUTES_ID}/bundle`])
+})
+
+test('the suggested one keeps its own kind\'s name (「案件」), so the question can say it; a malformed one is dropped', async () => {
+  const deal = { id: 'deal-8f3a2c01', title: 'A社', typeLabel: '案件' }
+  const asked = async (suggested: unknown) => {
+    const r = await fakeServer({ grant: true, bundleQuestion: { canChoose: true, version: 7, suggested } }).checker.bundleQuestion('co', MINUTES_ID)
+    return r.success ? r.suggested : null
+  }
+  assert.deepEqual(await asked(deal), deal)
+  assert.deepEqual(await asked({ ...deal, typeLabel: 3 }), { id: deal.id, title: deal.title })
 })
 
 test('minutes:linkBundle hands main the card\'s 「only while none is linked」 and nothing else', async () => {

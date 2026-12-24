@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { TaskListItem } from '../../../shared/tasks'
-import { askedByOthers, askPlaceOf as requestPlaceOf, bundleListWord, bundlePlacesOf, chosenBundlePlace, companyNow, mayMakePrivateBundle, privateBundleFolderNames, companyPathOf, dueText, dueWhen, listEvents, listRows, listSections, keptTaskTabFacts, taskTabShown, filterByTag, linkCandidates, meetingRowText, nextCard, nextMondayDue, overdueFixes, postponeChoices, turnSectionsForNewInbox, workOrder } from './model'
+import { askedByOthers, askPlaceOf as requestPlaceOf, bundleKindWord, bundleListWord, bundlePlacesOf, chosenBundlePlace, companyNow, mayMakePrivateBundle, privateBundleFolderNames, companyPathOf, dueText, dueWhen, listEvents, listRows, listSections, keptTaskTabFacts, taskTabShown, filterByTag, linkCandidates, meetingRowText, nextCard, nextMondayDue, overdueFixes, postponeChoices, turnSectionsForNewInbox, workOrder } from './model'
 import type { RowMark } from '../../../shared/decide-inbox'
 import type { TaskCardData, TaskCardResult } from '../../../shared/task-card'
 
@@ -309,4 +309,14 @@ test('one department and no home: the member is asked, never given it', () => {
   const one = bundlePlacesOf(null, { state: 'known', choices: [{ id: 's', folder: '営業部', name: '営業部' }] })
   assert.equal(chosenBundlePlace(one, undefined), undefined)
   assert.equal(chosenBundlePlace(one, '営業部')?.folder, '営業部')
+})
+
+test('the word of 「どの〇〇の会議ですか？」: the department\'s kind, else the company\'s own name, else the kinds it has while its own is off', () => {
+  const core = { type: 'project', name: '企画', source: 'core' as const }
+  const deal = { type: 'deal', name: '案件', source: 'plugin' as const }
+  const kinds = { core, departments: [], kinds: [core, deal] }
+  assert.equal(bundleKindWord(kinds, deal), '案件')
+  assert.equal(bundleKindWord(kinds, null), '企画')
+  assert.equal(bundleKindWord({ ...kinds, coreOff: true }, null), '案件')
+  assert.equal(bundleKindWord(null, null), 'プロジェクト')
 })

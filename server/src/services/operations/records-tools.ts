@@ -44,6 +44,8 @@ function namesOf(fields: string): string[] | null {
 /** One version of a record's 経緯 as a reader is shown it: its reason, its changes, the records it named as its source. */
 export interface ShownEntry {
   note: string; changes: LedgerChange[]; from: readonly string[]
+  /** A decision's own reason when it is not the note (an approval: the approver's words, the note the request's reason). */
+  decisionReason: string | null
   /** Who made it and when, and with which action (as the 経緯 keeps them): `records.trail` tells of these. */
   at: string; action: string; actorId: string; cause: LedgerCause
   /** Nothing of its changes was left out for this reader (a hidden link target, a source value): its reason may be passed on. */
@@ -413,23 +415,27 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
         const fields = asked.filter(f => isHanded(handed, f))
         return asked.length > 0 && fields.length === 0 ? [] : [{ o, fields }]
       }).slice(0, HISTORY_SHOWN)
-      const readers = [...new Set(kept.map(k => k.o.actorId))].filter(userId => {
+      const readers = [...new Set(kept.flatMap(k => (k.o.approvedBy ? [k.o.actorId, k.o.approvedBy] : [k.o.actorId])))].filter(userId => {
         const as = deps.memberNow(me.companyId, userId)
         return as !== null && recordOf(id, as) !== null
       })
       const names = deps.names(me, readers)
+      const nameOf = (userId: string) => (readers.includes(userId) && Object.prototype.hasOwnProperty.call(names, userId) ? names[userId] : null)
       return ok({
         entries: kept.map(({ o, fields }): RecordHistoryEntry => {
           const [outside, acb] = resultsOf(o)
           const entry = o.recordVersion !== null ? shown.get(o.recordVersion) ?? null : null
+          // Free text may speak of any field it changed: only when every field it changed (or asked) is handed.
+          const textShown = entry !== null && entry.whole && entry.changes.every(c => valueShown(c.field)) && fields.length === namesOf(o.fields)?.length
           return {
             id: o.id, at: o.createdAt, operation: o.operation, by: o.actorKind === 'ai' ? 'ai' : 'person',
-            byName: readers.includes(o.actorId) && Object.prototype.hasOwnProperty.call(names, o.actorId) ? names[o.actorId] : null,
+            byName: nameOf(o.actorId),
             fields,
             // Of the handed fields only, both values as the 経緯 shows them to this reader.
             changes: entry ? entry.changes.filter(c => valueShown(c.field)).map(c => ({ field: c.field, before: c.before, after: c.after })) : [],
-            // Free text may speak of any field it changed: only when every field it changed (or asked) is handed.
-            note: entry && entry.whole && entry.changes.every(c => valueShown(c.field)) && fields.length === namesOf(o.fields)?.length ? entry.note : null,
+            note: textShown ? entry.note : null,
+            // Approved: who approved (named while they read the record) and their words, beside the change's own reason.
+            ...(o.approvedBy ? { approved: { byName: nameOf(o.approvedBy), note: textShown ? entry.decisionReason : null } } : {}),
             // A source record only when this screen may open it too (its types, read now).
             from: entry ? entry.from.filter(r => recordOf(r, me) !== null) : [],
             targets: [{ place: 'outside', label: on.value.outside, result: outside }, { place: 'acb', result: acb }],

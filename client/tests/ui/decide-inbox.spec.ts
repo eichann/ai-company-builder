@@ -10,6 +10,32 @@ const strip = (page: Page) => page.locator('[data-destination-strip]')
 const inboxPlace = (page: Page) => strip(page).locator('[data-destination="inbox"]')
 const decideList = (page: Page) => page.locator('[data-inbox-place="decide"]')
 
+// The AI's own change is the member's only chance to notice a wrong write: its row says what changed first and wraps to a
+// second line instead of being cut after the 案件's name (owner FB 12-24); an older server's notice keeps its line.
+for (const [look, wraps] of [['old', false], ['1', true]] as const) {
+  test(`an AI change in お知らせ: ${wraps ? 'what changed first, on two lines' : 'an older server keeps its one cut line'}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    const state = await openPreview(page, 'skill-layout', { inbox: '1', tasks: '1', decide: '1', aichange: look })
+    await inboxPlace(page).click()
+    await decideList(page).getByRole('tab', { name: /お知らせ/ }).click()
+    await decideList(page).getByRole('button', { name: /確認したもの/ }).click()
+    const row = page.locator('[data-inbox-row="record:deal-aichg001"]')
+    await expect(row).toBeVisible()
+    if (wraps) {
+      const line = row.locator('[data-inbox-line-text]')
+      await expect(line).toHaveText('確度 C（低） → B（中）、次のアクション （なし） → 見積を送る、金額 800,000 → 1,500,000 — AI が変えました（顧客の台帳）')
+      // Under the 案件's name, whole: never cut, the reason left to the opened view.
+      expect(await line.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && getComputedStyle(el).textOverflow !== 'ellipsis')).toBe(true)
+      const [name, changes] = await Promise.all([row.getByText('みなと商事 研修導入', { exact: true }).boundingBox(), line.boundingBox()])
+      expect(changes!.y).toBeGreaterThan(name!.y)
+      await expect(row).not.toContainText('理由')
+      await expect(row).not.toContainText('さんの AI')
+    }
+    if (process.env.SCREENSHOTS) await row.screenshot({ path: `${process.env.SCREENSHOTS}/ai-change-row-${wraps ? 'after' : 'before'}.png` })
+    expectNoPageErrors(state)
+  })
+}
+
 test('switch on: 決めること one line a row, an approval opens its card, お知らせ is today\'s 受け箱, ⑦\'s mark on the やること row', async ({ page }) => {
   const state = await openPreview(page, 'skill-layout', { inbox: '1', tasks: '1', decide: '1' })
   await expect(inboxPlace(page).locator('[data-decide-count]')).toHaveText('3')
@@ -62,6 +88,48 @@ test('switch on: 決めること one line a row, an approval opens its card, お
   await expect(row.locator('[data-next-step]')).toHaveText('案ができました')
   await expect(page.locator('[data-list-group="mine"]')).toBeVisible()
   if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/decide-tasks.png` })
+  expectNoPageErrors(state)
+})
+
+test('議事録の宿題の案 row asks its meeting\'s question itself: who will see it before ［はい］, one press, and お知らせ does not ask it too', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', decide: 'question' })
+  await inboxPlace(page).click()
+  const list = decideList(page)
+  const row = list.locator('[data-decide-row="record:task-review01"]')
+  const question = row.getByRole('group', { name: '『B社 研修導入』の会議ですか？' })
+  await expect(question).toContainText('案件につなぐと、この会議の内容の一部（次のアクションなど）が営業部のみんなに見えます。')
+  await expect(list).not.toContainText('プロジェクト')
+  if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/decide-question.png` })
+
+  // The meeting's own row stays under お知らせ, without the question.
+  await list.getByRole('tab', { name: /お知らせ/ }).click()
+  await expect(list.locator('[data-inbox-row="record:meeting-0000q1"]')).toBeVisible()
+  await expect(list.getByRole('button', { name: 'はい', exact: true })).toHaveCount(0)
+
+  await list.getByRole('tab', { name: /決めること/ }).click()
+  await question.getByRole('button', { name: 'はい', exact: true }).click()
+  // Said where it was pressed, also once the server's answer no longer asks; the review itself is still to be decided.
+  await expect(row.getByRole('status')).toHaveText('「B社 研修導入」につなぎました')
+  await expect(row.getByRole('button', { name: 'はい', exact: true })).toHaveCount(0)
+  await expect(row).toContainText('議事録の宿題の案があります')
+  expect(await page.evaluate(() => (window as unknown as { __acbLayout: { calls: Array<{ name: string; args: unknown[] }> } }).__acbLayout.calls
+    .filter(c => c.name === 'linkMinutesBundle').map(c => c.args.slice(1)))).toEqual([['meeting-0000q1', 'deal-bsha0001', { onlyWhileUnlinked: true }]])
+  // The 案件 taken off again: the server asks again, and so does the row.
+  await page.evaluate(() => (window as unknown as { __acbLayout: { askMeetingAgain: () => void } }).__acbLayout.askMeetingAgain())
+  await expect(question.getByRole('button', { name: 'はい', exact: true })).toBeVisible()
+  expectNoPageErrors(state)
+})
+
+test('［はい］ on a 決めること row brings what was prepared for the meeting on screen, and the row still says what it was linked to', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', decide: 'question' })
+  await inboxPlace(page).click()
+  const row = decideList(page).locator('[data-decide-row="record:task-review01"]')
+  const next = page.getByRole('region', { name: '次に確かめるもの' })
+  await expect(row.getByRole('button', { name: 'はい', exact: true })).toBeVisible()
+  await expect(next).toHaveCount(0)
+  await row.getByRole('button', { name: 'はい', exact: true }).click()
+  await expect(next.getByRole('button', { name: '承認する' })).toBeInViewport()
+  await expect(row.getByRole('status')).toHaveText('「B社 研修導入」につなぎました')
   expectNoPageErrors(state)
 })
 

@@ -31,7 +31,7 @@ const quiet = { warn: () => {} }
 
 function world(over: Partial<OutboundMailView> = {}) {
   const w = {
-    amount: '1,800,000', refuse: null as string | null, printed: 0, unprintable: false, beforeAttach: () => {}, attached: [] as MailAttachInput[], asked: [] as unknown[], puts: [] as unknown[], urls: [] as string[],
+    amount: '1,800,000', refuse: null as string | null, printed: 0, unprintable: false, beforeAttach: () => {}, attached: [] as MailAttachInput[], asked: [] as unknown[], puts: [] as unknown[], signalled: [] as number[], urls: [] as string[],
     draft: {
       id: MAIL, state: 'draft', version: 1, hash: `sha256:${'b'.repeat(64)}`, channel: 'email', interactionId: null, from: 'sato@kensho-a.example', byMe: true,
       to: [{ ref: REF, email: 'suzuki@a-corp.example', name: '鈴木', source: 'typed', firstTime: false }], cc: [], subject: '見積書のご送付', body: '合計は 1,800,000 円です。',
@@ -62,7 +62,7 @@ function world(over: Partial<OutboundMailView> = {}) {
   const card = createOutboundMailApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], fetch, pagePdf, log: quiet })
   const tools = async () => {
     const access = await createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], fetch }).openTurn('co', { conversationId: 'conv-1', agent: 'claude-code', scope: 'act' })
-    return (await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'conv-1', onAppCard: () => {}, pagePdf }))!
+    return (await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'conv-1', onAppCard: () => {}, onRecordChanged: () => { w.signalled.push(w.draft.attachments!.length) }, pagePdf }))!
   }
   return { w, card, tools }
 }
@@ -79,6 +79,8 @@ test('the AI names the record: the server\'s page is printed and attached with w
   assert.match(Buffer.from(w.attached[0].contentBase64, 'base64').toString(), /1,800,000円/)
   assert.deepEqual(JSON.parse(told).attachments[0], { name: '見積書_見本.pdf', size: w.draft.attachments![0].size, record: DEAL, document: 'quote' })
   assert.equal(told.includes('<p>'), false)
+  // A card open on the draft is told once the file is on it, not only before.
+  assert.equal(w.signalled.at(-1), 1)
 })
 
 test('a file named two ways makes no draft; a document that cannot be made is said, never passed over', async () => {

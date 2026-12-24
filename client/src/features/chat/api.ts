@@ -520,6 +520,10 @@ export type MailOutbound = ElectronPort<'getOutboundMail' | 'getOutboundMailReci
 
 /** Reading one draft as the server holds it now (a task's 「AI が用意したもの」 shows the latest). */
 export type MailReads = ElectronPort<'getOutboundMail'>
+/** `listener` hears that this company's records, so a draft too, may have changed (`records:changed`: no content, only listens). */
+export function onMailMayHaveChanged(companyId: string, listener: () => void, reads: Partial<ElectronPort<'onRecordsChanged'>> = window.electronAPI): () => void {
+  return reads.onRecordsChanged?.(change => { if (change.companyId === companyId) listener() }) ?? (() => {})
+}
 
 export function getOutboundMail(companyId: string, messageId: string, reads: MailReads = window.electronAPI) {
   return reads.getOutboundMail(companyId, messageId)

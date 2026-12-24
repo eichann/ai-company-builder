@@ -74,3 +74,14 @@ describe('承認のお願いの表示', () => {
     expect(shownValue(1200000, { label: '件数', kind: 'number', source: 'server' })).toBe('1,200,000')
   })
 })
+
+describe('a person on an approval card', () => {
+  const assignee = { label: '担当', kind: 'person' as const, source: 'server' as const }
+  it('is the member\'s name; one not a member now (or no name to tell) is 「メンバー」 — never the id', () => {
+    expect(shownValue('u-1', assignee, id => (id === 'u-1' ? '見本 太郎' : null))).toBe('見本 太郎')
+    expect(shownValue('u-left', assignee, () => null)).toBe('メンバー')
+    expect(shownValue('u-1', assignee)).toBe('メンバー')
+    expect(shownValue('', assignee, () => '見本 太郎')).toBe('（空）')
+  })
+})
+
