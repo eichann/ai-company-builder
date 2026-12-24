@@ -211,10 +211,8 @@ describe('operations that reach people outside the company are never automatic',
     expect(said.value.manifest.fieldPolicyDefaults.next_step).toBe('ai_prior')
     const base = crm()
     const p = { ...base, manifest: { ...base.manifest, fieldPolicyDefaults: said.value.manifest.fieldPolicyDefaults } }
-    const of = (choice: 'auto' | 'prior' | 'off' | null, when = {}) => {
-      const { next_step: _, ...policy } = p.mapping.policy
-      return effectiveFieldPolicy(p, { ...p.mapping, policy: { ...policy, ...(choice ? { next_step: choice } : {}) } }, 'update_deal', 'next_step', when)
-    }
+    const of = (choice: 'auto' | 'prior' | 'off' | null, when = {}) =>
+      effectiveFieldPolicy(p, { ...p.mapping, policy: { ...p.mapping.policy, ...(choice ? { next_step: choice } : {}) } }, 'update_deal', 'next_step', when)
     expect([of(null), of('auto'), of('prior'), of('off')]).toEqual(['auto', 'auto', 'prior', 'off'])
     for (const when of [{ ai: true }, { ai: true, unattended: true }]) expect([of(null, when), of('auto', when), of('prior', when), of('off', when)]).toEqual(['prior', 'prior', 'prior', 'off'])
     // Another field written to the same outside property is not a way around it.
