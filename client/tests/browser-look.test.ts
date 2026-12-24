@@ -220,13 +220,18 @@ test('a value is what the line says at that place: a part of a word or number, t
   for (const line of ['承認 未', '承認：待ち', '承認 0/2', '承認 1/2', '承認済み（取り消し）', '状態 承認済み 予定', '承認済み → 差し戻し', '変更前：承認済み']) assert.deepEqual(read(STATE, line, line), UNSURE, line)
   assert.deepEqual(read({ label: 'Status', kind: 'choice', choices: [{ value: 'yes', words: ['Approved'] }] }, 'Not Approved', 'Approved'), UNSURE)
   // Only when it was may stand beside them, and the item's own heading before them.
-  for (const line of ['承認済み', '状態 承認済み', '状態：承認済み', '承認済み（2026/12/24）', '承認済み 12/24 10:12', '2026年12月24日(木) 承認済み', '柏木\t承認済み\t2026/12/24 10:12']) {
+  for (const line of ['承認済み', '状態 承認済み', '状態：承認済み', '承認済み（2026/12/24）', '承認済み 12/24 10:12', '2026年12月24日(木) 承認済み', '状態\t承認済み\t2026/12/24\t10:12', '●承認済み', '【承認済み】', '状態：「承認済み」。']) {
     assert.deepEqual(read(STATE, line, '承認済み'), { kind: 'choice', value: 'approved' }, line)
   }
   assert.deepEqual(read(STATE, '状態：承認', '承認'), { kind: 'choice', value: 'approved' })
   assert.deepEqual(read(STATE, '柏木 承認済み / 森下 承認待ち', '承認済み / 森下 承認待ち'), UNSURE)
   assert.deepEqual(read(STATE, '柏木 承認済み / 森下 承認待ち', '承認待ち'), UNSURE)
-  assert.deepEqual(read(STATE, '柏木\t承認済み\t森下\t承認待ち', '承認待ち'), { kind: 'choice', value: 'waiting' })
+  // The row is one place: whatever else stands in it (another cell, a name, a link's words) makes it unsure.
+  for (const line of ['承認\t未', '承認\t0/2', '承認\t1/2\t10:12', '承認済み\t取り消し', '承認済み\t(取り消し)', '柏木\t承認済み', '変更前\t承認済み', '●承認\t○未', '‹承認›', '状態\t‹承認›']) assert.deepEqual(read(STATE, line, line.split('\t')[0]), UNSURE, line)
+  assert.deepEqual(read({ label: 'Status', kind: 'choice', choices: [{ value: 'yes', words: ['Approved'] }] }, 'Not\tApproved', 'Approved'), UNSURE)
+  // A heading written like a choice is not the state.
+  assert.deepEqual(read({ ...STATE, label: '承認' }, '承認', '承認'), UNSURE)
+  assert.deepEqual(read({ ...STATE, label: '承認' }, '承認\t承認済み', '承認済み'), { kind: 'choice', value: 'approved' })
   assert.deepEqual(read(AMOUNT, '合計 １，２００円', '200'), { kind: 'number', value: 1200 })
   for (const [line, words] of [['約 120万円', '120'], ['1万2000円', '1万2000円'], ['1億 2,000万円', '1億 2,000万円'], ['R-1042', '1042'], ['2026/12/24', '12'], ['▲1,200', '1,200'], ['12月24日', '24'], ['3 件中 1 件', '3 件中 1 件']]) {
     assert.deepEqual(read(AMOUNT, line, words), UNSURE, line)
@@ -234,6 +239,7 @@ test('a value is what the line says at that place: a part of a word or number, t
   assert.deepEqual(read(DAY, '2026年12月4日（金）', '12月4日'), { kind: 'date', value: '2026-12-04' })
   for (const line of ['12/24 10:12', '2026/02/30']) assert.deepEqual(read(DAY, line, line), UNSURE, line)
   for (const line of ['番号 Ｒ－１０４２', '番号 R‐1042。', 'R–1042', 'R−1042']) assert.equal(lookTargetOn(lookLines(line), 'R-1042'), true, line)
+  assert.equal(lookTargetOn(['番号 R-‹1042›'], 'R-1042'), true, 'a link may name the thing')
   assert.equal(lookTargetOn(['XR-1042', 'R-1042-2'], 'R-1042'), false)
   assert.equal(readLookAnswer('{"answers":{}}', [STATE], ['x']), null)
   assert.equal(lookQuestionOk({ ...Q, items: [{ label: '状態', kind: 'choice', choices: [{ value: 'a', words: ['済'] }, { value: 'b', words: ['済'] }] }] }), false, 'one word for two choices')

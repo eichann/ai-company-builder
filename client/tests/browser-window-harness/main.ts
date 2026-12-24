@@ -109,7 +109,11 @@ async function focusScenario(shell: ReturnType<typeof createBrowserWindowShell>,
     const win = shell.open({ partition, site, onClosed: () => {}, ...(inactive ? { inactive: true } : {}) })
     await loaded(win)
     await wait(800)
-    const answer = { visible: win.webContents.isDestroyed() ? false : BrowserWindow.fromWebContents(win.webContents)?.isVisible() ?? false, appKeepsKeyboard: BrowserWindow.getFocusedWindow() === appWindow, inUse: await win.browse.look!.inUse() }
+    const answer = { visible: win.webContents.isDestroyed() ? false : BrowserWindow.fromWebContents(win.webContents)?.isVisible() ?? false, appKeepsKeyboard: BrowserWindow.getFocusedWindow() === appWindow, inUse: await win.browse.look!.inUse(), inUseLater: false }
+    // The window left as it is, four minutes on.
+    const now = Date.now
+    Date.now = () => now() + 4 * 60_000
+    try { answer.inUseLater = await win.browse.look!.inUse() } finally { Date.now = now }
     win.close()
     appWindow.focus()
     await wait(300)
@@ -380,8 +384,18 @@ async function lookScenarios(win: BrowserShellWindow, site: BrowserSiteSetting, 
   const out = { read: await ask('/approval/1042'), missing: await ask('/approval/9'), byWrite: await ask('/approval/by-write'), lapsed: await ask('/approval/lapsed'), hung: await ask('/browse-hang'),
     redirect: await ask('/approval/sso-redirect'), script: await ask('/approval/sso-script'), choices: await ask('/approval/choices'), framed: await ask('/approval/framed') }
   const choicesShown = shown.at(-1)
+  await ask('/approval/rows')
+  const rowsShown = shown.at(-1)
+  const crumb = await ask('/approval/crumb')
+  const toggle = await ask('/approval/toggle')
   // The person typed on a page (real keys), then went elsewhere: only what would be lost keeps the look away.
   await page.loadURL('https://op.test/approval/typed')
+  // Pressing on the page and a key that writes nothing, a field the page itself filled: nothing of the person's.
+  page.sendInputEvent({ type: 'mouseDown', x: 300, y: 250, button: 'left', clickCount: 1 })
+  page.sendInputEvent({ type: 'mouseUp', x: 300, y: 250, button: 'left', clickCount: 1 })
+  for (const type of ['keyDown', 'keyUp'] as const) page.sendInputEvent({ type, keyCode: 'Shift', modifiers: ['shift'] })
+  await wait(300)
+  const idle = await ask('/approval/1042')
   // A busy machine may lose a key of a window without the keyboard: pressed again until the field has it.
   for (let i = 0; i < 10 && await page.executeJavaScript(`document.getElementById('memo').value`) === ''; i++) {
     BrowserWindow.fromWebContents(page)?.showInactive()
@@ -391,14 +405,17 @@ async function lookScenarios(win: BrowserShellWindow, site: BrowserSiteSetting, 
   }
   const typed = { ...await ask('/approval/1042'), kept: await page.executeJavaScript(`document.getElementById('memo')?.value`) as unknown }
   await page.executeJavaScript(`document.getElementById('memo').value = ''`)
-  // A draft put in without a key, its section closed since.
-  await page.executeJavaScript(`document.getElementById('draft').value = 'draft'`)
+  // A draft put in without a key, its section closed since; then the page takes that section away.
+  await page.executeJavaScript(`document.getElementById('closed').style.display = 'block'; document.getElementById('draft').focus()`)
+  await page.insertText('draft')
+  await wait(300)
+  await page.executeJavaScript(`document.getElementById('closed').style.display = 'none'`)
   const closedDraft = await ask('/approval/1042')
-  await page.executeJavaScript(`document.getElementById('draft').value = ''`)
+  await page.executeJavaScript(`document.getElementById('closed').remove()`)
   const cleared = await ask('/approval/1042')
   win.updateSite(site)
   await wait(300)
-  return { ...out, choicesShown, typed, closedDraft, cleared, idpHits: sites.hits.slice(from).filter(h => h.host === 'idp.test').length, writes: sites.hits.slice(from).filter(h => h.method !== 'GET' && h.method !== 'HEAD').length }
+  return { ...out, choicesShown, rowsShown, crumb, toggle, idle, typed, closedDraft, cleared, idpHits: sites.hits.slice(from).filter(h => h.host === 'idp.test').length, writes: sites.hits.slice(from).filter(h => h.method !== 'GET' && h.method !== 'HEAD').length }
 }
 
 /**

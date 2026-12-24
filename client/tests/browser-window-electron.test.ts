@@ -19,6 +19,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
 import { BROWSER_OPERATOR_TOOLSETS } from '../shared/browser-operator-toolset-choice'
+import { readLookValue } from '../shared/browser-look'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
@@ -58,8 +59,8 @@ interface Result {
   signIns: Record<string, unknown>
   recording: Record<string, unknown>
   browse: Record<string, unknown>
-  look: Record<'read' | 'missing' | 'byWrite' | 'lapsed' | 'hung' | 'redirect' | 'script' | 'choices' | 'framed' | 'cleared' | 'closedDraft', { outcome: Record<string, unknown>; urlAfter: string }>
-    & { typed: { outcome: Record<string, unknown>; urlAfter: string; kept: unknown }; choicesShown: string; idpHits: number; writes: number }
+  look: Record<'read' | 'missing' | 'byWrite' | 'lapsed' | 'hung' | 'redirect' | 'script' | 'choices' | 'framed' | 'crumb' | 'toggle' | 'idle' | 'cleared' | 'closedDraft', { outcome: Record<string, unknown>; urlAfter: string }>
+    & { typed: { outcome: Record<string, unknown>; urlAfter: string; kept: unknown }; choicesShown: string; rowsShown: string; idpHits: number; writes: number }
   work: Record<string, unknown>
   workPress: Record<string, unknown>
   attach: Record<string, unknown>
@@ -70,7 +71,7 @@ interface Result {
   whenLoadedCut: boolean
   whenLoaded: boolean
   whenLoadedUrl: string
-  focus: { appFocusedFirst: boolean; inactive: { visible: boolean; appKeepsKeyboard: boolean; inUse: boolean }; active: { visible: boolean; appKeepsKeyboard: boolean; inUse: boolean } }
+  focus: { appFocusedFirst: boolean; inactive: { visible: boolean; appKeepsKeyboard: boolean; inUse: boolean; inUseLater: boolean }; active: { visible: boolean; appKeepsKeyboard: boolean; inUse: boolean; inUseLater: boolean } }
 }
 
 function freePort(): Promise<number> {
@@ -156,8 +157,8 @@ test('a run that opened the window waits until its first page has loaded (not pa
 
 test('a window a run opens again is shown without taking the keyboard from the app; 「開いてログインする」 takes it', { skip }, () => {
   assert.equal(result.focus.appFocusedFirst, true, JSON.stringify(result.focus))
-  assert.deepEqual(result.focus.inactive, { visible: true, appKeepsKeyboard: true, inUse: false })
-  assert.deepEqual(result.focus.active, { visible: true, appKeepsKeyboard: false, inUse: true })
+  assert.deepEqual(result.focus.inactive, { visible: true, appKeepsKeyboard: true, inUse: false, inUseLater: false })
+  assert.deepEqual(result.focus.active, { visible: true, appKeepsKeyboard: false, inUse: true, inUseLater: false })
 })
 
 test('the login lives in memory only: no session folder on disk', { skip }, () => {
@@ -835,9 +836,18 @@ test('a look is given what is chosen, never what could be; the words of one plac
   assert.deepEqual(r.framed.outcome, { kind: 'not-read', why: 'cannot-see' })
 })
 
+test('a look takes a row drawn side by side as one, a link never as the state; a number only in a breadcrumb or a button is not "not found"', { skip }, () => {
+  const r = result.look
+  assert.deepEqual(r.rowsShown.split('\n'), ['1: 申請番号 ‹R-1042›', '2: 承認 | 未', '3: 承認 | 0/2', '4: 承認済み | 取り消し', '5: 承認済み | (取り消し)', '6: 未完了 | 承認済み', '7: ‹承認済み›', '8: 状態 | ●承認済み'])
+  const state = { label: '状態', kind: 'choice' as const, choices: [{ value: 'approved', words: ['承認済み', '承認'] }] }
+  assert.deepEqual(r.rowsShown.split('\n').map(line => line.slice(3)).filter(line => readLookValue(state, line, '承認').kind !== 'unsure'), ['状態 | ●承認済み'])
+  for (const one of [r.crumb, r.toggle]) assert.deepEqual(one.outcome, { kind: 'not-read', why: 'cannot-see' })
+})
+
 test('a look never takes the window from a person using it or loses what they typed', { skip }, () => {
   const r = result.look
   assert.deepEqual(r.typed, { outcome: { kind: 'not-read', why: 'busy' }, urlAfter: 'https://op.test/approval/typed', kept: 'a' })
   assert.deepEqual(r.closedDraft.outcome, { kind: 'not-read', why: 'busy' }, 'pasted by the mouse, then out of sight')
-  assert.equal(r.cleared.outcome.kind, 'read', 'typed and taken away again: nothing to lose')
+  assert.equal(r.cleared.outcome.kind, 'read', 'emptied again, or gone from the page: nothing to lose')
+  assert.equal(r.idle.outcome.kind, 'read', 'a press on the page, a Shift key and what the page filled in itself are not the person\'s words')
 })

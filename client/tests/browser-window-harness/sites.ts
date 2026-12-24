@@ -49,8 +49,16 @@ const APPROVAL_PAGES: Record<string, string> = {
 <p><label><input type="radio" name="r"> 承認済み</label><label><input type="radio" name="r" checked> 差し戻し</label></p>
 <p><input type="radio" name="q"> 承認済み <input type="radio" name="q"> 差し戻し</p>
 <button>承認済み</button><p><b>承認済み</b><i>（取り消し）</i></p><p hidden>承認済み</p>`,
+  // One row in pieces: a table, a flex row, two floats; a state in a link; the marks around one.
+  '/approval/rows': `<!doctype html><meta charset="utf-8"><p>申請番号 <a href="/approval/1042">R-1042</a></p>
+<table><tr><td>承認</td><td>未</td></tr><tr><td>承認</td><td>0/2</td></tr><tr><td>承認済み</td><td>取り消し</td></tr></table>
+<div style="display:flex"><div>承認済み</div><div>（取り消し）</div></div>
+<div><div style="float:left">未完了</div><div style="float:left">承認済み</div></div><p style="clear:both"><a href="/approval/1042">承認済み</a></p>
+<div style="display:flex"><div>状態</div><div>●承認済み</div></div>`,
+  '/approval/crumb': '<!doctype html><meta charset="utf-8"><nav><a href="/">申請</a> R-1042</nav><p>読めない形です</p>',
+  '/approval/toggle': '<!doctype html><meta charset="utf-8"><h2><button>R-1042</button></h2><p>読めない形です</p>',
   '/approval/framed': '<!doctype html><meta charset="utf-8"><h1>申請</h1><iframe src="/approval/1042" width="600" height="300"></iframe>',
-  '/approval/typed': '<!doctype html><meta charset="utf-8"><input id="memo" autofocus><div id="closed" style="display:none"><textarea id="draft"></textarea></div>',
+  '/approval/typed': '<!doctype html><meta charset="utf-8"><input id="memo" autofocus><div id="closed" style="display:none"><textarea id="draft"></textarea></div><input id="given"><script>document.getElementById("given").value = "2026"</script>',
   '/approval/lapsed': '<!doctype html><meta charset="utf-8"><form><input name="id"><input type="password" name="pw"></form>',
 }
 

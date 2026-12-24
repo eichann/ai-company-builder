@@ -56,7 +56,7 @@ import { BrowserNotSentError, createSessionLanes, exactRead, throughSession, wri
 import { workWindowSend, type BrowserWorkHooks, type HeldBody, type HeldPageWriteAnswer } from '../shared/browser-frame-writes'
 import { builtBodySendable, heldPartsOf, type HeldPart } from '../shared/browser-attach'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
-import { BROWSER_LOOK_SCRIPT, browserUnsavedScript, readBrowserLookPage } from '../shared/browser-look'
+import { BROWSER_LOOK_LIMITS, BROWSER_LOOK_SCRIPT, BROWSER_UNSAVED_SCRIPT, readBrowserLookPage } from '../shared/browser-look'
 import { appLog } from './app-log'
 import { isStandIn } from './features/browser/attach-files'
 import type { BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
@@ -1104,11 +1104,14 @@ export function createBrowserWindowShell(options: {
       // decider that refuses every write, dialogs dismissed; the page read and acted on from an isolated world (its script
       // cannot see or replace what is used), presses and typing as real input through the gate's DevTools connection.
       let browsing = false
-      /** What the person did on the document shown now, in their own mode: a look then asks the page whether anything would be lost. */
-      const person = { pressed: false, keyed: false }
-      contents.on('before-input-event', (_event, input) => { if (state.mode === 'human' && input.type === 'keyDown') person.keyed = true })
-      contents.on('input-event', (_event, input) => { if (state.mode === 'human' && input.type === 'mouseDown') person.pressed = true })
-      contents.on('did-navigate', () => { person.pressed = false; person.keyed = false })
+      /** The person at the window in their own mode, for a look: when they last did something, and whether on the document shown now. */
+      const person = { at: Date.now(), touched: false }
+      contents.on('input-event', () => { if (state.mode === 'human') { person.at = Date.now(); person.touched = true } })
+      contents.on('before-input-event', () => { if (state.mode === 'human') { person.at = Date.now(); person.touched = true } })
+      win.on('focus', () => { person.at = Date.now() })
+      const askUnsaved = (): Promise<unknown> => contents.executeJavaScriptInIsolatedWorld(BROWSER_BROWSE_WORLD, [{ code: BROWSER_UNSAVED_SCRIPT }]).catch(() => null)
+      contents.on('did-navigate', () => { person.touched = false; void askUnsaved() })
+      contents.on('did-frame-finish-load', () => { void askUnsaved() })
       const browseReady = () => browsing && !closed() && !contents.isDestroyed() && state.mode === 'ai' && state.aiGateReady
       const inWorld = async (code: string): Promise<unknown> => {
         if (!browseReady()) return null
@@ -1291,15 +1294,17 @@ export function createBrowserWindowShell(options: {
         },
         look: {
           async inUse() {
-            if (closed() || win.isFocused()) return true
-            if (!person.pressed && !person.keyed) return false
+            // In front of the person, unless they left it there and went away.
+            const atIt = () => closed() || (win.isFocused() && Math.abs(Date.now() - person.at) < BROWSER_LOOK_LIMITS.awayMs)
+            if (atIt()) return true
+            if (!person.touched) return false
             let timer: ReturnType<typeof setTimeout> | undefined
             const unsaved = await Promise.race([
-              contents.executeJavaScriptInIsolatedWorld(BROWSER_BROWSE_WORLD, [{ code: browserUnsavedScript(person.keyed) }]).catch(() => null),
+              askUnsaved(),
               new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 3_000) }),
             ]).finally(() => clearTimeout(timer))
             // Anything but a plain "no" (no answer, a page that cannot be asked) counts as in use.
-            return unsaved !== false || closed() || win.isFocused()
+            return unsaved !== false || atIt()
           },
           page: async () => readBrowserLookPage(await inWorld(BROWSER_LOOK_SCRIPT)),
           writesRefused: () => refusedWrites,

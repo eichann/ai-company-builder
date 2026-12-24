@@ -11,7 +11,8 @@
 import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import { OPERATOR_OUTSIDE_LINE, browserPageAsksSignIn, dateFieldValue, sameDomainPath, type BrowserLookSurface, type BrowserPageSnapshot } from './browser-browse'
 
-export const BROWSER_LOOK_LIMITS = Object.freeze({ target: 100, items: 10, label: 40, choices: 30, words: 60, evidence: 200 })
+/** `awayMs`: a window left in front with nothing done in it for this long is not in use. */
+export const BROWSER_LOOK_LIMITS = Object.freeze({ target: 100, items: 10, label: 40, choices: 30, words: 60, evidence: 200, awayMs: 3 * 60_000 })
 const L = BROWSER_LOOK_LIMITS
 
 /**
@@ -67,29 +68,39 @@ export type BrowserLookOutcome =
 // ── The page's words ────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * The page's fixed words, run in the window's isolated world: places (a block's own words, a table's cell) one per line, a
- * row's cells with a tab between. What could be chosen is not what is: a select, radio, tick box or option gives only the
- * chosen one's words, as a place of its own; a button, tab, menu and text field give nothing. `frames`: a frame of the
- * same site is shown, whose words are not here.
+ * The page's fixed words, run in the window's isolated world: one row per line — a table's row, and whatever is drawn side
+ * by side — with a tab between its places (a block's own words, a cell). A link's words stand in ‹ ›: they may name the
+ * thing, never its state (a link drawn as a button). What could be chosen is not what is: a select, radio, tick box or
+ * option gives only the chosen one's words, as a place of its own; a button, tab, menu and text field give nothing.
+ * `frames`: a frame of the same site is shown, whose words are not here.
  */
 export const BROWSER_LOOK_SCRIPT = `(() => {
   const MAX = 30000
   const SKIP = 'script,style,noscript,template,head,button,textarea,datalist,iframe,frame,object,embed,svg,canvas,nav,[role=navigation],[role=button],[role=tab],[role=menu],[role=menubar]'
   const PICK = '[role=radio],[role=option],[role=checkbox],[role=switch],[role=menuitemradio],[role=menuitemcheckbox]'
   const places = []
-  let run = '', mixed = false, size = 0
+  let run = '', mixed = false, size = 0, top = Infinity, bottom = -Infinity
+  const drawn = box => { const r = box.getBoundingClientRect(); if (r.height > 0) { top = Math.min(top, r.top); bottom = Math.max(bottom, r.bottom) } }
   const flush = row => {
     const text = run.replace(/\\s+/g, ' ').trim()
-    if (text && !mixed && size <= MAX) { places.push({ text, row }); size += text.length + 1 }
+    if (text && !mixed && size <= MAX) { places.push({ text, row, top, bottom, line: places.length }); size += text.length + 1 }
     run = ''
     mixed = false
+    top = Infinity
+    bottom = -Infinity
   }
-  const alone = (text, row) => { flush(row); run = String(text || ''); flush(row) }
+  const alone = (text, row, el) => { flush(row); run = String(text || ''); drawn(el); flush(row) }
   const kidsOf = el => (el.shadowRoot || (el.tagName === 'SLOT' && el.assignedNodes().length > 0 ? { childNodes: el.assignedNodes() } : el)).childNodes
-  const walk = (el, row) => {
+  const walk = (el, row, link) => {
     const shown = getComputedStyle(el).visibility === 'visible'
     for (const node of kidsOf(el)) {
-      if (node.nodeType === 3) { if (shown) run += node.data; continue }
+      if (node.nodeType === 3) {
+        if (!shown) continue
+        const words = node.data.trim() !== '' && size <= MAX
+        run += link && words ? '‹' + node.data.trim() + '›' : node.data
+        if (words) { const range = document.createRange(); range.selectNodeContents(node); drawn(range) }
+        continue
+      }
       if (node.nodeType !== 1) continue
       const display = getComputedStyle(node).display
       if (display === 'none' || (display !== 'contents' && node.checkVisibility && !node.checkVisibility())) continue
@@ -97,7 +108,7 @@ export const BROWSER_LOOK_SCRIPT = `(() => {
       if (tag === 'BR') { flush(row); continue }
       if (tag === 'SELECT') {
         const chosen = Array.from(node.selectedOptions)
-        alone(chosen.length === 1 ? chosen[0].text : '', row)
+        alone(chosen.length === 1 ? chosen[0].text : '', row, node)
         continue
       }
       if (tag === 'INPUT') {
@@ -110,24 +121,38 @@ export const BROWSER_LOOK_SCRIPT = `(() => {
       if (input || node.matches(PICK)) {
         const on = input ? input.checked : (node.getAttribute('aria-checked') || node.getAttribute('aria-selected')) === 'true'
         if (!input && !node.textContent.trim()) mixed = true
-        else alone(on ? node.innerText : '', row)
+        else alone(on ? node.innerText : '', row, node)
         continue
       }
+      const linked = link || node.matches('a[href],[role=link]')
       // Pieces drawn in one flow are one place, so 「承認」 beside 「未」 is never read alone.
-      if (display === 'contents' || display.startsWith('inline')) { walk(node, row); continue }
+      if (display === 'contents' || display.startsWith('inline')) { walk(node, row, linked); continue }
       flush(row)
       const own = display === 'table-cell' ? node.parentElement : row
-      walk(node, own)
+      walk(node, own, linked)
       flush(own)
     }
   }
-  if (document.body) { walk(document.body, null); flush(null) }
+  if (document.body) { walk(document.body, null, false); flush(null) }
+  // One line for all that stands side by side, whatever drew it so (a table, a flex row, a float): the first one's line.
+  const lineOf = p => { while (places[p.line] !== p) p = places[p.line]; return p }
+  const join = (a, b) => { a = lineOf(a); b = lineOf(b); if (a.line < b.line) b.line = a.line; else a.line = b.line }
+  places.forEach((p, i) => { if (i > 0 && p.row && p.row === places[i - 1].row) join(places[i - 1], p) })
+  const byTop = places.filter(p => p.bottom > p.top).sort((a, b) => a.top - b.top)
+  byTop.forEach((a, i) => {
+    for (let j = i + 1; j < byTop.length && byTop[j].top < a.bottom; j++) {
+      const b = byTop[j]
+      if (Math.min(a.bottom, b.bottom) - b.top > Math.min(a.bottom - a.top, b.bottom - b.top) / 2) join(a, b)
+    }
+  })
+  const lines = new Map()
+  for (const p of places) { const first = lineOf(p); lines.set(first, (lines.has(first) ? lines.get(first) + '\\t' : '') + p.text) }
   const frames = Array.from(document.querySelectorAll('iframe, frame')).some(f => {
     const r = f.getBoundingClientRect()
     if (r.width <= 1 || r.height <= 1) return false
     try { return new URL(f.src || 'about:blank', location.href).protocol === 'about:' || new URL(f.src, location.href).host === location.host } catch (e) { return true }
   })
-  const text = places.map((p, i) => (i === 0 ? '' : p.row && p.row === places[i - 1].row ? '\\t' : '\\n') + p.text).join('')
+  const text = Array.from(lines.values()).join('\\n')
   return JSON.stringify({ text, truncated: size > MAX, frames })
 })()`
 
@@ -140,44 +165,46 @@ export function readBrowserLookPage(answer: unknown): BrowserLookPage | null {
 }
 
 /**
- * Would loading another page lose something the person put in? Asked only after they pressed or typed on this document;
- * `keyed`: they typed, so any shown text field that holds something may be theirs (a page can hide that it was changed). A
- * changed field counts however it was changed (a paste by the mouse) and also when it is out of sight (a closed section).
+ * Would loading another page lose something the person put in? Run when a page comes and again to ask. It remembers the fields
+ * the person themselves changed (a real input event: typed, pasted, picked; never what the page's own script or HTML put
+ * there) and answers true while one is still on the page and holds something, in sight or not. Also true when it cannot
+ * know: it was not there before, or the person is in another site's frame. Nothing of the page leaves but that answer.
  */
-export const browserUnsavedScript = (keyed: boolean): string => `(() => {
-  const KEYED = ${keyed}
-  const shown = el => el.getClientRects().length > 0
-  const held = el => {
-    if (el.tagName === 'SELECT') {
-      const first = Array.from(el.options).findIndex(o => o.defaultSelected)
-      return el.selectedIndex !== (first < 0 && !el.multiple ? 0 : first)
-    }
-    if (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') return (el.innerText || '').trim() !== ''
-    if (el.type === 'radio' || el.type === 'checkbox') return el.checked !== el.defaultChecked
-    if (el.type === 'file') return el.files.length > 0
-    if (['hidden', 'button', 'submit', 'reset', 'image'].includes(el.type)) return false
-    return el.value !== '' && ((KEYED && shown(el)) || el.value !== el.defaultValue)
+export const BROWSER_UNSAVED_SCRIPT = `(() => {
+  const w = globalThis
+  const before = w.__acbLookChanged
+  const changed = before || (w.__acbLookChanged = new Map())
+  w.__acbLookInput ||= e => {
+    const el = e.composedPath()[0]
+    if (e.isTrusted && el && el.nodeType === 1 && !changed.has(el)) changed.set(el, el.type === 'checkbox' ? !el.checked : null)
   }
-  const roots = [document]
-  let looked = 0
-  while (roots.length > 0) {
-    const root = roots.pop()
-    for (const el of root.querySelectorAll('*')) {
-      if (++looked > 50000) return true
-      if (el.shadowRoot) roots.push(el.shadowRoot)
-      if (el.matches('iframe, frame') && shown(el)) {
-        if (!el.contentDocument) return true
-        roots.push(el.contentDocument)
-      } else if ((el.matches('input, select, textarea') || el.getAttribute('contenteditable') === '' || el.getAttribute('contenteditable') === 'true') && held(el)) return true
+  w.__acbLookWatch ||= () => {
+    const windows = [w]
+    while (windows.length > 0) {
+      const one = windows.pop()
+      one.addEventListener('input', w.__acbLookInput, true)
+      for (let i = 0; i < one.frames.length; i++) { try { if (one.frames[i].document) windows.push(one.frames[i]) } catch (e) { /* another site's frame */ } }
     }
   }
-  return false
+  w.__acbLookWatch()
+  // A frame made since: the person goes into it before they type there.
+  w.addEventListener('blur', w.__acbLookWatch)
+  if (!before) return true
+  const active = document.activeElement
+  if (active && active.matches('iframe, frame') && !active.contentDocument) return true
+  return Array.from(changed).some(([el, was]) => {
+    if (!el.isConnected || !el.ownerDocument.defaultView) return false
+    if (el.type === 'checkbox') return el.checked !== was
+    if (el.type === 'radio') return el.checked
+    return (typeof el.value === 'string' ? el.value : (el.innerText || '').trim()) !== ''
+  })
 })()`
 
 /** Compared in one form: full-width letters and digits as the narrow ones, every kind of dash as one, brackets as outside text shows them. */
 const said = (s: string): string => outsideValue(s.normalize('NFKC').replace(/[\u2010-\u2015\u2212]/g, '-')).outside.replace(/\s+/g, ' ').trim()
 
 const CELLS = ' | '
+const LINK_MARKS = /[‹›]/g
 /** The page's lines (a row's cells with `|` between) as the AI is shown them and as its answers are checked. */
 export const lookLines = (text: string): string[] => text.split('\n').map(l => l.split('\t').map(said).filter(c => c !== '').join(CELLS)).filter(l => l !== '')
 
@@ -192,7 +219,7 @@ function spansOf(line: string, words: string): Span[] {
 export function lookTargetOn(lines: readonly string[], target: string): boolean {
   const t = said(target)
   const joins = /[\p{N}A-Za-z_-]/u
-  return lines.some(line => spansOf(line, t).some(s => !joins.test(line[s.from - 1] ?? '') && !joins.test(line[s.to] ?? '')))
+  return lines.map(line => line.replace(LINK_MARKS, '')).some(line => spansOf(line, t).some(s => !joins.test(line[s.from - 1] ?? '') && !joins.test(line[s.to] ?? '')))
 }
 
 /** One answer the line gives, and where it stands on it. */
@@ -203,21 +230,30 @@ const DATE_RE = /(?<!\p{N})\d{4} ?(?:[-/.]|年) ?\d{1,2} ?(?:[-/.]|月) ?\d{1,2}
 const NUMBER_RE = /(?<![\p{N}A-Za-z.,/:_▲△年月-]|[兆億万千百] ?)-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?![\p{N}A-Za-z/:_-]|[.,]\p{N}| ?[兆億万千百年月])/gu
 
 /**
- * What may stand beside a choice's words in their place: when it was (a whole date, a month and day, a day with its time,
+ * What may stand beside a choice's words in their row: when it was (a whole date, a month and day, a day with its time,
  * a time, a weekday), in brackets or not. Never 1/2 alone: it may be "one of two".
  */
 const WHEN = String.raw`(?:\d{4} ?[-/.年] ?\d{1,2} ?[-/.月] ?\d{1,2} ?日?|\d{1,2}月 ?\d{1,2}日|\d{1,2}/\d{1,2}(?= \d{1,2}:\d{2})|\d{1,2}:\d{2}(?::\d{2})?|\([日月火水木金土]\))`
 const WHEN_ONLY = new RegExp(`^ ?(?:${WHEN}(?: ${WHEN}|\\([日月火水木金土]\\))*|\\(${WHEN}(?: ${WHEN})*\\))? ?$`)
 
+/** Marks a page draws around a state (●, 【】 as 〔〕, a full stop): they say nothing. No letter, and no mark that means "not chosen". */
+const MARKS = /[●•・■◆★〔〕「」『』。]/g
+
 /**
- * The choice a place says: its words are the whole of the place (after the item's own label, when the page writes it in the
- * same place), but for when it was. Anything left over (「承認 未」, 「承認済み（取り消し）」, 「変更前：承認済み」) says something else.
+ * The choice a row says: its words are the whole of the row, but for the item's own heading before them, when it was and
+ * marks around them. Anything left over in any place of the row (「承認 | 未」, 「承認済み | (取り消し)」, a name, a link)
+ * says something else, or of something else.
  */
-function choiceOf(item: Extract<LookItem, { kind: 'choice' }>, place: string): string | null {
+function choiceOf(item: Extract<LookItem, { kind: 'choice' }>, line: string): string | null {
   const label = said(item.label)
-  const bodies = [place, ...(place.startsWith(label) ? [place.slice(label.length).replace(/^ ?: ?/, '').trim()] : [])]
+  const bare = (s: string) => s.replace(MARKS, ' ').replace(/\s+/g, ' ').trim()
+  const onlyWhen = (s: string) => s.split('|').every(place => WHEN_ONLY.test(bare(place)))
+  const [first, ...rest] = line.split(CELLS)
+  // A place that is the heading and nothing more is never the state itself (「承認 | 」).
+  const heading = bare(first).replace(/ ?:$/, '') === bare(label)
+  const bodies = heading ? [rest.join(CELLS)] : [line, ...(line.startsWith(label) ? [line.slice(label.length).replace(/^ ?: ?/, '')] : [])]
   const found = new Set(bodies.flatMap(body => item.choices.filter(c => c.words.map(said).some(w =>
-    spansOf(body, w).some(s => WHEN_ONLY.test(body.slice(0, s.from)) && WHEN_ONLY.test(body.slice(s.to))))).map(c => c.value)))
+    spansOf(body, w).some(s => onlyWhen(body.slice(0, s.from)) && onlyWhen(body.slice(s.to))))).map(c => c.value)))
   return found.size === 1 ? [...found][0] : null
 }
 
@@ -232,13 +268,8 @@ function readings(item: LookItem, line: string): Reading[] {
         return value ? [{ from: m.index, to: m.index + m[0].length, value: { kind: 'date' as const, value } }] : []
       })
     case 'choice': {
-      let from = 0
-      return line.split(CELLS).flatMap(place => {
-        const at = { from, to: from + place.length }
-        from = at.to + CELLS.length
-        const value = choiceOf(item, place)
-        return value === null ? [] : [{ ...at, value: { kind: 'choice' as const, value } }]
-      })
+      const value = choiceOf(item, line)
+      return value === null ? [] : [{ from: 0, to: line.length, value: { kind: 'choice', value } }]
     }
   }
 }
@@ -281,7 +312,7 @@ export function readLookAnswer(text: string, items: readonly LookItem[], lines: 
     const [a] = own
     const line = own.length === 1 && Number.isSafeInteger(a.line) ? lines[(a.line as number) - 1] : undefined
     const value: LookValue = line !== undefined && typeof a.words === 'string' ? readLookValue(item, line, a.words) : { kind: 'unsure' }
-    return { value, line: value.kind === 'unsure' ? null : line!.slice(0, L.evidence) }
+    return { value, line: value.kind === 'unsure' ? null : line!.replace(LINK_MARKS, '').slice(0, L.evidence) }
   })
   return { answers: read.map(r => r.value), memberOnly: { lines: read.map(r => r.line) } }
 }
@@ -306,7 +337,7 @@ export function lookPageProblem(q: LookQuestion, page: BrowserPageSnapshot, word
   const asked = sameDomainPath(`https://${host}${q.path}`, host)
   if (asked === null || page.address.split('?')[0] !== asked.split('?')[0]) return 'moved'
   if (lookTargetOn(lookLines(words.text), q.target)) return null
-  // "Not there" only when all of the page could be read: not a part of it in a frame, in a field or not come at all.
-  const inField = page.elements.some(e => e.value !== undefined && lookTargetOn([said(e.value)], q.target))
-  return writesRefused || words.truncated || words.frames || inField ? 'cannot-see' : 'not-found'
+  // "Not there" only when all of the page could be read and it is nowhere: not in a frame, a field, a breadcrumb or a button.
+  const elsewhere = lookTargetOn([...page.text.split('\n'), ...page.elements.map(e => e.value ?? '')].map(said), q.target)
+  return writesRefused || words.truncated || words.frames || elsewhere ? 'cannot-see' : 'not-found'
 }
