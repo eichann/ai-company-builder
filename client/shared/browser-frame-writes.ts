@@ -30,7 +30,7 @@ import { answerProblemWords, BROWSER_STOP_WORDS, DRAFT_FIX_WORDS, stopQuestion, 
 import type { BrowserOperatorToolset } from './browser-operator-toolset-choice'
 import {
   BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, operatorReason, pageMaterial, parseBrowseAnswer,
-  type BrowserAttachAction, type BrowserBrowseAction, type BrowserBrowseStop, type BrowserOperatorHistoryEntry, type BrowserPageSnapshot,
+  type BrowserAttachAction, type BrowserBrowseAction, type BrowserBrowseStop, type BrowserFieldHeading, type BrowserOperatorHistoryEntry, type BrowserPageSnapshot,
 } from './browser-browse'
 
 /** The chat AI's one generic write tool (`mcp__acb_browser__browser_work`). */
@@ -334,8 +334,8 @@ export const pressValueShowable = (value: string): boolean => !PRESS_VALUE_BAD_R
  * fields are left out; a field nobody can explain never gets here (the promise refused it first). Null when a value
  * cannot be shown as it is sent (`pressValueShowable`): such a write is refused, never pressed.
  */
-export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'showAll' | 'money'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }> = []): PressCardItem[] | null {
-  if (frame.showAll) return pressEveryField(frame, shape, known)
+export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'showAll' | 'money'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }> = [], headings?: ReadonlyMap<string, BrowserFieldHeading>): PressCardItem[] | null {
+  if (frame.showAll) return pressEveryField(frame, shape, known, headings)
   const own = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
   const money = new Set(frame.money ?? [])
   const items: PressCardItem[] = []
@@ -386,7 +386,7 @@ function withoutSecrets(value: string): string {
  * the site's own name and is marked as not the person's; a password's or a session's value is not shown. Null when a name or
  * a value cannot be shown as it is sent: refused, never pressed.
  */
-function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }>): PressCardItem[] | null {
+function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }>, headings: ReadonlyMap<string, BrowserFieldHeading> = new Map()): PressCardItem[] | null {
   // Where it goes: a part the plan left open, and one it wrote out itself that holds a number (which record; not an address's `v2`).
   const open = frame.path.split('/').map(seg => (/\d/.test(seg) && !/^v\d+$/i.test(seg) ? '{x}' : seg)).join('/')
   const target = pressCardItems({ path: open }, { ...shape, fields: new Map() })
@@ -399,12 +399,25 @@ function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, 
     // One letter or digit says too little to be the same thing.
     return [...value].length > 1 && labels.size === 1 && rows.filter(r => key(r.value) === key(value)).length === 1 ? [...labels][0] : null
   }
+  // The page's own heading of a field, when it is a plain one; two fields under one heading (from, to) keep their names too.
+  const headingOf = (name: string): string | null => {
+    const heading = headings.get(name)?.heading ?? null
+    return heading !== null && pressValueShowable(heading) ? heading : null
+  }
+  const fieldOf = (name: string): string => {
+    const heading = headingOf(name)
+    if (heading === null) return name
+    return rows.some(o => o.name !== name && headingOf(o.name) === heading) ? `${heading}・${name}` : heading
+  }
+  // As two labels are compared: without a form's marks of a required field.
+  const plain = (label: string) => browserPromiseLabelKey(label.replace(/[\s:：*＊※（(【[]*(?:必須|任意)?[\s:：*＊※）)】\]]*$/u, ''))
   const items = rows.map((r) => {
-    if (isSecretFieldName(r.name)) return { rank: 2, label: r.name, value: BROWSER_WORK_CARD_WORDS.pressSecret, byAi: true }
+    const field = fieldOf(r.name)
+    if ([r.name, headingOf(r.name) ?? ''].some(isSecretFieldName) || headings.get(r.name)?.secret) return { rank: 2, label: field, value: BROWSER_WORK_CARD_WORDS.pressSecret, byAi: true }
     const label = named(r.value)
-    const at = browserPromiseLabelKey(r.name)
-    const wrong = label !== null && at !== browserPromiseLabelKey(label) && known.some(k => browserPromiseLabelKey(k.label) === at)
-    const whole = label === null ? r.name : BROWSER_WORK_CARD_WORDS.pressField(label, r.name, wrong)
+    const at = plain(headingOf(r.name) ?? r.name)
+    const wrong = label !== null && at !== plain(label) && known.some(k => plain(k.label) === at)
+    const whole = label === null ? field : BROWSER_WORK_CARD_WORDS.pressField(label, field, wrong)
     // Too long for a row's heading: the site's name alone, marked.
     const fits = whole.length <= 200
     return { rank: wrong ? 0 : label !== null && fits ? 1 : 2, label: fits ? whole : r.name, value: r.value === '' ? BROWSER_WORK_CARD_WORDS.pressEmpty : withoutSecrets(r.value), byAi: label === null || !fits }
