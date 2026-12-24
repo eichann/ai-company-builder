@@ -242,6 +242,14 @@ export const BROWSER_WRITE_CARD_WORDS = {
   /** A preview value the operator gave as one of the member's own values (by its number): which one, never the number. */
   ownValueRef: (label: string) => `あなたが渡した値「${label}」`,
   ownValueLength: (chars: number) => `${chars.toLocaleString('ja-JP')} 字・押すと全文`,
+  /**
+   * Where a waiting write goes, from main's line (「POST /orders」): the site and the whole address, never the method's name.
+   * Only one that deletes says so: the address alone would not.
+   */
+  sendsTo: (site: string, line: string) => {
+    const m = /^([A-Z]+) ?(.*)$/s.exec(line)
+    return `送り先：${site}（${m ? m[2] : line}）${m?.[1] === 'DELETE' ? '・消す操作です' : ''}`
+  },
   /** The card a person sends from: which rows to look at first (compared by machine with what they wrote; writtenValues.ts). */
   pressNotWritten: (n: number) => `色の付いた ${n} 件は、あなたがこの相談に書いていない値です。先に確かめてください。`,
   pressNotWrittenRow: '相談に書いていない値',

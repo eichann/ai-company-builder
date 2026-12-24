@@ -33,8 +33,10 @@ const pieces = (value: string): string[] => value.match(/[^\n]{1,60}\n?|\n/gu) ?
  *   (`writtenByMember`, compared by machine).
  * Key it by the registration: another write starts unseen.
  */
-export function PressAsk({ press, what, written, until, busy, blockRef, onAnswer }: {
+export function PressAsk({ press, site, what, written, until, busy, blockRef, onAnswer }: {
   press: NonNullable<BrowserWriteView['press']>
+  /** The site it is sent to. */
+  site: string
   /** What the work does, in one sentence. */
   what: string | undefined
   /** What they wrote in the consultation; null where it is not at hand: then every row they did not give is marked. */
@@ -74,7 +76,7 @@ export function PressAsk({ press, what, written, until, busy, blockRef, onAnswer
       <Callout tone="warning">
         <p className="text-body font-strong text-text">{WW.pressHeadline(press.verb)}</p>
         {what && <p className="mt-1 whitespace-pre-wrap break-words text-body text-text">{what}</p>}
-        <p className="mt-1 text-small text-text-muted">{press.line}</p>
+        <p className="mt-1 break-words text-small text-text-muted">{W.sendsTo(site, press.line)}</p>
         {count > 0 && <p data-press-look className="mt-2 text-small font-strong text-warning-text">{written ? W.pressNotWritten(count) : W.pressNotGiven(count)}</p>}
         <dl ref={rows} className="mt-2 text-body">
           {press.items.map((item, i) => (
