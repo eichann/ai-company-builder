@@ -94,6 +94,18 @@ test('a held write with a file, an unreadable or unknown body, `_method` twice o
   assert.deepEqual([...shape('POST', `https://${HOST}/c`, FORM, text('_method=PUT&name=x')).fields], [['_method', ['PUT']], ['name', ['x']]])
   assert.deepEqual(shape('POST', `https://${HOST}/c`, JSON_TYPE, text('{"_method":"DELETE","n":2}')).fields.get('_method'), ['DELETE'])
   assert.deepEqual(shape('POST', `https://${HOST}/c`, 'multipart/form-data; boundary=b', text(multipart('Content-Disposition: form-data; name="name"\r\n\r\nx'))).fields.get('name'), ['x'])
+  // A file field nobody chose a file for, as a browser sends it, is told by its name; anything else of a file is one.
+  const part = (head: string, inside = '') => read('multipart/form-data; boundary=b', text(multipart(`Content-Disposition: form-data; name="t"\r\n\r\nx\r\n--b\r\n${head}\r\nContent-Type: application/octet-stream\r\n\r\n${inside}`)))
+  const D = 'Content-Disposition: form-data; name="f"'
+  const none = part(`${D}; filename=""`)
+  assert.deepEqual(none.ok && [[...none.shape.fields.keys()], none.shape.noFile], [['t'], ['f']])
+  for (const r of [part(`${D}; filename=""`, 'PNG'), part(`${D}; filename="a.png"`), part(`${D}; filename="a.png"; filename=""`), part(`${D}; filename*=UTF-8''a.png; filename=""`), part(`${D}; filename=""\r\nX: y\n\nPNG`)]) {
+    assert.deepEqual(r, { ok: false, problem: 'file' })
+  }
+  assert.deepEqual(part(`${D}; filename=""\r\nContent-Disposition: form-data; name="approve"`), { ok: false, problem: 'unreadable' })
+  // A delimiter inside a value is no part's end for the site: such a body is not read (the card would show less than is sent).
+  assert.deepEqual(read('multipart/form-data; boundary=b', text(multipart('Content-Disposition: form-data; name="t"\r\n\r\nxyz--b HIDDEN\r\nContent-Disposition: form-data; name="f"\r\n\r\ny'))), { ok: false, problem: 'unreadable' })
+  assert.deepEqual(read('multipart/form-data; boundary=b', text(multipart('Content-Disposition: form-data; name="t"\r\n\r\nxyz--b\r\nContent-Disposition: form-data; name="f"\r\n\r\ny'))), { ok: false, problem: 'unreadable' })
 })
 
 test('only a frame the held write fits, with a unit left: not another path or method, not an undeclared `_method`, not a query, not past the max', () => {

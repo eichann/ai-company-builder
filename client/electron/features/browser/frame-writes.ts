@@ -289,7 +289,9 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     h.frame = frame.frame
     // A file goes only with the person's press, to a field this very frame declares (the server asks the same).
     const own = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
-    if (built && (frame.confirm !== 'person' || !built.files.every(f => own(frame.files, f.field)))) {
+    // A file field sent with no file is told the same way: the site may read it as "take the file away".
+    const fileFields = [...(built?.files ?? []).map(f => f.field), ...(shape.noFile ?? [])]
+    if ((built || fileFields.length > 0) && (frame.confirm !== 'person' || !fileFields.every(f => own(frame.files, f)))) {
       keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'file' }, 'refused')
       return fail
     }

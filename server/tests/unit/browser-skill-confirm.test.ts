@@ -8,7 +8,7 @@
  * 「書いてよい」 widens such a target.
  */
 import { describe, expect, it } from 'vitest'
-import { browserConfirmUnexplained, browserSkillFrames, browserSkillWriteLine, parseBrowserSkillDeclaration } from '../../../shared/core/browser-skill'
+import { BROWSER_SKILL_LIMITS, browserConfirmUnexplained, browserSkillFrames, browserSkillWriteLine, parseBrowserSkillDeclaration } from '../../../shared/core/browser-skill'
 import { browserAdhocWritesProblem } from '../../../shared/core/browser-frame-match'
 import {
   browserPromiseImplicitField, browserPromiseState, browserPromiseVerdict, readBrowserRunPromiseAddition, type BrowserPromiseFrame,
@@ -127,7 +127,7 @@ writes:
     expect(problemOf(w(', files: { contract: "" }'))).toBe('bad-files')
     expect(problemOf(w(', files: {}'))).toBe('bad-files')
     expect(problemOf(w(', files: [contract]'))).toBe('bad-files')
-    expect(problemOf(w(', files: { a: 一, b: 二, c: 三, d: 四, e: 五 }'))).toBe('bad-files')
+    expect(problemOf(w(`, files: { ${Array.from({ length: BROWSER_SKILL_LIMITS.files + 1 }, (_, i) => `f${i}: 資料${i}`).join(', ')} }`))).toBe('bad-files')
   })
 
   it('an AI-written plan cannot ask for it', () => {

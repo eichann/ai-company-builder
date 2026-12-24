@@ -68,9 +68,12 @@ test('the card shows each row as the page holds it: the person\'s value, the AI-
   // What changes first: the amount, then the values the person did not give, then the person's own.
   assert.deepEqual(pressCardItems(ORDER, shape.shape), [
     { label: '単価', value: '12,000 円', byAi: true },
-    { label: '備考', value: CW.pressEmpty, byAi: true },
     { label: '品名', value: 'コピー用紙', byAi: false },
+    { label: CW.pressEmpty, value: '備考', byAi: false },
   ])
+  // Every field sent empty is named in one row, but an amount: it keeps its own, first.
+  const noPrice = readHeldWrite({ method: 'POST', url: `https://${HOST}/orders/submit`, host: HOST, contentType: FORM, body: text('item=a&price=&note=') })
+  assert.deepEqual(noPrice.ok && pressCardItems(ORDER, noPrice.shape), [{ label: '単価', value: CW.pressNoValue, byAi: true }, { label: '品名', value: 'a', byAi: false }, { label: CW.pressEmpty, value: '備考', byAi: false }])
   // Grouped as digits, never through a float; anything not a whole number as sent.
   assert.equal(pressMoneyText('123456789012345678'), '123,456,789,012,345,678 円')
   assert.equal(pressMoneyText('0012'), '12 円')
@@ -247,6 +250,20 @@ test('a file goes with the person\'s press: the card shows it, the press and the
   const fp = browserHeldWriteFingerprint({ method: 'POST', address: '/apply', contentType: MCT, body: sent[0] }, sha)
   assert.equal(asked[0].fingerprint, fp)
   assert.deepEqual(permits.map(p => [p.press?.fingerprint, p.files]), [[fp, { contract: `sha256:${sha(PDF)}` }]])
+})
+
+test('a file field sent with no file: named on the card among the empty ones when the target declares it, else nothing is sent', async () => {
+  const noFile = (sent: string[], field: string): HeldPageWrite => ({
+    ...held(sent, ''), url: `https://${HOST}/apply`, contentType: MCT,
+    body: text(`--${MB}\r\nContent-Disposition: form-data; name="title"\r\n\r\n山田商事\r\n--${MB}\r\nContent-Disposition: form-data; name="${field}"; filename=""\r\nContent-Type: application/octet-stream\r\n\r\n\r\n--${MB}--\r\n`),
+  })
+  const declared = fileWorld({})
+  assert.equal((await declared.writer.hold(noFile([], 'contract'))).kind, 'fulfill')
+  assert.deepEqual(declared.asked[0].items, [{ label: '件名', value: '山田商事', byAi: false }, { label: CW.pressEmpty, value: '契約書', byAi: false }])
+  for (const w of [fileWorld({ frames: [{ ...CONTRACT, files: {} }] }), fileWorld({ frames: [{ ...CONTRACT, confirm: undefined }] })]) {
+    assert.equal((await w.writer.hold(noFile([], 'contract'))).kind, 'fail')
+    assert.deepEqual([w.asked, w.permits, w.writer.records().map(r => r.why)], [[], [], ['file']])
+  }
 })
 
 test('a file from a folder only some people can read: the card says so in one plain line, still one press', async () => {
