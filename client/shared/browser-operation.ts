@@ -69,6 +69,11 @@ export const BROWSER_WORDS = {
   open: '開いてログインする',
   /** The site's window again (it may be behind ACB's): brought to the front, or opened when it was closed. */
   showWindow: 'サイトの窓を開く',
+  /** On a row or card that already names the site. */
+  see: '見る',
+  stop: '止める',
+  /** Instead of the button in a consultation's own window: only the main window opens a site's. */
+  showFromMain: 'サイトの窓は、ACB のメインの画面から開けます。',
   showFailed: '窓を開けませんでした。少し待ってから、もう一度押してください。',
   clearLogin: 'ログインを消す',
   cleared: 'このサイトのログインを消しました。',

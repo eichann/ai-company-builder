@@ -320,6 +320,8 @@ export interface BrowserWriteResultView {
 export interface BrowserWriteView {
   title: string
   siteLabel: string
+  /** The site's domain where `siteLabel` is a name (an opened line's card): what ［見る］ opens. */
+  siteHost?: string
   phase: BrowserWriteCardPhase
   values: BrowserWriteCardValue[]
   sentences: string[]
@@ -415,7 +417,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   const press = readPress(x.press)
   const fixDraft = readFixDraft(x.fixDraft)
   return {
-    title: x.title, siteLabel: x.siteLabel, phase: x.phase as BrowserWriteCardPhase, values, sentences: [...x.sentences], card,
+    title: x.title, siteLabel: x.siteLabel, ...(isStrMax(x.siteHost, 253) ? { siteHost: x.siteHost } : {}), phase: x.phase as BrowserWriteCardPhase, values, sentences: [...x.sentences], card,
     readAt: x.readAt as string | null, contentHash: x.contentHash as string | null, message: x.message as string | null, result,
     ...(x.cancellable === true ? { cancellable: true } : {}), ...(trail ? { trail } : {}), ...(next ? { next } : {}), ...(screen ? { screen } : {}),
     ...(ask ? { ask } : {}), ...(press ? { press } : {}), ...(fixDraft ? { fixDraft } : {}), ...(mine ? { mine } : {}),

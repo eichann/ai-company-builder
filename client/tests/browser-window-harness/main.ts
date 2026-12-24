@@ -491,6 +491,7 @@ async function browseScenarios(win: BrowserShellWindow, sites: Sites) {
     await win.browse.enter(() => false)
     await act({ do: 'go', path: '/browse-date' }, signal)
     const dates = await snapshot()
+    out.fieldHeadings = [...await win.browse.fieldHeadings!()].map(([name, h]) => [name, h.heading])
     out.dateUnclear = { outcome: await act({ do: 'type', ref: dates('希望日'), text: '1月20日' }, signal), result: last }
     out.dateUnclearValue = await page.executeJavaScript(`document.getElementById('day').value`, true)
     out.date = { outcome: await act({ do: 'type', ref: dates('希望日'), text: '2027年1月20日' }, signal), result: last }

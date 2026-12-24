@@ -1,9 +1,10 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
-import { CircleNotch, PaperPlaneTilt } from '@phosphor-icons/react'
+import { CircleNotch, PaperPlaneTilt, Warning } from '@phosphor-icons/react'
 import type { ApprovalView } from '../../../../../shared/types/approvals'
 import type { OutboundMailView } from '../../../../../shared/types/outbound-mail'
 import type { PreparedSetView, PreparedSlotView, PressSlotResult } from '../../../../../shared/types/prepared-press'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
+import { unconfirmedWrittenFirst } from '../../../../../shared/core/reply-context'
 import { marksLeft } from '../../../../../shared/core/unfilled-marks'
 import { sendNamesWhomShown } from '../../../../../shared/core/outbound-words'
 import { awaitDayLabel, awaitReplyDefault, localDay } from '../../../../shared/outbound-mail'
@@ -12,7 +13,7 @@ import { preparedSetOutbound, type PreparedSetOutbound } from '../api'
 import { useOnOpen } from '../hooks/useOutboundMail'
 import { runCommand } from '../../../shared/commands/commands'
 import { BasisFolds, ChangeSection } from './ApprovalCardParts'
-import { MailDraftCard } from './MailDraftCard'
+import { MailDraftCard, UnconfirmedList } from './MailDraftCard'
 import { filesAllRead, withFileRead } from './filesRead'
 import { MailSendButton } from './MailSendButton'
 
@@ -49,12 +50,19 @@ const SET_WORDS = {
   inProgress: (at: string) => `いま送っています。終わらないままなら ${at} からもう一度押せます`,
   early: 'まだ送っていません。送る相手と内容を確かめてから、もう一度押してください。',
   reread: '読み直す',
+  points: '確かめる点',
+  pointsReading: 'AI が挙げた確かめる点を読み込んでいます…',
+  pointsUnread: 'AI が挙げた確かめる点を読み込めませんでした。読み直してから送るのがおすすめです。',
   unread: '読み込めませんでした。少し待ってから読み直してください',
 } as const
 
 /** A request's item keeps the names its answer came with (who asked a similar request), as its own card draws them. */
 type Item = { kind: 'mail'; draft: OutboundMailView } | { kind: 'operation'; approval: ApprovalView; names: Record<string, string> }
 interface Drawn { set: PreparedSetView; items: Record<string, Item> }
+/** What the card shows now, for the page around it: what the set holds, whether it can still be pressed, and whether its mail says itself what it could not confirm. */
+export interface SetDrawn { ids: readonly string[]; open: boolean; unconfirmed: boolean }
+/** The AI's 確かめる点 of what this set sends (`text`; null: none), read by the page around it. */
+export interface SetPoints { state: 'reading' | 'read' | 'unread'; text: string | null; reread: () => void }
 type Note = { tone: 'info' | 'warn'; text: string } | null
 
 const timeOf = (iso: string) => {
@@ -96,8 +104,22 @@ async function readItems(companyId: string, set: PreparedSetView, outbound: Prep
  * - Never 「送りました」 before the server says so: every line is a slot state the server answered. An answer lost on the
  *   way says it is not known, reads the set again and keeps the button off until that read answers.
  */
-export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOutbound() }: { companyId: string; recordId: string; outbound?: PreparedSetOutbound }) {
-  const [drawn, setDrawn] = useState<Drawn | null>(null)
+export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOutbound(), onDrawn, points }: {
+  companyId: string
+  recordId: string
+  outbound?: PreparedSetOutbound
+  onDrawn?: (drawn: SetDrawn | null) => void
+  points?: SetPoints
+}) {
+  const [drawn, keepDrawn] = useState<Drawn | null>(null)
+  const setDrawn = useCallback((now: Drawn | null) => {
+    keepDrawn(now)
+    onDrawn?.(now && {
+      ids: now.set.slots.flatMap(s => (s.id === null ? [] : [s.id])),
+      open: now.set.readiness === 'ready' && now.set.slots.some(s => s.state === 'ready'),
+      unconfirmed: Object.values(now.items).some(x => unconfirmedOf(x).length > 0),
+    })
+  }, [onDrawn])
   const [reading, setReading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note>(null)
@@ -133,7 +155,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
     } finally {
       setReading(false)
     }
-  }, [companyId, recordId, outbound])
+  }, [companyId, recordId, outbound, setDrawn])
   // Read once as the task opens (the caller keys it by the task); again only after a press or ［読み直す］.
   useOnOpen(() => { void read() })
 
@@ -166,6 +188,9 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   const awaitReply = wait?.on && wait.day ? { until: wait.day } : null
   const canPress = set.readiness === 'ready' && toGo.length > 0 && !pressing && !busy && !reading && blocked === null
     && filesAllRead(mail?.draft.attachments, filesRead)
+    // The points to check are read first (for as long as their read may take): never a press that shows them after it.
+    && points?.state !== 'reading'
+  const unconfirmed = set.slots.flatMap(s => unconfirmedOf(items[s.slot]))
   const reread = () => { setNote(null); void read() }
 
   const press = async () => {
@@ -218,6 +243,8 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
         <p role="status" className="text-small text-text-muted">{SET_WORDS.inProgress(timeOf(pressing.pressAgainAt))}</p>
         <RereadButton busy={reading} onRead={reread} />
       </div>}
+      <UnconfirmedList lines={unconfirmed} />
+      {toGo.length > 0 && points && <PointsToCheck points={points} />}
       {toGo.length > 0 && set.readiness === 'ready' && <div className="flex flex-wrap items-center gap-2">
         {mail
           ? <MailSendButton key={`${set.hash}:${mail.draft.id}:${mail.draft.hash}`} draft={mail.draft} disabled={!canPress} onSend={() => void press()}
@@ -228,6 +255,27 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
       </div>}
     </Frame>
   )
+}
+
+/** 確かめられなかったこと of a mail still to go (a sent one, a change to an outside system: none). */
+function unconfirmedOf(item: Item | undefined): string[] {
+  if (item?.kind !== 'mail' || item.draft.state !== 'draft') return []
+  const d = item.draft
+  return unconfirmedWrittenFirst(d.basis?.unconfirmed ?? [], [d.subject, d.body ?? '', ...(d.attachments ?? []).map(f => f.name)].join('\n'))
+}
+
+/** The AI's 確かめる点, just above the press that rests on them. */
+function PointsToCheck({ points }: { points: SetPoints }) {
+  if (points.state === 'reading') return <p role="status" className="text-small text-text-muted">{SET_WORDS.pointsReading}</p>
+  if (points.state === 'unread') return <div className="flex flex-wrap items-center gap-2">
+    <p role="status" data-points-unread className={`w-full rounded-control border px-2 py-1.5 text-small ${STATE_BOX.warn}`}>{SET_WORDS.pointsUnread}</p>
+    <RereadButton busy={false} onRead={points.reread} />
+  </div>
+  if (points.text === null) return null
+  return <section aria-label={SET_WORDS.points} className={`rounded-control border px-2 py-1.5 text-small ${STATE_BOX.warn}`}>
+    <p className="flex items-center gap-1 font-medium text-warning-text"><Warning size={13} weight="bold" aria-hidden className="shrink-0 text-warning-icon" />{SET_WORDS.points}</p>
+    <p className="mt-0.5 whitespace-pre-wrap break-words text-text">{points.text}</p>
+  </section>
 }
 
 /** Something still to go, to wait for, or not known (a set over or broken has none). */
@@ -259,7 +307,7 @@ function SlotItem({ n, slot, item, companyId, onResolved, onFileRead }: { n: num
     return <div>
       <p className="text-small font-strong text-text">{n}. {a.systemLabel}：{a.operationLabel}</p>
       <ChangeSection view={a} unfolded />
-      <BasisFolds view={a} names={item.names} />
+      <BasisFolds view={a} names={item.names} openShort />
     </div>
   }
   const d = item.draft

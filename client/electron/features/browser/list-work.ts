@@ -18,10 +18,10 @@ import type { BrowserFrameRunStart, BrowserFrameWriteView } from '../../../../sh
 import type { BrowserRequestView } from '../../../../shared/types/browser-requests'
 import { LIST_WORDS as W, listEdited, listTableProblem, type ListEdits, type ListRowNow, type ListStop, type ListTable } from '../../../shared/browser-list'
 import { again, answered, goOn, itemOf, nextRow, pressRest, putBack, rowEnded, sending, startList, stopped, type ListRun } from '../../../shared/browser-list-run'
-import { listBeside, listDiffers, listExpected, listPart, listSame, listSent, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
+import { listBeside, listDiffers, listExpected, listPart, listSame, listSent, listShown, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
 import { listRespelled } from '../../../shared/browser-list-spelling'
 import { BROWSER_LIST_TOOL_WORDS as T, LIST_VERB, type BrowserListAction, type BrowserListResult, type BrowserListView, type ListColumn } from '../../../shared/browser-list-card'
-import { BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS, WORK_WRITE_WHY_WORDS, pressValueShowable, type WorkEnd, type WorkStopReason } from '../../../shared/browser-frame-writes'
+import { BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS, WORK_WRITE_WHY_WORDS, pressValueShowable, type WorkAnswered, type WorkEnd, type WorkStopReason } from '../../../shared/browser-frame-writes'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
 import { logErrorKind, safeLog, type SafeLog } from '../../app-log'
 import type { FrameWriteRecord, WriterApplication } from './frame-writes'
@@ -483,7 +483,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const { task, run } = l.kept
     const row = run.phase === 'first' ? Object.keys(run.states).map(Number).find(r => run.states[r].state === 'sending') : undefined
     const places = l.ask && l.ask.row === row
-      ? Object.values(l.ask.sent).map(p => ({ column: task.columns.find(c => c.label === p.label)?.column ?? null, name: p.name, value: p.values.join('、') })) : null
+      ? Object.entries(l.ask.sent).map(([key, p]) => ({ column: task.columns.find(c => c.label === p.label)?.column ?? null, name: p.name, value: listShown(key, p) })) : null
     const beside = besideOf(l)
     return {
       ...(beside.length > 0 ? { beside } : {}),
@@ -496,7 +496,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
 
   return {
     /** The AI's request: the card goes up and the first row starts. Its words never hold a value. */
-    start(input: BrowserListStart): { words: string; notStarted?: true } {
+    start(input: BrowserListStart): WorkAnswered {
       const no = (words: string) => ({ words, notStarted: true as const })
       const userId = deps.userId()
       if (!userId) return no(BROWSER_WORK_WORDS.failed)

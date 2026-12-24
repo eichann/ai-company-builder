@@ -357,6 +357,17 @@ describe('what may leave', () => {
     assert.equal(v.stop?.kind, 'could-not')
     assert.match(listStopWords(v.stop!, String).note, /「kind」に、表と違う値/)
   })
+  it('a password the page puts in by itself is said to be there, and not shown, on every card', async () => {
+    const w = world({ ...FURNITURE, page: () => ({ passwd: 'himitsu-1', meta: '{"token":"himitsu-2","v":1}' }) })
+    w.start()
+    const v = await w.until(x => !!x.first?.places)
+    assert.ok(v.first!.places!.some(p => p.name === 'passwd'))
+    await w.first()
+    await w.first()
+    const rest = await w.until(x => x.phase === 'rest')
+    assert.deepEqual(rest.beside?.map(b => b.name), ['passwd', 'meta'])
+    for (const card of [v, rest]) assert.ok(!JSON.stringify(card).includes('himitsu'), JSON.stringify(card))
+  })
   it('a bound field holding another value than the table is not even asked about', async () => {
     const w = world(FURNITURE, { hand: () => ({ plc: '倉庫' }) })
     w.start()

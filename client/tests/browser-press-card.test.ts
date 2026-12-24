@@ -40,7 +40,7 @@ function held(sent: string[], body: string, onReady?: () => void): HeldPageWrite
   return h
 }
 
-function world(o: { press?: WriterPress | null; permit?: () => BrowserLinesAnswer; frames?: WorkFrame[]; noPromise?: boolean } = {}) {
+function world(o: { press?: WriterPress | null; permit?: () => BrowserLinesAnswer; frames?: WorkFrame[]; noPromise?: boolean; headings?: () => Promise<ReadonlyMap<string, { heading: string | null; secret: boolean }>>; going?: () => boolean } = {}) {
   const permits: Array<{ press?: { seq: number; fingerprint: string } }> = []
   const api: FrameWritesApi = {
     async framePermit(_c, _r, body) {
@@ -50,7 +50,7 @@ function world(o: { press?: WriterPress | null; permit?: () => BrowserLinesAnswe
     async frameReport() { return { kind: 'ok', value: {} } },
   }
   const writer = createFrameWriter({
-    companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: HOST, frames: (o.frames ?? [ORDER]).map(f => ({ ...f })), api, going: () => true, stepsSoFar: () => 0,
+    companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: HOST, frames: (o.frames ?? [ORDER]).map(f => ({ ...f })), api, going: o.going ?? (() => true), ...(o.headings ? { headings: o.headings } : {}), stepsSoFar: () => 0,
     promise: () => (o.noPromise ? null : {
       state: () => browserPromiseState({ values: [{ digest: digest('コピー用紙'), source: 'person' }], binds: [{ frame: 1, field: 'item', digest: digest('コピー用紙') }], decisions: [] }, []),
       digest, ask: async () => 'denied',
@@ -278,6 +278,58 @@ test('a file is never sent without the person seeing it on the card: another tar
   }
 })
 
+test('a write nobody declared the fields of (showAll): every field has its row; a name is given only when one value stands for one name and one field; what cannot be shown as sent is refused', () => {
+  const ALL = { path: '/orders/{n}/submit', showAll: true as const }
+  const shapeOf = (b: string, type = FORM) => {
+    const r = readHeldWrite({ method: 'POST', url: `https://${HOST}/orders/42/submit`, host: HOST, contentType: type, body: text(b) })
+    if (!r.ok) throw new Error(r.problem)
+    return r.shape
+  }
+  const target = { label: CW.pressTarget, value: '42', byAi: true }
+  const known = [{ label: '数', value: '3' }, { label: '品名', value: '用紙' }, { label: '宛先', value: '総務' }, { label: '控え', value: '総務' }]
+  assert.deepEqual(pressCardItems(ALL, shapeOf('qty=3&a=%E7%B7%8F%E5%8B%99&item=%E7%94%A8%E7%B4%99&memo=&_token=csrf'), known), [
+    target, { label: '品名（サイトの欄：item）', value: '用紙', byAi: false },
+    { label: 'qty', value: '3', byAi: true }, { label: 'a', value: '総務', byAi: true }, { label: 'memo', value: CW.pressEmpty, byAi: true },
+  ])
+  assert.deepEqual(pressCardItems(ALL, shapeOf('x=%E7%94%A8%E7%B4%99&y=%E7%94%A8%E7%B4%99'), known)?.slice(1).map(i => [i.label, i.byAi]), [['x', true], ['y', true]], 'the same value twice')
+  assert.equal(pressCardItems(ALL, shapeOf(`note=${encodeURIComponent('a\u200bb')}`), known), null)
+  assert.equal(pressCardItems(ALL, shapeOf('{"a":{"b":"x\u202ey"}}', 'application/json'), known), null)
+  assert.equal(pressCardItems(ALL, shapeOf(`${encodeURIComponent('no\u202ete')}=1`), known), null, 'a name that turns text')
+})
+
+test('a write nobody declared the fields of: the right value in the wrong field is seen — the site\'s field beside every named row, and a row in a field that is another thing asked for says so first', () => {
+  const shapeOf = (fields: Record<string, unknown>, path = '/orders/submit') => {
+    const r = readHeldWrite({ method: 'POST', url: `https://${HOST}${path}`, host: HOST, contentType: 'application/json', body: text(JSON.stringify(fields)) })
+    if (!r.ok) throw new Error(r.problem)
+    return r.shape
+  }
+  const rows = (fields: Record<string, unknown>, known: Array<{ label: string; value: string }>) => pressCardItems({ path: '/orders/submit', showAll: true }, shapeOf(fields), known)?.map(i => [i.label, i.value, i.byAi])
+  const dates = [{ label: '開始日', value: '2027-01-12' }, { label: '終了日', value: '2027-01-15' }]
+  // The two dates the other way round: by the site's own names, and by names only an engineer reads (never a guess).
+  assert.deepEqual(rows({ 件名: '研修', 開始日: '2027-01-15', 終了日: '2027-01-12' }, [...dates, { label: '件名', value: '研修' }]), [
+    ['終了日（サイトの欄：開始日。欄が違うかもしれません）', '2027-01-15', false], ['開始日（サイトの欄：終了日。欄が違うかもしれません）', '2027-01-12', false], ['件名（サイトの欄：件名）', '研修', false],
+  ])
+  assert.deepEqual(rows({ start_date: '2027-01-15', end_date: '2027-01-12' }, dates), [
+    ['終了日（サイトの欄：start_date）', '2027-01-15', false], ['開始日（サイトの欄：end_date）', '2027-01-12', false],
+  ])
+  assert.deepEqual(rows({ 開始日: '2027-01-12', 終了日: '2027-01-15' }, dates)?.map(r => r[0]), ['開始日（サイトの欄：開始日）', '終了日（サイトの欄：終了日）'])
+  // A price and a count the other way round; the page writes one name in full width.
+  const order = [{ label: '単価(円)', value: '1200' }, { label: '数量', value: '30' }]
+  assert.deepEqual(rows({ 数量: '1200', '単価（円）': '30' }, order)?.map(r => r[0]), ['単価(円)（サイトの欄：数量。欄が違うかもしれません）', '数量（サイトの欄：単価（円）。欄が違うかもしれません）'])
+})
+
+test('a write nobody declared the fields of: a password or a session is never on the card, inside a list or an object too; which record it goes to is, also when the plan wrote the number itself', () => {
+  const body = { user: 'mihon', password: 'himitsu-1', session_id: 's-88', login: { access_token: 't-77', area: '東' }, note: '{"otp":"445566"}' }
+  const r = readHeldWrite({ method: 'POST', url: `https://${HOST}/api/v2/docs/123/submit`, host: HOST, contentType: 'application/json', body: text(JSON.stringify(body)) })
+  if (!r.ok) throw new Error(r.problem)
+  const items = pressCardItems({ path: '/api/v2/docs/123/submit', showAll: true }, r.shape, [{ label: '合い言葉', value: 'himitsu-1' }])
+  assert.deepEqual(items?.map(i => [i.label, i.value]), [
+    [CW.pressTarget, '123'], ['user', 'mihon'], ['password', CW.pressSecret], ['session_id', CW.pressSecret],
+    ['login', `{"access_token":"${CW.pressSecret}","area":"東"}`], ['note', `{"otp":"${CW.pressSecret}"}`],
+  ])
+  assert.ok(items?.slice(1).every(i => i.byAi))
+})
+
 test('a write refused because the site sends fields the approval never named says which on the card: names only, one the card cannot show as it is or a long list as a count', async () => {
   const lineOf = async (extra: Array<[string, string]>, first = 'コピー用紙') => {
     const { writer, permits } = world({ press: { ask: async () => ({ kind: 'denied' as const }), sha256Hex: digest } })
@@ -293,4 +345,75 @@ test('a write refused because the site sends fields the approval never named say
   assert.equal(await lineOf(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(k => [k, '1'])), 'POST /orders/submit：承認した時にはなかった項目「a」「b」「c」「d」「e」ほか2個')
   // The person's own value sent as another one: the field's name, neither value.
   assert.equal(await lineOf([], '別の品'), 'POST /orders/submit：決めた値と違う項目「item」')
+})
+
+test('the card leaves out a secret by whole words and shows every value the person must check, whatever its name happens to contain', () => {
+  const shown = ['passenger_name', 'authorizer', 'authorized_amount', 'session_date', 'author', 'passport_no', 'passengerName', 'secretary', 'assess_id', 'boarding_pass', 'compass', 'authority', 'signature', 'training_session', 'hotpot', '同乗者', 'パス']
+  const hidden = ['password', 'user[password]', 'newPassword', 'password2', 'passwd', 'login_pwd', 'pw', 'token', 'accessToken', 'accesstoken', 'authenticity_token', 'csrfmiddlewaretoken', 'XSRFToken', 'client_secret', 'otp', 'otp_1', 'session_id', 'sessionId', 'JSESSIONID', 'api_key', 'apiKey', 'x-api-key', 'auth_code', 'パスワード', '新しいパスワード（確認）', '暗証番号', 'ｐａｓｓｗｏｒｄ']
+  for (const [names, secret] of [[shown, false], [hidden, true]] as const) {
+    for (const name of names) {
+      const r = readHeldWrite({ method: 'POST', url: `https://${HOST}/orders/submit`, host: HOST, contentType: 'application/json', body: text(JSON.stringify({ [name]: 'atai', inner: { [name]: 'naka' } })) })
+      if (!r.ok) throw new Error(`${name}: ${r.problem}`)
+      const items = pressCardItems({ path: '/orders/submit', showAll: true }, r.shape)
+      if (items === null) throw new Error(name)
+      // A framework's anti-forgery field has no row at all.
+      assert.equal(items.some(i => i.value === 'atai'), !secret, name)
+      assert.equal(JSON.stringify(items).includes('naka'), !secret, `${name} inside another field`)
+    }
+  }
+})
+
+test('the page\'s own heading of a field stands on the card: read off a label, a table or a list of terms, never a choice\'s words or a value; two dates the other way round in fields only an engineer could name are marked', async () => {
+  const { JSDOM } = await import('jsdom')
+  const { BROWSER_FIELD_HEADINGS_SCRIPT } = await import('../shared/browser-browse-script')
+  const { readBrowserFieldHeadings } = await import('../shared/browser-browse')
+  const { window: w } = new JSDOM(`<form>
+    <label>開始日 <span>必須</span><input name="start_date" value="himitsu-1"></label>
+    <table><tr><th>終了日 ＊</th><td><input name="end_date"></td></tr><tr><th>期間</th><td><input name="from"> ～ <input name="to"></td></tr></table>
+    <dl><dt>理由</dt><dd><textarea name="reason">himitsu-2</textarea></dd></dl>
+    <fieldset><legend>区分</legend><label><input type="radio" name="kind" value="a">出張</label><label><input type="radio" name="kind" value="b">研修</label></fieldset>
+    <label>名前<input name="twice"></label><label>部署<input name="twice"></label>
+    <label>\u202e件名<input name="turned"></label><label>${'長'.repeat(65)}<input name="long"></label>
+    <label>合い言葉<input type="password" name="pin2"></label><label>暗証番号<input name="f12"></label><input type="hidden" name="form_id" value="himitsu-3"><input placeholder="メモ" name="memo">
+  </form>`, { runScripts: 'outside-only' })
+  const answered = String(w.eval(BROWSER_FIELD_HEADINGS_SCRIPT))
+  assert.equal(answered.includes('himitsu'), false, 'no value')
+  const headings = readBrowserFieldHeadings(answered)
+  assert.deepEqual([...headings].map(([k, v]) => [k, v.heading, v.secret]), [
+    ['start_date', '開始日 必須', false], ['end_date', '終了日 ＊', false], ['from', '期間', false], ['to', '期間', false], ['reason', '理由', false], ['kind', '区分', false],
+    ['twice', null, false], ['turned', '\u202e件名', false], ['long', null, false], ['pin2', '合い言葉', true], ['f12', '暗証番号', false], ['memo', 'メモ', false],
+  ])
+  const shape = readHeldWrite({ method: 'POST', url: `https://${HOST}/trips`, host: HOST, contentType: FORM, body: text(new URLSearchParams({
+    start_date: '2027-01-15', end_date: '2027-01-12', from: '9:00', to: '17:00', turned: '研修', pin2: '4412', f12: '8080', form_id: 'trip-2', memo: '' }).toString()) })
+  if (!shape.ok) throw new Error(shape.problem)
+  const known = [{ label: '開始日', value: '2027-01-12' }, { label: '終了日', value: '2027-01-15' }, { label: '件名', value: '研修' }]
+  assert.deepEqual(pressCardItems({ path: '/trips', showAll: true }, shape.shape, known, headings)?.map(i => [i.label, i.value]), [
+    ['終了日（サイトの欄：開始日 必須。欄が違うかもしれません）', '2027-01-15'], ['開始日（サイトの欄：終了日 ＊。欄が違うかもしれません）', '2027-01-12'],
+    // A heading the card cannot show as it is: the site's own name.
+    ['件名（サイトの欄：turned）', '研修'],
+    ['期間・from', '9:00'], ['期間・to', '17:00'], ['合い言葉', CW.pressSecret], ['暗証番号', CW.pressSecret], ['form_id', 'trip-2'], ['メモ', CW.pressEmpty],
+  ])
+  // In the right fields, whatever marks the form adds: no such word.
+  const right = readHeldWrite({ method: 'POST', url: `https://${HOST}/trips`, host: HOST, contentType: FORM, body: text('start_date=2027-01-12&end_date=2027-01-15') })
+  if (!right.ok) throw new Error(right.problem)
+  assert.equal(JSON.stringify(pressCardItems({ path: '/trips', showAll: true }, right.shape, known, headings)).includes('違うかも'), false)
+  for (const bad of [null, '', '{}', '[1,["a"],["b",2]]']) assert.equal(readBrowserFieldHeadings(bad).size, 0)
+})
+
+test('the headings are read right before the card of such a write; unread, the site\'s own names stand; a run stopped meanwhile asks nothing and sends nothing', async () => {
+  const ALL: WorkFrame = { ...ORDER, body: undefined, bind: undefined, show: undefined, money: undefined, showAll: true }
+  const run = async (headings: () => Promise<ReadonlyMap<string, { heading: string | null; secret: boolean }>>, going = () => true) => {
+    const asked: string[][] = []
+    const sent: string[] = []
+    const { writer } = world({ frames: [ALL], headings, going, press: { ask: async (a) => { asked.push(a.items.map(i => i.label)); return { kind: 'denied' as const } }, sha256Hex: digest } })
+    await writer.hold(held(sent, 'item=x1'))
+    assert.deepEqual(sent, [])
+    return { asked, record: writer.records()[0] }
+  }
+  assert.deepEqual((await run(async () => new Map([['item', { heading: '品名', secret: false }]]))).asked, [['品名']])
+  assert.deepEqual((await run(async () => { throw new Error('gone') })).asked, [['item']])
+  let on = true
+  const cut = await run(async () => { on = false; return new Map() }, () => on)
+  assert.deepEqual(cut.asked, [])
+  assert.deepEqual([cut.record.outcome, cut.record.why], ['not-sent', 'run-over'])
 })

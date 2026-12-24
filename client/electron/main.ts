@@ -216,7 +216,7 @@ import { wireBrowserBrowse } from './features/browser/browse'
 import { browserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { readCsvTable } from '../shared/browser-csv'
 import { wireBrowserWork } from './features/browser/work'
-import { createCarriedValues, workWithCarried } from './features/browser/carried-values'
+import { createCarriedValues, receiptsCarried, workWithCarried } from './features/browser/carried-values'
 import { createRunAttachments } from './features/browser/attach-files'
 import { createPrivateFoldersApi } from './private-folders-api'
 import { createPendingEnds } from './features/browser/pending-ends'
@@ -224,7 +224,7 @@ import { createLoginWaits } from './features/browser/login-wait'
 import { registerBrowserListIpc, startListFromFile } from './features/browser/list-ipc'
 import { createBrowserListStore } from './features/browser/list-store'
 import { wireBrowserLists, type KeptList } from './features/browser/list-work'
-import { readBrowserSkillSteps } from './features/browser/skill-steps'
+import { skillStepsHereOrShared } from './features/browser/skill-steps'
 import { createBrowserLinesHttp } from './features/browser/lines-api'
 import { createBrowserBlockedHttp } from './features/browser/blocked-api'
 import { createBrowserRunRecords } from './features/browser/run-records'
@@ -1341,6 +1341,7 @@ const browserAttachments = (companyId: string, companyRoot: string | null) => {
   })
 }
 const browserWorks = wireBrowserWork({
+  carryReceipts: receiptsCarried(browserCarried),
   aiSwitch: browserAiSwitch,
   userId: session.userId,
   context: browserPlans.context,
@@ -1353,8 +1354,8 @@ const browserWorks = wireBrowserWork({
   operator: () => browserOperatorOf(config.authMode()),
   cliPath: () => claudeCli.path(),
   parentEnv: () => shellEnv.env(),
-  // A Skill's steps from the member's own company folder (the name is a valid Skill name; every path through the allowed roots).
-  skillSteps: (companyRoot, skill) => readBrowserSkillSteps(companyRoot, skill, p => allowedRoots.validate(p)),
+  // A Skill's steps from the member's own company folder, or the server's when this PC has none yet (the name is a valid Skill name; every path through the allowed roots).
+  skillSteps: (companyId, companyRoot, skill) => skillStepsHereOrShared({ validate: p => allowedRoots.validate(p), files: companyFilesApi }, companyId, companyRoot, skill),
   // The member's own draft's steps as the server holds them (checked against the start's seal, as a Skill's).
   draftRead: async (companyId, draftId) => {
     const a = await browserSkillDraftsHttp.get(companyId, draftId)

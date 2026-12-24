@@ -39,6 +39,8 @@ import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import type { PreparedSetView } from '../../shared/types/prepared-press'
 import type { PreparedPressInput, PreparedPressResult } from '../shared/tasks'
 import { installElectronAPI } from './ui/fixtures/electron-api'
+import type { StepDeliverablesView } from '../shared/step-deliverables'
+import { RecordPrepared } from '../src/app/RecordPrepared'
 import { commands } from '../src/shared/commands/commands'
 
 const params = new URLSearchParams(location.search)
@@ -49,6 +51,9 @@ useAppStore.setState({ currentCompany: { id: 'co-preview', name: 'プレビュ�
 const H = (c: string) => `sha256:${c.repeat(64)}`
 const SET_HASH = H('5')
 const many = CASE === 'many'
+/** The record's page part (RecordPrepared) with the AI's preparation: of this set (`own`, `slow`, `none`), of another (`other`), or not read (`unread` once). */
+const POINTS = params.get('points')
+let pointsRead = 0
 const FILE = ['file', 'nofile', 'otherfile'].includes(CASE)
 const PROPOSAL = 'e'.repeat(64)
 /** A page as main draws it (a picture; here a made-up one). */
@@ -82,7 +87,7 @@ const draft: OutboundMailView = {
   subject: '本日はありがとうございました', body: `山田様\n\n本日はありがとうございました。\nお見積りは 1,500,000 円で進めます。\n${CASE === 'marked' ? '次回は（要確認：日程）に伺います。\n' : ''}`,
   bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null, sentAt: null, providerMessageId: null,
   lastChangedBy: 'ai', updatedAt: '2026-12-24T01:00:00Z', awaitReply: CASE === 'await' ? { expected: true, defaultUntil: '2099-01-07', chosenUntil: null } : null,
-  basis: { lookedUp: true, sources: [], unconfirmed: FILE ? ['研修は月2回、オンラインと想定しました', '開始の時期（2月と想定しました）'] : ['次回の日程'], leftOut: [] },
+  basis: { lookedUp: true, sources: [], unconfirmed: POINTS && !params.has('unconfirmed') ? [] : FILE ? ['研修は月2回、オンラインと想定しました', '開始の時期（2月と想定しました）'] : ['次回の日程'], leftOut: [] },
   ...(FILE ? { attachments: [{ name: '提案書（架空商事様）.pdf', size: 1_250_000, sha256: PROPOSAL, bytesDeleted: false }] } : {}),
 } as unknown as OutboundMailView
 
@@ -117,6 +122,15 @@ installElectronAPI({
     reads++
     if (CASE === 'pressing' && reads > 1) states = { amount: 'sent', thanks: 'sent' }
     return { success: true, prepared: set() }
+  },
+  readStepDeliverables: async () => {
+    pointsRead++
+    if (POINTS === 'unread' && pointsRead === 1) return 'unread'
+    if (POINTS === 'slow') await given
+    return {
+      taskId: 'task-preview09', title: 'お礼と金額を確かめる', files: [], questions: POINTS === 'none' ? '確かめる点はありません' : '・人数は30名としました。合っていますか',
+      prepared: [{ id: POINTS === 'other' ? 'outbound_message-other' : draft.id, type: 'outbound_message', state: 'draft', title: 'お礼のメール', version: 1, updatedAt: '2026-12-24T01:00:00Z' }],
+    } as unknown as StepDeliverablesView
   },
   getApproval: async () => { const el = document.getElementById('approval-reads')!; el.textContent = String(Number(el.textContent) + 1); return { success: true, approval, names: {} } },
   getOutboundMail: async () => { mailReads++; document.getElementById('mail-reads')!.textContent = String(mailReads); return { success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : { ...draft, state: states.thanks === 'unknown' ? 'unknown' : states.thanks === 'sent' ? 'sent' : 'draft' } as OutboundMailView } },
@@ -162,7 +176,8 @@ installElectronAPI({
 
 createRoot(document.getElementById('root')!).render(
   <div className="mx-auto max-w-2xl bg-bg pb-5 text-text">
-    <PreparedSetCard companyId="co-preview" recordId="task-preview01" />
+    {POINTS === null ? <PreparedSetCard companyId="co-preview" recordId="task-preview01" />
+      : <RecordPrepared companyId="co-preview" rootPath="/preview" recordId="deal-preview01" renderPrepared={p => <p>{p.title}</p>} renderFile={() => null}>{({ set, made }) => <>{set}{made}</>}</RecordPrepared>}
     <pre id="pressed" aria-label="押した中身" className="hidden" />
     <pre id="approval-reads" aria-label="承認を読んだ回数" className="hidden">0</pre>
     <pre id="opened" aria-label="開いたカード" className="hidden" />

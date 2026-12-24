@@ -258,13 +258,12 @@ test('what was read is not the file that will be sent: nothing of it is shown an
   expectNoPageErrors(state)
 })
 
-test('a change shows what it rests on, as its own card does: the quote from the meeting, folded under the change', async ({ page }) => {
+test('a change shows what it rests on, as its own card does: the meeting\'s quote under it, open without a press when it is short', async ({ page }) => {
   const state = await openPreview(page, 'prepared-set-card')
   const change = card(page).locator('[data-slot]').nth(0)
   await expect(change).toContainText('根拠：『金額は 150 万円で進めることになりました』（材料 1）')
   await expect(change).toContainText('前例：なし')
-  await change.getByText('根拠：『金額は 150 万円で進めることになりました』（材料 1）').click()
-  await expect(change).toContainText('会議「研修導入のお打ち合わせ」の議事録から')
+  await expect(change.getByText('会議「研修導入のお打ち合わせ」の議事録から')).toBeVisible()
   expectNoPageErrors(state)
 })
 
@@ -277,3 +276,56 @@ test('no mail in the set: said plainly, and only the change is pressed', async (
   expectNoPageErrors(state)
 })
 
+
+test('the AI\'s 確かめる点 of what this set sends stand just above its press, once; what the change rests on is open', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { points: 'own' })
+  const c = card(page)
+  const points = c.getByRole('region', { name: '確かめる点' })
+  await expect(points).toContainText('人数は30名としました')
+  await expect(page.getByText('人数は30名としました')).toHaveCount(1)
+  await expect(page.getByRole('region', { name: 'AI が用意したもの', exact: true })).toBeVisible()
+  await expect(c.locator('blockquote')).toBeVisible()
+  const [box, button] = [await points.boundingBox(), await c.getByRole('button', { name: '確かめて送る' }).boundingBox()]
+  expect(button!.y - (box!.y + box!.height)).toBeLessThan(40)
+  if (process.env.SET_CARD_SCREENSHOT) await c.screenshot({ path: process.env.SET_CARD_SCREENSHOT })
+  await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
+  await expect(c.locator('[data-slot-state="sent"]')).toHaveCount(2)
+  expectNoPageErrors(state)
+})
+
+test('another preparation\'s 確かめる点 stay below, never beside this press; 「ありません」 is no box', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { points: 'other' })
+  await expect(page.getByRole('region', { name: 'AI が用意したもの', exact: true })).toContainText('人数は30名としました')
+  await expect(card(page)).not.toContainText('人数は30名')
+  await openPreview(page, 'prepared-set-card', { points: 'none' })
+  await expect(card(page).getByRole('button', { name: '確かめて送る' })).toBeEnabled()
+  await expect(card(page).getByRole('region', { name: '確かめる点' })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('the mail says itself what it could not confirm: that list alone stands above the press, the AI\'s points stay below', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { points: 'own', unconfirmed: '1' })
+  const c = card(page)
+  await expect(c.getByRole('list', { name: '確かめられなかったこと' })).toHaveCount(1)
+  await expect(c).not.toContainText('人数は30名')
+  await expect(page.getByRole('region', { name: 'AI が用意したもの', exact: true })).toContainText('人数は30名としました')
+  expectNoPageErrors(state)
+})
+
+test('the press waits while the points are read, but not for ever; not read is said, with the way to read again', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { points: 'slow' })
+  const c = card(page)
+  const button = c.getByRole('button', { name: '確かめて送る' })
+  await expect(c).toContainText('確かめる点を読み込んでいます')
+  // Past the moment the mail has to be in plain sight anyway: only the read keeps it off now.
+  await page.waitForTimeout(2_500)
+  await expect(c).toContainText('確かめる点を読み込んでいます')
+  expect(await button.isDisabled()).toBe(true)
+  await expect(c.locator('[data-points-unread]')).toBeVisible({ timeout: 10_000 })
+  await expect(button).toBeEnabled()
+  await openPreview(page, 'prepared-set-card', { points: 'unread' })
+  await expect(c.locator('[data-points-unread]')).toContainText('読み込めませんでした')
+  await c.getByRole('button', { name: '読み直す' }).click()
+  await expect(c.getByRole('region', { name: '確かめる点' })).toContainText('人数は30名としました')
+  expectNoPageErrors(state)
+})

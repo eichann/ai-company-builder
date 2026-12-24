@@ -33,7 +33,8 @@ interface World {
   unreadableFrom?: number
   uncleanFrom?: number
   signInFrom?: number
-  operatorFails?: boolean
+  /** The asks (from 1) that get no answer (`true`: every one). */
+  operatorFails?: true | number[]
   aim?: (a: BrowserBrowseAction) => BrowserAim
   act?: (a: BrowserBrowseAction) => { outcome: 'ok' } | { outcome: 'failed' }
   now?: () => number
@@ -111,13 +112,13 @@ function world(o: World) {
     async resolve() { return { ok: true, cli: { path: '/bin/operator', pathDirs: ['/bin'] } } },
     async step(job) {
       call('ask'); jobs.push(job)
-      return o.operatorFails ? { ok: false, code: 'cancelled' } : { ok: true, text: o.answers[n++] ?? '{"do":"stop","why":"blocked","unread":[]}' }
+      return o.operatorFails === true || o.operatorFails?.includes(jobs.length) ? { ok: false, code: 'cancelled' } : { ok: true, text: o.answers[n++] ?? '{"do":"stop","why":"blocked","unread":[]}' }
     },
   }
   const wiring = wireBrowserWork({
     aiSwitch: () => true, userId: () => 'u-1', context: createBrowserContext({ userId: () => 'u-1', aiSwitch: () => true }), stopped: () => aiStopped,
     window: () => win, registered: () => true, reader: () => ({ async read() { return { status: 404, body: '' } }, closed: () => false }), api: api as never, operator: () => operator, cliPath: () => '/bin/operator', parentEnv: () => ({ LANG: 'ja' }),
-    writeStartMs: o.writeStartMs ?? 1, pressGapMs: o.pressGapMs ?? 1, attachments: oneFile, ...(o.now ? { now: o.now } : {}), ...(o.toolset ? { toolset: () => o.toolset! } : {}),
+    againMs: [1, 1], writeStartMs: o.writeStartMs ?? 1, pressGapMs: o.pressGapMs ?? 1, attachments: oneFile, ...(o.now ? { now: o.now } : {}), ...(o.toolset ? { toolset: () => o.toolset! } : {}),
   })
   const run = async () => (await wiring.work({
     companyId: COMPANY, conversationId: 'conv-1', companyRoot: o.file ? '/company' : null, site: HOST, task: '品物を1つ登録する', skill: 'items', said: ['1つだけ'], values: [{ label: '名前', value: '冬の\n箱' }], items: ['番号'], ...(o.file ? { files: ['営業/見積.pdf'] } : {}),
@@ -146,7 +147,7 @@ const save = (ms: number): HeldPageWrite => ({
   },
 })
 
-const stoppedWords = (why: WorkStopReason) => workWordsForAi({ kind: 'stopped', why }, ['番号'], [])
+const stoppedWords = (why: WorkStopReason) => workWordsForAi({ kind: 'stopped', why }, ['番号'], [], [], false, [], { now: ['見る'], later: [] })
 const GOLDEN = '{"phase":"work","person":{"said":["1つだけ"],"values":[{"number":1,"label":"名前","value":"冬の\\n箱"}]},"steps":null,"plan":null,"request":"品物を1つ登録する","items":[{"number":1,"heading":{"outside":"番号"}}],"frames":[{"frame":1,"method":"POST","path":"/items","fields":{},"left":1}],"page":{"address":{"outside":"/items/new?from=menu"},"title":{"outside":"品物の登録"},"text":{"outside":"品物を登録します"},"truncated":false,"elements":[{"ref":1,"role":"button","name":{"outside":"登録"}},{"ref":2,"role":"textbox","name":{"outside":"名前"}}],"screen":{"width":800,"height":600}},"history":[{"number":1,"do":"wait","outcome":"ok"},{"number":2,"do":"type","ref":2,"outcome":"ok"}],"writes":[],"notes":{"outside":"名前はまだ"},"round":3,"roundsLeft":17}'
 const GOLDEN_PREVIEW = '{"phase":"preview","person":{"said":["1つだけ"],"values":[{"number":1,"label":"名前","value":"冬の\\n箱"}]},"steps":null,"request":"品物を1つ登録する","items":[{"number":1,"heading":{"outside":"番号"}}],"frames":[{"frame":1,"method":"POST","path":"/items","fields":{},"left":1}],"page":{"address":{"outside":"/items/new?from=menu"},"title":{"outside":"品物の登録"},"text":{"outside":"品物を登録します"},"truncated":false,"elements":[{"ref":1,"role":"button","name":{"outside":"登録"}},{"ref":2,"role":"textbox","name":{"outside":"名前"}}],"screen":{"width":800,"height":600}},"history":[{"number":1,"do":"click","ref":1,"outcome":"ok"}],"writes":[],"notes":{"outside":""},"round":2,"roundsLeft":18}'
 const TRAIL = '{"phase":"work","steps":[{"action":"type","page":"/items/new?from","label":"名前","reason":"名前を入れる"}],"more":0,"end":{"kind":"stop","reason":"押せない"},"notes":"あと1つ","unlisted":"色の欄","toolset":"current"}'
@@ -211,7 +212,21 @@ test('each way a step cannot go on: why the person is told, why the log says, an
   }
   const failed = world({ answers: [], operatorFails: true })
   assert.equal(await failed.run(), stoppedWords('operator'))
-  assert.deepEqual([failed.calls, failed.logged.map(l => l.reason)], [LOOK, ['operator-failed']])
+  assert.deepEqual([failed.calls, failed.logged.map(l => l.reason)], [[...LOOK, ...LOOK, ...LOOK], ['operator-failed']])
+})
+
+test('an operator that gives no answer once or twice in a row (busy, too slow) is asked again on a fresh look, and the work goes on; the third in a row ends it', async () => {
+  for (const fails of [1, 2]) {
+    const w = world({ answers: [CLICK, DONE], operatorFails: fails === 1 ? [1] : [1, 2] })
+    assert.notEqual(await w.run(), stoppedWords('operator'), String(fails))
+    assert.deepEqual(w.calls.slice(0, 4 * (fails + 1) + 1), [...Array(fails + 1).fill(LOOK).flat(), 'act click'], String(fails))
+    assert.equal(w.calls.filter(c => c === 'act click').length, 1)
+    assert.deepEqual(w.logged.map(l => l.outcome), ['done'])
+  }
+  // Counted in a row: an answer in between starts the count again.
+  const apart = world({ answers: [CLICK, DONE], operatorFails: [1, 3, 4] })
+  await apart.run()
+  assert.deepEqual(apart.logged.map(l => l.outcome), ['done'])
 })
 
 test('a write that may have been sent is unknown, whichever moment it is found at, ahead of a stop at that same moment', async () => {
@@ -223,7 +238,7 @@ test('a write that may have been sent is unknown, whichever moment it is found a
       hooks.detached?.(true)
       stopAi()
      } })
-    assert.equal(await w.run(), workWordsForAi({ kind: 'unknown' }, ['番号'], []), at)
+    assert.equal(await w.run(), workWordsForAi({ kind: 'unknown' }, ['番号'], [], [], false, [], { now: ['見る'], later: [] }), at)
     assert.deepEqual(w.logged.map(l => [l.outcome, l.reason]), [['failed', 'write-unknown']], at)
     assert.equal(w.calls.filter(c => c === 'act click').length, 1, at)
   }
@@ -318,6 +333,17 @@ test('going to a page only reads: it never waits for a press\'s late write, and 
   })
   await after.run()
   assert.deepEqual((after.jobs[1].material as { writes: unknown }).writes, [], 'the next look comes at once')
+})
+
+test('a scroll counts as an action that may write (a page may save as it is scrolled): its write is waited for and names it', async () => {
+  const t = world({
+    answers: ['{"do":"scroll","to":"down"}', DONE], writeStartMs: 1000,
+    on: (c, { hooks }) => { if (c === 'act scroll 1') setTimeout(() => { void hooks.holdWrite(save(0)) }, 200) },
+  })
+  await t.run()
+  const writes = (t.jobs[1].material as { writes: Array<{ afterAction: number }> }).writes
+  assert.deepEqual(writes.map(w => w.afterAction), [1])
+  assert.equal(t.trail()?.steps[0].action, 'scroll')
 })
 
 test('the member\'s stop cuts the operator\'s answer and the action on their way, at once', async () => {

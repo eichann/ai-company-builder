@@ -66,5 +66,6 @@ it('the AI names a CSV and headings, with nothing beside them; the table goes fr
   // Begun once, a turn asks for no other.
   why = null
   assert.equal(await again.execute(ask), T.started(1))
-  assert.equal(await again.execute(ask), W.tooMany)
+  // Begun is not finished: the same reply goes on to no site, this one or another.
+  for (const site of [ask.site, 'yoyaku.example.test']) assert.equal(await again.execute({ ...ask, site }), W.notSettled)
 })

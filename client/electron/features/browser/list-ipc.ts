@@ -1,6 +1,7 @@
 // The list's card in the window (list-work.ts holds the list): read and pressed only from a window that shows the
 // consultation it was asked in, as a write run's card. And the table the AI names: read here from the company folder, so
 // that no value goes through the AI.
+import type { WorkAnswered } from '../../../shared/browser-frame-writes'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import { BROWSER_LIST_REF_RE, BROWSER_LIST_TOOL_WORDS as T, readBrowserListAction, type BrowserListResult } from '../../../shared/browser-list-card'
 import type { ListTable } from '../../../shared/browser-list'
@@ -49,7 +50,7 @@ export function startListFromFile(deps: {
   files: (companyId: string, companyRoot: string | null) => Pick<RunAttachments, 'prepare' | 'dispose'>
   readTable: ReadTable
 }) {
-  return async ({ file, ...input }: Omit<BrowserListStart, 'table'> & { file: string }): Promise<{ words: string; notStarted?: true }> => {
+  return async ({ file, ...input }: Omit<BrowserListStart, 'table'> & { file: string }): Promise<WorkAnswered> => {
     const files = deps.files(input.companyId, input.companyRoot)
     try {
       const got = await files.prepare(file)
