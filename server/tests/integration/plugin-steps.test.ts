@@ -625,6 +625,55 @@ describe('a meeting read moves its まとまり to the business plugin\'s step (
     expect(stateOf(deal).state).toBe('talking')
   })
 
+  /** Linked while the move after it fails on the way (its way there is gone for that moment): the link stands. */
+  async function linkOnly(m: string, deal: string) {
+    const swap = (from: string, to: string) => db.prepare("UPDATE record_types SET definition = replace(definition, ?, ?) WHERE company_id = ? AND name = 'deal'").run(from, to, CO)
+    swap('"after_meeting"', '"after_meeting_"')
+    try { expect(await services.minutes.linkBundle(member, { kind: 'human', source: null }, m, { bundleId: deal })).toMatchObject({ ok: true }) } finally { swap('"after_meeting_"', '"after_meeting"') }
+  }
+
+  it('linked but the move failed: told to whom the deal is, and ［もう一度］ makes it once, however often and from wherever it is pressed', async () => {
+    const deal = recordOf('1000000002')
+    setState(deal, 'talking')
+    const m = meeting(null, 'read')
+    const after = async (who: Json, id = m) => (await services.pluginSteps.afterMeeting(who, id)).value.notStarted as boolean
+    expect(await after(member)).toBe(false)
+    await linkOnly(m, deal)
+    expect(stateOf(deal).state).toBe('talking')
+    expect(await after(member)).toBe(true)
+    // Not whose the deal is, and not another company's.
+    expect(await after(owner)).toBe(false)
+    expect(await after(outsider)).toBe(false)
+    const version = stateOf(deal).version
+    const pressed = await Promise.all([1, 2].map(() => services.pluginSteps.startAfterMeetingAgain(member, m)))
+    expect(pressed).toEqual([1, 2].map(() => ({ ok: true, value: { notStarted: false } })))
+    expect(stateOf(deal)).toEqual({ state: 'after_meeting', version: version + 1 })
+    expect((services.pluginSteps.turns(member).value.turns as Json[]).find(t => t.recordId === deal && t.step === 'reflect_meeting')).toMatchObject({ pressed: true })
+    // Done and gone on: the deal is back where it may move again, and this meeting never asks a second time.
+    await services.recordEngine.act(member, aiOf(member), deal, 'reflected', { expectedVersion: stateOf(deal).version })
+    setState(deal, 'talking')
+    expect(await after(member)).toBe(false)
+    expect(await services.pluginSteps.startAfterMeetingAgain(member, m)).toEqual({ ok: true, value: { notStarted: false } })
+    expect(stateOf(deal).state).toBe('talking')
+  })
+
+  it('a meeting moved to another まとまり, or linked long ago, is not said to have failed', async () => {
+    const deal = recordOf('1000000002')
+    const other = recordOf('1000000001')
+    setState(deal, 'talking')
+    const moved = meeting(null, 'read')
+    expect(await services.minutes.linkBundle(member, { kind: 'human', source: null }, moved, { bundleId: other })).toMatchObject({ ok: true })
+    expect(await services.minutes.linkBundle(member, { kind: 'human', source: null }, moved, { bundleId: deal })).toMatchObject({ ok: true })
+    expect(await services.pluginSteps.afterMeeting(member, moved)).toEqual({ ok: true, value: { notStarted: false } })
+    const old = meeting(null, 'read')
+    await linkOnly(old, deal)
+    expect(await services.pluginSteps.afterMeeting(member, old)).toEqual({ ok: true, value: { notStarted: true } })
+    const at = db.prepare('UPDATE record_ledger SET at = ? WHERE company_id = ? AND record_id = ?')
+    at.run('2025-12-01T00:00:00.000Z', CO, deal)
+    at.run('2026-01-01T00:00:00.000Z', CO, old)
+    expect(await services.pluginSteps.afterMeeting(member, old)).toEqual({ ok: true, value: { notStarted: false } })
+  })
+
   it('no まとまり, already the AI\'s turn, no permission, or two ways there → nothing (the meeting is still read)', async () => {
     const deal = recordOf('1000000002')
     expect(stateOf(deal).state).toBe('talking')

@@ -110,6 +110,9 @@ export interface MeetingFindingsView {
   version: string | null
 }
 
+/** `notStarted`: what follows the meeting (its 〇〇's step) should have begun and did not. An older server: false. */
+export type MeetingAfterResult = { success: true; notStarted: boolean } | { success: false; error: string }
+
 /** `findings` null: nothing to show (an older server, or a meeting this member is not one of the people of), quietly. */
 export type MeetingFindingsResult =
   | { success: true; findings: MeetingFindingsView | null }

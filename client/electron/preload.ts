@@ -321,6 +321,7 @@ const api: ElectronAPI = {
   getMeetingCardState: (companyId: string, meetingId: string) => invoke('minutes:meeting', companyId, meetingId),
   requestMeetingReading: (companyId: string, meetingId: string, expectedVersion: number) => invoke('minutes:requestReading', companyId, meetingId, expectedVersion),
   getMeetingFindings: (companyId: string, meetingId: string) => invoke('minutes:findings', companyId, meetingId),
+  meetingAfter: (companyId: string, meetingId: string, start: boolean) => invoke('minutes:after', companyId, meetingId, start),
   pressMeetingFindings: (companyId: string, meetingId: string, press, version: string, finding: string) => invoke('minutes:pressFindings', companyId, meetingId, press, version, finding),
   skipMeetingReading: (companyId: string, meetingId: string, expectedVersion: number) => invoke('minutes:skipReading', companyId, meetingId, expectedVersion),
   setMeetingAutoSeries: (companyId: string, meetingId: string, auto: boolean | null) => invoke('minutes:autoSeries', companyId, meetingId, auto),

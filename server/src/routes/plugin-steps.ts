@@ -12,6 +12,8 @@
  *   POST /me/plugin-steps/records/:recordId/:pluginId/:step/start   a `start: person` step: pins the work's procedure, answers it
  *   GET  /me/plugin-steps/records/:recordId/made-files              the files a step's run made for the member on the record
  *                                                               (any plugin's; their own `.personal/` files they read now)
+ *   GET  /me/plugin-steps/meetings/:recordId                    { notStarted }: what follows a read meeting did not begin
+ *   POST /me/plugin-steps/meetings/:recordId/start              ［もう一度］: begin it (nothing twice)
  *   POST /me/plugin-steps/consultations                         { conversationId, recordId, pluginId, step }: that consultation's
  *                                                               plugin power is the step's, for good (the C4 gate)
  *   GET  /me/plugin-steps/consultations/:conversationId         the step a consultation is bound to + its deliverable folder (or null)
@@ -63,6 +65,12 @@ pluginStepsRoute.get('/me/plugin-steps/records/:recordId/made-files', companyMem
 
 pluginStepsRoute.post('/me/plugin-steps/records/:recordId/:pluginId/:step/start', companyMember, async (c) =>
   answerNoStore(c, await pluginSteps.startPerson(c.var.member, c.req.param('recordId'), c.req.param('pluginId'), c.req.param('step'))))
+
+pluginStepsRoute.get('/me/plugin-steps/meetings/:recordId', companyMember, async (c) =>
+  answerNoStore(c, await pluginSteps.afterMeeting(c.var.member, c.req.param('recordId'))))
+
+pluginStepsRoute.post('/me/plugin-steps/meetings/:recordId/start', companyMember, async (c) =>
+  answerNoStore(c, await pluginSteps.startAfterMeetingAgain(c.var.member, c.req.param('recordId'))))
 
 pluginStepsRoute.get('/me/plugin-steps/consultations/:conversationId', companyMember, (c) =>
   answerNoStore(c, pluginSteps.consultationOf(c.var.member, c.req.param('conversationId'))))

@@ -373,6 +373,9 @@ export interface DistributedPlugin {
   use: 'current' | 'pinned'
 }
 
+/** `GET …/me/plugin-steps/meetings/:recordId` (and its `/start`): what follows a read meeting should have begun and did not. */
+export interface PluginStepAfterMeeting { notStarted: boolean }
+
 /**
  * A business plugin's step as it applies to a record (plan C5,
  * plugin-steps.md): the step's ceiling — its `tools` and `connector_roles`,

@@ -265,6 +265,7 @@ contract.invoke jobs:rewatch
 contract.invoke jobs:watchChoices
 contract.invoke manual:export
 contract.invoke manual:open
+contract.invoke minutes:after
 contract.invoke minutes:arrivals
 contract.invoke minutes:autoRead
 contract.invoke minutes:autoSeries
@@ -772,6 +773,7 @@ contract.type ElectronAPI.markNeedsReply = markNeedsReply: Invoke<'inbox:needsRe
 contract.type ElectronAPI.markNotificationsRead = markNotificationsRead: Invoke<'notifications:markRead'>
 contract.type ElectronAPI.markOwnWords = markOwnWords: Invoke<'chat:markOwnWords'>
 contract.type ElectronAPI.markSlackSeen = markSlackSeen: Invoke<'slack:markSeen'>
+contract.type ElectronAPI.meetingAfter = meetingAfter: Invoke<'minutes:after'>
 contract.type ElectronAPI.moveEnvKeyToServer = moveEnvKeyToServer: Invoke<'brokerKeys:moveFromEnv'>
 contract.type ElectronAPI.moveItem = moveItem: Invoke<'fs:move'>
 contract.type ElectronAPI.noteAfterMeeting = noteAfterMeeting: Invoke<'afterMeeting:note'>
@@ -1344,6 +1346,7 @@ contract.type IpcInvokeChannels.'jobs:rewatch' = 'jobs:rewatch': { args: [compan
 contract.type IpcInvokeChannels.'jobs:watchChoices' = 'jobs:watchChoices': { args: [companyId: string, text: string]; result: WatchChoicesResult }
 contract.type IpcInvokeChannels.'manual:export' = 'manual:export': { args: []; result: ManualExportResult }
 contract.type IpcInvokeChannels.'manual:open' = 'manual:open': { args: [pageId: string, anchor: string | null]; result: ManualOpenResult }
+contract.type IpcInvokeChannels.'minutes:after' = 'minutes:after': { args: [companyId: string, meetingId: string, start: boolean]; result: MeetingAfterResult }
 contract.type IpcInvokeChannels.'minutes:arrivals' = 'minutes:arrivals': { args: [companyId: string]; result: MeetingArrivalsResult }
 contract.type IpcInvokeChannels.'minutes:autoRead' = 'minutes:autoRead': { args: [companyId: string]; result: MeetingAutoReadResult }
 contract.type IpcInvokeChannels.'minutes:autoSeries' = 'minutes:autoSeries': { args: [companyId: string, meetingId: string, auto: boolean | null]; result: MinutesActionResult }
@@ -1821,6 +1824,7 @@ main.handle jobs:rewatch @ features/jobs/ipc.ts (companyId, jobId, version, reco
 main.handle jobs:watchChoices @ features/jobs/ipc.ts (companyId, text)
 main.handle manual:export @ features/manual/ipc.ts ()
 main.handle manual:open @ features/manual/ipc.ts (pageId, anchor)
+main.handle minutes:after @ features/minutes/ipc.ts (companyId, meetingId, start)
 main.handle minutes:arrivals @ features/minutes/ipc.ts (companyId)
 main.handle minutes:autoRead @ features/minutes/ipc.ts (companyId)
 main.handle minutes:autoSeries @ features/minutes/ipc.ts (companyId, meetingId, auto)
@@ -2500,6 +2504,8 @@ preload markOwnWords -> invoke chat:markOwnWords($0, $1, $2)
 preload markOwnWords : (companyId: string, conversationId: string, text: string) => Promise<{ mark: string | null; }>
 preload markSlackSeen -> invoke slack:markSeen($0)
 preload markSlackSeen : (companyId: string) => Promise<SlackStatusResult>
+preload meetingAfter -> invoke minutes:after($0, $1, $2)
+preload meetingAfter : (companyId: string, meetingId: string, start: boolean) => Promise<MeetingAfterResult>
 preload moveEnvKeyToServer -> invoke brokerKeys:moveFromEnv($0, $1, $2)
 preload moveEnvKeyToServer : (companyId: string, rootPath: string, name: string) => Promise<OwnKeyMoveResult>
 preload moveItem -> invoke fs:move($0, $1)

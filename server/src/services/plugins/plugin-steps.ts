@@ -43,7 +43,7 @@ import { MEETING_BUNDLE_LINKED_ACTION } from '../../../shared/core/minutes'
 import { automaticStepCeiling, deliverableFolderOf, deliverableFolderProblem } from '../../../shared/core/plugin-step-runs'
 import { RECORD_ID_RE, isPersonalPath } from '../../../shared/core/records'
 import { isGate, isSameOrAncestorPath } from '../../../shared/core/permissions'
-import type { PluginStepContinuationView, PluginStepOnRecord, PluginStepSkillsView, PluginStepStartView, PluginStepTurn, PluginStepView } from '../../../shared/types/plugins'
+import type { PluginStepAfterMeeting, PluginStepContinuationView, PluginStepOnRecord, PluginStepSkillsView, PluginStepStartView, PluginStepTurn, PluginStepView } from '../../../shared/types/plugins'
 import type { Clock } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
 import type { RecordArrivalRow, RecordRow } from '../../ports/records'
@@ -127,6 +127,9 @@ export interface PluginStepDeps {
  * stays read, minutes.md "A まとまり chosen later").
  */
 const MEETING_READ_ACTIONS: readonly string[] = ['finish_reading', MEETING_BUNDLE_LINKED_ACTION]
+
+/** Older than this, what did not begin is no longer offered: the まとまり has gone on by hand. */
+const NOT_STARTED_DAYS = 14
 
 interface InstalledStep {
   manifest: PluginManifest
@@ -244,6 +247,81 @@ export function createPluginStepService(deps: PluginStepDeps) {
   const isMine = (member: Member, fields: Record<string, unknown>) => {
     const ids = turnPeople(member)
     return ids.includes(fields.assignee as string) || ids.includes(fields.next_actor as string)
+  }
+
+  /** The one action that takes a まとまり to an `ai_turn` step, for the AI; null: already at one, or zero or two and more (no guessing). */
+  async function actionToStep(companyId: string, bundle: { row: RecordRow; state: string }): Promise<string | null> {
+    const handle = companyData.forCompany(companyId)
+    const states = new Set<string>()
+    for (const i of handle.plugins.installs()) {
+      if (!i.enabled) continue
+      const m = shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest
+      if (!m || m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2 || await shelf.isStopped(i.pluginId, i.version)) continue
+      for (const step of Object.values(m.steps)) if (isStateStep(step) && step.start === 'ai_turn' && step.for.type === bundle.row.type) states.add(step.for.state)
+    }
+    if (states.size === 0 || states.has(bundle.state)) return null
+    const def = currentTypes(handle.records).get(bundle.row.type)?.definition
+    const moves = Object.entries(def?.actions ?? {}).filter(([, a]) =>
+      a.to !== null && a.to !== undefined && states.has(a.to) && (a.from?.includes(bundle.state) ?? false) && a.who.includes('ai'))
+    return moves.length === 1 ? moves[0][0] : null
+  }
+
+  /** The まとまり of a meeting moves to its business plugin's step (`afterAct` says when and how); null when there is nothing to do. */
+  async function startAfterMeeting(member: Member, actor: ActorInput, meetingId: string): Promise<Outcome<unknown> | null> {
+    const handle = companyData.forCompany(member.companyId)
+    const bundleId = handle.records.linksFrom([meetingId]).find(l => l.name === 'bundle' && l.targetId)?.targetId
+    const bundle = bundleId ? readable(member, bundleId) : null
+    if (!bundleId || !bundle || !deps.act) return null
+    // A person's step the company starts by itself is asked for now; it runs once the まとまり is at its state.
+    for (const i of handle.plugins.installs()) {
+      if (!i.enabled) continue
+      const m = shelf.find(member.companyId, i.pluginId, i.version)?.pkg.manifest
+      if (!m || m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2) continue
+      for (const [name, step] of Object.entries(m.steps)) {
+        if (!isStateStep(step) || step.for.type !== bundle.row.type || !startsByItself(member.companyId, i.pluginId, name, step)) continue
+        const row = { recordId: bundleId, pluginId: i.pluginId, step: name, at: clock.now(), meetingId }
+        // Its Skill taken over by a set watch: asked, but closed by that job at once — nobody's turn (§3 ④).
+        const job = takenBy(member.companyId, bundleId, i.pluginId, name)
+        if (job) repo(member.companyId).requestTakenByJob({ ...row, jobId: job })
+        else repo(member.companyId).request(row)
+      }
+    }
+    const action = await actionToStep(member.companyId, bundle)
+    if (!action) return null
+    const row = handle.records.byIds([meetingId])[0]
+    // The まとまり's readers see this note: an owner-only or members-only meeting is not named there
+    // (records.md "Members-only records" — its title and id stay with its own readers), nor one
+    // inside a private folder or a read-restricted place (server.md "Groups": its readers may be
+    // fewer than the まとまり's; the name is left out even when they are the same people).
+    const place = row ? (row.path ?? row.folder ?? '') : ''
+    const gated = !!row && place !== '' && handle.scopes.listWithRules().some(s => isGate(s) && isSameOrAncestorPath(s.path, place))
+    const restricted = !row || row.personalOwner !== null || row.members !== null || row.audience !== null || gated
+    const note = restricted ? '会議を読んだあと' : `会議「${row.title.slice(0, 80)}」（${meetingId}）を読んだあと`.slice(0, 200)
+    // A person's choice moves it as their AI too: the step it leads to is the AI's turn, asked for by their press.
+    // (Not through a plugin's screen, which may write without a press, nor from an outside system.)
+    const pressed = actor.kind === 'human' && !actor.via
+    const ai: ActorInput = actor.kind === 'ai' ? actor : { kind: 'ai', conversationId: null, runId: null, ...(pressed ? { afterPress: true as const } : {}) }
+    return deps.act(member, ai, bundleId, action, { expectedVersion: bundle.version, note })
+  }
+
+  /**
+   * A read meeting's まとまり that should have moved to its step and did not (the reaction after the act is best effort, so
+   * a failure of it left no trace): nothing changed the まとまり's state since the meeting was read or first linked, and the
+   * one way to the step is still open. Told only to whom the まとまり is; a meeting moved to another まとまり starts nothing.
+   */
+  async function notStarted(member: Member, meetingId: string): Promise<boolean> {
+    const meeting = readable(member, meetingId)
+    if (!meeting || meeting.row.type !== 'meeting' || meeting.state !== 'read') return false
+    const { records } = companyData.forCompany(member.companyId)
+    const bundleId = records.linksFrom([meetingId]).find(l => l.name === 'bundle' && l.targetId)?.targetId
+    const bundle = bundleId ? readable(member, bundleId) : null
+    if (!bundleId || !bundle || !isMine(member, bundle.fields)) return false
+    const since = records.ledger(meetingId).filter(e => MEETING_READ_ACTIONS.includes(e.action)).at(-1)
+    if (!since || clock.nowMs() - Date.parse(since.at) > NOT_STARTED_DAYS * 86_400_000) return false
+    const before = since.changes.find(c => c.field === 'links.bundle')?.before
+    if (since.action === MEETING_BUNDLE_LINKED_ACTION && before !== null && before !== undefined && String(before) !== '') return false
+    if (records.ledger(bundleId).some(e => e.at >= since.at && e.fromState !== e.toState)) return false
+    return await actionToStep(member.companyId, bundle) !== null
   }
 
   /** The pinned version's step when it may still run; false when the pin may not run now. */
@@ -416,51 +494,25 @@ export function createPluginStepService(deps: PluginStepDeps) {
      * nothing: no guessing. The core never names a business operation (owner rule).
      */
     async afterAct(member: Member, actor: ActorInput, done: { recordId: string; type: string; action: string; toState: string | null }): Promise<void> {
-      if (done.type !== 'meeting' || done.toState !== 'read' || !MEETING_READ_ACTIONS.includes(done.action) || !deps.act) return
-      const handle = companyData.forCompany(member.companyId)
-      const bundleId = handle.records.linksFrom([done.recordId]).find(l => l.name === 'bundle' && l.targetId)?.targetId
-      const bundle = bundleId ? readable(member, bundleId) : null
-      if (!bundleId || !bundle) return
-      // A person's step the company starts by itself is asked for now; it runs once the まとまり is at its state.
-      for (const i of handle.plugins.installs()) {
-        if (!i.enabled) continue
-        const m = shelf.find(member.companyId, i.pluginId, i.version)?.pkg.manifest
-        if (!m || m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2) continue
-        for (const [name, step] of Object.entries(m.steps)) {
-          if (!isStateStep(step) || step.for.type !== bundle.row.type || !startsByItself(member.companyId, i.pluginId, name, step)) continue
-          const row = { recordId: bundleId, pluginId: i.pluginId, step: name, at: clock.now(), meetingId: done.recordId }
-          // Its Skill taken over by a set watch: asked, but closed by that job at once — nobody's turn (§3 ④).
-          const job = takenBy(member.companyId, bundleId, i.pluginId, name)
-          if (job) repo(member.companyId).requestTakenByJob({ ...row, jobId: job })
-          else repo(member.companyId).request(row)
-        }
-      }
-      const states = new Set<string>()
-      for (const i of handle.plugins.installs()) {
-        if (!i.enabled) continue
-        const m = shelf.find(member.companyId, i.pluginId, i.version)?.pkg.manifest
-        if (!m || m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2 || await shelf.isStopped(i.pluginId, i.version)) continue
-        for (const step of Object.values(m.steps)) if (isStateStep(step) && step.start === 'ai_turn' && step.for.type === bundle.row.type) states.add(step.for.state)
-      }
-      if (states.size === 0 || states.has(bundle.state)) return
-      const def = currentTypes(handle.records).get(bundle.row.type)?.definition
-      const moves = Object.entries(def?.actions ?? {}).filter(([, a]) =>
-        a.to !== null && a.to !== undefined && states.has(a.to) && (a.from?.includes(bundle.state) ?? false) && a.who.includes('ai'))
-      if (moves.length !== 1) return
-      const row = handle.records.byIds([done.recordId])[0]
-      // The まとまり's readers see this note: an owner-only or members-only meeting is not named there
-      // (records.md "Members-only records" — its title and id stay with its own readers), nor one
-      // inside a private folder or a read-restricted place (server.md "Groups": its readers may be
-      // fewer than the まとまり's; the name is left out even when they are the same people).
-      const place = row ? (row.path ?? row.folder ?? '') : ''
-      const gated = !!row && place !== '' && handle.scopes.listWithRules().some(s => isGate(s) && isSameOrAncestorPath(s.path, place))
-      const restricted = !row || row.personalOwner !== null || row.members !== null || row.audience !== null || gated
-      const note = restricted ? '会議を読んだあと' : `会議「${row.title.slice(0, 80)}」（${done.recordId}）を読んだあと`.slice(0, 200)
-      // A person's choice moves it as their AI too: the step it leads to is the AI's turn, asked for by their press.
-      // (Not through a plugin's screen, which may write without a press, nor from an outside system.)
-      const pressed = actor.kind === 'human' && !actor.via
-      const ai: ActorInput = actor.kind === 'ai' ? actor : { kind: 'ai', conversationId: null, runId: null, ...(pressed ? { afterPress: true as const } : {}) }
-      await deps.act(member, ai, bundleId, moves[0][0], { expectedVersion: bundle.version, note })
+      if (done.type !== 'meeting' || done.toState !== 'read' || !MEETING_READ_ACTIONS.includes(done.action)) return
+      await startAfterMeeting(member, actor, done.recordId)
+    },
+
+    /** GET /me/plugin-steps/meetings/:recordId — whether what follows the meeting has not begun (`notStarted`). */
+    async afterMeeting(member: Member, meetingId: string): Promise<Outcome<PluginStepAfterMeeting>> {
+      return ok({ notStarted: await notStarted(member, meetingId) })
+    },
+
+    /**
+     * POST …/start — ［もう一度］: the same move, by the member's own press. Begun meanwhile (another PC, a second press):
+     * nothing is done twice and it is answered as begun; the engine's compare-and-set decides between two at once.
+     */
+    async startAfterMeetingAgain(member: Member, meetingId: string): Promise<Outcome<PluginStepAfterMeeting>> {
+      if (!readable(member, meetingId)) return refuse('not-found', PLUGIN_STEP_NOT_FOUND.error, { code: PLUGIN_STEP_NOT_FOUND.code })
+      if (!await notStarted(member, meetingId)) return ok({ notStarted: false })
+      const moved = await startAfterMeeting(member, { kind: 'human' }, meetingId)
+      if (moved && !moved.ok && await notStarted(member, meetingId)) return moved
+      return ok({ notStarted: await notStarted(member, meetingId) })
     },
 
     /**

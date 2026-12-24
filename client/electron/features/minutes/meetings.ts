@@ -10,7 +10,7 @@ import type { MeetingArrival, MeetingArrivals, MeetingFindings, MeetingFindingsP
 import { isMeetingAutoReadMode, type MeetingAutoReadMode } from '../../../../shared/core/minutes'
 import {
   MEETING_NO_ACCESS_TEXT, type MeetingAutoReadResult, MINUTES_ID_RE, MINUTES_OFFLINE_TEXT,
-  type MeetingFindingsPressKind, type MeetingFindingsResult, type MeetingFindingsView, type MeetingArrivalsResult, type MeetingArrivalView, type MeetingCardStateResult, type InviteSet, type MeetingInviteChoicesResult, type MeetingInviteResult, type MeetingPressResult, type MinutesActionResult,
+  type MeetingFindingsPressKind, type MeetingFindingsResult, type MeetingFindingsView, type MeetingAfterResult, MeetingArrivalsResult, type MeetingArrivalView, type MeetingCardStateResult, type InviteSet, type MeetingInviteChoicesResult, type MeetingInviteResult, type MeetingPressResult, type MinutesActionResult,
 } from '../../../shared/minutes-app'
 import { reviewOf } from '../../../shared/task-card'
 import { safeLog, logLabel, type SafeLog } from '../../app-log'
@@ -237,6 +237,18 @@ export function createMeetingsApi(deps: MeetingsDeps) {
       if (a?.status === 403 || a?.status === 404) return { success: true, findings: null }
       const findings = a?.status === 200 ? findingsOf(a.json?.data, mine) : null
       return findings ? { success: true, findings } : { success: false, error: '会議で分かったことを読み込めませんでした。' }
+    },
+
+    /** Whether what follows a read meeting has not begun; `start`: ［もう一度］. A server without the question (404) has nothing to say. */
+    async after(companyId: string, id: string, start: boolean): Promise<MeetingAfterResult> {
+      if (!COMPANY.test(companyId) || !MINUTES_ID_RE.test(id)) return BAD_INPUT
+      const a = await call(companyId, start ? 'POST' : 'GET', `/me/plugin-steps/meetings/${encodeURIComponent(id)}${start ? '/start' : ''}`)
+      if (!a) return { success: false, error: MINUTES_OFFLINE_TEXT }
+      const notStarted = (a.json?.data as { notStarted?: unknown } | undefined)?.notStarted
+      if (a.status === 200 && typeof notStarted === 'boolean') return { success: true, notStarted }
+      if (!start && a.status === 404) return { success: true, notStarted: false }
+      log.warn('[minutes] after: answered', { status: a.status })
+      return { success: false, error: memberText(a, 'できませんでした。少し待ってからもう一度お試しください。') }
     },
 
     /** ［隠す］［全部隠す］［元に戻す］, at the list shown; the server decides who may and answers the list after. */
