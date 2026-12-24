@@ -4,7 +4,7 @@
  */
 import type Database from 'better-sqlite3'
 import type { BrowserSkillStepFile } from '../../../shared/core/browser-skill-steps'
-import type { BrowserFlowApprovalRepository, BrowserFlowApprovalRow, BrowserFlowPinnedChild, BrowserSkillApprovalRepository, BrowserSkillApprovalRow, BrowserSkillTextOf } from '../../ports/browser-skills'
+import type { BrowserSkillApprovalRepository, BrowserSkillApprovalRow, BrowserSkillTextOf } from '../../ports/browser-skills'
 
 type DbRow = {
   seq: number; skill_path: string; declaration_hash: string; mode: string; how: string; approved_by: string; approved_at: string
@@ -78,42 +78,6 @@ export function sqliteBrowserSkillApprovalRepository(conn: Database.Database, co
     textSeen(skillPath, files, userId) {
       return conn.prepare('SELECT 1 FROM browser_skill_text_seen WHERE company_id = ? AND skill_path = ? AND files = ? AND user_id = ?')
         .get(companyId, skillPath, files, userId) !== undefined
-    },
-  }
-}
-
-type FlowDbRow = {
-  seq: number; flow_path: string; flow_hash: string; flow_text: string; children: string; approved_by: string; approved_at: string
-  revoked_at: string | null; revoked_by: string | null
-}
-const FLOW_COLUMNS = 'seq, flow_path, flow_hash, flow_text, children, approved_by, approved_at, revoked_at, revoked_by'
-const toFlowRow = (r: FlowDbRow): BrowserFlowApprovalRow => ({
-  seq: r.seq, flowPath: r.flow_path, flowHash: r.flow_hash, flowText: r.flow_text, children: JSON.parse(r.children) as BrowserFlowPinnedChild[],
-  approvedBy: r.approved_by, approvedAt: r.approved_at, revokedAt: r.revoked_at, revokedBy: r.revoked_by,
-})
-
-/** SQLite storage of a flow's approvals (`browser_flow_approvals`), bound to one company. */
-export function sqliteBrowserFlowApprovalRepository(conn: Database.Database, companyId: string): BrowserFlowApprovalRepository {
-  const latest = (flowPath: string): BrowserFlowApprovalRow | null => {
-    const r = conn.prepare(`SELECT ${FLOW_COLUMNS} FROM browser_flow_approvals WHERE company_id = ? AND flow_path = ? ORDER BY seq DESC LIMIT 1`)
-      .get(companyId, flowPath) as FlowDbRow | undefined
-    return r ? toFlowRow(r) : null
-  }
-  return {
-    latest,
-    insert(row) {
-      const children = JSON.stringify(row.children.map(c => ({ skill: c.skill, declarationHash: c.declarationHash, approval: c.approval })))
-      const info = conn.prepare(`INSERT INTO browser_flow_approvals (company_id, flow_path, flow_hash, flow_text, children, approved_by, approved_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(companyId, row.flowPath, row.flowHash, row.flowText, children, row.approvedBy, row.approvedAt)
-      return { ...row, seq: Number(info.lastInsertRowid), revokedAt: null, revokedBy: null }
-    },
-    revoke(seq, at, by) {
-      return conn.transaction(() => {
-        const r = conn.prepare('SELECT flow_path FROM browser_flow_approvals WHERE company_id = ? AND seq = ?').get(companyId, seq) as { flow_path: string } | undefined
-        if (!r || latest(r.flow_path)?.seq !== seq) return false
-        return conn.prepare('UPDATE browser_flow_approvals SET revoked_at = ?, revoked_by = ? WHERE company_id = ? AND seq = ? AND revoked_at IS NULL')
-          .run(at, by, companyId, seq).changes === 1
-      })()
     },
   }
 }

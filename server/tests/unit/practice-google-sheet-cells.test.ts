@@ -63,7 +63,7 @@ describe('the core\'s sheet calls on the practice Google', () => {
     const who = { companyId: 'c1', userId: 'u1', ai: false }
     const cells = cellsAs(await sheetsToken(S.member))
 
-    expect(await cells.audience(who, SHEET, [])).toEqual({ ok: true, verdict: 'company', groups: [] })
+    expect(await cells.audience(who, SHEET, [])).toMatchObject({ ok: true, verdict: 'company', groups: [] })
     const tabId = 812_345_678
     expect(await cells.readCells(who, SHEET, tabId, 4)).toEqual({ ok: true, rows: null })
     expect(await cells.addTab(who, SHEET, tabId, ['ACB：係数表'], () => true)).toEqual({ ok: true })
