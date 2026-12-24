@@ -1333,7 +1333,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         ...(o.trial ? { trial: true as const } : {}),
       }
       if (!(await o.win.enter(() => deps.stopped(o.companyId) || !o.current(), hooks))) {
-        reason = 'refused'
+        reason = o.win.signingIn?.() ? 'need-login' : 'refused'
         // On a company account screen (or moving there) the AI never starts: the card asks the person to log in.
         return { kind: 'end', reason, end: { kind: 'stopped', why: o.win.signingIn?.() ? 'need-login' : 'blocked' } }
       }

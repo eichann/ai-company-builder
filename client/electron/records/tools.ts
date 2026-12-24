@@ -503,11 +503,12 @@ const mailAttachments = z.array(z.object({
   path: z.string().min(1).max(500).optional().describe('会社フォルダの中の PDF か HTML の資料のパス（例「営業部/.personal/提案書/2026-11-06_A社/提案書.html」） / a PDF or HTML document path in the company folder'),
   record: z.string().regex(RECORD_ID_RE).optional().describe('記録から作る資料（見積書など）を付けるとき：もとの記録の id（path の代わり） / the record a document (a quote…) is made from, in place of path'),
   document: z.string().min(1).max(40).optional().describe('record と一緒に：資料の名前（例「見積書」）。1つしかなければ省ける / with record: which document; leave out when the record has only one'),
+  driveFileId: z.string().regex(/^[A-Za-z0-9_-]{10,200}$/).optional().describe('このメールの案件につないである Google Drive の PDF を付けるとき：その案件の記録の links にある drive の fileId（path の代わり） / a Drive PDF linked to this mail\'s own case: the fileId of its drive link, in place of path'),
 }).strict()).max(3)
 /** A record's document that could not be printed: said with the draft, like a refusal of the server. */
 class DocumentNotMade extends Error {}
 type MailAttachmentAsk = z.infer<typeof mailAttachments>[number]
-const ATTACHMENTS_SAY = 'attachments は PDF か HTML の資料だけ（3 つまで・合わせて 10 MB まで）。会社フォルダの中のパスで渡す（.personal/ の中も可。Skill が作った提案書など）。HTML はアプリが PDF にして付ける（PDF を作るスクリプトは要らない）。印刷したときの見た目になるので、1枚ずつ切り替えるスライドは、印刷のとき（@media print）全部が順に並ぶページにしておく。あとで HTML が直されたら、メンバーがカードを開いたときに PDF も作り直される。会社の記録から作る資料（見積書など）は path でなく { record, document } で渡す：金額はサーバーがいまの記録から計算し、アプリが PDF にする（自分で見積書を作ったり金額を書き写したりしない）。記録が変われば PDF も新しくなるが、本文は変わらないので、金額を本文に書いたら合っているか確かめて mail_draft_update で直す。付けても送られない：メンバーがカードで中身を開いて確かめてから送る。'
+const ATTACHMENTS_SAY = 'attachments は PDF か HTML の資料だけ（3 つまで・合わせて 10 MB まで）。会社フォルダの中のパスで渡す（.personal/ の中も可。Skill が作った提案書など）。HTML はアプリが PDF にして付ける（PDF を作るスクリプトは要らない）。印刷したときの見た目になるので、1枚ずつ切り替えるスライドは、印刷のとき（@media print）全部が順に並ぶページにしておく。あとで HTML が直されたら、メンバーがカードを開いたときに PDF も作り直される。会社の記録から作る資料（見積書など）は path でなく { record, document } で渡す：金額はサーバーがいまの記録から計算し、アプリが PDF にする（自分で見積書を作ったり金額を書き写したりしない）。記録が変われば PDF も新しくなるが、本文は変わらないので、金額を本文に書いたら合っているか確かめて mail_draft_update で直す。案件につないである Google Drive の PDF（営業が用意した見積書など）は { driveFileId } で渡す：サーバーが本人の許可で写しを取る。つないだファイルが無いのは普通のことなので、無いことを言わず、見積書があるかも聞かない。付けても送られない：メンバーがカードで中身を開いて確かめてから送る。'
 
 /**
  * Show an existing draft again, unchanged: a new card with its current state at this point of the
@@ -1504,7 +1505,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     const files: Array<{ name: string; bytes: Uint8Array; sha256: string; origin?: AttachmentOrigin; record?: AttachmentRecord }> = []
     /** The documents still showing 「要確認」 as they are attached: told to the AI, whose member cannot send them so in one press. */
     const unfilled: string[] = []
-    if (attachments.some(a => (a.path === undefined) === (a.record === undefined))) return JSON.stringify({ error: 'attachments の1つごとに、path か record の、どちらか1つを渡してください。何も変えていません。' })
+    if (attachments.some(a => [a.path, a.record, a.driveFileId].filter(v => v !== undefined).length !== 1)) return JSON.stringify({ error: 'attachments の1つごとに、path・record・driveFileId の、どれか1つを渡してください。何も変えていません。' })
     if (attachments.some(a => a.record !== undefined) && !options.pagePdf) return JSON.stringify({ error: 'ここでは、記録から資料を作れません。何も変えていません。' })
     for (const a of attachments) {
       if (a.path === undefined) continue
@@ -1548,10 +1549,24 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       for (const a of attachments) if (a.record !== undefined) files.push(await documentOf(draft.id, a.record, a.document))
       // A record's document already on the draft: the same one stays, another one takes its place (never both).
       const madeOf = ({ record }: { record?: AttachmentRecord }) => (record ? (draft?.attachments ?? []).find(a => a.record && sameRecordDocument(a.record, record)) : undefined)
-      const wanted = new Set(files.map(f => madeOf(f)?.sha256 ?? f.sha256))
+      const linked: string[] = []
+      const wanted = () => new Set([...linked, ...files.map(f => madeOf(f)?.sha256 ?? f.sha256)])
+      // A linked Drive file: the server takes the copy and puts it on the draft, in the place of a file not named again (one
+      // new version, so the limits count only what stays). It comes first: a file that cannot be read takes nothing off.
+      for (const a of attachments) {
+        if (a.driveFileId === undefined) continue
+        const kept = wanted()
+        const old = isUpdate ? (draft.attachments ?? []).find(x => !kept.has(x.sha256)) : undefined
+        const on = await access.call('POST', `/outbound/${enc(draft.id)}/attachments`, {
+          linked: a.driveFileId, expectedVersion: draft.version, ...(old ? { replaces: old.sha256 } : {}),
+        }, signal, { timeoutMs: 120_000 }) as { draft?: unknown; attached?: unknown } | undefined
+        draft = readMailDraft(on?.draft) ?? draft
+        if (typeof on?.attached === 'string') linked.push(on.attached)
+      }
       if (isUpdate) {
+        const kept = wanted()
         for (const a of draft.attachments ?? []) {
-          if (wanted.has(a.sha256) || !draft) continue
+          if (kept.has(a.sha256) || !draft) continue
           const off = await access.call('DELETE', `/outbound/${enc(draft.id)}/attachments/${a.sha256}?expectedVersion=${draft.version}`, undefined, signal)
           draft = readMailDraft((off as { draft?: unknown } | undefined)?.draft) ?? draft
         }
@@ -1569,8 +1584,9 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       }
       // Every file of this call is on: the ones of before it did not name come off (one that failed above leaves them).
       if (replaceFiles) {
+        const kept = wanted()
         for (const a of draft?.attachments ?? []) {
-          if (wanted.has(a.sha256) || files.some(f => f.sha256 === a.sha256) || !draft) continue
+          if (kept.has(a.sha256) || files.some(f => f.sha256 === a.sha256) || !draft) continue
           const off = await access.call('DELETE', `/outbound/${enc(draft.id)}/attachments/${a.sha256}?expectedVersion=${draft.version}`, undefined, signal)
           draft = readMailDraft((off as { draft?: unknown } | undefined)?.draft) ?? draft
         }
