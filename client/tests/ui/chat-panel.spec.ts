@@ -934,6 +934,38 @@ test.describe('a long restored conversation', () => {
     await chat(page, c => c.finish())
   })
 
+  // A card kept out of the start-up JavaScript takes its height only once it has loaded, after the list went to the
+  // bottom: the first 「やって見せてください」 stood with its button behind the input. The load is held to be sure of the order.
+  for (const reading of [false, true]) test(`a card that loads after it arrived ${reading ? 'does not pull down a member who scrolled up to read' : 'is followed to its button'}`, async ({ page }) => {
+    let release = () => {}
+    const held = new Promise<void>(resolve => { release = resolve })
+    let asked = false
+    await page.route(/ShowExampleCard[^/]*\.js/, async route => { asked = true; await held; await route.continue() })
+    await openPreview(page, 'chat-header', { list: 'open', history: 'long', turn: 'manual' })
+    await expect(userQuestions(page).last()).toHaveText(/^質問120: /, { timeout: 15_000 })
+    const fromBottom = () => list(page).evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)
+    await send(page, '見せます')
+    await turnStarted(page)
+    await chat(page, c => {
+      c.send({ type: 'data-browser-show-example', id: 'browser-show-example-1', data: {
+        id: '1', companyId: 'preview-company', conversationId: null, host: 'shop.example.test', test: 'none', lines: [], at: '2026-12-25T00:00:00.000Z',
+      } })
+    })
+    await expect.poll(() => asked).toBe(true)
+    if (reading) {
+      await list(page).evaluate(el => { el.scrollTop = el.scrollTop - 800 })
+      await expect.poll(fromBottom).toBeGreaterThan(500)
+    }
+    release()
+    const button = page.getByRole('button', { name: '窓を開いて見せる' }).locator('visible=true')
+    await expect(button).toBeAttached()
+    if (reading) {
+      await list(page).evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      expect(await fromBottom(), 'the reader stays where they scrolled to').toBeGreaterThan(500)
+    } else await expect(button).toBeInViewport({ ratio: 1 })
+    await chat(page, c => c.finish())
+  })
+
   // Staging, milestone 3: a HubSpot card arriving live at the end of a long
   // consultation collapsed the whole window (only the input left at the top).
   // The card's screen-reader-only 「から」 is absolutely positioned; with no
