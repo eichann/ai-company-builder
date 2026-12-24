@@ -796,6 +796,9 @@ actions:
     const run = (id: string, at: string) => conn.prepare("INSERT INTO ai_runs (company_id, id, record_id, step, user_id, state, generation, created_at, updated_at, closed_at) VALUES ('a', ?, ?, 's__reflect', 'u-alice', 'done', 1, ?, ?, ?)").run(id, d.id, at, at, at)
     run('run-before', '2000-01-01T00:00:00.000Z')
     expect(ofKind('u-alice', 'ai_started')[0].aiToStart).toBe(true)
+    // Whatever the number of runs before it.
+    for (let i = 0; i < 100; i++) run(`run-old-${i}`, '2000-01-02T00:00:00.000Z')
+    expect(ofKind('u-alice', 'ai_started')[0].aiToStart).toBe(true)
     run('run-now', '2099-01-01T00:00:00.000Z')
     const [started] = ofKind('u-alice', 'ai_started')
     expect(started.text).toBe('AI が「みなと商事」の「商談のあとを反映する」を始めました')

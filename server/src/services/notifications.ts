@@ -1385,7 +1385,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         // ten minutes). Until a run began or an AI wrote something, and while it is still the turn, only 「これから」 is true.
         const aiToStart = r.kind === 'ai_started' && !aiWaiting
           && !ledgerOf(rec.id).some(e => e.version > r.recordVersion && (e.actorKind === 'ai' || e.fromState !== e.toState))
-          && !handle.aiRuns.runsOf({ kind: 'record', id: rec.id }).some(run => run.createdAt >= r.createdAt)
+          && !handle.aiRuns.madeSince({ kind: 'record', id: rec.id }, r.createdAt)
         if (aiToStart) text = text.replace(/を始めました$/, 'をこれから始めます')
         let aiChange: NotificationItem['aiChange']
         if (r.kind === 'ai_changed') {
