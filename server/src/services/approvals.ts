@@ -43,7 +43,7 @@ import { externalToAcb, writeViews } from '../../shared/core/plugins'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import type { FieldDef, TypeDefinition } from '../../shared/core/record-types'
 import { newRecordId, RECORD_ID_RE } from '../../shared/core/records'
-import { approvalNext, parseApprovalState } from '../../shared/core/approval-machine'
+import { approvalNext, mayWithdraw, parseApprovalState } from '../../shared/core/approval-machine'
 import { sourceKey, type Source } from '../../shared/core/source-slots'
 import type {
   ApprovalFieldView, ApprovalJoin, ApprovalListItem, ApprovalMaterial, ApprovalPrecedent, ApprovalRequested, ApprovalState, ApprovalView, MySkillAsk, SameAsResult, SimilarRecords, SimilarRequest,
@@ -226,6 +226,7 @@ const ruleHash = (def: TypeDefinition, rule: string): string => fixedHash(canoni
 const byRule = (x: { rule: string }, y: { rule: string }): number => (x.rule < y.rule ? -1 : x.rule > y.rule ? 1 : 0)
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const notFound = () => refuse('not-found', APPROVAL_NOT_FOUND.error, { code: APPROVAL_NOT_FOUND.code })
+const notRequester = () => refuse('forbidden', '取り下げられるのは、お願いした人だけです', { code: 'NOT_REQUESTER' })
 const str = (v: LedgerValue | undefined): string | null => (typeof v === 'string' ? v : null)
 
 /** Who a person field names when no name can be told (not, or no longer, a member): never their id (records-table.ts too). */
@@ -985,6 +986,9 @@ export function createApprovalService(deps: ApprovalDeps) {
         // The set's request it takes the place of is withdrawn in this same write: never two to press for one thing. Its
         // approver is told by the new one.
         for (const old of replaced) {
+          // Asked again here, on the request as it is: `replacing` named only the person's own.
+          const now = handle.records.byIds([old.id])[0]
+          if (!now || !mayWithdraw(member.userId, parse(member.companyId, handle, now)?.fields.requested_by)) { failure = notRequester(); throw new Error('not-theirs-to-replace') }
           const next = approvalNext(old.state, 'withdraw')
           const t = next.ok ? writer.transition(member.companyId, {
             recordId: old.id, action: 'withdraw', expectedVersion: old.version, to: next.to, fields: { next_actor: null }, quiet: true,
@@ -1708,7 +1712,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       return serialised(`${member.companyId}|${id}`, async () => {
         const a = load(member, id)
         if (!a) return notFound()
-        if (a.requestedBy !== member.userId) return refuse('forbidden', '取り下げられるのは、お願いした人だけです', { code: 'NOT_REQUESTER' })
+        if (!mayWithdraw(member.userId, a.requestedBy)) return notRequester()
         const withdrawing = approvalNext(a.state, 'withdraw')
         if (!withdrawing.ok) return refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING', state: a.state })
         const t = writer.transition(member.companyId, {

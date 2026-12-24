@@ -29,7 +29,7 @@
  *   company's, a まとまり's override, an absent holder's delegate).
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CORRECTION_NOTHING_LINE } from '../../../shared/core/run-correction'
+import { CORRECTION_NOTHING_LINE, OTHERS_REQUEST_LINE } from '../../../shared/core/run-correction'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
@@ -989,6 +989,19 @@ describe('「直す」: a new run corrects what the step prepared, and only its 
     await new Promise(r => setTimeout(r, 5))
     return { runId, approvalId: made(runId)[0] }
   }
+  async function meetingHeld(): Promise<string> {
+    const { createServiceRecordWriter } = await import('../../src/services/record-engine')
+    const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
+    const { systemClock, randomIds } = await import('../../src/adapters/system')
+    const writer = createServiceRecordWriter({
+      companyData, transactions: sqliteTransactions(db), clock: systemClock, ids: randomIds,
+      isMember: () => true, roleOf: () => 'member', notify: () => {},
+    })
+    const meeting = writer.create(CO, {
+      type: 'meeting', title: '初回の打ち合わせ', folder: '営業部', state: 'received', fields: { assignee: owner.userId }, links: {}, actor: { id: owner.userId, kind: 'human', source: null },
+    })
+    return (meeting as Json).record.id
+  }
   const press = async (runId: string, more: Json = {}) => {
     const { prepared: set } = (await view(runId)).data
     return as('POST', `/ai-runs/${runId}/prepared/press`, { hash: set.hash, slots: set.slots.map((s: Json) => ({ slot: s.slot, id: s.id, hash: s.hash })), ...more })
@@ -1084,17 +1097,7 @@ describe('「直す」: a new run corrects what the step prepared, and only its 
   })
 
   it('a new deal asked from a meeting is asked again by a correction: the old request never answers for its own replacement', async () => {
-    const { createServiceRecordWriter } = await import('../../src/services/record-engine')
-    const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
-    const { systemClock, randomIds } = await import('../../src/adapters/system')
-    const writer = createServiceRecordWriter({
-      companyData, transactions: sqliteTransactions(db), clock: systemClock, ids: randomIds,
-      isMember: () => true, roleOf: () => 'member', notify: () => {},
-    })
-    const meeting = writer.create(CO, {
-      type: 'meeting', title: '初回の打ち合わせ', folder: '営業部', state: 'received', fields: { assignee: owner.userId }, links: {}, actor: { id: owner.userId, kind: 'human', source: null },
-    })
-    const meetingId = (meeting as Json).record.id
+    const meetingId = await meetingHeld()
     const a = await prepared('資料を送る', meetingId)
     const b = (await correct(a.runId)).body.data.run
     const asked = await ask(b.id, '見積りを送る', meetingId)
@@ -1105,6 +1108,31 @@ describe('「直す」: a new run corrects what the step prepared, and only its 
     expect(set).toMatchObject({ readiness: 'ready', correction: { left: [] } })
     expect(set.slots[0].id).toBe(asked.body.data.approval.id)
     expect(set.correction.changes).toEqual([expect.objectContaining({ slot: 'deal', before: '資料を送る', after: '見積りを送る' })])
+  })
+
+  it('a request another member made first from the same meeting is theirs: a correction never withdraws it nor holds it up, and its person is told whose it is to change', async () => {
+    const meetingId = await meetingHeld()
+    const theirs = await services.approvals.createOrRequest(member, aiIn(null), 'sample-sales', 'create_deal', { title: '先に出したお願い（架空製作所）', fields: { next_step: '先の人の一歩' }, basis: { meetingId, quote: '新しい研修も相談したい' } })
+    expect(theirs, JSON.stringify(theirs)).toMatchObject({ ok: true, value: { existing: false } })
+    const id = theirs.value.approval.id
+    const a = await prepared('資料を送る', meetingId)
+    expect(a.approvalId).toBe(id)
+    const b = (await correct(a.runId)).body.data.run
+    const count = approvalCount()
+    expect((await ask(b.id, '見積りを送る', meetingId)).body.data).toMatchObject({ existing: true, alreadyRequestedBy: member.userId, approval: { id } })
+    // Their approver decides it as ever, whatever this correction does.
+    expect(services.approvals.corrections.sendRefusal(CO, 'approval', id)).toBeNull()
+
+    // The write asks again whose it is, whatever it was told to replace.
+    const told = vi.spyOn(services.approvals.corrections, 'replacing').mockReturnValue([{ id, state: 'pending', version: (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version }])
+    try {
+      expect(await ask(b.id, '見積りを送る', meetingId)).toMatchObject({ status: 403, body: { code: 'NOT_REQUESTER' } })
+    } finally { told.mockRestore() }
+    expect(stateOf(id)).toBe('pending')
+    expect(approvalCount()).toBe(count)
+
+    expect((await finish(b.id)).status).toBe(200)
+    expect((await view(b.id)).data.prepared.correction).toMatchObject({ changes: [], left: [OTHERS_REQUEST_LINE] })
   })
 
   it('a correction that changed nothing and says nothing is left never looks corrected: its person is told', async () => {

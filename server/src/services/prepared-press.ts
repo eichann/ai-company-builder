@@ -25,7 +25,8 @@
  */
 import { pressOutcome, PRESSED_REASON, slotGate, type SlotState } from '../../shared/core/prepared-press'
 import { canonicalJson } from '../../shared/core/fixed-content'
-import { changedLines, CORRECTION_NOTHING_LINE, correctionLeftLines, SET_CORRECTED, type PressLine } from '../../shared/core/run-correction'
+import { mayWithdraw } from '../../shared/core/approval-machine'
+import { changedLines, CORRECTION_NOTHING_LINE, correctionLeftLines, OTHERS_REQUEST_LINE, SET_CORRECTED, type PressLine } from '../../shared/core/run-correction'
 import { unfilledLeftText } from '../../shared/core/unfilled-marks'
 import { sendNamesWhomShown } from '../../shared/core/outbound-words'
 import { RECORD_ID_RE } from '../../shared/core/records'
@@ -238,6 +239,13 @@ export function createRunCorrections(deps: { companyData: CompanyDataSource; rea
     return items.filter((x, i) => items.findIndex(y => y.kind === x.kind && y.id === x.id) === i)
   }
 
+  /** Whose a prepared thing is: a request's asker, a mail's author. A run may hold another's request (one pending create per source): it stays theirs. */
+  function personOf(handle: CompanyData, kind: SetItem['kind'], id: string): string | null {
+    if (kind === 'mail') return handle.outbound.mail(id)?.authorId ?? null
+    const fields = handle.records.states([id])[0]?.fields
+    const by = fields ? (JSON.parse(fields) as Record<string, unknown>).requested_by : null
+    return typeof by === 'string' ? by : null
+  }
   /** The newest correction of a run, or the run itself; null: no such run. */
   function newestOf(aiRuns: CompanyData['aiRuns'], runId: string): AiRunRow | null {
     let newest = aiRuns.byId(runId)
@@ -257,12 +265,14 @@ export function createRunCorrections(deps: { companyData: CompanyDataSource; rea
         .map(row => ({ title: row.removedAt === null && deps.reads(member, row) ? row.title : null }))
     },
 
-    /** Whether something prepared may leave now: refused while a correction of its set is open. */
+    /** Whether something prepared may leave now: refused while its own person's correction of its set is open. */
     sendRefusal(companyId: string, kind: SetItem['kind'], id: string): Refusal | null {
-      const { aiRuns } = deps.companyData.forCompany(companyId)
+      const handle = deps.companyData.forCompany(companyId)
+      const { aiRuns } = handle
+      const person = personOf(handle, kind, id)
       for (const made of aiRuns.runsThatMade(kind === 'mail' ? 'outbound' : 'approval', id)) {
         const newest = newestOf(aiRuns, made)
-        if (newest?.revises && newest.closedAt === null) return refuse('conflict', BEING_CORRECTED.error, { code: BEING_CORRECTED.code })
+        if (newest?.revises && newest.closedAt === null && newest.userId === person) return refuse('conflict', BEING_CORRECTED.error, { code: BEING_CORRECTED.code })
       }
       return null
     },
@@ -280,13 +290,14 @@ export function createRunCorrections(deps: { companyData: CompanyDataSource; rea
     },
 
     /**
-     * What a request a correction makes for `operation` takes the place of: the set's requests for it still open. Refused
-     * when one of them was decided already. Any other run (or none): nothing.
+     * What a request a correction makes for `operation` takes the place of: the set's requests for it still open that the
+     * run's person asked for (`mayWithdraw`; another's stays as it is). Refused when one of them was decided already. Any other run (or none): nothing.
      */
     replacing(companyId: string, runId: string | null | undefined, operation: string): ReplacedRequest[] | Refusal {
       const handle = deps.companyData.forCompany(companyId)
-      if (!runId || !handle.aiRuns.byId(runId)?.revises) return []
-      const ids = heldBy(handle, runId).filter(i => i.kind === 'approval').map(i => i.id)
+      const run = runId ? handle.aiRuns.byId(runId) : null
+      if (!run?.revises) return []
+      const ids = heldBy(handle, run.id).filter(i => i.kind === 'approval').map(i => i.id)
       const out: ReplacedRequest[] = []
       for (const s of handle.records.states(ids)) {
         const fields = typeof s.fields === 'string' ? JSON.parse(s.fields) as Record<string, unknown> : {}
@@ -295,7 +306,7 @@ export function createRunCorrections(deps: { companyData: CompanyDataSource; rea
         const used = typeof fields.result_operation_id === 'string' ? handle.plugins.operation(fields.result_operation_id) : null
         if (s.state === 'failed' && used && storedWriteOutcome('plugin-write', used.state).state === 'not-sent') continue
         if (s.state === 'approved' || s.state === 'failed') return refuse('conflict', ALREADY_DECIDED.error, { code: ALREADY_DECIDED.code })
-        if (s.state === 'pending' || s.state === 'sent_back') out.push({ id: s.recordId, state: s.state, version: s.version })
+        if ((s.state === 'pending' || s.state === 'sent_back') && mayWithdraw(run.userId, fields.requested_by)) out.push({ id: s.recordId, state: s.state, version: s.version })
       }
       return out
     },
@@ -406,6 +417,9 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     }
     const others = deps.corrections.otherWrites(member, runId)
     const left = leftOf(member, runId)
+    // Asked again, and answered with another member's request: why nothing changed there, and whose it is to change.
+    const asked = new Set(setOfOperations(handle.aiRuns.operations(run.id)).items.map(i => i.id))
+    if (run.closedAt !== null && filled.some(f => f.approval?.state === 'pending' && asked.has(f.approval.id) && !(f.approval as ApprovalView).viewerIsRequester)) left.push(OTHERS_REQUEST_LINE)
     // Ended, and nothing to show for it, whatever the reason (the AI asked the same again, a change this comparison does
     // not know): said, never a set that looks corrected.
     if (run.closedAt !== null && changes.length === 0 && others.length === 0 && left.length === 0) left.push(CORRECTION_NOTHING_LINE)

@@ -14,6 +14,8 @@ export const SET_CORRECTED = { error: 'この内容は、もう直し始めて�
 export const CORRECTION_STOPPED_LINE = '途中で止めました。全部は直っていないかもしれません'
 /** Said when a correction ended with nothing changed and nothing said to be left: what was asked may not have been done. */
 export const CORRECTION_NOTHING_LINE = '変わった所が見つかりませんでした。直したかった所が、そのまま残っているかもしれません'
+/** Said when what the correction asked for again is another member's request (one pending create per source): only they may change it. Not named here: the request's own card says who. */
+export const OTHERS_REQUEST_LINE = 'この件のお願いは、ほかの人が先に出しています。直すには、その人に頼んでください'
 
 /** One line of what a prepared thing says: its label, its words, and what tells two lines apart when the words alone do not (a file's fingerprint). */
 export interface PressLine { label: string; text: string; same: string }
