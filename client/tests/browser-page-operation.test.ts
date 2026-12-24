@@ -27,7 +27,7 @@ const FRAME_RUN = `bf_${'b'.repeat(32)}`
 interface World {
   answers: string[]
   /** Told every call as it is made (its name and which time this is), before it answers. */
-  on?: (call: string, w: { stopAi(): void; hooks: BrowserWorkHooks }) => void
+  on?: (call: string, w: { stopAi(): void; endTurn(): void; hooks: BrowserWorkHooks }) => void
   continued?: (n: number) => BrowserLinesAnswer
   /** From this look on: the page cannot be read / holds a frame the write gate does not see. */
   unreadableFrom?: number
@@ -55,12 +55,14 @@ function world(o: World) {
   const logged: Array<{ steps: unknown[]; outcome: string; reason?: string }> = []
   let hooks: BrowserWorkHooks = undefined as never
   let aiStopped = false
+  const turn = new AbortController()
+  const actSignals: AbortSignal[] = []
   const seen = new Map<string, number>()
   const call = (name: string) => {
     const n = (seen.get(name) ?? 0) + 1
     seen.set(name, n)
     calls.push(name)
-    o.on?.(`${name} ${n}`, { stopAi: () => { aiStopped = true }, hooks })
+    o.on?.(`${name} ${n}`, { stopAi: () => { aiStopped = true }, endTurn: () => turn.abort(), hooks })
     return n
   }
   let cleanAsked = 0
@@ -82,7 +84,7 @@ function world(o: World) {
     },
     async screenshot() { call('screen'); return { mediaType: 'image/jpeg', data: new Uint8Array([1]), width: 800, height: 600 } },
     ...(o.aim ? { async aim(a: BrowserBrowseAction) { call('aim'); return o.aim!(a) } } : {}),
-    async act(a, signal) { call(`act ${a.do}`); assert.equal(signal.aborted, false); return o.act?.(a) ?? { outcome: 'ok' } },
+    async act(a, signal) { actSignals.push(signal); call(`act ${a.do}`); return o.act?.(a) ?? { outcome: 'ok' } },
     ...(o.attach ? { async attach() { call('attach'); return o.attach!() } } : {}),
     pageClean: () => o.uncleanFrom === undefined || ++cleanAsked < o.uncleanFrom,
     closed: () => false,
@@ -119,11 +121,11 @@ function world(o: World) {
   })
   const run = async () => (await wiring.work({
     companyId: COMPANY, conversationId: 'conv-1', companyRoot: o.file ? '/company' : null, site: HOST, task: '品物を1つ登録する', skill: 'items', said: ['1つだけ'], values: [{ label: '名前', value: '冬の\n箱' }], items: ['番号'], ...(o.file ? { files: ['営業/見積.pdf'] } : {}),
-    signal: new AbortController().signal, onCard: () => {},
+    signal: turn.signal, onCard: () => {},
   })).words
   const card = () => { const c = wiring.card(COMPANY, FRAME_RUN); assert.ok(c?.ok); return c.view }
   const trail = () => card().trail?.at(-1)
-  return { calls, jobs, logged, run, card, trail, previewCard: () => wiring.previewCard('u-1', COMPANY, RUN) }
+  return { calls, jobs, actSignals, logged, run, card, trail, previewCard: () => wiring.previewCard('u-1', COMPANY, RUN) }
 }
 
 /** One small file, read by main (no disk). */
@@ -300,4 +302,29 @@ test('a file put into the page counts as an action that may write: its write is 
   const moved = world({ answers: [ATTACH, DONE], file: true, attach: () => ({ ok: false, why: 'moved' }) })
   await moved.run()
   assert.deepEqual((moved.jobs[1].material as Told).history.map(h => [h.do, h.outcome, h.why]), [['attach', 'refused', 'moved']])
+})
+
+test('going to a page only reads: it never waits for a press\'s late write, and nothing is waited for after it', async () => {
+  const GO = '{"do":"go","path":"/items"}'
+  const pressed = world({
+    answers: [CLICK, GO, DONE], writeStartMs: 1, pressGapMs: 2000,
+    on: (c, { hooks }) => { if (c === 'act click 1') setTimeout(() => { void hooks.holdWrite(save(0)) }, 400) },
+  })
+  await pressed.run()
+  assert.ok(pressed.calls.includes('act go'), 'done at once, not held back until the write')
+  const after = world({
+    answers: [GO, DONE], writeStartMs: 1000,
+    on: (c, { hooks }) => { if (c === 'act go 1') setTimeout(() => { void hooks.holdWrite(save(0)) }, 200) },
+  })
+  await after.run()
+  assert.deepEqual((after.jobs[1].material as { writes: unknown }).writes, [], 'the next look comes at once')
+})
+
+test('the member\'s stop cuts the operator\'s answer and the action on their way, at once', async () => {
+  const asking = world({ answers: [CLICK], on: (c, { endTurn }) => { if (c === 'ask 1') endTurn() } })
+  assert.equal(await asking.run(), stoppedWords('stop-button'))
+  assert.deepEqual([asking.jobs[0].signal.aborted, asking.calls], [true, LOOK])
+  const acting = world({ answers: [CLICK, CLICK], on: (c, { endTurn }) => { if (c === 'act click 1') endTurn() } })
+  assert.equal(await acting.run(), stoppedWords('stop-button'))
+  assert.deepEqual([acting.actSignals[0].aborted, acting.calls], [true, [...LOOK, 'act click']])
 })
