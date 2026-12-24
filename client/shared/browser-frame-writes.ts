@@ -393,10 +393,12 @@ export function frameRequestFor(frame: Pick<WorkFrame, 'fields'>, shape: HeldWri
 /**
  * The first frame with a unit left that the held write fits, or why none (`used-up` when one fits but is spent, else the
  * first frame's reason). `made`: what this run made so far (the ids the server recorded from this run's done writes), for a
- * `{made:<n>}` frame.
+ * `{made:<n>}` frame. `differs`: at a frame's own address, the names of its fixed fields this write leaves out or gives
+ * another value (never a value: for the person's card).
  */
-export function pickFrame(frames: readonly WorkFrame[], shape: HeldWriteShape, made?: BrowserMadeIds): { frame: WorkFrame; request: BrowserFrameRequest } | { mismatch: BrowserFrameMismatch | 'used-up' | 'none' } {
+export function pickFrame(frames: readonly WorkFrame[], shape: HeldWriteShape, made?: BrowserMadeIds): { frame: WorkFrame; request: BrowserFrameRequest } | { mismatch: BrowserFrameMismatch | 'used-up' | 'none'; differs?: string[] } {
   let first: BrowserFrameMismatch | null = null
+  const differs = new Set<string>()
   let usedUp = false
   for (const f of frames) {
     const request = frameRequestFor(f, shape)
@@ -407,8 +409,15 @@ export function pickFrame(frames: readonly WorkFrame[], shape: HeldWriteShape, m
       continue
     }
     first ??= why
+    // The same request with the frame's own fields fits: only they keep it out.
+    const asDeclared = { method: shape.method, path: shape.query === null ? shape.path : `${shape.path}?${shape.query}`, fields: { ...f.fields } }
+    if (browserFrameMismatch(frameWrite(f), asDeclared, made) !== null) continue
+    for (const [k, v] of Object.entries(f.fields)) {
+      const sent = shape.fields.get(k)
+      if (k !== '_method' && !(sent?.length === 1 && sent[0] === v)) differs.add(k)
+    }
   }
-  return { mismatch: usedUp ? 'used-up' : first ?? 'none' }
+  return { mismatch: usedUp ? 'used-up' : first ?? 'none', ...(!usedUp && differs.size > 0 ? { differs: [...differs] } : {}) }
 }
 
 /**
@@ -1274,6 +1283,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   promisedDiffers: '約束した値と、読み直した値が違う項目があります。サイトの画面で確かめてください。',
   /** The card asks before a write outside the run's promise is sent (agent-browser.md "The run's promise"). */
   askHeadline: 'この書き込みは、この作業の約束にないものを含みます。書いてよいか確かめてください（答えるまで送りません）。',
+  /** After the line of a write refused at an approved address: the fixed fields that were not as approved (names only). */
+  fieldsDiffer: (names: readonly string[]) => `：決めた値と違う項目${names.map(n => `「${n}」`).join('')}`,
   askField: (name: string) => `約束にない項目「${name}」も送ります`,
   askTarget: (segment: string) => `書く先「${segment}」は、この作業で作ったものでも、頼みの値でもありません`,
   askValue: (name: string, value: string) => `項目「${name}」に「${value}」を入れます（この作業で約束した値がありません）`,
@@ -1525,9 +1536,11 @@ export const workWaitingLine = (f: Pick<WorkFrame, 'method' | 'path' | 'query' |
  * The card's line of a held write refused as outside every frame (incident 2026-11-27: 「POST（枠の外）」 told nobody what
  * the page had sent): the address in the recording's kept form (`browserRunAddressPattern`: digits `{n}`, other words
  * `{x}`, query names only — never a value), a name that carried a value shown as `name=…`. Another host or an address
- * that cannot be read: the bare 「（枠の外）」 as before.
+ * that cannot be read: the bare 「（枠の外）」 as before. `differs` (`pickFrame`): the names of the approved fixed fields the
+ * write did not carry as approved, so the person sees what to look at; never what either value was.
  */
-export function workRefusedWriteLine(method: string, url: string, host: string): string {
+export function workRefusedWriteLine(method: string, url: string, host: string, differs: readonly string[] = []): string {
+  if (differs.length > 0) return `${workRefusedWriteLine(method, url, host)}${BROWSER_WORK_CARD_WORDS.fieldsDiffer(differs)}`
   const pattern = browserRunAddressPattern(url, host)
   if (pattern === null) return workWriteLine(method, null)
   const at = pattern.indexOf('?')

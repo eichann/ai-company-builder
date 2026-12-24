@@ -282,7 +282,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     const picked = pickFrame(deps.frames, shape, made)
     if ('mismatch' in picked) {
       const why: WorkWriteWhy = picked.mismatch === 'used-up' ? 'used-up' : picked.mismatch === 'made' ? 'not-made-here' : 'outside-frames'
-      keep({ line: workRefusedWriteLine(shape.method, held.url, deps.host), outcome: 'refused', status: null, sent: null, path: null, answerText: null, why }, 'refused')
+      keep({ line: workRefusedWriteLine(shape.method, held.url, deps.host, picked.differs), outcome: 'refused', status: null, sent: null, path: null, answerText: null, why }, 'refused')
       return fail
     }
     const { frame, request } = picked
