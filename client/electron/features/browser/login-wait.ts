@@ -28,11 +28,14 @@ export interface LoginWaitsDeps {
   every?: (look: () => void, ms: number) => () => void
 }
 
-interface Wait {
-  userId: string
+interface Run {
   companyId: string
   host: string
   conversationId: string | null
+}
+
+interface Wait extends Run {
+  userId: string
   stoppedAt: number
   /** The member's last touch while ACB was in front (from the stop on). */
   seenAt: number
@@ -49,13 +52,17 @@ export function createLoginWaits(deps: LoginWaitsDeps) {
   const now = deps.now ?? Date.now
   const every = deps.every ?? timer
   const waits = new Map<string, Wait>()
+  /** Runs whose end the server has not answered yet; `over` once it was sent (it may be sent again for minutes). */
+  const running = new Map<string, Run & { over: boolean }>()
   let stopLooking: (() => void) | null = null
 
   const settle = () => {
     if (waits.size === 0) { stopLooking?.(); stopLooking = null } else stopLooking ??= every(look, LOOK_EVERY_MS)
   }
-  const drop = (which: (w: Wait) => boolean) => {
+  /** These stops are waited for no more — nor will they be when a late answer to their end arrives. */
+  const drop = (which: (r: Run) => boolean) => {
     for (const [runId, w] of waits) if (which(w)) waits.delete(runId)
+    for (const [runId, r] of running) if (r.over && which(r)) running.delete(runId)
     settle()
   }
 
@@ -78,27 +85,28 @@ export function createLoginWaits(deps: LoginWaitsDeps) {
   return {
     /** The same client; the runs that start and end through it are followed. */
     watching<A extends Pick<BrowserRunsApi, 'runStart' | 'runFinish'>>(api: A): A {
-      const started = new Map<string, { host: string; conversationId: string | null }>()
       return {
         ...api,
         runStart: async (companyId, body) => {
           const answer = await api.runStart(companyId, body)
           const runId = answer.kind === 'ok' ? (answer.value as { runId?: unknown } | null)?.runId : null
           if (typeof runId === 'string') {
-            started.set(runId, { host: body.host, conversationId: body.conversationId ?? null })
-            drop(w => w.companyId === companyId && w.host === body.host)
+            drop(r => r.companyId === companyId && r.host === body.host)
+            running.set(runId, { companyId, host: body.host, conversationId: body.conversationId ?? null, over: false })
           }
           return answer
         },
         runFinish: async (companyId, runId, body) => {
           const userId = deps.userId()
+          const ending = running.get(runId)
+          if (ending) ending.over = true
           const answer = await api.runFinish(companyId, runId, body)
-          const run = started.get(runId)
+          const run = running.get(runId)
           if (answer.kind === 'no-answer' || !run) return answer
-          started.delete(runId)
+          running.delete(runId)
           if (answer.kind === 'ok' && body.reason === 'need-login' && userId !== null && deps.userId() === userId) {
             const at = now()
-            waits.set(runId, { userId, companyId, ...run, stoppedAt: at, seenAt: at, telling: false })
+            waits.set(runId, { userId, companyId, host: run.host, conversationId: run.conversationId, stoppedAt: at, seenAt: at, telling: false })
             settle()
           }
           return answer
@@ -107,7 +115,7 @@ export function createLoginWaits(deps: LoginWaitsDeps) {
     },
     /** The member answered a stopped card of this consultation: they are there. */
     answered(companyId: string, conversationId: string | null): void {
-      drop(w => w.companyId === companyId && w.conversationId === conversationId)
+      drop(r => r.companyId === companyId && r.conversationId === conversationId)
     },
     /** Sign-out: the previous account's waits go. */
     clear(): void { drop(() => true) },

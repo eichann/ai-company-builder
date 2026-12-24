@@ -10,7 +10,7 @@ const CO = 'co-1'
 const HOST = 'shop.example.com'
 
 function world() {
-  const w = { at: 0, user: 'u-1' as string | null, front: false, idle: 0, told: [] as string[][], answer: { kind: 'ok', value: { told: true } } as BrowserLinesAnswer, look: null as (() => void) | null, runs: 0 }
+  const w = { at: 0, user: 'u-1' as string | null, front: false, idle: 0, told: [] as string[][], answer: { kind: 'ok', value: { told: true } } as BrowserLinesAnswer, look: null as (() => void) | null, runs: 0, heard: true }
   const waits = createLoginWaits({
     userId: () => w.user, now: () => w.at,
     person: { inFront: () => w.front, idleMs: () => w.idle },
@@ -19,18 +19,16 @@ function world() {
   })
   const api = waits.watching<Pick<BrowserRunsApi, 'runStart' | 'runFinish'>>({
     runStart: async () => ({ kind: 'ok', value: { runId: `bo_${++w.runs}` } }),
-    runFinish: async () => ({ kind: 'ok', value: { state: 'stopped' } }),
+    runFinish: async () => (w.heard ? { kind: 'ok', value: { state: 'stopped' } } : { kind: 'no-answer' }),
   })
   const start = (host = HOST, conversationId = 'conv-1') => api.runStart(CO, { host, conversationId })
-  const stop = async (reason: 'need-login' | 'need-person' = 'need-login', host = HOST) => {
-    await start(host)
-    await api.runFinish(CO, `bo_${w.runs}`, { outcome: 'stopped', reason, steps: [] })
-  }
+  const finish = (reason: 'need-login' | 'need-person' = 'need-login') => api.runFinish(CO, `bo_${w.runs}`, { outcome: 'stopped', reason, steps: [] })
+  const stop = async (reason?: 'need-login' | 'need-person') => { await start(); await finish(reason) }
   /** Time passes; the watcher looks every 30 seconds, while it looks at all. */
   const pass = async (minutes: number) => {
     for (let i = 0; i < minutes * 2; i++) { w.at += MIN / 2; w.idle += MIN / 2; w.look?.(); await new Promise(r => setImmediate(r)) }
   }
-  return { w, waits, start, stop, pass }
+  return { w, waits, start, finish, stop, pass }
 }
 
 test('away for five minutes: the server is asked once, with the run\'s id alone; nothing keeps looking after', async () => {
@@ -114,4 +112,17 @@ test('signed out, or another account signed in: nothing is told', async () => {
   other.w.user = 'u-2'
   await other.pass(10)
   assert.deepEqual([...out.w.told, ...other.w.told], [])
+})
+
+test('an end the server hears only on a later try: waited for from then — unless the member answered its card meanwhile', async () => {
+  for (const [answered, told] of [[false, 1], [true, 0]] as const) {
+    const { w, waits, stop, finish, pass } = world()
+    w.heard = false
+    await stop()
+    if (answered) waits.answered(CO, 'conv-1')
+    w.heard = true
+    await finish()
+    await pass(6)
+    assert.equal(w.told.length, told)
+  }
 })
