@@ -12,6 +12,8 @@ import '../src/i18n'
 import '../src/index.css'
 import { AssistantMessageParts } from '../src/features/chat/components/MessageParts'
 import { appCardMirroredElement } from '../src/features/chat/appCardViews'
+import { MailDraftCard as Card } from '../src/features/chat/components/MailDraftCard'
+import { PreparedMailCard } from '../src/features/chat/components/PreparedMailCard'
 import { useAppStore } from '../src/stores/appStore'
 import { MAIL_DRAFT_PART_TYPE, type MailDraftCard } from '../shared/outbound-mail'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
@@ -97,6 +99,27 @@ const unfilled: OutboundMailView = {
   ...draft, id: 'outbound_message-6f6f6f6f6f6f6f6f', subject: '次回のお打ち合わせ', cc: [], to: [{ ...draft.to[0], firstTime: false }], linkCount: 0, awaitReply: undefined, basis: undefined,
   body: '鈴木様\n\n本日はありがとうございました。次回は（要確認：日時）に、（要確認：お時間）ほどいただけますでしょうか。\n\n佐藤\n',
 }
+// `?follow=1`: cards left open while the draft changes on the server (`window.change(fields)`, with the signal that follows):
+// the consultation's, a reply box (`?follow=reply`), or a prepared one that can be put away (`?follow=prepared`).
+const FOLLOW = new URLSearchParams(location.search).get('follow')
+let followed: OutboundMailView = { ...draft, id: 'outbound_message-f0f0f0f0f0f0f0f0', subject: '見積の件', cc: [], linkCount: 0, awaitReply: undefined, basis: undefined, body: '鈴木様\n\n合計は（要確認：金額）です。\n' }
+// To someone written to before, so its one press sends.
+if (FOLLOW === 'reply') followed = { ...followed, to: [{ ...draft.to[0], firstTime: false }], body: '鈴木様\n\n承知しました。\n' }
+const followedDrawn = followed
+let followReads = 0
+let held: Promise<void> | null = null
+const heard = new Set<(change: { companyId: string }) => void>()
+Object.assign(window, {
+  change: (fields: Partial<OutboundMailView>, signal = true) => {
+    const version = followed.version + 1
+    followed = { ...followed, version, hash: `sha256:${String(version % 10).repeat(64)}`, ...fields }
+    if (signal) for (const l of heard) l({ companyId: 'co-preview' })
+  },
+  signal: () => { for (const l of heard) l({ companyId: 'co-preview' }) },
+  readsOf: () => followReads,
+  // The next readings answer what they read only once let go.
+  hold: () => { let go = () => {}; held = new Promise<void>(resolve => { go = resolve }); Object.assign(window, { letGo: () => { held = null; go() } }) },
+})
 const UNFILLED = new URLSearchParams(location.search).get('unfilled') === '1'
 let unfilledNow = unfilled
 
@@ -160,7 +183,21 @@ if (new URLSearchParams(location.search).get('long') === '1') Object.assign(draf
 
 let report: (hash: string, awaitReply: string, shown?: string, reason?: string) => void = () => {}
 let opened: (sha256: string) => void = () => {}
-if (UNFILLED) installElectronAPI({
+if (FOLLOW) installElectronAPI({
+  onRecordsChanged: callback => { heard.add(callback); return () => { heard.delete(callback) } },
+  getOutboundMail: async () => { followReads++; const read = followed; if (held) await held; return { success: true, draft: read } },
+  getOutboundMailRecipients: async () => ({ success: true, draft: followed, recipients: { recipients: followed.to, unreadable: [] } }),
+  updateOutboundMail: async (_companyId, _messageId, edit) => {
+    if (edit.expectedVersion !== followed.version) return { success: false, offline: false, code: 'VERSION_CONFLICT', error: 'ほかの変更が先にありました。もう一度読み込んでください。' }
+    followed = { ...followed, ...(edit.body === undefined ? {} : { body: edit.body }), version: followed.version + 1, hash: `sha256:${'e6'.repeat(32)}` }
+    return { success: true, draft: followed }
+  },
+  sendOutboundMail: async (_companyId, _messageId, hash) => {
+    report(hash, 'null')
+    return { success: true, outcome: 'sent', draft: { ...followed, state: 'sent', sentAt: '2026-11-05T06:52:00Z', providerMessageId: 'gm-f' } }
+  },
+})
+else if (UNFILLED) installElectronAPI({
   getOutboundMail: async () => ({ success: true, draft: unfilledNow }),
   updateOutboundMail: async (_companyId, _messageId, edit) => {
     unfilledNow = { ...unfilledNow, subject: edit.subject ?? unfilledNow.subject, body: edit.body ?? unfilledNow.body, version: unfilledNow.version + 1, hash: `sha256:${'e5'.repeat(32)}` }
@@ -255,6 +292,17 @@ const message: UIMessage = {
 // `?theme=dark` for dark mode (the primary-action spec reads the buttons in both themes).
 if (new URLSearchParams(location.search).get('theme') === 'dark') document.documentElement.classList.add('dark')
 
+function Followed() {
+  const [away, setAway] = useState(false)
+  const card: MailDraftCard = { id: 'card-f', companyId: 'co-preview', conversationId: 'conv-1', draft: followedDrawn, byAi: true, at: '2026-11-05T06:50:00Z' }
+  return <>
+    <button type="button" onClick={() => setAway(a => !a)}>片付ける／出す</button>
+    <section className="mx-auto max-w-xl" style={away ? { display: 'none' } : undefined}>
+      {FOLLOW === 'prepared' ? <PreparedMailCard companyId="co-preview" messageId={followed.id} /> : <Card card={card} replyBox={FOLLOW === 'reply'} justRead={FOLLOW === 'reply'} />}
+    </section>
+  </>
+}
+
 function Preview() {
   const [received, setReceived] = useState<string | null>(null)
   const [awaited, setAwaited] = useState<string | null>(null)
@@ -266,7 +314,7 @@ function Preview() {
   return (
     <main className="min-h-screen bg-white p-8 text-gray-900 dark:bg-zinc-900 dark:text-zinc-100">
       <p className="mb-4 text-xs text-gray-500">表示確認用の人工データ。本番のメールは送りません。</p>
-      {MIRRORED
+      {FOLLOW ? <Followed /> : MIRRORED
         ? <section aria-label="頼んだことのカード" className="mx-auto max-w-xl">
           {appCardMirroredElement({ type: MAIL_DRAFT_PART_TYPE, data: askingCard }, 'm1')}
           {appCardMirroredElement({ type: MAIL_DRAFT_PART_TYPE, data: card }, 'm2')}

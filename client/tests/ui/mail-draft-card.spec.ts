@@ -1,7 +1,7 @@
 // The chat's mail card (tests/mail-draft-card-ui.tsx, outbound-mail.md). Protects: every
 // recipient shows where its address came from; the card shows the whole mail, so ［この内容で送る］ on it is the one press,
 // and the send carries exactly the hash of the version shown.
-import { test, expect } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import { expectNoPageErrors, openPreview, pressMailSend } from './helpers'
 
 const SHOWN_HASH = `sha256:${'a1'.repeat(32)}`
@@ -379,3 +379,177 @@ test('a text that grows inside its box (a mark filled in) is measured again', as
   await expect(card).toContainText('本文にはまだ続きがあります。')
   expectNoPageErrors(state)
 })
+
+// A card left open while the draft changes elsewhere (`?follow`): it shows the draft as it is now, and what the member typed is theirs.
+type Follow = { change: (fields: object, signal?: boolean) => void; signal: () => void; readsOf: () => number }
+const change = (page: Page, fields: object, signal = true) => page.evaluate(([f, s]) => (window as unknown as Follow).change(f as object, s as boolean), [fields, signal] as const)
+const readsOf = (page: Page) => page.evaluate(() => (window as unknown as Follow).readsOf())
+const NEW_BODY = { body: '鈴木様\n\nAI が書き直した本文です。\n' }
+const SEE = '新しい下書きを見る（書きかけの文は消えます）'
+
+test('the AI changes the draft while its card is open: the new text stands there and is said, and one press sends exactly it', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { follow: '1' })
+  const card = page.getByRole('group', { name: 'メール：見積の件' })
+  await expect(card).toContainText('合計は')
+  await change(page, { ...NEW_BODY, lastChangedBy: 'human' })
+  await expect(card).toContainText('下書きが変わったので、新しい内容を出しました。')
+  await change(page, { ...NEW_BODY, body: `${NEW_BODY.body}追伸です。\n`, lastChangedBy: 'ai' })
+  await expect(card).toContainText('追伸です。')
+  await expect(card).toContainText('AI が下書きを直したので、新しい内容を出しました。')
+  const send = card.getByRole('button', { name: 'この内容で送る' })
+  await expect(send).not.toHaveAttribute('aria-disabled', 'true')
+  await send.click()
+  await expect(page.getByLabel('受け取った印')).toHaveText(`sha256:${'4'.repeat(64)}`)
+  expectNoPageErrors(state)
+})
+
+test('the draft changed before the card was opened, or while it was put away: opening it reads it again', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { follow: 'prepared' })
+  const card = page.getByRole('group', { name: 'メール：見積の件' })
+  await expect(card).toContainText('合計は')
+  const putAway = page.getByRole('button', { name: '片付ける／出す' })
+  await putAway.click()
+  await expect(card).toBeHidden()
+  await page.waitForTimeout(300)
+  const before = await readsOf(page)
+  // Heard while away: nothing is read until it is on screen.
+  await change(page, NEW_BODY)
+  await page.waitForTimeout(300)
+  expect(await readsOf(page)).toBe(before)
+  await putAway.click()
+  await expect(card).toContainText('AI が書き直した本文です。')
+  // No signal came at all: opening is enough.
+  await putAway.click()
+  await expect(card).toBeHidden()
+  await change(page, { body: '合図の無い直しです。' }, false)
+  await putAway.click()
+  await expect(card).toContainText('合図の無い直しです。')
+  expectNoPageErrors(state)
+})
+
+test('the consultation\'s card, drawn from what its history kept, is read as it opens', async ({ page }) => {
+  await openPreview(page, 'mail-draft-card', { follow: '1' })
+  await expect.poll(() => readsOf(page)).toBe(1)
+})
+
+for (const [where, open] of [
+  ['a filled place', async (card: Locator) => { const box = card.locator('input[data-unfilled]').first(); await box.fill('123万円'); return box }],
+  ['the edit form', async (card: Locator) => { await card.getByRole('button', { name: '直す' }).click(); const box = card.getByRole('textbox', { name: '本文' }); await box.fill('私が書いている文です。'); return box }],
+  ['the reply box', async (card: Locator) => { const box = card.locator('textarea'); await box.fill('私が書いている文です。'); return box }],
+] as const) {
+  test(`what the member typed in ${where} stays when the AI changes the draft; the new one is shown when they ask`, async ({ page }) => {
+    const state = await openPreview(page, 'mail-draft-card', { follow: where === 'the reply box' ? 'reply' : '1' })
+    const card = page.getByRole('group', { name: 'メール：見積の件' })
+    await expect(card).toBeVisible()
+    const box = await open(card)
+    const typed = await box.inputValue()
+    await change(page, NEW_BODY)
+    await expect(card).toContainText('AI が下書きを直しました。書きかけの文は残しています。')
+    await expect(box).toHaveValue(typed)
+    if (where === 'the edit form') {
+      await card.getByRole('button', { name: '保存する' }).click()
+      await expect(card).toContainText('ほかの変更が先にありました')
+      await expect(box).toHaveValue(typed)
+    }
+    await card.getByRole('button', { name: SEE }).click()
+    if (where === 'the reply box') await expect(box).toHaveValue(NEW_BODY.body)
+    else await expect(card).toContainText('AI が書き直した本文です。')
+    await expect(card.getByRole('button', { name: SEE })).toHaveCount(0)
+    await expect(page.getByLabel('受け取った印')).toHaveCount(0)
+    expectNoPageErrors(state)
+  })
+}
+
+test('a place filled in and sent on a draft that changed unheard: nothing goes, what was typed stays, the change is said', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { follow: '1' })
+  const card = page.getByRole('group', { name: 'メール：見積の件' })
+  const box = card.locator('input[data-unfilled]').first()
+  await box.fill('123万円')
+  await change(page, NEW_BODY, false)
+  const send = card.getByRole('button', { name: 'この内容で送る' })
+  await expect(send).not.toHaveAttribute('aria-disabled', 'true')
+  await send.click()
+  await expect(card).toContainText('書きかけの文は残しています')
+  await expect(box).toHaveValue('123万円')
+  await expect(page.getByLabel('受け取った印')).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('only the files changed: said, what is typed stays and is saved on the version of now', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { follow: '1' })
+  const card = page.getByRole('group', { name: 'メール：見積の件' })
+  const box = card.locator('input[data-unfilled]').first()
+  await box.fill('123万円')
+  await change(page, { attachments: [{ name: '見積書.pdf', size: 900, sha256: 'a'.repeat(64), bytesDeleted: false }] })
+  await expect(card).toContainText('見積書.pdf')
+  await expect(card).toContainText('付いているファイルが変わりました。確かめてください。')
+  const send = card.getByRole('button', { name: 'この内容で送る' })
+  await expect(send).not.toHaveAttribute('aria-disabled', 'true')
+  await send.click()
+  await expect(page.getByLabel('受け取った印')).toHaveText(`sha256:${'e6'.repeat(32)}`)
+  expectNoPageErrors(state)
+})
+
+test('a reading that answers after the mail was sent here does not bring the draft back', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { follow: 'reply' })
+  const card = page.getByRole('group', { name: 'メール：見積の件' })
+  await expect(card).toBeVisible()
+  await page.evaluate(() => { const w = window as unknown as Follow & { hold: () => void }; w.hold(); w.signal() })
+  await pressMailSend(card.getByRole('button', { name: '送る', exact: true }))
+  await expect(card).toHaveAttribute('data-state', 'sent')
+  await page.evaluate(() => (window as unknown as { letGo: () => void }).letGo())
+  await page.waitForTimeout(300)
+  await expect(card).toHaveAttribute('data-state', 'sent')
+  expectNoPageErrors(state)
+})
+
+test('only the recipient changed: said, and asking for the new draft drops what was filled in, as its button says', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { follow: '1' })
+  const card = page.getByRole('group', { name: 'メール：見積の件' })
+  const box = card.locator('input[data-unfilled]').first()
+  await box.fill('123万円')
+  await change(page, { to: [{ ref: `r${'8'.repeat(24)}`, email: 'inoue@other.example', name: '井上 健', source: 'thread', firstTime: true }] })
+  await card.getByRole('button', { name: SEE }).click()
+  await expect(card.getByRole('list', { name: '宛先' })).toContainText('井上 健')
+  await expect(box).toHaveValue('')
+  expectNoPageErrors(state)
+})
+
+const QUOTE = (n: string) => ({ attachments: [{ name: '見積書.pdf', size: 900, sha256: n.repeat(64), bytesDeleted: false, record: { id: 'deal-0123456789', plugin: 'sample-flow', document: 'quote', digest: n.repeat(64), ...(n === 'a' ? {} : { changed: true }) } }] })
+const RECORD_SAID = 'この下書きを書いたあとに記録が変わり、PDF を作り直しました。'
+
+test('the quote is made again while the edit form is open: said in the form before anything is saved, once, with nothing to take off there', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { follow: '1' })
+  const card = page.getByRole('group', { name: 'メール：見積の件' })
+  await change(page, QUOTE('a'))
+  await expect(card).toContainText('付いているファイルが変わりました')
+  await card.getByRole('button', { name: '直す' }).click()
+  await expect(card.getByRole('list', { name: '付いているファイル' })).toContainText('見積書.pdf')
+  await expect(card.getByRole('button', { name: /外す/ })).toHaveCount(0)
+  await change(page, QUOTE('b'))
+  await expect(card).toContainText(RECORD_SAID)
+  await expect(card.getByRole('button', { name: '保存する' })).toBeVisible()
+  await expect(card).not.toContainText('付いているファイルが変わりました')
+  expectNoPageErrors(state)
+})
+
+for (const [where, follow] of [['a filled place', '1'], ['the reply box', 'reply']] as const) {
+  test(`［やめる］ in the edit form, the draft changed meanwhile: what was typed in ${where} is still there, and the new one is one press away`, async ({ page }) => {
+    const state = await openPreview(page, 'mail-draft-card', { follow })
+    const card = page.getByRole('group', { name: 'メール：見積の件' })
+    const box = follow === '1' ? card.locator('input[data-unfilled]').first() : card.getByRole('textbox')
+    await box.fill('123万円')
+    await card.getByRole('button', { name: follow === '1' ? '直す' : /宛先/ }).click()
+    await change(page, NEW_BODY)
+    await expect(card.getByRole('button', { name: SEE })).toBeVisible()
+    await card.getByRole('button', { name: 'やめる' }).click()
+    await expect(box).toHaveValue('123万円')
+    // Below the send button, so its coming never moves that button.
+    const send = await card.locator('[data-mail-send]').boundingBox()
+    const see = await card.getByRole('button', { name: SEE }).boundingBox()
+    expect(see!.y).toBeGreaterThan(send!.y + send!.height)
+    await card.getByRole('button', { name: SEE }).click()
+    await expect(card.getByRole('button', { name: SEE })).toHaveCount(0)
+    expectNoPageErrors(state)
+  })
+}

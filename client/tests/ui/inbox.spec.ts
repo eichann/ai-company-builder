@@ -404,3 +404,18 @@ test('a card a plugin brings up under a click sends nothing on that click', asyn
   await pressMailSend(send)
   await expect(page.locator('#acted')).toHaveText('send outbound_message-mail0002 true')
 })
+
+test('a mail a plugin opened follows the AI\'s change while it stands there; opened again, it is the draft of now, and only that goes', async ({ page }) => {
+  await openPreview(page, 'inbox', { mails: '1' })
+  type Hooks = { __acbInbox: { openMail: (id: string) => void; aiRewrites: (id: string, body: string) => void } }
+  const open = () => page.evaluate(() => (window as unknown as Hooks).__acbInbox.openMail('outbound_message-mail0002'))
+  await open()
+  const card = beside(page, '送るメールの下書き')
+  await expect(card).toContainText('2通目のお礼です。')
+  await page.evaluate(() => (window as unknown as Hooks).__acbInbox.aiRewrites('outbound_message-mail0002', '鈴木様\n\nAI が書き直した本文です。\n'))
+  await open()
+  await expect(card).toContainText('AI が書き直した本文です。')
+  await expect(card).not.toContainText('2通目のお礼です。')
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
+  await expect(page.locator('#acted')).toHaveText('send outbound_message-mail0002 true')
+})

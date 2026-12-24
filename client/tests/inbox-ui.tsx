@@ -59,6 +59,7 @@ const note = (id: string, kind: NotificationItem['kind'], recordId: string, reco
   ({ id, kind, recordId, recordType, recordTitle, version: 4, text, createdAt, read })
 
 const changed = emitter<{ companyId: string }>()
+const mailsChanged = emitter<{ companyId: string }>()
 // `?manual=1`: the user manual's story (client/tests/manual/scenes.ts, chapter 25): 山田さん's inbox — a draft to check
 // and send, a minutes check, a task 佐藤さん asked, and what 高橋さん and 佐藤さん did; with `&plans=1` the plans are a
 // made-up 配信ツール's (chapter 32). Fictional data only.
@@ -329,6 +330,7 @@ function Preview() {
       setTimeout(() => changed.emit({ companyId }), 0)
       return { success: true, approval: { ...view, id, state: 'approved', viewerMayApprove: false, outcome: { at: FIXED(1), by: 'u-me', onBehalfOf: null, note: '承認します', resultOperationId: 'op-2' } } } as never
     },
+    onRecordsChanged: mailsChanged.subscribe,
     getOutboundMail: async (_companyId, id) => (mails.some(m => m.id === id) ? { success: true, draft: mails.find(m => m.id === id)! } : CONTACT && (id === CONTACT_DRAFT_ID || id === draftOnServer.id)
       ? { success: true, draft: id === draftOnServer.id ? draftOnServer : contactDraft }
       : { success: false, offline: false, code: null, error: '（見本）下書きは、このページでは読み込みません。' }),
@@ -441,6 +443,12 @@ Object.assign(window, {
     /** What a plugin's `ui.open_mail` runs (PluginFrame.tsx): the mail's card comes up at a moment of the plugin's choosing. */
     openMail(id: string) {
       void runCommand('card.open', { kind: 'mail', id })
+    },
+    /** The AI rewrote a mail of the member's (`&mails=1`); the records signal follows. */
+    aiRewrites(id: string, body: string) {
+      const at = mails.findIndex(m => m.id === id)
+      mails[at] = { ...mails[at], body, version: mails[at].version + 1, hash: `sha256:${'a7'.repeat(32)}`, lastChangedBy: 'ai' }
+      mailsChanged.emit({ companyId: 'co-preview' })
     },
     /** Another PC (or person) approved the request: the next read no longer lists it. */
     approvedElsewhere() {
