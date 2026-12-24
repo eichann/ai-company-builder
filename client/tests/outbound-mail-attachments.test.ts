@@ -308,3 +308,15 @@ test('a send refused for a missing Slack permission keeps what is missing for th
   const r = await api.send('co', MAIL, HASH)
   assert.equal(!r.success && r.needsSlackConsent, 'reply')
 })
+
+test('the send names whom the card showed (one address, last argument); anything else never leaves main', async () => {
+  const bodies: unknown[] = []
+  const fetch = (async (_url: string, init: RequestInit) => { bodies.push(JSON.parse(init.body as string)); return new Response(JSON.stringify({ data: { outcome: 'sent', draft: draft({ state: 'sent' }) } }), { status: 200 }) }) as unknown as typeof globalThis.fetch
+  const api = createOutboundMailApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], fetch, log: { warn: () => {} } })
+  const send = (shown?: unknown) => api.send('co', MAIL, HASH, null, null, null, false, null, shown as string[])
+  await send(['moriya@div.example'])
+  await send(null)
+  assert.deepEqual(bodies, [{ hash: HASH, recipientsShown: ['moriya@div.example'] }, { hash: HASH }])
+  for (const bad of [[], ['a@x.example', 'b@x.example'], 'a@x.example', [{ email: 'a@x.example' }]]) assert.equal((await send(bad)).success, false)
+  assert.equal(bodies.length, 2)
+})

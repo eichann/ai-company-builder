@@ -114,12 +114,24 @@ test('a mail still marked 「要確認」: no place to fill it here, the button 
   expectNoPageErrors(state)
 })
 
-test('a first Slack message: the button is off and its own card is named, where whom it goes to is checked', async ({ page }) => {
+test('a first Slack message goes with the set in the one press, which names the colleague it shows', async ({ page }) => {
   const state = await openPreview(page, 'prepared-set-card', { case: 'chatstart' })
   const c = card(page)
-  await expect(c.locator('[data-set-blocked]')).toContainText('Slack の最初の1通は、そのカードを開いて相手を確かめてから送ってください')
-  await expect(c.getByRole('button', { name: 'Slack のカードを開く' })).toBeVisible()
-  await expect(c.getByRole('button', { name: '確かめて送る' })).toBeDisabled()
+  await expect(c.locator('[data-slot="thanks"]')).toContainText('森谷 舞 <moriya@div.example>')
+  await expect(c.locator('[data-set-blocked]')).toHaveCount(0)
+  await expect(c.locator('[data-slot="thanks"]')).not.toContainText('スレッド')
+  await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
+  await expect(c.locator('[data-slot-state="sent"]')).toHaveCount(2)
+  expect(await pressed(page)).toEqual([{ hash: H('5'), slots: [{ slot: 'amount', hash: H('a') }, { slot: 'thanks', hash: H('b') }], recipientsShown: ['moriya@div.example'] }])
+  expectNoPageErrors(state)
+})
+
+test('a first Slack message with nobody readable in it: said, and the set cannot be pressed', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'chatnoone' })
+  const c = card(page)
+  await expect(c).toContainText('だれに送るかを読めないため、ここからは送れません。')
+  // The button itself, not only not yet settled (aria-disabled).
+  await expect(c.getByRole('button', { name: '確かめて送る' })).toHaveJSProperty('disabled', true)
   expectNoPageErrors(state)
 })
 

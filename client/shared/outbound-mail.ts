@@ -4,7 +4,7 @@ import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
 import { ATTACHMENT_LIMITS, attachmentRecordOf, isAttachmentOrigin, RECIPIENT_SOURCE_LABELS, RECIPIENT_SOURCES, RESEND_REASON_MAX, replySubject, resendReasonOf, sanitizeAttachmentName, SHA256_HEX_RE, type RecipientSource } from '../../shared/core/mail'
 import { SOURCE_KINDS }
  from '../../shared/core/source-slots'
-import { mailToAiText } from '../../shared/core/outbound-words'
+import { mailToAiText, sendNamesWhomShown } from '../../shared/core/outbound-words'
 import type { MailAlreadySent, MailAttachmentView, MailRecipientsView, MailRecipientView, OutboundMailState, OutboundMailView } from '../../shared/types/outbound-mail'
 import type { ThreadView } from '../../shared/types/threads'
 import { incomingMessageOf } from './threads'
@@ -38,6 +38,11 @@ export const MAIL_WORDS = {
   slackWhere: '元の Slack のスレッドに、あなたとして返します。',
   /** A colleague's Slack reply the member may read: never 「あなたとして」. */
   slackWhereOthers: '元の Slack のスレッドへの、ほかの人の返事です。',
+  /** A first message to one colleague: no thread, and whom it goes to is on the card. */
+  chatDraft: 'Slack で送る文の下書き',
+  chatWhere: 'Slack で、この人に直接、あなたとして送ります。',
+  chatWhereOthers: 'ほかの人が Slack で送った文です。',
+  sendToUnread: 'だれに送るかを読めないため、ここからは送れません。',
   /** The reply box under a 連絡 (its text is edited in place, so ［送る］ is the one press). */
   sendNow: '送る',
   replyBoxLabel: '返事（ここで直せます。送るのは、この文です）',
@@ -209,10 +214,11 @@ const SEND_TARGET_NAMED = 2
 /**
  * Whom a draft goes to, short enough to stand right above its send button (`MailSendButton`): the addresses written to for
  * the first time first, then as the card lists them; the rest counted, and how many of those are new. Null: a chat reply
- * (its thread, no addresses).
+ * (its thread, no addresses); a first
+ * Slack message has its one colleague.
  */
-export function sendTarget(d: Pick<OutboundMailView, 'channel' | 'to' | 'cc' | 'attachments'>): { shown: MailRecipientView[]; more: number; moreFirst: number; files: number } | null {
-  if (d.channel === 'slack') return null
+export function sendTarget(d: Pick<OutboundMailView, 'channel' | 'interactionId' | 'to' | 'cc' | 'attachments'>): { shown: MailRecipientView[]; more: number; moreFirst: number; files: number } | null {
+  if (d.channel === 'slack' && !sendNamesWhomShown(d)) return null
   const all = [...d.to, ...d.cc].sort((a, b) => Number(b.firstTime) - Number(a.firstTime))
   const rest = all.slice(SEND_TARGET_NAMED)
   return { shown: all.slice(0, SEND_TARGET_NAMED), more: rest.length, moreFirst: rest.filter(r => r.firstTime).length, files: d.attachments?.length ?? 0 }
@@ -426,6 +432,10 @@ export function awaitDayLabel(day: string): string {
 
 /** Validation of what the renderer passes to main (main checks again before calling the server). */
 export const MESSAGE_ID_RE = /^outbound_message-[0-9a-z]{6,32}$/
+/** Whom the person was shown (a first Slack message: one colleague's address), as the send names them. */
+export function isShownRecipients(v: unknown): v is string[] {
+  return Array.isArray(v) && v.length === 1 && str(v[0], 254)
+}
 export function isAttachmentId(v: unknown): v is string {
   return typeof v === 'string' && SHA256_HEX_RE.test(v)
 }

@@ -47,7 +47,7 @@ import {
 import { sourceKey, type Source } from '../../../shared/core/source-slots'
 import { MEETING_TYPE } from '../../../shared/core/minutes'
 import { memberSaid, provenNotSent, sendOutcomeOf } from '../../../shared/core/send-outcome'
-import { CHAT_START_WORDS, OUTBOUND_CHANNEL_WORDS } from '../../../shared/core/outbound-words'
+import { CHAT_NOT_SHOWN_TEXT, CHAT_START_WORDS, namesWhomShown, OUTBOUND_CHANNEL_WORDS } from '../../../shared/core/outbound-words'
 import type { LedgerEntry, LedgerValue } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import type { MailAlreadySent, MailAttachmentView, MailRecipientsView, MailRecipientView, MailSendAnswer, OutboundMailState, OutboundMailView, RecordDocument } from '../../../shared/types/outbound-mail'
@@ -285,7 +285,6 @@ export interface ReplySent {
   schedule: DraftSchedule | null
 }
 
-const CHAT_NOT_SHOWN_TEXT = 'お使いのアプリでは、だれに送るかを表示できません。アプリを新しくして、相手を確かめてから送ってください。何も送っていません。'
 const CHAT_PERSON_GONE_TEXT = 'この相手には、いま Slack で送れません（会社のメンバーでなくなったか、Slack で見つかりません）。何も送っていません。'
 const CHAT_REPLY_TITLE = 'Slack の返事'
 const CHAT_UNKNOWN_TEXT = OUTBOUND_CHANNEL_WORDS.slack.unknown
@@ -1273,7 +1272,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const { content, start } = built
     const unknownText = start ? CHAT_START_WORDS.unknown : CHAT_UNKNOWN_TEXT
     // An app that knows no first message shows no name on it: the press must say whom it was shown.
-    if (start && !(Array.isArray(given.recipientsShown) && given.recipientsShown.length === 1 && given.recipientsShown[0] === start.email)) {
+    if (start && !namesWhomShown(given.recipientsShown, start.email)) {
       return refuse('conflict', CHAT_NOT_SHOWN_TEXT, { code: 'RECIPIENT_NOT_SHOWN' })
     }
     // As for a mail.

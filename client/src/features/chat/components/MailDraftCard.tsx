@@ -6,7 +6,7 @@ import {
   DOCUMENT_CHANGED, UNFILLED_LEFT, MAIL_STATE_LABELS, MAIL_WORDS, awaitDayLabel, awaitReplyDefault, localDay, fileSizeLabel, recipientLine, replyNeedsConfirm, type MailDraftCard as Card, type OutboundMailResult,
 } from '../../../../shared/outbound-mail'
 import { linksIn, RESEND_REASON_MAX } from '../../../../../shared/core/mail'
-import { bodyGoneText, OUTBOUND_CHANNEL_WORDS, unknownText } from '../../../../../shared/core/outbound-words'
+import { bodyGoneText, outboundWords, sendNamesWhomShown, unknownText, whomShown } from '../../../../../shared/core/outbound-words'
 import { fillMarks, marksLeft } from '../../../../../shared/core/unfilled-marks'
 import { BASIS_KIND_WORDS, basisLine, basisNeedsCare, unconfirmedWrittenFirst, type DraftBasisView } from '../../../../../shared/core/reply-context'
 
@@ -100,10 +100,13 @@ function MailContent({ draft, body, fills, onFill, busy }: { draft: OutboundMail
   if (draft.channel === 'slack') {
     return (
       <div className="mt-2">
-        <p className="text-xs text-gray-500 dark:text-zinc-400">{draft.byMe !== false ? MAIL_WORDS.slackWhere : MAIL_WORDS.slackWhereOthers}</p>
+        <p className="text-xs text-gray-500 dark:text-zinc-400">{sendNamesWhomShown(draft)
+          ? draft.byMe !== false ? MAIL_WORDS.chatWhere : MAIL_WORDS.chatWhereOthers
+          : draft.byMe !== false ? MAIL_WORDS.slackWhere : MAIL_WORDS.slackWhereOthers}</p>
+        <RecipientList label="宛先" list={draft.to} />
         {body ?? (draft.body !== null
           ? <MailBody text={draft.body}>{shownBody}</MailBody>
-          : <p className="mt-1 text-caption font-normal text-gray-500 dark:text-zinc-400">{bodyGoneText(draft.channel, draft.state)}</p>)}
+          : <p className="mt-1 text-caption font-normal text-gray-500 dark:text-zinc-400">{bodyGoneText(draft, draft.state)}</p>)}
         {draft.state === 'draft' && draft.schedule && <p className="mt-1 text-caption text-text-muted">{MAIL_WORDS.schedule(draft.schedule, draft.scheduleOnCalendar)}</p>}
       </div>
     )
@@ -116,7 +119,7 @@ function MailContent({ draft, body, fills, onFill, busy }: { draft: OutboundMail
       <p className="mt-1 text-xs"><span className="text-gray-500 dark:text-zinc-400">件名：</span><span className="font-medium"><UnfilledText text={draft.subject} values={fills.subject} disabled={busy} onFill={onFill && (v => onFill({ ...fills, subject: v }))} /></span></p>
       {body ?? (draft.body !== null
         ? <MailBody text={draft.body}>{shownBody}</MailBody>
-        : <p className="mt-1 text-caption font-normal text-gray-500 dark:text-zinc-400">{bodyGoneText(draft.channel, draft.state)}</p>)}
+        : <p className="mt-1 text-caption font-normal text-gray-500 dark:text-zinc-400">{bodyGoneText(draft, draft.state)}</p>)}
       {draft.linkCount > 0 && <p className="mt-1 flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400"><LinkSimple size={12} aria-hidden />{MAIL_WORDS.links(draft.linkCount)}</p>}
       {draft.state === 'draft' && draft.linkCount > 0 && <ul aria-label="リンク" className="pl-4 text-small text-warning-text">{linksIn(draft.body ?? '').map((url, i) => <li key={i} className="break-all">{url}</li>)}</ul>}
       {draft.state === 'draft' && draft.schedule && <p className="mt-1 text-caption text-text-muted">{MAIL_WORDS.schedule(draft.schedule, draft.scheduleOnCalendar)}</p>}
@@ -432,7 +435,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     setEarlier(null)
     setDraft(r.draft)
     setStep('view')
-    setNotice(r.outcome === 'unknown' ? { tone: 'warn', text: r.message ?? OUTBOUND_CHANNEL_WORDS[r.draft.channel].unknown } : { tone: 'ok', text: OUTBOUND_CHANNEL_WORDS[r.draft.channel].sent })
+    setNotice(r.outcome === 'unknown' ? { tone: 'warn', text: r.message ?? outboundWords(r.draft).unknown } : { tone: 'ok', text: outboundWords(r.draft).sent })
     // A send whose result nobody knows stays on screen: the member must read what to do about it.
     if (r.outcome !== 'unknown') onDone?.('sent')
   }
@@ -449,7 +452,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       setBody(shown.body ?? '')
       boxFrom.current = shown.body ?? ''
     }
-    const r = await outbound.sendOutboundMail(card.companyId, shown.id, shown.hash, waitChoice, files.map(f => f.sha256), earlier ? resendReason.trim() : null, leaveUnfilled, asOfShown(files))
+    const r = await outbound.sendOutboundMail(card.companyId, shown.id, shown.hash, waitChoice, files.map(f => f.sha256), earlier ? resendReason.trim() : null, leaveUnfilled, asOfShown(files), whomShown(draft))
     if (!r.success && r.code === UNFILLED_LEFT) setAskedFor(shown.hash)
     return r
   }, sent)
@@ -564,13 +567,14 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     ? unconfirmedWrittenFirst(draft.basis?.unconfirmed ?? [], [textOf(draft), ...files.map(f => f.name)].join('\n')) : []
 
   const toggle = (list: string[], set: (v: string[]) => void, ref: string) => set(list.includes(ref) ? list.filter(r => r !== ref) : [...list, ref])
-  const heading = draft.state === 'draft' ? (slack ? MAIL_WORDS.slackDraft : 'メールの下書き') : MAIL_STATE_LABELS[draft.state]
+  const slackName = sendNamesWhomShown(draft) ? MAIL_WORDS.chatDraft : MAIL_WORDS.slackDraft
+  const heading = draft.state === 'draft' ? (slack ? slackName : 'メールの下書き') : MAIL_STATE_LABELS[draft.state]
 
   const boxShown = replyBox && draft.state === 'draft' && step === 'view' && draft.body !== null
   const canFill = !inSet && draft.state === 'draft' && draft.byMe !== false && !boxShown
 
   return (
-    <div ref={rootRef} role="group" aria-label={slack ? MAIL_WORDS.slackDraft : `メール：${draft.subject}`} data-state={draft.state} className="my-2 rounded-card border border-gray-200 p-3 dark:border-zinc-700">
+    <div ref={rootRef} role="group" aria-label={slack ? slackName : `メール：${draft.subject}`} data-state={draft.state} className="my-2 rounded-card border border-gray-200 p-3 dark:border-zinc-700">
       <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-gray-900 dark:text-zinc-100">
         {draft.state === 'sent' ? <CheckCircle size={15} weight="bold" aria-hidden className="text-emerald-600" />
           : draft.state === 'unknown' ? <Warning size={15} weight="bold" aria-hidden className="text-amber-500" />
@@ -629,7 +633,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       {checking && files.length > 0 && <p role="status" className="mt-1 text-caption text-text-muted">{MAIL_WORDS.attachmentsChecking}</p>}
       {notice && <div role="status" className={`mt-2 rounded-control border px-2 py-1.5 text-xs ${NOTICE_CLASS[notice.tone]}`}>{notice.text}</div>}
       {draft.state === 'sent' && draft.awaitReply?.chosenUntil && <p className="mt-2 text-xs text-gray-600 dark:text-zinc-400">{MAIL_WORDS.waitingReply(awaitDayLabel(draft.awaitReply.chosenUntil))}</p>}
-      {draft.state === 'unknown' && !notice && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{unknownText(draft.channel, draft.byMe !== false)}</p>}
+      {draft.state === 'unknown' && !notice && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{unknownText(draft, draft.byMe !== false)}</p>}
 
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {needsConsent && <>
@@ -660,7 +664,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           </fieldset>}
           {earlier && <EarlierSend earlier={earlier} reason={resendReason} onReason={setResendReason} busy={busy} />}
           <UnconfirmedList lines={unconfirmed} />
-          <span className="w-full text-caption font-normal text-gray-600 dark:text-zinc-400">{OUTBOUND_CHANNEL_WORDS[draft.channel].confirm}</span>
+          <span className="w-full text-caption font-normal text-gray-600 dark:text-zinc-400">{outboundWords(draft).confirm}</span>
           {askUnfilled
             ? <>
               {/* The question stands where the send button was, so a second click of a double click lands on it and never sends. */}

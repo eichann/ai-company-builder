@@ -121,6 +121,7 @@ function world(o: {
   send?: (id: string) => ReturnType<PressMail['send']>
 }) {
   const calls: string[] = []
+  const mailBodies: unknown[] = []
   const seenByApprove: { id: string; hash: string; showsOkReasons: boolean }[] = []
   const approvals = new Map([...o.approvals, ...(o.elsewhere ?? [])].map(a => [a.id, a]))
   const drafts = new Map(o.drafts.map(d => [d.id, d]))
@@ -169,8 +170,9 @@ function world(o: {
       const d = drafts.get(id as string)
       return d && !o.unreadable?.includes(id as string) ? ok({ draft: d }) : refuse('not-found', 'ありません')
     },
-    async send(_m, id) {
+    async send(_m, id, body) {
       calls.push(`send:${id as string}`)
+      mailBodies.push(body)
       if (o.send) return o.send(id as string)
       const d = { ...drafts.get(id as string)!, state: 'sent' as const }
       drafts.set(id as string, d)
@@ -187,7 +189,9 @@ function world(o: {
   const hash = async () => { const v = await service.view(member, 'run-1'); if (!v.ok) throw new Error(JSON.stringify(v)); return { hash: v.value.prepared.hash, slots: v.value.prepared.slots.map(x => ({ slot: x.slot, hash: x.hash })) } }
   return {
     service, calls, hash, approvals, drafts, seenByApprove,
-    pressNow: async () => service.press(member, 'run-1', await hash()),
+    /** What each mail's own send was given. */
+    mailBodies,
+    pressNow: async (more: Record<string, unknown> = {}) => service.press(member, 'run-1', { ...await hash(), ...more }),
     /** A crash: a press took the claim and the process died (its finally never ran). */
     leftClaim: () => { press = { state: 'pressing', hash: 'h', claim: 'claim-dead', by: 'u1', at: new Date(clock).toISOString(), leaseUntil: new Date(clock + PRESS_LEASE_MS).toISOString() } },
     advance: (ms: number) => { clock += ms },
@@ -499,14 +503,28 @@ describe('a mail still marked 「要確認」 refuses the whole set before anyth
   })
 })
 
-describe('a first Slack message is sent on its own card, never inside the set', () => {
-  it('the whole set is refused before anything starts: its send must name whom it was shown to', async () => {
-    const w = world({
-      sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1', { channel: 'slack', interactionId: null, subject: '', body: '見積もりを送りました' })],
-    })
-    const r = await w.pressNow()
-    expect(!r.ok && r.body.code).toBe('CHAT_START_ALONE')
-    expect(w.calls).toEqual([])
+describe('a first Slack message goes with the set only when the press names the colleague it shows', () => {
+  const START = { channel: 'slack', interactionId: null, subject: '', body: '確認をお願いできますか', to: [{ ref: 'r1', email: 'moriya@example.com', name: '森谷 舞', source: 'member', firstTime: false }], cc: [] }
+  const setOf = (more: Record<string, unknown> = {}) => world({ sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1', { ...START, ...more } as never)] })
+
+  it('not named, another person, or nobody readable in it: refused before anything of the set starts', async () => {
+    for (const recipientsShown of [undefined, [], ['someone@example.com'], ['moriya@example.com', 'someone@example.com'], 'moriya@example.com']) {
+      const w = setOf()
+      const r = await w.pressNow({ recipientsShown })
+      expect(!r.ok && r.body.code).toBe('RECIPIENT_NOT_SHOWN')
+      expect(w.calls).toEqual([])
+    }
+    const gone = setOf({ to: [] })
+    const r = await gone.pressNow({ recipientsShown: [] })
+    expect(!r.ok && r.body.code).toBe('RECIPIENT_NOT_SHOWN')
+    expect(gone.calls).toEqual([])
+  })
+
+  it('named: it goes in its turn, and its own send is told who was shown', async () => {
+    const w = setOf()
+    const r = await w.pressNow({ recipientsShown: ['moriya@example.com'] })
+    expect(r.ok && r.value.press.outcome).toBe('done')
+    expect(w.mailBodies.map(b => (b as { recipientsShown?: unknown }).recipientsShown)).toEqual([['moriya@example.com']])
   })
 
   it('a Slack reply in a thread still goes with the set', async () => {

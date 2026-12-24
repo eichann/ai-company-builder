@@ -5,7 +5,7 @@ import type { OutboundMailView } from '../../../../../shared/types/outbound-mail
 import type { PreparedSetView, PreparedSlotView, PressSlotResult } from '../../../../../shared/types/prepared-press'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import { marksLeft } from '../../../../../shared/core/unfilled-marks'
-import { sendNamesWhomShown } from '../../../../../shared/core/outbound-words'
+import { whomShown } from '../../../../../shared/core/outbound-words'
 import { awaitDayLabel, awaitReplyDefault, localDay } from '../../../../shared/outbound-mail'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 import { preparedSetOutbound, type PreparedSetOutbound } from '../api'
@@ -25,8 +25,7 @@ const SET_WORDS = {
   notSent: '送っていません',
   // What to do is the slot's own reason above (「少し待って…」「書き直して…」): this line never says something else.
   stopped: '送れなかったものがあったので、そこで止めました。上の「送っていません」の理由のとおりにしてから、もう一度押してください。',
-  marked: '「要確認」の印が残っています。メールのカードを開いて書き直してから、［読み直す］を押してください。',
-  chatStart: 'Slack の最初の1通は、そのカードを開いて相手を確かめてから送ってください。送ったら［読み直す］を押してください。',
+  marked: (what: string) => `「要確認」の印が残っています。${what}のカードを開いて書き直してから、［読み直す］を押してください。`,
   similar: (kind: string) => `似ている${kind}があります。承認のカードを開いて、同じか別かを選んでください。別なら、そこで［別の${kind}として作る］と［承認する］まで押してから、［読み直す］を押してください。`,
   // Never 「AI にもう一度準備」: what went would be prepared and sent again. The item's own card is where it is settled.
   stoppedNoMore: '送れなかったものがあったので、そこで止めました。送れなかったものは、そのカードを開いて確かめてください。',
@@ -51,6 +50,7 @@ const SET_WORDS = {
 
 type Item = { kind: 'mail'; draft: OutboundMailView } | { kind: 'operation'; approval: ApprovalView }
 interface Drawn { set: PreparedSetView; items: Record<string, Item> }
+const nameOf = (d: OutboundMailView) => (d.channel === 'slack' ? 'Slack' : 'メール')
 type Note = { tone: 'info' | 'warn'; text: string } | null
 
 const timeOf = (iso: string) => {
@@ -149,11 +149,11 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   // What this card cannot settle itself: said, and pressing waits until it is settled on its own card below.
   const marked = mail ? [...marksLeft(mail.draft.subject), ...marksLeft(mail.draft.body ?? '')].length > 0 : false
   const similar = toGo.map(s => items[s.slot]).find((x): x is Extract<Item, { kind: 'operation' }> => x?.kind === 'operation' && (x.approval.similar?.items.length ?? 0) > 0)
-  // A first Slack message names whom it goes to on its own card only (the server refuses it inside a set).
-  const chatStart = mail ? sendNamesWhomShown(mail.draft) : false
-  const blocked = marked ? SET_WORDS.marked : chatStart ? SET_WORDS.chatStart : similar ? SET_WORDS.similar(similar.approval.similar!.typeLabel) : null
+  // A first Slack message: the press names the colleague this card draws; with nobody to draw, `MailSendButton` stays off.
+  const whom = mail ? whomShown(mail.draft) : undefined
+  const blocked = marked ? SET_WORDS.marked(nameOf(mail!.draft)) : similar ? SET_WORDS.similar(similar.approval.similar!.typeLabel) : null
   // Where it is settled: the item's own card (opened in the middle, wherever this card stands), never 「下のカード」.
-  const blockedItem: Item | undefined = marked || chatStart ? mail : similar
+  const blockedItem: Item | undefined = marked ? mail : similar
   // 「返事を待つ」 as the mail's own card would first show it (one rule: awaitReplyDefault).
   const offer = mail && mail.draft.channel !== 'slack' ? mail.draft.awaitReply ?? null : null
   const wait = offer ? awaitReplyDefault(offer, localDay()) : null
@@ -169,6 +169,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
       const r = await outbound.pressPreparedSet(companyId, set.runId, {
         hash: set.hash, slots: set.slots.map(s => ({ slot: s.slot, hash: s.hash })),
         ...(mail?.draft.attachments?.length ? { attachmentsShown: mail.draft.attachments.map(f => f.sha256) } : {}),
+        ...(whom ? { recipientsShown: whom } : {}),
         ...(awaitReply ? { awaitReply } : {}),
       }).catch(() => undefined)
       if (r?.success) {
@@ -253,7 +254,7 @@ function SlotItem({ n, slot, item, companyId, onResolved }: { n: number; slot: P
   const d = item.draft
   // Keyed by what is drawn: a newer version or text is a new card (MailDraftCard keeps its own copy of the draft).
   return <div>
-    <p className="text-small font-strong text-text">{n}. メール</p>
+    <p className="text-small font-strong text-text">{n}. {nameOf(d)}</p>
     <MailDraftCard key={`${d.id}:${d.version}:${d.hash}:${slot.slot}`} card={{ id: `set-${d.id}`, companyId, conversationId: null, draft: d, byAi: true, at: d.updatedAt }} justRead inSet onResolved={onResolved} />
   </div>
 }
@@ -281,7 +282,7 @@ function SlotLine({ slot, last, item }: { slot: PreparedSlotView; last: PressSlo
 
 /** Opens the item's own card (`card.open`): every press there is that card's own (fill, send, 同じ／別, approve). */
 function OpenCardButton({ item }: { item: Item }) {
-  const label = item.kind === 'operation' ? SET_WORDS.openApproval : sendNamesWhomShown(item.draft) || item.draft.channel === 'slack' ? SET_WORDS.openChat : SET_WORDS.openMail
+  const label = item.kind === 'operation' ? SET_WORDS.openApproval : item.draft.channel === 'slack' ? SET_WORDS.openChat : SET_WORDS.openMail
   const open = () => void runCommand('card.open', item.kind === 'operation' ? { kind: 'approval', id: item.approval.id } : { kind: 'mail', id: item.draft.id })
   return <button type="button" data-open-card onClick={open} className="rounded-control border border-border-control px-3 py-1.5 text-small text-text hover:bg-surface-sunken">{label}</button>
 }

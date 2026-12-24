@@ -564,3 +564,43 @@ test('a Slack send without the permission: nothing sent, said with the way to Sl
   await expect(page.locator('body')).toHaveAttribute('data-slack-settings', 'opened')
   expectNoPageErrors(state)
 })
+
+test('a first Slack message to a colleague: whom it goes to is shown, no thread is named, and one press sends it naming them', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { slack: 'start' })
+  const card = page.getByRole('group', { name: 'Slack で送る文の下書き' })
+  await expect(card.getByRole('list', { name: '宛先' })).toContainText('森谷 舞 <moriya@div.example>')
+  await expect(card.locator('[data-mail-to]')).toHaveText('送る相手：森谷 舞 <moriya@div.example>')
+  await expect(card).not.toContainText('スレッド')
+  await expect(card).not.toContainText('返')
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
+  await expect(page.getByLabel('受け取ったファイル')).toHaveText('["moriya@div.example"]')
+  await expect(page.locator('[role="group"][data-state="sent"]')).toContainText('Slack で送りました。')
+  expectNoPageErrors(state)
+})
+
+test('a first Slack message whose colleague cannot be read: said, and it cannot be sent', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { slack: 'noone' })
+  const card = page.getByRole('group', { name: 'Slack で送る文の下書き' })
+  await expect(card).toContainText('だれに送るかを読めないため、ここからは送れません。')
+  // The button itself, not only not yet settled (aria-disabled).
+  await expect(card.getByRole('button', { name: 'この内容で送る' })).toHaveJSProperty('disabled', true)
+  expectNoPageErrors(state)
+})
+
+test('a first Slack message sent long ago, or a colleague\'s own: neither says it answers a thread, nor that this member sends it', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { slack: 'startsent' })
+  await expect(page.locator('[role="group"][data-state="sent"]')).toContainText('Slack のやりとりには残っています')
+  await openPreview(page, 'mail-draft-card', { slack: 'others' })
+  const theirs = page.locator('[role="group"][data-state="unknown"]')
+  await expect(theirs).toContainText('ほかの人が Slack で送った文です。')
+  await expect(theirs).not.toContainText('あなたとして')
+  expectNoPageErrors(state)
+})
+
+test('a Slack reply still says its thread, and its send names nobody', async ({ page }) => {
+  await openPreview(page, 'mail-draft-card', { slack: 'consent' })
+  const card = page.getByRole('group', { name: 'Slack の返事の下書き' })
+  await expect(card.locator('[data-mail-to]')).toHaveText('送る相手：元の Slack のスレッド')
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
+  await expect(page.getByLabel('受け取ったファイル')).toHaveText('null')
+})

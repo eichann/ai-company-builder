@@ -26,7 +26,7 @@
 import { pressOutcome, PRESSED_REASON, slotGate, type SlotState } from '../../shared/core/prepared-press'
 import { canonicalJson } from '../../shared/core/fixed-content'
 import { unfilledLeftText } from '../../shared/core/unfilled-marks'
-import { sendNamesWhomShown } from '../../shared/core/outbound-words'
+import { CHAT_NOT_SHOWN_TEXT, namesWhomShown, whomShown } from '../../shared/core/outbound-words'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { MAX_STEP_SENDS } from '../../shared/core/plugin-flow-declaration'
 import { PLUGIN_RUN_STEP_SEPARATOR } from '../../shared/core/plugin-run-step-name'
@@ -86,8 +86,6 @@ const NOT_READY = {
   stopped: { error: '準備が途中で止まりました。止まった理由を見てから、もう一度頼んでください', code: 'PREPARE_STOPPED' },
   incomplete: { error: '準備したものが、この手順で送るものとそろっていません。AI にもう一度準備してもらってください', code: 'PREPARE_INCOMPLETE' },
 } as const
-/** A first Slack message is sent on its own card (whom it goes to is checked there), never inside a set's press. */
-const CHAT_START_ALONE = { error: 'Slack の最初の1通は、下のカードで相手を確かめてから送ってください。何も送っていません', code: 'CHAT_START_ALONE' } as const
 /** How many of a record's newest runs `ofRecord` looks through for the member's own set. */
 const NEWEST_RUNS = 200
 /** An approval request's record id (records.md: the type before the dash). */
@@ -266,6 +264,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     const body: Record<string, unknown> = { hash: seen }
     if (given.attachmentsShown !== undefined) body.attachmentsShown = given.attachmentsShown
     if (given.awaitReply !== undefined) body.awaitReply = given.awaitReply
+    if (given.recipientsShown !== undefined) body.recipientsShown = given.recipientsShown
     const sent = await mail.send(member, v.id, body)
     if (sent.ok) return { state: sent.value.outcome === 'sent' ? 'sent' : 'unknown', code: null }
     const code = typeof sent.body.code === 'string' ? sent.body.code : null
@@ -342,7 +341,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     },
 
     /**
-     * POST /ai-runs/:runId/prepared/press `{ hash, attachmentsShown?, awaitReply? }`: each slot in the declared order,
+     * POST /ai-runs/:runId/prepared/press `{ hash, attachmentsShown?, awaitReply?, recipientsShown? }`: each slot in the declared order,
      * as far as what it rests on went. Answers the one result and each slot's.
      */
     async press(member: Member, runId: string, body: unknown, route: { showsOkReasons?: boolean } = {}): Promise<Outcome<{ press: PressAnswer }>> {
@@ -367,12 +366,13 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       if (first.value.hash !== b.hash || !sameAsSeen(first.value)) return changed(first.value)
       // A mail still marked 「要確認」 would be refused at its own send, maybe after a write went: the whole set is refused
       // before anything starts (the content is the one hashed above, so the marks read here are the ones that would go).
-      // So is a first Slack message to a colleague: its send must name whom it was shown to, which only its own card does.
+      // So is a first Slack message the press does not name the colleague of: a card that does not show them.
       for (const f of first.value.filled) {
         if (!f.draft || readBack(member, f) !== null) continue
         const left = unfilledLeftText(f.draft.subject, f.draft.body ?? '')
         if (left !== null) return refuse('conflict', left, { code: 'UNFILLED_LEFT' })
-        if (sendNamesWhomShown(f.draft)) return refuse('conflict', CHAT_START_ALONE.error, { code: CHAT_START_ALONE.code })
+        const whom = whomShown(f.draft)
+        if (whom !== undefined && !(whom && namesWhomShown(b.recipientsShown, whom[0]))) return refuse('conflict', CHAT_NOT_SHOWN_TEXT, { code: 'RECIPIENT_NOT_SHOWN' })
       }
       const r = deps.companyData.forCompany(member.companyId).aiRuns
       const claim = deps.newClaim()

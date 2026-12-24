@@ -13,6 +13,8 @@
 //              and still says why it did not go
 //   consent    the mail is a Slack reply whose permission is missing
 //   marked     the mail still holds 「（要確認：日程）」: not pressable here, sent to the mail's own card
+//   chatstart  the mail is a first Slack message to one colleague: sent with the set, naming them; `chatnoone`: nobody
+//              readable in it, so not pressable
 //   similar    the change would make a new record like existing ones: not pressable here, sent to the request's own card
 //   allwait    both slots wait for someone else's OK: no button that would do nothing
 //   await      the AI marked the mail to await a reply: said on the card, and the press carries the day
@@ -61,9 +63,9 @@ const approval: ApprovalView = {
   hash: H('a'), version: 1, createdAt: '2026-12-24T01:00:00.000Z', viewerMayApprove: true, viewerIsRequester: true, outcome: null,
 } as unknown as ApprovalView
 const draft: OutboundMailView = {
-  id: 'outbound_message-0123456789abcdef', state: 'draft', version: 1, hash: H('b'), channel: CASE === 'chatstart' ? 'slack' : 'email', interactionId: null, from: 'sato@div.example', byMe: true,
-  to: [{ ref: `r${'1'.repeat(24)}`, email: 'yamada@kakuu.example', name: '山田 太郎', source: 'calendar', firstTime: false }], cc: [],
-  subject: '本日はありがとうございました', body: `山田様\n\n本日はありがとうございました。\nお見積りは 1,500,000 円で進めます。\n${CASE === 'marked' ? '次回は（要確認：日程）に伺います。\n' : ''}`,
+  id: 'outbound_message-0123456789abcdef', state: 'draft', version: 1, hash: H('b'), channel: CASE.startsWith('chat') ? 'slack' : 'email', interactionId: null, from: 'sato@div.example', byMe: true,
+  to: CASE === 'chatnoone' ? [] : [CASE === 'chatstart' ? { ref: `r${'7'.repeat(24)}`, email: 'moriya@div.example', name: '森谷 舞', source: 'member', firstTime: false } : { ref: `r${'1'.repeat(24)}`, email: 'yamada@kakuu.example', name: '山田 太郎', source: 'calendar', firstTime: false }], cc: [],
+  subject: CASE.startsWith('chat') ? '' : '本日はありがとうございました', body: CASE.startsWith('chat') ? '架空商事の契約書の申請が、承認待ちになっています。木曜までに確認をお願いできますか。' : `山田様\n\n本日はありがとうございました。\nお見積りは 1,500,000 円で進めます。\n${CASE === 'marked' ? '次回は（要確認：日程）に伺います。\n' : ''}`,
   bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null, sentAt: null, providerMessageId: null,
   lastChangedBy: 'ai', updatedAt: '2026-12-24T01:00:00Z', awaitReply: CASE === 'await' ? { expected: true, defaultUntil: '2099-01-07', chosenUntil: null } : null,
   basis: { lookedUp: true, sources: [], unconfirmed: ['次回の日程'], leftOut: [] },
