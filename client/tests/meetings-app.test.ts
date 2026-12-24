@@ -259,3 +259,22 @@ test('「会議で分かったこと」: only what the server answers this membe
   answer = { status: 409, body: { error: '見ている間に内容が変わりました。', code: 'FINDINGS_CHANGED' } }
   assert.deepEqual(await api.pressFindings('co', ID, 'put-back', 'v1', 'all'), { success: false, error: '見ている間に内容が変わりました。', changed: true })
 })
+
+test('what follows a read meeting: only the server says it did not begin; a server without the question says nothing, and no failure is called begun', async () => {
+  const seen: Array<[string, string]> = []
+  let answer: { status: number; body: unknown } = { status: 200, body: { data: { notStarted: true } } }
+  const fetch = (async (url: string, init: RequestInit) => {
+    seen.push([init.method ?? 'GET', new URL(url).pathname])
+    return new Response(JSON.stringify(answer.body), { status: answer.status })
+  }) as unknown as typeof globalThis.fetch
+  const api = createMeetingsApi({ baseUrl: () => 'https://acb.example', cookies: () => [SESSION], fetch, log: { warn: () => {} } })
+  assert.deepEqual(await api.after('co', ID, false), { success: true, notStarted: true, started: false })
+  answer = { status: 200, body: { data: { notStarted: false, started: true } } }
+  assert.deepEqual(await api.after('co', ID, true), { success: true, notStarted: false, started: true })
+  assert.deepEqual(seen, [['GET', `/api/companies/co/me/plugin-steps/meetings/${ID}`], ['POST', `/api/companies/co/me/plugin-steps/meetings/${ID}/start`]])
+  answer = { status: 404, body: { error: 'Not found' } }
+  assert.deepEqual(await api.after('co', ID, false), { success: true, notStarted: false, started: false })
+  assert.equal((await api.after('co', ID, true)).success, false)
+  answer = { status: 500, body: null }
+  assert.equal((await api.after('co', ID, false)).success, false)
+})

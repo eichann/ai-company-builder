@@ -77,6 +77,8 @@ export type PressPlugin = (companyId: string, pluginId: string) => Promise<{ ver
 
 /** What a correction asks (`createRunCorrections`). */
 export interface PressCorrections {
+  /** The run, then each run it corrects. */
+  chainOf(companyId: string, runId: string): string[]
   /** Everything the run's set may hold, with what the runs it corrects made. */
   heldBy(companyId: string, runId: string): SetItem[]
   /** The records a correction wrote besides its set, by title (null: not the member's to read). */
@@ -114,6 +116,11 @@ const NOT_NEWEST_SET = { error: 'この案件には、もっと新しい準備�
 const CHAT_START_ALONE = { error: 'Slack の最初の1通は、下のカードで相手を確かめてから送ってください。何も送っていません', code: 'CHAT_START_ALONE' } as const
 /** How many of a record's newest runs `ofRecord` looks through for the member's own set. */
 const NEWEST_RUNS = 200
+/**
+ * How long after its run began a set still being prepared keeps its requests out of 決めること (`preparing`): a run at work
+ * longer than this shows them as rows of their own, so none waits unseen behind a slow run.
+ */
+export const PREPARING_HIDDEN_MS = 15 * 60_000
 /** An approval request's record id (records.md: the type before the dash). */
 const APPROVAL_ID_PREFIX = 'approval-'
 /** How long a press holds its claim: past it, a press left by a crash no longer stops the next one. */
@@ -193,18 +200,20 @@ export interface ReplacedRequest { id: string; state: 'pending' | 'sent_back'; v
  * A run holds what it made and, through `revises`, what the runs before it made (`heldBy`, its own first).
  */
 export function createRunCorrections(deps: { companyData: CompanyDataSource; reads: (member: Member, row: RecordRow) => boolean }) {
+  /** The run, then the run it corrects, and so on. */
+  function chainOf(handle: CompanyData, runId: string): string[] {
+    const ids: string[] = []
+    for (let id: string | null | undefined = runId; id && ids.length < CHAIN_MAX; id = handle.aiRuns.byId(id)?.revises) ids.push(id)
+    return ids
+  }
   /** Everything the run's set may hold: what it made, then what each run it corrects made; each once. */
   function heldBy(handle: CompanyData, runId: string): SetItem[] {
-    const items: SetItem[] = []
-    let id: string | null | undefined = runId
-    for (let i = 0; id && i < CHAIN_MAX; i++) {
-      for (const item of setOfOperations(handle.aiRuns.operations(id)).items) if (!items.some(x => x.kind === item.kind && x.id === item.id)) items.push(item)
-      id = handle.aiRuns.byId(id)?.revises
-    }
-    return items
+    const items = chainOf(handle, runId).flatMap(id => setOfOperations(handle.aiRuns.operations(id)).items)
+    return items.filter((x, i) => items.findIndex(y => y.kind === x.kind && y.id === x.id) === i)
   }
 
   return {
+    chainOf: (companyId: string, runId: string): string[] => chainOf(deps.companyData.forCompany(companyId), runId),
     heldBy: (companyId: string, runId: string): SetItem[] => heldBy(deps.companyData.forCompany(companyId), runId),
 
     /** The records a correction wrote besides its set, by title: null where the member reads the record no more. */
@@ -504,7 +513,8 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         if (sep <= 0) continue
         const plugin = await deps.plugin(member.companyId, run.step.slice(0, sep))
         if (!plugin?.sends(run.step.slice(sep + PLUGIN_RUN_STEP_SEPARATOR.length))) continue
-        if (made !== null && !setOfOperations(r.operations(run.id)).items.some(i => i.id === made)) continue
+        // A correction's set holds what it did not touch too.
+        if (made !== null && !deps.corrections.heldBy(member.companyId, run.id).some(i => i.id === made)) continue
         return ok({ runId: run.id })
       }
       return ok({ runId: null })
@@ -534,6 +544,36 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         const views = slotViews(member, set.value.filled)
         const itemIds = set.value.filled.flatMap((f, i) => (views[i]?.state === 'ready' && idOf(f) ? [idOf(f)!] : []))
         if (itemIds.length > 0) out.push({ runId, recordId, itemIds, at: r.byId(runId)?.updatedAt ?? run.updatedAt })
+      }
+      return out
+    },
+
+    /**
+     * The requests of 決めること that will be part of a set in a moment (one job, one row): pressed now, each would be decided
+     * apart from the rest of its set. Only what the member's own run made itself (a request it was only given back — asked by
+     * the person, or by another run — is not its own) for a slot its step declares, and only while that run is really at
+     * work: its claim held (`AI_RUN_CLAIM_TTL_MS` after an app closed or slept it no longer is) and begun less than
+     * `PREPARING_HIDDEN_MS` ago. A run that ended, failed, waits or is taken over by nobody hides nothing.
+     */
+    async preparing(member: Member): Promise<Set<string>> {
+      const handle = deps.companyData.forCompany(member.companyId)
+      const out = new Set<string>()
+      const at = now().getTime()
+      for (const run of handle.aiRuns.openOf(member.userId)) {
+        if (run.subject.kind !== 'record' || run.claimExpiresAt === null) continue
+        if (Date.parse(run.claimExpiresAt) <= at || at - Date.parse(run.createdAt) >= PREPARING_HIDDEN_MS) continue
+        const sep = run.step.indexOf(PLUGIN_RUN_STEP_SEPARATOR)
+        if (sep <= 0) continue
+        const pluginId = run.step.slice(0, sep)
+        const slots = (await deps.plugin(member.companyId, pluginId))?.sends(run.step.slice(sep + PLUGIN_RUN_STEP_SEPARATOR.length))
+        if (!slots) continue
+        // A correction at work: what it holds of the set before it cannot be pressed either.
+        const by = new Set(deps.corrections.chainOf(member.companyId, run.id))
+        for (const { kind, id } of deps.corrections.heldBy(member.companyId, run.id)) {
+          if (kind !== 'approval' || !by.has(handle.records.ledger(id)[0]?.runId ?? '')) continue
+          const v = approvals.glance(member, id)
+          if (v && v.pluginId === pluginId && slots.some(s => s.kind === 'operation' && s.operation === v.operation)) out.add(id)
+        }
       }
       return out
     },

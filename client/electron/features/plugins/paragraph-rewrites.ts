@@ -2,11 +2,11 @@
 //
 // The consultation's AI proposes; it never writes. `propose` checks that the file is one a plugin's step made for the record
 // (the server's list, read with the member's session now), reads it the way a plugin screen's `documents.read` does, and binds
-// the card's id to the file, its version, the paragraph and the new words. Only the member's ［この段落を書き換える］
+// the card's id to the file, its version, the paragraphs and their new words. Only the member's press on the card
 // (`apply`, the card's id alone) changes the file, and only when, at that moment:
 //   1. the file is still on the record's list and reads as before (the same version: nothing changed since the proposal);
 //   2. its current bytes are kept in the backup history (`paragraph_rewrite`) — not kept, not written;
-//   3. nothing but that paragraph's text changes (the paragraphs are split again and compared), the file read once more right
+//   3. nothing but those paragraphs' text changes, all of them or none (the paragraphs are split again and compared), the file read once more right
 //      before it is replaced (a write that came in between: not replaced), then replaced whole (a new file, renamed over it).
 // ［元に戻す］ (`undo`) puts the bytes back the same way, only while the file is exactly what the rewrite left.
 // One press per file at a time; a card is used once, by the member it was made for. The cards live in memory: after a
@@ -21,7 +21,7 @@ import { keepGivenVersion } from '../backups/keep-current'
 import type { PathGuard } from '../ports'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import { logErrorKind, logWarn } from '../../app-log'
-import { oneParagraph, PARAGRAPH_BEFORE_MAX, type ParagraphProposalCardRef, type ParagraphRewriteOutcome } from '../../../shared/paragraph-proposals'
+import { oneParagraph, PARAGRAPH_BEFORE_MAX, PARAGRAPH_CARD_MAX, PARAGRAPH_CHANGES_MAX, type ParagraphProposalCardRef, type ParagraphRewriteOutcome } from '../../../shared/paragraph-proposals'
 
 export interface ParagraphRewritesDeps {
   /** The files a plugin's step made for the record, for the signed-in member now (their session); null: not read. */
@@ -42,13 +42,15 @@ export interface ParagraphProposalInput {
   recordId: string
   path: string
   version: string
-  paragraphId: string
-  text: string
+  /** Every paragraph of the file to change, each once. */
+  changes: Array<{ paragraphId: string; text: string }>
 }
 
 export type ProposeResult =
   | { ok: true; card: ParagraphProposalCardRef }
-  | { ok: false; code: 'NOT_MADE' | 'NOT_READ' | 'CHANGED' | 'NO_PARAGRAPH' | 'NOT_ONE_PARAGRAPH' | 'SAME' | 'TOO_LONG' | 'CANNOT' }
+  | { ok: false; code: 'NOT_MADE' | 'NOT_READ' | 'CHANGED' | 'CANNOT' | 'TOO_MANY' }
+  /** One of the changes is refused (`paragraphId`: which): nothing is proposed. */
+  | { ok: false; code: 'NO_PARAGRAPH' | 'NOT_ONE_PARAGRAPH' | 'SAME' | 'TOO_LONG' | 'TWICE'; paragraphId: string }
 
 interface Held {
   companyId: string
@@ -56,9 +58,7 @@ interface Held {
   recordId: string
   path: string
   version: string
-  paragraphId: string
-  before: string
-  after: string
+  changes: Array<{ paragraphId: string; before: string; after: string }>
   state: 'proposed' | 'busy' | 'applied' | 'undone'
   /** After the press: what the rewrite left (its version) and the bytes it replaced. */
   done?: { version: string; previous: Buffer }
@@ -201,8 +201,14 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
 
     /** The AI's proposal, checked and bound to a new card (nothing is written). */
     async propose(companyId: string, input: ParagraphProposalInput): Promise<ProposeResult> {
-      const after = oneParagraph(input.text)
-      if (after === null) return { ok: false, code: 'NOT_ONE_PARAGRAPH' }
+      if (input.changes.length === 0 || input.changes.length > PARAGRAPH_CHANGES_MAX) return { ok: false, code: 'TOO_MANY' }
+      const asked = new Map<string, string>()
+      for (const { paragraphId, text } of input.changes) {
+        const after = oneParagraph(text)
+        if (after === null) return { ok: false, code: 'NOT_ONE_PARAGRAPH', paragraphId }
+        if (asked.has(paragraphId)) return { ok: false, code: 'TWICE', paragraphId }
+        asked.set(paragraphId, after)
+      }
       const memberId = deps.memberId()
       if (!memberId) return { ok: false, code: 'NOT_MADE' }
       if (!(await listed(companyId, input.recordId, input.path))) return { ok: false, code: 'NOT_MADE' }
@@ -211,20 +217,28 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
       if (!doc) return { ok: false, code: 'NOT_READ' }
       if (documentVersion(doc.text) !== input.version) return { ok: false, code: 'CHANGED' }
       if (!rewritable(doc)) return { ok: false, code: 'CANNOT' }
-      const paragraph = paragraphSpans(doc.text).find(p => p.id === input.paragraphId)
-      if (!paragraph) return { ok: false, code: 'NO_PARAGRAPH' }
-      if (paragraph.text.length > PARAGRAPH_BEFORE_MAX) return { ok: false, code: 'TOO_LONG' }
-      if (paragraph.text === after) return { ok: false, code: 'SAME' }
+      // In the file's order, as the member reads them.
+      const changes: Held['changes'] = []
+      for (const p of paragraphSpans(doc.text)) {
+        const after = asked.get(p.id)
+        if (after === undefined) continue
+        if (p.text.length > PARAGRAPH_BEFORE_MAX) return { ok: false, code: 'TOO_LONG', paragraphId: p.id }
+        if (p.text === after) return { ok: false, code: 'SAME', paragraphId: p.id }
+        changes.push({ paragraphId: p.id, before: p.text, after })
+        asked.delete(p.id)
+      }
+      for (const paragraphId of asked.keys()) return { ok: false, code: 'NO_PARAGRAPH', paragraphId }
+      if (changes.reduce((n, c) => n + c.before.length + c.after.length, 0) > PARAGRAPH_CARD_MAX) return { ok: false, code: 'TOO_MANY' }
       const card: ParagraphProposalCardRef = {
         id: newId(), companyId, conversationId: input.conversationId, fileName: path.posix.basename(input.path),
-        before: paragraph.text, after, at: now().toISOString(),
+        changes: changes.map(({ before, after }) => ({ before, after })), at: now().toISOString(),
       }
-      held.set(card.id, { companyId, memberId, recordId: input.recordId, path: input.path, version: input.version, paragraphId: input.paragraphId, before: paragraph.text, after, state: 'proposed' })
+      held.set(card.id, { companyId, memberId, recordId: input.recordId, path: input.path, version: input.version, changes, state: 'proposed' })
       while (held.size > KEEP_CARDS) held.delete(held.keys().next().value as string)
       return { ok: true, card }
     },
 
-    /** ［この段落を書き換える］: the card's id only. */
+    /** The card's press (every paragraph of the card, or none): the card's id only. */
     apply(companyId: string, id: string): Promise<ParagraphRewriteOutcome> {
       return press(companyId, id, 'proposed', async (h, root) => {
         if (!(await listed(companyId, h.recordId, h.path))) return { kind: 'gone' }
@@ -233,12 +247,19 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
         if (documentVersion(doc.text) !== h.version) return { kind: 'changed' }
         if (!rewritable(doc)) return { kind: 'cannot' }
         const spans = paragraphSpans(doc.text)
-        const at = spans.findIndex(p => p.id === h.paragraphId)
-        if (at === -1 || spans[at].text !== h.before) return { kind: 'changed' }
-        const text = doc.text.slice(0, spans[at].start) + h.after + doc.text.slice(spans[at].end)
-        // Exactly that paragraph changed: the others the same, in the same order, and it is one paragraph of the new words.
+        const changes = new Map(h.changes.map(c => [c.paragraphId, c]))
+        const at = spans.filter(p => changes.has(p.id))
+        if (at.length !== changes.size || at.some(p => p.text !== changes.get(p.id)!.before)) return { kind: 'changed' }
+        let text = ''
+        let from = 0
+        for (const p of at) {
+          text += doc.text.slice(from, p.start) + changes.get(p.id)!.after
+          from = p.end
+        }
+        text += doc.text.slice(from)
+        // Exactly those paragraphs changed: the others the same, in the same order, and each is one paragraph of its new words.
         const after = paragraphSpans(text)
-        if (after.length !== spans.length || after.some((p, i) => (i === at ? p.text !== h.after : p.text !== spans[i].text))) return { kind: 'cannot' }
+        if (after.length !== spans.length || after.some((p, i) => p.text !== (changes.get(spans[i].id)?.after ?? spans[i].text))) return { kind: 'cannot' }
         if (!(await keep(root, doc.real, doc.bytes))) return { kind: 'not-kept' }
         const bytes = Buffer.from(text, 'utf8')
         if (!(await replace(root, doc.real, doc.bytes, bytes, doc.mode))) return { kind: 'changed' }

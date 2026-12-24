@@ -183,6 +183,26 @@ test('the watcher reads with the session in a header; a Mac notification only fo
   assert.deepEqual(watcher.state('co'), NO_NOTICES)
 })
 
+// A set the AI prepares (server/tests/integration/plugin-run-gate.test.ts: the turn leaves its request out until the run ends).
+test('a request the turn leaves out while its set is prepared has no row and no Mac notice; once there — its run stopped — it has both', async () => {
+  const server: Server = { turn: [], notices: { available: true, unread: 0, items: [] }, calls: [] }
+  const shown: Array<[string, string]> = []
+  const watcher = createNotificationsWatcher({
+    baseUrl: () => 'https://acb.example.jp/', cookies: () => ['s=1'], onChanged: () => {}, desktopNotify: (title, body) => shown.push([title, body]),
+    fetch: fakeServer(server), log: quiet, setInterval: () => 0, clearInterval: () => {},
+  })
+  const rows = () => inboxView(watcher.state('co')).waiting.map(i => [i.key, i.actionLabel])
+  await watcher.watch('co')
+  watcher.signal('co')
+  await tick(); await tick()
+  assert.deepEqual([rows(), shown], [[], []])
+  server.turn = [task('approval-bbbbbb02', '金額の変更', 'approval')]
+  watcher.signal('co')
+  await tick(); await tick()
+  assert.deepEqual([rows(), shown], [[['record:approval-bbbbbb02', '承認する…']], [['承認のお願いが来ました', '金額の変更']]])
+  watcher.stop()
+})
+
 test('a 返事待ち task the clock gave back is news once (Mac notification), though it was in the list while it waited', async () => {
   const waiting = { id: 'task-aaaaaa01', type: 'task', title: '見積の返事', state: 'waiting', fields: {} }
   const server: Server = { turn: [waiting], notices: NOTICES, calls: [] }

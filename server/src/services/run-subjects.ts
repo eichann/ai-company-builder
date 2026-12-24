@@ -38,10 +38,10 @@ export interface PluginStepRuns {
 export interface RecordRunSubjectDeps {
   aiTurnOf: (member: Member, recordId: string, step: string) => AiTurnCheck
   /**
-   * A business plugin's step ended done: what it prepared is a set to press from now on (決めること, `prepared-press.ts`), and
-   * no record changed with it — the run's person is told to read again, once.
+   * A business plugin's step ended, done or not: what it prepared is a set to press from now on, or rows of their own again
+   * (決めること, `prepared-press.ts`), and no record changed with it — the run's person is told to read again, once.
    */
-  stepDone?: (member: Member) => void
+  stepEnded?: (member: Member) => void
   /**
    * A run finished as failed: its step may give the record back to 「AI の番」 (minutes reading:
    * still 「読んでいる」 → 「届いた」), recorded as caused by the run, not by the member.
@@ -84,13 +84,15 @@ export function createRecordRunSubjects(deps: RecordRunSubjectDeps) {
       if (run.subject.kind !== 'record') return
       if (!pluginSteps?.isPluginStep(run.step)) return
       // A correction answers no request for the step: one made meanwhile (a later meeting's) still waits for its own run.
-      try { if (!run.corrects) pluginSteps.afterDoneRun?.(member, { recordId: run.subject.id, step: run.step, createdAt: run.createdAt }) } finally { deps.stepDone?.(member) }
+      try { if (!run.corrects) pluginSteps.afterDoneRun?.(member, { recordId: run.subject.id, step: run.step, createdAt: run.createdAt }) } finally { deps.stepEnded?.(member) }
     },
 
     afterFailed(member, run: RunSubjectRun) {
       // The minutes' read-back puts a record back to 「AI の番」: never for a run of another kind.
       if (run.subject.kind !== 'record') return
-      deps.afterFailedRun?.(member, { id: run.id, recordId: run.subject.id, step: run.step, ...(run.state ? { state: run.state } : {}) })
+      try {
+        deps.afterFailedRun?.(member, { id: run.id, recordId: run.subject.id, step: run.step, ...(run.state ? { state: run.state } : {}) })
+      } finally { if (pluginSteps?.isPluginStep(run.step)) deps.stepEnded?.(member) }
     },
   }
 
