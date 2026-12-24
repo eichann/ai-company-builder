@@ -45,6 +45,8 @@ const MACOS = {
   'tests/pdf-pages-electron.test.ts': 'launches the real Electron app, which needs a display',
   // A held page write when the window's DevTools connection goes (agent-browser.md "Writes within frames, in the app"): same reason.
   'tests/browser-write-detach-electron.test.ts': 'launches the real Electron app, which needs a display',
+  // A file a site hands out, taken or refused by the window: same reason.
+  'tests/browser-receive-electron.test.ts': 'launches the real Electron app, which needs a display',
   // The page opened afresh when the AI takes the window and when it gives it back: same reason.
   'tests/browser-fresh-page-electron.test.ts': 'launches the real Electron app, which needs a display',
   // Cookies encrypted on disk by the fuse the shipped build flips (agent-browser.md "Keeping a login on disk"): a copy
