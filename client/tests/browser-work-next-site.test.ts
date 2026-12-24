@@ -76,7 +76,7 @@ test('a task with no word that it surely finished, or an error, ends the reply\'
 })
 
 test('two tasks asked for at the same time: only the first runs', async () => {
-  let finish = (_: WorkAnswered) => {}
+  let finish: (answer: WorkAnswered) => void = () => {}
   const t = toolOf(() => new Promise(resolve => { finish = resolve }))
   const first = t.ask(SITES[0])
   assert.equal(await t.ask(SITES[1]), W.notSettled)
