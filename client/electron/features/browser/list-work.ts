@@ -110,20 +110,20 @@ const valueOk = (v: string) => v.length <= L.personValue && !HIDDEN_RE.test(v.re
 const rowOk = (values: Readonly<Record<string, string>>) => Object.values(values).every(valueOk) && Object.values(values).reduce((n, v) => n + v.length, 0) <= L.personValuesChars
 
 /** Ends that say nothing of the row: the list stands still at once, and the row waits as it was. */
-const NOT_THE_ROW: readonly WorkStopReason[] = ['network', 'stop-button', 'window-closed', 'context-changed', 'server-refused', 'earlier-done', 'earlier-unknown', 'steps-unsealed', 'steps-too-large', 'steps-missing', 'steps-changed']
+const NOT_THE_ROW: readonly WorkStopReason[] = ['network', 'stop-button', 'ai-stopped', 'window-closed', 'context-changed', 'server-refused', 'earlier-done', 'earlier-unknown', 'steps-unsealed', 'steps-too-large', 'steps-missing', 'steps-changed']
 
 /** The server's word about a press or a row it does not let in. */
 function stopOf(a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>): ListStop {
   if (a.kind === 'no-answer') return { kind: 'could-not', why: fact(BROWSER_WORK_WORDS.stoppedBy.network) }
   switch (a.code) {
-    case 'BROWSER_REQUEST_LIST_STOPPED': return { kind: 'refusals' }
+    case 'BROWSER_REQUEST_LIST_STOPPED': return { kind: 'could-not', why: T.siteRefuses }
     case 'BROWSER_REQUEST_PRESS_LATE':
-    case 'BROWSER_REQUEST_CARD_LATE': return { kind: 'late' }
+    case 'BROWSER_REQUEST_CARD_LATE': return { kind: 'could-not', why: T.late }
     case 'BROWSER_REQUEST_LIST_OTHER_SKILL':
-    case 'BROWSER_REQUEST_LIST_FIRST': return { kind: 'changed' }
+    case 'BROWSER_REQUEST_LIST_FIRST': return { kind: 'could-not', why: T.skillChanged, firsts: true }
     case 'BROWSER_REQUEST_LIST_NOT_AHEAD': return { kind: 'each', why: T.notAhead }
     case 'BROWSER_REQUEST_LIST_ONE_BY_ONE': return { kind: 'each', why: T.personSends }
-    case 'BROWSER_AI_STOPPED': return { kind: 'halted' }
+    case 'BROWSER_AI_STOPPED': return { kind: 'could-not', why: fact(BROWSER_WORK_WORDS.stoppedBy['ai-stopped']) }
     case 'BROWSER_REQUEST_IN_DOUBT': return { kind: 'could-not', why: T.inDoubt }
     case 'BROWSER_REQUEST_RESTARTED': return { kind: 'could-not', why: T.restarted }
     default: return { kind: 'could-not', why: T.refused }
@@ -158,12 +158,12 @@ function outcomeOf(g: RowRun): { now: ListRowNow | null; stop: ListStop | null }
   const records = g.ended?.records ?? []
   const end = g.ended?.end ?? null
   const left = records.find(r => r.outcome === 'done' || r.outcome === 'unknown' || r.outcome === 'site-refused')
-  if (left?.outcome === 'done') return { now: { state: 'done' }, stop: end?.kind === 'done' && end.business === 'differs' ? { kind: 'differs', row: g.row } : g.stop }
+  if (left?.outcome === 'done') return { now: { state: 'done' }, stop: end?.kind === 'done' && end.business === 'differs' ? { kind: 'could-not', why: T.differs(g.row) } : g.stop }
   if (left?.outcome === 'site-refused' && left.refusal === 'unchanged') return { now: { state: 'refused', why: T.siteRefused(left.status) }, stop: null }
   // Let go, and nobody says how it ended.
   if (left || (g.let && !g.ended)) return { now: { state: 'unknown' }, stop: null }
   const ofEnd: ListStop | null = end?.kind !== 'stopped' ? null
-    : end.why === 'need-login' ? { kind: 'login', row: g.row } : end.why === 'ai-stopped' ? { kind: 'halted' }
+    : end.why === 'need-login' ? { kind: 'login', row: g.row }
       : NOT_THE_ROW.includes(end.why) ? { kind: 'could-not', why: end.why === 'earlier-unknown' ? T.inDoubt : fact(BROWSER_WORK_WORDS.stoppedBy[end.why]) } : null
   const stop = g.stop ?? ofEnd ?? (g.ended ? null : { kind: 'could-not', why: fact(g.words || BROWSER_WORK_WORDS.failed) })
   // Let in once, the server never takes this row under this name again.
@@ -325,7 +325,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       going.let = true
       if (!set(l, l.kept.run, { seen, doubt: { row, runId } })) {
         going.let = false
-        got.stop = { kind: 'not-kept' }
+        got.stop = { kind: 'could-not', why: T.notKept }
         return { why: 'no-permit' }
       }
       const a = await deps.api.requestAdmit(l.owner.companyId, runId, id)
@@ -416,7 +416,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     if (next === before || next.pressed.length > BROWSER_REQUEST_PRESSES.list.max) return T.notNow
     if (!next.pressed.every(row => rowOk(rowOf(l, row)))) return `${W.badValue}。`
     // A PC that cannot keep the list now would send none of it: said before the server hears of the press.
-    if (!save(l)) { set(l, stopped(before, { kind: 'not-kept' })); return null }
+    if (!save(l)) { set(l, stopped(before, { kind: 'could-not', why: T.notKept })); return null }
     const told = async (): Promise<ListStop | null> => {
       l.key = crypto.randomBytes(32)
       l.pressed = new Map()
@@ -570,10 +570,10 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
           case 'go-on': {
             // A row still ending has its end first.
             await l.driving
-            const kind = l.kept.run.stop?.kind
-            if (kind === 'each') break
-            if (kind === 'person' || kind === 'login' || kind === 'differs') set(l, goOn(l.kept.run))
-            else set(l, again(l.kept.run), kind === 'changed' ? { seen: {} } : {})
+            const { stop } = l.kept.run
+            if (stop?.kind === 'each') break
+            if (stop?.kind === 'person' || stop?.kind === 'login') set(l, goOn(l.kept.run))
+            else set(l, again(l.kept.run), stop?.kind === 'could-not' && stop.firsts ? { seen: {} } : {})
             drive(l)
           }
         }

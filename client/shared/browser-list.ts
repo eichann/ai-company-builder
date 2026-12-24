@@ -7,7 +7,7 @@
  * Nothing here knows a subject: every rule looks at the values of a column among themselves. Removing the feature: this
  * file, the list card and what runs it.
  */
-import { BROWSER_REQUEST_LIST, BROWSER_REQUEST_PRESSES } from '../../shared/core/browser-request'
+import { BROWSER_REQUEST_PRESSES } from '../../shared/core/browser-request'
 
 /** A table as its reader hands it over (a file of a site, one a member attached): the words as they stand, row by row. */
 export interface ListTable {
@@ -27,7 +27,7 @@ export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true
 export type ListRowStates = Readonly<Record<number, ListRowNow>>
 
 /** Why a row looks unlike the others; `column` is the cell to look at. */
-export interface ListOdd { kind: 'empty' | 'formula' | 'large' | 'small' | 'same' | 'rare'; column: number; why: string }
+export interface ListOdd { kind: 'empty' | 'formula' | 'same'; column: number; why: string }
 
 /** What the member decided on the card: cells put right in place, and rows they chose to send or leave out. */
 export interface ListEdits {
@@ -59,13 +59,8 @@ function amountsOf(cells: readonly string[]): Array<number | null> | null {
   return read.map(a => a?.n ?? null)
 }
 
-/** Few words used again and again (a kind, a term), so that a word used once stands out. */
-const RARE_CHOICE = { rowsPerWord: 5, rows: 10 }
-/** Times larger or smaller than the ordinary amount of its column. */
-const FAR = 10
-
-const middle = (ns: number[]) => { const s = [...ns].sort((a, b) => a - b); return s[Math.floor((s.length - 1) / 2)] }
-const times = (n: number) => (n >= 10 ? Math.round(n) : Math.round(n * 10) / 10).toLocaleString('ja-JP')
+/** Few words used again and again (a kind, a term). */
+const CHOICE = { rowsPerWord: 5, rows: 10 }
 
 export const listColumn = (table: ListTable, column: number): string[] => table.rows.map(r => r[column] ?? '')
 
@@ -73,7 +68,7 @@ export const listColumn = (table: ListTable, column: number): string[] => table.
 export function listChoices(cells: readonly string[]): string[] | null {
   const said = cells.map(flat).filter(c => c !== '')
   const words = [...new Set(said)]
-  if (said.length < RARE_CHOICE.rows || words.length * RARE_CHOICE.rowsPerWord > said.length || amountsOf(cells)) return null
+  if (said.length < CHOICE.rows || words.length * CHOICE.rowsPerWord > said.length || amountsOf(cells)) return null
   return words
 }
 
@@ -100,27 +95,8 @@ export function listOdds(table: ListTable): Map<number, ListOdd[]> {
 
     cells.forEach((c, row) => { if (flat(c).startsWith('=')) add(row, { kind: 'formula', column, why: `${label}が、計算した値でなく式のままです（${flat(c)}）` }) })
 
-    const amounts = amountsOf(cells)
-    if (amounts) {
-      const said = amounts.filter(n => n !== null)
-      const usual = middle(said)
-      if (usual > 0 && said.length >= 3) amounts.forEach((n, row) => {
-        if (n === null) return
-        if (n >= usual * FAR) add(row, { kind: 'large', column, why: `${label}が、ふつうの行（${flat(cells[amounts.indexOf(usual)])} ほど）の約 ${times(n / usual)} 倍です` })
-        else if (n * FAR <= usual) add(row, { kind: 'small', column, why: n > 0 ? `${label}が、ふつうの行の約 ${times(usual / n)} 分の1です` : `${label}が ${flat(cells[row])} です` })
-      })
-      return
-    }
-
-    const choices = listChoices(cells)
-    if (choices) {
-      const count = new Map(choices.map(w => [w, cells.filter(c => flat(c) === w).length]))
-      cells.forEach((c, row) => { if (count.get(flat(c)) === 1) add(row, { kind: 'rare', column, why: `${label}が「${flat(c)}」なのは、この行だけです` }) })
-      return
-    }
-
     // The first column that names its row (nearly every value once): the same name twice.
-    if (named || !mostlyOnce(cells)) return
+    if (named || !mostlyOnce(cells) || amountsOf(cells)) return
     named = true
     const seen = new Map<string, number>()
     cells.forEach((c, row) => {
@@ -132,23 +108,6 @@ export function listOdds(table: ListTable): Map<number, ListOdd[]> {
     })
   })
   return found
-}
-
-/**
- * The second row to look at: the one whose choices differ most from the first's, so that one look finds more mix-ups. An
- * odd row is not a good example of the others.
- */
-export function listSecondRow(table: ListTable, first: number, open: (row: number) => boolean = () => true): number | null {
-  const odd = listOdds(table)
-  const choosing = table.columns.map((_, c) => c).filter(c => listChoices(listColumn(table, c)))
-  let best: number | null = null
-  let most = -1
-  table.rows.forEach((row, i) => {
-    if (i === first || odd.has(i) || !open(i)) return
-    const differs = choosing.filter(c => flat(row[c]) !== flat(table.rows[first][c])).length
-    if (differs > most) { most = differs; best = i }
-  })
-  return best
 }
 
 export interface ListCell { text: string; odd: boolean; /** Another value than the table gave: the member put it right here. */ edited: boolean }
@@ -197,24 +156,13 @@ export function listTableView(table: ListTable, edits: ListEdits, states: ListRo
   }
 }
 
-/** Rows in a row that ended before being sent (the page changed, a value could not be entered): the rest would end the same way. */
-export const LIST_NOT_SENT_IN_ROW = 2
-
-/** What the card asks of the member now. */
+/** Why it stands still. Three wait for a word of the member's own; for anything else the reason says it. */
 export type ListStop =
-  | { kind: 'person' } | { kind: 'refusals' } | { kind: 'late' } | { kind: 'changed' } | { kind: 'reopened' }
-  | { kind: 'not-sent'; why?: string }
-  /** It could not go on for a reason that is not the row's (no window, no answer from the server). */
-  | { kind: 'could-not'; why: string }
-  /** Someone with the say stopped the AI. */
-  | { kind: 'halted' }
-  /** This PC could not keep how far it went. */
-  | { kind: 'not-kept' }
-  /** One press is not enough for these rows. */
+  | { kind: 'person' } | { kind: 'login'; row: number } | { kind: 'unknown'; row: number }
+  /** `firsts`: another approval of the Skill, so its first rows are looked at anew. */
+  | { kind: 'could-not'; why: string; firsts?: true }
+  /** One press is not enough for these rows, now or later: nothing on this card changes that. */
   | { kind: 'each'; why: string }
-  /** The site took the row, and shows something else than was sent. */
-  | { kind: 'differs'; row: number }
-  | { kind: 'login'; row: number } | { kind: 'unknown'; row: number }
 
 /** Each row's state in words (never by colour alone). */
 export const LIST_STATE_WORDS: Readonly<Record<ListRowState, string>> = Object.freeze({
@@ -248,6 +196,8 @@ export const LIST_WORDS = Object.freeze({
   notInNote: '値を表の中で直して、入っていない行だけをもう一度任せられます。入った行は、もう送りません。',
   seenByYou: (names: readonly string[]) => `${names.join('と')}は、結果が画面から分からず、あなたがサイトで見て「入っていた」と答えた行です。`,
   refusedBefore: '前にサイトに断られました。値を直すか、選ぶと入れます',
+  missed: (n: number, why?: string) => `${n} 件続けて入りませんでした${why ? `（${why}）` : ''}`,
+  reopened: 'アプリが閉じました',
   retry: '入っていない行をもう一度確かめる',
   notChosen: 'いつもと違う行なので、選ばれるまで入れていません',
   counts: (rows: readonly ListRowView[]) => (Object.keys(LIST_STATE_WORDS) as ListRowState[])
@@ -282,16 +232,8 @@ export function listStopWords(stop: ListStop, name: (row: number) => string): { 
   switch (stop.kind) {
     case 'unknown': return { headline: `${name(stop.row)}が入ったか分かりません`, note: '二重に入れないように、残りも止めています。サイトで見て、どちらかを選んでください。どちらを選んでも、次の行から続けます。入っていなかった行は、最後にもう一度確かめて入れ直せます。' }
     case 'login': return { headline: 'サイトのログインが切れたので、止まっています', note: `${name(stop.row)}は、まだ送っていません。ログインすると、この行から続けます。` }
-    case 'refusals': return { headline: `サイトに ${BROWSER_REQUEST_LIST.refusedInRow} 件続けて断られたので、残りを止めました`, note: '同じ理由で断られ続けるかもしれません。断られた行を直してから、残りを確かめてください。' }
-    case 'late': return { headline: '任せてから 2 時間が過ぎたので、残りを止めました', note: '入った行はそのままです。残りをもう一度確かめると、続きから始めます。' }
-    case 'changed': return { headline: '作業の手順か承認が変わったので、残りを止めました', note: '入った行はそのままです。最初の 2 件から、もう一度確かめてください。' }
-    case 'not-sent': return { headline: `${LIST_NOT_SENT_IN_ROW} 件続けて送る前に止まったので、残りを止めました`, note: `${stop.why ? `${stop.why}。` : ''}止まった行は、入っていません。残りをもう一度確かめると、続きから始めます。` }
-    case 'reopened': return { headline: 'アプリが閉じたので、止まっています', note: '入った行は、もう送りません。残りをもう一度確かめると、続きから始めます。' }
-    case 'could-not': return { headline: '入れられなかったので、止まっています', note: `${stop.why}。残りは入れていません。` }
-    case 'halted': return { headline: 'AI の動きが止められたので、止まっています', note: '入った行はそのままです。残りは入れていません。使えるようになってから、残りをもう一度確かめてください。' }
-    case 'not-kept': return { headline: 'どこまで入れたかをこの PC に残せないので、止めました', note: '残せないまま進めると、アプリが閉じた時に同じ行を二重に入れるおそれがあります。残りは入れていません。PC の空きを確かめてから、もう一度確かめてください。' }
+    case 'could-not': return { headline: '続けられないので、残りを止めています', note: `${stop.why}。入った行はそのままです。残りをもう一度確かめると、続きから始めます。` }
     case 'each': return { headline: 'この一覧は、まとめて任せられません', note: `${stop.why}残りは入れていません。相談で、1件ずつ頼んでください。` }
-    case 'differs': return { headline: `${name(stop.row)}が、送った値と違って入っているかもしれません`, note: '同じ違いが続かないように、残りを止めています。サイトで見て、合っていれば続けてください。' }
     case 'person': return { headline: 'あなたが止めました', note: '止める前に送った行は入っています。残りは入れていません。' }
   }
 }

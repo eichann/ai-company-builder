@@ -44,7 +44,7 @@ const idOf = (o: ListOwner) => JSON.stringify([o.server, o.userId, o.companyId, 
 const isRun = (v: unknown): v is ListRun => {
   const r = v as Partial<ListRun> | null
   return !!r && typeof r === 'object' && typeof r.origin === 'string' && Array.isArray(r.table?.columns) && Array.isArray(r.table?.rows) &&
-    !!r.edits?.cells && !!r.edits.go && !!r.states && !!r.tries && !!r.inRow && Array.isArray(r.pressed) && typeof r.firstDone === 'number' && typeof r.phase === 'string'
+    !!r.edits?.cells && !!r.edits.go && !!r.states && !!r.tries && typeof r.missed === 'number' && Array.isArray(r.pressed) && typeof r.firstDone === 'number' && typeof r.phase === 'string'
 }
 
 const inDoubt = (run: ListRun) => Object.values(run.states).some(s => s.state === 'unknown' || s.state === 'sending')

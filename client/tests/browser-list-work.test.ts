@@ -252,7 +252,7 @@ describe('a site that writes the same number or day another way', () => {
       const w = world(subject, { hand })
       w.start()
       const v = await w.until(x => x.phase === 'stopped')
-      assert.deepEqual([v.stop?.kind, v.respelled, w.site.length, asked(w)], ['not-sent', undefined, 0, 0])
+      assert.deepEqual([v.stop?.kind, v.respelled, w.site.length, asked(w)], ['could-not', undefined, 0, 0])
     }
   })
   it('once the rest is pressed for, a row held another way is not sent and the table stays as pressed', async () => {
@@ -262,7 +262,7 @@ describe('a site that writes the same number or day another way', () => {
     const { edits } = w.view()
     await w.pressRest()
     const v = await w.until(x => x.phase === 'stopped')
-    assert.deepEqual([v.stop?.kind, w.site.length, v.edits, v.respelled], ['not-sent', 2, edits, undefined])
+    assert.deepEqual([v.stop?.kind, w.site.length, v.edits, v.respelled], ['could-not', 2, edits, undefined])
   })
   it('learnt at the second row: the row that is in keeps the values it went with', async () => {
     const commas = { ...FURNITURE, table: { ...FURNITURE.table, rows: FURNITURE.table.rows.map((r, i) => [r[0], r[1], `${20 + i},000`, r[3]]) } }
@@ -278,7 +278,7 @@ describe('a site that writes the same number or day another way', () => {
     const w = world(commas, { hand: f => ({ amt: f.amt.includes(',') ? f.amt.replace(/,/g, '') : f.amt.replace(/000$/, ',000') }) })
     w.start()
     const v = await w.until(x => x.phase === 'stopped')
-    assert.deepEqual([v.stop?.kind, w.site.length, w.runs() <= 3], ['not-sent', 0, true])
+    assert.deepEqual([v.stop?.kind, w.site.length, w.runs() <= 3], ['could-not', 0, true])
   })
 })
 
@@ -299,7 +299,7 @@ describe('what must be on the disk before a row leaves', () => {
     full = true
     await w.pressRest()
     const v = await w.until(x => x.phase === 'stopped')
-    assert.deepEqual([v.stop?.kind, w.site.length, states(v).filter(s => s === 'todo').length], ['not-kept', 2, 4])
+    assert.deepEqual([v.stop?.kind, w.site.length, states(v).filter(s => s === 'todo').length], ['could-not', 2, 4])
     assert.equal(w.log.filter(l => l.startsWith('admit')).length, 2)
     full = false
     await w.act({ do: 'go-on' })
@@ -314,7 +314,7 @@ describe('what must be on the disk before a row leaves', () => {
     await w.toRest()
     full = true
     await w.pressRest()
-    assert.equal(w.view().stop?.kind, 'not-kept')
+    assert.equal(w.view().stop?.kind, 'could-not')
     assert.equal(w.log.filter(l => l === 'press').length, 2)
   })
   it('no keychain: no card and no run; the AI is told to go row by row', () => {
@@ -354,14 +354,14 @@ describe('what may leave', () => {
     await w.pressRest()
     const v = await w.until(x => x.phase === 'stopped')
     assert.equal(w.site.length, 2)
-    assert.equal(v.stop?.kind, 'not-sent')
+    assert.equal(v.stop?.kind, 'could-not')
     assert.match(listStopWords(v.stop!, String).note, /「kind」に、表と違う値/)
   })
   it('a bound field holding another value than the table is not even asked about', async () => {
     const w = world(FURNITURE, { hand: () => ({ plc: '倉庫' }) })
     w.start()
     const v = await w.until(x => x.phase === 'stopped')
-    assert.deepEqual([v.stop?.kind, w.site.length, w.log.filter(l => l.startsWith('draft')).length], ['not-sent', 0, 0])
+    assert.deepEqual([v.stop?.kind, w.site.length, w.log.filter(l => l.startsWith('draft')).length], ['could-not', 0, 0])
   })
   it('a place the first rows do not explain is never pressed for as one', async () => {
     let n = 0
@@ -443,20 +443,43 @@ describe('what stops it', () => {
     await w.until(x => x.phase === 'finished')
     assert.deepEqual([w.site.length, w.log.filter(l => l === 'press').length], [6, 3])
   })
+  it('the AI stopped by someone with the say: it stands still at once, and the row waits as it was', async () => {
+    const w = world(FURNITURE, { end: n => (n === 3 ? { kind: 'stopped', why: 'ai-stopped' } : null) })
+    await w.toRest()
+    await w.pressRest()
+    const v = await w.until(x => x.phase === 'stopped')
+    assert.deepEqual([w.runs(), states(v).filter(s => s === 'todo').length], [3, 4])
+  })
+  it('the Skill approved anew sends another value of its own: the first rows are looked at again, and the rest follows them', async () => {
+    const w = world(FURNITURE, {
+      admit: n => (n === 3 ? { kind: 'refused', code: 'BROWSER_REQUEST_LIST_OTHER_SKILL', reason: null, retryAfterSec: null } : null),
+      hand: (_f, n): Record<string, string> => (n > 3 ? { kind: 'desk2' } : {}),
+    })
+    await w.toRest()
+    await w.pressRest()
+    await w.until(x => x.phase === 'stopped')
+    await w.act({ do: 'go-on' })
+    await w.first()
+    await w.first()
+    await w.until(x => x.phase === 'rest')
+    await w.pressRest()
+    await w.until(x => x.phase === 'finished')
+    assert.deepEqual(w.site.map(s => s.kind), ['desk', 'desk', 'desk2', 'desk2', 'desk2', 'desk2'])
+  })
   it('the site shows something else than was sent: that row is in, the rest waits', async () => {
     const w = world(FURNITURE, { end: n => (n === 3 ? { kind: 'done', business: 'differs' } : null) })
     await w.toRest()
     await w.pressRest()
     const v = await w.until(x => x.phase === 'stopped')
-    assert.deepEqual([v.stop?.kind, states(v).filter(s => s === 'done').length], ['differs', 3])
+    assert.deepEqual([v.stop?.kind, states(v).filter(s => s === 'done').length], ['could-not', 3])
   })
-  for (const [code, kind] of [['BROWSER_REQUEST_LIST_STOPPED', 'refusals'], ['BROWSER_REQUEST_PRESS_LATE', 'late'], ['BROWSER_REQUEST_LIST_OTHER_SKILL', 'changed'], ['BROWSER_AI_STOPPED', 'halted'], ['BROWSER_REQUEST_RESTARTED', 'could-not']] as const) {
-    it(`the server lets no more in (${code}): ${kind}, nothing sent`, async () => {
+  for (const [code, why] of [['BROWSER_REQUEST_LIST_STOPPED', T.siteRefuses], ['BROWSER_REQUEST_PRESS_LATE', T.late], ['BROWSER_REQUEST_LIST_OTHER_SKILL', T.skillChanged], ['BROWSER_AI_STOPPED', 'AI の動きが止められました（緊急停止）'], ['BROWSER_REQUEST_RESTARTED', T.restarted]] as const) {
+    it(`the server lets no more in (${code}): it says so, nothing sent`, async () => {
       const w = world(FURNITURE, { admit: n => (n > 2 ? { kind: 'refused', code, reason: null, retryAfterSec: null } : null) })
       await w.toRest()
       await w.pressRest()
       const v = await w.until(x => x.phase === 'stopped')
-      assert.deepEqual([v.stop?.kind, w.site.length, states(v).filter(s => s === 'todo').length], [kind, 2, 4])
+      assert.deepEqual([v.stop?.kind === 'could-not' && v.stop.why, w.site.length, states(v).filter(s => s === 'todo').length], [why, 2, 4])
     })
   }
   it('no answer to the admission: the row may have been let in, so it never goes under that name again', async () => {

@@ -11,7 +11,7 @@ const row = (page: Page, n: number) => page.locator(`[data-list-row="${n - 1}"]`
 test('the rows unlike the others come first with why, and stay out until chosen; one press sends the rest', async ({ page }) => {
   const state = await openPreview(page, 'browser-list-card', q())
   await expect(page.locator('[data-odd-row]')).toHaveCount(3)
-  await expect(page.locator('[data-odd-row="16"]')).toContainText('48,000,000円')
+  await expect(page.locator('[data-odd-row="16"]')).toContainText('年間見込みが空です')
   await expect(page.locator('[data-odd-row="41"]')).toContainText('9行目と、会社名が同じです')
   await expect(row(page, 17)).toContainText('入れません')
   await expect(page.getByText('入れるのは 45 件')).toBeVisible()
@@ -33,7 +33,7 @@ test('an empty cell is chosen from the column\'s own words, and the row then goe
 
 test('a value is put right in the table itself: the row and the total follow, and a sent row cannot be changed', async ({ page }) => {
   await openPreview(page, 'browser-list-card', q())
-  await row(page, 17).getByText('48,000,000円').click()
+  await row(page, 17).getByRole('button', { name: '17行目の年間見込みを直す' }).click()
   const field = row(page, 17).getByRole('textbox', { name: '年間見込み' })
   await field.fill('480,000円')
   await field.press('Enter')
@@ -64,7 +64,7 @@ test('a table that goes on below its box fades there, until its end is seen', as
 test('another subject goes through the same card', async ({ page }) => {
   await openPreview(page, 'browser-list-card', q({ table: 'training' }))
   await expect(page.locator('[data-odd-row]')).toHaveCount(1)
-  await expect(page.locator('[data-odd-row="9"]')).toContainText('人数が、ふつうの行')
+  await expect(page.locator('[data-odd-row="9"]')).toContainText('2行目と、社員番号が同じです')
   await expect(page.getByRole('button', { name: '21件を予約する' })).toBeVisible()
 })
 

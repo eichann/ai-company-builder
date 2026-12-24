@@ -21,14 +21,14 @@ const A = ['あおば', 'みなと', 'さくら', 'ひかり', 'やまと', 'こ
 const B = ['製作所', '物流', '印刷', '電機', '食品']
 const suppliers = (): ListTable => {
   const rows = Array.from({ length: 50 }, (_, i) => [A[i % 10] + B[Math.floor(i / 10)], i % 7 === 0 && i > 0 ? '外注先' : '仕入先', i % 4 === 3 ? '翌々月末' : '月末締め翌月末', `${(600_000 + ((i * 370_000) % 1_900_000)).toLocaleString('ja-JP')}円`])
-  rows[16][3] = '48,000,000円'
+  rows[16][3] = ''
   rows[30][2] = ''
   rows[41][0] = rows[8][0]
   return { columns: ['会社名', '種類', '支払条件', '年間見込み'], rows }
 }
 const training = (): ListTable => {
   const rows = Array.from({ length: 24 }, (_, i) => [String(1001 + i), ['午前', '午後', '夕方'][i % 3], String(1 + (i % 3))])
-  rows[9][2] = '30'
+  rows[9][0] = '1002'
   return { columns: ['社員番号', '時間帯', '人数'], rows }
 }
 const TRAINING = params.get('table') === 'training'
@@ -43,7 +43,7 @@ if (params.get('seen') === '1') states[0] = { state: 'done', byPerson: true }
 if (at === 'running') states[22] = { state: 'sending' }
 if (at === 'unknown') states[22] = { state: 'unknown' }
 if (at === 'refusals') { states[20] = { state: 'refused' }; states[21] = { state: 'refused' } }
-const stop: ListStop | undefined = at === 'unknown' ? { kind: 'unknown', row: 22 } : at === 'login' ? { kind: 'login', row: 22 } : at === 'refusals' ? { kind: 'refusals' } : undefined
+const stop: ListStop | undefined = at === 'unknown' ? { kind: 'unknown', row: 22 } : at === 'login' ? { kind: 'login', row: 22 } : at === 'refusals' ? { kind: 'could-not', why: 'サイトに続けて断られました' } : undefined
 const phase: BrowserListView['phase'] = at === 'rest' || at === 'running' || at === 'finished' ? at : 'stopped'
 
 /** Main's half stood in for: the first row waits for its press, then the rest; a login stop goes on when the window comes back. */
