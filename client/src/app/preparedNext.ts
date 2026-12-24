@@ -1,6 +1,7 @@
 // 「次に確かめるもの」 of a meeting: what was prepared for it and waits for the member's own press (a mail to check, an
 // approval…). One rule for every way in — the meeting's card (`NextToConfirm.tsx`) and ［はい］ on a row of やること, 受け箱 or
-// the title bar (`usePreparedNext`): the records linked to it that are the member's あなた待ち now. No kind is named here.
+// the title bar (`usePreparedNext`): the records linked to it that are the member's あなた待ち now, and what they are to send
+// themselves (`toSend`, main's word on the card: a message is no `work`, so あなたの番 never has it). No kind is named here.
 import { useMemo, useRef, useState } from 'react'
 import type { NoticesState } from '../../shared/notifications-app'
 import type { RecordCardResult, RecordViewSummary } from '../../shared/record-views'
@@ -16,7 +17,7 @@ const waitingIds = (notices: NoticesState): ReadonlySet<string> => new Set(notic
 export function preparedFor(answer: RecordCardResult, waiting: ReadonlySet<string>): RecordViewSummary[] {
   if (!answer.success) return []
   const found = new Map<string, RecordViewSummary>()
-  for (const { record } of answer.card.links) if (record && !record.finished && waiting.has(record.id)) found.set(record.id, record)
+  for (const { record } of answer.card.links) if (record && !record.finished && (record.toSend || waiting.has(record.id))) found.set(record.id, record)
   return [...found.values()]
 }
 
