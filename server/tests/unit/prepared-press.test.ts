@@ -21,7 +21,7 @@ import type { OutboundMailView } from '../../../shared/types/outbound-mail'
 import type { AiRunView } from '../../../shared/types/ai-runs'
 import { ok, refuse } from '../../src/services/outcome'
 import { notSentVault } from '../../src/services/plugins/plugin-operation-common'
-import { NOT_SENT_VAULT_TEXT } from '../../src/services/vault-words'
+import { NOT_SENT_VAULT_TEXT } from '../../../shared/core/vault-words'
 
 const MAIL: PluginStepSend = { slot: 'thanks', kind: 'mail', optional: false }
 const AMOUNT: PluginStepSend = { slot: 'amount', kind: 'operation', operation: 'update_deal', optional: false }

@@ -45,7 +45,7 @@ import type { PersonRelay, PersonRelayCall, PersonRelayResult, RelayErrorCode } 
 import type { GoogleClient, GoogleResult } from './google-client'
 import { ok, refuse, type Outcome } from './outcome'
 import { VAULT_UNAVAILABLE } from '../ports/secret-cipher'
-import { KEY_VAULT_BUSY } from './vault-words'
+import { KEY_VAULT_BUSY } from '../../shared/core/vault-words'
 import { readLimited } from '../lib/read-limited'
 
 export const GOOGLE_RELAY_FORBIDDEN = 'Only owners and admins can manage the Google relay'

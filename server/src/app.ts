@@ -101,7 +101,7 @@ import { outsideWorksRoute, recordsAiOutsideWorksRoute } from './routes/outside-
 import { requestLog } from './lib/request-log'
 import { appDownloadUrl } from './lib/config'
 import { logError } from './lib/error-log'
-import { KEY_VAULT_BUSY } from './services/vault-words'
+import { KEY_VAULT_BUSY } from '../../shared/core/vault-words'
 import { services } from './composition'
 
 export const app = new Hono()
