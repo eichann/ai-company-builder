@@ -145,6 +145,16 @@ test('a write run that already sent a write: the question still first, but no an
   expectNoPageErrors(state)
 })
 
+for (const stop of ['decide', 'work', 'wrote', 'login', 'look', 'resume', 'blocked', 'fix', 'doubt', 'doubt-later']) {
+  test(`the buttons on a stopped card are exactly those the consultation AI is told of (${stop})`, async ({ page }) => {
+    await openPreview(page, 'browser-inspection-card', q({ stop }))
+    await expect(page.locator('[role="status"]').first()).toBeVisible()
+    const told = await page.evaluate(() => (window as unknown as { __buttons: string[] }).__buttons)
+    expect(told.length).toBe({ blocked: 0, 'doubt-later': 0, decide: 3, work: 3, doubt: 2 }[stop] ?? 1)
+    await expect(page.getByRole('group').getByRole('button')).toHaveText(told)
+  })
+}
+
 test('［やめる］ on a stopped preview sends fixed words as the member\'s own message, once', async ({ page }) => {
   const state = await openPreview(page, 'browser-inspection-card', q({ stop: 'decide' }))
   const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })
