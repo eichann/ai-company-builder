@@ -10,10 +10,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-26]
-        code: [C]
+        os: [macos-latest, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -23,6 +22,5 @@ jobs:
         working-directory: client
         run: npx --no install-electron
       - name: Windows in plain sight, then put away
-        env:
-          CODE: ${{ matrix.code }}
-        run: bash client/try/run.sh
+        # The same machine, one after the other: the code before, the fix, and the code before again.
+        run: for code in before B before; do CODE=$code bash client/try/run.sh; done
