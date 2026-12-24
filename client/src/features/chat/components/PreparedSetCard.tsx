@@ -54,13 +54,13 @@ async function readItems(companyId: string, set: PreparedSetView, outbound: Prep
   for (const s of set.slots) {
     if (s.id === null) continue
     if (s.kind === 'mail') {
-      const r = await outbound.getOutboundMail(companyId, s.id)
-      if (!r.success) return null
+      const r = await outbound.getOutboundMail(companyId, s.id).catch(() => undefined)
+      if (!r?.success) return null
       if (r.draft.hash !== s.hash) return false
       items[s.slot] = { kind: 'mail', draft: r.draft }
     } else {
-      const r = await outbound.getApproval(companyId, s.id)
-      if (!r.success) return null
+      const r = await outbound.getApproval(companyId, s.id).catch(() => undefined)
+      if (!r?.success) return null
       if (r.approval.hash !== s.hash) return false
       items[s.slot] = { kind: 'operation', approval: r.approval }
     }
@@ -99,7 +99,9 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
     setReading(true)
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
-        const r = await outbound.getPreparedSet(companyId, recordId)
+        // No answer at all (the call failed on the way): said once a set was shown here, else nothing.
+        const r = await outbound.getPreparedSet(companyId, recordId).catch(() => undefined)
+        if (!r) { if (shown.current) setNote({ tone: 'warn', text: SET_WORDS.unread }); setDrawn(null); return }
         if (!r.success) { if (shown.current) setNote(n => ({ tone: 'warn', text: n?.text === SET_WORDS.lost ? n.text : r.error })); setDrawn(null); return }
         if (r.prepared === null) { setNote(null); setDrawn(null); return }
         const items = await readItems(companyId, r.prepared, outbound)
@@ -146,14 +148,15 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
         hash: set.hash, slots: set.slots.map(s => ({ slot: s.slot, hash: s.hash })),
         ...(mail?.draft.attachments?.length ? { attachmentsShown: mail.draft.attachments.map(f => f.sha256) } : {}),
         ...(awaitReply ? { awaitReply } : {}),
-      })
-      if (r.success) {
+      }).catch(() => undefined)
+      if (r?.success) {
         setLast(Object.fromEntries(r.press.slots.map((x: PressSlotResult) => [x.slot, x])))
         if (r.press.outcome === 'changed') setNote({ tone: 'warn', text: SET_WORDS.changed })
         setStopped(r.press.outcome === 'stopped')
       } else {
         // Refused before anything (not ready, a press already out) or lost on the way: what the server holds says which.
-        setNote({ tone: 'warn', text: r.offline || r.code === null ? SET_WORDS.lost : r.error })
+        // Lost on the way (no answer, offline, or no code) or refused before anything: what the server holds says which.
+        setNote({ tone: 'warn', text: !r || r.offline || r.code === null ? SET_WORDS.lost : r.error })
       }
       await read()
     } finally {

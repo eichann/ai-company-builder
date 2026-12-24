@@ -19,6 +19,7 @@
 //   writefail  the outside refused the change: it did not go (read back as unknown here, as an older server would), the
 //              mail after it is held — nothing left to press
 //   (any)      `window.__recordsChanged()` sends the app's records:changed signal; `#mail-reads` counts the mail's reads
+//   noanswer   the set's read fails on the way (the call rejects): nothing is shown, and nothing breaks
 //   pressing   a press is out elsewhere when the card opens; it ends, and ［読み直す］ shows what went
 // `?theme=dark` for dark mode. Fictional data only.
 import { createRoot } from 'react-dom/client'
@@ -85,6 +86,7 @@ let mailReads = 0
 installElectronAPI({
   onRecordsChanged: (listener: (c: { companyId: string }) => void) => { recordsListener = listener; return () => { recordsListener = null } },
   getPreparedSet: async () => {
+    if (CASE === 'noanswer') throw new Error('no answer')
     reads++
     if (CASE === 'pressing' && reads > 1) states = { amount: 'sent', thanks: 'sent' }
     return { success: true, prepared: set() }

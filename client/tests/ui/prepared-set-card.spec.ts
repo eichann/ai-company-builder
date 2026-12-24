@@ -175,3 +175,10 @@ test('a mail in the set never reads itself on a change signal: only the set read
   await expect(reads).toHaveText('1')
   expectNoPageErrors(state)
 })
+
+test('the set\'s read fails on the way: nothing is shown on the task, and the page does not break', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'noanswer' })
+  await page.waitForTimeout(500)
+  await expect(card(page)).toHaveCount(0)
+  expectNoPageErrors(state)
+})
