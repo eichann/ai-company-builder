@@ -66,7 +66,7 @@ import type { RecordRow } from '../ports/records'
 import { checkFindings, FINDINGS_MAX, type FindingProblem, type MeetingFindingInput, type MinutesDocument } from '../../shared/core/meeting-findings'
 import type { Member } from './access'
 import { isMeetingPerson, meetingAttendeeIds } from './meeting-people'
-import { companiesNamed, namesBundle } from './meeting-names'
+import { companiesNamed, companiesWritten, namesBundle } from './meeting-names'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import { onList, recordReader, type RecordReader } from './record-access'
 import type { ActorInput, RecordEngine, ServiceActor, ServiceRecordWriter } from './record-engine'
@@ -279,7 +279,8 @@ function fieldsOf(records: CompanyData['records'], id: string): { state: string 
 
 /**
  * What makes a まとまり a likely one for a meeting (`likelyBundles`), each outweighing those below it together: it is with
- * the participants' company; the meeting's title says its name; the title says its 相手's name.
+ * the participants' company; the meeting's title says its name; the title says its 相手's name — or, of a まとまり with no
+ * 相手 on it, its own title says the company the meeting is with.
  */
 const WITH_COMPANY = 4
 const NAMED = 2
@@ -445,7 +446,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
     const actors = new Set(typesImplementing(handle, 'actor').keys())
     /** The live 相手 among these records that the member reads. */
     const actorsOf = (ids: string[]) => records.byIds(ids).filter(r => r.removedAt === null && actors.has(r.type) && reader.record(r))
-    /** The unfinished ones of these, each with the 相手 it is with (as far as the member reads them). */
+    /** The unfinished ones of these, each with the 相手 it is with (as far as the member reads them); `alone`: it has none at all. */
     const open = (ids: string[]) => {
       const states = new Map(records.states(ids).map(s => [s.recordId, s]))
       const ownerOf = (id: string): unknown => { try { return (JSON.parse(states.get(id)?.fields ?? '{}') as Record<string, unknown>).owner } catch { return null } }
@@ -454,13 +455,15 @@ export function createMinutesService(deps: MinutesServiceDeps) {
         return !!def && r.removedAt === null && !old.has(r.id) && reader.record(r) && !def.final.includes(states.get(r.id)?.state ?? def.initial ?? '')
       })
       const links = records.linksFrom(rows.map(r => r.id)).filter(l => l.targetId)
-      const live = new Map(actorsOf([...new Set(links.map(l => l.targetId as string))]).map(r => [r.id, r]))
+      const actorIds = new Set(records.byIds([...new Set(links.map(l => l.targetId as string))]).filter(r => actors.has(r.type)).map(r => r.id))
+      const withActor = new Set(links.filter(l => actorIds.has(l.targetId as string)).map(l => l.sourceId))
+      const live = new Map(actorsOf([...actorIds]).map(r => [r.id, r]))
       const clients = new Map<string, RecordRow[]>()
       for (const l of links) {
         const client = live.get(l.targetId as string)
         if (client) clients.set(l.sourceId, [...(clients.get(l.sourceId) ?? []), client])
       }
-      return rows.map(row => ({ row, own: ownerOf(row.id) === member.userId, clients: clients.get(row.id) ?? [] }))
+      return rows.map(row => ({ row, own: ownerOf(row.id) === member.userId, clients: clients.get(row.id) ?? [], alone: !withActor.has(row.id) }))
     }
     /** The 相手 of these types the member reads, up to `want` (cut after the read check: records.md "No leaks"; Codex review 2026-12-14). */
     const actorsFound = (filter: Parameters<typeof readableCandidates>[1], want: number) => readableCandidates(records, filter, c => !old.has(c.id) && reader.record(c), want).rows
@@ -492,10 +495,12 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       const said = companiesIn(meeting.title)
       // Whom the meeting is with: the 相手 known, else the company its title names.
       const isWith = known.size > 0 ? (c: RecordRow) => known.has(c.id) : said.size > 0 ? (c: RecordRow) => said.has(c.title) : null
-      return near.map(({ row, own, clients }) => ({
+      // By name only, for a まとまり that has no 相手 (made before anyone had a record of the company).
+      const saysCompany = companiesNamed(metRow ? [metRow.title] : [...said, ...companiesWritten(meeting.title)])
+      return near.map(({ row, own, clients, alone }) => ({
         row, own, against: isWith !== null && clients.length > 0 && !clients.some(isWith),
         score: (withCompany.has(row.id) ? WITH_COMPANY : 0) + (namesBundle(meeting.title, row.title) ? NAMED : 0)
-          + (clients.some(c => counterparts.has(c.type) && said.has(c.title)) ? CLIENT_NAMED : 0),
+          + ((alone ? saysCompany(row.title).size > 0 : clients.some(c => counterparts.has(c.type) && said.has(c.title))) ? CLIENT_NAMED : 0),
       })).filter(x => x.score > 0).sort((a, b) => Number(a.against) - Number(b.against) || b.score - a.score || Number(b.own) - Number(a.own))
     }
   }
