@@ -142,7 +142,11 @@ export interface ChatPanelChatProps {
   ownDepartments?: () => readonly string[]
   /** A conversation kept elsewhere and pinned (`KeptConversation`); absent = an ordinary consultation. */
   kept?: KeptConversation
+  emptyStart?: EmptyConversationSlot
 }
+
+/** What the app draws under an empty consultation's hint. `fill` puts text in the input, under what is typed there; it never sends. */
+export type EmptyConversationSlot = (p: { companyId: string; fill: (text: string) => void }) => ReactNode
 
 /**
  * A conversation another feature keeps and pins at the top of the list (とまり's, composed by the app): it lives in its
@@ -217,7 +221,7 @@ export type ChatInputRequest =
 
 // Memoised: every tab stays mounted, and the parent re-renders on any tab's
 // title change or tab switch. Its props are stable (see CompanyChatPanel).
-export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, departmentPath, activeDepartment, chatServer, authMode, codexStatus, slashCommands, onShowSettings, onTitleChange: reportTitle, onNewTab, onToggleSidebar, sidebarOpen, initialSessionId, initialTopicRecordId, onSessionIdChange, onLeftBlank, inputRequest, onInputRequestConsumed, onOpenInWindow: openInWindowProp, standalone, paneId = 'chat', todayFolder, ownDepartments, kept, waitingCards }: ChatPanelChatProps) {
+export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, departmentPath, activeDepartment, chatServer, authMode, codexStatus, slashCommands, onShowSettings, onTitleChange: reportTitle, onNewTab, onToggleSidebar, sidebarOpen, initialSessionId, initialTopicRecordId, onSessionIdChange, onLeftBlank, inputRequest, onInputRequestConsumed, onOpenInWindow: openInWindowProp, standalone, paneId = 'chat', todayFolder, ownDepartments, kept, waitingCards, emptyStart }: ChatPanelChatProps) {
   // A kept conversation never moves to a window of its own (it is pinned in this one).
   const onOpenInWindow = kept ? undefined : openInWindowProp
   const { t } = useTranslation()
@@ -896,6 +900,14 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     void kept?.beforeContinue().then(go => { if (go) void handleRegenerate() })
   }, [kept, handleRegenerate])
 
+  // Only for an agent that has the browser operation, and only while empty (a new node each render would redraw a long list).
+  const emptyExtra = emptyStart && !kept && currentCompany?.id && agentCan(authMode, 'browserOperator') && !messages.some(m => m.role === 'user')
+    ? emptyStart({ companyId: currentCompany.id, fill: text => {
+      const typed = chatInputApiRef.current?.getValue().trimEnd()
+      chatInputApiRef.current?.replaceText(typed ? `${typed}\n\n${text}` : text)
+    } })
+    : undefined
+
   const messagesArea = isRestoringSession ? (
     <div className="flex-1 flex items-center justify-center">
       <CircleNotch size={24} className="text-ink-muted animate-spin" />
@@ -922,6 +934,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
         {...(kept?.foldNotes ? { foldNotes: { stoppedReplyIds } } : {})}
         reveal={reveal}
         {...(kept?.emptyHint ? { emptyHint: kept.emptyHint } : {})}
+        {...(emptyExtra ? { emptyExtra } : {})}
       />
       </AppLineExtraContext.Provider>
       </ChatFollowContext.Provider>

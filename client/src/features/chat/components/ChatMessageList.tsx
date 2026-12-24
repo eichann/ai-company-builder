@@ -334,6 +334,8 @@ interface MessageListProps {
   linesAfter?: ReadonlyMap<string, string>
   /** What an empty conversation says instead of `EMPTY_CONVERSATION_HINT`. */
   emptyHint?: string
+  /** Under that hint (`EmptyConversationSlot`, drawn by the conversation). */
+  emptyExtra?: ReactNode
   /** A message to bring into view and mark for a moment (a card 「頼んだこと」 opened); a new `seq` asks again. */
   reveal?: { messageId: string; seq: number } | null
   /**
@@ -390,6 +392,7 @@ export const MessageList = memo(function MessageList({
   assistant,
   linesAfter,
   emptyHint = EMPTY_CONVERSATION_HINT,
+  emptyExtra,
   reveal = null,
   foldNotes,
 }: MessageListProps) {
@@ -492,7 +495,10 @@ export const MessageList = memo(function MessageList({
       })}
 
       {status === 'ready' && !messages.some(m => m.role === 'user') && (
-        <p data-chat-empty-hint className="text-small text-text-muted">{emptyHint}</p>
+        <>
+          <p data-chat-empty-hint className="text-small text-text-muted">{emptyHint}</p>
+          {emptyExtra}
+        </>
       )}
 
       {/* Thinking indicator when submitted but no response yet */}
