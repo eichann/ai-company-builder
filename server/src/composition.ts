@@ -434,8 +434,6 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
   })
-  // A browser flow's approval (services/browser-flows.ts): over exactly its steps' Skill approvals.
-  const browserFlows = browserSkills.flows
   const browserBlockedHosts = agentBrowser.blockedHosts
   // Writes within frames (agent-browser.md "Writes within frames"): the frames from an approved Skill or the card's plan.
   const browserFrames = createBrowserFrameService({
@@ -1603,7 +1601,6 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     browserSkillDrafts,
     browserSkillRequests,
     browserSkills,
-    browserFlows,
     browserBlockedHosts,
     browserRuns,
     browserFrames,
