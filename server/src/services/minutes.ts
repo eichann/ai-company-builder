@@ -499,7 +499,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       const saysCompany = companiesNamed(metRow ? [metRow.title] : [...said, ...companiesWritten(meeting.title)])
       return near.map(({ row, own, clients, alone }) => ({
         row, own, against: isWith !== null && clients.length > 0 && !clients.some(isWith),
-        score: (withCompany.has(row.id) ? WITH_COMPANY : 0) + (namesBundle(meeting.title, row.title) ? NAMED : 0)
+        score: (withCompany.has(row.id) ? WITH_COMPANY : 0) + (namesBundle(meeting.title, row.title, clients.map(c => c.title)) ? NAMED : 0)
           + ((alone ? saysCompany(row.title).size > 0 : clients.some(c => counterparts.has(c.type) && said.has(c.title))) ? CLIENT_NAMED : 0),
       })).filter(x => x.score > 0).sort((a, b) => Number(a.against) - Number(b.against) || b.score - a.score || Number(b.own) - Number(a.own))
     }
