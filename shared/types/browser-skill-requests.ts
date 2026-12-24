@@ -61,6 +61,8 @@ export interface BrowserSkillRequestView {
   mode: BrowserSkillApprovalMode | null
   /** The request is the reader's own. */
   mine: boolean
+  /** While it waits: it is this sender's earlier approved Skill put right, to take that one's place (absent: a new one). */
+  replaces?: true
 }
 
 export interface BrowserSkillRequestsView {
