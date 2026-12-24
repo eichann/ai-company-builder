@@ -169,7 +169,8 @@ export function BundleBody({ b, renderApproval, edit, work }: { b: BundleDetailV
 
 /**
  * 「AI が反映しています…（あと少し）」 while it works, 「AI が反映しました（11/2 09:56）」 after (plan I.4): one
- * line in fixed words — what it did is in 経緯 (［経緯で見る］), never the AI's own step names here.
+ * line in fixed words — what it did is in 経緯 (［経緯で見る］), never the AI's own step names here. What it prepared
+ * and has not written says so and who checks it (「AI が変更を準備しました（…）。柏木さんの確かめを待っています」).
  */
 export function AiBand({ ai, onShowHistory }: { ai: NonNullable<RecordCardView['ai']>; onShowHistory?: () => void }) {
   if (ai.working) {
@@ -180,7 +181,7 @@ export function AiBand({ ai, onShowHistory }: { ai: NonNullable<RecordCardView['
   const time = Number.isNaN(at.getTime()) ? '' : `（${at.toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}）`
   return (
     <p role="status" className="flex items-center gap-2 truncate rounded-control bg-emerald-500/[0.07] px-3 py-2 text-small">
-      <Sparkle size={14} weight="fill" className="shrink-0 text-emerald-600" /><span className="min-w-0 flex-1 truncate">AI が反映しました{time}</span>
+      <Sparkle size={14} weight="fill" className="shrink-0 text-emerald-600" /><span className="min-w-0 flex-1 truncate">{ai.done.prepared ? CALM.aiPrepared : 'AI が反映しました'}{time}{ai.done.waitsFor ? `。${ai.done.prepared ? CALM.aiWaitsFor(ai.done.waitsFor) : CALM.aiOthersWaitFor(ai.done.waitsFor)}` : ''}</span>
       {onShowHistory && <button type="button" onClick={onShowHistory} className="shrink-0 text-small text-link hover:underline">経緯で見る</button>}
     </p>
   )

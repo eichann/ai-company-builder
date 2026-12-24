@@ -58,7 +58,7 @@ export function screensOfPackage(ref: PluginPackageRef, manifestText: string, fi
   if (all.length === 0 || all.some(p => p.entry !== null && !files.has(p.entry))) return null
   const shown = <P extends { entry: string | null }>(p: P): P => (later ? { ...p, entry: null } : p)
   return {
-    plugin: { id: ref.id, version: ref.version }, label, tab: tab && shown(tab), peek,
+    plugin: { id: ref.id, version: ref.version }, label, uiApp: typeof needs === 'number' ? needs : 1, tab: tab && shown(tab), peek,
     recordSections: sections.filter(s => s !== null).map(shown), fileActions: actions.filter(a => a !== null).map(shown),
   }
 }

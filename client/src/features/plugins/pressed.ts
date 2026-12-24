@@ -19,6 +19,8 @@ export interface PressState {
  * The press state is the whole window's: typing in the consultation beside the screen keeps it active too. So the press
  * must also have been in the screen: the window's focus is on its frame (a press or a key inside the frame puts it
  * there; a press or typing anywhere else in ACB takes it away).
+ * A known limit: a screen can move the focus into itself, and a press elsewhere in the window just before may then count
+ * for it. Plugin screens are packages the company approved; the server's door and the app's other checks still hold.
  */
 export function pressedAndSeen(
   frame: SeenFrame,

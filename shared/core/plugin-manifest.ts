@@ -9,7 +9,7 @@ import { BROWSER_KEY, parseBrowserConnector } from './plugin-browser-declaration
 import { BUSINESS_KEYS, NOT_IN_BUSINESS, parseBusiness } from './plugin-business-declaration'
 import { BUSINESS_V3_KEYS, CONNECTOR_V3_KEYS } from './plugin-call-declaration'
 import { CONNECTOR_KEYS, CONNECTOR_V4_KEYS, NOT_IN_CONNECTOR, parseConnector } from './plugin-connector-declaration'
-import { FLOW_KEYS, parseFlow } from './plugin-flow-declaration'
+import { FLOW_KEYS, parseFlow, stepSendsProblems } from './plugin-flow-declaration'
 import {
   PLUGIN_CONTRACT, PLUGIN_CONTRACTS, PLUGIN_CONTRACT_V2, PLUGIN_CONTRACT_V3, PLUGIN_CONTRACT_V4, PLUGIN_ID_RE, PLUGIN_VERSION_RE, type PluginKind, type PluginManifest, type PluginParsed, type PluginRole,
 } from './plugin-declaration'
@@ -80,5 +80,9 @@ export function parsePluginManifest(text: string): PluginParsed<PluginManifest> 
   }
   const parsed = browser ? parseBrowserConnector(raw, err, common) : role === 'connector' ? parseConnector(raw, err, common) : parseBusiness(raw, err, common)
   const value = flowAllowed.length > 0 ? { ...parsed, ...parseFlow(raw, err) } : parsed
+  if ('steps' in value && 'operations' in value) {
+    const uses = 'uses' in value && value.uses ? value.uses.operations : {}
+    for (const m of stepSendsProblems(value.steps, { ...uses, ...value.operations })) err(m)
+  }
   return errors.length > 0 ? { ok: false, errors } : { ok: true, value }
 }

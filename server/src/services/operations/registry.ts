@@ -37,5 +37,6 @@ import recordsOkNeeded from './records-ok_needed'
 import mailMessages from './mail-messages'
 import mailThread from './mail-thread'
 import recordsMails from './records-mails'
+import computeDocument from './compute-document'
 
-export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, recordsCount, recordsSum, peopleNames, meRoles, recordsCreate, computeRun, recordsLinked, mePerson, approvalsStatus, recordsCorrect, recordsUndo, recordsHistory, recordsTrail, changesSince, worksList, worksRequest, worksConfirm, worksDrop, worksStop, worksContinue, mailMessages, mailThread, runsStart, runsList, recordsMadeFiles, recordsOkNeeded, recordsRequestOk, recordsOkStatus, recordsMails, outsidePage]
+export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, recordsCount, recordsSum, peopleNames, meRoles, recordsCreate, computeRun, recordsLinked, mePerson, approvalsStatus, recordsCorrect, recordsUndo, recordsHistory, recordsTrail, changesSince, worksList, worksRequest, worksConfirm, worksDrop, worksStop, worksContinue, mailMessages, mailThread, runsStart, runsList, recordsMadeFiles, recordsOkNeeded, recordsRequestOk, recordsOkStatus, recordsMails, outsidePage, computeDocument]

@@ -80,6 +80,8 @@ export interface InboxItem {
   stop?: true
   /** A meeting row: its own buttons are the minutes feature's (found by this id). */
   meetingId?: string
+  /** 「どの〇〇の会議か」 waits for an answer on the row (`MeetingNews.asks`). */
+  asks?: true
   /** A finished meeting's 「読み終わりました」: opening it or ［確認した］ marks it looked at on this PC (no notice holds it). */
   meetingNews?: true
   /** 「あと1日で読めなくなります」: a meeting still waiting to be read that the server drops tomorrow. */
@@ -247,6 +249,7 @@ function meetingRow(m: MeetingNews): InboxItem {
     source: '議事録', due: null, at: m.meetingAt, unreadNoticeIds: [], meetingId: m.id,
     action: { kind: 'openRecord', recordId: m.id, title: m.title }, actionLabel: '開く',
     ...(m.expiresSoon ? { expiresSoon: true as const } : {}),
+    ...(m.asks ? { asks: true as const } : {}),
   }
 }
 
@@ -442,16 +445,19 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
   // The AI's changes on one record, summed up on its row (the row that said 「AI が…を始めました」 moves on to
   // 「3か所直しました（顧客の台帳・係数表）」) while its newest unread notice is one of them. Never a row of あなた待ち.
   // ［元に戻す］ would write back only the newest of several changes: the summed-up row opens the screen instead, where
-  // each change is written back on its own.
+  // each change is written back on its own. A row about a record the AI changed through a plugin opens that plugin's
+  // screen whatever its line says — read, written back or followed by another notice (the record is shown there).
   for (const row of rows.values()) {
     if (!row.key.startsWith('record:') || row.stop || row.meetingId || row.section === 'waiting') continue
     const id = row.key.slice('record:'.length)
     const unread = notices.filter(n => !n.read && n.recordId === id)
     const summary = aiChangesSummary(unread)
+    const pluginId = summary?.pluginId ?? notices.find(n => n.recordId === id && n.kind === 'ai_changed' && n.aiChange)?.aiChange?.pluginId
+    if (!pluginId) continue
+    row.action = { kind: 'openPluginScreen', pluginId, recordId: id, title: row.title }
+    row.actionLabel = '開く'
     if (!summary) continue
     row.line = summary.line
-    row.action = { kind: 'openPluginScreen', pluginId: summary.pluginId, recordId: id, title: row.title }
-    row.actionLabel = '開く'
     delete row.undo
   }
 
@@ -464,7 +470,7 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
     const finished = m.stage === 'read' && !m.seen && (m.meetingAt === null || fresh(m.meetingAt))
     // An arrived one whose notice was read (or switched off, or from before the first day) stays in sight, uncounted:
     // it still waits for ［AI に読ませる］ (a failed reading says so on its line) and may run out.
-    row.section = unreadFresh || finished ? 'new' : m.stage === 'reading' || m.stage === 'ask' || m.stage === 'arrived' ? 'moving' : 'seen'
+    row.section = unreadFresh || finished ? 'new' : m.asks || m.stage === 'reading' || m.stage === 'ask' || m.stage === 'arrived' ? 'moving' : 'seen'
     if (finished) row.meetingNews = true
   }
 

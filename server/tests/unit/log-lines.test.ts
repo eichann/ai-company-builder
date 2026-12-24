@@ -113,6 +113,7 @@ const REVIEWED: Record<string, string> = {
   'services/works/works.ts: made.reason': 'the service writer\'s refusal code for the checker\'s やること, through logCode',
   'services/works/works.ts: taken.reason': 'the service writer\'s refusal code for taking it back, through logCode',
   'services/approvals.ts: t.reason ×4': 'the service writer\'s refusal code (stale, assignee-cannot-read, …), never the approver\'s reason',
+  'services/mail/outbound-mail.ts: away.reason': 'the service writer\'s refusal code for putting a proposal away, through logCode',
   'services/mail/outbound-mail.ts: built.reason': 'approved-content.ts\'s fixed code (file-changed / not-a-mail), only to choose which fixed sentence is logged',
   'services/google-client.ts: googleReason ×2': 'Google\'s error reason, kept only when it matches /^[A-Za-z_]{1,60}$/ (googleReasonOf)',
   'services/google-client.ts: googleReasonOf ×2': 'the function that keeps only an id-shaped reason (above)',

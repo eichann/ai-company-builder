@@ -70,6 +70,8 @@ describe('watch generations are additive', () => {
     // jobs.md "The set watch (schema 5)"): taken out before comparing, nothing else of the table may differ.
     // (records.md "The AI at the member's request": a token's turn mark and count, the ledger's `asked_by`.)
     const LATER_COLUMNS: Record<string, string[]> = {
+      // 「確かめて1回押す」: the person's one press of what a run prepared (services/prepared-press.ts).
+      ai_runs: [', press_state TEXT', ', press_hash TEXT', ', press_claim TEXT', ', press_lease_until TEXT', ', pressed_by TEXT', ', pressed_at TEXT'],
       plugin_step_requests: [', done_by_job TEXT'],
       record_ai_tokens: [', member_turn INTEGER', ', asked_closes INTEGER NOT NULL DEFAULT 0'],
       record_ledger: [', asked_by TEXT'],
@@ -85,8 +87,9 @@ describe('watch generations are additive', () => {
       outbound_mails: [', receipt_id TEXT'],
       // 「返事の下調べ」: what the AI looked up for a draft, per version.
       outbound_mail_versions: [', basis_json TEXT'],
-      // The outside object an update is still open on (services/plugins/plugin-operation-sending.ts).
-      plugin_operations: [', open_on TEXT'],
+      // The outside object an update is still open on (services/plugins/plugin-operation-sending.ts); the approval that
+      // started it (one per approval, plugin-operation-approvals.ts).
+      plugin_operations: [', open_on TEXT', ', approval_id TEXT'],
       // inbox.md "A meeting time settled by her reply": who wrote each mail that came in (a digest).
       inbox_messages: [', from_digest TEXT'],
       // 「ブラウザの添付」 D2: whether a put's file came from a private folder (NULL = not known).

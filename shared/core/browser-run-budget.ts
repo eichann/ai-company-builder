@@ -10,8 +10,7 @@
  * - **Which budget** (`browserRunBudgetFor`, asked by the server only, at the start, from its own rows — never the app's
  *   word): `skill` only for a run naming its member's frames run that was built from an approved company Skill's
  *   declaration and is already `open` (approved on the card, or a pre-approved version) — the work of a Skill run — or
- *   from the member's own Skill draft (`draft`: its 送らない試し, always under test, opened at once), whose trial is that same
- *   work up to the first write.
+ *   from the member's own Skill draft (`draft`: a real run, approved on the card; owner decision 2026-12-23), the same work.
  *   Its preview (a write run naming that frames run while it still waits for approval) gets `skill_preview` — an
  *   allowance of its own, so the preview never takes the work's. Everything else — reading (`browser_browse`), an ad-hoc
  *   plan's preview and work — is `standard`, as before.
@@ -56,6 +55,7 @@ export const browserRunBudget = (name: unknown): Readonly<BrowserRunBudget> => B
  * waits for the person's approval (its preview: the frames run is made before it). Everything else is `standard`.
  */
 export function browserRunBudgetFor(run: { write: boolean; frameRun: { source: string; state: string; draft?: boolean } | null }): BrowserRunBudgetName {
+  // A run of the member's own draft (`draft`) has a Skill's budgets: the same work, made from their own example.
   if (!run.write || run.frameRun === null || (run.frameRun.source !== 'skill' && run.frameRun.draft !== true)) return 'standard'
   return run.frameRun.state === 'open' ? 'skill' : run.frameRun.state === 'waiting' ? 'skill_preview' : 'standard'
 }
@@ -86,6 +86,9 @@ export const BROWSER_FRAME_RUN_TIMES = Object.freeze({
   run: 40 * 60_000,
 })
 
-/** How long a frames run of this source waits for the person's approval, from when it was made (the server and the app's card). */
-export const browserFrameApproveMs = (source: string): number =>
-  (source === 'skill' ? BROWSER_FRAME_RUN_TIMES.approveSkill : BROWSER_FRAME_RUN_TIMES.approve)
+/**
+ * How long a frames run of this source waits for the person's approval, from when it was made (the server and the app's
+ * card). A Skill's or a draft's run is made before its preview (`fromDraft`: an `adhoc` run from the member's own draft).
+ */
+export const browserFrameApproveMs = (source: string, fromDraft = false): number =>
+  (source === 'skill' || fromDraft ? BROWSER_FRAME_RUN_TIMES.approveSkill : BROWSER_FRAME_RUN_TIMES.approve)

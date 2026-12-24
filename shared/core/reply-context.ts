@@ -129,3 +129,21 @@ export function basisLine(b: DraftBasisView): string {
 export function basisNeedsCare(b: DraftBasisView): boolean {
   return !b.lookedUp || b.unconfirmed.length > 0
 }
+
+/** Pieces of a text that tell what it is about: pairs of kanji, words in katakana, letters and digits. 「確認」 says nothing. */
+function pieces(text: string): string[] {
+  return [...text.normalize('NFKC').toLowerCase().matchAll(/[\u4e00-\u9fff々]{2,}|[ァ-ヶー]{2,}|[a-z0-9]{2,}/g)]
+    .flatMap(([run]) => (/^[\u4e00-\u9fff々]/.test(run) ? [...run].slice(1).map((c, i) => run[i] + c) : [run]))
+    .filter(p => p !== '確認')
+}
+
+/**
+ * 確かめられなかったこと in the order they are shown: first those that share a word with what goes out (`written`: subject,
+ * body, file names). Only the order: a free line cannot be told for sure to be about nothing in the mail — a department
+ * guessed in it shares no word with 「部署名」 — so none is ever hidden for it.
+ */
+export function unconfirmedWrittenFirst(lines: readonly string[], written: string): string[] {
+  const text = written.normalize('NFKC').toLowerCase()
+  const about = (line: string) => pieces(line).some(p => text.includes(p))
+  return [...lines.filter(about), ...lines.filter(l => !about(l))]
+}

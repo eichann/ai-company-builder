@@ -18,6 +18,7 @@ import {
 } from '../shared/browser-skill-drafts'
 import { OUTSIDE_TEXT_FOOTER, OUTSIDE_TEXT_HEADER } from '../../shared/core/outside-text'
 import { BROWSER_DEVICE_HEADER } from '../../shared/core/browser-device'
+import { BROWSER_SKILL_DRAFT_WORDS } from '../../shared/core/browser-skill-draft'
 import type { BrowserSkillDraftDetail } from '../../shared/types/browser-skill-drafts'
 
 const CO = 'co-1'
@@ -30,7 +31,7 @@ const detail = (over: Partial<BrowserSkillDraftDetail> = {}): BrowserSkillDraftD
   createdAt: '2026-11-27T00:00:00.000Z', updatedAt: '2026-11-27T00:00:00.000Z', deleteAt: '2026-12-27T00:00:00.000Z',
   baseDeclaration: 'domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/orders", max: 1 }\nsafe_pattern: none\n',
   declaration: 'domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/orders", max: 1 }\nsafe_pattern: none\n',
-  notes: { writes: [{ write: 1, marks: ['id-in-body'], idFields: ['aid'] }], leftOut: [{ recording: 0, step: 4, reason: 'deletes' }] },
+  notes: { writes: [{ write: 1, marks: ['id-in-body'], idFields: ['aid'] }, { write: 2, marks: [], body: 'many', idFields: [] }], leftOut: [{ recording: 0, step: 4, reason: 'deletes' }] },
   steps: '# 名前は【試験用】で始める\n',
   sources: [{
     id: REC, createdAt: '2026-11-27T00:00:00.000Z',
@@ -63,7 +64,7 @@ test('the app asks only the drafts\' routes, with the session and never this PC\
   const tool = createBrowserSkillDraftTool(plans, CO)
   await tool.execute({ action: 'list' })
   await tool.execute({ action: 'show', draft: DRAFT })
-  await tool.execute({ action: 'save', draft: DRAFT, version: VERSION, steps: '# 手順' })
+  await tool.execute({ action: 'save', draft: DRAFT, version: VERSION, steps: '# 手順', last_send: 'ai' })
   await tool.execute({ action: 'remake', recordings: [REC], draft: DRAFT })
   // The member asks the AI to delete one (review of #889: at 10 drafts this is the way out).
   assert.equal(await tool.execute({ action: 'delete', draft: DRAFT }), W.deleted)
@@ -115,6 +116,8 @@ test('the recordings\' lines reach the AI as one block of outside text; SKILL.md
   assert.ok(words.slice(0, start).includes('# 名前は【試験用】で始める'))
   assert.ok(words.includes('送る中身に番号らしい欄があります') && words.includes('（欄：aid）'))
   assert.ok(words.includes('記録1の手順4：消す書き込みは、下書きには入れていません。'))
+  // Why a write has no body, in its own words (a write with no mark but that note is listed too).
+  assert.ok(words.includes(`- 2番目：${BROWSER_SKILL_DRAFT_WORDS.body.many}`))
   assert.ok(words.includes(`版（version）：${VERSION}`))
   // No recording left: said, no block.
   const gone = draftDetailWords(detail({ sources: [] }))
@@ -132,12 +135,34 @@ test('the server\'s refusals reach the AI as fixed words: a moved version, a wid
   for (const [res, said] of cases) {
     const { http } = fakeServer(() => { if (!res) throw new Error('offline'); return res })
     const tool = createBrowserSkillDraftTool({ available: () => true, ...http }, CO)
-    assert.equal(await tool.execute({ action: 'save', draft: DRAFT, version: VERSION, declaration: 'x' }), said)
+    assert.equal(await tool.execute({ action: 'save', draft: DRAFT, version: VERSION, declaration: 'x', last_send: 'ai' }), said)
   }
   const { http } = fakeServer()
   const tool = createBrowserSkillDraftTool({ available: () => true, ...http }, CO)
   const saved = await tool.execute({ action: 'save', draft: DRAFT, version: VERSION, name: 'order-note' })
   assert.ok(saved.startsWith(W.saved(VERSION)))
+})
+
+test('who presses the last send is asked, never assumed: a save of the steps or browser.yaml without the answer, or with "the person" and a last write that does not wait for their press, is refused before the server is asked', async () => {
+  const { http, seen } = fakeServer()
+  const tool = createBrowserSkillDraftTool({ available: () => true, ...http }, CO)
+  const confirmed = 'domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/orders", max: 1, body: [name], show: { name: 件名 }, files: { contract: 契約書 }, confirm: person }\nsafe_pattern: none\n'
+  assert.equal(await tool.execute({ action: 'save', draft: DRAFT, version: VERSION, steps: '# 手順' }), W.lastSendMissing)
+  assert.equal(await tool.execute({ action: 'save', draft: DRAFT, version: VERSION, declaration: confirmed }), W.lastSendMissing)
+  assert.equal(seen.length, 0)
+  // "The person": the declaration the save sends, or else the draft's now (read first), must end with a confirm write.
+  assert.equal(await tool.execute({ action: 'save', draft: DRAFT, version: VERSION, declaration: detail().declaration, last_send: 'person' }), W.lastSendNotPerson)
+  assert.equal(seen.length, 0)
+  assert.equal(await tool.execute({ action: 'save', draft: DRAFT, version: VERSION, steps: '# 手順', last_send: 'person' }), W.lastSendNotPerson)
+  assert.deepEqual(seen.map(r => r.method), ['GET'])
+  assert.ok((await tool.execute({ action: 'save', draft: DRAFT, version: VERSION, declaration: confirmed, last_send: 'person' })).startsWith(W.saved(VERSION)))
+  // "The AI too", or a rename only: nothing more is asked.
+  assert.ok((await tool.execute({ action: 'save', draft: DRAFT, version: VERSION, steps: '# 手順', last_send: 'ai' })).startsWith(W.saved(VERSION)))
+  assert.ok((await tool.execute({ action: 'save', draft: DRAFT, version: VERSION, name: 'order-note' })).startsWith(W.saved(VERSION)))
+  assert.deepEqual(seen.map(r => r.method), ['GET', 'PUT', 'PUT', 'PUT'])
+  assert.equal(await tool.execute({ action: 'save', draft: DRAFT, version: VERSION, steps: '# 手順', last_send: 'everyone' }), W.badInput)
+  // The question is one of the 2–4 the AI already asks.
+  assert.match(BROWSER_SKILL_DRAFT_DESCRIPTION, /2〜4問だけ聞く：[^\n]*最後の送るボタン/)
 })
 
 test('a few calls per turn', async () => {

@@ -5,7 +5,7 @@
 import type { StoredDraftBasis } from '../../../shared/core/reply-context'
 import type Database from 'better-sqlite3'
 import type { SendOutcome } from '../../../shared/core/send-outcome'
-import { RECIPIENT_SOURCES, SHA256_HEX_RE, type MailAttachment, type RecipientSource } from '../../../shared/core/mail'
+import { attachmentRecordOf, isAttachmentOrigin, RECIPIENT_SOURCES, SHA256_HEX_RE, type MailAttachment, type RecipientSource } from '../../../shared/core/mail'
 import type {
   OutboundAttachmentRow, OutboundMailRepository, OutboundMailRow, OutboundRecipientRow, OutboundSendOutcome, OutboundSendRow,
 } from '../../ports/outbound-mail'
@@ -54,6 +54,12 @@ function basisOf(text: string | null): StoredDraftBasis | null {
   } catch { return null }
 }
 
+function recordOf(v: unknown): Pick<MailAttachment, 'record'> {
+  const record = attachmentRecordOf(v)
+  const words = (v as { words?: unknown } | undefined)?.words
+  return record ? { record: { ...record, words: typeof words === 'string' ? words : record.digest } } : {}
+}
+
 function attachmentsOf(text: string | null): MailAttachment[] {
   if (!text) return []
   try {
@@ -62,7 +68,7 @@ function attachmentsOf(text: string | null): MailAttachment[] {
     return v.flatMap((x: unknown) => {
       const o = x as Record<string, unknown>
       return o && typeof o.name === 'string' && typeof o.size === 'number' && typeof o.sha256 === 'string' && SHA256_HEX_RE.test(o.sha256)
-        ? [{ name: o.name, size: o.size, sha256: o.sha256 }]
+        ? [{ name: o.name, size: o.size, sha256: o.sha256, ...(isAttachmentOrigin(o.origin) ? { origin: o.origin } : {}), ...recordOf(o.record) }]
         : []
     })
   } catch {
@@ -115,7 +121,7 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
 
     insertVersion(row) {
       // A version without files keeps the column null (as every version made before attachments).
-      const files = row.attachments && row.attachments.length > 0 ? JSON.stringify(row.attachments.map(a => ({ name: a.name, size: a.size, sha256: a.sha256 }))) : null
+      const files = row.attachments && row.attachments.length > 0 ? JSON.stringify(row.attachments.map(a => ({ name: a.name, size: a.size, sha256: a.sha256, ...(a.origin ? { origin: a.origin } : {}), ...(a.record ? { record: a.record } : {}) }))) : null
       conn.prepare('INSERT INTO outbound_mail_versions (company_id, message_id, version, to_json, cc_json, attachments_json, basis_json, actor_kind, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .run(companyId, row.messageId, row.version, JSON.stringify(row.to), JSON.stringify(row.cc), files, row.basis ? JSON.stringify(row.basis) : null, row.actorKind, row.createdAt)
     },

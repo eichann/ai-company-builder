@@ -18,11 +18,32 @@ export interface BrowserSkillApprovalRow {
   approvedBy: string
   approvedAt: string
   filesSeen: string | null
+  /** The folder's fingerprint at the approval itself (null: a row made before it was kept; `filesSeen` stands in). */
+  approvedFiles: string | null
   revokedAt: string | null
   revokedBy: string | null
 }
 
-export type BrowserSkillApprovalInsert = Omit<BrowserSkillApprovalRow, 'seq' | 'revokedAt' | 'revokedBy'>
+export type BrowserSkillApprovalInsert = Omit<BrowserSkillApprovalRow, 'seq' | 'revokedAt' | 'revokedBy'> & {
+  /** The step files the approval saw (kept for the admin page), or null when they could not be read. */
+  steps: BrowserSkillStepFile[] | null
+}
+
+/** Who landed one folder version of a Skill, and whether they were an owner / admin at that time. */
+/**
+ * Whose text a folder version holds (review of #1653): only owners / admins' (on top of the approved text), only one
+ * member's (`user:<id>`: their changes, possibly with owners / admins' on top), or several people's (`mixed`).
+ */
+export type BrowserSkillTextOf = 'admins' | 'mixed' | `user:${string}`
+
+export interface BrowserSkillTextEditor {
+  /** Who landed this version, and whether they were an owner / admin then (the admin page shows them). */
+  userId: string
+  byAdmin: boolean
+  at: string
+  /** Whose text the version holds, from the version before it (a run's card asks this). */
+  textOf: BrowserSkillTextOf
+}
 
 /** A flow's approval (`browser_flow_approvals`): the flow's text as approved and each step's Skill approval it pinned. */
 export interface BrowserFlowApprovalRow {
@@ -61,6 +82,16 @@ export interface BrowserSkillApprovalRepository {
   setFilesSeen(seq: number, files: string): void
   /** Was a declaration of this hash ever approved and taken back, at any path of the company? */
   everRevoked(declarationHash: string): boolean
+  /** The step files approval `seq` saw, or null (not kept: an approval made before they were). */
+  approvedSteps(seq: number): BrowserSkillStepFile[] | null
+  /** Keep who landed this folder version (the first landing of a version is kept). */
+  noteTextEditor(skillPath: string, files: string, editor: BrowserSkillTextEditor): void
+  /** Who landed this folder version, or null (not known: counted as somebody else). */
+  textEditor(skillPath: string, files: string): BrowserSkillTextEditor | null
+  /** The member pressed a run's card for this folder version (once; a second press changes nothing). */
+  markTextSeen(skillPath: string, files: string, userId: string, at: string): void
+  /** Did this member press a run's card for this folder version? */
+  textSeen(skillPath: string, files: string, userId: string): boolean
 }
 
 /** One Skill as the server's own copy holds it. */
@@ -81,6 +112,8 @@ export interface BrowserSkillLanded extends BrowserSkillContent {
   declarationChanged: boolean
   /** `browser.yaml` right before this change (null: there was none; `too-large`: never read whole). */
   previousDeclaration: string | null
+  /** The folder's fingerprint right before this change (null: the Skill was new here). */
+  previousFiles: string | null
   /**
    * For a declaration new at this path (`previousDeclaration` null): the other Skill paths that held exactly the same
    * `browser.yaml` right before or right after this change — where it was moved or copied from (`complete` false: not every

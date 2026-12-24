@@ -66,6 +66,14 @@ export interface PluginMapping {
    * from there — always asks first, at least a department manager. Empty: `stage` is never `auto`.
    */
   closingStages: string[]
+  /**
+   * What an unattended run (an AI run with nobody there: `runId`) may write outside (design 「確かめて1回押す」 §6, owner
+   * 2026-12-23): absent — the default, `unattended: prepare` — it only prepares (an automatic field asks first, like a
+   * `prior` one, and the person's one press sends it); `auto-fields` (`unattended: auto_fields`) — the automatic fields
+   * are written as in a person's turn; a list (`unattended: [confidence, next_step]`) — only those fields are, every other
+   * one is prepared (a create operation too). Never wider than `policy`: a field that asks first still does.
+   */
+  unattended?: 'auto-fields' | readonly string[]
 }
 
 /** The recommended approvers (design §9 q3): 確度・段階 the member, 受注失注・金額 the department manager. */
@@ -277,12 +285,23 @@ export function parsePluginMapping(text: string, pkg: { manifest: PluginManifest
     approvalBy[f] = who as ApproverSpec
   }
 
+  let unattended: PluginMapping['unattended']
+  const rawUnattended = raw.unattended
+  const unattendedFields = Array.isArray(rawUnattended) ? strList(rawUnattended) : null
+  if (unattendedFields) {
+    for (const f of unattendedFields) if (!Object.values(objects).some(o => Object.prototype.hasOwnProperty.call(o.fields, f))) err(`unattended の「${f}」は読み替え表にない欄です`)
+    unattended = unattendedFields
+  } else if (rawUnattended === 'auto_fields') unattended = 'auto-fields'
+  else if (rawUnattended !== undefined && rawUnattended !== 'prepare') {
+    err('unattended は prepare（人がいない回は準備まで。既定）か auto_fields（自動の欄は人がいない回も書く）か、人がいない回も書く欄の並び（[欄の名前, …]）です')
+  }
+
   if (errors.length > 0) return { ok: false, errors }
-  return { ok: true, value: { objects, people, policy, approvalBy, closingStages } }
+  return { ok: true, value: { objects, people, policy, approvalBy, closingStages, ...(unattended !== undefined ? { unattended } : {}) } }
 }
 
 /** Top-level mapping keys that are not objects. */
-export const MAPPING_SECTIONS: readonly string[] = ['people', 'policy', 'approval_by', 'closing_stages']
+export const MAPPING_SECTIONS: readonly string[] = ['people', 'policy', 'approval_by', 'closing_stages', 'unattended']
 
 /** One outside property as its system lists it (HubSpot `GET …/properties/deals`). */
 export interface ExternalPropertyInfo {

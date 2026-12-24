@@ -14,7 +14,7 @@
  * (tests/unit/door-paths.test.ts).
  */
 import type { z } from 'zod'
-import { PLUGIN_BRIDGE_REFUSED } from '../../../shared/types/plugin-bridge'
+import { NOT_PRESSED, PLUGIN_BRIDGE_REFUSED } from '../../../shared/types/plugin-bridge'
 import { ok, refuse, type Outcome } from '../outcome'
 import type { CountAnswer, SumAnswer } from '../../../shared/core/record-aggregates'
 import type { HandedDetail, HandedQueryResult, HandedRecord } from './handed'
@@ -27,13 +27,13 @@ import type { ConnectorRole } from '../../../shared/core/connector-roles'
 import type { DoorMailMessages, DoorMailThread } from '../../../shared/types/door-mail'
 import type { ScreenMails } from '../../../shared/types/screen-mails'
 export type { ApprovalStatusLine, ChangesAnswer, LinkedHeading, OutsideWriteAnswer, RecordHistoryAnswer, RecordHistoryEntry, RecordSheetStatus, RecordTrailAnswer, RecordTrailEntry, WriteResult } from '../../../shared/types/plugin-bridge-answers'
-import type { ApprovalStatusLine, ChangesAnswer, LinkedHeading, OutsideWriteAnswer, RecordHistoryAnswer, RecordTrailAnswer } from '../../../shared/types/plugin-bridge-answers'
+import type { ApprovalStatusLine, ChangesAnswer, FilledDocument, LinkedHeading, OutsideWriteAnswer, RecordHistoryAnswer, RecordTrailAnswer } from '../../../shared/types/plugin-bridge-answers'
 
 /**
  * The entrances that call the door. An operation names the ones it is open to (`surfaces`) and nothing else of them:
  * which entrance a call came through is the door's, never the operation's (tests/unit/door-paths.test.ts).
  */
-export const SURFACES = ['bridge', 'phone', 'ai'] as const
+export const SURFACES = ['bridge', 'phone', 'ai', 'outboundMail'] as const
 export type Surface = typeof SURFACES[number]
 /**
  * The entrances where a call is a person's own press on ACB's own screen, with their session: the phone page. Not a
@@ -49,6 +49,19 @@ export type PressSurface = typeof PRESS_SURFACES[number]
  */
 export const OPERATION_KINDS = ['read', 'declared-action', 'approval-request', 'compute', 'outside-write'] as const
 export type OperationKind = typeof OPERATION_KINDS[number]
+/**
+ * Whether a plugin screen's call of this kind changes something, so needs a person's press inside the screen
+ * (`pressed`, shared/types/plugin-bridge.ts PRESS_NEEDS_UI_APP). Reads and computations are free (screens read on load
+ * and on timers). A new kind does not compile until it is decided here.
+ */
+export function needsPress(kind: OperationKind): boolean {
+  switch (kind) {
+    case 'read': case 'compute': return false
+    case 'declared-action': case 'approval-request': case 'outside-write': return true
+    default: return unreachableKind(kind)
+  }
+}
+function unreachableKind(kind: never): never { throw new Error(`operation kind not decided: ${String(kind)}`) }
 
 // Each tool keeps to the call's scope itself (the door builds it per caller): a record outside it, one the caller
 // cannot read now, or an operation the caller's declaration does not let this entrance ask for is the one refusal.
@@ -68,7 +81,7 @@ export interface ReadTools {
   /** The plugin's roles the caller holds. */
   roles(): Outcome<{ roles: string[] }>
   /** The plugin's writes to the outside system on a record of the scope: where each went, when, and how it ended. */
-  history(recordId: string): Outcome<RecordHistoryAnswer>
+  history(recordId: string): Promise<Outcome<RecordHistoryAnswer>>
   /** A record of the scope's own 経緯, as the reader is shown it: the handed fields' and the state's changes, newest first. */
   trail(recordId: string): Outcome<RecordTrailAnswer>
   /** Which records of a handed type the caller reads changed after the cursor: ids and versions only, oldest change first. */
@@ -124,8 +137,8 @@ export interface OutsideWriteTools {
    * written outside first, then in ACB (the core's typed operation, every check of a person's run).
    */
   correct(recordId: string, operation: string, body: { expectedVersion: number; fields: Record<string, unknown> }): Promise<Outcome<OutsideWriteAnswer>>
-  /** ［元に戻す］: an applied change of `correct` on this record, only while it is the record's last change (else `CHANGED_SINCE`). */
-  undo(recordId: string, operationId: string): Promise<Outcome<OutsideWriteAnswer>>
+  /** ［元に戻す］: an applied change of `correct` on this record, only while its own fields did not change since (else `CHANGED_SINCE`). */
+  undo(recordId: string, operationId: string, fields?: readonly string[]): Promise<Outcome<OutsideWriteAnswer>>
 }
 
 export interface ComputeTools {
@@ -134,6 +147,8 @@ export interface ComputeTools {
    * function, the records of its `reads` the caller reads now as handed to this entrance — nothing else goes in.
    */
   run(body: { name: string; input?: Record<string, unknown> }): Promise<Outcome<{ answer: Record<string, unknown> }>>
+  /** One of the plugin's `documents` filled from a record of the scope, as it is now: the page, its name and what it was made from. */
+  document(body: { recordId: string; document: string }): Promise<Outcome<FilledDocument>>
 }
 
 // 任せた仕事 (services/works, through its own rules: who sees what, the moves at the version shown): the caller's own
@@ -251,4 +266,6 @@ export function operation<S extends OperationSource, K extends KindOf<S>, I exte
 export const refused = () => refuse('forbidden', PLUGIN_BRIDGE_REFUSED.error, { code: PLUGIN_BRIDGE_REFUSED.code })
 /** The bridge has no op of this name (one of another entrance is not told apart). */
 export const unknownOp = () => refuse('bad-request', 'unknown op', { code: 'UNKNOWN_OP' })
+/** A screen's changing call with nobody pressing (the screen may show the words as they are). */
+export const notPressed = () => refuse('forbidden', NOT_PRESSED.error, { code: NOT_PRESSED.code })
 export { ok, refuse, type Outcome }

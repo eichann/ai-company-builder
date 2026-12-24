@@ -939,6 +939,16 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
         }
       })
     },
+    arrivals(ids) {
+      if (ids.length === 0) return []
+      // The newest row whose state differs from the one before it (a create comes from none): one indexed read per record.
+      const one = conn.prepare(`SELECT record_id, version, actor_id, actor_kind, via FROM record_ledger
+          WHERE company_id = ? AND record_id = ? AND from_state IS NOT to_state ORDER BY version DESC LIMIT 1`)
+      return ids.flatMap(id => {
+        const r = one.get(companyId, id) as { record_id: string; version: number; actor_id: string; actor_kind: LedgerEntry['actorKind']; via: string | null } | undefined
+        return r ? [{ recordId: r.record_id, version: r.version, actorId: r.actor_id, actorKind: r.actor_kind, via: r.via ? parseLedgerVia(r.via) : null }] : []
+      })
+    },
     newestEntries(ids, actions) {
       if (ids.length === 0) return []
       const one = conn.prepare(`SELECT record_id, actor_id, actor_kind, asked_by, on_behalf_of, run_id FROM record_ledger
@@ -952,6 +962,15 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
       if (ids.length === 0) return []
       return resolveRows((conn.prepare(`SELECT ${COLUMNS} FROM records WHERE company_id = ? AND removed_at IS NULL AND id IN (SELECT value FROM json_each(?))`)
         .all(companyId, JSON.stringify(ids)) as Row[]).map(toRecord))
+    },
+    requestTargets(approvalIds) {
+      if (approvalIds.length === 0) return new Map()
+      const rows = conn.prepare(`
+        SELECT owner_id, json_extract(canonical, '$.record.id') AS target FROM fixed_payloads f
+          WHERE company_id = ? AND owner_kind = 'approval' AND owner_id IN (SELECT value FROM json_each(?))
+            AND version = (SELECT MAX(version) FROM fixed_payloads g WHERE g.company_id = f.company_id AND g.owner_kind = 'approval' AND g.owner_id = f.owner_id)
+            AND CASE WHEN json_valid(canonical) THEN 1 ELSE 0 END`).all(companyId, JSON.stringify(approvalIds)) as Array<{ owner_id: string; target: string | null }>
+      return new Map(rows.map(r => [r.owner_id, r.target]))
     },
 
     head(repo) {

@@ -67,10 +67,12 @@ let kekDir: string, shelfDir: string
 const owner = { companyId: CO, userId: 'ro-owner', role: 'owner' }
 const m = (userId: string) => ({ companyId: CO, userId, role: 'member' })
 
-async function call(opts: { user?: string; token?: string; method: string; path: string; body?: unknown }) {
+async function call(opts: { user?: string; token?: string; method: string; path: string; body?: unknown; app?: string | null; kinds?: string }) {
   currentUser.id = opts.user ?? null
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  // The app's version (0.9.0 shows an OK's reasons on its card: only its press gives one); `app: null` sends none.
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(opts.app === null ? {} : { 'X-ACB-Client-Version': opts.app ?? '0.9.0' }) }
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`
+  if (opts.kinds) headers['X-ACB-Approval-Kinds'] = opts.kinds
   const res: Response = await app.request(opts.path, { method: opts.method, headers, ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}) })
   return { status: res.status, body: await res.json().catch(() => null) as Json }
 }
@@ -331,6 +333,20 @@ describe('a plugin write\'s ok_by, on an approval: the approver\'s own press is 
       expect(card.ok, JSON.stringify(card)).toBe(true)
       expect(card.value.approval.glance).toMatchObject({ reasons: ['金額には OK が要ります'], fold: false })
       expect(card.value.approval.okRequest).toEqual({ says: ['金額には OK が要ります'] })
+      // While they do not read the record: no rule's words, reason or mark either (a rule may name a field or an amount).
+      const target = recordOf('1000000001')
+      const was = db.prepare('SELECT personal_owner FROM records WHERE company_id = ? AND id = ?').get(CO, target) as Json
+      const setOwner = (to: string | null) => db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run(to, CO, target)
+      setOwner('ro-owner')
+      try {
+        const hidden = await services.approvals.get({ companyId: CO, userId: 'ro-lead', role: 'member' }, a.id)
+        expect(hidden.value.approval).toMatchObject({ contentHidden: true, changes: [] })
+        expect(hidden.value.approval.okRequest ?? null).toBeNull()
+        expect(hidden.value.approval.glance ?? null).toBeNull()
+        expect(JSON.stringify(hidden.value)).not.toContain('OK が要ります')
+      } finally {
+        setOwner(was.personal_owner)
+      }
       expect((await approve('ro-lead', a)).status).toBe(200)
       expect(amountOf('1000000001')).toBe('1310000')
       // A rule naming someone the approver is not (the department's manager): the press is not that OK; nothing sent.
@@ -347,6 +363,145 @@ describe('a plugin write\'s ok_by, on an approval: the approver\'s own press is 
       if (absence) expect(services.absences.remove(owner, absence).ok).toBe(true)
       store(row.definition)
       expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-lead'] } })).status).toBe(200)
+    }
+  })
+})
+
+describe('a plugin request keeps the ok_by rules it was asked under: any other set at the press or before the send is stale, nothing sent', () => {
+  it('an OK rule added after the request is not given by the press; a rule written otherwise is stale, also while the outside is read', async () => {
+    const { parseTypeFile } = await import('../../../shared/core/record-types')
+    const row = db.prepare("SELECT version, definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO) as Json
+    const store = (definition: string) => db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(definition, CO, row.version)
+    const rule = (say: string) => {
+      const text = readFileSync(join(shelfDir, 'sample-sales@0.1.0', 'types', 'deal.md'), 'utf8')
+        .replace('states: [open', `rules:\n  first: { when: { amount: { gte: 1 } }, ok_by: role:sales_manager, say: ${say} }\nstates: [open`)
+      const parsed = parseTypeFile('deal', text, { rules: true })
+      if (!parsed.ok) throw new Error(parsed.errors.join())
+      store(JSON.stringify({ ...JSON.parse(row.definition), rules: parsed.definition.rules }))
+    }
+    const amountOf = (externalId: string) => fake.deal(externalId)!.properties.amount
+    const stateOf = async (a: Json) => (await services.approvals.get({ companyId: CO, userId: 'ro-lead', role: 'member' }, a.id)).value.approval.state
+    expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-lead'] } })).status).toBe(200)
+    try {
+      // Asked when no OK was needed; the rule added afterwards would be given by the holder's press, unseen: stale.
+      const a = await aiAsksAmount('1000000001', 1410000)
+      rule('金額には OK が要ります')
+      expect(await approve('ro-lead', a)).toMatchObject({ status: 409, body: { code: 'APPROVAL_STALE', error: 'お願いのあとで、OK が要る決まりが変わったため、送っていません。もう一度お願いしてください' } })
+      expect(amountOf('1000000001')).not.toBe('1410000')
+      expect(await stateOf(a)).toBe('stale')
+      // Asked under the rule, the rule then written otherwise: stale, nothing sent.
+      const b = await aiAsksAmount('1000000002', 1420000)
+      rule('金額の変更には責任者の OK が要ります')
+      expect(await approve('ro-lead', b)).toMatchObject({ status: 409, body: { code: 'APPROVAL_STALE' } })
+      expect(amountOf('1000000002')).not.toBe('1420000')
+      // Pressed, and the rule written otherwise while the outside is read: stale, nothing sent.
+      const c = await aiAsksAmount('1000000001', 1430000)
+      const release = fake.faults.holdRequests()
+      const pressing = approve('ro-lead', c)
+      await new Promise(r => setTimeout(r, 200))
+      rule('金額には OK が要ります')
+      release()
+      expect(await pressing).toMatchObject({ status: 409, body: { code: 'APPROVAL_STALE' } })
+      expect(amountOf('1000000001')).not.toBe('1430000')
+      // An app whose card does not show the OK's reasons (before 0.9.0, or none said): its press gives no OK; nothing sent.
+      const e = await aiAsksAmount('1000000002', 1435000)
+      const fromOldApp = (app: string | null) => call({ user: 'ro-lead', method: 'POST', path: `/api/companies/${CO}/approvals/${e.id}/approve`, body: { hash: e.hash, reason: '確認しました' }, app })
+      expect(await fromOldApp('0.8.14')).toMatchObject({ status: 409, body: { code: 'OK_NEEDS_APP' } })
+      expect(await fromOldApp(null)).toMatchObject({ status: 409, body: { code: 'OK_NEEDS_APP' } })
+      expect(amountOf('1000000002')).not.toBe('1435000')
+      // The phone page (no app version) gives the OK only when it says it drew the reasons above its button.
+      const fromPhone = (kinds?: string) => call({ user: 'ro-lead', method: 'POST', path: `/api/companies/${CO}/approvals/${e.id}/approve`, body: { hash: e.hash, reason: '確認しました' }, app: null, ...(kinds ? { kinds } : {}) })
+      expect(await fromPhone('skill-share')).toMatchObject({ status: 409, body: { code: 'OK_NEEDS_APP' } })
+      expect(amountOf('1000000002')).not.toBe('1435000')
+      expect((await fromPhone('ok-reasons')).status).toBe(200)
+      expect(amountOf('1000000002')).toBe('1435000')
+      // The rules as asked: the holder's press is the OK, and it is sent.
+      const d = await aiAsksAmount('1000000002', 1440000)
+      expect((await approve('ro-lead', d)).status).toBe(200)
+      expect(amountOf('1000000002')).toBe('1440000')
+    } finally {
+      store(row.definition)
+    }
+  })
+})
+
+describe('the card names every OK the send needs: also a field the outside fills from a property the write sets', () => {
+  it('next_step and purpose both read hs_next_step: asking next_step needs the OK purpose\'s rule asks, and the card says it', async () => {
+    const { parseTypeFile } = await import('../../../shared/core/record-types')
+    const row = db.prepare("SELECT version, definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO) as Json
+    const store = (definition: string) => db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(definition, CO, row.version)
+    const text = readFileSync(join(shelfDir, 'sample-sales@0.1.0', 'types', 'deal.md'), 'utf8')
+      .replace('states: [open', 'rules:\n  urgent: { when: { purpose: { eq: 至急 } }, ok_by: role:sales_manager, say: 至急の案件には責任者の OK が要ります }\nstates: [open')
+    const parsed = parseTypeFile('deal', text, { rules: true })
+    if (!parsed.ok) throw new Error(parsed.errors.join())
+    const twoFromOne = MAPPING.replace('    amount:     { from: amount, write: true }\n', '    amount:     { from: amount, write: true }\n    purpose:    { from: hs_next_step, write: false }\n')
+      .replace('  amount: role:sales_manager\n', '  amount: role:sales_manager\n  next_step: role:sales_manager\n') + 'policy:\n  next_step: prior\n'
+    expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: twoFromOne, acknowledgeAuto: ['confidence'] })).ok).toBe(true)
+    store(JSON.stringify({ ...JSON.parse(row.definition), rules: parsed.definition.rules }))
+    expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-lead'] } })).status).toBe(200)
+    try {
+      const id = recordOf('1000000001')
+      await call({ user: 'ro-member', method: 'POST', path: `/api/companies/${CO}/plugins/sample-sales/records/${id}/operations/refresh_deal`, body: {} })
+      const r = await call({
+        token: await tokenFor('ro-member'), method: 'POST', path: `/api/records-ai/plugins/sample-sales/records/${id}/operations/update_deal`,
+        body: { expectedVersion: versionOf(id), fields: { next_step: '至急' }, note: '先方の依頼（議事録）' },
+      })
+      expect(r.status, JSON.stringify(r.body)).toBe(202)
+      const card = (await services.approvals.get(m('ro-lead'), r.body.data.approval.id)).value.approval
+      expect(card.okRequest?.says, JSON.stringify(card.okRequest)).toEqual(['至急の案件には責任者の OK が要ります'])
+      // The press is that OK, as the card said: sent.
+      expect((await approve('ro-lead', r.body.data.approval)).status).toBe(200)
+      expect(fake.deal('1000000001')!.properties.hs_next_step).toBe('至急')
+    } finally {
+      store(row.definition)
+      expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true)
+    }
+  })
+})
+
+describe('a plugin request made before its rules were recorded goes as before only while its write needs no OK now', () => {
+  it('stale when an OK is needed now (its card never named it); sent when none is', async () => {
+    const { parseTypeFile } = await import('../../../shared/core/record-types')
+    const { canonicalJson } = await import('../../../shared/core/fixed-content')
+    const { hashCanonical } = await import('../../src/lib/content-hash')
+    const row = db.prepare("SELECT version, definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO) as Json
+    const store = (definition: string) => db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(definition, CO, row.version)
+    const rule = () => {
+      const text = readFileSync(join(shelfDir, 'sample-sales@0.1.0', 'types', 'deal.md'), 'utf8')
+        .replace('states: [open', 'rules:\n  first: { when: { amount: { gte: 1 } }, ok_by: role:sales_manager, say: 金額には OK が要ります }\nstates: [open')
+      const parsed = parseTypeFile('deal', text, { rules: true })
+      if (!parsed.ok) throw new Error(parsed.errors.join())
+      store(JSON.stringify({ ...JSON.parse(row.definition), rules: parsed.definition.rules }))
+    }
+    /** The request as a server before this change stored it: the same payload without `rules`. */
+    const madeBefore = (a: Json): Json => {
+      const fixed = db.prepare("SELECT version, canonical FROM fixed_payloads WHERE company_id = ? AND owner_kind = 'approval' AND owner_id = ? ORDER BY version DESC LIMIT 1").get(CO, a.id) as Json
+      const payload = JSON.parse(fixed.canonical)
+      expect(payload.rules).toEqual([])
+      delete payload.rules
+      const canonical = canonicalJson(payload)
+      const hash = hashCanonical(canonical)
+      const trigger = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'fixed_payloads_immutable'").get() as Json).sql as string
+      db.exec('DROP TRIGGER fixed_payloads_immutable')
+      try {
+        db.prepare("UPDATE fixed_payloads SET canonical = ?, hash = ? WHERE company_id = ? AND owner_kind = 'approval' AND owner_id = ? AND version = ?").run(canonical, hash, CO, a.id, fixed.version)
+      } finally { db.exec(trigger) }
+      return { ...a, hash }
+    }
+    const amountOf = (externalId: string) => fake.deal(externalId)!.properties.amount
+    expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-lead'] } })).status).toBe(200)
+    try {
+      // No OK needed now: it goes as before.
+      const a = madeBefore(await aiAsksAmount('1000000001', 1460000))
+      expect((await approve('ro-lead', a)).status).toBe(200)
+      expect(amountOf('1000000001')).toBe('1460000')
+      // An OK needed now, that its card never named: the press does not give it.
+      const b = madeBefore(await aiAsksAmount('1000000002', 1470000))
+      rule()
+      expect(await approve('ro-lead', b)).toMatchObject({ status: 409, body: { code: 'APPROVAL_STALE' } })
+      expect(amountOf('1000000002')).not.toBe('1470000')
+    } finally {
+      store(row.definition)
     }
   })
 })
@@ -430,6 +585,20 @@ describe('a create of a record whose type needs a role\'s OK: the press of one h
       const r = await services.pluginOperations.executeApproved(m('ro-lead'), asker, own.value.payload, '確かめた')
       expect(r.ok, JSON.stringify(r)).toBe(true)
       expect(made()).toBe(n + 1)
+      // One approval makes at most one deal outside: left pending after it went out (a stop before its result was kept),
+      // pressed again it is looked up outside and answered, nothing made a second time.
+      const posts = () => fake.requests.filter(q => q.method === 'POST' && /\/deals$/.test(q.path)).length
+      const once = await services.pluginOperations.prepareApproval(m('ro-member'), { kind: 'human' }, 'sample-sales', null, 'create_deal', { title: '見本の新しい取引（一度だけ）', fields: { confidence: 'a', stage: 'proposal' }, folder: '営業部' })
+      expect(once.ok, JSON.stringify(once)).toBe(true)
+      const byApproval = { ...asker, approvalId: 'apr-roonce00000001' }
+      const p = posts()
+      expect((await services.pluginOperations.executeApproved(m('ro-lead'), byApproval, once.value.payload, '確かめた')).ok).toBe(true)
+      expect(posts()).toBe(p + 1)
+      db.prepare("UPDATE plugin_operations SET state = 'pending' WHERE company_id = ? AND approval_id = ?").run(CO, byApproval.approvalId)
+      const again = await services.pluginOperations.executeApproved(m('ro-lead'), byApproval, once.value.payload, '確かめた')
+      // Found outside, or not known (never a second one): the answer is that operation.
+      expect(again, JSON.stringify(again)).toMatchObject({ ok: true, value: { state: expect.stringMatching(/^(applied|external-ok|sent-unknown)$/) } })
+      expect(posts()).toBe(p + 1)
     } finally {
       store(row.definition)
       expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true)

@@ -1,7 +1,7 @@
 {
   "edges": {
     "approvals→connectors": 1,
-    "approvals→foundation": 8,
+    "approvals→foundation": 10,
     "approvals→mail": 1,
     "approvals→plugins": 2,
     "approvals→records": 4,
@@ -368,7 +368,8 @@
       "approvals#ApprovalRoleHolders",
       "approvals#ApprovalService",
       "approvals#createApprovalService",
-      "fixed-payloads#createFixedPayloads"
+      "fixed-payloads#createFixedPayloads",
+      "prepared-press#createPreparedPress"
     ],
     "notices": [
       "notifications#companyNow",
@@ -528,7 +529,7 @@
     "permissions": 27,
     "records": 75,
     "mail": 21,
-    "approvals": 16,
+    "approvals": 17,
     "notices": 4,
     "jobs": 31,
     "meetings": 15,

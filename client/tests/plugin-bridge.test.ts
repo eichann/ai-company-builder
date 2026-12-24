@@ -114,6 +114,25 @@ test('main sends B6\'s request with the session and the plugin of the frame the 
   assert.deepEqual(JSON.parse(String(b.sent[0].init.body)), { pluginId: 'planning', version: '0.1.0', op: 'records.query', args: { type: 'program_plan' } })
 })
 
+test('main sends the person\'s press to the server only when the app\'s screen said exactly true; a run\'s start carries it too', async () => {
+  const REF = { id: 'planning', version: '0.1.0' }
+  for (const [said, marked] of [[true, true], [undefined, false], [false, false], ['true', false], [1, false], [{}, false]] as const) {
+    const b = bridge({ status: 200, body: { success: true, data: null } })
+    await b.api.call('c1', REF, 'records.act', { recordId: 'deal-00000001' }, said)
+    const body = JSON.parse(String(b.sent[0].init.body)) as Record<string, unknown>
+    // Never sent unless pressed: a server before the mark refuses a field it does not know.
+    assert.deepEqual(['pressed' in body, body.pressed], marked ? [true, true] : [false, undefined], JSON.stringify(said))
+  }
+  const handed: boolean[] = []
+  const api = createPluginBridgeApi({
+    baseUrl: () => 'https://acb.example', cookies: () => ['session=s1'], keeps: () => true, isMainWindow: () => true, log: quiet,
+    runs: async (_c, _p, _op, _a, pressed) => { handed.push(pressed); return { ok: true, data: null } },
+  })
+  await api.call('c1', REF, 'runs.start', { recordId: 'deal-00000001', step: 'draft', requestId: 'req-00000001' }, true)
+  await api.call('c1', REF, 'runs.start', { recordId: 'deal-00000001', step: 'draft', requestId: 'req-00000002' }, 'yes')
+  assert.deepEqual(handed, [true, false])
+})
+
 test('a server from before this app: a screen of bridge 1 to 3 sends the request it always sent, and reads the answers it always read', async () => {
   // Written out, not taken from the shared list: what released servers read.
   const calls: Array<[string, Record<string, unknown>]> = [

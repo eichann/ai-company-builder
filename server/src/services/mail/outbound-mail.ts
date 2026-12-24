@@ -34,14 +34,15 @@
  */
 import { marksLeft } from '../../../shared/core/unfilled-marks'
 import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../../shared/core/calendar'
-import { CLOCK_ACTOR } from '../../../shared/core/core-types'
+import { CLOCK_ACTOR, MAIL_SENT_ACTOR, PROPOSALS } from '../../../shared/core/core-types'
 import { CONTENT_HASH_RE } from '../../../shared/core/fixed-content'
 import {
-  ATTACHMENT_LIMITS, attachmentListProblems, looksLikePdf, sanitizeAttachmentName, SHA256_HEX_RE, type MailAttachment,
+  ATTACHMENT_LIMITS, attachmentListProblems, attachmentRecordOf, carefulOrigin, isAttachmentOrigin, looksLikePdf, sameRecordDocument, sanitizeAttachmentName, SHA256_HEX_RE, type AttachmentRecord, type MailAttachment,
   awaitReplyDefault, awaitReplyUntilProblem, awaitReplyWaitUntil,
   chatReplyCanonical, chatReplyProblems, countLinks, emailDomain, isExternalAddress, mailContentCanonical, mailContentProblems, MAIL_LIMITS,
   MESSAGE_ID_RE, normalizeEmail, REPLY_REFERENCES_MAX, type MailReplyHeaders, type RecipientSource,
   ALREADY_SENT_OLD_APP_TEXT, alreadySentHiddenText, alreadySentText, CONTACTS_SOURCE, RESEND_REASON_MAX, resendReasonOf, triedToSendText,
+  canonicalMailText,
 } from '../../../shared/core/mail'
 import { sourceKey, type Source } from '../../../shared/core/source-slots'
 import { MEETING_TYPE } from '../../../shared/core/minutes'
@@ -49,7 +50,8 @@ import { memberSaid, provenNotSent, sendOutcomeOf } from '../../../shared/core/s
 import { OUTBOUND_CHANNEL_WORDS } from '../../../shared/core/outbound-words'
 import type { LedgerEntry, LedgerValue } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
-import type { MailAlreadySent, MailAttachmentView, MailRecipientsView, MailRecipientView, MailSendAnswer, OutboundMailState, OutboundMailView } from '../../../shared/types/outbound-mail'
+import type { MailAlreadySent, MailAttachmentView, MailRecipientsView, MailRecipientView, MailSendAnswer, OutboundMailState, OutboundMailView, RecordDocument } from '../../../shared/types/outbound-mail'
+import type { FilledDocument } from '../../../shared/types/plugin-bridge-answers'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { ChatSender, ChatSendResult } from '../../ports/chat'
 import type { MailReader, MailSendResult, MailSender, MailThread } from '../../ports/mail'
@@ -74,6 +76,7 @@ import { implementsInterface } from '../../../shared/core/record-types'
 import { draftScheduleSlot, parseDraftSchedule, type DraftSchedule } from '../../../shared/core/reply-schedule'
 import { parseDraftBasis, type StoredDraftBasis } from '../../../shared/core/reply-context'
 import { createReplyContextService } from './reply-context'
+import { documentAsked, documentFileName, type DocumentPlugin } from './record-documents'
 import type { Role } from '../../../shared/core/roles'
 
 /** How long a sent / discarded mail's body stays on the server (§9 q9); its files' bytes go with it. */
@@ -149,7 +152,7 @@ const MAIL_UNAVAILABLE = 'いまは Google でメールを送れません（止�
 const MAIL_TURNED_OFF = '「メールを送る」をオフにしています。アプリの「設定」→「Google」でオンにしてから、もう一度押してください。何も送っていません。'
 /** The sources named when a recipient cannot be checked: the calendar and each connector that can provide contacts. */
 const unverifiableText = (contactSources: string[]) =>
-  `いまは宛先の出どころ（${['カレンダー', ...contactSources].join('・')}）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度「確かめて送る」を押してください。`
+  `いまは宛先の出どころ（${['カレンダー', ...contactSources].join('・')}）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度送ってください。`
 const recipientGoneText = (contactSources: string[]) =>
   `宛先の中に、もう出どころ（${['カレンダーの参加者', ...contactSources.map(s => `${s} の連絡先`)].join('・')}など）にない人がいます。宛先を直してから、もう一度確かめてください。`
 
@@ -159,6 +162,10 @@ export type { MailSendResult }
 /** The real service (`createFixedPayloads`): the approved-content gate reads versions only through it. */
 export type MailPayloadStore = FixedPayloadService
 const KIND = 'outbound_message' as const
+
+/** One answer for a record not there, not theirs to read, and a plugin turned off: none of them is told apart. */
+const NO_DOCUMENT = () => refuse('not-found', 'この記録から作れる資料が見つかりません。記録と、資料を作る道具が使えるかを確かめてください。', { code: 'DOCUMENT_NOT_FOUND' })
+const RECORD_CHANGED_TEXT = 'もとの記録が変わったため、まだ送っていません。付いているファイルを確かめてから、もう一度押してください。新しい PDF にならないときは、ファイルを外すと、メールだけを送れます。'
 
 export interface OutboundMailDeps {
   companyData: CompanyDataSource
@@ -188,6 +195,15 @@ export interface OutboundMailDeps {
   scheduleOnCalendar?: (companyId: string, userId: string, interactionId: string, recipients: readonly string[]) => boolean
   /** sha256 hex of a text (the refs; not a secret). */
   digest: (text: string) => string
+  /** How a record's document is made now; absent → none can be attached or sent. */
+  documents?: {
+    /** The type of a record the member reads now; null: none to read. */
+    typeOf(member: Member, recordId: string): string | null
+    /** The plugins the company uses now. */
+    plugins(companyId: string): Promise<DocumentPlugin[]>
+    /** A plugin's document of a record, for the member as they are now (`compute.document`). */
+    make(member: Member, plugin: { id: string; version: string }, args: { recordId: string; document: string }): Promise<Outcome<{ value: unknown }>>
+  }
   /** sha256 hex of bytes (an attachment's fingerprint); without it no file can be attached. */
   digestBytes?: (bytes: Uint8Array) => string
   /** The company's members with their ACB email and display name. */
@@ -601,7 +617,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       providerMessageId: typeof fields.provider_message_id === 'string' ? fields.provider_message_id : null,
       lastChangedBy: v.actorKind,
       updatedAt: s.updatedAt,
-      attachments: attachmentViews(companyId, mail, s.state ?? '', v.attachments ?? []),
+      attachments: attachmentViews(companyId, member.userId, mail, s.state ?? '', v.attachments ?? []),
       // What the AI looked up (「調べたこと」): its author's alone, read again for them now; an AI version that kept none says so.
       // Never once the body is gone (retention; a version an older build cleaned keeps its column, but it is not shown).
       ...(mail.authorId === member.userId && mail.bodyDeletedAt === null && body !== null && (v.basis || v.actorKind === 'ai') ? { basis: replyContext.basisView(member, v.basis ?? null) } : {}),
@@ -635,13 +651,21 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     return mail.finishedAt ?? endedAtOf(companyData.forCompany(companyId).records.ledger(mail.messageId), state)
   }
 
-  /** A version's files as shown: name, size, sha256 and whether the bytes were deleted (retention). */
-  function attachmentViews(companyId: string, mail: OutboundMailRow, state: string, list: readonly MailAttachment[]): MailAttachmentView[] {
+  /**
+   * A version's files as shown to `userId`: name, size, sha256 and whether the bytes were deleted (retention). Where a file
+   * came from (`origin`) is its author's alone: others who open the sent mail learn nothing of a folder only some read.
+   */
+  function attachmentViews(companyId: string, userId: string, mail: OutboundMailRow, state: string, list: readonly MailAttachment[]): MailAttachmentView[] {
     if (list.length === 0) return []
     const deleted = new Map(companyData.forCompany(companyId).outbound.deletedAttachmentBytes(mail.messageId).map(r => [r.sha256, r.deletedAt]))
+    const originOf = (a: MailAttachment): Pick<MailAttachmentView, 'origin' | 'record'> => {
+      if (mail.authorId !== userId) return {}
+      const { words, ...record } = a.record ?? {} as Partial<NonNullable<MailAttachment['record']>>
+      return { ...(a.origin ? { origin: a.origin } : {}), ...(a.record ? { record: { ...record as AttachmentRecord, ...(state === 'draft' && words !== a.record.digest ? { changed: true } : {}) } } : {}) }
+    }
     return list.map(a => deleted.has(a.sha256)
-      ? { name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: true, bytesDeletedText: fileGoneText(endedAt(companyId, mail, state), state, deleted.get(a.sha256) ?? null) }
-      : { name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: false })
+      ? { name: a.name, size: a.size, sha256: a.sha256, ...originOf(a), bytesDeleted: true, bytesDeletedText: fileGoneText(endedAt(companyId, mail, state), state, deleted.get(a.sha256) ?? null) }
+      : { name: a.name, size: a.size, sha256: a.sha256, ...originOf(a), bytesDeleted: false })
   }
 
   /** The member's own draft (the author only; anyone else, another company's id or a missing one: the same 404). */
@@ -996,6 +1020,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (gone.length > 0) {
       return refuse('conflict', recipientGoneText(contactSources), { code: 'RECIPIENT_GONE', goneRefs: gone })
     }
+    // A file made from a record: the document made again now is the one attached, else nothing leaves.
+    const otherDocument = await recordFilesMoved(member, v.attachments ?? [])
+    if (otherDocument) return otherDocument
     // 4. Each file read again from storage: exactly the bytes the version names (size and sha256), else nothing leaves.
     // (Checked here for the answers before any send row; the message itself is built by the gate, which checks them again.)
     for (const f of files) {
@@ -1099,6 +1126,78 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     return view ? ok({ outcome: 'unknown', draft: view, message: MAIL_UNKNOWN_TEXT }) : notFound()
   }
 
+  /** Why a mail with these files may not go: one's record gives another document now, or none; null when all are as attached. */
+  async function recordFilesMoved(member: Member, files: readonly MailAttachment[]): Promise<Refusal | null> {
+    for (const { name, record } of files) {
+      if (!record) continue
+      const now = await documentNow(member, record)
+      if (!now.ok) return refuse('conflict', `「${name}」を、もとの記録から作り直せないため、まだ送っていません。${now.body.error}ファイルを外すと、メールだけを送れます。`, { code: 'DOCUMENT_NOT_MADE' })
+      if (now.value.record.digest !== record.digest) return refuse('conflict', RECORD_CHANGED_TEXT, { code: 'DOCUMENT_CHANGED' })
+    }
+    return null
+  }
+  /** One of a record's documents as it is now, for the member. */
+  async function recordDocument(member: Member, { recordId, document, plugin }: { recordId: string; document?: string; plugin?: string }): Promise<Outcome<RecordDocument>> {
+    const type = deps.documents?.typeOf(member, recordId) ?? null
+    const found = deps.documents && type !== null ? documentAsked(await deps.documents.plugins(member.companyId), type, { document, plugin }) : null
+    if (!deps.documents || found === null) return NO_DOCUMENT()
+    if ('choose' in found) return bad(`どの資料かを document で選んでください：${found.choose}`, 'DOCUMENT_CHOOSE')
+    const made = await deps.documents.make(member, found.plugin, { recordId, document: found.name })
+    // That refusal tells nothing apart: said in this feature's own words.
+    if (!made.ok) return made.kind === 'forbidden' ? NO_DOCUMENT() : made
+    const filled = made.value.value as FilledDocument
+    const name = documentFileName(filled.name)
+    return ok({ record: { id: recordId, plugin: found.plugin.id, document: found.name, digest: deps.digest(`${name}\n${filled.html}`) }, name, html: filled.html })
+  }
+  const documentNow = (member: Member, { id, plugin, document }: AttachmentRecord) => recordDocument(member, { recordId: id, plugin, document })
+
+  /**
+   * The files of a version whose words are written now. A person wrote them with the card before them: beside the document
+   * attached. An AI may have changed only the tone, so its words stay beside the earlier document, unless it names the
+   * document it read (`documentsRead`) and that is the one of now. `moved`: file → the document of now, for words still older.
+   */
+  async function besideWords(member: Member, actor: ActorInput, files: readonly MailAttachment[], read: unknown): Promise<{ files: MailAttachment[]; moved: Map<string, string> }> {
+    const moved = new Map<string, string>()
+    return { moved, files: await Promise.all(files.map(async f => {
+      if (!f.record) return f
+      if (actor.kind !== 'ai') return { ...f, record: { ...f.record, words: f.record.digest } }
+      const now = await documentNow(member, f.record)
+      if (!now.ok || now.value.record.digest === f.record.words) return f
+      const { digest } = now.value.record
+      if (Array.isArray(read) && read.includes(digest)) return { ...f, record: { ...f.record, words: digest } }
+      moved.set(f.sha256, digest)
+      return f
+    })) }
+  }
+
+  /**
+   * A mail went out: the proposals (案, core-types `PROPOSALS`) it was prepared for ask for nothing any more, so each is
+   * put away with why. Only its author's own, still a proposal, and only once everything prepared for it has been sent.
+   * A やること someone took on is theirs to finish. The mail is sent whatever happens here: a proposal that could not be
+   * put away stays, with its 「要らない」; one put away too much comes back with 「戻す」.
+   */
+  function putProposalsAway(companyId: string, mail: OutboundMailRow): void {
+    try {
+      const handle = companyData.forCompany(companyId)
+      const { records } = handle
+      const stateOf = (id: string) => records.states([id])[0]?.state ?? null
+      const sources = records.linksTo([mail.messageId]).filter(l => l.name === 'prepared').map(l => l.sourceId)
+      for (const row of records.byIds([...new Set(sources)])) {
+        const proposal = Object.prototype.hasOwnProperty.call(PROPOSALS, row.type) ? PROPOSALS[row.type] : undefined
+        const now = records.states([row.id])[0]
+        if (!proposal || !now || row.removedAt !== null || now.state !== proposal.state) continue
+        if (fieldsOf(handle, row.id).fields.assignee !== mail.authorId) continue
+        const prepared = records.linksFrom([row.id]).filter(l => l.name === 'prepared')
+        if (!prepared.every(l => l.targetId !== null && l.targetId.startsWith('outbound_message-') && stateOf(l.targetId) === 'sent')) continue
+        const away = writer.transition(companyId, {
+          recordId: row.id, action: 'dismiss', expectedVersion: now.version, to: 'dismissed', quiet: true,
+          note: '用意していたメールを送ったので、しまいました', actor: MAIL_SENT_ACTOR,
+        })
+        if (!away.ok) logError('outbound-mail', 'proposal not put away', undefined, { message: logId(mail.messageId), reason: logCode(away.reason) })
+      }
+    } catch (err) { logError('outbound-mail', 'proposals not put away', err, { message: logId(mail.messageId) }) }
+  }
+
   /** The record → sent, the retention clock, and the 「やりとり」 on its まとまり (design §1-6 step 19). */
   function finishSent(
     member: Member, mail: OutboundMailRow, recordVersion: number, at: string, gmailId: string | null, recipients: string[], actor: { id: string; kind: 'human'; source: null }, sendId: string | null,
@@ -1110,6 +1209,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       fields: { sent_at: at, ...(gmailId ? { provider_message_id: gmailId } : {}), ...(awaiting.waitDay ? { reply_wait_until: awaiting.waitDay } : {}) },
     })
     if (!moved.ok) logError('outbound-mail', 'sent state not recorded', undefined, { message: logId(mail.messageId), reason: logCode(moved.reason) })
+    else putProposalsAway(member.companyId, mail)
     handle.outbound.setFinished(mail.messageId, at)
     dropUnsentFiles(member.companyId, mail.messageId, at)
     const interactionId = interactionOf(member.companyId, mail.messageId)
@@ -1158,7 +1258,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     }
   }
 
-  /** 「確かめて送る」 of a Slack reply: the member's permission to reply, the send row first, one post into the thread. */
+  /** 「この内容で送る」 of a Slack reply: the member's permission to reply, the send row first, one post into the thread. */
   async function chatSendStep(member: Member, d: NonNullable<ReturnType<typeof ownDraft>>, approved: ApprovedContent, resendReason: string | null, leaveUnfilled: boolean): Promise<Outcome<MailSendAnswer>> {
     const handle = companyData.forCompany(member.companyId)
     // The reply built by the gate from the approved version alone (its thread and text).
@@ -1243,6 +1343,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       fields: { sent_at: at, ...(ts ? { provider_message_id: ts } : {}) },
     })
     if (!moved.ok) logError('outbound-mail', 'sent state not recorded', undefined, { message: logId(mail.messageId), reason: logCode(moved.reason) })
+    else putProposalsAway(member.companyId, mail)
     companyData.forCompany(member.companyId).outbound.setFinished(mail.messageId, at)
     const interactionId = interactionOf(member.companyId, mail.messageId)
     if (interactionId && ts) tellReplySent(member, interactionId, mail.messageId, 'chat', `${ref.channelId}:${ts}`, `slack:${ref.channelId}:${ts}`, at, mail.fromEmail)
@@ -1455,7 +1556,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   /** A new version of a draft: the content, the record's fields and the recipients, all or nothing. */
   function newVersion(
     member: Member, actor: ActorInput, d: NonNullable<ReturnType<typeof ownDraft>>, version: number, canonical: string, subject: string, to: OutboundRecipientRow[], cc: OutboundRecipientRow[],
-    extra: Record<string, LedgerValue> = {}, files: { list: readonly MailAttachment[]; store?: () => void } = { list: [] }, basis: StoredDraftBasis | null = null,
+    extra: Record<string, LedgerValue> = {}, files: { list: readonly MailAttachment[]; store?: () => void; writtenBy?: ActorInput['kind'] } = { list: [] }, basis: StoredDraftBasis | null = null,
   ): Outcome<{ draft: OutboundMailView }> {
     const handle = companyData.forCompany(member.companyId)
     const next = version + 1
@@ -1474,7 +1575,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (!r.ok) throw new WriteFailed(r)
       // A new file's bytes with the version that names it (all or nothing).
       files.store?.()
-      handle.outbound.insertVersion({ messageId: d.mail.messageId, version: next, to, cc, attachments: [...files.list], basis, actorKind: actor.kind, createdAt: at })
+      handle.outbound.insertVersion({ messageId: d.mail.messageId, version: next, to, cc, attachments: [...files.list], basis, actorKind: files.writtenBy ?? actor.kind, createdAt: at })
       return r
     })
     if (accepted) return accepted
@@ -1489,7 +1590,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
    */
   function changeFiles(
     member: Member, actor: ActorInput, d: NonNullable<ReturnType<typeof ownDraft>>, expectedVersion: number,
-    change: (list: readonly MailAttachment[]) => { list: MailAttachment[]; store?: (handle: ReturnType<CompanyDataSource['forCompany']>) => void } | null | 'not-found',
+    change: (list: readonly MailAttachment[]) => { list: MailAttachment[]; store?: (handle: ReturnType<CompanyDataSource['forCompany']>) => void; swapped?: true } | null | 'not-found',
   ): Outcome<{ draft: OutboundMailView }> {
     if (d.state !== 'draft') return refuse('conflict', 'この下書きはもう直せません。', { code: 'NOT_DRAFT', state: d.state })
     const handle = companyData.forCompany(member.companyId)
@@ -1511,6 +1612,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if ('ok' in checked) return checked
     return newVersion(member, actor, d, version, checked.canonical, checked.subject, current.to, current.cc, {}, {
       list: next.list, ...(next.store ? { store: () => next.store!(handle) } : {}),
+      // The app put a file's newer PDF in its place: the person changed nothing, so an AI's version stays the AI's, with its
+      // notes on the card. (A swap by the AI is always the AI's; the record's history names who asked.)
+      ...(next.swapped && actor.kind === 'human' ? { writtenBy: current.actorKind } : {}),
     }, current.basis ?? null)
   }
 
@@ -1669,17 +1773,22 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     /**
      * The member's own mails about a まとまり — drafts and the ones whose send started, not those thrown away — newest
      * first, at most `OWN_MAILS_ABOUT_MAX` (a plugin screen's `records.mails`). Their author's alone: a colleague's sent
-     * mail is not here, whoever may read it. Mine first, then sorted and cut, so another's mail never moves what is shown.
+     * mail is not here, whoever may read it. A mail that names no まとまり of its own is about the one its meeting belongs to:
+     * a thank-you drafted as the minutes were read is here from the moment the meeting is linked, and leaves with it. Read,
+     * never written, so nobody else's view and nothing on the deal changes. Mine first, then sorted and cut, so another's mail never moves what is shown.
      * The caller has checked that the member reads the record now; nothing here is awaited.
      */
     ownMailsAbout(member: Member, bundleId: string): OutboundMailView[] {
       if (enabled(member.companyId)) return []
       const handle = companyData.forCompany(member.companyId)
-      const ids = [...new Set(handle.records.linksTo([bundleId]).filter(l => l.name === 'bundle' && l.sourceId.startsWith('outbound_message-')).map(l => l.sourceId))]
+      const mailsOn = (name: string, targets: string[]) => handle.records.linksTo(targets).filter(l => l.name === name && l.sourceId.startsWith('outbound_message-')).map(l => l.sourceId)
+      const meetings = new Set(handle.records.linksTo([bundleId]).filter(l => l.name === 'bundle' && readable(member, l.sourceId, 'meeting')).map(l => l.sourceId))
+      const ids = [...new Set([...mailsOn('bundle', [bundleId]), ...mailsOn('meeting', [...meetings])])]
+      const isAbout = (mail: OutboundMailRow) => mail.bundleId === bundleId || (mail.bundleId === null && mail.meetingId !== null && meetings.has(mail.meetingId))
       const live = new Set(handle.records.byIds(ids).filter(r => r.removedAt === null).map(r => r.id))
       const views = ids.flatMap(id => {
         const d = live.has(id) ? ownDraft(member, id) : null
-        const view = d && d.state !== 'discarded' && d.mail.bundleId === bundleId ? viewOf(member, d.mail, id) : null
+        const view = d && d.state !== 'discarded' && isAbout(d.mail) ? viewOf(member, d.mail, id) : null
         return view ? [view] : []
       })
       return views.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : a.id < b.id ? 1 : -1)).slice(0, OWN_MAILS_ABOUT_MAX)
@@ -1722,6 +1831,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         if (!chatBasis.ok) return chatBasis
         return newVersion(member, actor, d, version, chatChecked.canonical, '', [], [], {}, { list: [] }, chatBasis.value)
       }
+      // The card sends the subject and the body with every save: only words that differ are written now.
+      const rewritten = (['subject', 'body'] as const).some(k => typeof body[k] === 'string' && canonicalMailText(body[k]) !== old[k])
+      const { files: kept, moved } = !rewritten ? { files: current.attachments ?? [], moved: new Map<string, string>() } : await besideWords(member, actor, current.attachments ?? [], body.documentsRead)
       const resolved = await resolveRefs(member, { to: toRefs ?? current.to.map(r => r.ref), cc: ccRefs ?? current.cc.map(r => r.ref) },
         [...current.to, ...current.cc, ...handle.outbound.typedRecipients(d.mail.messageId)],
         draftCtx(member.companyId, d.mail))
@@ -1731,19 +1843,22 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if ('ok' in now) return now
       if (!ownDraft(now, messageId)) return notFound()
       // A reply keeps the thread it was drafted for, every edit the files attached (the hash covers both).
-      const kept = current.attachments ?? []
       const checked = contentCheck(d.mail.fromEmail, resolved.to, resolved.cc, body.subject ?? old.subject, body.body ?? old.body, old.reply, kept, schedule)
       if ('ok' in checked) return checked
       const mark: Record<string, LedgerValue> = expects !== undefined && offersAwait(member.companyId, d.mail.messageId, d.fields) ? { expects_reply: expects } : {}
       // Checked for the member as they are now (after the sources' awaits).
       const basis = draftBasisFor(now, actor, aboutOf(member.companyId, d.mail), wordsOf(body), body.basis, current.basis ?? null)
       if (!basis.ok) return basis
-      return newVersion(now, actor, d, version, checked.canonical, checked.subject, resolved.to, resolved.cc, mark, { list: kept }, basis.value)
+      const made = newVersion(now, actor, d, version, checked.canonical, checked.subject, resolved.to, resolved.cc, mark, { list: kept }, basis.value)
+      if (!made.ok || moved.size === 0) return made
+      // Told to the AI that wrote: its words are older than the record.
+      const { draft } = made.value
+      return ok({ ...made.value, draft: { ...draft, attachments: (draft.attachments ?? []).map(a => (a.record && moved.has(a.sha256) ? { ...a, record: { ...a.record, now: moved.get(a.sha256)! } } : a)) } })
     },
 
     /**
      * A PDF attached (person or their AI): POST /outbound/:id/attachments { expectedVersion, name,
-     * contentBase64 } → a new version whose fixed content names the file (name, size, sha256).
+     * contentBase64, origin?, record?, replaces? } → a new version whose fixed content names the file (name, size, sha256).
      * The same bytes attached already change nothing — unless retention deleted them: then they
      * are kept again with a new version (so the idle clock starts over).
      */
@@ -1756,6 +1871,12 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (typeof body.expectedVersion !== 'number' || !Number.isInteger(body.expectedVersion)) return bad('expectedVersion: the version you read')
       const name = sanitizeAttachmentName(body.name)
       if (!name) return bad('ファイルの名前は「.pdf」で終わる名前にしてください（120 文字まで）。', 'ATTACHMENT_INVALID')
+      if (body.origin !== undefined && !isAttachmentOrigin(body.origin)) return bad('origin: private or unknown', 'ATTACHMENT_INVALID')
+      const origin = body.origin
+      if (body.replaces !== undefined && (typeof body.replaces !== 'string' || !SHA256_HEX_RE.test(body.replaces))) return bad('replaces: the sha256 of a file of this draft', 'ATTACHMENT_INVALID')
+      const replaces = body.replaces
+      const record = body.record === undefined ? null : attachmentRecordOf(body.record)
+      if (body.record !== undefined && !record) return bad('record: what `ask` on this route answered', 'ATTACHMENT_INVALID')
       const bytes = base64Bytes(body.contentBase64)
       if (!bytes) return bad('ファイルの中身を読めませんでした（10 MB までの PDF だけ付けられます）。', 'ATTACHMENT_INVALID')
       if (!looksLikePdf(bytes)) return bad('付けられるのは PDF のファイルだけです。', 'ATTACHMENT_INVALID')
@@ -1766,11 +1887,47 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const sha256 = deps.digestBytes(bytes)
       const store = (handle: ReturnType<CompanyDataSource['forCompany']>) => handle.outbound.putAttachment({ messageId: d.mail.messageId, sha256, name, size: bytes.byteLength, bytes, addedBy: member.userId, addedAt: deps.clock.now() })
       return changeFiles(member, actor, d, body.expectedVersion, list => {
-        if (list.some(a => a.sha256 === sha256)) {
-          return companyData.forCompany(member.companyId).outbound.attachment(d.mail.messageId, sha256)?.bytes ? null : { list: [...list], store }
+        const there = list.find(a => a.sha256 === sha256)
+        // In the place of another of its files, in the one new version: no version holds both, or neither.
+        if (replaces !== undefined && replaces !== sha256) {
+          const old = list.find(a => a.sha256 === replaces)
+          if (!old) return 'not-found'
+          // The same document made again: the mail's words were still written beside the earlier one.
+          const words = record && old.record && sameRecordDocument(old.record, record) ? old.record.words : record?.digest
+          const file = { name, size: bytes.byteLength, sha256, ...(origin ? { origin } : {}), ...(record && words ? { record: { ...record, words } } : {}) }
+          if (!there) return { list: list.map(a => (a.sha256 === replaces ? file : a)), store, swapped: true }
+          const said = carefulOrigin(there.origin, origin)
+          return { list: list.filter(a => a.sha256 !== replaces).map(a => (a === there && said ? { ...a, origin: said } : a)), store, swapped: true }
         }
-        return { list: [...list, { name, size: bytes.byteLength, sha256 }], store }
+        if (there) {
+          // The same bytes, now known to come from a private folder: a new version says so (never less careful than before).
+          const said = carefulOrigin(there.origin, origin)
+          const kept = companyData.forCompany(member.companyId).outbound.attachment(d.mail.messageId, sha256)?.bytes
+          // The same picture of another page: what it was made from is said anew, beside the same words.
+          const of = record && there.record && sameRecordDocument(there.record, record) && there.record.digest !== record.digest ? { record: { ...record, words: there.record.words } } : null
+          return kept && said === there.origin && !of ? null : { list: list.map(a => (a === there ? { ...a, ...(said ? { origin: said } : {}), ...of } : a)), store }
+        }
+        return { list: [...list, { name, size: bytes.byteLength, sha256, ...(origin ? { origin } : {}), ...(record ? { record: { ...record, words: record.digest } } : {}) }], store }
       })
+    },
+
+    /**
+     * A record's document asked for this draft (person or their AI): POST /outbound/:id/attachments { ask: { recordId,
+     * document?, plugin? } } → the page as the record is now. The app prints it and attaches the PDF with `record`.
+     */
+    async askDocument(member: Member, messageId: unknown, rawAsk: unknown): Promise<Outcome<{ draft: OutboundMailView; page: RecordDocument }>> {
+      const off = enabled(member.companyId)
+      if (off) return off
+      const d = ownDraft(member, messageId)
+      if (!d) return notFound()
+      if (d.state !== 'draft') return refuse('conflict', 'この下書きはもう直せません。', { code: 'NOT_DRAFT', state: d.state })
+      const { recordId, document, plugin } = isObj(rawAsk) ? rawAsk : {}
+      if (typeof recordId !== 'string' || !RECORD_ID_RE.test(recordId)) return bad('recordId: a record')
+      if ([document, plugin].some(v => v !== undefined && typeof v !== 'string')) return bad('document, plugin: names')
+      const page = await recordDocument(member, { recordId, document: document as string | undefined, plugin: plugin as string | undefined })
+      if (!page.ok) return page
+      const view = viewOf(member, d.mail, d.mail.messageId)
+      return view ? ok({ draft: view, page: page.value }) : notFound()
     },
 
     /** A file taken off (person or their AI): DELETE /outbound/:id/attachments/:sha256?expectedVersion=N → a new version without it. */
@@ -1829,7 +1986,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       return ok({ recipient: { ...row, firstTime: isExternalAddress(email, internalDomains(member.companyId, d.mail.fromEmail)) && !sent.has(emailDomain(email)) }, draft: view })
     },
 
-    /** 「確かめて送る」: POST /outbound/:id/send { hash }. A person's session only (no AI route exists). */
+    /** 「この内容で送る」: POST /outbound/:id/send { hash }. A person's session only (no AI route exists). */
     send: sendStep,
 
     /** Who hears a reply that left (the inbox: the company's own message in the thread). Bound once at wiring. */
@@ -1838,7 +1995,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     /** Who starts waiting for their answer to a new mail sent with 「返事を待つ」 (the inbox). Bound once at wiring. */
     onAwaitingReply(listen: (a: SentAwaitingReply) => void): void { awaitListeners.push(listen) },
 
-    /** After an unknown send: POST /outbound/:id/resolve { sent }. sent → `sent`; not sent → back to `draft` (sending again needs 確かめて送る again). */
+    /** After an unknown send: POST /outbound/:id/resolve { sent }. sent → `sent`; not sent → back to `draft` (sending again needs この内容で送る again). */
     resolve(member: Member, messageId: unknown, rawBody: unknown): Outcome<{ draft: OutboundMailView }> {
       const off = enabled(member.companyId)
       if (off) return off
@@ -1863,7 +2020,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
           }, resendNote(last?.resendReason))
         return r.ok ? ok({ draft: r.value.draft }) : r
       }
-      // Not sent: the 「返事を待つ」 of that try is chosen again at the next 確かめて送る.
+      // Not sent: the 「返事を待つ」 of that try is chosen again at the next この内容で送る.
       const moved = writer.transition(member.companyId, {
         recordId: d.mail.messageId, action: 'not_sent', expectedVersion: d.recordVersion, to: 'draft', actor,
         ...(typeof d.fields.reply_wait_until === 'string' ? { fields: { reply_wait_until: null } } : {}),

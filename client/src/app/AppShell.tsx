@@ -69,7 +69,8 @@ import { useSaveBeforeLeaving } from '../features/editor/hooks/useSaveBeforeLeav
 import { LeaveConfirmDialog } from '../features/editor/components/LeaveConfirmDialog'
 import { useAuthStore } from '../stores/authStore'
 import { useMinutesSlots } from '../features/minutes/hooks/useMinutesSlots'
-import { renderMeetingBundleChooser, renderMeetingPanel } from './meetingCard'
+import { renderMeetingPanel } from './meetingCard'
+import { MeetingQuestion } from './MeetingQuestion'
 import type { AiTurnItemsView } from '../../shared/ai-turns'
 import { DETACH_FAILED, detachOutcome } from '../../shared/consultation-links'
 import { useNotices, useOpenTasksRequest } from '../features/notifications/hooks/useNotices'
@@ -100,7 +101,7 @@ import { renderRecordSource, type RenderContactReply } from './recordSource'
 import { aiTurnQueue } from '../../shared/ai-turn-steps/registry'
 import { askPlaceOf, bundlePlacesOf, companyPathOf, departmentBundleKind, tagCounts, taskTabShown } from '../features/tasks/model'
 import { LinkToTaskDialog } from '../features/tasks/components/LinkToTaskDialog'
-import { linkFileToTask, linkMeetingBundle, makeExistingBundlePrivate } from '../features/tasks/api'
+import { linkFileToTask, makeExistingBundlePrivate } from '../features/tasks/api'
 import { TaskCard } from '../features/tasks/components/TaskCard'
 import { PreparedMailCard } from '../features/chat/components/PreparedMailCard'
 import { ContactReply } from '../features/chat/components/ContactReply'
@@ -486,7 +487,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   // 「ブラウザ操作」's cards on this PC that wait for the member's press now (automation redesign 12-23 §3-2): rows in 受け箱
   // and a line above each business plugin's screen, so a card made in a consultation behind the screen is not missed.
   const waitingBrowserCards = useWaitingBrowserCards(currentCompany?.id)
-  const plugins = pluginSlots({ companyId: currentCompany?.id, rootPath, plugins: pluginScreens, taskItems: taskList.data?.items ?? [], onFileAction: setFileAction, at: pluginAt, ...pluginPreview,
+  const plugins = pluginSlots({ companyId: currentCompany?.id, rootPath, todayFolder: today.folderNow, plugins: pluginScreens, taskItems: taskList.data?.items ?? [], onFileAction: setFileAction, at: pluginAt, ...pluginPreview,
     // Always an element (the strip draws nothing when none waits): the plugin's frame is never mounted again for it.
     above: () => <BrowserWaitingStrip cards={waitingBrowserCards} onOpen={id => { void runCommand('card.open', { kind: 'browser', id }).catch(() => {}) }} /> })
   // Handed once: when the member leaves that tab, the record is let go (its frame stays as the member left it; pressing
@@ -532,8 +533,14 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   const next = usePreparedNext({ companyId: currentCompany?.id, notices, middle: activeFilePath, openRecord: id => openTab(recordTabKey(id)) })
   // Meetings and received minutes (features/minutes): its banners, buttons and title bar rows.
   const meetings = useMinutesSlots({ companyId: currentCompany?.id, features, taskItems: taskList.data?.items ?? [], reloadTasks: taskList.reload, aiTurnItems,
-    tasksShown, bundleWord, linkBundle: linkMeetingBundle, onLinked: next.show, openRecord: id => openTab(recordTabKey(id)), recordsOn: taskList.data?.available !== false, showMeetingTable: () => showRecordsTable('meeting'),
+    tasksShown, bundleWord, openRecord: id => openTab(recordTabKey(id)), recordsOn: taskList.data?.available !== false, showMeetingTable: () => showRecordsTable('meeting'),
     shown: shows('meetings') })
+  // 「『…』の会議ですか？」 where the member looks first: the meeting's row in 受け箱, the top of 「議事録を確認する」.
+  // Answered on a row, what was prepared for the meeting is brought on screen; 「議事録を確認する」 is being read and stays.
+  const meetingQuestion = (meetingId: string, then?: (meetingId: string) => void) => currentCompany
+    ? <MeetingQuestion key={meetingId} companyId={currentCompany.id} meetingId={meetingId} word={bundleWord} onAnswered={title => { meetings.questionAnswered(meetingId, title); if (title !== null) then?.(meetingId) }} />
+    : null
+  const rowQuestion = (meetingId: string) => meetingQuestion(meetingId, next.show)
   // What the chat's runner starts by itself: every waiting kind that has a step (ai-turn-steps/registry.ts).
   const aiTurns = useMemo(
     () => aiTurnQueue({ minutes: meetings.aiTurnMinutes, tasks: taskList.data?.items ?? [], plugins: pluginTurns, jobs: jobTurns, outsideWorks: outsideWorkTurns, asked: meetings.askedMeetings }),
@@ -573,7 +580,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     if (recordId.startsWith('task-')) {
       // Keyed by id only: a new version (the AI linked a file, a press in the list) updates it in place.
       // 「続きをする」 sits above a やること an automatic step run handed over (plugin-steps.md).
-      return <div key={recordId}><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><TaskCard knownVersion={taskList.data?.items.find(i => i.id === recordId)?.version} onLoaded={look => noteRecordLook(recordId, look)} companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} renderPrepared={renderPrepared} renderSource={record => renderRecordSource(currentCompany.id, record)} renderSections={plugins.renderSections} shareFolders={shareFolders} onConsult={consultAbout} onNudge={draftNudge} onEnded={ended} consultations={recordConsultations.get(recordId)} tagsInUse={tagCounts(taskList.data?.items ?? []).map(t => t.tag)} onChanged={taskList.reload} bundleKind={deptBundleKind} bundleFolder={homeFolder} bundlePlaces={bundlePlaces} createTodayFile={createTodayFile} notDownloadedFolderOf={notDownloadedFolderOf} sharedFolder={sharedFolder}
+      return <div key={recordId}><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><TaskCard knownVersion={taskList.data?.items.find(i => i.id === recordId)?.version} onLoaded={look => noteRecordLook(recordId, look)} companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} renderPrepared={renderPrepared} renderSource={record => renderRecordSource(currentCompany.id, record)} renderSections={plugins.renderSections} shareFolders={shareFolders} onConsult={consultAbout} onNudge={draftNudge} onEnded={ended} consultations={recordConsultations.get(recordId)} tagsInUse={tagCounts(taskList.data?.items ?? []).map(t => t.tag)} onChanged={taskList.reload} bundleKind={deptBundleKind} bundleFolder={homeFolder} bundlePlaces={bundlePlaces} createTodayFile={createTodayFile} notDownloadedFolderOf={notDownloadedFolderOf} sharedFolder={sharedFolder} renderMeetingQuestion={meetingQuestion}
         // A やること a scheduled job made (its id is the occurrence's, jobs.md "The set watch (schema 5)" "The app (PR6)").
         {...(OCCURRENCE_TASK_ID_RE.test(recordId) ? {
           meetingBesideTitle: true,
@@ -588,7 +595,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     }
     // A business plugin's `start: person` steps at the record's state (plugin-steps.md) sit above its card.
     // A まとまり chosen from the list or the title bar: a meeting's open card reads again (its key).
-    const readOnly = <div key={meetings.cardKey(recordId)}><PersonStepButtons companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><StepDeliverables companyId={currentCompany.id} recordId={recordId} renderPrepared={renderPrepared} renderFile={f => <FileLinkRow rootPath={rootPath} path={f.path} broken={f.broken} />} /><RecordCard companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} shareFolders={shareFolders} renderSections={plugins.renderSections} renderSource={record => renderRecordSource(currentCompany.id, record, renderContactReply)} renderApproval={id => approvalCard(id, '')} consultations={recordConsultations.get(recordId)} onConsult={consultAbout} onEnded={ended} notDownloadedFolderOf={notDownloadedFolderOf}
+    const readOnly = <div key={meetings.cardKey(recordId)}><PersonStepButtons companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><StepDeliverables companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} renderPrepared={renderPrepared} renderFile={f => <FileLinkRow rootPath={rootPath} path={f.path} broken={f.broken} />} /><RecordCard companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} shareFolders={shareFolders} renderSections={plugins.renderSections} renderSource={record => renderRecordSource(currentCompany.id, record, renderContactReply)} renderApproval={id => approvalCard(id, '')} consultations={recordConsultations.get(recordId)} onConsult={consultAbout} onEnded={ended} notDownloadedFolderOf={notDownloadedFolderOf}
       // A 案件's やること worked through beside it: its own card, and finishing it there closes its automatic consultations too.
       renderPeek={(taskId, peekEnded) => recordCard(taskId, (id, undo) => {
         peekEnded(id, undo)
@@ -783,12 +790,12 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
           onOpen={tasksWork.show}
           onConsult={consultAbout}
           onCompleted={recordEnded}
-          onMeetingLinked={meetings.linked}
           askPlace={askPlaceOf(workPlaces.request)}
           showCalendar={meetings.calendarShown}
           meetingActions={meetings.taskListActions}
           onShowTable={() => showRecordsTable('task')}
           newInbox={decide.taskList}
+          renderMeetingQuestion={rowQuestion}
         />
         </div>
         </div>
@@ -829,7 +836,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     // From a department not downloaded here (its prompt hides the middle and the list), 全社 shows what was opened.
     companyId: currentCompany?.id, notices, features,
     // The meetings (the banner on やること before 2026-11-26) are its rows, each with the minutes feature's buttons.
-    meetings: meetings.inboxMeetings, onMeetingSeen: meetings.inboxMeetingSeen, meetingNote: meetings.meetingSuggestion, newsSince: inboxNewsSince,
+    meetings: meetings.inboxMeetings, onMeetingSeen: meetings.inboxMeetingSeen, meetingNote: meetings.meetingSuggestion, meetingQuestion: rowQuestion, newsSince: inboxNewsSince,
     onOpenRecord: openRecordFromInbox,
     onOpenPluginScreen: openPluginScreen,
     onOpenTasks: openTasks,
@@ -1020,11 +1027,6 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     openTabs,
     renderChat: chatPane,
     dialogs: <>
-      {meetings.choosingBundle && currentCompany && renderMeetingBundleChooser(currentCompany.id, meetings.choosingBundle, {
-        word: bundleWord,
-        onChosen: linkedId => { taskList.reload(); if (linkedId) meetings.linked(linkedId); else meetings.bundleChosen() },
-        onClose: meetings.closeBundleChooser,
-      })}
       {linkingFile && currentCompany && (
         <LinkToTaskDialog
           key={linkingFile}

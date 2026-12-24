@@ -68,7 +68,7 @@ export function GoogleSection({ companyId, nameOf }: { companyId: string; nameOf
         </CardTitle>
         <CardDescription>
           メンバーが「Google で許可」をすると、ACB がその人の予定と Meet の議事録を読めるようになり、
-          本人が「確かめて送る」を押したときだけ、その人の Gmail からメールを送れます。本人が「受信を読む」も許可すると、届いたメールを
+          本人が「この内容で送る」を押したときだけ、その人の Gmail からメールを送れます。本人が「受信を読む」も許可すると、届いたメールを
           ACB がその場で読めるようになります（メールの中身は ACB に残しません）。何を読むか・送るかは、メンバーごとに本人が許可し、本人がいつでもオフにできます。
         </CardDescription>
       </CardHeader>

@@ -19,9 +19,13 @@ import { useCompany } from '@/lib/company-context'
 import { formatDateTime } from '@/lib/format'
 import {
   IMPORT_STATUS_TEXT,
+  UNATTENDED_LABELS,
   WRITE_CHOICE_LABELS,
   autoUnavailable,
   changeMappingField,
+  changeUnattended,
+  unattendedOf,
+  type UnattendedChoice,
   closingNote,
   describeReason,
   mappingRows,
@@ -69,6 +73,7 @@ export function MappingEditor({ pluginId, system, detail, busy, nameOf, onSave, 
     setDraft(saved)
   }
   const table = mappingRows(draft, detail.policies)
+  const unattendedNow = unattendedOf(draft)
   const dirty = draft !== saved
 
   const askOutside = async () => {
@@ -142,6 +147,24 @@ export function MappingEditor({ pluginId, system, detail, busy, nameOf, onSave, 
                 ))}
               </tbody>
             </table>
+            <fieldset className="mt-3 space-y-1">
+              <legend className="text-body font-medium">AI がひとりで動くとき（人がいない回）</legend>
+              {(Object.keys(UNATTENDED_LABELS) as UnattendedChoice[]).map((c) => (
+                <label key={c} className="flex items-center gap-2 text-body">
+                  <input type="radio" name={`unattended-${pluginId}`} checked={unattendedNow === c}
+                    onChange={() => setDraft((t) => changeUnattended(t, c))} />
+                  {UNATTENDED_LABELS[c]}
+                </label>
+              ))}
+              {typeof unattendedNow === 'object' && (
+                <label className="flex items-center gap-2 text-body">
+                  <input type="radio" name={`unattended-${pluginId}`} checked readOnly />
+                  {`選んだ欄だけ、人がいなくても書き戻す：${unattendedNow.listed.join('・') || 'なし'}（欄を変えるのは「文字で直す」から）`}
+                </label>
+              )}
+              <p className="text-small text-muted-foreground">「承認してから書き戻す」の欄は、どれを選んでも承認のお願いになります。</p>
+              <p className="text-small text-muted-foreground">保存すると、この業務でまだ承認されていないお願いは使えなくなり、お願いし直しになります。</p>
+            </fieldset>
             <p className="mt-2 text-small text-muted-foreground">
               「自動で書き戻す」にした欄は、保存するときに「その欄の変更をきっかけに動く {system} のワークフローがないか」の確認をお願いします。
               表で保存すると、文字の中のコメント（# の行）は残りません。

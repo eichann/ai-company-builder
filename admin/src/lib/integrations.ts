@@ -185,7 +185,7 @@ export interface MappingRow {
 
 type YamlMap = { [key: string]: YamlValue }
 
-/** The mapping's sections that are objects (everything but `people`, `policy`, `approval_by`, `closing_stages`). */
+/** The mapping's sections that are objects (everything but `people`, `policy`, `approval_by`, `closing_stages`, `unattended`). */
 const objectNames = (doc: YamlMap) => Object.keys(doc).filter(k => !MAPPING_SECTIONS.includes(k) && isYamlMap(doc[k]))
 
 function choiceOf(field: string, write: boolean, policy: YamlMap, policies: PluginFieldPolicyView[]): WriteChoice {
@@ -288,6 +288,34 @@ function block(v: YamlMap, indent: number, depth: number): string[] {
 /** A mapping value as YAML: sections in block form, each field's rule on one line. */
 export function mappingToYaml(doc: YamlMap): string {
   return `${block(doc, 0, 0).join('\n')}\n`
+}
+
+/**
+ * What an AI run with nobody there may write outside (the mapping's `unattended`, design 「確かめて1回押す」 §6):
+ * `prepare` (the default: it prepares, a person's one press writes) or `auto-fields` (the automatic fields are written
+ * by it too), or `listed` (only the fields the mapping lists; written as text). Read as written; the server decides with the same section (shared/core/plugin-mapping.ts).
+ */
+export type UnattendedChoice = 'prepare' | 'auto-fields'
+export const UNATTENDED_LABELS: Record<UnattendedChoice, string> = {
+  prepare: '準備までにする（人が確かめて1回押すと書き戻します）',
+  'auto-fields': '「自動で書き戻す」の欄は、人がいなくても書き戻す',
+}
+
+export function unattendedOf(text: string): UnattendedChoice | { listed: string[] } {
+  const parsed = parseYamlLite(text)
+  const said = parsed.ok && isYamlMap(parsed.value) ? parsed.value.unattended : undefined
+  if (Array.isArray(said)) return { listed: said.map(String) }
+  return said === 'auto_fields' ? 'auto-fields' : 'prepare'
+}
+
+/** The mapping text with the unattended choice set (the default, `prepare`, is left unwritten). Comments are not kept. */
+export function changeUnattended(text: string, choice: UnattendedChoice): string {
+  const parsed = parseYamlLite(text)
+  if (!parsed.ok || !isYamlMap(parsed.value)) return text
+  const doc = structuredClone(parsed.value) as YamlMap
+  if (choice === 'auto-fields') doc.unattended = 'auto_fields'
+  else delete doc.unattended
+  return mappingToYaml(doc)
 }
 
 /** A row whose 「自動で書き戻す」 is not offered: a closing field (stage) while the mapping names no closing stages. */

@@ -30,6 +30,7 @@ import { enableSampleSales, PLUGIN_FIXTURES, putSampleHub } from '../helpers/plu
 import { parseTypeFile } from '../../../shared/core/record-types'
 import { withRecordText } from '../helpers/record-text'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { SIMILAR_MAX } from '../../../shared/types/approvals'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -798,6 +799,22 @@ describe('creates (milestone 4): log_meeting on a deal', () => {
     expect(meetingPosts()).toBe(n)
   })
 
+  it('a meeting asked for, then the deal moves on (a step ends, the outside changed): the approved meeting is still sent — judged by its content and its deal, not the deal\'s version', async () => {
+    const member = { companyId: CO, userId: 'op-member', role: 'member' }
+    const id = recordOf('1000000001')
+    const prepared = await services.pluginOperations.prepareApproval(member, { kind: 'ai', source: 'claude-code', conversationId: 'conv-op' }, 'sample-sales', id, 'log_meeting', meeting('動いたあとで送る'))
+    expect(prepared.ok, JSON.stringify(prepared)).toBe(true)
+    const version = versionOf(id)
+    fake.changeDealOutside('1000000001', { hs_next_step: '先に進んだ' })
+    expect((await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})).status).toBe(200)
+    expect(versionOf(id)).toBeGreaterThan(version)
+    const n = meetingPosts()
+    const done = await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'ai', conversationId: 'conv-op', source: 'claude-code' }, prepared.value.payload, '中身を確かめた')
+    expect(done, JSON.stringify(done)).toMatchObject({ ok: true, value: { kind: 'create', state: 'applied' } })
+    expect(meetingPosts()).toBe(n + 1)
+    expect(fake.meeting(fake.withOperationId(done.value.id)[0].id)).toMatchObject({ dealIds: ['1000000001'], properties: { hs_meeting_title: '動いたあとで送る' } })
+  })
+
   it('auto needs the acknowledgement: refused on save, and a mapping that has none stops the plugin', async () => {
     const save = await services.plugins.saveMapping(owner, 'sample-sales', { text: autoMeetings, acknowledgeAuto: ACK })
     expect(save).toMatchObject({ ok: false, body: { code: 'AUTO_NEEDS_ACKNOWLEDGEMENT', fields: ['log_meeting'] } })
@@ -1017,6 +1034,33 @@ describe('creates (milestone 4): create_deal only through an approval', () => {
       spy.mockRestore()
     }
     expect(dealPosts()).toBe(n)
+  })
+
+  it('opened by a person: shown at once, read again outside without waiting; the AI waits for the read and is told when it was', async () => {
+    const id = recordOf('1000000010')
+    const stale = () => db.prepare('UPDATE plugin_external_links SET seen_at = ? WHERE company_id = ? AND record_id = ?').run('2026-01-01T00:00:00.000Z', CO, id)
+    const amount = () => JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).fields).amount
+    stale()
+    fake.changeDealOutside('1000000010', { amount: '4440000' })
+    const release = fake.faults.holdRequests()
+    let opened
+    try {
+      opened = await call({ user: 'op-member', method: 'GET', path: `/api/companies/${CO}/records/item/${id}` })
+    } finally {
+      release()
+    }
+    expect(opened.status).toBe(200)
+    for (let i = 0; i < 50 && amount() !== 4440000; i++) await new Promise(r => setTimeout(r, 20))
+    expect(amount()).toBe(4440000)
+    // The AI, on another deal (this one was just read: fresh for both).
+    const other = recordOf('1000000007')
+    db.prepare('UPDATE plugin_external_links SET seen_at = ? WHERE company_id = ? AND record_id = ?').run('2026-01-01T00:00:00.000Z', CO, other)
+    fake.changeDealOutside('1000000007', { amount: '5550000' })
+    const read = await call({ token: await tokenFor('op-member'), method: 'GET', path: `/api/records-ai/item/${other}` })
+    expect(read.status).toBe(200)
+    // Answered after the read: the record already holds it.
+    expect(JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, other) as Json).fields).amount).toBe(5550000)
+    expect(Date.now() - Date.parse(read.body.data.outsideReadAt)).toBeLessThan(60_000)
   })
 
   it('similar deals: only records already imported that the member may read', async () => {
@@ -1720,6 +1764,119 @@ describe('access taken away while the outside system answers (second authorizati
       arrival.on = null
       spy.mockRestore()
       db.prepare('UPDATE plugin_installs SET connection_id = ? WHERE company_id = ? AND plugin_id = ?').run(connector.connection_id, CO, connector.plugin_id)
+    }
+  })
+
+  /** A deal someone made in the outside system only (ACB does not have it yet): its id. */
+  const dealMadeOutside = async (dealname: string, pipeline = 'default') => {
+    const res = await fake.app.request('https://api.hubapi.com/crm/v3/objects/deals', {
+      method: 'POST', headers: { authorization: `Bearer ${KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ properties: { dealname, pipeline, dealstage: 'appointmentscheduled' } }),
+    })
+    expect(res.status).toBe(201)
+    return (await res.json() as Json).id as string
+  }
+  const linked = (externalId: string) => db.prepare("SELECT record_id FROM plugin_external_links WHERE company_id = ? AND object = 'deal' AND external_id = ?").get(CO, externalId) as Json
+
+  it('similar deals: one made only in the outside system is brought in first and shown, so it is not made twice', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    const outsideId = await dealMadeOutside('ゼミ研修 北の架空大学')
+    expect(linked(outsideId)).toBeUndefined()
+    const r = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'ゼミ研修（北の架空大学）', meetingId: null })
+    expect(r.ok).toBe(true)
+    const id = linked(outsideId)?.record_id
+    expect(id).toBeTruthy()
+    expect(r.value.items).toContainEqual(expect.objectContaining({ recordId: id, title: 'ゼミ研修 北の架空大学', matchedBy: 'outside' }))
+    // Asked again: it is the record already here (nothing is made twice).
+    const again = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'ゼミ研修（北の架空大学）', meetingId: null })
+    expect(again.value.items.filter((x: Json) => x.recordId === id)).toHaveLength(1)
+    expect(db.prepare("SELECT COUNT(*) AS n FROM plugin_external_links WHERE company_id = ? AND object = 'deal' AND external_id = ?").get(CO, outsideId)).toEqual({ n: 1 })
+  })
+
+  it('similar deals: taken away while the outside deal is read, nothing of it is brought in or shown', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    const outsideId = await dealMadeOutside('ゼミ研修 南の架空大学')
+    try {
+      arrival.on = (method, path) => { if (method === 'GET' && path.endsWith(`/deals/${outsideId}`)) { arrival.on = null; takeAway() } }
+      const r = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'ゼミ研修（南の架空大学）', meetingId: null })
+      expect(linked(outsideId)).toBeUndefined()
+      expect(JSON.stringify(r)).not.toContain('南の架空大学')
+    } finally {
+      arrival.on = null
+      giveBack()
+    }
+  })
+
+  it('similar deals: an outside match that cannot be read now is not said to be checked', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    const outsideId = await dealMadeOutside('ゼミ研修 中央の架空大学')
+    try {
+      arrival.on = (method, path) => { if (method === 'GET' && path.endsWith(`/deals/${outsideId}`)) { arrival.on = null; fake.faults.failNext(1, 403) } }
+      const r = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'ゼミ研修（中央の架空大学）', meetingId: null })
+      expect(r.ok).toBe(true)
+      expect(linked(outsideId)).toBeUndefined()
+      expect(r.value.outside).toBe('unavailable')
+    } finally {
+      arrival.on = null
+      fake.faults.reset()
+    }
+  })
+
+  it('similar deals: one brought in comes without its links (their records are not written for the person), and costs one read', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    const res = await fake.app.request('https://api.hubapi.com/crm/v3/objects/deals', {
+      method: 'POST', headers: { authorization: `Bearer ${KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ properties: { dealname: 'ゼミ研修 港の架空大学', pipeline: 'default', dealstage: 'appointmentscheduled' }, associations: [{ to: { id: '2000000003' }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 5 }] }] }),
+    })
+    expect(res.status).toBe(201)
+    const outsideId = (await res.json() as Json).id as string
+    const asIs = await fake.app.request(`https://api.hubapi.com/crm/v3/objects/deals/${outsideId}?associations=companies`, { headers: { authorization: `Bearer ${KEY}` } })
+    expect((await asIs.json() as Json).associations.companies.results).toHaveLength(1)
+    const companyGets = () => fake.requests.filter(q => q.method === 'GET' && q.path.includes('/companies/')).length
+    const dealGetsNow = () => fake.requests.filter(q => q.method === 'GET' && q.path.endsWith(`/deals/${outsideId}`)).length
+    const before = companyGets()
+    const dealsBefore = dealGetsNow()
+    const r = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'ゼミ研修（港の架空大学）', meetingId: null })
+    const id = linked(outsideId)?.record_id
+    expect(r.value.items.map((x: Json) => x.recordId)).toContain(id)
+    expect(companyGets()).toBe(before)
+    expect(db.prepare('SELECT COUNT(*) AS n FROM record_links WHERE company_id = ? AND source_id = ?').get(CO, id)).toEqual({ n: 0 })
+    expect(dealGetsNow() - dealsBefore).toBe(1)
+  })
+
+  it('similar deals: an outside match whose read answers another deal is not brought in as that one', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    const outsideId = await dealMadeOutside('ゼミ研修 丘の架空大学')
+    const other = recordOf('1000000001')
+    const otherVersion = versionOf(other)
+    fake.faults.answerGetWithOther('deals', outsideId, '1000000001')
+    const r = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'ゼミ研修（丘の架空大学）', meetingId: null })
+    expect(r.ok).toBe(true)
+    expect(linked(outsideId)).toBeUndefined()
+    expect(versionOf(other)).toBe(otherVersion)
+    expect(r.value.outside).toBe('unavailable')
+  })
+
+  it('similar deals: at most as many outside deals are brought in as can be shown', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    const ids: string[] = []
+    for (let i = 1; i <= SIMILAR_MAX + 2; i++) ids.push(await dealMadeOutside(`ゼミ合宿 西の架空大学 第${i}回`))
+    const r = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'ゼミ合宿（西の架空大学）', meetingId: null })
+    expect(r.ok).toBe(true)
+    expect(ids.filter(id => linked(id))).toHaveLength(SIMILAR_MAX)
+    expect(ids.reduce((n, id) => n + fake.requests.filter(q => q.method === 'GET' && q.path.endsWith(`/deals/${id}`)).length, 0)).toBe(SIMILAR_MAX)
+  })
+
+  it('similar deals: one in a pipeline the import does not take is not brought in', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    const outsideId = await dealMadeOutside('ゼミ研修 東の架空大学')
+    expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING.replace('pipelines: [default]', 'pipelines: [presales]'), acknowledgeAuto: ACK })).ok).toBe(true)
+    try {
+      const r = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'ゼミ研修（東の架空大学）', meetingId: null })
+      expect(r.ok).toBe(true)
+      expect(linked(outsideId)).toBeUndefined()
+    } finally {
+      expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true)
     }
   })
 

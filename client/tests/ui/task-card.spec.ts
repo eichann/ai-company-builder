@@ -7,6 +7,7 @@
 // only on a task linking the 来た連絡 it came from; 返事待ちにする is in 「…」 without チームの進め方; the 「…」 of
 // 2026-11-03 (アーカイブ and ［戻す］, 「終わったら」 as one item, 「自分が担当する」 on top, 要らない only on a proposal).
 import { test, expect } from '@playwright/test'
+import { NOT_FOUND_ON_THIS_PC } from '../../shared/thing-words'
 import { expectNoPageErrors, openPreview } from './helpers'
 
 test('prepared things on top; completing on whose OK; 受けられない needs a reason; 延ばす; an unknown result settled', async ({ page }) => {
@@ -1016,6 +1017,19 @@ test('［＋ 新しいファイル］ only on an owner-only task: named, made in
   expectNoPageErrors(state)
 })
 
+test('a .personal file looked for and not on this PC says so in the words of every card; nothing is said before the look', async ({ page }) => {
+  const state = await openPreview(page, 'task-card', { pc: 'away' })
+  const links = page.getByTestId('task-card').getByRole('complementary', { name: 'つながっているもの' })
+  await expect(links.getByText(NOT_FOUND_ON_THIS_PC)).toBeVisible()
+  await expect(links).not.toContainText('つながりが切れています')
+  if (shots) await links.screenshot({ path: `${shots}/task-card-file-away.png` })
+  await openPreview(page, 'task-card', { pc: 'looking' })
+  await expect(links).toContainText('打ち合わせメモ.md')
+  await expect(links).not.toContainText(NOT_FOUND_ON_THIS_PC)
+  await expect(links).not.toContainText('あなたの Mac だけにあるファイル')
+  expectNoPageErrors(state)
+})
+
 test('a task shown to a department keeps only ［ファイル・フォルダをつなぐ］', async ({ page }) => {
   const state = await openPreview(page, 'task-card', { shared: '1' })
   const links = page.getByTestId('task-card').getByRole('complementary', { name: 'つながっているもの' })
@@ -1250,5 +1264,17 @@ test('linked Drive files say what ACB could not read: 「中身を確かめ直�
   await page.getByRole('button', { name: '「見積書.docx」の操作' }).click()
   await expect(page.getByRole('menuitem', { name: /つながりを外す/ })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: /中身を確かめ直す/ })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('「議事録を確認する」 asks which 案件 its meeting belongs to above the proposals, and one ［はい］ links it', async ({ page }) => {
+  const state = await openPreview(page, 'task-card', { task: 'review', ask: '1' })
+  const field = page.getByRole('group', { name: '『A社 研修導入』の会議ですか？' })
+  await expect(field).toContainText('が営業部のみんなに見えます。')
+  const above = (await field.boundingBox())!.y
+  expect(above).toBeLessThan((await page.getByRole('region', { name: 'AI のやることの案' }).boundingBox())!.y)
+  await field.getByRole('button', { name: 'はい' }).click()
+  await expect(page.locator('#acted')).toContainText('meeting meeting-0000mm=deal-0000aa')
+  await expect(page.getByText('「A社 研修導入」につなぎました')).toBeVisible()
   expectNoPageErrors(state)
 })

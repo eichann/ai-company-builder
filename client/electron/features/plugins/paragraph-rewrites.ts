@@ -27,7 +27,7 @@ export interface ParagraphRewritesDeps {
   /** The files a plugin's step made for the record, for the signed-in member now (their session); null: not read. */
   madeFiles: (companyId: string, recordId: string) => Promise<string[] | null>
   /** This company's folder on this PC, or null. */
-  rootOf: (companyId: string) => string | null
+  rootOf: (companyId: string) => Promise<string | null>
   paths: PathGuard
   /** The signed-in member (a card is pressed only by the member it was made for); null: none. */
   memberId: () => string | null
@@ -158,10 +158,11 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
 
   /** One press on a card: the card's own state and its file held for its length. */
   async function press(companyId: string, id: string, from: Held['state'], run: (h: Held, root: string) => Promise<ParagraphRewriteOutcome>): Promise<ParagraphRewriteOutcome> {
+    // Read first: nothing waits between the look at the card's state and holding it.
+    const root = await deps.rootOf(companyId)
     const h = held.get(id)
     if (!h || h.companyId !== companyId || h.memberId !== deps.memberId()) return { kind: 'gone' }
     if (h.state !== from) return h.state === 'busy' ? { kind: 'already' } : { kind: from === 'proposed' ? 'already' : 'gone' }
-    const root = deps.rootOf(companyId)
     if (!root) return { kind: 'gone' }
     const key = `${root}\0${h.path}`
     if (busyFiles.has(key)) return { kind: 'already' }
@@ -192,7 +193,7 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
       if (!files) return null
       if (rel === undefined) return { files }
       if (!files.includes(rel)) return null
-      const root = deps.rootOf(companyId)
+      const root = await deps.rootOf(companyId)
       const doc = root ? await readPersonalDocument(root, rel) : null
       if (!doc) return null
       return { path: rel, version: documentVersion(doc.text), paragraphs: paragraphSpans(doc.text.replace(/\r\n?/g, '\n')).map(({ id, text }) => ({ id, text })) }
@@ -205,7 +206,7 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
       const memberId = deps.memberId()
       if (!memberId) return { ok: false, code: 'NOT_MADE' }
       if (!(await listed(companyId, input.recordId, input.path))) return { ok: false, code: 'NOT_MADE' }
-      const root = deps.rootOf(companyId)
+      const root = await deps.rootOf(companyId)
       const doc = root ? await readPersonalDocument(root, input.path) : null
       if (!doc) return { ok: false, code: 'NOT_READ' }
       if (documentVersion(doc.text) !== input.version) return { ok: false, code: 'CHANGED' }

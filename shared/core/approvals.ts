@@ -107,6 +107,12 @@ export interface PluginApprovalPayload {
   create: { title: string; properties: Record<string, string> } | null
   /** Where the request came from (a meeting record and the quoted sentence of its minutes), for the card; not authority. */
   basis: { meetingId: string | null; quote: string | null }
+  /**
+   * The `ok_by` rules the write needed when asked (the approver's press gives their OK): name, who says it, and the rule
+   * as written (`ruleHash`). Any other set needed at the press or right before the send makes the request stale.
+   * Absent on a request made before it was recorded (and where the record has no ACB type): nothing is compared.
+   */
+  rules?: Array<{ rule: string; by: string; hash: string }>
 }
 
 /**
@@ -241,3 +247,16 @@ export const SKILL_PLACED_ACTION = 'skill_placed'
 export function approvalPayloadCanonical(p: ApprovalPayload): string {
   return canonicalJson(p)
 }
+
+/**
+ * Whether a person's reason is the request's draft left as it was (spacing aside). Such words are the draft's still, not
+ * the person's own: they follow the draft's rule wherever they are kept.
+ */
+export function isDraftReason(reason: unknown, draft: unknown): boolean {
+  if (typeof reason !== 'string' || typeof draft !== 'string') return false
+  const plain = (s: string) => s.normalize('NFC').replace(/\s+/g, ' ').trim()
+  return plain(draft) !== '' && plain(reason) === plain(draft)
+}
+
+/** The first app whose approval card shows the reasons an OK (`ok_by`) is asked for (`okRequest`, `glance`): only its press gives one. */
+export const OK_REASONS_APP_VERSION = '0.9.0'

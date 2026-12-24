@@ -45,12 +45,13 @@ import { isWhoSubjectType, type WhoSubject, type WhoSubjectType } from './who-su
 import { isValidSkillName } from './names'
 import {
   PLUGIN_STEP_STARTS, PLUGIN_VERSION_RE, ROLE_WHO_PREFIX,
-  type FlowPart, type PluginRoleDeclaration, type PluginStatePoint, type PluginStep, type PluginStepStart, type PluginUi, type PluginUpgrade,
+  type FlowPart, type PluginRoleDeclaration, type PluginStatePoint, type PluginStep, type PluginStepSend, type PluginStepStart, type PluginUi, type PluginUpgrade,
 } from './plugin-declaration'
 import { isStr, strList, unknownKeys } from './plugin-declaration-rules'
 import { PLUGIN_FILE_KINDS } from './plugin-file-kinds'
 import { parseCompute } from './plugin-compute-declaration'
 import { parseSheets } from './plugin-sheets-declaration'
+import { parseDocuments } from './plugin-documents-declaration'
 import { parseHands } from './plugin-hands-declaration'
 import { parseSettings } from './plugin-settings'
 import { interfaceNameProblem, isInterfaceName, ONTOLOGY_NAME_RE } from './record-types'
@@ -58,7 +59,7 @@ import { parseTimeTrigger, STEP_EVENT_MISSED_DEFAULT, STEP_TIME_MISSED_DEFAULT, 
 import { isYamlMap, type YamlValue } from './yaml-lite'
 
 /** Top-level keys only a contract-2 business plugin may write. */
-export const FLOW_KEYS: readonly string[] = ['roles', 'settings', 'steps', 'ui', 'upgrade', 'hands', 'compute', 'sheets']
+export const FLOW_KEYS: readonly string[] = ['roles', 'settings', 'steps', 'ui', 'upgrade', 'hands', 'compute', 'sheets', 'documents']
 
 /**
  * What a step may be given (design 節目5 §4-2, 統合版 §5-4: the step's ACB
@@ -233,6 +234,77 @@ function parseBrowserSkills(where: string, v: YamlValue | undefined, byPerson: b
   return list
 }
 
+/** Most slots one step's `sends:` may have (a press sends a handful; more is a sign it is several pieces of work). */
+export const MAX_STEP_SENDS = 10
+
+/**
+ * A step's `sends:` (design 「確かめて1回押す」 C): its slots in the order they are sent. A slot name once; at most one
+ * slot per kind (and operation), so each thing the run made fills one slot without a guess; `rests_on` names earlier
+ * slots only. The tools that make each kind must be the step's (`outbound_draft`, `approvals`). That an operation is
+ * the plugin's and writes is checked with the operations (`stepSendsProblems`).
+ */
+function parseSends(where: string, v: YamlValue | undefined, tools: readonly string[], err: (m: string) => void): PluginStepSend[] | undefined {
+  if (v === undefined) return undefined
+  const shape = `${where}の sends は、送る順の並びです（例：- { slot: thanks, kind: mail } - { slot: amount, kind: operation, operation: update_deal }）`
+  if (!Array.isArray(v) || v.length === 0) { err(shape); return undefined }
+  if (v.length > MAX_STEP_SENDS) err(`${where}の sends は ${MAX_STEP_SENDS} 個までです`)
+  const out: PluginStepSend[] = []
+  const kinds = new Set<string>()
+  for (const item of v) {
+    if (!isYamlMap(item)) { err(shape); return undefined }
+    unknownKeys(`${where}の sends: `, item, ['slot', 'kind', 'operation', 'rests_on', 'optional'], err)
+    const slot = item.slot
+    if (typeof slot !== 'string' || !ONTOLOGY_NAME_RE.test(slot)) { err(`${where}の sends の slot は英小文字・数字・_ の名前です`); return undefined }
+    if (out.some(s => s.slot === slot)) err(`${where}の sends に slot「${slot}」が2回あります`)
+    const optional = item.optional ?? false
+    if (typeof optional !== 'boolean') err(`${where}の sends の「${slot}」の optional は true か false です`)
+    let restsOn: string[] | undefined
+    if (item.rests_on !== undefined) {
+      const list = strList(item.rests_on)
+      if (!list) { err(`${where}の sends の「${slot}」の rests_on は、前にある slot の並びです`); return undefined }
+      for (const r of list) if (!out.some(s => s.slot === r)) err(`${where}の sends の「${slot}」の rests_on「${r}」は、この slot より前にありません`)
+      restsOn = list
+    }
+    const base = { slot, optional: optional === true, ...(restsOn ? { restsOn } : {}) }
+    if (item.kind === 'mail') {
+      if (item.operation !== undefined) err(`${where}の sends の「${slot}」: mail に operation は書きません`)
+      if (!tools.includes('outbound_draft')) err(`${where}の sends の「${slot}」: メールを準備するには tools に outbound_draft を書いてください`)
+      if (kinds.has('mail')) err(`${where}の sends に mail は1つまでです`)
+      kinds.add('mail')
+      out.push({ ...base, kind: 'mail' })
+    } else if (item.kind === 'operation') {
+      const op = item.operation
+      if (typeof op !== 'string' || !ONTOLOGY_NAME_RE.test(op)) { err(`${where}の sends の「${slot}」の operation は、このプラグインの操作の名前です`); return undefined }
+      if (!tools.includes('approvals')) err(`${where}の sends の「${slot}」: 外の操作を準備するには tools に approvals を書いてください（人が押すまで承認のお願いとして待ちます）`)
+      if (kinds.has(`operation:${op}`)) err(`${where}の sends に operation「${op}」は1つまでです`)
+      kinds.add(`operation:${op}`)
+      out.push({ ...base, kind: 'operation', operation: op })
+    } else {
+      err(`${where}の sends の「${slot}」の kind は mail か operation です`)
+      return undefined
+    }
+  }
+  return out
+}
+
+/**
+ * Each step's `sends:` names an operation the plugin uses (a business plugin's `operations` under its connector; their
+ * kind is the connector's). One whose kind is known here and only reads is refused; a read the connector declares is
+ * never asked for approval, so its slot could not be filled and the set would never be ready.
+ */
+export function stepSendsProblems(steps: Record<string, PluginStep>, operations: Record<string, object>): string[] {
+  const out: string[] = []
+  for (const [name, step] of Object.entries(steps)) {
+    for (const s of step.sends ?? []) {
+      if (s.kind !== 'operation') continue
+      const op = Object.prototype.hasOwnProperty.call(operations, s.operation) ? operations[s.operation] : undefined
+      if (!op) out.push(`手順「${name}」の sends の「${s.slot}」: 操作「${s.operation}」はこのプラグインにありません`)
+      else if ((op as { kind?: unknown }).kind === 'read') out.push(`手順「${name}」の sends の「${s.slot}」: 操作「${s.operation}」は読むだけなので送れません`)
+    }
+  }
+  return out
+}
+
 function parseRoles(v: YamlValue | undefined, err: (m: string) => void): Record<string, PluginRoleDeclaration> {
   const roles: Record<string, PluginRoleDeclaration> = {}
   if (v === undefined) return roles
@@ -282,7 +354,7 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     const where = `手順「${name}」`
     if (!ONTOLOGY_NAME_RE.test(name)) { err(`手順の名前「${name}」は英小文字・数字・_ で書いてください`); continue }
     if (!isYamlMap(s)) { err(`${where}は { label, for, start, procedure, tools } の形で書いてください`); continue }
-    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates', 'browser_skills', 'runs_as'], err, NOT_IN_STEP)
+    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates', 'browser_skills', 'runs_as', 'sends'], err, NOT_IN_STEP)
     if (!isStr(s.label)) err(`${where}の label（画面に出す名前）を書いてください`)
     // `for` (a record's state) or `when` (a time), exactly one.
     const byWhen = s.when !== undefined
@@ -332,11 +404,12 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     }
     const browserSkills = parseBrowserSkills(where, s.browser_skills, s.start === 'person', err)
     const runsAs = parseRunsAs(where, s.runs_as, roles, err)
+    const sends = parseSends(where, s.sends, tools ?? [], err)
     const common = {
       label: typeof s.label === 'string' ? s.label : '', start: s.start as PluginStepStart, procedure: procedure as PluginStep['procedure'],
       tools: tools ?? [], connectorRoles: connectorRoles ?? [],
       ...(actions ? { actions } : {}), ...(creates ? { creates } : {}), ...(browserSkills ? { browserSkills } : {}),
-      ...(runsAs ? { runsAs } : {}),
+      ...(runsAs ? { runsAs } : {}), ...(sends ? { sends } : {}),
     }
     if (!procedure) continue
     if (byWhen) { if (when && missed) steps[name] = { ...common, when, missed } }
@@ -445,11 +518,13 @@ export function parseFlow(raw: { [k: string]: YamlValue }, err: (m: string) => v
   const hands = parseHands(raw.hands, strList(raw.types) ?? [], err)
   const compute = parseCompute(raw.compute, err)
   const sheets = parseSheets(raw.sheets, err)
+  const documents = parseDocuments(raw.documents, err)
   return {
     roles, settings: parseSettings(raw.settings, roles, err), steps: parseSteps(raw.steps, roles, strList(raw.types) ?? [], err), ui: parseUi(raw.ui, err), upgrade: parseUpgrade(raw.upgrade, raw.version, err),
     ...(hands !== undefined ? { hands } : {}),
     ...(compute !== undefined ? { compute } : {}),
     ...(sheets !== undefined ? { sheets } : {}),
+    ...(documents !== undefined ? { documents } : {}),
   }
 }
 

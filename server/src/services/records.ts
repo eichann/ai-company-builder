@@ -35,7 +35,7 @@ import { keepPrimed, linkAllowed, recordReader, type KeepRow, type RecordReader,
 import { MAIL_STUB_FIELDS } from '../../shared/core/mail-visibility'
 import { whoAndWhenOnlySummary } from './readable-row'
 import { currentTypes, unusedTypeParts, type CurrentType, type RecordIndexer } from './record-index'
-import { SOURCE_FIELD_NAMES, sourceFieldsView } from './source-fields'
+import { SOURCE_FIELD_NAMES, sourceFieldsView, sourceFieldTypes } from './source-fields'
 import type { Role } from '../../shared/core/roles'
 
 export const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効になっていません', code: 'RECORDS_DISABLED' }
@@ -507,6 +507,13 @@ export function createRecordService(deps: RecordServiceDeps) {
     // A whole read (a count or a sum) never compares or orders by one either: its answer would tell what is not shown.
     const sourceField = [...q.fields, ...(whole ? [...q.ranges, ...q.contains, ...(q.sort ? [{ name: q.sort.field }] : [])] : [])].find(f => SOURCE_FIELD_NAMES.has(f.name))
     if (sourceField) return refuse('bad-request', `Field ${sourceField.name} cannot be searched`)
+    // The same for a field that is a source's on one type only: asked of that type, refused; of others, that type is left out.
+    for (const name of new Set([...q.fields, ...q.ranges, ...q.contains, ...(q.sort ? [{ name: q.sort.field }] : [])].map(f => f.name))) {
+      const hiding = sourceFieldTypes(name)
+      if (hiding.length === 0) continue
+      if (q.type && hiding.includes(q.type)) return refuse('bad-request', `Field ${name} cannot be searched`)
+      filter.types = (filter.types ?? [...types.keys()]).filter(t => !hiding.includes(t))
+    }
     if (q.type && types.has(q.type)) {
       const problem = queryProblem(q, types.get(q.type)!.definition)
       if (problem !== null) return refuse('bad-request', problem)

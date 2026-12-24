@@ -38,7 +38,7 @@ export const RECORD_WRITE_CLASSES: Readonly<Record<keyof RecordRepository, Recor
   retargetFileLinks: 'location', moveFolder: 'location', placedIn: 'read', linksTo: 'read', replaceLinks: 'content',
   states: 'read', writeState: 'content', uniqueClash: 'read', rebuildUniqueKeys: 'company', ledger: 'read', appendLedger: 'content',
   noteTurnOpened: 'company', turnOpens: 'read',
-  candidates: 'read', candidatePage: 'read', stateFields: 'read', turnEntries: 'read', newestEntries: 'read', byIds: 'read',
+  candidates: 'read', candidatePage: 'read', stateFields: 'read', turnEntries: 'read', newestEntries: 'read', arrivals: 'read', byIds: 'read', requestTargets: 'read',
   head: 'read', setHead: 'company', clearHeads: 'company',
   insertAiToken: 'company', takeAskedAction: 'company', aiTokenByHash: 'read', revokeAiToken: 'company',
   revokeConversationAiTokens: 'company', liveAiTokens: 'read', pruneAiTokens: 'company',

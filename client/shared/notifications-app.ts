@@ -225,6 +225,8 @@ export interface MeetingNews {
   expiresSoon: boolean
   /** `read` only: its 「読み終わりました」 was looked at on this PC (the server keeps no such notice). */
   seen: boolean
+  /** 「どの〇〇の会議か」 waits for the member's answer: the row carries the question, and stays in sight until answered. */
+  asks?: true
   /** `stopped` only: a failure (red) or something the member must pick up (amber), as `STOP_LOOK`. */
   stop?: 'failed' | 'needsAction'
 }
@@ -250,6 +252,8 @@ export function meetingNewsOfTurn(t: MeetingTurn): MeetingNews {
   const base = { id: t.id, title: t.title, line: t.text, meetingAt: null, expiresSoon: false, seen: false }
   if (t.ai?.state === 'failed') return { ...base, stage: 'stopped', stop: 'failed' }
   if (t.ai?.state === 'not-allowed') return { ...base, stage: 'stopped', stop: 'needsAction' }
+  // The question itself is drawn under the row.
+  if (t.kind === 'bundle') return { ...base, stage: 'ask', line: '議事録は読み終わっています', asks: true }
   return { ...base, stage: t.needsPerson ? 'ask' : 'reading' }
 }
 

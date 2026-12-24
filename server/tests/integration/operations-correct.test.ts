@@ -6,7 +6,8 @@
  * - only an update the plugin lets its screen reach (`via`), on a record the person reads, on fields it is handed;
  *   never a refresh or a create; one refusal for the rest;
  * - run now only when every field is automatic; a field that needs approval or a version moved on writes nothing;
- * - undo only the record's last change (nothing written since, in ACB or brought in), of this record, by this screen;
+ * - undo only while nothing it writes back moved on (its fields or the record's state, in ACB or brought in; another
+ *   field changed since is no reason), of this record, by this screen;
  * - the answer is the operation's id, its state and the record's version: never the values before.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -69,6 +70,7 @@ const reader = { companyId: CO, userId: 'oc-reader', role: 'member' }
 const bridge = (m: Json, op: string, args: Json) => services.operationsDoor.bridge(m, { pluginId: 'sample-sales', version: '0.1.0', op, args })
 const recordOf = (externalId: string) => (db.prepare("SELECT record_id FROM plugin_external_links WHERE company_id = ? AND external_id = ? AND object = 'deal'").get(CO, externalId) as Json).record_id as string
 const versionOf = (recordId: string) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, recordId) as Json).version as number
+const fieldsOf = (recordId: string) => JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, recordId) as Json).fields as string) as Json
 const writes = () => fake.requests.filter(r => r.method !== 'GET').length
 const correct = (m: Json, recordId: string, fields: Json, operation = 'update_deal', expectedVersion = versionOf(recordId)) =>
   bridge(m, 'records.correct', { recordId, operation, expectedVersion, fields })
@@ -175,7 +177,7 @@ describe('records.correct: 「その場で直す」 from a screen', () => {
   })
 })
 
-describe('records.undo: ［元に戻す］ the last change only', () => {
+describe('records.undo: ［元に戻す］ while its own fields did not move on', () => {
   it('the last change is written back to the values before, in HubSpot and the record', async () => {
     const id = recordOf('1000000002')
     const was = fake.deal('1000000002')?.properties.hs_next_step
@@ -187,10 +189,46 @@ describe('records.undo: ［元に戻す］ the last change only', () => {
     expect(fake.deal('1000000002')?.properties.hs_next_step ?? null).toBe(was ?? null)
   })
 
-  it('a change made after it (in ACB) is not undone over; another record\'s operation is the one refusal', async () => {
+  it('a field changed since by another change does not stop it: only its own fields go back', async () => {
+    const id = recordOf('1000000002')
+    const ai = await correct(member, id, { confidence: 'a' })
+    const later = await correct(member, id, { next_step: 'あとから直した' })
+    expect(ai.ok && later.ok, JSON.stringify([ai, later])).toBe(true)
+    const r = await bridge(member, 'records.undo', { recordId: id, operationId: ai.value.value.operation.id })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    // The change made after it stays, in HubSpot and the record.
+    expect(fake.deal('1000000002')?.properties.hs_next_step).toBe('あとから直した')
+    expect(fieldsOf(id).next_step).toBe('あとから直した')
+  })
+
+  it('the real run: the AI\'s write (v3), the same run moving the state (v6), a person correcting one field (v7) — the other field goes back; the corrected one is refused, and the buttons say the same', async () => {
+    const id = recordOf('1000000002')
+    const was = fake.deal('1000000002')?.properties.juchu_kakudo ?? null
+    const ai = await services.pluginOperations.run(member, { kind: 'ai', source: 'claude-code' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { confidence: 'a', next_step: 'AI が商談のあとに' }, note: '商談のあと' })
+    expect(ai.ok, JSON.stringify(ai)).toBe(true)
+    const opId = ai.value.operation.id as string
+    // The same run moves the state on (finish_after_meeting: after_meeting → open), no field changed — as the engine writes it.
+    const v = versionOf(id)
+    db.prepare(`INSERT INTO record_ledger (company_id, record_id, version, action, from_state, to_state, actor_id, actor_kind, at)
+      VALUES (?, ?, ?, 'finish_after_meeting', 'after_meeting', 'open', 'oc-member', 'ai', ?)`).run(CO, id, v + 1, ts())
+    db.prepare('UPDATE record_state SET version = ? WHERE company_id = ? AND record_id = ?').run(v + 1, CO, id)
+    // A person corrects one of the fields the AI wrote.
+    expect((await correct(member, id, { next_step: '人が直した' })).ok).toBe(true)
+    // The buttons: not the whole change, the untouched field alone.
+    const entry = ((await bridge(member, 'records.history', { recordId: id })).value.value.entries as Json[]).find(e => e.id === opId)
+    expect(entry).toMatchObject({ undoable: false, undoableFields: ['confidence'] })
+    // The corrected field is refused by name; the other goes back, and the correction stays.
+    expect(await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['next_step'] })).toMatchObject({ ok: false, body: { code: 'CHANGED_SINCE' } })
+    const r = await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['confidence'] })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(fake.deal('1000000002')?.properties.juchu_kakudo ?? null).toBe(was)
+    expect(fake.deal('1000000002')?.properties.hs_next_step).toBe('人が直した')
+  })
+
+  it('a change of the same field made after it (in ACB) is not undone over; another record\'s operation is the one refusal', async () => {
     const id = recordOf('1000000002')
     const first = await correct(member, id, { next_step: '一度目' })
-    const second = await correct(member, id, { confidence: 'b' })
+    const second = await correct(member, id, { next_step: '二度目' })
     expect(first.ok && second.ok, JSON.stringify([first, second])).toBe(true)
     const before = writes()
     const asked = fake.requests.length
@@ -204,12 +242,12 @@ describe('records.undo: ［元に戻す］ the last change only', () => {
     expect((await bridge(member, 'records.undo', { recordId: id, operationId: second.value.value.operation.id })).ok).toBe(true)
   })
 
-  it('a change written in ACB while the outside is read is not undone over', async () => {
+  it('a change written in ACB while the outside is read, that nothing tells of, is not undone over', async () => {
     const id = recordOf('1000000001')
     const made = await correct(member, id, { next_step: '読んでいる間に' })
     expect(made.ok, JSON.stringify(made)).toBe(true)
     const before = writes()
-    // While the undo reads HubSpot, the record moves on in ACB (another field, another entrance).
+    // While the undo reads HubSpot, the record moves on in ACB with no entry saying which field: taken as its own.
     arrival.on = (method, path) => {
       if (method === 'GET' && path.includes('1000000001')) { arrival.on = null; db.prepare('UPDATE record_state SET version = version + 1 WHERE company_id = ? AND record_id = ?').run(CO, id) }
     }
@@ -235,6 +273,9 @@ describe('records.undo: ［元に戻す］ the last change only', () => {
     const before = writes()
     expect(await bridge(member, 'records.undo', { recordId: id, operationId: logged.value.operation.id })).toEqual(REFUSED)
     expect(writes()).toBe(before)
+    // And no button says otherwise (the undo's own rule draws it).
+    const entry = ((await bridge(member, 'records.history', { recordId: id })).value.value.entries as Json[]).find(e => e.id === logged.value.operation.id)
+    expect(entry).toMatchObject({ undoable: false, undoableFields: [] })
   })
 
   it('the record moved on after the last check (while the write waits to leave): nothing is sent', async () => {
@@ -276,6 +317,31 @@ describe('records.undo: ［元に戻す］ the last change only', () => {
     expect(entries[entries.length - 1]).toMatchObject({ actorKind: 'human', via: { plugin: 'sample-sales' } })
   })
 
+  it('the AI\'s change the one pressing approved themselves (a prepared change they OK\'d) goes back from the screen; one another approved, not, and no button is drawn for it', async () => {
+    const id = recordOf('1000000002')
+    const shown = async (m: Json, opId: string) => ((await bridge(m, 'records.history', { recordId: id })).value.value.entries as Json[]).find(e => e.id === opId)?.undoable
+    const prepared = async (text: string, approvedBy: string) => {
+      const r = await services.pluginOperations.run(member, { kind: 'ai', source: 'claude-code' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { next_step: text }, note: '商談のあとの準備' })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      db.prepare('UPDATE plugin_operations SET approved_by = ? WHERE company_id = ? AND id = ?').run(approvedBy, CO, r.value.operation.id)
+      return r.value.operation.id as string
+    }
+    // Approved by someone else (the owner): not from the screen, for the AI's owner nor for another; no button.
+    const byOwner = await prepared('所有者が承認', 'oc-owner')
+    const before = writes()
+    expect(await shown(member, byOwner)).toBe(false)
+    expect(await bridge(member, 'records.undo', { recordId: id, operationId: byOwner })).toEqual(REFUSED)
+    expect(writes()).toBe(before)
+    // Approved by another member: not drawn for the AI's owner either.
+    const byOther = await prepared('別の人が承認', 'oc-other')
+    expect(await shown(member, byOther)).toBe(false)
+    expect(await bridge(member, 'records.undo', { recordId: id, operationId: byOther })).toEqual(REFUSED)
+    // Approved by the one pressing: the button is drawn, and it goes back.
+    const own = await prepared('自分で承認', 'oc-member')
+    expect(await shown(member, own)).toBe(true)
+    expect((await bridge(member, 'records.undo', { recordId: id, operationId: own })).ok).toBe(true)
+  })
+
   it('only a change made through the plugin\'s screens, of fields the screen is handed', async () => {
     const id = recordOf('1000000001')
     // The same operation from ACB's own screen (no plugin screen): not the screen's to undo.
@@ -293,5 +359,128 @@ describe('records.undo: ［元に戻す］ the last change only', () => {
     // The ledger says the screen's change came through the plugin's screen.
     const entries = services.recordEngine.history(member, id).value.entries
     expect(entries[entries.length - 1].via).toEqual(via)
+  })
+})
+
+describe('records.undo with `fields`: ［元に戻す］ on one field of a change of several', () => {
+  const undoneBy = (opId: string) => (db.prepare('SELECT undone_by FROM plugin_operations WHERE company_id = ? AND id = ?').get(CO, opId) as Json).undone_by as string | null
+  const hs = () => fake.deal('1000000002')?.properties ?? {}
+
+  it('one field goes back while another field of the same change was corrected since; each field is judged by itself', async () => {
+    const id = recordOf('1000000002')
+    const was = { conf: hs().juchu_kakudo ?? null }
+    const both = await correct(member, id, { confidence: 'a', next_step: 'AI が一度に' })
+    expect(both.ok, JSON.stringify(both)).toBe(true)
+    const opId = both.value.value.operation.id
+    // The person corrects one of them afterwards.
+    expect((await correct(member, id, { next_step: '人が直した' })).ok).toBe(true)
+    // The whole change, and the corrected field, would write over the person's correction: refused.
+    expect(await bridge(member, 'records.undo', { recordId: id, operationId: opId })).toMatchObject({ ok: false, body: { code: 'CHANGED_SINCE' } })
+    expect(await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['next_step'] })).toMatchObject({ ok: false, body: { code: 'CHANGED_SINCE' } })
+    // The other field alone goes back, in HubSpot and the record; the correction stays.
+    const r = await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['confidence'] })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(hs().juchu_kakudo ?? null).toBe(was.conf)
+    expect(hs().hs_next_step).toBe('人が直した')
+    expect(fieldsOf(id).next_step).toBe('人が直した')
+    // Not the whole change yet: still undoable for what is left. Asked again, the field already back: refused.
+    expect(undoneBy(opId)).toBeNull()
+    expect(await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['confidence'] })).toMatchObject({ ok: false, body: { code: 'CHANGED_SINCE' } })
+    // The whole change from the notice row's ［元に戻す］: a field is back already, said so before HubSpot is read — not
+    // 「changed outside」.
+    const asked = fake.requests.length
+    const part = { ok: false, body: { code: 'NOT_UNDOABLE', error: '一部の欄はもう戻してあります。残りは画面で欄ごとに戻してください' } }
+    expect(await services.pluginOperations.undo(member, 'sample-sales', opId)).toMatchObject(part)
+    // From the screen without fields, its own field moved on (the corrected one) is said first.
+    expect(await bridge(member, 'records.undo', { recordId: id, operationId: opId })).toMatchObject({ ok: false, body: { code: 'CHANGED_SINCE' } })
+    expect(fake.requests.length).toBe(asked)
+  })
+
+  it('after one field went back, another field of it still goes back (the undo changed only the first); then it is written back as a whole', async () => {
+    const id = recordOf('1000000002')
+    const was = { conf: hs().juchu_kakudo ?? null, next: hs().hs_next_step ?? null }
+    const both = await correct(member, id, { confidence: 'b', next_step: '二つ一度に' })
+    expect(both.ok, JSON.stringify(both)).toBe(true)
+    const opId = both.value.value.operation.id
+    expect((await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['confidence'] })).ok).toBe(true)
+    const r = await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['next_step'] })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect([hs().juchu_kakudo ?? null, hs().hs_next_step ?? null]).toEqual([was.conf, was.next])
+    expect(undoneBy(opId)).not.toBeNull()
+  })
+
+  it('the approval rules of just the chosen fields: one that needs approval now asks, the other goes back', async () => {
+    const id = recordOf('1000000002')
+    const both = await correct(member, id, { confidence: 'b', next_step: '承認の前' })
+    expect(both.ok, JSON.stringify(both)).toBe(true)
+    const opId = both.value.value.operation.id
+    // next_step needs approval now (the company's choice since the change).
+    const prior = MAPPING.replace('  log_meeting: auto', '  log_meeting: auto\n  next_step: prior')
+    expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: prior, acknowledgeAuto: ['confidence', 'log_meeting'] })).ok).toBe(true)
+    try {
+      // The field that needs approval has no button, the change as a whole neither; the other field keeps its own.
+      const entry = ((await bridge(member, 'records.history', { recordId: id })).value.value.entries as Json[]).find(e => e.id === opId)
+      expect(entry).toMatchObject({ undoable: false, undoableFields: ['confidence'] })
+      expect(await bridge(member, 'records.undo', { recordId: id, operationId: opId })).toMatchObject({ ok: false, body: { code: 'APPROVAL_REQUIRED' } })
+      expect(await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['next_step'] })).toMatchObject({ ok: false, body: { code: 'APPROVAL_REQUIRED' } })
+      const r = await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['confidence'] })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+    } finally {
+      expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ['confidence', 'next_step', 'log_meeting'] })).ok).toBe(true)
+    }
+  })
+
+  it('a deal closed since: an automatic field of the change goes back; the stage (asked first) is refused, and the buttons say so', async () => {
+    const id = recordOf('1000000002')
+    const stageAuto = `${MAPPING.replace('  log_meeting: auto', '  log_meeting: auto\n  stage: auto')}closing_stages: [final]\n`
+    const saved = await services.plugins.saveMapping(owner, 'sample-sales', { text: stageAuto, acknowledgeAuto: ['confidence', 'next_step', 'stage', 'log_meeting'] }); expect(saved.ok, JSON.stringify(saved)).toBe(true)
+    let opId: string
+    try {
+      const made = await correct(member, id, { confidence: 'c', stage: 'quote' })
+      expect(made.ok, JSON.stringify(made)).toBe(true)
+      opId = made.value.value.operation.id
+    } finally {
+      expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ['confidence', 'next_step', 'log_meeting'] })).ok).toBe(true)
+    }
+    // Closed (won) since, as the engine writes a state move: no field changed.
+    const v = versionOf(id)
+    db.prepare(`INSERT INTO record_ledger (company_id, record_id, version, action, from_state, to_state, actor_id, actor_kind, at)
+      VALUES (?, ?, ?, 'win', 'open', 'won', 'oc-owner', 'human', ?)`).run(CO, id, v + 1, ts())
+    db.prepare('UPDATE record_state SET version = ?, state = ? WHERE company_id = ? AND record_id = ?').run(v + 1, 'won', CO, id)
+    try {
+      const entry = ((await bridge(member, 'records.history', { recordId: id })).value.value.entries as Json[]).find(e => e.id === opId)
+      expect(entry).toMatchObject({ undoable: false, undoableFields: ['confidence'] })
+      const before = writes()
+      expect(await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['stage'] })).toMatchObject({ ok: false, body: { code: 'APPROVAL_REQUIRED' } })
+      expect(writes()).toBe(before)
+      const r = await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['confidence'] })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+    } finally { db.prepare('UPDATE record_state SET state = ? WHERE company_id = ? AND record_id = ?').run('open', CO, id) }
+  })
+
+  it('a name that is not a field of that change is the one refusal; nothing is sent', async () => {
+    const id = recordOf('1000000002')
+    const made = await correct(member, id, { next_step: '一つだけ' })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    const before = writes()
+    expect(await bridge(member, 'records.undo', { recordId: id, operationId: made.value.value.operation.id, fields: ['confidence'] })).toEqual(REFUSED)
+    expect(writes()).toBe(before)
+  })
+})
+
+describe('records.undo with `fields` after the mapping changed', () => {
+  it('a field the mapping now writes elsewhere than the change did is not taken back alone (it could take another field\'s value)', async () => {
+    const id = recordOf('1000000002')
+    const both = await correct(member, id, { confidence: 'a', next_step: '読み替えの前' })
+    expect(both.ok, JSON.stringify(both)).toBe(true)
+    const swapped = MAPPING.replace('next_step:  { from: hs_next_step, write: true }', 'next_step:  { from: description, write: true }')
+    expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: swapped, acknowledgeAuto: ['confidence', 'next_step', 'log_meeting'] })).ok).toBe(true)
+    const before = writes()
+    try {
+      expect(await bridge(member, 'records.undo', { recordId: id, operationId: both.value.value.operation.id, fields: ['confidence'] })).toMatchObject({ ok: false, body: { code: 'NOT_UNDOABLE' } })
+    } finally {
+      expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ['confidence', 'next_step', 'log_meeting'] })).ok).toBe(true)
+    }
+    expect(writes()).toBe(before)
   })
 })

@@ -9,11 +9,12 @@ import type { RecordDetail, RecordQueryResult, RecordSummary } from '../../../sh
 import { callOf, implementsInterface, isMoneyField, reaches, type Call, type TypeDefinition } from '../../../shared/core/record-types'
 import type { HandedCreate } from '../../../shared/core/plugin-hands-declaration'
 import type { PluginManifest } from '../../../shared/core/plugins'
+import { documentEmptyText, documentInput, fillDocument } from '../../../shared/core/plugin-documents-declaration'
+import { canonicalJson } from '../../../shared/core/fixed-content'
 import { countRows, sumRows } from '../../../shared/core/record-aggregates'
 import { offeringOnly, shownRulesOnly } from '../../../shared/core/type-rules'
 import { shownUniqueOnly } from '../../../shared/core/type-create'
 import { newRecordId } from '../../../shared/core/records'
-import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import { storedWriteOutcome, unsettledWrite } from '../../../shared/core/send-outcome'
 import { sha256Hex } from '../../lib/content-hash'
 import type { LedgerCause, LedgerChange, LedgerEntry } from '../../../shared/core/record-ledger'
@@ -22,7 +23,7 @@ import type { OutboundMailView } from '../../../shared/types/outbound-mail'
 import type { ScreenMail } from '../../../shared/types/screen-mails'
 import type { Member } from '../access'
 import type { HeldInWrite } from '../../ports/transactions'
-import { ok, type Outcome, type Refusal } from '../outcome'
+import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import type { ActorInput } from '../record-engine'
 import { createComputeTools, type ComputeDeps } from './compute-tools'
 import { createRunsTools, type RunsDeps } from './runs-tools'
@@ -118,6 +119,8 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
   memberNow: (companyId: string, userId: string) => Member | null
   /** `held`: checked right before the action's write and kept right after it, in its own transaction (ports/transactions.ts). */
   act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<{ record: RecordSummary; entry: LedgerEntry | null }>>
+  /** The screen's ［元に戻す］ for each change, whole and per field: the core's undo rule itself (plugin-operation-undo.ts `undoableOn`). */
+  undoableOn(member: Member, pluginId: string, recordId: string, ops: readonly PluginOperationRow[], call: Call, handed: (field: string) => boolean): Promise<Map<string, { undoable: boolean; fields: string[] }>>
   /** A plugin's writes to the outside system on a record the member reads now, and the outside's name (plugin-operations.ts `operationsOn`). */
   operationsOn(member: Member, pluginId: string, recordId: string): Outcome<{ operations: PluginOperationRow[]; outside: string }>
   /**
@@ -131,8 +134,8 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
   requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>>
   /** The core's typed operation, updates only (services/plugins/plugin-operations.ts `run` with `only: 'update'`). */
   runUpdate(member: Member, actor: ActorInput, pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<OutsideWriteRun>>
-  /** The core's undo of one operation, as the record's last change reachable from `call` (plugin-operation-undo.ts). */
-  undoLast(member: Member, pluginId: string, operationId: string, last: { recordId: string; call: Call; via: { plugin: string; version: string }; handed: (field: string) => boolean }): Promise<Outcome<OutsideWriteRun>>
+  /** The core's undo of one operation reachable from `call`, while its own fields did not move on (plugin-operation-undo.ts). */
+  undoLast(member: Member, pluginId: string, operationId: string, last: { recordId: string; call: Call; via: { plugin: string; version: string }; handed: (field: string) => boolean; fields?: readonly string[] }): Promise<Outcome<OutsideWriteRun>>
   /** An approval request's card as `member` sees it now (services/approvals.ts `get`): the card answered after a request. */
   approvalCard(member: Member, approvalId: string): Promise<Outcome<{ approval: ApprovalView }>>
   /** Make (never run) an OK request for an action on a record (services/approvals.ts `requestAction`). */
@@ -169,6 +172,7 @@ export interface RecordsGrant {
   fingerprint: string
   manifest: PluginManifest
   functions: Record<string, string>
+  templates: Record<string, string>
   types: ReadonlySet<string>
   /** The fields handed of each type handed (null: every field). */
   fields: ReadonlyMap<string, HandedFields>
@@ -301,6 +305,30 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
     memberNow: () => deps.memberNow(caller.member.companyId, caller.member.userId),
     versionOf: recordId => { const r = deps.records.get(caller.member, recordId); return r.ok ? r.value.record.version : null },
   })
+  /**
+   * A document of the plugin from one record: its handed fields, and the plugin's function on the fields declared as its
+   * input. After the await, the grant, the membership and the record again: another record now → nothing is handed out.
+   */
+  const document: ToolsOf['compute']['compute']['document'] = async ({ recordId, document: name }) => {
+    const d = own(plugin.manifest.documents ?? {}, name)
+    const page = d && own(plugin.templates, d.template)
+    const c = d && own(plugin.manifest.compute ?? {}, d.compute)
+    const def = d && deps.records.typeOf(caller.member, d.type)
+    const got = recordOf(recordId)?.record
+    if (!d || page === undefined || !c || !def || got?.type !== d.type) return refused()
+    const emptyIn = (names: string[]) => refuse('conflict', documentEmptyText(d.label, names), { code: 'DOCUMENT_EMPTY' })
+    const record = handedRecord(got, fieldsOf(d.type))
+    const given = documentInput(d, def, record.fields ?? {})
+    if ('empty' in given) return emptyIn(given.empty)
+    const ran = await compute.now(d.compute, given.input)
+    if (!ran.ok) return ran
+    const held = await stillNow(record.id)
+    if (!held?.record) return refused()
+    if (canonicalJson(handedRecord(held.record, fieldsOf(d.type))) !== canonicalJson(record)) return refuse('conflict', '作っている間に記録が変わりました。もう一度押してください。', { code: 'DOCUMENT_CHANGED' })
+    const filled = fillDocument(page, def, c, record.fields ?? {}, ran.value.answer)
+    if ('empty' in filled) return emptyIn(filled.empty)
+    return ok({ html: filled.html, name: `${d.label}_${record.title}`, from: { recordId: record.id, version: record.version, pluginVersion: plugin.version, compute: d.compute } })
+  }
   // Every tool keeps to the call's scope itself: an operation cannot reach past it by leaving a check out.
   const read: ReadTools = {
     query(body) {
@@ -356,12 +384,23 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
     },
     // The plugin's own writes on the record, as the core keeps them: only the handed fields (names, values before and
     // after), a version the record's 経緯 hides from this reader left out, and a name only of someone who reads the record now.
-    history(recordId) {
-      const detail = recordOf(recordId)
+    async history(recordId) {
+      const first = recordOf(recordId)
+      if (!first) return refused()
+      // The undo's rule reads the plugin as active now (an await): everything this answer tells is read after it.
+      const listed = deps.operationsOn(caller.member, plugin.id, first.record.id)
+      const goes = await deps.undoableOn(caller.member, plugin.id, first.record.id, listed.ok ? listed.value.operations : [],
+        callOf(caller.actor), f => isHanded(fieldsOf(first.record.type), f))
+      // After that await: the grant, then the membership and the record asked again with no await before anything is read.
+      if (!(await grantedAgain())) return refused()
+      const held = holdsNow(first.record.id)
+      if (!held?.record) return refused()
+      const me = held.member
+      const detail = recordOf(recordId, me)
       if (!detail) return refused()
       const id = detail.record.id
-      const on = deps.operationsOn(caller.member, plugin.id, id)
-      const shown = deps.shownEntries(caller.member, id)
+      const on = deps.operationsOn(me, plugin.id, id)
+      const shown = deps.shownEntries(me, id)
       if (!on.ok || shown === null) return refused()
       const handed = fieldsOf(detail.record.type)
       // A field's own value only (never a link, a place or the title line, which name other records, folders or members), handed.
@@ -375,10 +414,10 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
         return asked.length > 0 && fields.length === 0 ? [] : [{ o, fields }]
       }).slice(0, HISTORY_SHOWN)
       const readers = [...new Set(kept.map(k => k.o.actorId))].filter(userId => {
-        const as = deps.memberNow(caller.member.companyId, userId)
+        const as = deps.memberNow(me.companyId, userId)
         return as !== null && recordOf(id, as) !== null
       })
-      const names = deps.names(caller.member, readers)
+      const names = deps.names(me, readers)
       return ok({
         entries: kept.map(({ o, fields }): RecordHistoryEntry => {
           const [outside, acb] = resultsOf(o)
@@ -392,14 +431,16 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
             // Free text may speak of any field it changed: only when every field it changed (or asked) is handed.
             note: entry && entry.whole && entry.changes.every(c => valueShown(c.field)) && fields.length === namesOf(o.fields)?.length ? entry.note : null,
             // A source record only when this screen may open it too (its types, read now).
-            from: entry ? entry.from.filter(r => recordOf(r) !== null) : [],
+            from: entry ? entry.from.filter(r => recordOf(r, me) !== null) : [],
             targets: [{ place: 'outside', label: on.value.outside, result: outside }, { place: 'acb', result: acb }],
-            // Whether the caller may ask for it to be written back (the core's undo decides the rest): their own, or an admin's.
-            undoable: o.operation !== 'undo' && o.state === 'applied' && o.undoneBy === null && (o.actorId === caller.member.userId || FULL_ACCESS_ROLES.has(caller.member.role)),
+            // The undo's own check, read now (changed since, approval, who, …); only the outside value is left for the press,
+            // where every check runs again.
+            undoable: goes.get(o.id)?.undoable ?? false,
+            undoableFields: (goes.get(o.id)?.fields ?? []).filter(f => fields.includes(f)),
           }
         }),
         // A record the caller reads now (checked above): its sheets' labels and where each copy stands, nothing else.
-        sheets: deps.sheetStatus(caller.member.companyId, plugin.id, id),
+        sheets: deps.sheetStatus(me.companyId, plugin.id, id),
       })
     },
     // The record's own 経緯 for a plugin in ACB alone: the handed fields' and the state's changes only (never a link, a
@@ -729,16 +770,16 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       if (!(await stillNow(detail.record.id))) return refused()
       return answered(detail.record.id, r)
     },
-    async undo(recordId, operationId) {
+    async undo(recordId, operationId, fields) {
       const detail = recordOf(recordId)
       if (!detail) return refused()
       const handed = fieldsOf(detail.record.type)
-      const r = await deps.undoLast(caller.member, plugin.id, operationId, { recordId: detail.record.id, call: callOf(caller.actor), via: { plugin: plugin.id, version: plugin.version }, handed: f => isHanded(handed, f) })
+      const r = await deps.undoLast(caller.member, plugin.id, operationId, { recordId: detail.record.id, call: callOf(caller.actor), via: { plugin: plugin.id, version: plugin.version }, handed: f => isHanded(handed, f), ...(fields ? { fields } : {}) })
       if (!(await stillNow(detail.record.id))) return refused()
       return answered(detail.record.id, r)
     },
   }
   // The plugin's person steps as runs its screen starts (runs-tools.ts), on the same grant.
   const runs = createRunsTools(deps, { member: caller.member, plugin, inScope: recordId => recordOf(recordId) !== null, stillNow })
-  return { records: { read, 'declared-action': act, 'approval-request': ask, 'outside-write': outside }, compute: { compute }, approvals: { read: approvals }, runs }
+  return { records: { read, 'declared-action': act, 'approval-request': ask, 'outside-write': outside }, compute: { compute: { run: compute.run, document } }, approvals: { read: approvals }, runs }
 }

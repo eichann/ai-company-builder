@@ -3,7 +3,7 @@
 // Styling is kept to the existing tabs and cards (the visual pass comes later).
 import { useState, type ReactNode } from 'react'
 import { PuzzlePiece, X } from '@phosphor-icons/react'
-import type { BridgeUiOpenInApp, PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
+import type { BridgeFrameOpen, PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
 import type { PluginScreens } from '../../../../shared/plugin-screens'
 import { PLUGIN_SCREENS_OFFLINE_TEXT } from '../../../../shared/plugin-screens'
 import type { TaskListItem } from '../../../../shared/tasks'
@@ -13,7 +13,7 @@ import { PEEK_GROUP_LABELS, type FileActionSlot, type RecordSectionSlot } from '
 import { PluginCalmMessage, PluginFrame } from './PluginFrame'
 import { Dialog } from '../../../shared/ui/Dialog'
 
-type OpenFromPlugin = (target: BridgeUiOpenInApp) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
+type OpenFromPlugin = (target: BridgeFrameOpen) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
 
 /** ① A plugin's left tab: its `ui.tab.entry` in the frame, filling the panel. */
 export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, demoStandIns, port, at, above }: {
@@ -39,9 +39,9 @@ export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, de
   const frame = (
     <PluginFrame
       key={shown?.visit ?? 0}
-      companyId={companyId} plugin={screen.plugin} entry={screen.tab.entry} title={screen.tab.label}
+      companyId={companyId} plugin={screen.plugin} uiApp={screen.uiApp} entry={screen.tab.entry} title={screen.tab.label}
       context={shown ? { slot: 'tab', recordId: shown.recordId } : { slot: 'tab' }} onOpen={onOpen} frameUrl={frameUrl} demoStandIns={demoStandIns} port={port}
-      className="block h-full w-full border-0 bg-white dark:bg-zinc-900"
+      className="block h-full w-full border-0 bg-white"
     />
   )
   if (!above) return frame
@@ -104,9 +104,9 @@ export function PluginRecordSections({ companyId, recordId, sections, onOpen, fr
         <section key={`${s.plugin.id}:${s.entry}:${s.label}`} aria-label={s.label} data-slot="plugin-record-section">
           <h2 className="mb-2 flex items-center gap-1.5 text-small font-semibold"><PuzzlePiece size={13} className="text-primary" />{s.label}</h2>
           <PluginFrame
-            companyId={companyId} plugin={s.plugin} entry={s.entry} title={s.label}
+            companyId={companyId} plugin={s.plugin} uiApp={s.uiApp} entry={s.entry} title={s.label}
             context={{ slot: 'record_section', recordId }} onOpen={onOpen} frameUrl={frameUrl} demoStandIns={demoStandIns} port={port}
-            className="block h-56 w-full rounded-md border border-gray-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
+            className="block h-56 w-full rounded-md border border-gray-200 bg-white dark:border-zinc-800"
           />
         </section>
       ))}
@@ -135,9 +135,9 @@ export function PluginFileActionDialog({ companyId, action, companyPath, isFolde
           <button type="button" onClick={onClose} aria-label="閉じる" className="rounded-small p-0.5 hover:bg-gray-100 dark:hover:bg-zinc-700"><X size={12} /></button>
         </div>
         <PluginFrame
-          companyId={companyId} plugin={action.plugin} entry={action.entry} title={action.label}
+          companyId={companyId} plugin={action.plugin} uiApp={action.uiApp} entry={action.entry} title={action.label}
           context={{ slot: 'file_action', path: companyPath, isFolder }} onOpen={onOpen} frameUrl={frameUrl} demoStandIns={demoStandIns} port={port}
-          className="block min-h-0 w-full flex-1 border-0 bg-white dark:bg-zinc-900"
+          className="block min-h-0 w-full flex-1 border-0 bg-white"
         />
     </Dialog>
   )

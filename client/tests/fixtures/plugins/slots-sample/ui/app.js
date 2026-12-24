@@ -15,6 +15,8 @@ window.addEventListener('message', event => {
   })
   port.start()
   if (context.slot === 'record_section') {
+    const make = document.getElementById('make')
+    if (make) make.onclick = () => { call('documents.make', { recordId: context.recordId, document: 'quote' }).then(a => show('made', a.ok ? `作りました：${a.data.name}` : `できません：${a.error.message}`)) }
     call('records.get', { recordId: context.recordId }).then(a => show('answer', a.ok ? `記録：${a.data.record.title}` : `できません：${a.error.message}`))
   } else if (context.slot === 'file_action') {
     show('answer', `ファイル：${context.path}`)

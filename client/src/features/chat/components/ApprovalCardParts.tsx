@@ -6,7 +6,7 @@ import { Button, StatusBadge } from '../../../shared/ui/primitives'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import { nameOf, percentText } from '../../../../shared/approvals'
 import type { ApprovalFieldView, ApprovalView, SimilarRecord } from '../../../../../shared/types/approvals'
-import { basisSummary, changeShown, dayText, foldsRest, glanceSplit, rulesChangedText } from '../approvalCard'
+import { basisSummary, changeShown, dayText, foldsRest, glanceSplit, hiddenText, rulesChangedText } from '../approvalCard'
 
 /** One change: the value before struck through, the value after, the change in percent and, for money, the difference. */
 function ChangeRow({ c, small }: { c: ApprovalFieldView; small?: boolean }) {
@@ -33,8 +33,10 @@ function ChangeRow({ c, small }: { c: ApprovalFieldView; small?: boolean }) {
 export function ChangeSection({ view }: { view: ApprovalView }) {
   const { top, rest } = glanceSplit(view.changes, foldsRest(view))
   const glance = view.glance
+  const hidden = hiddenText(view)
   return (
     <section aria-label="何がどう変わるか" className="mt-2">
+      {hidden && <p role="note" className={`rounded-control border px-2 py-1.5 text-small ${STATE_BOX.info}`}>{hidden}</p>}
       {view.recordTitle && <p className="text-small text-text-muted">{view.recordTitle}</p>}
       {top.length > 0 && <ul aria-label="変える項目" className="space-y-1">{top.map(c => <ChangeRow key={c.field} c={c} />)}</ul>}
       {glance && glance.steady.length > 0 && <ul aria-label="変わらない項目" className="mt-1 text-small text-text-muted">
@@ -93,7 +95,7 @@ export function BasisFolds({ view, names }: { view: ApprovalView; names: Record<
         {view.materials.length > 0 && <ul aria-label="材料" className="mt-1 space-y-0.5 text-text-muted">
           {view.materials.map(m => <li key={m.recordId}>{m.kind === 'meeting' ? '会議' : '記録'}「{m.title}」{m.version !== null ? `（お願いしたときの版 ${m.version}）` : ''}</li>)}
         </ul>}
-      </Fold> : <Fold summary="根拠：なし" empty />}
+      </Fold> : !view.contentHidden && <Fold summary="根拠：なし" empty />}
       {view.precedents.total > 0 ? <Fold summary={`前例（同じ部署・同じ欄の承認）：${view.precedents.total} 件`}>
         {view.precedents.items.length === 0 ? <p className="text-text-muted">見られる前例はありません</p> : <ul aria-label="前例" className="space-y-1">
           {view.precedents.items.map(p => <li key={p.approvalId}>
@@ -122,6 +124,9 @@ function matchedText(x: SimilarRecord, systemLabel: string): string {
   return '名前が似ています'
 }
 
+/** Under the similar records, always: what the person cannot read is not listed. */
+export const SIMILAR_UNREADABLE_LEFT_OUT = 'あなたが見られない記録は、ここには出ません。'
+
 /**
  * ② A new record with similar ones listed: before 「承認する」, the person says whether it is one of them (「同じ」 makes
  * nothing) or a new one. `chosen`: 「別の…として作る」 was chosen for the content shown now.
@@ -142,7 +147,11 @@ export function DuplicateCheck({ view, names, chosen, actable, locked, linkMeeti
   const similar = view.similar
   if (!similar) return null
   const items = similar.items
-  const outsideNote = similar.outside === 'unavailable' && <p className="mt-1 text-caption text-text-muted">{view.systemLabel} にはいま聞けませんでした（ACB にあるものだけを出しています）</p>
+  // Always said, whatever was found: records the person cannot read are left out of this list (and of its count).
+  const outsideNote = <>
+    {similar.outside === 'unavailable' && <p className="mt-1 text-caption text-text-muted">{view.systemLabel} にはいま聞けませんでした（ACB にあるものだけを出しています）</p>}
+    <p className="mt-1 text-caption text-text-muted">{SIMILAR_UNREADABLE_LEFT_OUT}</p>
+  </>
   if (items.length === 0) return <div className="mt-2 text-small text-text-muted"><p>似ているもの（すでにある{similar.typeLabel}）：見つかりませんでした</p>{outsideNote}</div>
   const list = (
     <ul aria-label="似ているもの" className="mt-1.5 space-y-1.5">{items.map(x => (

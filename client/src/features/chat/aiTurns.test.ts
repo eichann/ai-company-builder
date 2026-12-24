@@ -93,6 +93,20 @@ test('one at a time, and at most a few per pass until the next pass', () => {
   assert.deepEqual(nextAiTurn(input({ pass: full, now: NOW - 1000 + AI_TURN_PASS_INTERVAL_MS })), { run: B })
 })
 
+test('a turn the member\'s own press put there does not wait for the pass cap; the one-at-a-time wait, the attempts per record and the automatic ones after it still hold', () => {
+  const full = { startedAt: NOW - 1000, started: AI_TURN_PASS_CAP }
+  const pressed = minutes('minutes-pppppppp', '2026-10-29T10:00:00Z', { pressed: true })
+  // Ordered after the automatic ones, it still starts while they wait for the next pass.
+  assert.deepEqual(nextAiTurn(input({ pass: full, queue: [A, B, pressed] })), { run: pressed })
+  // It counts toward the pass: the automatic ones after it wait (the runner adds it to the pass as it starts).
+  assert.deepEqual(nextAiTurn(input({ pass: { ...full, started: full.started + 1 }, queue: [A, B] })), { wait: 'pass-cap' })
+  // Not past one at a time, nor past its attempts today.
+  assert.deepEqual(nextAiTurn(input({ pass: full, busy: true, queue: [A, pressed] })), { wait: 'busy' })
+  let log = freshLog(NOW)
+  for (let i = 0; i < MAX_ATTEMPTS_PER_RECORD; i++) log = recordStarted(log, pressed.id)
+  assert.deepEqual(nextAiTurn(input({ pass: full, log, queue: [A, pressed] })), { wait: 'pass-cap' })
+})
+
 test('the daily limit stops automatic runs for the day; a new day counts again', () => {
   const settings = { ...ON, dailyLimit: 2 }
   let log = freshLog(NOW)

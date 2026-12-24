@@ -45,6 +45,7 @@ import type { ReplyPageConsultation } from '../shared/reply-pages'
 // lane A ▼
 import type { SlackFeature } from '../shared/slack'
 import type { PluginPackageRef } from '../shared/plugin-bridge'
+import type { BridgeDocumentsMakeArgs } from '../shared/plugin-bridge-ops'
 import type { WritingAudience, WritingStyle } from '../../shared/core/writing-style'
 // lane A ▲
 // lane B ▼
@@ -355,7 +356,7 @@ const api: ElectronAPI = {
   getOutboundMailRecipients: (companyId: string, messageId: string) => invoke('outboundMail:recipients', companyId, messageId),
   updateOutboundMail: (companyId: string, messageId: string, edit: MailDraftEdit, conversationId?: string) => invoke('outboundMail:update', companyId, messageId, edit, conversationId),
   addOutboundMailRecipient: (companyId: string, messageId: string, email: string, name?: string) => invoke('outboundMail:addRecipient', companyId, messageId, email, name),
-  sendOutboundMail: (companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean) => invoke('outboundMail:send', companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled),
+  sendOutboundMail: (companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean, asOfShown?: string[] | null) => invoke('outboundMail:send', companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown),
 
   resolveOutboundMail: (companyId: string, messageId: string, sent: boolean) => invoke('outboundMail:resolve', companyId, messageId, sent),
   discardOutboundMail: (companyId: string, messageId: string) => invoke('outboundMail:discard', companyId, messageId),
@@ -567,8 +568,9 @@ const api: ElectronAPI = {
   decideDriveOverwrite: (companyId: string, confirmationId: string, action: 'confirm' | 'decline', trust?: boolean) => invoke('google:decideDriveOverwrite', companyId, confirmationId, action, trust),
   markSlackSeen: (companyId: string) => invoke('slack:markSeen', companyId),
   getRecordThread: (companyId: string, recordId: string) => invoke('threads:get', companyId, recordId),
-  callPluginBridge: (companyId: string, plugin: PluginPackageRef, op: string, args: unknown) => invoke('plugins:bridge', companyId, plugin, op, args),
+  callPluginBridge: (companyId: string, plugin: PluginPackageRef, op: string, args: unknown, pressed?: true) => invoke('plugins:bridge', companyId, plugin, op, args, pressed),
   openPluginOutside: (companyId: string, plugin: PluginPackageRef, recordId: string) => invoke('plugins:openOutside', companyId, plugin, recordId),
+  makePluginDocument: (companyId: string, plugin: PluginPackageRef, args: BridgeDocumentsMakeArgs, rootPath: string, todayFolder: string) => invoke('plugins:makeDocument', companyId, plugin, args, rootPath, todayFolder),
   getPluginScreens: (companyId: string) => invoke('plugins:screens', companyId),
   onPluginsChanged: callback => subscribe('plugins:changed', callback),
   publishSkillToCompany: (rootPath: string, skillPath: string, expectedVersion: string | null, leaveOutOutputs: boolean) => invoke('skillShelf:publish', rootPath, skillPath, expectedVersion, leaveOutOutputs),

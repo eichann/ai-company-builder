@@ -61,12 +61,12 @@ import { APP_LINK_SCHEME, appLinkInArgs } from './features/app-link/link'
 import { registerEnvIpc } from './features/env/ipc'
 import { registerBackupsIpc } from './features/backups/ipc'
 import { registerFsIpc } from './features/fs/ipc'
-import { registerReplyPagesIpc } from './features/reply-pages/ipc'
+import { createPageSaver, registerReplyPagesIpc } from './features/reply-pages/ipc'
 import { wireSync, PRIVATE_HELD_DIR } from './features/sync/wire'
 import { isolateCheckoutFor } from './sync/private-sync'
 import { createAccountFolders } from './services/account-folders'
 import { createChatServerConfig } from './features/chat/server-config'
-import { companyRootRefusal, type CompanyRootCheckDeps } from './features/fs/company-roots'
+import { companyCloneAmong, companyRootRefusal, type CompanyRootCheckDeps } from './features/fs/company-roots'
 import { createOwnWordsMarks } from './features/chat/own-words'
 import { registerOwnWordsIpc } from './features/chat/own-words-ipc'
 import { createRelayMouth, type RelayTargets } from './features/relay/mouth'
@@ -121,6 +121,9 @@ import { registerNotificationsIpc } from './features/notifications/ipc'
 import { fileShownStore } from './features/notifications/shown-store'
 import { createAiWriteKeeper } from './features/backups/ai-write-keeper'
 import { createOutboundMailApi, registerOutboundMailIpc } from './features/outbound-mail/ipc'
+import { originOfFile } from './private-origin'
+import { createMadePdfs } from './features/outbound-mail/made-pdfs'
+import { createDocPdf, createDocUnchanged, createPagePdf } from './features/doc-frames/pdf'
 import type { AppLifecycle } from './features/ports'
 import { createAppGit } from './services/app-git'
 import { createWorkingFolders, withoutWorkingFolders } from './services/working-folders'
@@ -361,7 +364,8 @@ app.on('window-all-closed', () => {
 })
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) mainWindowHost.open()
+  // A document being printed has a window nobody sees or can focus (doc-view.ts): it is not the app being open.
+  if (!BrowserWindow.getAllWindows().some(win => win.isFocusable())) mainWindowHost.open()
 })
 
 // 「別ウィンドウで開く」: consultations in windows of their own (features/chat-windows).
@@ -727,8 +731,6 @@ registerRecordSwitchesIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cook
 registerWorkSwitchesIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, onSwitches: (companyId, switches) => insights.memberSwitch(companyId, switches.insights?.on) })
 // 見られる人 for the lists (features/viewers): with the session.
 registerViewersIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
-// The chat's mail card: drafts edited and sent by the person, with the session (outbound-mail.md).
-registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell })
 // The chat AI's read-only company files (company-files/): the session stays
 // here in the main process; answers are cached briefly per member.
 const companyFilesApi = createCompanyFilesApi({ baseUrl: getServerApiUrl, cookies: session.cookies, log: appLog })
@@ -1167,12 +1169,13 @@ const pluginRuns = createPluginRuns({
     return r.code === 'MAIL_NOT_FOUND' ? 'gone' : null
   },
 })
-// A screen's `documents.read` (係 C3): the company's own checkout on this PC — the one registered folder whose private
-// scopes' record names the company (exactly one; none, or a working folder without that record: not read).
-const companyRootOf = (companyId: string): string | null => {
-  const roots = [...allowedRoots].filter(r => readPrivateScopesCache(r)?.companyId === companyId)
-  return roots.length === 1 ? roots[0] : null
-}
+// A screen's `documents.read` (係 C3): the company's own clone on this PC, known from the clone itself (company-roots.ts).
+const cloneFacts = {
+  originOf: async folder => (await appGit.create(folder).raw(['config', '--local', '--get', 'remote.origin.url']).catch(() => '')).trim() || null,
+  serverUrl: getServerApiUrl,
+  onOtherServer: folder => appGit.originVerdict(folder) === 'other-server',
+} satisfies Partial<CompanyRootCheckDeps>
+const companyRootOf = (companyId: string) => companyCloneAmong(cloneFacts, companyId, allowedRoots)
 const pluginDocuments = createPluginDocuments({
   door: createPluginBridgeApi(pluginBridgeDeps).relay,
   rootOf: companyRootOf,
@@ -1185,16 +1188,6 @@ const paragraphRewrites = createParagraphRewrites({
   memberId: () => session.userId(),
 })
 registerParagraphRewritesIpc(ipc, paragraphRewrites)
-registerPluginBridgeIpc(ipc, {
-  ...pluginBridgeDeps,
-  runs: (companyId, plugin, op, args) => pluginRuns.handle(companyId, plugin, op, args),
-  documents: (companyId, plugin, args) => pluginDocuments.read(companyId, plugin, args),
-  // A record's outside page, in the member's browser, through the guard shell:openExternal uses (bridge-ipc.ts: https only).
-  openExternal: async url => {
-    const opened = await openAllowedLink(u => desktopShell.openExternal(u), url)
-    if (!opened.success) throw new Error('refused')
-  },
-})
 // The same bridge, for main's own question about a plugin screen's reads (the chat server's screen marks).
 const screenPluginBridge = createPluginBridgeApi({ ...pluginBridgeDeps, timeoutMs: 5_000 })
 // 「ブラウザ操作」 (agent-browser.md "The app's window"): the member opens a site the company allowed in a
@@ -1344,6 +1337,11 @@ const browserWorks = wireBrowserWork({
   parentEnv: () => shellEnv.env(),
   // A Skill's steps from the member's own company folder (the name is a valid Skill name; every path through the allowed roots).
   skillSteps: (companyRoot, skill) => readBrowserSkillSteps(companyRoot, skill, p => allowedRoots.validate(p)),
+  // The member's own draft's steps as the server holds them (checked against the start's seal, as a Skill's).
+  draftRead: async (companyId, draftId) => {
+    const a = await browserSkillDraftsHttp.get(companyId, draftId)
+    return a.kind === 'ok' ? a.value : null
+  },
   busyWindows: browserPlans.busyWindows,
   pendingEnds: browserPendingEnds,
   toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
@@ -1593,9 +1591,7 @@ const companyRoots: CompanyRootCheckDeps = {
     const body = res.ok ? await res.json() as { data?: { folderKind?: unknown } } | null : null
     return typeof body?.data?.folderKind === 'string' ? body.data.folderKind : null
   },
-  originOf: async folder => (await appGit.create(folder).raw(['config', '--local', '--get', 'remote.origin.url']).catch(() => '')).trim() || null,
-  serverUrl: getServerApiUrl,
-  onOtherServer: folder => appGit.originVerdict(folder) === 'other-server',
+  ...cloneFacts,
   chosenBefore: (companyId, folder) => {
     const owner = currentOwner()
     if (owner === null) return false
@@ -1627,6 +1623,19 @@ registerReplyPagesIpc(ipc, {
   writeRefusal: absPath => privateFolderGuards.writeRefusal(absPath),
   consultationTitle: (companyId, sessionId) => chatHistory.history.titleOf(companyId, sessionId),
 })
+const savePage = createPageSaver({ paths: allowedRoots, writeRefusal: absPath => privateFolderGuards.writeRefusal(absPath) })
+registerPluginBridgeIpc(ipc, {
+  ...pluginBridgeDeps,
+  runs: (companyId, plugin, op, args, pressed) => pluginRuns.handle(companyId, plugin, op, args, pressed),
+  documents: (companyId, plugin, args) => pluginDocuments.read(companyId, plugin, args),
+  // A screen's documents.make: kept where a kept reply goes, by the same rules.
+  savePage: (rootPath, todayFolder, title, html) => savePage(rootPath, todayFolder, () => title, html),
+  // A record's outside page, in the member's browser, through the guard shell:openExternal uses (bridge-ipc.ts: https only).
+  openExternal: async url => {
+    const opened = await openAllowedLink(u => desktopShell.openExternal(u), url)
+    if (!opened.success) throw new Error('refused')
+  },
+})
 
 // Setting a company folder up, and what this computer downloads
 // (features/company-setup, features/download-choices).
@@ -1646,10 +1655,28 @@ registerBackupsIpc(ipc, { paths: allowedRoots, shell: desktopShell, writeRefusal
 // The HTML viewer (doc-frame.md): each document in a view of its own on the document session, which
 // alone serves acb-doc:// — only that document's folder, granted to that view and revoked with it.
 const docFrames = createDocFrames({ paths: allowedRoots, notDownloaded: root => readSparseConfig(root).excluded })
+const docViewShell = createDocViewShell({ serve: request => docFrames.serve(request) })
+// 「この資料を PDF に」, and a mail draft's PDFs made that way: opening the draft makes a changed document's again.
+const docPdf = createDocPdf({ frames: docFrames, shell: docViewShell })
+// A record's document for a mail: a page the server filled, printed here.
+const pagePdf = createPagePdf({ frames: docFrames, shell: docViewShell, tempDir: () => app.getPath('temp') })
+const madePdfs = createMadePdfs({
+  file: () => path.join(userDataDir(), 'made-pdfs.json'),
+  docPdf,
+  unchanged: createDocUnchanged(docFrames),
+  originOf: async (companyId, file) => {
+    const root = allowedRoots.rootOf(file)
+    if (!root) return 'unknown'
+    const privates = workingFolders.has(root) ? [] : await privateFolderGuards.readableFresh(companyId, 3000) ?? null
+    return originOfFile(root, path.relative(root, file), privates)
+  },
+})
+// The chat's mail card: drafts edited and sent by the person, with the session.
+registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell, madePdfs, pagePdf })
 // Views open in the main window only (the IPC's sender check), so their events go to it.
 const docViews = createDocViews({
   frames: docFrames,
-  shell: createDocViewShell({ serve: request => docFrames.serve(request) }),
+  shell: docViewShell,
   notify: (_windowId, event) => appWindow.send('docView:event', event),
   players: drivePlayers,
 })
@@ -1709,6 +1736,9 @@ app.whenReady().then(async () => {
       records: recordsApi,
       recordsChanged: recordsChangedHere,
       memberId: session.userId,
+      docPdf,
+      madePdfs,
+      pagePdf,
       skillUses,
       jobRepeatAsks,
       toolApprovals,

@@ -9,6 +9,8 @@
  */
 import { MAX_BRIDGE_ARGS_CHARS, isCompanyPath, isObj, isRecordId } from '../../shared/types/plugin-bridge-args'
 import { ONTOLOGY_NAME_RE } from '../../shared/core/record-types'
+import type { RUN_OPS } from '../../shared/core/run-events'
+import { NOT_PRESSED, PRESS_NEEDS_UI_APP } from '../../shared/types/plugin-bridge'
 import { readConsultEventsArgs } from './screen-events'
 
 /**
@@ -36,7 +38,7 @@ export const isRunOp = (op: unknown): boolean => typeof op === 'string' && (op.s
  * other than `ui.open` only when the hello lists it (an older app does not list it, and would send it on to the server,
  * which does not know it, and show 「使えません」).
  */
-export const BRIDGE_LOCAL_OPS = ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm', 'ui.open_mail'] as const
+export const BRIDGE_LOCAL_OPS = ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm', 'ui.open_mail', 'documents.make'] as const
 export type BridgeLocalOp = typeof BRIDGE_LOCAL_OPS[number]
 /** The app's own ops, known or not: a later app's `ui.`, `documents.` or `consult.` op is not the server's to answer. */
 export const isAppOp = (op: unknown): boolean => typeof op === 'string' && (op.startsWith('ui.') || op.startsWith('documents.') || op.startsWith('consult.') || op === 'screen.context')
@@ -48,6 +50,15 @@ export const isAppOp = (op: unknown): boolean => typeof op === 'string' && (op.s
 export interface BridgeDocumentsReadArgs {
   recordId: string
   path: string
+}
+
+/**
+ * `documents.make`: one of the plugin's `documents` (見積書…) made from the record, kept in the person's own 今日のフォルダ
+ * and opened, on their press. The record and the document's name only: what it holds is the record's and the server's.
+ */
+export interface BridgeDocumentsMakeArgs {
+  recordId: string
+  document: string
 }
 
 /**
@@ -80,8 +91,9 @@ export const SCREEN_CONTEXT_MAX_SELECTED = 50
 /**
  * Server ops only the app itself asks, never relayed from a screen: `outside.page`'s answer holds the outside id and
  * account (the page's URL), which no screen is handed. A screen asks `ui.open { target: 'outside' }` and main opens it.
+ * `compute.document` is what main asks for a screen's `documents.make`: one way to a document, on a person's press.
  */
-export const BRIDGE_APP_ONLY_SERVER_OPS = ['outside.page'] as const
+export const BRIDGE_APP_ONLY_SERVER_OPS = ['outside.page', 'compute.document'] as const
 
 /** `ui.open`: open something in the core app (only what the person may open there); `outside`: the record's page on its outside service, in the browser. */
 export type BridgeUiOpenArgs =
@@ -93,6 +105,8 @@ export type BridgeUiOpenArgs =
   | { target: 'outside'; recordId: string }
 /** What the core app's screen opens itself (`outside` is main's: plugins:openOutside). */
 export type BridgeUiOpenInApp = Exclude<BridgeUiOpenArgs, { target: 'outside' }>
+/** What a frame asks the core's screen for: `new_document` is `documents.make`'s (never a screen's `ui.open`), made and then opened. */
+export type BridgeFrameOpen = BridgeUiOpenInApp | ({ target: 'new_document'; plugin: { id: string; version: string } } & BridgeDocumentsMakeArgs)
 
 /**
  * `ui.open_mail` (v3 段15): open one of the member's mails (`records.mails`' id) in ACB's own window — the inbox's card,
@@ -112,11 +126,15 @@ export type BridgeCall =
   | { to: 'app'; op: 'ui.open_mail'; args: BridgeOpenMailArgs }
   | { to: 'documents'; op: 'documents.read'; args: BridgeDocumentsReadArgs }
   | { to: 'app'; op: 'consult.open'; args: BridgeConsultOpenArgs }
+  | { to: 'app'; op: 'documents.make'; args: BridgeDocumentsMakeArgs }
 
 /** What a call answers (main → renderer → frame, with the frame's `id` added). */
 export type PluginBridgeAnswer =
   | { ok: true; data: unknown }
   | { ok: false; error: { code: string; message: string } }
+
+/** A document made for a screen (`plugins:makeDocument`): where it is on this PC, for the app to open it. */
+export type PluginDocumentMade = { ok: true; data: { path: string; name: string } } | Extract<PluginBridgeAnswer, { ok: false }>
 
 /** Codes the app itself answers with (the server's own codes, `PLUGIN_BRIDGE_REFUSED` first, pass through). */
 export const BRIDGE_ERROR = {
@@ -127,11 +145,41 @@ export const BRIDGE_ERROR = {
   offline: 'OFFLINE',
   failed: 'FAILED',
   /** Something only a person starts was asked with nobody pressing, or from a screen not seen (pressed.ts `pressedAndSeen`). */
-  notPressed: 'NOT_PRESSED',
+  notPressed: NOT_PRESSED.code,
 } as const
 
 /** The fixed words of `NOT_PRESSED`: the screen may show them as they are (nothing of the screen's rides on them). */
-export const NOT_PRESSED_TEXT = 'ボタンを押したときだけできます。もう一度押してください。'
+export const NOT_PRESSED_TEXT = NOT_PRESSED.error
+/**
+ * From `PRESS_NEEDS_UI_APP` on, what changes something or takes the person somewhere happens only on their press: the
+ * app marks a call that arrives with a press on the screen they see (`pressed: true`), the server's door refuses a
+ * changing op without it, and the app refuses its own such ops (`appOpNeedsPress`). Older screens work as they did.
+ */
+export { PRESS_NEEDS_UI_APP }
+
+/**
+ * The ops the app answers itself (its own, and a run's held by main) and whether each needs the person's press from
+ * `PRESS_NEEDS_UI_APP` on. Every one is listed (the type asks for each): a new app op is decided here. `runs.start` is
+ * not: the server's door decides it with its other ops, from the op's kind, and the app only carries the mark.
+ * Stopping is never held back: a person can always stop what runs.
+ */
+export const APP_OP_NEEDS_PRESS: Readonly<Record<BridgeLocalOp | Exclude<keyof typeof RUN_OPS, 'runs.start'>, boolean>> = {
+  'ui.open': true,
+  'ui.open_mail': true,
+  'consult.open': true,
+  'documents.make': true,
+  'ui.confirm': true,
+  'runs.answer': true,
+  'runs.open': true,
+  'runs.stop': false,
+  'runs.list': false,
+  'runs.events': false,
+  'screen.context': false,
+  'consult.events': false,
+  'documents.read': false,
+}
+export const appOpNeedsPress = (op: string): boolean => Object.prototype.hasOwnProperty.call(APP_OP_NEEDS_PRESS, op) && APP_OP_NEEDS_PRESS[op as keyof typeof APP_OP_NEEDS_PRESS]
+
 /** The fixed words where this app (or the demo page) cannot open a record's outside page. */
 export const OUTSIDE_NOT_HERE_TEXT = 'この画面からは、つなぎ先の画面を開けません。'
 
@@ -247,6 +295,13 @@ export function parseBridgeCall(op: unknown, args: unknown): Parsed<BridgeCall> 
     if (!isRecordId(a.recordId)) return { ok: false, error: 'recordId' }
     if (!isCompanyPath(a.path)) return { ok: false, error: 'path' }
     return { ok: true, value: { to: 'documents', op, args: { recordId: a.recordId, path: a.path } } }
+  }
+  if (op === 'documents.make') {
+    const extra = extraKeys(a, ['recordId', 'document'])
+    if (extra) return { ok: false, error: extra }
+    if (!isRecordId(a.recordId)) return { ok: false, error: 'recordId' }
+    if (typeof a.document !== 'string' || !ONTOLOGY_NAME_RE.test(a.document)) return { ok: false, error: 'document' }
+    return { ok: true, value: { to: 'app', op, args: { recordId: a.recordId, document: a.document } } }
   }
   if (op === 'screen.context') {
     const sc = parseScreenContext(a)

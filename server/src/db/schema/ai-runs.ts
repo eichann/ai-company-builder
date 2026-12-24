@@ -86,6 +86,10 @@ export function migrateAiRunColumns(conn: Database.Database): void {
   // plugin-operation-sending.ts `settleRead`). Null on every row from before: they never hold a new write up.
   if (!cols('plugin_operations').has('open_on')) conn.exec('ALTER TABLE plugin_operations ADD COLUMN open_on TEXT')
   conn.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_plugin_operations_open ON plugin_operations(company_id, open_on) WHERE open_on IS NOT NULL')
+  // The approval an operation was started for: an approval starts at most one outside operation that is not definitely
+  // refused (`failed`), kept by the database. Null on every row from before (and on rows no approval started).
+  if (!cols('plugin_operations').has('approval_id')) conn.exec('ALTER TABLE plugin_operations ADD COLUMN approval_id TEXT')
+  conn.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_plugin_operations_approval ON plugin_operations(company_id, approval_id) WHERE approval_id IS NOT NULL AND state != 'failed'")
   // Which procedure (records.md "Which procedure"): JSON of AiRunProcedure on the run (set at each
   // claim) and copied onto each ledger entry written in it (never rewritten afterwards).
   if (!cols('ai_runs').has('procedure')) conn.exec('ALTER TABLE ai_runs ADD COLUMN procedure TEXT')
@@ -116,6 +120,12 @@ export function migrateAiRunSubjects(conn: Database.Database): void {
   const cols = new Set((conn.prepare('PRAGMA table_info(ai_runs)').all() as Array<{ name: string }>).map(c => c.name))
   if (!cols.has('subject_kind')) conn.exec("ALTER TABLE ai_runs ADD COLUMN subject_kind TEXT NOT NULL DEFAULT 'record'")
   if (!cols.has('grant_fingerprint')) conn.exec('ALTER TABLE ai_runs ADD COLUMN grant_fingerprint TEXT')
+  // The person's one press of what the run prepared (services/prepared-press.ts): the claim is `press_state` changed by one
+  // conditional UPDATE; `press_lease_until` frees a claim left by a crash. Null on every run from before: never pressed.
+  // Added after the subject's columns, so a new database and every upgraded one list them in the same order.
+  for (const c of ['press_state', 'press_hash', 'press_claim', 'press_lease_until', 'pressed_by', 'pressed_at']) {
+    if (!cols.has(c)) conn.exec(`ALTER TABLE ai_runs ADD COLUMN ${c} TEXT`)
+  }
   conn.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_runs_open_subject ON ai_runs(company_id, subject_kind, record_id, step) WHERE closed_at IS NULL;
 

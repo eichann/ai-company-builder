@@ -161,9 +161,9 @@ test('records.history tells each write the screen made, newest first, in the ser
   const me = world.names(world.memberOf('u-tamura')!, ['u-tamura'])['u-tamura']
   const done = [{ place: 'outside', label: '練習の CRM', result: 'done' }, { place: 'acb', result: 'done' }]
   assert.deepEqual(entries.map(({ at, ...e }) => { assert.equal(typeof at, 'string'); return e }), [
-    { id: 'op-00000003', operation: 'undo', by: 'person', byName: me, fields: ['confidence'], changes: [{ field: 'confidence', before: 'a', after: 'b' }], note: '変更前の値を書き戻す（op-00000002）', from: [], targets: done, undoable: false },
-    { id: 'op-00000002', operation: 'update_deal', by: 'person', byName: me, fields: ['confidence'], changes: [{ field: 'confidence', before: 'b', after: 'a' }], note: '', from: [], targets: done, undoable: false },
-    { id: 'op-00000001', operation: 'update_deal', by: 'person', byName: me, fields: ['next_step'], changes: [{ field: 'next_step', before: '見積もりを送る', after: 'デモの日を決める' }], note: '', from: [], targets: done, undoable: true },
+    { id: 'op-00000003', operation: 'undo', by: 'person', byName: me, fields: ['confidence'], changes: [{ field: 'confidence', before: 'a', after: 'b' }], note: '変更前の値を書き戻す（op-00000002）', from: [], targets: done, undoable: false, undoableFields: [] },
+    { id: 'op-00000002', operation: 'update_deal', by: 'person', byName: me, fields: ['confidence'], changes: [{ field: 'confidence', before: 'b', after: 'a' }], note: '', from: [], targets: done, undoable: false, undoableFields: [] },
+    { id: 'op-00000001', operation: 'update_deal', by: 'person', byName: me, fields: ['next_step'], changes: [{ field: 'next_step', before: '見積もりを送る', after: 'デモの日を決める' }], note: '', from: [], targets: done, undoable: true, undoableFields: ['next_step'] },
   ])
   // What 0.8.0 read at the entry's top level is not there.
   for (const e of entries) for (const k of ['before', 'after', 'reason', 'quote', 'sourceId']) assert.equal(k in e, false, k)
@@ -250,4 +250,25 @@ test('consult.open quotes the paragraph as it is now, only for the version the s
   // The consultation rewrote the file: the screen's version is not the file's any more.
   b.madeFile('deal-000001', MADE, DOC.replace('進め方の日程', '進め方の日程（2月から）'))
   assert.equal((await open(3) as { error?: { code: string } }).error?.code, 'DOCUMENT_CHANGED')
+})
+
+test('ui.app 3 の画面は、記録を変える呼び出し・開く呼び出しを、人が押したときだけ通す（サーバーとアプリと同じ）。読むのはいつでも通る', async () => {
+  const { check, data, world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  const at = (app: number) => createFakeBridge(createWorld({ manifest: { ...check.manifest!, ui: { ...check.manifest!.ui!, app } } as typeof check.manifest & object, data, types: world.types }))
+  const act = { id: 1, op: 'records.act', args: { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, args: { next_step: '電話する' } } }
+  const open = { id: 2, op: 'ui.open', args: { target: 'record', recordId: 'deal-000001' } }
+  const read = { id: 3, op: 'records.get', args: { recordId: 'deal-000001' } }
+  const code = (r: { ok: boolean; error?: { code: string } } | null) => (r && !r.ok ? r.error!.code : 'ok')
+
+  const b = at(3)
+  assert.equal(code(await b.onFrameMessage(act)), 'NOT_PRESSED')
+  assert.equal(code(await b.onFrameMessage(open)), 'NOT_PRESSED')
+  assert.equal(code(await b.onFrameMessage(read)), 'ok')
+  assert.equal(code(await b.serverCall('records.act', act.args)), 'NOT_PRESSED')
+  // Refused before anything was written: the record is as it was.
+  assert.equal(((await b.onFrameMessage(read)) as { data: { record: { version: number } } }).data.record.version, 1)
+  assert.equal(code(await b.onFrameMessage(act, true)), 'ok')
+  assert.equal(code(await b.onFrameMessage(open, true)), 'ok')
+  // A screen written for an older app goes on as it did.
+  assert.equal(code(await at(2).onFrameMessage(act)), 'ok')
 })

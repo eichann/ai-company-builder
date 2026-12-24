@@ -180,6 +180,7 @@ import { googleRelayOffered } from './services/google-relay'
 import { createApprovalService } from './services/approvals'
 import { createOkWaiverService } from './services/ok-waivers'
 import { createApprovalBatches } from './services/approval-batches'
+import { createPreparedPress } from './services/prepared-press'
 import { concernedReadingOf, createApprovalAccess } from './services/approval-access'
 import { createSourceSlots } from './services/source-slots'
 
@@ -1054,6 +1055,15 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     inboxOn: featureOn('inbox'),
     // The inbox lane is built below; called only after construction (a draft's view).
     scheduleOnCalendar: (companyId, userId, interactionId, recipients) => inboxLane.inbox.replyTimeWouldBePut(companyId, userId, interactionId, recipients),
+    // A record's document for a mail, through the operations' door (all built below; called only after construction).
+    documents: {
+      typeOf: (member, recordId) => { const r = records.detailNow(member, recordId); return r.ok ? r.value.record.type : null },
+      plugins: async companyId => (await pluginsLane.pluginDistribution.pluginsFor(companyId)).flatMap(p => {
+        const found = pluginShelf.find(companyId, p.id, p.version)
+        return found ? [{ id: p.id, version: p.version, manifest: found.pkg.manifest }] : []
+      }),
+      make: (member, plugin, args) => inboxLane.operationsDoor.outboundMail(member, { pluginId: plugin.id, version: plugin.version, args }),
+    },
     concerned,
     calendarGrantNow: (companyId, userId) => googleClient.callableNow(companyId, userId, GOOGLE_SCOPE.calendarEventsReadonly),
     mailReadNow: (companyId, userId) => googleClient.callableNow(companyId, userId, GOOGLE_SCOPE.gmailReadonly),
@@ -1234,6 +1244,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       requestApproval: (m, actor, pluginId, recordId, operation, b, held) => approvals.request(m, actor, pluginId, recordId, operation, b, held),
       runUpdate: (m, actor, pluginId, recordId, operation, b) => pluginOperations.run(m, actor, pluginId, recordId, operation, b, 'update'),
       undoLast: (m, pluginId, operationId, last) => pluginOperations.undo(m, pluginId, operationId, {}, last),
+      undoableOn: (m, pluginId, recordId, ops, call, handed) => pluginOperations.undoableOn(m, pluginId, recordId, ops, call, handed),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
       operationsOn: (m, pluginId, recordId) => pluginOperations.operationsOn(m, pluginId, recordId),
       sheetStatus: (companyId, pluginId, recordId) => sheetCopies.statusOf(companyId, pluginId, recordId),
@@ -1288,6 +1299,18 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const pluginMoneyBatches = createPluginMoneyBatches({ companyData: shared.companyData, clock: shared.clock, ids: shared.ids, shelf: pluginShelf })
   const approvalBatches = createApprovalBatches({
     approvals, settingOf: pluginMoneyBatches.settingOf, timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
+  })
+  // 「確かめて1回押す」: what an AI run prepared (its own keyed operations), sent by its person's one press — through the
+  // one approve and the one mail send, the mail only after the person's own requests were taken.
+  const preparedPress = createPreparedPress({
+    companyData: shared.companyData, runs: aiRuns, approvals, mail: outboundMail, newClaim: () => shared.ids.newToken().slice(0, 32),
+    // The step's `sends:` as the plugin is installed now (its version and fingerprint are part of the set's hash).
+    plugin: async (companyId, pluginId) => {
+      const a = await plugins.active(companyId, pluginId).catch(() => null)
+      if (!a || !a.ok) return null
+      const steps = a.plugin.manifest.steps ?? {}
+      return { version: a.plugin.version, fingerprint: a.plugin.fingerprint, sends: step => (Object.prototype.hasOwnProperty.call(steps, step) ? steps[step].sends : undefined) }
+    },
   })
 
   // What one meeting's reading made twice: owner/admin list and merge (minutes.md "Outputs made once").
@@ -1432,6 +1455,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     pluginMappingCheck,
     approvals,
     approvalBatches,
+    preparedPress,
     okWaivers,
     pluginMoneyBatches,
     // Where a plugin's sheet is copied: the admin's choice, and emptying rows left behind (services/sheet-copies.ts).

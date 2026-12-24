@@ -22,6 +22,9 @@ import { addBusinessDays, addDays, isCalendarDate } from './business-days'
 import { canonicalJson } from './fixed-content'
 import type { SourceKind } from './source-slots'
 import type { DraftSchedule } from './reply-schedule'
+import { PLUGIN_ID_RE } from './plugin-declaration'
+import { ONTOLOGY_NAME_RE } from './record-types'
+import { RECORD_ID_RE } from './records'
 import { japanDateTime } from './task-settings'
 
 export const RECIPIENT_SOURCES = ['calendar', 'hubspot', 'member', 'typed', 'thread'] as const
@@ -116,7 +119,41 @@ export interface MailAttachment {
   size: number
   /** Lower-case hex sha256 of the bytes. */
   sha256: string
+  /** Said to the sender only: not part of the fixed content (`mailContentCanonical`), so it changes no hash. */
+  origin?: AttachmentOrigin
+  /**
+   * The record it was made from; not part of the fixed content either. `words`: the document's `digest` when the mail's
+   * own words were last written (another one now: the card says the record moved on since).
+   */
+  record?: AttachmentRecord & { words: string }
 }
+
+/**
+ * A file made from a record: one of the documents its plugin makes of it (plugin-documents-declaration.ts).
+ * `digest`: the sha256 of the filled page, by the server; the same digest is the same document.
+ */
+export interface AttachmentRecord { id: string; plugin: string; document: string; digest: string }
+
+/** `v` as what a file was made from (its four values alone), or null when it is none. */
+export function attachmentRecordOf(v: unknown): AttachmentRecord | null {
+  if (!v || typeof v !== 'object') return null
+  const { id, plugin, document, digest } = v as Record<string, unknown>
+  return typeof id === 'string' && RECORD_ID_RE.test(id) && typeof plugin === 'string' && PLUGIN_ID_RE.test(plugin)
+    && typeof document === 'string' && ONTOLOGY_NAME_RE.test(document) && typeof digest === 'string' && SHA256_HEX_RE.test(digest) ? { id, plugin, document, digest } : null
+}
+/** Whether two files are the same document of the same record (as it was, or as it is now). */
+export const sameRecordDocument = (a: AttachmentRecord, b: AttachmentRecord): boolean => a.id === b.id && a.plugin === b.plugin && a.document === b.document
+
+/**
+ * Where the sender's app took a file from, when its card must say so: `private` — a folder only some members read;
+ * `unknown` — the app could not tell. Absent: neither (or an app from before the mark). Never a folder's name.
+ */
+export const ATTACHMENT_ORIGINS = ['private', 'unknown'] as const
+export type AttachmentOrigin = typeof ATTACHMENT_ORIGINS[number]
+export const isAttachmentOrigin = (v: unknown): v is AttachmentOrigin => (ATTACHMENT_ORIGINS as readonly unknown[]).includes(v)
+/** What two takings of the same bytes say together: the more careful of the two. */
+export const carefulOrigin = (a: AttachmentOrigin | undefined, b: AttachmentOrigin | undefined): AttachmentOrigin | undefined =>
+  a === 'private' || b === 'private' ? 'private' : a ?? b
 
 /** PDFs only (owner decision §14-1): what a company Skill writes and a customer can open. */
 export const ATTACHMENT_LIMITS = {
@@ -256,13 +293,21 @@ export function chatReplyCanonical(c: ChatReplyContent): string {
   return canonicalJson({ v: 1, kind: 'chat_reply', from: c.from, thread: { channel: c.channelId, ts: c.threadTs }, body: canonicalMailText(c.body), ...scheduleOf(c.schedule) })
 }
 
+/**
+ * The links in a body, in its order (named on the card before it is sent). A link ends where Japanese text or its
+ * punctuation follows it (「https://example.com/docをご覧ください。」); one whose host itself is Japanese ends at 。 or 、.
+ */
+export function linksIn(body: string): string[] {
+  return body.match(/\bhttps?:\/\/(?:[^\s<>"'）)\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]+|[^\s<>"'）)。、]+)/gi) ?? []
+}
+
 /** Links in a body (shown on the card: 「本文にリンクが N つあります」). */
 export function countLinks(body: string): number {
-  return (body.match(/\bhttps?:\/\/[^\s<>"'）)]+/gi) ?? []).length
+  return linksIn(body).length
 }
 
 /**
- * 「返事を待つ」 at 確かめて送る (outbound-mail.md "Waiting for their answer"): a new mail we send
+ * 「返事を待つ」 at この内容で送る (outbound-mail.md "Waiting for their answer"): a new mail we send
  * first may wait for the other side's answer. Their silence is noticed on the morning of the day
  * the member picked — by default the third business day after sending (weekends, Japanese public
  * holidays and the company's own holidays are off) — at `AWAIT_REPLY_TIME` (company clock).

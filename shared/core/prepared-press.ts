@@ -1,0 +1,53 @@
+/**
+ * 「確かめて1回押す」 (design memo C, 12/23, rules 1–6 of the owner's 12/23 order): what an AI run prepared while nobody
+ * was there is sent by one press of the run's person, slot by slot in the order the step's `sends:` declares. This file
+ * is the one copy of the two judgements of that press, so the server's answer and the app's card cannot read them
+ * otherwise:
+ *
+ * - **May this slot go now?** (`slotGate`) By what the slots it rests on became. One that was not sent, may have been
+ *   (分からない), or was itself held back holds it (`hold`): nothing goes ahead of what it speaks of, and 分からない is
+ *   never sent again. One that waits for someone else's OK makes it wait too (`wait`) — except a mail that names no
+ *   `rests_on`: the mail goes first (owner decision 12/23).
+ * - **What happened, in one word** (`pressOutcome`): done, waiting for someone's OK, or stopped (which slot, and why, is
+ *   in each slot's own result). `changed` is answered only when the press started nothing.
+ *
+ * Pure: no I/O.
+ */
+import type { PluginStepSend } from './plugin-declaration'
+import type { SendState } from './send-outcome'
+
+/**
+ * What a slot became: `sent` (送れた), `not-sent` (送れていない), `unknown` (分からない), `waiting` (an OK someone else
+ * gives, or a slot resting on one), `held` (not tried: a slot it rests on did not go), `absent` (an optional slot the
+ * run left empty).
+ */
+export type SlotState = SendState | 'waiting' | 'held' | 'absent'
+
+export type SlotGate = 'go' | 'wait' | 'hold'
+
+/** The slots slot `i` rests on: those it names, else every earlier one. */
+export function restsOnOf(slots: readonly PluginStepSend[], i: number): number[] {
+  const named = slots[i].restsOn
+  if (!named) return slots.slice(0, i).map((_, j) => j)
+  return named.map(n => slots.findIndex(s => s.slot === n)).filter(j => j >= 0 && j < i)
+}
+
+/** Whether slot `i` may go now, given what each earlier slot became (`before[j]` for j < i). */
+export function slotGate(slots: readonly PluginStepSend[], i: number, before: readonly SlotState[]): SlotGate {
+  const states = restsOnOf(slots, i).map(j => before[j]).filter(s => s !== 'absent')
+  if (states.some(s => s === 'not-sent' || s === 'unknown' || s === 'held')) return 'hold'
+  if (states.some(s => s === 'waiting')) return slots[i].kind === 'mail' && !slots[i].restsOn ? 'go' : 'wait'
+  return 'go'
+}
+
+export type PreparedPressOutcome = 'done' | 'waiting' | 'stopped' | 'changed'
+
+/** The press in one word, from what each slot became (`changed` is decided before anything starts). */
+export function pressOutcome(states: readonly SlotState[]): Exclude<PreparedPressOutcome, 'changed'> {
+  if (states.some(s => s === 'not-sent' || s === 'unknown' || s === 'held')) return 'stopped'
+  if (states.some(s => s === 'waiting')) return 'waiting'
+  return 'done'
+}
+
+/** The approval's reason when the run's own person presses what their run prepared (owner decision D1). */
+export const PRESSED_REASON = '内容を確かめて押しました'

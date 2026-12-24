@@ -7,7 +7,8 @@ import { test, expect, type Page } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
 
 const section = (page: Page) => page.getByRole('region', { name: '次に確かめるもの' })
-const row = (page: Page) => page.getByTestId('task-row').filter({ hasText: 'E社 打ち合わせ' })
+/** The list beside the middle, with the question under the meeting's row. */
+const row = (page: Page) => page.getByRole('complementary').first()
 const log = (page: Page) => page.locator('#log')
 const LINKED = 'link meeting-00cc31=deal-e00001'
 const shoot = async (page: Page, name: string) => { if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/${name}.png` }) }
@@ -38,7 +39,7 @@ test('on a small window the whole card is brought into view, not only its first 
   expect(await middle.evaluate(e => e.scrollTop)).toBe(0)
 })
 
-test('［はい］ on the meeting\'s row of 受け箱 and the title bar: the same', async ({ page }) => {
+test('［はい］ under the meeting\'s row of 受け箱: the same', async ({ page }) => {
   await openPreview(page, 'next-to-confirm', { inbox: '1' })
   await page.getByTestId('inbox-row').getByRole('button', { name: 'はい', exact: true }).dblclick()
   await expect(section(page)).toContainText('本日のお打ち合わせのお礼')
@@ -50,6 +51,7 @@ test('chosen in ［ちがう／選ぶ］: the same card comes next', async ({ pa
   await openPreview(page, 'next-to-confirm')
   await row(page).getByRole('button', { name: 'ちがう／選ぶ' }).click()
   await page.getByRole('dialog').getByRole('button', { name: /E社 研修導入/ }).click()
+  await page.getByRole('button', { name: 'つなぐ', exact: true }).click()
   await expect(section(page)).toContainText('本日のお打ち合わせのお礼')
   await expect(log(page)).toHaveText(LINKED)
 })
@@ -61,7 +63,6 @@ test('the meeting\'s card (a notice\'s way in): nothing before the answer, the p
   await settle(page)
   await expect(section(page)).toHaveCount(0)
   await field.getByRole('button', { name: 'はい' }).click()
-  await page.getByRole('button', { name: 'つなぐ', exact: true }).click()
   await expect(section(page)).toContainText('本日のお打ち合わせのお礼')
   await expect(log(page)).toHaveText(LINKED)
   expectNoPageErrors(state)
@@ -71,16 +72,14 @@ test('on the meeting\'s card, found only a moment after the answer: still brough
   await page.setViewportSize({ width: 1100, height: 420 })
   await openPreview(page, 'next-to-confirm', { open: '1', slowcard: '1' })
   await page.getByTestId('middle').getByRole('button', { name: 'はい' }).click()
-  await page.getByRole('button', { name: 'つなぐ', exact: true }).click()
   await expect(section(page).getByRole('button', { name: '捨てる' })).toBeInViewport({ ratio: 1 })
 })
 
-test('a double press on ［はい］ or ［つなぐ］ never sends, wherever the prepared mail\'s button comes up', async ({ page }) => {
+test('a double press on ［はい］ never sends, wherever the prepared mail\'s button comes up', async ({ page }) => {
   for (const open of ['', '1']) {
     await openPreview(page, 'next-to-confirm', open ? { open } : {})
     if (open) {
-      await page.getByTestId('middle').getByRole('button', { name: 'はい' }).click()
-      await page.getByRole('button', { name: 'つなぐ', exact: true }).dblclick()
+      await page.getByTestId('middle').getByRole('button', { name: 'はい' }).dblclick()
     } else await row(page).getByRole('button', { name: 'はい', exact: true }).dblclick()
     await expect(section(page)).toContainText('本日のお打ち合わせのお礼')
     // The worst place: the second press of the pair lands on the send button itself, and every other button of the card.
@@ -124,7 +123,6 @@ test('nothing prepared, sent already, or about something else: nothing opens and
     // The same on the meeting's card.
     await openPreview(page, 'next-to-confirm', { prepared, open: '1' })
     await page.getByTestId('middle').getByRole('button', { name: 'はい' }).click()
-    await page.getByRole('button', { name: 'つなぐ', exact: true }).click()
     await expect(log(page)).toHaveText(LINKED)
     await settle(page)
     await expect(section(page)).toHaveCount(0)
@@ -145,7 +143,6 @@ test('ready while the member is on the card: it comes in below, and what they re
   await page.setViewportSize({ width: 1100, height: 300 })
   await openPreview(page, 'next-to-confirm', { prepared: 'no', open: '1' })
   await page.getByTestId('middle').getByRole('button', { name: 'はい' }).click()
-  await page.getByRole('button', { name: 'つなぐ', exact: true }).click()
   await expect(log(page)).toHaveText(LINKED)
   await settle(page)
   const middle = page.getByTestId('middle')

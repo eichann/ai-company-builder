@@ -53,11 +53,11 @@ import { browserLineSchema } from './schema/browser-lines'
 import { browserDeviceSchema } from './schema/browser-devices'
 import { browserBlockedHostSchema } from './schema/browser-blocked-hosts'
 import { browserRecordingSchema } from './schema/browser-recordings'
-import { browserSkillDraftSchema } from './schema/browser-skill-drafts'
+import { browserSkillDraftRecordingsSchema, browserSkillDraftSchema, migrateBrowserSkillDraftRecordings } from './schema/browser-skill-drafts'
 import { browserSkillRequestSchema } from './schema/browser-skill-requests'
-import { browserSkillSchema } from './schema/browser-skills'
+import { browserSkillSchema, migrateBrowserSkillTextVersions } from './schema/browser-skills'
 import { browserRunSchema, migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
-import { browserFrameSchema, migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
+import { browserFrameSchema, migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserFrameDraftRuns, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
 import { migrateOutsideWorkEvents, outsideWorkSchema } from './schema/outside-works'
 // lane C ▲
 // The migrations tests run on their own against older databases.
@@ -77,7 +77,7 @@ export { migrateSecondOpinionSetting } from './schema/agents'
 export { migrateShelfHistoryRequester } from './schema/skill-shelf'
 export { migrateBrowserExecutionMonotonic, migrateBrowserPlanSummary } from './schema/browser-plans'
 export { migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
-export { migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
+export { migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserFrameDraftRuns, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
 export { migrateInsightCheckedEvent } from './schema/insights'
 import { logId, logInfo } from '../lib/error-log'
 
@@ -169,6 +169,8 @@ const SCHEMA = [
   browserRecordingSchema,
   // Skill drafts from a member's own recordings (agent-browser.md "A Skill's draft from a recording"): a new table only.
   browserSkillDraftSchema,
+  // Which recordings each draft held, for an admin's decision on a request per recording (a new table only; kept after a draft goes).
+  browserSkillDraftRecordingsSchema,
   // 「会社で使えるようにする」: a member's draft asked to become a company Skill (services/browser-skill-requests.ts): a new table only.
   browserSkillRequestSchema,
   // 「Skill の承認」 (agent-browser.md "A Skill's browser declaration and its approval"): a new table only.
@@ -289,6 +291,12 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateBrowserRequests(conn)
   // 事前テスト: a run under test and its result (after the writes' and presses' tables: its triggers name them).
   migrateBrowserFrameTrials(conn)
+  // A real run of the member's own draft (after the trial's tables: its triggers name them).
+  migrateBrowserFrameDraftRuns(conn)
+  // Drafts made before the recordings table: their recordings (after SCHEMA made the table).
+  migrateBrowserSkillDraftRecordings(conn)
+  // Who changed a Skill's steps and what each member saw (services/browser-skills.ts): additive columns and tables.
+  migrateBrowserSkillTextVersions(conn)
   migrateBrowserRunWriteSiteRefused(conn)
   // Before the seeding below: it deletes stale manager rows per company.
   migrateRuleAndManagerCompanies(conn)

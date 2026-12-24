@@ -13,6 +13,7 @@ import type { PluginBrowser } from './plugin-browser-declaration'
 import type { PluginHands } from './plugin-hands-declaration'
 import type { PluginCompute } from './plugin-compute-declaration'
 import type { PluginSheet } from './plugin-sheets-declaration'
+import type { PluginDocument } from './plugin-documents-declaration'
 import type { JobMissed, PluginStepWhen } from './triggers'
 
 /**
@@ -601,6 +602,16 @@ export type PluginStep = PluginStepCommon & (
   | { for?: undefined; when: PluginStepWhen; missed: JobMissed }
 )
 
+/**
+ * One slot of a step's `sends:`. `restsOn`: the earlier slots it waits for — absent, every earlier one, except that a
+ * mail does not wait for an OK someone else still has to give (owner decision 12/23); written, exactly those (a mail
+ * too). `optional`: the run may leave it empty.
+ */
+export type PluginStepSend = { slot: string; restsOn?: string[]; optional: boolean } & (
+  | { kind: 'mail' }
+  | { kind: 'operation'; operation: string }
+)
+
 /** A step started by a record's state (`for`): every state-driven part of the core (the AI's turn, a person's step) reads only these. */
 export type StateStep = PluginStep & { for: PluginStatePoint }
 export function isStateStep(step: PluginStep): step is StateStep {
@@ -627,6 +638,12 @@ export interface PluginStepCommon {
    */
   actions?: string[]
   creates?: string[]
+  /**
+   * What the step's run prepares for its person's one press (`sends:`, design 「確かめて1回押す」 C): its slots in the
+   * order they are sent. The order is this list's, never the order the AI made them; each slot is filled by one thing
+   * the run made (a mail draft, an approval request of the named operation). Absent = nothing is sent by one press.
+   */
+  sends?: PluginStepSend[]
   /**
    * The company Skills with a browser declaration the step uses (`browser_skills`, by name; `start: person` steps only). The
    * Skill's `browser.yaml` says the site and its writes; absent = the step names none.
@@ -773,6 +790,8 @@ export interface PluginManifest {
   compute?: Record<string, PluginCompute>
   /** Contract 2, business plugins: the sheets the core copies records into (plugin-sheets-declaration.ts). Absent: not written. */
   sheets?: Record<string, PluginSheet>
+  /** Contract 2, business plugins: the documents made from a record (plugin-documents-declaration.ts). Absent: not written. */
+  documents?: Record<string, PluginDocument>
 }
 
 export type PluginParsed<T> = { ok: true; value: T } | { ok: false; errors: string[] }
@@ -823,4 +842,6 @@ export interface PluginPackage {
   types: Record<string, TypeDefinition>
   /** A business plugin's 業務の関数 files (`functions/<name>.js` → text), checked with the declaration. Absent: none. */
   functions?: Record<string, string>
+  /** The pages its `documents` fill (`ui/<name>.html` → text), checked with the declaration. Absent: none. */
+  templates?: Record<string, string>
 }

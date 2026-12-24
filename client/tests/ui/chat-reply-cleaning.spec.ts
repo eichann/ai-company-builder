@@ -271,7 +271,9 @@ test('the same frame with the reply as written does run, load, cover and loop: t
 
 test('a reply cut anywhere while it is still being written is cleaned just as safely', async ({ page }) => {
   const state = await open(page)
-  expect(await audit(page, [ALL_TRAPS, GOOD_REPLY], 3)).toEqual([])
+  // Each kind of trap cut at every third character, on its own: a cut piece of the whole would re-clean every earlier
+  // trap again for each cut (the cost grows with the square of the reply), and the whole is checked uncut above.
+  expect(await audit(page, [TRAPS, SEAMLESS_TRAPS, REVIEW_TRAPS, CORNER_TRAPS, GOOD_REPLY], 3)).toEqual([])
   // Cut inside an attribute, a CSS rule, a comment, a <style>, a picture: what is shown so far is still clean.
   const cuts = ['<p><a href="javascript:al', '<img src="https://evil.example/x.png', '<style>.a { background: url(https://evil.example/u',
     '<style>.a { position: fixed; inset: 0', '<!-- <img src=x onerror=alert(1)>', '<svg viewBox="0 0 9 9" onload="alert(1)"><image href="https://evil.example/s',

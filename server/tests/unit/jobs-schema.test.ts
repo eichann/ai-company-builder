@@ -26,6 +26,8 @@ const LATER_TABLES = [
   // 送らない試し of a draft (the same `migrateBrowserFrameTrials`): which draft a run under test came from, and its one result.
   'browser_frame_run_drafts',
   'browser_draft_trial_results',
+  // A real run of the member's own draft (`migrateBrowserFrameDraftRuns`): which draft its frames came from.
+  'browser_frame_draft_runs',
   // A browser flow's approval (db/schema/browser-skills.ts): over exactly its steps' Skill approvals.
   'browser_flow_approvals',
   // 業務の関数 (ports/compute.ts): confirmed answers, kept with what they were confirmed for.
@@ -98,9 +100,15 @@ const LATER_TABLES = [
   // agent-browser.md "Recording": the recordings members sent.
   'browser_recordings',
   'browser_skill_drafts',
+  // Which drafts are one line of work, for an admin's decision on a request (kept after a draft goes).
+  'browser_skill_draft_recordings',
   'browser_skill_requests',
   // agent-browser.md "A Skill's browser declaration and its approval": which version of a Skill's declaration is approved.
   'browser_skill_approvals',
+  // Who changed a Skill's steps, what each member saw, the steps an approval saw (`migrateBrowserSkillTextVersions`).
+  'browser_skill_text_editors',
+  'browser_skill_text_seen',
+  'browser_skill_approval_steps',
   // agent-browser.md "The operator's window tools": the operator's runs and their log.
   'browser_runs',
   'browser_run_log',
@@ -223,12 +231,16 @@ const LATER_INDEXES = [
   'idx_outbound_sends_user_day',
   // One open update per outside object (services/plugins/plugin-operation-sending.ts).
   'idx_plugin_operations_open',
+  // One outside operation per approval (services/plugins/plugin-operation-approvals.ts).
+  'idx_plugin_operations_approval',
 ]
 /**
  * Columns later builds add to a table that was there before (each an idempotent `ALTER TABLE … ADD COLUMN`, so
  * the table's text grows by exactly that): taken out before comparing, and nothing else may differ.
  */
 const LATER_COLUMNS: Record<string, string[]> = {
+  // 「確かめて1回押す」: the person's one press of what a run prepared (services/prepared-press.ts).
+  ai_runs: ['press_state TEXT', 'press_hash TEXT', 'press_claim TEXT', 'press_lease_until TEXT', 'pressed_by TEXT', 'pressed_at TEXT'],
   // records.md "Audiences".
   records: ['audience_id TEXT'],
   // records.md "Audiences": a type's own audience and the plugin that stored it.
@@ -253,7 +265,7 @@ const LATER_COLUMNS: Record<string, string[]> = {
   // inbox.md "A meeting time settled by her reply": who wrote each mail that came in.
   inbox_messages: ['from_digest TEXT'],
   // The outside object an update is still open on, one at a time (services/plugins/plugin-operation-sending.ts).
-  plugin_operations: ['open_on TEXT'],
+  plugin_operations: ['open_on TEXT', 'approval_id TEXT'],
 }
 
 const objects = (conn: Database.Database) => (conn.prepare(`SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name`).all() as Array<{ type: string; name: string; tbl_name: string; sql: string | null }>)

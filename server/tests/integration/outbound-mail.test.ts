@@ -488,12 +488,12 @@ describe('outbound mail', () => {
     const now = (await person('m-sato', 'GET', `/outbound/${draft.id}`)).body.data.draft
     const r = await person('m-sato', 'POST', `/outbound/${draft.id}/send`, { hash: now.hash })
     expect([r.status, r.body.code]).toEqual([409, 'RECIPIENTS_UNVERIFIABLE'])
-    expect(r.body.error).toBe('いまは宛先の出どころ（カレンダー・HubSpot）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度「確かめて送る」を押してください。')
+    expect(r.body.error).toBe('いまは宛先の出どころ（カレンダー・HubSpot）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度送ってください。')
     expect(sentCount()).toBe(0)
     expect((await services.plugins.setEnabled(owner, 'sample-hub', { enabled: true })).ok).toBe(true)
   })
 
-  it('「確かめて送る」: the shown hash, sent once from the member\'s Gmail; the deal gets a 「やりとり」', async () => {
+  it('「この内容で送る」: the shown hash, sent once from the member\'s Gmail; the deal gets a 「やりとり」', async () => {
     // Suzuki is still in the calendar and in HubSpot.
     const now = (await person('m-sato', 'GET', `/outbound/${draft.id}`)).body.data.draft
     const r = await person('m-sato', 'POST', `/outbound/${draft.id}/send`, { hash: now.hash })
@@ -556,7 +556,7 @@ describe('outbound mail', () => {
     const again = await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash })
     expect([again.status, again.body.code]).toEqual([409, 'NOT_DRAFT'])
     expect(sentCount()).toBe(2)
-    // 「送られていなかった」 → back to draft (sending again is a new 確かめて送る).
+    // 「送られていなかった」 → back to draft (sending again is a new この内容で送る).
     const back = await person('m-sato', 'POST', `/outbound/${d.id}/resolve`, { sent: false })
     expect(back.status, back.text).toBe(200)
     expect(back.body.data.draft.state).toBe('draft')
@@ -963,6 +963,59 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     expect(v3.body.data.draft.attachments.map((a: Json) => a.sha256)).toEqual([sha(file)])
   })
 
+  it('a file from a folder only some members read keeps that mark in its version and through edits; the content\'s hash does not carry it', async () => {
+    const d = await draft()
+    const file = pdf(1000, 'origin')
+    const send = (expectedVersion: number, bytes: Buffer, origin?: unknown) => ai(token, 'POST', `/outbound/${d.id}/attachments`, { expectedVersion, name: NAME, contentBase64: bytes.toString('base64'), ...(origin === undefined ? {} : { origin }) })
+    // Only the two marks: anything else (a folder's name) is refused, not kept.
+    expect((await send(1, file, '人事部/評価')).body.code).toBe('ATTACHMENT_INVALID')
+    const plain = (await send(1, file)).body.data.draft
+    expect(plain.attachments[0].origin).toBeUndefined()
+    const marked = (await send(2, file, 'private')).body.data.draft
+    expect(marked).toMatchObject({ version: 3, hash: plain.hash, attachments: [{ sha256: sha(file), origin: 'private' }] })
+    // Said less carefully later (or by an older app): the mark stays, and nothing new is written.
+    expect((await send(3, file, 'unknown')).body.data.draft).toMatchObject({ version: 3, attachments: [{ origin: 'private' }] })
+    expect((await send(3, file)).body.data.draft).toMatchObject({ version: 3, attachments: [{ origin: 'private' }] })
+    const edited = await ai(token, 'PUT', `/outbound/${d.id}`, { expectedVersion: 3, body: '本文を直しました。' })
+    expect(edited.body.data.draft.attachments[0].origin).toBe('private')
+    expect((await person('m-sato', 'GET', `/outbound/${d.id}`)).body.data.draft.attachments[0].origin).toBe('private')
+  })
+
+  it('a record\'s document is asked for on the same route, by the person or their AI: none there → said so, and the draft is as it was', async () => {
+    const d = await draft()
+    for (const ask of [person.bind(null, 'm-sato'), ai.bind(null, token)]) {
+      const r = await ask('POST', `/outbound/${d.id}/attachments`, { ask: { recordId: bundleId } })
+      expect([r.status, r.body.code]).toEqual([404, 'DOCUMENT_NOT_FOUND'])
+    }
+    expect((await person('m-tanaka', 'POST', `/outbound/${d.id}/attachments`, { ask: { recordId: bundleId } })).body.code).toBe('MAIL_NOT_FOUND')
+    expect(versions(d.id)).toBe(1)
+  })
+
+  it('a file put in the place of another is one new version, the others and the order as they were — also when the draft is full', async () => {
+    const d = await draft()
+    const [a, b, c, a2] = ['a', 'b', 'c', 'a2'].map(seed => pdf(1000, seed))
+    for (const [i, file] of [a, b, c].entries()) expect((await attach({ token }, d.id, i + 1, file, `${i}.pdf`)).status).toBe(200)
+    const swap = (expectedVersion: number, replaces: unknown) => person('m-sato', 'POST', `/outbound/${d.id}/attachments`, { expectedVersion, name: '0.pdf', contentBase64: a2.toString('base64'), origin: 'private', replaces })
+    expect((await swap(4, '../0.pdf')).body.code).toBe('ATTACHMENT_INVALID')
+    expect((await swap(4, 'd'.repeat(64))).status).toBe(404)
+    expect((await swap(3, sha(a))).body.code).toBe('VERSION_CONFLICT')
+    expect(versions(d.id)).toBe(4)
+    const now = (await swap(4, sha(a))).body.data.draft
+    // Swapped with the person's session, but they changed nothing: still the AI's draft.
+    expect(now).toMatchObject({ version: 5, lastChangedBy: 'ai', attachments: [{ name: '0.pdf', sha256: sha(a2), origin: 'private' }, { sha256: sha(b) }, { sha256: sha(c) }] })
+    // The new bytes are on the draft already, unmarked: one file is left, and it says the more careful of the two.
+    const same = await person('m-sato', 'POST', `/outbound/${d.id}/attachments`, { expectedVersion: 5, name: '0.pdf', contentBase64: b.toString('base64'), origin: 'private', replaces: sha(a2) })
+    expect(same.body.data.draft).toMatchObject({ version: 6, attachments: [{ sha256: sha(b), origin: 'private' }, { sha256: sha(c) }] })
+    // The person's own version stays theirs; the AI's swap after it is the AI's.
+    expect((await person('m-sato', 'PUT', `/outbound/${d.id}`, { expectedVersion: 6, subject: '直した件名' })).body.data.draft.lastChangedBy).toBe('human')
+    const next = (file: Buffer, expectedVersion: number, replaces: string) => ({ expectedVersion, name: '0.pdf', contentBase64: file.toString('base64'), replaces })
+    expect((await person('m-sato', 'POST', `/outbound/${d.id}/attachments`, next(a, 7, sha(b)))).body.data.draft).toMatchObject({ version: 8, lastChangedBy: 'human' })
+    expect((await ai(token, 'POST', `/outbound/${d.id}/attachments`, next(b, 8, sha(a)))).body.data.draft).toMatchObject({ version: 9, lastChangedBy: 'ai' })
+    // What was shown before is not what would be sent: refused.
+    const old = await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash, attachmentsShown: [sha(a), sha(b), sha(c)] })
+    expect(old.body.code).toBe('CONTENT_CHANGED')
+  })
+
   it('only PDFs, 3 at most, 10 MB together, a name ending in .pdf; a stale version refused — nothing written', async () => {
     const d = await draft()
     const notPdf = await attach({ token }, d.id, 1, Buffer.concat([Buffer.from('MZ'), randomBytes(100)]))
@@ -1092,6 +1145,25 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
       { ...up, path: '/upload/gmail/v1/users/me/drafts' }, { ...up, path: '/upload/gmail/v1/users/someone@else.example/messages/send' },
       { ...up, path: '/upload/gmail/v1/users/me/messages/import' }, { ...up, api: 'drive' },
     ]) expect(gmailCallAllowed(bad), JSON.stringify(bad)).toBe(false)
+  })
+
+  it('the mark is the author\'s alone: a colleague who opens the sent mail gets its files without it', async () => {
+    const d = await draft()
+    const file = pdf(1000, 'origin-sent')
+    const marked = (await ai(token, 'POST', `/outbound/${d.id}/attachments`, { expectedVersion: 1, name: NAME, contentBase64: file.toString('base64'), origin: 'private' })).body.data.draft
+    // The colleague is on CC, so the sent mail opens for them in full.
+    const typed = await person('m-sato', 'POST', `/outbound/${d.id}/recipients`, { email: EMAILS['m-tanaka'] })
+    const v = (await person('m-sato', 'PUT', `/outbound/${d.id}`, { expectedVersion: marked.version, ccRefs: [typed.body.data.recipient.ref] })).body.data.draft
+    expect(v.cc.map((r: Json) => r.email)).toEqual([EMAILS['m-tanaka']])
+    const sent = await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: v.hash, attachmentsShown: [sha(file)] })
+    expect(sent.body.data?.outcome, sent.text).toBe('sent')
+    const files = async (user: string) => (await person(user, 'GET', `/outbound/${d.id}`)).body.data.draft.attachments
+    expect(await files('m-sato')).toMatchObject([{ sha256: sha(file), origin: 'private' }])
+    expect(await files('m-tanaka')).toEqual([{ name: NAME, size: file.byteLength, sha256: sha(file), bytesDeleted: false }])
+    // The same once the file itself is gone (the other way a file is listed).
+    db.prepare('UPDATE outbound_mail_attachments SET bytes = NULL, bytes_deleted_at = ? WHERE company_id = ? AND message_id = ?').run(new Date().toISOString(), CO, d.id)
+    expect(await files('m-sato')).toMatchObject([{ bytesDeleted: true, origin: 'private' }])
+    expect((await files('m-tanaka')).map((a: Json) => [a.bytesDeleted, 'origin' in a])).toEqual([[true, false]])
   })
 
   it('a person takes a file off (a new version); the bytes of files no longer in it go when the draft is discarded, the rest 30 days after', async () => {
@@ -1315,6 +1387,7 @@ describe('one send per source: what was already sent is shown, a reason lets it 
 
   describe('a mail made before its meeting belonged to a まとまり, asked for again after', () => {
     const mailRow = (id: string) => db.prepare('SELECT folder, personal_owner FROM records WHERE company_id = ? AND id = ?').get(CO, id) as Json
+    const tiedTo = (id: string) => (db.prepare('SELECT deal_id FROM outbound_mails WHERE company_id = ? AND message_id = ?').get(CO, id) as Json).deal_id
     const listed = (userId: string) => services.outboundMail.ownMailsAbout({ companyId: CO, userId, role: 'member' }, bundleId).map((m: Json) => m.id) as string[]
     /** What the person's choice of the まとまり leaves on the meeting. */
     const belongs = (m: string) => {
@@ -1329,18 +1402,39 @@ describe('one send per source: what was already sent is shown, a reason lets it 
       return r.body.data.draft as Json
     }
 
+    it('the author\'s draft is on the まとまり\'s screen from the moment the meeting belongs to it, with nothing written; it leaves with the meeting', async () => {
+      const m = meeting('議事録を読んだ時にお礼を書いた商談')
+      const { draft } = await drafted(satoToken, { meetingId: m })
+      const before = [stateOf(draft.id).version, stateOf(bundleId).version, mailRow(draft.id)]
+      expect(listed('m-sato')).not.toContain(draft.id)
+      belongs(m)
+      expect(listed('m-sato')).toContain(draft.id)
+      // 田中 reads the まとまり and the meeting, and still sees no draft of 佐藤's.
+      expect(listed('m-tanaka')).not.toContain(draft.id)
+      expect((await person('m-tanaka', 'GET', `/outbound/${draft.id}`)).status).toBe(404)
+      expect([stateOf(draft.id).version, stateOf(bundleId).version, mailRow(draft.id)]).toEqual(before)
+      // A meeting its author no longer reads says nothing of where it belongs.
+      db.prepare('UPDATE records SET folder = NULL, personal_owner = ? WHERE company_id = ? AND id = ?').run('m-tanaka', CO, m)
+      expect(listed('m-sato')).not.toContain(draft.id)
+      db.prepare('UPDATE records SET folder = ?, personal_owner = NULL WHERE company_id = ? AND id = ?').run('営業部', CO, m)
+      expect(listed('m-sato')).toContain(draft.id)
+      const moved = writer.transition(CO, { recordId: m, action: 'link_bundle', expectedVersion: stateOf(m).version, to: null, links: { bundle: [] }, actor: { id: 'm-sato', kind: 'human', source: null } })
+      expect(moved.ok, JSON.stringify(moved)).toBe(true)
+      expect(listed('m-sato')).not.toContain(draft.id)
+    })
+
     it('the author\'s draft is tied to the まとまり, so its screen lists it — same place, same words, nobody else sees it', async () => {
       const m = meeting('先にお礼を書いた商談')
       const { draft } = await drafted(satoToken, { meetingId: m })
       const place = mailRow(draft.id)
       expect(draft.bundleId).toBeNull()
       belongs(m)
-      expect(listed('m-sato')).not.toContain(draft.id)
+      expect(tiedTo(draft.id)).toBeNull()
 
       // 田中's AI asks about the same meeting first: 佐藤's draft is not theirs, so it is neither returned nor tied.
       const own = await drafted(tanakaToken, { meetingId: m })
       expect(own.draft.id).not.toBe(draft.id)
-      expect(listed('m-sato')).not.toContain(draft.id)
+      expect(tiedTo(draft.id)).toBeNull()
 
       const got = await again(satoToken, m, draft)
       expect(got).toMatchObject({ id: draft.id, bundleId, state: 'draft', version: draft.version, hash: draft.hash })
@@ -1388,7 +1482,7 @@ describe('one send per source: what was already sent is shown, a reason lets it 
       db.prepare("UPDATE record_state SET state = 'draft' WHERE company_id = ? AND record_id = ?").run(CO, draft.id)
       const { version } = stateOf(draft.id)
       await again(satoToken, m, draft)
-      expect([stateOf(draft.id).version, listed('m-sato').includes(draft.id)]).toEqual([version, false])
+      expect([stateOf(draft.id).version, tiedTo(draft.id)]).toEqual([version, null])
       db.prepare("UPDATE outbound_sends SET outcome = 'sent' WHERE company_id = ? AND message_id = ?").run(CO, draft.id)
       db.prepare("UPDATE record_state SET state = 'sent' WHERE company_id = ? AND record_id = ?").run(CO, draft.id)
       expect((await again(satoToken, m, draft)).state).toBe('sent')
@@ -1408,7 +1502,7 @@ describe('one send per source: what was already sent is shown, a reason lets it 
       } finally {
         db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run(folder, CO, bundleId)
       }
-      expect(listed('m-sato')).not.toContain(draft.id)
+      expect(tiedTo(draft.id)).toBeNull()
     })
   })
 
@@ -1445,6 +1539,41 @@ describe('one send per source: what was already sent is shown, a reason lets it 
     expect(entry.note).toContain(reason)
   })
 
+  it('a proposal (案) its mail was prepared for is put away once the mail is sent — its author\'s own, still a proposal, with nothing else prepared', async () => {
+    const m = meeting('お礼の案が残る商談')
+    const { draft } = await drafted(satoToken, { meetingId: m })
+    const other = (await drafted(satoToken, { meetingId: m })).draft
+    // As the reading's AI makes its homework: a proposal of the meeting.
+    const task = async (title: string, prepared: string[], assignee = 'm-sato') => {
+      const made = await ai(satoToken, 'POST', '/item', { type: 'task', title, folder: '営業部', fields: { assignee }, links: { meeting: [m], prepared } })
+      expect(made.status, made.text).toBe(201)
+      expect(stateOf(made.body.data.record.id).state).toBe('proposed')
+      return made.body.data.record.id as string
+    }
+    const thanks = await task('先方にお礼のメールを送る', [draft.id])
+    const both = await task('お礼と、別のご案内を送る', [draft.id, other.id])
+    const kept = { accepted: await task('引き受けたお礼の連絡', [draft.id]), colleague: await task('田中さんが送る分', [draft.id], 'm-tanaka'), unrelated: await task('見積もりを送る', []) }
+    const adopted = await services.recordEngine.act({ companyId: CO, userId: 'm-sato', role: 'member' }, { kind: 'human' }, kept.accepted, 'adopt', { expectedVersion: stateOf(kept.accepted).version })
+    expect(adopted.ok, JSON.stringify(adopted)).toBe(true)
+
+    const refused = await person('m-sato', 'POST', `/outbound/${draft.id}/send`, { hash: 'not-the-one-shown' })
+    expect(refused.status).not.toBe(200)
+    expect(stateOf(thanks).state).toBe('proposed')
+
+    expect((await send('m-sato', draft)).body.data?.outcome).toBe('sent')
+    expect(stateOf(thanks).state).toBe('dismissed')
+    expect(services.recordEngine.history(owner, thanks).value.entries.at(-1)).toMatchObject({ action: 'dismiss', actorId: 'acb:mail-sent', note: '用意していたメールを送ったので、しまいました' })
+    expect([stateOf(both).state, stateOf(kept.accepted).state, stateOf(kept.colleague).state, stateOf(kept.unrelated).state]).toEqual(['proposed', 'todo', 'proposed', 'proposed'])
+
+    // The other mail goes out too: now everything prepared for it has been sent.
+    expect((await send('m-sato', other, { resendReason: '別のご案内のため' })).body.data?.outcome).toBe('sent')
+    expect(stateOf(both).state).toBe('dismissed')
+    // Put away too much: its person brings it back, and it stays back.
+    const back = await services.recordEngine.act({ companyId: CO, userId: 'm-sato', role: 'member' }, { kind: 'human' }, thanks, 'propose_again', { expectedVersion: stateOf(thanks).version })
+    expect(back.ok, JSON.stringify(back)).toBe(true)
+    expect(stateOf(thanks).state).toBe('proposed')
+  })
+
   it('an app that knows no 「それでも送る」 sends nothing a second time: it gets the 409 with a sentence asking to update', async () => {
     const m = meeting('古いアプリの商談')
     const first = (await drafted(satoToken, { meetingId: m })).draft
@@ -1459,7 +1588,7 @@ describe('one send per source: what was already sent is shown, a reason lets it 
     expect(sentCount()).toBe(sent)
   })
 
-  it('two people pressing 「確かめて送る」 at the same moment: exactly one mail leaves', async () => {
+  it('two people pressing 「この内容で送る」 at the same moment: exactly one mail leaves', async () => {
     const m = meeting('同時に押した商談')
     const a = (await drafted(satoToken, { meetingId: m })).draft
     const b = (await drafted(tanakaToken, { meetingId: m })).draft

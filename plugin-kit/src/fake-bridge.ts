@@ -28,13 +28,14 @@ import {
   offeringOnly, okByLabel,
   shownRulesOnly,
   shownUniqueOnly,
-  BRIDGE_ERROR, BRIDGE_LOCAL_OPS, bridgeArgsProblem, bridgeArgsRefusal, PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeSpeaks, canonicalJson, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
+  BRIDGE_ERROR, BRIDGE_LOCAL_OPS, BRIDGE_OPS_NEEDING_PRESS, NOT_PRESSED, PRESS_NEEDS_UI_APP, appOpNeedsPress, bridgeArgsProblem, bridgeArgsRefusal, PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeSpeaks, canonicalJson, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
+  documentEmptyText, documentInput, fillDocument,
   COMPUTE_TOO_MANY_TEXT, rowsWithinLimits, type ComputeRows, type ComputeRun, type HandedCreate, type PluginBridgeAnswer, type PluginCompute, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, ActPlan, Member, Outcome, Refusal, World } from './world'
 import { RUN_OPS, ledgerCause, parseRunOpArgs, type RunEvent, type RunOp } from './contract'
 import { DOCUMENT_MAX_BYTES, DOCUMENT_NOT_READ_TEXT, DOCUMENT_TEXT_KINDS, consultOpenWith, documentVersionWith, isPersonalPath, paragraphsWith, type DocumentAnswer, type Sha256Hex } from './contract'
-import { FULL_ACCESS_ROLES, OUTSIDE_FALLBACK, type ApprovalStatusLine, type ChangesAnswer, type LinkedHeading, type OutsideWriteAnswer, type RecordHistoryAnswer, type RecordHistoryEntry, type RecordTrailEntry } from './contract'
+import { OUTSIDE_FALLBACK, type ApprovalStatusLine, type ChangesAnswer, type LinkedHeading, type OutsideWriteAnswer, type RecordHistoryAnswer, type RecordHistoryEntry, type RecordTrailEntry } from './contract'
 import type { RunPlayer } from './run-player'
 import type { ConsultChannel } from './demo-consult'
 
@@ -65,6 +66,8 @@ interface GateContext {
   outsideLabel: string
   creates: ReadonlyMap<string, HandedCreate>
   runFunction: RunFunction | null
+  /** The text of the package's `ui/` pages (`documents` fills the ones it names). */
+  pages: Readonly<Record<string, string>>
   /** The files this member's run of the plugin's step made for a record (paths in their `.personal/`), oldest first. */
   madeFiles: (userId: string, recordId: string) => string[]
 }
@@ -251,11 +254,13 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     return outsideWriteAnswer(ctx, await ctx.world.runUpdate(ctx.member, ctx.actor, ctx.pluginId, detail.record.id, operation, { expectedVersion, fields }))
   },
   'records.undo': async (ctx, a) => {
-    if (typeof a.operationId !== 'string' || Object.keys(a).some(k => !['recordId', 'operationId'].includes(k))) return refused()
+    if (typeof a.operationId !== 'string' || Object.keys(a).some(k => !['recordId', 'operationId', 'fields'].includes(k))) return refused()
+    const fields = a.fields
+    if (fields !== undefined && (!Array.isArray(fields) || fields.length === 0 || fields.length > 50 || fields.some(f => typeof f !== 'string') || new Set(fields).size !== fields.length)) return refused()
     const detail = recordOf(ctx, a.recordId)
     if (!detail) return refused()
     const handed = ctx.fieldsOf(detail.record.type)
-    return outsideWriteAnswer(ctx, await ctx.world.undoLast(ctx.member, ctx.pluginId, a.operationId, { recordId: detail.record.id, call: { from: 'plugin', by: 'person' }, handed: f => handed === null || handed.has(f) }))
+    return outsideWriteAnswer(ctx, await ctx.world.undoLast(ctx.member, ctx.pluginId, a.operationId, { recordId: detail.record.id, call: { from: 'plugin', by: 'person' }, handed: f => handed === null || handed.has(f), ...(fields ? { fields: fields as string[] } : {}) }))
   },
   // Bridge 2's ops: as door.ts answers them, over the sample.
   'records.count': (ctx, a) => {
@@ -343,6 +348,25 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const r = await computeAt(ctx, a.name, a.input)
     return r.ok ? { ok: true, value: { status: 200, value: { answer: r.value.answer } } } : r
   },
+  // One of the plugin's `documents` from a record (records-tools.ts `document`), asked by the app for `documents.make`.
+  'compute.document': async (ctx, a) => {
+    const { manifest } = ctx.world
+    const d = typeof a.document === 'string' ? own(manifest.documents ?? {}, a.document) : undefined
+    const record = recordOf(ctx, a.recordId)?.record
+    const page = d && own(ctx.pages, d.template)
+    const c = d && own(manifest.compute ?? {}, d.compute)
+    const def = record && ctx.world.typeOf(ctx.member, record.type)
+    if (Object.keys(a).some(k => k !== 'recordId' && k !== 'document') || !d || page === undefined || !c || !def || record?.type !== d.type) return refused()
+    const emptyIn = (names: string[]): Refusal => ({ ok: false, kind: 'conflict', body: { error: documentEmptyText(d.label, names), code: 'DOCUMENT_EMPTY' } })
+    const { fields } = handed(record, ctx.fieldsOf(d.type))
+    const given = documentInput(d, def, fields)
+    if ('empty' in given) return emptyIn(given.empty)
+    const ran = await computeAt(ctx, d.compute, given.input)
+    if (!ran.ok) return ran
+    const filled = fillDocument(page, def, c, fields, ran.value.answer)
+    if ('empty' in filled) return emptyIn(filled.empty)
+    return { ok: true, value: { status: 200, value: { html: filled.html, name: `${d.label}_${record.title}`, from: { recordId: record.id, version: record.version, pluginVersion: manifest.version, compute: d.compute } } } }
+  },
   // A run of a person's step is the person's consultation in the app (the door only lets it start); the kit has none to
   // start or list, so the fake bridge refuses, as the door does for a step it cannot reach.
   // The plugin's writes on a record as records-tools.ts `history` answers them (the shared answer type, one copy): each
@@ -369,7 +393,8 @@ const GATE: Record<PluginBridgeOp, Handler> = {
         note: entry && entry.changes.every(c => valueShown(c.field)) && fields.length === o.fields.length ? entry.note : null,
         from: [],
         targets: [{ place: 'outside', label: ctx.outsideLabel, result: 'done' }, { place: 'acb', result: 'done' }],
-        undoable: o.operation !== 'undo' && !o.undone && (o.actorId === ctx.member.userId || FULL_ACCESS_ROLES.has(ctx.member.role)),
+        // The undo's own rule (world.ts `undoableOf`), as the server's history asks plugin-operation-undo.ts `undoableOn`.
+        ...((g) => ({ undoable: g.undoable, undoableFields: g.fields.filter(f => fields.includes(f)) }))(ctx.world.undoableOf(o.id, { recordId: detail.record.id, call: { from: 'plugin', by: 'person' }, handed: isHanded })),
       }
     })
     const answer: RecordHistoryAnswer = { entries, sheets: [] }
@@ -551,7 +576,7 @@ export function opListOf(op: string): OpList | null {
 /** The consult's ops (ACB's chat beside the screen): answered only with a consult channel attached. */
 const CONSULT_OPS: readonly string[] = ['screen.context', 'consult.events']
 
-export function createFakeBridge(world: World, opts: { viewer?: string; runs?: RunPlayer; consult?: ConsultChannel; runFunction?: RunFunction; outsideLabel?: string | null; sha256?: Sha256Hex } = {}) {
+export function createFakeBridge(world: World, opts: { viewer?: string; runs?: RunPlayer; consult?: ConsultChannel; runFunction?: RunFunction; pages?: Readonly<Record<string, string>>; outsideLabel?: string | null; sha256?: Sha256Hex } = {}) {
   const manifest = world.manifest
   const handedToScreen = handedTypes(manifest, 'bridge')
   const pluginTypes = new Set(handedToScreen.keys())
@@ -563,14 +588,25 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
   // The grant: a business plugin's screen of a bridge version the server speaks (the app shows nothing else).
   const bridge = manifest.ui?.bridge ?? 0
   const granted = manifest.role === 'business' && manifest.ui !== null && Number.isInteger(bridge) && bridge >= 1 && bridge <= PLUGIN_BRIDGE_VERSION
+  /**
+   * A screen of `ui.app` 3 on: what changes something or takes the person somewhere comes only with their press, as the
+   * server's door and the app answer it (a save on leaving a field, on a timer or on opening is refused here too).
+   */
+  const pressFirst = (manifest.ui?.app ?? 1) >= PRESS_NEEDS_UI_APP
+  const notPressed = (needs: boolean, pressed: boolean) => pressFirst && needs && !pressed
+  const NOT_PRESSED_ANSWER: PluginBridgeAnswer = { ok: false, error: { code: NOT_PRESSED.code, message: NOT_PRESSED.error } }
+  const changes = (op: string) => (BRIDGE_OPS_NEEDING_PRESS as readonly string[]).includes(op)
   const log: BridgeLogEntry[] = []
   let viewer = opts.viewer ?? world.data.viewer
   /** What a step's run made on a person's PC: userId → recordId → path → text (`kit.madeFile`; the app reads the real file). */
   const made = new Map<string, Map<string, Map<string, string>>>()
   const madeFiles = (userId: string, recordId: string) => [...(made.get(userId)?.get(recordId)?.keys() ?? [])]
 
-  /** One server op as the gate answers it (the shape server/src/services/operations/door.ts `bridge` returns). */
-  async function call(name: string, given: Record<string, unknown>): Promise<Answer> {
+  /**
+   * One server op as the gate answers it (the shape server/src/services/operations/door.ts `bridge` returns).
+   * `pressed`: the app saw the person's press with the call (none unless said, as the door reads it).
+   */
+  async function call(name: string, given: Record<string, unknown>, pressed = false): Promise<Answer> {
     // What the call alone shows is told first (door.ts).
     const op = PLUGIN_BRIDGE_OPS.find(o => o === name)
     if (!op) return { ok: false, kind: 'bad-request', body: { error: 'unknown op', code: BRIDGE_ERROR.unknownOp } }
@@ -582,18 +618,20 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
     if (!granted || !bridgeSpeaks(bridge, op)) return refused()
     const member = world.memberOf(viewer)
     if (!member) return refused()
+    if (notPressed(changes(op), pressed)) return { ok: false, kind: 'forbidden', body: { error: NOT_PRESSED.error, code: NOT_PRESSED.code } }
     const actor: Actor = { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }
-    return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, narrowed: manifest.hands?.bridge !== undefined, pluginId: manifest.id, outsideLabel: opts.outsideLabel ?? OUTSIDE_FALLBACK, creates, runFunction: opts.runFunction ?? null, madeFiles }, args)
+    return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, narrowed: manifest.hands?.bridge !== undefined, pluginId: manifest.id, outsideLabel: opts.outsideLabel ?? OUTSIDE_FALLBACK, creates, runFunction: opts.runFunction ?? null, pages: opts.pages ?? {}, madeFiles }, args)
   }
 
   /**
    * A call the app sends on to the server (main's `plugins:bridge`): a server op through the gate, a run op of the
    * server's (`runs.*`) through the attached run player; anything else is unknown, as the server answers it.
    */
-  async function serverCall(op: string, args: Record<string, unknown>): Promise<PluginBridgeAnswer> {
-    if (isRunOp(op) && RUN_OPS[op].where === 'server') return opts.runs ? runCall(opts.runs, op, args) : unknown()
-    return frameAnswer(await call(op, args))
+  async function serverCall(op: string, args: Record<string, unknown>, pressed = false): Promise<PluginBridgeAnswer> {
+    if (isRunOp(op) && RUN_OPS[op].where === 'server') return opts.runs ? runCall(opts.runs, op, args, pressed) : unknown()
+    return frameAnswer(await call(op, args, pressed))
   }
+  let madePage: string | null = null
   const unknown = (): PluginBridgeAnswer => ({ ok: false, error: { code: BRIDGE_ERROR.unknownOp, message: 'unknown op' } })
 
   /** A record of the plugin's handed types the viewer reads now, or null. */
@@ -610,10 +648,12 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
   }
 
   /** A run op, answered by the attached player as the run engine will (one refusal for every reason the gate says no). */
-  async function runCall(player: RunPlayer, op: RunOp, raw: Record<string, unknown>): Promise<PluginBridgeAnswer> {
+  async function runCall(player: RunPlayer, op: RunOp, raw: Record<string, unknown>, pressed: boolean): Promise<PluginBridgeAnswer> {
     const refuse = frameAnswer(refused())
     const a = parseRunOpArgs(op, raw)
     if (!granted || !a) return refuse
+    // runs.start is the door's (by its kind); answering, opening the run and its confirm are the app's own.
+    if (notPressed(op === 'runs.start' ? changes(op) : appOpNeedsPress(op), pressed)) return NOT_PRESSED_ANSWER
     switch (op) {
       case 'runs.start': {
         const record = readable(a.recordId)
@@ -692,7 +732,7 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
   }
 
   /** One message from the frame's port → the reply posted back on it (with its id), or null for none. */
-  async function onFrameMessage(data: unknown): Promise<({ id: string | number } & PluginBridgeAnswer) | null> {
+  async function onFrameMessage(data: unknown, pressed = false): Promise<({ id: string | number } & PluginBridgeAnswer) | null> {
     const at = new Date().toISOString()
     const msg = isObj(data) ? data : null
     const said = (answer: PluginBridgeAnswer, op: string) => { log.push({ at, op, ok: answer.ok, ...(answer.ok ? {} : { code: answer.error.code }) }); return answer }
@@ -705,7 +745,7 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
       const consultOp = CONSULT_OPS.includes(op)
       const answer = !isObj(args) ? frameAnswer(refused())
         : consultOp ? (opts.consult ? consultCall(opts.consult, op, args) : unknown())
-          : opts.runs ? await runCall(opts.runs, op, args) : unknown()
+          : opts.runs ? await runCall(opts.runs, op, args, pressed) : unknown()
       return { id: msg.id, ...said(answer, op) }
     }
     const envelope = parseBridgeMessage(data)
@@ -719,6 +759,9 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
     // refusal is the one answer, as the app's. With no hash handed in (the page's demo), there is nothing to read.
     if (c.to === 'documents') return { id: envelope.id, ...said(await readDocument(c.args), c.op) }
     if (c.to === 'app') {
+      // The app's own ops that open something for the person need their press (`ui.open`, `consult.open`, …), as the app's host.
+      // documents.make asks for the press whatever the screen's ui.app, as the app does.
+      if ((c.op === 'documents.make' && !pressed) || notPressed(appOpNeedsPress(c.op), pressed)) return { id: envelope.id, ...said(NOT_PRESSED_ANSWER, c.op) }
       // screen.context and consult.events are the app's own now (#1473): kept for the consultation and answered from it
       // (with a channel); with no one to keep them, unknown — as the app's host says it.
       if (c.op === 'consult.events') return { id: envelope.id, ...said(opts.consult ? consultCall(opts.consult, 'consult.events', { after: c.args.after, version: c.args.version }) : unknown(), c.op) }
@@ -732,10 +775,18 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
         if (!answer.ok) log.push({ at, op: c.op, ok: false, code: answer.error.code })
         return { id: envelope.id, ...answer }
       }
+      // documents.make: the page, kept here for the preview to show (the app keeps it in the person's 今日のフォルダ and opens it).
+      if (c.op === 'documents.make') {
+        const answer = await serverCall('compute.document', { ...c.args })
+        if (!answer.ok) return { id: envelope.id, ...said(answer, c.op) }
+        const { html, name } = answer.data as { html: string; name: string }
+        madePage = html
+        return { id: envelope.id, ...said({ ok: true, data: { name: `${name}.html` } }, c.op) }
+      }
       log.push({ at, op: c.op, ok: true, opened: c.args })
       return { id: envelope.id, ok: true, data: null }
     }
-    return { id: envelope.id, ...said(await serverCall(c.op, c.args), c.op) }
+    return { id: envelope.id, ...said(await serverCall(c.op, c.args, pressed), c.op) }
   }
 
   async function readDocument(args: { recordId: string; path: string }): Promise<PluginBridgeAnswer> {
@@ -773,6 +824,8 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
       return id ? world.approveOk(id) : Promise.resolve({ ok: false, kind: 'conflict', body: { error: 'OK を待っているお願いはありません', code: 'NOT_PENDING' } } as Refusal)
     },
     get viewer() { return viewer },
+    /** The page the last `documents.make` made, or null. */
+    get madePage() { return madePage },
   }
 }
 

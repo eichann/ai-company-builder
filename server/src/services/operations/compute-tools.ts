@@ -117,6 +117,7 @@ export function createComputeTools<Member extends Person>(deps: ComputeDeps, sco
 
   return {
     run,
+    now: computeNow,
 
     /** `computed: { name, input?, answer }`: the answer the screen showed is the one computed now, else a refusal that says so. */
     async confirm(computed: unknown): Promise<Outcome<Computed>> {

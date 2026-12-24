@@ -95,16 +95,18 @@ interface RowProps {
   onOpen: (item: InboxItem) => void
   /** ［確認した］ (a 新着 row) or ［済んだ］ (a stop of あなた待ち): marks its notices read without opening anything. */
   onSeen: (item: InboxItem) => void
+  /** What the row still asks the member, with its answers (`InboxItem.asks`). */
+  ask?: ReactNode
   /** One of the row's own buttons was pressed (the inbox marks its notices read first). */
   onButton: (item: InboxItem, button: InboxRowButton) => void
   onUndo?: (item: InboxItem) => void
   undone?: boolean
 }
 
-export function InboxRow({ item, buttons = [], current, onOpen, onSeen, onButton, onUndo, undone }: RowProps) {
+export function InboxRow({ item, buttons = [], ask, current, onOpen, onSeen, onButton, onUndo, undone }: RowProps) {
   // Opened in this look: read already, kept in its place without its dot (decision 11番-3).
   const isNew = item.section === 'new' && !item.seenHere
-  const dim = item.section === 'seen' || item.section === 'moving' || !!item.seenHere
+  const dim = !item.asks && (item.section === 'seen' || item.section === 'moving' || !!item.seenHere)
   // The one blue button is what あなた待ち asks for (approve, check and send); news only opens.
   const primary = item.section === 'waiting' && (item.action.kind === 'openApprovalCard' || item.action.kind === 'openMailDraft' || item.action.kind === 'openBrowserPlan')
   // A stop about nothing to open is dealt with elsewhere: its only button is ［済んだ］.
@@ -142,12 +144,15 @@ export function InboxRow({ item, buttons = [], current, onOpen, onSeen, onButton
         {item.stop && <Button size="sm" variant="secondary" onClick={() => onSeen(item)}><Check size={12} aria-hidden />済んだ</Button>}
         {opens && item.action.kind !== 'none' && <Button size="sm" variant={primary ? 'primary' : 'secondary'} onClick={() => onOpen(item)}>{item.actionLabel}</Button>}
       </span>
+      {ask && <div data-inbox-ask className="basis-full empty:hidden">{ask}</div>}
     </li>
   )
 }
 
 interface LineProps {
   item: InboxItem
+  /** What the row still asks the member, with its answers (`InboxItem.asks`), under the line. */
+  ask?: ReactNode
   current?: boolean
   /** Its 新着 dot: new, or new when this look began (seen on screen now, kept until the next look). */
   fresh: boolean
@@ -163,18 +168,21 @@ interface LineProps {
 /**
  * One notice as one line (the new 受け箱's 「お知らせ」, owner decision 2026-12-02, memo 58): what happened and when; pressing
  * it opens where the thing lives (its card, the record, 自動の仕事). Acting happens there: no ［確認した］, no open button,
- * no meeting buttons. Only what exists nowhere else stays beside it: a stop's ［済んだ］ and ［元に戻す］ of what the AI did.
+ * no meeting buttons. Only what exists nowhere else stays beside it: a stop's ［済んだ］ and ［元に戻す］ of what the AI did —
+ * and the one question that keeps everything after a meeting waiting, 「どの〇〇の会議か」 (`ask`), answered where it is read.
  */
-export function NoticeLine({ item, current, fresh, onOpen, onSeen, onShown, onUndo, undone }: LineProps) {
-  const seen = useWhenVisible<HTMLLIElement>(() => onShown?.(item))
+export function NoticeLine({ item, ask, current, fresh, onOpen, onSeen, onShown, onUndo, undone }: LineProps) {
+  const seen = useWhenVisible<HTMLSpanElement>(() => onShown?.(item))
   const opens = !(item.stop && item.action.kind === 'none')
-  const dim = item.section === 'seen' || item.section === 'moving'
+  const dim = !item.asks && (item.section === 'seen' || item.section === 'moving')
   return (
-    <li ref={seen} data-inbox-row={item.key} data-inbox-line data-inbox-current={current ? '' : undefined}
-      className={`flex min-w-0 items-center border-b border-[color:var(--color-border)] ${current ? 'bg-selected-bg' : ''}`}>
+    <li data-inbox-row={item.key} data-inbox-line data-inbox-current={current ? '' : undefined}
+      className={`flex min-w-0 flex-wrap items-center border-b border-[color:var(--color-border)] ${current ? 'bg-selected-bg' : ''}`}>
       <button type="button" data-work-row={item.key} aria-current={current ? 'true' : undefined} onClick={() => { if (opens) onOpen(item) }} title={item.line}
         className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left hover:bg-surface-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
-        <span className="flex w-2 shrink-0 justify-center">{fresh ? <NewDot label="新着" /> : null}</span>
+        {/* Keyed by its unread notices: a new notice about a row already on screen is a new element, so being on screen is
+            told again and it is seen like the first (Codex review) — only this mark, so a question under the row stays. */}
+        <span key={item.unreadNoticeIds.join(',')} ref={seen} className="flex min-h-2 w-2 shrink-0 justify-center">{fresh ? <NewDot label="新着" /> : null}</span>
         <span className="flex shrink-0 text-text-subtle">{item.thing === 'notice' ? <Bell size={14} aria-hidden /> : <ThingIcon kind={item.thing} size={14} />}</span>
         <span className={`min-w-0 shrink truncate text-body ${dim ? 'text-text-muted' : 'text-text'}`}>{item.title}</span>
         {item.stop && <StatusBadge variant={toneVariant(item.badge.tone)}>{item.badge.word}</StatusBadge>}
@@ -189,6 +197,7 @@ export function NoticeLine({ item, current, fresh, onOpen, onSeen, onShown, onUn
           {item.stop && <Button size="sm" variant="secondary" onClick={() => onSeen(item)}><Check size={12} aria-hidden />済んだ</Button>}
         </span>
       )}
+      {ask && <div data-inbox-ask className="basis-full px-3 pb-2 empty:hidden">{ask}</div>}
     </li>
   )
 }
@@ -216,6 +225,8 @@ interface ListProps {
   notice?: ReactNode
   /** The buttons of a meeting row (`InboxItem.meetingId`), from the minutes feature through AppShell. */
   meetingButtons?: (meetingId: string) => readonly InboxRowButton[]
+  /** The question a meeting row carries (`InboxItem.asks`), from AppShell. */
+  meetingQuestion?: (meetingId: string) => ReactNode
   onOpen: (item: InboxItem) => void
   onSeen: (item: InboxItem) => void
   onButton: (item: InboxItem, button: InboxRowButton) => void
@@ -265,13 +276,12 @@ function MoreRows({ left, onMore }: { left: number; onMore: () => void }) {
 }
 
 /** The inbox's rows: あなた待ち and 新着 (the 「新着」 chip), or one of them, or 確認したもの. */
-export function InboxList({ sections, totals, redCount = true, filter, elsewhere = 0, onOpenTasks, turnNotListed, unreadNotListed = 0, more, work, notice, meetingButtons, onOpen, onSeen, onButton, onUndo, undone, onAllSeen, meetingNote, error, status, empty = false, plain = false, onShown, freshKeys }: ListProps) {
+export function InboxList({ sections, totals, redCount = true, filter, elsewhere = 0, onOpenTasks, turnNotListed, unreadNotListed = 0, more, work, notice, meetingButtons, meetingQuestion, onOpen, onSeen, onButton, onUndo, undone, onAllSeen, meetingNote, error, status, empty = false, plain = false, onShown, freshKeys }: ListProps) {
+  const askOf = (item: InboxItem) => item.asks && item.meetingId ? meetingQuestion?.(item.meetingId) : undefined
   const row = (item: InboxItem) => plain
-    // Keyed by its unread notices too: a new notice about a row already on screen is a new element, so being on screen is
-    // told again and it is seen like the first (Codex review).
-    ? <NoticeLine key={`${item.key}:${item.unreadNoticeIds.join(',')}`} item={item} current={work?.currentKey === item.key} fresh={item.section === 'new' && (!item.seenHere || !!freshKeys?.has(item.key))}
+    ? <NoticeLine key={item.key} item={item} ask={askOf(item)} current={work?.currentKey === item.key} fresh={item.section === 'new' && (!item.seenHere || !!freshKeys?.has(item.key))}
         onOpen={onOpen} onSeen={onSeen} onShown={item.section === 'new' ? onShown : undefined} onUndo={onUndo} undone={!!item.undo && undone.has(item.undo.noticeId)} />
-    : <InboxRow key={item.key} item={item} buttons={item.meetingId ? meetingButtons?.(item.meetingId) : undefined} current={work?.currentKey === item.key}
+    : <InboxRow key={item.key} item={item} ask={askOf(item)} buttons={item.meetingId ? meetingButtons?.(item.meetingId) : undefined} current={work?.currentKey === item.key}
         onOpen={onOpen} onSeen={onSeen} onButton={onButton} onUndo={onUndo} undone={!!item.undo && undone.has(item.undo.noticeId)} />
   const hasMeetings = [...sections.news, ...sections.moving].some(i => i.meetingId)
   const listAttrs = work ? { ref: workListRef(work.listKey, work.order), 'data-work-list': work.listKey, ...commandArea('list', work.listKey) } : {}

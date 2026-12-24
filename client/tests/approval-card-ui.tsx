@@ -84,12 +84,17 @@ const okView: ApprovalView = {
     ? { reasons: [], rulesChanged: true, steady: [] }
     : { reasons: ['割引が 15% を超えるので、営業の責任者の OK が要ります'], rulesChanged: false, steady: [{ field: 'segment', label: '区分', shown: '大企業' }] },
 }
+// `?kind=hidden`: the viewer does not read the request's record now — the server leaves its content out.
+const hiddenView: ApprovalView = {
+  ...updateView, contentHidden: true, recordId: null, recordTitle: null, changes: [],
+  basis: { meetingId: null, meetingTitle: null, quote: null }, precedents: { total: 0, items: [] }, materials: [], proposedReason: null,
+}
 // `?manual=1`: the user manual's picture (manual/README.md): a fictional system name, nothing real.
 const manualView: ApprovalView = { ...updateView, pluginId: 'customer-ledger', operationLabel: '案件の金額を顧客台帳に書き戻す', systemLabel: '顧客台帳' }
 /** Approved, as the server now says, placed or not (`viewerMayPlace` is the server's: shown whenever the card opens). */
 const skillAfter = (v: ApprovalView, placed: boolean): ApprovalView => (v.skill ? { ...v, skill: { ...v.skill, placed, viewerMayPlace: !placed } } : v)
 const firstView = params.get('kind') === 'skill'
-  ? (params.get('opened') === 'unplaced' ? skillAfter({ ...skillView, state: 'approved', viewerMayApprove: false, outcome: { at: '2026-11-05T07:05:00.000Z', by: 'u-abe', onBehalfOf: null, note: 'よい', resultOperationId: null } }, false) : skillView) : params.get('kind') === 'create' ? createView : params.get('kind') === 'ok' ? okView : params.get('manual') === '1' ? manualView : updateView
+  ? (params.get('opened') === 'unplaced' ? skillAfter({ ...skillView, state: 'approved', viewerMayApprove: false, outcome: { at: '2026-11-05T07:05:00.000Z', by: 'u-abe', onBehalfOf: null, note: 'よい', resultOperationId: null } }, false) : skillView) : params.get('kind') === 'create' ? createView : params.get('kind') === 'ok' ? okView : params.get('kind') === 'hidden' ? hiddenView : params.get('manual') === '1' ? manualView : updateView
 // `?change=1`: the second version the server holds after `__acbChangeContent()` — another amount, another hash.
 const changedView: ApprovalView = {
   ...firstView, version: 2, hash: `sha256:${'7d2a'.repeat(16)}`,

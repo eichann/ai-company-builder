@@ -2,12 +2,13 @@
 // Preview page for 「次に確かめるもの」 of a meeting (src/app/preparedNext.ts, NextToConfirm.tsx): the real やること list and
 // the real meeting card, wired as AppShell does, with the real mail card. `?prepared=no|sent|unlinked`: no mail, one sent
 // already, one waiting that is about something else. `?open=1`: the meeting's card is open (the notice's way in);
-// `?inbox=1`: the question as a row of 受け箱 and the title bar (the minutes feature's own buttons).
+// `?inbox=1`: the question under the meeting's row of 受け箱.
 // Fictional data only. `#log` lists what reached main; `?before=1` draws the card without it.
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
 import '../src/index.css'
+import { MeetingQuestion } from '../src/app/MeetingQuestion'
 import { usePreparedNext } from '../src/app/preparedNext'
 import { renderMeetingPanel } from '../src/app/meetingCard'
 import { renderRecordBundleField } from '../src/app/recordBundleField'
@@ -16,7 +17,6 @@ import { useMinutesSlots } from '../src/features/minutes/hooks/useMinutesSlots'
 import { useNotices } from '../src/features/notifications/hooks/useNotices'
 import { RecordCard } from '../src/features/records/components/RecordCard'
 import { TaskListPanel } from '../src/features/tasks/components/TaskListPanel'
-import { linkMeetingBundle } from '../src/features/tasks/api'
 import { useAppStore } from '../src/stores/appStore'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import type { RecordSummary } from '../../shared/types/records'
@@ -112,14 +112,15 @@ function Preview() {
   const items = answered ? NO_ITEMS : ITEMS
   const reload = () => setAnswered(linked)
   const slots = useMinutesSlots({ companyId: CO, features: DEFAULT_FEATURES, taskItems: items, reloadTasks: reload, aiTurnItems: null, tasksShown: !INBOX, bundleWord: '案件',
-    linkBundle: linkMeetingBundle, onLinked: next.show, openRecord: setMiddle, recordsOn: true, showMeetingTable: () => {} })
+    openRecord: setMiddle, recordsOn: true, showMeetingTable: () => {} })
+  const rowQuestion = (id: string) => <MeetingQuestion key={id} companyId={CO} meetingId={id} word="案件" onAnswered={title => { slots.questionAnswered(id, title); if (title !== null) next.show(id) }} />
   const data = { available: true, me: 'u-abe', members: [], items, dismissed: [] }
   return (
     <main className="flex h-screen bg-bg text-text">
       <aside style={{ width: 420 }} className="flex h-screen shrink-0 flex-col overflow-y-auto border-r border-border">
         {INBOX
-          ? slots.inboxMeetings.map(m => <div key={m.id} data-testid="inbox-row">{m.title}{m.actions?.map(a => <button key={a.label} type="button" className="m-1 border border-border px-2" onClick={a.run}>{a.label}</button>)}</div>)
-          : <TaskListPanel companyId={CO} rootPath="/preview" list={{ data, reload } as never} aiTurns={null} activeRecordId={middle} onOpen={setMiddle} onMeetingLinked={slots.linked} showCalendar={false} />}
+          ? slots.inboxMeetings.map(m => <div key={m.id} data-testid="inbox-row">{m.title}{rowQuestion(m.id)}</div>)
+          : <TaskListPanel companyId={CO} rootPath="/preview" list={{ data, reload } as never} aiTurns={null} activeRecordId={middle} onOpen={setMiddle} renderMeetingQuestion={rowQuestion} showCalendar={false} />}
         <button type="button" onClick={() => setMiddle('other')} className="mt-auto p-2 text-left text-caption">別のものを開く</button>
         <pre id="log" className="p-2 text-caption" />
       </aside>

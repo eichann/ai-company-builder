@@ -15,8 +15,7 @@ import type { IpcInvokeEvent, IpcMessageEvent, IpcRegistrar } from '../../../ipc
 import { appCardPart, type AppCardSink } from '../../../../shared/app-card'
 import { BROWSER_COMPANY_ID_RE } from '../../../../shared/browser-plans'
 import {
-  COMPANY_SKILL_CARD, COMPANY_SKILL_WORDS as W, companySkillTitleOf, DRAFT_ID_RE, readCompanySkillTrial, type CompanySkillCardRef, type CompanySkillPressResult, type CompanySkillState,
-  type CompanySkillTrial,
+  COMPANY_SKILL_CARD, COMPANY_SKILL_WORDS as W, companySkillTitleOf, DRAFT_ID_RE, type CompanySkillCardRef, type CompanySkillPressResult, type CompanySkillState,
 } from '../../../../shared/browser-show/company-skill-card'
 
 const VERSION_RE = /^sha256:[0-9a-f]{64}$/
@@ -96,27 +95,13 @@ export function createCompanySkill(deps: CompanySkillDeps) {
       return { kind: 'refused', text: a.kind === 'refused' && a.error ? a.error : W.failed }
     },
 
-    /**
-     * The latest of the member's own requests made from this draft (none: not asked yet, or cannot tell), and the latest
-     * 送らない試し of it (`GET /browser-trials?draft=`: the member's own results only; null when none or not read).
-     */
+    /** The latest of the member's own requests made from this draft (none: not asked yet, or cannot tell). */
     async state(companyId: string, draftId: string): Promise<CompanySkillState> {
-      if (!DRAFT_ID_RE.test(draftId)) return { kind: 'none', trial: null }
-      const [a, t] = await Promise.all([
-        call<BrowserSkillRequestsView>(companyId, 'GET', '/browser-skill-requests'),
-        call<{ results?: unknown }>(companyId, 'GET', `/browser-trials?draft=${draftId}`),
-      ])
-      // null only when read and there is none; a result not read, malformed or another draft's says nothing (left out): the
-      // card never says 「まだ試していません」 when it cannot tell.
-      const results = t.kind === 'ok' && Array.isArray(t.value.results) ? t.value.results : undefined
-      const read = results === undefined || results.length === 0 ? null : readCompanySkillTrial(results[0])
-      const trial: CompanySkillTrial | null | undefined = results === undefined ? undefined
-        : results.length === 0 ? null
-          : read && read.draftId === draftId ? read : undefined
-      const withTrial = trial === undefined ? {} : { trial }
-      if (a.kind !== 'ok' || !Array.isArray(a.value.requests)) return { kind: 'none', ...withTrial }
+      if (!DRAFT_ID_RE.test(draftId)) return { kind: 'none' }
+      const a = await call<BrowserSkillRequestsView>(companyId, 'GET', '/browser-skill-requests')
+      if (a.kind !== 'ok' || !Array.isArray(a.value.requests)) return { kind: 'none' }
       const mine = a.value.requests.filter(r => r.mine && r.draftId === draftId).sort((x, y) => (x.requestedAt < y.requestedAt ? 1 : -1))[0]
-      return mine ? { kind: 'state', state: mine.state, mine: true, ...withTrial } : { kind: 'none', ...withTrial }
+      return mine ? { kind: 'state', state: mine.state, mine: true } : { kind: 'none' }
     },
   }
 }

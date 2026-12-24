@@ -170,7 +170,11 @@ export function nextAiTurn(input: AiTurnDecisionInput): { run: AiTurnCandidate }
   const startable = log.runs >= settings.dailyLimit ? waiting.filter(c => c.job) : waiting
   if (startable.length === 0) return { wait: 'daily-limit' }
   if (input.busy) return { wait: 'busy' }
-  if (input.pass && now - input.pass.startedAt < AI_TURN_PASS_INTERVAL_MS && input.pass.started >= AI_TURN_PASS_CAP) return { wait: 'pass-cap' }
+  // The pass cap holds automatic turns; one the member's own press put there starts now (it still counts toward the cap).
+  if (input.pass && now - input.pass.startedAt < AI_TURN_PASS_INTERVAL_MS && input.pass.started >= AI_TURN_PASS_CAP) {
+    const pressed = startable.find(c => c.pressed)
+    return pressed ? { run: pressed } : { wait: 'pass-cap' }
+  }
   return { run: startable[0] }
 }
 

@@ -104,6 +104,21 @@ const recordOf = (externalId: string) => (db.prepare("SELECT record_id FROM plug
 const versionOf = (recordId: string) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, recordId) as Json).version as number
 const stateOf = (recordId: string) => db.prepare('SELECT state, version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, recordId) as Json
 const patches = () => fake.requests.filter(r => r.method === 'PATCH').length
+/**
+ * The approval's settle fails after its operation was stored (another change moved the request's version meanwhile),
+ * so the request stays pending; its operation is then left in `state` (pending: the outside took it, the result was
+ * never stored). The way a crash after the send leaves it.
+ */
+function settleFailsOnce(approvalId: string, state: string) {
+  const original = services.pluginOperations.executeApproved
+  const spy = vi.spyOn(services.pluginOperations, 'executeApproved').mockImplementationOnce(async (...args: Json[]) => {
+    const r = await original.apply(services.pluginOperations, args)
+    db.prepare('UPDATE record_state SET version = version + 1 WHERE company_id = ? AND record_id = ?').run(CO, approvalId)
+    expect(db.prepare('UPDATE plugin_operations SET state = ? WHERE company_id = ? AND approval_id = ?').run(state, CO, approvalId).changes).toBe(1)
+    return r
+  })
+  return spy
+}
 const fixedRows = (id: string) => db.prepare('SELECT version, hash FROM fixed_payloads WHERE company_id = ? AND owner_kind = ? AND owner_id = ?').all(CO, 'approval', id) as Json[]
 
 /** The member's AI asks to change a deal's amount: an approval request (202). */
@@ -617,6 +632,155 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
     } finally {
       db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run(before, CO, deal)
     }
+  })
+
+  describe('a request to add something to a record (a 商談の記録): its title, quote and draft reason are shown only to who reads that record now', () => {
+    const TITLE = '架空商事との値引きの相談'
+    const QUOTE = '三月までに決めたいとのこと'
+    const DRAFT = '相談で決まったため'
+    const ask = async (externalId: string) => {
+      const deal = recordOf(externalId)
+      const r = await services.approvals.request({ companyId: CO, userId: 'ap-member', role: 'member' }, { kind: 'human' }, 'sample-sales', deal, 'log_meeting',
+        { title: TITLE, body: '打ち合わせの中身', at: '2026-12-01T10:00:00+09:00', basis: { meetingId: null, quote: QUOTE }, note: DRAFT })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      return { deal, approval: r.value.approval as Json }
+    }
+    /** Every road a member (their app, the phone page: the same routes) and their AI read a request by, as one text; plus the list line. */
+    const roads = async (user: string, id: string) => {
+      const token = await tokenFor(user)
+      const lists = await Promise.all(['to-me', 'mine'].flatMap(scope => [
+        person(user, 'GET', `?scope=${scope}`), call({ token, method: 'GET', path: `/api/records-ai/approvals?scope=${scope}` }),
+      ]))
+      const cards = [await person(user, 'GET', `/${id}`), await call({ token, method: 'GET', path: `/api/records-ai/approvals/${id}` })]
+      for (const r of [...lists, ...cards]) expect(r.status).toBe(200)
+      const others = [
+        await call({ user, method: 'GET', path: `/api/companies/${CO}/records/item/${id}` }),
+        await call({ token, method: 'GET', path: `/api/records-ai/item/${id}` }),
+        await call({ user, method: 'GET', path: `/api/companies/${CO}/records/item/${id}/history` }),
+        await call({ user, method: 'GET', path: `/api/companies/${CO}/records/item/${id}/versions/1` }),
+        await call({ user, method: 'POST', path: `/api/companies/${CO}/records/query`, body: { type: 'approval' } }),
+        await call({ token, method: 'POST', path: '/api/records-ai/query', body: { type: 'approval' } }),
+        await call({ token, method: 'GET', path: `/api/records-ai/item/${id}/history` }),
+        await call({ user, method: 'GET', path: `/api/companies/${CO}/approval-batches` }),
+      ]
+      const lines = lists.flatMap(r => r.body.data.approvals as Json[]).filter(x => x.id === id)
+      for (const [i, r] of others.entries()) expect(r.status, `road ${i} for ${user}: ${JSON.stringify(r.body)}`).toBe(200)
+      return { card: cards[0].body.data.approval as Json, lines, others: others.map(r => JSON.stringify(r.body)), text: JSON.stringify([lines, cards, others]) }
+    }
+    const seesAll = async (user: string, id: string) => {
+      const { card, lines, others } = await roads(user, id)
+      // Every road that carries the request's own fields still tells who reads the record (the last is the batch cards).
+      expect(others.slice(0, -1).filter(t => !t.includes(DRAFT)).length, user).toBe(0)
+      expect([card.create?.title, card.basis.quote, card.proposedReason, card.contentHidden], user).toEqual([TITLE, QUOTE, DRAFT, undefined])
+      expect(lines.length, user).toBeGreaterThan(0)
+      for (const l of lines) expect(l.summary, user).toContain(TITLE)
+    }
+    const seesNone = async (user: string, id: string) => {
+      const { card, lines, text } = await roads(user, id)
+      expect(card, user).toMatchObject({ recordId: null, recordTitle: null, changes: [], create: null, basis: { quote: null }, proposedReason: null, contentHidden: true, viewerMayApprove: true })
+      expect(card.recordGone, user).toBeUndefined()
+      // Still in their list — it can be sent back — with what kind of request it is, and no more.
+      expect(lines.length, user).toBeGreaterThan(0)
+      for (const l of lines) expect(l, user).toMatchObject({ operationLabel: '商談の記録を残す', recordTitle: null, summary: '商談の記録を残す：' })
+      for (const words of [TITLE, QUOTE, DRAFT]) expect(text, user).not.toContain(words)
+    }
+
+    const narrowed: Array<{ name: string; blind: string[]; sees: string[]; narrow: (deal: string) => void }> = [
+      { name: 'an owner-only record', blind: ['ap-boss', 'ap-owner', 'ap-admin'], sees: ['ap-member'],
+        narrow: deal => { db.prepare("UPDATE records SET personal_owner = 'ap-member' WHERE company_id = ? AND id = ?").run(CO, deal) } },
+      { name: 'a members-only record', blind: ['ap-boss', 'ap-owner', 'ap-admin'], sees: ['ap-member'],
+        narrow: deal => {
+          db.prepare("UPDATE records SET personal_owner = '@members' WHERE company_id = ? AND id = ?").run(CO, deal)
+          db.prepare("INSERT INTO record_viewers (company_id, record_id, user_id, added_at, added_by) VALUES (?, ?, 'ap-member', ?, 'ap-member')").run(CO, deal, ts())
+        } },
+      { name: 'a record in a folder the department manager does not read', blind: ['ap-boss'], sees: ['ap-member', 'ap-owner'],
+        narrow: deal => {
+          db.prepare(`INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES ('ap-s-attach', ?, '営業部/別', 'folder', ?)`).run(CO, ts())
+          for (const [id, user, read] of [['ap-r-at1', 'ap-boss', 0], ['ap-r-at2', 'ap-member', 1]] as const) {
+            db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, ?, 'ap-s-attach', 'user', ?, ?, ?, ?)`).run(CO, id, user, read, read, ts())
+          }
+          db.prepare("UPDATE records SET folder = '営業部/別' WHERE company_id = ? AND id = ?").run(CO, deal)
+        } },
+    ]
+    for (const c of narrowed) {
+      it(`${c.name}: the card, the list, the AI's tools and the other roads show neither to those who do not read it; approving stays refused, sending back open`, async () => {
+        const { deal, approval } = await ask('1000000002')
+        const was = db.prepare('SELECT folder, personal_owner FROM records WHERE company_id = ? AND id = ?').get(CO, deal) as Json
+        try {
+          // While they read the record, whoever may approve sees what would be added.
+          for (const u of [...c.blind, ...c.sees]) await seesAll(u, approval.id)
+          c.narrow(deal)
+          for (const u of c.sees) await seesAll(u, approval.id)
+          for (const u of c.blind) await seesNone(u, approval.id)
+          const refused = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+          expect(refused).toMatchObject({ status: 403, body: { code: 'TARGET_UNREADABLE' } })
+          expect(stateOf(approval.id)).toMatchObject({ state: 'pending' })
+          // Sent back from a card opened before, the draft left as it was: not told as the decider's own words here either.
+          const back = await person('ap-boss', 'POST', `/${approval.id}/send-back`, { reason: DRAFT })
+          expect(back.status).toBe(200)
+          for (const words of [TITLE, DRAFT]) expect(JSON.stringify(back.body)).not.toContain(words)
+          const entries = async (user: string) => (await call({ user, method: 'GET', path: `/api/companies/${CO}/records/item/${approval.id}/history` })).body.data.entries as Json[]
+          for (const u of c.blind) {
+            expect((await entries(u)).find(e => e.action === 'send_back'), u).toMatchObject({ note: '' })
+            expect(JSON.stringify(await entries(u)), u).not.toContain(DRAFT)
+          }
+          for (const u of c.sees) expect((await entries(u)).find(e => e.action === 'send_back'), u).toMatchObject({ note: DRAFT })
+        } finally {
+          db.prepare('UPDATE records SET folder = ?, personal_owner = ? WHERE company_id = ? AND id = ?').run(was.folder, was.personal_owner, CO, deal)
+          db.prepare('DELETE FROM record_viewers WHERE company_id = ? AND record_id = ?').run(CO, deal)
+          await person('ap-member', 'POST', `/${approval.id}/withdraw`)
+        }
+      })
+    }
+
+    it('a reason is never searched among requests: asked of them, refused; asked of every type, they are left out', async () => {
+      const { approval } = await ask('1000000002')
+      const query = (body: Json) => call({ user: 'ap-boss', method: 'POST', path: `/api/companies/${CO}/records/query`, body })
+      try {
+        expect((await query({ type: 'approval', fields: { reason: DRAFT } })).status).toBe(400)
+        const all = await query({ fields: { reason: DRAFT } })
+        expect(all.status).toBe(200)
+        expect(all.body.data.records.map((x: Json) => x.id)).not.toContain(approval.id)
+      } finally {
+        await person('ap-member', 'POST', `/${approval.id}/withdraw`)
+      }
+    })
+
+    it('the decision an approval leaves: the draft left as it was is copied only while the record is read as widely as the department; the approver\'s own words always', async () => {
+      const setAudience = (json: string | null) => db.prepare("UPDATE record_types SET audience = ? WHERE company_id = ? AND name = 'deal'").run(json, CO)
+      const decided = vi.spyOn(services.decisions, 'record')
+      const why = async (by: string, reason: string) => {
+        const { approval } = await ask('1000000002')
+        const r = await person(by, 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason })
+        expect(r.status, JSON.stringify(r.body)).toBe(200)
+        return (decided.mock.calls.at(-1)![2] as Json).why as string
+      }
+      try {
+        expect(await why('ap-boss', DRAFT)).toBe(DRAFT)
+        setAudience('[{"type":"field","id":"assignee"}]')
+        expect(await why('ap-owner', DRAFT)).not.toContain(DRAFT)
+        expect(await why('ap-owner', '金額も妥当なため')).toBe('金額も妥当なため')
+      } finally {
+        setAudience(null)
+        decided.mockRestore()
+      }
+    })
+
+    it('a record that is gone: its request shows none of its words and says the record is gone, naming nothing of it', async () => {
+      const { deal, approval } = await ask('1000000002')
+      const remove = (at: string | null) => db.prepare('UPDATE records SET removed_at = ? WHERE company_id = ? AND id = ?').run(at, CO, deal)
+      const card = async (user: string) => (await person(user, 'GET', `/${approval.id}`)).body.data.approval as Json
+      try {
+        remove(ts())
+        for (const u of ['ap-boss', 'ap-member', 'ap-owner']) {
+          expect(await card(u), u).toMatchObject({ recordId: null, recordTitle: null, changes: [], create: null, basis: { quote: null }, proposedReason: null, contentHidden: true, recordGone: true })
+        }
+        expect((await person('ap-boss', 'GET', '?scope=to-me')).body.data.approvals.find((x: Json) => x.id === approval.id).summary).toBe('商談の記録を残す：')
+      } finally {
+        remove(null)
+        await person('ap-member', 'POST', `/${approval.id}/withdraw`)
+      }
+    })
   })
 })
 
@@ -1299,5 +1463,75 @@ describe('how a record\'s requests stand, for a plugin\'s screen (approvals.stat
     // Sent back: how it ended, and nobody waited for.
     expect((await person('ap-boss', 'POST', `/${approval.id}/send-back`, { reason: '根拠の資料を添えてください' })).status).toBe(200)
     expect(on('ap-member', deal)[0]).toEqual(expect.objectContaining({ id: approval.id, state: 'sent_back', waitingFor: [], outcome: { by: 'ap-boss', at: expect.any(String), note: '根拠の資料を添えてください' } }))
+  })
+})
+
+// Last in the file: they approve more of the amount field, which the counts above would see.
+describe('one approval starts at most one outside operation', () => {
+  it('one approval starts at most one outside operation: pressed again, it is answered from the one it started; an unclear one stays unclear', async () => {
+    for (const [left, after] of [['pending', 'failed'], ['sent-unknown', 'failed'], ['applied', 'approved']] as const) {
+      const { approval } = await aiAsksAmount('1000000001', left === 'applied' ? 1510000 : left === 'pending' ? 1520000 : 1530000)
+      const n = patches()
+      const spy = settleFailsOnce(approval.id, left)
+      try { await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' }) } finally { spy.mockRestore() }
+      expect(patches()).toBe(n + 1)
+      expect(stateOf(approval.id).state).toBe('pending')
+      // Pressed again: answered from the operation it started (the outside holds our own value now), nothing more sent.
+      const again = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      expect(patches(), left).toBe(n + 1)
+      expect(stateOf(approval.id).state, `${left}: ${JSON.stringify(again.body)}`).toBe(after)
+    }
+  })
+
+  it('a definite refusal by the outside leaves the approval free to send again', async () => {
+    const { approval } = await aiAsksAmount('1000000001', 1540000)
+    const was = fake.deal('1000000001')!.properties.amount
+    const n = patches()
+    const spy = settleFailsOnce(approval.id, 'failed')
+    try { await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' }) } finally { spy.mockRestore() }
+    expect(stateOf(approval.id).state).toBe('pending')
+    // Refused for certain: the outside kept its value.
+    fake.changeDealOutside('1000000001', { amount: was! })
+    const again = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+    expect(again.status, JSON.stringify(again.body)).toBe(200)
+    expect(patches()).toBe(n + 2)
+  })
+})
+
+describe('the screen\'s ［元に戻す］ after a real approval: the button stands for exactly what the undo does', () => {
+  const ROLES: Record<string, string> = { 'ap-member': 'member', 'ap-boss': 'member', 'ap-admin': 'admin' }
+  const bridgeAs = (user: string, op: string, args: Json) =>
+    services.operationsDoor.bridge({ companyId: CO, userId: user, role: ROLES[user] }, { pluginId: 'sample-sales', version: '0.1.0', op, args })
+  /** For each person: the history's buttons, then the undo itself (whole, and each field) — the same answer. */
+  async function sameAsButton(recordId: string, opId: string, users: string[]) {
+    for (const user of users) {
+      const h = await bridgeAs(user, 'records.history', { recordId })
+      const entry = h.ok ? (h.value.value.entries as Json[]).find(e => e.id === opId) : undefined
+      const fields = Object.keys(JSON.parse((db.prepare('SELECT fields FROM plugin_operations WHERE company_id = ? AND id = ?').get(CO, opId) as Json).fields))
+      const whole = await bridgeAs(user, 'records.undo', { recordId, operationId: opId })
+      expect(whole.ok, `${user} whole: button ${entry?.undoable}, undo ${JSON.stringify(whole)}`).toBe(entry?.undoable ?? false)
+      for (const f of fields) {
+        const one = await bridgeAs(user, 'records.undo', { recordId, operationId: opId, fields: [f] })
+        expect(one.ok, `${user} ${f}: button ${JSON.stringify(entry?.undoableFields)}, undo ${JSON.stringify(one)}`).toBe((entry?.undoableFields ?? []).includes(f))
+      }
+    }
+  }
+
+  it('the AI\'s amount and next action, approved by the department manager: no button and no undo from the screen, for anyone', async () => {
+    const id = recordOf('1000000001')
+    await call({ user: 'ap-member', method: 'POST', path: `/api/companies/${CO}/plugins/sample-sales/records/${id}/operations/refresh_deal`, body: {} })
+    const asked = await call({
+      token: await tokenFor('ap-member'), method: 'POST', path: `/api/records-ai/plugins/sample-sales/records/${id}/operations/update_deal`,
+      body: { expectedVersion: versionOf(id), fields: { amount: 2200000, next_step: '見積もりを出し直す' }, note: '先方が範囲を広げたため' },
+    })
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202)
+    const approval = asked.body.data.approval as Json
+    const done = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+    expect(done.status, JSON.stringify(done.body)).toBe(200)
+    const op = done.body.data.operation as Json
+    expect(op).toMatchObject({ state: 'applied', approvedBy: 'ap-boss' })
+    const before = patches()
+    await sameAsButton(id, op.id, ['ap-member', 'ap-boss', 'ap-admin'])
+    expect(patches()).toBe(before)
   })
 })

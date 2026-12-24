@@ -62,13 +62,13 @@ import type { Member } from '../services/access'
 import { aiActor, holderAgain, keyedWrite, noteEffect, stepRunCreateRefusal } from './record-ai-auth'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { answer, refusal } from './respond'
-import { attachmentBodyLimit } from './mail-attachments'
+import { attachmentBodyLimit, documentAsk } from './mail-attachments'
 import { aiActs, aiReads, serviceBody } from './guards'
 import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
 import { storedWriteOutcome, WriteEffect } from '../../shared/core/send-outcome'
 
 export const recordsAiRoute = new Hono()
-const { records, recordEngine, pluginOperations, decisions, approvals, minutes, outboundMail, peopleNames, aiRuns } = services
+const { records, recordEngine, pluginOperations, decisions, approvals, minutes, outboundMail, peopleNames, aiRuns, pluginImport } = services
 
 /** A look-up's answer with `people` (id → name) for the company members it names (services/people-names.ts). */
 function named<T>(c: Context, member: Member, result: Outcome<T>) {
@@ -132,8 +132,16 @@ recordsAiRoute.post('/query', aiReads, serviceBody, async (c) => {
   return named(c, h.member, records.query(h.member, c.var.body))
 })
 
+/** How long the AI waits for a record copied from an outside system to be read again there before it goes on. */
+const AI_READ_WAIT_MS = 3000
+
 recordsAiRoute.get('/item/:recordId', aiReads, async (c) => {
   const h = c.var.holder
+  // A record copied from an outside system is read again there first (at most AI_READ_WAIT_MS; then the AI goes on with
+  // what ACB has, told when it was last read). Its token is asked again before the read leaves and before it is written.
+  const outside = await pluginImport.refreshOnUse(h.member, c.req.param('recordId'), {
+    waitMs: AI_READ_WAIT_MS, actor: { held: () => !(holderAgain(c, h, 'read') instanceof Response) },
+  }).catch(() => ({ readAt: null }))
   // The token read again after git answered: revoked, fenced or stopped meanwhile → the missing-record answer.
   const got = await records.get(h.member, c.req.param('recordId'), () => {
     const now = holderAgain(c, h, 'read')
@@ -148,7 +156,7 @@ recordsAiRoute.get('/item/:recordId', aiReads, async (c) => {
   const findings = minutes.findingsBeside(now.member, got.value, run,
     meetingId => run !== null && aiRuns.routeRefusal(now.member, run.id, 'GET /minutes/:recordId/text', { recordId: meetingId }) === null)
   c.header('Cache-Control', 'no-store')
-  return c.json({ success: true, data: { ...peopleNames.withPeople(now.member, got.value), ...(findings ? { meetingFindings: findings } : {}) } }, 200)
+  return c.json({ success: true, data: { ...peopleNames.withPeople(now.member, got.value), ...(findings ? { meetingFindings: findings } : {}), ...(outside.readAt ? { outsideReadAt: outside.readAt } : {}) } }, 200)
 })
 
 recordsAiRoute.get('/item/:recordId/history', aiReads, (c) => {
@@ -298,6 +306,9 @@ recordsAiRoute.put('/outbound/:messageId', aiActs, serviceBody, async (c) => {
 recordsAiRoute.post('/outbound/:messageId/attachments', aiActs, attachmentBodyLimit, serviceBody, async (c) => {
   const h = c.var.holder
   const body = c.var.body
+  // A record's document asked for the draft: nothing is written, so nothing is kept to be answered again.
+  const ask = documentAsk(body)
+  if (ask !== undefined) return answer(c, await outboundMail.askDocument(h.member, c.req.param('messageId'), ask))
   return keyedWrite(c, h, 'mail-draft-version', body, async (now) => answer(c, outboundMail.attach(now.member, aiActor(c, now), c.req.param('messageId'), body)))
 })
 

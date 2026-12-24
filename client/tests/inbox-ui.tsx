@@ -29,6 +29,7 @@ import { PreparedMailCard } from '../src/features/chat/components/PreparedMailCa
 import { ContactMessage } from '../src/features/threads/components/ContactMessage'
 import { ContactReply } from '../src/features/chat/components/ContactReply'
 import type { ThreadView } from '../shared/threads'
+import { runCommand } from '../src/shared/commands/commands'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import { BrowserPlanCard } from '../src/features/browser-plans/components/BrowserPlanCard'
 import { listBrowserPlans } from '../src/features/browser-plans/api'
@@ -191,6 +192,7 @@ const contactThread: ThreadView = {
 const CONTACT_DRAFT_ID = 'outbound_message-prev01a'
 // `&risky=first|files`: the reply goes to an address never written to before, or carries a file (the confirm step).
 const RISKY = params.get('risky')
+// (`&mails=1`, below: two mails of the member's wait, one after the other, each sent from its card.)
 const contactDraft: OutboundMailView = {
   id: CONTACT_DRAFT_ID, state: 'draft', version: 2, hash: `sha256:${'c4'.repeat(32)}`, channel: 'email', interactionId: IID, from: 'me@div.example', byMe: true,
   to: [{ ref: `r${'9'.repeat(24)}`, email: 'suzuki@a-corp.example', name: '鈴木 一郎', source: 'thread', firstTime: false }], cc: [],
@@ -199,6 +201,10 @@ const contactDraft: OutboundMailView = {
   ...(RISKY === 'files' ? { attachments: [{ name: '見積書.pdf', size: 52_000, sha256: 'a'.repeat(64), bytesDeleted: false }] } : {}),
 }
 if (RISKY === 'first') contactDraft.to = [{ ...contactDraft.to[0], firstTime: true }]
+const mails: OutboundMailView[] = params.get('mails') === '1'
+  ? ['1', '2'].map(n => ({ ...contactDraft, id: `outbound_message-mail000${n}`, hash: `sha256:${n.repeat(64)}`, interactionId: null, subject: `お礼 ${n}`, body: `鈴木様\n\n${n}通目のお礼です。\n\n阿部` }))
+  : []
+if (mails.length > 0) state = { ...state, myTurn: { total: 2, resting: 0, items: mails.map(m => ({ id: m.id, type: 'outbound_message', title: m.subject, state: 'draft', due: null })) } }
 /** The draft as the fake server holds it now. */
 let draftOnServer = contactDraft
 // The thread's people as the server offers them for a reply written on the card (source `thread`; the member left out).
@@ -323,7 +329,7 @@ function Preview() {
       setTimeout(() => changed.emit({ companyId }), 0)
       return { success: true, approval: { ...view, id, state: 'approved', viewerMayApprove: false, outcome: { at: FIXED(1), by: 'u-me', onBehalfOf: null, note: '承認します', resultOperationId: 'op-2' } } } as never
     },
-    getOutboundMail: async (_companyId, id) => (CONTACT && (id === CONTACT_DRAFT_ID || id === draftOnServer.id)
+    getOutboundMail: async (_companyId, id) => (mails.some(m => m.id === id) ? { success: true, draft: mails.find(m => m.id === id)! } : CONTACT && (id === CONTACT_DRAFT_ID || id === draftOnServer.id)
       ? { success: true, draft: id === draftOnServer.id ? draftOnServer : contactDraft }
       : { success: false, offline: false, code: null, error: '（見本）下書きは、このページでは読み込みません。' }),
     // The contact's reply box, answered as the server does: an edit on the version it holds is a new version (a new
@@ -340,6 +346,12 @@ function Preview() {
       return { success: true, draft: draftOnServer }
     },
     sendOutboundMail: async (_companyId, id, hash) => {
+      const mail = mails.find(m => m.id === id)
+      if (mail) {
+        setActed(a => [a, `send ${id} ${hash === mail.hash}`].filter(Boolean).join('|'))
+        state = { ...state, myTurn: { ...state.myTurn, items: state.myTurn.items.filter(i => i.id !== id) } }
+        return { success: true, outcome: 'sent', draft: { ...mail, state: 'sent', sentAt: '2026-12-01T02:10:00Z', providerMessageId: 'gm-3' } }
+      }
       if (id !== draftOnServer.id) { setActed('send'); return { success: false, offline: true, error: '（見本）' } as never }
       aiRewrites()
       setActed(a => [a, `send ${hash}`].filter(Boolean).join('|'))
@@ -426,6 +438,10 @@ function Preview() {
 
 Object.assign(window, {
   __acbInbox: {
+    /** What a plugin's `ui.open_mail` runs (PluginFrame.tsx): the mail's card comes up at a moment of the plugin's choosing. */
+    openMail(id: string) {
+      void runCommand('card.open', { kind: 'mail', id })
+    },
     /** Another PC (or person) approved the request: the next read no longer lists it. */
     approvedElsewhere() {
       approved = true

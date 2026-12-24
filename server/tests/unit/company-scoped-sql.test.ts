@@ -239,8 +239,13 @@ const HANDLE_TABLES: Record<string, string[]> = {
   browser_plan_devices: ['adapters/sqlite/browser-devices.ts'],
   browser_recordings: ['adapters/sqlite/browser-recordings.ts'],
   browser_skill_drafts: ['adapters/sqlite/browser-skill-drafts.ts'],
+  // db/schema/browser-skill-drafts.ts: drafts from before the table get a line of their own, once (MIGRATION below).
+  browser_skill_draft_recordings: ['adapters/sqlite/browser-skill-drafts.ts', 'db/schema/browser-skill-drafts.ts'],
   browser_skill_requests: ['adapters/sqlite/browser-skill-requests.ts'],
   browser_skill_approvals: ['adapters/sqlite/browser-skills.ts'],
+  browser_skill_text_editors: ['adapters/sqlite/browser-skills.ts'],
+  browser_skill_text_seen: ['adapters/sqlite/browser-skills.ts'],
+  browser_skill_approval_steps: ['adapters/sqlite/browser-skills.ts'],
   // The operator's runs (agent-browser.md "The operator's window tools").
   browser_runs: ['adapters/sqlite/browser-runs.ts'],
   browser_run_log: ['adapters/sqlite/browser-runs.ts'],
@@ -366,6 +371,9 @@ const UNSCOPED: Record<string, Array<[sql: string, reason: string]>> = {
   'db/schema/outbound-mail.ts': [
     ['SELECT COUNT(*) AS n FROM outbound_mails WHERE receipt_id IS NOT NULL', MIGRATION],
     [`UPDATE outbound_mails SET receipt_id = ( SELECT r.id FROM records r JOIN record_state st ON st.company_id = r.company_id AND st.record_id = r.id WHERE r.company_id = outbound_mails.company_id AND r.type = 'interaction' AND json_valid(st.fields) AND json_extract(st.fields, '$.channel') = 'email' AND r.id NOT IN (SELECT o.receipt_id FROM outbound_mails o WHERE o.company_id = outbound_mails.company_id AND o.receipt_id IS NOT NULL) AND ( json_extract(st.fields, '$.source_ref') IN ( SELECT 'gmail:' || s.provider_message_id FROM outbound_sends s WHERE s.company_id = outbound_mails.company_id AND s.message_id = outbound_mails.message_id AND s.provider_message_id IS NOT NULL) OR (json_extract(st.fields, '$.source_ref') IS NULL AND json_extract(st.fields, '$.occurred_at') = ( SELECT json_extract(ms.fields, '$.sent_at') FROM record_state ms WHERE ms.company_id = outbound_mails.company_id AND ms.record_id = outbound_mails.message_id AND json_valid(ms.fields))) ) ORDER BY r.created_at, r.id LIMIT 1) WHERE receipt_id IS NULL AND EXISTS (SELECT 1 FROM outbound_sends s WHERE s.company_id = outbound_mails.company_id AND s.message_id = outbound_mails.message_id AND s.outcome = 'sent')`, MIGRATION],
+  ],
+  'db/schema/browser-skill-drafts.ts': [
+    ['SELECT d.company_id, d.id, d.user_id, d.recording_ids FROM browser_skill_drafts d WHERE NOT EXISTS (SELECT 1 FROM browser_skill_draft_recordings l WHERE l.company_id = d.company_id AND l.draft_id = d.id)', 'startup migration (migrateBrowserSkillDraftRecordings): drafts from before the table, each given its recordings in its own company (ids only, nothing read out)'],
   ],
   'db/schema/tasks.ts': [
     ["SELECT company_id, user_id, provider, scopes, features_off FROM connector_grants WHERE status = 'active' AND provider IN ('google', 'slack')", MIGRATION],

@@ -23,12 +23,15 @@ import { acbToExternal, type AcbValue } from './plugin-values'
  */
 export function approverFor(
   manifest: PluginManifest, mapping: PluginMapping, operationName: string, fields: Record<string, AcbValue>, closing: readonly string[] = [],
+  prepared: readonly string[] = [],
 ): ApproverSpec {
+  // `prepared`: the fields (or, for a create, the operation) that ask only because nobody is there (`unattended`): the
+  // person themself checks them unless the company named someone. What asked before keeps its approver.
   const op = manifest.operations[operationName]
-  if (op?.kind === 'create') return mapping.approvalBy[operationName] ?? (op.createsRecord ? 'self' : 'dept_manager')
+  if (op?.kind === 'create') return mapping.approvalBy[operationName] ?? (op.createsRecord || prepared.includes(operationName) ? 'self' : 'dept_manager')
   let rule: ApproverSpec | null = null
   for (const [field, value] of Object.entries(fields)) {
-    let r: ApproverSpec = mapping.approvalBy[field] ?? DEFAULT_APPROVERS[field] ?? 'dept_manager'
+    let r: ApproverSpec = mapping.approvalBy[field] ?? (prepared.includes(field) ? 'self' : DEFAULT_APPROVERS[field] ?? 'dept_manager')
     const closes = closing.includes(field) || (CLOSING_FIELDS.includes(field) && typeof value === 'string' && mapping.closingStages.includes(value))
     if (closes) r = stricterApprover(r, 'dept_manager')
     rule = rule === null ? r : stricterApprover(rule, r)
@@ -46,6 +49,35 @@ export function approverFor(
  * money field — `money: true` on the type), whatever the settings say (0.21).
  */
 export function effectiveFieldPolicy(
+  pkg: { manifest: PluginManifest; types: Record<string, Pick<TypeDefinition, 'fields'>> }, mapping: PluginMapping, operationName: string, field: string,
+  when: WriteWhen = {},
+): FieldPolicy {
+  return asUnattended(fieldPolicyNow(pkg, mapping, operationName, field), mapping, when, () => writtenUnattended(pkg.manifest, mapping, operationName, field))
+}
+
+/**
+ * An unattended run only prepares unless the company chose otherwise (`unattended`): all the automatic fields, or the
+ * listed ones (`listed`; a create is no field, so a list never holds one). Never wider than the policy.
+ */
+function asUnattended(p: FieldPolicy, mapping: Pick<PluginMapping, 'unattended'> | null | undefined, when: WriteWhen, listed: () => boolean = () => false): FieldPolicy {
+  return when.unattended && p === 'auto' && mapping?.unattended !== 'auto-fields' && !listed() ? 'prior' : p
+}
+
+/** Listed, with every field read from the same outside property: the write changes that property for all of them (review §5.3). */
+function writtenUnattended(manifest: PluginManifest, mapping: PluginMapping, operationName: string, field: string): boolean {
+  const list = mapping.unattended
+  if (!Array.isArray(list)) return false
+  const fields = mapping.objects[manifest.operations[operationName]?.object ?? '']?.fields ?? {}
+  return list.includes(field) && Object.entries(fields).every(([other, r]) => r.from !== fields[field]?.from || list.includes(other))
+}
+
+/**
+ * Who writes (design 「確かめて1回押す」 §6): `unattended` — an AI run with nobody there (the AI's `runId`), which only
+ * prepares unless the company's mapping says otherwise (`unattended`). A person's turn and a consultation are not.
+ */
+export interface WriteWhen { unattended?: boolean }
+
+function fieldPolicyNow(
   pkg: { manifest: PluginManifest; types: Record<string, Pick<TypeDefinition, 'fields'>> }, mapping: PluginMapping, operationName: string, field: string,
 ): FieldPolicy {
   const { manifest } = pkg
@@ -140,12 +172,12 @@ export function closingFieldsOf(plugin: PolicyPlugin, operation: string, fields:
  * values, an `auto` field whose write moves to or from a closing stage is `prior` (at least a
  * department manager approves: `approverFor`).
  */
-export function notAuto(plugin: PolicyPlugin, operation: string, fields: string[], values?: WriteValues): { prior: string[]; off: string[] } {
+export function notAuto(plugin: PolicyPlugin, operation: string, fields: string[], values?: WriteValues, when: WriteWhen = {}): { prior: string[]; off: string[] } {
   const prior: string[] = []
   const off: string[] = []
   const closing = values ? closingFieldsOf(plugin, operation, fields, values) : []
   for (const f of fields) {
-    const p = effectiveFieldPolicy(plugin, plugin.mapping, operation, f)
+    const p = effectiveFieldPolicy(plugin, plugin.mapping, operation, f, when)
     if (p === 'prior' || (p === 'auto' && closing.includes(f))) prior.push(f)
     else if (p !== 'auto') off.push(f)
   }
@@ -159,9 +191,11 @@ const POLICY_STRICTNESS: Record<FieldPolicy, number> = { auto: 0, prior: 1, off:
  * else the declaration's; never `auto` when it reaches outside people, moves money or
  * creates a record (create_deal), whatever is stored.
  */
-export function effectiveOperationPolicy(manifest: PluginManifest, operationName: string, mapping?: Pick<PluginMapping, 'policy'> | null): FieldPolicy {
+export function effectiveOperationPolicy(
+  manifest: PluginManifest, operationName: string, mapping?: Pick<PluginMapping, 'policy' | 'unattended'> | null, when: WriteWhen = {},
+): FieldPolicy {
   const op = manifest.operations[operationName]
   if (!op) return 'off'
   const chosen = (op.kind === 'create' ? mapping?.policy[operationName] : undefined) ?? op.policy
-  return asksFirst(op) && chosen === 'auto' ? 'prior' : chosen
+  return asUnattended(asksFirst(op) && chosen === 'auto' ? 'prior' : chosen, mapping, when)
 }

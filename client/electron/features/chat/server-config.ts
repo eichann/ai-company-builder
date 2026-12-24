@@ -15,7 +15,8 @@ import type { AppCardPart, AppCardSink } from '../../../shared/app-card'
 import type { CompanyFilesApi } from '../../company-files/api'
 import { missingReasonOf, type RecordsApi } from '../../records/api'
 import { createRecordTools, type ExtraRecordTools } from '../../records/tools'
-import { readMailAttachment } from '../../records/mail-attachments'
+import { mailAttachmentReader, type MadeFrom, type PdfOfDocument, type PdfOfPage } from '../../records/mail-attachments'
+import { originOfFile } from '../../private-origin'
 import { recordToolProviders, type RecordToolProviderDeps } from '../../records/tool-providers'
 import type { JobWriteArea } from '../../../shared/ai-turn-steps/job'
 import type { DrivePicking } from '../google/drive'
@@ -166,6 +167,12 @@ export interface ChatServerConfigDeps {
   memberId?: () => string | null
   /** Which consultation made a company file (features/chat/made-files.ts): told each file a turn created. */
   madeFiles?: { note(companyId: string, conversationId: string, companyPath: string): void }
+  /** An HTML document of a company folder as a PDF (features/doc-frames/pdf.ts), for a mail draft … */
+  docPdf: PdfOfDocument
+  /** … and what it was made from, kept for when the draft is opened again (features/outbound-mail/made-pdfs.ts). */
+  madePdfs?: { note(companyId: string, sha256: string, from: MadeFrom): void }
+  /** Prints a record's document for a mail draft (features/doc-frames/pdf.ts `createPagePdf`). */
+  pagePdf?: PdfOfPage
   /** A Drive put of a consultation made a new file (records/tool-providers.ts): とまり's 「作ったもの」. */
   driveMade?: RecordToolProviderDeps['driveMade']
   paragraphRewrites?: RecordToolProviderDeps['paragraphRewrites']
@@ -321,9 +328,21 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
         const topic = topicAfterTaskMade(deps.history.get(companyId, conversationId), made)
         if (topic && deps.history.patch(companyId, conversationId, { topicRecordId: topic })) deps.chatHistory.changed({ companyId, sessionId: conversationId, kind: 'patch' })
       }
-      // A mail draft's PDFs are read here, in main, inside this consultation's company folder only.
-      const readAttachment = companyRoot ? (file: string) => readMailAttachment(file, companyRoot) : undefined
-      return createRecordTools(access, signal, { tools, companyId, conversationId, department, largeContext, onRecordChanged, onRecordCreated, onAppCard, jobProposals: jobProposals && !readOnly, memberId: deps.memberId?.() ?? null, toolProviders, readMailAttachment: readAttachment,
+      // A mail draft's PDFs are read — an HTML document's made — here, in main, inside this consultation's company folder only.
+      const readAttached = companyRoot ? mailAttachmentReader(companyRoot, deps.docPdf, signal) : undefined
+      const readAttachment = companyRoot ? async (file: string) => {
+        // Asked now, not from the turn's start: a folder made private meanwhile counts. A working folder has none.
+        const privates = workingFolder ? [] : await deps.privateFolders.readableFresh(companyId, 3000) ?? null
+        // Read and judged with no wait in between: a link moved while the server was asked cannot part the two. (A document
+        // is printed meanwhile, but only from the very place its path names: no link on the way, features/doc-frames/protocol.ts.)
+        const read = await readAttached!(file)
+        if ('error' in read) return read
+        const origin = originOfFile(companyRoot, file.trim(), privates)
+        const { madeFrom, ...attached } = read
+        if (madeFrom) deps.madePdfs?.note(companyId, attached.sha256, madeFrom)
+        return { ...attached, ...(origin ? { origin } : {}) }
+      } : undefined
+      return createRecordTools(access, signal, { tools, companyId, conversationId, department, largeContext, onRecordChanged, onRecordCreated, onAppCard, jobProposals: jobProposals && !readOnly, memberId: deps.memberId?.() ?? null, toolProviders, readMailAttachment: readAttachment, pagePdf: deps.pagePdf,
         ...(deps.jobMinutesRead ? { onMinutesText: (recordId: string, text: string, docVersion: string | null) => deps.jobMinutesRead?.(conversationId, recordId, text, docVersion) } : {}) })
         .catch(error => ({ unavailable: missingReasonOf(error) }))
     },

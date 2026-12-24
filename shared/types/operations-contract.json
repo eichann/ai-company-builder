@@ -836,6 +836,7 @@
                       "required": ["after", "afterShown", "before", "beforeShown", "changePercent", "field", "label"]
                     }
                   },
+                  "contentHidden": { "type": "boolean", "only": true },
                   "create": {
                     "anyOf": [
                       { "type": "null" },
@@ -1017,6 +1018,7 @@
                       { "type": "string" }
                     ]
                   },
+                  "recordGone": { "type": "boolean", "only": true },
                   "recordId": {
                     "anyOf": [
                       { "type": "null" },
@@ -1734,7 +1736,13 @@
         "type": "object",
         "properties": {
           "recordId": { "type": "string" },
-          "operationId": { "type": "string" }
+          "operationId": { "type": "string" },
+          "fields": {
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": { "type": "string" }
+          }
         },
         "required": ["recordId", "operationId"],
         "additionalProperties": false
@@ -1881,7 +1889,11 @@
                     ]
                   }
                 },
-                "undoable": { "type": "boolean" }
+                "undoable": { "type": "boolean" },
+                "undoableFields": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                }
               },
               "required": ["at", "by", "byName", "changes", "fields", "from", "id", "note", "operation", "targets", "undoable"]
             }
@@ -3490,6 +3502,7 @@
                       "required": ["after", "afterShown", "before", "beforeShown", "changePercent", "field", "label"]
                     }
                   },
+                  "contentHidden": { "type": "boolean", "only": true },
                   "create": {
                     "anyOf": [
                       { "type": "null" },
@@ -3671,6 +3684,7 @@
                       { "type": "string" }
                     ]
                   },
+                  "recordGone": { "type": "boolean", "only": true },
                   "recordId": {
                     "anyOf": [
                       { "type": "null" },
@@ -3946,6 +3960,49 @@
           "url": { "type": "string" }
         },
         "required": ["url"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "compute.document",
+      "kind": "compute",
+      "surfaces": [
+        "bridge",
+        "outboundMail"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": { "type": "string" },
+          "document": { "type": "string" }
+        },
+        "required": ["recordId", "document"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "FilledDocument"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "object",
+            "properties": {
+              "compute": { "type": "string" },
+              "pluginVersion": { "type": "string" },
+              "recordId": { "type": "string" },
+              "version": { "type": "number" }
+            },
+            "required": ["compute", "pluginVersion", "recordId", "version"]
+          },
+          "html": { "type": "string" },
+          "name": { "type": "string" }
+        },
+        "required": ["from", "html", "name"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"

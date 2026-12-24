@@ -315,6 +315,7 @@ contract.invoke pluginSteps:deliverables
 contract.invoke pluginSteps:onRecord
 contract.invoke pluginSteps:start
 contract.invoke plugins:bridge
+contract.invoke plugins:makeDocument
 contract.invoke plugins:openOutside
 contract.invoke plugins:screens
 contract.invoke privateFolders:create
@@ -760,6 +761,7 @@ contract.type ElectronAPI.listWaitingBrowserCards = listWaitingBrowserCards: Inv
 contract.type ElectronAPI.makeBundlePrivate = makeBundlePrivate: Invoke<'tasks:makeBundlePrivate'>
 contract.type ElectronAPI.makeBundlePrivatePlan = makeBundlePrivatePlan: Invoke<'tasks:makeBundlePrivatePlan'>
 contract.type ElectronAPI.makeCompanySkill = makeCompanySkill: Invoke<'browserShow:makeCompanySkill'>
+contract.type ElectronAPI.makePluginDocument = makePluginDocument: Invoke<'plugins:makeDocument'>
 contract.type ElectronAPI.makeSkillPrivate = makeSkillPrivate: Invoke<'skills:makePrivate'>
 contract.type ElectronAPI.markGoogleSeen = markGoogleSeen: Invoke<'google:markSeen'>
 contract.type ElectronAPI.markInsight = markInsight: Invoke<'insights:mark'>
@@ -1377,7 +1379,7 @@ contract.type IpcInvokeChannels.'outboundMail:recipients' = 'outboundMail:recipi
 contract.type IpcInvokeChannels.'outboundMail:removeAttachment' = 'outboundMail:removeAttachment': { args: [companyId: string, messageId: string, sha256: string, expectedVersion: number]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'outboundMail:replyRecipients' = 'outboundMail:replyRecipients': { args: [companyId: string, interactionId: string]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'outboundMail:resolve' = 'outboundMail:resolve': { args: [companyId: string, messageId: string, sent: boolean]; result: OutboundMailResult }
-contract.type IpcInvokeChannels.'outboundMail:send' = 'outboundMail:send': { args: [companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean]; result: OutboundMailResult }
+contract.type IpcInvokeChannels.'outboundMail:send' = 'outboundMail:send': { args: [companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean, asOfShown?: string[] | null]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'outboundMail:update' = 'outboundMail:update': { args: [companyId: string, messageId: string, edit: MailDraftEdit, conversationId?: string]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'pluginOperations:reconcile' = 'pluginOperations:reconcile': { args: [companyId: string, pluginId: string, operationId: string]; result: PluginOperationResult }
 contract.type IpcInvokeChannels.'pluginOperations:recreate' = 'pluginOperations:recreate': { args: [companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string]; result: PluginOperationResult }
@@ -1387,7 +1389,8 @@ contract.type IpcInvokeChannels.'pluginSteps:continue' = 'pluginSteps:continue':
 contract.type IpcInvokeChannels.'pluginSteps:deliverables' = 'pluginSteps:deliverables': { args: [companyId: string, recordId: string]; result: StepDeliverablesView | null }
 contract.type IpcInvokeChannels.'pluginSteps:onRecord' = 'pluginSteps:onRecord': { args: [companyId: string, recordId: string]; result: PluginStepButton[] }
 contract.type IpcInvokeChannels.'pluginSteps:start' = 'pluginSteps:start': { args: [companyId: string, recordId: string, pluginId: string, step: string, companyRoot?: string]; result: PluginStepStartResult }
-contract.type IpcInvokeChannels.'plugins:bridge' = 'plugins:bridge': { args: [companyId: string, plugin: PluginPackageRef, op: string, args: unknown]; result: PluginBridgeAnswer }
+contract.type IpcInvokeChannels.'plugins:bridge' = 'plugins:bridge': { args: [companyId: string, plugin: PluginPackageRef, op: string, args: unknown, pressed?: true]; result: PluginBridgeAnswer }
+contract.type IpcInvokeChannels.'plugins:makeDocument' = 'plugins:makeDocument': { args: [companyId: string, plugin: PluginPackageRef, args: BridgeDocumentsMakeArgs, rootPath: string, todayFolder: string]; result: PluginDocumentMade }
 contract.type IpcInvokeChannels.'plugins:openOutside' = 'plugins:openOutside': { args: [companyId: string, plugin: PluginPackageRef, recordId: string]; result: PluginBridgeAnswer }
 contract.type IpcInvokeChannels.'plugins:screens' = 'plugins:screens': { args: [companyId: string]; result: PluginScreensResult }
 contract.type IpcInvokeChannels.'privateFolders:create' = 'privateFolders:create': { args: [companyId: string, input: CreatePrivateFolderRequest]; result: CreatePrivateFolderResult }
@@ -1851,7 +1854,7 @@ main.handle outboundMail:recipients @ features/outbound-mail/ipc.ts (companyId, 
 main.handle outboundMail:removeAttachment @ features/outbound-mail/ipc.ts (companyId, messageId, sha256, expectedVersion)
 main.handle outboundMail:replyRecipients @ features/outbound-mail/ipc.ts (companyId, interactionId)
 main.handle outboundMail:resolve @ features/outbound-mail/ipc.ts (companyId, messageId, sent)
-main.handle outboundMail:send @ features/outbound-mail/ipc.ts (companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled)
+main.handle outboundMail:send @ features/outbound-mail/ipc.ts (companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown)
 main.handle outboundMail:update @ features/outbound-mail/ipc.ts (companyId, messageId, edit, conversationId)
 main.handle pluginOperations:reconcile @ features/plugin-operations/ipc.ts (companyId, pluginId, operationId)
 main.handle pluginOperations:recreate @ features/plugin-operations/ipc.ts (companyId, pluginId, operationId, confirm, conversationId)
@@ -1861,7 +1864,8 @@ main.handle pluginSteps:continue @ features/plugin-steps/ipc.ts (companyId, reco
 main.handle pluginSteps:deliverables @ features/plugin-steps/ipc.ts (companyId, recordId)
 main.handle pluginSteps:onRecord @ features/plugin-steps/ipc.ts (companyId, recordId)
 main.handle pluginSteps:start @ features/plugin-steps/ipc.ts (companyId, recordId, pluginId, step, companyRoot)
-main.handle plugins:bridge @ features/plugins/bridge-ipc.ts (companyId, plugin, op, args)
+main.handle plugins:bridge @ features/plugins/bridge-ipc.ts (companyId, plugin, op, args, pressed)
+main.handle plugins:makeDocument @ features/plugins/bridge-ipc.ts (companyId, plugin, args, rootPath, todayFolder)
 main.handle plugins:openOutside @ features/plugins/bridge-ipc.ts (companyId, plugin, recordId)
 main.handle plugins:screens @ features/plugins/screens.ts (companyId)
 main.handle privateFolders:create @ features/private-folders/ipc.ts (companyId: string, input: CreatePrivateFolderRequest)
@@ -2060,8 +2064,8 @@ preload backupRestore -> invoke backup:restore($0, $1, $2)
 preload backupRestore : (repoPath: string, backupId: string, filePath: string) => Promise<BackupRestoreResult>
 preload beginRelay -> invoke relay:begin($0, $1, $2)
 preload beginRelay : (relayId: string, companyId: string, sessionId: string) => Promise<{ ok: boolean; wait?: true | undefined; }>
-preload callPluginBridge -> invoke plugins:bridge($0, $1, $2, $3)
-preload callPluginBridge : (companyId: string, plugin: PluginPackageRef, op: string, args: unknown) => Promise<PluginBridgeAnswer>
+preload callPluginBridge -> invoke plugins:bridge($0, $1, $2, $3, $4)
+preload callPluginBridge : (companyId: string, plugin: PluginPackageRef, op: string, args: unknown, pressed?: true | undefined) => Promise<PluginBridgeAnswer>
 preload canMembersOpen -> invoke viewers:canOpen($0, $1, $2)
 preload canMembersOpen : (companyId: string, companyPath: string, userIds: string[]) => Promise<CanOpenResult>
 preload cancelBrowserPlan -> invoke browserPlans:cancel($0, $1)
@@ -2470,6 +2474,8 @@ preload makeBundlePrivatePlan -> invoke tasks:makeBundlePrivatePlan($0, $1)
 preload makeBundlePrivatePlan : (companyId: string, recordId: string) => Promise<MakePrivatePlanResult>
 preload makeCompanySkill -> invoke browserShow:makeCompanySkill($0, $1, $2, $3)
 preload makeCompanySkill : (companyId: string, draftId: string, version: string, conversationId?: string | null | undefined) => Promise<CompanySkillPressResult>
+preload makePluginDocument -> invoke plugins:makeDocument($0, $1, $2, $3, $4)
+preload makePluginDocument : (companyId: string, plugin: PluginPackageRef, args: BridgeDocumentsMakeArgs, rootPath: string, todayFolder: string) => Promise<PluginDocumentMade>
 preload makeSkillPrivate -> invoke skills:makePrivate($0, $1)
 preload makeSkillPrivate : (rootPath: string, skillRelativePath: string) => Promise<SimpleResult & { code?: "already_shared" | undefined; }>
 preload markGoogleSeen -> invoke google:markSeen($0)
@@ -2730,8 +2736,8 @@ preload sendJobFeedback -> invoke jobs:feedback($0, $1, $2)
 preload sendJobFeedback : (companyId: string, occurrenceId: string, kind: string) => Promise<JobFeedbackResult>
 preload sendNudge -> invoke notifications:nudge($0, $1, $2)
 preload sendNudge : (companyId: string, recordId: string, to: string) => Promise<NudgeOutcome>
-preload sendOutboundMail -> invoke outboundMail:send($0, $1, $2, $3, $4, $5, $6)
-preload sendOutboundMail : (companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null | undefined, attachmentsShown?: string[] | null | undefined, resendReason?: string | null | undefined, leaveUnfilled?: boolean | undefined) => Promise<OutboundMailResult>
+preload sendOutboundMail -> invoke outboundMail:send($0, $1, $2, $3, $4, $5, $6, $7)
+preload sendOutboundMail : (companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null | undefined, attachmentsShown?: string[] | null | undefined, resendReason?: string | null | undefined, leaveUnfilled?: boolean | undefined, asOfShown?: string[] | null | undefined) => Promise<OutboundMailResult>
 preload setAgentEnvPassthrough -> invoke config:setAgentEnvPassthrough($0)
 preload setAgentEnvPassthrough : (names: string[]) => Promise<{ names: string[]; invalid: string[]; denied: string[]; }>
 preload setApiKey -> invoke config:setApiKey($0)

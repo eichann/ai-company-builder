@@ -188,6 +188,11 @@ function world() {
       if (operationId === 'op-not-here') return { ok: false, kind: 'not-found', body: { error: 'その操作はありません', code: 'OPERATION_RECORD_NOT_FOUND' } } as never
       return { ok: true, value: { operation: { id: 'op-00000002', state: 'applied', undoable: false, changes: [] }, record: { id: last.recordId, version: 9 } } } as never
     },
+    // The core's undo rule (plugin-operation-undo.ts `undoableOn`) stands in as its plain part here: the answer's shape is what is pinned.
+    undoableOn: async (m, _pluginId, _recordId, ops) => new Map(ops.map(o => {
+      const goes = o.operation !== 'undo' && o.state === 'applied' && o.undoneBy === null && o.actorId === m.userId
+      return [o.id, { undoable: goes, fields: goes ? Object.keys(JSON.parse(o.fields) as object) : [] }]
+    })),
     operationsOn: (m, pluginId, recordId) => {
       fresh('operations')
       if (!readable(m, recordId)) return { ok: false, kind: 'not-found', body: { error: 'ない', code: 'OPERATION_RECORD_NOT_FOUND' } } as never
@@ -430,5 +435,48 @@ describe('画面が読むのは、本人のメールの見せる欄だけ（v3 �
       expect(answer, JSON.stringify(args) + version).toEqual({ ok: false, kind: 'forbidden', body: { error: 'この画面からはできない操作です', code: 'PLUGIN_BRIDGE_REFUSED' } })
       expect(log).toEqual([])
     }
+  })
+})
+
+describe('画面が変える操作は、画面の中で人が押した時だけ（ui.app 3 の画面・押した印はアプリが付ける）', () => {
+  const ask = async (op: string, args: Record<string, unknown>, opts: { pressed?: true; uiApp?: number } = {}) => {
+    const w = world()
+    w.state.uiApp = opts.uiApp ?? 3
+    const answer = await w.door.bridge(w.me, { pluginId: 'p', version: '3.0.0', op, args, ...(opts.pressed ? { pressed: true as const } : {}) })
+    return { answer, wrote: w.log }
+  }
+  const NOT_PRESSED_ANSWER = { ok: false, kind: 'forbidden', body: { error: 'ボタンを押したときだけできます。もう一度押してください。', code: 'NOT_PRESSED' } }
+  const act = { recordId: 'deal-000001', action: 'go', expectedVersion: 1 }
+  const create = { type: 'deal', title: '新しい案件', requestId: 'req-00009', fields: { stage: 'a' } }
+  const correct = { recordId: 'deal-000001', operation: 'svc_update', expectedVersion: 7, fields: { stage: 'b' } }
+  const askOk = { recordId: 'deal-000001', operation: 'svc_update', input: { a: 1 } }
+
+  it('押していない画面が、決まった操作・記録を作る・外へ直す・OK を頼むを呼ぶと、何も書かずに断る', async () => {
+    for (const [op, args] of [['records.act', act], ['records.create', create], ['records.correct', correct], ['approvals.request', askOk]] as const) {
+      const { answer, wrote } = await ask(op, args)
+      expect(answer, op).toEqual(NOT_PRESSED_ANSWER)
+      expect(wrote, op).toEqual([])
+    }
+  })
+  it('押した印があれば、そのまま通る', async () => {
+    const { answer, wrote } = await ask('records.act', act, { pressed: true })
+    expect(answer.ok).toBe(true)
+    expect(wrote.some(l => l.startsWith('act '))).toBe(true)
+  })
+  it('読む・計算するは押さなくてよい（画面は開いた時や時間で読む）', async () => {
+    const { answer } = await ask('records.get', { recordId: 'deal-000001' })
+    expect(answer.ok).toBe(true)
+    // A computation answers whatever it answers (here the stand-in's own), never the press refusal.
+    const computed = await ask('compute.run', { name: 'f', input: { a: 1 } })
+    expect((computed.answer as { body?: { code?: string } }).body?.code).not.toBe('NOT_PRESSED')
+  })
+  it('印を送らないアプリ向けの画面（ui.app 2 まで）は、これまでどおり押さなくても通る', async () => {
+    const { answer, wrote } = await ask('records.act', act, { uiApp: 2 })
+    expect(answer.ok).toBe(true)
+    expect(wrote.some(l => l.startsWith('act '))).toBe(true)
+  })
+  it('許されていない操作は、押した印があっても今までと同じ一つの断り（押したかどうかで何も分からない）', async () => {
+    const { answer } = await ask('records.act', { recordId: 'memo-000001', action: 'go', expectedVersion: 1 }, { pressed: true })
+    expect((answer as { body: { code: string } }).body.code).not.toBe('NOT_PRESSED')
   })
 })
