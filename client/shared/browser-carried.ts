@@ -1,0 +1,77 @@
+/**
+ * A value read off a site, carried to where it is used (a write on another site): the app keeps the value with where it came
+ * from, and the consultation AI names it by its number (`<<読んだ値N>>`), never by writing it. One shape for every source to
+ * come (a file's cell, a number a write made): a reader puts one in, and whoever uses one gets the value and its source.
+ *
+ * The consultation AI is told a number and a date; of an identifier only that there is one, and the page's line never
+ * (`carriedWordsForAi` is the one place that writes them). Pure.
+ */
+import type { PointValue } from './browser-point'
+
+/** Where a carried value came from: the person's card only (`line` is outside text). */
+export interface CarriedFrom {
+  site: string
+  /** When it was read (ISO). */
+  at: string
+  /** The page's own line it was read from. */
+  line: string
+}
+export interface CarriedValue { number: number; label: string; kind: 'number' | 'date' | 'code'; text: string; from: CarriedFrom }
+/** A value of a write task; `from` is set by the app alone, for one it carried there (the tool's input has no such key). */
+export interface WorkValue { label: string; value: string; from?: CarriedFrom }
+
+/** A read value as it is typed into a site; null: nothing to carry (unsure, or a choice, whose id means something to its caller only). */
+export function carriedText(v: PointValue): Pick<CarriedValue, 'kind' | 'text'> | null {
+  switch (v.kind) {
+    case 'number': return { kind: 'number', text: String(v.value) }
+    case 'date':
+    case 'code': return { kind: v.kind, text: v.value }
+    default: return null
+  }
+}
+
+const refOf = (n: number) => `<<読んだ値${n}>>`
+const REF_RE = /^<<読んだ値(\d{1,15})>>$/
+/** Anything that looks like a reference, wherever it stands and however its width and spaces are. */
+const looksLikeRef = (text: string) => /<<読んだ値/.test(text.normalize('NFKC').replace(/\s+/g, ''))
+
+export const CARRIED_WORDS = {
+  intro: '次の値だけは、アプリが画面の文字から読みました。別のサイトに入れるときは、browser_work の values の value に <<読んだ値N>> とだけ書いてください（アプリが元の値に置き換え、どこで読んだかを送る前のカードに出します）。値を自分で書き写さないでください。',
+  code: '番号（あなたには見せていません）',
+  misplaced: '<<読んだ値N>> は、browser_work の values の value に、それだけを書いてください（ほかの文字と混ぜない・task や said や items や label には書かない）。サイトには何も書いていません。直して、もう一度呼んでください。',
+  gone: (n: number) => `読んだ値${n} は、もう使えません（この相談で読んだ値ではないか、読んでから時間がたっています）。サイトには何も書いていません。元のサイトをもう一度読んでから、新しい番号で頼み直してください。`,
+  /** A Skill that writes with no card to look at first, given a carried value: what the person can do next. */
+  noCard: 'この手順は、送る前のカードを出さずに書く設定なので、サイトで読んだ値を入れる前に止めました。サイトには何も書いていません。続けるには、skill を入れずに同じ作業を頼み直してください。係の AI が下見をして、ユーザーがカードで値を確かめて［任せる］を押すと書きます。そうしてよいか、ユーザーに聞いてください。',
+  /** The write card. */
+  cardHeading: 'サイトで読んだ値（送る前に、元の画面の行と合っているか見てください）',
+  cardFrom: (from: CarriedFrom, when: string) => `${from.site} で ${when} に読んだ値（画面の行：「${from.line}」）`,
+} as const
+
+/** What the consultation AI is told of the values just read; '' for none. */
+export function carriedWordsForAi(values: readonly CarriedValue[]): string {
+  if (values.length === 0) return ''
+  return [CARRIED_WORDS.intro, ...values.map(v => `・${refOf(v.number)}「${v.label}」：${v.kind === 'code' ? CARRIED_WORDS.code : v.text}`)].join('\n')
+}
+
+/** A write task's values with each reference replaced by the value it names, or why the task does not start. */
+export function withCarriedValues(
+  input: { task: string; said?: readonly string[]; items: readonly string[]; values?: readonly WorkValue[] },
+  find: (n: number) => CarriedValue | null,
+): { values: WorkValue[] } | { refused: string } {
+  const given = input.values ?? []
+  if ([input.task, ...(input.said ?? []), ...input.items, ...given.map(v => v.label)].some(looksLikeRef)) return { refused: CARRIED_WORDS.misplaced }
+  const values: WorkValue[] = []
+  for (const v of given) {
+    if (!looksLikeRef(v.value)) { values.push(v); continue }
+    const m = REF_RE.exec(v.value.trim())
+    if (!m) return { refused: CARRIED_WORDS.misplaced }
+    const carried = find(Number(m[1]))
+    if (!carried) return { refused: CARRIED_WORDS.gone(Number(m[1])) }
+    values.push({ label: v.label, value: carried.text, from: { ...carried.from } })
+  }
+  return { values }
+}
+
+/** A run that would send a carried value with no card for the person to see first (a pre-approved Skill none of whose writes waits for a press). */
+export const carriedUnseen = (values: readonly WorkValue[] | undefined, run: { needsApproval: boolean; trial?: boolean; frames: ReadonlyArray<{ confirm?: 'person' }> }): boolean =>
+  !run.needsApproval && run.trial !== true && (values ?? []).some(v => v.from !== undefined) && !run.frames.every(f => f.confirm === 'person')
