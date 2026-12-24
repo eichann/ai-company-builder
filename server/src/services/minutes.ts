@@ -66,7 +66,7 @@ import type { RecordRow } from '../ports/records'
 import { checkFindings, FINDINGS_MAX, type FindingProblem, type MeetingFindingInput, type MinutesDocument } from '../../shared/core/meeting-findings'
 import type { Member } from './access'
 import { isMeetingPerson, meetingAttendeeIds } from './meeting-people'
-import { bundleNaming, companiesNamed, companiesWritten, goesOnFrom } from './meeting-names'
+import { bundleNaming, companiesNamed, companiesWritten, goesOnFrom, type BundleNaming } from './meeting-names'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import { onList, recordReader, type RecordReader } from './record-access'
 import type { ActorInput, RecordEngine, ServiceActor, ServiceRecordWriter } from './record-engine'
@@ -508,10 +508,13 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       // A name another one goes on from (「生成AI研修」 and its 「生成AI研修 2期」) is said by 「生成AI研修の2期」 or 「… 3期」 too:
       // the title tells the longer one only by saying it whole, else the two are as near.
       const named = scored.filter(x => x.naming.said && !x.against)
+      /** The title says whole a name that goes on from this one: it is the longer one it says. */
+      const overtaken = (g: BundleNaming) => g.said !== null && named.some(o => o.naming.said === 'whole' && goesOnFrom(o.naming, g))
       return scored.map(({ naming, ...x }) => {
         if (x.against) return x
-        const shorter = named.filter(n => goesOnFrom(naming, n.naming))
-        const saidLonger = naming.said !== null && named.some(n => n.naming.said === 'whole' && goesOnFrom(n.naming, naming))
+        const saidLonger = overtaken(naming)
+        // …and one overtaken by 「… 2期」 said whole lends its nearness to that one only, never to its 「… 3期」.
+        const shorter = named.filter(n => goesOnFrom(naming, n.naming) && ((naming.said === 'whole' && !saidLonger) || !overtaken(n.naming)))
         return { ...x, score: Math.max(x.score - (saidLonger ? NAMED : 0), ...shorter.map(n => n.score)) }
       }).filter(x => x.score > 0).sort((a, b) => Number(a.against) - Number(b.against) || b.score - a.score || Number(b.own) - Number(a.own))
     }
