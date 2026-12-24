@@ -487,7 +487,7 @@ async function main(): Promise<number> {
     case 'browser':
       return browserCommand(pos, flags)
     default:
-      console.log('acb-kit create | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | export-demo | beside | pack | build-ui | reference | ui add | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
+      console.log('acb-kit create | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | export-demo | beside | build-ui | reference | ui add | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0
   }
 }
