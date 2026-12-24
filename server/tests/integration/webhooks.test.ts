@@ -21,6 +21,7 @@ import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } fro
 import { createHmac, randomBytes } from 'crypto'
 import { join } from 'path'
 import { PLUGIN_FIXTURES } from '../helpers/plugin-packages'
+import { vaultDown } from '../helpers/vault-down'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { OUTSIDE_PER_DAY, OUTSIDE_PER_MINUTE } from '../../src/services/webhooks'
 
@@ -328,6 +329,25 @@ describe('the public mouth', () => {
       endpoint.secret = await rotate('revoke')
     }
     expect((await send()).status).toBe(200)
+  })
+
+  it('the vault out of reach: 503 with when to try again, shown apart from a broken secret, and taken once it is back', async () => {
+    clearEvents()
+    // Past the time an opened secret is kept: this one must be opened again.
+    const realNow = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(realNow + 6 * 60_000)
+    const down = vaultDown(services.brokerVault)
+    try {
+      const r = await send()
+      expect([r.status, r.retryAfter]).toEqual([503, '60'])
+      expect(await problem()).toBe('vault-unavailable')
+      expect(events()).toHaveLength(0)
+      down.back()
+      expect((await send({ secret: endpoint2.secret })).status).toBe(401)
+      expect((await send()).status).toBe(200)
+      expect(await problem()).toBeNull()
+    } finally { down.back(); clock.mockRestore() }
+    clearEvents()
   })
 
   it('a secret that no longer opens shows as a problem and takes nothing', async () => {

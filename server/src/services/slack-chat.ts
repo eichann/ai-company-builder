@@ -28,6 +28,7 @@
 import { openChatReplyToSend } from './approved-content'
 import type { ChatMessage, ChatPersonAnswer, ChatReader, ChatReplierAccount, ChatSender, ChatSendResult, ChatThreadRef } from '../ports/chat'
 import type { CompanyDataSource } from '../ports/company-data'
+import { VAULT_UNAVAILABLE } from '../ports/secret-cipher'
 import type { SlackDataSource } from '../ports/slack'
 import type { SlackClient, SlackFeature, SlackResult } from './slack-client'
 import { SLACK_FEATURE_SCOPES, slackFeaturesOf } from './slack-client'
@@ -267,6 +268,7 @@ export function createSlackChat(deps: SlackChatDeps): ChatReader & ChatSender {
     if (r.kind === 'not-sent') {
       if (['no-grant', 'grant-revoked', 'grant-stopped', 'scope-not-granted'].includes(r.reason)) return 'not-connected' as const
       if (r.reason === 'feature-off') return 'turned-off' as const
+      if (r.reason === VAULT_UNAVAILABLE) return 'unavailable' as const
       return 'stopped' as const
     }
     if (r.kind === 'refused' && ['channel_not_found', 'thread_not_found', 'not_in_channel', 'message_not_found'].includes(r.slackError ?? '')) return 'not-found' as const

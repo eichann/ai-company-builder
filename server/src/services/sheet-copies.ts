@@ -31,6 +31,7 @@
 import type { TypeDefinition } from '../../shared/core/record-types'
 import { SHEET_KEY_HEADER, SHEET_TEXT_MAX, SHEET_TITLE_HEADER, sheetCell, sheetColumns, sheetShape, type PluginSheet, type SheetCell } from '../../shared/core/plugin-sheets-declaration'
 import type { Clock, IdGenerator } from '../ports/clock'
+import { VAULT_UNAVAILABLE } from '../ports/secret-cipher'
 import type { CompanyDataSource } from '../ports/company-data'
 import { MAX_SHEET_TAB_ID, type SheetCallFailure, type SheetCaller, type SheetCells, type SheetValue } from '../ports/spreadsheet-cells'
 import { SHEET_LEFT_COUNTED, type PluginSheetsView, type SheetAudienceVerdict, type SheetDestinationView } from '../../shared/types/plugins'
@@ -298,6 +299,8 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     }
     /** A call that did not go: a write that may have reached the sheet stays unknown (never re-sent); a read only failed. */
     const failed = (f: SheetCallFailure, from: SheetCopyState = 'pending', write = false): SheetCopyResult => {
+      // Stopped while reading because the vault cannot be used now: still wanted, made by a later sweep (`resumePending`).
+      if (from === 'pending' && f.kind === 'not-sent' && f.reason === VAULT_UNAVAILABLE) return out('pending', VAULT_UNAVAILABLE)
       const state: SheetCopyState = write && mayHaveLeft(sendOutcomeOf(f)) ? 'unknown' : f.kind === 'not-sent' ? 'refused' : 'failed'
       repo.moveCopy(id, from, { state, reason: f.reason.slice(0, 60), settledAt: now() })
       logInfo('sheet-copy', 'not written', { company: logId(companyId), destination: logId(destination.id), kind: logCode(f.kind), reason: logCode(f.reason.slice(0, 60)) })
@@ -639,7 +642,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
   const sheetKey = (companyId: string, pluginId: string, sheet: string) => `${companyId}\n${pluginId}\n${sheet}`
 
   /**
-   * Copies a stopped process never made (a change saved right before a stop: its `pending` control record stays): made
+   * Copies a stopped process, or the vault being out of reach, left not made (the change's `pending` control record stays): made
    * now into that place, as the person the record names, and only while the record is still at the change's version.
    * Checked again in the place's line (the copy may have been made meanwhile). Not made, and settled: an emptying the
    * stop cut off (the sweep finds the row again), an AI run's change (the run's turn at that time is not known), a place
@@ -666,7 +669,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
           if (!d) return drop('approval-ended')
           return copyInto(companyId, p.recordId, { kind: 'human', userId: p.actorId }, p.cause, d, p.recordVersion)
         })
-        if (r) resumed++
+        if (r && r.state !== 'pending') resumed++
       } catch (error) {
         // One copy's failure never holds up the others.
         logWarn('sheet-copy', 'a copy left by a stop could not be made', { company: logId(companyId), error: logCode(error instanceof Error ? error.name : 'error') })

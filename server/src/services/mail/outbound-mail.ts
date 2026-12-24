@@ -64,6 +64,8 @@ import { approvedText, approveShown, chatReplyToSend, mailToSend, stillApproved,
 import { logError, logId, logCode } from '../../lib/error-log'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
+import { VAULT_UNAVAILABLE } from '../../ports/secret-cipher'
+import { NOT_SENT_VAULT_TEXT } from '../../../shared/core/vault-words'
 import { primed, recordReader, type ConcernedReading } from '../record-access'
 import { actorGone, credentialGone, listReadsSources, placeOfRow, restrictedPlaceOf, type ActorInput, type ServicePlace, type ServiceRecordWriter, type ServiceWriteFailed } from '../record-engine'
 import { currentTypes } from '../record-index'
@@ -1115,7 +1117,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         return refuse('conflict', 'メールを送るには、Google で「メールを送る許可」が要ります。', { code: 'GOOGLE_CONSENT_NEEDED', needsGoogleConsent: 'mail' })
       }
       if (result.kind === 'not-sent' && result.reason === 'feature-off') return refuse('conflict', MAIL_TURNED_OFF, { code: 'GOOGLE_FEATURE_OFF', feature: 'mail' })
-      if (result.kind === 'not-sent') return refuse('unavailable', MAIL_UNAVAILABLE, { code: 'GOOGLE_UNAVAILABLE', reason: result.reason })
+      if (result.kind === 'not-sent') return refuse('unavailable', result.reason === VAULT_UNAVAILABLE ? NOT_SENT_VAULT_TEXT : MAIL_UNAVAILABLE, { code: 'GOOGLE_UNAVAILABLE', reason: result.reason })
       return refuse('conflict', 'Gmail が受け付けませんでした。何も送っていません。', { code: 'SEND_REFUSED', ...(result.googleReason ? { googleReason: result.googleReason } : {}) })
     }
     // A lost answer or a 5xx: it may have been sent. Never re-sent; the person checks Gmail.
@@ -1334,7 +1336,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         return refuse('conflict', SLACK_CONSENT, { code: 'SLACK_CONSENT_NEEDED', needsSlackConsent: 'reply' })
       }
       if (result.kind === 'not-sent' && result.reason === 'feature-off') return refuse('conflict', SLACK_TURNED_OFF, { code: 'SLACK_FEATURE_OFF', feature: 'reply' })
-      if (result.kind === 'not-sent') return refuse('unavailable', SLACK_UNAVAILABLE, { code: 'SLACK_UNAVAILABLE', reason: result.reason })
+      if (result.kind === 'not-sent') return refuse('unavailable', result.reason === VAULT_UNAVAILABLE ? NOT_SENT_VAULT_TEXT : SLACK_UNAVAILABLE, { code: 'SLACK_UNAVAILABLE', reason: result.reason })
       return refuse('conflict', 'Slack が受け付けませんでした。何も送っていません。', { code: 'SEND_REFUSED' })
     }
     // A lost answer or a 5xx: it may have been posted. Never re-sent; the person looks at the thread.

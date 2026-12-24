@@ -30,6 +30,8 @@ export type WebhookEndpointProblem =
   /** The stored secret no longer opens (e.g. the vault's key changed): make a new secret. */
   | 'secret-unreadable'
   | 'vault-off'
+  /** The vault cannot be used for the moment: nothing is wrong with the secret, and the sender is told to try again. */
+  | 'vault-unavailable'
 
 export interface WebhookEndpointView {
   id: string

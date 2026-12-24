@@ -20,6 +20,8 @@ import type { ApprovalView } from '../../../shared/types/approvals'
 import type { OutboundMailView } from '../../../shared/types/outbound-mail'
 import type { AiRunView } from '../../../shared/types/ai-runs'
 import { ok, refuse } from '../../src/services/outcome'
+import { notSentVault } from '../../src/services/plugins/plugin-operation-common'
+import { NOT_SENT_VAULT_TEXT } from '../../../shared/core/vault-words'
 
 const MAIL: PluginStepSend = { slot: 'thanks', kind: 'mail', optional: false }
 const AMOUNT: PluginStepSend = { slot: 'amount', kind: 'operation', operation: 'update_deal', optional: false }
@@ -311,6 +313,51 @@ describe('分からない is never sent again', () => {
     const v = await w.service.view(member, 'run-1')
     expect(v.ok && v.value.prepared.slots.find(x => x.slot === 'amount')!.state).toBe('unknown')
     expect(w.calls).not.toContain('send:mail-1')
+  })
+})
+
+describe('the vault goes out of reach in the middle of the press', () => {
+  const STAGE: PluginStepSend = { slot: 'stage', kind: 'operation', operation: 'move_stage', optional: false, restsOn: ['amount'] }
+
+  it('that slot says why it did not go, only what rests on it stops, and pressing again sends just what is left', async () => {
+    let down = true
+    const w = world({
+      sends: [MAIL, AMOUNT, { ...NOTE, restsOn: ['thanks'] }, STAGE],
+      approvals: [approval('apr-1'), approval('apr-2', { operation: 'add_note' }), approval('apr-3', { operation: 'move_stage' })], drafts: [draft('mail-1')],
+      approve: async id => {
+        if (id === 'apr-1' && down) return notSentVault()
+        const a = { ...w.approvals.get(id)!, state: 'approved' as const, outcome: decidedByMe }
+        w.approvals.set(id, a)
+        return ok({ approval: a })
+      },
+    })
+    const r = await w.pressNow()
+    if (!r.ok) throw new Error(JSON.stringify(r))
+    expect(r.value.press.slots.map(s => [s.slot, s.state])).toEqual([['thanks', 'sent'], ['amount', 'not-sent'], ['note', 'sent'], ['stage', 'held']])
+    expect(r.value.press.slots[1].error).toBe(NOT_SENT_VAULT_TEXT)
+    expect(r.value.press.outcome).toBe('stopped')
+    down = false
+    const again = await w.pressNow()
+    expect(again.ok && again.value.press.slots.map(s => s.state)).toEqual(['sent', 'sent', 'sent', 'sent'])
+    expect(again.ok && again.value.press.outcome).toBe('done')
+    const reached = w.calls.filter(c => c !== 'claim').map(c => c.split(':')[1])
+    expect(reached).toEqual(['mail-1', 'apr-1', 'apr-2', 'apr-1', 'apr-3'])
+  })
+
+  it('a mail the vault stopped before it left stays pressable, with its reason', async () => {
+    let down = true
+    const w = world({
+      sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1')],
+      send: async id => {
+        if (down) return refuse('unavailable', NOT_SENT_VAULT_TEXT, { code: 'GOOGLE_UNAVAILABLE', reason: 'vault-unavailable' })
+        const d = draft(id, { state: 'sent' }); w.drafts.set(id, d); return ok({ outcome: 'sent' as const, draft: d })
+      },
+    })
+    const r = await w.pressNow()
+    expect(r.ok && r.value.press.slots.map(s => [s.state, s.error ?? null])).toEqual([['not-sent', NOT_SENT_VAULT_TEXT], ['held', null]])
+    down = false
+    const again = await w.pressNow()
+    expect(again.ok && again.value.press.outcome).toBe('done')
   })
 })
 

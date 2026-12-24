@@ -67,3 +67,19 @@ export class KekUnavailableError extends Error {
     this.name = 'KekUnavailableError'
   }
 }
+
+/** Why nothing was sent: the key it needed could not be opened, the vault not being usable now. */
+export const VAULT_UNAVAILABLE = 'vault-unavailable' as const
+
+/**
+ * What `opening` opens, or that the vault cannot be used now; any other failure rejects as before. Only ever around the
+ * opening, never around a send: that is what makes "nothing was sent" true.
+ */
+export async function openedNow<T>(opening: Promise<T>): Promise<{ value: T } | { stop: typeof VAULT_UNAVAILABLE }> {
+  try {
+    return { value: await opening }
+  } catch (err) {
+    if (err instanceof KekUnavailableError) return { stop: VAULT_UNAVAILABLE }
+    throw err
+  }
+}

@@ -26,6 +26,7 @@ import type { SlackDataSource } from '../ports/slack'
 import { slackFeaturesOf, type SlackClient } from './slack-client'
 import type { SlackNames } from './slack-names'
 import { logId, safeLog, type SafeLog } from '../lib/error-log'
+import { VAULT_UNAVAILABLE } from '../ports/secret-cipher'
 
 /** Slack ends a request after 3 s and the body is small; anything bigger is not Slack. */
 export const SLACK_EVENT_MAX_BYTES = 1024 * 1024
@@ -61,9 +62,13 @@ export interface SlackSignal {
   mentions?: string[]
 }
 
+const RETRY_AFTER_VAULT_SECONDS = 60
+
 export type SlackEventAnswer =
   | { status: 200; json?: { challenge: string } }
   | { status: 400 | 401 | 413 }
+  /** The vault cannot be used now, so the signature was not checked: send it again later. */
+  | { status: 503; retryAfterSeconds: number }
 
 export interface SlackEventsDeps {
   companyData: CompanyDataSource
@@ -176,7 +181,10 @@ export function createSlackEvents(deps: SlackEventsDeps) {
     async receive(companyId: string, headers: { timestamp?: string; signature?: string }, rawBody: string): Promise<SlackEventAnswer> {
       if (!COMPANY_ID_RE.test(companyId)) return { status: 401 }
       if (rawBody.length > SLACK_EVENT_MAX_BYTES) return { status: 413 }
-      if (!await deps.slack.verifySignature(companyId, headers.timestamp, headers.signature, rawBody)) return { status: 401 }
+      const signature = await deps.slack.checkSignature(companyId, headers.timestamp, headers.signature, rawBody)
+      // Not checked is not refused: Slack is told to send it again, and it is no failure of the sender's (address-limit.ts).
+      if (signature === VAULT_UNAVAILABLE) return { status: 503, retryAfterSeconds: RETRY_AFTER_VAULT_SECONDS }
+      if (signature !== 'signed') return { status: 401 }
 
       let envelope: unknown
       try { envelope = JSON.parse(rawBody) } catch { return { status: 400 } }

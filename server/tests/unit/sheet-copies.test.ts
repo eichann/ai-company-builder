@@ -3,9 +3,10 @@
  * 「係数表のセルを書く op」 12/22 §9, owner decisions 12/23). The control records are the real SQLite tables; the
  * spreadsheet is a fake tab keyed by its own id.
  */
+import { SHEET_RESUME_AFTER_MS } from '../../src/services/sheet-copies'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import { initDatabase } from '../../src/db'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
@@ -622,6 +623,40 @@ describe('a copy cut off by a stop is made by the next sweep', () => {
     await service.sweep(CO)
     expect(calls.write).toBe(0)
     expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'superseded' })
+  })
+
+  it('the vault out of reach while the tab or its openers are read: the copy stays wanted, and once it is back a sweep makes it once', async () => {
+    approve()
+    const vault = { ok: false as const, kind: 'not-sent' as const, reason: 'vault-unavailable' }
+    const real = depsNow.cells.audience
+    readAnswer = vault
+    service.follow(CO, { recordId: 'rec-1', version: 3, action: 'correct', actorKind: 'human', actorId: 'u-sato', runId: null, via: null } as never)
+    await vi.waitFor(() => expect(calls.read).toBe(1))
+    await new Promise(r => setTimeout(r, 10))
+    expect(copies()).toMatchObject([{ state: 'pending' }])
+    // Still away at the next sweep, now at the second read: nothing is given up.
+    readAnswer = null
+    depsNow.cells.audience = async () => vault
+    clockMs += SHEET_RESUME_AFTER_MS + 1000
+    await service.sweep(CO)
+    expect(copies()).toMatchObject([{ state: 'pending' }])
+    expect(calls.write).toBe(0)
+    depsNow.cells.audience = real
+    await service.sweep(CO)
+    await service.sweep(CO)
+    expect(copies()).toMatchObject([{ state: 'applied' }])
+    expect(calls.write).toBe(1)
+  })
+
+  it('stopped before a read for any other reason is still settled, and an answer lost in the write stays unknown', async () => {
+    approve()
+    readAnswer = { ok: false, kind: 'not-sent', reason: 'no-grant' }
+    await copy()
+    expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'no-grant' })
+    readAnswer = null
+    writeAnswer = { ok: false, kind: 'unknown', reason: 'vault-unavailable' }
+    await copy()
+    expect(copies()[0]).toMatchObject({ state: 'unknown' })
   })
 
   it('an emptying a stop cut off is never made into a copy of the values', async () => {
