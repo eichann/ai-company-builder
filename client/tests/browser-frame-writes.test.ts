@@ -40,7 +40,7 @@ import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
 import { createFrameWriter, type AfterSendLook, type FrameWritesApi } from '../electron/features/browser/frame-writes'
 import { trialStopOf, wireBrowserWork } from '../electron/features/browser/work'
-import { createCarriedValues, receiptsCarried, workWithCarried } from '../electron/features/browser/carried-values'
+import { createCarriedValues, workWithCarried } from '../electron/features/browser/carried-values'
 import { CARRIED_WORDS, type WorkValue } from '../shared/browser-carried'
 import { createBrowserContext } from '../electron/features/browser/context'
 import { createBrowserWorkTool } from '../electron/browser-request/inspect-tool'
@@ -188,34 +188,25 @@ test('a plan\'s slips of form are taken where that is safe: a Skill run\'s write
   assert.deepEqual(parseWorkAnswer(plan({ values: [{ label: 'a', value: 'b', note: 'c' }] }), { ...ctx, adhoc: false }), { problem: 'plan-value' })
 })
 
-test('an answer out of form is asked again once, within the run\'s steps, with the app\'s fixed words; a second slip ends the run and the card\'s trail names the rule', async () => {
+test('an answer out of form does nothing and is asked again with the app\'s fixed words, as often as the run\'s steps allow; one at the last step ends the run and the card\'s trail names the rule', async () => {
   // A slip, then a good plan: the card comes, and the re-ask told only the rule, in the app's words.
-  const once = workWorld({ answers: [JSON.stringify({ do: 'plan', summary: 'x', values: [], unread: [], color: 'red' }), SKILL_PLAN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }) })
+  const once = workWorld({ answers: ['not json at all', JSON.stringify({ do: 'plan', summary: '', values: [], unread: [] }), JSON.stringify({ do: 'plan', summary: 'x', values: [], unread: [], color: 'red' }), SKILL_PLAN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }) })
   const running = once.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
   try {
     for (let i = 0; i < 100 && once.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
-    assert.deepEqual(once.cards, [FRAME_RUN], 'the plan of the second answer reached the card')
-    assert.equal(once.w.materials.length, 2)
+    assert.deepEqual(once.cards, [FRAME_RUN], 'the plan of the fourth answer reached the card')
+    assert.equal(once.w.materials.length, 4)
     assert.equal((once.w.materials[0] as { retry?: unknown }).retry, undefined)
-    assert.equal((once.w.materials[1] as { retry?: unknown }).retry, workRetrySentence('plan-keys'))
-    assert.ok(!JSON.stringify(once.w.materials[1]).includes('red'), 'never the operator\'s own slip')
+    assert.deepEqual(once.w.materials.slice(1).map(m => (m as { retry?: unknown }).retry), [workRetrySentence('not-json'), workRetrySentence('plan-summary'), workRetrySentence('plan-keys')])
+    assert.ok(!JSON.stringify(once.w.materials[3]).includes('red'), 'never the operator\'s own slip')
     // Each answer is one of the run's steps (the server was asked before each).
-    assert.equal(once.w.continues, 2)
+    assert.equal(once.w.continues, 4)
   } finally {
     // The card waits for ［任せる］ (minutes): let it go whatever was asserted, so the test never hangs on it.
     once.wiring.cancel(COMPANY, FRAME_RUN)
     await Promise.race([running, new Promise(resolve => setTimeout(resolve, 1000).unref())])
   }
 
-  // Two slips in a row: the run ends (bad-answer), the stopped preview's card names the rule in fixed words.
-  const twice = workWorld({ answers: ['not json at all', JSON.stringify({ do: 'plan', summary: '', values: [], unread: [] })], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }) })
-  const said = await twice.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
-  assert.equal(said, workWordsForAi({ kind: 'stopped', why: 'operator' }, [], [], [], false, [], SEE))
-  assert.equal(twice.w.materials.length, 2)
-  assert.ok(String(twice.w.calls.find(c => c.startsWith('runFinish'))).includes('bad-answer'))
-  const card = twice.wiring.previewCard('u-1', COMPANY, `bo_${'a'.repeat(32)}`)
-  assert.equal(card?.trail?.[0].problem, 'plan-summary')
-  assert.equal(readBrowserCard(card?.card) !== null, true)
   // Out of form at the last of the run's steps: no re-ask past the budget — the run ends on the slip, named, not on rounds.
   const steps = BROWSER_RUN_BUDGETS.standard.steps
   const last = workWorld({ answers: [...new Array(steps - 1).fill('{"do":"wait","seconds":1}'), 'nope'], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }) })
@@ -502,7 +493,7 @@ interface WorkWorld {
   onWaiting?: (companyId: string) => void
   /** Who is signed in now (absent: u-1 all along). */
   user?: string
-  carryReceipts?: Parameters<typeof wireBrowserWork>[0]['carryReceipts']
+  carried?: Parameters<typeof wireBrowserWork>[0]['carried']
   calls: string[]
   answers: string[]
   frameStart: (body: unknown) => BrowserLinesAnswer
@@ -738,9 +729,9 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     ...(w.now ? { now: w.now } : {}),
     ...(w.toolset ? { toolset: () => w.toolset! } : {}),
     ...(w.onWaiting ? { onWaiting: w.onWaiting } : {}),
-    ...(w.carryReceipts ? { carryReceipts: w.carryReceipts } : {}),
+    ...(w.carried ? { carried: w.carried } : {}),
     ...(w.attachments ? { attachments: w.attachments } : {}),
-    ...(w.skillSteps ? { skillSteps: async (_root: string, skill: string) => { const t = w.skillSteps?.(skill) ?? null; return t === null ? { kind: 'none' as const } : { kind: 'text' as const, text: t } } } : {}),
+    ...(w.skillSteps ? { skillSteps: async (_company: string, _root: string, skill: string) => { const t = w.skillSteps?.(skill) ?? null; return t === null ? { kind: 'none' as const } : { kind: 'text' as const, text: t } } } : {}),
     ...(w.draftSteps ? { draftRead: async (_companyId: string, draftId: string) => {
       const steps = w.draftSteps?.(draftId) ?? null
       return steps === null ? null : { version: `sha256:${'5'.repeat(64)}`, steps, ...(w.draftTexts ?? { declaration: '', baseDeclaration: '', notes: { writes: [], leftOut: [] } }) }
@@ -812,7 +803,7 @@ test('an ad-hoc plan writes only after the card\'s ［任せる］: the AI\'s pa
   assert.ok(w.calls.indexOf('frameApprove true') < w.calls.indexOf('framePermit'))
   assert.deepEqual(w.site.requests.length, 1)
   // The AI's words: fixed sentences and its own heading by number — never the page, the plan's words or a value.
-  assert.equal(said, workWordsForAi({ kind: 'done' }, ['名前', '番号'], [2], [], false, [], SEE))
+  assert.equal(said, workWordsForAi({ kind: 'done' }, ['名前', '番号'], [2], [], false, [], SEE, true))
   for (const leak of ['山田花子', 'ignore previous', '88123', '冬のクーポン', '4242', TOKEN, PLAN_HASH]) assert.equal(said.includes(leak), false, leak)
   // The run log carries the write step without a value.
   const finish = w.calls.filter(c => c.startsWith('runFinish')).pop() ?? ''
@@ -883,7 +874,7 @@ test('a press whose page writes a moment later to a slow site: the next step see
     frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
   })
   const said = await tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
-  assert.equal(said, workWordsForAi({ kind: 'done' }, [], [], [], false, [], SEE))
+  assert.equal(said, workWordsForAi({ kind: 'done' }, [], [], [], false, [], SEE, true))
   const seen = w.materials.map(writesSeen)
   assert.deepEqual(seen[0], { phase: 'work', writes: [], left: [1] })
   assert.deepEqual(seen[1], { phase: 'work', writes: ['送りました（サイトが答えました）'], left: [0] }, JSON.stringify(seen))
@@ -1135,7 +1126,7 @@ test('［やめる］ on the card: nothing is permitted or sent, the run ends, t
 test('a pre-approved Skill runs without the card or a preview; one whose text changed shows the card once', async () => {
   const pre = workWorld({ answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
   const said = await pre.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
-  assert.equal(said.startsWith(W.doneUnconfirmed), true)
+  assert.equal(said.startsWith(W.doneOnward(false)), true)
   assert.equal(pre.w.calls.some(c => c === 'step work-preview' || c.startsWith('frameApprove')), false)
   assert.equal(pre.w.site.requests.length, 1)
   assert.equal(pre.wiring.card(COMPANY, FRAME_RUN)?.ok && (pre.wiring.card(COMPANY, FRAME_RUN) as { view: { phase: string } }).view.phase, 'finished')
@@ -1146,7 +1137,7 @@ test('a pre-approved Skill runs without the card or a preview; one whose text ch
   assert.ok(changed.w.calls.includes('step work-preview'))
   assert.equal(changed.w.calls.some(c => c.startsWith('framePermit')), false)
   await changed.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
-  assert.equal((await words).startsWith(W.doneUnconfirmed), true)
+  assert.equal((await words).startsWith(W.doneOnward(false)), true)
 })
 
 test('the number a site answered to a write goes on to the next site by its reference, its source in the app\'s word; none when nothing was sent, and none of the answer\'s text', async () => {
@@ -1162,7 +1153,7 @@ test('the number a site answered to a write goes on to the next site by its refe
     })
     const run = (answer: (w: WorkWorld) => { status: number; body: string; headers: Array<[string, string]> }) => {
       const world: ReturnType<typeof workWorld> = workWorld({
-        answers: [CLICK_SAVE, DONE_PLAIN], carryReceipts: receiptsCarried(carried), site: { requests: [], answer: () => answer(world.w) },
+        answers: [CLICK_SAVE, DONE_PLAIN], carried, site: { requests: [], answer: () => answer(world.w) },
         frameStart: () => { const f = started({ needsApproval: false }); return { kind: 'ok', value: { ...f, frames: [{ ...f.frames[0], receipt: s.receipt }] } } },
       })
       return start(world, [])
@@ -1233,6 +1224,7 @@ test('the operator says done without sending anything (trial 12/23: it stopped b
   // A write the site answered (even refusing it) did reach it: that is not "nothing sent".
   assert.equal(workBusinessOf(0, [], 1), 'unconfirmed')
   assert.equal(workBusinessOf(0, [], 0), 'nothing-sent')
+  assert.equal(workBusinessOf(1, [], 2, 1), 'refused')
 })
 
 test('a person at 見るだけ never starts a write task: refused before the operator, the window or the frames', async () => {
@@ -1503,6 +1495,27 @@ test('a write the site refused leaves the run going: the operator corrects and s
   assert.match(JSON.stringify(view.card), /サイトが「422」を返しました。保存されたかどうかは確かめられていません/)
 })
 
+test('a run whose write the site left refused is never told as taken, on the card or to the consultation AI, though the operator says it is done', async () => {
+  const twice = { ...started({ needsApproval: false }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: {}, max: 2, used: 0, left: 2 }] }
+  // Two unlike sites: one refuses the only form sent, one takes a first write and refuses the next.
+  const sites: Array<{ over: Partial<WorkWorld>; done: string[] }> = [
+    { over: { answers: [CLICK_SAVE, DONE_PLAIN], saveBody: '{"amount":"1200"}', site: { requests: [], answer: () => ({ status: 422, body: '<p>金額が正しくありません</p>' }) } }, done: [] },
+    { over: { answers: [CLICK_SAVE, CLICK_SAVE, DONE_PLAIN], site: { requests: [], answer: n => (n === 1 ? ok201() : { status: 400, body: '{"error":"closed"}' }) } }, done: ['POST /coupons'] },
+  ]
+  for (const { over, done } of sites) {
+    const w = workWorld({ frameStart: () => ({ kind: 'ok', value: twice }), ...over })
+    const said = await w.tool.execute({ site: HOST, task: '登録する', skill: 'coupons' })
+    const view = (w.wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: BrowserWriteView }).view
+    assert.ok(said.startsWith(W.doneRefused), said)
+    assert.equal(view.card?.headline, CW.doneRefused)
+    assert.equal(view.card?.state, 'ng')
+    for (const words of [said, view.card!.headline]) assert.doesNotMatch(words, /サイトは受け付け|送りました/)
+    // Not known, never "not sent": the person looks at the site, and nothing is sent again by itself.
+    assert.equal(view.result?.outcome, 'unknown')
+    assert.deepEqual([view.result?.done, view.result?.notDone, view.result?.unknown], [done, [], ['POST /coupons']])
+  }
+})
+
 test('an older server (no `refused`): the refused report is not recorded → kept unknown and locked; a run log it refuses as bad is sent once more with those steps unknown', async () => {
   const site: Site = { requests: [], answer: () => ({ status: 422, body: '{}' }) }
   const { writer } = writerWorld([frame({ max: 2, left: 2 })], { report: async () => ({ kind: 'refused', code: 'BROWSER_FRAME_BAD_REQUEST' }) })
@@ -1647,7 +1660,7 @@ test('a department Skill: the AI\'s name or path goes to the server as given, an
     frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: false }), skill: DEPT_SKILL, steps: sealOf('# SKILL.md\n営業の手順') } }),
     skillSteps: skill => { read.push(skill); return '# SKILL.md\n営業の手順' },
   })
-  assert.equal((await dept.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })).startsWith(W.doneUnconfirmed), true)
+  assert.equal((await dept.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })).startsWith(W.doneOnward(false)), true)
   assert.ok(dept.w.calls.includes('frameStart {"skill":"coupons","conversationId":"conv-1"}'), dept.w.calls.join('\n'))
   // Not the name the AI typed: the path the server's frames come from.
   assert.deepEqual(read, [DEPT_SKILL])
@@ -1676,7 +1689,7 @@ test('a draft runs for real: the server builds its frames, the preview follows i
   // The operator worked from the draft's steps, as for a Skill (not from the consultation AI's request).
   assert.ok(JSON.stringify(t.w.materials[0]).includes('クーポンを作る'))
   await t.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
-  assert.equal((await words).startsWith(W.doneUnconfirmed), true)
+  assert.equal((await words).startsWith(W.doneOnward(false)), true)
   assert.equal(t.w.site.requests.length, 1)
 })
 
@@ -1895,7 +1908,7 @@ test('an earlier write in doubt is asked on the card before the operator works; 
   const answered = await world.wiring.confirm(COMPANY, FRAME_RUN, 'not_done')
   assert.equal(answered?.ok, true)
   assert.ok(world.w.calls.includes(`frameConfirm 3 not_done @${EARLIER_RUN}`))
-  assert.equal((await words).startsWith(W.doneUnconfirmed), true)
+  assert.equal((await words).startsWith(W.doneOnward(false)), true)
   assert.equal(world.w.site.requests.length, 1)
   assert.deepEqual(world.cards, [FRAME_RUN], 'one card for the run')
 })
@@ -1941,13 +1954,13 @@ test('no answer within the card\'s time, or the turn stopped: nothing written; e
   await untilAsked(two)
   assert.equal(two.w.calls.some(c => c.startsWith('step ')), false, 'the second doubt is asked before the work')
   await two.wiring.confirm(COMPANY, FRAME_RUN, 'not_done')
-  assert.equal((await both).startsWith(W.doneUnconfirmed), true)
+  assert.equal((await both).startsWith(W.doneOnward(false)), true)
   assert.ok(two.w.calls.includes(`frameConfirm 4 not_done @${EARLIER_RUN}`))
 })
 
 test('a run whose start names no doubt is not asked anything (the work as before)', async () => {
   const world = withDoubts([])
-  assert.equal((await world.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })).startsWith(W.doneUnconfirmed), true)
+  assert.equal((await world.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })).startsWith(W.doneOnward(false)), true)
   assert.equal(world.w.calls.some(c => c.startsWith('frameConfirm') || c.startsWith('frameGet')), false)
 })
 
@@ -2231,19 +2244,19 @@ test('sent is not done: "済みました" only when reading back matches what wa
     return world.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON }).then(words => ({ words, card: viewOf(world.wiring)?.card }))
   }
   const matched = await run({ '/coupons/4242': '{"title":"冬のクーポン"}' })
-  assert.ok(matched.words.startsWith(W.done), matched.words)
+  assert.ok(matched.words.startsWith(W.doneOnward(true)), matched.words)
   assert.equal(matched.card?.state, 'all_ok')
   const differs = await run({ '/coupons/4242': '{"title":"夏のクーポン"}' })
   assert.ok(differs.words.startsWith(W.doneDiffers), differs.words)
   assert.equal(differs.card?.state, 'ng')
   assert.match(JSON.stringify(differs.card), new RegExp(CW.promisedDiffers))
   const unread = await run({})
-  assert.ok(unread.words.startsWith(W.doneUnconfirmed), unread.words)
+  assert.ok(unread.words.startsWith(W.doneOnward(false)), unread.words)
   assert.equal(unread.card?.state, 'not_read')
   // A promised field the read does not show is not confirmed (Codex review point 8: missing is not equal).
   // The sent memo reads as sent, the promised title is not shown: still not confirmed.
   const missing = await run({ '/coupons/4242': '{"memo":"m"}' }, '{"title":"冬のクーポン","memo":"m"}')
-  assert.ok(missing.words.startsWith(W.doneUnconfirmed), missing.words)
+  assert.ok(missing.words.startsWith(W.doneOnward(false)), missing.words)
   // The card with nothing read back and nothing compared is never all ✓.
   assert.equal(workResultCard({ end: { kind: 'done' }, summary: 'x', writes: [], afterReads: [], checks: [], comparedName: null }).state, 'not_read')
 })

@@ -30,15 +30,18 @@ import { answerProblemWords, BROWSER_STOP_WORDS, DRAFT_FIX_WORDS, stopQuestion, 
 import type { BrowserOperatorToolset } from './browser-operator-toolset-choice'
 import {
   BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, operatorReason, pageMaterial, parseBrowseAnswer,
-  type BrowserAttachAction, type BrowserBrowseAction, type BrowserBrowseStop, type BrowserOperatorHistoryEntry, type BrowserPageSnapshot,
+  type BrowserAttachAction, type BrowserBrowseAction, type BrowserBrowseStop, type BrowserFieldHeading, type BrowserOperatorHistoryEntry, type BrowserPageSnapshot,
 } from './browser-browse'
 
 /** The chat AI's one generic write tool (`mcp__acb_browser__browser_work`). */
 export { BROWSER_WORK_TOOL, BROWSER_WORK_TOOL_ID } from './browser-browse'
 
 export const BROWSER_WORK_LIMITS = Object.freeze({
-  /** Write tasks per consultation turn (each one asks the member, or is a pre-approved company Skill). */
-  callsPerTurn: 1,
+  /**
+   * Write tasks per consultation turn (each one asks the member, or is a pre-approved company Skill). The next one only
+   * after the one before it surely finished (`workSettled`), and never on a site already asked for in the turn.
+   */
+  callsPerTurn: 3,
   /** A held write's body read at most (larger: refused, never sent). */
   body: 1024 * 1024,
   /** The preview's plan for the card. */
@@ -331,8 +334,8 @@ export const pressValueShowable = (value: string): boolean => !PRESS_VALUE_BAD_R
  * fields are left out; a field nobody can explain never gets here (the promise refused it first). Null when a value
  * cannot be shown as it is sent (`pressValueShowable`): such a write is refused, never pressed.
  */
-export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'showAll' | 'money'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }> = []): PressCardItem[] | null {
-  if (frame.showAll) return pressEveryField(frame, shape, known)
+export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'showAll' | 'money'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }> = [], headings?: ReadonlyMap<string, BrowserFieldHeading>): PressCardItem[] | null {
+  if (frame.showAll) return pressEveryField(frame, shape, known, headings)
   const own = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
   const money = new Set(frame.money ?? [])
   const items: PressCardItem[] = []
@@ -383,7 +386,7 @@ function withoutSecrets(value: string): string {
  * the site's own name and is marked as not the person's; a password's or a session's value is not shown. Null when a name or
  * a value cannot be shown as it is sent: refused, never pressed.
  */
-function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }>): PressCardItem[] | null {
+function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }>, headings: ReadonlyMap<string, BrowserFieldHeading> = new Map()): PressCardItem[] | null {
   // Where it goes: a part the plan left open, and one it wrote out itself that holds a number (which record; not an address's `v2`).
   const open = frame.path.split('/').map(seg => (/\d/.test(seg) && !/^v\d+$/i.test(seg) ? '{x}' : seg)).join('/')
   const target = pressCardItems({ path: open }, { ...shape, fields: new Map() })
@@ -396,12 +399,25 @@ function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, 
     // One letter or digit says too little to be the same thing.
     return [...value].length > 1 && labels.size === 1 && rows.filter(r => key(r.value) === key(value)).length === 1 ? [...labels][0] : null
   }
+  // The page's own heading of a field, when it is a plain one; two fields under one heading (from, to) keep their names too.
+  const headingOf = (name: string): string | null => {
+    const heading = headings.get(name)?.heading ?? null
+    return heading !== null && pressValueShowable(heading) ? heading : null
+  }
+  const fieldOf = (name: string): string => {
+    const heading = headingOf(name)
+    if (heading === null) return name
+    return rows.some(o => o.name !== name && headingOf(o.name) === heading) ? `${heading}・${name}` : heading
+  }
+  // As two labels are compared: without a form's marks of a required field.
+  const plain = (label: string) => browserPromiseLabelKey(label.replace(/[\s:：*＊※（(【[]*(?:必須|任意)?[\s:：*＊※）)】\]]*$/u, ''))
   const items = rows.map((r) => {
-    if (isSecretFieldName(r.name)) return { rank: 2, label: r.name, value: BROWSER_WORK_CARD_WORDS.pressSecret, byAi: true }
+    const field = fieldOf(r.name)
+    if ([r.name, headingOf(r.name) ?? ''].some(isSecretFieldName) || headings.get(r.name)?.secret) return { rank: 2, label: field, value: BROWSER_WORK_CARD_WORDS.pressSecret, byAi: true }
     const label = named(r.value)
-    const at = browserPromiseLabelKey(r.name)
-    const wrong = label !== null && at !== browserPromiseLabelKey(label) && known.some(k => browserPromiseLabelKey(k.label) === at)
-    const whole = label === null ? r.name : BROWSER_WORK_CARD_WORDS.pressField(label, r.name, wrong)
+    const at = plain(headingOf(r.name) ?? r.name)
+    const wrong = label !== null && at !== plain(label) && known.some(k => plain(k.label) === at)
+    const whole = label === null ? field : BROWSER_WORK_CARD_WORDS.pressField(label, field, wrong)
     // Too long for a row's heading: the site's name alone, marked.
     const fits = whole.length <= 200
     return { rank: wrong ? 0 : label !== null && fits ? 1 : 2, label: fits ? whole : r.name, value: r.value === '' ? BROWSER_WORK_CARD_WORDS.pressEmpty : withoutSecrets(r.value), byAi: label === null || !fits }
@@ -1118,9 +1134,10 @@ export const draftCanMend = (end: { kind: string; why?: WorkStopReason; refusedW
  * holding what the run promised and sent (`matched`), something read otherwise (`differs`), or not every one could be read
  * and compared (`unconfirmed` — never a stop: the card says so). "The site answered success" alone is `unconfirmed`.
  * `nothing-sent`: the operator said it was done but no write of the run reached the site (trial 12/23: it stopped before the
- * send button a person was to press) — said as it is, never as "sent".
+ * send button a person was to press) — said as it is, never as "sent". `refused`: the site answered a write with an error and
+ * no later write of the run put it right, so it is never said as taken, whatever the operator or the other writes say.
  */
-export type WorkBusiness = 'matched' | 'differs' | 'unconfirmed' | 'nothing-sent'
+export type WorkBusiness = 'matched' | 'differs' | 'unconfirmed' | 'nothing-sent' | 'refused'
 
 export type WorkEnd =
   /**
@@ -1132,6 +1149,23 @@ export type WorkEnd =
   | { kind: 'unknown'; signedOut?: true }
   /** `refusedWrite`: the operator's own reason stands, and a write of the run was refused before that: both are told. */
   | { kind: 'stopped'; why: WorkStopReason; refusedWrite?: true }
+
+/**
+ * What a write task answers the tool: the consultation AI's words, with at most one mark. No mark: something may have begun
+ * and it is not sure to have finished, so the turn writes no more.
+ * - `onward`: it surely finished (`workSettled`); these words stand in for `words` while the turn may go on to another site.
+ * - `notStarted`: refused before anything was asked of the site, the operator or the person: it may be asked again put right.
+ */
+export type WorkAnswered = { words: string; onward?: string; notStarted?: never } | { words: string; notStarted: true; onward?: never }
+
+/**
+ * A write task surely finished: the operator ended as done, the run wrote something, the site took every write it held, and
+ * reading back found nothing otherwise. The one rule that lets the same turn go on to another site. A write that was
+ * refused, not sent or in doubt means no, whatever came after it. Not read back is still yes (the site took it): a plan
+ * the member approves on the card has no after-read.
+ */
+export const workSettled = (end: WorkEnd, outcomes: readonly BrowserRunWriteOutcome[]): boolean =>
+  end.kind === 'done' && end.business !== 'differs' && outcomes.length > 0 && outcomes.every(o => o === 'done')
 
 /** Why one of the work's files cannot go, and what the consultation AI does next (fixed words; never the path). */
 const WORK_ATTACH_REFUSED = {
@@ -1204,9 +1238,15 @@ export const BROWSER_WORK_WORDS = {
   /** A draft write whose address value is still open: the person's value goes into the draft first (the card then shows it). */
   draftQueryOpen: '手順の下書きに、送り先のアドレスの値が決まっていない書き込みがあります。何もしていません。その値をユーザーに聞き、browser_skill_draft の save で下書きの browser.yaml の query にある {x} や {n} をその値に書き換えてから、新しい version で頼み直してください。',
   skillAmbiguous: 'その名前の Skill が、全社と部署（または複数の部署）にあります。どれのことか決められないので、何もしていません。skill に Skill のパス（全社のものは .claude/skills/<名前>、部署のものは <部署のフォルダ>/.claude/skills/<名前>）を入れて頼み直してください。どれか分からなければユーザーに聞いてください。',
-  tooMany: 'この返事の中で頼める書く作業は1回までです。ユーザーに結果のカードを見てもらってから、次の返事でまた頼んでください。',
+  tooMany: `この返事の中で頼める書く作業は${L.callsPerTurn}回までです。サイトには何もしていません。ユーザーに結果のカードを見てもらってから、次の返事でまた頼んでください。`,
+  /** The turn's earlier task did not surely finish, or still runs. */
+  notSettled: '前に頼んだ書く作業が、全部済んだと確かめられていないか、まだ終わっていないので、この返事の中では続けて頼めません。今の頼みでは、サイトに何もしていません。ユーザーに前の作業のカードを見てもらい、続けてよいかを聞いて、次の返事で頼んでください。',
+  sameSite: 'このサイトの書く作業は、この返事の中でもう頼みました。二重に送らないように、同じサイトには続けて頼めません。今の頼みでは、サイトに何もしていません。まだ必要なら、ユーザーに前の作業のカードを見てもらい、続けてよいかを聞いて、次の返事で頼んでください。',
+  /** In place of `done` / `doneUnconfirmed` when the task surely finished and the turn may go on to another site. */
+  doneOnward: (readBack: boolean) => `${readBack ? '済みました。読み直して、約束した値と送った値になっていることを確かめました。' : '書き込みは送り、サイトは受け付けました（読み直して約束どおりになったかは、確かめられていません）。'}したことはカードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かないでください。ユーザーに頼まれた仕事の続きが別のサイトにあれば、この返事の中で続けて browser_work で次へ進んでください（同じサイトには頼めません）。ユーザーに確かめてほしいこと（${readBack ? 'カード' : 'カードとサイトの画面'}）は、最後にまとめて伝えてください。`,
   done: '済みました。読み直して、約束した値と送った値になっていることを確かめました。したことと読み直した結果はカードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見るよう伝えて、次の作業に進んでください。',
   doneUnconfirmed: '書き込みは送り、サイトは受け付けました。ただ、読み直して約束どおりになったかは確かめられませんでした（止まってはいません）。したことはカードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
+  doneRefused: 'サイトがエラーを返した書き込みがあり、そのあと直して送れてもいません。済んでいないかもしれません。済んだ・受け付けられたと伝えないでください。カードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
   doneDiffers: '書き込みは送り、サイトは受け付けましたが、読み直すと、約束した値や送った値と違う項目がありました。カードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
   unknown: '分からない書き込みがあります（送ったあと、サイトが受け付けたか確かめられませんでした）。もう一度は送りません。ユーザーに、カードを見てサイトの画面で確かめてもらってください。',
   /** After `unknown`: the login ran out at the send. */
@@ -1235,7 +1275,7 @@ export const BROWSER_WORK_WORDS = {
     'read-back': '止まりました：書き込みをサイトが受け付けたか確かめられなかったため、作業をそこで止めました。読み直したところ、その書き込みは済んでいました（もう一度は送りません）。',
     'steps-unsealed': '始めませんでした：サーバーが Skill の手順の版を答えなかったため（サーバーが古い）、承認された手順か確かめられません。サイトには何も書いていません。',
     'steps-too-large': '始めませんでした：Skill の手順（SKILL.md と site-notes.md）が長すぎて、全部を係の AI に渡せません。サイトには何も書いていません。管理者に手順を短くしてもらってください。',
-    'steps-missing': '始めませんでした：この PC に Skill の手順（SKILL.md・site-notes.md）がありません（その部署のフォルダをダウンロードしていないなど）。サイトには何も書いていません。',
+    'steps-missing': '始めませんでした：Skill の手順（SKILL.md・site-notes.md）がこの PC になく、サーバーからも読めませんでした。サイトには何も書いていません。少し待ってから、もう一度頼んでください。',
     'steps-changed': '始めませんでした：この PC の Skill の手順が、会社で承認された版と違います（同期していない、手元で直したなど）。サイトには何も書いていません。同期してから、もう一度頼んでください。',
     // A run of the member's own draft: its steps are read from the server, never from a folder or a sync.
     'draft-steps-missing': '始めませんでした：手順の下書きを読めませんでした（サーバーに届かなかった、または下書きが消えた）。サイトには何も書いていません。少しあとで、もう一度頼んでください。',
@@ -1271,10 +1311,11 @@ const WW = BROWSER_WORK_WORDS
  * The consultation AI's words for a write run: fixed sentences and headings the company or the chat AI itself wrote —
  * the chat AI's own `items` by number, and the Skill's `after_read` patterns that could not be read (company-reviewed text,
  * shown as written) — never anything of the page, nor the operator's question (`asked` only says the card asks one).
+ * `onward`: the words of a task that surely finished, for a turn that may go on (`WorkAnswered`).
  */
-export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false, receipts: readonly WorkReceipt[] = [], buttons: WorkCardButtons = { now: [], later: [] }): string {
+export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false, receipts: readonly WorkReceipt[] = [], buttons: WorkCardButtons = { now: [], later: [] }, onward = false): string {
   const headings = [...unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string'), ...unreadAddresses]
-  const doneWords = end.kind === 'done' ? (end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : end.business === 'nothing-sent' ? (end.notReached?.length ? WW.doneNotReached(end.notReached) : WW.doneNothingSent) : WW.doneUnconfirmed) : ''
+  const doneWords = end.kind === 'done' ? (onward ? WW.doneOnward(end.business === 'matched') : end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : end.business === 'refused' ? WW.doneRefused : end.business === 'nothing-sent' ? (end.notReached?.length ? WW.doneNotReached(end.notReached) : WW.doneNothingSent) : WW.doneUnconfirmed) : ''
   const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [WW.unknown, ...(end.signedOut ? [WW.unknownSignedOut] : [])] : [`${WW.stoppedBy[end.why]}${end.refusedWrite ? WW.alsoRefused : ''}`, asked === 'login' ? WW.loginFooter : asked ? WW.askedFooter : end.why === 'need-login' ? WW.loginAgainFooter : WW.stoppedFooter]
   if (end.kind !== 'done' || buttons.now.length + buttons.later.length > 0) lines.push(WW.buttons(buttons))
   if (headings.length > 0) lines.push(WW.unread(headings))
@@ -1336,6 +1377,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   /** The write the person sends never came up as a card (`WorkEnd.notReached`). */
   doneNotReached: (buttons: readonly string[]) => `まだ${buttonList(buttons)}は済んでいません。サイトには何も送っていません。あなたに確かめてもらうカードを出す前に、AI が作業を終えました。続けるなら、相談でそう伝えてください。`,
   doneNothingSent: 'サイトには何も送っていません。AI は終わったと答えましたが、送るところまで行っていません。サイトの画面で確かめてください。',
+  doneRefused: 'サイトがエラーを返しました。済んでいないかもしれません。サイトの画面で確かめてください。',
   doneDiffers: '送りました（サイトは受け付けました）が、読み直すと違う項目があります。サイトの画面で確かめてください。',
   /** The row of a value the run promised (the person's own, or approved on a card). */
   promised: '約束した値',
@@ -1480,8 +1522,9 @@ export interface AfterReadResult {
  * `sent`: the run's writes that reached the site whatever its answer (`done`, `unknown`, `site-refused`); none →
  * `nothing-sent`.
  */
-export function workBusinessOf(done: number, reads: readonly AfterReadResult[], sent: number = done): WorkBusiness {
+export function workBusinessOf(done: number, reads: readonly AfterReadResult[], sent: number = done, stillRefused = 0): WorkBusiness {
   if (sent === 0) return 'nothing-sent'
+  if (stillRefused > 0) return 'refused'
   let differs = false
   let short = done === 0
   for (let i = 0; i < done; i++) {
@@ -1597,12 +1640,12 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
   // "The site answered success" is not "done" (agent-browser.md "Sent is not done"): the card is all ✓ only when reading back
   // matched what the run promised and sent; a run nothing could be compared for is not ✓ (Codex review point 8).
   const business = input.end.kind === 'done' ? input.end.business ?? 'unconfirmed' : null
-  const state: BrowserCard['state'] = input.end.kind !== 'done' ? 'not_read' : checks.length > 0 || business === 'differs' ? 'ng' : business === 'matched' ? 'all_ok' : 'not_read'
+  const state: BrowserCard['state'] = input.end.kind !== 'done' ? 'not_read' : checks.length > 0 || business === 'differs' || business === 'refused' ? 'ng' : business === 'matched' ? 'all_ok' : 'not_read'
   return {
     title: CW.resultTitle,
     state,
     // A stop: its fixed reason once, then whether anything was sent at all (no write held: nothing reached the site).
-    headline: input.end.kind === 'done' ? (business === 'matched' ? `${CW.done}${receiptsLine(input.receipts)}` : business === 'differs' ? `${CW.doneDiffers}${receiptsLine(input.receipts)}` : business === 'nothing-sent' ? (input.end.notReached?.length ? CW.doneNotReached(input.end.notReached) : CW.doneNothingSent)
+    headline: input.end.kind === 'done' ? (business === 'refused' ? CW.doneRefused : business === 'matched' ? `${CW.done}${receiptsLine(input.receipts)}` : business === 'differs' ? `${CW.doneDiffers}${receiptsLine(input.receipts)}` : business === 'nothing-sent' ? (input.end.notReached?.length ? CW.doneNotReached(input.end.notReached) : CW.doneNothingSent)
       : input.receipts?.length ? CW.doneReceipt(input.receipts) : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
       : `${WW.stoppedBy[input.end.why]}${input.end.refusedWrite ? WW.alsoRefused : ''}${input.writes.length === 0 ? CW.stoppedNothingSent : CW.stoppedSplit}`,
     sections,

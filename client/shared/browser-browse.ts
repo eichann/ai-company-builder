@@ -513,6 +513,8 @@ export interface BrowserBrowseSurface {
    * cannot tell, and a run whose Skill declares a marker then sends nothing.
    */
   accountMarker?(meta: string): Promise<string | null>
+  /** What the page calls its forms' fields now, for the person's card only; empty when it cannot be read. Optional: a surface without it leaves the site's own names. */
+  fieldHeadings?(): Promise<ReadonlyMap<string, BrowserFieldHeading>>
   /** No frame the write gate does not see (as a run's `pageClean`). */
   pageClean(): boolean
   /** On a company account screen or moving there (as a run's `signingIn`): `enter` then refuses. */
@@ -582,6 +584,27 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
     ...(omitted > 0 ? { omitted } : {}),
     ...(v.signIn === true ? { signIn: true } : {}),
   }
+}
+
+/** What the page calls a field of its form; `secret`: a password field, whose value is never shown. */
+export interface BrowserFieldHeading { heading: string | null; secret: boolean }
+const FIELD_HEADING_MAX = 64
+
+/**
+ * The page's headings by field name (`BROWSER_FIELD_HEADINGS_SCRIPT`), checked: outside text for the person's card only. A
+ * name whose fields have different headings has none, as has one too long to be a heading.
+ */
+export function readBrowserFieldHeadings(text: unknown): ReadonlyMap<string, BrowserFieldHeading> {
+  const out = new Map<string, BrowserFieldHeading>()
+  let v: unknown
+  try { v = typeof text === 'string' ? JSON.parse(text) : null } catch { return out }
+  for (const row of Array.isArray(v) ? v.slice(0, 500) : []) {
+    if (!Array.isArray(row) || typeof row[0] !== 'string' || typeof row[1] !== 'string') continue
+    const heading = row[1] !== '' && row[1].length <= FIELD_HEADING_MAX ? row[1] : null
+    const had = out.get(row[0])
+    out.set(row[0], { heading: had && had.heading !== heading ? null : heading, secret: row[2] === true || had?.secret === true })
+  }
+  return out
 }
 
 /** An element's box as the page script gave it: four whole numbers, a size above 0, within a sane screen; else none. */
@@ -912,6 +935,8 @@ export function browseMaterial(input: {
   /** The operator's notes from its previous step (its own words, outside text to it as well). */
   notes?: string
   round: number
+  /** What was wrong with its last answer (the app's fixed sentence), or null: none. */
+  retry?: string | null
 }): unknown {
   const o = (s: string): OutsideValue => outsideValue(s)
   return {
@@ -922,6 +947,7 @@ export function browseMaterial(input: {
     notes: o(input.notes ?? ''),
     round: input.round,
     roundsLeft: L.rounds - input.round,
+    ...(input.retry ? { retry: input.retry } : {}),
   }
 }
 
