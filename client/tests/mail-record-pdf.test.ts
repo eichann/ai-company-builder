@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import { createRecordsApi } from '../electron/records/api'
 import { createRecordTools } from '../electron/records/tools'
+import { aiMailSummary } from '../shared/outbound-mail'
 import { createOutboundMailApi } from '../electron/features/outbound-mail/ipc'
 import { createPagePdf } from '../electron/features/doc-frames/pdf'
 import { createDocFrames } from '../electron/features/doc-frames/protocol'
@@ -31,7 +32,7 @@ const quiet = { warn: () => {} }
 
 function world(over: Partial<OutboundMailView> = {}) {
   const w = {
-    amount: '1,800,000', refuse: null as string | null, printed: 0, unprintable: false, beforeAttach: () => {}, attached: [] as MailAttachInput[], asked: [] as unknown[], puts: [] as unknown[], signalled: [] as number[], urls: [] as string[],
+    amount: '1,800,000', refuse: null as string | null, printed: 0, linked: [] as string[], unprintable: false, beforeAttach: () => {}, attached: [] as MailAttachInput[], asked: [] as unknown[], puts: [] as unknown[], signalled: [] as number[], urls: [] as string[],
     draft: {
       id: MAIL, state: 'draft', version: 1, hash: `sha256:${'b'.repeat(64)}`, channel: 'email', interactionId: null, from: 'sato@kensho-a.example', byMe: true,
       to: [{ ref: REF, email: 'suzuki@a-corp.example', name: '鈴木', source: 'typed', firstTime: false }], cc: [], subject: '見積書のご送付', body: '合計は 1,800,000 円です。',
@@ -47,7 +48,14 @@ function world(over: Partial<OutboundMailView> = {}) {
     if (url.endsWith('/types')) return json(200, { types: [{ definition: { name: 'outbound_message', storage: 'server', actions: {}, fields: {} } as unknown as TypeDefinition }] })
     if (url.endsWith('/plugins')) return json(200, { plugins: [] })
     if (url.endsWith('/attachments')) {
-      const input = JSON.parse(String(init.body)) as MailAttachInput & { ask?: unknown }
+      const input = JSON.parse(String(init.body)) as MailAttachInput & { ask?: unknown; linked?: string }
+      if (input.linked) {
+        w.linked.push(input.linked)
+        if (w.refuse) return json(403, { error: w.refuse, code: 'DRIVE_NOT_PICKED' })
+        const file = { name: '見積書.pdf', size: 5, sha256: sha(input.linked), bytesDeleted: false }
+        w.draft = { ...w.draft, version: w.draft.version + 1, attachments: [...w.draft.attachments!.filter(a => a.sha256 !== file.sha256), file] }
+        return json(200, { draft: w.draft, attached: file.sha256 })
+      }
       if (input.ask) { w.asked.push(input.ask); return w.refuse ? json(409, { error: w.refuse, code: 'DOCUMENT_EMPTY' }) : json(200, { draft: w.draft, page: page() }) }
       w.beforeAttach()
       if (input.expectedVersion !== w.draft.version) return json(409, { error: 'x', code: 'VERSION_CONFLICT' })
@@ -60,9 +68,9 @@ function world(over: Partial<OutboundMailView> = {}) {
   }) as unknown as typeof globalThis.fetch
   const pagePdf = async (html: string) => w.unprintable ? { ok: false as const, message: 'x' } : ({ ok: true as const, bytes: new Uint8Array(Buffer.from(`%PDF-1.7 ${++w.printed} ${html}`)) })
   const card = createOutboundMailApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], fetch, pagePdf, log: quiet })
-  const tools = async () => {
+  const tools = async (onAppCard: (part: { data?: unknown }) => void = () => {}) => {
     const access = await createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], fetch }).openTurn('co', { conversationId: 'conv-1', agent: 'claude-code', scope: 'act' })
-    return (await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'conv-1', onAppCard: () => {}, onRecordChanged: () => { w.signalled.push(w.draft.attachments!.length) }, pagePdf }))!
+    return (await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'conv-1', onAppCard, onRecordChanged: () => { w.signalled.push(w.draft.attachments!.length) }, pagePdf }))!
   }
   return { w, card, tools }
 }
@@ -86,7 +94,7 @@ test('the AI names the record: the server\'s page is printed and attached with w
 test('a file named two ways makes no draft; a document that cannot be made is said, never passed over', async () => {
   const { w, tools } = world()
   const t = await tools()
-  for (const bad of [{ record: DEAL, path: 'a.pdf' }, { document: '見積書' }]) assert.match(JSON.parse(await t.execute('mail_draft_create', { ...CREATE, attachments: [bad] })).error, /どちらか1つ/)
+  for (const bad of [{ record: DEAL, path: 'a.pdf' }, { document: '見積書' }]) assert.match(JSON.parse(await t.execute('mail_draft_create', { ...CREATE, attachments: [bad] })).error, /どれか1つ/)
   assert.equal(w.urls.some(u => u.endsWith('/outbound')), false)
   w.refuse = '「席数」が空なので、見積書を作れません。'
   const told = JSON.parse(await t.execute('mail_draft_create', { ...CREATE, ...QUOTE }))
@@ -174,4 +182,33 @@ test('the page is printed as a document with no script, from a folder of its own
   fails = true
   assert.equal((await pagePdf('<p>x</p>')).ok, false)
   assert.deepEqual(fs.readdirSync(temp), [])
+})
+
+test('a Drive PDF linked to the case: the AI names it, the server copies it; what cannot be read leaves the file already there and is said', async () => {
+  const { w, tools } = world()
+  const t = await tools()
+  const FILE = 'fake-drive-file-0001'
+  const told = JSON.parse(await t.execute('mail_draft_create', { ...CREATE, attachments: [{ driveFileId: FILE }] }))
+  assert.deepEqual([w.linked, w.attached.length, w.printed], [[FILE], 0, 0])
+  assert.deepEqual(told.attachments, [{ name: '見積書.pdf', size: 5 }])
+  assert.equal(w.signalled.at(-1), 1)
+  // Named again it stays; one that cannot be read takes nothing off.
+  await t.execute('mail_draft_update', { id: MAIL, expectedVersion: w.draft.version, attachments: [{ driveFileId: FILE }] })
+  assert.equal(w.draft.attachments!.length, 1)
+  w.refuse = '本人がいない間は、読みに行けません。付けていません。'
+  const kept = JSON.parse(await t.execute('mail_draft_update', { id: MAIL, expectedVersion: w.draft.version, attachments: [{ driveFileId: 'fake-drive-file-0002' }] }))
+  assert.match(kept.attachmentProblem, /付けていません/)
+  assert.equal(w.draft.attachments!.length, 1)
+  assert.equal(w.urls.some(u => u.includes(`/attachments/`)), false)
+})
+
+test('見積書がつながっていない案件では、カードも AI の言葉も今と何も変わらない', async () => {
+  const { w, tools } = world()
+  const cards: unknown[] = []
+  const t = await tools(part => cards.push(part.data))
+  const told = JSON.parse(await t.execute('mail_draft_create', CREATE))
+  assert.deepEqual(told, JSON.parse(JSON.stringify(aiMailSummary(w.draft))))
+  assert.doesNotMatch(told.instruction, /見積|Drive|ドライブ/)
+  assert.deepEqual([w.linked, w.urls.some(u => u.endsWith('/attachments'))], [[], false])
+  assert.deepEqual((cards[0] as { draft: unknown }).draft, w.draft)
 })

@@ -400,7 +400,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
   const attaching = new Map<string, number>()
   const ATTACH_COPIES_AT_ONCE = 1
 
-  async function attachCopyOf(member: Member, fileId: string, mayAttach: () => boolean, notPicked: () => Outcome<never>, signal?: AbortSignal): Promise<Outcome<DriveAttachCopy>> {
+  async function attachCopyOf(member: Member, fileId: string, mayAttach: () => boolean, notPicked: () => Outcome<never>, signal?: AbortSignal, pdfOnly = false): Promise<Outcome<DriveAttachCopy>> {
     const noAccess = 'このファイルを Google Drive から開けませんでした（消されたか、見られなくなった可能性があります）。'
     const gone = () => refuse('forbidden', noAccess, { code: 'DRIVE_NO_ACCESS' })
     const tooLarge = () => refuse('bad-request', `このファイルは大きすぎて添付できません（${ATTACH_LIMITS.fileBytes / 1024 / 1024} MB まで）。`, { code: 'DRIVE_FILE_TOO_LARGE' })
@@ -412,6 +412,8 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
     const f = isObj(m.json) ? m.json : {}
     if (f.trashed === true) return gone()
     const mimeType = str(f.mimeType) ?? ''
+    // A document or a spreadsheet is not made into a PDF for a mail: every sheet of it would go, not only the one meant.
+    if (pdfOnly && mimeType !== 'application/pdf') return refuse('bad-request', 'メールに付けられるのは PDF だけです。PDF にしたものを Google Drive に置き、つないでください。', { code: 'DRIVE_TYPE_NOT_ATTACHABLE' })
     const how = driveAttachHow(mimeType)
     if (!how) return refuse('bad-request', 'この種類のファイルは添付できません（Google フォームや図形描画など）。', { code: 'DRIVE_TYPE_NOT_ATTACHABLE' })
     if (how === 'download') {
@@ -456,6 +458,22 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       sha256: deps.sha256(bytes), bytesBase64: Buffer.from(bytes).toString('base64'), from: 'Google Drive',
       ...(origin ? { origin } : {}), ...(knownNames.length > 0 ? { knownNames } : {}),
     })
+  }
+
+  /** `attachCopyOf`, one at a time per member. */
+  async function copyInTurn(member: Member, fileId: string, mayAttach: () => boolean, notPicked: () => Outcome<never>, signal?: AbortSignal, pdfOnly = false): Promise<Outcome<DriveAttachCopy>> {
+    const key = `${member.companyId}\u0000${member.userId}`
+    if ((attaching.get(key) ?? 0) >= ATTACH_COPIES_AT_ONCE) {
+      return refuse('rate-limited', 'いま別のファイルを Google Drive から用意しています。終わってから、もう一度お試しください。', { code: 'DRIVE_ATTACH_BUSY', retryAfterSeconds: 5 })
+    }
+    attaching.set(key, (attaching.get(key) ?? 0) + 1)
+    try {
+      return await attachCopyOf(member, fileId, mayAttach, notPicked, signal, pdfOnly)
+    } finally {
+      const n = (attaching.get(key) ?? 1) - 1
+      if (n <= 0) attaching.delete(key)
+      else attaching.set(key, n)
+    }
   }
 
   /** The company's Google is on (operator, client, switch, vault). */
@@ -1402,6 +1420,21 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
     },
 
     /**
+     * A copy of a PDF for the member's own mail (services/mail/linked-files.ts), read as `attachCopy` reads: a file they
+     * picked, put or linked themselves (`ownOpening`: a link of theirs lasts as long as they read the record). `still`:
+     * the caller's own reason to read it, asked before Google and again after it answered.
+     */
+    async pdfForMail(member: Member, fileId: string, still: () => boolean, signal?: AbortSignal): Promise<Outcome<DriveAttachCopy>> {
+      if (aiStopped(member, 'drive-read')) return AI_STOPPED
+      const may = () => still() && ownOpening(member, fileId) !== null
+      const notPicked = () => refuse('forbidden', 'Google Drive で本人が選んだファイルだけを付けられます。本人に、このファイルを Google Drive から選んでもらってください。', { code: 'DRIVE_NOT_PICKED' })
+      if (!isDriveId(fileId) || !may()) return notPicked()
+      const copy = await copyInTurn(member, fileId, may, notPicked, signal, true)
+      if (copy.ok) renewFilePick(member, fileId)
+      return copy
+    },
+
+    /**
      * POST …/me/google/drive/attach-copy { fileId } (the member's app, session; design 「ブラウザの添付」 12-23): a copy
      * of a file to send with a browser write the member presses for — only the member's own live file pick (whatever it was
      * picked for: the person's press on the send card is the gate), or a file their own put made (never a file only linked
@@ -1421,18 +1454,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       const mayAttach = () => h.pick(member.userId, fileId, clock.now())?.kind === 'file' || !!h.putOfFile(member.userId, fileId)
       const notPicked = () => refuse('forbidden', 'Google Drive で選んだファイルだけを添付できます。添付したいファイルを Google Drive から選んでから、もう一度お試しください。', { code: 'DRIVE_NOT_PICKED' })
       if (!mayAttach()) return notPicked()
-      const key = `${member.companyId}\u0000${member.userId}`
-      if ((attaching.get(key) ?? 0) >= ATTACH_COPIES_AT_ONCE) {
-        return refuse('rate-limited', 'いま別のファイルを Google Drive から用意しています。終わってから、もう一度お試しください。', { code: 'DRIVE_ATTACH_BUSY', retryAfterSeconds: 5 })
-      }
-      attaching.set(key, (attaching.get(key) ?? 0) + 1)
-      try {
-        return await attachCopyOf(member, fileId, mayAttach, notPicked, signal)
-      } finally {
-        const n = (attaching.get(key) ?? 1) - 1
-        if (n <= 0) attaching.delete(key)
-        else attaching.set(key, n)
-      }
+      return copyInTurn(member, fileId, mayAttach, notPicked, signal)
     },
 
     /**

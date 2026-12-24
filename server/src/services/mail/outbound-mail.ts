@@ -78,6 +78,7 @@ import { implementsInterface } from '../../../shared/core/record-types'
 import { draftScheduleSlot, parseDraftSchedule, type DraftSchedule } from '../../../shared/core/reply-schedule'
 import { parseDraftBasis, type StoredDraftBasis } from '../../../shared/core/reply-context'
 import { createReplyContextService } from './reply-context'
+import { linkedFile, type LinkedFilesDeps } from './linked-files'
 import { documentAsked, documentFileName, type DocumentPlugin } from './record-documents'
 import type { Role } from '../../../shared/core/roles'
 
@@ -195,6 +196,8 @@ export interface OutboundMailDeps {
   scheduleOnCalendar?: (companyId: string, userId: string, interactionId: string, recipients: readonly string[]) => boolean
   /** sha256 hex of a text (the refs; not a secret). */
   digest: (text: string) => string
+  /** What a file linked to a mail's case is read with (linked-files.ts); absent → none can be attached. */
+  linked?: LinkedFilesDeps
   /** How a record's document is made now; absent → none can be attached or sent. */
   documents?: {
     /** The type of a record the member reads now; null: none to read. */
@@ -2410,7 +2413,20 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       return { deleted, draftFiles }
     },
   }
-  return service
+  return {
+    ...service,
+    /**
+     * A PDF linked to the mail's case and kept outside, attached by the member's AI in a consultation: POST
+     * /outbound/:id/attachments { linked, expectedVersion } → the new version and the file's sha256 (rules: linked-files.ts).
+     */
+    async attachLinked(asked: Member, actor: ActorInput, messageId: unknown, body: { linked: unknown; expectedVersion?: unknown }, signal?: AbortSignal): Promise<Outcome<{ draft: OutboundMailView; attached: string }>> {
+      const taken = await linkedFile(deps.linked, asked, actor, member => service.get(member, messageId), body, signal)
+      if (!taken.ok) return taken
+      const { member, sha256, file } = taken.value
+      const done = service.attach(member, actor, messageId, { ...file, expectedVersion: body.expectedVersion })
+      return done.ok ? ok({ ...done.value, attached: sha256 }) : done
+    },
+  }
 }
 
 export type OutboundMailService = ReturnType<typeof createOutboundMailService>
