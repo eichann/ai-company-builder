@@ -15,7 +15,6 @@ import {
   type BrowserBrowseSurface,
 } from '../../../shared/browser-browse'
 import { carriedWordsForAi } from '../../../shared/browser-carried'
-import { pointMaterial, pointPage, readPointed, type PointItem, type Pointed } from '../../../shared/browser-point'
 import type { CarriedValues } from './carried-values'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
 import type { WorkAnswer } from '../../../shared/browser-frame-writes'
@@ -27,6 +26,7 @@ import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { NO_PAGE_WRITES, operatePage } from './page-operation'
+import { readPageValues } from './page-values'
 import { sendEnd, type PendingEnds } from './pending-ends'
 import type { PreviewOperator } from './preview'
 import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
@@ -72,9 +72,6 @@ export type BrowserBrowseOutcome =
 
 /** How often the AI stop is asked while a run goes on (an emergency stop ends the operator's step within this). */
 const STOP_CHECK_MS = 500
-
-/** Kept free at the end of a run's time, so reading its values never costs the run itself. */
-const VALUES_MARGIN_MS = 5_000
 
 /** The cards kept in memory (per signed-in member), at most this many: the oldest go first. */
 const KEPT_CARDS = 100
@@ -216,24 +213,16 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       const end = answer.do === 'stop' ? { kind: 'stopped' as const, why: answer.why } : { kind: 'done' as const, result: answer.do === 'done' ? answer.result : '' }
       outcome = end.kind
       if (end.kind === 'stopped') reason = end.why
-      // The headings' values off the page the operator ended on: a second closed AI only points at them, the app reads
-      // them (browser-point.ts). Nothing pointed at, or this step failing, costs only the values: the card stays.
-      const items = input.items.filter((_, i) => !answer.unread.includes(i + 1)).map((label): PointItem => ({ label, kind: 'any' }))
-      let read: Pointed[] = []
-      if (deps.carried && input.conversationId && answer.do === 'done' && items.length > 0 && win.words
-        && (await deps.api.runContinue(companyId, runId)).kind === 'ok') {
-        const words = await win.words().catch(() => null)
-        const page = words ? pointPage(words) : null
-        const left = deadline - now() - VALUES_MARGIN_MS
-        const step = page && page.lines.length > 0 && left > 0 && current() ? await operator.step({
-          cli: resolved.cli, model: operator.model, signal: cut.signal, timeoutMs: Math.min(L.roundMs, left), parentEnv, prompt: 'point', material: pointMaterial(input.task, items, page),
-        }) : null
-        // Stopped meanwhile: no value, but what the operator had read by then is still the member's card.
-        if (page && step?.ok && current()) read = readPointed(step.text, items, page) ?? []
-      }
+      // The headings' values off the page the operator ended on (page-values.ts), what a stop meanwhile leaves out aside: what
+      // the operator had read by then is still the member's card.
+      const labels = input.items.filter((_, i) => !answer.unread.includes(i + 1))
+      const read = deps.carried && input.conversationId && answer.do === 'done' ? await readPageValues({
+        win, task: input.task, labels, operator, cli: resolved.cli, parentEnv, signal: cut.signal, current, timeLeft: () => deadline - now(),
+        renew: async () => (await deps.api.runContinue(companyId, runId)).kind === 'ok',
+      }) : []
       // Kept for this member only, in memory: the card is the one place what the operator read is shown.
       if (deps.userId() !== userId) { outcome = 'stopped'; reason = 'context-changed'; return refused(W.interrupted) }
-      const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, items.map(i => i.label), read) ?? []
+      const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, labels, read) ?? []
       const k = key(userId, companyId, runId)
       const readAt = new Date(now()).toISOString()
       const view = (values: typeof carried): BrowserInspectionView => ({

@@ -216,7 +216,7 @@ import { wireBrowserBrowse } from './features/browser/browse'
 import { browserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { readCsvTable } from '../shared/browser-csv'
 import { wireBrowserWork } from './features/browser/work'
-import { createCarriedValues, receiptsCarried, workWithCarried } from './features/browser/carried-values'
+import { createCarriedValues, workWithCarried } from './features/browser/carried-values'
 import { createRunAttachments } from './features/browser/attach-files'
 import { createPrivateFoldersApi } from './private-folders-api'
 import { createPendingEnds } from './features/browser/pending-ends'
@@ -1341,7 +1341,7 @@ const browserAttachments = (companyId: string, companyRoot: string | null) => {
   })
 }
 const browserWorks = wireBrowserWork({
-  carryReceipts: receiptsCarried(browserCarried),
+  carried: browserCarried,
   aiSwitch: browserAiSwitch,
   userId: session.userId,
   context: browserPlans.context,

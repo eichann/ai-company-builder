@@ -118,3 +118,9 @@ test('signed out: one press opens the site, and coming back goes on by itself', 
   await expect(page.locator('[data-list-phase="running"]')).toBeVisible()
   expect(await calls(page)).toEqual(['{"do":"open-site"}', '{"do":"go-on"}'])
 })
+
+test('stopped while a row is out: when nobody knows whether it went in, the card asks by itself', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ at: 'live-pausing' }))
+  await page.locator('[data-list-phase="running"]').getByRole('button', { name: '' }).first().click()
+  await expect(page.getByRole('button', { name: '入っていなかった' })).toBeVisible({ timeout: 6000 })
+})

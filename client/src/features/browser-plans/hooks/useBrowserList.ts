@@ -41,7 +41,10 @@ export function useBrowserList(companyId: string, cardId: string, port?: Browser
   const again = () => { void store.ask(read) }
   // Shown in two places (受け箱 too), a card at rest is read again when the window comes back.
   useEventListener(window, 'focus', again)
-  useInterval(again, shown.view && (shown.view.busy || shown.view.phase === 'first' || shown.view.phase === 'running') ? WRITE_CARD_LIVE_REFRESH_MS : null)
+  // Stopped by the person while a row is out: how that row ended is still to come, and may be for them to answer.
+  const view = shown.view
+  const moving = view && (view.busy || view.phase === 'first' || view.phase === 'running' || Object.values(view.states).some(r => r.state === 'sending'))
+  useInterval(again, moving ? WRITE_CARD_LIVE_REFRESH_MS : null)
   const act = (action: BrowserListAction) => store.ask(() => (port ? actBrowserList(companyId, cardId, action, port) : actBrowserList(companyId, cardId, action)))
   return { ...shown, act }
 }
