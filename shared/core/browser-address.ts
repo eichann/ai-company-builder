@@ -24,9 +24,35 @@ export function browserHostOfAddress(input: unknown): string | undefined {
 /** A label written with letters outside ASCII (`xn--`): they can look exactly like Latin ones. */
 export const hasOtherLetters = (host: string): boolean => host.split('.').some(label => label.startsWith('xn--'))
 
-/** The hosts of `known` that differ from `host` by one or two characters (added, missing or another one). */
+/** Labels that name no one (part of a public ending, or a common service word): sharing one tells nothing. */
+const NAMELESS = new Set([
+  'co', 'ne', 'or', 'ac', 'go', 'gr', 'lg', 'ed', 'ad', 'com', 'net', 'org', 'gov', 'edu',
+  'www', 'web', 'app', 'apps', 'api', 'my', 'id', 'login', 'portal', 'mail', 'support', 'cloud', 'admin', 'account', 'accounts', 'secure', 'online',
+])
+/** Characters read as one another, made one. */
+const fold = (s: string) => s.replace(/rn/g, 'm').replace(/vv/g, 'w').replace(/0/g, 'o').replace(/[1i]/g, 'l')
+const run = (s: string) => fold(s).replace(/[.-]/g, '')
+
+/**
+ * The hosts of `known` that `host` could be taken for: one or two characters away, or carrying the other's name somewhere
+ * its owner's address does not have it (followed by more, inside a longer word, under another ending). A host under the known
+ * one, or beside it at the same owner's address, is not marked for that name. **None found says nothing about the host being
+ * the right one.**
+ */
 export function lookalikeBrowserHosts(host: string, known: readonly string[]): string[] {
-  return known.filter(k => k !== host && Math.abs(k.length - host.length) <= 2 && distance(k, host) <= 2)
+  return known.filter(k => k !== host && !host.endsWith(`.${k}`)
+    && ((Math.abs(k.length - host.length) <= 2 && distance(k, host) <= 2) || run(host).includes(run(k)) || carriesName(host, k)))
+}
+
+function carriesName(host: string, known: string): boolean {
+  const labels = known.split('.')
+  return labels.slice(0, -1).some((name, i) => {
+    if (NAMELESS.has(name)) return false
+    const place = labels.slice(i).join('.')
+    // `portal.example.com` beside `desk.example.com`: the name stands where its owner has it.
+    if (host === place || host.endsWith(`.${place}`)) return false
+    return name.length >= 4 ? run(host).includes(run(name)) : host.split('.').some(l => l.split('-').some(w => fold(w) === fold(name)))
+  })
 }
 
 function distance(a: string, b: string): number {

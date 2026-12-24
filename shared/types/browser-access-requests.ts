@@ -10,6 +10,7 @@
  *   GET  /browser-access-requests/:requestId
  *   POST /browser-access-requests/:requestId/approve  { seen } (owner / admin): all of it, or nothing
  *   POST /browser-access-requests/:requestId/decline  (owner / admin)
+ *   POST /browser-access-requests/:requestId/withdraw (its asker alone)
  */
 import type { BrowserOperationLevel, BrowserPersonLevel } from '../core/browser-operation'
 
@@ -26,7 +27,10 @@ export interface BrowserAccessAsk {
 }
 
 export interface BrowserAccessSite {
-  /** The exact host, as the server will register it. */
+  /**
+   * The exact host, as the server will register it. Shown whole, with one weight. Which part says whose it is depends on a public list of endings that is not carried here,
+   * and a wrong guess would point at the wrong owner.
+   */
   host: string
   level: BrowserAccessLevel
   purpose: string
@@ -41,8 +45,11 @@ export interface BrowserAccessSite {
    * the card says so.
    */
   opensToAll: boolean
-  /** Registered hosts it is one or two characters away from. */
-  alike: string[]
+  /**
+   * Hosts it could be taken for: registered ones (`registered`) and others of this same ask. Empty says only that none was
+   * found: a screen never presents that as the address being right.
+   */
+  alike: Array<{ host: string; registered: boolean }>
   /** It is written with letters outside ASCII, which can look like Latin ones. */
   otherLetters: boolean
 }
@@ -50,7 +57,12 @@ export interface BrowserAccessSite {
 export interface BrowserAccessCard {
   sites: BrowserAccessSite[]
   /** The asker's PC; `none`: this PC is not registered yet. */
-  pc: { label: string | null; state: 'none' | 'pending' | 'enabled' | 'revoked' }
+  pc: {
+    label: string | null
+    state: 'none' | 'pending' | 'enabled' | 'revoked'
+    /** It waits now, but the same PC was stopped before (the latest time): decided on the PCs' own screen, not here. */
+    stoppedBefore: { at: string; by: { userId: string; name: string | null } } | null
+  }
   /** Why it cannot be decided as it is now, in words for the person who can change that; empty: it can. */
   stops: string[]
   /** Everything asked is there already. */
@@ -59,7 +71,7 @@ export interface BrowserAccessCard {
   seen: string
 }
 
-export const BROWSER_ACCESS_REQUEST_STATES = ['pending', 'applied', 'declined'] as const
+export const BROWSER_ACCESS_REQUEST_STATES = ['pending', 'applied', 'declined', 'withdrawn'] as const
 export type BrowserAccessRequestState = typeof BROWSER_ACCESS_REQUEST_STATES[number]
 
 export interface BrowserAccessRequestView {

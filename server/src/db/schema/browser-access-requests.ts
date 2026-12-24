@@ -4,7 +4,8 @@
  * handle (ports/browser-access-requests.ts).
  *
  * - One row per request. What it asks for (`sites` as JSON, the PC's registration, the asker) never changes (trigger): what
- *   the owner / admin decides on is what was asked. `state` moves once: pending → applied, or pending → declined.
+ *   the owner / admin decides on is what was asked. `state` moves once: pending → applied, declined, or withdrawn (by its
+ *   asker: `decided_by` = `user_id`).
  * - `content` digests what is asked, by whom: at most one pending request of the same content (unique index), so a press
  *   repeated is the same request.
  * - The permissions themselves are not here: they live where they always did (the site setting, the people's levels, the PCs).
@@ -17,7 +18,7 @@ export const browserAccessRequestSchema = `
       sites TEXT NOT NULL,
       device_id TEXT NOT NULL,
       content TEXT NOT NULL,
-      state TEXT NOT NULL CHECK (state IN ('pending', 'applied', 'declined')),
+      state TEXT NOT NULL CHECK (state IN ('pending', 'applied', 'declined', 'withdrawn')),
       requested_at TEXT NOT NULL,
       decided_by TEXT,
       decided_at TEXT,

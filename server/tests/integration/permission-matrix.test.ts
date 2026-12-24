@@ -992,6 +992,7 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/browser-access-requests/:requestId', w => ({ path: `${C(w)}/browser-access-requests/${NO_SUCH_ACCESS_REQUEST}` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-access-requests/:requestId/approve', w => ({ path: `${C(w)}/browser-access-requests/${NO_SUCH_ACCESS_REQUEST}/approve`, body: { seen: 'x' } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-access-requests/:requestId/decline', w => ({ path: `${C(w)}/browser-access-requests/${NO_SUCH_ACCESS_REQUEST}/decline` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/browser-access-requests/:requestId/withdraw', w => ({ path: `${C(w)}/browser-access-requests/${NO_SUCH_ACCESS_REQUEST}/withdraw` }), [404, 404, 404, 404, 404, 401]),
   // 「Skill の承認」 (agent-browser.md "A Skill's browser declaration and its approval"): owners / admins only (a body that is
   // no approval → 400 after the role check); the Skill is named in the body, so no CROSS row (no object id in the URL).
   r('GET /api/companies/:companyId/browser-skill-approvals', w => ({ path: `${C(w)}/browser-skill-approvals` }), [200, 200, 403, 403, 404, 401]),
@@ -1340,6 +1341,7 @@ const CROSS: CrossRow[] = [
   x('GET /api/companies/:companyId/browser-access-requests/:requestId', (w, id) => ({ path: `${C(w)}/browser-access-requests/${id}` }), w => w.other.browserAccessRequest, NO_SUCH_ACCESS_REQUEST),
   x('POST /api/companies/:companyId/browser-access-requests/:requestId/approve', (w, id) => ({ path: `${C(w)}/browser-access-requests/${id}/approve`, body: { seen: 'x' } }), w => w.other.browserAccessRequest, NO_SUCH_ACCESS_REQUEST),
   x('POST /api/companies/:companyId/browser-access-requests/:requestId/decline', (w, id) => ({ path: `${C(w)}/browser-access-requests/${id}/decline` }), w => w.other.browserAccessRequest, NO_SUCH_ACCESS_REQUEST),
+  x('POST /api/companies/:companyId/browser-access-requests/:requestId/withdraw', (w, id) => ({ path: `${C(w)}/browser-access-requests/${id}/withdraw` }), w => w.other.browserAccessRequest, NO_SUCH_ACCESS_REQUEST),
   x('POST /api/companies/:companyId/browser-runs/:runId/continue', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/continue` }), w => w.other.browserRun, NO_SUCH_RUN),
   x('POST /api/companies/:companyId/browser-runs/:runId/finish', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/finish`, body: { outcome: 'done', steps: [] } }), w => w.other.browserRun, NO_SUCH_RUN),
   x('POST /api/companies/:companyId/browser-runs/:runId/login-wait', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/login-wait` }), w => w.other.browserRun, NO_SUCH_RUN),

@@ -31,8 +31,8 @@ const app = new Hono()
 app.route('/api/companies/:companyId', browserAccessRequestsRoute)
 
 // 備品の申請 and 研修の申し込み: two sites with nothing in common.
-const SUPPLIES = 'supplies.example.com'
-const TRAINING = 'learn.example.org'
+const SUPPLIES = 'supplies.midori.example'
+const TRAINING = 'learn.aozora.example'
 const ask = (address: string, level: 'read' | 'write' = 'write', purpose = '申請の出し方を見る'): BrowserAccessAsk => ({ address, level, purpose })
 const BOTH = [ask(`https://${SUPPLIES}/new`), ask(TRAINING, 'read', '研修の空きを見る')]
 const KEY = (c: string) => `v1.${c.repeat(42)}A`
@@ -122,9 +122,12 @@ describe('one card, one press', () => {
     expect(may(hana, SUPPLIES, 'read')).toBe(true)
   })
 
-  it('the card warns of a host close to a registered one', () => {
+  it('the card names the hosts an address could be taken for: registered, or in the same ask', () => {
     setting([{ host: SUPPLIES, level: 'read' }])
-    expect(card(hana, [ask('suppl1es.example.com')]).sites[0].alike).toEqual([SUPPLIES])
+    expect(card(hana, [ask('supplies.midorl.example')]).sites[0].alike).toEqual([{ host: SUPPLIES, registered: true }])
+    expect(card(hana, [ask(SUPPLIES), ask('supplies.mid0ri.example')]).sites.map(s => s.alike)).toEqual([[], [{ host: SUPPLIES, registered: true }]])
+    setting([])
+    expect(card(hana, [ask(SUPPLIES), ask('supplies.mid0ri.example')]).sites.map(s => s.alike.map(a => a.registered))).toEqual([[false], [false]])
   })
 })
 
@@ -172,7 +175,7 @@ describe('who', () => {
 describe('what is pressed is what was read', () => {
   it.each<[string, () => void]>([
     ['the site was registered meanwhile', () => setting([{ host: SUPPLIES, level: 'read' }])],
-    ['a look-alike was registered meanwhile', () => setting([{ host: 'supplles.example.com', level: 'read' }])],
+    ['a look-alike was registered meanwhile', () => setting([{ host: 'supplies.midorl.example', level: 'read' }])],
     ['the PC was stopped', () => { value(services.browserDevices.withdraw(hana, KEY('a'))) }],
     ['the asker\'s browser part was turned off', () => { value(services.agentBrowser.setOverride(owner, hana.userId, { mode: 'off' })) }],
   ])('%s: refused, nothing written, and the card reads as things are now', (_, change) => {
@@ -210,7 +213,7 @@ describe('what is pressed is what was read', () => {
   it('an unrelated change of the company\'s setting does not stop the press', () => {
     const id = value(send(hana)).id
     const { seen } = read(admin, id).card!
-    setting([{ host: 'unrelated.example.net', level: 'read' }])
+    setting([{ host: 'unrelated.umi.test', level: 'read' }])
     expect(code(svc().approve(admin, id, { seen }))).toBe('ok')
   })
 })
@@ -228,15 +231,6 @@ describe('all or nothing, once', () => {
     expect(read(admin, id).state).toBe('pending')
     value(press(admin, id))
     expect(may(hana, SUPPLIES, 'write')).toBe(true)
-  })
-
-  it('the setting full: the sites\' own refusal, nothing written', () => {
-    setting(Array.from({ length: 49 }, (_, i) => ({ host: `site${i}.example.net`, level: 'read' as const })))
-    const id = value(send(hana)).id
-    const before = state()
-    expect(code(press(admin, id))).toBe('AGENT_BROWSER_TOO_MANY')
-    expect(state()).toEqual(before)
-    expect(read(admin, id).state).toBe('pending')
   })
 
   it('two admins on the same card, or one pressing twice: the second changes nothing', () => {
@@ -258,6 +252,21 @@ describe('all or nothing, once', () => {
     expect(code(send(hana, [ask('one-too-many.example.net')]))).toBe('BROWSER_ACCESS_LIMIT')
   })
 
+  it('its asker alone takes it back, while it waits: nothing changes and the admins\' notice goes', () => {
+    const id = value(send(hana)).id
+    const { seen } = read(admin, id).card!
+    const before = state()
+    expect(code(svc().withdraw(admin, id))).toBe('BROWSER_ACCESS_FORBIDDEN')
+    expect(code(svc().withdraw(ken, id))).toBe('BROWSER_ACCESS_NOT_FOUND')
+    expect(value(svc().withdraw(hana, id))).toMatchObject({ state: 'withdrawn', card: null })
+    expect(code(svc().approve(admin, id, { seen }))).toBe('BROWSER_ACCESS_DECIDED')
+    expect(code(svc().withdraw(hana, id))).toBe('BROWSER_ACCESS_DECIDED')
+    expect(svc().noticeText(admin, `${BROWSER_ACCESS_NOTICE_PREFIX}${id}`)).toBeNull()
+    expect(state()).toEqual(before)
+    // Asked again, it is a new request.
+    expect(value(send(hana)).id).not.toBe(id)
+  })
+
   it('the database keeps what was asked and what was decided', () => {
     const id = value(send(hana)).id
     const set = (sql: string) => () => db.prepare(`UPDATE browser_access_requests SET ${sql} WHERE company_id = ? AND id = ?`).run(CO, id)
@@ -269,6 +278,46 @@ describe('all or nothing, once', () => {
 
 describe('what the press cannot settle', () => {
   const stopsOf = (m: Member, sites = BOTH) => card(m, sites).stops
+
+  it('more sites than a company may have: said on the card, refused, nothing changed', () => {
+    setting(Array.from({ length: 49 }, (_, i) => ({ host: `site${i}.unrelated.test`, level: 'read' as const })))
+    expect(stopsOf(hana, [ask(SUPPLIES)])).toEqual([])
+    const id = value(send(hana)).id
+    const before = state()
+    expect(read(admin, id).card!.stops).toEqual([expect.stringContaining('50件まで')])
+    expect(code(press(admin, id))).toBe('BROWSER_ACCESS_STOPPED')
+    expect(state()).toEqual(before)
+  })
+
+  it.each<[string, Member['role'] | 'self' | 'other']>([['an owner', 'owner'], ['the member themself', 'self'], ['an owner, when it was another member\'s', 'other']])(
+    'a PC stopped before by %s: the card says when and by whom, and only the PCs\' screen brings it back', (_, who) => {
+      if (who === 'other') {
+        const theirs = register(ken, KEY('a'))
+        value(services.browserDevices.revoke(owner, theirs))
+      } else {
+        const id = value(services.browserDevices.list(owner)).items.find(d => d.userId === hana.userId)!.id
+        if (who === 'owner') value(services.browserDevices.revoke(owner, id))
+        else value(services.browserDevices.withdraw(hana, KEY('a')))
+      }
+      const again = register(hana, KEY('a'))
+      const id = value(send(hana)).id
+      const by = who === 'self' ? hana.userId : owner.userId
+      expect(read(admin, id).card).toMatchObject({ pc: { state: 'pending', stoppedBefore: { at: expect.any(String), by: { userId: by, name: `Name ${by}` } } } })
+      const before = state()
+      expect(code(press(admin, id))).toBe('BROWSER_ACCESS_STOPPED')
+      expect(state()).toEqual(before)
+      value(services.browserDevices.enable(admin, again))
+      expect(code(press(admin, id))).toBe('ok')
+      expect(may(hana, SUPPLIES, 'write')).toBe(true)
+    })
+
+  it('a stop made after the card was read refuses the press', () => {
+    const theirs = register(ken, KEY('a'))
+    const id = value(send(hana)).id
+    const { seen } = read(admin, id).card!
+    value(services.browserDevices.revoke(owner, theirs))
+    expect(code(svc().approve(admin, id, { seen }))).toBe('BROWSER_ACCESS_CHANGED')
+  })
 
   it('a site another site signs in with, or lends from, or registered before: said on the card, refused, nothing changed', () => {
     setting([{ host: SUPPLIES, level: 'read' }, { host: 'old.example.net', level: 'read' }])

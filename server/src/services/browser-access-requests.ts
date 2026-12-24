@@ -14,14 +14,15 @@
  *   and is the answer.
  * - **Applied means usable**: refused while the asker's browser part is off, their PC is neither waiting nor usable, or a
  *   site's registration would change another setting unseen (`agentBrowser.newSiteProblem`).
+ * - **A PC stopped before is not brought back here**, whoever stopped it: the card says so and the PCs' own screen decides.
  * - **Never lowers** a site or a person. What it cannot do stays the admin console's: turning 「ブラウザ操作」 on, a site's
  *   「詳しい設定」 and sign-in screens, 消してよい.
- * - **Once**: pending → applied / declined by compare-and-set; the same ask repeated while it waits is the same request.
+ * - **Once**: pending → applied / declined / withdrawn (its asker) by compare-and-set; the same ask repeated while it waits is the same request.
  * - **Seen by** the asker and owners / admins; anyone else gets the same 404 as none. The request of someone who left (or left
  *   and came back since) is nobody's to decide: it reads as none.
  */
 import { browserHostOfAddress, hasOtherLetters, lookalikeBrowserHosts } from '../../shared/core/browser-address'
-import { BROWSER_PERSON_LEVELS, levelAllows, type BrowserOperationSettings, type BrowserPersonLevel } from '../../shared/core/browser-operation'
+import { BROWSER_OPERATION_LIMITS, BROWSER_PERSON_LEVELS, levelAllows, type BrowserOperationSettings, type BrowserPersonLevel } from '../../shared/core/browser-operation'
 import {
   BROWSER_ACCESS_LEVELS,
   type BrowserAccessCard, type BrowserAccessLevel, type BrowserAccessRequestsView, type BrowserAccessRequestView, type BrowserAccessSite,
@@ -86,6 +87,9 @@ export const BROWSER_ACCESS_REQUEST_WORDS = Object.freeze({
   off: '会社の「ブラウザ操作」がオフか、この人だけオフになっています。管理画面の「ブラウザ操作」で「使う」にしてから、もう一度押してください。',
   noPc: 'この PC は、まだブラウザ操作に使う PC として登録されていません。登録してから、もう一度押してください。',
   pcStopped: 'お願いした人の PC は、ブラウザ操作に使えないように止められています。その PC でもう一度登録してもらってください。',
+  pcStoppedBefore: 'この PC は、前に止められています。管理画面の「ブラウザ操作に使う PC」で確かめて、使えるようにしてから、もう一度押してください。',
+  siteLimit: `会社で使えるサイトは${BROWSER_OPERATION_LIMITS.sites}件までです。管理画面の「ブラウザ操作」で、使わないサイトを外してから、もう一度押してください。`,
+  notYours: 'お願いを取り下げられるのは、頼んだ本人だけです。',
   siteProblem: (host: string, words: string) => `${host}：${words}`,
   someone: '以前のメンバー',
   notice: (who: string, count: number) =>
@@ -104,7 +108,7 @@ const reaches = (has: BrowserPersonLevel, wanted: BrowserAccessLevel) => BROWSER
 
 type Asked = BrowserAccessRequestRow['sites']
 type Asker = Pick<Member, 'companyId' | 'userId'>
-type Pc = { id: string; label: string; state: 'pending' | 'enabled' | 'revoked' }
+type Pc = { id: string; label: string; state: 'pending' | 'enabled' | 'revoked'; stoppedBefore: BrowserAccessCard['pc']['stoppedBefore'] }
 /** A change refused partway: the whole press is undone and this is its answer. */
 class Undone extends Error { constructor(readonly refusal: Refusal) { super('browser access request undone') } }
 
@@ -140,6 +144,8 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
     if (policy.mode !== 'on') stops.push(W.off)
     if (!pc) stops.push(W.noPc)
     else if (pc.state === 'revoked') stops.push(W.pcStopped)
+    else if (pc.stoppedBefore) stops.push(W.pcStoppedBefore)
+    if (registered.length + sites.filter(s => !registered.includes(s.host)).length > BROWSER_OPERATION_LIMITS.sites) stops.push(W.siteLimit)
     const shown = sites.map((want): BrowserAccessSite => {
       const siteLevel = policy.sites.find(s => s.host === want.host)?.level ?? null
       const personLevel = deps.people.levelOf(asker, want.host)
@@ -151,11 +157,13 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
         ...want, siteLevel, personLevel,
         ready: siteLevel !== null && levelAllows(siteLevel, want.level) && reaches(personLevel, want.level),
         opensToAll: siteLevel === null,
-        alike: siteLevel === null ? lookalikeBrowserHosts(want.host, registered) : [],
+        alike: siteLevel === null
+          ? lookalikeBrowserHosts(want.host, [...new Set([...registered, ...sites.map(s => s.host)])]).map(host => ({ host, registered: registered.includes(host) }))
+          : [],
         otherLetters: hasOtherLetters(want.host),
       }
     })
-    const said = { sites: shown, pc: { label: pc?.label ?? null, state: pc?.state ?? 'none' as const }, stops }
+    const said = { sites: shown, pc: { label: pc?.label ?? null, state: pc?.state ?? 'none' as const, stoppedBefore: pc?.stoppedBefore ?? null }, stops }
     return { ...said, ready: stops.length === 0 && pc?.state === 'enabled' && shown.every(s => s.ready), seen: digest([asker.userId, pc?.id ?? null, said]) }
   }
 
@@ -164,13 +172,26 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
     if (deviceKey === undefined) return ok(null)
     const mine = deps.pcs.mine(member, deviceKey)
     if (!mine.ok) return mine
-    return ok(mine.value.state === 'none' ? null : { id: mine.value.id, label: mine.value.label, state: mine.value.state })
+    return ok(mine.value.state === 'none' ? null : pcById(member, mine.value.id))
+  }
+
+  /** The asker's own PC by its registration, with when the same PC was last stopped while it waits; null: not theirs. */
+  function pcById({ companyId, userId }: Asker, deviceId: string): Pc | null {
+    const pcs = deps.companyData.forCompany(companyId).browserDevices
+    const d = pcs.byId(deviceId)
+    if (!d || d.userId !== userId) return null
+    const stop = d.state === 'pending' ? pcs.lastStopOf(d.keyHash) : null
+    const by = stop?.revokedBy ?? ''
+    return {
+      id: d.id, label: d.label, state: d.state,
+      stoppedBefore: stop ? { at: stop.revokedAt ?? stop.requestedAt, by: { userId: by, name: namesOf(companyId, [by])(by) } } : null,
+    }
   }
 
   /** The card of a stored request, its PC read by its registration (the asker's own, as it was asked with). */
   function cardOfRow(companyId: string, row: BrowserAccessRequestRow): BrowserAccessCard {
-    const d = deps.companyData.forCompany(companyId).browserDevices.byId(row.deviceId)
-    return cardOf({ companyId, userId: row.userId }, row.sites, d && d.userId === row.userId ? { id: d.id, label: d.label, state: d.state } : null)
+    const asker = { companyId, userId: row.userId }
+    return cardOf(asker, row.sites, pcById(asker, row.deviceId))
   }
 
   /** Asked while the asker is a member this time. */
@@ -187,14 +208,15 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
   }
 
   /** Names as the company knows them now (null: no longer a member). */
-  function people(companyId: string, rows: BrowserAccessRequestRow[]): (id: string) => { userId: string; name: string | null } {
+  function namesOf(companyId: string, ids: string[]): (id: string) => string | null {
     const members = new Set(deps.memberships.listByCompany(companyId).map(m => m.user_id))
-    const accounts = deps.accounts.byIds([...new Set(rows.flatMap(r => (r.decidedBy ? [r.userId, r.decidedBy] : [r.userId])))])
-    return id => ({ userId: id, name: members.has(id) ? accounts.get(id)?.name?.trim() || null : null })
+    const accounts = deps.accounts.byIds([...new Set(ids)])
+    return id => (members.has(id) ? accounts.get(id)?.name?.trim() || null : null)
   }
 
   function view(member: Member, rows: BrowserAccessRequestRow[]): BrowserAccessRequestView[] {
-    const person = people(member.companyId, rows)
+    const names = namesOf(member.companyId, rows.flatMap(r => (r.decidedBy ? [r.userId, r.decidedBy] : [r.userId])))
+    const person = (id: string) => ({ userId: id, name: names(id) })
     return rows.map(r => ({
       id: r.id, state: r.state, requestedBy: person(r.userId), requestedAt: r.requestedAt,
       decidedBy: r.decidedBy ? person(r.decidedBy) : null, decidedAt: r.decidedAt, mine: r.userId === member.userId,
@@ -334,6 +356,15 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
       return ok(viewOne(member, found.id))
     },
 
+    /** POST /browser-access-requests/:requestId/withdraw: its asker alone, while it waits; the owners' and admins' notice goes. */
+    withdraw(member: Member, requestId: string): Outcome<BrowserAccessRequestView> {
+      const found = visible(member, requestId)
+      if (!found) return missing()
+      if (found.userId !== member.userId) return refuse('forbidden', W.notYours, { code: 'BROWSER_ACCESS_FORBIDDEN' })
+      if (!repo(member.companyId).decide(found.id, 'withdrawn', member.userId, deps.clock.now())) return decided()
+      return ok(viewOne(member, found.id))
+    },
+
     /**
      * The inbox's text of a request's notice, built when read (null: not this service's, or not shown): the owners' and
      * admins' only while it waits; the asker's own once it is decided.
@@ -342,10 +373,11 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
       const m = dedupeKey ? NOTICE_RE.exec(dedupeKey) : null
       const row = m ? visible(member, m[2]) : null
       if (!m || !row) return null
-      const nameOf = (id: string) => people(member.companyId, [row])(id).name ?? W.someone
+      const nameOf = (id: string) => namesOf(member.companyId, [id])(id) ?? W.someone
       if (!m[1]) return row.state === 'pending' && hasFullAccess(member.role) ? W.notice(nameOf(row.userId), row.sites.length) : null
       if (row.userId !== member.userId || !row.decidedBy) return null
-      return row.state === 'applied' ? W.appliedNotice(row.sites.length) : W.declinedNotice(row.sites.length, nameOf(row.decidedBy))
+      if (row.state === 'applied') return W.appliedNotice(row.sites.length)
+      return row.state === 'declined' ? W.declinedNotice(row.sites.length, nameOf(row.decidedBy)) : null
     },
   }
 }

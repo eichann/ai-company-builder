@@ -10,6 +10,7 @@
  *   GET  /browser-access-requests/:requestId
  *   POST /browser-access-requests/:requestId/approve    { seen } (owner / admin)
  *   POST /browser-access-requests/:requestId/decline    (owner / admin)
+ *   POST /browser-access-requests/:requestId/withdraw   (its asker alone)
  */
 import { Hono } from 'hono'
 import { BROWSER_DEVICE_HEADER } from '../../shared/core/browser-device'
@@ -53,5 +54,10 @@ browserAccessRequestsRoute.post('/browser-access-requests/:requestId/approve', c
 
 browserAccessRequestsRoute.post('/browser-access-requests/:requestId/decline', companyMember, (c) => {
   const r = browserAccessRequests.decline(c.var.member, c.req.param('requestId'))
+  return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
+})
+
+browserAccessRequestsRoute.post('/browser-access-requests/:requestId/withdraw', companyMember, (c) => {
+  const r = browserAccessRequests.withdraw(c.var.member, c.req.param('requestId'))
   return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })
