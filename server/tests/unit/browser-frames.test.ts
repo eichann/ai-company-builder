@@ -2546,6 +2546,13 @@ describe('a run of the member\'s own draft, for real (owner decision 2026-12-23)
     expect(code(await startDraft(alice, V1, { skill: SKILL }))).toBe('BROWSER_FRAME_BAD_REQUEST')
   })
 
+  it('the receipt the draft declares is handed to the app with the run\'s frames, before and after ［任せる］', async () => {
+    declaration = `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title], receipt: { label: 受付番号, number: "R-{n}" } }\n`
+    const started = value(await startDraft())
+    expect(started.frames[0].receipt).toEqual({ label: '受付番号', number: 'R-{n}' })
+    expect(value(await approve(alice, started)).frames[0].receipt).toEqual({ label: '受付番号', number: 'R-{n}' })
+  })
+
   it('only the author\'s own draft at the version they read: anyone else\'s is none, a changed one is refused, and nothing is started', async () => {
     expect(code(await startDraft(bob))).toBe('BROWSER_SKILL_DRAFT_NOT_FOUND')
     expect(code(await startDraft(owner))).toBe('BROWSER_SKILL_DRAFT_NOT_FOUND')
