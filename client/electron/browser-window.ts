@@ -45,8 +45,8 @@ import {
   type BrowserRecordingObservation, type BrowserRecordingObserver, type BrowserRecordSurface,
 } from '../shared/browser-recorder'
 import {
-  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFileField, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
-  type BrowserActDialog, type BrowserActResult, type BrowserAim, type BrowserAimRefusal, type BrowserBrowseAction, type BrowserBrowseSurface,
+  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFileField, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, browserStoppedWord, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
+  type BrowserActDialog, type BrowserActResult, type BrowserAim, type BrowserAimRefusal, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserStoppedWord,
 } from '../shared/browser-browse'
 import {
   BROWSE_CLICKED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, BROWSER_BROWSE_WORLD, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browsePointScript, browseSelectScript, browseStateScript, browsePutDateScript, BROWSE_DATE_KIND_SCRIPT,
@@ -226,6 +226,8 @@ interface SessionState extends BrowserWindowState {
   blocked: ReturnType<typeof createBlockedCollector>
   /** The open window's `spec.onBlocked`, told at each flush (null: no window, or it asked for none). */
   onBlocked: ((found: BrowserBlockedLoad[]) => void) | null
+  /** Told each refusal while the operator has the window (null: it has not), to tell it what the app stopped. */
+  onRefused: ((reason: string, resourceType?: string) => void) | null
 }
 
 const REFUSAL_LOG_MS = 10_000
@@ -328,8 +330,9 @@ export function createBrowserWindowShell(options: {
       try { state.onBlocked?.(found) } catch { /* the controller's report never breaks the window */ }
     }
   }
-  const refuse = (state: SessionState, host: string, reason: string) => {
+  const refuse = (state: SessionState, host: string, reason: string, resourceType?: string) => {
     state.tally.add(host, reason)
+    state.onRefused?.(reason, resourceType)
     state.flushTimer ??= setTimeout(() => flush(state), REFUSAL_LOG_MS)
   }
 
@@ -352,7 +355,7 @@ export function createBrowserWindowShell(options: {
     if (state) return { ses, state }
     const created: SessionState = {
       site: null, mode: 'human', aiGateReady: false, helpers: [], signIns: [], contentsId: null, tally: createRefusalTally(), flushTimer: null,
-      blocked: createBlockedCollector(), onBlocked: null,
+      blocked: createBlockedCollector(), onBlocked: null, onRefused: null,
     }
     states.set(partition, created)
     state = created
@@ -371,7 +374,7 @@ export function createBrowserWindowShell(options: {
         // Collected only: the request is refused all the same (nothing is ever allowed from here).
         const found = blockedLoadOf(decision, request)
         if (found) created.blocked.add(found)
-        refuse(created, hostForLog(details.url), decision.reason)
+        refuse(created, hostForLog(details.url), decision.reason, details.resourceType)
       }
       callback({ cancel: !decision.allow })
     })
@@ -911,6 +914,7 @@ export function createBrowserWindowShell(options: {
       state.signIns = signInsOf(spec.site)
       state.blocked.drain()
       state.onBlocked = spec.onBlocked ?? null
+      state.onRefused = null
       state.mode = 'human'
       state.aiGateReady = false
       const win = new BrowserWindow({
@@ -1246,6 +1250,15 @@ export function createBrowserWindowShell(options: {
        * otherwise change something no frame, promise or press was asked about. The page's parts still load.
        */
       let okUnsent: BrowserActDialog | null = null
+      /** What the app stopped, not told yet; the page's own data from another site once per run (a page asks it over and over). */
+      const stoppedNow = new Set<BrowserStoppedWord>()
+      let otherDataTold = false
+      const tellStopped = (reason: string, resourceType?: string) => {
+        const word = browserStoppedWord(reason, resourceType)
+        if (!word || (word === 'data-from-other-site-stopped' && otherDataTold)) return
+        if (word === 'data-from-other-site-stopped') otherDataTold = true
+        stoppedNow.add(word)
+      }
       const answerDialog = (kind: unknown, message: unknown, stopped: () => boolean): boolean => {
         const d = browserDialog(kind, message)
         // Past the told dialogs: neither told nor OK (an OK is always told).
@@ -1312,6 +1325,9 @@ export function createBrowserWindowShell(options: {
           confirmed = work?.confirmed ?? null
           pressMayOk = false
           okUnsent = null
+          stoppedNow.clear()
+          otherDataTold = false
+          state.onRefused = tellStopped
           await setMode('ai', {
             decide: () => false, stopped, dismissDialogs: true,
             onDialog: (kind, message) => answerDialog(kind, message, stopped),
@@ -1349,6 +1365,7 @@ export function createBrowserWindowShell(options: {
           return browsing
         },
         async leave() {
+          state.onRefused = null
           confirmed = null
           okUnsent = null
           // What the operator's presses started on the page (a timer that sends later, an autosave, a retry) must not go out
@@ -1423,7 +1440,9 @@ export function createBrowserWindowShell(options: {
           const result = (r: BrowserActResult): BrowserActResult => {
             pressMayOk = false
             const dialogs = dialogsSeen.splice(0)
-            return dialogs.length > 0 ? { ...r, dialogs } : r
+            const appStopped = [...stoppedNow]
+            stoppedNow.clear()
+            return { ...r, ...(dialogs.length > 0 ? { dialogs } : {}), ...(appStopped.length > 0 ? { appStopped } : {}) }
           }
           const failed = () => result({ outcome: 'failed' })
           const refused = (why: BrowserAimRefusal) => result({ outcome: 'refused', why })

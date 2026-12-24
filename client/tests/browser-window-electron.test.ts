@@ -708,7 +708,7 @@ test('what a press did (the real-window probe of 2026-11-27): a ref whose row wa
   assert.deepEqual(r.down, { outcome: 'ok', pressed: { role: 'button', name: '更新', row: 'changed' } })
   assert.deepEqual(r.downClicks, ['down-丁'])
   // The page stopped the click before the window's listener: unknown (never "nothing pressed"), and the page wrote.
-  assert.deepEqual(r.stopper, { outcome: 'ok', pressed: 'none', pageWrite: true })
+  assert.deepEqual(r.stopper, { outcome: 'ok', pressed: 'none', pageWrite: true, appStopped: ['page-send-stopped'] })
   // 2. A banner over the button after the snapshot: refused as covered — neither the button nor the banner pressed.
   assert.deepEqual(r.covered, { outcome: 'refused', why: 'covered' })
   assert.deepEqual(r.coveredClicks, [])
