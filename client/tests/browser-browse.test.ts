@@ -749,7 +749,9 @@ test('a window on a company account screen (「ログインの時に移る先」
   const base = w.window!
   w.window = { ...base, async enter() { return false }, signingIn: () => true }
   assert.deepEqual(await run(), { kind: 'refused', words: BROWSER_WORDS.signingIn })
+  assert.equal(w.finished.at(-1)?.reason, 'need-login')
   // Refused for another reason: the words as before.
   w.window = { ...base, async enter() { return false }, signingIn: () => false }
   assert.deepEqual(await run(), { kind: 'refused', words: W.failed })
+  assert.equal(w.finished.at(-1)?.reason, 'refused')
 })

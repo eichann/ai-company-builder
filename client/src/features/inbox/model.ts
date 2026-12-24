@@ -157,6 +157,8 @@ const NEWS_WORDS: Partial<Record<NotificationKind, { tone: InboxTone; word: stri
   job_set_declined: { tone: 'neutral', word: 'AI は作りませんでした' },
   // An owner / admin made the member's registered PC usable for 「ブラウザ操作」: news, nothing to press.
   browser_pc_ready: { tone: 'neutral', word: 'PC を使えるようにしました' },
+  // A browser run stopped at a site's sign-in: gone on from its card in the consultation, which this row cannot open.
+  browser_login_waiting: { tone: 'neutral', word: 'ログインを待っています' },
 }
 const NEWS_DEFAULT = { tone: 'neutral' as const, word: 'お知らせ' }
 
@@ -265,7 +267,7 @@ function noticeAction(n: NotificationItem): InboxAction {
   if (n.recordId === '') {
     if (n.kind === 'job_accept_needed') return { kind: 'openJobAccept' }
     if (n.kind === 'ok_waiver') return { kind: 'openOkWaivers' }
-    if (n.kind === 'browser_pc_ready') return { kind: 'none' }
+    if (n.kind === 'browser_pc_ready' || n.kind === 'browser_login_waiting') return { kind: 'none' }
     const job = jobNoticeTarget(n.kind)
     if (job === 'jobs') return { kind: 'openJobs' }
     if (job === 'none') return { kind: 'none' }
