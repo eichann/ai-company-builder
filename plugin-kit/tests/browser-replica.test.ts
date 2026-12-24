@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { buildReplica, replicaPageProblem } from '../src/browser/replica'
-import { readSiteShape, siteExpired, siteWords, type SiteShape } from '../src/browser/site'
+import { readSiteShape, siteExpired, siteWords, type SiteSendPage, type SiteShape } from '../src/browser/site'
 import { tryBrowserStep } from '../src/browser/try'
 
 const DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'sample-browser', 'ringi')
@@ -20,10 +20,12 @@ const SITE_TEXT = readFileSync(join(DIR, 'site.yaml'), 'utf8')
 const SKILL = readFileSync(join(DIR, 'browser.yaml'), 'utf8')
 const VALUES = JSON.parse(readFileSync(join(DIR, 'values.sample.json'), 'utf8')) as Record<string, string>
 
-const site = (text = SITE_TEXT): SiteShape => {
+/** The sample's pages all send. */
+type Sending = Omit<SiteShape, 'pages'> & { pages: SiteSendPage[] }
+const site = (text = SITE_TEXT): Sending => {
   const r = readSiteShape(text)
   if (!r.ok) throw new Error(r.problems.join('\n'))
-  return r.site
+  return r.site as Sending
 }
 const problemsOf = (text: string) => { const r = readSiteShape(text); return r.ok ? [] : r.problems }
 
@@ -63,7 +65,7 @@ test('a built page with a password field, a form action or an outside address is
 
 const today = '2026-12-22'
 /** The sample without its file field (attachments are not sent by the app yet). */
-const noFile = (): SiteShape => { const s = site(); return { ...s, pages: s.pages.map(p => ({ ...p, fields: p.fields.filter(f => f.kind !== 'file') })) } }
+const noFile = (): Sending => { const s = site(); return { ...s, pages: s.pages.map(p => ({ ...p, fields: p.fields.filter(f => f.kind !== 'file') })) } }
 
 test('try: through the shared sign-in entry, the card shows every field, and only the press sends', { timeout: 60_000 }, async () => {
   const pressed = await tryBrowserStep({ site: noFile(), skillText: SKILL, values: VALUES, press: true, today })
@@ -131,4 +133,46 @@ test('a site field named like a secret or labelled as one, named _method, or cla
   const s = noFile()
   const clash = buildReplica({ ...s, pages: [{ ...s.pages[0], fields: [...s.pages[0].fields, { name: 'kind', label: '種類', kind: 'text' }] }] }, SKILL)
   assert.ok(!clash.ok && /決まった項目と同じ名前/.test(clash.problems.join()))
+})
+
+const TRAINING = join(DIR, '..', 'training')
+const training = (name: string) => readFileSync(join(TRAINING, name), 'utf8')
+const SEATS = 'label: 席の表\nhost: seats.acb-twin.test\nfrom: hearing\npages:\n  - path: /seats\n    title: 空き\n    shows: [{ name: seats, label: 残りの席 }]\n'
+
+test('a page that is only read: labels only, nothing to send with, never beside a send in one page', () => {
+  const r = readSiteShape(SEATS)
+  assert.ok(r.ok, r.ok ? '' : r.problems.join())
+  const b = buildReplica(r.site, null, { 残りの席: '<b>4</b>' })
+  assert.ok(b.ok)
+  assert.doesNotMatch(b.pages[0].html, /<form|<button|<script|<b>/)
+  assert.match(b.pages[0].html, /&lt;b&gt;4/)
+  assert.ok(siteWords(r.site).includes('残りの席'))
+  assert.match(problemsOf(`${SEATS}    submit: { label: 送る, method: POST, path: /x }\n`).join(), /submit は書けません/)
+  assert.match(problemsOf(SEATS.replace('label: 残りの席', 'label: 残りの席, value: "4"')).join(), /値は書きません/)
+  assert.match(problemsOf(SEATS.replace('残りの席', '合言葉')).join(), /合言葉は出しません/)
+  assert.match(problemsOf(`${SEATS}  - path: /seats\n    title: 二つめ\n    shows: [{ name: a, label: あ }]\n`).join(), /同じ path/)
+})
+
+test('a sample with a page that sends still needs its browser.yaml, and no page may be one the Skill never opens', () => {
+  const none = buildReplica(site(), null)
+  assert.ok(!none.ok && /browser\.yaml が要ります/.test(none.problems.join()))
+  const r = readSiteShape(training('site.yaml'))
+  assert.ok(r.ok)
+  const never = buildReplica(r.site, training('browser.yaml').replace('writes:', 'never_read: ["/courses/{x}"]\nwrites:'))
+  assert.ok(!never.ok && /開かない決まり/.test(never.problems.join()))
+})
+
+test('try: a second, unlike sample passes by its declaration alone — read first, two pages in a row, no press', { timeout: 60_000 }, async () => {
+  const r = readSiteShape(training('site.yaml'))
+  assert.ok(r.ok, r.ok ? '' : r.problems.join())
+  const values = JSON.parse(training('values.sample.json')) as Record<string, string>
+  const t = await tryBrowserStep({ site: r.site, skillText: training('browser.yaml'), values, press: false, today })
+  assert.ok(t.ok, t.log.join('\n'))
+  assert.deepEqual(t.reads, [{ page: '講座の空き', lines: [{ heading: '残りの席', value: 'あと 4 席' }] }])
+  assert.deepEqual(t.numbers, ['T-0001'])
+  assert.deepEqual(t.cards, [])
+  const { 残りの席: _seats, ...without } = values
+  const missing = await tryBrowserStep({ site: r.site, skillText: training('browser.yaml'), values: without, press: false, today })
+  assert.equal(missing.ok, false)
+  assert.match(missing.log.join(), /「残りの席」の値が値のファイルにありません/)
 })

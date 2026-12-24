@@ -804,3 +804,8 @@ export type ChatAttentionOutbound = ElectronPort<'reportChatAttention'>
 export function reportChatAttention(companyId: string, report: ChatAttentionReport, outbound: ChatAttentionOutbound = window.electronAPI) {
   return outbound.reportChatAttention(companyId, report)
 }
+
+/** ［見る］ on the row of an AI working in a site: that site's window comes to the front. */
+export function openBrowserSite(companyId: string, host: string, site: ElectronPort<'openBrowserSite'> = window.electronAPI) {
+  return site.openBrowserSite(companyId, host)
+}
