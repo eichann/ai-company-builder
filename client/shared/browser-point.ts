@@ -212,7 +212,7 @@ const digitsAsWritten = (digits: string) => /^0\d/.test(digits) || digits.replac
 // What may stand right beside a value without changing it. Anything else there (a unit of scale, %, ▲, a range, another
 // word) is not explained, and the value is not taken: these lists only let through, so what nobody thought of stops.
 /** Brackets, bullets and a heading's end before it. ( is not here: (1,200) is a negative in accounts. */
-const OPENS = /[‹「『〔・●•■◆★#:=]$/
+const OPENS = /(?:[‹「『〔・●•■◆★#№:=]|(?<!\p{L})No\.)$/iu
 const CLOSES = /^[)›」』〕。、;,](?!\d)|^[.:](?= |$)|^\((?!\d)/
 /** Counted one by one, so the number is as it is. */
 const UNIT = /^(?:円|個|件|名|人|点|枚|台|本|冊|部|回|箱)/
@@ -221,12 +221,28 @@ const PARTICLE = /^(?:です|でした|でございます|を|は|が|の|に|�
 /** How far beside a value is looked at (a heading is far shorter), so a very long line costs no more. */
 const BESIDE = 300
 
-/** What stands before `at` on the line's own place, and a neighbour place that is only signs (▲ | 1,200). */
+/** Words stuck to a number that say which one it is, not how to read it. */
+const SAYS_WHICH = /(?:税込み?|税抜き?|税別)$/
+/** A place (a cell, or a block beside it) that is only marks says nothing when they are these (a tick, a circle, a bullet). */
+const PLAIN_MARKS = /^[○◯◎●•・■□◆◇★☆✓✔☑✕ ]+$/u
+const ONLY_MARKS = /^[^\p{L}\p{N}]+$/u
+const CURRENCY = /^[¥$€£]$/
+
+/** What stands before `at` on its own place, and whether a place before that is a sign of its own (▲ | 1,200, - | ¥ | 1,200). */
 function placeBefore(line: string, at: number): { text: string; signs: boolean } {
   const places = line.slice(Math.max(0, at - BESIDE), at).split(/ \| ?/)
   const text = places.pop() as string
-  const next = places.pop()
-  return { text, signs: text.trim() === '' && next !== undefined && !/[\p{L}\p{N}¥$€£:]/u.test(next) }
+  if (text.trim() !== '' && !/^ *[¥$€£] *$/.test(text)) return { text, signs: false }
+  while (CURRENCY.test(places.at(-1)?.trim() ?? '')) places.pop()
+  const next = places.at(-1)?.trim() ?? ''
+  return { text, signs: ONLY_MARKS.test(next) && !PLAIN_MARKS.test(next) && !/^[:=]$/.test(next) }
+}
+
+/** Whether the places after a number leave it as it is: no scale (千円, %, (百万円)) and no sign, a dash only when no number follows it (a range; else 「none」). */
+function placesAfterPlain([next, then]: string[]): boolean {
+  const t = (next ?? '').trim()
+  if (/^\(?(?:[十百千万億兆割]+\p{L}{0,2}|[%‰])\)?$/u.test(t)) return false
+  return !ONLY_MARKS.test(t) || PLAIN_MARKS.test(t) || CURRENCY.test(t) || (t === '-' && !/^\W{0,2}\d/.test((then ?? '').trim()))
 }
 
 /** Nothing unexplained before a value: `text` is what is left of its place (for a number, without its sign and currency). */
@@ -239,6 +255,7 @@ function explainedBefore(text: string, label: string, code: boolean): boolean {
   if (/[)›」』〕。、;,]$/.test(t)) return !/\d[^(]{0,20}.$/.test(t)
   if (/\p{L}$/u.test(t)) {
     if (spaced) return !/マイナス$/.test(t)
+    if (!code && SAYS_WHICH.test(t)) return true
     const heading = [t, t.replace(/[はが]$/, '')].find(h => label !== '' && h.endsWith(label))
     return heading !== undefined && !/[\p{L}\p{N}]$/u.test(heading.slice(0, -label.length))
   }
@@ -248,30 +265,34 @@ function explainedBefore(text: string, label: string, code: boolean): boolean {
 
 /** Nothing unexplained after a value; `rest`: the line from its end on. */
 function explainedAfter(rest: string, code: boolean): boolean {
-  const [text, next] = rest.slice(0, BESIDE).split(/ ?\| /)
-  if (text.trim() === '') return code || next === undefined || !/^(?:[十百千万億兆割]+\p{L}{0,2}|[^\p{L}\p{N}¥$€£]+)$/u.test(next.trim())
+  const [text, ...places] = rest.slice(0, BESIDE).split(/ ?\| /)
   const unit = code ? null : UNIT.exec(text.trimStart())
   const after = unit ? text.trimStart().slice(unit[0].length) : text
-  if (after === '' || CLOSES.test(after) || PARTICLE.test(after)) return true
+  if (after.trim() === '') return code || placesAfterPlain(places)
+  if (CLOSES.test(after) || PARTICLE.test(after)) return true
   if (!after.startsWith(' ')) return false
   const apart = after.trimStart()
   if (code) return !/^[^\p{L}\p{N}]*\p{N}/u.test(apart)
-  return apart === '' || CLOSES.test(apart) || /^[‹「『〔]/.test(apart) || PARTICLE.test(apart) || (unit !== null && /^\p{L}/u.test(apart))
+  return CLOSES.test(apart) || /^[‹「『〔]/.test(apart) || PARTICLE.test(apart) || (unit !== null && /^\p{L}/u.test(apart))
 }
 
 /** The number written there with its sign; null when anything beside it is not explained or it cannot be held as written. */
 function numberAt(line: string, at: Span, label: string): number | null {
   const run = line.slice(at.from, at.to)
   if (!NUMBER.test(run) || digitsAsWritten(run.replace(/,/g, ''))) return null
-  const { text, signs } = placeBefore(line, at.from)
+  // 第1042号: the pair says a number of its own.
+  const pair = line[at.from - 1] === '第' && line[at.to] === '号'
+  const { text, signs } = placeBefore(line, at.from - (pair ? 1 : 0))
   // -1,200 -¥1,200 ¥-1,200; a dash apart from its number is a minus only where nothing is before it.
   const m = /(?:(-)( ?))?(?:([¥$€£]) ?(-)?)?$/.exec(text) as RegExpExecArray
-  const before = text.slice(0, m.index)
+  const own = text.slice(0, m.index)
+  // A currency begins a number whatever word is before it (残高¥1,200), but for a letter that makes it another one (A$).
+  const before = m[3] && !m[1] && /\p{L}$/u.test(own) && !/\p{Script=Latin}$/u.test(own) ? `${own} ` : own
   const minus = m[1] ?? m[4]
   if (signs || (m[1] && m[4]) || !explainedBefore(before, label, false)) return null
   if (m[1] && /[\p{L}\p{N}]$/u.test(before)) return null
   if (m[2] === ' ' && !/^$|[:=] ?$/.test(before)) return null
-  if (!explainedAfter(line.slice(at.to), false)) return null
+  if (!explainedAfter(line.slice(at.to + (pair ? 1 : 0)), false)) return null
   const value = Number(run.replace(/,/g, '')) * (minus ? -1 : 1) || 0
   return String(value).includes('e') ? null : value
 }
@@ -281,7 +302,8 @@ function codeAt(line: string, at: Span, label: string): string | null {
   // Digits alone are an identifier only where a number would lose something of them.
   if (!CODE.test(run) || (/^\d+$/.test(run) && !digitsAsWritten(run))) return null
   const { text, signs } = placeBefore(line, at.from)
-  return !signs && explainedBefore(text, label, true) && explainedAfter(line.slice(at.to), true) ? run : null
+  // A sign of its own cell takes nothing from an identifier but one of digits alone.
+  return !(signs && /^\d+$/.test(run)) && explainedBefore(text, label, true) && explainedAfter(line.slice(at.to), true) ? run : null
 }
 
 /**
@@ -326,7 +348,10 @@ const datesOf = (line: string, label: string): Reading[] => [...line.matchAll(DA
 function runsOf(item: PointItem, line: string): Reading[] {
   const label = said(item.label)
   const whens = [DATE_RE, TIME_RE].flatMap(re => [...line.matchAll(re)].map(spanOf))
-  return [...line.matchAll(RUN_RE)].filter(m => /\p{N}/u.test(m[0])).map(spanOf).filter(s => !whens.some(w => w.from < s.to && s.from < w.to)).map(s => {
+  return [...line.matchAll(RUN_RE)].filter(m => /\p{N}/u.test(m[0])).map(m => {
+    const s = spanOf(m)
+    return /^No\.\d/i.test(m[0]) ? { from: s.from + 3, to: s.to } : s
+  }).filter(s => !whens.some(w => w.from < s.to && s.from < w.to)).map(s => {
     const number = numberAt(line, s, label)
     const code = item.kind === 'any' ? codeAt(line, s, label) : null
     return { ...s, value: number !== null ? { kind: 'number', value: number } : code !== null ? { kind: 'code', value: code } : { kind: 'unsure' } }
@@ -347,14 +372,15 @@ function readings(item: PointItem, line: string): Reading[] {
 }
 
 /** The item's value where the AI pointed: exactly one reading touching the words it named, else unsure. */
-export function readPointedValue(item: PointItem, line: string, words: string): PointValue {
+function readPointedValue(item: PointItem, line: string, words: string): PointValue {
   return oneValue(touching(item, line, words))
 }
 function touching(item: PointItem, line: string, words: string): PointValue[] {
   const named = spansOf(line, said(words))
   // Overlapping, not only within: words cut short (承認 of 未承認, 100 of 1,100) lead to what the line really says there.
-  return readings(item, line).filter(r => named.some(n => n.from < r.to && r.from < n.to)).map(r => r.value)
+  return readAt(readings(item, line), named)
 }
+const readAt = (all: readonly Reading[], named: readonly Span[]) => all.filter(r => named.some(n => n.from < r.to && r.from < n.to)).map(r => r.value)
 const oneValue = (found: PointValue[]): PointValue => (new Set(found.map(v => JSON.stringify(v))).size === 1 ? found[0] : { kind: 'unsure' })
 
 /** The one table row with a cell that is exactly `key` (never one that only names it among other words), or null: none or several. */
@@ -365,22 +391,34 @@ function rowNamed(page: PointPage, key: string): PointLine | null {
 }
 
 /**
- * A value of a table row, each cell read by itself, the cell that is exactly the pointed words before one that only has them
- * in it (7 beside 2027/2/3); a choice only when no other cell of the row says another one.
+ * A value of a table row, off the cell that is exactly the pointed words before one that only has them in it (7 beside
+ * 2027/2/3), read on the row as it stands: what its neighbour cells say of it (千円, ▲, a range) counts. A choice is a cell's
+ * own, and only when no other cell of the row says another one.
  */
 function readRowValue(item: PointItem, cells: readonly string[], words: string): PointValue {
-  const whole = cells.filter(c => c.replace(LINK_MARKS, '') === said(words).replace(LINK_MARKS, ''))
-  const value = oneValue((whole.length > 0 ? whole : cells).flatMap(c => touching(item, c, words)))
-  if (item.kind !== 'choice' || value.kind === 'unsure') return value
-  return oneValue(cells.flatMap(c => readings(item, c).map(r => r.value)))
+  const w = said(words)
+  if (item.kind === 'choice') {
+    const value = oneValue(cells.flatMap(c => touching(item, c, words)))
+    return value.kind === 'unsure' ? value : oneValue(cells.flatMap(c => readings(item, c).map(r => r.value)))
+  }
+  const whole = cells.some(c => c.replace(LINK_MARKS, '') === w.replace(LINK_MARKS, ''))
+  let from = 0
+  const named = cells.flatMap(c => {
+    const at = from
+    from += c.length + CELLS.length
+    if (whole) return c.replace(LINK_MARKS, '') === w.replace(LINK_MARKS, '') ? [{ from: at, to: at + c.length }] : []
+    return spansOf(c, w).map(s => ({ from: s.from + at, to: s.to + at }))
+  })
+  return oneValue(readAt(readings(item, cells.join(CELLS)), named))
 }
 
 // ── The AI's part ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 export const BROWSER_POINT_PROMPT = [
   'あなたは会社が登録したサイトの画面を読む係。JSON を1つ受け取り、次の1つの JSON だけを返す。',
-  '{"answers":[{"item":<items の番号>,"line":<行の番号>,"words":"<その行にある、答えの文字をそのまま>"}]}',
+  '{"answers":[{"item":<items の番号>,"line":<行の番号>,"words":"<その行にある、答えの文字をそのまま>","altered":<true か false>}]}',
   'target について、items の答えが書いてある所を page から探す。どの項目も1つずつ返し、書いていない・決めきれない項目は "line":null にする。',
+  '"altered" は、書いてある数字そのままでは本当の値にならない時に true：桁や符号を変える断り（千円・百万円・減った物など）が、見出しや表の外を含め、その数字にかかっている。',
   OPERATOR_OUTSIDE_LINE,
 ].join('\n')
 
@@ -406,6 +444,8 @@ function evidence(line: string, words: string): string {
  * The AI's answer, each place checked against the app's own lines; null when it is not in its form at all. `key`: the
  * answers are those of one thing in a list, so only the table row that names it exactly can give one. A page cut short
  * gives nothing of a table: the row that would make it doubtful may be in what is missing.
+ * A number also needs the AI's word that nothing on the page changes how it is read (売上（千円） over its column): it can only
+ * say no with it, never give another value.
  */
 export function readPointed(text: string, items: readonly PointItem[], page: PointPage, key?: string): Pointed[] | null {
   let v: unknown
@@ -414,13 +454,14 @@ export function readPointed(text: string, items: readonly PointItem[], page: Poi
   if (!Array.isArray(given)) return null
   const row = key === undefined ? null : rowNamed(page, key)
   return items.map((item, i) => {
-    const own = given.filter(a => (a as { item?: unknown } | null)?.item === i + 1) as Array<{ line?: unknown; words?: unknown }>
+    const own = given.filter(a => (a as { item?: unknown } | null)?.item === i + 1) as Array<{ line?: unknown; words?: unknown; altered?: unknown }>
     const [a] = own
     const line = own.length === 1 && Number.isSafeInteger(a.line) ? page.lines[(a.line as number) - 1] : undefined
     if (!line || typeof a.words !== 'string' || (line.cells && page.truncated) || (key !== undefined && line !== row)) return { value: { kind: 'unsure' }, line: null }
     // A choice off a row nobody named is read as one line: the row's other cells may be another thing's.
     const byCell = line.cells && (key !== undefined || item.kind !== 'choice')
     const value = byCell ? readRowValue(item, line.cells!, a.words) : readPointedValue(item, line.text, a.words)
+    if (value.kind === 'number' && a.altered !== false) return { value: { kind: 'unsure' }, line: null }
     return { value, line: value.kind === 'unsure' ? null : evidence(line.text, a.words) }
   })
 }

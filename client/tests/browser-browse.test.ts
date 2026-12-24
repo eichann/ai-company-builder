@@ -766,7 +766,7 @@ test('a window on a company account screen (「ログインの時に移る先」
 const ROWS = `合計\t1,200,000円\n申請日\t2026年12月24日\n申請番号\tR-1042\n会社名\t株式会社みほん\n${INJECTION}`
 const HEADINGS = ['合計', '申請日', '申請番号', '会社名']
 const pointed = JSON.stringify({ answers: [
-  { item: 1, line: 1, words: '1,200,000円' }, { item: 2, line: 2, words: '2026年12月24日' }, { item: 3, line: 3, words: 'R-1042' }, { item: 4, line: 4, words: '株式会社みほん' },
+  { item: 1, line: 1, words: '1,200,000円', altered: false }, { item: 2, line: 2, words: '2026年12月24日' }, { item: 3, line: 3, words: 'R-1042' }, { item: 4, line: 4, words: '株式会社みほん' },
 ] })
 
 test('the values the app read: the AI hears a number and a date, of an identifier only that there is one, of free text and the rows nothing; the card shows each with its row', async () => {
@@ -869,7 +869,7 @@ test('two unlike subjects go through the same parts, nothing of either known to 
   ]
   for (const s of subjects) {
     const carried = createCarriedValues()
-    const { run } = world({ words: s.rows, carried, answers: [done('読みました'), JSON.stringify({ answers: s.points.map(([line, words], i) => ({ item: i + 1, line, words })) })] })
+    const { run } = world({ words: s.rows, carried, answers: [done('読みました'), JSON.stringify({ answers: s.points.map(([line, words], i) => ({ item: i + 1, line, words, altered: false })) })] })
     const r = await run({ task: '読んで', items: s.items })
     const words = r.kind === 'card' ? r.words : ''
     assert.ok(!words.includes(s.hidden), words)
