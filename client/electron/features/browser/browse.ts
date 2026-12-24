@@ -217,7 +217,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // the operator had read by then is still the member's card.
       const labels = input.items.filter((_, i) => !answer.unread.includes(i + 1))
       const read = deps.carried && input.conversationId && answer.do === 'done' ? await readPageValues({
-        win, task: input.task, labels, operator, cli: resolved.cli, parentEnv, signal: cut.signal, current, timeLeft: () => deadline - now(),
+        runId, ...(deps.log ? { log: deps.log } : {}), win, task: input.task, labels, operator, cli: resolved.cli, parentEnv, signal: cut.signal, current, timeLeft: () => deadline - now(),
         renew: async () => (await deps.api.runContinue(companyId, runId)).kind === 'ok',
       }) : []
       // Kept for this member only, in memory: the card is the one place what the operator read is shown.

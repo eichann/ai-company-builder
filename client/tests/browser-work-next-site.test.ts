@@ -335,8 +335,14 @@ test('a number the site shows after the write goes on with nothing declared: bes
 test('nothing is read for the next site off a page after a write the site refused, or when what was pointed at is not on the page', async () => {
   const after = [['申請番号は R-2041 です']]
   const point = '{"answers":[{"item":1,"line":1,"words":"R-2041"}]}'
-  for (const w of [world(PAIRS[0], { status: 422 }, { noReceipt: true, after, point }), world(PAIRS[0], undefined, { noReceipt: true, after, point: point.replace('R-2041', 'R-9999') })]) {
+  for (const [w, looked] of [[world(PAIRS[0], { status: 422 }, { noReceipt: true, after, point }), false], [world(PAIRS[0], undefined, { noReceipt: true, after, point: point.replace('R-2041', 'R-9999') }), true]] as const) {
     const words = await w.tool.execute({ site: PAIRS[0].from, task: '登録する', skill: 'items', items: ['申請番号'] })
     assert.ok(!words.includes('<<読んだ値'), words)
+    // Looked for and not read: the consultation AI hears which, never what was pointed at.
+    assert.equal(words.includes(CARRIED_WORDS.missing(['申請番号'])), looked, words)
+    assert.ok(!words.includes('R-9999'), words)
   }
+  // The number the site answered under the same heading is that value: nothing is missing.
+  const answered = await world(PAIRS[0]).tool.execute({ site: PAIRS[0].from, task: '登録する', skill: 'items', items: [PAIRS[0].receipt.label] })
+  assert.ok(answered.includes('<<読んだ値1>>') && !answered.includes(CARRIED_WORDS.missing([PAIRS[0].receipt.label])), answered)
 })
