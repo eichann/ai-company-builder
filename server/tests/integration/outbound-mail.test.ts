@@ -3138,6 +3138,7 @@ describe('a person\'s words stay theirs: a run gives files, never writes over th
     for (const change of [{ body: 'AI が書き直した本文' }, { subject: '別の件名' }, { ccRefs: [tanaka] }]) {
       const again = await service.update(sato, run, id, { expectedVersion: 4, ...change })
       expect(again, JSON.stringify(change)).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'PERSON_WORDS_KEPT' } })
+      expect(again.body.error).toMatch(/今回のファイルも付けていません.*添付と調べたことだけで/)
     }
     expect((await service.get(sato, id)).value.draft).toMatchObject({ version: 4, body: '本人が直した本文', subject: 'ご提案のご送付' })
     // The same words given again (the card's way) change nothing of theirs: not refused.

@@ -163,7 +163,7 @@ export type { MailSendResult }
 export type MailPayloadStore = FixedPayloadService
 /** A run's edit refused: the draft's words are a person's (`wordsBy`). Told to the AI. */
 const PERSON_WORDS_KEPT_TEXT =
-  'この下書きの件名・本文・宛先は本人が直したものなので、書き換えませんでした。ファイルを付けることはできます。直したいところは、本人に伝えてください。 / The subject, body and recipients of this draft were written by the person: they were not changed. You may still attach files; tell the person what you would change.'
+  'この下書きの件名・本文・宛先は本人が直したものなので、何も変えていません。今回のファイルも付けていません。ファイルや調べたことを付けるときは、件名・本文・宛先を渡さず、添付と調べたことだけで、もう一度呼んでください。直したいところは、本人に伝えてください。 / The subject, body and recipients of this draft were written by the person: nothing was changed, and this call\'s files were not attached either. To attach files or a basis, call again with only those (no subject, body or recipients). Tell the person what you would change.'
 const KIND = 'outbound_message' as const
 
 /** One answer for a record not there, not theirs to read, and a plugin turned off: none of them is told apart. */
