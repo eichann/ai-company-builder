@@ -5,7 +5,7 @@
 // `?inbox=1`: the question under the meeting's row of 受け箱.
 // `?others=1`: another 案件 is near too (no ［つないで、お礼を送る］). `?send=fail|unknown|lost|lostunsent|slow`, `?marks=1`: how the mail goes, or
 // stands. `?link=fail|taken|elsewhere`: the link refused, or made on another PC to this 案件 or another.
-// `?slowmail=1`: the mail's text is read only a moment later.
+// `?slowmail=1`: the mail's text is read only when the spec says so (`__next.mailRead`).
 // `?review=1`: read by the AI, a long summary, 決めたことの案 and やることの案 on the card (as the real one opens).
 // Fictional data only. `#log` lists what reached main; `?before=1` draws the card without it.
 import { useState } from 'react'
@@ -64,6 +64,8 @@ const mailRecord = () => rec(MAIL, 'outbound_message', '本日のお打ち合わ
 /** What becomes of each send, the first first; then they go. */
 const sends = [params.get('send')]
 const log: string[] = []
+let letMailBeRead = () => {}
+const mailRead = new Promise<void>(resolve => { letMailBeRead = resolve })
 const say = (line: string) => { log.push(line); document.getElementById('log')!.textContent = log.join('\n') }
 const notices = emitter<{ companyId: string }>()
 const waiting = (): NoticesState => ({
@@ -114,7 +116,7 @@ installElectronAPI({
     return { success: true, card: { record: summaryView(meeting, defs.get('meeting')), version: 3, detail: recordDetailOf(meeting, { 'u-abe': '阿部', 'u-suzuki': '鈴木' }, 'u-abe') ?? undefined,
       fields: [], links, history: [], viewers: { kind: 'people' as const, text: '2人が見られます', count: 2 } } }
   },
-  getOutboundMail: async () => { if (params.get('slowmail') === '1') await new Promise(res => setTimeout(res, 800)); return { success: true, draft: draft() } },
+  getOutboundMail: async () => { if (params.get('slowmail') === '1') await mailRead; return { success: true, draft: draft() } },
   sendOutboundMail: (async (_c: string, _id: string, hash: string) => {
     say(hash === draft().hash ? 'SEND' : 'SEND of another text')
     const how = sends.shift()
@@ -129,6 +131,7 @@ installElectronAPI({
   }) as never,
 })
 ;(window as unknown as { __next: unknown }).__next = {
+  mailRead: () => letMailBeRead(),
   // The AI finishes the mail while the member is there; the server's あなた待ち says so.
   ready: () => { mail = 'draft'; notices.emit({ companyId: CO }) },
   sentElsewhere: () => { mail = 'sent' },

@@ -388,12 +388,16 @@ test('a row whose meeting has a thanks to send together has no ［はい］: it 
   await expect(log(page)).toBeEmpty()
 })
 
-test('a row while it is not known yet whether a thanks goes with it: no ［はい］ to press too soon; none prepared: ［はい］ as before', async ({ page }) => {
-  await openPreview(page, 'next-to-confirm', { inbox: '1', slowmail: '1' })
+test('while it is not known yet whether a thanks goes with it: no ［はい］ to press too soon, on the row and on the card; none prepared: ［はい］ as before', async ({ page }) => {
+  await openPreview(page, 'next-to-confirm', { inbox: '1', open: '1', slowmail: '1' })
   const asked = page.getByTestId('inbox-row')
   await expect(asked.getByRole('button', { name: 'ちがう／選ぶ' })).toBeVisible()
-  await expect(asked.getByRole('button', { name: 'はい', exact: true })).toHaveCount(0)
-  await expect(asked).toContainText('お礼のメールも用意できています')
+  await expect(middle(page).getByRole('button', { name: 'ちがう／選ぶ' })).toBeVisible()
+  await settle(page)
+  expect(await page.getByRole('button', { name: 'はい', exact: true }).count()).toBe(0)
+  await page.evaluate(() => { (window as unknown as { __next: { mailRead: () => void } }).__next.mailRead() })
+  await expect(both(page)).toBeVisible()
+  await expect(asked).toContainText('右のカードで')
   await openPreview(page, 'next-to-confirm', { inbox: '1', prepared: 'no' })
   await expect(asked.getByRole('button', { name: 'はい', exact: true })).toBeVisible()
   await expect(asked).toContainText('営業部のみんなに見えます')
