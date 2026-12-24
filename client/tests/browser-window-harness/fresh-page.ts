@@ -28,7 +28,9 @@ const writeResult = (value: unknown) => {
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(value))
   fs.renameSync(`${file}.tmp`, file)
 }
-setTimeout(() => { writeResult({ error: 'the harness timed out' }); app.exit(1) }, 280_000)
+/** The case under way (told when the time is up). */
+let running = ''
+setTimeout(() => { writeResult({ error: `the harness timed out at ${running}` }); app.exit(1) }, 280_000)
 // The person's notices, told here instead of shown.
 const notices: string[] = []
 dialog.showMessageBox = (async (...args: unknown[]) => { notices.push((args.at(-1) as { message: string }).message); return { response: 0, checkboxChecked: false } }) as typeof dialog.showMessageBox
@@ -55,6 +57,24 @@ window.untilSaved = async name => { while ((await save(name)) !== 201) await new
 window.form = (name, to) => { const f = document.createElement('form'); f.method = 'POST'; f.action = to; const i = document.createElement('input'); i.name = 'name'; i.value = name; f.append(i); document.body.append(f); f.submit() }
 window.emptyLink = () => { const a = document.createElement('a'); a.href = '#'; document.body.append(a); a.click() }
 </script>`
+/** A page of the site's with a service worker (under /w/) that answers for its pages, and what the site keeps in the browser. */
+const WORKER_PAGE = PAGE.replace('</script>', `
+window.registered = navigator.serviceWorker.register('/w/worker.js').then(() => true, () => false)
+window.keep = async () => {
+  localStorage.setItem('kept', 'yes')
+  document.cookie = 'kept=yes; Path=/; Secure; Max-Age=9999'
+  await (await caches.open('kept')).put('/w/kept', new Response('yes'))
+  await new Promise((done, fail) => { const q = indexedDB.open('kept', 1); q.onupgradeneeded = () => q.result.createObjectStore('rows').put('yes', 'row'); q.onsuccess = () => { q.result.close(); done() }; q.onerror = fail })
+}
+window.kept = async () => [localStorage.getItem('kept'), document.cookie, await (await caches.match('/w/kept'))?.text(),
+  await new Promise(done => { const q = indexedDB.open('kept', 1); q.onupgradeneeded = () => q.transaction.abort(); q.onerror = () => done('gone'); q.onsuccess = () => { const r = q.result.transaction('rows').objectStore('rows').get('row'); r.onsuccess = () => { q.result.close(); done(r.result) } } })]
+window.workers = async () => (await navigator.serviceWorker.getRegistrations()).length
+</script>`)
+const WORKER = `
+self.oninstall = () => self.skipWaiting()
+self.onactivate = e => e.waitUntil(clients.claim())
+self.onfetch = e => e.respondWith(fetch(e.request))
+self.onmessage = e => e.waitUntil(new Promise(r => setTimeout(r, e.data.ms)).then(() => fetch('/save', { method: 'POST', body: JSON.stringify({ name: e.data.name }) })).catch(() => {}))`
 
 function startSite() {
   const server = https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')) }, (req, res) => {
@@ -68,6 +88,7 @@ function startSite() {
         hits.push({ name, by: req.headers['sec-fetch-mode'] === 'no-cors' ? 'copy' : 'page' })
         if (req.url === '/save') { res.writeHead(201, { 'content-type': 'application/json' }); res.end('{}'); return }
       } else {
+        if (req.url === '/w/worker.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(WORKER); return }
         pages.push({ path: String(req.url), loggedIn: String(req.headers.cookie).includes('login=yes') })
         if (req.url === '/never') return
         if (noAnswer) return
@@ -76,7 +97,7 @@ function startSite() {
         if (refuseNext > 0) { refuseNext--; res.writeHead(302, { location: 'https://evil.test/' }); res.end(); return }
       }
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'set-cookie': 'login=yes; Path=/; Secure; HttpOnly' })
-      res.end(neverEnds ? `${PAGE}<img src="/never">` : PAGE)
+      res.end(req.url?.startsWith('/w/') ? WORKER_PAGE : neverEnds ? `${PAGE}<img src="/never">` : PAGE)
     })
   })
   server.on('upgrade', (req, socket) => {
@@ -183,10 +204,11 @@ async function formAnswer(fragment: string) {
 
 /**
  * The address opens only after `refused` tries, or a load shows no new document (`stub`: the page asked for is not loaded),
- * or the window's write gate goes while the page is opened (`gateGoes`), or its history cannot be tidied (`historyThrows`).
+ * or the window's write gate goes while the page is opened (`gateGoes`) or before it, after a move the window refused (`gateGone`), or its history cannot be tidied (`historyThrows`),
+ * or the site's service worker registration cannot be taken away (`worker`: refused, or no answer).
  */
-async function notOpening(when: 'enter' | 'leave', how: { refused: number } | { cut: true } | { site: 'askLogin' | 'neverEnds' | 'noAnswer' } | { stub: 'empty' | 'page' } | { gateGoes: true } | { historyThrows: true }) {
-  const o = await open('/p/a#sec')
+async function notOpening(when: 'enter' | 'leave', how: { refused: number } | { cut: true } | { site: 'askLogin' | 'neverEnds' | 'noAnswer' } | { stub: 'empty' | 'page' } | { gateGoes: true } | { gateGone: true } | { historyThrows: true } | { worker: 'refused' | 'noAnswer' }, at = '/p/a#sec') {
+  const o = await open(at)
   const doc = await o.doc()
   const told = notices.length
   const fail = () => {
@@ -194,6 +216,8 @@ async function notOpening(when: 'enter' | 'leave', how: { refused: number } | { 
     if ('cut' in how) { cutNext = true; return }
     if ('site' in how) { if (how.site === 'askLogin') askLogin = true; else if (how.site === 'neverEnds') neverEnds = true; else noAnswer = true; return }
     if ('historyThrows' in how) { o.page.navigationHistory.removeEntryAtIndex = () => { throw new Error('history') }; return }
+    if ('gateGone' in how) { o.page.debugger.detach(); return }
+    if ('worker' in how) { o.page.session.clearStorageData = () => (how.worker === 'refused' ? Promise.reject(new Error('storage')) : new Promise(() => {})); return }
     const load = o.page.loadURL.bind(o.page)
     if ('gateGoes' in how) {
       o.page.loadURL = (url: string) => { if (url !== 'about:blank') o.page.debugger.detach(); return load(url) }
@@ -203,7 +227,7 @@ async function notOpening(when: 'enter' | 'leave', how: { refused: number } | { 
   }
   let pressed: string | null = null
   // Set on the page before it is opened afresh: tells a new document from the same one.
-  const slow = 'site' in how && how.site !== 'askLogin'
+  const slow = ('site' in how && how.site !== 'askLogin') || ('worker' in how && how.worker === 'noAnswer')
   const due = slow ? 12_000 : 2500
   if (when === 'enter') await o.js(`later('${o.id}-waiting', ${due}); 0`)
   const began = Date.now()
@@ -211,6 +235,7 @@ async function notOpening(when: 'enter' | 'leave', how: { refused: number } | { 
     await o.win.browse.enter(() => false)
     pressed = await o.press(`later('${o.id}-waiting', ${due})`)
   }
+  if ('gateGone' in how) { refuseNext = 1; await o.press(`location.href = '/p/away'`); await wait(300); refuseNext = 0 }
   const before = entries(o)
   fail()
   const entered = when === 'enter' ? await o.win.browse.enter(() => false) : null
@@ -260,35 +285,100 @@ async function between(when: 'enter' | 'leave') {
   return out
 }
 
+/** A site with a service worker: the AI takes the window, presses, gives it back; then the person's next page. */
+async function withWorker(at: string) {
+  const o = await open(at)
+  await o.js('registered.then(() => navigator.serviceWorker.ready).then(() => keep())')
+  // The next page of the person's is answered through the worker.
+  await o.page.loadURL('https://op.test/p/a')
+  await o.page.loadURL(`https://op.test${at}`)
+  const controlled = await o.js('!!navigator.serviceWorker.controller')
+  const cleared: unknown[] = []
+  const clear = o.page.session.clearStorageData.bind(o.page.session)
+  o.page.session.clearStorageData = options => { cleared.push(options); return clear(options) }
+  const before = entries(o)
+  const kept = await o.js('kept()')
+  await o.js(`navigator.serviceWorker.controller.postMessage({ name: '${o.id}-waiting', ms: 1500 }); 0`)
+  const entered = await o.win.browse.enter(() => false)
+  // The site's own try to register is answered first (refused while the AI has the window).
+  const ai = { registered: await o.js('registered'), workers: await o.js('workers()'), kept: await o.js('kept()'), loggedIn: pages.at(-1)?.loggedIn }
+  const pressed = await o.press('0')
+  await wait(1700)
+  const began = Date.now()
+  await o.win.browse.leave()
+  const ms = Date.now() - began
+  const loggedIn = pages.at(-1)?.loggedIn
+  const person = { registered: await o.js('registered'), kept: await o.js('kept()'), loggedIn, sameBack: JSON.stringify(entries(o)) === JSON.stringify(before) }
+  await o.js('navigator.serviceWorker.ready.then(() => 0)')
+  await o.page.loadURL('https://op.test/w/next')
+  const next = { workers: await o.js('workers()'), controlled: await o.js('!!navigator.serviceWorker.controller'), saves: await o.js(`save('${o.id}-person')`) }
+  o.win.close()
+  return { at, controlled, kept, entered, ai, pressed, ms, person, next, cleared, reached: o.got() }
+}
+
+/** Whether the pages of the window, and a frame in them, have a feature the window does not offer: the person's, the AI's, the person's again. */
+async function notOffered() {
+  const o = await open('/p/a')
+  const has = () => o.js(`(() => { const f = document.createElement('iframe'); f.src = '/p/frame'; document.body.append(f); return new Promise(r => { f.onload = () => r([typeof window.fetchLater, typeof f.contentWindow.fetchLater]) }) })()`)
+  const person = await has()
+  await o.win.browse.enter(() => false)
+  const ai = await has()
+  await o.press('0')
+  await o.win.browse.leave()
+  const again = await has()
+  o.win.close()
+  return { person, ai, again }
+}
+
 app.on('window-all-closed', () => {})
 app.whenReady().then(async () => {
   startSite()
-  const enter: unknown[] = []
-  for (const [at, move] of ADDRESSES) enter.push(await entering(at, move, 'read'))
-  for (const run of ['preview', 'work'] as const) enter.push(await entering('/p/a#sec', undefined, run))
-  const leave: unknown[] = []
   const later = (id: string) => `later('${id}-waiting', 2500)`
-  for (const [at, move] of ADDRESSES) leave.push(await leaving(at, move, later))
-  leave.push(await leaving('/p/a#sec', undefined, id => `${later(id)}; onbeforeunload = e => { e.preventDefault(); e.returnValue = '' }`))
-  leave.push(await leaving('/p/a#sec', undefined, id => `untilSaved('${id}-again')`, 'preview'))
-  leave.push(await leaving('/p/a#sec', undefined, id => `save('${id}-approved'); ${later(id)}`, 'work'))
-  writeResult({
-    enter, leave,
-    forms: [await formAnswer(''), await formAnswer('#x')],
-    openedAtSecondTry: { enter: await notOpening('enter', { refused: 1 }), leave: await notOpening('leave', { refused: 1 }) },
-    cut: { enter: await notOpening('enter', { cut: true }), leave: await notOpening('leave', { cut: true }) },
-    askLogin: { enter: await notOpening('enter', { site: 'askLogin' }), leave: await notOpening('leave', { site: 'askLogin' }) },
-    neverEnds: await notOpening('enter', { site: 'neverEnds' }),
-    noAnswer: await notOpening('enter', { site: 'noAnswer' }),
-    openedForPerson: await notOpening('enter', { refused: 2 }),
-    notOpened: { enter: await notOpening('enter', { refused: 3 }), leave: await notOpening('leave', { refused: 2 }) },
-    notSeen: {
+  const page = {
+    enter: async () => {
+      const out: unknown[] = []
+      for (const [at, move] of ADDRESSES) out.push(await entering(at, move, 'read'))
+      for (const run of ['preview', 'work'] as const) out.push(await entering('/p/a#sec', undefined, run))
+      return out
+    },
+    leave: async () => {
+      const out: unknown[] = []
+      for (const [at, move] of ADDRESSES) out.push(await leaving(at, move, later))
+      out.push(await leaving('/p/a#sec', undefined, id => `${later(id)}; onbeforeunload = e => { e.preventDefault(); e.returnValue = '' }`))
+      out.push(await leaving('/p/a#sec', undefined, id => `untilSaved('${id}-again')`, 'preview'))
+      out.push(await leaving('/p/a#sec', undefined, id => `save('${id}-approved'); ${later(id)}`, 'work'))
+      return out
+    },
+    forms: async () => [await formAnswer(''), await formAnswer('#x')],
+    between: async () => [await between('enter'), await between('leave')],
+    withWorker: async () => [await withWorker('/w/a'), await withWorker('/w/a#sec')],
+    notOffered,
+  }
+  const notOpened = {
+    openedAtSecondTry: async () => ({ enter: await notOpening('enter', { refused: 1 }), leave: await notOpening('leave', { refused: 1 }) }),
+    cut: async () => ({ enter: await notOpening('enter', { cut: true }), leave: await notOpening('leave', { cut: true }) }),
+    askLogin: async () => ({ enter: await notOpening('enter', { site: 'askLogin' }), leave: await notOpening('leave', { site: 'askLogin' }) }),
+    neverEnds: () => notOpening('enter', { site: 'neverEnds' }),
+    noAnswer: () => notOpening('enter', { site: 'noAnswer' }),
+    openedForPerson: () => notOpening('enter', { refused: 2 }),
+    notOpened: async () => ({ enter: await notOpening('enter', { refused: 3 }), leave: await notOpening('leave', { refused: 2 }) }),
+    noFragment: async () => ({
+      askLogin: await notOpening('leave', { site: 'askLogin' }, '/p/a'), notOpened: await notOpening('leave', { refused: 1 }, '/p/a'),
+      notSeen: await notOpening('leave', { stub: 'page' }, '/p/a'),
+    }),
+    notSeen: async () => ({
       enterEmpty: await notOpening('enter', { stub: 'empty' }), leaveEmpty: await notOpening('leave', { stub: 'empty' }),
       enterPage: await notOpening('enter', { stub: 'page' }), leavePage: await notOpening('leave', { stub: 'page' }),
-    },
-    gateGoes: { enter: await notOpening('enter', { gateGoes: true }), leave: await notOpening('leave', { gateGoes: true }) },
-    historyThrows: { enter: await notOpening('enter', { historyThrows: true }), leave: await notOpening('leave', { historyThrows: true }) },
-    between: [await between('enter'), await between('leave')],
-  })
+    }),
+    workerStays: async () => ({ enter: await notOpening('enter', { worker: 'refused' }), leave: await notOpening('leave', { worker: 'refused' }), noAnswer: await notOpening('leave', { worker: 'noAnswer' }) }),
+    gateGoes: async () => ({ enter: await notOpening('enter', { gateGoes: true }), leave: await notOpening('leave', { gateGoes: true }), before: await notOpening('leave', { gateGone: true }) }),
+    historyThrows: async () => ({ enter: await notOpening('enter', { historyThrows: true }), leave: await notOpening('leave', { historyThrows: true }) }),
+  }
+  const out: Record<string, unknown> = {}
+  for (const [name, run] of Object.entries(process.env.BROWSER_TEST_PART === 'page' ? page : notOpened)) {
+    running = name
+    out[name] = await run()
+  }
+  writeResult(out)
   app.exit(0)
 }).catch(error => { writeResult({ error: error instanceof Error ? error.stack : String(error) }); app.exit(1) })

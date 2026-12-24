@@ -34,7 +34,16 @@ interface Result {
   notOpened: Record<'enter' | 'leave', NotOpening>
   notSeen: Record<'enterEmpty' | 'leaveEmpty' | 'enterPage' | 'leavePage', NotOpening>
   historyThrows: Record<'enter' | 'leave', NotOpening>
-  gateGoes: Record<'enter' | 'leave', NotOpening>
+  gateGoes: Record<'enter' | 'leave' | 'before', NotOpening>
+  noFragment: Record<'askLogin' | 'notOpened' | 'notSeen', NotOpening>
+  workerStays: Record<'enter' | 'leave' | 'noAnswer', NotOpening>
+  withWorker: Array<{
+    at: string; controlled: boolean; kept: unknown; entered: boolean; pressed: string; ms: number; cleared: unknown[]; reached: string[]
+    ai: { registered: boolean; workers: number; kept: unknown; loggedIn: boolean }
+    person: { registered: boolean; kept: unknown; loggedIn: boolean; sameBack: boolean }
+    next: { workers: number; controlled: boolean; saves: unknown }
+  }>
+  notOffered: Record<'person' | 'ai' | 'again', string[]>
   between: Array<{ at: string; tried: unknown; url: string; reached: string[]; evil: number }>
 }
 let result: Result
@@ -50,8 +59,8 @@ function freePort(): Promise<number> {
   })
 }
 
-before(async () => {
-  if (!canRun) return
+/** One run of the harness (a time limit of its own): the page opened afresh (`page`), or what happens when it is not (`not-opened`). */
+async function harness(part: 'page' | 'not-opened'): Promise<Partial<Result>> {
   const dir = makeTempDir('acb-fresh-page-')
   fs.writeFileSync(path.join(dir, 'cert.cnf'), ['[req]', 'distinguished_name = dn', 'x509_extensions = ext', 'prompt = no', '[dn]', 'CN = op.test', '[ext]', 'subjectAltName = DNS:op.test, DNS:evil.test, DNS:idp.test'].join('\n'))
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'cert.pem'), '-config', path.join(dir, 'cert.cnf')], { stdio: 'ignore' })
@@ -60,7 +69,7 @@ before(async () => {
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(electron, [path.join(clientDir, 'tests/browser-window-harness/fresh-page.ts')], {
       cwd: clientDir,
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', BROWSER_TEST_DIR: dir, BROWSER_TEST_PORT: String(port) },
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', BROWSER_TEST_DIR: dir, BROWSER_TEST_PORT: String(port), BROWSER_TEST_PART: part },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     stopWithTempDirs(child)
@@ -75,8 +84,14 @@ before(async () => {
   const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
   fs.rmSync(dir, { recursive: true, force: true })
   assert.ok(text !== null, `no result from the Electron harness:\n${output}`)
-  result = JSON.parse(text) as Result
-  assert.equal(result.error, undefined, result.error)
+  const out = JSON.parse(text) as Partial<Result>
+  assert.equal(out.error, undefined, out.error)
+  return out
+}
+
+before(async () => {
+  if (!canRun) return
+  result = { ...await harness('page'), ...await harness('not-opened') } as Result
 })
 
 test('when the AI takes the window, the page is always opened afresh, whatever its address', { skip }, () => {
@@ -171,6 +186,45 @@ test('a page not seen to be a new one is never taken for one: the AI does not st
     assert.equal(c.url, 'closed')
     assert.deepEqual(c.reached, [])
   }
+})
+
+test('after the AI acted, a window closed instead of handed back always tells the person, with the reason when it is known', { skip }, () => {
+  const CLOSED = 'サイトのページを開き直せなかったため、サイトの窓を閉じました。もう一度開いて、ページを確かめてください。'
+  const { askLogin, notOpened, notSeen } = result.noFragment
+  const unknown = [notSeen, result.notSeen.leaveEmpty, result.gateGoes.leave, result.gateGoes.before]
+  for (const c of [askLogin, notOpened, ...unknown]) {
+    assert.deepEqual([c.pressed, c.url, c.told.length, c.reached], ['ok', 'closed', 1, []])
+  }
+  assert.equal(askLogin.told[0], `サイトへのログインが要りました。${CLOSED}`)
+  assert.match(notOpened.told[0]!, /^このサイトが、登録していないアドレスへ移ろうとしたため.*サイトの窓を閉じました/)
+  // Not known, or of an earlier move of the page's: none is given.
+  for (const c of unknown) assert.equal(c.told[0], CLOSED)
+})
+
+test('the page is opened without the site\'s service worker, for the AI and for the person: only its registration goes, and the site registers it again', { skip }, () => {
+  const kept = ['yes', 'kept=yes', 'yes', 'yes']
+  assert.deepEqual(result.withWorker.map(c => c.at), ['/w/a', '/w/a#sec'])
+  for (const c of result.withWorker) {
+    assert.deepEqual([c.controlled, c.kept], [true, kept], c.at)
+    assert.deepEqual([c.entered, c.pressed], [true, 'ok'], c.at)
+    assert.deepEqual(c.ai, { registered: false, workers: 0, kept, loggedIn: true }, c.at)
+    assert.deepEqual(c.person, { registered: true, kept, loggedIn: true, sameBack: true }, c.at)
+    assert.deepEqual(c.next, { workers: 1, controlled: true, saves: 201 }, `${c.at}: the site works for the person as before`)
+    assert.deepEqual(c.cleared, [{ storages: ['serviceworkers'] }, { storages: ['serviceworkers'] }], `${c.at}: once each way`)
+    assert.deepEqual(c.reached, ['person by page'], c.at)
+    assert.ok(c.ms < 3000, `${c.at}: given back without a wait (${c.ms} ms)`)
+  }
+})
+
+test('a registration not seen to go stops the handover: the AI does not start, the window is closed and the person told', { skip }, () => {
+  const { enter, leave, noAnswer } = result.workerStays
+  assert.deepEqual([enter.entered, enter.stays, enter.another, enter.told], [false, true, false, []])
+  for (const c of [leave, noAnswer]) assert.deepEqual([c.pressed, c.url, c.told.length, c.reached], ['ok', 'closed', 1, []])
+})
+
+test('a page feature the site\'s window does not offer is absent from its pages and their frames', { skip }, () => {
+  const absent = ['undefined', 'undefined']
+  assert.deepEqual(result.notOffered, { person: absent, ai: absent, again: absent })
 })
 
 test('between the two pages the window\'s guards hold: nothing is sent, no other site is reached', { skip }, () => {

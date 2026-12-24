@@ -936,6 +936,8 @@ export function createBrowserWindowShell(options: {
           navigateOnDragDrop: false,
           safeDialogs: true,
           spellcheck: false,
+          // Not offered to the sites opened here.
+          disableBlinkFeatures: 'FetchLaterAPI',
         },
       })
       const contents = win.webContents
@@ -1175,6 +1177,14 @@ export function createBrowserWindowShell(options: {
           if (!contents.isDestroyed()) contents.removeListener('did-navigate', onNavigate)
         }
       }
+      /**
+       * Takes away the site's service worker registration, and nothing else: the login, what the site keeps and its caches
+       * stay, and the site registers it again for the person. False when that was not seen to be done before `signal`.
+       */
+      const withoutWorker = (signal: AbortSignal): Promise<boolean> => new Promise(resolve => {
+        signal.addEventListener('abort', () => resolve(false), { once: true })
+        ses.clearStorageData({ storages: ['serviceworkers'] }).then(() => resolve(true), () => resolve(false))
+      })
       /** Loads `url`: true once the load ended and a new document is there. */
       const loadDocument = async (url: string, signal: AbortSignal): Promise<boolean> => !contents.isDestroyed() && !signal.aborted
         && changesDocument(url === EMPTY_PAGE, async changed => (await navigate(() => contents.loadURL(url), signal)) && changed())
@@ -1194,12 +1204,14 @@ export function createBrowserWindowShell(options: {
        * The page around the AI's use of the window is always opened afresh, and this is the one place that does it (`enter`,
        * `leave`), in `ai` mode with the gate as it is: `fresh` only once a new document of `url` was seen to load (a GET: a
        * form's answer is asked again as a page, never its form sent again). An address with a fragment is opened from an
-       * empty page, both seen to load; the login and the fragment stay. `kept`: not opened afresh, the page not seen to be
+       * empty page, both seen to load; the login and the fragment stay. It opens as on a first visit, without the site's service
+       * worker (`withoutWorker`). `kept`: not opened afresh, the page not seen to be
        * emptied. `emptied`: the page was seen to go, and its address did not open, asked twice — all within `settleMs`.
        */
       const openAfresh = async (url: string): Promise<'fresh' | 'kept' | 'emptied'> => {
         const signal = AbortSignal.timeout(BROWSER_BROWSE_LIMITS.settleMs)
         signIn.refusedTarget = null
+        if (!(await withoutWorker(signal))) return 'kept'
         if (!url.includes('#')) return (await loadDocument(url, signal)) ? 'fresh' : 'kept'
         const kept = contents.navigationHistory.getActiveIndex()
         if (!(await loadDocument(EMPTY_PAGE, signal))) return 'kept'
@@ -1260,8 +1272,8 @@ export function createBrowserWindowShell(options: {
       /** Why the page did not open, only when it is known: the site asked for a login, or sent the window to an address not registered. */
       const whyNotOpened = (): string => (signIn.refusedTarget === null ? ''
         : onSignInHost(state.signIns, signIn.refusedTarget) ? SITE_ASKED_LOGIN : BROWSER_WORDS.redirectOff)
-      /** The window goes instead of being handed back with its page (its login stays: the next run opens it again); `say`: the person is told. */
-      const closeInstead = (say: boolean) => {
+      /** The window goes instead of being handed back with its page (its login stays: the next run opens it again), and the person is told. */
+      const closeInstead = () => {
         log.warn('[browser] the page could not be loaded afresh around the operator; the window is closed')
         const message = `${whyNotOpened()}${PAGE_NOT_REOPENED}`
         actedOnPage = false
@@ -1270,7 +1282,7 @@ export function createBrowserWindowShell(options: {
         revoke()
         if (!open) return
         win.destroy()
-        if (say) void dialog.showMessageBox({ type: 'info', message, buttons: [BROWSER_WORDS.closeNotice] }).catch(() => { /* the app is going */ })
+        void dialog.showMessageBox({ type: 'info', message, buttons: [BROWSER_WORDS.closeNotice] }).catch(() => { /* the app is going */ })
       }
       // While the operator has the window (and while it is given back), a page's beforeunload never keeps its document.
       contents.on('will-prevent-unload', event => { if (browsing || actedOnPage) event.preventDefault() })
@@ -1330,7 +1342,7 @@ export function createBrowserWindowShell(options: {
             if (!closed() && contents.getURL() !== EMPTY_PAGE) await loadDocument(EMPTY_PAGE, AbortSignal.timeout(BROWSER_BROWSE_LIMITS.settleMs))
             browsing = false
             await setMode('human')
-            if (closed() || !(await openForPerson(url, kept))) closeInstead(true)
+            if (closed() || !(await openForPerson(url, kept))) closeInstead()
             return false
           }
           browsing = opened === 'fresh' && browseReady()
@@ -1348,12 +1360,13 @@ export function createBrowserWindowShell(options: {
           // instead of handed back with that document (its login stays: the next run opens it again, agent-browser.md "The window a run needs"; review M, L1).
           if (actedOnPage) {
             let opened: 'fresh' | 'kept' | 'emptied' = 'kept'
+            signIn.refusedTarget = null
             if (browseReady() && state.site) {
               const host = state.site.host
               const now = contents.getURL()
               opened = await openAfresh(sameDomainPath(now, host) !== null ? now : `https://${host}/`)
             }
-            if (opened !== 'fresh' || !browseReady()) { closeInstead(opened === 'emptied'); return }
+            if (opened !== 'fresh' || !browseReady()) { closeInstead(); return }
           }
           actedOnPage = false
           browsing = false
