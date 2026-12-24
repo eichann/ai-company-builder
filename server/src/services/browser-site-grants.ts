@@ -93,6 +93,11 @@ export function createBrowserSiteGrants(deps: BrowserSiteGrantDeps) {
       return browserPersonAllows(personLevel(member.companyId, member.userId, host), site.level, effect)
     },
 
+    /** The person's own level on this host now, registered or not (a host registered next starts from it). */
+    levelOf(member: Pick<Member, 'companyId' | 'userId'>, host: string): BrowserPersonLevel {
+      return personLevel(member.companyId, member.userId, host)
+    },
+
     /** GET /browser-site-grants (owner/admin). */
     view(member: Member): Outcome<BrowserSiteGrantsView> {
       if (!hasFullAccess(member.role)) return refuse('forbidden', W.manageForbidden)

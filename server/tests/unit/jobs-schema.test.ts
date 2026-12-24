@@ -101,6 +101,8 @@ const LATER_TABLES = [
   // Which drafts are one line of work, for an admin's decision on a request (kept after a draft goes).
   'browser_skill_draft_recordings',
   'browser_skill_requests',
+  // 「サイトを使えるようにする」: a member's sites, level and PC asked for at once.
+  'browser_access_requests',
   // agent-browser.md "A Skill's browser declaration and its approval": which version of a Skill's declaration is approved.
   'browser_skill_approvals',
   // Who changed a Skill's steps, what each member saw, the steps an approval saw (`migrateBrowserSkillTextVersions`).

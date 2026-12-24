@@ -65,6 +65,12 @@ export interface AgentBrowserDeps {
   log?: Pick<SafeLog, 'warn'>
 }
 
+export interface NewSiteProblem { code: 'AGENT_BROWSER_SITE_HAS_OLD_SETTING' | 'AGENT_BROWSER_SITE_LENT'; words: string }
+const NEW_SITE_PROBLEMS: Readonly<Record<'old' | 'lent', NewSiteProblem>> = {
+  old: { code: 'AGENT_BROWSER_SITE_HAS_OLD_SETTING', words: '前に登録した時の「詳しい設定」が残っているサイトです。ブラウザ操作の設定で確かめてから登録してください' },
+  lent: { code: 'AGENT_BROWSER_SITE_LENT', words: 'ほかのサイトの「詳しい設定」で使っているサイトです。そちらの設定で決めてください' },
+}
+
 /** The hosts of `before` on which `after` no longer allows writing (removed, or lowered below 変えてよい). */
 export function hostsNoLongerWritable(before: BrowserOperationSettings, after: BrowserOperationSettings): string[] {
   return before.sites.filter(s => {
@@ -196,6 +202,19 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
     return [...strs(row.assetHosts), ...strs(row.scriptHosts), ...strs(helpers)]
   }
 
+  /**
+   * What registering `host` would bring back or take away unseen in the 「詳しい設定」 and the parts hosts: a row of its own from
+   * when it was registered before, or being named by a site registered now (a removed site's row is kept, unused:
+   * `sitePartsOf`). Null: neither.
+   */
+  function partsProblem(companyId: string, settings: BrowserOperationSettings, host: string): NewSiteProblem | null {
+    const stored = agentBrowser.siteParts(companyId)
+    if (stored.some(r => r.host === host)) return NEW_SITE_PROBLEMS.old
+    const registered = new Set(settings.sites.map(s => s.host))
+    const named = [...stored.filter(r => registered.has(r.host)).flatMap(r => partsHostsOf(r.parts)), ...settings.sites.flatMap(s => s.assetHosts)]
+    return named.includes(host) ? NEW_SITE_PROBLEMS.lent : null
+  }
+
   /** The company setting's digest (`settingsFingerprint`): its mode and every site, in their stored order. */
   function settingsFingerprint(settings: BrowserOperationSettings): string {
     return `sha256:${sha256Hex(new TextEncoder().encode(JSON.stringify(settings)))}`
@@ -287,6 +306,20 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
     },
 
     /**
+     * Why registering `host` is the admin console's to do (null: it is not): `addSites`'s own refusals, and the sign-in
+     * screens, which `addSites` changes without asking — a registered site signs in there (registering it takes that away),
+     * or some are kept from when `host` was registered before (they would apply again).
+     */
+    newSiteProblem(companyId: string, host: string): NewSiteProblem | null {
+      const { settings } = settingsOf(companyId)
+      const parts = partsProblem(companyId, settings, host)
+      if (parts) return parts
+      if (agentBrowser.signIns(companyId).some(r => r.host === host)) return NEW_SITE_PROBLEMS.old
+      const signIns = signInsOf(companyId, settings, sitePartsOf(companyId, settings))
+      return signIns.some(s => s.providers.some(p => p.host === host)) ? NEW_SITE_PROBLEMS.lent : null
+    },
+
+    /**
      * For 「まとめて整える」 (design memo 12-23 PR 11; a caller inside the server only, owner/admin): add the given hosts at
      * their level, or raise a registered one to it — all of them in one transaction or none. Never lowers, never removes,
      * never touches another host, its parts or the company's mode (on/off), and never goes above 変えてよい (`write`: 消してよい
@@ -319,13 +352,10 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
           if (!found) { sites.push({ host, level: want.level, assetHosts: [] }); fresh.push(host) }
           else if (rank(want.level) > rank(found.level)) found.level = want.level
         }
-        // Only the 「詳しい設定」 of sites registered once this applies (a removed site's row is kept, unused: `sitePartsOf`).
-        const registered = new Set(sites.map(s => s.host))
-        const stored = agentBrowser.siteParts(member.companyId)
-        const named = new Set([...stored.filter(r => registered.has(r.host)).flatMap(r => partsHostsOf(r.parts)), ...before.sites.flatMap(s => s.assetHosts)])
-        if (fresh.some(h => stored.some(r => r.host === h))) return refuse('conflict', '前に登録した時の「詳しい設定」が残っているサイトです。ブラウザ操作の設定で確かめてから登録してください', { code: 'AGENT_BROWSER_SITE_HAS_OLD_SETTING' })
-        const lent = fresh.filter(h => named.has(h))
-        if (lent.length > 0) return refuse('conflict', 'ほかのサイトの「詳しい設定」で使っているサイトです。そちらの設定で決めてください', { code: 'AGENT_BROWSER_SITE_LENT' })
+        for (const host of fresh) {
+          const problem = partsProblem(member.companyId, before, host)
+          if (problem) return refuse('conflict', problem.words, { code: problem.code })
+        }
         const parsed = parseBrowserOperationSettings({ mode: before.mode, sites })
         if ('error' in parsed) return refuse('conflict', parsed.error, { code: 'AGENT_BROWSER_TOO_MANY' })
         const after = parsed.value

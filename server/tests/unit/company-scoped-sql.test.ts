@@ -242,6 +242,7 @@ const HANDLE_TABLES: Record<string, string[]> = {
   // db/schema/browser-skill-drafts.ts: drafts from before the table get a line of their own, once (MIGRATION below).
   browser_skill_draft_recordings: ['adapters/sqlite/browser-skill-drafts.ts', 'db/schema/browser-skill-drafts.ts'],
   browser_skill_requests: ['adapters/sqlite/browser-skill-requests.ts'],
+  browser_access_requests: ['adapters/sqlite/browser-access-requests.ts'],
   browser_skill_approvals: ['adapters/sqlite/browser-skills.ts'],
   browser_skill_text_editors: ['adapters/sqlite/browser-skills.ts'],
   browser_skill_text_seen: ['adapters/sqlite/browser-skills.ts'],

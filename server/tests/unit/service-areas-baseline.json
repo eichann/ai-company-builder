@@ -6,7 +6,7 @@
     "approvals→plugins": 2,
     "approvals→records": 4,
     "broker→foundation": 6,
-    "browser→foundation": 27,
+    "browser→foundation": 29,
     "company→connectors": 1,
     "company→foundation": 30,
     "company→notices": 2,
@@ -503,6 +503,7 @@
     ],
     "browser": [
       "agent-browser#createAgentBrowserService",
+      "browser-access-requests#createBrowserAccessRequestService",
       "browser-devices#createBrowserDeviceService",
       "browser-frames#createBrowserFrameService",
       "browser-lines#createBrowserLineService",
@@ -536,7 +537,7 @@
     "broker": 17,
     "plugins": 35,
     "works": 1,
-    "browser": 15,
+    "browser": 16,
     "operations": 2
   }
 }
