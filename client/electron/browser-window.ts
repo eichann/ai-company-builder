@@ -1325,7 +1325,7 @@ export function createBrowserWindowShell(options: {
             }
             case 'select': {
               const chosen = await inWorld(browseSelectScript(action.ref, action.option))
-              if (chosen === 'moved') return refused('moved')
+              if (chosen === 'moved' || chosen === 'no-such-option' || chosen === 'several-options') return refused(chosen)
               if (chosen !== true) return failed()
               break
             }

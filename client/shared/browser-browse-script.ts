@@ -311,7 +311,10 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
       item = { ref, role, name: nameOf(el, role), logLabel: logLabelOf(el, role) }
       if (role === 'link') item.href = el.href
       if (role === 'textbox') item.value = clean(el.isContentEditable ? el.innerText : el.value)
-      if (role === 'select') item.options = Array.from(el.options).slice(0, MAX_OPTIONS).map(o => clean(o.text))
+      if (role === 'select') {
+        item.options = Array.from(el.options).slice(0, MAX_OPTIONS).map(o => clean(o.text))
+        item.optionsLeftOut = Math.max(0, el.options.length - MAX_OPTIONS)
+      }
       if (role === 'checkbox' || role === 'radio') { const on = stateOf(el); if (on !== undefined) item.checked = on }
       if (role === 'option') { const on = stateOf(el); if (on !== undefined) item.selected = on }
     }
@@ -671,7 +674,8 @@ export function browseFocusScript(ref: number): string {
 
 /**
  * Chooses the option with exactly this text in a select, as a person would (input and change events): true; `'moved'`
- * when the select is not what the snapshot showed; null otherwise.
+ * when the select is not what the snapshot showed; `'no-such-option'` when none has it; `'several-options'` when options
+ * with different values share it (never the first one silently); null otherwise.
  */
 export function browseSelectScript(ref: number, option: string): string {
   return `(() => {
@@ -679,9 +683,10 @@ export function browseSelectScript(ref: number, option: string): string {
   ${stillSeen(ref)}
   if (el.tagName.toLowerCase() !== 'select') return null
   const want = ${JSON.stringify(option)}
-  const found = Array.from(el.options).find(o => String(o.text).replace(/\\s+/g, ' ').trim() === want)
-  if (!found) return null
-  el.value = found.value
+  const found = Array.from(el.options).filter(o => String(o.text).replace(/\\s+/g, ' ').trim() === want)
+  if (found.length === 0) return 'no-such-option'
+  if (found.some(o => o.value !== found[0].value)) return 'several-options'
+  el.value = found[0].value
   el.dispatchEvent(new Event('input', { bubbles: true }))
   el.dispatchEvent(new Event('change', { bubbles: true }))
   return true

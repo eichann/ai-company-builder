@@ -52,6 +52,7 @@ export const BROWSER_BROWSE_LIMITS = Object.freeze({
   /** Candidates of each kind gathered before the order and the cap. */
   elementPool: 2000,
   name: 120,
+  /** A select's options listed one by one; the rest are counted (`optionsLeftOut`) and stay choosable by their exact text. */
   options: 30,
   /** The operator's summary for the member's card. */
   result: 4000,
@@ -90,6 +91,8 @@ export interface BrowserBrowseElement {
   /** A text field's current value (never a password's). */
   value?: string
   options?: string[]
+  /** A select's options past the listed ones (their texts are in the page's text, as far as it goes). */
+  optionsLeftOut?: number
   /** A tick box or radio: ticked or not, as the page says (a field the page draws itself: its aria-checked); absent: not said. */
   checked?: boolean
   /** An option (a list the page draws itself, a dropdown's): chosen or not, as the page says; absent: not said. */
@@ -188,10 +191,11 @@ export type BrowserAttachAction = { do: 'attach'; ref: number; file: number }
  * (`not-editable`); nothing there (`nothing`); the page moved since the snapshot and its screen image (`moved`: the point
  * may no longer be what the image showed, or the element of a ref is no longer what it was — its role, its name, or the
  * words of the row it sits in changed: the operator gets a new snapshot instead); something else lies over the element of
- * a ref where it would be pressed (`covered`: a banner, a toast, another listed element — nothing is pressed).
+ * a ref where it would be pressed (`covered`: a banner, a toast, another listed element — nothing is pressed). A choice: the
+ * select has no option of that text (`no-such-option`), or several different ones (`several-options`) — nothing is chosen.
  * agent-browser.md "Pressing by position", "What a press did".
  */
-export const BROWSER_AIM_REFUSALS = ['outside', 'frame', 'file', 'password', 'not-editable', 'nothing', 'moved', 'covered'] as const
+export const BROWSER_AIM_REFUSALS = ['outside', 'frame', 'file', 'password', 'not-editable', 'nothing', 'moved', 'covered', 'no-such-option', 'several-options'] as const
 export type BrowserAimRefusal = typeof BROWSER_AIM_REFUSALS[number]
 export type BrowserAim = { ok: true; role: BrowserElementRole; logLabel: string } | { ok: false; why: BrowserAimRefusal }
 
@@ -488,7 +492,10 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
     const path = sameDomainPath(e.href, host)
     if (role === 'link' && path) el.path = path
     if (role !== 'password' && typeof e.value === 'string' && e.value !== '') el.value = oneLine(e.value, L.name)
-    if (role === 'select' && Array.isArray(e.options)) el.options = e.options.slice(0, L.options).map(o => oneLine(o, L.name))
+    if (role === 'select' && Array.isArray(e.options)) {
+      el.options = e.options.slice(0, L.options).map(o => oneLine(o, L.name))
+      if (Number.isSafeInteger(e.optionsLeftOut) && (e.optionsLeftOut as number) > 0) el.optionsLeftOut = e.optionsLeftOut as number
+    }
     if ((role === 'checkbox' || role === 'radio') && typeof e.checked === 'boolean') el.checked = e.checked
     if (role === 'option' && typeof e.selected === 'boolean') el.selected = e.selected
     const box = screenBox(e.box)
@@ -617,8 +624,13 @@ function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ct
     case 'select': {
       const e = element(v.ref)
       if (!e || e.role !== 'select') return { problem: 'ref' }
-      if (typeof v.option !== 'string' || !(e.options ?? []).includes(v.option)) return { problem: 'option' }
-      return { answer: { do: 'select', ref: e.ref, option: v.option } }
+      if (typeof v.option !== 'string') return { problem: 'option' }
+      if ((e.options ?? []).includes(v.option)) return { answer: { do: 'select', ref: e.ref, option: v.option } }
+      // Not listed, and the list was cut: the window looks among all of the select's options (`browseSelectScript`: this
+      // very text or nothing). Spaces as the listed ones have them (a company name's full-width space).
+      const option = v.option.replace(/\s+/g, ' ').trim()
+      if (!e.optionsLeftOut || option === '' || option.length > L.typeText || ANY_CONTROL_RE.test(option)) return { problem: 'option' }
+      return { answer: { do: 'select', ref: e.ref, option } }
     }
     case 'go':
       return browsePathProblem(v.path) ? { problem: 'path' } : { answer: { do: 'go', path: v.path as string } }
@@ -767,6 +779,9 @@ export function browseHistoryEntry(action: BrowserBrowseAction, r: BrowserActRes
   return entry
 }
 
+/** A cut select's own word to the operator: how many options are not listed, and that they can be named (no prompt line says it). */
+export const optionsLeftOutWords = (count: number): string => `ほか${count}件。候補の名前をそのまま書けば選べる`
+
 /** The material of one step: the request (outside text), the page now (outside text), the operator's own steps so far. */
 export function browseMaterial(input: {
   task: string
@@ -792,6 +807,7 @@ export function browseMaterial(input: {
         ...(e.path !== undefined ? { path: o(e.path) } : {}),
         ...(e.value !== undefined ? { value: o(e.value) } : {}),
         ...(e.options ? { options: e.options.map(o) } : {}),
+        ...(e.optionsLeftOut ? { optionsLeftOut: optionsLeftOutWords(e.optionsLeftOut) } : {}),
         ...(e.checked !== undefined ? { checked: e.checked } : {}),
         ...(e.selected !== undefined ? { selected: e.selected } : {}),
       })),
