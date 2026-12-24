@@ -9,7 +9,7 @@
  * Room kept (not built here): a no-send trial of the draft, and an example across several sites (another design, 12-23).
  */
 import { appCardKind } from '../app-card'
-import type { BrowserRecordingEdit } from '../browser-recorder'
+import { browserRecordingLeftWords, type BrowserRecordingEdit } from '../browser-recorder'
 
 export const SHOW_EXAMPLE_PART_TYPE = 'data-browser-show-example'
 
@@ -100,8 +100,11 @@ export const SHOW_EXAMPLE_WORDS = Object.freeze({
   stop: '見せ終わった',
   discard: 'やめる',
   sentAi: '送りました。AI が手順にまとめています。',
-  dropped: 'やめました（何も送っていません）。',
+  /** Dropped after showing: the recording was not handed over, but what was done on the site stands. */
+  dropped: (writes: number) => `やめました。AI には記録を渡していません。${browserRecordingLeftWords(writes)}`,
+  /** ［やめる］ before showing. */
+  declined: 'やめました。AI には記録を渡していません。',
   failed: '進められませんでした。少し待ってから、もう一度押してください。',
   stillRecording: '見せている途中の記録があります。［見せ終わった］か［やめる］で終わらせてから、もう一度押してください。',
-  gone: '見せた記録が、もう残っていません（窓を閉じたか、捨てたため）。もう一度［窓を開いて見せる］から始めてください。',
+  gone: '見せた記録が、もう残っていません（窓を閉じたか、別の画面で捨てたか送ったため）。もう一度［窓を開いて見せる］から始めてください。',
 })

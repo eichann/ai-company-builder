@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { createBrowserRecorder, createPageDebuggerOwner, type BrowserRecordingObservation } from '../shared/browser-recorder'
 import {
   browserAddressPattern, browserJsonShape, browserKeyPattern, browserLabel, browserRecordingHide, browserRecordingHideable, browserRecordingProblem,
-  browserRecordingWithout, browserRecordingWithoutHost, type BrowserRecordedSend,
+  browserRecordingWithout, browserRecordingWithoutHost, BROWSER_RECORDING_LIMITS, type BrowserRecordedSend,
 } from '../../shared/core/browser-recording'
 import { newRecordingDigest } from '../electron/features/browser/recording'
 
@@ -258,4 +258,13 @@ test('each send says whether its query was sent exactly as kept — names only, 
   ])
   assert.equal(content.format, 2)
   assert.equal(browserRecordingProblem(content, DOMAIN), null)
+})
+
+test('what was sent is counted past the line limit, once per request (a redirect is the same one)', () => {
+  const recorder = createBrowserRecorder({ domain: DOMAIN, digest: v => v, now: () => 0 })
+  for (let i = 0; i < BROWSER_RECORDING_LIMITS.steps; i++) recorder.observe({ kind: 'page', url: `https://${DOMAIN}/${i % 2 ? 'orders' : 'items'}` })
+  assert.equal(recorder.lines(), BROWSER_RECORDING_LIMITS.steps)
+  for (const id of ['late', 'late']) recorder.observe({ kind: 'request', id, method: 'POST', url: `https://${DOMAIN}/orders`, resourceType: 'Document', hasBody: false })
+  assert.equal(recorder.full(), true)
+  assert.equal(recorder.writes(), 1)
 })

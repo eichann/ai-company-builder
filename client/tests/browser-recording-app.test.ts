@@ -8,7 +8,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { BROWSER_RECORDING_MAIN_WORDS as W, createBrowserRecordings, createBrowserRecordingsHttp, type BrowserRecordingSendAnswer } from '../electron/features/browser/recording'
-import type { BrowserRecordingObserver, BrowserRecordSurface } from '../shared/browser-recorder'
+import { browserRecordingLeftWords, type BrowserRecordingObserver, type BrowserRecordSurface } from '../shared/browser-recorder'
 import { BROWSER_DEVICE_HEADER } from '../../shared/core/browser-device'
 import { browserRecordingProblem } from '../../shared/core/browser-recording'
 
@@ -71,7 +71,7 @@ test('closing the window (or losing its connection) while recording discards the
     assert.equal((await w.recordings.start(CO, HOST)).ok, true)
     w.typed('2026-12-03')
     w.end(reason)
-    assert.deepEqual(w.recordings.view(CO), { state: 'none', message: reason === 'closed' ? W.closed : W.lost, notes: [W.recordNote] })
+    assert.deepEqual(w.recordings.view(CO), { state: 'none', message: `${reason === 'closed' ? W.closed : W.lost}${browserRecordingLeftWords(0)}`, notes: [W.recordNote], dropped: { writes: 0 } })
     assert.deepEqual(w.changed, [CO])
     // Nothing of it can be stopped, reviewed or sent any more.
     await w.recordings.stop(CO)
@@ -218,7 +218,7 @@ test('a company account screen (「ログインの時に移る先」): no record
   assert.equal((await w.recordings.start(CO, HOST)).ok, true)
   w.typed('2026-12-03')
   w.end('sign-in')
-  assert.deepEqual(w.recordings.view(CO), { state: 'none', message: W.signIn, notes: [W.recordNote] })
+  assert.deepEqual(w.recordings.view(CO), { state: 'none', message: `${W.signIn}${browserRecordingLeftWords(0)}`, notes: [W.recordNote], dropped: { writes: 0 } })
   await w.recordings.send(CO)
   assert.deepEqual(w.sent, [])
 })

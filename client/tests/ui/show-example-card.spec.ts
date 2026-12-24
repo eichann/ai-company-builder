@@ -11,6 +11,10 @@ test('show, check and send inside the consultation; each press carries this cons
   const card = page.getByRole('group', { name: 'やって見せてください：shop.example.test' })
   await expect(card).toContainText('試験用の区分がないので、見せる作業は本当に送られます')
   await expect(card).toContainText('管理者：このサイトを AI に変えてもらう許可')
+  await expect(card).toContainText('ログインの情報は記録しません')
+  await expect(card.getByText('ID とパスワードは、相談に書かず、サイトの窓に直接入れてください。')).toBeVisible()
+  await expect(card.getByRole('button', { name: '窓を開いて見せる' })).toBeInViewport({ ratio: 1 })
+  await card.screenshot({ path: test.info().outputPath('show-example.png') })
   // The admins were already asked by the AI: the member does not pass it on.
   await expect(card).toContainText('管理者にお願いしました。')
   // Only a read of the recording's state (seen) before any press.
@@ -31,4 +35,24 @@ test('show, check and send inside the consultation; each press carries this cons
     'co-preview conv-preview {"kind":"send"}',
   ])
   expectNoPageErrors(state)
+})
+
+test('dropped after showing: the card says the site keeps what was done there, and that something was sent', async ({ page }) => {
+  const state = await openPreview(page, 'show-example-card')
+  const card = page.getByRole('group', { name: 'やって見せてください：shop.example.test' })
+  await card.getByRole('button', { name: '窓を開いて見せる' }).click()
+  await card.getByRole('button', { name: '見せ終わった' }).click()
+  await card.getByRole('button', { name: '捨てる' }).click()
+  await expect(card.getByRole('status')).toHaveText('やめました。AI には記録を渡していません。サイトでの操作は取り消されません。送る操作が1回ありました。サイトの一覧で確かめてください。')
+  expectNoPageErrors(state)
+})
+
+test('dropping a recording that already ended in another window is not called dropped; ［やめる］ before showing speaks of no operation', async ({ page }) => {
+  await openPreview(page, 'show-example-card', { ended: 'elsewhere' })
+  const card = page.getByRole('group', { name: 'やって見せてください：shop.example.test' })
+  await card.getByRole('button', { name: '窓を開いて見せる' }).click()
+  await card.getByRole('button', { name: 'やめる' }).click()
+  await expect(card.getByRole('alert')).toContainText('もう残っていません')
+  await card.getByRole('button', { name: 'やめる' }).click()
+  await expect(card.getByRole('status')).toHaveText('やめました。AI には記録を渡していません。')
 })
