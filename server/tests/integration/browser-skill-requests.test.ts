@@ -134,8 +134,11 @@ describe('a member\'s press asks the owners and admins; theirs decides', () => {
 
   it('a member\'s press writes nothing and tells every owner and admin once (not the sender)', async () => {
     const before = commits()
-    const v = value(await ask(sakura, draft(sakura, 'order-entry')))
+    const d = draft(sakura, 'order-entry')
+    const v = value(await ask(sakura, d))
     requestId = v.id
+    // The draft's version it asks for: the app says 「使えるようにしました」 of that one only.
+    expect(v.version).toBe(d.version)
     expect(v).toMatchObject({ state: 'pending', name: 'order-entry', skillPath: PATH, domainRegistered: true, mine: true, steps: STEPS, declaration: YAML })
     expect(v.writes).toHaveLength(1)
     expect(commits()).toBe(before)

@@ -35,7 +35,7 @@ export const CompanySkillCard = memo(function CompanySkillCard({ card, port }: {
   const visibleRef = useWhenVisible<HTMLDivElement>(() => {
     if (asked.current) return
     asked.current = true
-    companySkillState(card.companyId, card.draftId, card.conversationId, port)
+    companySkillState(card.companyId, card.draftId, card.version, card.conversationId, port)
       .then(s => setOutcome(o => o ?? stateOutcome(s, card.name)))
       .catch(() => { /* drawn with its buttons: the press says what happened */ })
   })

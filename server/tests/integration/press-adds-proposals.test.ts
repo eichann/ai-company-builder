@@ -13,7 +13,7 @@ vi.mock('../../src/lib/auth', () => ({
 import { db, initDatabase } from '../../src/db'
 import { createServices } from '../../src/composition'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
-import { createPreparedPress } from '../../src/services/prepared-press'
+import { createPreparedPress, createRunCorrections } from '../../src/services/prepared-press'
 import { ok as okOf } from '../../src/services/outcome'
 import type { AiRunView } from '../../../shared/types/ai-runs'
 import type { OutboundMailView } from '../../../shared/types/outbound-mail'
@@ -39,7 +39,7 @@ let project: string, proposal: string
 const sent = new Set<string>()
 const draft = { id: 'outbound_message-papmail1', state: 'draft', hash: 'sha256:m', subject: 'ご提案書の送付', body: '本文' } as OutboundMailView
 const press = createPreparedPress({
-  companyData: sqliteCompanyData(db),
+  companyData: sqliteCompanyData(db), corrections: createRunCorrections({ companyData: sqliteCompanyData(db), reads: () => true }),
   runs: { get: () => okOf({ run: { id: RUN } as AiRunView }) },
   approvals: { get: async () => ({ ok: false, kind: 'not-found', body: {} }) as Json, glance: () => null, approve: async () => ({ ok: false, kind: 'not-found', body: {} }) as Json },
   mail: {

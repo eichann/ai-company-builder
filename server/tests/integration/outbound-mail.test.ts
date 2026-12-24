@@ -618,6 +618,7 @@ describe('retention (fake clock)', () => {
     expect(sent.length).toBe(2)
     let nowMs = Date.parse(sent[1].finished_at)
     const service = createOutboundMailService({
+      corrections: { sendRefusal: () => null, standsFor: (_co, id) => id, chainOf: (_co, runId) => [runId] },
       dailySendLimit: 300,
       companyData, transactions: sqliteTransactions(db),
       clock: { nowMs: () => nowMs, now: () => new Date(nowMs).toISOString() },
@@ -1050,6 +1051,46 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     expect(old.body.code).toBe('CONTENT_CHANGED')
   })
 
+  // 「直す」 (services/prepared-press.ts): the mail's own card is a door of the set too, and its 前 is what it said then.
+  it('a mail of a set being corrected is not sent from its own card until the correction ends; its lines then and now', async () => {
+    const d = await draft()
+    const { insertRun } = await import('../helpers/run-move')
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    const { aiRuns } = sqliteCompanyData(db).forCompany(CO)
+    const at = ts()
+    const run = (id: string, more: Json) => insertRun(aiRuns, {
+      id, subject: { kind: 'record', id: bundleId }, step: 'sample-sales__prepare', userId: 'm-sato', state: 'running', generation: 1, deviceId: 'device-mail-01', conversationId: id,
+      claimExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), failureClass: null, failureCode: null, retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null,
+      createdAt: at, updatedAt: at, closedAt: null, ...more,
+    })
+    const close = (id: string) => db.prepare("UPDATE ai_runs SET state = 'done', device_id = NULL, claim_expires_at = NULL, closed_at = ? WHERE company_id = ? AND id = ?").run(ts(), CO, id)
+    run('run-first', {})
+    db.prepare("INSERT INTO ai_run_operations (company_id, run_id, key, kind, fingerprint, generation, state, ref_kind, ref_id, created_at, updated_at) VALUES (?, 'run-first', 'k', 'mail-draft', 'f', 1, 'done', 'outbound', ?, ?, ?)").run(CO, d.id, at, at)
+    close('run-first')
+    // Corrected twice over: the mail the first run made is held by the newest correction.
+    run('run-second', { revises: 'run-first' })
+    close('run-second')
+    run('run-third', { revises: 'run-second' })
+    const sent = sentCount()
+    expect(await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash })).toMatchObject({ status: 409, body: { code: 'BEING_CORRECTED' } })
+    expect(sentCount()).toBe(sent)
+
+    const then = new Date().toISOString()
+    await new Promise(r => setTimeout(r, 5))
+    const file = pdf(2_000)
+    expect((await attach({ token }, d.id, 1, file)).status).toBe(200)
+    const lines = (asOf: string | null) => services.outboundMail.lines({ companyId: CO, userId: 'm-sato', role: 'member' }, d.id, asOf)
+    expect(lines(then).map((l: Json) => l.label)).toEqual(['件名', '宛先', '本文'])
+    expect(lines(null)).toEqual([...lines(then), { label: '添付', text: NAME, same: `${NAME}\n${sha(file)}` }])
+    // Nobody else's.
+    expect(services.outboundMail.lines({ companyId: CO, userId: 'm-tanaka', role: 'member' }, d.id, null)).toEqual([])
+
+    close('run-third')
+    const now = (await person('m-sato', 'GET', `/outbound/${d.id}`)).body.data.draft
+    const ok = await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: now.hash, attachmentsShown: true })
+    expect(ok.body.code, ok.text).not.toBe('BEING_CORRECTED')
+  })
+
   it('only PDFs, 3 at most, 10 MB together, a name ending in .pdf; a stale version refused — nothing written', async () => {
     const d = await draft()
     const notPdf = await attach({ token }, d.id, 1, Buffer.concat([Buffer.from('MZ'), randomBytes(100)]))
@@ -1226,6 +1267,7 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     const nowMs = Date.now() + 31 * 24 * 3600_000
     const clock = { nowMs: () => nowMs, now: () => new Date(nowMs).toISOString() }
     const service = createOutboundMailService({
+      corrections: { sendRefusal: () => null, standsFor: (_co, id) => id, chainOf: (_co, runId) => [runId] },
       dailySendLimit: 300,
       companyData, transactions: sqliteTransactions(db), clock, ids: { newId: () => 'x', newToken: () => 'x' },
       writer: null as never, digest: () => '', members: () => [], meetingAttendees: async () => null,
@@ -1256,6 +1298,7 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
       const companyData = sqliteCompanyData(db)
       const clock = { nowMs: () => nowMs, now: () => new Date(nowMs).toISOString() }
       return createOutboundMailService({
+      corrections: { sendRefusal: () => null, standsFor: (_co, id) => id, chainOf: (_co, runId) => [runId] },
         companyData, transactions: sqliteTransactions(db), clock, ids: { newId: () => 'x', newToken: () => 'x' },
         writer: null as never, digest: () => '', members: () => [], meetingAttendees: async () => null,
         bundleContacts: async () => ({ ok: false, reason: 'x' }), mail: { senderAccount: async () => ({ ok: false, reason: 'unavailable' }), send: async () => ({ ok: false, kind: 'not-sent', reason: 'x' }) },
@@ -1657,6 +1700,34 @@ describe('one send per source: what was already sent is shown, a reason lets it 
     expect((await send('m-sato', withApproval, { resendReason: '承認待ちの分' })).body.data?.outcome).toBe('sent')
     expect(stateOf(mixed).state).toBe('todo')
 
+    const { insertRun } = await import('../helpers/run-move')
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    // 「直す」: the request it prepared was withdrawn by a correction, which asked anew. The やること follows the new one: it
+    // stays while that one waits, and is done once it is approved and the mail sent.
+    const askedBy = (runId: string, state: string) => {
+      const r = writer.create(CO, { type: 'approval', title: '金額の承認', folder: '営業部', state: 'pending', fields: { operation: 'p.update_deal' }, links: {}, actor: { id: 'm-sato', kind: 'ai', source: null, runId } }) as Json
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      db.prepare("INSERT INTO ai_run_operations (company_id, run_id, key, kind, fingerprint, generation, state, ref_kind, ref_id, created_at, updated_at) VALUES (?, ?, ?, 'plugin-operation', 'h', 1, 'done', 'approval', ?, ?, ?)").run(CO, runId, r.record.id, r.record.id, ts(), ts())
+      db.prepare('UPDATE record_state SET state = ? WHERE company_id = ? AND record_id = ?').run(state, CO, r.record.id)
+      return r.record.id as string
+    }
+    for (const [state, done] of [['pending', 'todo'], ['approved', 'done']] as const) {
+      const [first, fix] = [`run-first-${state}`, `run-fix-${state}`]
+      for (const [id, revises] of [[first, null], [fix, first]] as const) {
+        insertRun(sqliteCompanyData(db).forCompany(CO).aiRuns, {
+          id, ...(revises ? { revises } : {}), subject: { kind: 'record', id: m }, step: 'p__prepare', userId: 'm-sato', state: 'done', generation: 1, deviceId: 'device-0001',
+          conversationId: `conv-${id}`, claimExpiresAt: null, failureClass: null, failureCode: null, retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: ts(), updatedAt: ts(), closedAt: ts(),
+        })
+      }
+      const old = askedBy(first, 'pending')
+      askedBy(fix, state)
+      const corrected = (await drafted(satoToken, { meetingId: m })).draft
+      const work = await runTask(`直した内容で送るやること（${state}）`, [corrected.id, old])
+      expect(writer.transition(CO, { recordId: old, action: 'withdraw', expectedVersion: 1, to: 'withdrawn', quiet: true, actor: { id: 'm-sato', kind: 'ai', source: null, runId: fix } }).ok).toBe(true)
+      expect((await send('m-sato', corrected, { resendReason: '直した分' })).body.data?.outcome).toBe('sent')
+      expect(stateOf(work).state).toBe(done)
+    }
+
     // Unknown outcome (the provider did not answer): not sent, the やること stays.
     const unsure = (await drafted(satoToken, { meetingId: m })).draft
     const waiting = await runTask('届いたか分からないメールのやること', [unsure.id])
@@ -1940,6 +2011,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     const { concernedOver } = await import('../helpers/concerned')
     store.writer = writer
     service = createOutboundMailService({
+      corrections: { sendRefusal: () => null, standsFor: (_co, id) => id, chainOf: (_co, runId) => [runId] },
       dailySendLimit: 300,
       companyData, concerned: concernedOver(companyData), transactions, clock, ids: randomIds, writer, roleOf: () => world.role,
       payloads: (store.fixed = createFixedPayloads({ companyData, clock: systemClock })),
@@ -3220,6 +3292,8 @@ describe('the one mail of a run drafted again, and the addresses a まとまり 
   const ATTENDEE = { email: 'redraft-attendee@a-corp.example', name: '架空 先方' }
   /** The run's keyed writes, as ai-runs.ts records them (what each answer named). */
   const ops: Array<{ runId: string; kind: string; refKind: string | null; refId: string | null }> = []
+  /** 「直す」: a run → the run it corrects, and when it began (prepared-press.ts `chainOf`). */
+  const corrects = new Map<string, { of: string; at: string }>()
   const world = {
     oneMail: true,
     contacts: { ok: true, contacts: [] as Array<{ email: string; name: string }>, still: () => true } as Json,
@@ -3240,10 +3314,14 @@ describe('the one mail of a run drafted again, and the addresses a まとまり 
     const { systemClock, randomIds } = await import('../../src/adapters/system')
     const { concernedOver } = await import('../helpers/concerned')
     const real = sqliteCompanyData(db)
-    const companyData = { ...real, forCompany: (c: string) => ({ ...real.forCompany(c), aiRuns: { operations: (runId: string) => ops.filter(o => o.runId === runId) } }) } as Json
+    const companyData = { ...real, forCompany: (c: string) => ({ ...real.forCompany(c), aiRuns: {
+      operations: (runId: string) => ops.filter(o => o.runId === runId),
+      byId: (runId: string) => { const c = corrects.get(runId); return { revises: c?.of ?? null, createdAt: c?.at ?? '' } },
+    } }) } as Json
     const transactions = sqliteTransactions(db)
     const writer = createServiceRecordWriter({ companyData: real, transactions, clock: systemClock, ids: randomIds, isMember: () => true, roleOf: () => 'member', notify: () => {} })
     service = createOutboundMailService({
+      corrections: { sendRefusal: () => null, standsFor: (_co, id) => id, chainOf: (_co, runId) => { const ids = [runId]; for (let c = corrects.get(runId); c; c = corrects.get(c.of)) ids.push(c.of); return ids } },
       dailySendLimit: 300, companyData, concerned: concernedOver(real), transactions, clock: systemClock, ids: randomIds, writer, roleOf: () => 'member',
       payloads: createFixedPayloads({ companyData: real, clock: systemClock }),
       digest: text => createHash('sha256').update(text).digest('hex'),
@@ -3306,6 +3384,32 @@ describe('the one mail of a run drafted again, and the addresses a まとまり 
     expect(again.body.error).toMatch(/本人が直しているので、そのまま残しました/)
     const still = await service.get(sato, d.id)
     expect([still.value.draft.body, still.value.draft.version]).toEqual(['本人が直した本文', 2])
+  })
+
+  it('a correction (「直す」) that drafts anew revises the set\'s one mail, and never what the person wrote on it', async () => {
+    const d = (await aiDrafts('run-set-1', '日程のご連絡', 'AI の本文')).value.draft
+    corrects.set('run-fix-1', { of: 'run-set-1', at: ts() })
+    const before = drafts()
+    // Said to be about the meeting this time: never a second mail beside the set's.
+    expect(await aiDrafts('run-fix-1', '日程のご連絡', '別の下書き', { meetingId: ownMeeting, bundleId })).toMatchObject({ ok: false, body: { code: 'CORRECTION_SAME_MAIL', draftId: d.id } })
+    const fixed = await aiDrafts('run-fix-1', '日程のご連絡', '頼まれた所を直した本文')
+    expect(fixed.ok, JSON.stringify(fixed)).toBe(true)
+    expect([fixed.value.draft.id, fixed.value.draft.body]).toEqual([d.id, '頼まれた所を直した本文'])
+    expect((await service.update(sato, human, d.id, { expectedVersion: 2, body: '本人が直した本文' })).ok).toBe(true)
+    const kept = await aiDrafts('run-fix-1', '日程のご連絡', 'さらに直した本文')
+    expect(kept).toMatchObject({ ok: false, body: { code: 'RUN_DRAFT_KEPT' } })
+    expect(kept.body.error).toMatch(/直っていない所として本人に伝えて/)
+    expect((await service.get(sato, d.id)).value.draft.body).toBe('本人が直した本文')
+    expect(drafts()).toBe(before)
+  })
+
+  it('a correction makes no second mail once the set\'s one was sent', async () => {
+    const d = (await aiDrafts('run-set-2', '御礼のご連絡', 'AI の本文')).value.draft
+    expect(await service.send(sato, d.id, { hash: d.hash })).toMatchObject({ ok: true, value: { outcome: 'sent' } })
+    corrects.set('run-fix-2', { of: 'run-set-2', at: ts() })
+    const before = drafts()
+    expect(await aiDrafts('run-fix-2', '御礼のご連絡', '直した本文')).toMatchObject({ ok: false, body: { code: 'CORRECTION_TOO_LATE' } })
+    expect(drafts()).toBe(before)
   })
 
   /** The run's mail with a proposal PDF on it (version 2). */
@@ -3442,6 +3546,7 @@ describe('「議事録を確認する」 finished by the meeting\'s thank-you se
     const transactions = sqliteTransactions(db)
     writer = createServiceRecordWriter({ companyData, transactions, clock: systemClock, ids: randomIds, isMember: () => true, roleOf: () => 'member', notify: () => {} })
     service = createOutboundMailService({
+      corrections: { sendRefusal: () => null, standsFor: (_co, id) => id, chainOf: (_co, runId) => [runId] },
       dailySendLimit: 300, companyData, concerned: concernedOver(companyData), transactions, clock: systemClock, ids: randomIds, writer, roleOf: () => 'member',
       payloads: createFixedPayloads({ companyData, clock: systemClock }),
       digest: text => createHash('sha256').update(text).digest('hex'),

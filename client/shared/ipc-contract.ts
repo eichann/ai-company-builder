@@ -1201,7 +1201,7 @@ export interface IpcInvokeChannels {
   /** 「手順ができました」's ［会社で使えるようにする］: the person's press on their own draft at that version (features/browser/show). */
   'browserShow:makeCompanySkill': { args: [companyId: string, draftId: string, version: string, conversationId?: string | null]; result: CompanySkillPressResult }
   /** The card drawn again: its request's state (the member's own requests only). */
-  'browserShow:companySkillState': { args: [companyId: string, draftId: string, conversationId?: string | null]; result: CompanySkillState }
+  'browserShow:companySkillState': { args: [companyId: string, draftId: string, version: string, conversationId?: string | null]; result: CompanySkillState }
   /** 「やって見せてください」's presses: the member's recording in this company, from the window showing that consultation. */
   'browserShow:example': { args: [companyId: string, conversationId: string | null, call: ShowExampleCall]; result: BrowserRecordingResult }
   /** The member's records at a business plugin's ai_turn step (C5, plugin-steps.md); main remembers them for the claim. */

@@ -50,6 +50,8 @@ export interface AiRunView {
   /** A person must act before it goes on (「もう一度」 or reconciling). */
   needsPerson: boolean
   operations: AiRunOperationView[]
+  /** 「直す」: the run whose prepared set this one corrects (absent on every other run and from older servers). */
+  corrects?: string
   createdAt: string
   updatedAt: string
 }
@@ -72,6 +74,8 @@ export interface AiRunFinishRequest {
   outcome: 'done' | 'failed'
   /** Required when failed: the class decides where it goes; `code` a short code (never free text). */
   failure?: { class: AiRunFailureClass; code?: string }
+  /** A correction's done finish only: what the AI could not correct, in short lines for its person (shared/core/run-correction.ts). */
+  left?: string[]
 }
 
 /** Answer to an outside operation repeated with a key already done: the effect is not repeated. */

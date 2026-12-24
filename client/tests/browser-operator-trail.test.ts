@@ -181,8 +181,8 @@ test('the incident: a write task\'s preview that stops (need-person) leaves the 
   }
 })
 
-test('a preview the app ended because the operator never answered in its form (asked again once) leaves a card naming the rule it broke, in fixed words', async () => {
-  const { wiring, cards, work } = workWorld(['not json', 'still not json'], null)
+test('a preview the app ended because the operator never answered in its form, up to its last step, leaves a card naming the rule it broke, in fixed words', async () => {
+  const { wiring, cards, work } = workWorld(Array<string>(200).fill('still not json'), null)
   const said = await work()
   assert.equal(said.words.startsWith(WW.stoppedBy.operator), true, said.words)
   assert.deepEqual(cards, [RUN])
