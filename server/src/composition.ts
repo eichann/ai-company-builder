@@ -434,8 +434,6 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
   })
-  // A browser flow's approval (services/browser-flows.ts): over exactly its steps' Skill approvals.
-  const browserFlows = browserSkills.flows
   const browserBlockedHosts = agentBrowser.blockedHosts
   // Writes within frames (agent-browser.md "Writes within frames"): the frames from an approved Skill or the card's plan.
   const browserFrames = createBrowserFrameService({
@@ -1253,6 +1251,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
       operationsOn: (m, pluginId, recordId) => pluginOperations.operationsOn(m, pluginId, recordId),
       sheetStatus: (companyId, pluginId, recordId) => sheetCopies.statusOf(companyId, pluginId, recordId),
+      sheetsLeftOut: (companyId, pluginId, recordId) => sheetCopies.leftOutOf(companyId, pluginId, recordId),
       shownEntries: (m, recordId) => {
         const h = recordEngine.shownHistory(m, recordId)
         return h.ok ? new Map(h.value.entries.map(e => [e.version, {
@@ -1311,6 +1310,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const preparedPress = createPreparedPress({
     companyData: shared.companyData, corrections: approvals.corrections, runs: aiRuns,
     approvals, mail: outboundMail, newClaim: () => shared.ids.newToken().slice(0, 32),
+    // The 案 offered beside a set are added by the type's own action, as the presser (every rule of adding one by hand).
+    records: { whoMay: (m, id, actions) => recordEngine.whoMay(m, id, actions), act: (m, actor, id, action, b) => recordEngine.act(m, actor, id, action, b) },
     // The step's `sends:` as the plugin is installed now (its version and fingerprint are part of the set's hash).
     plugin: async (companyId, pluginId) => {
       const a = await plugins.active(companyId, pluginId).catch(() => null)
@@ -1602,7 +1603,6 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     browserSkillDrafts,
     browserSkillRequests,
     browserSkills,
-    browserFlows,
     browserBlockedHosts,
     browserRuns,
     browserFrames,

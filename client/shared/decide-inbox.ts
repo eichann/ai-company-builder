@@ -313,9 +313,16 @@ export function noticeOpenOf(state: DecideState, recordId: string): DecideOpen {
   return { record: recordId }
 }
 
-/** The sets to press in an answer: key → the record each was prepared on. */
-export function setsToPress(state: DecideState): ReadonlyMap<string, string> {
-  return new Map(state.status === 'ready' ? state.answer.items.flatMap(i => (i.set ? [[i.set.key, i.set.recordId] as const] : [])) : [])
+/** The sets to press in an answer: key → the record each was prepared on, and its items there. */
+export function setsToPress(state: DecideState): ReadonlyMap<string, { recordId: string; itemIds: string[] }> {
+  const sets = new Map<string, { recordId: string; itemIds: string[] }>()
+  for (const i of state.status === 'ready' ? state.answer.items : []) {
+    if (!i.set) continue
+    const set = sets.get(i.set.key) ?? { recordId: i.set.recordId, itemIds: [] }
+    set.itemIds.push(i.recordId)
+    sets.set(i.set.key, set)
+  }
+  return sets
 }
 
 /** The Mac notification of a set made ready: never a name or an amount (the lock screen shows it). */

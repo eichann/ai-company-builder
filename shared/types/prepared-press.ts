@@ -4,7 +4,8 @@
  *
  *   GET  /prepared-sets?record=<id>       → { runId: string | null } (the member's own latest run there that prepares a set)
  *   GET  /ai-runs/:runId/prepared         → { prepared: PreparedSetView }
- *   POST /ai-runs/:runId/prepared/press   { hash, slots: [{ slot, hash }], attachmentsShown?, awaitReply?, correctionShown? } → { press: PressAnswer }
+ *   POST /ai-runs/:runId/prepared/press   { hash, slots: [{ slot, hash }], attachmentsShown?, awaitReply?, correctionShown?, adopt?: [{ id, version }] }
+ *                                         → { press: PressAnswer }
  *   POST /ai-runs/:runId/correct          { deviceId, conversationId } → { run } 「直す」: starts the run that corrects the set, or goes on with it
  *   POST /ai-runs/:runId/stop-correcting  → { run } ［やめる］: the correction ends where it is; its set is what there is to press
  *
@@ -48,6 +49,11 @@ export interface PreparedSetView {
   correction?: PreparedCorrection
   /** The run that corrects this set, when there is one: this set is never pressed again. */
   correctedBy?: string
+  /**
+   * The 案 (proposals) still to add of the meeting the run's record came from, that the member may add now (added later;
+   * absent from an older server). Not part of `hash`: an 案 changed meanwhile never stops the set's sends.
+   */
+  proposals?: PreparedProposalView[]
 }
 
 /** One thing that changed. `before` null: it was not there; `after` null: it is no longer there. */
@@ -70,6 +76,28 @@ export interface PreparedCorrection {
   left: string[]
 }
 
+/** An 案 offered beside a set: what it would become, as the member would add it on its own card. */
+export interface PreparedProposalView {
+  id: string
+  /** The version the press adds it at (`adopt: [{ id, version }]`). */
+  version: number
+  title: string
+  /** The member it would be for, or null. */
+  assignee: string | null
+  /** `YYYY-MM-DD`, or null. */
+  due: string | null
+}
+
+/**
+ * What became of an 案 kept ticked: `added` by this press; `already` a やること before it (an earlier press, someone else);
+ * `not-added` with the refusal's words (changed since it was shown, put away, not the member's to add).
+ */
+export interface PressProposalResult {
+  id: string
+  state: 'added' | 'already' | 'not-added'
+  error?: string
+}
+
 export interface PressSlotResult {
   slot: string
   kind: 'mail' | 'operation'
@@ -84,4 +112,6 @@ export interface PressSlotResult {
 export interface PressAnswer {
   outcome: PreparedPressOutcome
   slots: PressSlotResult[]
+  /** Each 案 the press was asked to add, in the order asked (only when some were). Added later. */
+  adopted?: PressProposalResult[]
 }

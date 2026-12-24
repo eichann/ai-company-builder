@@ -37,11 +37,12 @@ import type { ApprovalView } from '../../shared/types/approvals'
 import type { AiRunView } from '../../shared/types/ai-runs'
 import type { MailSendAnswer, OutboundMailView } from '../../shared/types/outbound-mail'
 import type { PluginOperationRecordView } from '../../shared/types/plugins'
-import type { PreparedChange, PreparedCorrection, PreparedSetView, PreparedSlotView, PressAnswer, PressSlotResult } from '../../shared/types/prepared-press'
+import type { PreparedChange, PreparedCorrection, PreparedProposalView, PreparedSetView, PreparedSlotView, PressAnswer, PressProposalResult, PressSlotResult } from '../../shared/types/prepared-press'
 import type { AiRunOperationRow, AiRunRow } from '../ports/ai-runs'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { RecordRow } from '../ports/records'
 import type { LedgerEntry } from '../../shared/core/record-ledger'
+import { proposalOf } from '../../shared/core/core-types'
 import { hashCanonical } from '../lib/content-hash'
 import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
@@ -85,6 +86,16 @@ export interface PressCorrections {
   otherWrites(member: Member, runId: string): Array<{ title: string | null }>
 }
 
+/**
+ * What the press needs of the records (services/record-engine): which actions the member may press on a record now (null:
+ * a record they do not read), and pressing one as themselves. The 案 offered beside a set are added with the type's own
+ * action, so every rule of adding one by hand (who, the assignee, who reads it) is the one that decides here.
+ */
+export interface PressRecords {
+  whoMay(member: Member, recordId: string, actions: readonly string[]): { may: Record<string, boolean> } | null
+  act(member: Member, actor: { kind: 'human' }, recordId: string, action: string, body: unknown): Promise<Outcome<unknown>>
+}
+
 export interface PreparedPressDeps {
   corrections: PressCorrections
   companyData: CompanyDataSource
@@ -92,6 +103,8 @@ export interface PreparedPressDeps {
   approvals: PressApprovals
   mail: PressMail
   plugin: PressPlugin
+  /** Absent: no 案 are offered beside a set (`proposals` is never answered). */
+  records?: PressRecords
   now?: () => Date
   newClaim: () => string
 }
@@ -123,6 +136,16 @@ const NEWEST_RUNS = 200
 export const PREPARING_HIDDEN_MS = 15 * 60_000
 /** An approval request's record id (records.md: the type before the dash). */
 const APPROVAL_ID_PREFIX = 'approval-'
+/** The 案 a set offers come from a meeting of the run's record: the meeting's link to its まとまり. */
+const MEETING_TYPE = 'meeting'
+const MEETING_BUNDLE_LINK = 'bundle'
+/** The core task type's 「足す」 (an 案 → a やること) and 「要らない」 states (core-types.ts, task). */
+const ADOPT_ACTION = 'adopt'
+const DISMISSED = 'dismissed'
+const PROPOSAL_GONE = 'この案は、もう足せない状態になっていました。やることの一覧で確かめてください'
+const PROPOSAL_NOT_HERE = 'この案は、ここからは足せません。議事録の確認から足してください'
+/** At most this many 案 are pressed in one press. */
+const MAX_ADOPT = 50
 /** How long a press holds its claim: past it, a press left by a crash no longer stops the next one. */
 export const PRESS_LEASE_MS = 10 * 60_000
 
@@ -487,6 +510,78 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     return p && p.state === 'pressing' && p.leaseUntil !== null && Date.parse(p.leaseUntil) > now().getTime() ? { pressAgainAt: p.leaseUntil } : null
   }
 
+  /**
+   * The 案 offered beside a set (owner decision 2026-12-24, 片付け ア): those still to add of the meeting the run's record
+   * came from — the newest meeting of that まとまり the member reads, held before the run began — that the member may add
+   * now by hand. Never another meeting's, never one they could not add on its own card. Oldest first.
+   */
+  function openProposals(member: Member, runId: string): Array<PreparedProposalView & { type: string }> {
+    const records = deps.records
+    if (!records) return []
+    const handle = deps.companyData.forCompany(member.companyId)
+    const run = handle.aiRuns.byId(runId)
+    if (!run || run.subject.kind !== 'record') return []
+    // A correction is about the meeting its first run was: one held since brings its own set.
+    const first = deps.corrections.chainOf(member.companyId, runId).at(-1)
+    const began = Date.parse((first ? handle.aiRuns.byId(first) : null)?.createdAt ?? run.createdAt)
+    const fieldsOf = (id: string) => {
+      const st = handle.records.states([id])[0]
+      try { return { state: st?.state ?? null, version: st?.version ?? 0, fields: st ? JSON.parse(st.fields) as Record<string, unknown> : {} } } catch { return { state: null, version: 0, fields: {} } }
+    }
+    const meetingIds = handle.records.linksTo([run.subject.id]).filter(l => l.name === MEETING_BUNDLE_LINK).map(l => l.sourceId)
+    const meeting = handle.records.byIds(meetingIds)
+      .filter(r => r.type === MEETING_TYPE && r.removedAt === null && records.whoMay(member, r.id, []) !== null)
+      .map(r => ({ id: r.id, at: String(fieldsOf(r.id).fields.meeting_at ?? '') }))
+      .filter(m => m.at !== '' && Date.parse(m.at) <= began)
+      .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))[0]
+    if (!meeting) return []
+    const out: Array<PreparedProposalView & { type: string; created: string }> = []
+    const links = handle.records.linksTo([meeting.id])
+    for (const row of handle.records.byIds([...new Set(links.map(l => l.sourceId))])) {
+      const rule = proposalOf(row.type)
+      if (!rule || row.removedAt !== null || !links.some(l => l.sourceId === row.id && l.name === rule.origin)) continue
+      const now = fieldsOf(row.id)
+      if (now.state !== rule.state || records.whoMay(member, row.id, [ADOPT_ACTION])?.may[ADOPT_ACTION] !== true) continue
+      const text = (k: string) => (typeof now.fields[k] === 'string' && now.fields[k] !== '' ? now.fields[k] as string : null)
+      out.push({ id: row.id, type: row.type, version: now.version, title: row.title, assignee: text('assignee'), due: text('due'), created: row.createdAt })
+    }
+    return out.sort((a, b) => (a.created < b.created ? -1 : a.created > b.created ? 1 : a.id < b.id ? -1 : 1)).map(p => ({ id: p.id, type: p.type, version: p.version, title: p.title, assignee: p.assignee, due: p.due }))
+  }
+
+  /**
+   * The 案 the person kept ticked, added after the slots whatever they did (a mail that did not go never stops the やること
+   * being added, and an 案 not added never stops a send). Only those offered now; each at the version shown. One already
+   * added (pressed again, or by someone else) is `already`, never a second やること: adding is the 案's own one-way move.
+   */
+  async function adoptAll(member: Member, runId: string, asked: Array<{ id: string; version: number }>): Promise<PressProposalResult[]> {
+    const records = deps.records
+    if (!records || asked.length === 0) return []
+    const offered = new Map(openProposals(member, runId).map(p => [p.id, p]))
+    const handle = deps.companyData.forCompany(member.companyId)
+    const results: PressProposalResult[] = []
+    for (const a of asked) {
+      const p = offered.get(a.id)
+      const stateNow = () => handle.records.states([a.id])[0]?.state ?? null
+      if (!p) {
+        // Not offered now: added already (by this press before, or someone), else nothing of it is said.
+        const rule = handle.records.byIds([a.id]).map(r => proposalOf(r.type))[0]
+        const st = stateNow()
+        const readable = records.whoMay(member, a.id, []) !== null
+        results.push(rule && readable && st !== null && st !== rule.state && st !== DISMISSED ? { id: a.id, state: 'already' }
+          : { id: a.id, state: 'not-added', error: rule && readable && st === rule.state ? PROPOSAL_NOT_HERE : PROPOSAL_GONE })
+        continue
+      }
+      let answer: Outcome<unknown>
+      try { answer = await records.act(member, { kind: 'human' }, a.id, ADOPT_ACTION, { expectedVersion: a.version }) } catch { answer = refuse('conflict', PROPOSAL_GONE) }
+      if (answer.ok) { results.push({ id: a.id, state: 'added' }); continue }
+      const st = stateNow()
+      const rule = proposalOf(p.type)
+      if (rule && st !== null && st !== rule.state && st !== DISMISSED) results.push({ id: a.id, state: 'already' })
+      else results.push({ id: a.id, state: 'not-added', error: typeof answer.body.error === 'string' ? answer.body.error : PROPOSAL_GONE })
+    }
+    return results
+  }
+
   const service = {
     /**
      * GET /prepared-sets?record=<id>: the member's own latest run on this record whose step declares `sends:` (newest
@@ -582,10 +677,11 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     async view(member: Member, runId: string): Promise<Outcome<{ prepared: PreparedSetView }>> {
       const set = await readSet(member, runId)
       if (!set.ok) return set
+      const proposals = openProposals(member, runId).map(p => ({ id: p.id, version: p.version, title: p.title, assignee: p.assignee, due: p.due }))
       const correction = await correctionOf(member, runId, set.value.filled)
       if (!correction.ok) return correction
       const correctedBy = deps.companyData.forCompany(member.companyId).aiRuns.correctionOf(runId)?.id
-      return ok({ prepared: { ...(correction.value ? { correction: correction.value } : {}), ...(correctedBy ? { correctedBy } : {}), runId, readiness: set.value.readiness, hash: set.value.hash, slots: slotViews(member, set.value.filled), pressing: pressingNow(member, runId) } })
+      return ok({ prepared: { ...(correction.value ? { correction: correction.value } : {}), ...(correctedBy ? { correctedBy } : {}), runId, readiness: set.value.readiness, hash: set.value.hash, slots: slotViews(member, set.value.filled), pressing: pressingNow(member, runId), ...(deps.records ? { proposals } : {}) } })
     },
 
     /**
@@ -625,6 +721,11 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         ? b.slots.map(x => (isObj(x) && typeof x.slot === 'string' && (typeof x.hash === 'string' || x.hash === null) ? { slot: x.slot, hash: x.hash as string | null } : null))
         : null
       if (seen === null || seen.some(x => x === null)) return refuse('bad-request', '押す内容を示してください', { code: 'BAD_INPUT' })
+      // The 案 kept ticked (absent: an older app, none).
+      const adopt = b.adopt === undefined ? [] : Array.isArray(b.adopt) && b.adopt.length <= MAX_ADOPT
+        ? b.adopt.map(x => (isObj(x) && typeof x.id === 'string' && RECORD_ID_RE.test(x.id) && Number.isInteger(x.version) ? { id: x.id, version: x.version as number } : null))
+        : null
+      if (adopt === null || adopt.some(x => x === null)) return refuse('bad-request', '押す内容を示してください', { code: 'BAD_INPUT' })
       const sameAsSeen = (set: SetRead) => set.filled.length === seen.length && set.filled.every((f, i) => f.slot.slot === seen[i]!.slot && itemHash(f) === seen[i]!.hash)
       const changed = (set: SetRead): Outcome<{ press: PressAnswer }> => ok({ press: {
         outcome: 'changed', slots: set.filled.map(f => ({ slot: f.slot.slot, kind: f.slot.kind, id: idOf(f), state: readBack(member, f) ?? 'held', code: null })),
@@ -688,7 +789,8 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         }
         const outcome = pressOutcome(states)
         ending = outcome === 'waiting' ? 'waiting' : 'pressed'
-        return ok({ press: { outcome, slots: results } })
+        const adopted = await adoptAll(member, runId, [...new Map(adopt.map(x => [x!.id, x!])).values()])
+        return ok({ press: { outcome, slots: results, ...(adopt.length > 0 ? { adopted } : {}) } })
       } finally {
         r.finishPress(runId, claim, ending)
       }

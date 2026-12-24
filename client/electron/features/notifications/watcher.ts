@@ -12,7 +12,7 @@
 // answered, never from a signal; each notice once per PC (`shownNotices`).
 
 import { RECORDLESS_NOTIFICATION_KINDS, type NotificationItem, type NotificationList } from '../../../../shared/types/notifications'
-import type { DesktopTarget, NoticesActionResult, NoticesState, TurnItem } from '../../../shared/notifications-app'
+import type { DesktopNotice, DesktopTarget, NoticesActionResult, NoticesState, TurnItem } from '../../../shared/notifications-app'
 import { desktopNoticesOf, NO_NOTICES, NOTICES_OFFLINE_TEXT, thisWeeksTurn, turnItemKey } from '../../../shared/notifications-app'
 import { dayWindow, DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
 import { turnTiming } from '../../../../shared/core/turn-timing'
@@ -37,9 +37,12 @@ export interface NotificationsWatcherDeps {
   myTurn?: MyTurnReads
   /**
    * A look of the company starts (its first, the 5-minute check, a push signal, the member's own write): what reads on the
-   * same moments without a clock of its own (the new 受け箱's 決めること, main.ts) reads now.
+   * same moments without a clock of its own (the new 受け箱's 決めること, main.ts) reads now. What it answers settles when
+   * that read is over: only then is an item new in あなたの番 told (`mayTell`), so that a set found by it speaks first.
    */
-  onLook?: (companyId: string) => void
+  onLook?: (companyId: string) => void | Promise<void>
+  /** Asked right before an item new in あなたの番 is told: false = the same news was told already (told-once.ts). */
+  mayTell?: (companyId: string, recordId: string) => boolean
   /** Keep the company's push channel open, so its signals arrive. */
   watchSignals?: (companyId: string) => void
   /** The company on screen changed (null: none) — 気づき follows the same company (main.ts). */
@@ -134,6 +137,8 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
   const stopEvery = deps.clearInterval ?? ((h: unknown) => clearInterval(h as ReturnType<typeof setInterval>))
 
   let current: string | null = null
+  /** Counts the sign-outs (`stop`). */
+  let stops = 0
   let timer: unknown = null
   const known = new Map<string, NoticesState>()
   /** Per company: the turn items already seen (null until the first answer). */
@@ -186,14 +191,24 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
     return shown
   }
 
-  function notifyDesktop(companyId: string, items: TurnItem[], notices: NotificationItem[]) {
+  function notifyDesktop(companyId: string, items: TurnItem[], notices: NotificationItem[], looked: Promise<void>) {
     const before = seenTurn.get(companyId) ?? null
     seenTurn.set(companyId, new Set(items.map(turnItemKey)))
     const ids = shownIds()
     const out = desktopNoticesOf(before, items, notices, ids)
-    for (const n of out) {
+    const tell = (n: DesktopNotice) => {
       try { deps.desktopNotify?.(n.title, n.body, { companyId, target: n.target }) } catch { /* no notification: the title bar still shows it */ }
-      if (!n.key.startsWith('turn:')) ids.add(n.key)
+    }
+    for (const n of out.filter(n => !n.key.startsWith('turn:'))) { tell(n); ids.add(n.key) }
+    const fromTurn = out.filter(n => n.key.startsWith('turn:'))
+    if (fromTurn.length > 0) {
+      const asked = stops
+      void looked.then(() => {
+        // Signed out since: not the next account's news. (Another company on screen since: still told — found while this one
+        // was, and never news again.)
+        if (asked !== stops) return
+        for (const n of fromTurn) if (typeof n.target !== 'object' || (deps.mayTell?.(companyId, n.target.recordId) ?? true)) tell(n)
+      })
     }
     if (out.some(n => !n.key.startsWith('turn:'))) {
       try { deps.shownNotices?.save([...ids].slice(-SHOWN_KEEP)) } catch { /* shown again after a restart at worst */ }
@@ -216,7 +231,8 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
       do {
         state.again = false
         const lookId = ++looksStarted
-        deps.onLook?.(companyId)
+        // A read that fails says nothing of a set: the turn's own notifications come as they always did.
+        const looked = Promise.resolve(deps.onLook?.(companyId)).catch(() => {})
         const untold = state.untold
         state.untold = false
         const [turn, notices] = await Promise.all([myTurn(companyId), call(companyId, 'GET', '/me/notifications')])
@@ -231,7 +247,7 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
             // Records off: nothing of a record — only the company's own notices (a restore), with the bell alone.
             const list = noticeListOf(notices.body?.data)
             if (!list || list.items.length === 0) { publish(NO_NOTICES); return }
-            if (companyId === current) notifyDesktop(companyId, [], list.items)
+            if (companyId === current) notifyDesktop(companyId, [], list.items, looked)
             publish({ available: true, bellOnly: true, myTurn: { total: 0, items: [] }, notices: list })
             return
           }
@@ -243,7 +259,7 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
         const items = (data?.records ?? []).map(r => turnItemOf(r, today)).filter((i): i is TurnItem => i !== null)
         const list = noticeListOf(notices.body?.data)
         if (!list) return
-        if (companyId === current) notifyDesktop(companyId, items, list.items)
+        if (companyId === current) notifyDesktop(companyId, items, list.items, looked)
         publish({
           available: list.available,
           myTurn: thisWeeksTurn(items, typeof data?.total === 'number' ? data.total : items.length),
@@ -338,6 +354,7 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
     /** Sign-out / quit: forget everything (another account must not see this one's). */
     stop(): void {
       current = null
+      stops++
       if (timer !== null) { stopEvery(timer); timer = null }
       known.clear()
       answeredBy.clear()
