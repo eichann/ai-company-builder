@@ -250,7 +250,7 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     if (aimed && !aimed.ok) { history.push({ do: action.do, outcome: 'refused', why: aimed.why }); continue }
     const logStep = browseLogStep(action, page, o.task.host, aimed)
     if (o.record.log.length < BROWSER_RUN_LIMITS.steps) o.record.log.push(logStep)
-    o.record.trail.step(logStep, parsed.reason)
+    o.record.trail.step(logStep, parsed.reason, action.do)
     // A write names the last action that could have made it: set before a press, typing, choice or back is done (a write
     // held during a wait, a read or a refused action names the press before it).
     if (mayWrite) {
