@@ -1843,6 +1843,7 @@ test.describe('an AI working in a site', () => {
   for (const [name, result, next, sees] of [
     ['in doubt', { outcome: 'unknown', headline: '分からない書き込みがあります。', unknown: ['申請'], done: [], confirm: { canNow: true, from: null } }, undefined, true],
     ['sent, not confirmed by reading again', { outcome: 'succeeded', headline: '送りました。', unknown: [], done: ['申請'], confirm: null }, undefined, true],
+    ['stopped with a question, which has its own button', { outcome: 'stopped', headline: '止まりました。', unknown: [], done: [], confirm: null }, { kind: 'question', question: 'どちらにしますか' }, false],
     ['stopped for a login, which has its own button', { outcome: 'stopped', headline: '止まりました。', unknown: [], done: [], confirm: null }, { kind: 'login' }, false],
   ] as const) test(`a write card that ended ${name}: ${sees ? '［見る］ opens the site' : 'no second button'}`, async ({ page }) => {
     await openPreview(page, 'chat-header', { turn: 'manual' })

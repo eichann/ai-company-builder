@@ -227,8 +227,8 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
           <List heading={W.notDoneList} items={result.notDone} tone="muted" />
           <List heading={W.unknownList} items={result.unknown} />
           <List heading={W.byHandList} items={result.byHand} />
-          {/* However it ended, the site's own screen is one press away (a stop for the login has its own button). */}
-          {seeHost && view.next?.kind !== 'login' && <div data-see-site className="mt-2 flex flex-wrap items-center gap-2"><OpenSiteWindow label={BROWSER_WORDS.see} open={() => openBrowserSite(companyId, seeHost)} /></div>}
+          {/* However it ended, the site's own screen is one press away (what a stop asks has its own button). */}
+          {seeHost && !view.next && <div data-see-site className="mt-2 flex flex-wrap items-center gap-2"><OpenSiteWindow label={BROWSER_WORDS.see} open={() => openBrowserSite(companyId, seeHost)} /></div>}
           {result.confirm && (
             <div className="mt-2">
               <p className="text-small text-text-muted">{W.confirmUnknown}</p>

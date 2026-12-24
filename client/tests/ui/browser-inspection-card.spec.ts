@@ -170,6 +170,9 @@ test('a stop without a question: its fixed words first, only the next step\'s bu
   card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })
   await expect(card.locator('[role="status"]')).toContainText('画面が先に進めませんでした')
   await expect(card.getByRole('button', { name: /そのまま進める|やめる|開いてログインする/ })).toHaveCount(0)
+  // Nothing to answer, but the site it stopped in is one press away.
+  await card.getByRole('button', { name: '見る', exact: true }).click()
+  expect(await calls(page)).toEqual(['openBrowserSite shop.example.test'])
   expectNoPageErrors(state)
 })
 
