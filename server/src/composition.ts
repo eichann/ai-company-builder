@@ -1054,6 +1054,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       }),
       make: (member, plugin, args) => inboxLane.operationsDoor.outboundMail(member, { pluginId: plugin.id, version: plugin.version, args }),
     },
+    // A PDF kept in the member's Drive and linked to a mail's case (called only after construction).
+    linked: { record: (member, recordId) => records.detailNow(member, recordId), pdf: googleDrive.pdfForMail },
     concerned,
     calendarGrantNow: (companyId, userId) => googleClient.callableNow(companyId, userId, GOOGLE_SCOPE.calendarEventsReadonly),
     mailReadNow: (companyId, userId) => googleClient.callableNow(companyId, userId, GOOGLE_SCOPE.gmailReadonly),
