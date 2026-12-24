@@ -11,6 +11,10 @@ test('show, check and send inside the consultation; each press carries this cons
   const card = page.getByRole('group', { name: 'やって見せてください：shop.example.test' })
   await expect(card).toContainText('試験用の区分がないので、見せる作業は本当に送られます')
   await expect(card).toContainText('管理者：このサイトを AI に変えてもらう許可')
+  await expect(card).toContainText('ログインの情報は記録しません')
+  await expect(card.getByText('ID とパスワードは、相談に書かず、サイトの窓に直接入れてください。')).toBeVisible()
+  await expect(card.getByRole('button', { name: '窓を開いて見せる' })).toBeInViewport({ ratio: 1 })
+  await card.screenshot({ path: test.info().outputPath('show-example.png') })
   // The admins were already asked by the AI: the member does not pass it on.
   await expect(card).toContainText('管理者にお願いしました。')
   // Only a read of the recording's state (seen) before any press.

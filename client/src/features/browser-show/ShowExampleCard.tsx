@@ -5,6 +5,7 @@ import { STATE_BOX } from '../../shared/ui/stateStyles'
 import { useWhenVisible } from '../../shared/hooks/useWhenVisible'
 import { Review } from '../settings/components/BrowserRecordingSection'
 import { showExample, type ShowExamplePort } from './api'
+import { BROWSER_SIGN_IN_PLACE } from '../../../shared/browser-operation'
 import type { BrowserRecordingEdit, BrowserRecordingResult, BrowserRecordingView } from '../../../shared/browser-recorder'
 import { SHOW_EXAMPLE_WORDS as W, type ShowExampleCall, type ShowExampleCardRef, type ShowExampleLine } from '../../../shared/browser-show/example-card'
 
@@ -63,6 +64,7 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
         {W.heading(card.host)}
       </div>
       <p className="mt-2 text-small text-text">{W.intro}</p>
+      <p className="mt-1 text-small text-text">{BROWSER_SIGN_IN_PLACE}</p>
       <p className={`mt-2 rounded-control border px-2 py-1.5 text-small ${card.test === 'none' ? STATE_BOX.warn : STATE_BOX.info}`}>
         {card.test === 'none' ? W.testNone : W.testYes}
       </p>

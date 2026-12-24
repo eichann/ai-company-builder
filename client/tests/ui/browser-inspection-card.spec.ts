@@ -198,6 +198,9 @@ test('a login stop of a run that wrote nothing: ［開いてログインする�
   const state = await openPreview(page, 'browser-inspection-card', q({ stop: 'resume' }))
   const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })
   await expect(card.getByText('ログインしたら ACB の画面に戻ってください。続きから再開します。')).toBeVisible()
+  await expect(card.getByText('ID とパスワードは、相談に書かず、サイトの窓に直接入れてください。')).toBeVisible()
+  await expect(card.getByRole('button', { name: '開いてログインする' })).toBeInViewport({ ratio: 1 })
+  await card.screenshot({ path: test.info().outputPath('login-ask.png') })
   await card.getByRole('button', { name: '開いてログインする' }).click()
   // The wait is kept in main before the window opens; nothing is sent until the member comes back.
   await expect.poll(() => calls(page)).toEqual([`decideBrowserStop bo_${'5d'.repeat(16)} login`, 'openBrowserSite shop.example.test'])
