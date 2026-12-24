@@ -126,9 +126,12 @@ test('the players hide with the document (an overlay of the app)', { skip }, () 
 })
 
 test('loading the players never takes the keyboard from the app', { skip }, t => {
-  // The window must hold the system's focus to measure this: on a developer's computer where another app
-  // took it back, say so rather than pass without measuring. On CI it must be measured.
-  if (!(result.keyboardBeforePress.windowFocused && result.keyboardAfterLoads.windowFocused) && !process.env.CI) { t.skip('the window did not keep the focus on this computer'); return }
+  // The window must hold the system's focus to measure this. GitHub's macOS runners give it: there it is always measured.
+  // On our own Mac (the self-hosted runner, or a developer's computer) another window may be in front before anything is
+  // pressed; then nothing can be measured, and the test says so rather than pass. Focus held before the loads and lost
+  // after them is never skipped: the loads may have taken it, which is what this guards.
+  const ownMac = !process.env.CI || process.env.RUNNER_ENVIRONMENT === 'self-hosted'
+  if (!result.keyboardBeforePress.windowFocused && ownMac) { t.skip('another window was in front on this computer before the press: the keyboard could not be measured'); return }
   assert.deepEqual(result.keyboardBeforePress, { app: true, player: false, doc: false, windowFocused: true })
   assert.deepEqual(result.keyboardAfterLoads, { app: true, player: false, windowFocused: true }, 'its pages loaded again while shown took nothing either')
 })
