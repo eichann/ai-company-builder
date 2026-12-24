@@ -2305,7 +2305,7 @@ test('a write the person sends from ACB: the start says it knows the press only 
   const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON })
   let view: BrowserWriteView | undefined
   for (let i = 0; i < 400 && !view?.press; i++) { view = viewOf(wiring); await new Promise(resolve => setTimeout(resolve, 5)) }
-  assert.deepEqual(view?.press, { seq: 3, line: view?.press?.line, verb: '申請する', items: [{ label: '名前', value: '冬のクーポン', byAi: false }] })
+  assert.deepEqual(view?.press, { seq: 3, line: '（/coupons）・すること：送る（作る・保存する）', verb: '申請する', items: [{ label: '名前', value: '冬のクーポン', byAi: false }] })
   assert.deepEqual(w.calls.filter(c => c.startsWith('frameStart')).map(c => c.includes('"press":1')), [false, true])
   assert.equal(w.calls.some(c => c.startsWith('framePermit')), false, 'no permit before the press')
   // Another registration's press (a card replaced meanwhile) is refused; the card's own is taken.
@@ -3117,6 +3117,7 @@ test('a draft run meets the long-text road: "<<値N>>" types the person\'s text 
   assert.deepEqual(t.w.typed, [value])
   // The draft's write promises no field (`body: []`): the field is asked by name on ［書いてよい］, nothing sent yet.
   assert.deepEqual(asked?.ask?.items, [CW.askField('title')])
+  assert.equal(asked?.ask?.line, '（/coupons）・すること：送る（作る・保存する）')
   assert.deepEqual(t.w.site.requests, [])
   t.wiring.allow(COMPANY, FRAME_RUN, true)
   await running

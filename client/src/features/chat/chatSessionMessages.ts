@@ -211,6 +211,11 @@ export function isAutomaticStartMessage(msg: UIMessage): boolean {
   return msg.role === 'user' && appSentOf(msg) && isAutomaticStartText(messageText(msg))
 }
 
+/** What the member wrote in the conversation themselves: never the app's words sent for them, nor its instructions. */
+export function memberWords(messages: readonly UIMessage[]): string[] {
+  return messages.filter(m => m.role === 'user' && !appSentOf(m) && !appInstructionOf(m)).map(messageText).filter(text => text !== '')
+}
+
 /** A new conversation's first message: the assistant's greeting (id '1'). */
 export function greetingMessages(text: string): UIMessage[] {
   return [{ id: '1', role: 'assistant' as const, parts: [{ type: 'text' as const, text }] }]

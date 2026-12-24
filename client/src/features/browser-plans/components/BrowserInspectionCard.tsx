@@ -6,7 +6,7 @@ import { BROWSER_CARD_CHECKED_BY_WORDS, BROWSER_CARD_MARK_WORDS, type BrowserCar
 import { BROWSER_INSPECTION_CARD_WORDS as W, type BrowserInspectionView } from '../../../../shared/browser-inspection'
 import type { BrowserInspectionReads } from '../api'
 import { useBrowserInspection } from '../hooks/useBrowserInspection'
-import { BrowserWriteCard } from './BrowserWriteCard'
+import { BrowserWriteCard, type CardWaitAround } from './BrowserWriteCard'
 import { OperatorTrail } from './OperatorTrail'
 import { StopAsk } from './StopAsk'
 import { FixDraftAsk } from './FixDraftAsk'
@@ -51,15 +51,17 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
  * checks' ✓ / ✗ / 「読み取れませんでした」 and the site's notes. Only the member sees these values (the AI gets the marks
  * only); main keeps them in memory, so after a restart the card says the result is gone. Nothing here can act on the site.
  */
-export const BrowserInspectionCard = memo(function BrowserInspectionCard({ companyId, planId, reads, say }: {
+export const BrowserInspectionCard = memo(function BrowserInspectionCard({ companyId, planId, reads, say, wait }: {
   companyId: string; planId: string; reads?: BrowserInspectionReads
   /** The conversation's send of the member's own message (a stopped card's answer buttons); absent: no such button. */
   say?: (text: string) => void
+  /** What the conversation knows while a write card waits for the member. */
+  wait?: CardWaitAround
 }) {
   // A write card (`wp_…`, generalization PR 5c) shares the chat's reference; it draws what was read with this body.
   // A write run's card (`bf_…`, step ⑤b) is a write card too.
   if (planId.startsWith('wp_') || planId.startsWith('bf_')) {
-    return <BrowserWriteCard companyId={companyId} cardId={planId} say={say} readCard={(v, o) => <InspectionBody view={v} headline={o.headline} />} />
+    return <BrowserWriteCard companyId={companyId} cardId={planId} say={say} wait={wait} readCard={(v, o) => <InspectionBody view={v} headline={o.headline} />} />
   }
   return <InspectionCardOf companyId={companyId} planId={planId} reads={reads} say={say} />
 })
