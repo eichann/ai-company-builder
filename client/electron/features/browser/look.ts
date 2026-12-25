@@ -36,6 +36,9 @@ const END: Record<BrowserLookWhy, BrowserRunEndReason> = {
   busy: 'refused', 'window-open': 'refused', 'not-allowed': 'refused', interrupted: 'context-changed', failed: 'operator-failed',
 }
 
+/** What is of this one page: another page of the site may still give an answer. */
+const HERE: Partial<Record<BrowserLookWhy, 'absent' | 'unread'>> = { 'not-found': 'absent', moved: 'unread', 'cannot-see': 'unread' }
+
 function serverWhy(answer: Exclude<BrowserLinesAnswer, { kind: 'ok' }>): BrowserLookWhy {
   if (answer.kind === 'no-answer') return 'failed'
   return answer.code === 'BROWSER_RUN_BUSY' ? 'busy' : answer.code === 'BROWSER_AI_STOPPED' ? 'interrupted' : 'not-allowed'
@@ -51,7 +54,7 @@ const pauseFor = (ms: number, signal: AbortSignal) => new Promise<void>(resolve 
 export function createBrowserLook(deps: BrowserLookDeps) {
   const now = deps.now ?? Date.now
   const pause = deps.pause ?? pauseFor
-  const notRead = (why: BrowserLookWhy): PageLooked<BrowserLookWhy> => ({ kind: 'not-read', why })
+  const notRead = (why: BrowserLookWhy): PageLooked<BrowserLookWhy> => ({ kind: 'not-read', why, ...(HERE[why] ? { here: HERE[why] } : {}) })
 
   /** The page once it holds the thing and stopped changing, or why it is not read. */
   async function drawn(page: LookPage, q: PageLook, signal: AbortSignal): Promise<BrowserPageWords | BrowserLookWhy> {

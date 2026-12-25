@@ -24,7 +24,7 @@ const CASES = {
 type Name = keyof typeof CASES
 const NAMES = Object.keys(CASES) as Name[]
 
-function typeOf(name: Name, numbered = true): TypeDefinition {
+function typeOf(name: Name, numbered = true, lists: readonly string[] = []): TypeDefinition {
   const c = CASES[name]
   const r = parseTypeFile(name, `---
 label: 見本
@@ -42,7 +42,7 @@ fields:
     on_create: refuse
     options: ${c.options}
     option_labels: ${c.names}
-    seen_on_site: { key: no, page: url, at: looked_at, action: looked, words: ${c.words}, state_heading: [${c.state}, 今の様子]${numbered ? ', key_heading: [番号]' : ''} }
+    seen_on_site: { key: no, page: url, at: looked_at, action: looked, words: ${c.words}, state_heading: [${c.state}, 今の様子]${numbered ? ', key_heading: [番号]' : ''}${lists.length > 0 ? `, lists: [${lists.map(l => `"${l}"`).join(', ')}]` : ''} }
 states: [open, closed]
 actions:
   looked: { label: サイトを見た, who: [anyone, ai], from: [open], args: { ${c.field}: choice, looked_at: datetime } }
@@ -65,14 +65,14 @@ function office() {
 }
 
 /** The record as the server keeps it (its version, its history), and a site that shows `page`. */
-function world(name: Name, places = office(), numbered = true) {
+function world(name: Name, places = office(), numbered = true, lists: readonly string[] = []) {
   const id = `r${places.histories.size + 1}`
-  const c = CASES[name], def = typeOf(name, numbered)
+  const c = CASES[name], def = typeOf(name, numbered, lists)
   const w = {
     def, c, clock: Date.parse('2026-12-25T02:40:00Z'), current: true, looks: [] as PageLook[], calls: [] as string[], open: 0,
     record: { id, type: name, state: 'open', version: 3, fields: { no: c.key, url: `https://${SITE}/items/${c.key}?tab=1` } as Record<string, unknown> },
     entries: [] as LedgerEntry[],
-    page: `番号 | ${c.key}\n${c.state} | ${c.shown}`, points: 2,
+    page: `番号 | ${c.key}\n${c.state} | ${c.shown}`, points: 2, pages: {} as Record<string, string | PageLooked>,
     duringLook: () => {}, afterRecord: () => {}, afterWrite: () => {}, onOpen: null as ((scope: string) => void) | null, pictures: ['data:image/png;base64,AA'] as string[] | null, lookAnswer: null as PageLooked | null, failWrite: null as string | null,
   }
   places.histories.set(id, w.entries)
@@ -113,7 +113,9 @@ function world(name: Name, places = office(), numbered = true) {
       w.looks.push(ask)
       w.duringLook()
       if (w.lookAnswer) return w.lookAnswer
-      const page = pointPage({ lines: w.page.split('\n').map(l => ({ row: l.startsWith('#'), places: l.replace(/^#/, '').split(' | ') })), truncated: false })
+      const shown = w.pages[ask.path] ?? w.page
+      if (typeof shown !== 'string') return shown
+      const page = pointPage({ lines: shown.split('\n').map(l => ({ row: l.startsWith('#'), places: l.replace(/^#/, '').split(' | ') })), truncated: false })
       return { kind: 'read', ...ask.read(JSON.stringify({ answers: [{ item: 1, line: w.points, words: page.lines[w.points - 1].text }] }), page)!, pictures: w.pictures }
     },
   })
@@ -513,7 +515,7 @@ function waits(name: Name, places = office(), no: string = CASES[name].key, url 
   page(people)
   return { ...it, page }
 }
-const reads = (name: string) => ({ is: 'read', now: [{ step: null, name }] })
+const reads = (name: string) => ({ is: 'read', now: [{ number: null, step: null, people: [name] }] })
 
 for (const name of NAMES) {
   test(`${name}: one press confirms the state and whose turn it is; the next one's turn is read with nobody there, and its end is still kept`, async () => {
@@ -580,4 +582,71 @@ test('the same page of another form of the site is another place', async () => {
   assert.equal((await next('request', first.places, 'R-2042', at(12, 2)).look(false)).kind, 'kept')
   const other = await next('request', first.places, 'R-2043', at(13, 3)).look(false)
   assert.ok(other.kind === 'unsure' && other.why === 'not-confirmed')
+})
+
+const ABSENT: PageLooked = { kind: 'not-read', why: 'not-found', here: 'absent' }
+const UNREAD: PageLooked = { kind: 'not-read', why: 'cannot-see', here: 'unread' }
+for (const name of NAMES) {
+  const c = CASES[name]
+  const [open, over] = [`https://${SITE}/list/open`, `https://${SITE}/list/over?sort=new`]
+  const row = (key: string) => `#番号 | 件名 | ${c.state}\n#${key} | 見本 | ${c.shown}`
+
+  test(`${name}: looked for in the type's lists in their order, then on its own page, and no further than where it is read`, async () => {
+    const { w, look, places } = world(name, office(), true, [open, over])
+    w.pages = { '/list/open': row(c.key), '/list/over?sort=new': row(c.key) }
+    const first = await look()
+    assert.ok(first.kind === 'to-confirm' && first.value === c.value)
+    assert.deepEqual(w.looks.map(l => l.path), ['/list/open'])
+    w.looks.length = 0
+    w.pages['/list/open'] = ABSENT
+    w.pages['/list/over?sort=new'] = ABSENT
+    assert.equal((await look()).kind, 'to-confirm', 'its own page comes last')
+    assert.deepEqual(w.looks.map(l => l.path), ['/list/open', '/list/over?sort=new', `/items/${c.key}?tab=1`])
+
+    // A record that has no page of its own is looked for in the lists alone.
+    const bare = world(name, places, true, [open, over])
+    bare.w.record.fields.url = null
+    bare.w.pages = { '/list/open': UNREAD, '/list/over?sort=new': row(c.key) }
+    assert.equal((await bare.look()).kind, 'to-confirm', 'one list that could not be read does not hide another')
+  })
+
+  test(`${name}: on none of the lists is never an end of it, and what is told is the page that could not be read`, async () => {
+    const { w, look } = world(name, office(), true, [open, over])
+    w.record.fields.url = null
+    w.pages = { '/list/open': ABSENT, '/list/over?sort=new': ABSENT }
+    assert.deepEqual(await look(), { kind: 'not-looked', why: 'not-found' })
+    for (const pages of [{ '/list/open': ABSENT, '/list/over?sort=new': UNREAD }, { '/list/open': UNREAD, '/list/over?sort=new': ABSENT }]) {
+      w.pages = pages
+      assert.deepEqual(await look(), { kind: 'not-looked', why: 'cannot-see' })
+    }
+    w.pages = { '/list/open': row(c.key).replace(c.shown, c.other), '/list/over?sort=new': ABSENT }
+    const unsure = await look()
+    assert.equal(unsure.kind, 'unsure')
+    assert.equal(state(w), undefined)
+    // What stops every page alike (signed out, the site's window is open) is told at once.
+    w.looks.length = 0
+    w.pages = { '/list/open': { kind: 'not-read', why: 'need-login' }, '/list/over?sort=new': row(c.key) }
+    assert.deepEqual([await look(), w.looks.length], [{ kind: 'not-looked', why: 'need-login' }, 1])
+  })
+
+  test(`${name}: one press serves the type's lists made alike, and no list made another way`, async () => {
+    const { w, look, confirmed } = world(name, office(), true, [open, over])
+    w.pages = { '/list/open': row(c.key), '/list/over?sort=new': row(c.key) }
+    assert.equal((await confirmed()).kind, 'kept')
+    w.pages['/list/open'] = ABSENT
+    assert.equal((await look(false)).kind, 'kept')
+    w.pages['/list/over?sort=new'] = row(c.key).replace('件名', '名前')
+    assert.equal((await look(false)).kind, 'unsure')
+    w.pages['/list/over?sort=new'] = ABSENT
+    w.page = row(c.key)
+    assert.equal((await look(false)).kind, 'unsure', 'its own page is another place')
+  })
+}
+
+test('a record whose page is of another site than its type\'s lists is not looked at anywhere', async () => {
+  const { w, look } = world('request', office(), true, [`https://${SITE}/list`])
+  for (const url of ['https://other.example.jp/items/1', `http://${SITE}/items/1`]) {
+    w.record.fields.url = url
+    assert.deepEqual([await look(), w.looks.length], [{ kind: 'not-looked', why: 'no-page' }, 0], url)
+  }
 })

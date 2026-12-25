@@ -103,7 +103,9 @@ test('another page, a login, a frame, a page that did not draw and a missing num
     ['cut short', { text: '申請番号\tR-7', truncated: true }, 'cannot-see'],
   ] as const) {
     const { run, calls, finished } = world(over)
-    assert.deepEqual(await run(), { kind: 'not-read', why }, what)
+    // What is of this page alone is said so: the thing may be read off another of the site's pages; a login no page has.
+    const here = { 'need-login': null, 'not-found': 'absent', moved: 'unread', 'cannot-see': 'unread' }[why]
+    assert.deepEqual(await run(), { kind: 'not-read', why, ...(here ? { here } : {}) }, what)
     assert.ok(!calls.includes('ai'), what)
     assert.equal(finished[0].outcome, 'stopped', what)
     if (!('opens' in over)) assert.equal(calls.at(-1), 'close', what)

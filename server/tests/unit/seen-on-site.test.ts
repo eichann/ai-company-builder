@@ -66,7 +66,6 @@ describe('what a site shows of a record (`seen_on_site`)', () => {
   })
 
   const MEANS = 'means: { waiting: waiting, done: done }'
-  const STEPS = 'steps: { state: [状態], words: { waiting: [承認待ち], done: [承認済み], returned: [差し戻し] }, together: any, order: up, all_wait: true }'
   const more = (extra: string) => SEEN.replace(/ \}$/, `, ${extra} }`)
   const turn = (t: string) => errors({ seen: more(`${MEANS}, turn: ${t}`) })
 
@@ -75,23 +74,29 @@ describe('what a site shows of a record (`seen_on_site`)', () => {
     for (const means of ['{}', '{ lost: done }', '{ waiting: later }', 'waiting']) expect(errors({ seen: more(`means: ${means}`) }), means).toContain('means')
   })
 
+  it('may name the lists of one site it stands in, in the order they are looked at', () => {
+    const lists = (l: string) => more(`lists: [${l}]`)
+    const [a, b] = ['"https://site.example/list/open"', '"https://site.example/list?of=over"']
+    expect(def({ seen: lists(`${a}, ${b}`) }).fields.state_there.seenOnSite?.lists).toEqual(['https://site.example/list/open', 'https://site.example/list?of=over'])
+    for (const bad of [
+      '', 'x', `${a}, ${a}`, `${a}, "https://other.example/list"`, '"http://site.example/list"', '"https://site.example:8443/list"', '"https://u:p@site.example/list"', '"https://site.example/#/list"',
+      Array.from({ length: 6 }, (_, i) => `"https://site.example/${i}"`).join(', '),
+    ]) expect(errors({ seen: lists(bad) }), bad).toContain('lists')
+    expect(errors({ seen: lists(a).replace(', key_heading: [申請番号]', '') })).toContain('key_heading（番号の列の見出し）')
+  })
+
   it('may say how to read whose turn it is, or that one person settles it', () => {
     const read = (t: string) => def({ seen: more(`${MEANS}, turn: ${t}`) }).fields.state_there.seenOnSite?.turn
     expect(read('{ only_one: true }')).toEqual({ onlyOne: true })
     expect(read('{ who: [担当], none: [なし], after: [申請日] }')).toEqual({ who: ['担当'], none: ['なし'], after: ['申請日'] })
-    // A table's own 状態 may be written as the whole's is.
-    expect(read(`{ who: [承認者], step: [段階], ${STEPS} }`)).toEqual({
-      who: ['承認者'], step: ['段階'], steps: { state: ['状態'], words: { waiting: ['承認待ち'], done: ['承認済み'], returned: ['差し戻し'] }, together: 'any', order: 'up', allWait: true },
-    })
+    expect(read('{ step: [いまの段階] }')).toEqual({ step: ['いまの段階'] })
+    expect(read('{ who: [担当], step: [段階] }')).toEqual({ who: ['担当'], step: ['段階'] })
   })
 
   it('refuses a way to read whose turn it is that could take one thing for another', () => {
     for (const [t, says] of [
-      ['yes', 'の形で'], ['{ only_one: false }', 'only_one'], ['{ only_one: true, who: [承認者] }', 'only_one'], ['{ step: [段階] }', 'who'], ['{ who: [承認者], turn: [x] }', '知らない項目「turn」'],
-      ['{ who: [状態] }', '同じ見出し'], ['{ who: [承認者], step: [承認者] }', '同じ見出し'], ['{ who: [申請番号] }', '同じ見出し'],
-      [`{ who: [承認者], none: [なし], ${STEPS} }`, 'none'], [`{ who: [承認者], ${STEPS.replace('[状態]', '[承認者]')} }`, 'steps.state'], [`{ who: [承認者], ${STEPS.replace('done: [承認済み], ', '')} }`, 'steps.words'],
-      [`{ who: [承認者], ${STEPS.replace('returned:', 'gone:')} }`, 'steps.words'], [`{ who: [承認者], ${STEPS.replace('差し戻し', '承認済み')} }`, '2度'],
-      [`{ who: [承認者], ${STEPS.replace('any', 'some')} }`, 'together'], [`{ who: [承認者], ${STEPS.replace('true', 'false')} }`, 'all_wait'], [`{ who: [承認者], ${STEPS.replace('up', 'left')} }`, 'steps.order'], ['{ who: [承認者], after: 申請日 }', 'who'], [`{ who: [承認者], ${STEPS.replace('steps: {', 'steps: { row: 2,')} }`, '知らない項目「row」'],
+      ['yes', 'の形で'], ['{ only_one: false }', 'only_one'], ['{ only_one: true, who: [承認者] }', 'only_one'], ['{ who: [承認者], turn: [x] }', '知らない項目「turn」'],
+      ['{ who: [状態] }', '同じ見出し'], ['{ who: [承認者], step: [承認者] }', '同じ見出し'], ['{ step: [申請番号] }', '同じ見出し'], ['{ who: [承認者], after: 申請日 }', 'who'], ['{ none: [なし] }', 'who'], ['{}', 'who'],
     ]) expect(turn(t), t).toContain(says)
   })
 
