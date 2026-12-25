@@ -10,7 +10,6 @@ import type Database from 'better-sqlite3'
 import { parseAiRunProcedure } from '../../../shared/core/ai-runs'
 import { ledgerOriginOf, type ExternalReceipt, type LedgerEntry, type LedgerVia } from '../../../shared/core/record-ledger'
 import { parseSkillUses } from '../../../shared/core/skill-uses'
-import type { ResolvedWhoSubject } from '../../../shared/core/who-subjects'
 import type {
   AudienceSubjectRef, DriveLinkMeta, RecordAccessRow, RecordAudience, RecordAudienceSubject, RecordCandidateFilter, RecordLinkRow, RecordMemberSet, RecordProblemRow, RecordRepoKey, RecordRepository,
   RecordRow, TypeAudience, RecordStateRow, RecordTypeRow,
