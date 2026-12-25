@@ -2636,15 +2636,15 @@ test('a Skill whose write shows every field (`show: all`): the start says 2, onl
 })
 
 test('a write the person sends from ACB: the start says it knows the press only after the refusal; the card shows the rows, only the card\'s press for its registration sends; the one-time value never leaves the wiring', async () => {
-  const PERSON_FRAME = { confirm: 'person', body: ['title'], show: {} }
+  const PERSON_FRAME = { confirm: 'person', body: ['title'], show: {}, money: ['title'] }
   const { w, wiring, tool } = workWorld({
-    promise: true, press: true, pressLost: 2, answers: [CLICK_SAVE, DONE_PLAIN],
+    promise: true, press: true, pressLost: 2, saveBody: '{"title":"23100","_token":"csrf-9"}', answers: [CLICK_SAVE, DONE_PLAIN],
     frameStart: body => ((body as { press?: number }).press === 1 ? { kind: 'ok', value: BOUND(PERSON_FRAME as never) } : { kind: 'refused', code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' }),
   })
-  const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON })
+  const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: [{ label: '名前', value: '23100' }] })
   let view: BrowserWriteView | undefined
   for (let i = 0; i < 400 && !view?.press; i++) { view = viewOf(wiring); await new Promise(resolve => setTimeout(resolve, 5)) }
-  assert.deepEqual(view?.press, { seq: 3, does: '送る（作る・保存する）', address: '/coupons', verb: '申請する', items: [{ label: '名前', value: '冬のクーポン', byAi: false }] })
+  assert.deepEqual(view?.press, { seq: 3, does: '送る（作る・保存する）', address: '/coupons', verb: '申請する', items: [{ label: '名前', value: '23,100 円', byAi: false, money: true, sent: '23100' }] })
   assert.deepEqual(w.calls.filter(c => c.startsWith('frameStart')).map(c => c.includes('"press":1')), [false, true])
   assert.equal(w.calls.some(c => c.startsWith('framePermit')), false, 'no permit before the press')
   // Another registration's press (a card replaced meanwhile) is refused; the card's own is taken.
@@ -2652,6 +2652,8 @@ test('a write the person sends from ACB: the start says it knows the press only 
   assert.equal(stale?.ok, false)
   const pressed = await wiring.press(COMPANY, FRAME_RUN, 3, true)
   assert.equal(pressed?.ok, true)
+  // The card after it writes the amount as the press did.
+  assert.deepEqual(viewOf(wiring)?.mine, [{ label: '名前', value: '23100', money: true }])
   const said = await words
   assert.equal(w.calls.filter(c => c === 'framePress 3 true').length, 3, 'two lost answers, then taken')
   assert.ok(w.calls.includes('framePermit press=true'))

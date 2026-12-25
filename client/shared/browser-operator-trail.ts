@@ -347,7 +347,7 @@ export const BROWSER_STOP_WORDS = {
   loginGone: 'ログインの待ちが終わりました。ログインしてから、相談でもう一度頼んでください。',
   /** Under the two buttons: what they do (fixed words; the question itself is above). */
   /** Only under a run that wrote nothing (`decide`): the answer starts the work over from the site's own state. */
-  sendsNote: '押すと、決まった言葉で相談に返事を送ります（問いの文は送りません）。この作業ではサイトにまだ何も書いていないので、続きは AI がサイトを読み直して最初から始めます。',
+  sendsNote: '押すと、相談に返事を送ります。続きは、AI がサイトを読み直して最初から始めます。',
   /** The answer could not be kept (the card is gone: the app restarted, or another window answered otherwise). */
   notKept: '返事を受け取れませんでした。相談で頼み直してください。',
   /** Under the question of a run that already wrote (`question`): no buttons. */
@@ -369,7 +369,7 @@ export const BROWSER_STOP_WORDS = {
  * Fixed words only — no card number, no tool word, nothing the page showed.
  */
 export const DRAFT_FIX_WORDS = {
-  line: '見本から作った手順の下書きで動かしたところ、ここで止まりました。手順を直すと、次はうまくいくかもしれません。',
+  line: '手順の下書きを直すと、次はうまくいくかもしれません。',
   press: 'AI に手順を直してもらう',
   asked: '相談で AI に頼みました。',
   askHere: 'この相談で、AI に「手順を直して、もう一度」と頼んでください。',
