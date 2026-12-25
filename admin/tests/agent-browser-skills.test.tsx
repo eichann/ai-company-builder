@@ -236,4 +236,21 @@ describe('会社で使えるようにしてほしい手順', () => {
     await user.click(within(await row('order-close')).getByRole('button', { name: '1件ずつに戻す' }))
     await waitFor(() => expect(marks()[1]).toEqual({ skill: '.claude/skills/order-close', declarationHash: HASH, write: 3, undoWords: null }))
   })
+
+  it('its text edited since the approval: the mark in force is still shown and taken off here; after 取り消し nothing is', async () => {
+    const mark = { undoWords: '返却の一覧の［取り下げる］', byName: '山田 花子', at: '2026-11-25T01:00:00.000Z' }
+    const edited: BrowserSkillView = { ...approved, status: 'text_changed', sends: [{ write: 2, line: '/api/loans に送る：1回まで', mark }] }
+    const calls = stubApi(ownerCapabilities, {
+      [`GET ${base}/browser-skill-approvals`]: { body: ok({ items: [
+        edited,
+        { ...edited, name: 'asked-each-run', path: '.claude/skills/asked-each-run', approval: { ...approved.approval!, mode: 'per_run' } },
+        { ...edited, name: 'taken-back', path: '.claude/skills/taken-back', status: 'revoked', approval: null },
+      ] }) },
+      [`POST ${base}/browser-skill-approvals/marks`]: { body: ok(edited) },
+    })
+    renderInCompany(<BrowserSkillsPage />)
+    for (const name of ['asked-each-run', 'taken-back']) expect((await row(name)).querySelector('[data-send-marks]'), name).toBeNull()
+    await userEvent.click(within(await row('order-close')).getByRole('button', { name: '1件ずつに戻す' }))
+    await waitFor(() => expect(calls.find((c) => c.url.endsWith('/marks'))?.body).toEqual({ skill: '.claude/skills/order-close', declarationHash: HASH, write: 2, undoWords: null }))
+  })
 })
