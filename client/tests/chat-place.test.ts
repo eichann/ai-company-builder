@@ -157,12 +157,12 @@ test('every place that starts an agent for a turn is known: the chat turn behind
     'features/chat/server-config.ts runSecondOpinion(': 'the same second opinion: a new empty temp folder',
     'features/chat/narrowed-turn.ts .createChatModel(': 'narrows the requests of a connection chatTurn made; starts nothing of its own',
     'features/chat-history/wire.ts writeAgentHandoff(': 'the hand-off memo writer: <userData>/handoff-worker, never a folder the page names',
-    'main.ts browserOperatorOf(': '「ブラウザ操作」\'s operator: its own browser window, no company folder',
+    'main.ts browserOperatorOf(': '「ブラウザ操作」\'s operator: its own browser window, no company folder (a plan, a reading, a write task, the entrusted reminders\' look)',
   }
   // How many of each: another start of the same kind in the same file fails too. The registry's one-shot texts (commit
   // messages, voice, writing style, とまり's memo) reach `runOneShotText` through ports main.ts hands them, in a neutral
   // folder of the app's (agents/registry.ts): no call site here names a folder.
-  const COUNT: Record<string, number> = { 'main.ts browserOperatorOf(': 3, 'features/chat/narrowed-turn.ts .createChatModel(': 3 }
+  const COUNT: Record<string, number> = { 'main.ts browserOperatorOf(': 4, 'features/chat/narrowed-turn.ts .createChatModel(': 3 }
   const START = /\b(createAgentConnection|runOneShotText|writeAgentHandoff|runWebReader|runSecondOpinion|browserOperatorOf|recoverSessionModel)\(|(\.createChatModel)\(/g
   const found: Record<string, number> = {}
   for (const file of files) {
