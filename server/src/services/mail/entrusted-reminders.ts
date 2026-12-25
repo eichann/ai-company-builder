@@ -145,7 +145,8 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
   function closeRound(companyId: string, r: EntrustedReminderRow, t: ReminderRoundRow): void {
     const sends = repo(companyId).sends(r.id).filter(x => x.round === t.round)
     const failed = sends.find(x => x.state === 'not_sent')
-    const why = t.reason ?? (failed ? failed.reason ?? '' : sends.length > 0 ? null : r.subject === null ? 'no_subject' : 'not_looked')
+    // One that failed is not hidden by another whose turn is only a little later.
+    const why = (failed && t.reason !== null && REMINDER_CALM_HOLDS.has(t.reason) ? null : t.reason) ?? (failed ? failed.reason ?? '' : sends.length > 0 ? null : r.subject === null ? 'no_subject' : 'not_looked')
     if (!repo(companyId).roundOver(r.id, t.round, why, deps.clock.now()) || r.endedAt !== null) return
     const last = repo(companyId).rounds(r.id).every(x => x.state === 'over')
     const missed = missedOf(why, sends)
@@ -513,16 +514,17 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     },
 
     /**
-     * Someone wrote to the member, from the place `destination` (the sender's own terms, as in `ReminderSender`): nothing more goes to them of what reached them already. What they wrote is not read, so a
-     * message about something else does it too; the member is told and may entrust it again.
+     * Someone (`from`, in the sender's own terms, as `ReminderSender.destination`) wrote in a conversation a reminder went into:
+     * nothing more goes to them of what reached them already. Told by the conversation, never by whom the message was for, which
+     * the service does not always say. What they wrote is not read, so a message about something else does it too; the member is told
+     * and may entrust it again. Not for a member who took back that ACB hears of it.
      */
-    heard(companyId: string, userId: string, destination: string): void {
+    heard(companyId: string, conversation: string, from: string): void {
       deps.transactions.run(() => {
-        for (const r of repo(companyId).liveOf(userId)) {
-          const sends = repo(companyId).sends(r.id)
-          for (const { member } of reminderContentOf(r.content)?.people.filter(p => p.destination === destination) ?? []) {
-            if (sends.some(t => t.to === member)) quiet(companyId, r, member, 'replied')
-          }
+        for (const r of repo(companyId).sentInto(conversation)) {
+          const hears = deps.hears(companyId, r.userId)
+          if (hears === 'no' || hears === 'off') continue
+          for (const p of reminderContentOf(r.content)?.people ?? []) if (p.destination === from) quiet(companyId, r, p.member, 'replied')
         }
       })
     },

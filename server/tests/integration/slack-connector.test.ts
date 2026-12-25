@@ -55,7 +55,7 @@ let oauth: MemberOAuth
 let client: SlackClient
 let connector: SlackConnector
 let signals: SlackSignal[]
-let wrote: Array<{ companyId: string; userId: string; senderSlackUserId: string }>
+let wrote: Array<{ companyId: string; channelId: string; senderSlackUserId: string }>
 let operatorStop: boolean
 let warnings: string[]
 /** `<company>/<user>` whose own 受信を読む is off. */
@@ -457,16 +457,16 @@ describe('the event receiver: Slack\'s signature', () => {
     }])
   })
 
-  it('受信を読む off: a direct message says only who wrote to whom, to onWrote alone; a channel, the reading not allowed or the member\'s own message says nothing', async () => {
+  it('a direct message says which conversation and who wrote, to onWrote alone, whichever side Slack lists and 受信を読む off; a channel says nothing', async () => {
     readingOff.add('c1/u1')
+    const wroteInD0 = { companyId: 'c1', channelId: 'D0ONE', senderSlackUserId: 'U0TWO' }
     await postEvent('c1', message('T0DIV', { channel_type: 'im', channel: 'D0ONE', text: 'secret plans for Q4' }))
-    expect(wrote).toEqual([{ companyId: 'c1', userId: 'u1', senderSlackUserId: 'U0TWO' }])
+    // Slack lists one of those who allowed ACB: here the writer's own side, and once more sent from ACB itself.
+    await postEvent('c1', { ...message('T0DIV', { channel_type: 'im', channel: 'D0ONE', bot_id: 'B0ACB' }), authorizations: [{ user_id: 'U0TWO', team_id: 'T0DIV', is_bot: false }] })
+    expect(wrote).toEqual([wroteInD0, wroteInD0])
     await postEvent('c1', message('T0DIV', { text: '<@U0ONE> hello' }))
-    await postEvent('c1', message('T0DIV', { channel_type: 'im', channel: 'D0ONE', user: 'U0ONE' }))
-    await postEvent('c1', message('T0DIV', { channel_type: 'im', channel: 'D0ONE', bot_id: 'B0X' }))
-    expect((await connector.setFeature({ companyId: 'c1', userId: 'u1', role: 'member' }, { feature: 'read', on: false })).ok).toBe(true)
-    await postEvent('c1', message('T0DIV', { channel_type: 'im', channel: 'D0ONE' }))
-    expect([wrote.length, signals]).toEqual([1, []])
+    await postEvent('c1', message('T0DIV', { channel_type: 'im', channel: 'D0ONE', subtype: 'message_changed' }))
+    expect([wrote.length, signals]).toEqual([2, []])
   })
 
   it('refuses no signature, a wrong secret, an old timestamp, a changed body and an unknown company — all the same 401', async () => {

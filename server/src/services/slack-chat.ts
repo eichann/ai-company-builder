@@ -392,7 +392,7 @@ export function createSlackChat(deps: SlackChatDeps): ChatReader & ChatSender {
     },
 
     async reply(companyId, userId, approved, options): Promise<ChatSendResult> {
-      const opened = openChatReplyToSend(approved, companyId)
+      const opened = openChatReplyToSend(approved, companyId, userId)
       const { text } = opened
       if (opened.ref === undefined ? !USER_RE.test(opened.person) : !isSlackThreadRef(opened.ref)) return { ok: false, kind: 'not-sent', reason: 'bad-thread' }
       const allowed = featureState(companyId, userId, 'reply')

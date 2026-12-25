@@ -83,10 +83,10 @@ describe('承認した中身', () => {
     expect(chatReplyToSend(r.approved)).toEqual({ ok: false, reason: 'not-a-reply' })
     const reply = chatReplyToSend(rc.approved)
     if (!reply.ok) throw new Error('reply')
-    const openedReply = openChatReplyToSend(reply.reply, 'c1')
+    const openedReply = openChatReplyToSend(reply.reply, 'c1', 'u-sato')
     expect(openedReply).toEqual({ companyId: 'c1', ref: { channelId: 'C1', threadTs: '1.000100' }, text: '承知しました' })
     expect(Object.isFrozen(openedReply.ref)).toBe(true)
-    expect(() => openChatReplyToSend(reply.reply, 'c2')).toThrow()
+    expect(() => openChatReplyToSend(reply.reply, 'c2', 'u-sato')).toThrow()
     // A first message names one person instead of a thread; without one it is nothing the chat can post.
     const start = fixed.fix('c1', 'outbound_message', 'm3', JSON.stringify({ kind: 'chat_start', from: 'sato@div.example', to: { person: 'U1', email: 'tanaka@div.example', name: null }, body: 'お願いします' }))!
     const rs = approveShown(fixed, 'c1', 'outbound_message', 'm3', start.hash)
@@ -94,7 +94,7 @@ describe('承認した中身', () => {
     expect(build(rs.approved)).toEqual({ ok: false, reason: 'not-a-mail' })
     const first = chatReplyToSend(rs.approved)
     if (!first.ok) throw new Error('start')
-    expect(openChatReplyToSend(first.reply, 'c1')).toEqual({ companyId: 'c1', person: 'U1', text: 'お願いします' })
+    expect(openChatReplyToSend(first.reply, 'c1', 'u-sato')).toEqual({ companyId: 'c1', person: 'U1', text: 'お願いします' })
   })
 
   it('送る直前の再確認：新しい版ができた・本文が消えたら、もう承認したものではない', () => {

@@ -86,11 +86,12 @@ export interface SlackEventsDeps {
   /** Where signals go (B2's 来た連絡). Must return quickly: Slack waits at most 3 s. */
   onSignal(signal: SlackSignal): void
   /**
-   * Somebody sent this member a direct message: who, and nothing else of it (no text, no place, no time). Said also to a
-   * member who keeps 受信を読む off, whose permission to read stands: whoever listens may use it for what that member
-   * themselves asked to be stopped by an answer, and keeps nothing of it.
+   * Somebody wrote in a one-to-one conversation: which one and who, and nothing else of it (no text, no time). For whom is not
+   * said, because it is not known: Slack sends an event once and lists one of those who allowed ACB, at times the writer's own
+   * side (https://docs.slack.dev/apis/events-api/). Whoever listens knows the conversations it wrote into itself, uses it
+   * only to stop what an answer there is to stop, for a member whose permission to read stands, and keeps nothing.
    */
-  onWrote?(wrote: { companyId: string; userId: string; senderSlackUserId: string }): void
+  onWrote?(wrote: { companyId: string; channelId: string; senderSlackUserId: string }): void
   /** The sender's name (slack-names.ts); absent: no names. */
   names?: Pick<SlackNames, 'nameOf'>
   /** Warnings (reason codes and ids only); default console. */
@@ -109,7 +110,7 @@ export function createSlackEvents(deps: SlackEventsDeps) {
   const log = deps.log ?? safeLog
 
   /** The member a Slack user is, in this company: only through an active grant that reads. */
-  function readerOf(companyId: string, slackUserId: string): string | null {
+  function memberOf(companyId: string, slackUserId: string): string | null {
     if (!SLACK_USER_RE.test(slackUserId)) return null
     const email = deps.slackData.forCompany(companyId).emailOfSlackUser(slackUserId)
     if (!email) return null
@@ -117,28 +118,17 @@ export function createSlackEvents(deps: SlackEventsDeps) {
       .find(g => g.status === 'active' && g.accountEmail === email)
     if (!grant) return null
     if (!slackFeaturesOf(grant.scopes).includes('read') || grant.featuresOff.includes('read')) return null
+    if (!deps.readsIncoming(companyId, grant.userId)) return null
     return deps.isMember(companyId, grant.userId) ? grant.userId : null
   }
-  /** …whose messages ACB takes in. */
-  function memberOf(companyId: string, slackUserId: string): string | null {
-    const userId = readerOf(companyId, slackUserId)
-    return userId !== null && deps.readsIncoming(companyId, userId) ? userId : null
-  }
-  /** Whom a message was delivered for (the members whose user grant subscribed). */
-  const authorizedOf = (envelope: Record<string, unknown>, teamId: string): string[] =>
-    (Array.isArray(envelope.authorizations) ? envelope.authorizations : [])
-      .filter(isObj).filter(a => a.is_bot !== true && a.team_id === teamId).map(a => str(a.user_id)).filter((u): u is string => !!u)
 
-  /** Who sent whom a direct message, told to `onWrote` alone. */
-  function tellWrote(companyId: string, teamId: string, envelope: Record<string, unknown>): void {
+  /** Told to `onWrote` alone. One sent through an app (`bot_id`) counts: the member may answer from ACB. */
+  function tellWrote(companyId: string, envelope: Record<string, unknown>): void {
     const event = isObj(envelope.event) ? envelope.event : null
-    if (!deps.onWrote || event?.type !== 'message' || event.channel_type !== 'im' || event.bot_id !== undefined || !NEW_MESSAGE_SUBTYPES.has(event.subtype as string | undefined)) return
-    const sender = str(event.user)
-    if (!sender) return
-    for (const u of new Set(authorizedOf(envelope, teamId))) {
-      const userId = u === sender ? null : readerOf(companyId, u)
-      if (userId) deps.onWrote({ companyId, userId, senderSlackUserId: sender })
-    }
+    if (!deps.onWrote || event?.type !== 'message' || event.channel_type !== 'im' || !NEW_MESSAGE_SUBTYPES.has(event.subtype as string | undefined)) return
+    const senderSlackUserId = str(event.user)
+    const channelId = str(event.channel)
+    if (senderSlackUserId && channelId) deps.onWrote({ companyId, channelId, senderSlackUserId })
   }
 
   function signalsOf(companyId: string, teamId: string, envelope: Record<string, unknown>): Array<Omit<SlackSignal, 'senderName'>> {
@@ -154,7 +144,8 @@ export function createSlackEvents(deps: SlackEventsDeps) {
     const base = { companyId, channelId, ts, threadTs: str(event.thread_ts), senderSlackUserId: sender, external }
 
     // Who the event was delivered for (the members whose user grant subscribed): DMs.
-    const authorized = authorizedOf(envelope, teamId)
+    const authorized = (Array.isArray(envelope.authorizations) ? envelope.authorizations : [])
+      .filter(isObj).filter(a => a.is_bot !== true && a.team_id === teamId).map(a => str(a.user_id)).filter((u): u is string => !!u)
     const mentioned = [...text.matchAll(/<@([UW][A-Z0-9]{2,32})(\|[^>]*)?>/g)].map(m => m[1])
     const isDm = event.channel_type === 'im'
 
@@ -236,7 +227,7 @@ export function createSlackEvents(deps: SlackEventsDeps) {
       store.pruneSeen(new Date(deps.clock.nowMs() - SEEN_KEEP_MS).toISOString())
 
       try {
-        tellWrote(companyId, app.teamId, envelope)
+        tellWrote(companyId, envelope)
       } catch {
         log.warn('slack', 'who wrote could not be handed on', { company: logId(companyId) })
       }
