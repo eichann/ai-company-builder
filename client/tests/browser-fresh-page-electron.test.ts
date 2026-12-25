@@ -260,8 +260,9 @@ test('while the AI has the window, a connection kept open is refused to the page
   const opened = (who: string) => ({ open: all(who).map(n => `${n} by socket`), refused: [] })
   assert.equal(entered, true)
   assert.deepEqual(person, opened('person'))
-  // Tried and refused, each of them: not merely never made.
-  assert.deepEqual(ai, { open: [], refused: all('ai') })
-  assert.deepEqual(changed, { open: [], refused: all('changed') }, 'the site\'s setting read again meanwhile')
+  // Tried and refused, each of them, not merely never made; a service worker is not even started for the AI.
+  const refusedAll = (who: string) => ({ open: [], refused: [`${who} page`, `${who} service, not started`, `${who} shared`] })
+  assert.deepEqual(ai, refusedAll('ai'))
+  assert.deepEqual(changed, refusedAll('changed'), 'the site\'s setting read again meanwhile')
   assert.deepEqual(again, opened('again'))
 })

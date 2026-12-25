@@ -64,7 +64,7 @@ window.form = (name, to) => { const f = document.createElement('form'); f.method
 window.refused = []
 window.pageSocket = name => { const w = new WebSocket('wss://op.test/s'); w.onopen = () => w.send(name); w.onerror = () => refused.push(name) }
 window.sharedSocket = name => { const s = new SharedWorker('/p/shared.js'); s.port.onmessage = e => refused.push(e.data); s.port.postMessage(name) }
-window.serviceSocket = async name => { navigator.serviceWorker.onmessage = e => refused.push(e.data); await navigator.serviceWorker.register('/w/worker.js'); (await navigator.serviceWorker.ready).active.postMessage({ socket: name }) }
+window.serviceSocket = async name => { navigator.serviceWorker.onmessage = e => refused.push(e.data); if (!await navigator.serviceWorker.register('/w/worker.js').then(() => true, () => false)) { refused.push(name + ', not started'); return } (await navigator.serviceWorker.ready).active.postMessage({ socket: name }) }
 window.emptyLink = () => { const a = document.createElement('a'); a.href = '#'; document.body.append(a); a.click() }
 </script>`
 /** A page of the site's with a service worker (under /w/) that answers for its pages, and what the site keeps in the browser. */
