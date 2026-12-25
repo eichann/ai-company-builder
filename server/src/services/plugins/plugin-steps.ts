@@ -685,7 +685,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
       // The meeting an `opens_on` run is for has its まとまり now (chosen while it ran): it may still close its own record, and nothing else.
       const stands = !inst.step.opensOn || run.subject?.kind !== 'record'
         || openingStands(companyId, inst.step, parseFields(companyData.forCompany(companyId).records.states([run.subject.id])[0]?.fields))
-      const ceiling = (s: PluginStep): PluginStep => !stands ? { ...s, tools: s.tools.filter(t => t === 'records'), connectorRoles: [], creates: [], computes: [] }
+      const ceiling = (s: PluginStep): PluginStep => !stands ? { ...s, tools: s.tools.filter(t => t === 'records'), connectorRoles: [], creates: [], computes: [], ...(s.actions ? { actions: s.actions.filter(x => x.startsWith(`${s.for?.type}.`)) } : {}) }
         : s.start === 'person' || inst.step.start === 'person' ? automaticStepCeiling(s) : s
       const pin = parseAiRunProcedure(run.procedure)?.pin
       if (!pin || pin.source !== 'plugin' || pin.version === inst.version) return ceiling(inst.step)

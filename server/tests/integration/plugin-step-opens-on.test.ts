@@ -46,7 +46,7 @@ steps:
     start: ai_turn
     procedure: { default: steps/look.md }
     tools: [records, approvals]
-    actions: [${type}.finish]
+    actions: [${type}.finish, task.set_due]
     creates: [task]
 ${opens === '' ? '' : `    ${opens}\n`}`
 const typeFile = (label: string, extra = 'audience: [{ field: assignee }]') => `---
@@ -218,7 +218,7 @@ describe('a まとまり chosen after the step was opened: only one of the two g
     const run = await claim(one.id)
     expect(run.ok, JSON.stringify(run)).toBe(true)
     const step = async () => services.pluginSteps.stepOfRun(CO, handle.aiRuns.byId(run.value.run.id))
-    expect(await step()).toMatchObject({ tools: ['records', 'approvals'], creates: ['task'] })
+    expect(await step()).toMatchObject({ tools: ['records', 'approvals'], creates: ['task'], actions: ['applicant_look.finish', 'task.set_due'] })
     // What it asks is asked by nobody yet (approvals.ts: its person's alone until they press it) — by its token or its conversation; a consultation's is theirs.
     for (const runId of [run.value.run.id, null]) expect(services.pluginSteps.nobodyAsked(member, ai(member, runId))).toBe('opened')
     expect(services.pluginSteps.nobodyAsked(member, { kind: 'ai', conversationId: 'conv-oo-talk' })).toBe(false)
