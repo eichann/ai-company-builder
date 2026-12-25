@@ -12,12 +12,12 @@ window.where = (() => {
   /** 出し直す時に「前の番号」へ残す文。番号は、いつも出した日と一緒に。 */
   const numbersBefore = f => [f.numbers_before, `${f.number}（${date(f.applied_on)} に出した物）`].filter(Boolean).join('、')
 
-  /** 次にすることを1つだけ。wait: だれかの返事を待っている。 */
+  /** 次にすることを1つだけ。reason: 差し戻しの理由（直し終えて出すまで）。wait: だれかの返事を待っている。 */
   function next(r, { me, nameOf, sending }) {
     const f = r.fields
     const site = siteOf(f)
     const who = f.assignee === me ? 'あなた' : nameOf(f.assignee) ? `${nameOf(f.assignee)}さん` : '担当'
-    const does = (what, detail = '') => ({ what: `${who}が、${what}`, detail, wait: false })
+    const does = (what, detail = '') => ({ what: `${who}が、${what}`, reason: cameBack(r) ? `理由: ${f.return_reason}` : '', detail, wait: false })
     if (r.state === 'preparing') {
       if (missing(r).length) return does('申請の中身を書く', `まだ書いていない所: ${missing(r).join('、')}`)
       return cameBack(r) ? does(`中身を直して、${site}に出し直す`) : does(`${site}に出す`)
@@ -44,7 +44,7 @@ window.where = (() => {
     const before = r.state === 'returned' ? numbersBefore(f) : f.numbers_before
     const sent = now > 1
     return [
-      { label: back ? '差し戻しを直す' : '中身を用意する', date: back ? '' : f.prepared_on, notes: back ? [`差し戻されました（${time(f.seen_at)} に見た時）`, `理由: ${f.return_reason}`] : [] },
+      { label: back ? '差し戻しを直す' : '中身を用意する', date: back ? '' : f.prepared_on, notes: back ? [`差し戻されました（${time(f.seen_at)} に見た時）`] : [] },
       { label: `${siteOf(f)}に出す`, date: sent ? f.applied_on : '', notes: [sent ? `番号 ${f.number}${nameOf(f.applicant) ? `（${nameOf(f.applicant)}さんが出しました）` : ''}` : '', before ? `前に出した番号: ${before}` : ''] },
       { label: '承認を待つ', date: '', notes: [] },
       { label: '承認', date: now === 4 ? f.seen_at : '', notes: [] },

@@ -72,7 +72,7 @@ const NEXT = {
       const said = await askFor(`${r.title}を、自分でサイトに出しましたか？`, '出した', [NUMBER, APPLIED_ON], { applied_on: today() })
       if (said) await act(r, 'sent_myself', { ...said, ...seenNow(), applicant: now.me })
     }),
-    withdraw(r, '出すのをやめる'),
+    more(r, withdraw(r, '出すのをやめる')),
   ],
   confirming: r => (sending.has(r.id) ? [button('AIへの相談を開く', () => openTalk(r), true)] : [
     button('届いていた', async () => {
@@ -81,9 +81,11 @@ const NEXT = {
     }, true),
     button('届いていなかった', () => notArrived(r)),
   ]),
-  applied: r => [...window.found(r, { button, act, askFor, seenNow }), fixNumber(r), withdraw(r, '取り下げた')],
-  returned: r => [button('直して出し直す', () => act(r, 'fix_again', { numbers_before: window.where.numbersBefore(r.fields) }), true), fixNumber(r), withdraw(r, '取り下げた')],
+  applied: r => [...window.found(r, { button, act, askFor, seenNow }), more(r, fixNumber(r), withdraw(r, '取り下げた'))],
+  returned: r => [button('直して出し直す', () => act(r, 'fix_again', { numbers_before: window.where.numbersBefore(r.fields) }), true), more(r, fixNumber(r), withdraw(r, '取り下げた'))],
 }
+/** たまにしか押さない物は、ふだんの物と並べない。 */
+const more = (r, ...buttons) => el('details', { key: `more ${r.id} ${r.state}`, class: 'more' }, el('summary', {}, 'ほか'), el('div', { class: 'acb-row' }, buttons))
 const withdraw = (r, label) => button(label, async () => {
   const words = r.state === 'preparing' ? 'この申請は終わりになり、あとから戻せません。' : 'サイトで取り下げた後に押してください。ここで押しても、サイトの申請は取り下げられません。'
   if (await ask({ title: `${r.title}: ${label}`, yes: label, danger: true }, words)) await act(r, 'withdraw')
@@ -95,10 +97,10 @@ const fixNumber = r => button('番号を直す', async () => {
 
 /** 申請の中身。準備中の担当は、見えている値を押してその場で直せる。 */
 const words = (f, v) => (v == null || v === '' ? '未記入' : f.kind === 'money' ? window.acbUi.money(v) : f.kind === 'date' ? window.acbUi.date(v) : String(v))
-const content = (r, f, editable) => el('div', { key: f.key }, el('span', { class: 'acb-muted' }, `${f.label}: `), editable ? edit({
+const content = (r, f, editable) => el('div', { key: f.key, class: 'content' }, el('span', { class: 'acb-muted' }, `${f.label}: `), editable ? edit({
   id: `${r.id} ${f.key}`, label: `${r.title}の${f.label}`, kind: f.kind, value: r.fields[f.key], empty: '未記入', required: true,
   save: async next => { try { await act(r, 'set_contents', { [f.key]: next }); show() } catch (error) { return error.message } },
-}) : words(f, r.fields[f.key]))
+}) : el('span', { class: 'content-words' }, words(f, r.fields[f.key])))
 
 const ctx = r => ({ me: now.me, nameOf: id => now.names[id], sending: sending.has(r.id) })
 const go = id => { now.shown = id; now.problem = ''; show() }
@@ -112,14 +114,14 @@ function one(r) {
     el('h1', { class: 'acb-title' }, r.title),
     problem(),
     el('section', { class: 'next', 'data-wait': next.wait, 'aria-label': '次にすること' },
-      el('p', { class: 'next-what' }, next.what), next.detail ? el('p', {}, next.detail) : null,
+      el('p', { class: 'next-what' }, next.what), next.reason ? el('p', { class: 'next-reason' }, next.reason) : null, next.detail ? el('p', {}, next.detail) : null,
       DONE.includes(r.state) ? null : el('div', { class: 'acb-row' },
         mine ? NEXT[r.state](r) : now.desk ? button('引き継ぐ', () => act(r, 'take_over', { assignee: now.me }), true) : el('span', { class: 'acb-muted' }, '進めるのは担当です。'))),
     el('ol', { class: 'steps', 'aria-label': '段の並び' }, window.where.steps(r, id => now.names[id]).map((s, i) => el('li', { 'data-at': s.at, 'aria-current': s.at === 'now' ? 'step' : null },
       el('b', {}, s.at === 'done' ? '✓' : String(i + 1)),
       el('span', { class: 'step-label' }, s.label, s.date ? el('span', { class: 'acb-muted' }, `　${s.date}`) : null, s.at === 'now' ? el('span', { class: 'acb-muted' }, '　今ここ') : null),
       s.notes.map(n => el('p', {}, n))))),
-    el('section', { class: 'acb-card' }, el('strong', {}, '申請の中身'), contents.map(f => content(r, f, mine && r.state === 'preparing'))),
+    el('section', { class: 'acb-card contents' }, el('strong', {}, '申請の中身'), contents.map(f => content(r, f, mine && r.state === 'preparing'))),
   ]
 }
 
@@ -144,7 +146,7 @@ function all() {
 }
 const problem = () => (now.problem ? el('p', { class: 'acb-error', role: 'alert' }, now.problem) : null)
 
-const newOne = () => el('div', { key: `new ${now.newKey}`, class: 'acb-row' }, el('input', { id: 'new-title', 'aria-label': title, placeholder: title }), button('用意する', async () => {
+const newOne = () => el('div', { key: `new ${now.newKey}`, class: 'acb-row' }, el('input', { id: 'new-title', class: 'field', 'aria-label': title, placeholder: title }), button('用意する', async () => {
   const name = document.getElementById('new-title').value.trim()
   if (!name) throw new Error(`${title}を書いてください`)
   const { record } = await call('records.create', { type, title: name, requestId: `new-${crypto.randomUUID()}`, fields: { assignee: now.me, prepared_on: today(), sent_to: sentTo } })
