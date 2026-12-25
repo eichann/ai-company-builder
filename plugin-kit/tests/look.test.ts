@@ -189,7 +189,7 @@ test('写真を撮るだけで時間を使い切ったら、「時間切れ」�
   const log = console.log
   const said: string[] = []
   try {
-    writeFileSync(join(root, 'claude'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    writeFileSync(join(root, process.platform === 'win32' ? 'claude.exe' : 'claude'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
     process.env = { ...env, PATH: root, CI: '', CODEX_SANDBOX: '', [WITHOUT]: '' }
     console.log = (l: string) => { said.push(l) }
     const kit = join(import.meta.dirname, '..', 'sample-acb-only')
@@ -198,7 +198,7 @@ test('写真を撮るだけで時間を使い切ったら、「時間切れ」�
   assert.match(said.join('\n'), /^・ 見た目は確かめていません（時間切れです。画面の写真を/)
 })
 
-test('片付けに失敗しても、AI の答えはそのまま返す', async () => {
+test('片付けに失敗しても、AI の答えはそのまま返す', { skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'no folder can be kept from being removed here' : false }, async () => {
   const at: string[] = []
   // A folder nothing may be removed from.
   const code = "const fs = require('fs'); fs.mkdirSync('x'); fs.writeFileSync('x/y', ''); fs.chmodSync('x', 0o500); console.log('答え')"

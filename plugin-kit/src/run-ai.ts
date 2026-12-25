@@ -34,8 +34,8 @@ function stop(child: ChildProcess): void {
   if (!child.pid) return
   try {
     if (GROUPS) process.kill(-child.pid, 'SIGKILL')
-    // Waited for: it is also asked while this process ends.
-    else if (spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 }).status !== 0) child.kill('SIGKILL')
+    // Waited for: it is also asked while this process ends. By its full path: a bare name is looked for in the plugin's folder first.
+    else if (spawnSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 }).status !== 0) child.kill('SIGKILL')
   } catch { /* already gone */ }
 }
 /** A folder of this PC's temporary ones that cannot be removed is no news to the person, and never the reason something failed. */
