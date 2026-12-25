@@ -409,7 +409,7 @@ describe('a write only ever stopped before it left (format 3)', () => {
     expect([again.steps, again.version]).toEqual([said.steps, said.version])
     expect(value(drafts.save(alice, d.id, { expectedVersion: said.version, steps: '# 貸し出し\n1. 申し込む\n' })).steps).toBe(said.steps)
     expect(value(drafts.forRun(alice, d.id, said.version)).steps).toBe(said.steps)
-    expect(code(drafts.save(alice, d.id, { expectedVersion: said.version, declaration: d.declaration.replace(/, confirm: person, show: \{[^}]*\}/, '') }))).toBe('BROWSER_SKILL_DRAFT_WIDER')
+    expect(code(drafts.save(alice, d.id, { expectedVersion: said.version, declaration: d.declaration.replace(/, confirm: person, show: all/, '') }))).toBe('BROWSER_SKILL_DRAFT_WIDER')
     // A draft of writes the site took says nothing of it.
     const taken = draftOf()
     expect(value(drafts.save(alice, taken.id, { expectedVersion: taken.version, steps: '# 手順\n' })).steps).toBe('# 手順\n')
@@ -418,7 +418,7 @@ describe('a write only ever stopped before it left (format 3)', () => {
   it('one no card can show is not drafted, and the sender is told why', () => {
     const sent = sendRecording(alice, stopped({ fields: null }))
     expect(sent.draftId).toBeNull()
-    expect(sent.draftNote).toContain('読み取れなかったので、入れていません')
+    expect(sent.draftNote).toContain('下書きには入れていません')
   })
 })
 

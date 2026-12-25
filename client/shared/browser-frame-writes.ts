@@ -350,7 +350,9 @@ export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' |
     const bound = own(frame.bind, k)
     if (!bound && !own(frame.show, k)) continue
     // A text area's line breaks, as a form sends them (`\r\n`), shown as the line breaks they are.
-    const values = sent.map(browserValueText)
+    // A list or an object of a JSON body: its text (a password inside it left out), as a card that shows every field has it.
+    const nested = shape.nested?.get(k)
+    const values = nested !== undefined ? [withoutSecrets(nested)] : sent.map(browserValueText)
     const label = bound ? (frame.bind as Record<string, string>)[k] : (frame.show as Record<string, string>)[k]
     if (!values.every(pressValueShowable)) return null
     const shown = values.map(v => (money.has(k) ? pressMoneyText(v) : v))
@@ -423,6 +425,18 @@ function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, 
     return { rank: wrong ? 0 : label !== null && fits ? 1 : 2, label: fits ? whole : r.name, value: r.value === '' ? BROWSER_WORK_CARD_WORDS.pressEmpty : withoutSecrets(r.value), byAi: label === null || !fits }
   })
   return [...target, ...[0, 1, 2].flatMap(rank => items.filter(i => i.rank === rank).map(({ label, value, byAi }) => ({ label, value, byAi })))]
+}
+
+/**
+ * The card of a `show: all` write whose own rows tell the person nothing of what they send (a check page's last button often
+ * carries only a hidden token): said so, then what this run sent the site right before it (`earlier`: that write's own rows,
+ * as the app sent them — never the AI's words). Null when there is nothing to show at all: refused, never pressed blind.
+ */
+export function pressWithEarlier(items: readonly PressCardItem[], earlier: readonly PressCardItem[] | null): PressCardItem[] | null {
+  const W = BROWSER_WORK_CARD_WORDS
+  if (items.some(i => i.label !== W.pressTarget && i.value !== W.pressSecret)) return [...items]
+  if (!earlier?.some(i => i.label !== W.pressTarget && i.value !== W.pressSecret)) return items.some(i => i.label === W.pressTarget) ? [...items] : null
+  return [{ label: W.pressNoFields, value: W.pressBefore, byAi: false }, ...items, ...earlier.map(i => ({ ...i, label: W.pressBeforeField(i.label) }))]
 }
 
 /**
@@ -971,6 +985,7 @@ export const WORK_WRITE_WHY_WORDS = {
   'outside-promise': 'この作業で約束した値と違う書き込みでした（送っていません）',
   'not-allowed': '約束にない書き込みを、本人が「書かない」と答えました（送っていません）',
   'not-pressed': '人が ACB で押して送る書き込みを、本人が［やめる］を押したか、押す時間が過ぎました（送っていません）',
+  'nothing-to-show': '人が ACB で押して送る書き込みに、カードで見せられる物がありませんでした（送っていません）',
   'other-account': 'サイトに入っている人を確かめられないか、作業を始めたときと違いました（送っていません）',
   trial: '事前テストなので、送る直前で止めました（送っていません）。作業はここで終わりです',
 } as const
@@ -1437,6 +1452,10 @@ export const BROWSER_WORK_CARD_WORDS = {
   pressField: (label: string, field: string, wrong: boolean) => `${label}（サイトの欄：${field}${wrong ? '。欄が違うかもしれません' : ''}）`,
   /** In place of the value of a password, token or session field on that card. */
   pressSecret: '（パスワードなどの欄なので、表示しません）',
+  /** A write with no field to show, and what this run sent right before it. */
+  pressNoFields: 'この送信に、見せられる欄はありません',
+  pressBefore: 'この作業がサイトへ直前に送った中身を、下に出します',
+  pressBeforeField: (label: string) => `直前に送った中身・${label}`,
   pressCancel: 'やめる',
   pressGone: 'この申請は、もう押せません（中身が変わったか、作業が終わったか、時間が過ぎました）。',
   pressFailed: '押したことを ACB に記録できませんでした。サイトには送っていません。少し待ってから、もう一度押してください。',

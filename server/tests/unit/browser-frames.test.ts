@@ -1818,7 +1818,7 @@ describe('a Skill whose write the person sends from ACB (confirm: person, browse
       await approveSkill(mode)
       expect(code(await frames.start(alice, { skill: SKILL }, PC))).toBe('BROWSER_SKILL_PERSON_PRESS_NOT_YET')
     }
-    expect(code(await frames.start(alice, { skill: SKILL, press: 2 }, PC))).toBe('BROWSER_FRAME_BAD_REQUEST')
+    expect(code(await frames.start(alice, { skill: SKILL, press: 3 }, PC))).toBe('BROWSER_FRAME_BAD_REQUEST')
     const run = value(await frames.start(alice, { skill: SKILL, press: 1 }, PC))
     expect(run.frames.map(f => f.confirm)).toEqual(['person', undefined, 'person'])
   })
@@ -2664,6 +2664,17 @@ describe('a run of the member\'s own draft, for real (owner decision 2026-12-23)
       expect(String((r as Refusal).body.error), c).not.toBe(BROWSER_FRAME_WORDS.draftChanged)
       expect(value(frames.get(alice, waiting.runId)).state).toBe('ended')
     }
+  })
+
+  it('a write declared `show: all` starts only from an app that never shows an empty card (`press: 2`), its frame saying every field is shown', async () => {
+    declaration = `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, confirm: person, show: all, files: { paper: 申込書 }, receipt: { label: 受付番号, number: "R-{n}" } }\n`
+    const before = count('browser_frame_runs')
+    for (const press of [{}, { press: 1 }]) expect(code(await startDraft(alice, V1, press))).toBe('BROWSER_SKILL_PERSON_PRESS_WHOLE')
+    expect(code(await startDraft(alice, V1, { press: 3 }))).not.toBe('ok')
+    expect(count('browser_frame_runs')).toBe(before)
+    const started = value(await startDraft(alice, V1, { press: 2 }))
+    expect(started.frames[0]).toMatchObject({ confirm: 'person', showAll: true, files: { paper: '申込書' }, receipt: { label: '受付番号' } })
+    expect(value(frames.get(alice, started.runId)).frames[0]).toMatchObject({ confirm: 'person', showAll: true })
   })
 
   it('a write the person sends from ACB starts only from an app that knows the press', async () => {

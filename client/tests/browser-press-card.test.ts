@@ -105,13 +105,16 @@ test('without the run\'s promise (nothing checked that every field is explained)
   assert.deepEqual([asks, permits.length, sent.length], [0, 0, 0])
 })
 
-test('a value the card cannot show as sent (nested JSON, a character that hides or turns text) is refused, never pressed; an open address part is shown', async () => {
+test('a value the card cannot show as sent (a character that hides or turns text) is refused, never pressed; an open address part is shown', async () => {
   const shapeOf = (body: string, type = FORM, path = '/orders/submit') => {
     const r = readHeldWrite({ method: 'POST', url: `https://${HOST}${path}`, host: HOST, contentType: type, body: text(body) })
     if (!r.ok) throw new Error(r.problem)
     return r.shape
   }
-  assert.equal(pressCardItems(ORDER, shapeOf('{"item":"コピー用紙","price":{"amount":1}}', 'application/json')), null)
+  // A list or an object of a JSON body is shown as its text, a password inside it left out; the same text rule holds in it.
+  const nested = (note: unknown) => pressCardItems({ ...ORDER, show: { note: '申請者' }, money: undefined }, shapeOf(JSON.stringify({ item: 'x', note }), 'application/json'))
+  assert.deepEqual(nested({ name: '山田', password: 'himitsu-1' })?.[0], { label: '申請者', value: `{"name":"山田","password":"${CW.pressSecret}"}`, byAi: true })
+  assert.equal(nested({ name: '\u202e山田' }), null)
   assert.equal(pressCardItems(ORDER, shapeOf(`item=x&price=${encodeURIComponent('\u202e0021')}`)), null)
   assert.equal(pressCardItems(ORDER, shapeOf(`item=x&note=${encodeURIComponent('a\u200bb')}`)), null)
   assert.deepEqual(pressCardItems(ORDER, shapeOf(`item=x&note=${encodeURIComponent('1行目\n2行目')}`))?.[0], { label: '備考', value: '1行目\n2行目', byAi: true })
@@ -416,4 +419,28 @@ test('the headings are read right before the card of such a write; unread, the s
   const cut = await run(async () => { on = false; return new Map() }, () => on)
   assert.deepEqual(cut.asked, [])
   assert.deepEqual([cut.record.outcome, cut.record.why], ['not-sent', 'run-over'])
+})
+
+test('a last send that carries only a hidden token: the card says so and tells what this run sent right before it; nothing sent before, no card and no send', async () => {
+  const CHECK: WorkFrame = { frame: 1, method: 'POST', path: '/orders/check', query: null, fields: {}, max: 2, left: 2, body: ['item', 'gift'] }
+  const LAST: WorkFrame = { frame: 2, method: 'POST', path: '/orders/submit', query: null, fields: {}, max: 1, left: 1, confirm: 'person', showAll: true }
+  const run = async (writes: Array<[string, string]>) => {
+    const asked: PressAsk[] = []
+    const sent: string[] = []
+    const { writer } = world({ frames: [CHECK, LAST], headings: async () => new Map([['item', { heading: '品名', secret: false }]]), press: { ask: async (q) => { asked.push(q); return { kind: 'pressed', seq: 1 } }, sha256Hex: sha } })
+    for (const [path, body] of writes) await writer.hold({ ...held(sent, body), url: `https://${HOST}${path}` })
+    return { cards: asked.map(a => a.items.map(i => [i.label, i.value, i.byAi])), sent, why: writer.records().map(r => r.why ?? r.outcome) }
+  }
+  const before = (label: string, value: string) => [CW.pressBeforeField(label), value, true]
+  const twice = await run([['/orders/check', 'item=ink&gift=1&form%5B_token%5D=a1'], ['/orders/submit', '_token=b2']])
+  assert.deepEqual(twice.cards, [[[CW.pressNoFields, CW.pressBefore, false], before('品名', 'ink'), before('gift', '1')]])
+  assert.equal(twice.sent.length, 2)
+  // Nothing to show at all: refused before any card.
+  const alone = await run([['/orders/submit', '_token=b2']])
+  assert.deepEqual([alone.cards, alone.sent, alone.why], [[], [], ['nothing-to-show']])
+  // A token under a name of the site's own is named, never shown nor taken for a framework's; a field of its own needs no more.
+  const own = await run([['/orders/check', 'item=ink'], ['/orders/submit', 'order_secret=b2']])
+  assert.deepEqual(own.cards[0].slice(0, 3), [[CW.pressNoFields, CW.pressBefore, false], ['order_secret', CW.pressSecret, true], before('品名', 'ink')])
+  const said = await run([['/orders/check', 'item=ink'], ['/orders/submit', 'author=mori&startDate=2027-01-05']])
+  assert.deepEqual(said.cards, [[['author', 'mori', true], ['startDate', '2027-01-05', true]]])
 })

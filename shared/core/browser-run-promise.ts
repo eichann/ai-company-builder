@@ -26,9 +26,10 @@ import { browserConfirmUnexplained } from './browser-skill'
 /**
  * The body fields every write may carry without being in a promise: the frameworks' own anti-forgery tokens (a page puts
  * them in; they hold no business value). Narrow on purpose — anything else that only looks like a login field is checked
- * against `body` like any field (independent review of #907).
+ * against `body` like any field (independent review of #907). `form[_token]`: a framework that names its fields under the
+ * form's name puts the same token there; only exactly `_token`, one level down.
  */
-const IMPLICIT_FIELD_RE = /^(?:_?token|authenticity_token|__requestverificationtoken|_?csrf(?:[_-]?token)?|_?xsrf(?:[_-]?token)?|csrfmiddlewaretoken|_wpnonce)$/i
+const IMPLICIT_FIELD_RE = /^(?:_?token|[a-z][a-z0-9_-]*\[_token\]|authenticity_token|__requestverificationtoken|_?csrf(?:[_-]?token)?|_?xsrf(?:[_-]?token)?|csrfmiddlewaretoken|_wpnonce)$/i
 export const browserPromiseImplicitField = (name: string): boolean => name === '_method' || IMPLICIT_FIELD_RE.test(name)
 
 export type BrowserPromiseSource = 'person' | 'preview' | 'asked'

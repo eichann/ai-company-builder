@@ -175,6 +175,7 @@ export const BROWSER_FRAME_WORDS = {
   queryPlan: '送り先のアドレスの ? のあと（query）の指定は、承認された会社の Skill でだけ使えます',
   confirmPlan: '「ACB で人が押してから送る」指定は、承認された会社の Skill でだけ使えます',
   personPressNotYet: 'この Skill は、送る前に ACB で人が中身を見て押す形です。アプリを新しくすると使えます',
+  personPressWhole: 'この手順は、送る欄を全部カードで見てから押す形です。アプリを新しくすると使えます',
   pressNotPerson: 'この送り先は、ACB で人が押して送る形ではありません',
   pressRequired: 'この書き込みは、ACB で本人が［申請する］を押してから送ります',
   fileNotDeclared: 'この書き込み先には、ファイルを送れません（手順で添付の欄に決められていません）',
@@ -283,6 +284,15 @@ const fieldsAsked = (w: BrowserSkillWrite): BrowserSkillWrite => {
 
 /** A run's write: a declaration's, or a one-off plan's the person presses (`showAll`: its card shows every field). */
 type StartWrite = BrowserSkillWrite & { showAll?: true }
+/**
+ * Null when an app that says `press` (absent: it knows no press) may run these writes: any `confirm: person` needs the
+ * press (1); one declared `show: all` an app that also never shows an empty card for a write with nothing to show (2).
+ */
+const pressRefusal = (writes: readonly BrowserSkillWrite[], press: unknown) => {
+  if (writes.some(w => w.showAll) && press !== 2) return refuse('conflict', W.personPressWhole, { code: 'BROWSER_SKILL_PERSON_PRESS_WHOLE' })
+  if (writes.some(w => w.confirm === 'person') && press === undefined) return refuse('conflict', W.personPressNotYet, { code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' })
+  return null
+}
 const framePromiseColumn = (w: StartWrite): string | null =>
   (w.body || w.bind || w.showAll ? canonicalJson({
     ...(w.showAll ? { showAll: true } : {}),
@@ -654,7 +664,8 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         return refuse('conflict', W.draftQueryOpen, { code: 'BROWSER_DRAFT_QUERY_OPEN' })
       }
       // A write the person sends from ACB (`confirm: person`): only from an app that knows the press, as for a Skill.
-      if (t.declaration.writes.some(w => w.confirm === 'person') && body.press !== 1) return refuse('conflict', W.personPressNotYet, { code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' })
+      const unknownPress = pressRefusal(t.declaration.writes, body.press)
+      if (unknownPress) return unknownPress
       // A write whose fields the recordings never named (none sent, unread, masked, too many) promises none of them: every
       // field it carries is asked of the person, once each (`body: []` and no `bind`; review of #1652) — whatever `body` or
       // `bind` the draft wrote, since nothing recorded backs it. A person's own send (`confirm: person`) shows every field anyway. An entry missing
@@ -681,7 +692,8 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       // does not have yet: such a Skill never starts a run (closed, not "sent without the press"; browser design 12-22 §2-3).
       // An app that knows the press asks with `press: 1` (only after this refusal: an older server refuses the key); an
       // older app never does, and such a Skill never starts for it (closed, not "sent without the press").
-      if (a.frames.writes.some(w => w.confirm === 'person') && body.press !== 1) return refuse('conflict', W.personPressNotYet, { code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' })
+      const unknownPress = pressRefusal(a.frames.writes, body.press)
+      if (unknownPress) return unknownPress
       // The steps the operator may be handed: exactly the text of this folder version (the app checks its copy against it).
       const steps = await deps.skills.stepsSeal(member, a.skill, a.files)
       if (!steps) return refuse('conflict', W.skillChanged, { code: 'BROWSER_SKILL_CHANGED' })
@@ -703,7 +715,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     // A write that may be a send the member decided to press themselves (a draft of theirs) keeps that press in a one-off run
     // too: the plan stays as asked, only its frame waits for the person. Only from an app that says it knows the press.
     const pressed = deps.drafts?.personSendsIn(member, parsed.declaration) ?? []
-    if (pressed.includes(true) && body.press !== 1) return refuse('conflict', W.draftPersonSends, { code: 'BROWSER_SKILL_DRAFT_PERSON_SENDS' })
+    if (pressed.includes(true) && body.press === undefined) return refuse('conflict', W.draftPersonSends, { code: 'BROWSER_SKILL_DRAFT_PERSON_SENDS' })
     // Its domain must be a registered one with writes allowed: the gate below (the same check as every permit's).
     // An ad-hoc plan is never pre-approvable: the person approves it on the card.
     // An AI-written plan binds nothing: its frames carry no promise fields (only a reviewed Skill's do).
@@ -828,7 +840,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
      */
     async start(member: Member, body: unknown, deviceKey?: string): Promise<Outcome<BrowserFrameRunStart>> {
       if (!isMap(body) || !keysWithin(body, ['skill', 'plan', 'draft', 'conversationId', 'press', 'trial'])) return bad()
-      if (own(body, 'press') && body.press !== 1) return bad()
+      if (own(body, 'press') && body.press !== 1 && body.press !== 2) return bad()
       // 事前テスト: a company Skill's run that writes nothing (never an ad-hoc plan: there is no reviewed version to vouch for).
       // A draft is run for real, never under test (owner decision 2026-12-23; no released app asks a draft's trial).
       const trial = own(body, 'trial')

@@ -2574,6 +2574,20 @@ test('a permit refused because the run has no promise ends the run: the next wri
   assert.deepEqual(site.requests, [])
 })
 
+test('a Skill whose write shows every field (`show: all`): the start says 2, only after the server asked for it', async () => {
+  const { w, wiring, tool } = workWorld({
+    promise: true, press: true, answers: [CLICK_SAVE, DONE_PLAIN],
+    frameStart: body => ((body as { press?: number }).press === 2 ? { kind: 'ok', value: BOUND({ confirm: 'person', showAll: true, bind: undefined, body: undefined } as never) } : { kind: 'refused', code: 'BROWSER_SKILL_PERSON_PRESS_WHOLE' }),
+  })
+  const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON })
+  let view: BrowserWriteView | undefined
+  for (let i = 0; i < 400 && !view?.press; i++) { view = viewOf(wiring); await new Promise(resolve => setTimeout(resolve, 5)) }
+  assert.deepEqual(w.calls.filter(c => c.startsWith('frameStart')).map(c => [c.includes('"press":1'), c.includes('"press":2')]), [[false, false], [false, true]])
+  assert.ok(view?.press)
+  await wiring.press(COMPANY, FRAME_RUN, view.press.seq, false)
+  await words
+})
+
 test('a write the person sends from ACB: the start says it knows the press only after the refusal; the card shows the rows, only the card\'s press for its registration sends; the one-time value never leaves the wiring', async () => {
   const PERSON_FRAME = { confirm: 'person', body: ['title'], show: {} }
   const { w, wiring, tool } = workWorld({
