@@ -125,7 +125,7 @@ const SENSITIVE_RE = /pass|pwd|secret|token|csrf|xsrf|session|sess_?id|auth|api[
 const PW_RE = /(^|[^a-z])pw([^a-z]|$)/i
 export const isSensitiveFieldName = (name: string): boolean => SENSITIVE_RE.test(name) || PW_RE.test(name)
 
-const SECRET_WORDS_RE = /password|passwd|passcode|passphrase|csrf|xsrf|captcha|パスワード|パスコード|パスフレーズ|暗証番号|(?:pwd|token|secret|credential)s?(?= |$)|(?:^| )(?:pw|otp|nonce)(?= |$)|(?<!s)sess(?:ion)? ?(?:id|key)(?= |$)|(?:api|access|private|auth) ?key(?= |$)|(?:^| )auth ?code(?= |$)/
+const SECRET_WORDS_RE = /password|passwd|passcode|passphrase|csrf|xsrf|captcha|パスワード|パスコード|パスフレーズ|暗証番号|トークン(?!数)|シークレット|秘密鍵|(?:api|アクセス) ?キー|(?:pwd|token|secret|credential)s?(?= |$)|(?:^| )(?:pw|otp|nonce)(?= |$)|(?<!s)sess(?:ion)? ?(?:id|key)(?= |$)|(?:api|access|private|auth) ?key(?= |$)|(?:^| )auth ?code(?= |$)/
 /**
  * Names whose value a card the person checks before a send leaves out: by whole words. Not `isSensitiveFieldName`: a record
  * drops too much on the safe side, but a card that hides `passenger_name` keeps from the person what they are there to check.

@@ -223,6 +223,8 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // Kept for this member only, in memory: the card is the one place what the operator read is shown.
       if (deps.userId() !== userId) { outcome = 'stopped'; reason = 'context-changed'; return refused(W.interrupted) }
       const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, labels, read) ?? []
+      // Asked for and not held (not read for certain, or a secret): said, so the AI does not look for its number.
+      const missing = read.length > 0 ? labels.filter(l => !carried.some(c => c.label === l)) : []
       const k = key(userId, companyId, runId)
       const readAt = new Date(now()).toISOString()
       const view = (values: typeof carried): BrowserInspectionView => ({
@@ -232,7 +234,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       keep(k, view(carried))
       // The card's copy of the values goes when they do; the rest of the card stays.
       if (carried.length > 0) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([])) })
-      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, input.items, answer.unread), carriedWordsForAi(carried)].filter(w => w !== '').join('\n') }
+      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, input.items, answer.unread), carriedWordsForAi(carried, missing)].filter(w => w !== '').join('\n') }
     } finally {
       clearTimeout(timer)
       clearInterval(watchStop)
