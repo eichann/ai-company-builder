@@ -124,6 +124,14 @@ test('the recordings\' lines reach the AI as one block of outside text; SKILL.md
   assert.ok(gone.includes(W.sourcesGone) && !gone.includes(OUTSIDE_TEXT_HEADER))
 })
 
+test('a stopped send and one no card can show are told to the AI; a server that says neither changes nothing', () => {
+  const words = draftDetailWords(detail({ notes: { writes: [{ write: 1, marks: [], held: true, idFields: [] }], leftOut: [], heldOut: [{ recording: 0, step: 4, reason: 'many' }] } }))
+  assert.ok(words.includes(`- 1番目：${BROWSER_SKILL_DRAFT_WORDS.held} ${W.heldSend}`))
+  assert.ok(words.includes(`- 記録1の手順4：${BROWSER_SKILL_DRAFT_WORDS.heldOut.many}`))
+  const before = draftDetailWords(detail({ notes: { writes: [{ write: 1, marks: [], idFields: [] }], leftOut: [] } }))
+  assert.ok(!before.includes('入れなかった書き込み') && !before.includes('1番目'))
+})
+
 test('the server\'s refusals reach the AI as fixed words: a moved version, a wider browser.yaml, no answer', async () => {
   const cases: Array<[Response | null, string]> = [
     [new Response(JSON.stringify({ error: '下書きが、ほかの所で直されました。', code: 'BROWSER_SKILL_DRAFT_CHANGED', version: `sha256:${'2'.repeat(64)}` }), { status: 409 }), W.changed(`sha256:${'2'.repeat(64)}`)],

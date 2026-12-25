@@ -25,7 +25,6 @@ import type { BrowserOperationSettings } from '../../../shared/core/browser-oper
 import {
   BROWSER_RECORDING_FORMAT, BROWSER_RECORDING_LIMITS, browserAddressPattern, browserJsonShape, browserKeyPattern, browserLabel, browserRecordingLine, browserRecordingProblem, type BrowserRecordingContent,
 } from '../../../shared/core/browser-recording'
-import { browserSkillDraftFrom } from '../../../shared/core/browser-skill-draft'
 import type { BrowserDeviceView } from '../../../shared/types/browser-devices'
 import type { Member } from '../../src/services/access'
 import type { Refusal } from '../../src/services/outcome'
@@ -223,20 +222,13 @@ describe('a write the app stopped before it left (`held`, format 3)', () => {
     expect(BROWSER_RECORDING_FORMAT).toBe(2)
   })
 
-  it('is kept as sent, read as stopped (never 「送った」), and gives no write to a draft', () => {
+  it('is kept as sent, read as stopped (never 「送った」)', () => {
     const key = enabledPc(alice)
     const only = value(send(alice, key, of([stopped(1)])))
-    expect(only.draftId).toBeNull()
     const content = value(svc.get(alice, only.id)).content
     expect(content).toEqual(of([stopped(1)]))
     expect(browserRecordingLine(content.steps[0]).kind).toBe('送る前に止めた')
     expect(browserRecordingLine(sent(1) as BrowserRecordingContent['steps'][number]).kind).toBe('送った')
-    // Beside a write the site took, only that one is drafted.
-    const both = value(send(alice, key, of([sent(1), stopped(2, { address: '/api/notes' })])))
-    const drafted = browserSkillDraftFrom([value(svc.get(alice, both.id)).content])
-    expect(both.draftId).not.toBeNull()
-    expect(drafted.ok && drafted.draft.declaration.writes.map(w => w.path)).toEqual(['/api/orders'])
-    expect(drafted.ok && drafted.draft.leftOut).toEqual([{ recording: 0, step: 2, reason: 'no-answer' }])
   })
 })
 

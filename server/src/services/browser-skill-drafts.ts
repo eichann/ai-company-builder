@@ -23,7 +23,7 @@
  *   time — the later one gets 409 and reads again.
  */
 import type { BrowserRecordingContent } from '../../shared/core/browser-recording'
-import { browserSkillDraftConfirmDropped, browserSkillDraftCoveredProblem, browserSkillDraftFieldsUnknown, browserSkillDraftFrom, BROWSER_SKILL_DRAFT_LIMITS, BROWSER_SKILL_DRAFT_WORDS, type BrowserSkillDraft, type BrowserSkillDraftRefusal } from '../../shared/core/browser-skill-draft'
+import { browserSkillDraftConfirmDropped, browserSkillDraftCoveredProblem, browserSkillDraftFieldsUnknown, browserSkillDraftFrom, browserSkillDraftStepsWithHeld, BROWSER_SKILL_DRAFT_LIMITS, BROWSER_SKILL_DRAFT_WORDS, type BrowserSkillDraft, type BrowserSkillDraftHeldOut, type BrowserSkillDraftRefusal } from '../../shared/core/browser-skill-draft'
 import { browserSkillPathOf, parseBrowserSkillDeclaration, writesMayMeet, type BrowserSkillDeclaration } from '../../shared/core/browser-skill'
 import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
 import { isValidSkillName } from '../../shared/core/names'
@@ -76,7 +76,8 @@ export const BROWSER_SKILL_DRAFT_SERVER_WORDS = Object.freeze({
   declined: 'この手順に使った記録を、管理者が会社で使うのを見送りました。その記録を使った手順を管理者が確かめて会社で使えるようにするまで、この手順では動かせません。管理者（オーナー・管理者）に相談するよう、ユーザーに伝えてください。',
   revoked: 'この手順から作った会社の Skill を、管理者が使うのをやめました。管理者がもう一度承認するまで、この手順の下書きでも動かせません。管理者（オーナー・管理者）に相談するよう、ユーザーに伝えてください。',
   nothing: '直すもの（name・declaration・steps のどれか）がありません。',
-  noDraft: (refusal: BrowserSkillDraftRefusal) => `下書きは作りませんでした（${BROWSER_SKILL_DRAFT_WORDS.refusals[refusal]}）`,
+  noDraft: (refusal: BrowserSkillDraftRefusal, heldOut: readonly BrowserSkillDraftHeldOut[] = []) =>
+    `下書きは作りませんでした（${heldOut.length > 0 ? BROWSER_SKILL_DRAFT_WORDS.heldOut[heldOut[0].reason] : BROWSER_SKILL_DRAFT_WORDS.refusals[refusal]}）`,
   made: 'Skill の下書きができました。相談に戻って、AI に「記録を送った」と伝えてください。',
 })
 const W = BROWSER_SKILL_DRAFT_SERVER_WORDS
@@ -151,8 +152,9 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
   }
 
   const notesOf = (d: BrowserSkillDraft): BrowserSkillDraftNotes => ({
-    writes: d.writes.map(w => ({ write: w.write, marks: [...w.marks], ...(w.body ? { body: w.body } : {}), idFields: [...w.idFields] })),
+    writes: d.writes.map(w => ({ write: w.write, marks: [...w.marks], ...(w.body ? { body: w.body } : {}), ...(w.held ? { held: true as const } : {}), idFields: [...w.idFields] })),
     leftOut: d.leftOut.map(l => ({ ...l })),
+    ...(d.heldOut.length > 0 ? { heldOut: d.heldOut.map(l => ({ ...l })) } : {}),
   })
 
   const summary = (r: BrowserSkillDraftRow): BrowserSkillDraftSummary => ({
@@ -221,7 +223,7 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
   function insertFrom(member: Member, since: string, sources: ReadonlyArray<{ id: string; content: BrowserRecordingContent }>, name: string | null, atMs: number, replaces: BrowserSkillDraftRow | null = null): Outcome<BrowserSkillDraftRow> {
     const at = iso(atMs)
     const made = browserSkillDraftFrom(sources.map(s => s.content))
-    if (!made.ok) return refuse('conflict', W.noDraft(made.refusal), { code: 'BROWSER_SKILL_DRAFT_NONE', refusal: made.refusal })
+    if (!made.ok) return refuse('conflict', W.noDraft(made.refusal, made.heldOut), { code: 'BROWSER_SKILL_DRAFT_NONE', refusal: made.refusal })
     // A remake never drops a write the person sends from ACB (the recordings never give `confirm: person`; review of #1652).
     if (replaces && confirmDroppedBy(replaces.declaration, made.draft.declaration, null)) return refuse('conflict', W.confirmKept, { code: 'BROWSER_SKILL_DRAFT_CONFIRM_KEPT' })
     const repo = drafts(member.companyId)
@@ -325,7 +327,10 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
       if (body.name === undefined && body.declaration === undefined && body.steps === undefined) return refuse('bad-request', W.nothing, { code: 'BROWSER_SKILL_DRAFT_BAD' })
       if (body.name !== undefined && !isDraftName(body.name)) return refuse('bad-request', W.badName, { code: 'BROWSER_SKILL_DRAFT_BAD_NAME' })
       if (body.steps !== undefined && typeof body.steps !== 'string') return bad()
-      if (typeof body.steps === 'string' && stepsTooLarge(body.steps)) return refuse('bad-request', W.stepsTooLarge, { code: 'BROWSER_SKILL_DRAFT_TOO_LARGE' })
+      // A write only ever stopped is never read as tried: the steps say so, put in here rather than asked of the AI. It
+      // stays while the draft does (a write the recordings stopped can be narrowed, never dropped: `confirmDroppedBy`).
+      const steps = body.steps !== undefined && (JSON.parse(found.baseNotes) as BrowserSkillDraftNotes).writes.some(w => w.held) ? browserSkillDraftStepsWithHeld(body.steps) : body.steps
+      if (steps !== undefined && stepsTooLarge(steps)) return refuse('bad-request', W.stepsTooLarge, { code: 'BROWSER_SKILL_DRAFT_TOO_LARGE' })
       if (body.declaration !== undefined) {
         if (typeof body.declaration !== 'string') return bad()
         const parsed = parseBrowserSkillDeclaration(body.declaration)
@@ -342,7 +347,7 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
         const row = repo.byId(member.userId, draftId, at, since)
         if (!row) return missing()
         if (row.version !== body.expectedVersion) return refuse('conflict', W.changed, { code: 'BROWSER_SKILL_DRAFT_CHANGED', version: row.version })
-        // Against what is stored, not only the base (the recordings never give `confirm: person`, so the base cannot keep it):
+        // Against what is stored, not only the base (which has `confirm: person` only where a write was stopped):
         // a write the person sends from ACB stays theirs (review of #1652).
         if (typeof body.declaration === 'string') {
           const after = parseBrowserSkillDeclaration(body.declaration)
@@ -351,7 +356,7 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
         const next = {
           name: (body.name as string | undefined) ?? row.name,
           declaration: (body.declaration as string | undefined) ?? row.declaration,
-          steps: (body.steps as string | undefined) ?? row.steps,
+          steps: steps ?? row.steps,
         }
         if (next.name !== row.name && repo.nameTaken(member.userId, next.name, at, since, row.id)) return refuse('conflict', W.nameTaken, { code: 'BROWSER_SKILL_DRAFT_NAME_TAKEN' })
         const change = { ...next, version: draftVersion(next), updatedAt: at, deleteAt: iso(atMs + L.days * DAY_MS) }
