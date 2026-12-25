@@ -287,7 +287,7 @@ export interface ChatServerConfig extends AgentHost {
    * is asked live before each tool call. Unknown → nothing is stopped.
    */
   prepareAgentStop?: (companyId: string) => Promise<{ refused?: string; toolStopped: ToolStopCheck }>
-  /** Whether the company registered the site for ACB's browser, as this app knows it now (shared/company-site-tools.ts). */
+  /** Whether the site is one the company set and ACB's browser opens here for this member, as this app knows it now (shared/company-site-tools.ts). */
   isCompanySite?: (companyId: string, host: string) => boolean
   /** False while an administrator has stopped the AI: titles are not generated (the renderer keeps its own). */
   oneShotAiAllowed?: () => boolean

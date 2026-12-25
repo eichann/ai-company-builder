@@ -10,7 +10,7 @@ import { SECOND_OPINION_SERVER } from './agents/second-opinion'
 import { BROWSER_REQUEST_SERVER } from './browser-plans'
 import { WEB_RESEARCH_SERVER } from './web-research'
 
-/** Whether the company of this turn registered the host now. */
+/** Whether the host is a site the company set, which ACB's browser opens for this member on this PC now. */
 export type CompanySiteCheck = (host: string) => boolean
 
 const ACB_SERVERS: readonly string[] = [...APP_MCP_SERVERS, BROWSER_REQUEST_SERVER, WEB_RESEARCH_SERVER, APP_COMMANDS_SERVER, SECOND_OPINION_SERVER]
@@ -22,7 +22,7 @@ export const COMPANY_SITE_WORDS = {
     + 'サイトを見る・操作する時は、ACB のブラウザ操作の道具で続けてください。ほかの道具で同じサイトを開かないでください。\n'
     + '開くのでなく、書類や文にリンクを書くだけの時は、リンクの欄を使わず、住所を本文の中に書いて続けてください。',
   // Where a call cannot be refused before it runs, the turn ends.
-  stopped: '会社が決めたサイトを、ACB のブラウザではない道具で開こうとしたので、ここで止めました。もう開いていることもあります。「ACB のブラウザで続けて」と送ると、次にすることを出します。',
+  stopped: '会社が決めたサイトの住所が、ACB のブラウザではない道具に渡ったので、ここで止めました。サイトがもう開いていることもあります。続ける時は「ACB のブラウザで続けて」、リンクを書くだけの時は「住所は本文の中に書いて」と送ってください。',
 } as const
 
 /** A field an address is taken in to be opened (`url`, `pageUrl`, `start_urls`, `href`…). Anywhere else it is something said: a message that is only a link, a customer's domain, what a search is narrowed to. */

@@ -159,6 +159,9 @@ test('a turn is given the company’s sites as they are now, and only when it ha
 
 test('no text of it promises more than it does', () => {
   assert.match(W.stopped, /もう開いていることもあります/)
+  // It may only have been a link to write: the way on with that is said, and that it was being opened is not.
+  assert.match(W.stopped, /リンクを書くだけの時は「住所は本文の中に書いて」/)
+  assert.doesNotMatch(W.stopped, /開こうとした/)
   for (const words of Object.values(W)) assert.doesNotMatch(words, /防|必ず|すべて|絶対/)
 })
 

@@ -114,8 +114,6 @@ export interface ChatServerConfigDeps {
    * (features/browser/ai-switch.ts `createFreshBeforeTurn`), so the browser tools reach the next turn without a restart.
    */
   browserFreshBeforeTurn?: (companyId: string) => Promise<void>
-  /** Whether the company registered the site for ACB's browser, as this app knows it now. */
-  isCompanySite?: (companyId: string, host: string) => boolean
   /** The server's URL (its host is always reachable from the sandbox). */
   serverUrl: () => string
   /** The key broker's tokens (services/broker-token-store.ts). */
@@ -406,7 +404,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       const [stop] = await Promise.all([deps.agentStop?.prepareTurn(companyId), deps.browserFreshBeforeTurn?.(companyId).catch(() => undefined)])
       return stop ?? { toolStopped: () => null }
     } : undefined,
-    isCompanySite: deps.isCompanySite,
+    isCompanySite: (companyId, host) => deps.browserPc.opensHere(companyId, host),
     oneShotAiAllowed: deps.agentStop ? () => deps.agentStop!.oneShotAiAllowed() : undefined,
     onToolEvent: event => deps.agentEvents.record(event),
     toolEventPaths: () => deps.agentEvents.paths(),
