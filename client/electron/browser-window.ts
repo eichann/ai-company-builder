@@ -30,6 +30,7 @@ import net from 'node:net'
 import path from 'node:path'
 import { BrowserWindow, dialog, nativeImage, net as electronNet, screen, session, type Session, type WebContents, type WebFrameMain } from 'electron'
 import { SITE_WINDOW_MIN, SITE_WINDOW_SIZE, siteWindowPlace, type Rect } from './browser-window-place'
+import { windowShowing } from './browser-window-show'
 import { normalizeBrowserHost, type BrowserSiteSetting } from '../../shared/core/browser-operation'
 import type { BrowserSignInProvider } from '../../shared/core/browser-sign-ins'
 import { exploreAddressProblem, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
@@ -296,11 +297,10 @@ export function startRefusingProxy(): Promise<number> {
   })
 }
 
-/** Where the window opens, from ACB's window in front (none: the system places it). */
-function placeBesideFront(): Rect | null {
-  const front = BrowserWindow.getFocusedWindow()
-  if (!front) return null
-  const app = front.getBounds()
+/** Where the window opens, from ACB's own window — also while another app is in front (none: the system places it). */
+function placeBeside(acb: BrowserWindow | null | undefined): Rect | null {
+  if (!acb || acb.isDestroyed()) return null
+  const app = acb.getBounds()
   const own = screen.getDisplayMatching(app)
   return siteWindowPlace(app, [own, ...screen.getAllDisplays().filter(d => d.id !== own.id)].map(d => d.workArea), screen.getCursorScreenPoint())
 }
@@ -308,6 +308,10 @@ function placeBesideFront(): Rect | null {
 export function createBrowserWindowShell(options: {
   log?: Pick<Console, 'warn'>
   show?: boolean
+  /** ACB's own window, which a site's window opens beside. */
+  appWindow?: () => BrowserWindow | null
+  /** Tells the person without taking the front (a notification): what a window has to say while they are not in it. */
+  notify?: (title: string, words: string) => void
   /** Login helpers for a site that does not carry its own (`BrowserWindowSite.loginHelpers`); none = none. */
   loginHelpers?: (host: string) => readonly BrowserLoginHelper[]
   /**
@@ -326,6 +330,11 @@ export function createBrowserWindowShell(options: {
   let refusingProxy: Promise<number> | null = null
   /** One lane per page-less session name, for the whole app run (a reopened window's too). */
   const lanes = createSessionLanes()
+  /** Said over the window the person is in; otherwise (the AI has it, or they work elsewhere) without taking the front. */
+  const tell = (win: BrowserWindow, words: string) => {
+    if (win.isDestroyed() || !win.isFocused()) { options.notify?.(BROWSER_WORDS.section, words); return }
+    void dialog.showMessageBox(win, { type: 'info', message: words, buttons: [BROWSER_WORDS.closeNotice] }).catch(() => { /* closed */ })
+  }
 
   const flush = (state: SessionState) => {
     if (state.flushTimer) { clearTimeout(state.flushTimer); state.flushTimer = null }
@@ -792,6 +801,15 @@ export function createBrowserWindowShell(options: {
       dbg.removeListener('detach', onDetach)
       dbg.detach()
     }
+    // Electron's own box for a page's alert / confirm raises the window over every app's, even one behind or minimized. While
+    // the gate answers the page's dialogs itself (`onMessage`) no box is made; at any other time the person gets it as ever.
+    // The event is Electron's internal one: were it renamed, the box would come up again (browser-window-electron.test.ts).
+    const boxes = contents.listeners('-run-dialog' as never) as Array<(...args: unknown[]) => void>
+    contents.removeAllListeners('-run-dialog' as never)
+    contents.on('-run-dialog' as never, ((...args: unknown[]) => {
+      if (state.aiGateReady && owner.holder() === 'ai' && gate?.dismissDialogs && contents.debugger.isAttached()) return
+      for (const box of boxes) box.apply(contents, args)
+    }) as never)
     async function attach() {
       pendingAttach = false
       if (contents.isDestroyed() || state.mode !== 'ai' || owner.holder() !== 'ai') return
@@ -928,7 +946,7 @@ export function createBrowserWindowShell(options: {
         minWidth: SITE_WINDOW_MIN.width,
         minHeight: SITE_WINDOW_MIN.height,
         // Only as it opens: from then on it is where the member puts it.
-        ...(options.show === false ? {} : placeBesideFront()),
+        ...(options.show === false ? {} : placeBeside(options.appWindow?.())),
         title: `${BROWSER_WORDS.section} — ${spec.site.host}`,
         show: false,
         // Never the app pages' preferences (they carry the app's preload): nothing of the app here.
@@ -946,10 +964,14 @@ export function createBrowserWindowShell(options: {
           navigateOnDragDrop: false,
           safeDialogs: true,
           spellcheck: false,
+          // The AI works in it wherever the member put it, behind others or in the Dock, and it is never brought up for that.
+          // From the start: a page once stopped there is not painted again until its window is shown.
+          backgroundThrottling: false,
           // Not offered to the sites opened here.
           disableBlinkFeatures: 'FetchLaterAPI',
         },
       })
+      const showing = windowShowing(win, { openedBy: spec.openedBy, place: () => placeBeside(options.appWindow?.()) })
       const contents = win.webContents
       const contentsId = contents.id
       state.contentsId = contentsId
@@ -963,7 +985,7 @@ export function createBrowserWindowShell(options: {
           const now = Date.now()
           if (win.isDestroyed() || now - lastNotice < SIGN_IN_NOTICE_MS) return
           lastNotice = now
-          void dialog.showMessageBox(win, { type: 'info', message: words, buttons: [BROWSER_WORDS.closeNotice] }).catch(() => { /* closed */ })
+          tell(win, words)
         },
       }
       guardContents(contents, state, signIn)
@@ -1104,8 +1126,7 @@ export function createBrowserWindowShell(options: {
       }
       // The title always names the site, whatever the page calls itself.
       win.on('page-title-updated', event => event.preventDefault())
-      // A window a run opened again is shown without the keyboard: the member's typing stays where it was.
-      if (options.show !== false) win.once('ready-to-show', () => { if (spec.inactive) win.showInactive(); else win.show() })
+      if (options.show !== false) win.once('ready-to-show', () => showing.first())
       win.on('closed', () => {
         // A recording in progress is discarded with its window.
         pageDebugger.windowClosed()
@@ -1301,7 +1322,8 @@ export function createBrowserWindowShell(options: {
         revoke()
         if (!open) return
         win.destroy()
-        void dialog.showMessageBox({ type: 'info', message, buttons: [BROWSER_WORDS.closeNotice] }).catch(() => { /* the app is going */ })
+        // The window is gone, so there is nothing to say it over; a box of its own would come up over the person's work.
+        tell(win, message)
       }
       // While the operator has the window (and while it is given back), a page's beforeunload never keeps its document.
       contents.on('will-prevent-unload', event => { if (browsing || actedOnPage) event.preventDefault() })
@@ -1324,10 +1346,6 @@ export function createBrowserWindowShell(options: {
         async enter(stopped, work) {
           if (closed() || pageDebugger.record.active()) return false
           if (!(await offSignIn())) return false
-          // The operator works in a window the member may have behind others or minimized: a hidden page takes no
-          // presses, so it is kept as a shown one while the operator has it (restored when it is given back).
-          contents.setBackgroundThrottling(false)
-          if (!win.isDestroyed() && !win.isVisible()) win.showInactive()
           confirmed = work?.confirmed ?? null
           pressMayOk = false
           okUnsent = null
@@ -1393,7 +1411,6 @@ export function createBrowserWindowShell(options: {
           }
           actedOnPage = false
           browsing = false
-          if (!contents.isDestroyed()) contents.setBackgroundThrottling(true)
           if (state.contentsId === contentsId) await setMode('human')
         },
         // The page's words row by row, read as the snapshot is (the isolated world): nothing of the page is changed or allowed by it.
@@ -1675,12 +1692,7 @@ export function createBrowserWindowShell(options: {
       }
       return {
         webContents: contents,
-        focus() {
-          if (win.isDestroyed()) return
-          if (win.isMinimized()) win.restore()
-          win.show()
-          win.focus()
-        },
+        focus: () => showing.toFront(),
         // The app closes it: the session refuses everything at once, and no page handler
         // (beforeunload) can keep the window open.
         close() {
