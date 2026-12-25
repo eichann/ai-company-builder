@@ -67,14 +67,12 @@ export interface SeenOnSite {
 export const SEEN_MEANINGS = ['waiting', 'done', 'cannot_go_on'] as const
 /** It still waits for somebody; it came to its end; it will not come to it as it is (sent back, withdrawn). */
 export type SeenMeaning = typeof SEEN_MEANINGS[number]
-/** Read by client/shared/browser-seen-turn.ts, which says what each part does. `who`, `step` or both. */
-export interface SeenTurn {
-  who?: string[]
-  step?: string[]
+/** Read by client/shared/browser-seen-turn.ts, which says what each part does. */
+export type SeenTurn = {
   none?: string[]
   /** Other headings that stand on one row with the people, where the site marks none of them as a heading. */
   after?: string[]
-}
+} & ({ who: string[]; step?: string[] } | { who?: undefined; step: string[] })
 
 export const SEEN_ON_SITE_LIMITS = Object.freeze({ words: 10, chars: 40, lists: 5, address: 500 })
 const L = SEEN_ON_SITE_LIMITS

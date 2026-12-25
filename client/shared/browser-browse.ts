@@ -487,8 +487,24 @@ export type BrowserBrowseAnswer =
   | { do: 'done'; result: string; unread: number[] }
   | { do: 'stop'; why: BrowserBrowseStop; unread: number[] }
 
+/**
+ * A row of a table as the browser lays it out: every column filled, a cell that reaches in from the left or from above written
+ * again and marked so. A cell's words are its pieces, one per block or line in it; `head`: it is a heading (`th`). `at`: the
+ * lines (`BrowserPageWords.lines`) the row's own words are on. `more`: something with words is in it that is not given (a button,
+ * a typed field).
+ */
+export interface MarkedRow { at: number[]; cells: string[][]; from: Array<'own' | 'left' | 'above'>; head: boolean[]; more: boolean[] }
+export interface MarkedItem { at: number[]; names: string[]; values: string[]; more: boolean }
+/** `tables`, `lists` (a `dl`: headings and all that is said of each, in pieces) in the page's order; null: cannot be laid out whole. `at`: all of their lines. */
+export interface PageMarks {
+  tables: Array<{ at: number[]; rows: MarkedRow[] | null }>
+  lists: Array<{ at: number[]; items: MarkedItem[] | null }>
+}
+
 /** The page's words as drawn (`BROWSER_POINT_SCRIPT`); outside text. */
 export interface BrowserPageWords {
+  /** What belongs together, as the page's own elements say it (absent: not asked). Beside `lines`, which stay as they are. */
+  marks?: PageMarks
   /** `row`: a table's row, its places the cells in order (an empty one is ''); else what is drawn side by side. */
   lines: Array<{ row: boolean; places: string[] }>
   truncated: boolean
