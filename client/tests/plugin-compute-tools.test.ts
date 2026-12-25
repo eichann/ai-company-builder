@@ -1,5 +1,5 @@
 /**
- * A business plugin's 業務の関数 as the AI's tools (client/shared/plugin-compute-tools.ts, electron/records/tools.ts).
+ * A business plugin's 業務の関数 as the AI's tools (shared/core/plugin-compute-tools.ts, electron/records/tools.ts).
  *
  * Guards:
  * - one tool per function the server lists, for a read token too, called through the server's door with only the values
@@ -16,7 +16,7 @@ import { createRecordsApi } from '../electron/records/api'
 import { createRecordTools } from '../electron/records/tools'
 import { jobStepToolAccess } from '../shared/ai-turn-steps/job'
 import { parsePluginStepsOn, pluginStepToolAccess } from '../shared/ai-turn-steps/plugin'
-import { computeToolName } from '../shared/plugin-compute-tools'
+import { computeToolName } from '../../shared/core/plugin-compute-tools'
 
 const DISCOUNT = {
   name: 'discount_approval', label: '値引きの承認の要否', readsRecords: false,

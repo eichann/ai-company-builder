@@ -329,11 +329,11 @@ describe('手順の AI は、その手順が名前を書いた計算だけを呼
 
   it('計算している間に、手順から外された・鍵が取り消されたら、答えは出ない', async () => {
     const gate = services.pluginRunGate
-    const may = gate.mayCompute
+    const may = gate.computeRefusal
     const later = async (then: () => void) => {
       const token = await tokenOf(member)
       let n = 0
-      const spy = vi.spyOn(gate, 'mayCompute').mockImplementation(async (...a: Json[]) => { if (++n === 2) then(); return may(...a) })
+      const spy = vi.spyOn(gate, 'computeRefusal').mockImplementation(async (...a: Json[]) => { if (++n === 2) then(); return may(...a) })
       try {
         const r = await ask(token, 'sample-match', { name: 'unmatched' })
         expect(n, 'asked again after the function ran').toBeGreaterThan(1)

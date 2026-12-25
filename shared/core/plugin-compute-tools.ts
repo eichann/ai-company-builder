@@ -1,16 +1,15 @@
 /**
  * A business plugin's 業務の関数 as a tool of the member's AI: its name, its words, its call and how its answer reads.
- * One copy for the app (electron/records/tools.ts), the ceilings of a step's run (ai-turn-steps/) and the kit's run-step.
+ * One copy for the app (client/electron/records/tools.ts), the ceilings of a step's run (client/shared/ai-turn-steps/) and the kit's run-step.
  *
  * The answer is the company's rule applied by the server, so the AI is told to ask it rather than work it out. A function
  * that reads records may hand back text of theirs, which may come from outside: such text is marked as in a record
  * (`outsideValue`), its numbers, dates and record ids plain — and marked too when the server does not say it reads none.
  */
-import type { PluginAiCompute } from '../../shared/types/plugins'
-import { INSTRUCTION_LIKE_WORDS } from '../../shared/core/instruction-like'
-import { OUTSIDE_VALUE_NOTE, outsideTextFlags, outsideValue } from '../../shared/core/outside-text'
-import { ONTOLOGY_NAME_RE } from '../../shared/core/record-types'
-import { RECORD_ID_RE } from '../../shared/core/records'
+import { INSTRUCTION_LIKE_WORDS } from './instruction-like'
+import { OUTSIDE_VALUE_NOTE, outsideTextFlags, outsideValue } from './outside-text'
+import { ONTOLOGY_NAME_RE } from './record-types'
+import { RECORD_ID_RE } from './records'
 
 /** `-` is in no operation's, action's or step's name: a computation's tool is never taken for one of them, nor they for it. */
 const PREFIX = 'calc-'
@@ -28,7 +27,7 @@ export function computeOfTool(tool: string, pluginId: string): string | null {
   return ONTOLOGY_NAME_RE.test(name) ? name : null
 }
 
-export function computeToolDescription(system: string, c: Pick<PluginAiCompute, 'label' | 'outputs'>): string {
+export function computeToolDescription(system: string, c: { label: string; outputs: ReadonlyArray<{ name: string }> }): string {
   return `${system}の計算「${c.label}」：会社の決まりで計算した答えを返す（何も書き換えない）。この答えが要る時は、暗算や推測をせず必ずこれを呼び、答えを変えずに使う。断られたら、自分で計算し直さず、答えが出なかったと伝える。答え：${c.outputs.map(o => o.name).join('、')}。\n` +
     'Computes by the company\'s own rule (changes nothing). Always call it instead of working the answer out yourself, use the answer as it is, and when refused say there is no answer.'
 }

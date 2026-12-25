@@ -47,7 +47,8 @@ const KIND_WHY: Record<EntranceKind, string> = {
 }
 /** The guards each kind is reached by. */
 const GUARDS_OF: Record<EntranceKind, readonly GuardKind[]> = {
-  door: ['company'],
+  // A person's session, or the record token of the member's AI (which surface each file calls: door-paths.test.ts).
+  door: ['company', 'record-token'],
   session: ['company', 'signed-in', 'full-access-somewhere'],
   ai: ['record-token'],
   machine: ['own-credential'],

@@ -46,7 +46,6 @@ import { createRecordsTools, type RecordsToolsDeps } from './records-tools'
 import { createMailTools, type MailToolsDeps } from './mail-tools'
 import type { ZodType } from 'zod'
 import { logCode, logId, safeLog, type SafeLog } from '../../lib/error-log'
-import { notInStep } from '../not-in-step'
 import { needsPress, notPressed, refused, unknownOp, type AnyOperation, type KindOf, type Operation, type OperationSource, type Surface, type ToolsOf } from './operation'
 import { OPERATIONS } from './registry'
 
@@ -69,8 +68,8 @@ export interface OperationsDoorDeps extends Omit<RecordsToolsDeps, 'line'> {
    * own refusal (`NOT_IN_STEP`).
    */
   runRoleRefusal(member: Member, runId: string | null, role: string, conversationId: string | null): Promise<Refusal | null>
-  /** Which of a plugin's 業務の関数 the member's AI may ask now (services/plugins/plugin-ai-tools.ts `mayCompute`). */
-  mayCompute(member: Member, actor: { runId: string | null; conversationId: string | null }, pluginId: string): Promise<(name: string) => boolean>
+  /** The member's AI may not ask this 業務の関数 of the plugin now (services/plugins/plugin-ai-tools.ts `mayCompute`), or null. */
+  computeRefusal(member: Member, actor: { runId: string | null; conversationId: string | null }, pluginId: string, name: string): Promise<Refusal | null>
   /** メールを読む for the member's AI (mail-tools.ts): the reader, a record's counterparts, the server's clock. */
   mail: MailToolsDeps<Member>
   /** Where the trace of the AI's calls goes (the server's log by default; never an argument or an answer). */
@@ -271,7 +270,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
     if (caller.pluginId !== null || op.kind === 'compute') {
       const name = (input as { name?: unknown }).name
       if (caller.pluginId === null || op.kind !== 'compute' || op.aiGate !== 'compute' || typeof name !== 'string') return refused()
-      return (await deps.mayCompute(caller.member, caller.who, caller.pluginId))(name) ? ok(true) : notInStep()
+      return (await deps.computeRefusal(caller.member, caller.who, caller.pluginId, name)) ?? ok(true)
     }
     if (op.kind !== 'read' || !op.role) return refused()
     return (await deps.runRoleRefusal(caller.member, caller.who.runId, op.role, caller.who.conversationId)) ?? ok(true)

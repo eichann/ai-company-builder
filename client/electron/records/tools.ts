@@ -41,7 +41,7 @@ import { keepHeadAndTail, MINUTES_QUOTE_MAX, MINUTES_QUOTE_MIN, MINUTES_READ_CHA
 import { INSTRUCTION_LIKE_WORDS } from '../../../shared/core/instruction-like'
 import { outsideBracketsNote, outsideTextFlags, wrapOutsideText } from '../../../shared/core/outside-text'
 import { markRecordOutside } from '../../shared/record-outside'
-import { computeAnswerForAi, computeRefusalForAi, computeRequest, computeToolDescription, computeToolName } from '../../shared/plugin-compute-tools'
+import { computeAnswerForAi, computeRefusalForAi, computeRequest, computeToolDescription, computeToolName } from '../../../shared/core/plugin-compute-tools'
 import { MINUTES_BUNDLE_CHOICE_CARD, INTERNAL_MEETING_TOLD_TO_AI, asksNoBundle, bundleChoiceFor, bundleChoiceToldToAi } from '../../shared/minutes-app'
 import { BUNDLE_PROPOSAL_DESCRIPTOR, BUNDLE_PROPOSAL_INSTRUCTIONS, BUNDLE_PROPOSAL_SCHEMA, offersBundleProposal, proposeBundleLink } from './bundle-proposal-tool'
 import { MAIL_DRAFT_CARD, aiMailSummary, readAlreadySent, readMailDraft } from '../../shared/outbound-mail'

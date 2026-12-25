@@ -10,6 +10,7 @@ export const KNOWN_ENTRANCES: { readonly [K in EntranceKind]: Readonly<Record<st
   door: {
     'phone.ts phoneOpsRoute': { why: "the phone page's operations: the door's `phone` entrance", endpoints: ['POST /phone/ops/:name'] },
     'plugin-bridge.ts pluginBridgeRoute': { why: "a plugin screen's bridge: the door's `bridge` entrance", endpoints: ['POST /plugin-bridge'] },
+    'records-ai-ops.ts recordsAiOpsRoute': { why: "the member's AI (a record token): the door's `ai` entrance, a plugin's 業務の関数", endpoints: ['POST /:pluginId/ops/:op'] },
   },
   session: {
     'absences.ts absencesRoute': { endpoints: ['DELETE /absences/:absenceId', 'GET /absences', 'POST /absences'] },

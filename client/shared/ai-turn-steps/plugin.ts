@@ -20,7 +20,7 @@ import { pluginRunStepName } from '../../../shared/core/plugin-run-step-name'
 import { parseProcedurePin } from '../../../shared/core/ai-runs'
 import type { PluginStepProcedurePin } from '../../../shared/core/plugin-declaration'
 import type { PluginStepOnRecord } from '../../../shared/types/plugins'
-import { computeOfTool } from '../plugin-compute-tools'
+import { computeOfTool } from '../../../shared/core/plugin-compute-tools'
 import type { AiTurnCandidate } from './types'
 
 export { parseProcedurePin }

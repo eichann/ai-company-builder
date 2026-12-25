@@ -78,23 +78,30 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData' 
     return at === null || (at !== false && stepAllowsConnectorRole(at.step, role))
   }
 
+  /**
+   * Which of a plugin's 業務の関数 the member's AI may ask now, by name — asked by the door for each call, before it
+   * runs and again before its answer leaves, and by the tool list. In a run of a step, and in a consultation started
+   * from one, only what that plugin's step names (`stepMayCompute`); in a core step's run none; in an ordinary
+   * consultation, those of a plugin the member uses. A token without a run in a conversation whose run is claimed now is
+   * that run's.
+   */
+  async function mayCompute(member: Member, actor: { runId: string | null; conversationId: string | null }, pluginId: string): Promise<(name: string) => boolean> {
+    const runId = actor.runId ?? runClaimedIn(companyData.forCompany(member.companyId), member.userId, actor.conversationId, clock.nowMs())
+    const at = await stepNow(member, { runId, conversationId: actor.conversationId })
+    if (at === false || (at === null && runId !== null) || (at !== null && at.pluginId !== pluginId)) return () => false
+    if (at !== null) return name => stepMayCompute(at.step, name)
+    const uses = deps.usesPlugin?.(member, pluginId) === true
+    return () => uses
+  }
+
   return {
     allowsConnectorRole: roleAllowed,
 
-    /**
-     * Which of a plugin's 業務の関数 the member's AI may ask now, by name — asked by the door for each call, before it
-     * runs and again before its answer leaves, and by the tool list. In a run of a step, and in a consultation started
-     * from one, only what that plugin's step names (`stepMayCompute`); in a core step's run none; in an ordinary
-     * consultation, those of a plugin the member uses. A token without a run in a conversation whose run is claimed now is
-     * that run's.
-     */
-    async mayCompute(member: Member, actor: { runId: string | null; conversationId: string | null }, pluginId: string): Promise<(name: string) => boolean> {
-      const runId = actor.runId ?? runClaimedIn(companyData.forCompany(member.companyId), member.userId, actor.conversationId, clock.nowMs())
-      const at = await stepNow(member, { runId, conversationId: actor.conversationId })
-      if (at === false || (at === null && runId !== null) || (at !== null && at.pluginId !== pluginId)) return () => false
-      if (at !== null) return name => stepMayCompute(at.step, name)
-      const uses = deps.usesPlugin?.(member, pluginId) ?? true
-      return () => uses
+    mayCompute,
+
+    /** The door's question about one call: `mayCompute`, or the step gate's one refusal. */
+    async computeRefusal(member: Member, actor: { runId: string | null; conversationId: string | null }, pluginId: string, name: string): Promise<Refusal | null> {
+      return (await mayCompute(member, actor, pluginId))(name) ? null : notInStep()
     },
 
     /** The same, as the gate's one answer (`NOT_IN_STEP`) or null: for a caller that hands the refusal on (the operations' door). */

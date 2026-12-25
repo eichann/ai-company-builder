@@ -137,7 +137,7 @@ function operationTool(pluginId: string, system: string, op: PluginAiOperation):
 }
 
 /** What the app would hand this step's AI, of the tools this command can make. */
-/** A 業務の関数, with the app's own name, words, call and answer (client/shared/plugin-compute-tools.ts). */
+/** A 業務の関数, with the app's own name, words, call and answer (shared/core/plugin-compute-tools.ts). */
 function computeTool(pluginId: string, system: string, c: PluginAiCompute): StepTool[] {
   const name = computeToolName(pluginId, c.name)
   return name === null ? [] : [tool(name, computeToolDescription(system, c), Object.fromEntries(c.inputs.map(i => [i.name, valueSchema(i.kind, undefined, i.label ?? undefined)])), [],
