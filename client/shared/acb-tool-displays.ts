@@ -159,6 +159,7 @@ export const ACB_TOOL_DISPLAYS: Readonly<Record<string, ToolDisplay>> = {
   [records('mail_draft_show')]: say('メールの下書きを出しました', 'メールの下書きを出しています', 'メールの下書きを {n} 件出しました'),
   [records('mail_draft_create')]: say('メールの下書きを作りました', 'メールの下書きを作っています', 'メールの下書きを {n} 件作りました', mailDetail),
   [records('mail_draft_update')]: say('メールの下書きを直しました', 'メールの下書きを直しています', 'メールの下書きを {n} 回直しました', mailDetail),
+  [records('colleague_message_draft')]: say('社内の人に送る文の下書きを作りました', '社内の人に送る文の下書きを作っています', '社内の人に送る文の下書きを {n} 件作りました'),
   [records('approvals_list')]: say('承認のお願いを見ました', '承認のお願いを見ています', '承認のお願いを {n} 回見ました'),
   [records('approvals_show')]: say('承認のお願いを出しました', '承認のお願いを出しています', '承認のお願いを {n} 件出しました'),
   [records('job_proposal_places')]: say('自動の仕事に使えるフォルダを調べました', '自動の仕事に使えるフォルダを調べています', '自動の仕事に使えるフォルダを {n} 回調べました'),

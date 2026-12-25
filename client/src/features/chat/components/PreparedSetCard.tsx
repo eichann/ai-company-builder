@@ -6,14 +6,14 @@ import type { PreparedSetView, PreparedSlotView, PressSlotResult } from '../../.
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import { unconfirmedWrittenFirst } from '../../../../../shared/core/reply-context'
 import { marksLeft } from '../../../../../shared/core/unfilled-marks'
-import { whomShown } from '../../../../../shared/core/outbound-words'
+import { earlierShown, whomShown } from '../../../../../shared/core/outbound-words'
 import { awaitDayLabel, awaitReplyDefault, localDay, settledInSlackSettings } from '../../../../shared/outbound-mail'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 import { preparedSetOutbound, type PreparedSetOutbound } from '../api'
 import { useOnOpen } from '../hooks/useOutboundMail'
 import { runCommand } from '../../../shared/commands/commands'
 import { BasisFolds, ChangeSection } from './ApprovalCardParts'
-import { MailDraftCard, OpenSlackSettings, UnconfirmedList } from './MailDraftCard'
+import { EarlierToSameNote, MailDraftCard, OpenSlackSettings, UnconfirmedList } from './MailDraftCard'
 import { filesAllRead, withFileRead } from './filesRead'
 import { MailSendButton } from './MailSendButton'
 
@@ -179,6 +179,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   const similar = toGo.map(s => items[s.slot]).find((x): x is Extract<Item, { kind: 'operation' }> => x?.kind === 'operation' && (x.approval.similar?.items.length ?? 0) > 0)
   // A first Slack message: the press names the colleague this card draws; with nobody to draw, `MailSendButton` stays off.
   const whom = mail ? whomShown(mail.draft) : undefined
+  const earlier = mail ? earlierShown(mail.draft) : undefined
   const blocked = marked ? SET_WORDS.marked(nameOf(mail!.draft)) : similar ? SET_WORDS.similar(similar.approval.similar!.typeLabel) : null
   // Where it is settled: the item's own card (opened in the middle, wherever this card stands), never 「下のカード」.
   const blockedItem: Item | undefined = marked ? mail : similar
@@ -202,6 +203,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
         hash: set.hash, slots: set.slots.map(s => ({ slot: s.slot, hash: s.hash })),
         ...(mail?.draft.attachments?.length ? { attachmentsShown: mail.draft.attachments.map(f => f.sha256) } : {}),
         ...(whom ? { recipientsShown: whom } : {}),
+        ...(earlier !== undefined ? { earlierShown: earlier } : {}),
         ...(awaitReply ? { awaitReply } : {}),
       }).catch(() => undefined)
       if (r?.success) {
@@ -244,11 +246,12 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
         <p role="status" className="text-small text-text-muted">{SET_WORDS.inProgress(timeOf(pressing.pressAgainAt))}</p>
         <RereadButton busy={reading} onRead={reread} />
       </div>}
+      <EarlierToSameNote earlier={mail?.draft.earlierToSame} />
       <UnconfirmedList lines={unconfirmed} />
       {toGo.length > 0 && points && <PointsToCheck points={points} />}
       {toGo.length > 0 && set.readiness === 'ready' && <div className="flex flex-wrap items-center gap-2">
         {mail
-          ? <MailSendButton key={`${set.hash}:${mail.draft.id}:${mail.draft.hash}`} draft={mail.draft} disabled={!canPress} onSend={() => void press()}
+          ? <MailSendButton key={`${set.hash}:${mail.draft.id}:${mail.draft.hash}:${earlier ?? ''}`} draft={mail.draft} disabled={!canPress} onSend={() => void press()}
             onEarly={() => setNote({ tone: 'info', text: SET_WORDS.early })}>{busy ? SET_WORDS.pressing : SET_WORDS.press}</MailSendButton>
           : <button type="button" data-set-press disabled={!canPress} onClick={e => { if (e.detail <= 1) void press() }}
             className={`rounded-control px-3 py-1.5 text-small font-medium ${PRIMARY_ACTION}`}>{busy ? SET_WORDS.pressing : SET_WORDS.press}</button>}

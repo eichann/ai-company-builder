@@ -359,7 +359,7 @@ const api: ElectronAPI = {
   getOutboundMailRecipients: (companyId: string, messageId: string) => invoke('outboundMail:recipients', companyId, messageId),
   updateOutboundMail: (companyId: string, messageId: string, edit: MailDraftEdit, conversationId?: string) => invoke('outboundMail:update', companyId, messageId, edit, conversationId),
   addOutboundMailRecipient: (companyId: string, messageId: string, email: string, name?: string) => invoke('outboundMail:addRecipient', companyId, messageId, email, name),
-  sendOutboundMail: (companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean, asOfShown?: string[] | null, recipientsShown?: string[] | null) => invoke('outboundMail:send', companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown, recipientsShown),
+  sendOutboundMail: (companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean, asOfShown?: string[] | null, recipientsShown?: string[] | null, earlierShown?: string | null) => invoke('outboundMail:send', companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown, recipientsShown, earlierShown),
 
   resolveOutboundMail: (companyId: string, messageId: string, sent: boolean) => invoke('outboundMail:resolve', companyId, messageId, sent),
   discardOutboundMail: (companyId: string, messageId: string) => invoke('outboundMail:discard', companyId, messageId),

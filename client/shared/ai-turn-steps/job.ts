@@ -272,6 +272,7 @@ const JOB_RECORD_TOOLS: ReadonlyArray<{ name: string; group: 'records' | 'outbou
   { name: 'minutes_read', group: 'records', route: 'GET /minutes/:recordId/text' },
   { name: 'mail_recipients', group: 'outbound_draft', route: 'POST /outbound-recipients' },
   { name: 'mail_draft_create', group: 'outbound_draft', route: 'POST /outbound' },
+  { name: 'colleague_message_draft', group: 'outbound_draft', route: 'POST /outbound' },
   { name: 'mail_draft_update', group: 'outbound_draft', route: 'PUT /outbound/:messageId' },
   { name: 'mail_draft_show', group: 'outbound_draft', route: 'GET /outbound/:messageId' },
 ]
@@ -307,6 +308,7 @@ const JOB_STEP_RECORD_TOOLS: ReadonlyArray<{ name: string; route: string }> = [
   { name: 'approvals_show', route: 'GET /approvals/:approvalId' },
   { name: 'mail_recipients', route: 'POST /outbound-recipients' },
   { name: 'mail_draft_create', route: 'POST /outbound' },
+  { name: 'colleague_message_draft', route: 'POST /outbound' },
   { name: 'mail_draft_update', route: 'PUT /outbound/:messageId' },
   { name: 'mail_draft_show', route: 'GET /outbound/:messageId' },
 ]

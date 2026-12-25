@@ -74,6 +74,21 @@ test('the AI drafts and looks up recipients; no tool sends; Codex only looks up'
   assert.equal(all.some(n => /send|resolve|discard/.test(n)), false)
 })
 
+test('社内の1人への下書き：相手の番号・件・文だけを渡し、カードになる。名前やアドレス、送る・任せる指定は受け取らない', async () => {
+  const { tools, cards, seen } = await turn('act')
+  const input = { toMember: 'm-tanaka', taskId: 'task-0123456789abcdef', body: '確認をお願いできますか。' }
+  for (const more of [{ toRefs: [REF] }, { email: 'a@b.example' }, { name: '田中' }, { send: true }, { at: '2026-12-25T10:00' }]) {
+    assert.equal(JSON.parse(await tools.execute('colleague_message_draft', { ...input, ...more })).error, '入力が正しくありません。')
+  }
+  assert.equal(seen.some(s => s.url.endsWith('/outbound')), false)
+  const told = JSON.parse(await tools.execute('colleague_message_draft', input))
+  const calls = seen.filter(s => s.method !== 'GET' && s.url.includes('/outbound'))
+  assert.deepEqual(calls.map(s => [s.method, new URL(s.url).pathname, JSON.parse(s.body!)]), [['POST', '/api/records-ai/outbound', input]])
+  assert.equal(cards.length, 1)
+  assert.match(told.instruction, /It is NOT sent/)
+  assert.equal((await turn('read')).tools.specs.some(s => s.name === 'colleague_message_draft'), false)
+})
+
 test('a draft carries refs only (an address is refused), goes with the record token, and becomes the card', async () => {
   const { tools, cards, seen } = await turn('act')
   const withAddress = JSON.parse(await tools.execute('mail_draft_create', { meetingId: 'meeting-0123456789abcdef', toRefs: [REF], to: ['evil@attacker.example'], subject: 's', body: 'b' }))

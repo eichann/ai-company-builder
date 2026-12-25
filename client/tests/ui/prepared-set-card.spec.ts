@@ -124,7 +124,7 @@ test('a first Slack message goes with the set in the one press, which names the 
   await expect(c.locator('[data-slot="thanks"]')).not.toContainText('スレッド')
   await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
   await expect(c.locator('[data-slot-state="sent"]')).toHaveCount(2)
-  expect(await pressed(page)).toEqual([{ hash: H('5'), slots: [{ slot: 'amount', hash: H('a') }, { slot: 'thanks', hash: H('b') }], recipientsShown: ['moriya@div.example'] }])
+  expect(await pressed(page)).toEqual([{ hash: H('5'), slots: [{ slot: 'amount', hash: H('a') }, { slot: 'thanks', hash: H('b') }], recipientsShown: ['moriya@div.example'], earlierShown: null }])
   expectNoPageErrors(state)
 })
 

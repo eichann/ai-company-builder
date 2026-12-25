@@ -6,7 +6,7 @@ import {
   DOCUMENT_CHANGED, UNFILLED_LEFT, MAIL_STATE_LABELS, MAIL_WORDS, awaitDayLabel, awaitReplyDefault, localDay, fileSizeLabel, recipientLine, replyNeedsConfirm, settledInSlackSettings, type MailDraftCard as Card, type OutboundMailResult,
 } from '../../../../shared/outbound-mail'
 import { linksIn, RESEND_REASON_MAX } from '../../../../../shared/core/mail'
-import { bodyGoneText, outboundWords, sendNamesWhomShown, unknownText, whomShown } from '../../../../../shared/core/outbound-words'
+import { bodyGoneText, earlierShown, outboundWords, sendNamesWhomShown, unknownText, whomShown, type EarlierToSame } from '../../../../../shared/core/outbound-words'
 import { fillMarks, marksLeft } from '../../../../../shared/core/unfilled-marks'
 import { BASIS_KIND_WORDS, basisLine, basisNeedsCare, unconfirmedWrittenFirst, type DraftBasisView } from '../../../../../shared/core/reply-context'
 
@@ -161,6 +161,21 @@ export function UnconfirmedList({ lines }: { lines: readonly string[] }) {
     <div data-unconfirmed className={`w-full rounded-control border px-2 py-1.5 text-small ${NOTICE_CLASS.warn}`}>
       <p className="flex items-center gap-1 font-medium text-warning-text"><Warning size={13} weight="bold" aria-hidden className="shrink-0 text-warning-icon" />{MAIL_WORDS.unconfirmed}</p>
       <ul aria-label={MAIL_WORDS.unconfirmed} className="mt-0.5 list-disc space-y-0.5 pl-5 text-text">{lines.map(u => <li key={u} className="break-words">{u}</li>)}</ul>
+    </div>
+  )
+}
+
+/**
+ * A message that already went to the same colleague about the same やること, just above the send button: read, not answered
+ * (催促 is written again on purpose), so nothing is added to press. The send says which one stood here.
+ */
+export function EarlierToSameNote({ earlier }: { earlier: EarlierToSame | undefined }) {
+  const canOpen = useCommandAvailable('record.open')
+  if (!earlier) return null
+  return (
+    <div role="note" data-earlier-to-same className={`flex w-full flex-wrap items-center gap-2 rounded-control border px-2 py-1.5 text-small text-text ${NOTICE_CLASS.warn}`}>
+      <Warning size={13} weight="bold" aria-hidden className="shrink-0 text-warning-icon" />{earlier.message}
+      {canOpen && <button type="button" className={BUTTON} onClick={() => void runCommand('record.open', { recordId: earlier.messageId })}>{MAIL_WORDS.alreadySentOpen}</button>}
     </div>
   )
 }
@@ -475,7 +490,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       setBody(shown.body ?? '')
       boxFrom.current = shown.body ?? ''
     }
-    const r = await outbound.sendOutboundMail(card.companyId, shown.id, shown.hash, waitChoice, files.map(f => f.sha256), earlier ? resendReason.trim() : null, leaveUnfilled, asOfShown(files), whomShown(draft))
+    const r = await outbound.sendOutboundMail(card.companyId, shown.id, shown.hash, waitChoice, files.map(f => f.sha256), earlier ? resendReason.trim() : null, leaveUnfilled, asOfShown(files), whomShown(draft), earlierShown(draft))
     if (!r.success && r.code === UNFILLED_LEFT) setAskedFor(shown.hash)
     return r
   }, sent)
@@ -586,7 +601,8 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
 
   // Said, unless a line already says why nothing went.
   const pressedEarly = () => setNotice(n => (n?.tone === 'warn' || n?.tone === 'error' ? n : { tone: 'info', text: MAIL_WORDS.pressedEarly }))
-  const shownKey = `${draft.id}:${draft.hash}`
+  // With the earlier message drawn above it: one that has just appeared is read before a press counts.
+  const shownKey = `${draft.id}:${draft.hash}:${draft.earlierToSame?.sendId ?? ''}`
 
   // Where the send is pressed: the card itself; for the reply box, its confirm step.
   const atSend = !inSet && draft.state === 'draft' && (step === 'confirm' || (step === 'view' && !replyBox))
@@ -691,6 +707,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
             </>}
           </fieldset>}
           {earlier && <EarlierSend earlier={earlier} reason={resendReason} onReason={setResendReason} busy={busy} />}
+          <EarlierToSameNote earlier={draft.earlierToSame} />
           <UnconfirmedList lines={unconfirmed} />
           <span className="w-full text-caption font-normal text-gray-600 dark:text-zinc-400">{outboundWords(draft).confirm}</span>
           {askUnfilled

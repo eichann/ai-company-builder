@@ -591,6 +591,30 @@ test('a first Slack message to a colleague: whom it goes to is shown, no thread 
   expectNoPageErrors(state)
 })
 
+test('an earlier message to the same colleague stands above the button, with its card; one press still sends, saying which was shown', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { slack: 'earlier' })
+  const card = page.getByRole('group', { name: 'Slack で送る文の下書き' })
+  await expect(card.locator('[data-earlier-to-same]')).toContainText('11/04 10:05 に、この件で同じ相手へ送っています')
+  await expect(card.getByRole('textbox')).toHaveCount(0)
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
+  await expect(page.locator('[role="group"][data-state="sent"]')).toContainText('Slack で送りました。')
+  await expect(page.getByLabel('受け取った理由')).toHaveText('"send-1"')
+  expectNoPageErrors(state)
+})
+
+test('one that went meanwhile: the press stops with it on the card, and the next press sends', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { slack: 'late' })
+  const card = page.getByRole('group', { name: 'Slack で送る文の下書き' })
+  await expect(card.locator('[data-earlier-to-same]')).toHaveCount(0)
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
+  await expect(card.locator('[data-earlier-to-same]')).toBeVisible()
+  await expect(card).toContainText('何も送っていません')
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
+  await expect(page.locator('[role="group"][data-state="sent"]')).toContainText('Slack で送りました。')
+  await expect(page.getByLabel('受け取った理由')).toHaveText('"send-2"')
+  expectNoPageErrors(state)
+})
+
 test('a first Slack message whose colleague cannot be read: said, and it cannot be sent', async ({ page }) => {
   const state = await openPreview(page, 'mail-draft-card', { slack: 'noone' })
   const card = page.getByRole('group', { name: 'Slack で送る文の下書き' })

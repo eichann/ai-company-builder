@@ -41,13 +41,13 @@ import {
   awaitReplyDefault, awaitReplyUntilProblem, awaitReplyWaitUntil,
   chatReplyCanonical, chatReplyProblems, chatStartCanonical, chatStartTo, countLinks, emailDomain, isExternalAddress, mailContentCanonical, mailContentProblems, MAIL_LIMITS,
   MESSAGE_ID_RE, normalizeEmail, REPLY_REFERENCES_MAX, type MailReplyHeaders, type RecipientSource,
-  ALREADY_SENT_OLD_APP_TEXT, alreadySentHiddenText, alreadySentText, CONTACTS_SOURCE, RESEND_REASON_MAX, resendReasonOf, triedToSendText,
+  ALREADY_SENT_OLD_APP_TEXT, alreadySentHiddenText, alreadySentText, CONTACTS_SOURCE, earlierToSameText, RESEND_REASON_MAX, resendReasonOf, triedToSendText,
   canonicalMailText, mailLines,
 } from '../../../shared/core/mail'
 import { sourceKey, type Source } from '../../../shared/core/source-slots'
 import { MEETING_TYPE } from '../../../shared/core/minutes'
 import { memberSaid, provenNotSent, sendOutcomeOf } from '../../../shared/core/send-outcome'
-import { CHAT_NOT_SHOWN_TEXT, CHAT_START_WORDS, namesWhomShown, OUTBOUND_CHANNEL_WORDS } from '../../../shared/core/outbound-words'
+import { CHAT_NOT_SHOWN_TEXT, CHAT_START_WORDS, earlierNotShownText, namesWhomShown, OUTBOUND_CHANNEL_WORDS, type EarlierToSame } from '../../../shared/core/outbound-words'
 import type { LedgerEntry, LedgerValue } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import type { MailAlreadySent, MailAttachmentView, MailRecipientsView, MailRecipientView, MailSendAnswer, OutboundMailState, OutboundMailView, RecordDocument } from '../../../shared/types/outbound-mail'
@@ -325,6 +325,13 @@ const RUN_MAIL_IS_THERE_TEXT =
 /** What the AI of a correction (「直す」) is told when the set's mail was sent, or may have been. */
 const RUN_MAIL_GONE_TEXT =
   'この手順のメールは、もう送ったか、送れたか分からない状態なので、この直しでは変えられません。何も作っていません。直っていない所として本人に伝えてください。 / Already sent, or it may have been: this correction cannot change it. Nothing was made; report it as not corrected.'
+/** The same for a first message to a colleague (`chatRedraft`): one unsent draft per やること and colleague. */
+const CHAT_DRAFT_REVISED_NOTE =
+  '同じ件で同じ相手への下書きがあったので、それを今回の内容に直しました（新しくは作っていません）。 / Your unsent draft to this colleague on the same matter was revised to this content; nothing new was made.'
+const chatDraftKeptText = (id: string) =>
+  `同じ件で同じ相手への下書きがもうあり、本人が書いたか直しているので、変えていません（新しくも作っていません）。そのことを伝え、作り直さないでください。 / A draft to this colleague on the same matter is already there and holds the person's own words: it was kept as it is and nothing new was made. Say so; do not make it again (mail_draft_show with id ${id} puts its card here).`
+const CHAT_DRAFT_SENT_TEXT =
+  'この手順で作った下書きは、もう送ったか、送れたか分からない状態です。同じ相手へもう1通は作っていません。作り直さず、残りの作業を続けてください。 / The message this run drafted to this colleague was already sent, or may have been: no second one was made. Do not make it again; go on with the rest.'
 /** Told when the files of before came off with the new words (an app that does not attach after: `filesAfter`). */
 const RUN_DRAFT_FILES_OFF_NOTE = ' 前に付けたファイルは外したので、付けるものは今回の attachments で付けてください。 / Its earlier files were taken off: attach what it needs with this call\'s attachments.'
 /** `bundleContacts`' answer for a まとまり tied to no outside record (plugin-import.ts `recordContacts`). */
@@ -686,8 +693,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       attachments: attachmentViews(companyId, member.userId, mail, s.state ?? '', v.attachments ?? []),
       // What the AI looked up (「調べたこと」): its author's alone, read again for them now; an AI version that kept none says so.
       // Never once the body is gone (retention; a version an older build cleaned keeps its column, but it is not shown).
-      ...(mail.authorId === member.userId && mail.bodyDeletedAt === null && body !== null && (v.basis || v.actorKind === 'ai') ? { basis: replyContext.basisView(member, v.basis ?? null) } : {}),
+      ...(mail.authorId === member.userId && mail.bodyDeletedAt === null && body !== null && (v.basis || (v.actorKind === 'ai' && !start)) ? { basis: replyContext.basisView(member, v.basis ?? null) } : {}),
       ...(schedule ? { schedule } : {}),
+      ...(s.state === 'draft' && mail.authorId === member.userId ? shownEarlier(earlierToSame(member, mail)) : {}),
       // Only her own draft, only with a time the rule still takes now: whether sending it would put it on her calendar (audit H04).
       ...(schedule && s.state === 'draft' && mail.authorId === member.userId ? {
         scheduleOnCalendar: (() => {
@@ -939,6 +947,41 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     return { key: sourceKey(source), reason: earlier ? resendReason : null }
   }
 
+  /** The first messages to `toMember` about a やること, or about a まとまり and no やること: newest first, whoever wrote them. */
+  function chatStartsLike(companyId: string, about: { taskId: string | null; bundleId: string | null }, toMember: string): OutboundMailRow[] {
+    const { records, outbound } = companyData.forCompany(companyId)
+    const [name, target] = about.taskId !== null ? ['task', about.taskId] : ['bundle', about.bundleId]
+    if (target === null) return []
+    const ids = new Set(records.linksTo([target]).filter(l => l.name === name && l.sourceId.startsWith('outbound_message-')).map(l => l.sourceId))
+    return [...ids]
+      .flatMap(id => { const m = outbound.mail(id); return m && m.toMember === toMember && (about.taskId !== null || taskOf(companyId, id) === null) ? [m] : [] })
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : a.messageId < b.messageId ? 1 : -1))
+  }
+
+  /**
+   * The newest message that went, is going or may have gone to the same colleague about the same やること, told to the author
+   * of `mail`: their own, and others' only when they read that mail in full (`openable`) — of any other nothing is said, not
+   * even that there is one. A まとまり alone tells of none (one 案件 carries many different matters).
+   */
+  function earlierToSame(member: Member, mail: OutboundMailRow): EarlierToSame | null {
+    const taskId = mail.toMember ? taskOf(member.companyId, mail.messageId) : null
+    if (!mail.toMember || taskId === null) return null
+    const { outbound } = companyData.forCompany(member.companyId)
+    const went = chatStartsLike(member.companyId, { taskId, bundleId: null }, mail.toMember).flatMap(m => {
+      if (m.messageId === mail.messageId) return []
+      const s = outbound.lastSend(m.messageId)
+      return s && (s.outcome === 'sending' || s.outcome === 'sent' || s.outcome === 'unknown') && openable(member, m.messageId) ? [s] : []
+    })
+    if (went.length === 0) return null
+    const last = went.reduce((a, b) => (b.startedAt > a.startedAt ? b : a))
+    const unknown = last.outcome === 'unknown'
+    // When it was sent, not when someone answered 「送られていた」 for it (as `earlierSend`).
+    const at = unknown || last.reason === 'resolved-by-person' ? last.startedAt : (last.finishedAt ?? last.startedAt)
+    const who = last.by === member.userId ? null : (deps.members(member.companyId).find(m => m.userId === last.by)?.name ?? '')
+    return { sendId: last.id, messageId: last.messageId, message: earlierToSameText(who, at, unknown) }
+  }
+  const shownEarlier = (earlier: EarlierToSame | null) => (earlier ? { earlierToSame: earlier } : {})
+
   /** The ledger's note of a send that went out after an earlier one on its source was shown. */
   const resendNote = (reason: string | null | undefined) => (reason ? `同じ件で先に送られたメールがありましたが、それでも送りました。理由：${reason}` : null)
 
@@ -976,7 +1019,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   }
 
   function claimSend(
-    member: Member, messageId: string, version: number, hash: string, resendReason: string | null, busyText: string,
+    member: Member, messageId: string, version: number, hash: string, resendReason: string | null, busyText: string, earlierGiven?: unknown,
   ): { sendId: string; gate: { key: string | null; reason: string | null }; recordVersion: number } | Refusal {
     return deps.transactions.run(() => {
       const now = ownDraft(member, messageId)
@@ -991,6 +1034,13 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (now.fields.payload_version !== version || now.fields.payload_hash !== hash || payload.version !== version || payload.hash !== hash) {
         const view = viewOf(member, now.mail, messageId)
         return refuse('conflict', '内容が変わりました。もう一度確かめてください。', { code: 'CONTENT_CHANGED', ...(view ? { draft: view } : {}) })
+      }
+      // The earlier message to this colleague the card showed is still the newest one, read in the transaction that claims
+      // this send: of two drafts pressed one after the other, the second stops once with the first on its card.
+      const unseen = earlierNotShownText(earlierToSame(member, now.mail), earlierGiven)
+      if (unseen !== null) {
+        const view = viewOf(member, now.mail, messageId)
+        return refuse('conflict', unseen, { code: 'EARLIER_SEND_NOT_SHOWN', ...(view ? { draft: view } : {}) })
       }
       const gate = sourceGate(member, now.mail, resendReason)
       if ('ok' in gate) return gate
@@ -1460,7 +1510,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     }
     // The draft still as confirmed, one message per source (the same gate as a mail), then the send
     // row — one transaction, no await in between.
-    const claim = claimSend(member, d.mail.messageId, approved.version, approved.hash, resendReason, 'このメッセージはいま送っている途中か、すでに送られています。')
+    const claim = claimSend(member, d.mail.messageId, approved.version, approved.hash, resendReason, 'このメッセージはいま送っている途中か、すでに送られています。', given.earlierShown)
     if ('ok' in claim) return claim
     const { sendId, gate, recordVersion } = claim
     let result: ChatSendResult
@@ -1687,7 +1737,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
    * まとまり, the person at the chat service found by the colleague's company address and fixed with the text. The AI may
    * draft it; only the member's own press sends it.
    */
-  async function createChatStart(asked: Member, actor: ActorInput, body: Record<string, unknown>, ctx: Exclude<ReturnType<typeof contextOf>, Refusal>): Promise<Outcome<{ draft: OutboundMailView }>> {
+  async function createChatStart(asked: Member, actor: ActorInput, body: Record<string, unknown>, ctx: Exclude<ReturnType<typeof contextOf>, Refusal>): Promise<Outcome<{ draft: OutboundMailView; reused?: true; note?: string }>> {
     const given = (v: unknown) => Array.isArray(v) && v.length > 0
     if (given(body.toRefs) || given(body.ccRefs)) return bad('Slack で送る相手は、メンバー1人だけです。', 'MAIL_INVALID')
     if (ctx.interactionId || ctx.meetingId) return bad('新しい Slack は、やることかまとまり（案件など）について送ります。', 'MAIL_INVALID')
@@ -1714,7 +1764,38 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if ('ok' in checked) return checked
     const basis = draftBasisFor(member, actor, [now.taskId, now.bundleId], wordsOf(body), body.basis, null)
     if (!basis.ok) return basis
-    return insertChatDraft(member, actor, now, from, CHAT_START_WORDS.title(to.name), checked.canonical, {}, basis.value)
+    // Looked for and written in one transaction: two calls at once make one draft, the later one revising the earlier.
+    return deps.transactions.run((): Outcome<{ draft: OutboundMailView; reused?: true; note?: string }> => {
+      const before = chatRedraft(member, actor, now, to.userId)
+      if (before === null) return insertChatDraft(member, actor, now, from, CHAT_START_WORDS.title(to.name), checked.canonical, {}, basis.value, to.userId)
+      if ('ok' in before) return before
+      const revised = newVersion(member, actor, before, Number(before.fields.payload_version ?? 0), checked.canonical, '', [], [], {}, { list: [] }, basis.value)
+      return revised.ok ? ok({ ...revised.value, reused: true as const, note: CHAT_DRAFT_REVISED_NOTE }) : revised
+    })
+  }
+
+  /**
+   * What an AI's first message to a colleague does to the ones before it on the same matter: its unsent draft to revise, a
+   * refusal, or null (a new draft; a person's own always is). The same matter: the やること, whichever turn drafts; with a
+   * まとまり only, what this very run made (one 案件 carries many matters). Never over a person's words, and no second one
+   * after the run's own went (asked again in a consultation, a new one is made: its card shows the earlier).
+   */
+  function chatRedraft(member: Member, actor: ActorInput, now: { taskId: string | null; bundleId: string | null }, toMember: string): NonNullable<ReturnType<typeof ownDraft>> | Refusal | null {
+    if (actor.kind !== 'ai') return null
+    const { records } = companyData.forCompany(member.companyId)
+    const chain = actor.runId ? deps.corrections.chainOf(member.companyId, actor.runId) : []
+    const ofRun = (id: string) => chain.includes(records.ledger(id)[0]?.runId ?? '')
+    const mine = chatStartsLike(member.companyId, now, toMember)
+      .filter(m => now.taskId !== null || ofRun(m.messageId))
+      .flatMap(m => { const d = ownDraft(member, m.messageId); return d && d.state !== 'discarded' ? [d] : [] })
+    const accepted = (d: { mail: OutboundMailRow }) => acceptedSend(member.companyId, d.mail.messageId)
+    if (mine.some(d => ofRun(d.mail.messageId) && (d.state !== 'draft' || accepted(d) !== null))) return refuse('conflict', CHAT_DRAFT_SENT_TEXT, { code: 'RUN_MESSAGE_SENT' })
+    const draft = mine.find(d => d.state === 'draft')
+    if (!draft) return null
+    const going = accepted(draft)
+    // On its way it may still come back a draft; one that went leaves nothing to revise.
+    if (going) return going.body.code === 'SEND_IN_PROGRESS' ? going : null
+    return touchedByPerson(member.companyId, draft.mail.messageId, Number(draft.fields.payload_version ?? 0)) ? refuse('conflict', chatDraftKeptText(draft.mail.messageId), { code: 'RUN_DRAFT_KEPT' }) : draft
   }
 
   /** A Slack reply's draft: no recipients, no subject; the thread fixed with it. */
@@ -1735,12 +1816,12 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   /** A chat draft (a reply or a first message) written: its fixed content, its record and its rows, all or nothing. */
   function insertChatDraft(
     member: Member, actor: ActorInput, ctx: Exclude<ReturnType<typeof contextOf>, Refusal>, from: string, title: string, canonical: string,
-    extra: Record<string, LedgerValue>, basis: StoredDraftBasis | null,
+    extra: Record<string, LedgerValue>, basis: StoredDraftBasis | null, toMember: string | null = null,
   ): Outcome<{ draft: OutboundMailView }> {
     const messageId = `outbound_message-${deps.ids.newToken().slice(0, 16)}`
     const at = deps.clock.now()
     const handle = companyData.forCompany(member.companyId)
-    const mail: OutboundMailRow = { messageId, authorId: member.userId, fromEmail: from, meetingId: ctx.meetingId, bundleId: ctx.bundleId, createdAt: at, finishedAt: null, bodyDeletedAt: null }
+    const mail: OutboundMailRow = { messageId, authorId: member.userId, fromEmail: from, meetingId: ctx.meetingId, bundleId: ctx.bundleId, createdAt: at, finishedAt: null, bodyDeletedAt: null, toMember }
     const place = draftPlace(member, ctx)
     if ('ok' in place) return place
     const made = tryWrite(() => {

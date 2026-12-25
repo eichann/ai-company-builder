@@ -53,7 +53,7 @@ import { dropLinkPlan, type DroppedThing, type DropLinkResult } from '../../../s
 import { OPERATION_KEY_RE } from '../../../../shared/core/ai-runs'
 import { MAX_STEP_SENDS } from '../../../../shared/core/plugin-flow-declaration'
 import type { PreparedSetView, PressAnswer } from '../../../../shared/types/prepared-press'
-import { isAwaitReply, isContentHash, isShownAttachments, isShownRecipients } from '../../../shared/outbound-mail'
+import { isAwaitReply, isContentHash, isShownAttachments, isShownEarlier, isShownRecipients } from '../../../shared/outbound-mail'
 import {
   type TaskDriveChoice, type TaskDriveLinkResult, type TypedFileTarget, ARCHIVE_PAGE, TASK_DRIVE_CHOICES_MAX, ARCHIVE_SHOWN_DAYS, archivedTasks, archivePage, classifyTasks, isArchiveCursor, OPEN_TASK_STATES, proposalMay, similarOf, TASKS_OFFLINE_TEXT,
   type ArchivedTasksResult, type PreparedPressInput, type PreparedPressResult, type PreparedSetResult, type SimilarItem, type BundleChoicesResult, type BundleCreateInput, type BundleKindsAnswer, type TaskActInput, type TaskCreateInput, type TaskListResult, type TaskProposalsResult, type TaskWriteResult,
@@ -144,6 +144,7 @@ function isPressInput(v: unknown): v is PreparedPressInput {
       && ((x as { hash?: unknown }).hash === null || isContentHash((x as { hash?: unknown }).hash)))
     && (o.attachmentsShown === undefined || isShownAttachments(o.attachmentsShown))
     && (o.recipientsShown === undefined || isShownRecipients(o.recipientsShown))
+    && (o.earlierShown === undefined || isShownEarlier(o.earlierShown))
     && (o.awaitReply === undefined || isAwaitReply(o.awaitReply))
 }
 /** At most this many records get their まとまり looked up per read (the rest show without it). */
@@ -696,6 +697,7 @@ export function createTasksApi(deps: TasksDeps) {
         hash: input.hash, slots: input.slots.map(x => ({ slot: x.slot, hash: x.hash })),
         ...(input.attachmentsShown && input.attachmentsShown.length > 0 ? { attachmentsShown: [...input.attachmentsShown] } : {}),
         ...(input.recipientsShown ? { recipientsShown: [...input.recipientsShown] } : {}),
+        ...(input.earlierShown !== undefined ? { earlierShown: input.earlierShown } : {}),
         ...(input.awaitReply ? { awaitReply: { until: input.awaitReply.until } } : {}),
       })
       const press = a?.status === 200 ? (a.json?.data as { press?: PressAnswer } | undefined)?.press : undefined

@@ -373,6 +373,17 @@ test('「開いて確かめる」: the bytes asked for, fetched with the session
   }
 })
 
+test('the send says which earlier message the card showed (null: none); anything else never leaves main', async () => {
+  const bodies: unknown[] = []
+  const fetch = (async (_url: string, init: RequestInit) => { bodies.push(JSON.parse(init.body as string)); return new Response(JSON.stringify({ data: { outcome: 'sent', draft: draft({ state: 'sent' }) } }), { status: 200 }) }) as unknown as typeof globalThis.fetch
+  const api = createOutboundMailApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], fetch, log: { warn: () => {} } })
+  const send = (shown?: unknown) => api.send('co', MAIL, HASH, null, null, null, false, null, null, shown as string)
+  for (const shown of ['send-1', null, undefined]) await send(shown)
+  assert.deepEqual(bodies, [{ hash: HASH, earlierShown: 'send-1' }, { hash: HASH, earlierShown: null }, { hash: HASH }])
+  for (const bad of ['', 'x'.repeat(81), 1, ['send-1']]) assert.equal((await send(bad)).success, false)
+  assert.equal(bodies.length, 3)
+})
+
 test('the send names whom the card showed (one address, last argument); anything else never leaves main', async () => {
   const bodies: unknown[] = []
   const fetch = (async (_url: string, init: RequestInit) => { bodies.push(JSON.parse(init.body as string)); return new Response(JSON.stringify({ data: { outcome: 'sent', draft: draft({ state: 'sent' }) } }), { status: 200 }) }) as unknown as typeof globalThis.fetch

@@ -125,7 +125,7 @@ export interface PluginStepToolAccess {
 const RECORD_TOOLS: Record<string, readonly string[]> = {
   records: ['records_get', 'records_query', 'records_history', 'records_types', 'records_link_file', 'records_unlink_file'],
   approvals: ['approvals_list', 'approvals_show'],
-  outbound_draft: ['mail_recipients', 'mail_draft_create', 'mail_draft_update', 'mail_draft_show'],
+  outbound_draft: ['mail_recipients', 'mail_draft_create', 'mail_draft_update', 'mail_draft_show', 'colleague_message_draft'],
 }
 const BUILTIN_TOOLS: Record<string, readonly string[]> = {
   web_research: ['WebSearch', 'WebFetch'],

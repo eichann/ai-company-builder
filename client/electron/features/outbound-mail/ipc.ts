@@ -27,7 +27,7 @@ import os from 'os'
 import path from 'path'
 import { MAIL_LIMITS, looksLikePdf, sanitizeAttachmentName } from '../../../../shared/core/mail'
 import {
-  ATTACHMENT_NOT_THE_SAME, INTERACTION_ID_RE, MESSAGE_ID_RE, OUTBOUND_MAIL_OFFLINE_TEXT, isAttachmentId, isAwaitReply, isContentHash, isResendReason, isShownAttachments, isShownRecipients, readAlreadySent,
+  ATTACHMENT_NOT_THE_SAME, INTERACTION_ID_RE, MESSAGE_ID_RE, OUTBOUND_MAIL_OFFLINE_TEXT, isAttachmentId, isAwaitReply, isContentHash, isResendReason, isShownAttachments, isShownEarlier, isShownRecipients, readAlreadySent,
   type MailAttachmentOpenResult, type MailAttachmentPagesResult, type MailAwaitReply, type MailDraftEdit, type MailReplyInput, type OutboundMailResult,
 } from '../../../shared/outbound-mail'
 import type { MailRecipientsView, MailRecipientView, OutboundMailView } from '../../../../shared/types/outbound-mail'
@@ -241,7 +241,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
       if (typeof email !== 'string' || email.length > 254 || (name !== undefined && (typeof name !== 'string' || name.length > 100))) return Promise.resolve(BAD)
       return request(companyId, messageId, 'POST', '/recipients', { email, ...(name ? { name } : {}) })
     },
-    async send(companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean, asOfShown?: string[] | null, recipientsShown?: string[] | null): Promise<OutboundMailResult> {
+    async send(companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean, asOfShown?: string[] | null, recipientsShown?: string[] | null, earlierShown?: string | null): Promise<OutboundMailResult> {
       if (!isContentHash(hash)) return Promise.resolve(BAD)
       // 「返事を待つ」: a day only (the server checks it is today … 180 days ahead); anything else never leaves.
       if (awaitReply !== undefined && awaitReply !== null && !isAwaitReply(awaitReply)) return Promise.resolve(BAD)
@@ -250,6 +250,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
       // 「それでも送る」: one line of the person's own words (the server checks it again).
       if (resendReason !== undefined && resendReason !== null && !isResendReason(resendReason)) return Promise.resolve(BAD)
       if (recipientsShown !== undefined && recipientsShown !== null && !isShownRecipients(recipientsShown)) return BAD
+      if (earlierShown !== undefined && !isShownEarlier(earlierShown)) return BAD
       // Nothing is made here: the card reads the draft again (`get`), which makes the new PDF, and shows it before another press.
       // `asOfShown`: the files this very card says are as of their time (another card may not have said so).
       if (asOfShown !== undefined && asOfShown !== null && !isShownAttachments(asOfShown)) return BAD
@@ -260,6 +261,8 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
         hash, ...(awaitReply ? { awaitReply: { until: awaitReply.until } } : {}), ...(attachmentsShown && attachmentsShown.length > 0 ? { attachmentsShown: [...attachmentsShown] } : {}),
         ...(resendReason ? { resendReason } : {}),
         ...(recipientsShown ? { recipientsShown: [...recipientsShown] } : {}),
+        // null says 「none was shown」: only an app that knows no earlier message leaves it out.
+        ...(earlierShown !== undefined ? { earlierShown } : {}),
         // The second yes for a place left unfilled: exactly `true`, or it is not said.
         ...(leaveUnfilled === true ? { leaveUnfilled } : {}),
       })
@@ -310,7 +313,7 @@ export function registerOutboundMailIpc(ipc: IpcRegistrar, deps: OutboundMailDep
   ipc.handle('outboundMail:recipients', (_event, companyId, messageId) => api.recipients(companyId, messageId))
   ipc.handle('outboundMail:update', (_event, companyId, messageId, edit, conversationId) => api.update(companyId, messageId, edit, conversationId))
   ipc.handle('outboundMail:addRecipient', (_event, companyId, messageId, email, name) => api.addRecipient(companyId, messageId, email, name))
-  ipc.handle('outboundMail:send', (_event, companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown, recipientsShown) => api.send(companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown, recipientsShown))
+  ipc.handle('outboundMail:send', (_event, companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown, recipientsShown, earlierShown) => api.send(companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown, recipientsShown, earlierShown))
 
   ipc.handle('outboundMail:openAttachment', (_event, companyId, messageId, sha256) => api.openAttachment(companyId, messageId, sha256))
   ipc.handle('outboundMail:attachmentPages', (_event, companyId, messageId, sha256) => api.attachmentPages(companyId, messageId, sha256))

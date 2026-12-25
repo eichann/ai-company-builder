@@ -626,6 +626,19 @@ describe('a first Slack message goes with the set only when the press names the 
     expect(w.mailBodies.map(b => (b as { recipientsShown?: unknown }).recipientsShown)).toEqual([['moriya@example.com']])
   })
 
+  it('an earlier message to them the card did not show: nothing of the set starts; shown, it goes and its send is told', async () => {
+    const earlierToSame = { sendId: 'send-1', messageId: 'outbound_message-000001', message: '12/24 10:05 に、この件で同じ相手へ送っています' }
+    for (const earlierShown of [undefined, null, 'send-0']) {
+      const w = setOf({ earlierToSame })
+      const r = await w.pressNow({ recipientsShown: ['moriya@example.com'], earlierShown })
+      expect(!r.ok && r.body.code).toBe('EARLIER_SEND_NOT_SHOWN')
+      expect(w.calls).toEqual([])
+    }
+    const w = setOf({ earlierToSame })
+    expect((await w.pressNow({ recipientsShown: ['moriya@example.com'], earlierShown: 'send-1' })).ok).toBe(true)
+    expect(w.mailBodies.map(b => (b as { earlierShown?: unknown }).earlierShown)).toEqual(['send-1'])
+  })
+
   it('a Slack reply in a thread still goes with the set', async () => {
     const w = world({
       sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1', { channel: 'slack', interactionId: 'int-1', subject: '', body: '承知しました' })],
