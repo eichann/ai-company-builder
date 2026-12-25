@@ -18,8 +18,9 @@ import { isStateStep, validatePluginPackage, type PluginPackage } from '../../..
 import {
   JOB_EVENT_CHECK_KINDS, JOB_PC_CHECK_KINDS, JOB_SET_CHECK_KIND, JOB_STEP_CHECK_KIND, jobConsentCanonical, parseJobDefinition, type JobDefinition,
 } from '../../../shared/core/jobs'
+import { jobStepLines } from '../../../shared/core/job-words'
 import { jobStepCeiling, triggeredStepJob } from '../../../shared/core/plugin-step-jobs'
-import { stepRunMayWrite } from '../../../shared/core/plugin-step-runs'
+import { stepMayCompute, stepRunMayWrite } from '../../../shared/core/plugin-step-runs'
 
 const DIR = join(__dirname, '../fixtures/plugins/sample-flow')
 const FLOW = {
@@ -192,6 +193,54 @@ describe('the job a when step becomes (schema 7)', () => {
   it('is checked by a kind no released app names on its claim', () => {
     const named: readonly string[] = [...JOB_PC_CHECK_KINDS, ...JOB_EVENT_CHECK_KINDS, JOB_SET_CHECK_KIND]
     expect(named).not.toContain(JOB_STEP_CHECK_KIND)
+  })
+})
+
+describe('the 業務の関数 a step\'s AI may ask (computes)', () => {
+  const COMPUTE = '\ncompute:\n  discount_approval:\n    label: 値引きの承認の要否\n    input:\n      rate: { kind: number }\n    output:\n      needs: { kind: boolean }\n    table:\n      rows:\n        - when: { rate: { gt: 15 } }\n          then: { needs: true }\n      otherwise: { needs: false }\n'
+  const read = (lines: string) => validatePluginPackage({
+    ...FLOW, manifest: FLOW.manifest.replace('\nui:\n  bridge: 1', `  morning_follow_up:\n${lines.split('\n').map(l => `    ${l}`).join('\n')}\n${COMPUTE}\nui:\n  bridge: 3`),
+  })
+  const step = (lines: string) => {
+    const r = read(lines)
+    if (!r.ok) throw new Error(r.errors.join('\n'))
+    return r.value.manifest.steps.morning_follow_up
+  }
+  const errors = (lines: string) => { const r = read(lines); return r.ok ? '' : r.errors.join('\n') }
+  const NAMED = `${MORNING}\ncomputes: [discount_approval]`
+  const jobOf = (lines: string) => {
+    const r = triggeredStepJob({ pluginId: 'sample-flow', stepName: 'morning_follow_up', step: step(lines), procedure: { source: 'plugin', fingerprint: 'b'.repeat(64) }, actingUser: 'u-sales' })
+    if (!r.ok) throw new Error(r.problems.join())
+    return r.definition
+  }
+
+  it('are the ones it names and the plugin has, with the records tool; none named is none', () => {
+    expect(stepMayCompute(step(NAMED), 'discount_approval')).toBe(true)
+    expect(stepMayCompute(step(NAMED), 'other')).toBe(false)
+    expect(stepMayCompute(step(MORNING), 'discount_approval')).toBe(false)
+    expect(stepMayCompute({ tools: ['outbound_draft'], computes: ['discount_approval'] }, 'discount_approval')).toBe(false)
+    expect(errors(`${MORNING}\ncomputes: [nothing_here]`)).toMatch(/「nothing_here」は、compute にない業務の関数/)
+    expect(errors(`${MORNING}\ncomputes: discount_approval`)).toMatch(/computes/)
+    expect(errors(NAMED.replace('tools: [records, outbound_draft]', 'tools: [outbound_draft]').replace('creates: [task]\n', ''))).toMatch(/computes/)
+  })
+
+  it('go into its job only when it names one, are said to the person who accepts, and need a new acceptance', () => {
+    expect((jobOf(MORNING).run as object)).not.toHaveProperty('computes')
+    const named = jobOf(NAMED)
+    expect(named.run).toMatchObject({ computes: ['discount_approval'] })
+    expect(parseJobDefinition(JSON.parse(JSON.stringify(named)))).toMatchObject({ ok: true })
+    expect(jobConsentCanonical(named)).not.toBe(jobConsentCanonical(jobOf(MORNING)))
+    const bad = (computes: unknown) => { const r = parseJobDefinition({ ...named, run: { ...named.run, computes } }); return r.ok ? [] : r.problems }
+    for (const v of [[], null, 'discount_approval', ['A b'], ['x', 'x']]) expect(bad(v), JSON.stringify(v)).toContain('run.computes.BAD')
+    if (named.run.kind !== 'plugin_step') throw new Error('not a step')
+    expect(jobStepLines(named.run, named.grant.limits).join('\n')).toContain('計算：1種類')
+    expect(jobStepLines({ ...named.run, computes: undefined }, named.grant.limits).join('\n')).not.toContain('計算')
+  })
+
+  it('of a timed run are what the installed step and the accepted run both name', () => {
+    const at = step(NAMED)
+    expect(jobStepCeiling(at, { tools: ['records'], actions: [], creates: [], computes: ['discount_approval', 'gone'] }).computes).toEqual(['discount_approval'])
+    expect(jobStepCeiling(at, { tools: ['records'], actions: [], creates: [] }).computes).toEqual([])
   })
 })
 

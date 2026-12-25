@@ -37,9 +37,10 @@ import { KNOWN_ENTRANCES, type EntranceKind } from './entrances.known'
 const SRC = join(__dirname, '../../src')
 const ROUTES_DIR = join(SRC, 'routes')
 
-/** Why each kind of way in may stand apart from the door (the entries of `door`, `ai`, `machine`, `public` give their own too). */
+/** Why each kind of way in may stand apart from the door (the entries of `door`, `doorAi`, `ai`, `machine`, `public` give their own too). */
 const KIND_WHY: Record<EntranceKind, string> = {
   door: 'the door itself: each entrance only says who came (door-paths.test.ts)',
+  doorAi: 'the door itself, for the member\'s AI: by its record token only, never a person\'s session',
   session: 'ACB\'s own screens (the app, the admin console), with the person\'s own session: a plugin\'s screen has no network and reaches the server only through the bridge',
   ai: 'an older door of the member\'s AI (a record token), with its own checks: to be moved onto the door, one group at a time',
   machine: 'a machine with its own credential (git, the key relay, a runner, a one-time report secret)',
@@ -48,6 +49,7 @@ const KIND_WHY: Record<EntranceKind, string> = {
 /** The guards each kind is reached by. */
 const GUARDS_OF: Record<EntranceKind, readonly GuardKind[]> = {
   door: ['company'],
+  doorAi: ['record-token'],
   session: ['company', 'signed-in', 'full-access-somewhere'],
   ai: ['record-token'],
   machine: ['own-credential'],
@@ -125,7 +127,7 @@ describe('共通の口の外に、新しい入口は作れない（一覧は減�
 
   it('口の外に立つ入口には理由が書いてある（本体の画面は種類の理由、口・AI・機械・公開は1つずつ）', () => {
     expect(Object.values(KIND_WHY).every(w => w.length > 0)).toBe(true)
-    const missing = (['door', 'ai', 'machine', 'public'] as const).flatMap(kind =>
+    const missing = (['door', 'doorAi', 'ai', 'machine', 'public'] as const).flatMap(kind =>
       Object.entries(KNOWN_ENTRANCES[kind]).filter(([, e]) => !e.why).map(([entry]) => `${kind}: ${entry}`))
     expect(missing).toEqual([])
   })

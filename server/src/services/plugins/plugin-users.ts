@@ -2,7 +2,8 @@
  * Who uses a business plugin (「使う人」, plugins.md "Who uses it", owner decision 2026-12-11): whose screens its
  * things are put on unasked — the suggestions, the AI's tools that write them, its place in the app. **How things
  * look, never a permission**: whoever sees its records still finds them by name, and what is asked of a member
- * reaches them whether they use it or not. Never read it to allow or refuse anything.
+ * reaches them whether they use it or not. Never read it to allow or refuse anything. One exception: which 業務の関数 an
+ * ordinary consultation's AI may ask (plugin-ai-tools.ts `mayCompute`) — its tools and its calls by the one answer.
  *
  * `uses` is the one answer; a screen asks it and nothing else. In this order:
  * 1. Not one of who sees its records (`plugin-audience.ts`): no.

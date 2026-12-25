@@ -15,17 +15,18 @@ import { STEP_RUNS_PER_DAY_DEFAULT, type PluginStepWhen } from './triggers'
 
 /**
  * The most a run of a triggered step's job may do (the C4 gate's step): the installed step narrowed by what its responsible
- * person accepted (`run`) — tools, actions and creates each the two lists' common part (`[]` stays nothing, never "any"), and
+ * person accepted (`run`) — tools, actions, creates and 業務の関数 each the two lists' common part (`[]` stays nothing, never "any"), and
  * no connector role (no person is there to use a key). A step with no `actions` / `creates` gives none here: a timed step
  * declares both (plugin-flow-declaration.ts).
  */
-export function jobStepCeiling(installed: PluginStep, run: Pick<JobStepRun, 'tools' | 'actions' | 'creates'>): PluginStep {
+export function jobStepCeiling(installed: PluginStep, run: Pick<JobStepRun, 'tools' | 'actions' | 'creates' | 'computes'>): PluginStep {
   const both = (a: readonly string[] | undefined, b: readonly string[]) => (a ?? []).filter(x => b.includes(x))
   return {
     ...installed,
     tools: both(installed.tools, run.tools),
     actions: both(installed.actions, run.actions),
     creates: both(installed.creates, run.creates),
+    computes: both(installed.computes, run.computes ?? []),
     connectorRoles: [],
   }
 }
@@ -69,6 +70,7 @@ export function triggeredStepJob(input: {
     run: {
       kind: 'plugin_step', plugin: input.pluginId, step: input.stepName, procedure: input.procedure,
       tools: [...step.tools], actions: [...(step.actions ?? [])], creates: [...(step.creates ?? [])],
+      ...(step.computes?.length ? { computes: [...step.computes] } : {}),
     },
     placement: 'a',
     missed: { ...step.missed },
