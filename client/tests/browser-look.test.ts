@@ -5,11 +5,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBrowserContext } from '../electron/features/browser/context'
-import { createBrowserLook, type LookPage } from '../electron/features/browser/look'
+import { createBrowserLook } from '../electron/features/browser/look'
 import type { BrowserLinesAnswer, BrowserRunsApi } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { readBrowserPageSnapshot } from '../shared/browser-browse'
-import { lookTargetOn, sameLookPage } from '../shared/browser-look'
+import { lookTargetOn, sameLookPage, type LookPage } from '../shared/browser-look'
 import { readSeen, seenItem } from '../shared/browser-seen-state'
 import { browserRunLogProblem } from '../../shared/core/browser-run-log'
 
@@ -31,7 +31,7 @@ function world(over: Partial<ReturnType<typeof start>> = {}) {
       elements: w.password ? [{ ref: 0, role: 'password', name: 'パスワード' }] : [],
     }), HOST),
     words: async () => { w.onWords?.(); return { lines: w.text.split('\n').map(l => ({ row: false, places: l.split('\t') })), truncated: w.truncated, frames: w.frames } },
-    picture: async line => { calls.push(`picture ${line}`); return w.picture },
+    pictures: async lines => { calls.push(`pictures ${lines.join()}`); return w.pictures },
     writesRefused: () => w.writes, signIn: () => w.signIn, pageClean: () => w.clean, closed: () => w.closed,
     close: async () => { calls.push('close') },
   }
@@ -50,20 +50,20 @@ function world(over: Partial<ReturnType<typeof start>> = {}) {
     aiSwitch: () => w.on, userId: () => 'u-1', context: createBrowserContext({ userId: () => 'u-1', aiSwitch: () => w.on }), stopped: () => w.stopped,
     registered: (_c, host) => host === HOST, api, operator: () => operator, cliPath: () => '/bin/claude', parentEnv: () => ({}),
     openPage: async (_c, host, path) => { calls.push(`open ${host}${path}`); return w.opens === 'page' ? page : w.opens },
-    busyWindows: w.busy, now: () => t, pause: async ms => { t += ms },
+    windowOpen: () => w.windowOpen, busyWindows: w.busy, now: () => t, pause: async ms => { t += ms },
   })
-  const run = (more: { path?: string; host?: string; signal?: AbortSignal; picture?: boolean } = {}) => look({
+  const run = (more: { path?: string; host?: string; signal?: AbortSignal; pictures?: boolean } = {}) => look({
     companyId: 'company-1', host: more.host ?? HOST, path: more.path ?? PATH, target: KEY, item: seenItem({ label: '申請の状態' }, SEEN),
-    read: (answer, lines) => readSeen(answer, SEEN, lines, KEY), picture: more.picture ?? true, ...(more.signal ? { signal: more.signal } : {}),
+    read: (answer, lines) => { const seen = readSeen(answer, SEEN, lines, KEY); return seen && { seen, lines: seen.kind === 'seen' ? [seen.at] : [] } }, pictures: more.pictures ?? true, ...(more.signal ? { signal: more.signal } : {}),
   })
   return { w, run, calls, finished, jobs }
 }
 function start() {
   return {
     text: WAITING, address: PATH, password: false, truncated: false, frames: false, writes: 0, signIn: false, clean: true, closed: false,
-    answer: JSON.stringify({ answers: [{ item: 1, line: 2, words: '承認待ち' }] }), picture: 'data:image/png;base64,AA' as string | null,
+    answer: JSON.stringify({ answers: [{ item: 1, line: 2, words: '承認待ち' }] }), pictures: ['data:image/png;base64,AA'] as string[] | null,
     start: { kind: 'ok', value: { runId: RUN } } as BrowserLinesAnswer, going: { kind: 'ok', value: {} } as BrowserLinesAnswer,
-    opens: 'page' as 'page' | 'need-login' | null, stopped: false, on: true, busy: new Set<string>(),
+    windowOpen: false, opens: 'page' as 'page' | 'need-login' | 'window-open' | null, stopped: false, on: true, busy: new Set<string>(),
     onStep: undefined as (() => void) | undefined, onWords: undefined as (() => void) | undefined,
   }
 }
@@ -71,9 +71,9 @@ function start() {
 test('the one page is opened, read once where the AI points, and closed; its log holds no number', async () => {
   const { w, run, calls, finished, jobs } = world()
   const r = await run()
-  assert.ok(r.kind === 'read' && r.value.kind === 'seen')
-  assert.deepEqual([r.value.value, r.value.number, r.picture], ['waiting', KEY, 'data:image/png;base64,AA'])
-  assert.deepEqual(calls, ['start', `open ${HOST}${PATH}`, 'continue', 'ai', 'picture 1', 'close'])
+  assert.ok(r.kind === 'read' && r.seen.kind === 'seen')
+  assert.deepEqual([r.seen.value, r.seen.number, r.pictures], ['waiting', KEY, ['data:image/png;base64,AA']])
+  assert.deepEqual(calls, ['start', `open ${HOST}${PATH}`, 'continue', 'ai', 'pictures 1', 'close'])
   assert.equal(finished[0].outcome, 'done')
   assert.equal(browserRunLogProblem(finished[0].steps), null)
   assert.ok(!JSON.stringify(finished).includes('1042'))
@@ -86,11 +86,11 @@ test('the one page is opened, read once where the AI points, and closed; its log
 
 test('no picture is made where nobody looks, nor of what could not be said', async () => {
   const alone = world()
-  const r = await alone.run({ picture: false })
-  assert.ok(r.kind === 'read' && r.picture === null)
+  const r = await alone.run({ pictures: false })
+  assert.ok(r.kind === 'read' && r.pictures === null)
   const unsure = world({ text: `申請番号\t${KEY}\n状態\t保留`, answer: JSON.stringify({ answers: [{ item: 1, line: 2, words: '保留' }] }) })
   const u = await unsure.run()
-  assert.ok(u.kind === 'read' && u.value.kind === 'unsure')
+  assert.ok(u.kind === 'read' && u.seen.kind === 'unsure')
   for (const w of [alone, unsure]) assert.ok(!w.calls.some(c => c.startsWith('picture')))
 })
 

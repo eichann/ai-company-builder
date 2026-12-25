@@ -1,11 +1,12 @@
 // A look at one page: a window of its own, hidden and read only, goes to one address of the site with the member's login, and
 // the closed, tool-less AI is shown the page's words once and points; the app reads them (the caller's `read`). There is no
-// next step to choose: the AI's answer has no form for pressing, typing or moving. The member's own window is not touched.
+// next step to choose: the AI's answer has no form for pressing, typing or moving. The site's own window, where the member may be at work, is not there then (`window-open`), and one
+// opened meanwhile ends the look.
 // The server's gate and its company × domain lock are asked as for every run; the run's log holds the page's pattern only.
 //
 // Who asks and when is the caller's (features/browser/seen.ts: a press, or a time of day). No Electron: ports only.
-import { browseLogStep, browsePathProblem, type BrowserPageSnapshot, type BrowserPageWords } from '../../../shared/browser-browse'
-import { lookPageProblem, type BrowserLookWhy } from '../../../shared/browser-look'
+import { browseLogStep, browsePathProblem, type BrowserPageWords } from '../../../shared/browser-browse'
+import { lookPageProblem, type BrowserLookWhy, type LookPage } from '../../../shared/browser-look'
 import { pointMaterial, pointPage } from '../../../shared/browser-point'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason } from '../../../../shared/core/browser-run-log'
@@ -14,30 +15,16 @@ import type { BrowserLinesAnswer } from './lines-api'
 import { sendEnd } from './pending-ends'
 import type { PageLook, PageLooked } from './seen'
 
-/** The hidden window on the one page: it reads, and nothing it holds can write to the site. */
-export interface LookPage {
-  snapshot(): Promise<BrowserPageSnapshot | null>
-  words(): Promise<BrowserPageWords | null>
-  /**
-   * The page as drawn with line `line` framed (a data address), only while that line still reads as in `words`; null when it
-   * cannot be made. For the member's screen.
-   */
-  picture(line: number, words: BrowserPageWords): Promise<string | null>
-  /** The writes to the site the gate refused: a page that asks by a write does not draw by reading alone. */
-  writesRefused(): number
-  /** The page is, or was going to, a sign-in page: the login ran out. */
-  signIn(): boolean
-  /** No frame the gate does not see. */
-  pageClean(): boolean
-  closed(): boolean
-  close(): Promise<void>
-}
-
 export type BrowserLookDeps = Omit<BrowserBrowseDeps, 'toolset' | 'busyWindows' | 'log' | 'window' | 'openWindow' | 'carried' | 'againMs'> & {
   /** One site serves one run at a time, on every path: the plans' own set (`browserPlans.busyWindows`), never a new one. */
   busyWindows: Set<string>
-  /** The page in a window of its own; `need-login`: this PC holds no login for the site. Null: it could not be opened. */
-  openPage(companyId: string, host: string, path: string, signal: AbortSignal): Promise<LookPage | 'need-login' | null>
+  /**
+   * The page in a window of its own (`BrowserController.lookWindow`): `need-login`: this PC holds no login for the site;
+   * `window-open`: the site's own window is there. Null: it could not be opened.
+   */
+  openPage(companyId: string, host: string, path: string, signal: AbortSignal): Promise<LookPage | 'need-login' | 'window-open' | null>
+  /** The site's own window is there now: it was opened during the look, which ends the look. */
+  windowOpen(companyId: string, host: string): boolean
   pause?: (ms: number, signal: AbortSignal) => Promise<void>
 }
 
@@ -46,7 +33,7 @@ export const LOOK_TIMES = Object.freeze({ totalMs: 2 * 60_000, drawMs: 10_000, e
 
 const END: Record<BrowserLookWhy, BrowserRunEndReason> = {
   'need-login': 'need-login', 'not-found': 'not-found', moved: 'blocked', 'cannot-see': 'blocked',
-  busy: 'refused', 'not-allowed': 'refused', interrupted: 'context-changed', failed: 'operator-failed',
+  busy: 'refused', 'window-open': 'refused', 'not-allowed': 'refused', interrupted: 'context-changed', failed: 'operator-failed',
 }
 
 function serverWhy(answer: Exclude<BrowserLinesAnswer, { kind: 'ok' }>): BrowserLookWhy {
@@ -122,7 +109,7 @@ export function createBrowserLook(deps: BrowserLookDeps) {
         if (!resolved.ok) return notRead('failed')
         if (!current()) return notRead('interrupted')
         const opened = await deps.openPage(companyId, host, q.path, signal)
-        if (opened === 'need-login') return notRead('need-login')
+        if (opened === 'need-login' || opened === 'window-open') return notRead(opened)
         page = opened
         if (!current()) return notRead('interrupted')
         if (!opened) return notRead('cannot-see')
@@ -138,13 +125,15 @@ export function createBrowserLook(deps: BrowserLookDeps) {
           cli: resolved.cli, model: operator.model, signal, timeoutMs: Math.max(1, deadline - now()), parentEnv, prompt: 'point', material: pointMaterial(q.target, [q.item], lines),
         })
         if (!current() || deps.userId() !== userId) return notRead('interrupted')
-        const value = step.ok ? q.read(step.text, lines) : null
-        if (!value) return notRead('failed')
+        const read = step.ok ? q.read(step.text, lines) : null
+        if (!read) return notRead('failed')
+        const { seen } = read
         // Nothing found on a page that asked its site by a write: its content most likely never came.
-        if (value.kind === 'unsure') return opened.writesRefused() > 0 ? notRead('cannot-see') : { kind: 'read', value, picture: null }
-        const picture = q.picture ? await opened.picture(value.at, words).catch(() => null) : null
-        return current() ? { kind: 'read', value, picture } : notRead('interrupted')
+        if (seen.kind === 'unsure') return opened.writesRefused() > 0 ? notRead('cannot-see') : { kind: 'read', seen, pictures: null }
+        const pictures = q.pictures ? await opened.pictures(read.lines, words).catch(() => null) : null
+        return current() && !opened.closed() ? { kind: 'read', seen, pictures } : notRead('interrupted')
       })()
+      if (outcome.kind === 'not-read' && outcome.why !== 'window-open' && deps.windowOpen(companyId, host)) outcome = notRead('window-open')
       return outcome
     } finally {
       clearTimeout(timer)

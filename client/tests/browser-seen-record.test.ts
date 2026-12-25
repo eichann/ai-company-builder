@@ -73,7 +73,7 @@ function world(name: Name, places = office(), numbered = true) {
     record: { id, type: name, state: 'open', version: 3, fields: { no: c.key, url: `https://${SITE}/items/${c.key}?tab=1` } as Record<string, unknown> },
     entries: [] as LedgerEntry[],
     page: `番号 | ${c.key}\n${c.state} | ${c.shown}`, points: 2,
-    duringLook: () => {}, afterRecord: () => {}, afterWrite: () => {}, onOpen: null as ((scope: string) => void) | null, picture: 'data:image/png;base64,AA' as string | null, lookAnswer: null as PageLooked | null, failWrite: null as string | null,
+    duringLook: () => {}, afterRecord: () => {}, afterWrite: () => {}, onOpen: null as ((scope: string) => void) | null, pictures: ['data:image/png;base64,AA'] as string[] | null, lookAnswer: null as PageLooked | null, failWrite: null as string | null,
   }
   places.histories.set(id, w.entries)
   const entry = (action: string, changes: LedgerEntry['changes'], more: Partial<LedgerEntry> = {}) => {
@@ -114,7 +114,7 @@ function world(name: Name, places = office(), numbered = true) {
       w.duringLook()
       if (w.lookAnswer) return w.lookAnswer
       const page = pointPage({ lines: w.page.split('\n').map(l => ({ row: l.startsWith('#'), places: l.replace(/^#/, '').split(' | ') })), truncated: false })
-      return { kind: 'read', value: ask.read(JSON.stringify({ answers: [{ item: 1, line: w.points, words: page.lines[w.points - 1].text }] }), page)!, picture: w.picture }
+      return { kind: 'read', ...ask.read(JSON.stringify({ answers: [{ item: 1, line: w.points, words: page.lines[w.points - 1].text }] }), page)!, pictures: w.pictures }
     },
   })
   const look = (person = true, signal?: AbortSignal) => seen.look({ companyId: 'co', recordId: id, field: c.field, person, ...(signal ? { signal } : {}) })
@@ -128,7 +128,7 @@ for (const name of NAMES) {
     const { w, seen, look } = world(name)
     const first = await look()
     assert.ok(first.kind === 'to-confirm')
-    assert.deepEqual([first.number, first.value, first.valueLabel, first.site, first.picture], [w.c.key, w.c.value, w.c.shown, SITE, 'data:image/png;base64,AA'])
+    assert.deepEqual([first.number, first.value, first.valueLabel, first.site, first.pictures], [w.c.key, w.c.value, w.c.shown, SITE, ['data:image/png;base64,AA']])
     assert.equal(state(w), undefined, 'nothing is kept before the press')
     assert.deepEqual([w.looks[0].host, w.looks[0].path, w.looks[0].target], [SITE, `/items/${w.c.key}?tab=1`, w.c.key], 'the page and the number are the record\'s own')
     assert.equal((await seen.keep('co', first.id)).kind, 'kept')
@@ -453,12 +453,12 @@ test('a number changed while the record is read: nothing is written over it', as
 
 test('the first time is never confirmed without the picture of the place; later looks need none', async () => {
   const { w, look, confirmed } = world('request')
-  w.picture = null
+  w.pictures = null
   const r = await look()
   assert.ok(r.kind === 'unsure' && r.why === 'no-picture')
-  w.picture = 'data:image/png;base64,AA'
+  w.pictures = ['data:image/png;base64,AA']
   await confirmed()
-  w.picture = null
+  w.pictures = null
   assert.equal((await look()).kind, 'kept')
 })
 

@@ -505,6 +505,11 @@ export interface BrowserBrowseSurface {
    */
   enter(stopped: () => boolean, work?: BrowserWorkHooks): Promise<boolean>
   leave(): Promise<void>
+  /**
+   * The work came to its end for certain (told after `leave`; the next `enter` takes it back): nothing of it is in doubt, stopped
+   * or waiting for the person. Never told for any other end, so a window nobody spoke for is not known to be done with.
+   */
+  finished?(): void
   /** The page now (the main frame), or null when it cannot be read. */
   snapshot(): Promise<BrowserPageSnapshot | null>
   /** The page's words row by row, for reading a value off them (browser-point.ts); null when they cannot be read. Optional: a surface without it gives no values. */

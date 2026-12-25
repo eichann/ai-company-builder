@@ -38,13 +38,15 @@ export interface PageLook {
   /** The thing's number: a page without it is not the page asked for. */
   target: string
   item: PointItem
-  read: (answer: string, page: PointPage) => Seen | null
-  /** Somebody is there to look: a picture of the place comes with it. */
-  picture: boolean
+  read: (answer: string, page: PointPage) => ReadOff | null
+  /** Somebody is there to look: pictures of the places come with it. */
+  pictures: boolean
   signal?: AbortSignal
 }
-/** `picture`: the page with the place marked (a data address), for the person's press alone; never kept. */
-export type PageLooked<Why extends string = string> = { kind: 'read'; value: Seen; picture: string | null } | { kind: 'not-read'; why: Why }
+/** What the page says, and the lines it was read off (`BrowserPageWords.lines`), for the person to see. */
+export interface ReadOff { seen: Seen; lines: number[] }
+/** `pictures`: the page with each of those lines marked (data addresses), for the person's press alone; never kept. */
+export type PageLooked<Why extends string = string> = { kind: 'read'; seen: Seen; pictures: string[] | null } | { kind: 'not-read'; why: Why }
 
 export type SeenWhyNot =
   | SeenUnsure
@@ -71,7 +73,7 @@ export interface SeenShown {
 export type SeenOutcome<Why extends string = string> =
   | ({ kind: 'kept' } & SeenShown)
   /** The person looks at the place, then `keep(id)`. */
-  | ({ kind: 'to-confirm'; id: string; line: string; picture: string } & SeenShown)
+  | ({ kind: 'to-confirm'; id: string; line: string; pictures: string[] } & SeenShown)
   /** Looked, and it cannot be said: the record stays as it is. */
   | { kind: 'unsure'; why: SeenWhyNot; line: string | null }
   /** Not looked. `no-page`: the record has no number, or no address of a page that can be opened by itself; `not-now`: the record is where nothing is looked at. */
@@ -226,12 +228,12 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       const looked = await deps.look({
         companyId, ...page, target: key, item: seenItem(fieldDef, seen),
         // Both off one copy of the page: they cannot be of two moments.
-        read: (answer, words) => { theirTurn.read = whose && readTurn(whose, words, key); return readSeen(answer, seen, words, key) }, picture: person, ...(signal ? { signal } : {}),
+        read: (answer, words) => { theirTurn.read = whose && readTurn(whose, words, key); const is = readSeen(answer, seen, words, key); return is && { seen: is, lines: is.kind === 'seen' ? [is.at] : [] } }, pictures: person, ...(signal ? { signal } : {}),
       })
       if (!same()) return { kind: 'not-kept', why: 'gone' }
       if (looked.kind === 'not-read') return { kind: 'not-looked', why: looked.why }
-      if (looked.value.kind === 'unsure') return looked.value
-      const { value, number, line, read: { where, headings, layout } } = looked.value
+      if (looked.seen.kind === 'unsure') return looked.seen
+      const { value, number, line, read: { where, headings, layout } } = looked.seen
       const theirs = theirTurn.read
       const means = seen.means?.[value] ?? null
       const how: HowSeen = { where, headings, address: addressForm(page.path, key) }
@@ -254,13 +256,13 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
         note: carriedNote([{ label: fieldDef.label, value: { from: { site: page.host, at } } }]),
       }
       if (!toPress) return write(held, false)
-      const { picture } = looked
-      if (!picture) return { kind: 'unsure', why: 'no-picture', line }
+      const { pictures } = looked
+      if (!pictures) return { kind: 'unsure', why: 'no-picture', line }
       for (const [id, w] of waiting) if (w.until <= now() || (w.companyId === companyId && w.recordId === recordId && w.action === seen.action)) waiting.delete(id)
       if (waiting.size >= SEEN_LIMITS.waiting) waiting.delete(waiting.keys().next().value!)
       const id = randomUUID()
       waiting.set(id, { ...held, until: now() + SEEN_LIMITS.confirmMs })
-      return { kind: 'to-confirm', id, ...shown, line, picture }
+      return { kind: 'to-confirm', id, ...shown, line, pictures }
     },
 
     /** The person saw the place and pressed: kept once, as it was shown to them. */

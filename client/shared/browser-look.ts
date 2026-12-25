@@ -16,9 +16,30 @@ export const BROWSER_LOOK_WHYS = [
   'moved',
   /** This way cannot see it: the page does not draw by reading alone, did not load, holds a frame, or is too long to find it on. */
   'cannot-see',
+  /** The site's own window is open in ACB: the member may be at work in it. */
+  'window-open',
   'busy', 'not-allowed', 'interrupted', 'failed',
 ] as const
 export type BrowserLookWhy = typeof BROWSER_LOOK_WHYS[number]
+
+/** A look's window on its one page (`BrowserWindowHandle.look`): it reads, and nothing in it can write to the site. */
+export interface LookPage {
+  snapshot(): Promise<BrowserPageSnapshot | null>
+  words(): Promise<BrowserPageWords | null>
+  /**
+   * The page as drawn, one picture (a data address) for each of `lines`, brought into view and framed, only while that line
+   * still reads as in `words`; null when one cannot be made. For the member's screen.
+   */
+  pictures(lines: readonly number[], words: BrowserPageWords): Promise<string[] | null>
+  /** The writes to the site the gate refused: a page that asks by a write does not draw by reading alone. */
+  writesRefused(): number
+  /** The page is, or was going to, a sign-in page: the login ran out. */
+  signIn(): boolean
+  /** No frame the gate does not see. */
+  pageClean(): boolean
+  closed(): boolean
+  close(): Promise<void>
+}
 
 /** Whether the thing's number is on the page as itself (R-1042, never within R-10421 or XR-1042); a link may name it. */
 export function lookTargetOn(lines: readonly string[], target: string): boolean {
