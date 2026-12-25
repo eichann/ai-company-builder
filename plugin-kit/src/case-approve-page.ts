@@ -1,27 +1,19 @@
 /**
- * The page where a person approves the acceptance cases (`acb-kit cases approve`, case-approve.ts writes). Local and
- * short-lived on purpose — the AI that wrote the cases runs this command too, and must not be able to press for them:
- *
- * - on 127.0.0.1 only, behind a one-time key that is never printed (the browser is opened with it; when it cannot be
- *   opened, the command stops instead of showing the address), refused in CI;
- * - one answer only (a second is refused), and it stops by itself after 10 minutes;
- * - only the cases it showed can be answered, and only the ones that passed the test company can be approved.
+ * The page where a person approves the acceptance cases (`acb-kit cases approve`, case-approve.ts writes). Local, once and
+ * short-lived (press-page.ts): the AI that wrote the cases runs this command too, and must not be able to press for them.
+ * Only the cases it showed can be answered, and only the ones that passed the test company can be approved.
  *
  * One press approves every shown case not marked ［違う］ (owner: cut presses from the start); a case marked takes a
  * note instead, kept for the AI.
  */
-import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { PRESS_PAGE_MINUTES, esc, servePressPage, type PressPage } from './press-page'
 import type { AcceptanceCase } from './real/cases'
 
-export const APPROVE_PAGE_MINUTES = 10
-const BODY_MAX = 64 * 1024
+export const APPROVE_PAGE_MINUTES = PRESS_PAGE_MINUTES
 
 export interface ShownCase { c: AcceptanceCase; pass: boolean; failure: string | null }
 export interface PageAnswer { by: string; ok: Array<{ file: string; fingerprint: string }>; wrong: Array<{ file: string; note: string }> }
-export interface ApprovePage { opened: Promise<{ answer: PageAnswer } | { stopped: 'timeout' }>; url: string; close: () => void }
-
-const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
+export type ApprovePage = PressPage<PageAnswer>
 
 /** A step as one line close to how it is written (`{ as: u-tamura, compute: …, expect: {…} }`). */
 export function stepLine(v: unknown): string {
@@ -109,53 +101,9 @@ export function answerOf(body: unknown, shown: readonly ShownCase[]): PageAnswer
 }
 
 /** Serve the page until it is answered once, or for APPROVE_PAGE_MINUTES. `check` judges the answer before it is taken. */
-export async function serveApprovePage(shown: readonly ShownCase[], by: string, check: (a: PageAnswer) => string | null, minutes = APPROVE_PAGE_MINUTES): Promise<ApprovePage> {
-  const key = randomBytes(24).toString('hex')
-  const nonce = randomBytes(16).toString('base64')
-  const html = pageHtml(shown, by, nonce)
-  let settle!: (v: { answer: PageAnswer } | { stopped: 'timeout' }) => void
-  const opened = new Promise<{ answer: PageAnswer } | { stopped: 'timeout' }>(r => { settle = r })
-  let answered = false
-  const keyIs = (path: string) => {
-    const got = Buffer.from(path.slice(1, 1 + key.length))
-    return got.length === key.length && timingSafeEqual(got, Buffer.from(key))
-  }
-  const send = (res: ServerResponse, status: number, type: string, body: string) => {
-    res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer' })
-    res.end(body)
-  }
-  const said = (res: ServerResponse, status: number, text: string) => send(res, status, 'application/json; charset=utf-8', JSON.stringify({ said: text }))
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    const path = (req.url ?? '/').split('?')[0]
-    // Only this machine's browser, by the address it was opened at (a page elsewhere cannot post here).
-    const host = req.headers.host ?? ''
-    const local = /^127\.0\.0\.1:\d+$/.test(host) && (req.headers.origin === undefined || req.headers.origin === `http://${host}`)
-    if (!local || !keyIs(path)) return send(res, 404, 'text/plain; charset=utf-8', 'ありません')
-    const rest = path.slice(1 + key.length)
-    if (req.method === 'GET' && rest === '') return send(res, 200, 'text/html; charset=utf-8', html)
-    if (req.method !== 'POST' || rest !== '/answer') return send(res, 404, 'text/plain; charset=utf-8', 'ありません')
-    if (answered) return said(res, 409, 'もう答えをもらいました。もう一度なら、コマンドからやり直してください')
-    if (!/^application\/json\b/.test(req.headers['content-type'] ?? '')) return said(res, 415, '答えの形が違います')
-    let size = 0
-    const chunks: Buffer[] = []
-    req.on('data', (c: Buffer) => { size += c.length; if (size > BODY_MAX) req.destroy(); else chunks.push(c) })
-    req.on('end', () => {
-      if (answered) return said(res, 409, 'もう答えをもらいました')
-      let body: unknown
-      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { return said(res, 400, '答えの形が違います') }
-      const answer = answerOf(body, shown)
-      if (typeof answer === 'string') return said(res, 400, answer)
-      const problem = check(answer)
-      if (problem) return said(res, 400, problem)
-      answered = true
-      said(res, 200, 'もらいました。このページは閉じてかまいません')
-      settle({ answer })
-    })
-  })
-  await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', () => resolve()) })
-  const port = (server.address() as { port: number }).port
-  const timer = setTimeout(() => { answered = true; settle({ stopped: 'timeout' }) }, minutes * 60_000)
-  const close = () => { clearTimeout(timer); server.close(); server.closeAllConnections?.() }
-  void opened.then(() => setTimeout(close, 300))
-  return { opened, url: `http://127.0.0.1:${port}/${key}`, close }
+export function serveApprovePage(shown: readonly ShownCase[], by: string, check: (a: PageAnswer) => string | null, minutes = APPROVE_PAGE_MINUTES): Promise<ApprovePage> {
+  return servePressPage(nonce => pageHtml(shown, by, nonce), body => {
+    const answer = answerOf(body, shown)
+    return typeof answer === 'string' ? answer : check(answer) ?? answer
+  }, minutes)
 }

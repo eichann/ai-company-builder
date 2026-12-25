@@ -43,6 +43,10 @@
  *   acb-kit look <version folder> [--data f]          another AI looks at the pictures of the screens once, just before people
  *                                                    see them (src/look/look.ts; tells, never stops). finish, export-demo and
  *                                                    go-live end with it (not with --no-look); a picture seen before is not looked at again
+ *   acb-kit decided <version folder> [--screen f] [--again id,id] [--propose json]
+ *                                                    the FDE settled a screen: counts the rules said again and not, and asks the
+ *                                                    FDE once whether a correction holds from now on (src/lessons/; never in CI)
+ *   acb-kit rules <version folder> [--stop id | --forget]   what people's corrections taught, with its counts; one stopped; all thrown away
  *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f] [--words-ok] [--no-play]   (plays the script once in Chromium first)
  *                                                    one HTML file a client opens without ACB (src/demo/export.ts)
  *   acb-kit pack <new folder>                         check + export-demo as one program that needs neither this repository nor
@@ -76,6 +80,7 @@ import { runComputeSteps } from './compute-cases'
 import { DemoRefused, buildDemo, demoMark, demoScriptFor } from './demo/export'
 import { demoRunsFor } from './demo/runs-for'
 import { PLUGIN_KINDS, createPlugin, type PluginKind } from './create'
+import { decidedCommand, rulesCommand, rulesNotes } from './lessons/command'
 import { lookCommand } from './look/command'
 import { partNames, syncParts } from './parts'
 import { loadPlugin, sampleBeside } from './load'
@@ -108,7 +113,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'replace', 'script', 'server', 'shots', 'skill', 'specs', 'values', 'wait', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'again', 'propose', 'screen', 'stop', 'out', 'plugin', 'port', 'record', 'replace', 'script', 'server', 'shots', 'skill', 'specs', 'values', 'wait', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -265,7 +270,11 @@ async function run(argv: string[]): Promise<number> {
     case 'finish': {
       if (cmd === 'finish') stopOnSignal()
       if (!pos[0]) { console.error(`使い方: acb-kit ${cmd} <版のフォルダ> [--data 見本.json] [--script 台本.yaml] [--out デモ.html] [--words-ok]`); return 2 }
-      return cmd === 'try' ? tryOnce(pos[0], flags) : finish(pos[0], flags)
+      if (cmd === 'finish') return finish(pos[0], flags)
+      const tried = await tryOnce(pos[0], flags)
+      // Here, where whoever makes a screen looks after every change: known without having been told to ask.
+      for (const l of rulesNotes(pos[0])) console.log(l)
+      return tried
     }
     case 'check': {
       if (!pos[0]) { console.error('使い方: acb-kit check <版のフォルダ> [--data 見本.json]'); return 2 }
@@ -529,6 +538,16 @@ async function run(argv: string[]): Promise<number> {
       if (!pos[0]) { console.error('使い方: acb-kit look <版のフォルダ> [--data 見本.json]'); return 2 }
       await lookCommand(pos[0], dataFor(pos[0], flags.data))
       return 0
+    }
+    case 'decided': {
+      stopOnSignal()
+      if (!pos[0]) { console.error('使い方: acb-kit decided <版のフォルダ> [--screen ui/index.html] [--again 番号,番号] [--propose \'[{"text":"決まりの文","kind":"words"}]\'] [--data 見本.json]'); return 2 }
+      const given = (name: string) => (typeof flags[name] === 'string' ? flags[name] as string : undefined)
+      return decidedCommand(pos[0], dataFor(pos[0], flags.data), { screen: given('screen'), again: given('again'), propose: given('propose') })
+    }
+    case 'rules': {
+      if (!pos[0] || flags.stop === true) { console.error('使い方: acb-kit rules <版のフォルダ> [--stop 番号 | --forget]'); return 2 }
+      return rulesCommand(pos[0], { stop: flags.stop as string | undefined, forget: flags.forget === true })
     }
     case 'go-live': {
       const listed = goLiveCommand(pos)
