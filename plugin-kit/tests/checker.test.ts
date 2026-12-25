@@ -7,7 +7,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { checkFolder, uiCalls, type Finding, type RuleId } from '../src/checker'
+import { checkFolder, seenNumberFindings, uiCalls, type Finding, type RuleId } from '../src/checker'
 import { askedAiFindings } from '../src/asked-ai'
 import { APP_UI_VERSION } from '../src/contract'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
@@ -428,4 +428,28 @@ test('type-rule: 決まりの書き間違いは本体の検査が断り、正し
   const right = variant({ 'types/deal.md': [HIGH_NEEDS('{ close_date: { filled: true } }')] })
   assert.deepEqual(right.findings.filter(f => f.severity === 'error'), [])
   assert.deepEqual(warnings(right.findings, 'type-rule'), [])
+})
+
+test('seen-number: seen_on_site without the number\'s heading is only told, never stopped', () => {
+  const of = (keyHeading: string) => {
+    const r = parseTypeFile('request', `---
+label: 申請
+version: 1
+storage: server
+fields:
+  title: { label: 件名, kind: text, source: file }
+  no: { label: 番号, kind: text, source: server }
+  url: { label: ページ, kind: text, source: server }
+  looked_at: { label: 見た日時, kind: datetime, source: server, on_create: refuse }
+  seen: { label: 申請の状態, kind: choice, source: server, on_create: refuse, options: [done], seen_on_site: { key: no, page: url, at: looked_at, action: looked, words: { done: [承認済み] }, state_heading: [状態]${keyHeading} } }
+states: [open]
+actions:
+  looked: { label: 見た, who: [ai], args: { seen: choice, looked_at: datetime } }
+---
+`)
+    assert.ok(r.ok, JSON.stringify(r))
+    return seenNumberFindings({ request: r.definition })
+  }
+  assert.deepEqual(of(', key_heading: [申請番号]'), [])
+  assert.deepEqual(of('').map(f => [f.severity, f.where]), [['info', 'types/request.md: fields.seen']])
 })
