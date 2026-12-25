@@ -25,6 +25,8 @@ describe('a line that says two records', () => {
   const SAID = '田中 12,000円、佐藤 8,000円'
   it('says none of the rows: not the right ones, not one with the values changed about, alone in the table or not', () => {
     for (const rows of [[['田中', '12,000円'], ['佐藤', '8,000円']], [['田中', '8,000円'], ['佐藤', '12,000円']], [['田中', '8,000円']]]) assert.equal(rowsWrittenBy(rows, [SAID]).size, 0, JSON.stringify(rows))
+    // Said once and twice in the table: neither, or it would go twice.
+    assert.equal(rowsWrittenBy([['田中', '12,000円'], ['田中', '12,000円']], ['田中 12,000円']).size, 0)
     // Nor with words only, dates, a tab between, or one amount for both.
     assert.equal(rowWrittenBy(['田中', '総務部', '5,000円'], ['田中 経理部、佐藤 総務部 5,000円ずつ']), false)
     assert.equal(rowWrittenBy(['会議室', '2027-02-02'], ['会議室\t2027/2/1\t応接室\t2027/2/2']), false)

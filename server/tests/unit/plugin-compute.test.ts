@@ -73,6 +73,12 @@ describe('業務の関数の宣言：表と関数を書け、直す所を日本�
     expect(c.mentor_candidates.reads).toEqual(['deal'])
   })
 
+  it('答えの見出し（label）は、人が見る名前としてそのまま残る。文字でなければ断る', () => {
+    const c = computeOf(DISCOUNT.replace('approver: { kind: text }', 'approver: { kind: text, label: 承認する人 }'))
+    expect(c.discount_approval.output).toEqual({ needs_approval: { kind: 'boolean' }, approver: { kind: 'text', label: '承認する人' } })
+    expect(errorsOf(DISCOUNT.replace('approver: { kind: text }', 'approver: { kind: text, label: 3 }')).join()).toMatch(/approver」の label は文字で/)
+  })
+
   it('functions/<名前>.js は包みに置けるファイル（アプリと棚が同じ決まりで読む）', () => {
     expect(isPluginPackagePath('functions/candidates.js')).toBe(true)
     for (const p of ['functions/a/b.js', 'functions/x.mjs', 'functions/Up.js', 'functions/../x.js', 'scripts/x.js']) expect(isPluginPackagePath(p), p).toBe(false)

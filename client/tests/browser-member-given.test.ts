@@ -2,6 +2,7 @@
 // whole consultation of short answers, and never by way of what the AI wrote, changed or named.
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { rowsWrittenBy } from '../shared/own-rows'
 import { createMemberGiven } from '../electron/features/browser/member-given'
 
 const BEGAN = Date.parse('2027-02-01T09:00:00Z')
@@ -102,5 +103,14 @@ describe('the rows of a table the member gave', () => {
     assert.equal((await own()).length, 3)
     given.clear()
     assert.deepEqual((await of()).texts, [])
+  })
+  it('a calculation\'s answer (計算の答え) the AI put into the table: not a value the member gave, though it stands in the reply they answered 「はい」 to', async () => {
+    say(['支払.csv を、値引きを計算して入れて'])
+    await own()
+    disk['表/支払.csv'] = { rows: [ROWS[0], ['例示堂', '3,060円'], ROWS[2]], modified: '2027-02-01T09:30:00Z' }
+    say(['はい'])
+    const got = await of()
+    assert.deepEqual([...got.own!], [0, 2])
+    assert.deepEqual(rowsWrittenBy(disk['表/支払.csv'].rows, got.texts).has(1), false)
   })
 })

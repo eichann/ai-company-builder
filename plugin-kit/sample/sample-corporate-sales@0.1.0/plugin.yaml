@@ -46,8 +46,8 @@ compute:
       discount_rate: { kind: number, label: 値引き率（%） }
       amount: { kind: number, label: 金額（円） }
     output:
-      needs_approval: { kind: boolean }
-      approver: { kind: text }
+      needs_approval: { kind: boolean, label: 承認が要るか }
+      approver: { kind: text, label: 承認する人 }
     table:
       rows:
         - when: { discount_rate: { gt: 15 } }
