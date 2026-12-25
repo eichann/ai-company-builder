@@ -101,7 +101,7 @@ async function run(yaml: string, w: { method: string; path: string; type: string
   }
   await writer.hold(held)
   const receipts = workReceipts(writer.records(), view)
-  return { reached, seen, receipts, words: workWordsForAi({ kind: 'done', business: 'unconfirmed' }, [], [], [], false, receipts) }
+  return { reached, seen, receipts: receipts.flatMap(r => ('value' in r ? [r] : [])), words: workWordsForAi({ kind: 'done', business: 'unconfirmed' }, [], [], [], false, receipts) }
 }
 
 const first = ({ first: f }: Subject) => run(f.yaml, { ...f, method: 'POST' }, f.values, f.answer)
