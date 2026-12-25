@@ -46,6 +46,7 @@ import { BUNDLE_PROPOSAL_DESCRIPTOR, BUNDLE_PROPOSAL_INSTRUCTIONS, BUNDLE_PROPOS
 import { MAIL_DRAFT_CARD, aiMailSummary, readAlreadySent, readMailDraft } from '../../shared/outbound-mail'
 import { MEETING_OUTPUT_REUSED_NOTE } from '../../../shared/core/meeting-outputs'
 import { startLoopbackMcp } from '../agents/loopback-mcp'
+import { recordInputWithCarried, type CarriedValue } from '../../shared/browser-carried'
 import { shortText, type ToolDisplay } from '../../shared/tool-display'
 import { actionToolDisplay, pluginOperationDisplay, recordToolDisplay } from '../../shared/acb-tool-displays'
 import { AI_ASKED_CARD, AI_ASKED_INSTRUCTIONS, aiAskedDoneWords, type AiAskedItem } from '../../shared/ai-asked'
@@ -124,6 +125,8 @@ export interface RecordToolSpec extends RecordToolDescriptor {
   card?: { pluginId: string; systemLabel: string; labels: Record<string, string>; valueLabels: Record<string, Record<string, string>>; kind?: 'update' | 'create' }
   /** The server call for a validated input. */
   request(input: Record<string, unknown>): { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; path: string; body?: unknown }
+  /** The input's keys that may name a value read off a site (`<<読んだ値N>>`): an action's `text` arguments, no other. */
+  carriedFields?: readonly string[]
   /** Its call's own limit, where the server asks a service outside first (default: the API's). */
   timeoutMs?: number
   /** The tool's text from the server's answer and the tool's input (default: the answer as JSON, cut at MAX_OUTPUT). */
@@ -868,6 +871,7 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
         : ''
       specs.push({
         name: tool, readOnly: false, schema: z.object(shape).strict(),
+        carriedFields: Object.entries(a.args).filter(([arg, kind]) => kind === 'text' && !(arg === RECORD_TITLE_ARG && setsRecordTitle(t, a))).map(([arg]) => argKey(arg)),
         ...(ALWAYS_LOADED_ACTION_TYPES.includes(t.name) ? {} : { onDemand: true }),
         // The card's words: a task's 中止 is 「アーカイブ」 in the app.
         ...(asked ? { askedCard: { label: t.name === 'task' && name === 'cancel' ? 'アーカイブする' : a.label } } : {}),
@@ -1254,6 +1258,8 @@ export interface RecordToolsOptions {
   readMailAttachment?: (path: string) => Promise<MailAttachmentRead & { origin?: AttachmentOrigin; unfilled?: number }>
   /** Prints a record's document for a mail draft; absent = this app cannot. */
   pagePdf?: PdfOfPage
+  /** A value the app read off a site in this consultation, by its number (shared/browser-carried.ts); absent = none. */
+  carriedValue?: (n: number) => CarriedValue | null
   /** Card ids (default: random). */
   newId?: () => string
   now?: () => Date
@@ -1376,6 +1382,12 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       if (!spec) return JSON.stringify({ error: 'この道具はありません。' })
       const parsed = spec.schema.safeParse(input ?? {})
       if (!parsed.success) return JSON.stringify({ error: '入力が正しくありません。', issues: parsed.error.issues.slice(0, 5).map(i => `${i.path.join('.')}: ${i.message}`) })
+      // A value the AI only names (`<<読んだ値N>>`): the app puts the value in, before every check and call below.
+      if (!spec.readOnly) {
+        const taken = recordInputWithCarried(parsed.data, spec.carriedFields ?? [], options.carriedValue ?? (() => null))
+        if ('refused' in taken) return JSON.stringify({ error: taken.refused })
+        parsed.data = taken.input
+      }
       if (spec.mailCard === 'changed' && parsed.data.attachments !== undefined) return mailWithFiles(spec, parsed.data)
       // A meeting output's basis quote, checked against the minutes this turn read (the source's slot:
       // the quote is the candidate's identity). The server cannot read the minutes at create time.

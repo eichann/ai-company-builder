@@ -11,7 +11,9 @@
  *   window lost its hold on the page, never: the card and the consultation AI say the same of it;
  * - a request refused before anything began is as if not asked (only its own word says so): put right, it goes on;
  * - through the real wiring: the first site's number is typed into the second, and a refused, unanswered, unsent, stopped
- *   or tested first task starts nothing on the second.
+ *   or tested first task starts nothing on the second;
+ * - the number is in the company's record before the second site is asked, put there by the app where the AI only named it:
+ *   in one of the action's `text` arguments, of this member's, company's and consultation's; anywhere else nothing is recorded.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -19,6 +21,8 @@ import { createBrowserWorkTool } from '../electron/browser-request/inspect-tool'
 import { createCarriedValues, workWithCarried } from '../electron/features/browser/carried-values'
 import { createBrowserContext } from '../electron/features/browser/context'
 import { wireBrowserWork } from '../electron/features/browser/work'
+import { createChatServerConfig, type ChatServerConfigDeps } from '../electron/features/chat/server-config'
+import { parseTypeFile } from '../../shared/core/record-types'
 import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
@@ -216,7 +220,7 @@ function world(pair: typeof PAIRS[number], first: { status: number } | null = { 
     asked.push(input.site)
     return work({ ...input, companyId: 'co-1', conversationId: 'c-1', companyRoot: null, signal: turn.signal, onCard: c => cards.push(c) })
   }, [pair.from, pair.to])
-  return { tool, wiring, cards, sent, typed, asked, stop: () => turn.abort() }
+  return { tool, wiring, carried, cards, sent, typed, asked, stop: () => turn.abort() }
 }
 
 test('one reply: the number the first site answered is typed into the second, after the member\'s own ［任せる］ there', async () => {
@@ -345,4 +349,93 @@ test('nothing is read for the next site off a page after a write the site refuse
   // The number the site answered under the same heading is that value: nothing is missing.
   const answered = await world(PAIRS[0]).tool.execute({ site: PAIRS[0].from, task: '登録する', skill: 'items', items: [PAIRS[0].receipt.label] })
   assert.ok(answered.includes('<<読んだ値1>>') && !answered.includes(CARRIED_WORDS.missing([PAIRS[0].receipt.label])), answered)
+})
+
+// ── Into the company's record, between the two sites ────────────────────────────────────────────────────────────────
+
+/** Two unlike record types: an application that moves on, a parcel's line whose state stays. */
+const TYPES = [
+  { type: 'request', action: 'accepted', field: 'accepted_no', args: 'accepted_no: text, memo: long_text', to: 'to: paying, ' },
+  { type: 'parcel', action: 'numbered', field: 'slip', args: 'slip: text, memo: long_text', to: '' },
+]
+
+/** The record tools a consultation is given (the app's real wiring), over a server that keeps what it is sent. */
+async function recordTools(t: typeof TYPES[number], carried: ReturnType<typeof createCarriedValues>, who: { userId?: string; companyId?: string; conversationId?: string } = {}) {
+  const parsed = parseTypeFile(t.type, `---
+label: 見本
+version: 1
+storage: server
+fields:
+  title: { label: 名前, kind: text, source: file }
+  ${t.field}: { label: 番号, kind: text, source: server }
+  memo: { label: ひとこと, kind: long_text, source: server }
+states: [applying, paying]
+initial: applying
+final: [paying]
+actions:
+  ${t.action}: { label: 受け付けられた, from: [applying], ${t.to}who: [ai], args: { ${t.args} }, optional: [${t.field}, memo] }
+---
+`)
+  assert.ok('definition' in parsed && parsed.definition, JSON.stringify(parsed))
+  const posted: Array<{ path: string; body: unknown }> = []
+  const access = {
+    scope: 'act', async close() {},
+    async call(method: string, path: string, body?: unknown) {
+      if (path === '/types') return { types: [{ definition: parsed.definition }] }
+      if (path === '/plugins') return { plugins: [] }
+      posted.push({ path: `${method} ${path}`, body })
+      return { record: { id: `${t.type}-abcdef12` } }
+    },
+  }
+  const deps = {
+    records: { openTurnFor: async () => ({ access }) }, history: { get: () => null }, claudeCli: {}, config: { load: () => ({}) }, shellEnv: { env: () => ({}) }, chatHistory: { changed: () => {} },
+    browserWorks: { carriedValue: (companyId: string, conversationId: string, n: number) => carried.find({ userId: who.userId ?? 'u-1', companyId, conversationId }, n) },
+  } as unknown as ChatServerConfigDeps
+  const tools = await createChatServerConfig(deps).createRecordTools!({ companyId: who.companyId ?? 'co-1', conversationId: who.conversationId ?? 'c-1', agent: 'claude-code', actions: true })
+  assert.ok(tools && 'execute' in tools, JSON.stringify(tools))
+  const act = async (args: Record<string, unknown>) => JSON.parse(await tools.execute(`${t.type}__${t.action}`, { id: `${t.type}-abcdef12`, expectedVersion: 3, ...args })) as { error?: string }
+  return { tools, posted, act }
+}
+
+test('the number read on the first site is in the record before the second is asked, and the AI only names it', async () => {
+  const shown = [
+    { after: [['申請番号は R-2041 です']], point: '{"answers":[{"item":1,"line":1,"words":"R-2041"}]}', value: 'R-2041' },
+    { after: [['控え番号', '00417-A']], point: '{"answers":[{"item":1,"line":1,"words":"00417-A"}]}', value: '00417-A' },
+  ]
+  for (const [i, pair] of PAIRS.entries()) {
+    const w = world({ ...pair, body: '' }, undefined, { noReceipt: true, after: shown[i].after, point: shown[i].point })
+    const first = await w.tool.execute({ site: pair.from, task: '登録する', skill: 'items', items: ['番号'] })
+    assert.ok(!first.includes(shown[i].value), first)
+    const t = TYPES[i]
+    const record = await recordTools(t, w.carried)
+    await record.act({ [t.field]: '<<読んだ値1>>' })
+    assert.deepEqual(record.posted, [{ path: `POST /item/${t.type}-abcdef12/actions/${t.action}`, body: { expectedVersion: 3, args: { [t.field]: shown[i].value } } }])
+    assert.deepEqual(w.sent, [pair.from], 'the second site is not asked yet')
+    // The same number still goes on to the second site.
+    const second = w.tool.execute({ site: pair.to, task: '番号を入れて登録する', skill: 'items', values: [{ label: '番号', value: '<<読んだ値1>>' }] })
+    for (let n = 0; n < 200 && w.cards.length < 2; n++) await new Promise(resolve => setTimeout(resolve, 5))
+    await w.wiring.approve('co-1', w.cards[1], `sha256:${'c'.repeat(64)}`)
+    await second
+    assert.deepEqual(w.typed, [`${pair.to} ${shown[i].value}`])
+  }
+})
+
+test('nothing is recorded for a value of another member, company or consultation, or named anywhere but a text argument', async () => {
+  for (const t of TYPES) {
+    const carried = createCarriedValues({ first: 1 })
+    carried.keep({ userId: 'u-1', companyId: 'co-1', conversationId: 'c-1' }, 'a.example.test', ['番号'], [{ value: { kind: 'code', value: 'R-1' }, line: 'R-1' }])
+    for (const who of [{ userId: 'u-2' }, { companyId: 'co-2' }, { conversationId: 'c-2' }]) {
+      const other = await recordTools(t, carried, who)
+      assert.equal((await other.act({ [t.field]: '<<読んだ値1>>' })).error, CARRIED_WORDS.recordGone(1), JSON.stringify(who))
+      assert.deepEqual(other.posted, [])
+    }
+    const mine = await recordTools(t, carried)
+    assert.equal((await mine.act({ [t.field]: '<<読んだ値2>>' })).error, CARRIED_WORDS.recordGone(2))
+    for (const args of [{ [t.field]: '番号 <<読んだ値1>>' }, { [t.field]: '＜＜読んだ値 1＞＞' }, { memo: '<<読んだ値1>>' }, { note: '<<読んだ値1>>' }]) {
+      assert.equal((await mine.act(args)).error, CARRIED_WORDS.recordMisplaced, JSON.stringify(args))
+    }
+    const made = JSON.parse(await mine.tools.execute('records_create', { type: t.type, title: 'x', fields: { [t.field]: '<<読んだ値1>>' } })) as { error?: string }
+    assert.equal(made.error, CARRIED_WORDS.recordMisplaced)
+    assert.deepEqual(mine.posted, [])
+  }
 })

@@ -1787,7 +1787,10 @@ app.whenReady().then(async () => {
         domains: companyId => browser.sites(companyId).sites.map(s => s.host),
         browse: input => browserBrowses.browse(input),
       },
-      browserWorks: { available: browserWorks.available, work: workWithCarried(browserWorks.work, browserCarried, session.userId) },
+      browserWorks: {
+        available: browserWorks.available, work: workWithCarried(browserWorks.work, browserCarried, session.userId),
+        carriedValue: (companyId, conversationId, n) => browserCarried.find({ userId: session.userId() ?? '', companyId, conversationId }, n),
+      },
       // The member's own Skill drafts from their own recordings (agent-browser.md "A Skill's draft from a recording"):
       // the session only, beside `browser_work`.
       browserSkillDrafts: { available: browserWorks.available, ...browserSkillDraftsHttp, offer: input => companySkill.offer(input), askExample: input => showExample.offer(input) },

@@ -36,12 +36,15 @@ const REF_RE = /^<<読んだ値(\d{1,15})>>$/
 const looksLikeRef = (text: string) => /<<読んだ値/.test(text.normalize('NFKC').replace(/\s+/g, ''))
 
 export const CARRIED_WORDS = {
-  intro: '次の値だけは、アプリがサイトから読みました。別のサイトに入れるときは、browser_work の values の value に <<読んだ値N>> とだけ書いてください（アプリが元の値に置き換え、どこで読んだかを送る前のカードに出します）。値を自分で書き写さないでください。',
+  intro: '次の値だけは、アプリがサイトから読みました。別のサイトに入れるときは、browser_work の values の value に <<読んだ値N>> とだけ書いてください（アプリが元の値に置き換え、どこで読んだかを送る前のカードに出します）。会社の記録に残すときも、記録の操作の文字の欄に <<読んだ値N>> とだけ書けば、アプリが元の値を入れます。値を自分で書き写さないでください。',
   code: '番号（ここには書いていません）',
   /** Asked for by its heading and not read: said as it is, never filled in. */
   missing: (labels: readonly string[]) => `次のサイトへ渡せる値として読めなかったもの：${labels.map(l => `「${l}」`).join('、')}。値を推測して書かないでください。`,
   misplaced: '<<読んだ値N>> は、browser_work の values の value に、それだけを書いてください（ほかの文字と混ぜない・task や said や items や label には書かない）。サイトには何も書いていません。直して、もう一度呼んでください。',
   gone: (n: number) => `読んだ値${n} は、もう使えません（この相談で読んだ値ではないか、読んでから時間がたっています）。サイトには何も書いていません。元のサイトをもう一度読んでから、新しい番号で頼み直してください。`,
+  /** The same two for a tool of the company's records: nothing was recorded. */
+  recordMisplaced: '<<読んだ値N>> は、記録の操作の「文字」の欄に、それだけを書いてください（ほかの文字と混ぜない・メモや件名、新しく作る記録、ほかの道具には書かない）。何も残していません。直して、もう一度呼んでください。',
+  recordGone: (n: number) => `読んだ値${n} は、もう使えません（この相談で読んだ値ではないか、読んでから時間がたっています）。何も残していません。元のサイトを読むだけでもう一度読み、新しい番号で呼び直してください。その欄を省ける操作なら、省いて先に進めてもかまいません。値を推測して書かないでください。`,
   /** A Skill that writes with no card to look at first, given a carried value: what the person can do next. */
   noCard: 'この手順は、送る前のカードを出さずに書く設定なので、サイトで読んだ値を入れる前に止めました。サイトには何も書いていません。続けるには、skill を入れずに同じ作業を頼み直してください。係の AI が下見をして、ユーザーがカードで値を確かめて［任せる］を押すと書きます。そうしてよいか、ユーザーに聞いてください。',
   /** The write card. */
@@ -76,6 +79,25 @@ export function withCarriedValues(
     values.push({ label: v.label, value: carried.text, from: { ...carried.from } })
   }
   return { values }
+}
+
+/**
+ * A record tool's input with each reference in one of its `fields` (the record type's own text arguments) replaced by the
+ * value it names, or why nothing is recorded. A reference anywhere else is refused, so none is ever kept as if it were a value.
+ */
+export function recordInputWithCarried(
+  input: Record<string, unknown>, fields: readonly string[], find: (n: number) => CarriedValue | null,
+): { input: Record<string, unknown> } | { refused: string } {
+  const out = { ...input }
+  for (const f of fields) {
+    const v = input[f]
+    const m = typeof v === 'string' ? REF_RE.exec(v.trim()) : null
+    if (!m) continue
+    const carried = find(Number(m[1]))
+    if (!carried) return { refused: CARRIED_WORDS.recordGone(Number(m[1])) }
+    out[f] = carried.text
+  }
+  return looksLikeRef(JSON.stringify(out)) ? { refused: CARRIED_WORDS.recordMisplaced } : { input: out }
 }
 
 /** A run that would send a carried value with no card for the person to see first (a pre-approved Skill none of whose writes waits for a press). */
