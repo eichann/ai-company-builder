@@ -44,13 +44,12 @@ export const REMINDER_LOOK_WORDS = {
 }
 
 /** A person has to press once: for the place of the state, or, that one confirmed, for the place of whose turn it is. */
-const toBeConfirmed = (r: SeenOutcome) =>
-  (r.kind === 'unsure' && r.why === 'not-confirmed') || (r.kind === 'kept' && r.turn?.is === 'unread' && r.turn.why === 'not-confirmed')
+const toBeConfirmed = (r: SeenOutcome) => r.kind === 'unsure' && r.why === 'not-confirmed'
 
 /** What the server is told: only a state that is in the record now says anything of who waits. */
 export function standingOf(r: SeenOutcome): { number: string | null; standing: Standing } {
   if (r.kind === 'not-looked' && r.why === 'not-found') return { number: null, standing: { is: 'not_found' } }
-  if (r.kind !== 'kept' || !r.means || toBeConfirmed(r)) return { number: null, standing: { is: 'unsure' } }
+  if (r.kind !== 'kept' || !r.means) return { number: null, standing: { is: 'unsure' } }
   if (r.means !== 'waiting') return { number: r.number, standing: { is: r.means } }
   return { number: r.number, standing: { is: 'waiting', turn: r.turn?.is === 'read' ? { is: 'read', now: r.turn.now, route: null } : { is: 'unread' } } }
 }
@@ -98,7 +97,9 @@ export function createReminderLooks(deps: ReminderLooksDeps) {
     const r = await deps.look({ companyId, recordId: reminder.recordId, waitsBy: reminder.subjectIn!, person: false, signal })
     if (!mine()) return
     at.open = r.kind === 'not-looked' && r.why === 'window-open'
-    if (at.open || (r.kind === 'not-looked' && (r.why === 'busy' || r.why === 'interrupted'))) { if (round) at.next = 0; return }
+    // Only what stood in the way before anything opened is tried at the next tick: a site too slow for a look is not opened every minute.
+    if (at.open || (r.kind === 'not-looked' && r.why === 'busy')) { if (round) at.next = 0; return }
+    if (r.kind === 'not-looked' && r.why === 'interrupted') return
     if (r.kind === 'not-looked' && r.why === 'need-login') tellOnce(companyId, reminder, REMINDER_LOOK_WORDS.needLogin)
     if (toBeConfirmed(r)) tellOnce(companyId, reminder, REMINDER_LOOK_WORDS.notConfirmed)
     if (now() - began > REMINDER_LOOKS.answerMs) return

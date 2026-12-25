@@ -552,17 +552,20 @@ for (const name of NAMES) {
   })
 }
 
-test('with nobody there, a turn whose place nobody confirmed is not told, and the state still is', async () => {
+test('with nobody there, a turn whose place nobody confirmed is not told, and nothing is written at each look', async () => {
   const first = waits('request')
   first.page(null)
   const none = await first.look()
   assert.ok(none.kind === 'to-confirm')
-  assert.deepEqual(none.turn, { is: 'unread', why: 'not-read' })
+  assert.deepEqual(none.turn, { is: 'unread' })
   await first.seen.keep('co', none.id)
   first.page('森口')
-  const alone = await first.look(false)
-  assert.ok(alone.kind === 'kept')
-  assert.deepEqual([alone.means, alone.turn], ['waiting', { is: 'unread', why: 'not-confirmed' }])
+  const kept = first.w.record.version
+  for (let i = 0; i < 2; i++) {
+    const alone = await first.look(false)
+    assert.deepEqual([alone.kind, 'why' in alone && alone.why], ['unsure', 'not-confirmed'])
+  }
+  assert.equal(first.w.record.version, kept, 'the history does not grow with each look')
   // A person is there: shown to them, and good from then on.
   const asked = await first.look()
   assert.ok(asked.kind === 'to-confirm')
