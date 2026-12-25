@@ -301,3 +301,15 @@ test('called stopped only when it is sure: the counts agree, in order, and the s
   for (const o of [post('a'), answered(true), { kind: 'response', id: 'a', status: 200 } as const]) answeredBySite.observe(o)
   assert.deepEqual(heldOf(answeredBySite), [false])
 })
+
+test('a send with a file: the page\'s own account has no names, so the hold\'s are used, a secret field and every value left out', () => {
+  const body = ['--b1', 'Content-Disposition: form-data; name="title"', '', SECRETS.customer, '--b1', 'Content-Disposition: form-data; name="login_password"', '', SECRETS.password,
+    '--b1', `Content-Disposition: form-data; name="quote"; filename="${SECRETS.answerValue}.pdf"`, 'Content-Type: application/pdf', '', '', '--b1--', ''].join('\r\n')
+  const r = heldRecorder()
+  r.observe({ kind: 'request', id: 'a', method: 'POST', url: `https://${DOMAIN}/requests`, resourceType: 'Document', contentType: 'multipart/form-data; boundary=b1', hasBody: true })
+  r.observe({ kind: 'held', method: 'POST', url: `https://${DOMAIN}/requests`, stopped: true, body })
+  const send = r.content().steps[0] as BrowserRecordedSend
+  assert.deepEqual([send.held, send.fields?.map(f => f.name).sort()], [true, ['quote', 'title']])
+  assert.equal(browserRecordingProblem(r.content(), DOMAIN), null)
+  for (const secret of [SECRETS.customer, SECRETS.password, SECRETS.answerValue]) assert.equal(JSON.stringify(r.content()).includes(secret), false)
+})

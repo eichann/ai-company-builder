@@ -21,8 +21,9 @@ export type BrowserRecordingObservation =
   /** `json`: the answer's text, only when it is JSON and small (the shell reads it; it is parsed here and dropped). */
   | { kind: 'response'; id: string; status: number; json?: string }
   | { kind: 'finished'; id: string }
-  /** A held window's answer about one send (electron/browser-send-hold.ts): `stopped` = it never left this computer. */
-  | { kind: 'held'; method: string; url: string; stopped: boolean }
+  /** A held window's answer about one send (electron/browser-send-hold.ts): `stopped` = it never left this computer.
+   *  `body`: what the page was sending, a file in it left out (the page's own account of a send with a file has no names). */
+  | { kind: 'held'; method: string; url: string; stopped: boolean; body?: string }
 
 /** The window's DevTools connection has one holder at a time: the AI's write gate or a recording, never both. */
 export type PageDebuggerHolder = 'ai' | 'recording'
@@ -72,15 +73,20 @@ export function createBrowserRecorder(deps: BrowserRecorderDeps) {
   /** Requests of the operated host that were not reads (see `writes`). */
   let writes = 0
   /** A held window's sends by method and address (hashed): the lines seen, and what the hold did, each in order. */
-  const heldSends = new Map<string, { steps: Array<number | null>; stopped: boolean[] }>()
+  const heldSends = new Map<string, { steps: Array<number | null>; stopped: boolean[]; sent: Array<ReturnType<typeof fieldsOf> | null> }>()
   const heldAt = (method: string, url: string) => {
     const key = deps.digest(`${method.toUpperCase()} ${url.split('#')[0]}`)
     let h = heldSends.get(key)
-    if (!h) { h = { steps: [], stopped: [] }; heldSends.set(key, h) }
+    if (!h) { h = { steps: [], stopped: [], sent: [] }; heldSends.set(key, h) }
     return h
   }
-  /** The lines that were stopped: only where the hold and the page's own account agree on how many there were. */
-  const stoppedSteps = () => new Set([...heldSends.values()].flatMap(h => (h.steps.length === h.stopped.length ? h.steps.filter((s, i) => s !== null && h.stopped[i]) : [])))
+  /** What the hold says of each line: only where it and the page's own account agree on how many there were. */
+  const heldSteps = () => new Map([...heldSends.values()].flatMap(h => (h.steps.length === h.stopped.length ? h.steps.flatMap((s, i) => (s === null ? [] : [[s, { stopped: h.stopped[i], sent: h.sent[i] }] as const])) : [])))
+  /** A send with a file, its names read at once from what the hold saw (values become symbols here too; nothing else is kept). */
+  const multipartOf = (body: string | undefined) => {
+    const boundary = body && /^--([^\r\n"]+)\r\n/.exec(body)?.[1]
+    return boundary ? fieldsOf(`multipart/form-data; boundary="${boundary}"`, body, true) : null
+  }
 
   type NewStep = BrowserRecordingStep extends infer S ? S extends BrowserRecordingStep ? Omit<S, 'id'> : never : never
   const push = (step: NewStep): number | null => {
@@ -211,7 +217,7 @@ export function createBrowserRecorder(deps: BrowserRecorderDeps) {
           case 'action': return action(o.payload)
           case 'request': return request(o)
           case 'response': return response(o)
-          case 'held': { heldAt(o.method, o.url).stopped.push(o.stopped); return }
+          case 'held': { const h = heldAt(o.method, o.url); h.stopped.push(o.stopped); h.sent.push(multipartOf(o.body)); return }
           case 'finished': {
             const r = requests.get(o.id)
             if (r?.host) hosts.set(r.host, true)
@@ -221,12 +227,16 @@ export function createBrowserRecorder(deps: BrowserRecorderDeps) {
     },
     /** The recording as kept (a copy). */
     content(): BrowserRecordingContent {
-      const stopped = deps.holds ? stoppedSteps() : null
+      const held = deps.holds ? heldSteps() : null
       return {
-        format: stopped ? BROWSER_RECORDING_HELD_FORMAT : BROWSER_RECORDING_FORMAT,
+        format: held ? BROWSER_RECORDING_HELD_FORMAT : BROWSER_RECORDING_FORMAT,
         domain,
         // One the site answered was not stopped, whatever was counted.
-        steps: steps.map(s => (stopped && s.kind === 'send' ? { ...structuredClone(s), held: stopped.has(s.id) && s.status === null && s.answerKeys === null } : structuredClone(s))),
+        steps: steps.map(s => {
+          if (!held || s.kind !== 'send') return structuredClone(s)
+          const h = held.get(s.id)
+          return { ...structuredClone(s), ...(s.fields === null && h?.sent ? structuredClone(h.sent) : {}), held: h?.stopped === true && s.status === null && s.answerKeys === null }
+        }),
         hosts: [...hosts].map(([host, loaded]) => ({ host, loaded })),
       }
     },

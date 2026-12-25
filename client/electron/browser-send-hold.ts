@@ -18,7 +18,7 @@ export const SEND_HOLD_LIMITS = Object.freeze({
 })
 
 /** One request the window's own rules allowed. */
-export interface HoldableRequest { url: string; method: string; resourceType: string; fromWindow: boolean }
+export interface HoldableRequest { url: string; method: string; resourceType: string; fromWindow: boolean; body?: string }
 
 /** A send the hold decides. `url` is for main only (it may name a customer). */
 export interface HeldSend {
@@ -26,6 +26,8 @@ export interface HeldSend {
   method: string
   url: string
   resourceType: string
+  /** What the page sends, for main only (a file in it left out). */
+  body?: string
 }
 
 export interface SendHoldDeps {
@@ -89,7 +91,7 @@ export function createSendHold(deps: SendHoldDeps): SendHold {
       // A page's program in the background has no person in front of it.
       if (state !== 'on' || !request.fromWindow) { answer(false); return true }
       const id = next++
-      const send: HeldSend = { id, method: request.method.toUpperCase(), url: request.url, resourceType: request.resourceType }
+      const send: HeldSend = { id, method: request.method.toUpperCase(), url: request.url, resourceType: request.resourceType, ...(request.body ? { body: request.body } : {}) }
       const ask = actedAt !== null && now() - actedAt <= SEND_HOLD_LIMITS.pressedMs && held.size < SEND_HOLD_LIMITS.waiting
       held.set(id, { send, answer, cancel: ask ? after(SEND_HOLD_LIMITS.waitMs, () => { settle(id, false) }) : () => {} })
       if (!ask) { settle(id, false); return true }
@@ -157,7 +159,7 @@ export function heldWindow(record: BrowserRecordSurface, w: HeldWindowSteps): { 
     answered(send, stopped) {
       questions.get(send.id)?.abort()
       questions.delete(send.id)
-      observer?.observe({ kind: 'held', method: send.method, url: send.url, stopped })
+      observer?.observe({ kind: 'held', method: send.method, url: send.url, stopped, ...(send.body ? { body: send.body } : {}) })
     },
   })
   async function begin(to: BrowserRecordingObserver): Promise<boolean> {

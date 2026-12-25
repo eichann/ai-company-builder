@@ -231,6 +231,13 @@ function uploadBody(data: Electron.UploadData[] | undefined): string | undefined
   return Buffer.concat(data.map(d => d.bytes)).toString('utf8')
 }
 
+/** A body carrying a file, the file left out: a held window's recording reads the names of its fields from it. */
+function bodyAroundFiles(data: Electron.UploadData[] | undefined): string | undefined {
+  if (!data?.some(d => d.file !== undefined || d.blobUUID !== undefined)) return undefined
+  const text = Buffer.concat(data.map(d => (d.file === undefined && d.blobUUID === undefined ? d.bytes ?? Buffer.alloc(0) : Buffer.alloc(0))))
+  return text.length <= RECORDING_BODY_MAX ? text.toString('utf8') : undefined
+}
+
 interface SessionState extends BrowserWindowState {
   /** The webContents of the window showing this session now (null: none). */
   contentsId: number | null
@@ -421,7 +428,7 @@ export function createBrowserWindowShell(options: {
         if (found) created.blocked.add(found)
         refuse(created, hostForLog(details.url), decision.reason, details.resourceType)
       }
-      if (decision.allow && created.hold?.take(request, goes => callback({ cancel: !goes }))) return
+      if (decision.allow && created.hold?.take({ ...request, body: bodyAroundFiles(details.uploadData) }, goes => callback({ cancel: !goes }))) return
       callback({ cancel: !decision.allow })
     })
     // The one response header hook: no reporting endpoints, no DNS prefetch of a page's links.
