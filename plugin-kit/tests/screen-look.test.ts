@@ -7,19 +7,35 @@ import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { checkFolder } from '../src/checker'
 import { ACB_ONLY_DATA, ACB_ONLY_DIR } from '../src/create'
-import { lookNotes, redPresses } from '../src/screen-look'
+import { lookNotes, onlyAnError, redPresses } from '../src/screen-look'
 import { day, yen } from '../ui-kit/blocks/index'
 
 const press = (words: string, colour?: 'blue' | 'red') => ({ words, blue: colour === 'blue', red: colour === 'red' })
 
 test('青いボタンが2つ・消す以外の赤・機械の形の日付と金額・状態の名前は、画面から見つけて言う', () => {
-  const notes = lookNotes({ text: '希望日 2027-01-22\n金額 23100円\nいま waiting_ok', presses: [press('申請する', 'blue'), press('保存する', 'blue'), press('送る', 'red')] }, ['waiting_ok', 'ready'])
+  const notes = lookNotes({ text: '希望日 2027-01-22\n金額 23100円\nいま waiting_ok', presses: [press('申請する', 'blue'), press('保存する', 'blue'), press('送る', 'red')], explained: 0, wider: 0 }, ['waiting_ok', 'ready'])
   assert.equal(notes.length, 5)
   for (const [i, said] of [/青いボタンが 2つ.*［申請する］［保存する］/, /赤です: ［送る］/, /2027-01-22/, /23100円/, /waiting_ok/].entries()) assert.match(notes[i], said)
 })
 
 test('基準どおりの画面には何も言わない（番号・消すボタンの赤・コンマのある金額）', () => {
-  assert.deepEqual(lookNotes({ text: '申請する準備ができました\n23,100円\n2027年1月22日（金）\n番号 RG-2027-01-22 already', presses: [press('申請する', 'blue'), press('削除する', 'red'), press('やめる')] }, ['ready']), [])
+  assert.deepEqual(lookNotes({ text: '申請する準備ができました\n23,100円\n2027年1月22日（金）\n番号 RG-2027-01-22 already', presses: [press('申請する', 'blue'), press('削除する', 'red'), press('やめる')], explained: 80, wider: 0 }, ['ready']), [])
+})
+
+test('外に出ている説明の文が多い・横にはみ出している画面は、字数と幅を言う', () => {
+  const seen = { text: '', presses: [], explained: 400, wider: 120 }
+  assert.match(lookNotes(seen).join('\n'), /400字[\s\S]*120px/)
+})
+
+test('エラーの文だけの画面を見分ける。ほかに何か見えるか、まだ何も言っていない画面は違う', () => {
+  const refused = ['見つかりません']
+  assert.equal(onlyAnError({ errors: ['うまくいきませんでした'], rest: [], filled: false }, []), 'うまくいきませんでした')
+  // Put on screen in a place of its own making: known by what the bridge answered.
+  assert.equal(onlyAnError({ errors: [], rest: ['見つかりません'], filled: false }, refused), '見つかりません')
+  assert.equal(onlyAnError({ errors: [], rest: ['見つかりません'], filled: false }, []), null)
+  assert.equal(onlyAnError({ errors: ['保存できませんでした'], rest: ['案件が3件あります'], filled: false }, []), null)
+  assert.equal(onlyAnError({ errors: ['保存できませんでした'], rest: [], filled: true }, []), null)
+  assert.equal(onlyAnError({ errors: [], rest: [], filled: false }, []), null)
 })
 
 test('check は、消す以外の赤いボタンを「参考」で言うだけで、止めない（組み立てた画面の書き方でも見つける）', () => {

@@ -41,7 +41,7 @@ export const MAIL_WORDS = {
   slackWhereOthers: '元の Slack のスレッドへの、ほかの人の返事です。',
   /** A first message to one colleague: no thread, and whom it goes to is on the card. */
   chatDraft: 'Slack で送る文の下書き',
-  chatWhere: 'Slack で、この人に直接、あなたとして送ります。',
+  chatWhere: 'Slack（この人に直接、あなたの名前で）',
   chatWhereOthers: 'ほかの人が Slack で送った文です。',
   sendToUnread: 'だれに送るかを読めないため、ここからは送れません。',
   /** The reply box under a 連絡 (its text is edited in place, so ［送る］ is the one press). */
@@ -65,10 +65,24 @@ export const MAIL_WORDS = {
   replyBoxNoUndoMail: '送ったメールは取り消せません。',
   replyBoxNoUndo: '送った返事は取り消せません。',
   replyBoxChangedKept: '下書きがほかの所（AI など）で変わりました。箱には、あなたが直した文を残しています。このまま［送る］と、箱の文で送ります。',
+  /** The card's one line: to whom, and what a press does. `whom`: `whomTitled`; null (a thread, nobody readable): the kind's own name. */
+  willSend: (whom: string, slack: boolean) => `${whom}へ、${slack ? 'Slack で' : 'メールを'}送ります`,
+  willReplyInThread: 'Slack のスレッドに、返事を送ります',
+  draftTo: (whom: string, slack: boolean) => `${whom}への${slack ? ' Slack の文' : 'メール'}`,
+  sentTo: (whom: string) => `${whom}へ送りました`,
+  /** Behind ［くわしく］: where each address came from. */
+  recipientSources: '宛先の出どころ',
+  leftOut: (lines: readonly string[]) => `書かなかったこと：${lines[0]}${lines.length > 1 ? ` ほか${lines.length - 1}つ` : ''}`,
+  /** A file's pages, small. */
+  seeLarge: '大きく見る',
+  seeSmall: '小さくする',
   confirmTitle: '送る前に、もう一度確かめてください',
   /** The one press that sends: on the card, which shows everything that goes; the reply box's confirm step has it too. */
   confirmSend: 'この内容で送る',
-  firstTime: 'この宛先に送るのは初めてです',
+  firstTime: 'はじめて送る相手',
+  from: '差出人',
+  /** Where a Slack message goes, beside whom. */
+  where: '送り先',
   /**
    * A place marked 「要確認」, by the AI or by the member (shared/core/unfilled-marks.ts). `how`: the text is the reply box;
    * a box stands at each mark; or a mark written another way, with no box.
@@ -137,6 +151,7 @@ export const MAIL_WORDS = {
   lostNotSent: '読み直しました。送った記録はありません。送るときは、もう一度送るボタンを押してください。',
   byAi: 'AI が下書き',
   awaitReply: (day: string) => `返事を待つ（来なければ ${day}の朝に知らせる）`,
+  awaitReplyTitle: '返事を待つと',
   awaitReplyDay: '知らせる日',
   awaitReplyNote: '相手から返事が来たら AI が中身を確かめます。来なければ、その日に AI が催促の下書きを用意します（送るのはあなたです）。',
   awaitReplyPickDay: '知らせる日を選んでください。',
@@ -146,7 +161,6 @@ export const MAIL_WORDS = {
   removeAttachment: '外す',
   /** An older server gives no reason (its only rule was 30 days after sent / discarded): neutral words. */
   attachmentGone: '保存の期間を過ぎたため、サーバーから消しました',
-  attachmentsConfirm: '付いているファイルも、このまま送ります。中身は「開いて確かめる」で見られます。',
   attachmentOpened: 'ファイルを開きました。',
   /** A file from a folder only some members read; never the folder's name. */
   attachmentOrigin: { private: '限られた人だけが見られる資料です', unknown: '限られた資料かどうか確かめられませんでした' },
@@ -216,6 +230,15 @@ export const sourceLabel = (s: RecipientSource) => RECIPIENT_SOURCE_LABELS[s]
 /** How a recipient is shown: 「鈴木 一郎 <suzuki@…>（カレンダーの参加者）」. */
 export function recipientLine(r: Pick<MailRecipientView, 'email' | 'name' | 'source'>): string {
   return `${r.name ? `${r.name} <${r.email}>` : r.email}（${sourceLabel(r.source)}）`
+}
+
+/** 「鈴木 一郎さん ほか3人」, for a title: the first of 宛先, everyone else counted. Null: nobody to name. */
+export function whomTitled(d: Pick<OutboundMailView, 'to' | 'cc'>): string | null {
+  const [first] = d.to
+  if (!first) return null
+  const more = d.to.length + d.cc.length - 1
+  const name = first.name === null ? first.email : /(様|さま|さん|殿|御中)$/.test(first.name) ? first.name : `${first.name}さん`
+  return `${name}${more > 0 ? ` ほか${more}人` : ''}`
 }
 
 const SEND_TARGET_NAMED = 2

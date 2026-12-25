@@ -37,3 +37,6 @@ export function writtenByMember(value: string, texts: readonly string[]): boolea
     return false
   })
 }
+
+/** Whether `value` stands nowhere in `texts`, not even inside another word: then, and only then, it may be said that they did not write it. */
+export const absentFrom = (value: string, texts: readonly string[]): boolean => !texts.some(t => plain(t).includes(plain(value)))

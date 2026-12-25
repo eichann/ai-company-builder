@@ -302,8 +302,8 @@ export interface PluginAiCompute {
   name: string
   label: string
   inputs: Array<{ name: string; kind: ComputeValueKind; label: string | null }>
-  /** `of`: what each value of a list's items is. */
-  outputs: Array<{ name: string; kind: ComputeValueKind | 'list'; of?: Record<string, ComputeItemKind> }>
+  /** `of`: what each value of a list's items is. `label`: what a person calls it (absent: not declared, or an older server). */
+  outputs: Array<{ name: string; kind: ComputeValueKind | 'list'; of?: Record<string, ComputeItemKind>; label?: string }>
   /** It reads records, so a text in its answer may be outside text. */
   readsRecords: boolean
   /** This server puts its answer into a record's fields itself (`computed` on the AI's writes); absent: an older server, which would not look at it. */

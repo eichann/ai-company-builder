@@ -3,13 +3,14 @@ import { Button } from '../../../shared/ui/primitives'
 import { Facts, InfoCard, KeyValues, MoreSection, type InfoValue } from '../../../shared/ui/InfoCard'
 import { useSettledPress } from '../../../shared/hooks/useSettledPress'
 import { readableDay } from '../../../../../shared/core/company-day'
-import { CARRIED_WORDS, type WorkValue } from '../../../../shared/browser-carried'
+import type { WorkValue } from '../../../../shared/browser-carried'
 import { BROWSER_WRITE_CARD_WORDS as W, type BrowserWriteView } from '../../../../shared/browser-line-writes'
 import { BROWSER_WORK_CARD_WORDS as WW } from '../../../../shared/browser-frame-writes'
 import type { ReminderChoice, ReminderPorts } from '../../../../shared/reminder-views'
 import { carriedFrom, pressLayout } from '../model'
 import { writtenByMember } from '../writtenValues'
 import { useReminderChoice } from '../hooks/useReminderChoice'
+import { CarriedSource, CarriedValues } from './CarriedValues'
 import { ReminderAsk } from './ReminderAsk'
 
 /** A press that lets the AI go on: it counts only once the button has been in plain sight a moment (the chat moves by itself). */
@@ -108,7 +109,7 @@ export function PressAsk({ label, press, site, mine, readAt, written, until, pro
     return {
       label: items[i].label, look: marked[i], long: shown[i].length > LONG || shown[i].includes('\n'),
       value: <>{unwritten[i] && <span className="sr-only">{written ? W.pressNotWrittenRow : WW.pressByAi}：</span>}{inPieces(shown[i])}</>,
-      from: from ? <span className="block">{CARRIED_WORDS.cardFrom(from, readAt(from.at))}</span> : undefined,
+      from: from ? <CarriedSource from={from} readAt={readAt} written={written} /> : undefined,
       data: { 'data-press-item': '', 'data-not-written': unwritten[i] ? 'true' : undefined },
     }
   }
@@ -133,10 +134,7 @@ export function PressAsk({ label, press, site, mine, readAt, written, until, pro
           ...(empty.length > 0 ? [{ label: W.pressEmptyRow, value: inPieces(empty.map(i => items[i].label).join('・')), data: { 'data-press-empty': '' } }] : []),
         ]} />
         {/* A carried value that is on no row above under its own name: still told with where it was read. */}
-        {carried.length > 0 && <div data-carried-values className="mt-3">
-          <p className="text-small text-text-muted">{CARRIED_WORDS.cardHeading}</p>
-          <Facts values={carried.map(v => ({ label: v.label, value: inPieces(v.value), from: <span className="block">{CARRIED_WORDS.cardFrom(v.from!, readAt(v.from!.at))}</span> }))} />
-        </div>}
+        <CarriedValues values={carried} readAt={readAt} written={written} draw={inPieces} />
       </div>
       {reminders && reminders.card.is !== 'on' && <ReminderAsk card={reminders.card} on={choice.on} onTurn={choice.setTurned} box={choice.box} busy={busy} ports={reminders.ports} />}
     </InfoCard>

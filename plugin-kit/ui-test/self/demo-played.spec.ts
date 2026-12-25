@@ -29,7 +29,7 @@ function copied() {
   }
   const out = join(root, 'out.html')
   const exportDemo = (args: string[] = [], env: Record<string, string> = {}) => {
-    const r = spawnSync(process.execPath, [join(KIT, 'bin', 'acb-kit.mjs'), 'export-demo', join(root, 'sample-time-sheet@0.1.0'), '--out', out, ...args], { encoding: 'utf8', env: { ...process.env, ...env } })
+    const r = spawnSync(process.execPath, [join(KIT, 'bin', 'acb-kit.mjs'), 'export-demo', join(root, 'sample-time-sheet@0.1.0'), '--out', out, '--no-look', ...args], { encoding: 'utf8', env: { ...process.env, ...env } })
     return { status: r.status, said: r.stdout + r.stderr, written: existsSync(out) }
   }
   return { root, change, exportDemo }
