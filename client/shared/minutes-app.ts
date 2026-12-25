@@ -214,6 +214,13 @@ const MINUTES_DECISION_LINES = [
 ]
 
 /**
+ * Which meetings get a thank-you draft (owner 2026-12-25), said to the AI everywhere from here: it looks at the scene in the
+ * minutes. Only a reading nobody asked more of: what the member asks for in the consultation is made as before.
+ */
+export const THANKS_WHEN = '社外の人に時間をもらい、こちらから礼を言う場面の会議だけに作る（商談・提案・お客さまとの打ち合わせなど）。社内だけの会議、こちらが客になる業者との打ち合わせ、採用の面談には作らない。メンバーが相談で別に頼んだときは、どの会議でも作る'
+export const THANKS_WHEN_EN = 'only for a meeting where people from outside gave us their time and we are the ones to say thanks (a sales talk, a proposal, a customer meeting); not for an internal meeting, one with a vendor whose customer we are, or a job interview — unless the member asks for it'
+
+/**
  * The first message of the consultation, composed by the app and shown as
  * the member's own: which minutes to read and how to make the outputs with
  * the tools. It carries the record's id and title only — never minutes text,
@@ -232,7 +239,7 @@ export function minutesFirstMessage(notice: Pick<MinutesNotice, 'id' | 'title' |
     '3. 議事録から次のものを作ってください。どれにも、根拠になった議事録の文をそのまま引用して添えてください。',
     '   - 宿題：タスク（records_create）。担当は出席したメンバーの id だけにし、links の meeting にこの会議の id を入れ、quote にその宿題の根拠になった議事録の文をそのまま写してください（6〜300字）。key（「task:1」などの通し番号）は付けないでください。会社の設定によっては「案」（state: proposed）として作られます。案は足すか要らないかを人が決めるので、そのままにしてください。',
     ...decisionLines,
-    `   - お礼メール：書く前に reply_context { recordId: ${notice.id} } で相手と件の会社の記録を読み（下調べ。判断のためだけに使い、本文には書かない）、mail_draft_create（meetingId にこの会議の id、basis に使った ref・確かめられなかったこと・書かなかったこと）で下書きだけ。本文で言い切ってよいのは会議で相手と話したことだけ（記録の文を写すと断られます）。分からないこと・決まっていないことは（要確認：〇〇）の形で残してください（ほかの書き方にしない）。宛先は mail_recipients の候補からだけ選んでください。このメールを送れば済む宿題は、下書きのあとに作り、links.prepared に下書きの id を入れてください（送ると、その案はしまわれます）。`,
+    `   - お礼メール：${THANKS_WHEN}。どちらかは議事録の場面を見て決め、私には聞かないでください。作らないときは、最後の報告で要約のあとに「お礼は用意していません」とだけ添えてください。作るときは、書く前に reply_context { recordId: ${notice.id} } で相手と件の会社の記録を読み（下調べ。判断のためだけに使い、本文には書かない）、mail_draft_create（meetingId にこの会議の id、basis に使った ref・確かめられなかったこと・書かなかったこと）で下書きだけ。本文で言い切ってよいのは会議で相手と話したことだけ（記録の文を写すと断られます）。分からないこと・決まっていないことは（要確認：〇〇）の形で残してください（ほかの書き方にしない）。宛先は mail_recipients の候補からだけ選んでください。このメールを送れば済む宿題は、下書きのあとに作り、links.prepared に下書きの id を入れてください（送ると、その案はしまわれます）。`,
     '   同じ根拠（同じ引用）の案がもうあれば、新しくは作られずにそれが返ります（答えに reused と「同じ根拠の案がもうあります」）。そのときはそのことを伝え、もう一度作らないでください。件名が似た案があるときは両方残り、答えに similar が付きます（「似ている案があります」として人が決めます）。',
     '4. 案件などのまとまりへの反映（欄の変化や商談の記録）は、そのまとまりの業務の手順が受け持ちます。ここではしないでください。まとまりがつながっていないときは、どのまとまりの会議かを私が「やること」の「あなたの番」（または画面のカード）で選びます。分からないことは私に聞いてください。',
     '5. 送った・承認された・更新したとは、結果がそうなっているときだけ言ってください。メールを送ることと承認は、人が画面で行います。',
@@ -354,8 +361,8 @@ export const BUNDLE_PROPOSAL_TOOL_NAME = 'minutes_propose_bundle'
  * In every case the AI links nothing itself (the server refuses its token: `AI_LINKS_BY_CARD`).
  */
 export function bundleChoiceToldToAi(card: Pick<MinutesBundleChoiceCard, 'candidates' | 'proposed'>, opts: { canPropose: boolean }): string {
-  const rest = 'AI は会議を案件などにつなげません（つなぐのはメンバーがカードで押したときだけ）。「つなぎました」とは言わないでください。この議事録の読み取りだけを理由に、案件などの欄や商談の記録には書き込まないでください（つながったあとの反映は、その案件の業務の手順が受け持ちます。メンバーがこの相談で別に頼んだ反映は、その頼みのとおりに進めてください）。宿題・決めたこと・お礼メールの下書きと meeting__finish_reading は、答えを待たずに進めてください。'
-  const restEn = 'You cannot link the meeting (only the member\'s press on a card does); never say it was linked. Do not write to a bundle because of this reading alone (its own business step does that once linked; what the member asked for separately in this consultation goes as asked). Go on with the tasks, decisions, the mail draft and meeting__finish_reading without waiting.'
+  const rest = 'AI は会議を案件などにつなげません（つなぐのはメンバーがカードで押したときだけ）。「つなぎました」とは言わないでください。この議事録の読み取りだけを理由に、案件などの欄や商談の記録には書き込まないでください（つながったあとの反映は、その案件の業務の手順が受け持ちます。メンバーがこの相談で別に頼んだ反映は、その頼みのとおりに進めてください）。宿題・決めたこと・（要る会議なら）お礼メールの下書きと meeting__finish_reading は、答えを待たずに進めてください。'
+  const restEn = 'You cannot link the meeting (only the member\'s press on a card does); never say it was linked. Do not write to a bundle because of this reading alone (its own business step does that once linked; what the member asked for separately in this consultation goes as asked). Go on with the tasks, decisions, the mail draft (when the meeting calls for one) and meeting__finish_reading without waiting.'
   const kind = bundleChoiceKind(card)
   if (kind === 'proposal') {
     return `画面に、候補の ${outsideTitle(card.proposed!.title)} の会議かどうかを聞くカードを出しました（${OUTSIDE_TITLE_NOTE}）。つなぐかどうかはメンバーがカードで決めます。${rest} / A card asks the member whether this meeting belongs to the one candidate; the member decides there. ${restEn}`

@@ -37,6 +37,8 @@
 //   correct    ［AI に直してもらう］: `window.server` is the runner and the server — `start()` answers the runner's claim,
 //              `end(left)` ends the correction, `break()` leaves it halfway, `givenBack()` started on the server and could
 //              not go on here, `refuse(words)` refuses the start; `halted`: one left halfway elsewhere (no words here)
+//   `about=1`  (with `points`) the record's look is known and its meeting is read (`nomeeting`: it is not; `two`: the mail
+//              names another meeting): what the card says it is of
 // `?theme=dark` for dark mode. Fictional data only.
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
@@ -50,6 +52,7 @@ import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import type { PreparedSetView } from '../../shared/types/prepared-press'
 import type { PreparedPressInput, PreparedPressResult } from '../shared/tasks'
 import { installElectronAPI } from './ui/fixtures/electron-api'
+import type { RecordCardResult } from '../shared/record-views'
 import type { StepDeliverablesView } from '../shared/step-deliverables'
 import { RecordPrepared } from '../src/app/RecordPrepared'
 import { commands } from '../src/shared/commands/commands'
@@ -99,7 +102,7 @@ const draft: OutboundMailView = {
   id: 'outbound_message-0123456789abcdef', state: 'draft', version: 1, hash: H('b'), channel: CASE.startsWith('chat') ? 'slack' : 'email', interactionId: null, from: 'sato@div.example', byMe: true,
   to: CASE === 'chatnoone' ? [] : [CASE === 'chatstart' ? { ref: `r${'7'.repeat(24)}`, email: 'moriya@div.example', name: '森谷 舞', source: 'member', firstTime: false } : { ref: `r${'1'.repeat(24)}`, email: 'yamada@kakuu.example', name: '山田 太郎', source: 'calendar', firstTime: false }], cc: [],
   subject: CASE.startsWith('chat') ? '' : '本日はありがとうございました', body: CASE.startsWith('chat') ? '架空商事の契約書の申請が、承認待ちになっています。木曜までに確認をお願いできますか。' : `山田様\n\n本日はありがとうございました。\nお見積りは 1,500,000 円で進めます。\n${CASE === 'marked' ? '次回は（要確認：日程）に伺います。\n' : ''}`,
-  bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null, sentAt: null, providerMessageId: null,
+  bodyDeleted: false, linkCount: 0, meetingId: params.has('two') ? 'meeting-preview02' : null, bundleId: null, sentAt: null, providerMessageId: null,
   lastChangedBy: 'ai', updatedAt: '2026-12-24T01:00:00Z', awaitReply: CASE.startsWith('await') ? { expected: true, defaultUntil: CASE === 'awaitpast' ? '2020-01-07' : '2099-01-07', chosenUntil: null } : null,
   basis: { lookedUp: true, sources: [], unconfirmed: POINTS && !params.has('unconfirmed') ? [] : FILE ? ['研修は月2回、オンラインと想定しました', '開始の時期（2月と想定しました）'] : ['次回の日程'], leftOut: [] },
   ...(FILE ? { attachments: [{ name: '提案書（架空商事様）.pdf', size: 1_250_000, sha256: PROPOSAL, bytesDeleted: false }] } : {}),
@@ -189,6 +192,8 @@ installElectronAPI({
       prepared: [{ id: POINTS === 'other' ? 'outbound_message-other' : draft.id, type: 'outbound_message', state: 'draft', title: 'お礼のメール', version: 1, updatedAt: '2026-12-24T01:00:00Z' }],
     } as unknown as StepDeliverablesView
   },
+  getRecordCard: async (_c: string, id: string) => (params.has('nomeeting') ? { success: false, offline: false, error: '見つかりません' }
+    : { success: true, card: { record: { id }, fields: [], history: [], links: [], detail: { kind: 'meeting', at: '2026-12-22T05:00:00.000Z' } } } as unknown as RecordCardResult),
   stopCorrection: async (...args: unknown[]) => {
     stops.push(args)
     corrected = { runId: 'run-preview02', hash: H('6'), correction: { of: 'run-preview01', working: false, changes: [], others: [], left: ['途中で止めました。全部は直っていないかもしれません'] } }
@@ -256,7 +261,7 @@ createRoot(document.getElementById('root')!).render(
   <div className="mx-auto max-w-2xl bg-bg pb-5 text-text">
     {PAGE ? <RecordPrepared companyId="co-preview" rootPath="/preview" recordId={draft.id} renderPrepared={() => null} renderFile={() => null}>{({ set, made }) => <>{set}<p>ページの中身</p>{made}</>}</RecordPrepared>
       : POINTS === null ? <PreparedSetCard companyId="co-preview" recordId="task-preview01" />
-      : <RecordPrepared companyId="co-preview" rootPath="/preview" recordId="deal-preview01" renderPrepared={p => <p>{p.title}</p>} renderFile={() => null}>{({ set, made }) => <>{set}{made}</>}</RecordPrepared>}
+      : <RecordPrepared companyId="co-preview" rootPath="/preview" recordId="deal-preview01" {...(params.has('about') ? { look: { title: 'かくう運輸 業務の自動化', typeLabel: '案件' } } : {})} renderPrepared={p => <p>{p.title}</p>} renderFile={() => null}>{({ set, made }) => <>{set}{made}</>}</RecordPrepared>}
     <pre id="pressed" aria-label="押した中身" className="hidden" />
     <pre id="approval-reads" aria-label="承認を読んだ回数" className="hidden">0</pre>
     <pre id="opened" aria-label="開いたカード" className="hidden" />

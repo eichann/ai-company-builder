@@ -625,7 +625,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     // An approval request also gets its own card on top: approving or sending back is the person's press.
     const approval = recordId.startsWith('approval-') && <div className="px-5 pt-5">{approvalCard(recordId, '')}</div>
     return <div key={recordId}>
-      <RecordPrepared companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} renderPrepared={renderPrepared} renderFile={f => <FileLinkRow rootPath={rootPath} path={f.path} broken={f.broken} />}>
+      <RecordPrepared companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} look={recordLooks[recordId]} renderPrepared={renderPrepared} renderFile={f => <FileLinkRow rootPath={rootPath} path={f.path} broken={f.broken} />}>
         {({ set, made }) => <>{set}{approval}{readOnly(made)}</>}
       </RecordPrepared>
     </div>
