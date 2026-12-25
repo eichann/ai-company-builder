@@ -1,4 +1,5 @@
 import type { UIMessage } from 'ai'
+import { browserNotOpenedLine } from '../../../shared/browser-not-ready'
 import { RESTORED_TOOL_PART_TYPE, failureOf, readToolLine, toolLineOf, type ToolLine } from '../../../shared/tool-display'
 
 /**
@@ -42,8 +43,8 @@ export interface ToolRow {
 }
 
 /** The row's line: the one the main process put on the part, else the built-in / unknown-tool line. */
-function lineOf(toolName: string, input: unknown, metadata: unknown): ToolLine {
-  return readToolLine(metadata) ?? toolLineOf(toolName, input)
+function lineOf(toolName: string, input: unknown, metadata: unknown, output: unknown): ToolLine {
+  return browserNotOpenedLine(toolName, output) ?? readToolLine(metadata) ?? toolLineOf(toolName, input)
 }
 
 export interface ToolItem {
@@ -129,7 +130,7 @@ export function toolRowOf(part: Part): ToolRow | undefined {
       input: part.input,
       output,
       errorText,
-      line: lineOf(part.toolName, part.input, part.callProviderMetadata),
+      line: lineOf(part.toolName, part.input, part.callProviderMetadata, output),
       ...(failure ? { failure } : {}),
       parentToolCallId: parentOf(part),
     }
@@ -156,7 +157,7 @@ export function toolRowOf(part: Part): ToolRow | undefined {
       input: p.input,
       output: p.output,
       errorText: p.errorText,
-      line: lineOf(toolName, p.input, p.callProviderMetadata),
+      line: lineOf(toolName, p.input, p.callProviderMetadata, p.output),
       ...(failure ? { failure } : {}),
       parentToolCallId: parentOf(p),
     }
@@ -180,7 +181,7 @@ export function groupSameCalls(items: readonly ToolOrAgent[]): ToolOrAgent[] {
     const first = items[i]
     let end = i + 1
     if (joinable(first)) {
-      while (end < items.length && joinable(items[end]) && items[end].row.toolName === first.row.toolName) end++
+      while (end < items.length && joinable(items[end]) && items[end].row.toolName === first.row.toolName && items[end].row.line.stopped === first.row.line.stopped) end++
     }
     if (end - i < 2) { out.push(first); i = end; continue }
     const rows = items.slice(i, end).map(item => item.row)

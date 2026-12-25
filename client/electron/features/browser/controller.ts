@@ -146,6 +146,8 @@ export function createBrowserController(deps: BrowserControllerDeps) {
   const log = deps.log ?? safeLog
   /** `${user}\0${company}` → the sites from the last valid answer; absent = unknown = off. */
   const known = new Map<string, BrowserSiteSetting[]>()
+  /** The hosts the last valid answer says are 使わない for this member (read only through `known`: with no answer there is no site). */
+  const notForMember = new Map<string, Set<string>>()
   const windows = new Map<string, OpenWindow>()
   /** Partitions used this run (their login lives until the app quits or they are cleared). */
   const partitions = new Map<string, { userId: string; companyId: string; host: string }>()
@@ -279,6 +281,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       known.set(keyOf(user, companyId), sites)
       // Where each site's login may live (agent-browser.md "Keeping a login on disk"): the company's half of the rule.
       const levels = policy.browserLevels ?? []
+      notForMember.set(keyOf(user, companyId), new Set(levels.filter(l => l.level === 'none').map(l => l.host)))
       const disk = new Set(listed
         .filter(s => browserLoginStorage(policy.sandbox.mode, levels.find(l => l.host === s.host)?.level) === 'disk')
         .map(s => s.host))
@@ -328,6 +331,13 @@ export function createBrowserController(deps: BrowserControllerDeps) {
         void removeKept({ userId: user, companyId }, win => win.userId === user && win.companyId === companyId)
       }
       if (had) deps.onChanged?.(companyId)
+    },
+
+    /** The sites this member may use: 使わない ones left out; a server that says no level leaves none out. */
+    usableHosts(companyId: string): string[] {
+      const user = deps.userId()
+      const not = user ? notForMember.get(keyOf(user, companyId)) : undefined
+      return (sitesOf(companyId) ?? []).map(s => s.host).filter(host => !not?.has(host))
     },
 
     sites(companyId: string): BrowserSitesResult {

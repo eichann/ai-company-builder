@@ -6,6 +6,7 @@ import { REVIEW_PART_TYPE, readReviewRecord, type ReviewRecord } from '../../../
 import { appCardKindOf, appCardPartsOf, storedAppCardsOf } from '../../../shared/app-card-kinds'
 import { FILE_LINKED_PART_TYPE, readFileLinkedPart, type FileLinkedPart } from '../../../shared/consultation-task'
 import { restoreTextWithChoices, storedChoiceFromPart, storedSteerFromPart, type StoredChoicePrompt, type StoredSteer } from './choiceHistory'
+import { restoredNotOpenedLine } from '../../../shared/browser-not-ready'
 import { RESTORED_TOOL_PART_TYPE, TOOL_MARKER_RE, restoredToolLine, storedToolLine, type StoredToolLine } from '../../../shared/tool-display'
 import { toolRowOf } from './toolRows'
 import { appInstructionOf, appSentOf, readAppInstruction } from '../../../shared/app-instruction'
@@ -36,6 +37,7 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
   const linkedFiles: FileLinkedPart[] = []
   const secondOpinions: SecondOpinionRecord[] = []
   const toolLines: Record<string, StoredToolLine> = {}
+  const worked = new Set<string>()
   const appInstruction = appInstructionOf(msg)
   const droppedRecords = droppedRecordsOf(msg)
   // 「とまりが伝えました」: the mark the message's id carries (relay.ts), stored as its field too.
@@ -73,7 +75,9 @@ export function uiMessageToSessionMessage(msg: UIMessage, timestamp: Date): Sess
     if (row) {
       content += `\n[Tool: ${row.toolName}]`
       const stored = storedToolLine(row.toolName, row.line)
-      if (stored) toolLines[row.toolName] = stored
+      // One label a tool: a call that did its work speaks for the ones that were stopped (browserPcOpen.ts).
+      if (stored && !(row.line.stopped && worked.has(row.toolName))) toolLines[row.toolName] = stored
+      if (!row.line.stopped) worked.add(row.toolName)
     }
   }
   return {
@@ -179,7 +183,7 @@ export function restoreToolMarkers(text: string, toolLines: SessionMessage['tool
     const at = match.index ?? 0
     if (at > from) parts.push({ type: 'text', text: text.slice(from, at) })
     const toolName = match[1]
-    parts.push({ type: RESTORED_TOOL_PART_TYPE, id: `tool-call-${counter.n++}`, data: { toolName, line: restoredToolLine(toolName, toolLines?.[toolName]) } } as UIMessage['parts'][number])
+    parts.push({ type: RESTORED_TOOL_PART_TYPE, id: `tool-call-${counter.n++}`, data: { toolName, line: restoredNotOpenedLine(toolName, toolLines?.[toolName]?.label) ?? restoredToolLine(toolName, toolLines?.[toolName]) } } as UIMessage['parts'][number])
     from = at + match[0].length
   }
   if (from === 0) return [{ type: 'text', text }]
