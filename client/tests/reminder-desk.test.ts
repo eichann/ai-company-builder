@@ -195,6 +195,21 @@ test('the same record asked for again: what is left of the one before goes first
   assert.deepEqual(w.kept.map(v => v.endReason), ['person', null])
 })
 
+for (const offline of [false, true]) {
+  test(`asked for again with the box off${offline ? ', while the server does not answer' : ''}: what an earlier try left, its end not known, is not sent with the new number`, async () => {
+    const w = world(), before = await prepared(w)
+    await before.press({ hash: offerOf(before).hash })
+    // Whether that request arrived is not known: its 催促 stays. The member tries again and wants none.
+    const r = await prepared(w)
+    w.s.offline = offline
+    assert.equal(await r.press(null), null, 'the request itself goes')
+    w.s.offline = false
+    w.s.number = 'R-1042'
+    await w.desk.list('c1')
+    assert.deepEqual([w.kept[0].endReason, w.calls.filter(c => c.startsWith('subject'))], ['person', []])
+  })
+}
+
 test('the number comes from the record’s own field, whenever it is there: an app closed after the press loses nothing', async () => {
   const w = world(), r = await prepared(w)
   await r.press({ hash: offerOf(r).hash })

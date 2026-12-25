@@ -66,6 +66,9 @@ export function createBrowserPcFirst(deps: BrowserPcFirstDeps) {
   const yes = () => true
 
   return {
+    /** Whether ACB's browser opens the site for this member on this PC now: only then is another tool kept from it, so nothing is left without a way on. */
+    opensHere: (companyId: string, host: string): boolean => deps.enabledFor(companyId) && deps.sites(companyId).includes(host),
+
     request(plans: BrowserRequestPlans | undefined, turn: Turn & Parameters<typeof browserRequestForTurn>[1]): BrowserRequestTools | undefined {
       const tools = browserRequestForTurn(plans && offered(turn.companyId) ? { ...plans, requestAvailable: yes } : plans, turn)
       return tools && first(turn, tools)

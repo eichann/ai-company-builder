@@ -6,16 +6,14 @@
 import test, { before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
-const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
 
 interface About { length: number; truncated: boolean; before: number; after: number; first: boolean; answer: boolean; last: boolean }
 interface Act { outcome: string; why?: string; scrolled?: { result: string; place?: { at: number; of: number } } }
@@ -41,12 +39,12 @@ const freePort = () => new Promise<number>((resolve, reject) => {
 })
 
 before(async () => {
-  if (!canRun) return
+  if (skip) return
   const dir = makeTempDir('acb-operator-tools-')
   fs.writeFileSync(path.join(dir, 'cert.cnf'), ['[req]', 'distinguished_name = dn', 'x509_extensions = ext', 'prompt = no', '[dn]', 'CN = op.test', '[ext]', 'subjectAltName = DNS:op.test'].join('\n'))
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'cert.pem'), '-config', path.join(dir, 'cert.cnf')], { stdio: 'ignore' })
   const port = await freePort()
-  const electron = createRequire(import.meta.url)('electron') as string
+  const electron = electronPath()
   const output = await new Promise<string>(resolve => {
     const child = spawn(electron, [path.join(clientDir, 'tests/browser-window-harness/operator-tools.ts')], {
       cwd: clientDir,

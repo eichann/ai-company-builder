@@ -281,14 +281,14 @@ export function creating(ctx: EngineContext) {
      * AI's defaults (`aiPlacement`, and a due for what comes from a message: `messageDue`). The
      * answer says where it went (`placed`), for the AI to tell.
      */
-    createByAi(member: Member, actor: ActorInput, body: unknown) {
+    createByAi(member: Member, actor: ActorInput, body: unknown, held?: HeldInWrite<Refusal>) {
       const outsideStep = builtInStepRefusal(member, actor, body)
       if (outsideStep) return outsideStep
       const others = othersNamedRefusal(member, body)
       if (others) return others
       const off = deps.ownAiMakes?.(member, actor, madeOf(body)) ?? null
       if (off) return off
-      return api.create(member, actor, messageDue(member, aiDefaults(member, body)))
+      return api.create(member, actor, messageDue(member, aiDefaults(member, body)), undefined, held)
     },
 
     /**

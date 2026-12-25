@@ -53,9 +53,9 @@ import type { PreparedAttach, RunAttachments } from './attach-files'
 import { attachOperatorLabel, carriesFileLabel, ownWordsWithhold, privateNamesIn, valueWithFilePath, withFileLabels, withFileNames } from '../../../shared/browser-attach'
 import { isOwnWordsFragment, type OwnWords } from '../../../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../../../shared/choice-prompt'
-import { createFrameWriter, type AfterSendLook, type FrameWriteRecord, type FrameWriter, type PressAsk, type PromiseAsk, type WriterPress, type WriterPromise } from './frame-writes'
+import { createFrameWriter, type AfterSendLook, type FrameWriteRecord, type FrameWriter, type PressAsk, type PromiseAsk, type WriterApplication, type WriterPress, type WriterPromise } from './frame-writes'
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
-import { pressValueShowable, WORK_VALUE_ASK, workPlanPromiseValues, workValueNamed, workValueQuestion, type HeldWritePage, type PressCardItem } from '../../../shared/browser-frame-writes'
+import { pressMoneyText, pressValueShowable, WORK_VALUE_ASK, workPlanPromiseValues, workValueNamed, workValueQuestion, type HeldWritePage, type PressCardItem } from '../../../shared/browser-frame-writes'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
 import { browserPromiseState, browserPromiseValueKey, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
@@ -133,6 +133,17 @@ export interface BrowserWorkDeps {
   reminders?: Pick<ReminderDesk, 'prepare'>
 }
 
+/**
+ * A run that sends one row of a list (list-work.ts): the list asks the member, on its own card, and says what may go. The
+ * run asks nobody itself and offers no answer of its own.
+ */
+export interface BrowserWorkRow extends WriterApplication, Pick<WriterPromise, 'ask'> {
+  /** Why this Skill's run cannot send a row, in words, or null. */
+  unfit(run: BrowserFrameRunStart): string | null
+  /** What became of the run once it got that far (never called: the answer's words say why it did not). */
+  ended(got: { end: WorkEnd; records: readonly FrameWriteRecord[] }): void
+}
+
 export interface BrowserWorkInput {
   companyId: string
   conversationId: string | null
@@ -179,6 +190,8 @@ export interface BrowserWorkInput {
   trial?: boolean
   /** 催促 to offer with the request's press, as the AI read whom it goes through; absent / null: none. */
   remind?: ReminderAskInput | null
+  /** Only the list's own wiring gives one, always with a Skill. */
+  row?: BrowserWorkRow
   signal: AbortSignal
   /** Puts the card's reference (the frames run's id) into the reply. */
   onCard(runId: string): void
@@ -636,7 +649,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       decision = d
       // A login carries no decision of the person's (Codex review 1): nothing goes to the operator or into the promise.
       if (d.login === undefined) decided = { question: d.question, answer: 'proceed' }
-    } else if (input.conversationId) {
+    } else if (input.conversationId && !input.row) {
       // No card named: the member's ［そのまま進める］ in this very consultation is found here (whole-picture check 4, item 9:
       // the member's bubble carries no card number and no tool word). Only the one card they pressed in this consultation,
       // for this site, Skill and kind of run, unused and in time; two such cards: none is taken (the AI goes on without).
@@ -758,6 +771,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const askEarlier = async (run: BrowserFrameRunStart, summary: string): Promise<WorkStopReason | null> => {
         const doubts = run.doubts ?? []
         if (doubts.length === 0) return null
+        if (input.row) return 'earlier-unknown'
         const e: Entry = {
           userId, companyId, runId: run.runId, host, phase: 'preparing', values: [], mine: [],
           sentences: workPlanSentences({ summary, affects: '', frames: workFrames(run.frames) }), addresses: workPlanAddresses(workFrames(run.frames)),
@@ -787,6 +801,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         return null
       }
       const stoppedBefore = (why: WorkStopReason) => {
+        input.row?.ended({ end: { kind: 'stopped', why }, records: [] })
         if (entry) { entry.phase = 'failed'; entry.inDoubt = null; entry.result = resultOf({ kind: 'stopped', why }, [], null) }
         return said(workWordsForAi({ kind: 'stopped', why }, input.items, [], [], false, [], entry ? workCardButtons(viewOf(entry)) : undefined))
       }
@@ -810,6 +825,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         // A test only on a run the server marked under test (it permits nothing there); never the other way round either.
         if (trial !== (frameRun.trial === true)) return said(W.failed)
         if (carriedUnseen(input.values, frameRun)) return refused(CARRIED_WORDS.noCard)
+        const unfit = input.row?.unfit(frameRun) ?? null
+        if (unfit !== null) return said(unfit)
       }
       // [the member's own draft] the server builds the frames from the draft's declaration it reads itself (the member's own,
       // at exactly this version); never pre-approved: the preview, then ［任せる］ on the card, then the work.
@@ -1025,6 +1042,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           onCut = () => finish({ kind: 'denied' })
           cut.signal.addEventListener('abort', onCut, { once: true })
           e.press = { seq: r.press, does: q.does, address: q.address, verb: q.verb, items: q.items }
+          // Which of the member's own values goes as an amount (the target's `money` field), so the card writes it as one afterwards too.
+          e.mine = e.mine.map(v => (q.items.some(i => i.money && i.label === v.label && i.value === pressMoneyText(v.value)) ? { ...v, money: true as const } : v))
           waitFrom(e, until)
           e.answerPress = async (pressed) => {
             if (!open) return 'gone'
@@ -1044,7 +1063,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       const writerPress: WriterPress = { ask: askPress, sha256Hex: (d) => createHash('sha256').update(d).digest('hex') }
       const writerPromise: WriterPromise | null = promised
-        ? { state: () => browserPromiseState(promised as BrowserRunPromiseInput, added), digest, ask: askPerson }
+        ? { state: () => browserPromiseState(promised as BrowserRunPromiseInput, added), digest, ask: input.row?.ask ?? askPerson }
         : null
 
       // The plan card: ［任せる］ (the one-time value, from here only) or ［やめる］, the turn's stop, or the server's 10 minutes.
@@ -1136,6 +1155,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         },
         promise: () => writerPromise,
         press: () => writerPress,
+        ...(input.row ? { application: (row => () => row)(input.row) } : {}),
         known: [...(input.values ?? []), ...(plan ? workPlanPromiseValues(plan.values, input.values ?? []) : [])],
         // The files this run put into the page, by field: a write carrying one is built from these copies.
         ...(runFiles ? { attachments: (files => () => files.approved())(runFiles) } : {}),
@@ -1245,6 +1265,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // kept before it, which needed no press.
       const pressed = records.filter(r => r.pressed)
       if (reminder && !(pressed.length > 0 ? pressed : records).some(r => r.outcome === 'done' || r.outcome === 'unknown')) await reminder.notSent()
+      input.row?.ended({ end, records })
       const answer = worked.kind === 'answer' ? worked.answer : null
       const checks = answer?.do === 'done' ? answer.checks : []
       // The numbers the site answered for what the run made, of the approved Skill's shape only (gap 20, 12/23).
@@ -1258,10 +1279,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (landed) e.card = { ...e.card, headline: `${e.card.headline}${CW.readBackDone}` }
       e.readAt = new Date(now()).toISOString()
       e.phase = 'finished'
-      e.result = resultOf(end, records, e.card.headline)
+      e.result = { ...resultOf(end, records, e.card.headline), ...(receipts.length > 0 && end.kind === 'done' ? { receipts: receipts.map(r => ({ ...r })) } : {}) }
       // The operator's question (need-person) or the window (need-login) first on the card; the AI hears only that it asks.
       // After any held write the answers are not offered (a new run would start the work over: Codex review).
-      e.next = workStopNext(end, answer?.do === 'stop' ? operatorQuestion(answer, workTrail) : null, records.length)
+      e.next = input.row ? null : workStopNext(end, answer?.do === 'stop' ? operatorQuestion(answer, workTrail) : null, records.length)
       if (e.next?.kind === 'decide') keepDecidable(userId, companyId, run.runId, { host, skill: follows, conversationId: input.conversationId, question: e.next.question, trial, task: sameTask(input.task) })
       if (e.next?.kind === 'login' && e.next.resume) keepDecidable(userId, companyId, run.runId, { host, skill: follows, conversationId: input.conversationId, question: '', login: 'shown', trial, task: sameTask(input.task), signInAt: worked.kind === 'answer' ? worked.signInAt : null })
       // The screen it stopped on goes beside what the card asks (memory only, this member's card).
@@ -1283,7 +1304,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // What the consultation's next site may need goes on by reference: the numbers the site answered (their source is the
       // app's word, never the answer's text), and the headings' values off the page.
       const toCarry = [...receipts.map((r): { label: string; read: Pointed } => ({ label: r.label, read: { value: { kind: 'code', value: r.value }, line: r.asSent ? CARRIED_WORDS.answeredAsSent : CARRIED_WORDS.answered } })), ...seen]
-      const onward = toCarry.length > 0 && deps.userId() === userId ? deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, toCarry.map(c => c.label), toCarry.map(c => c.read)) ?? [] : null
+      // A list's row: its number is that row's alone, and the AI is told of none of them.
+      const onward = !input.row && toCarry.length > 0 && deps.userId() === userId ? deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, toCarry.map(c => c.label), toCarry.map(c => c.read)) ?? [] : null
       const carried = onward ? carriedWordsForAi(onward, seen.map(s => s.label).filter(l => !onward.some(c => c.label === l))) : ''
       const answered = (onward: boolean) => [wordsFor(onward), carried].filter(Boolean).join('\n')
       if (!input.signal.aborted && workMayAskAgain(end)) return { ...said(answered(false)), again: answered(true) }
@@ -1311,7 +1333,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const ending = frameRun
         const until = Date.parse(ending.expiresAt)
         const stopped = trialStop
-        void sendEnd(deps.pendingEnds, { runId: ending.runId, userId, companyId, until: Number.isFinite(until) ? until : now() }, () => deps.api.frameEnd(companyId, ending.runId, stopped ? { stop: stopped } : undefined))
+        const told = sendEnd(deps.pendingEnds, { runId: ending.runId, userId, companyId, until: Number.isFinite(until) ? until : now() }, () => deps.api.frameEnd(companyId, ending.runId, stopped ? { stop: stopped } : undefined))
+        // The next row's run starts right after this one: the domain must be free by then.
+        if (input.row) await told
       }
     }
   }

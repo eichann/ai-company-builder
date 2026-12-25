@@ -6,7 +6,7 @@
 import { Hono } from 'hono'
 import { services } from '../composition'
 import { aiReads, serviceBody } from './guards'
-import { holderAgain } from './record-ai-auth'
+import { aiAsker } from './record-ai-auth'
 import { refusal } from './respond'
 
 export const recordsAiOpsRoute = new Hono()
@@ -14,9 +14,8 @@ const { operationsDoor } = services
 
 recordsAiOpsRoute.post('/:pluginId/ops/:op', aiReads, serviceBody, async (c) => {
   const holder = c.var.holder
-  const now = () => { const h = holderAgain(c, holder, 'read'); return h instanceof Response ? null : h.member }
   const result = await operationsDoor.ai(holder.member, {
-    who: { kind: 'ai', agent: holder.agent, conversationId: holder.conversationId, runId: holder.run?.id ?? null }, now,
+    ...aiAsker(c, holder),
     pluginId: c.req.param('pluginId'), op: c.req.param('op'), args: c.var.body,
   })
   if (!result.ok) return refusal(c, result)

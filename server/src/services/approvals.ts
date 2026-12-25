@@ -942,7 +942,7 @@ export function createApprovalService(deps: ApprovalDeps) {
   async function fileRequest(member: Member, actor: ActorInput, r: {
     canonical: string; rule: ApproverSpec; place: RecordAccessRow; audienceNow: () => RecordAudience | null
     work: { pluginId: string; bundle: string | null }; opName: string; title: string; proposed: string | null
-    links: Record<string, string[]>; gone: () => boolean; shared: ((except: readonly string[]) => { recordId: string; by: string } | null) | null; settled?: (() => boolean) | null
+    links: Record<string, string[]>; gone: () => boolean; shared: ((except: readonly string[]) => { recordId: string; by: string } | null) | null; unasked?: (approver: string) => Refusal | null
   }, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>> {
     const handle = companyData.forCompany(member.companyId)
     const hashNow = fixedHash(r.canonical)
@@ -980,24 +980,14 @@ export function createApprovalService(deps: ApprovalDeps) {
           if (payloadOf(member.companyId, shared.recordId)?.hash === hashNow) held?.keep(shared.recordId)
           existing = { id: shared.recordId, by: shared.by }; return
         }
-        if (r.settled && nobodyAsked(member, actor) && r.settled()) {
-          failure = refuse('conflict', SOURCE_SETTLED.error, { code: SOURCE_SETTLED.code }); throw new Error('settled')
-        }
-        // Asking shows the department what a meeting's people said, which is the asker's to decide: what nobody asked for is
-        // its person's alone until they press it (`shownWhenPressed`), and what they may not press is not filed for others.
-        const unasked = nobodyAsked(member, actor)
-        if (unasked === 'opened' && approver !== member.userId) {
-          failure = refuse('conflict', NOT_THEIRS_TO_CONFIRM.error, { code: NOT_THEIRS_TO_CONFIRM.code }); throw new Error('not-theirs')
-        }
-        // 「直す」 of one they alone saw: the corrected one is not pressed yet either.
-        const correctsOwn = replaced.length > 0 && handle.records.byIds(replaced.map(x => x.id)).some(x => x.personalOwner === member.userId)
-        const alone = (unasked !== false || correctsOwn) && approver === member.userId
+        failure = r.unasked?.(approver) ?? null
+        if (failure) throw new Error('unasked')
         // The core types are stored by every index run; a company whose map was never indexed gets them here.
         ensureCoreTypes(handle.records, deps.clock.now())
         const fixedNow = fixed.fix(member.companyId, 'approval', id, r.canonical)
         if (!fixedNow) throw new Error('fixed-content-exists')
         const made = writer.create(member.companyId, {
-          type: TYPE, id, title: r.title, ...(alone ? { personalOwner: member.userId } : { folder: r.place.folder || null }),
+          type: TYPE, id, title: r.title, ...standsAt(member, actor, r.place, approver, replaced),
           // Read again in this transaction (the plugin was awaited since): the audience as it is now.
           audience: r.audienceNow(),
           fields: {
@@ -1127,8 +1117,13 @@ export function createApprovalService(deps: ApprovalDeps) {
         // (one pending create per source): that request is the answer. One they cannot read is never
         // met nor mentioned — they get their own.
         shared: source ? except => requestsOnSource(member, opName, source, ['pending'], except)[0] ?? null : null,
-        // …and one already decided, for a run nobody asked for (`nobodyAsked`).
-        settled: source ? () => requestsOnSource(member, opName, source, SETTLED_STATES, []).length > 0 : null,
+        // What a run nobody asked for never files: what someone else would have to approve, of a step that began by itself
+        // (they would see it before its person did), and a source already decided.
+        unasked: approver => {
+          const by = nobodyAsked(member, actor)
+          if (by === 'opened' && approver !== member.userId) return refuse('conflict', NOT_THEIRS_TO_CONFIRM.error, { code: NOT_THEIRS_TO_CONFIRM.code })
+          return by && source && requestsOnSource(member, opName, source, SETTLED_STATES, []).length > 0 ? refuse('conflict', SOURCE_SETTLED.error, { code: SOURCE_SETTLED.code }) : null
+        },
       }, held)
     },
 
@@ -1847,6 +1842,17 @@ export function createApprovalService(deps: ApprovalDeps) {
     await recordDecision(member, a, reason)
     const v = await view(member, load(member, a.row.id) ?? a)
     return v ? ok({ approval: v }) : notFound()
+  }
+
+  /**
+   * Where a new request stands. Asking shows its place what a meeting's people said, which is the asker's own act: one nobody
+   * asked for is its person's alone until they press it (`shownWhenPressed`) — a 「直す」 of one they alone saw too, not pressed
+   * yet either. One another person approves stands where they read it, as before.
+   */
+  function standsAt(member: Member, actor: ActorInput, place: RecordAccessRow, approver: string, replaced: readonly { id: string }[]): { personalOwner: string } | { folder: string | null } {
+    const alone = approver === member.userId && (nobodyAsked(member, actor) !== false
+      || companyData.forCompany(member.companyId).records.byIds(replaced.map(x => x.id)).some(x => x.personalOwner === member.userId))
+    return alone ? { personalOwner: member.userId } : { folder: place.folder || null }
   }
 
   /** Where a request its person alone saw stands once they pressed it: where it would have been, asked by a person (`request`'s place). */

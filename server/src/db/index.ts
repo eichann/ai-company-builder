@@ -44,7 +44,7 @@ import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDri
 // lane B ▼
 import { identitySchema, migrateIdentityMemberMarked, migrateIdentityProposalMembersSeen } from './schema/identities'
 import { inboxSchema, migrateInboxArchiveColumns, migrateInboxMessageSender, migrateInboxMessageSourceRef } from './schema/inbox'
-import { computeConfirmationSchema, migrateRecordLedgerVia } from './schema/plugin-bridge'
+import { computeConfirmationSchema, migrateComputeConfirmationFields, migrateRecordLedgerVia } from './schema/plugin-bridge'
 // lane B ▲
 // lane C ▼
 import { migratePluginStepRequestCloser, pluginStepSchema } from './schema/plugin-steps'
@@ -339,6 +339,7 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateInboxMessageSender(conn)
   // The plugin screen a ledger entry came through (plugin-frame.md, B6).
   migrateRecordLedgerVia(conn)
+  migrateComputeConfirmationFields(conn)
   // lane B ▲
   // lane C ▼
   // Groups and departments on members-only lists (records.md "Members-only records"); after the

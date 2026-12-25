@@ -1890,7 +1890,7 @@ test.describe('an AI working in a site', () => {
     await turnStarted(page)
     await chat(page, c => { const id = `bf_${'d'.repeat(32)}`; c.send({ type: 'data-browser-inspection', id: `browser-inspection-${id}`, data: { id, companyId: 'co-1', planId: id, conversationId: null, at: '2026-12-24T01:00:00.000Z' } }) })
     const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業' }).locator('visible=true')
-    await expect(card).toContainText(result.headline)
+    await expect(card).toContainText(result.headline.replace(/。$/, ""))
     const see = card.getByRole('button', { name: '見る', exact: true })
     if (!sees) { await expect(see).toHaveCount(0); return }
     await see.click()
