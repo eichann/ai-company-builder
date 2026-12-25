@@ -61,7 +61,7 @@ function world(name: Name, places = new Set<string>(), numbered = true) {
     record: { id: 'r1', type: name, state: 'open', version: 3, fields: { no: c.key, url: `https://${SITE}/items/${c.key}?tab=1` } as Record<string, unknown> },
     entries: [] as LedgerEntry[],
     page: `番号 | ${c.key}\n${c.state} | ${c.shown}`, points: 2,
-    duringLook: () => {}, afterRecord: () => {}, onOpen: null as ((scope: string) => void) | null, picture: 'data:image/png;base64,AA' as string | null, lookAnswer: null as PageLooked | null, failWrite: null as string | null,
+    duringLook: () => {}, afterRecord: () => {}, afterWrite: () => {}, onOpen: null as ((scope: string) => void) | null, picture: 'data:image/png;base64,AA' as string | null, lookAnswer: null as PageLooked | null, failWrite: null as string | null,
   }
   const entry = (action: string, changes: LedgerEntry['changes'], more: Partial<LedgerEntry> = {}) => {
     w.record.version++
@@ -86,6 +86,7 @@ function world(name: Name, places = new Set<string>(), numbered = true) {
             if (w.failWrite) throw Object.assign(new Error('x'), { code: w.failWrite })
             if (b.expectedVersion !== w.record.version) throw Object.assign(new Error('x'), { code: 'VERSION_CONFLICT' })
             entry('looked', Object.entries(b.args).map(([field, after]) => ({ field, before: (w.record.fields[field] ?? null) as string | null, after })), { actorKind: 'ai', note: b.note })
+            w.afterWrite()
             return {}
           },
         }
@@ -186,6 +187,11 @@ test('a page made another way, another heading, another form of address, another
   await asks('version', { version: 2 })
   await asks('heading', { page: '番号 | R-2042\n今の様子 | 承認済み' })
   await asks('a list', { page: '#番号 | 状態\n#R-2042 | 承認済み' })
+  // A list confirmed as it was: one more column is another list.
+  const list = next('request', first.places, 'R-2042', url, '#番号 | 状態\n#R-2042 | 承認済み')
+  await list.confirmed()
+  assert.equal((await list.look(false)).kind, 'kept')
+  await asks('a column more', { page: '#番号 | 件名 | 状態\n#R-2042 | 机 | 承認済み' })
 })
 
 test('where no heading names the number, a person looks every time', async () => {
@@ -370,6 +376,19 @@ test('stopped while the credential for the write comes, or taken back while it w
   const c = world('request')
   c.w.duringLook = () => { c.w.current = false }
   assert.deepEqual(await c.look(), { kind: 'not-kept', why: 'gone' })
+
+  // The same where it could not be said: its line is the page's own text.
+  const d = world('request')
+  Object.assign(d.w, { page: '番号 | R-2041\n状態 | 保留', duringLook: () => { d.w.current = false } })
+  assert.deepEqual(await d.look(), { kind: 'not-kept', why: 'gone' })
+
+  // Signed out while the server answered: the place is not confirmed for whoever signs in next, and nothing read is said.
+  const e = world('request')
+  const seenFirst = await e.look()
+  assert.ok(seenFirst.kind === 'to-confirm')
+  e.w.afterWrite = () => { e.w.current = false }
+  assert.deepEqual(await e.seen.keep('co', seenFirst.id), { kind: 'unknown' })
+  assert.equal(e.places.size, 0)
 
   const b = world('request')
   const cancel = new AbortController()

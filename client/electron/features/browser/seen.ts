@@ -58,7 +58,7 @@ export type SeenOutcome<Why extends string = string> =
   | { kind: 'not-looked'; why: Why | 'no-page' | 'not-now' | 'no-record' | 'offline' }
   /** The record changed while it was looked at. */
   | { kind: 'changed' }
-  /** Sent, and no answer came: it may be kept or not. */
+  /** Sent, and no answer came (or the person signed out meanwhile): it may be kept or not. */
   | { kind: 'unknown' }
   /** The server did not keep it. `gone`: nothing waits under that id (too long ago, pressed already, signed out). */
   | { kind: 'not-kept'; why: 'refused' | 'gone' }
@@ -130,6 +130,8 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       if (code === 'VERSION_CONFLICT') return { kind: 'changed' }
       return sent && (code === undefined || code === 'OFFLINE' || code === 'SERVER_ERROR') ? { kind: 'unknown' } : { kind: 'not-kept', why: 'refused' }
     }
+    // Another person may be signed in by now: this one's place is not theirs, nor is what was read.
+    if (!held.same()) return { kind: 'unknown' }
     // Kept first: a place counts as confirmed only once what was read there is in the record.
     deps.confirmed.add(held.companyId, held.place)
     const { value, valueLabel, number, site, at, how } = held
@@ -176,9 +178,9 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       const looked = await deps.look({
         companyId, ...page, target: key, item: seenItem(fieldDef, seen), read: (answer, words) => readSeen(answer, seen, words, key), ...(signal ? { signal } : {}),
       })
+      if (!same()) return { kind: 'not-kept', why: 'gone' }
       if (looked.kind === 'not-read') return { kind: 'not-looked', why: looked.why }
       if (looked.value.kind === 'unsure') return looked.value
-      if (!same()) return { kind: 'not-kept', why: 'gone' }
       const { value, number, line, read: { where, headings, layout } } = looked.value
       const how: HowSeen = { where, headings: { ...headings, turn: null }, address: addressForm(page.path, key) }
       const place = JSON.stringify([def.name, def.version, field, page.host, how, layout])

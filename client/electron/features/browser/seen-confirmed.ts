@@ -30,7 +30,7 @@ export function createConfirmedPlaces(dir: () => string, account: () => { folder
   return {
     has(companyId, place) {
       const who = account(), d = digest(companyId, place)
-      return who !== null && read(fileOf(who.folder)).some(c => c.place === d && c.by === who.userId)
+      return who !== null && read(fileOf(who.folder)).some(c => c.place === d)
     },
     add(companyId, place) {
       const who = account()
