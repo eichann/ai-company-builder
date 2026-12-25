@@ -155,6 +155,11 @@ export const COMMANDS = defineCommands([
     args: z.object({}),
   },
   {
+    // Settings → Slack (a Slack send met a missing permission): the member presses there themselves.
+    id: 'settings.openSlack', title: '「Slack」の設定を開く', class: 'view',
+    args: z.object({}),
+  },
+  {
     // Shows a record's card in the editor area (files tab), as a place ← → can return to.
     id: 'record.open', title: '記録のカードを開く', class: 'view',
     args: z.object({ recordId: z.string().regex(/^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/) }),

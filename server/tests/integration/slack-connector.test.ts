@@ -801,6 +801,14 @@ describe('a first message to one colleague (社内の1人への最初の1通)', 
     expect(fake.posted).toEqual([{ teamId: 'T0DIV', by: 'U0ONE', channel: 'U0TWO', text: '&lt;!channel&gt; @二宮 二郎 さん、確認をお願いします。' }])
   })
 
+  it('posted, but the answer names no one-to-one conversation: not known, never told as sent', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE', ['reply'])).granted).toBe(true)
+    const answering = (channel: unknown) => createSlackChat({ slack: { userCall: async () => ({ ok: true, json: { ok: true, ts: '1793500009.000100', channel } }) }, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names })
+    const go = (channel: unknown) => answering(channel).reply('c1', 'u1', approvedStart('U0TWO', 'x'), { beforeSend: () => true })
+    for (const channel of ['C0GENERAL', 'G0GROUP', 'U0TWO', undefined]) expect(await go(channel), String(channel)).toEqual({ ok: false, kind: 'unknown', reason: 'not-one-to-one' })
+    expect(await go('D0TWO')).toMatchObject({ ok: true, channelId: 'D0TWO' })
+  })
+
   it('an address of another workspace, a bot, a deleted person or nobody is not found; without the permission nothing is asked', async () => {
     expect((await chat().findPerson('c1', 'u1', 'two@div.example'))).toEqual({ ok: false, reason: 'consent-needed' })
     expect((await allow('c1', 'u1', 'U0ONE', ['reply'])).granted).toBe(true)

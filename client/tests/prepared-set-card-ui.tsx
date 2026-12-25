@@ -11,7 +11,11 @@
 //   many       the change has many fields: all of them shown, none folded
 //   refused    the mail is refused at its send (its document changed): the press stops; read back, the mail is ready again
 //              and still says why it did not go
+//   consent    the mail is a Slack reply whose permission is missing
+//   off        … whose permission the member turned off
 //   marked     the mail still holds 「（要確認：日程）」: not pressable here, sent to the mail's own card
+//   chatstart  the mail is a first Slack message to one colleague: sent with the set, naming them; `chatnoone`: nobody
+//              readable in it, so not pressable
 //   similar    the change would make a new record like existing ones: not pressable here, sent to the request's own card
 //   allwait    both slots wait for someone else's OK: no button that would do nothing
 //   await      the AI marked the mail to await a reply: said on the card, and the press carries the day
@@ -53,6 +57,8 @@ const SET_HASH = H('5')
 const many = CASE === 'many'
 /** The record's page part (RecordPrepared) with the AI's preparation: of this set (`own`, `slow`, `none`), of another (`other`), or not read (`unread` once). */
 const POINTS = params.get('points')
+/** `?page=draft|unknown|sent|others|first`: the message's own page part instead, the message in that state (`others`: someone else's; `first`: something in its set comes before it). */
+const PAGE = params.get('page')
 let pointsRead = 0
 const FILE = ['file', 'nofile', 'otherfile'].includes(CASE)
 const PROPOSAL = 'e'.repeat(64)
@@ -82,9 +88,9 @@ const approval: ApprovalView = {
   hash: H('a'), version: 1, createdAt: '2026-12-24T01:00:00.000Z', viewerMayApprove: true, viewerIsRequester: true, outcome: null,
 } as unknown as ApprovalView
 const draft: OutboundMailView = {
-  id: 'outbound_message-0123456789abcdef', state: 'draft', version: 1, hash: H('b'), channel: CASE === 'chatstart' ? 'slack' : 'email', interactionId: null, from: 'sato@div.example', byMe: true,
-  to: [{ ref: `r${'1'.repeat(24)}`, email: 'yamada@kakuu.example', name: '山田 太郎', source: 'calendar', firstTime: false }], cc: [],
-  subject: '本日はありがとうございました', body: `山田様\n\n本日はありがとうございました。\nお見積りは 1,500,000 円で進めます。\n${CASE === 'marked' ? '次回は（要確認：日程）に伺います。\n' : ''}`,
+  id: 'outbound_message-0123456789abcdef', state: 'draft', version: 1, hash: H('b'), channel: CASE.startsWith('chat') ? 'slack' : 'email', interactionId: null, from: 'sato@div.example', byMe: true,
+  to: CASE === 'chatnoone' ? [] : [CASE === 'chatstart' ? { ref: `r${'7'.repeat(24)}`, email: 'moriya@div.example', name: '森谷 舞', source: 'member', firstTime: false } : { ref: `r${'1'.repeat(24)}`, email: 'yamada@kakuu.example', name: '山田 太郎', source: 'calendar', firstTime: false }], cc: [],
+  subject: CASE.startsWith('chat') ? '' : '本日はありがとうございました', body: CASE.startsWith('chat') ? '架空商事の契約書の申請が、承認待ちになっています。木曜までに確認をお願いできますか。' : `山田様\n\n本日はありがとうございました。\nお見積りは 1,500,000 円で進めます。\n${CASE === 'marked' ? '次回は（要確認：日程）に伺います。\n' : ''}`,
   bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null, sentAt: null, providerMessageId: null,
   lastChangedBy: 'ai', updatedAt: '2026-12-24T01:00:00Z', awaitReply: CASE === 'await' ? { expected: true, defaultUntil: '2099-01-07', chosenUntil: null } : null,
   basis: { lookedUp: true, sources: [], unconfirmed: POINTS && !params.has('unconfirmed') ? [] : FILE ? ['研修は月2回、オンラインと想定しました', '開始の時期（2月と想定しました）'] : ['次回の日程'], leftOut: [] },
@@ -110,6 +116,8 @@ const log = (input: PreparedPressInput) => {
   el.textContent = `${el.textContent ?? ''}${JSON.stringify(input)}\n`
 }
 
+commands.register('settings.openSlack', () => { document.getElementById('opened')!.textContent += 'slack-settings' })
+commands.register('record.open', args => { document.getElementById('opened')!.textContent += `record:${args.recordId}\n` })
 commands.register('card.open', args => { const el = document.getElementById('opened')!; el.textContent = `${el.textContent ?? ''}${args.kind}:${args.id}\n` })
 
 let recordsListener: ((c: { companyId: string }) => void) | null = null
@@ -124,6 +132,7 @@ installElectronAPI({
     return { success: true, prepared: set() }
   },
   readStepDeliverables: async () => {
+    if (PAGE) return null
     pointsRead++
     if (POINTS === 'unread' && pointsRead === 1) return 'unread'
     if (POINTS === 'slow') await given
@@ -133,7 +142,11 @@ installElectronAPI({
     } as unknown as StepDeliverablesView
   },
   getApproval: async () => { const el = document.getElementById('approval-reads')!; el.textContent = String(Number(el.textContent) + 1); return { success: true, approval, names: {} } },
-  getOutboundMail: async () => { mailReads++; document.getElementById('mail-reads')!.textContent = String(mailReads); return { success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : { ...draft, state: states.thanks === 'unknown' ? 'unknown' : states.thanks === 'sent' ? 'sent' : 'draft' } as OutboundMailView } },
+  sendOutboundMail: async (_c: string, id: string, hash: string, ...rest: unknown[]) => {
+    document.getElementById('pressed')!.textContent += `${JSON.stringify({ id, hash, recipientsShown: rest[5] })}\n`
+    return { success: true, outcome: 'sent', draft: { ...draft, state: 'sent' } as OutboundMailView }
+  },
+  getOutboundMail: async () => { if (PAGE) return { success: true, draft: { ...draft, ...(PAGE === 'others' ? { byMe: false } : PAGE === 'first' ? { first: { recordId: 'deal-preview01' } } : { state: PAGE }) } as OutboundMailView }; mailReads++; document.getElementById('mail-reads')!.textContent = String(mailReads); return { success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : { ...draft, state: states.thanks === 'unknown' ? 'unknown' : states.thanks === 'sent' ? 'sent' : 'draft' } as OutboundMailView } },
   readOutboundMailAttachmentPages: async (_c: string, _id: string, sha256: string) => {
     if (sha256 !== PROPOSAL) throw new Error('another file')
     pagesRead++
@@ -150,6 +163,15 @@ installElectronAPI({
     log(input)
     presses++
     if (CASE === 'changed' && presses === 1) return { success: true, press: { outcome: 'changed', slots: [] } }
+    if (CASE === 'consent' || CASE === 'off') {
+      states = { amount: 'sent', thanks: 'ready' }
+      return { success: true, press: { outcome: 'stopped', slots: [
+        { slot: 'amount', kind: 'operation', id: approval.id, state: 'sent', code: null },
+        { slot: 'thanks', kind: 'mail', id: draft.id, state: 'not-sent', ...(CASE === 'off'
+          ? { code: 'SLACK_FEATURE_OFF', error: 'Slack の「返事を送る」の許可をオフにしています。アプリの「設定」→「Slack」でオンにしてから、もう一度押してください。何も送っていません。' }
+          : { code: 'SLACK_CONSENT_NEEDED', error: 'Slack で送るには、Slack の「返事を送る許可」が要ります（設定 → Slack）。何も送っていません。' }) },
+      ] } }
+    }
     if (CASE === 'refused') {
       states = { amount: 'sent', thanks: 'ready' }
       return { success: true, press: { outcome: 'stopped', slots: [
@@ -176,7 +198,8 @@ installElectronAPI({
 
 createRoot(document.getElementById('root')!).render(
   <div className="mx-auto max-w-2xl bg-bg pb-5 text-text">
-    {POINTS === null ? <PreparedSetCard companyId="co-preview" recordId="task-preview01" />
+    {PAGE ? <RecordPrepared companyId="co-preview" rootPath="/preview" recordId={draft.id} renderPrepared={() => null} renderFile={() => null}>{({ set, made }) => <>{set}<p>ページの中身</p>{made}</>}</RecordPrepared>
+      : POINTS === null ? <PreparedSetCard companyId="co-preview" recordId="task-preview01" />
       : <RecordPrepared companyId="co-preview" rootPath="/preview" recordId="deal-preview01" renderPrepared={p => <p>{p.title}</p>} renderFile={() => null}>{({ set, made }) => <>{set}{made}</>}</RecordPrepared>}
     <pre id="pressed" aria-label="押した中身" className="hidden" />
     <pre id="approval-reads" aria-label="承認を読んだ回数" className="hidden">0</pre>

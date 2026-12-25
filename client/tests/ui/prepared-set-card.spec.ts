@@ -116,12 +116,24 @@ test('a mail still marked 「要確認」: no place to fill it here, the button 
   expectNoPageErrors(state)
 })
 
-test('a first Slack message: the button is off and its own card is named, where whom it goes to is checked', async ({ page }) => {
+test('a first Slack message goes with the set in the one press, which names the colleague it shows', async ({ page }) => {
   const state = await openPreview(page, 'prepared-set-card', { case: 'chatstart' })
   const c = card(page)
-  await expect(c.locator('[data-set-blocked]')).toContainText('Slack の最初の1通は、そのカードを開いて相手を確かめてから送ってください')
-  await expect(c.getByRole('button', { name: 'Slack のカードを開く' })).toBeVisible()
-  await expect(c.getByRole('button', { name: '確かめて送る' })).toBeDisabled()
+  await expect(c.locator('[data-slot="thanks"]')).toContainText('森谷 舞 <moriya@div.example>')
+  await expect(c.locator('[data-set-blocked]')).toHaveCount(0)
+  await expect(c.locator('[data-slot="thanks"]')).not.toContainText('スレッド')
+  await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
+  await expect(c.locator('[data-slot-state="sent"]')).toHaveCount(2)
+  expect(await pressed(page)).toEqual([{ hash: H('5'), slots: [{ slot: 'amount', hash: H('a') }, { slot: 'thanks', hash: H('b') }], recipientsShown: ['moriya@div.example'] }])
+  expectNoPageErrors(state)
+})
+
+test('a first Slack message with nobody readable in it: said, and the set cannot be pressed', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'chatnoone' })
+  const c = card(page)
+  await expect(c).toContainText('だれに送るかを読めないため、ここからは送れません。')
+  // The button itself, not only not yet settled (aria-disabled).
+  await expect(c.getByRole('button', { name: '確かめて送る' })).toHaveJSProperty('disabled', true)
   expectNoPageErrors(state)
 })
 
@@ -211,6 +223,15 @@ test('a set that is over, or broken by a request taken back and a mail sent by h
     await expect(page.getByText('AI にもう一度準備')).toHaveCount(0)
     expectNoPageErrors(state)
   }
+})
+
+for (const why of ['consent', 'off']) test(`a Slack message of the set whose permission is missing or off (${why}): the way to Slack's settings is beside why it did not go`, async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: why })
+  const c = card(page)
+  await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
+  await c.locator('[data-slot="thanks"]').getByRole('button', { name: 'Slack の設定を開く' }).click()
+  await expect(page.locator('#opened')).toHaveText('slack-settings')
+  expectNoPageErrors(state)
 })
 
 test('an attached proposal is read in the card, without a press; the one press waits for its pages and names that file', async ({ page }) => {
@@ -327,5 +348,39 @@ test('the press waits while the points are read, but not for ever; not read is s
   await expect(c.locator('[data-points-unread]')).toContainText('読み込めませんでした')
   await c.getByRole('button', { name: '読み直す' }).click()
   await expect(c.getByRole('region', { name: '確かめる点' })).toContainText('人数は30名としました')
+  expectNoPageErrors(state)
+})
+
+for (const [name, c, to] of [['a first Slack message', 'chatstart', ['moriya@div.example']], ['a mail', '', null]] as const) {
+  test(`${name} not sent yet: its own page has the card that sends it, and it still says so once sent`, async ({ page }) => {
+    const state = await openPreview(page, 'prepared-set-card', { page: 'draft', ...(c ? { case: c } : {}) })
+    await pressMailSend(page.getByRole('button', { name: 'この内容で送る' }))
+    await expect(page.getByRole('status')).toContainText('送りました。')
+    expect(await pressed(page)).toEqual([{ id: 'outbound_message-0123456789abcdef', hash: H('b'), ...(to ? { recipientsShown: to } : {}) }])
+    await expect(page.getByRole('button', { name: 'この内容で送る' })).toHaveCount(0)
+    expectNoPageErrors(state)
+  })
+}
+
+test('a message\'s own page: one that may not have arrived can be answered; one sent, or someone else\'s, has no sending card', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { page: 'unknown', case: 'chatstart' })
+  await expect(page.getByRole('group', { name: 'Slack で送る文の下書き' })).toContainText('届いたか分かりません')
+  for (const none of ['sent', 'others']) {
+    await openPreview(page, 'prepared-set-card', { page: none, case: 'chatstart' })
+    await expect(page.getByText('ページの中身')).toBeVisible()
+    await page.waitForTimeout(500)
+    await expect(page.getByRole('group')).toHaveCount(0)
+  }
+  expectNoPageErrors(state)
+})
+
+test('a message with something to look at before it: its own page has the way to the set where the send button was', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { page: 'first' })
+  await expect(page.locator('[data-send-held="first"]')).toContainText('先に確かめる物があります。')
+  await expect(page.getByRole('button', { name: 'この内容で送る' })).toHaveCount(0)
+  // What the set cannot settle (a place marked 要確認) is still put right here.
+  await expect(page.getByRole('button', { name: '直す' })).toBeEnabled()
+  await page.getByRole('button', { name: 'まとめて確かめる' }).click()
+  await expect(page.getByLabel('開いたカード')).toHaveText('record:deal-preview01')
   expectNoPageErrors(state)
 })

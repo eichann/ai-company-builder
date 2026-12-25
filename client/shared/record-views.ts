@@ -14,7 +14,7 @@ import type { RecordFieldValue, RecordFindHit, RecordFindHub, RecordSummary } fr
 import type { RecordDetailView } from './record-details'
 import type { ViewersLabel } from '../../shared/types/viewers'
 import type { MyPrivateFolder, PrivateFolderMember } from '../../shared/types/private-folders'
-import { stateWord, thingKindOf, thingName, type ThingKind } from './thing-words'
+import { channelLabelOf, stateWord, thingKindOf, thingName, type ThingKind } from './thing-words'
 import { aiAskedHistoryText } from './ai-asked'
 
 /** The four kinds people see (design §7-2), plus anything else a company defined. */
@@ -272,7 +272,7 @@ const HIDDEN_FIELDS = new Set([...MACHINERY_FIELDS, 'next_actor', 'attendees', '
 
 export function summaryView(r: RecordSummary, def: TypeDefinition | undefined): RecordViewSummary {
   return {
-    id: r.id, type: r.type, typeLabel: thingName({ type: r.type, typeLabel: def?.label, implements: def?.implements, state: r.state }), kind: recordKindOf(r.type, def),
+    id: r.id, type: r.type, typeLabel: thingName({ type: r.type, typeLabel: def?.label, implements: def?.implements, state: r.state, channelLabel: channelLabelOf(r.fields, def) }), kind: recordKindOf(r.type, def),
     title: r.title || '（名前なし）', summary: r.summary, stateLabel: stateLabel(r.state, r.type, def), updatedAt: r.updatedAt,
     ...(r.personal ? { personal: true as const } : {}),
     ...(r.membersOnly ? { membersOnly: true as const } : {}),
