@@ -332,9 +332,9 @@ const NOT_LINKED = 'not-linked'
 const CHAT_PERSON_GONE_TEXT = 'この相手には、いま Slack で送れません（会社のメンバーでなくなったか、Slack で見つかりません）。何も送っていません。'
 const CHAT_REPLY_TITLE = 'Slack の返事'
 const CHAT_UNKNOWN_TEXT = OUTBOUND_CHANNEL_WORDS.slack.unknown
-const SLACK_CONSENT = '返事を Slack に送るには、Slack で「返事を送る許可」が要ります（設定 → Slack）。何も送っていません。'
-const SLACK_TURNED_OFF = '「返事を送る」をオフにしています。アプリの「設定」→「Slack」でオンにしてから、もう一度押してください。何も送っていません。'
-const SLACK_UNAVAILABLE = 'いまは Slack に返事を送れません（止められているか、つながりません）。何も送っていません。'
+const SLACK_CONSENT = 'Slack で送るには、Slack の「返事を送る許可」が要ります（設定 → Slack）。何も送っていません。'
+const SLACK_TURNED_OFF = 'Slack の「返事を送る」の許可をオフにしています。アプリの「設定」→「Slack」でオンにしてから、もう一度押してください。何も送っていません。'
+const SLACK_UNAVAILABLE = 'いまは Slack で送れません（止められているか、つながりません）。何も送っていません。'
 
 const bad = (error: string, code = 'BAD_REQUEST', extra: Record<string, unknown> = {}) => refuse('bad-request', error, { code, ...extra })
 const ATTACHMENT_NOT_FOUND = () => refuse('not-found', 'このファイルは下書きに付いていません。', { code: 'ATTACHMENT_NOT_FOUND' })
@@ -1458,9 +1458,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (!found.ok && found.reason !== 'not-found') return chatRefused(found.reason)
       if (!found.ok || found.person !== start.person || !stillColleague()) return personGone()
     }
-    // The draft still as confirmed, one reply per thread (the same gate as a mail), then the send
+    // The draft still as confirmed, one message per source (the same gate as a mail), then the send
     // row — one transaction, no await in between.
-    const claim = claimSend(member, d.mail.messageId, approved.version, approved.hash, resendReason, 'この返事はいま送っている途中か、すでに送られています。')
+    const claim = claimSend(member, d.mail.messageId, approved.version, approved.hash, resendReason, 'このメッセージはいま送っている途中か、すでに送られています。')
     if ('ok' in claim) return claim
     const { sendId, gate, recordVersion } = claim
     let result: ChatSendResult

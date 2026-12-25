@@ -7,7 +7,7 @@ import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import { unconfirmedWrittenFirst } from '../../../../../shared/core/reply-context'
 import { marksLeft } from '../../../../../shared/core/unfilled-marks'
 import { whomShown } from '../../../../../shared/core/outbound-words'
-import { awaitDayLabel, awaitReplyDefault, localDay } from '../../../../shared/outbound-mail'
+import { awaitDayLabel, awaitReplyDefault, localDay, settledInSlackSettings } from '../../../../shared/outbound-mail'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 import { preparedSetOutbound, type PreparedSetOutbound } from '../api'
 import { useOnOpen } from '../hooks/useOutboundMail'
@@ -337,7 +337,7 @@ function SlotLine({ slot, last, item }: { slot: PreparedSlotView; last: PressSlo
     {why ? `${text}：${why}` : text}
   </p>
   // What did not go is settled on its own card: the way there is beside what it says.
-  return s === 'not-sent' && item ? <div className="flex flex-wrap items-center gap-2">{line}{last?.code === 'SLACK_CONSENT_NEEDED' && <OpenSlackSettings />}<OpenCardButton item={item} /></div> : line
+  return s === 'not-sent' && item ? <div className="flex flex-wrap items-center gap-2">{line}{settledInSlackSettings(last?.code) && <OpenSlackSettings />}<OpenCardButton item={item} /></div> : line
 }
 
 /** Opens the item's own card (`card.open`): every press there is that card's own (fill, send, 同じ／別, approve). */

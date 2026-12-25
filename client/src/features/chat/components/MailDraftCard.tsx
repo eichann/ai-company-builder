@@ -3,7 +3,7 @@
 import { memo, useCallback, useImperativeHandle, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { CheckCircle, EnvelopeSimple, FilePdf, LinkSimple, Robot, Warning } from '@phosphor-icons/react'
 import {
-  DOCUMENT_CHANGED, UNFILLED_LEFT, MAIL_STATE_LABELS, MAIL_WORDS, awaitDayLabel, awaitReplyDefault, localDay, fileSizeLabel, recipientLine, replyNeedsConfirm, type MailDraftCard as Card, type OutboundMailResult,
+  DOCUMENT_CHANGED, UNFILLED_LEFT, MAIL_STATE_LABELS, MAIL_WORDS, awaitDayLabel, awaitReplyDefault, localDay, fileSizeLabel, recipientLine, replyNeedsConfirm, settledInSlackSettings, type MailDraftCard as Card, type OutboundMailResult,
 } from '../../../../shared/outbound-mail'
 import { linksIn, RESEND_REASON_MAX } from '../../../../../shared/core/mail'
 import { bodyGoneText, outboundWords, sendNamesWhomShown, unknownText, whomShown } from '../../../../../shared/core/outbound-words'
@@ -295,7 +295,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       if (kept) { setNotice({ tone: 'warn', text: `${toMoved ? MAIL_WORDS.recipientsChanged : ''}${MAIL_WORDS.replyBoxChangedKept}` }); return }
     }
     if (r.needsGoogleConsent === 'mail') setNeedsConsent(true)
-    setNeedsSlack(r.needsSlackConsent === 'reply')
+    setNeedsSlack(settledInSlackSettings(r.code))
     // ATTACHMENT_GONE: back to the draft, whose list (read again) says which file to attach again.
     if (r.code === 'CONTENT_CHANGED' || r.code === 'ATTACHMENT_GONE') setStep('view')
     // One press sends, so a text that took the shown one's place says so (and `MailSendButton` waits anew).

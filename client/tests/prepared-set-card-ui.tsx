@@ -12,6 +12,7 @@
 //   refused    the mail is refused at its send (its document changed): the press stops; read back, the mail is ready again
 //              and still says why it did not go
 //   consent    the mail is a Slack reply whose permission is missing
+//   off        … whose permission the member turned off
 //   marked     the mail still holds 「（要確認：日程）」: not pressable here, sent to the mail's own card
 //   chatstart  the mail is a first Slack message to one colleague: sent with the set, naming them; `chatnoone`: nobody
 //              readable in it, so not pressable
@@ -154,11 +155,13 @@ installElectronAPI({
     log(input)
     presses++
     if (CASE === 'changed' && presses === 1) return { success: true, press: { outcome: 'changed', slots: [] } }
-    if (CASE === 'consent') {
+    if (CASE === 'consent' || CASE === 'off') {
       states = { amount: 'sent', thanks: 'ready' }
       return { success: true, press: { outcome: 'stopped', slots: [
         { slot: 'amount', kind: 'operation', id: approval.id, state: 'sent', code: null },
-        { slot: 'thanks', kind: 'mail', id: draft.id, state: 'not-sent', code: 'SLACK_CONSENT_NEEDED', error: 'Slack で「返事を送る許可」が要ります（設定 → Slack）。何も送っていません。' },
+        { slot: 'thanks', kind: 'mail', id: draft.id, state: 'not-sent', ...(CASE === 'off'
+          ? { code: 'SLACK_FEATURE_OFF', error: 'Slack の「返事を送る」の許可をオフにしています。アプリの「設定」→「Slack」でオンにしてから、もう一度押してください。何も送っていません。' }
+          : { code: 'SLACK_CONSENT_NEEDED', error: 'Slack で送るには、Slack の「返事を送る許可」が要ります（設定 → Slack）。何も送っていません。' }) },
       ] } }
     }
     if (CASE === 'refused') {

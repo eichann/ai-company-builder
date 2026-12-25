@@ -389,7 +389,7 @@ export type MailAttachmentOpenResult = { success: true } | { success: false; off
 /** The answer of the card's own actions (IPC `outboundMail:*`), sent with the person's session. */
 export type OutboundMailResult =
   | { success: true; draft: OutboundMailView; outcome?: 'sent' | 'unknown'; message?: string; recipients?: MailRecipientsView; recipient?: MailRecipientView }
-  | { success: false; offline: boolean; code: string | null; error: string; needsGoogleConsent?: 'mail'; needsSlackConsent?: 'reply'; draft?: OutboundMailView; alreadySent?: MailAlreadySent }
+  | { success: false; offline: boolean; code: string | null; error: string; needsGoogleConsent?: 'mail'; draft?: OutboundMailView; alreadySent?: MailAlreadySent }
 
 /** A version change the card makes (the person's own edit). */
 export interface MailDraftEdit {
@@ -489,3 +489,6 @@ export function isContentHash(v: unknown): v is string {
  * sending」); the card keeps no 「押した」 mark of its own.
  */
 export const MAIL_DRAFT_CARD = appCardKind({ partType: MAIL_DRAFT_PART_TYPE, idPrefix: 'mail-draft', field: 'mailDrafts', read: readMailDraftCard, mirrorable: true })
+
+/** A Slack send refused for the member's own permission — not given, or turned off by them: settled in Slack's settings. */
+export const settledInSlackSettings = (code: string | null | undefined): boolean => code === 'SLACK_CONSENT_NEEDED' || code === 'SLACK_FEATURE_OFF'

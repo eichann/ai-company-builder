@@ -373,13 +373,6 @@ test('「開いて確かめる」: the bytes asked for, fetched with the session
   }
 })
 
-test('a send refused for a missing Slack permission keeps what is missing for the card', async () => {
-  const fetch = (async () => new Response(JSON.stringify({ error: '許可が要ります。', code: 'SLACK_CONSENT_NEEDED', needsSlackConsent: 'reply' }), { status: 409 })) as unknown as typeof globalThis.fetch
-  const api = createOutboundMailApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], fetch, log: { warn: () => {} } })
-  const r = await api.send('co', MAIL, HASH)
-  assert.equal(!r.success && r.needsSlackConsent, 'reply')
-})
-
 test('the send names whom the card showed (one address, last argument); anything else never leaves main', async () => {
   const bodies: unknown[] = []
   const fetch = (async (_url: string, init: RequestInit) => { bodies.push(JSON.parse(init.body as string)); return new Response(JSON.stringify({ data: { outcome: 'sent', draft: draft({ state: 'sent' }) } }), { status: 200 }) }) as unknown as typeof globalThis.fetch

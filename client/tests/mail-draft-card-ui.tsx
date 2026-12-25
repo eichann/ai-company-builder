@@ -184,11 +184,11 @@ if (new URLSearchParams(location.search).get('long') === '1') Object.assign(draf
 
 let report: (hash: string, awaitReply: string, shown?: string, reason?: string) => void = () => {}
 let opened: (sha256: string) => void = () => {}
-// `?slack=consent`: a reply in a Slack thread whose permission is missing; the settings opened from the card are counted.
+// `?slack=consent` / `off`: a reply in a Slack thread whose permission is missing / turned off by the member; the settings opened from the card are counted.
 // `start` / `noone` / `startsent` / `others`: a first message to one colleague — as the server sends it, with nobody readable
 // in it, sent and its text removed, and a colleague's own one read by this member. What the send named is in 「受け取ったファイル」.
 const SLACK = new URLSearchParams(location.search).get('slack')
-const START = SLACK !== null && SLACK !== 'consent'
+const START = SLACK !== null && SLACK !== 'consent' && SLACK !== 'off'
 const slackDraft: OutboundMailView = {
   ...draft, id: 'outbound_message-51ac51ac51ac51ac', channel: 'slack', subject: '', to: [], cc: [], linkCount: 0, meetingId: null, awaitReply: undefined, basis: undefined,
   interactionId: 'interaction-51ac51ac51ac51ac', body: '承知しました。明日までにお送りします。',
@@ -204,7 +204,8 @@ if (SLACK) installElectronAPI({
   getOutboundMail: async () => ({ success: true, draft: slackDraft }),
   sendOutboundMail: async (_companyId, _messageId, hash, _awaitReply, _files, _reason, _leave, _asOf, recipientsShown) => {
     report(hash, 'null', JSON.stringify(recipientsShown ?? null))
-    if (SLACK === 'consent') return { success: false, offline: false, code: 'SLACK_CONSENT_NEEDED', needsSlackConsent: 'reply', error: '返事を Slack に送るには、Slack で「返事を送る許可」が要ります（設定 → Slack）。何も送っていません。' }
+    if (SLACK === 'consent') return { success: false, offline: false, code: 'SLACK_CONSENT_NEEDED', error: 'Slack で送るには、Slack の「返事を送る許可」が要ります（設定 → Slack）。何も送っていません。' }
+    if (SLACK === 'off') return { success: false, offline: false, code: 'SLACK_FEATURE_OFF', error: 'Slack の「返事を送る」の許可をオフにしています。アプリの「設定」→「Slack」でオンにしてから、もう一度押してください。何も送っていません。' }
     return { success: true, outcome: 'sent', draft: { ...slackDraft, state: 'sent', sentAt: '2026-11-05T06:52:00Z', providerMessageId: '1.2' } }
   },
 })

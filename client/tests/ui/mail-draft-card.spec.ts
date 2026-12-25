@@ -567,12 +567,12 @@ for (const [where, follow] of [['a filled place', '1'], ['the reply box', 'reply
   })
 }
 
-test('a Slack send without the permission: nothing sent, said with the way to Slack\'s settings beside it', async ({ page }) => {
-  const state = await openPreview(page, 'mail-draft-card', { slack: 'consent' })
+for (const [why, says] of [['consent', '「返事を送る許可」が要ります'], ['off', '許可をオフにしています']] as const) test(`a Slack send whose permission is missing or off (${why}): nothing sent, said with the way to Slack's settings beside it`, async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { slack: why })
   const card = page.locator('[role="group"][data-state="draft"]')
   await expect(card.getByRole('button', { name: 'Slack の設定を開く' })).toHaveCount(0)
   await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
-  await expect(card).toContainText('「返事を送る許可」が要ります')
+  await expect(card).toContainText(says)
   await card.getByRole('button', { name: 'Slack の設定を開く' }).click()
   await expect(page.locator('body')).toHaveAttribute('data-slack-settings', 'opened')
   expectNoPageErrors(state)
