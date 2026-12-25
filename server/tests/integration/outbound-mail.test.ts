@@ -2924,6 +2924,80 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
         expect(read(b).earlierToSame).toMatchObject({ messageId: a.id })
       })
 
+      it('任せた催促がもう送った1通も「前の1通」：見せていない押しでは送らない。ほかの人が任せた催促・ほかの相手・送れなかった回は言わない', async () => {
+        const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+        const reminders = sqliteCompanyData(db).forCompany(CO).entrustedReminders
+        const reminded = (id: string, userId: string, recordId: string, to: string, state: 'sent' | 'not_sent' | 'unknown' | null) => {
+          const at = ts()
+          expect(reminders.insert({ id, userId, pressId: `p-${id}`, recordId, hash: `sha256:${'0'.repeat(64)}`, subject: null, entrustedAt: at, content: '{}', texts: 1 }, [{ from: at, until: at }], [{ step: 1, member: to }])).toBe(true)
+          reminders.seeTurns(id, [{ step: 1, member: to, since: at }])
+          expect(reminders.claimSend(id, { round: 1, to, step: 1, turnNo: 1, nth: 1, lookId: 'look', at })).toBe(true)
+          if (state) expect(reminders.settleSend(id, 1, to, { state, reason: null, sentRef: null, at })).toBe(true)
+        }
+        const taskId = await newTask('任せた催促の件')
+        const d = (await aiDraft(null, { taskId }, '催促の文')).value.draft
+        expect(d.earlierToSame).toBeUndefined()
+        reminded('er-mine', 'm-sato', taskId, 'm-tanaka', 'sent')
+        const stopped = await press(d)
+        expect(stopped.body).toMatchObject({ code: 'EARLIER_SEND_NOT_SHOWN', draft: { earlierToSame: { sendId: 'er-mine:1', messageId: taskId, message: expect.stringMatching(/に、この件で同じ相手へ送っています$/) } } })
+        expect([sendsOf(d.id), postsOf('催促の文')]).toEqual([[], 0])
+        expect((await press(stopped.body.draft)).value.outcome).toBe('sent')
+        for (const [id, by, to, state, said] of [
+          ['er-other', 'm-owner', 'm-tanaka', 'sent', undefined], ['er-to', 'm-sato', 'm-owner', 'sent', undefined], ['er-not', 'm-sato', 'm-tanaka', 'not_sent', undefined],
+          ['er-unknown', 'm-sato', 'm-tanaka', 'unknown', expect.stringContaining('届いたか分かりません')], ['er-going', 'm-sato', 'm-tanaka', null, expect.any(String)],
+        ] as const) {
+          const about = await newTask(`催促 ${id}`)
+          const next = (await aiDraft(null, { taskId: about }, id)).value.draft
+          reminded(id, by, about, to, state)
+          expect(read(next).earlierToSame?.message, id).toEqual(said)
+        }
+      })
+
+      it('下書きの後で、やることを見られる人が少なくなったら、直した文もその人たちだけの場所へ移る。広がることはない', async () => {
+        const placeOf = (id: string) => db.prepare('SELECT folder, personal_owner FROM records WHERE company_id = ? AND id = ?').get(CO, id) as Json
+        const move = (id: string, folder: string | null, owner: string | null = null) => db.prepare('UPDATE records SET folder = ?, personal_owner = ? WHERE company_id = ? AND id = ?').run(folder, owner, CO, id)
+        const scope = (id: string, path: string, reader: string) => {
+          db.prepare("INSERT OR IGNORE INTO scopes (id, company_id, path, kind, created_at) VALUES (?, ?, ?, 'folder', ?)").run(id, CO, path, ts())
+          db.prepare("INSERT OR IGNORE INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, ?, ?, 'everyone', NULL, 0, 0, ?), (?, ?, ?, 'user', ?, 1, 1, ?)").run(CO, `${id}-0`, id, ts(), CO, `${id}-1`, id, reader, ts())
+        }
+        scope('om-s-narrow', '催促の少人数', 'm-sato')
+        scope('om-s-away', '催促のよその部屋', 'm-tanaka')
+        try {
+          for (const [to, owner, now] of [
+            ['催促の少人数', null, { folder: '催促の少人数', personal_owner: null }],
+            [null, 'm-sato', { folder: null, personal_owner: 'm-sato' }],
+            // The author reads the やること no more: their words stay theirs alone.
+            ['催促のよその部屋', null, { folder: null, personal_owner: 'm-sato' }],
+          ] as const) {
+            const taskId = await newTask(`移るやること ${to}`)
+            const d = (await start('元の文', { bundleId: undefined, taskId })).value.draft
+            expect(placeOf(d.id)).toEqual({ folder: '営業部', personal_owner: null })
+            move(taskId, to, owner)
+            const edited = await service.update(sato, human, d.id, { expectedVersion: 1, body: '直した文' })
+            expect(edited.ok, JSON.stringify(edited)).toBe(true)
+            expect([placeOf(d.id), read(d).body], String(to)).toEqual([now, '直した文'])
+            // Moved back where more people read: the draft is never shown to more.
+            move(taskId, '営業部')
+            expect((await service.update(sato, human, d.id, { expectedVersion: 2, body: 'また直した文' })).ok).toBe(true)
+            expect(placeOf(d.id)).toEqual(now)
+          }
+          // The AI's own draft written again, the same.
+          const taskId = await newTask('AI が直す移ったやること')
+          const d = (await aiDraft(null, { taskId }, '元の文')).value.draft
+          move(taskId, '催促の少人数')
+          expect((await aiDraft(null, { taskId }, 'AI が直した文')).value.draft.id).toBe(d.id)
+          expect(placeOf(d.id).folder).toBe('催促の少人数')
+          // The writer itself moves a record to fewer readers only, and to nobody's own but the actor's.
+          for (const narrowTo of [{ folder: '営業部' }, { folder: '催促のよその部屋' }, { personalOwner: 'm-tanaka' }]) {
+            const asked = { recordId: d.id, action: 'edit', expectedVersion: stateOf(d.id).version, to: null, narrowTo, actor: { id: 'm-sato', kind: 'human' as const, source: null } }
+            expect(store.writer.transition(CO, asked)).toMatchObject({ ok: false, reason: 'bad-place' })
+          }
+          expect(placeOf(d.id)).toEqual({ folder: '催促の少人数', personal_owner: null })
+        } finally {
+          for (const id of ['om-s-narrow', 'om-s-away']) { db.prepare('DELETE FROM scope_rules WHERE company_id = ? AND scope_id = ?').run(CO, id); db.prepare('DELETE FROM scopes WHERE company_id = ? AND id = ?').run(CO, id) }
+        }
+      })
+
       it('ほかの人が送った1通は、本人が全部読める時だけ言う。読めない時は、あることも言わず、止めもしない', async () => {
         const taskId = await newTask('ほかの人の1通')
         const [a, b] = [(await start('ほかの人の文', { bundleId: undefined, taskId })).value.draft, (await start('自分の文', { bundleId: undefined, taskId })).value.draft]
@@ -3568,6 +3642,16 @@ describe('the one mail of a run drafted again, and the addresses a まとまり 
     expect([again.value.draft.id, again.value.draft.version, again.value.draft.subject, again.value.draft.body]).toEqual([first.value.draft.id, 2, 'ご提案書のご送付', '本文を書き直しました'])
     expect(again.value).toMatchObject({ reused: true })
     expect(again.value.note).toMatch(/前に作った下書きを、今回の内容に直しました/)
+  })
+
+  it('同じ回が先に社内あての Slack を下書きしていても、メールは別に作れて、作り直しも1つのまま', async () => {
+    const slack = (await aiDrafts('run-slack-then-mail', '後で Slack になる1通', '社内あて')).value.draft
+    // As the run's message to a colleague on the same matter stands in its record.
+    db.prepare("UPDATE record_state SET fields = json_set(fields, '$.channel', 'slack') WHERE company_id = ? AND record_id = ?").run(CO, slack.id)
+    const mail = await aiDrafts('run-slack-then-mail', 'ご提案', '社外あて')
+    expect(mail.ok, JSON.stringify(mail)).toBe(true)
+    expect(mail.value.draft.id).not.toBe(slack.id)
+    expect((await aiDrafts('run-slack-then-mail', 'ご提案', '社外あての直し')).value.draft).toMatchObject({ id: mail.value.draft.id, version: 2 })
   })
 
   it('a draft the person wrote on is never written over: it is kept as it is, and still no second draft', async () => {

@@ -133,6 +133,13 @@ export function sqliteEntrustedReminderRepository(conn: Database.Database, compa
             AND NOT (t.reminder_id IS ? AND t.round IS ?) LIMIT 1`)
         .get(companyId, to, since, about.recordId, about.subject, but?.id ?? null, but?.round ?? null) !== undefined
     },
+    lastTo(userId, recordId, to) {
+      const row = conn.prepare(`SELECT t.reminder_id AS id, t.round, t.state, t.claimed_at AS claimedAt, t.settled_at AS settledAt
+          FROM entrusted_reminder_sends t JOIN entrusted_reminders r ON r.company_id = t.company_id AND r.id = t.reminder_id
+          WHERE t.company_id = ? AND t.to_user = ? AND t.state IN ('sending', 'sent', 'unknown') AND r.user_id = ? AND r.record_id = ?
+          ORDER BY t.claimed_at DESC, t.reminder_id, t.round DESC LIMIT 1`).get(companyId, to, userId, recordId)
+      return (row as ReturnType<EntrustedReminderRepository['lastTo']> | undefined) ?? null
+    },
     clearContent(before, at) {
       return conn.prepare('UPDATE entrusted_reminders SET content = NULL, subject = NULL, end_said = NULL, content_cleared_at = ? WHERE company_id = ? AND ended_at < ? AND content IS NOT NULL')
         .run(at, companyId, before).changes

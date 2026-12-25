@@ -67,7 +67,7 @@ import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { VAULT_UNAVAILABLE } from '../../ports/secret-cipher'
 import { NOT_SENT_VAULT_TEXT } from '../../../shared/core/vault-words'
 import { primed, recordReader, type ConcernedReading } from '../record-access'
-import { actorGone, credentialGone, listReadsSources, placeOfRow, restrictedPlaceOf, type ActorInput, type ServicePlace, type ServiceRecordWriter, type ServiceWriteFailed } from '../record-engine'
+import { actorGone, credentialGone, listReadsSources, placeOfRow, placeWithin, restrictedPlaceOf, type ActorInput, type ServicePlace, type ServiceRecordWriter, type ServiceWriteFailed } from '../record-engine'
 import { currentTypes } from '../record-index'
 import { RECORDS_DISABLED } from '../records'
 import { findMeetingOutput } from '../meeting-outputs'
@@ -964,17 +964,24 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
 
   /**
    * The newest message that went, is going or may have gone to the same colleague about the same やること, told to the author
-   * of `mail`: their own, and others' only when they read that mail in full (`openable`) — of any other nothing is said, not
-   * even that there is one. A まとまり alone tells of none (one 案件 carries many different matters).
+   * of `mail`: their own, a round of their own 任せた催促 about it included, and others' only when they read that mail in full
+   * (`openable`) — of any other nothing is said, not even that there is one. A まとまり alone tells of none (one 案件 carries many different matters).
    */
   function earlierToSame(member: Member, mail: OutboundMailRow): EarlierToSame | null {
     const taskId = mail.toMember ? taskOf(member.companyId, mail.messageId) : null
     if (!mail.toMember || taskId === null) return null
-    const { outbound } = companyData.forCompany(member.companyId)
+    const { outbound, entrustedReminders } = companyData.forCompany(member.companyId)
     const others = chatStartsLike(member.companyId, { taskId, bundleId: null }, mail.toMember).map(m => m.messageId).filter(id => id !== mail.messageId)
     const went = outbound.withStartedSend(others).flatMap(id => { const sent = openable(member, id) ? outbound.lastSend(id) : null; return sent ? [sent] : [] })
-    if (went.length === 0) return null
-    const last = went.reduce((a, b) => (b.startedAt > a.startedAt ? b : a))
+    const last = went.length > 0 ? went.reduce((a, b) => (b.startedAt > a.startedAt ? b : a)) : null
+    const reminded = entrustedReminders.lastTo(member.userId, taskId, mail.toMember)
+    if (reminded && (last === null || reminded.claimedAt > last.startedAt)) {
+      const unknown = reminded.state === 'unknown'
+      const at = unknown ? reminded.claimedAt : (reminded.settledAt ?? reminded.claimedAt)
+      // What it is opened by is the やること: a round has no record of its own.
+      return { sendId: `${reminded.id}:${reminded.round}`, messageId: taskId, message: earlierToSameText(null, at, unknown) }
+    }
+    if (last === null) return null
     const { at, unknown } = toldOf(last)
     const who = last.by === member.userId ? null : (deps.members(member.companyId).find(m => m.userId === last.by)?.name ?? '')
     return { sendId: last.id, messageId: last.messageId, message: earlierToSameText(who, at, unknown) }
@@ -1731,6 +1738,31 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     return place
   }
 
+  /**
+   * Where a draft moves when its words are written again: null while everyone who reads it would read one made now from the
+   * same sources. Else that one's folder when it only narrows, or its author alone (a list, a place it cannot take, a
+   * source the author no longer reads). Never wider.
+   */
+  function narrowerPlace(member: Member, messageId: string): { folder: string } | { personalOwner: string } | null {
+    const { records, scopes } = companyData.forCompany(member.companyId)
+    const row = records.byIds([messageId])[0]
+    if (!row || row.personalOwner !== null) return null
+    const links = records.linksFrom([messageId])
+    const live = new Map(records.byIds(links.flatMap(l => (l.targetId ? [l.targetId] : []))).filter(r => r.removedAt === null).map(r => [r.id, r]))
+    const source = (name: string) => links.flatMap(l => (l.name === name && l.targetId ? [live.get(l.targetId) ?? null] : []))[0] ?? null
+    const ctx = { meeting: source('meeting'), bundle: source('bundle'), interaction: source('interaction'), task: source('task') }
+    const reader = recordReader(member, scopes.listWithRules(), deps.concerned)
+    const alone = { personalOwner: member.userId }
+    if (Object.values(ctx).some(r => r !== null && !reader.record(r))) return alone
+    const place = draftPlace(member, ctx)
+    if ('ok' in place || 'personalOwner' in place) return alone
+    const within = (a: Parameters<typeof placeWithin>[3], b: Parameters<typeof placeWithin>[3]) => placeWithin(member.companyId, scopes.listWithRules(), u => deps.roleOf(member.companyId, u), a, b)
+    const now = { ...row, folder: place.folder ?? null, personalOwner: null, members: 'members' in place ? place.members : null, memberSets: 'members' in place ? place.memberSets ?? [] : [], audience: place.audience ?? null }
+    if (within(row, now)) return null
+    const kept = { ...now, audience: row.audience }
+    return !('members' in place) && place.folder && within(kept, now) && within(kept, row) ? { folder: place.folder } : alone
+  }
+
   const linksOf = (ctx: { meetingId: string | null; bundleId: string | null; interactionId: string | null; taskId?: string | null }) => ({
     ...(ctx.bundleId ? { bundle: [ctx.bundleId] } : {}),
     ...(ctx.meetingId ? { meeting: [ctx.meetingId] } : {}),
@@ -1944,8 +1976,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (accepted) throw new WriteFailed({ ok: false, reason: 'stale' })
       const fixed = deps.payloads.fix(member.companyId, KIND, d.mail.messageId, canonical)
       if (!fixed || fixed.version !== next) throw new WriteFailed({ ok: false, reason: 'stale' })
+      const narrowTo = narrowerPlace(member, d.mail.messageId)
       const r = writer.transition(member.companyId, {
-        recordId: d.mail.messageId, action: 'edit', expectedVersion: d.recordVersion, to: null,
+        recordId: d.mail.messageId, action: 'edit', expectedVersion: d.recordVersion, to: null, ...(narrowTo ? { narrowTo } : {}),
         fields: { subject, payload_hash: fixed.hash, payload_version: next, ...extra }, actor: { id: member.userId, ...actor, source: actor.source ?? null },
       })
       if (!r.ok) throw new WriteFailed(r)
@@ -2008,9 +2041,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const about = [ctx.interactionId, ctx.taskId, ctx.meetingId, ctx.bundleId]
     // Made by this run: its keyed write named it, and the draft's first entry is the run's (a mail the create only
     // returned — the meeting's thank-you made before, `findMeetingOutput` — is another's).
+    // A Slack message is never that mail, whatever it is about.
     const mine = () => [...new Set(chain.flatMap(id => handle.aiRuns.operations(id)).flatMap(o => (o.kind === 'mail-draft' && o.refKind === 'outbound' && o.refId ? [o.refId] : [])))]
       .filter(id => chain.includes(handle.records.ledger(id)[0]?.runId ?? ''))
-      .flatMap(id => { const d = ownDraft(member, id); return d && d.state !== 'discarded' ? [d] : [] })
+      .flatMap(id => { const d = ownDraft(member, id); return d && d.state !== 'discarded' && d.fields.channel !== 'slack' ? [d] : [] })
     const before = mine()
     // 「直す」: the set has one mail — never a second one beside it (said to be about something else), nor after it went.
     const correcting = chain.length > 1

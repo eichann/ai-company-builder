@@ -12,7 +12,7 @@ import { recordSummaries } from '../records'
 import { combinedRules, inheritedAudience, linksNeedAudience } from './audience'
 import { followLinkName, linkedParents, placeWithin } from './bundle-place'
 import { interfaceLinkMisses } from './links'
-import { MEMBERS_MAX, meetingMembers, withNamedPeople } from './members'
+import { listLedgerValue, MEMBERS_MAX, meetingMembers, withNamedPeople } from './members'
 import { ASSIGNEE_CANNOT_READ } from './refusals'
 import type { RecordChange, RecordEngineDeps } from './types'
 import { checkValue } from '../../../shared/core/record-values'
@@ -120,6 +120,11 @@ export interface ServiceTransitionInput {
    * after; refused (`bad-place`) on a record that is not members-only or with a non-member.
    */
   addMembers?: readonly string[]
+  /**
+   * Move the record to fewer readers: a folder all of whose readers read it now, or the actor alone. Kept in the ledger
+   * as `place.*` before / after; anything wider, and another person's own, is refused (`bad-place`).
+   */
+  narrowTo?: { folder: string } | { personalOwner: string }
 }
 
 export type ServiceWriteFailure =
@@ -490,6 +495,17 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
           : kept.filter(x => x.name === follow && !currentLinks.some(c => c.name === follow && c.targetId === x.targetId))
         if (!withinParents(companyId, records, def, after, asked)) return fail('bad-place')
       }
+      let narrowed: { folder: string | null; personalOwner: string | null } | null = null
+      if (input.narrowTo) {
+        narrowed = 'folder' in input.narrowTo ? { folder: input.narrowTo.folder, personalOwner: null } : { folder: null, personalOwner: input.narrowTo.personalOwner }
+        const within = narrowed.personalOwner !== null
+          ? narrowed.personalOwner === input.actor.id
+          : row.personalOwner === null && placeWithin(companyId, companyData.forCompany(companyId).scopes.listWithRules(), id => deps.roleOf(companyId, id), { ...row, ...narrowed, members: null, memberSets: [] }, row)
+        if (!within) return fail('bad-place')
+        if (row.members !== null) changes.push({ field: 'place.members', before: listLedgerValue(row.members, (row.memberSets ?? []).map(s => ({ type: s.type, id: s.id }))), after: null })
+        if (row.personalOwner !== narrowed.personalOwner) changes.push({ field: 'place.personal_owner', before: row.personalOwner, after: narrowed.personalOwner })
+        if (row.folder !== narrowed.folder) changes.push({ field: 'place.folder', before: row.folder, after: narrowed.folder })
+      }
       const at = deps.clock.now()
       const isDecision = input.decisionReason !== undefined
       const entry: LedgerEntry = {
@@ -507,6 +523,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
         if (!records.writeState({ recordId: row.id, state: nextState, fields: JSON.stringify(next), version: entry.version, updatedAt: at }, version)) return false
         if (replacedLinks) records.replaceLinks(row.id, replacedLinks)
         if (joined.length > 0) records.addMembers(row.id, joined, input.actor.id, at)
+        if (narrowed) records.setPlace(row.id, narrowed, at)
         records.appendLedger(entry)
         return true
       })
