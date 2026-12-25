@@ -23,4 +23,4 @@ entry mail createEntrustedReminders  # 理由: 新しい本体の機能「任せ
 entrance mail +1  # 理由: 同じ機能で、入口の名前が上の1つ増える 期限: 2027-03-31 承認: オーナー 2026-12-25
 entry approvals approved-content#reminderToSend  # 理由: 同じ「任せた催促」で、送る1通を、任せた文・相手のままかを確かめてから作る入口。送る物を作る場所を承認の1か所（approved-content）に保つ 期限: 2027-03-31 承認: オーナー 2026-12-25
 entrance approvals +1  # 理由: 同じ機能で、承認の区画の入口の名前が上の1つ増える（17→18） 期限: 2027-03-31 承認: オーナー 2026-12-25
-edge mail→approvals +1  # 理由: 同じ機能で、上の入口を任せた催促の本体から呼ぶ 期限: 2027-03-31 承認: オーナー 2026-12-25
+edge mail→approvals +1  # 理由: 同じ機能で、上の入口を任せた催促の本体から呼ぶ（区画をまたぐ import が1つ増える） 期限: 2027-03-31 承認: 未
