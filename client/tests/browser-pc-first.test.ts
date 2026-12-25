@@ -137,12 +137,15 @@ async function chatTurn(agent: 'claude-code' | 'codex', o: { step?: boolean; una
   const { startChatServer } = await import('../electron/chat-server')
   let request: Record<string, unknown> | undefined
   let system = ''
+  /** What the turn asked main for (the record tools: it got as far as making its tools). */
+  const asked: string[] = []
   const s = setup()
   const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => agent, getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     stepWriteArea: async () => (o.step ? 'close/apply' : null), bindPluginStep: async () => true,
-    createBrowserInspect: () => s.inspect(), createBrowserStandIn: input => s.first.standIn(input),
+    createRecordTools: async () => { asked.push('records'); return null },
+    createBrowserInspect: () => { asked.push('inspect'); return s.inspect() }, createBrowserStandIn: input => { asked.push('stand-in'); return s.first.standIn(input) },
     createConnection: () => ({
       id: agent, ownsConversation: true, authenticationError: () => undefined, readMetadata: () => ({}),
       createTitleModel: () => { throw new Error('no title') },
@@ -162,12 +165,12 @@ async function chatTurn(agent: 'claude-code' | 'codex', o: { step?: boolean; una
       method: 'POST', headers: { Authorization: `Bearer ${server.authToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         messages: [{ id: 'm', role: 'user', parts: [{ type: 'text', text: 'お願い' }] }], companyId: CO, workingDirectory: '/w', companyRootPath: '/w', appSessionId: 'conv-pcfirst-0001',
-        ...(o.unattended ? { aiTurnStep: 'minutes_extract' } : {}),
+        ...(o.unattended ? { aiTurnStep: 'minutes-reading' } : {}),
       }),
     })
     await res.text()
   } finally { server.server.close() }
-  return { request, system }
+  return { request, system, asked }
 }
 
 test('the chat server: Claude Code gets the tools, Codex the one that says who can; a step is told of ACB\'s tools, not to give up', async () => {
@@ -180,8 +183,7 @@ test('the chat server: Claude Code gets the tools, Codex the one that says who c
   for (const { system } of [claude, codex]) assert.match(system, /ACB のブラウザ操作の道具（acb_browser）だけを使って/)
 })
 
-test('an unattended turn gets none of them: there is no person to register this PC', async () => {
-  const { request } = await chatTurn('claude-code', { unattended: true })
-  assert.equal(request?.browserInspect, undefined)
-  assert.equal(request?.browserStandIn, undefined)
+test('an unattended turn asks for none of them: there is no person to register this PC', async () => {
+  assert.deepEqual((await chatTurn('claude-code', { unattended: true })).asked, ['records'])
+  assert.deepEqual((await chatTurn('claude-code')).asked, ['inspect', 'records'])
 })
