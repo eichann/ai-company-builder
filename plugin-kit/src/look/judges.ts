@@ -52,10 +52,12 @@ export const JUDGES: readonly Judge[] = [
   { id: 'codex', name: 'Codex', finder: 'gpt-6.3-astra', confirmer: 'gpt-6.3-astra', ask: codex },
 ]
 
-/** Only that its command is there: started just to ask, it took over 20 seconds on a busy PC. One that does not work is found out by asking. */
-export const onThisPc = (judge: Judge): boolean => (process.env.PATH ?? '').split(delimiter).some(dir => dir !== '' && [judge.id, `${judge.id}.exe`].some(f => {
-  try { accessSync(join(dir, f), constants.X_OK); return true } catch { return false }
-}))
+/** Only that its command is there: started just to ask, it took over 20 seconds on a busy PC. One that does not work is found out by asking.
+ * Windows: only a real program; npm's `.cmd` would put the arguments through cmd.exe, which reads them its own way. */
+export const onThisPc = (judge: Judge): boolean => (process.env.PATH ?? '').split(delimiter).some(dir => {
+  if (dir === '') return false
+  try { accessSync(join(dir, process.platform === 'win32' ? `${judge.id}.exe` : judge.id), constants.X_OK); return true } catch { return false }
+})
 
 /** What each AI puts beside the commands it runs. */
 const RUNS_THIS: Readonly<Record<string, string>> = { claude: 'CLAUDECODE', codex: 'CODEX_THREAD_ID' }
