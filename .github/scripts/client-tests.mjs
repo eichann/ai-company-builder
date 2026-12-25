@@ -53,6 +53,8 @@ const MACOS = {
   'tests/browser-app-stopped-electron.test.ts': 'launches the real Electron app, which needs a display',
   // The page opened afresh when the AI takes the window and when it gives it back: same reason.
   'tests/browser-fresh-page-electron.test.ts': 'launches the real Electron app, which needs a display',
+  // A look's window sends nothing and is never seen; which window is left over: same reason.
+  'tests/browser-look-electron.test.ts': 'launches the real Electron app, which needs a display',
   // Scrolling, words and what cannot be used, as the operator AI has them: same reason.
   'tests/browser-operator-tools-electron.test.ts': 'launches the real Electron app, which needs a display',
   // Cookies encrypted on disk by the fuse the shipped build flips (agent-browser.md "Keeping a login on disk"): a copy
