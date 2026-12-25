@@ -1,36 +1,42 @@
-// 頼みごとのタブ: 受けた・やっている頼みごとを並べ、次の一歩（引き受ける / 終えた）を押せる。
-const STATE_LABELS = { open: '受けた', doing: 'やっている', done: '終えた', dropped: '取りやめ' }
+// 頼みごとのタブ: 次にする1件を一番上に大きく出し、ほかは1行ずつ並べる（期日の早い順）。
 // 状態ごとの次の一歩（表から引く。操作の名前は types/request.md の actions にあるもの）。
-const NEXT = { open: { action: 'take', label: '引き受ける' }, doing: { action: 'finish', label: '終えた' } }
-const { el, errorText, stateLabel } = window.acbParts
+const NEXT = {
+  open: { now: '引き受けるのを待っています', action: 'take', label: '引き受ける' },
+  doing: { now: '終わるのを待っています', action: 'finish', label: '終えた' },
+}
+const { el, draw, card, rows, day } = window.acbUi
+const { errorText } = window.acbParts
+let problem = '' // 押した操作が断られた時の文。次に押すまで残す
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+const late = r => Boolean(r.fields.due) && r.fields.due < today()
+const open = r => window.acb.call('ui.open', { target: 'record', recordId: r.id })
+const show = (...parts) => draw(document.getElementById('app'), el('h1', { class: 'acb-title' }, '頼みごと'), ...parts)
 
 async function load() {
-  const app = document.getElementById('app')
   const answer = await window.acb.call('records.query', { type: 'request', state: ['open', 'doing'], limit: 50 })
-  app.setAttribute('aria-busy', 'false')
-  if (!answer.ok) { app.replaceChildren(el('p', { class: 'acb-error' }, errorText(answer))); return }
-  const { records, total } = answer.data
-  const rows = records.map(r => {
-    const next = Object.prototype.hasOwnProperty.call(NEXT, r.state) ? NEXT[r.state] : null
-    return el('li', { class: 'acb-card', 'data-record': r.id },
-      el('div', { class: 'acb-row' },
-        el('strong', {}, r.title),
-        el('span', { class: 'acb-chip' }, stateLabel(r.state, STATE_LABELS))),
-      // 期日のない頼みごとに「null」と出さない（値のない欄は null で届くか、項目ごと無い）。
-      el('span', { class: 'acb-muted' }, r.fields.due ? `期日 ${r.fields.due}` : '期日はまだ決まっていません'),
-      el('div', { class: 'acb-row' },
-        next ? el('button', { class: 'acb-button', onclick: () => step(r, next) }, next.label) : null,
-        el('button', { class: 'acb-button', onclick: () => window.acb.call('ui.open', { target: 'record', recordId: r.id }) }, '開く')))
-  })
-  app.replaceChildren(
-    el('h1', { class: 'acb-title' }, '頼みごと'),
-    el('p', { class: 'acb-muted' }, `受けた・やっている頼みごと ${total} 件`),
-    el('ul', { class: 'acb-list' }, rows))
+  document.getElementById('app').setAttribute('aria-busy', 'false')
+  if (!answer.ok) { show(el('p', { class: 'acb-error', role: 'alert' }, errorText(answer))); return }
+  const [first, ...rest] = answer.data.records.sort((a, b) => (a.fields.due || '9999').localeCompare(b.fields.due || '9999'))
+  show(
+    problem ? el('p', { class: 'acb-error', role: 'alert' }, problem) : null,
+    first ? card({
+      key: first.id, record: first.id, state: 'ask', title: NEXT[first.state].now,
+      alerts: [late(first) ? '期日を過ぎています' : null],
+      keyValues: [{ label: '頼みごと', value: first.title }, { label: '期日', value: day(first.fields.due) || 'まだ決まっていません' }],
+      primary: { label: NEXT[first.state].label, onclick: () => step(first) },
+      others: [{ label: '開く', onclick: () => open(first) }],
+      more: first.fields.detail ? el('p', {}, first.fields.detail) : null,
+    }) : el('p', { class: 'acb-muted' }, '進んでいる頼みごとはありません'),
+    rest.length ? el('span', { class: 'acb-muted' }, `ほかに ${answer.data.total - 1}件`) : null,
+    rest.length ? rows(rest.map(r => ({
+      key: r.id, record: r.id, title: r.title, next: `${NEXT[r.state].now}${late(r) ? '。期日を過ぎています' : ''}`,
+      value: day(r.fields.due), action: { label: NEXT[r.state].label, onclick: () => step(r) }, open: () => open(r),
+    })), { label: 'ほかの頼みごと' }) : null)
 }
 
-async function step(r, next) {
-  const answer = await window.acb.call('records.act', { recordId: r.id, action: next.action, expectedVersion: r.version })
-  if (!answer.ok) document.getElementById('app').prepend(el('p', { class: 'acb-error', role: 'alert' }, errorText(answer)))
+async function step(r) {
+  const answer = await window.acb.call('records.act', { recordId: r.id, action: NEXT[r.state].action, expectedVersion: r.version })
+  problem = errorText(answer)
   await load()
 }
 

@@ -10,7 +10,6 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { ACB_ONLY_DIR } from '../src/create'
 import { isChanged, partNames, readHeader, stamped, syncParts } from '../src/parts'
 
 const KIT = resolve(fileURLToPath(import.meta.url), '..', '..')
@@ -19,8 +18,9 @@ afterEach(() => { for (const d of made.splice(0)) rmSync(d, { recursive: true, f
 function plugin(): { dir: string; read: (f: string) => string; write: (f: string, t: string) => void; has: (f: string) => boolean } {
   const root = mkdtempSync(join(tmpdir(), 'acb-kit-parts-'))
   made.push(root)
-  const dir = join(root, 'sample-team-requests@0.1.0')
-  cpSync(ACB_ONLY_DIR, dir, { recursive: true })
+  // A sample whose screen uses none of the optional parts.
+  const dir = join(root, 'sample-mentor-match@0.1.0')
+  cpSync(join(KIT, 'sample-mentor', 'sample-mentor-match@0.1.0'), dir, { recursive: true })
   const at = (f: string) => join(dir, 'ui', f)
   return { dir, read: f => readFileSync(at(f), 'utf8'), write: (f, t) => writeFileSync(at(f), t), has: f => existsSync(at(f)) }
 }
@@ -165,11 +165,12 @@ test('部品の中身を変えたら、版も上げる（同じ版の名前で�
   // On a change: raise the version in the part's first line, then write the new pair here.
   const RELEASED: Record<string, string> = {
     'acb/base.js': '1.0.0 3301767809a2',
+    'acb/card.js': '1.0.0 aa58914c328d',
     'acb/copy.js': '1.0.0 394dd08f03aa',
     'acb/ask.js': '1.0.0 111412f2ee85',
     'acb/batch.js': '1.1.0 06b2db1ba379',
     'acb/edit.js': '1.1.0 efd70d8e4b22',
-    'acb/parts.css': '1.4.0 3f4fa81f01b8',
+    'acb/parts.css': '1.5.0 0a3a3e1b1359',
     'acb/table.js': '1.3.0 ba67ef2bcc2e',
   }
   const now = Object.fromEntries(['acb/base.js', 'acb/parts.css', ...partNames().map(n => `acb/${n}.js`)].map(f => { const h = readHeader(stamped(f))!; return [f, `${h.version} ${h.sha!.slice(0, 12)}`] }))
