@@ -4,21 +4,20 @@
  * the server; whether one may leave, and every limit, is the server's. `via` is the display name of the service it goes
  * through, always handed in: no service is named here. Pure.
  */
+import type { ReminderTime } from '../../shared/core/entrusted-reminders'
 
 /** A person who may be reminded: `seenAs` is the name the site writes (without a title), `name` the colleague in ACB it is taken for; null: nobody, so no 催促 goes to them. */
-export interface ReminderPerson { name: string | null; seenAs: string }
+export interface ReminderPersonShown { name: string | null; seenAs: string }
 /** One step of the approval, in its order; `name` as the site calls it (「1次承認」). `unnamed`: only where several
  * people are in it: who gets the reminder where one of them settles it (the place in `people`; null: all of them must approve,
  * so it goes to whoever has not yet), or `ask` until the member says it. */
-export interface ReminderStep { name: string; people: ReminderPerson[]; unnamed?: 'ask' | { to: number | null } }
-/** One of the times: the company's local `YYYY-MM-DDTHH:MM`, the same day. */
-export interface ReminderTime { from: string; until: string }
+export interface ReminderStepShown { name: string; people: ReminderPersonShown[]; unnamed?: 'ask' | { to: number | null } }
 
 /** All that is entrusted, as the server fixed it: `hash` names it, and a press names the hash of what stood on the screen. */
 export interface ReminderOffer {
   hash: string
   via: string
-  steps: ReminderStep[]
+  steps: ReminderStepShown[]
   times: ReminderTime[]
   /** The 1st, 2nd… text to one person in one step, as written ({相手} and {段} stand for whom it goes to and their step). */
   texts: string[]
@@ -46,7 +45,7 @@ export type ReminderSendState = 'sending' | 'sent' | 'not_sent' | 'unknown'
 export interface ReminderOnRecord {
   id: string
   via: string
-  steps: ReminderStep[]
+  steps: ReminderStepShown[]
   /** Whose turn it was when last looked at; null: not seen yet, or it could not be read. */
   turn: { step: number; people: string[] } | null
   /** `over` with no sends: `why` says why nobody got one. The words are main's, from the server's one list. */
@@ -118,19 +117,19 @@ export function reminderTimes(times: readonly ReminderTime[]): string {
 const named = (people: readonly string[]) => people.map(p => `${p}さん`).join('・')
 
 /** The one person all of it can go to; null when it depends on whose turn it is. */
-export function onlyPerson(steps: readonly ReminderStep[]): ReminderPerson | null {
+export function onlyPerson(steps: readonly ReminderStepShown[]): ReminderPersonShown | null {
   const all = steps.flatMap(s => s.people)
   return all.length === 1 ? all[0] : null
 }
 /** Everyone 催促 can go to, in the steps' order; of a step one of several settles, the chosen one alone. */
-const remindable = (steps: readonly ReminderStep[]): Array<{ step: number; name: string }> =>
+const remindable = (steps: readonly ReminderStepShown[]): Array<{ step: number; name: string }> =>
   steps.flatMap((s, step) => (typeof s.unnamed === 'object' && s.unnamed.to !== null ? [s.people[s.unnamed.to]] : s.people).flatMap(p => (p.name === null ? [] : [{ step, name: p.name }])))
 /** Not said yet who gets it in a step the site does not name the people of: said before anything is entrusted. */
-export const toBePicked = (steps: readonly ReminderStep[]): boolean => steps.some(s => s.unnamed === 'ask')
+export const toBePicked = (steps: readonly ReminderStepShown[]): boolean => steps.some(s => s.unnamed === 'ask')
 /** 「半日」「2日」, else in hours. */
 export const waitName = (hours: number): string => (hours === 12 ? '半日' : hours % 24 === 0 ? `${hours / 24}日` : `${hours}時間`)
 export const WAIT_CHOICES: readonly number[] = [12, 24, 48, 72]
-const toWhom = (steps: readonly ReminderStep[]): string => { const one = onlyPerson(steps); return one ? `${one.name ?? one.seenAs}さん` : '番の人' }
+const toWhom = (steps: readonly ReminderStepShown[]): string => { const one = onlyPerson(steps); return one ? `${one.name ?? one.seenAs}さん` : '番の人' }
 
 /** All ACB takes in for it, and until when: no more than this is ever asked for 催促 (no mail, not the member's messages at large). */
 const heard = (via: string) =>
@@ -190,10 +189,10 @@ export const REMINDER_WORDS = {
   later: '申請は済みました。催促はまだ任せられていません。',
   laterButton: '催促も任せる',
   heading: '任せた催促',
-  turn: (t: NonNullable<ReminderOnRecord['turn']>, steps: readonly ReminderStep[]) =>
+  turn: (t: NonNullable<ReminderOnRecord['turn']>, steps: readonly ReminderStepShown[]) =>
     `${onlyPerson(steps) || !steps[t.step] ? '' : `${steps[t.step].name}・`}${named(t.people)}の承認を待っています`,
   turnUnseen: '承認を待っています',
-  next: (t: ReminderTime, steps: readonly ReminderStep[]) => `次の催促は ${reminderTime(t)}、${onlyPerson(steps) ? toWhom(steps) : 'そのとき番の人'}へ`,
+  next: (t: ReminderTime, steps: readonly ReminderStepShown[]) => `次の催促は ${reminderTime(t)}、${onlyPerson(steps) ? toWhom(steps) : 'そのとき番の人'}へ`,
   looked: (at: string) => `最後に確かめたのは ${dayOf(at)}${clock(at)}`,
   notLooked: 'まだ様子を確かめていません',
   noNext: 'これより後の催促はありません',
@@ -262,7 +261,7 @@ const some = <T>(list: T[] | null): T[] | null => (list && list.length > 0 ? lis
 const textsOf = (v: unknown): string[] | null => (Array.isArray(v) && v.every(isText) ? [...v] : null)
 const timeOf = (x: Raw): ReminderTime | null =>
   (isText(x.from) && isText(x.until) && LOCAL.test(x.from) && LOCAL.test(x.until) ? { from: x.from, until: x.until } : null)
-const stepsOf = (v: unknown): ReminderStep[] | null => some(each(v, s => {
+const stepsOf = (v: unknown): ReminderStepShown[] | null => some(each(v, s => {
   const people = some(each(s.people, p => ((p.name === null || isText(p.name)) && isText(p.seenAs) ? { name: p.name as string | null, seenAs: p.seenAs } : null)))
   if (!isText(s.name) || !people) return null
   if (s.unnamed === undefined) return { name: s.name, people }
@@ -270,7 +269,7 @@ const stepsOf = (v: unknown): ReminderStep[] | null => some(each(v, s => {
   const to = raw(s.unnamed).to
   return to === null || (Number.isInteger(to) && people[to as number]) ? { name: s.name, people, unnamed: { to: to as number | null } } : null
 }))
-const lettersOf = (v: unknown, steps: ReminderStep[]): ReminderOffer['letters'] | null => each(v, l => {
+const lettersOf = (v: unknown, steps: ReminderStepShown[]): ReminderOffer['letters'] | null => each(v, l => {
   const texts = some(textsOf(l.texts))
   return Number.isInteger(l.step) && steps[l.step as number] && isText(l.name) && texts ? { step: l.step as number, name: l.name, texts } : null
 })

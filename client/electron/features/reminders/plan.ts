@@ -2,8 +2,8 @@
 // asked about, and from the server's answers to what the screens draw. No decision of whether anything leaves is made here,
 // and every limit is the server's one list (`REMINDER_LIMITS`). No service and no business is named.
 import { addBusinessDays, isBusinessDay } from '../../../../shared/core/business-days'
-import { REMINDER_LIMITS as L, remindedIn, remindedOf, renderedReminders, reminderHoldWords, reminderNoticeText, type ReminderEndReason } from '../../../../shared/core/entrusted-reminders'
-import type { ReminderChange, ReminderOffer, ReminderOnRecord, ReminderSendState, ReminderStep, ReminderTime } from '../../../shared/reminder-views'
+import { REMINDER_LIMITS as L, remindedIn, remindedOf, renderedReminders, reminderHoldWords, reminderNoticeText, type ReminderEndReason, type ReminderTime } from '../../../../shared/core/entrusted-reminders'
+import type { ReminderChange, ReminderOffer, ReminderOnRecord, ReminderSendState, ReminderStepShown } from '../../../shared/reminder-views'
 
 /** The plan as the server takes it (`POST …/entrusted-reminders-preview`). */
 export interface PlanStep { number: number | null; name: string; asks: 'all' | 'one' | 'nobody'; chosen: string | null; people: Array<{ member: string | null; seenAs: string }> }
@@ -69,7 +69,7 @@ export function planSteps(read: readonly ReadStep[], members: ReadonlyArray<{ id
 /** The steps the card lists, by their place in the plan: those somebody stands in who may be reminded at all. */
 const listed = (steps: readonly PlanStep[]): number[] => steps.flatMap((s, i) => (s.asks !== 'nobody' && s.people.length > 0 ? [i] : []))
 
-function shownSteps(c: ShownContent): ReminderStep[] {
+function shownSteps(c: ShownContent): ReminderStepShown[] {
   const name = (member: string | null) => (member === null ? null : c.people.find(p => p.member === member)?.name ?? null)
   return listed(c.steps).map(i => {
     const s = c.steps[i]

@@ -2,7 +2,8 @@
 // other. This is what is entrusted, drawn whole from the server's fixed content. A corrected text comes back as a new
 // content with its own hash (`onRevise`); nothing edited is kept here, so what is drawn is what a press names.
 import { useState } from 'react'
-import { REMINDER_WORDS as W, WAIT_CHOICES, onlyPerson, reminderTime, type ReminderChange, type ReminderOffer, type ReminderStep, type ReminderTime } from '../../../../shared/reminder-views'
+import { REMINDER_WORDS as W, WAIT_CHOICES, onlyPerson, reminderTime, type ReminderChange, type ReminderOffer, type ReminderStepShown } from '../../../../shared/reminder-views'
+import type { ReminderTime } from '../../../../../shared/core/entrusted-reminders'
 import { InlineText } from '../InlineText'
 import { Button, Callout } from '../primitives'
 
@@ -25,7 +26,7 @@ export function ReminderText({ offer, n, busy, onRevise }: { offer: ReminderOffe
 }
 
 /** The steps in their order, a line each; `now` is the one it waits on. */
-export function ReminderOrder({ steps, now = null }: { steps: readonly ReminderStep[]; now?: number | null }) {
+export function ReminderOrder({ steps, now = null }: { steps: readonly ReminderStepShown[]; now?: number | null }) {
   return (
     <ol aria-label={W.order} className="text-body">
       {steps.map((s, i) => (
@@ -38,7 +39,7 @@ export function ReminderOrder({ steps, now = null }: { steps: readonly ReminderS
 }
 
 /** Who gets it in a step the site does not name the people of: asked in sight, and changed later among the people. */
-function StepPick({ index, step, busy, onRevise }: { index: number; step: ReminderStep; busy: boolean; onRevise: Revise }) {
+function StepPick({ index, step, busy, onRevise }: { index: number; step: ReminderStepShown; busy: boolean; onRevise: Revise }) {
   const [failure, setFailure] = useState<string | null>(null)
   return (
     <div>
@@ -122,7 +123,7 @@ function Times({ offer, busy, onRevise }: { offer: ReminderOffer; busy: boolean;
   )
 }
 
-export function ReminderLetters({ letters, steps }: { letters: ReminderOffer['letters']; steps: readonly ReminderStep[] }) {
+export function ReminderLetters({ letters, steps }: { letters: ReminderOffer['letters']; steps: readonly ReminderStepShown[] }) {
   return (
     <ul className="mt-1 space-y-2">
       {letters.map((l, i) => (

@@ -1369,6 +1369,21 @@ registerSeenOnSiteIpc(ipc, {
   fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
   refresh: companyId => agentControl.policy.refresh(companyId),
 })
+// 任せた催促 (features/reminders/desk.ts): offered beside a request's one press, followed on its record. The server sends them, as
+// the member, through the one chat service there is; the permission is asked for in its own page.
+let remindersChanged: (companyId: string) => void = () => {}
+const reminderDesk = createReminderDesk({
+  http: createRemindersHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
+  userId: session.userId,
+  service: {
+    name: 'Slack',
+    offered: async companyId => { const s = await slackApi.status(companyId); return s.success && s.data.available },
+    // Both at once where nothing is allowed yet: one trip to the browser, as the row says.
+    allow: async (companyId, needs) => { const r = await slackApi.connect(companyId, needs === 'send' ? ['reply', 'read'] : ['read']); return r.success ? null : r.error },
+  },
+  changed: companyId => remindersChanged(companyId),
+})
+registerRemindersIpc(ipc, { desk: reminderDesk, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 const reminderLooks = createReminderLooks({
   api: {
     ...reminderLooksHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
@@ -1380,26 +1395,13 @@ const reminderLooks = createReminderLooks({
   userId: session.userId,
   tell: (companyId, reminder, words) => notifyAndOpen('催促のための確かめ', words, { companyId, target: { recordId: reminder.recordId } }),
 })
+remindersChanged = companyId => reminderLooks.changed(companyId)
 agentControl.policy.onPolicy(companyId => reminderLooks.know(companyId))
 lifecycle.beforeQuit(() => reminderLooks.stop())
 // Its write task on a registered domain (agent-browser.md "Writes within frames, in the app", step ⑤b): the chat's
 // `browser_work`, the server's frames run (a company Skill's approved declaration, or the plan the member approves on the
 // card), the operator in the member's window with every page write held and sent once. The card through the write card's IPC.
 const browserPrivateFolders = createPrivateFoldersApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
-// 任せた催促 (features/reminders/desk.ts): offered beside a request's one press, followed on its record. The server sends them, as
-// the member, through the one chat service there is; the permission is asked for in its own page.
-const reminderDesk = createReminderDesk({
-  http: createRemindersHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
-  userId: session.userId,
-  service: {
-    name: 'Slack',
-    offered: async companyId => { const s = await slackApi.status(companyId); return s.success && s.data.available },
-    // Both at once where nothing is allowed yet: one trip to the browser, as the row says.
-    allow: async (companyId, needs) => { const r = await slackApi.connect(companyId, needs === 'send' ? ['reply', 'read'] : ['read']); return r.success ? null : r.error },
-  },
-  changed: companyId => reminderLooks.changed(companyId),
-})
-registerRemindersIpc(ipc, { desk: reminderDesk, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 const browserWorks = wireBrowserWork({
   reminders: reminderDesk,
   carried: browserCarried,

@@ -12,10 +12,12 @@ import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
 import '../src/index.css'
-import { BrowserWriteCard, type ReminderCalls } from '../src/features/browser-plans/components/BrowserWriteCard'
+import { BrowserWriteCard } from '../src/features/browser-plans/components/BrowserWriteCard'
+import type { ReminderCalls } from '../src/features/browser-plans/api'
 import { ReminderPanel } from '../src/shared/ui/reminders/ReminderPanel'
 import type { BrowserWriteGetResult, BrowserWriteView } from '../shared/browser-line-writes'
-import type { ReminderCard, ReminderChange, ReminderNeed, ReminderOffer, ReminderOnRecord, ReminderStep, ReminderTime } from '../shared/reminder-views'
+import type { ReminderCard, ReminderChange, ReminderNeed, ReminderOffer, ReminderOnRecord, ReminderStepShown } from '../shared/reminder-views'
+import type { ReminderTime } from '../../shared/core/entrusted-reminders'
 import { installElectronAPI } from './ui/fixtures/electron-api'
 
 const params = new URLSearchParams(location.search)
@@ -27,7 +29,7 @@ installElectronAPI({})
 
 const VIA = 'Slack'
 const MEMBERS = ['柏木', '森下', '野々村', '高梨', '小田'].map((name, i) => ({ id: `u${i}`, name }))
-const STEPS: ReminderStep[] = has('one') || has('names')
+const STEPS: ReminderStepShown[] = has('one') || has('names')
   ? [{ name: '承認', people: [{ name: '柏木', seenAs: '柏木 透' }] }]
   : [
     { name: '1次承認', people: [{ name: '柏木', seenAs: '柏木 透' }] },

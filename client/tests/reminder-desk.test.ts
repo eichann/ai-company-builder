@@ -1,0 +1,178 @@
+// 任せた催促 on this PC (client/electron/features/reminders): what is offered, the one press, and what a lost answer comes to.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createReminderDesk, REMINDER_DESK_WORDS as W, type ReminderDeskDeps, type RunReminder } from '../electron/features/reminders/desk'
+import type { Answered, RemindersHttp } from '../electron/features/reminders/api'
+import type { ReminderAskInput, ReminderPlan, ReminderView, ShownContent } from '../electron/features/reminders/plan'
+import { readReminderCard, readReminderCardAct, type ReminderOffer } from '../shared/reminder-views'
+import { reminderContentProblem, renderedReminders } from '../../shared/core/entrusted-reminders'
+
+const NAMES: Record<string, string> = { me: '申請 花子', a: '柏木 透', b: '森下 葵', c: '野々村 空' }
+const MONDAY = Date.parse('2026-12-14T01:00:00Z')
+const ASK: ReminderAskInput = {
+  record: 'r1', title: '研修の契約', texts: null, writtenFrom: [],
+  steps: [{ number: null, name: '1次承認', asks: 'all', people: [{ seenAs: '柏木　透' }] }, { number: null, name: '確認', asks: 'nobody', people: [{ seenAs: '高梨 光' }] }, { number: null, name: '2次承認', asks: 'one', people: [{ seenAs: '森下 葵' }, { seenAs: '野々村 空' }] }],
+}
+
+/** The server's part, faked with its own rules of what can be entrusted. */
+function world(o: { number?: string } = {}) {
+  const kept: ReminderView[] = [], calls: string[] = [], pressed = new Map<string, ReminderView>()
+  const s = { number: o.number ?? null as string | null, me: 'me' as string | null, refuse: null as Answered<never> | null, lose: 0, losesAnswer: 0, now: MONDAY, offered: true }
+  const shown = (p: ReminderPlan): ShownContent => ({ ...p, timeZone: 'Asia/Tokyo', people: [...new Set(p.steps.flatMap(x => x.people.flatMap(y => y.member ?? [])))].map(member => ({ member, name: NAMES[member] })) })
+  const full = (c: ShownContent) => ({ ...c, people: c.people.map(p => ({ ...p, destination: 'x' })), watched: {} })
+  const hash = (p: ReminderPlan) => `h${JSON.stringify(p).length}-${JSON.stringify(p)}`.slice(0, 180) + JSON.stringify(p.steps.map(x => x.chosen)) 
+  const http: RemindersHttp = {
+    async preview(_c, plan) {
+      if (s.refuse) return s.refuse
+      const content = shown(plan), problem = reminderContentProblem(full(content), s.now)
+      return problem ? { ok: false, code: 'REMINDER_BAD_PLAN', say: problem } : { ok: true, value: { hash: hash(plan), content, rendered: renderedReminders(full(content)) } }
+    },
+    async entrust(_c, press) {
+      calls.push(`entrust ${press.pressId}`)
+      if (s.lose > 0) { s.lose--; return { ok: false, code: null, say: null } }
+      if (press.shownHash !== hash(press.plan)) return { ok: false, code: 'REMINDER_CHANGED', say: 'x' }
+      const had = pressed.get(press.pressId)
+      const v: ReminderView = had ?? { id: `e${kept.length + 1}`, recordId: press.plan.recordId, subject: press.plan.subject, content: shown(press.plan), people: [], lastLookAt: null, endedAt: null, endReason: null, endSaid: null, rounds: press.plan.times.map((t, i) => ({ round: i + 1, from: `${t.from}:00+09:00`, until: `${t.until}:00+09:00`, state: 'waiting', reason: null, sends: [] })) }
+      if (!had) { kept.push(v); pressed.set(press.pressId, v) }
+      if (s.losesAnswer > 0) { s.losesAnswer--; return { ok: false, code: null, say: null } }
+      return { ok: true, value: v }
+    },
+    list: async () => ({ ok: true, value: kept.map(v => ({ ...v })) }),
+    async subject(_c, id, subject) { calls.push(`subject ${id} ${subject}`); const v = kept.find(x => x.id === id)!; v.subject = subject; return { ok: true, value: { ...v } } },
+    async stop(_c, id) { calls.push(`stop ${id}`); const v = kept.find(x => x.id === id)!; v.endedAt = new Date(s.now).toISOString(); v.endReason = 'person'; return { ok: true, value: { ...v } } },
+    record: async (_c, id) => (id === 'r1' ? { id, type: 'contract', fields: { number: s.number } } as never : null),
+    types: async () => [{ definition: { name: 'contract', fields: { number: { label: '番号' }, state: { label: '様子', seenOnSite: { key: 'number', means: { w: 'waiting' } } } } } }] as never,
+    members: async () => Object.entries(NAMES).map(([id, name]) => ({ id, name })),
+    holidays: async () => [],
+  }
+  const deps: ReminderDeskDeps = { http, userId: () => s.me, service: { name: '連絡ツール', offered: async () => s.offered, allow: async () => null }, changed: () => {}, now: () => s.now }
+  return { s, calls, kept, desk: createReminderDesk(deps) }
+}
+async function prepared(w: ReturnType<typeof world>, ask = ASK): Promise<RunReminder> {
+  const r = await w.desk.prepare('c1', ask)
+  assert.ok(r && !('refused' in r), JSON.stringify(r))
+  return r
+}
+/** The offer as a screen reads it: one it cannot draw whole is none. */
+function offerOf(r: RunReminder): ReminderOffer {
+  const card = readReminderCard(r.card())
+  assert.equal(card?.is, 'offer')
+  return (card as { offer: ReminderOffer }).offer
+}
+
+test('everyone the site names stands in the offer from the start; one who only looks gets none; of several, one is proposed', async () => {
+  const o = offerOf(await prepared(world()))
+  assert.deepEqual(o.steps.map(s => [s.name, s.people.map(p => p.name), s.unnamed]), [['1次承認', ['柏木 透'], undefined], ['2次承認', ['森下 葵', '野々村 空'], { to: 0 }]])
+  assert.deepEqual(o.letters.map(l => l.name), ['柏木 透', '森下 葵'])
+  assert.deepEqual(o.skipped, [{ name: '確認', why: 'only_look' }])
+  assert.deepEqual([o.times.length, o.times[0].from, o.on], [5, '2026-12-15T10:00', true])
+})
+
+test('a name that is nobody’s, or two members’, is taken for no colleague; nobody at all goes back to the AI', async () => {
+  const w = world()
+  const ask = (name: string): ReminderAskInput => ({ ...ASK, steps: [ASK.steps[0], { number: null, name: '2次承認', asks: 'all', people: [{ seenAs: name }] }] })
+  assert.equal(offerOf(await prepared(w, ask('知らない 人'))).steps[1].people[0].name, null)
+  assert.equal(offerOf(await prepared(w, ask(NAMES.me))).steps[1].people[0].name, null)
+  assert.deepEqual(await w.desk.prepare('c1', { ...ASK, steps: ask('知らない 人').steps.slice(1) }), { refused: W.nobody })
+})
+
+test('a record that has a number already is of something else: nothing is offered for it', async () => {
+  assert.deepEqual(await world({ number: 'R-1' }).desk.prepare('c1', ASK), { refused: W.hasNumber })
+})
+
+test('a press entrusts only what stands on the screen', async () => {
+  const w = world(), r = await prepared(w), before = offerOf(r)
+  assert.equal(await r.revise(before.hash, { texts: ['{相手}さん、お願いします。'] }), null)
+  assert.equal(await r.press({ hash: before.hash }), W.gone)
+  assert.equal(w.kept.length, 0)
+  assert.equal(await r.press({ hash: offerOf(r).hash }), null)
+  assert.deepEqual(w.kept[0].content?.texts, ['{相手}さん、お願いします。'])
+  assert.equal(r.card()?.is, 'on')
+})
+
+test('a change the server refuses leaves what stood there, and says why', async () => {
+  const r = await prepared(world()), before = offerOf(r)
+  assert.match(await r.revise(before.hash, { times: [{ from: '2026-12-15T22:00', until: '2026-12-15T23:00' }] }) ?? '', /09:00/)
+  assert.equal(offerOf(r).hash, before.hash)
+})
+
+test('an answer lost on the way is asked for under the same press: entrusted once', async () => {
+  const w = world(), r = await prepared(w)
+  w.s.losesAnswer = 1
+  assert.equal(await r.press({ hash: offerOf(r).hash }), null)
+  assert.equal(w.kept.length, 1)
+  assert.equal(new Set(w.calls.filter(c => c.startsWith('entrust'))).size, 1)
+})
+
+test('never known to be entrusted: the request waits, and with the box off nothing of it stays', async () => {
+  const w = world(), r = await prepared(w)
+  w.s.losesAnswer = 2
+  assert.equal(await r.press({ hash: offerOf(r).hash }), W.unsure)
+  assert.equal(await r.press(null), null)
+  assert.deepEqual(w.kept.map(v => v.endReason), ['person'])
+  assert.equal(r.card(), undefined)
+})
+
+test('a request that did not go takes its 催促 back', async () => {
+  const w = world(), r = await prepared(w)
+  await r.press({ hash: offerOf(r).hash })
+  await r.notSent()
+  assert.equal(w.kept[0].endReason, 'person')
+})
+
+test('the number comes from the record’s own field, whenever it is there: an app closed after the press loses nothing', async () => {
+  const w = world(), r = await prepared(w)
+  await r.press({ hash: offerOf(r).hash })
+  assert.equal((await w.desk.list('c1'))?.[0].subject, null)
+  assert.match((await w.desk.onRecord('c1', 'r1'))[0].notes[0], /番号が入ると/)
+  w.s.number = 'R-1042'
+  assert.equal((await w.desk.list('c1'))?.[0].subject, 'R-1042')
+  await w.desk.list('c1')
+  assert.equal(w.calls.filter(c => c.startsWith('subject')).length, 1)
+})
+
+test('stopped, what is left is entrusted again as it stands on the record, at times to come', async () => {
+  const w = world(), r = await prepared(w)
+  await r.press({ hash: offerOf(r).hash })
+  await w.desk.stop('c1', 'e1')
+  w.s.now += 7 * 86_400_000
+  const [on] = await w.desk.onRecord('c1', 'r1')
+  assert.equal(on.ended, '催促を止めました。')
+  assert.equal(on.again?.times[0].from, '2026-12-22T10:00')
+  assert.equal(await w.desk.entrustAgain('c1', 'r1', 'other'), W.gone)
+  assert.equal(await w.desk.reviseAgain('c1', 'r1', on.again!.hash, { waitHours: 24 }), null)
+  const [now] = await w.desk.onRecord('c1', 'r1')
+  assert.equal(now.again?.waitHours, 24)
+  assert.equal(await w.desk.entrustAgain('c1', 'r1', now.again!.hash), null)
+  assert.equal(w.kept.length, 2)
+})
+
+test('not allowed yet asks for that alone; stopped by the company, or no service: no row', async () => {
+  const w = world()
+  w.s.refuse = { ok: false, code: 'REMINDER_CANNOT_HEAR', say: 'x' }
+  const r = await prepared(w)
+  assert.deepEqual(r.card(), { is: 'permit', via: '連絡ツール', needs: 'hear' })
+  w.s.refuse = null
+  w.s.now += 10_000
+  r.card()
+  await new Promise(done => setImmediate(done))
+  assert.equal(r.card()?.is, 'offer')
+  w.s.refuse = { ok: false, code: 'REMINDER_HEARING_OFF', say: 'x' }
+  assert.equal(await w.desk.prepare('c1', ASK), null)
+  w.s.refuse = null
+  w.s.offered = false
+  assert.equal(await w.desk.prepare('c1', ASK), null)
+})
+
+test('another person at this PC presses nothing of the one before', async () => {
+  const w = world(), r = await prepared(w), { hash } = offerOf(r)
+  w.s.me = 'a'
+  assert.equal(r.card(), undefined)
+  assert.equal(await r.press({ hash }), W.gone)
+  assert.equal(w.kept.length, 0)
+})
+
+test('a press from a screen is read whole or refused', () => {
+  assert.deepEqual(readReminderCardAct({ do: 'revise', hash: 'h', change: { step: 0, person: 1, member: 'a', extra: 1 } }), { do: 'revise', hash: 'h', change: { step: 0, person: 1, member: 'a' } })
+  for (const bad of [{ do: 'revise', hash: 'h', change: {} }, { do: 'revise', hash: 'h', change: { step: -1, to: 0 } }, { do: 'entrust' }, { do: 'stop' }, { do: 'send', hash: 'h' }, { do: 'permit', needs: 'mail' }, null]) assert.equal(readReminderCardAct(bad), null, JSON.stringify(bad))
+})

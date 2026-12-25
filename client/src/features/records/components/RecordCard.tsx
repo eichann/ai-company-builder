@@ -453,7 +453,7 @@ function CardBody({ companyId, card, rootPath, incoming, renderMeeting, onReload
       {detail?.kind !== 'meeting' && field}
       {body}
       {card.sites && !card.featureOff && <SiteStates companyId={companyId} recordId={record.id} rows={card.sites} onKept={onReload} />}
-      {card.reminders && !card.featureOff && <RecordReminders companyId={companyId} recordId={record.id} />}
+      {card.reminders && !card.featureOff && <RecordReminders key={record.id} companyId={companyId} recordId={record.id} />}
       {source}
       {sections}
     </RecordPage>

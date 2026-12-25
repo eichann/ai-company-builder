@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { ReminderCardAct, ReminderOnRecord } from '../../../../shared/reminder-views'
 import { useInterval } from '../../../shared/hooks/useInterval'
 import { ReminderPanel } from '../../../shared/ui/reminders/ReminderPanel'
@@ -7,19 +7,16 @@ import { actOnRecordReminder, getRecordReminders, type RecordReminderCalls } fro
 /** Whose turn it is moves without anything on this screen: read again this often while it is up. */
 const AGAIN_MS = 60_000
 
-/** 「任せた催促」 of a record, for the member who entrusted them alone; nothing where there are none. */
+/** 「任せた催促」 of a record, for the member who entrusted them alone; nothing where there are none. Key it by the record. */
 export function RecordReminders({ companyId, recordId, calls }: { companyId: string; recordId: string; calls?: RecordReminderCalls }) {
   const [list, setList] = useState<ReminderOnRecord[]>([])
-  const [rev, setRev] = useState(0)
-  useEffect(() => {
-    let current = true
-    getRecordReminders(companyId, recordId, calls).then(r => { if (current) setList(r) }).catch(() => {})
-    return () => { current = false }
-  }, [companyId, recordId, calls, rev])
-  useInterval(() => setRev(n => n + 1), AGAIN_MS)
+  const [begun, setBegun] = useState(false)
+  const load = () => { setBegun(true); void getRecordReminders(companyId, recordId, calls).then(setList).catch(() => {}) }
+  // At once the first time, then each minute.
+  useInterval(load, begun ? AGAIN_MS : 0)
   const act = async (a: ReminderCardAct) => {
     const why = await actOnRecordReminder(companyId, recordId, a, calls)
-    if (why === null) setRev(n => n + 1)
+    if (why === null) load()
     return why
   }
   const ports = {
