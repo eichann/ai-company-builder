@@ -277,6 +277,7 @@ export interface ApprovalGlance {
   operation: string
   hash: string
   viewerMayApprove: boolean
+  approver: string | null
   outcome: { by: string; resultOperationId: string | null } | null
 }
 
@@ -1381,7 +1382,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       const { last } = requestOrigin(handle, a.row.id)
       return {
         id: a.row.id, state: a.state, pluginId: plugin.pluginId, operation: plugin.operation, hash: any.hash,
-        viewerMayApprove: pending && qualifies(member, a),
+        viewerMayApprove: pending && qualifies(member, a), approver: str(a.fields.assignee),
         outcome: pending || !last || last.version === 1 ? null : { by: last.actorId, resultOperationId: plugin.op },
       }
     },

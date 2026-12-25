@@ -55,7 +55,7 @@ export interface PressRuns {
 }
 
 /** What a set reads of a request: what its press is decided by (a card's `ApprovalView` has it, and so has `glance`). */
-export type PressRequest = Pick<ApprovalView, 'id' | 'state' | 'pluginId' | 'operation' | 'hash' | 'viewerMayApprove'> &
+export type PressRequest = Pick<ApprovalView, 'id' | 'state' | 'pluginId' | 'operation' | 'hash' | 'viewerMayApprove' | 'approver'> &
   { outcome: { by: string; resultOperationId?: string | null } | null }
 
 /** What the press needs of the approvals (services/approvals.ts). */
@@ -65,6 +65,9 @@ export interface PressApprovals {
   glance(member: Member, id: string): PressRequest | null
   approve(member: Member, id: string, body: unknown, route?: { showsOkReasons?: boolean }): Promise<Outcome<{ approval: ApprovalView; operation?: PluginOperationRecordView }>>
 }
+
+/** What is to be settled before a message: the record with its set, and — when it only waits for others — who (the first of them named; null: a role, no one person). */
+export interface OpenBefore { recordId: string; approver?: string | null }
 
 /** What the press needs of the outgoing mail (services/mail/outbound-mail.ts). */
 export interface PressMail {
@@ -690,7 +693,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
      * nothing here: the set never sends what rests on it, so the message's own card is the person's way on. The set's own
      * press comes through here too, with what is before the message recorded as gone.
      */
-    async openBefore(member: Member, messageId: string): Promise<{ recordId: string } | null> {
+    async openBefore(member: Member, messageId: string): Promise<OpenBefore | null> {
       const r = deps.companyData.forCompany(member.companyId).aiRuns
       const about = r.runsThatMade('outbound', messageId).map(id => r.byId(id))
         .flatMap(run => (run?.userId === member.userId && run.subject.kind === 'record' ? [run.subject.id] : []))
@@ -703,7 +706,11 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         const at = filled.findIndex(f => f.draft?.id === messageId)
         if (at < 0) continue
         const views = slotViews(member, filled)
-        if (restsOnOf(filled.map(f => f.slot), at).some(j => views[j].state === 'ready' || views[j].state === 'waiting')) return { recordId }
+        const open = restsOnOf(filled.map(f => f.slot), at).filter(j => views[j].state === 'ready' || views[j].state === 'waiting')
+        if (open.length === 0) continue
+        // Nothing left for the member to settle, only others' OK: whose, as the request's own card tells them (`glance`).
+        const others = open.every(j => views[j].state === 'waiting')
+        return { recordId, ...(others ? { approver: open.map(j => filled[j].approval?.approver).find(x => !!x) ?? null } : {}) }
       }
       return null
     },

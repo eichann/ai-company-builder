@@ -3,7 +3,7 @@
 import { memo, useCallback, useImperativeHandle, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { CheckCircle, EnvelopeSimple, FilePdf, LinkSimple, Robot, Warning } from '@phosphor-icons/react'
 import {
-  DOCUMENT_CHANGED, SEND_RESULT_LOST, SEND_RESULT_LOST_TEXT, UNFILLED_LEFT, MAIL_STATE_LABELS, MAIL_WORDS, awaitDayLabel, awaitReplyDefault, localDay, fileSizeLabel, recipientLine, replyNeedsConfirm, settledInSlackSettings, type MailDraftCard as Card, type OutboundMailResult,
+  DOCUMENT_CHANGED, SEND_RESULT_LOST, SEND_RESULT_LOST_TEXT, SEND_SETTLES_MS, UNFILLED_LEFT, MAIL_STATE_LABELS, MAIL_WORDS, awaitDayLabel, awaitReplyDefault, localDay, fileSizeLabel, recipientLine, replyNeedsConfirm, settledInSlackSettings, type MailDraftCard as Card, type OutboundMailResult,
 } from '../../../../shared/outbound-mail'
 import { linksIn, RESEND_REASON_MAX } from '../../../../../shared/core/mail'
 import { bodyGoneText, earlierShown, outboundWords, sendNamesWhomShown, unknownText, whomShown, type EarlierToSame } from '../../../../../shared/core/outbound-words'
@@ -285,6 +285,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const [askedFor, setAskedFor] = useState<string | null>(null)
   // A send whose answer never came: nothing is sent from here until the draft was read again (`readAfterLost`).
   const [lost, setLost] = useState(false)
+  const lostAt = useRef(0)
   const root = useRef<HTMLDivElement | null>(null)
   // Following the draft (`look`): whether the card is on screen, one reading at a time, and whether one is owed.
   const following = useRef({ inView: false, busy: false, looking: false, owed: false, opened: false, again: () => {} })
@@ -360,12 +361,15 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       setNotice(fresh.state === 'sent' ? { tone: 'ok', text: outboundWords(fresh).sent } : null)
       if (fresh.state === 'sent') onDone?.('sent')
     } else if (asked) {
-      const settled = fresh !== null && !fresh.sending
+      // No record yet is no answer while the send may still be on its way there (the server says `sending` once it has it).
+      const soon = fresh !== null && !fresh.sending && Date.now() - lostAt.current < SEND_SETTLES_MS
+      const settled = fresh !== null && !fresh.sending && !soon
       if (settled) setLost(false)
-      setNotice(settled ? { tone: 'info', text: MAIL_WORDS.lostNotSent } : { tone: 'warn', text: MAIL_WORDS.lostStill })
+      setNotice(settled ? { tone: 'info', text: MAIL_WORDS.lostNotSent } : { tone: 'warn', text: soon ? MAIL_WORDS.lostTooSoon : MAIL_WORDS.lostStill })
     }
   }
   const answerLost = async () => {
+    lostAt.current = Date.now()
     setLost(true)
     setStep('view')
     await readAfterLost(false)
@@ -734,7 +738,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
         {needsSlack && draft.state === 'draft' && <OpenSlackSettings />}
         {held !== null && step !== 'edit' && <>
           <p role="status" data-send-held={held} className={`w-full rounded-control border px-2 py-1.5 text-small ${STATE_BOX.warn}`}>
-            {held === 'lost' ? SEND_RESULT_LOST_TEXT : held === 'sending' ? MAIL_WORDS.sendingNow : MAIL_WORDS.setFirst}
+            {held === 'lost' ? SEND_RESULT_LOST_TEXT : held === 'sending' ? MAIL_WORDS.sendingNow : draft.first!.waitsFor !== undefined ? MAIL_WORDS.setWaits(draft.first!.waitsFor) : MAIL_WORDS.setFirst}
           </p>
           {held === 'first' ? <OpenSetButton recordId={draft.first!.recordId} />
             : <button type="button" className={PRIMARY} disabled={busy} onClick={() => void readAgain()}>{MAIL_WORDS.readAgain}</button>}

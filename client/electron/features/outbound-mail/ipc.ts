@@ -68,10 +68,12 @@ const OPENED_FILE_TTL_MS = 24 * 60 * 60 * 1000
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
 const REF = /^r[0-9a-f]{24}$/
 /** The connection was never made, so nothing reached the server: the only failures of a send that surely sent nothing. */
-const NEVER_REACHED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH'])
+const NAME_NOT_FOUND = new Set(['ENOTFOUND', 'EAI_AGAIN'])
+const NOT_CONNECTED = new Set(['ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH'])
 const neverReached = (e: unknown): boolean => {
-  const code = (e as { cause?: { code?: unknown } } | null)?.cause?.code
-  return typeof code === 'string' && NEVER_REACHED.has(code)
+  const cause = (e as { cause?: { code?: unknown; syscall?: unknown } } | null)?.cause
+  // The same codes come from a connection already made (a route lost while the answer was awaited): only the connecting's own.
+  return typeof cause?.code === 'string' && (NAME_NOT_FOUND.has(cause.code) || (NOT_CONNECTED.has(cause.code) && cause.syscall === 'connect'))
 }
 /** The one call that sends. */
 const SEND_ROUTE = '/send'

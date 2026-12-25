@@ -397,20 +397,22 @@ test('the send names whom the card showed (one address, last argument); anything
 })
 
 test('a send whose answer never came is told as not known; one that surely never left, and every other call, as before', async () => {
-  const cut = (code?: string) => Object.assign(new TypeError('fetch failed'), code ? { cause: { code } } : {})
+  const cut = (code?: string, syscall?: string) => Object.assign(new TypeError('fetch failed'), code ? { cause: { code, syscall } } : {})
   let answer: () => Response = () => { throw cut() }
   const api = createOutboundMailApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], fetch: (async () => answer()) as unknown as typeof globalThis.fetch, log: { warn: () => {} } })
   const code = async (r: Promise<{ success: boolean; code?: string | null }>) => { const a = await r; return a.success ? 'ok' : a.code }
   const send = () => code(api.send('co', MAIL, HASH, null))
   for (const lost of [
-    () => { throw cut() }, () => { throw cut('ECONNRESET') }, () => { throw new DOMException('timed out', 'TimeoutError') },
+    () => { throw cut() }, () => { throw cut('ECONNRESET', 'read') }, () => { throw cut('EHOSTUNREACH', 'read') }, () => { throw new DOMException('timed out', 'TimeoutError') },
     () => new Response('<html>', { status: 502 }), () => new Response('{"data":', { status: 200 }),
   ]) { answer = lost; assert.equal(await send(), 'SEND_RESULT_LOST', String(lost)) }
   // Refused by the server in its own words, or never connected: known not to have gone.
   answer = () => new Response(JSON.stringify({ error: '内容が変わりました。', code: 'CONTENT_CHANGED' }), { status: 409 })
   assert.equal(await send(), 'CONTENT_CHANGED')
-  answer = () => { throw cut('ECONNREFUSED') }
-  assert.equal(await send(), null)
+  for (const never of [cut('ECONNREFUSED', 'connect'), cut('EHOSTUNREACH', 'connect'), cut('ENOTFOUND', 'getaddrinfo')]) {
+    answer = () => { throw never }
+    assert.equal(await send(), null)
+  }
   // Nothing but a send says so.
   answer = () => { throw cut() }
   assert.equal(await code(api.discard('co', MAIL)), null)

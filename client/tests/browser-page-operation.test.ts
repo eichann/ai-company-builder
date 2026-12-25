@@ -17,7 +17,7 @@ import type { PreviewOperator } from '../electron/features/browser/preview'
 import { wireBrowserWork } from '../electron/features/browser/work'
 import { readBrowserPageSnapshot, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserWorkHooks } from '../shared/browser-browse'
 import type { BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
-import { WORK_NOT_PRESSED_WHILE_SENDING, workWordsForAi, type HeldPageWrite, type WorkStopReason } from '../shared/browser-frame-writes'
+import { BROWSER_WORK_WORDS as WORK_WORDS, WORK_NOT_PRESSED_WHILE_SENDING, workWordsForAi, type HeldPageWrite, type WorkStopReason } from '../shared/browser-frame-writes'
 
 const COMPANY = '11111111-2222-4333-8444-555555555555'
 const HOST = 'shop.example'
@@ -33,6 +33,8 @@ interface World {
   unreadableFrom?: number
   uncleanFrom?: number
   signInFrom?: number
+  /** The operator is shown a window the site opened. */
+  siteWindow?: true
   /** The asks (from 1) that get no answer (`true`: every one). */
   operatorFails?: true | number[]
   aim?: (a: BrowserBrowseAction) => BrowserAim
@@ -88,6 +90,7 @@ function world(o: World) {
     async act(a, signal) { actSignals.push(signal); call(`act ${a.do}`); return o.act?.(a) ?? { outcome: 'ok' } },
     ...(o.attach ? { async attach() { call('attach'); return o.attach!() } } : {}),
     pageClean: () => o.uncleanFrom === undefined || ++cleanAsked < o.uncleanFrom,
+    ...(o.siteWindow ? { inSiteWindow: () => true } : {}),
     closed: () => false,
   }
   const ok = (value: unknown): BrowserLinesAnswer => ({ kind: 'ok', value })
@@ -272,6 +275,15 @@ test('a sign-in page ends the run before its screen is taken: the trail says it 
   await w.run()
   assert.deepEqual(w.calls, [...LOOK, 'act wait', 'continue', 'look'])
   assert.deepEqual([w.trail()?.end?.kind, w.trail()?.end?.reason ?? null, w.logged[0].reason], ['stop', null, 'need-login'])
+})
+
+test('a login asked for in a window the site opened ends the run for good: no login card to come back from, and the words say what the person can do', async () => {
+  for (const o of [{ answers: [], signInFrom: 1 }, { answers: ['{"do":"stop","why":"need-login","unread":[]}'] }]) {
+    const w = world({ ...o, siteWindow: true })
+    const words = await w.run()
+    assert.ok(words.startsWith(WORK_WORDS.stoppedBy['site-window-login']), words)
+    assert.deepEqual([w.logged[0].outcome, w.logged[0].reason, w.card().next ?? null], ['stopped', 'blocked', null])
+  }
 })
 
 test('a stop that asks the person shows them the screen it was given on', async () => {

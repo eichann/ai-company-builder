@@ -108,8 +108,12 @@ export interface OutboundMailView {
    * Its author's draft in a set (prepared-press.ts) with something to be looked at before it: the record whose card has them
    * all. The server refuses its send meanwhile (`SET_FIRST`). Absent: nothing before it, or an older server.
    */
-  first?: { recordId: string }
-  /** Its author's draft with a send under way now: never pressable until that send is settled. Absent: none, or an older server. */
+  first?: {
+    recordId: string
+    /** Only someone else's OK is left: their name (the first of several), or null when no one person is asked. Absent: something of the member's own. */
+    waitsFor?: string | null
+  }
+  /** Its author's draft with a send under way now (being checked, or sending): never pressable until that send is settled. Absent: none, or an older server. */
   sending?: true
   /**
    * Who wrote its words as they are now — subject, body, recipients: the author of the latest version that changed them (a
