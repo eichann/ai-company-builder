@@ -646,8 +646,9 @@ export function createPluginStepService(deps: PluginStepDeps) {
     /**
      * Whether an AI's call is of a run nobody asked for: not a consultation, not a person's 「直す」 of a set, and not a step's
      * run whose work the member's own press brought to it (`pressedBy`: a button of the plugin's screen, a まとまり they chose).
+     * `opened`: of a step that begins by itself (`opens_on`) — nobody has said yet that its meeting is this business at all.
      */
-    nobodyAsked(member: Member, actor: Pick<ActorInput, 'kind' | 'runId' | 'conversationId'>): boolean {
+    nobodyAsked(member: Member, actor: Pick<ActorInput, 'kind' | 'runId' | 'conversationId'>): false | 'opened' | 'continued' {
       if (actor.kind !== 'ai') return false
       const handle = companyData.forCompany(member.companyId)
       const runId = actor.runId ?? runClaimedIn(handle, member.userId, actor.conversationId, clock.nowMs())
@@ -655,8 +656,10 @@ export function createPluginStepService(deps: PluginStepDeps) {
       const run = handle.aiRuns.byId(runId)
       if (run?.revises) return false
       const bound = run?.subject.kind === 'record' ? parsePluginRunStep(run.step) : null
-      if (!run || !bound || installedStep(member.companyId, bound.pluginId, bound.step)?.step.start !== 'ai_turn') return true
-      return !pressedBy(member, handle.records.arrivals([run.subject.id])[0], uiAppIn(member.companyId))
+      const step = bound ? installedStep(member.companyId, bound.pluginId, bound.step)?.step : undefined
+      if (!run || step?.start !== 'ai_turn') return 'continued'
+      if (pressedBy(member, handle.records.arrivals([run.subject.id])[0], uiAppIn(member.companyId))) return false
+      return step.opensOn ? 'opened' : 'continued'
     },
 
     /** The pin a claim of `<pluginId>__<step>` runs with (pinned now when it is the work's first run). */

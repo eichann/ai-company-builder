@@ -104,6 +104,10 @@ const SETTLED_STATES: readonly ApprovalState[] = ['approved', 'failed', 'sent_ba
 const SOURCE_SETTLED = {
   error: '同じ会議からの案は、もう決まっています。自動では出し直しません。何も作っていません。出し直すのは、本人に頼まれた時だけです。別の話なら、その題を結果に書いて本人に知らせてください', code: 'SOURCE_SETTLED',
 } as const
+/** A step that began by itself, whose request someone else would have to approve: never shown to them before its person has seen it. */
+const NOT_THEIRS_TO_CONFIRM = {
+  error: 'この案を確かめて決めるのが本人ではないため、自動では頼みません。何も作っていません。案の中身を結果に書いて、本人に知らせてください', code: 'NOT_THEIRS_TO_CONFIRM',
+} as const
 /** Rows per page of the lookup by a Skill's destination (read to the end). */
 const DESTINATION_PAGE = 200
 
@@ -300,7 +304,7 @@ export function createApprovalService(deps: ApprovalDeps) {
   /** Bound once by composition (`useMeetings`); without it neither 「同じ」 nor an approved create links the meeting. */
   let meetings: MeetingJoinPort | null = null
   /** Bound once by composition (`useNobodyAsked`, plugin-steps.ts `nobodyAsked`); without it, a call in a run is one nobody asked for. */
-  let nobodyAsked: (member: Member, actor: ActorInput) => boolean = (_m, actor) => actor.kind === 'ai' && !!actor.runId
+  let nobodyAsked: (member: Member, actor: ActorInput) => false | 'opened' | 'continued' = (_m, actor) => (actor.kind === 'ai' && !!actor.runId ? 'opened' : false)
   const locks = new Map<string, Promise<unknown>>()
 
   /** One approve / send back / withdraw of a request at a time inside this server. */
@@ -979,12 +983,21 @@ export function createApprovalService(deps: ApprovalDeps) {
         if (r.settled && nobodyAsked(member, actor) && r.settled()) {
           failure = refuse('conflict', SOURCE_SETTLED.error, { code: SOURCE_SETTLED.code }); throw new Error('settled')
         }
+        // Asking shows the department what a meeting's people said, which is the asker's to decide: what nobody asked for is
+        // its person's alone until they press it (`shownWhenPressed`), and what they may not press is not filed for others.
+        const unasked = nobodyAsked(member, actor)
+        if (unasked === 'opened' && approver !== member.userId) {
+          failure = refuse('conflict', NOT_THEIRS_TO_CONFIRM.error, { code: NOT_THEIRS_TO_CONFIRM.code }); throw new Error('not-theirs')
+        }
+        // 「直す」 of one they alone saw: the corrected one is not pressed yet either.
+        const correctsOwn = replaced.length > 0 && handle.records.byIds(replaced.map(x => x.id)).some(x => x.personalOwner === member.userId)
+        const alone = (unasked !== false || correctsOwn) && approver === member.userId
         // The core types are stored by every index run; a company whose map was never indexed gets them here.
         ensureCoreTypes(handle.records, deps.clock.now())
         const fixedNow = fixed.fix(member.companyId, 'approval', id, r.canonical)
         if (!fixedNow) throw new Error('fixed-content-exists')
         const made = writer.create(member.companyId, {
-          type: TYPE, id, title: r.title, folder: r.place.folder || null,
+          type: TYPE, id, title: r.title, ...(alone ? { personalOwner: member.userId } : { folder: r.place.folder || null }),
           // Read again in this transaction (the plugin was awaited since): the audience as it is now.
           audience: r.audienceNow(),
           fields: {
@@ -1040,7 +1053,7 @@ export function createApprovalService(deps: ApprovalDeps) {
     /** Bound once by composition: a meeting's まとまり, as a member may choose it (minutes.ts). */
     useMeetings(p: MeetingJoinPort): void { meetings = p },
     /** Bound once by composition: whether an AI's call is of a run nobody asked for (plugin-steps.ts). */
-    useNobodyAsked(f: (member: Member, actor: ActorInput) => boolean): void { nobodyAsked = f },
+    useNobodyAsked(f: typeof nobodyAsked): void { nobodyAsked = f },
 
     /**
      * A plugin operation through the person's or AI's route: run it; when its
@@ -1577,7 +1590,7 @@ export function createApprovalService(deps: ApprovalDeps) {
           if (!next.ok) return { ok: false as const, reason: 'stale' as const }
           return writer.transition(member.companyId, {
             recordId: a.row.id, action, expectedVersion: a.version, to: next.to,
-            fields: { next_actor: null, ...fields }, actor, note, ...(decision ? { decisionReason: note } : {}), notify: [a.requestedBy],
+            fields: { next_actor: null, ...fields }, actor, note, showIn: shownWhenPressed(handle, payload, pluginNow), ...(decision ? { decisionReason: note } : {}), notify: [a.requestedBy],
           })
         }
         // The card after the send: built for the approver as they are now (the role read again), never the role of before.
@@ -1621,7 +1634,7 @@ export function createApprovalService(deps: ApprovalDeps) {
           const t = settle('approve', { result_operation_id: operation.id }, reason, true)
           if (!t.ok) logError('approvals', 'Marking an approval approved failed', undefined, { company: logId(member.companyId), reason: logCode(t.reason) })
           else {
-            await recordDecision(member, a, reason)
+            await recordDecision(member, load(member, a.row.id) ?? a, reason)
             // The record is made and stays approved whatever becomes of this: the card then says the meeting is not linked.
             const made = operation.recordId ? handle.records.byIds([operation.recordId]).find(r => r.removedAt === null) : undefined
             const asNow = memberAsNow(member.companyId, member.userId)
@@ -1834,6 +1847,13 @@ export function createApprovalService(deps: ApprovalDeps) {
     await recordDecision(member, a, reason)
     const v = await view(member, load(member, a.row.id) ?? a)
     return v ? ok({ approval: v }) : notFound()
+  }
+
+  /** Where a request its person alone saw stands once they pressed it: where it would have been, asked by a person (`request`'s place). */
+  function shownWhenPressed(handle: CompanyData, payload: PluginApprovalPayload, plugin: ActivePlugin | null): { folder: string | null } | undefined {
+    if (payload.record === null) return plugin ? { folder: plugin.mapping.objects[payload.object]?.visibleToFolder ?? null } : undefined
+    const row = handle.records.byIds([payload.record.id])[0]
+    return row ? { folder: (row.path ?? row.folder) || null } : undefined
   }
 
   async function recordDecision(approver: Member, a: Loaded, reason: string): Promise<void> {

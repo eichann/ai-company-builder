@@ -558,7 +558,7 @@ describe('a meeting read moves its まとまり to the business plugin\'s step (
     expect(turn).toBeDefined()
     // The AI read it by itself: nobody pressed, and the run is one nobody asked for.
     expect(turn.pressed).toBeUndefined()
-    expect(nobodyAskedOn(deal)).toBe(true)
+    expect(nobodyAskedOn(deal)).toBe('continued')
     setState(deal, 'talking')
   })
 
@@ -627,7 +627,7 @@ describe('a meeting read moves its まとまり to the business plugin\'s step (
     expect((services.pluginSteps.turns(member).value.turns as Json[]).find(t => t.recordId === deal && t.step === 'reflect_meeting')).toMatchObject({ pressed: true })
     // Its run is one they asked for — theirs, not another member's.
     expect(nobodyAskedOn(deal)).toBe(false)
-    expect(nobodyAskedOn(deal, owner)).toBe(true)
+    expect(nobodyAskedOn(deal, owner)).toBe('continued')
     setState(deal, 'talking')
     // Chosen again (a まとまり was there): only the link changes, nothing moves a second time.
     expect(await services.minutes.linkBundle(member, { kind: 'human', source: null }, m, { bundleId: deal })).toMatchObject({ ok: true })
@@ -842,6 +842,88 @@ describe('a create from a meeting that was settled: a run nobody asked for never
       expect(await ask(m, `相談から（${how}）`, null, 'conv-ps-talk')).toMatchObject(NEW)
     })
   }
+
+  describe('until its person presses it, a request nobody asked for is seen by them alone', () => {
+    const colleague = { companyId: CO, userId: 'ps-colleague', role: 'member' }
+    const manager = { companyId: CO, userId: 'ps-manager', role: 'member' }
+    const admin = { companyId: CO, userId: 'ps-admin', role: 'admin' }
+    beforeAll(() => {
+      for (const m of [colleague, manager, admin]) db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${m.userId}`, m.userId, CO, m.role, ts(), ts())
+      for (const m of [member, colleague, manager]) db.prepare('INSERT OR IGNORE INTO department_members (department_id, user_id, company_id, created_at) VALUES (?, ?, ?, ?)').run('ps-d-sales', m.userId, CO, ts())
+      db.prepare('INSERT INTO department_managers (department_id, user_id, company_id, created_at) VALUES (?, ?, ?, ?)').run('ps-d-sales', manager.userId, CO, ts())
+    })
+    /** The roads on which `who` meets the request `id` (its title is 「取引を作る」-like, the same for all): the screens, the lists and their counts, the search, the notices, the AI's tools and what a file is written from (the last two ask the records' service). */
+    async function met(who: Json, id: string): Promise<string[]> {
+      const { records, recordFind, approvals, decideList, notifications } = services
+      const has = (x: unknown) => JSON.stringify(x).includes(id)
+      const on: Record<string, boolean> = {
+        card: (await approvals.get(who, id)).ok, glance: !!approvals.glance(who, id),
+        'to me': has(await approvals.list(who, { scope: 'to-me', state: 'any', all: true })),
+        detail: records.detailNow(who, id).ok, item: (await records.get(who, id)).ok,
+        query: has(records.query(who, { type: 'approval', limit: 200 })), 'query all': has(records.queryAll(who, { type: 'approval' })),
+        search: has(recordFind.find(who, { text: 'を作る', today: '2026-12-25' })),
+        decide: has(decideList.list(who)), 'my turn': has(records.myTurn(who)), notices: has(notifications.list(who)),
+      }
+      return Object.keys(on).filter(k => on[k])
+    }
+    const OTHERS = [['a colleague of the department', colleague], ['the department’s manager', manager], ['the company’s admin', admin]] as const
+
+    it('not on one road, by a colleague, the department’s manager or an admin — whom the same request asked by the person reaches', async () => {
+      const asked = await ask(meetingOf(), '本人が頼んだ案', null, 'conv-ps-talk')
+      const alone = await ask(meetingOf(), '自動で出た案', running())
+      expect([asked, alone], JSON.stringify(alone)).toMatchObject([NEW, NEW])
+      for (const [who, m] of OTHERS) {
+        const before = await met(m, asked.value.approval.id)
+        expect(before, who).toEqual(expect.arrayContaining(['card', 'glance', 'detail', 'item', 'query', 'query all']))
+        expect(await met(m, alone.value.approval.id), who).toEqual([])
+      }
+      // The admin's lists count one, not two.
+      const total = async (m: Json) => (await services.approvals.list(m, { scope: 'to-me', state: 'pending', all: true })).value.total
+      const both = await total(admin)
+      expect(await met(member, alone.value.approval.id)).toEqual(expect.arrayContaining(['card', 'to me', 'detail', 'query', 'decide']))
+      // Nobody else decides it, by its id either.
+      const id = alone.value.approval.id, hash = alone.value.approval.hash
+      for (const [, m] of OTHERS) for (const call of ['approve', 'sendBack', 'withdraw']) expect(await services.approvals[call](m, id, { hash, reason: '確かめました' })).toMatchObject({ ok: false, kind: 'not-found' })
+      // Corrected before the press (「直す」 is the person's): still theirs alone.
+      const m2 = meetingOf(), first = running()
+      const old = await ask(m2, '直す前の案', first)
+      // What the run made, as its route writes it down (what 「直す」 corrects).
+      companyData.forCompany(CO).aiRuns.insertOperation({ runId: first, key: 'k1', kind: 'approval', fingerprint: 'f', generation: 1, state: 'done', refKind: 'approval', refId: old.value.approval.id, status: 200, reconciledBy: null, createdAt: ts(), updatedAt: ts() })
+      const fixed = await ask(m2, '直した案', running(first))
+      expect(fixed, JSON.stringify(fixed)).toMatchObject(NEW)
+      expect(fixed.value.approval.id).not.toBe(old.value.approval.id)
+      for (const [who, m] of OTHERS) expect(await met(m, fixed.value.approval.id), who).toEqual([])
+      expect(await total(admin)).toBe(both)
+      // Not pressed but sent back or withdrawn: nobody hears of it.
+      await services.approvals.sendBack(member, fixed.value.approval.id, { hash: fixed.value.approval.hash, reason: '仕事の話ではない' })
+      await withdraw(asked)
+      for (const [who, m] of OTHERS) expect(await met(m, fixed.value.approval.id), who).toEqual([])
+
+      // Pressed: seen by whom a request the person asked is.
+      const pressedAsked = await ask(meetingOf(), '本人が頼んで押す案', null, 'conv-ps-talk')
+      for (const a of [pressedAsked.value.approval, alone.value.approval]) await services.approvals.approve(member, a.id, { hash: a.hash, reason: '確かめました' })
+      const { folder, personalOwner } = companyData.forCompany(CO).records.byIds([id])[0]
+      expect({ folder, personalOwner }).toEqual({ folder: '営業部', personalOwner: null })
+      for (const [who, m] of OTHERS) expect(await met(m, id), who).toEqual(await met(m, pressedAsked.value.approval.id))
+      expect(await met(colleague, id)).toContain('card')
+    })
+
+    it('one that someone else would have to approve: not filed for a step that began by itself; as before for one that goes on', async () => {
+      const save = async (text: string) => { const r = await services.plugins.saveMapping(owner, 'sample-sales', { text, acknowledgeAuto: ['next_step'] }); expect(r.ok, JSON.stringify(r)).toBe(true) }
+      await save(`${MAPPING}approval_by:\n  create_deal: dept_manager\n`)
+      try {
+        const m = meetingOf()
+        const spy = vi.spyOn(services.pluginSteps, 'nobodyAsked').mockReturnValue('opened')
+        const began = await ask(m, 'ほかの人が確かめる案', running())
+        spy.mockRestore()
+        expect(began).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'NOT_THEIRS_TO_CONFIRM' } })
+        const goesOn = await ask(m, 'ほかの人が確かめる案', running())
+        expect(goesOn, JSON.stringify(goesOn)).toMatchObject({ ok: true, value: { existing: false, approval: { approver: manager.userId } } })
+        expect(await met(manager, goesOn.value.approval.id)).toEqual(expect.arrayContaining(['card', 'to me', 'decide']))
+        await withdraw(goesOn)
+      } finally { await save(MAPPING) }
+    })
+  })
 
   it('still waiting: asked again it is the one that waits, as before; 「直す」 of a set asks again', async () => {
     const m = meetingOf()

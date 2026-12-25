@@ -219,6 +219,9 @@ describe('a まとまり chosen after the step was opened: only one of the two g
     expect(run.ok, JSON.stringify(run)).toBe(true)
     const step = async () => services.pluginSteps.stepOfRun(CO, handle.aiRuns.byId(run.value.run.id))
     expect(await step()).toMatchObject({ tools: ['records', 'approvals'], creates: ['task'] })
+    // What it asks is asked by nobody yet (approvals.ts: its person's alone until they press it) — by its token or its conversation; a consultation's is theirs.
+    for (const runId of [run.value.run.id, null]) expect(services.pluginSteps.nobodyAsked(member, ai(member, runId))).toBe('opened')
+    expect(services.pluginSteps.nobodyAsked(member, { kind: 'ai', conversationId: 'conv-oo-talk' })).toBe(false)
     link(id)
     expect(await step()).toMatchObject({ tools: ['records'], creates: [], actions: ['applicant_look.finish'] })
   })
