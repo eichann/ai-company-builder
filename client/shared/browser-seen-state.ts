@@ -34,8 +34,8 @@ export interface SeenRead {
   layout: string[]
 }
 export type Seen =
-  /** `number`: the thing's number as it stands on the page (the page's own, found there letter for letter). */
-  | { kind: 'seen'; value: string; number: string; line: string; read: SeenRead }
+  /** `at`: the line's place in the page's words (`BrowserPageWords.lines`), to show it. `number`: the thing's number as it stands on the page (the page's own, found there letter for letter). */
+  | { kind: 'seen'; value: string; number: string; line: string; at: number; read: SeenRead }
   | { kind: 'unsure'; why: SeenUnsure; line: string | null }
 
 type Declared = Pick<SeenOnSite, 'words' | 'stateHeading' | 'keyHeading'>
@@ -116,7 +116,7 @@ export function readSeen(answer: string, seen: Declared, page: PointPage, key: s
     const [value] = values
     if (value === undefined) return unsure('not-its-own')
     if (values.includes(null)) return unsure('other-words')
-    return new Set(values).size === 1 ? { kind: 'seen', value: value!, number: k, line: line!, read } : unsure('several')
+    return new Set(values).size === 1 ? { kind: 'seen', value: value!, number: k, line: line!, at: at.line.at, read } : unsure('several')
   }
 
   // A table's headings: a row with the state's heading and no state or date on it.

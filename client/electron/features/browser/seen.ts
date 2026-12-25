@@ -34,6 +34,8 @@ export interface PageLook {
   target: string
   item: PointItem
   read: (answer: string, page: PointPage) => Seen | null
+  /** Somebody is there to look: a picture of the place comes with it. */
+  picture: boolean
   signal?: AbortSignal
 }
 /** `picture`: the page with the place marked (a data address), for the person's press alone; never kept. */
@@ -176,7 +178,7 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       if (asksAgain && !person) return { kind: 'unsure', why: 'not-confirmed', line: null }
 
       const looked = await deps.look({
-        companyId, ...page, target: key, item: seenItem(fieldDef, seen), read: (answer, words) => readSeen(answer, seen, words, key), ...(signal ? { signal } : {}),
+        companyId, ...page, target: key, item: seenItem(fieldDef, seen), read: (answer, words) => readSeen(answer, seen, words, key), picture: person, ...(signal ? { signal } : {}),
       })
       if (!same()) return { kind: 'not-kept', why: 'gone' }
       if (looked.kind === 'not-read') return { kind: 'not-looked', why: looked.why }

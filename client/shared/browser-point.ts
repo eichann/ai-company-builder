@@ -51,8 +51,9 @@ export type PointValue =
  * column, and stand in ‹ › as a link's do.
  * `frames`: a frame of the same site is shown, whose words are not here.
  */
-export const BROWSER_POINT_SCRIPT = `(() => {
+const pointScript = (mark: number | null) => `(() => {
   const MAX = 30000
+  const MARK = ${mark}
   const SKIP = 'script,style,noscript,template,head,button,textarea,datalist,iframe,frame,object,embed,svg,canvas,nav,[role=navigation],[role=button],[role=tab],[role=menu],[role=menubar]'
   const PICK = '[role=radio],[role=option],[role=checkbox],[role=switch],[role=menuitemradio],[role=menuitemcheckbox]'
   const ROW = 'tr,[role=row]'
@@ -60,12 +61,12 @@ export const BROWSER_POINT_SCRIPT = `(() => {
   const CELL = 'td,th,[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]'
   const BLOCKS = 4
   const places = []
-  let run = '', mixed = false, size = 0, top = Infinity, bottom = -Infinity
-  const drawn = box => { const r = box.getBoundingClientRect(); if (r.height > 0) { top = Math.min(top, r.top); bottom = Math.max(bottom, r.bottom) } }
+  let run = '', mixed = false, size = 0, top = Infinity, bottom = -Infinity, boxes = []
+  const drawn = box => { const r = box.getBoundingClientRect(); if (r.height > 0) { boxes.push(box); top = Math.min(top, r.top); bottom = Math.max(bottom, r.bottom) } }
   const flush = cell => {
     const text = run.replace(/\\s+/g, ' ').trim()
     if (text && !mixed && size <= MAX) {
-      const place = { text, cell, top, bottom, line: 0 }
+      const place = { text, cell, top, bottom, line: 0, boxes }
       places.push(place)
       if (cell) cell.places.push(place)
       size += text.length + 1
@@ -74,6 +75,7 @@ export const BROWSER_POINT_SCRIPT = `(() => {
     mixed = false
     top = Infinity
     bottom = -Infinity
+    boxes = []
   }
   const alone = (text, cell, el) => { flush(cell); run = String(text || ''); drawn(el); flush(cell) }
   const kidsOf = el => (el.shadowRoot || (el.tagName === 'SLOT' && el.assignedNodes().length > 0 ? { childNodes: el.assignedNodes() } : el)).childNodes
@@ -143,11 +145,13 @@ export const BROWSER_POINT_SCRIPT = `(() => {
       if (Math.min(a.bottom, b.bottom) - b.top > Math.min(a.bottom - a.top, b.bottom - b.top) / 2) join(a, b)
     }
   })
-  const lines = new Map()
+  const lines = new Map(), boxesOf = new Map()
+  const on = (line, p) => boxesOf.set(line, (boxesOf.get(line) || []).concat(p.boxes))
   for (const p of places) {
     const row = rowOf(p)
-    if (row) { if (!lines.has(row)) lines.set(row, { row: true, places: row.cells.map(c => c.places.map(x => x.text).join(' ')) }); continue }
+    if (row) { if (!lines.has(row)) lines.set(row, { row: true, places: row.cells.map(c => c.places.map(x => x.text).join(' ')) }); on(row, p); continue }
     const first = lineOf(p)
+    on(first, p)
     if (lines.has(first)) lines.get(first).places.push(p.text)
     else lines.set(first, { row: false, places: [p.text] })
   }
@@ -156,8 +160,26 @@ export const BROWSER_POINT_SCRIPT = `(() => {
     if (r.width <= 1 || r.height <= 1) return false
     try { return new URL(f.src || 'about:blank', location.href).protocol === 'about:' || new URL(f.src, location.href).host === location.host } catch (e) { return true }
   })
+  if (MARK !== null) {
+    const marked = boxesOf.get(Array.from(lines.keys())[MARK]) || []
+    const [first] = marked
+    if (first) (first.startContainer ? first.startContainer.parentElement : first).scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+    const at = marked.map(b => b.getBoundingClientRect())
+    const edge = (side, pick) => pick(...at.map(r => r[side]))
+    const box = document.createElement('div')
+    const [x, y] = [edge('left', Math.min) - 6, edge('top', Math.min) - 6]
+    if (first) box.style.cssText = 'all:initial;position:fixed;box-sizing:border-box;border:3px solid #e11d48;border-radius:6px;pointer-events:none;z-index:2147483647;left:' + x + 'px;top:' + y + 'px;width:' + (edge('right', Math.max) + 6 - x) + 'px;height:' + (edge('bottom', Math.max) + 6 - y) + 'px'
+    if (first) document.documentElement.append(box)
+  }
   return JSON.stringify({ lines: Array.from(lines.values()), truncated: size > MAX, frames })
 })()`
+export const BROWSER_POINT_SCRIPT = pointScript(null)
+/**
+ * The same, and line `line` (its place in `BrowserPageWords.lines`) brought into view with a frame drawn around it: for a
+ * picture of a page nobody else uses and that is closed after it. The words come back too, to tell that the line is still
+ * the one that was read.
+ */
+export const browserPointMarkScript = (line: number): string => pointScript(Number.isSafeInteger(line) ? line : null)
 
 export function readBrowserPageWords(answer: unknown): BrowserPageWords | null {
   try {
@@ -178,14 +200,14 @@ export const said = (s: string): string => outsideValue(s.replace(/[^\p{No}\p{Nl
 
 export const CELLS = ' | '
 const LINK_MARKS = /[‹›]/g
-/** A line as the AI is shown it and as its answer is checked; `cells`: a table row's, else null. */
-export interface PointLine { text: string; cells: string[] | null }
+/** A line as the AI is shown it and as its answer is checked; `cells`: a table row's, else null; `at`: its place in `BrowserPageWords.lines`. */
+export interface PointLine { text: string; cells: string[] | null; at: number }
 /** `truncated`: more was there than is held. */
 export interface PointPage { lines: PointLine[]; truncated: boolean }
 export function pointPage(words: Pick<BrowserPageWords, 'lines' | 'truncated'>): PointPage {
-  const lines = words.lines.map(l => {
+  const lines = words.lines.map((l, at) => {
     const places = l.places.map(said)
-    return { text: (l.row ? places : places.filter(p => p !== '')).join(CELLS).trim(), cells: l.row ? places : null }
+    return { text: (l.row ? places : places.filter(p => p !== '')).join(CELLS).trim(), cells: l.row ? places : null, at }
   })
   return { lines: lines.filter(l => l.text.replace(/[ |]/g, '') !== ''), truncated: words.truncated }
 }
