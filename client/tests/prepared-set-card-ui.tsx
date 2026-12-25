@@ -34,11 +34,16 @@
 //   homework   … and 案 of the meeting are offered beside it; the press adds the ticked ones, one of them refused
 //   nomail     the run prepared no mail (an optional slot left empty): said plainly, only the change is pressed
 //   (any)      ［…のカードを開く］ writes the card it opened into `#opened` (`card.open`)
+//   correct    ［AI に直してもらう］: `window.server` is the runner and the server — `start()` answers the runner's claim,
+//              `end(left)` ends the correction, `break()` leaves it halfway, `givenBack()` started on the server and could
+//              not go on here, `refuse(words)` refuses the start; `halted`: one left halfway elsewhere (no words here)
 // `?theme=dark` for dark mode. Fictional data only.
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
 import '../src/index.css'
-import { PreparedSetCard, type SetMend } from '../src/features/chat/components/PreparedSetCard'
+import { PreparedSetCard } from '../src/features/chat/components/PreparedSetCard'
+import { publishConsultationStatus } from '../src/features/chat/consultationStatusStore'
+import { correctionAsks, correctionClaimed, correctionEnded } from '../src/features/chat/correctionAsks'
 import { useAppStore } from '../src/stores/appStore'
 import type { ApprovalView } from '../../shared/types/approvals'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
@@ -62,7 +67,7 @@ const POINTS = params.get('points')
 /** `?page=draft|unknown|sent|others|first`: the message's own page part instead, the message in that state (`others`: someone else's; `first`: something in its set comes before it). */
 const PAGE = params.get('page')
 let pointsRead = 0
-const HOMEWORK = CASE === 'homework'
+const HOMEWORK = CASE === 'homework' || params.has('homework')
 const FILE = ['homework', 'file', 'nofile', 'otherfile'].includes(CASE)
 const PROPOSAL = 'e'.repeat(64)
 /** A page as main draws it (a picture; here a made-up one). */
@@ -109,16 +114,50 @@ let homework: NonNullable<PreparedSetView['proposals']> = HOMEWORK ? [
   { id: 'task-homework002', version: 1, title: '研修の会場を仮で押さえる', ...(params.has('unnamed') ? { assignee: 'u-gone', due: '2027-01-08T17:00' } : { assignee: null, due: null }) },
   { id: 'task-homework003', version: 4, title: '受講者の名簿をもらう', assignee: 'u-sato', due: '2027-01-15' },
 ] : []
+/** `correct` / `halted`: the set the record has now. */
+let corrected: Partial<PreparedSetView> | null = CASE === 'correct' ? {} : CASE === 'halted' ? halfway(false) : null
+function halfway(working: boolean): Partial<PreparedSetView> {
+  return { runId: 'run-preview02', readiness: 'preparing', correction: { of: 'run-preview01', working, changes: [], others: [], left: [] } }
+}
+/** What the next correction makes does not fit the set's slots. */
+let lacking = false
+const stops: unknown[] = []
+const pressedAt = () => correctionAsks('co-preview')[0]?.at ?? 0
+const FIX = 'fix:run-preview01'
+Object.assign(window, { server: {
+  start: () => { corrected = halfway(true); correctionClaimed('co-preview', FIX, pressedAt(), { claimed: true, version: 1, message: '' }, 'conv-fix-1'); publishConsultationStatus('tab-1', { state: 'working', line: 'メールの下書きを直しています' }, 'conv-fix-1') },
+  end: (left: string[]) => {
+    const before = draft.body ?? ''
+    Object.assign(draft, { hash: H('e'), version: 2, subject: '本日のお礼と費用のご案内', body: before.replace('1,500,000 円', '1,300,000 円') })
+    Object.assign(approval, { hash: H('f'), changes: [{ ...approval.changes![0], after: 1300000, before: 1200000, beforeShown: '1,200,000円', afterShown: '1,300,000円', changePercent: 8, diffShown: '+100,000円' }] })
+    corrected = { runId: 'run-preview02', hash: H('6'), ...(lacking ? { readiness: 'incomplete' } : {}), correction: { of: 'run-preview01', working: false, left, others: [{ title: '架空商事の議事録' }, { title: null }], changes: [
+      { slot: 'thanks', kind: 'mail', label: '件名', before: '本日はありがとうございました', after: draft.subject }, { slot: 'thanks', kind: 'mail', label: '本文', before, after: draft.body },
+      { slot: 'amount', kind: 'operation', label: '金額', before: '1,500,000円', after: '1,300,000円' },
+    ] } }
+    correctionEnded('co-preview', FIX, pressedAt(), true)
+  },
+  lack: () => { lacking = true },
+  unreached: () => correctionClaimed('co-preview', FIX, pressedAt(), { claimed: false, reason: 'unavailable' }),
+  break: () => { corrected = halfway(false); correctionEnded('co-preview', FIX, pressedAt(), false) },
+  givenBack: () => { corrected = halfway(false); correctionClaimed('co-preview', FIX, pressedAt(), { claimed: false, reason: 'taken', said: 'まだ届いていません' }) },
+  refuse: (said: string) => correctionClaimed('co-preview', FIX, pressedAt(), { claimed: false, reason: 'taken', said }),
+  /** The next correction asks for the change of another record. */
+  elsewhere: () => { Object.assign(approval, { recordId: 'deal-preview09', recordTitle: '研修導入（架空製作所）' }) },
+  asked: () => correctionAsks('co-preview').filter(a => a.state !== 'over').map(a => ({ of: a.of, correction: a.correction, words: a.words, state: a.state })),
+  stops: () => stops,
+} })
 let reads = 0
 let presses = 0
 const set = (): PreparedSetView => ({
   runId: 'run-preview01', readiness: CASE === 'broken' ? 'incomplete' : 'ready', hash: SET_HASH, pressing: CASE === 'pressing' && reads === 1 ? { pressAgainAt: '2099-01-01T01:10:00.000Z' } : null,
   ...(HOMEWORK ? { proposals: homework } : {}),
+  ...(corrected ? { step: 'sample-crm__prepare' } : {}),
   slots: [
-    { slot: 'amount', kind: 'operation', id: approval.id, hash: approval.hash, state: states.amount },
+    { slot: 'amount', kind: 'operation', id: approval.id, hash: approval.hash, state: states.amount, ...(corrected?.correction?.changes.length ? { corrected: true as const } : {}) },
     noMail ? { slot: 'thanks', kind: 'mail', id: null, hash: null, state: 'absent' }
       : { slot: 'thanks', kind: 'mail', id: draft.id, hash: draft.hash, state: states.thanks },
   ],
+  ...corrected,
 })
 const log = (input: PreparedPressInput) => {
   const el = document.getElementById('pressed')!
@@ -149,6 +188,11 @@ installElectronAPI({
       taskId: 'task-preview09', title: 'お礼と金額を確かめる', files: [], questions: POINTS === 'none' ? '確かめる点はありません' : '・人数は30名としました。合っていますか',
       prepared: [{ id: POINTS === 'other' ? 'outbound_message-other' : draft.id, type: 'outbound_message', state: 'draft', title: 'お礼のメール', version: 1, updatedAt: '2026-12-24T01:00:00Z' }],
     } as unknown as StepDeliverablesView
+  },
+  stopCorrection: async (...args: unknown[]) => {
+    stops.push(args)
+    corrected = { runId: 'run-preview02', hash: H('6'), correction: { of: 'run-preview01', working: false, changes: [], others: [], left: ['途中で止めました。全部は直っていないかもしれません'] } }
+    return { ok: true }
   },
   getApproval: async () => { const el = document.getElementById('approval-reads')!; el.textContent = String(Number(el.textContent) + 1); return { success: true, approval, names: {} } },
   sendOutboundMail: async (_c: string, id: string, hash: string, ...rest: unknown[]) => {
@@ -208,16 +252,10 @@ installElectronAPI({
   },
 })
 
-// `?mend=open` | `running`: the feature that corrects a set puts its parts where the card says.
-const MEND = params.get('mend')
-const mend = MEND === null ? undefined : (): SetMend => ({
-  button: <button type="button">AI に直してもらう</button>, ask: <label>直してほしいこと<textarea /></label>, changed: <p>変わったところ：件名</p>, left: ['金額は直っていません'], running: MEND === 'running',
-})
-
 createRoot(document.getElementById('root')!).render(
   <div className="mx-auto max-w-2xl bg-bg pb-5 text-text">
     {PAGE ? <RecordPrepared companyId="co-preview" rootPath="/preview" recordId={draft.id} renderPrepared={() => null} renderFile={() => null}>{({ set, made }) => <>{set}<p>ページの中身</p>{made}</>}</RecordPrepared>
-      : POINTS === null ? <PreparedSetCard companyId="co-preview" recordId="task-preview01" mend={mend} />
+      : POINTS === null ? <PreparedSetCard companyId="co-preview" recordId="task-preview01" />
       : <RecordPrepared companyId="co-preview" rootPath="/preview" recordId="deal-preview01" renderPrepared={p => <p>{p.title}</p>} renderFile={() => null}>{({ set, made }) => <>{set}{made}</>}</RecordPrepared>}
     <pre id="pressed" aria-label="押した中身" className="hidden" />
     <pre id="approval-reads" aria-label="承認を読んだ回数" className="hidden">0</pre>

@@ -1021,6 +1021,15 @@ describe('「直す」: a new run corrects what the step prepared, and only its 
     expect(started.status, JSON.stringify(started.body)).toBe(201)
     const b = started.body.data.run
     expect(b).toMatchObject({ corrects: a.runId, state: 'running' })
+    // What the app runs it with, whatever state the record is in by now.
+    expect(started.body.data.step).toMatchObject({ pluginId: 'sample-sales', step: 'prepare', tools: expect.arrayContaining(['plugin_operations']) })
+    // An AI at work on it, or one left halfway (its claim ran out): told apart.
+    const working = async () => (await view(b.id)).data.prepared.correction.working
+    expect(await working()).toBe(true)
+    const until = (at: string) => db.prepare('UPDATE ai_runs SET claim_expires_at = ? WHERE company_id = ? AND id = ?').run(at, CO, b.id)
+    until(new Date(Date.now() - 1000).toISOString())
+    expect(await working()).toBe(false)
+    until(b.claimExpiresAt)
     // Pressed again: the same correction, never a second one.
     expect(await correct(a.runId)).toMatchObject({ status: 200, body: { data: { run: { id: b.id } } } })
 
@@ -1084,6 +1093,54 @@ describe('「直す」: a new run corrects what the step prepared, and only its 
     expect(await press(a.runId)).toMatchObject({ status: 409, body: { code: 'SET_CORRECTED' } })
     expect((await press(b.id, { correctionShown: true })).status).toBe(200)
     expect(stateOf(a.approvalId)).toBe('approved')
+  })
+
+  it('corrected twice before it is sent: the second correction is of the first one\'s set, compared with it, and it alone is pressed', async () => {
+    const a = await prepared('見積りの確かめ')
+    // What the app shows its button by, and starts the correction with.
+    expect((await view(a.runId)).data.prepared.step).toBe('sample-sales__prepare')
+    const once = async (of: string, next: string) => {
+      const started = await correct(of)
+      expect(started.status, JSON.stringify(started.body)).toBe(201)
+      const id = started.body.data.run.id as string
+      expect((await ask(id, next)).status).toBeLessThan(300)
+      expect((await finish(id, { left: [] })).status).toBe(200)
+      await new Promise(r => setTimeout(r, 5))
+      return id
+    }
+    const b = await once(a.runId, '見積りを送る')
+    const c = await once(b, '見積りを届ける')
+    const { correction, readiness } = (await view(c)).data.prepared
+    expect(readiness).toBe('ready')
+    expect(correction).toMatchObject({ of: b, working: false, left: [], changes: [{ before: '見積りを送る', after: '見積りを届ける' }] })
+    expect(await press(b, { correctionShown: true })).toMatchObject({ status: 409, body: { code: 'SET_CORRECTED' } })
+    expect(await press(c, { correctionShown: true })).toMatchObject({ status: 200, body: { data: { press: { outcome: 'done' } } } })
+  })
+
+  it('a correction that made one thing too many cannot be sent, but can be corrected: the next one leaves the odd one out; an unknown result stays in the way', async () => {
+    const a = await prepared('見積りの確かめ')
+    expect((await view(a.runId)).data.prepared.slots[0]).not.toHaveProperty('corrected')
+    const b = (await correct(a.runId)).body.data.run
+    expect((await ask(b.id, '見積りを送る')).status).toBeLessThan(300)
+    const odd = await ask(b.id, '資料を送る', await meetingHeld())
+    expect(odd.status, JSON.stringify(odd.body)).toBeLessThan(300)
+    expect((await finish(b.id)).status).toBe(200)
+    // What its request rests on is the correction now.
+    expect((await view(b.id)).data.prepared).toMatchObject({ readiness: 'incomplete', slots: [{ corrected: true, state: 'ready' }] })
+    expect((await press(b.id, { correctionShown: true })).body).toMatchObject({ code: expect.any(String) })
+    await new Promise(r => setTimeout(r, 5))
+    const again = await correct(b.id)
+    expect(again.status, JSON.stringify(again.body)).toBe(201)
+    const c = again.body.data.run
+    expect((await finish(c.id, { left: [] })).status).toBe(200)
+    expect((await view(c.id)).data.prepared).toMatchObject({ readiness: 'ready', slots: [{ corrected: true }] })
+    // The odd one is still its person's to decide: nothing of this press sends it.
+    const unknown = db.prepare("INSERT INTO ai_run_operations (company_id, run_id, key, kind, fingerprint, generation, state, created_at, updated_at) VALUES (?, ?, 'k-odd', 'plugin-operation', 'f', 1, 'unknown', ?, ?)")
+    unknown.run(CO, b.id, ts(), ts())
+    expect((await view(c.id)).data.prepared.readiness).toBe('incomplete')
+    db.prepare("DELETE FROM ai_run_operations WHERE company_id = ? AND key = 'k-odd'").run(CO)
+    expect((await press(c.id, { correctionShown: true })).status).toBe(200)
+    expect(stateOf(odd.body.data.approval.id)).toBe('pending')
   })
 
   it('what was decided meanwhile is not asked again, and nothing is made', async () => {

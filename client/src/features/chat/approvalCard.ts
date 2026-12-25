@@ -29,10 +29,11 @@ export function quotePeek(quote: string, max = QUOTE_PEEK_MAX): string {
   return lines.length > 1 ? `${first.join('')}…` : first.join('')
 }
 
-/** The folded basis row: the quote's first words when there is one, else how many materials; null = nothing to unfold. */
-export function basisSummary(view: Pick<ApprovalView, 'basis' | 'materials'>): string | null {
+/** The folded basis row: the quote's first words when there is one, else how many materials; null = nothing to unfold. `corrected`: the viewer's own correction asked for it, so the quote is never said to be what it rests on. */
+export function basisSummary(view: Pick<ApprovalView, 'basis' | 'materials'>, corrected = false): string | null {
   const quote = view.basis.quote?.trim() ? view.basis.quote : null
   const materials = view.materials.length
+  if (corrected) return `根拠：あなたの直し${quote ? '（直す前の議事録の言葉もあります）' : materials > 0 ? `（材料 ${materials}）` : ''}`
   if (quote) return `根拠：『${quotePeek(quote)}』${materials > 0 ? `（材料 ${materials}）` : ''}`
   return materials > 0 ? `根拠：材料 ${materials}` : null
 }

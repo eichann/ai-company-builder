@@ -683,6 +683,8 @@ export interface PreparedPressInput {
   earlierShown?: string | null
   /** 「返事を待つ」 for the set's mail, as its card's default shows it (the server checks the day). */
   awaitReply?: { until: string }
+  /** The card showed what a correction changed and what is said not to be corrected: the server sends a corrected set only then. */
+  correctionShown?: true
   /** The 案 of the meeting left ticked, each at the version shown: added as やること by the same press. */
   adopt?: Array<{ id: string; version: number }>
 }

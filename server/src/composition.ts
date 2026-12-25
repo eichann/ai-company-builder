@@ -1350,6 +1350,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     approvals, mail: outboundMail, newClaim: () => shared.ids.newToken().slice(0, 32),
     // The 案 offered beside a set are added by the type's own action, as the presser (every rule of adding one by hand).
     records: { whoMay: (m, id, actions) => recordEngine.whoMay(m, id, actions), act: (m, actor, id, action, b) => recordEngine.act(m, actor, id, action, b) },
+    stepToCorrect: (m, recordId, runStep) => pluginsLane.pluginSteps.stepToCorrect(m, recordId, runStep),
     // The step's `sends:` as the plugin is installed now (its version and fingerprint are part of the set's hash).
     plugin: async (companyId, pluginId) => {
       const a = await plugins.active(companyId, pluginId).catch(() => null)

@@ -71,7 +71,7 @@ import type { ArchiveCursor, ArchivedTasksResult, BundleChoicesResult, PreparedP
 import type { DroppedThing, DropLinkResult } from './link-drop'
 import type { TagSuggestions } from './tag-suggest'
 import type { TaskCardResult } from './task-card'
-import type { AiTurnClaimResult, AiTurnSettleResult, AutoTurnSettings } from './ai-turns'
+import type { AiTurnClaimResult, AiTurnSettleResult, StopCorrectionResult, AutoTurnSettings } from './ai-turns'
 import type { MailAttachmentOpenResult, MailAttachmentPagesResult, MailAwaitReply, MailDraftEdit, MailReplyInput, OutboundMailResult } from './outbound-mail'
 import type { AppCommandAnswer, AppCommandRequest } from './app-commands'
 import type { CompanyFolderKind } from './company-folder'
@@ -836,7 +836,9 @@ export interface IpcInvokeChannels {
   /** The company's stop policy is confirmed by the server recently: without it no AI turn starts by itself (agent-stop.md). */
   'aiTurns:stopConfirmed': { args: [companyId: string]; result: boolean }
   /** Take the record's AI turn for this hidden consultation (its first AI action at this version; one PC wins). */
-  'aiTurns:claim': { args: [companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string]; result: AiTurnClaimResult }
+  'aiTurns:claim': { args: [companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string, correction?: { words: string; run: string | null }]; result: AiTurnClaimResult }
+  /** ［直すのをやめる］: `key` is the ask's `fix:<run id>`, `runId` the open correction as the card read it (null: none yet). */
+  'aiTurns:stopCorrection': { args: [companyId: string, key: string, runId: string | null]; result: StopCorrectionResult }
   /** After the automatic turn: done / failed / still in progress → put back to 「AI の番」. */
   'aiTurns:settle': { args: [companyId: string, recordId: string]; result: AiTurnSettleResult }
   /** 「もう一度」: give the record's execution run the server holds for a person back to the AI (S10b). */
@@ -1629,6 +1631,7 @@ export interface ElectronAPI {
   getAiTurnStopConfirmed: Invoke<'aiTurns:stopConfirmed'>
   claimAiTurn: Invoke<'aiTurns:claim'>
   settleAiTurn: Invoke<'aiTurns:settle'>
+  stopCorrection: Invoke<'aiTurns:stopCorrection'>
   retryAiTurn: Invoke<'aiTurns:retry'>
   watchNotifications: Invoke<'notifications:watch'>
   getNotificationsState: Invoke<'notifications:state'>

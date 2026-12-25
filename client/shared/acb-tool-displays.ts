@@ -184,6 +184,7 @@ export const ACB_TOOL_DISPLAYS: Readonly<Record<string, ToolDisplay>> = {
   [records('inbox_judge')]: say('来た連絡の判断を残しました', '来た連絡の判断を残しています', '来た連絡の判断を {n} 件残しました', input => JUDGEMENT_WORDS[String(input.outcome)]),
   // Counts only: the notes may quote the member's reply.
   // A scheduled job's run hands back its one やること's title (job-report-tool.ts).
+  [records('correction_report')]: say('直しを終えました', '直しを終えています', '直しを {n} 回終えました'),
   [records('job_report')]: say('自動の仕事の結果を渡しました', '自動の仕事の結果を渡しています', '自動の仕事の結果を {n} 回渡しました'),
   [records('job_step')]: say('会議のまとめを残しました', '会議のまとめを残しています', '会議のまとめを {n} 件残しました'),
   // A set watch's run folder (set-watch-tools.ts): no detail (the folder's name holds a customer's).

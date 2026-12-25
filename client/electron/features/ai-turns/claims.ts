@@ -20,12 +20,14 @@ import type { AgentId } from '../../../shared/agents/registry'
 import { agentCan } from '../../../shared/agents/registry'
 import { aiTurnStepForRecord } from '../../../shared/ai-turn-steps/registry'
 import { claimStates } from '../../../shared/ai-turn-steps/types'
-import { readAutoTurnSettings, readOwnAutoRun, type AiTurnClaimResult, type AiTurnSettleResult, type AutoTurnSettings } from '../../../shared/ai-turns'
+import { readAutoTurnSettings, readOwnAutoRun, type AiTurnClaimResult, type AiTurnSettleResult, StopCorrectionResult, type AutoTurnSettings } from '../../../shared/ai-turns'
 import type { RecordsApi } from '../../records/api'
 import type { RunRegistry } from '../../records/runs'
 import { isOccurrenceId, type JobRunResult } from '../../../../shared/core/jobs'
 import { createSetWatchTools } from './set-watch-tools'
 import { createOutsideWorkRuns, isOutsideWorkCandidate } from './outside-work-runs'
+import { createCorrectionRuns } from './correction-runs'
+import { correctedRunOf } from '../../../shared/ai-turn-steps/correction'
 import { AI_RUN_RENEW_EVERY_MS, JOB_CONFIRM_MAX_AGE_MS, JOB_RENEW_TIMEOUT_MS, createJobRuns, jobRunGoneOnCall, jobRunGoneOnRenew, type ClockStamp, type HoldHandle, type JobRunDeps } from './job-runs'
 // lane C ▼
 import {
@@ -155,7 +157,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
   }
 
   /** Finish the run on the server: done, or failed with its class (the server decides where it goes). A job's done carries its result. */
-  async function finishRun(companyId: string, recordId: string, failure: { class: 'temporary' | 'bad-input' | 'permission' | 'unknown-result'; code: string } | null, extra?: { jobResult: JobRunResult | Record<string, unknown> }) {
+  async function finishRun(companyId: string, recordId: string, failure: { class: 'temporary' | 'bad-input' | 'permission' | 'unknown-result'; code: string } | null, extra?: { jobResult: JobRunResult | Record<string, unknown> } | { left: string[] }) {
     const h = release(companyId, recordId)
     if (!h) return null
     const r = await session(companyId, 'POST', `/ai-runs/${encodeURIComponent(h.runId)}/finish`,
@@ -164,7 +166,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     return r
   }
 
-  async function session(companyId: string, method: 'GET' | 'POST', path: string, body?: unknown, timeoutMs = 20_000): Promise<{ status: number; data: unknown; code?: string } | null> {
+  async function session(companyId: string, method: 'GET' | 'POST', path: string, body?: unknown, timeoutMs = 20_000): Promise<{ status: number; data: unknown; code?: string; error?: string } | null> {
     const base = deps.baseUrl().replace(/\/+$/, '')
     const cookies = deps.cookies()
     if (!base || cookies.length === 0) return null
@@ -174,10 +176,12 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
         headers: { Cookie: cookies.join('; '), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       })
-      const json = await res.json().catch(() => null) as { data?: unknown; code?: unknown } | null
+      const json = await res.json().catch(() => null) as { data?: unknown; code?: unknown; error?: unknown } | null
       // A refusal's code (short, A–Z and _ only): what some callers decide on (a job's claim, jobs.md).
       const code = typeof json?.code === 'string' && /^[A-Z_]{1,60}$/.test(json.code) ? json.code : undefined
-      return { status: res.status, data: json?.data, ...(code ? { code } : {}) }
+      // …and its words for the member (shown only where a person waits for the answer: a correction).
+      const error = typeof json?.error === 'string' && code && json.error.length <= 300 ? json.error : undefined
+      return { status: res.status, data: json?.data, ...(code ? { code } : {}), ...(error ? { error } : {}) }
     } catch {
       return null
     }
@@ -383,7 +387,21 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     readProcedure: (companyId, pin, file) => deps.readProcedure?.(companyId, pin, file, null) ?? Promise.resolve(null),
   }) : null
 
+  // ［AI に直してもらう］ (correction-runs.ts): the member's own press. Only where a turn can be stopped (jobs' `stopTurn`).
+  const corrections = deps.jobs && deps.readProcedure ? createCorrectionRuns({
+    session, hold, release, finishRun, recordOf, readProcedure: deps.readProcedure, deviceId: deps.deviceId, stopTurn: deps.jobs.stopTurn,
+    holds: (companyId, key, handle) => held.get(heldKey(companyId, key)) === handle,
+  }) : null
+
   return {
+    /** `correction_report` for a correction's own consultation; null for any other. */
+    correctionTools(conversationId: string) {
+      return corrections?.reportTools(conversationId) ?? null
+    },
+    /** ［直すのをやめる］ of the set `of` (`runId`: the open correction as the card read it). */
+    async stopCorrection(companyId: string, key: string, runId: string | null): Promise<StopCorrectionResult> {
+      return corrections && COMPANY.test(companyId) && correctedRunOf(key) ? corrections.stop(companyId, key, runId) : { ok: false, error: '入力が正しくありません。' }
+    },
     /** The member's scheduled jobs' occurrences this app can run now (`GET /me/job-turns`); none without job support. */
     async jobTurns(companyId: string) {
       return jobs && COMPANY.test(companyId) ? jobs.turns(companyId) : []
@@ -406,7 +424,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
      */
     runsConversation(conversationId: string): boolean {
       for (const entry of held.values()) if (entry.conversationId === conversationId) return true
-      return pluginTools.has(conversationId) || (jobs?.writeAreaOf(conversationId) ?? null) !== null || (outsideWorks?.workOf(conversationId) ?? null) !== null
+      return pluginTools.has(conversationId) || (corrections?.writeAreaOf(conversationId) ?? null) !== null || (jobs?.writeAreaOf(conversationId) ?? null) !== null || (outsideWorks?.workOf(conversationId) ?? null) !== null
     },
     /** A job run's tool ceiling for its consultation (the chat server asks it with step `job-procedure`). */
     jobTools(conversationId: string, step: string) {
@@ -480,12 +498,12 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
      */
     pluginStepTools(conversationId: string, step: string): PluginStepToolAccess | null {
       const known = pluginTools.get(conversationId)
-      return known && isPluginRunStep(step) && known.step === step ? known.access : null
+      return known && isPluginRunStep(step) && known.step === step ? known.access : corrections?.toolsOf(conversationId, step) ?? null
     },
 
     /** The deliverable folder of a plugin step's run this app holds (its writes go only there); null for any other consultation. */
     pluginStepWriteArea(conversationId: string): string | null {
-      return pluginTools.get(conversationId)?.deliverableFolder ?? null
+      return pluginTools.get(conversationId)?.deliverableFolder ?? corrections?.writeAreaOf(conversationId) ?? null
     },
     // lane C ▲
 
@@ -502,7 +520,13 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
      * first. The version comes from the record read now: the notice's may be old (an earlier run
      * was put back), and claiming at it would be refused every time.
      */
-    async claim(companyId: string, recordId: string, noticeVersion: number, conversationId: string, companyRoot?: string | null): Promise<AiTurnClaimResult> {
+    async claim(companyId: string, recordId: string, noticeVersion: number, conversationId: string, companyRoot?: string | null, correction?: { words: string; run: string | null } | null): Promise<AiTurnClaimResult> {
+      // ［AI に直してもらう］ (`fix:<run id>`): the same refusals, except 「自動で進める」 — the member asked for it themselves.
+      if (correctedRunOf(recordId)) {
+        if (!corrections || !correction || !COMPANY.test(companyId) || !CONVERSATION.test(conversationId)) return { claimed: false, reason: 'not-allowed' }
+        if (!deps.windowOpen() || !deps.aiAllowed() || !agentCan(deps.agent(), 'recordActions')) return { claimed: false, reason: 'not-allowed' }
+        return corrections.claim(companyId, recordId, conversationId, companyRoot ?? null, correction, () => deps.stopPolicyConfirmed(companyId).catch(() => false))
+      }
       // An outside work (`ow:<id>`): the same refusals as a job's (no person present), then its own claim.
       if (isOutsideWorkCandidate(recordId)) {
         if (!outsideWorks || !COMPANY.test(companyId) || !CONVERSATION.test(conversationId) || !outsideWorks.isWork(companyId, recordId)) return { claimed: false, reason: 'not-allowed' }
@@ -582,7 +606,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
      */
     async retry(companyId: string, recordId: string): Promise<{ ok: boolean }> {
       // A job's occurrence: nothing to give back here (its 「もう一度」 is the server's, 5b); the server lists it again when it may run.
-      if (isOccurrenceId(recordId) || isOutsideWorkCandidate(recordId)) return { ok: true }
+      if (isOccurrenceId(recordId) || isOutsideWorkCandidate(recordId) || correctedRunOf(recordId)) return { ok: true }
       if (!COMPANY.test(companyId) || (!aiTurnStepForRecord(recordId) && !pluginTurns.get(companyId)?.has(recordId))) return { ok: false }
       const list = await session(companyId, 'GET', '/ai-runs')
       const runs = list?.status === 200 ? (list.data as { runs?: Array<{ id?: unknown; recordId?: unknown }> } | undefined)?.runs ?? [] : []
@@ -595,6 +619,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     /** After the automatic turn: finished, failed, or still in progress → back to 「AI の番」. */
     async settle(companyId: string, recordId: string): Promise<AiTurnSettleResult> {
       if (isOccurrenceId(recordId)) return jobs && COMPANY.test(companyId) ? jobs.settle(companyId, recordId) : { outcome: 'unknown' }
+      if (correctedRunOf(recordId)) return corrections && COMPANY.test(companyId) ? corrections.settle(companyId, recordId) : { outcome: 'unknown' }
       if (isOutsideWorkCandidate(recordId)) return outsideWorks && COMPANY.test(companyId) ? outsideWorks.settle(companyId, recordId) : { outcome: 'unknown' }
       // lane C ▼
       const started = pluginStarts.get(heldKey(companyId, recordId))
