@@ -58,7 +58,8 @@ function placesOf(lsof: string): Map<string, string> {
 export async function gitRunningIn(repoPath: string, ask: AskComputer = askComputer): Promise<LiveGit> {
   if (process.platform === 'win32') return 'no'
   let root: string
-  try { root = fs.realpathSync(repoPath).normalize('NFC') } catch { return 'unknown' }
+  // As on disk, which is what lsof tells: the folder may be registered in other capitals.
+  try { root = fs.realpathSync.native(repoPath).normalize('NFC') } catch { return 'unknown' }
   /** The processes told to work in another folder. The rest is listed and asked again: one may just have ended, or begun. */
   const elsewhere = new Set<string>()
   for (let round = 0; round < 5; round++) {

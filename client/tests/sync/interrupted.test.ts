@@ -879,6 +879,15 @@ describe('a leftover index.lock', { concurrency: CONCURRENCY }, () => {
     await settleAndCheck(world)
   })
 
+  scenario('a git is seen in a folder registered in other capitals than on disk', async t => {
+    const dir = makeTempDir('acb-live-git-')
+    const root = path.join(fs.realpathSync.native(dir), 'Company')
+    fs.mkdirSync(root)
+    const other = path.join(dir, 'company')
+    if (!fs.existsSync(other)) return t.skip('this disk tells capitals apart')
+    assert.equal(await gitRunningIn(other, async command => (command === 'ps' ? PS : { code: 0, stdout: `p42\nfcwd\nn${root}\n` })), 'yes')
+  })
+
   scenario('a git inside a nested repository works on that repository: it does not hold this one back', async () => {
     const root = fs.realpathSync(makeTempDir('acb-live-git-'))
     fs.mkdirSync(path.join(root, 'clone', '.git'), { recursive: true })
