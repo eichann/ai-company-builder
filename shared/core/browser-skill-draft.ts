@@ -107,7 +107,7 @@ export const BROWSER_SKILL_DRAFT_WORDS = Object.freeze({
     unread: '送る欄の名前を記録から読み取れませんでした。送る前に1つずつ聞きます。',
     many: '送る欄が多すぎて、AI には送れないことがあります。送れなかったときは、ご本人がサイトで行ってください。',
   } satisfies Record<BrowserSkillDraftBodyNote, string>),
-  held: 'やって見せたときに、送る前に止めた送信があります。サイトが受け付けるかはまだ確かめておらず、送った後の画面も見ていません。',
+  held: 'やって見せたときに、送る前に止めた送信があります。そのときは、サイトが受け付けるかを確かめておらず、送った後の画面も見ていません。',
   heldOut: Object.freeze({
     none: '送る前に止めた書き込みに送る欄が無く、その前に送った中身も記録に無かったので、ご本人がカードで確かめられる物がありません。下書きには入れていません。',
     unread: '送る前に止めた書き込み（同じところへの書き込みも）は、送る中身を記録から読み取れなかったか、ファイルを送る欄の名前を決まりの形で書けないので、下書きには入れていません。',
@@ -502,6 +502,11 @@ export function browserSkillDraftWriteMarks(draft: BrowserSkillDeclaration, base
     if (saysDelete(w.path, w.query)) marks.add('may-delete')
     return [...marks]
   })
+}
+
+/** Per write of `draft`: whether a send of it was shown stopped before it left (the notes of the base writes that cover it). */
+export function browserSkillDraftWriteHeld(draft: BrowserSkillDeclaration, base: BrowserSkillDeclaration, notes: ReadonlyArray<{ write: number; held?: true }>): boolean[] {
+  return draft.writes.map(w => base.writes.some((b, j) => notes.find(n => n.write === j + 1)?.held === true && writeWithin({ draft, base }, w, b)))
 }
 
 /**
