@@ -720,9 +720,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
       const turns: PluginStepTurn[] = []
       for (const row of rows) {
         const s = states.get(row.id)
-        for (const st of steps) {
+        for (const st of steps.filter(x => openingStands(member.companyId, x.step, parseFields(s?.fields)))) {
           if (row.type !== st.step.for.type || (s?.state ?? '') !== st.step.for.state || takenBy(member.companyId, row.id, st.pluginId, st.name, taken)) continue
-          if (!openingStands(member.companyId, st.step, parseFields(s?.fields))) continue
           const pressed = pressedBy(member, arrived.get(row.id), (pluginId, version) => shelf.find(member.companyId, pluginId, version)?.pkg.manifest.ui?.app)
           turns.push({ recordId: row.id, version: s?.version ?? 0, ...stepView(member.companyId, st.pluginId, st.name, st.step), ...(pressed ? { pressed: true as const } : {}) })
         }
