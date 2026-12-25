@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { compareTypeDefinitions, parseTypeFile } from '../../../shared/core/record-types'
 
 const SEEN = '{ key: no, page: url, at: looked_at, action: looked, words: { waiting: [承認待ち, 審査中], done: [承認済み] }, state_heading: [状態], key_heading: [申請番号] }'
-const LOOKED = '{ label: 見た, who: [ai], args: { state_there: choice, looked_at: datetime } }'
-const parse = ({ seen = SEEN, looked = LOOKED, field = 'kind: choice, source: server, on_create: refuse, options: [waiting, done, lost]', at = 'kind: datetime, source: server, on_create: refuse', more = '', version = 1 } = {}) => parseTypeFile('visit', `---
+const LOOKED = '{ label: 見た, who: [anyone, ai], args: { state_there: choice, looked_at: datetime } }'
+const parse = ({ seen = SEEN, looked = LOOKED, field = 'kind: choice, source: server, on_create: refuse, options: [waiting, done, lost]', at = 'kind: datetime, source: server, on_create: refuse', more = '', fields = '', version = 1 } = {}) => parseTypeFile('visit', `---
 label: 見本
 version: ${version}
 storage: server
@@ -14,7 +14,7 @@ fields:
   url: { label: ページ, kind: text, source: server }
   looked_at: { label: 見た日時, ${at} }
   state_there: { label: 様子, ${field}${seen ? `, seen_on_site: ${seen}` : ''} }
-states: [open, closed]
+${fields}states: [open, closed]
 actions:
   looked: ${looked}
 ${more}---
@@ -55,7 +55,49 @@ describe('what a site shows of a record (`seen_on_site`)', () => {
   })
 
   it('is kept by the AI: an action it may not run would never keep anything', () => {
-    expect(errors({ looked: LOOKED.replace('[ai]', '[dept_manager]') })).toContain('who に ai')
+    expect(errors({ looked: LOOKED.replace('[anyone, ai]', '[dept_manager]') })).toContain('who に ai')
+  })
+
+  it('is not left to an AI that no record of the type would let: `who: [ai]` alone needs a person the record is for', () => {
+    const alone = LOOKED.replace('[anyone, ai]', '[ai]')
+    expect(errors({ looked: alone })).toContain('who が ai だけ')
+    expect(errors({ looked: alone, fields: '  assignee: { label: 担当, kind: person, source: server }\n' })).toBe('')
+    expect(errors({ looked: alone, fields: '  assignee: { label: 担当, kind: text, source: server }\n' })).toContain('who が ai だけ')
+  })
+
+  const MEANS = 'means: { waiting: waiting, done: done }'
+  const STEPS = 'steps: { state: [状態], words: { waiting: [承認待ち], done: [承認済み], returned: [差し戻し] }, together: any, in_order: true }'
+  const more = (extra: string) => SEEN.replace(/ \}$/, `, ${extra} }`)
+  const turn = (t: string) => errors({ seen: more(`${MEANS}, turn: ${t}`) })
+
+  it('may say what each choice means to somebody waiting, of the choices the site says', () => {
+    expect(def({ seen: more('means: { waiting: waiting, done: cannot_go_on }') }).fields.state_there.seenOnSite).toMatchObject({ means: { waiting: 'waiting', done: 'cannot_go_on' } })
+    for (const means of ['{}', '{ lost: done }', '{ waiting: later }', 'waiting']) expect(errors({ seen: more(`means: ${means}`) }), means).toContain('means')
+  })
+
+  it('may say how to read whose turn it is, or that one person settles it', () => {
+    const read = (t: string) => def({ seen: more(`${MEANS}, turn: ${t}`) }).fields.state_there.seenOnSite?.turn
+    expect(read('{ only_one: true }')).toEqual({ onlyOne: true })
+    expect(read('{ who: [担当], none: [なし] }')).toEqual({ who: ['担当'], none: ['なし'] })
+    // A table's own 状態 may be written as the whole's is.
+    expect(read(`{ who: [承認者], step: [段階], ${STEPS} }`)).toEqual({
+      who: ['承認者'], step: ['段階'], steps: { state: ['状態'], words: { waiting: ['承認待ち'], done: ['承認済み'], returned: ['差し戻し'] }, together: 'any', inOrder: true },
+    })
+  })
+
+  it('refuses a way to read whose turn it is that could take one thing for another', () => {
+    for (const [t, says] of [
+      ['yes', 'の形で'], ['{ only_one: false }', 'only_one'], ['{ only_one: true, who: [承認者] }', 'only_one'], ['{ step: [段階] }', 'who'], ['{ who: [承認者], turn: [x] }', '知らない項目「turn」'],
+      ['{ who: [状態] }', '同じ見出し'], ['{ who: [承認者], step: [承認者] }', '同じ見出し'], ['{ who: [申請番号] }', '同じ見出し'],
+      [`{ who: [承認者], none: [なし], ${STEPS} }`, 'none'], [`{ who: [承認者], ${STEPS.replace('[状態]', '[承認者]')} }`, 'steps.state'], [`{ who: [承認者], ${STEPS.replace('done: [承認済み], ', '')} }`, 'steps.words'],
+      [`{ who: [承認者], ${STEPS.replace('returned:', 'gone:')} }`, 'steps.words'], [`{ who: [承認者], ${STEPS.replace('差し戻し', '承認済み')} }`, '2度'],
+      [`{ who: [承認者], ${STEPS.replace('any', 'some')} }`, 'together'], [`{ who: [承認者], ${STEPS.replace('true', '1')} }`, 'in_order'], [`{ who: [承認者], ${STEPS.replace('steps: {', 'steps: { row: 2,')} }`, '知らない項目「row」'],
+    ]) expect(turn(t), t).toContain(says)
+  })
+
+  it('needs the number\'s heading and a choice that waits to read whose turn it is', () => {
+    const one = 'turn: { only_one: true }'
+    for (const seen of [more(one), more(`means: { done: done }, ${one}`), more(`${MEANS}, ${one}`).replace(', key_heading: [申請番号]', '')]) expect(errors({ seen }), seen).toContain('key_heading と')
   })
 
   it('only keeps: looking again moves nothing on and tells nobody', () => {

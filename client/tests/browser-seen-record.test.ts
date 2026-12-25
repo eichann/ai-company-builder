@@ -45,7 +45,7 @@ fields:
     seen_on_site: { key: no, page: url, at: looked_at, action: looked, words: ${c.words}, state_heading: [${c.state}, 今の様子]${numbered ? ', key_heading: [番号]' : ''} }
 states: [open, closed]
 actions:
-  looked: { label: サイトを見た, who: [ai], from: [open], args: { ${c.field}: choice, looked_at: datetime } }
+  looked: { label: サイトを見た, who: [anyone, ai], from: [open], args: { ${c.field}: choice, looked_at: datetime } }
   renumber: { label: 番号を直す, who: [anyone, ai], args: { no: text, url: text } }
 ---
 `)
