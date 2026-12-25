@@ -2,7 +2,8 @@
 // fictional subjects with no word of either in the rules.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { LIST_WORDS, NO_LIST_EDITS, listOdds, listStopWords, listTableProblem, listTableView, type ListTable } from '../shared/browser-list'
+import { nextRow } from '../shared/browser-list-run'
+import { LIST_WORDS, NO_LIST_EDITS, listForeignAtOnce, listOdds, listStateWords, listStopWords, listTableProblem, listTableView, listVerb, type ListTable } from '../shared/browser-list'
 
 const yen = (n: number) => `${n.toLocaleString('ja-JP')}円`
 const equipment = (): string[][] => Array.from({ length: 50 }, (_, i) => [`机 ${i + 1}`, i % 7 === 0 ? '会議室' : '事務室', yen(20_000 + ((i * 3_700) % 19_000))])
@@ -86,6 +87,31 @@ describe('a list of the person\'s own to send', () => {
     const fixed = listTableView(table, { cells: { 3: { 1: '1,250円' } }, go: {} }, {}, person)
     assert.equal(fixed.rows[3].alone, null)
   })
+  it('one amount nobody can read, or in another unit, goes on its own card and never stops the others from being compared', () => {
+    const rows = ['12,000', '8,000円', '9,500', '1,200,000', 'お見積り', '11,000'].map((v, i) => [`見本${i}`, v, ''])
+    const v = listTableView({ ...table, rows }, NO_LIST_EDITS, {}, { foreign: [], firsts: [], money: [1] })
+    assert.deepEqual(v.rows.map(r => r.alone), [null, ['金額の単位が、ほかの行と違います（8,000円）'], null, ['金額の桁が、ほかの行と大きく違います（1,200,000）'], ['金額が、金額として読めません（お見積り）'], null])
+    assert.deepEqual(v.sums, [{ label: '金額', text: '32,500' }])
+  })
+  it('a row whose every value stands in an earlier one, sent already or written another way, says so', () => {
+    const rows = [...table.rows.slice(0, 3), ['見本A', '1000円', ''], ['見本A', '1,100円', '']]
+    const v = listTableView({ ...table, rows }, NO_LIST_EDITS, { 0: { state: 'done' } }, { foreign: [], firsts: [], money: [1] })
+    assert.ok(v.rows[3].alone?.includes(LIST_WORDS.twin(0)))
+    assert.ok(!v.rows[4].alone?.includes(LIST_WORDS.twin(0)))
+  })
+  it('rows that are not theirs are said at once when none is, or when most of what is left changed since', () => {
+    const at = (foreign: number[], left: number[], copied?: true) => listForeignAtOnce({ foreign, firsts: [], money: [], ...(copied ? { copied } : {}) }, left)
+    assert.equal(at([0, 1, 2], [1, 2]), LIST_WORDS.unproven)
+    assert.equal(at([1], [0, 1, 2]), null)
+    assert.equal(at([1, 2], [0, 1, 2], true), LIST_WORDS.changedSince)
+    assert.equal(at([1, 2], [0, 1, 2, 3], true), null)
+    assert.equal(at([], [0], true), null)
+  })
+  it('the first rows to look at are ordinary ones of theirs, while there are any', () => {
+    const at = (foreign: number[]) => nextRow({ table, edits: NO_LIST_EDITS, states: {}, phase: 'first', firstDone: 0, pressed: [], stop: null, person: { ...person, foreign, firsts: [] } } as never)
+    assert.equal(at([0, 1]), 2)
+    assert.equal(at([0, 1, 2, 3, 4, 5]), 0)
+  })
   it('a total only of what the Skill names an amount and every row has; else it is said that there is none', () => {
     const sum = (rows: string[][], money: number[]) => { const v = listTableView({ ...table, rows }, NO_LIST_EDITS, {}, { foreign: [], firsts: [], money }); return [v.sums.length, v.noSum] }
     const plain = table.rows.slice(0, 3)
@@ -99,5 +125,16 @@ describe('a list of the person\'s own to send', () => {
   it('in any list, a slip of two digits is a row unlike the others; one digit is not', () => {
     const odd = (last: string) => listOdds({ columns: ['品', '額'], rows: ['1,000円', '1,200円', '1,100円', last].map((v, i) => [`品${i}`, v]) }).size
     assert.deepEqual([odd('110,000円'), odd('11,000円'), odd('10円')], [1, 0, 1])
+  })
+})
+
+describe('the words of the press', () => {
+  it('the Skill\'s own word in every form, and the plain one where it cannot be bent; the numbers add up to all the rows', () => {
+    const [v, plain] = [listVerb('申請する'), listVerb('送信')]
+    assert.equal(LIST_WORDS.rest({ going: 47, each: 1, left: 0 }, v), '47件をまとめて申請します（1件は、あとで1件ずつ）')
+    assert.equal(LIST_WORDS.rest({ going: 45, each: 2, left: 1 }, v), '45件をまとめて申請します（2件は、あとで1件ずつ・1件は申請しません）')
+    assert.equal(LIST_WORDS.rest({ going: 0, each: 3, left: 0 }, v), '3件を、1件ずつ確かめます')
+    assert.deepEqual([v.wentOf(50), plain.wentOf(50), plain.go], ['50件を申請しました', '50件が入りました', '送信'])
+    assert.equal(listStateWords({ state: 'done', unseen: true }, v), '送りました（入ったかは未確認）')
   })
 })

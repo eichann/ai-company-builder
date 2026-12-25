@@ -1,7 +1,7 @@
-// Which rows of a table, and which file, are the member's own (shared/own-rows.ts): one press may stand only for those.
+// Which rows of a table are the member's own (shared/own-rows.ts): one press may stand only for those.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { fileGivenBy, rowWrittenBy } from '../shared/own-rows'
+import { namesFile, rowsBesideCopy, rowWrittenBy } from '../shared/own-rows'
 
 describe('a row is the member\'s own', () => {
   it('when all its values stand in one line of their words: a pasted table, a comma list, a sentence', () => {
@@ -19,20 +19,29 @@ describe('a row is the member\'s own', () => {
   })
 })
 
-describe('a file is one the member gave', () => {
-  const began = Date.parse('2027-02-01T09:00:00Z')
-  const asked = { texts: ['一覧.csv を入れて'], files: [] as string[], began }
-  const file = { path: '表/一覧.csv', modified: '2027-01-31T00:00:00Z' }
-  it('named or put into the request, and untouched since before the consultation', () => {
-    assert.equal(fileGivenBy(asked, file, false, '/c'), true)
-    assert.equal(fileGivenBy({ ...asked, texts: ['これを'], files: ['/c/表/一覧.csv'] }, file, false, '/c'), true)
+describe('a table beside the copy of what the member gave', () => {
+  const copy = { columns: ['相手', '金額', '期日'], rows: [['見本商店', '1,200円', '2027-02-01'], ['例示堂', '3,400円', '2027-02-02'], ['架空工業', '5,600円', '2027-02-03']] }
+  const beside = (rows: string[][], columns = copy.columns) => { const r = rowsBesideCopy(copy, { columns, rows }); return { own: [...r.own], changed: Object.fromEntries(r.changed) } }
+  it('a row is theirs as it stands there, in any order and in another spelling of the same values', () => {
+    assert.deepEqual(beside([copy.rows[2], ['見本商店', '1200', '2027/2/1']]), { own: [0, 1], changed: {} })
   })
-  it('not when nobody named it, the AI made it, it changed since, or it is not known when', () => {
-    assert.equal(fileGivenBy({ ...asked, texts: ['いつものを入れて'] }, file, false, '/c'), false)
-    assert.equal(fileGivenBy(asked, file, true, '/c'), false)
-    assert.equal(fileGivenBy(asked, { ...file, modified: '2027-02-01T09:00:01Z' }, false, '/c'), false)
-    assert.equal(fileGivenBy(asked, { ...file, modified: '' }, false, '/c'), false)
-    assert.equal(fileGivenBy({ ...asked, began: null }, file, false, '/c'), false)
-    assert.equal(fileGivenBy(null, file, false, '/c'), false)
+  it('one cell changed: the row is not, and says what it was; the others stay theirs', () => {
+    assert.deepEqual(beside([copy.rows[0], ['例示堂', '34,000円', '2027-02-02'], copy.rows[2]]), { own: [0, 2], changed: { 1: { column: '金額', from: '3,400円', to: '34,000円' } } })
+  })
+  it('a value from another row, or under another heading, is not this row\'s; a row given once stands for one', () => {
+    assert.deepEqual(beside([['見本商店', '3,400円', '2027-02-03']]).own, [])
+    assert.deepEqual(beside([copy.rows[0]], ['相手', '期日', '金額']).own, [])
+    assert.deepEqual(beside([copy.rows[0], copy.rows[0]]).own, [0])
+    assert.deepEqual(beside([copy.rows[0]], ['相手', '手数料', '期日']).own, [])
+    // A column left out of the table: what stood there is not shown any more.
+    assert.deepEqual(beside([copy.rows[0].slice(0, 2)], ['相手', '金額']).own, [])
+    assert.deepEqual(beside([[...copy.rows[0], '急ぎ']], [...copy.columns, 'メモ']).own, [])
+  })
+})
+
+describe('a file named in the member\'s words', () => {
+  it('its whole name, and the folder where one is written; never the end of another\'s name', () => {
+    for (const said of ['支払.csv を入れて', '「支払.csv」です', '表/支払.csv で', '経理/表/支払.csv']) assert.equal(namesFile(said, '経理/表/支払.csv'), true, said)
+    for (const said of ['11月支払.csv を', '前の-支払.csv', '別/支払.csv', '支払.csvx', '支払']) assert.equal(namesFile(said, '経理/表/支払.csv'), false, said)
   })
 })

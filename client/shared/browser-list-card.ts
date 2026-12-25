@@ -105,7 +105,9 @@ export const BROWSER_LIST_TOOL_WORDS = Object.freeze({
   skillChanged: '作業の手順か承認が変わったので、最初の 2 件から確かめ直します',
   notKept: 'どこまで入れたかを、この PC に残せませんでした',
   differs: (row: number) => `${row + 1}行目が、送った値と違って入っているかもしれません。サイトで見てください`,
-  personSends: 'この手順は、1件ずつ中身を確かめて送る決まりです。',
+  personSends: 'この手順は、1件ずつ中身を確かめて送る決まりです。管理者が管理画面の「Skill の承認」で「まとめて押せるようにする」を選ぶと、まとめて押せるようになります。',
+  /** A file goes with it: no admin's choice changes that. */
+  sendsFile: 'この手順はファイルも送るので、1件ずつ中身を確かめて送ります。',
   notAhead: 'この手順は、管理者の「前もって承認」がまだです。',
   manyWrites: 'この手順は、1件で何回もサイトに書くので、まとめて任せる形にまだ合いません。',
   outside: 'この手順で承認されていない欄か送り先への書き込みがありました。',

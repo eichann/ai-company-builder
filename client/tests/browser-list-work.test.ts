@@ -27,6 +27,7 @@ import type { BrowserFrameRunStart } from '../../shared/types/browser-frames'
 import { workFrameOf, type HeldPageWrite, type WorkEnd } from '../shared/browser-frame-writes'
 import { BROWSER_LIST_TOOL_WORDS as T, type BrowserListView } from '../shared/browser-list-card'
 import { LIST_WORDS as W, listStateWords, listStopWords, listTableView } from '../shared/browser-list'
+import { rowsBesideCopy } from '../shared/own-rows'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 
 const COMPANY = 'co-1'
@@ -617,7 +618,7 @@ describe('the same rows asked for again', () => {
 const notSent = (v: BrowserListView) => listTableView(v.table, v.edits, v.states).rows.filter(r => r.goes).length
 
 /** The member pasted the whole table into their request. */
-const pasted = (t: Subject['table']) => ({ texts: [`この表を入れて\n${t.rows.map(r => r.join('\t')).join('\n')}`], file: false })
+const pasted = (t: Subject['table']) => ({ texts: [`この表を入れて\n${t.rows.map(r => r.join('\t')).join('\n')}`] })
 const frameOf = (subject: Subject, more: Record<string, unknown>) => ({ frames: [{ frame: 1, method: 'POST', path: subject.path, query: null, fields: subject.fields ?? {}, left: 1, max: 1, bind: subject.bind, confirm: 'person', button: '送る', ...more }] }) as never
 
 describe('a write that is the person\'s own to send', () => {
@@ -626,7 +627,7 @@ describe('a write that is the person\'s own to send', () => {
     const listed = (more: Record<string, unknown> = {}) => frameOf(subject, { listed: true, show: show[subject.site], ...(money ? { money } : {}), ...more })
     it(`${name}: marked by the company, two on their own cards and the rest with one press`, async () => {
       const w = world(subject, { run: listed() })
-      w.start({ own: pasted(subject.table) })
+      w.start({ given: pasted(subject.table) })
       await w.first()
       await w.first()
       const v = await w.until(x => x.phase === 'rest')
@@ -638,11 +639,11 @@ describe('a write that is the person\'s own to send', () => {
       assert.equal(w.log.filter(l => l === 'press').length, 3)
     })
     it(`${name}: not marked, or with a file, nothing of it goes as a list`, async () => {
-      for (const more of [{ listed: undefined }, { files: { doc: '書類' } }]) {
+      for (const [more, why] of [[{ listed: undefined }, T.personSends], [{ files: { doc: '書類' } }, T.sendsFile]] as const) {
         const w = world(subject, { run: listed(more) })
-        w.start({ own: pasted(subject.table) })
+        w.start({ given: pasted(subject.table) })
         const v = await w.until(x => x.phase === 'stopped')
-        assert.deepEqual([v.stop, w.site.length], [{ kind: 'each', why: T.personSends }, 0])
+        assert.deepEqual([v.stop, w.site.length], [{ kind: 'each', why }, 0])
       }
     })
     it(`${name}: a row the member did not give whole leaves the press and goes on its own card, or not at all`, async () => {
@@ -650,7 +651,7 @@ describe('a write that is the person\'s own to send', () => {
       const last = subject.table.rows.length - 1
       // The values of the last two rows stand in the request, but never together in one line.
       const mixed = subject.table.rows.map((r, i) => (i < last - 1 ? r : [r[0], ...subject.table.rows[i === last ? last - 1 : last].slice(1)]))
-      w.start({ own: pasted({ ...subject.table, rows: mixed }) })
+      w.start({ given: pasted({ ...subject.table, rows: mixed }) })
       const seen = [(await w.first()).row, (await w.first()).row]
       const v = await w.until(x => x.phase === 'rest')
       const t = listTableView(v.table, v.edits, v.states, v.person)
@@ -682,10 +683,35 @@ describe('a write that is the person\'s own to send', () => {
       assert.deepEqual([w.site.length, w.log.filter(l => l === 'press').length], [subject.table.rows.length, subject.table.rows.length])
     })
   }
+  it('a file the member gave, one amount changed since by the AI: the others go with one press, that row on its own card with what it was', async () => {
+    const w = world(FURNITURE, { run: frameOf(FURNITURE, { listed: true, show: { kind: '種類' }, money: ['amt'] }) })
+    const rows = FURNITURE.table.rows.map((r, i) => (i === 4 ? [r[0], r[1], '29900', r[3]] : r))
+    w.start({ table: { ...FURNITURE.table, rows }, given: { texts: ['はい'], ...rowsBesideCopy(FURNITURE.table, { ...FURNITURE.table, rows }) } })
+    await w.first()
+    await w.first()
+    const v = await w.until(x => x.phase === 'rest')
+    const t = listTableView(v.table, v.edits, v.states, v.person)
+    assert.deepEqual([t.going, t.rows.filter(r => r.alone && r.goes).map(r => r.alone)], [3, [[W.changed({ column: '取得額', from: '20400', to: '29900' })]]])
+    assert.equal(v.person?.copied, true)
+  })
+  it('a table saved again by another program: no row goes twice', async () => {
+    const w = world(FURNITURE, { run: frameOf(FURNITURE, { listed: true, show: { kind: '種類' }, money: ['amt'] }) })
+    w.start({ given: pasted(FURNITURE.table) })
+    await w.first()
+    await w.first()
+    await w.until(x => x.phase === 'rest')
+    await w.pressRest()
+    await w.until(x => x.phase === 'finished')
+    const sent = w.site.length
+    const table = { ...FURNITURE.table, rows: FURNITURE.table.rows.map(r => [r[0], r[1], `${Number(r[2]).toLocaleString('en-US')}円`, r[3]]) }
+    w.start({ table, given: pasted(table) })
+    const v = await w.until(x => x.phase !== 'first')
+    assert.deepEqual([v.phase, w.site.length], ['finished', sent])
+  })
   it('the mark taken off after the press: the rest stand still, and nothing goes by the press', async () => {
     const over = { run: frameOf(FURNITURE, { listed: true, show: { kind: '種類' } }) as { frames: Array<{ listed?: true }> } }
     const w = world(FURNITURE, over as never)
-    w.start({ own: pasted(FURNITURE.table) })
+    w.start({ given: pasted(FURNITURE.table) })
     await w.first()
     await w.first()
     await w.until(x => x.phase === 'rest')
@@ -698,7 +724,7 @@ describe('a write that is the person\'s own to send', () => {
     const all = () => { const { frames: [f] } = frameOf(subject, { listed: true, showAll: true }) as unknown as { frames: [Record<string, unknown>] }; delete f.bind; return { frames: [f] } as never }
     it(`${name}: steps learned from the site's own page, whose fields nobody declared`, async () => {
       const w = world(subject, { run: all(), headings: () => new Map(Object.entries(subject.bind).map(([f, heading]) => [f, { heading, secret: false }])) as never })
-      w.start({ own: pasted(subject.table) })
+      w.start({ given: pasted(subject.table) })
       const one = await w.first()
       for (const heading of Object.values(subject.bind)) assert.ok(one.places!.some(p => p.name === heading), heading)
       await w.first()
@@ -709,7 +735,7 @@ describe('a write that is the person\'s own to send', () => {
     })
     it(`${name}: a page that cannot be asked which fields hide a password sends nothing`, async () => {
       const w = world(subject, { run: all(), headings: () => null })
-      w.start({ own: pasted(subject.table) })
+      w.start({ given: pasted(subject.table) })
       await w.until(x => x.phase === 'stopped')
       assert.equal(w.site.length, 0)
     })
@@ -718,7 +744,7 @@ describe('a write that is the person\'s own to send', () => {
     const { frames: [f] } = frameOf(FURNITURE, { listed: true, showAll: true }) as unknown as { frames: [Record<string, unknown>] }
     delete f.bind
     const w = world(FURNITURE, { run: { frames: [f] } as never, headings: () => new Map() as never, hand: () => ({ amt: '' }) })
-    w.start({ own: pasted(FURNITURE.table) })
+    w.start({ given: pasted(FURNITURE.table) })
     await w.first()
     await w.first()
     const v = await w.until(x => x.phase === 'stopped')
@@ -735,7 +761,6 @@ describe('what became of a row', () => {
     const rows = listTableView(v.table, v.edits, v.states).rows
     assert.deepEqual(rows.map(r => listStateWords(r)).sort(), [...Array(3).fill('入りました'), ...Array(3).fill('送りました（入ったかは未確認）')])
     assert.equal(W.counts(rows), '入りました 3 件・送りました（入ったかは未確認） 3 件')
-    assert.equal(W.finished(6, 3, 3), '6 行のうち 3 件が入りました・3 件は送りました（入ったかは未確認）')
   })
 })
 

@@ -25,7 +25,9 @@ import { BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS, WORK_WRITE_WHY_WORDS, pre
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
 import { logErrorKind, safeLog, type SafeLog } from '../../app-log'
 import type { FrameWriteRecord, WriterApplication } from './frame-writes'
-import { rowWrittenBy } from '../../../shared/own-rows'
+import { BROWSER_CONFIRM_BUTTON_DEFAULT } from '../../../../shared/core/browser-skill'
+import { rowWrittenBy, type RowsBesideCopy } from '../../../shared/own-rows'
+import { sameSpelling } from '../../../shared/written-values'
 import type { BrowserListStore, ListKept, ListOwner } from './list-store'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRequestsApi } from './lines-api'
 import type { BrowserWorkInput } from './work'
@@ -43,6 +45,10 @@ interface ListTask {
   file?: BrowserListView['file']
   /** Rows whose values were not found together in the member's own request (own-rows.ts). */
   foreign?: readonly number[]
+  /** Of those, the one cell that differs from the table they gave. */
+  changed?: ListPerson['changed']
+  /** The app has the copy of the table they gave. */
+  copied?: true
 }
 export interface KeptList extends ListKept {
   task: ListTask
@@ -79,8 +85,8 @@ export interface BrowserListStart {
   columns: readonly ListColumn[]
   /** The file the table was read from, for the card. */
   file?: BrowserListView['file']
-  /** What the member themselves said in this turn (none: nothing of the table is taken for theirs), and whether the file is one they gave. */
-  own?: { texts: readonly string[]; file: boolean }
+  /** What the member gave by their own hand (member-given.ts; none: nothing of the table is taken for theirs). */
+  given?: { texts: readonly string[] } & Partial<RowsBesideCopy>
   onCard(cardId: string): void
 }
 
@@ -140,7 +146,8 @@ function stopOf(a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>): ListStop {
 
 /** Why this Skill cannot be used for a list, in words, or null. */
 function unfitOf(task: ListTask, run: BrowserFrameRunStart): string | null {
-  if (run.frames.some(f => f.confirm === 'person' && (f.listed !== true || f.files !== undefined))) return T.personSends
+  if (run.frames.some(f => f.confirm === 'person' && f.files !== undefined)) return T.sendsFile
+  if (run.frames.some(f => f.confirm === 'person' && f.listed !== true)) return T.personSends
   if (run.needsApproval) return T.notAhead
   if (run.frames.length !== 1 || run.frames[0].max !== 1) return T.manyWrites
   const [{ method, fields, bind = {}, showAll }] = run.frames
@@ -161,7 +168,7 @@ function personOf(task: ListTask, run: BrowserFrameRunStart, before: ListPerson 
   const [frame] = run.frames
   if (frame.confirm !== 'person') return undefined
   const money = (frame.money ?? []).map(field => task.columns.findIndex(c => c.label === frame.bind?.[field]))
-  return { foreign: task.foreign ?? [...Array(LIST_ROWS_MAX).keys()], firsts: before?.firsts ?? [], money }
+  return { foreign: task.foreign ?? [...Array(LIST_ROWS_MAX).keys()], ...(task.changed ? { changed: task.changed } : {}), ...(task.copied ? { copied: task.copied } : {}), firsts: before?.firsts ?? [], money, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT }
 }
 
 /** How far a row's run got. */
@@ -256,7 +263,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   function sharedWith(l: Live, table: ListTable, columns: readonly ListColumn[]): { all: number[]; sent: number[] } {
     const { run, task } = l.kept
     const both = columns.map(c => c.label).filter(label => task.columns.some(c => c.label === label)).sort()
-    const key = (row: readonly string[], cols: readonly ListColumn[]) => JSON.stringify(both.map(label => flat(row[cols.findIndex(c => c.label === label)] ?? '')))
+    const key = (row: readonly string[], cols: readonly ListColumn[]) => JSON.stringify(both.map(label => sameSpelling(row[cols.findIndex(c => c.label === label)] ?? '')))
     const rows = [run.table, listEdited(run.table, run.edits)].flatMap(t => t.rows.map((r, i) => ({ key: key(r, task.columns), sent: ['done', 'unknown', 'sending'].includes(run.states[i]?.state ?? 'todo') })))
     const among = (keys: Set<string>) => table.rows.flatMap((r, i) => (keys.has(key(r, columns)) ? [i] : []))
     return both.length === 0 ? { all: [], sent: [] } : { all: among(new Set(rows.map(r => r.key))), sent: among(new Set(rows.filter(r => r.sent).map(r => r.key))) }
@@ -553,7 +560,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const beside = besideOf(l)
     return {
       ...(beside.length > 0 ? { beside } : {}), ...(task.file ? { file: task.file } : {}),
-      title: task.task, siteLabel: task.site, verb: LIST_VERB, table: run.table, edits: run.edits, states: run.states, phase: run.phase, ...(run.person ? { person: run.person } : {}), ...(run.ended ? { ended: true as const } : {}), busy: l.acting, leftOut: [...task.leftOut],
+      title: task.task, siteLabel: task.site, verb: run.person?.verb ?? LIST_VERB, table: run.table, edits: run.edits, states: run.states, phase: run.phase, ...(run.person ? { person: run.person } : {}), ...(run.ended ? { ended: true as const } : {}), busy: l.acting, leftOut: [...task.leftOut],
       ...(run.stop ? { stop: run.stop } : {}), ...(l.message ? { message: l.message } : {}), ...(l.leaving ? { leaving: true as const } : {}),
       ...(l.kept.respelled ? { respelled: Object.entries(l.kept.respelled).map(([c, r]) => ({ column: run.table.columns[Number(c)], ...r })) } : {}),
       ...(row === undefined ? {} : { first: { row, ...(run.phase === 'each' ? { nth: (run.each ?? []).filter(r => !waits(run, r)).length, of: run.each?.length ?? 0 } : { nth: run.firstDone + 1 }), places, ...(run.states[row].why ? { why: run.states[row].why } : {}) } }),
@@ -586,12 +593,13 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
         .map(l => ({ l, ...sharedWith(l, table, placed) })).filter(e => e.all.length > 0)
       if (earlier.some(e => e.sent.length > 0 && goesOn(e.l))) return no(T.unfinished)
       const before = [...new Set(earlier.flatMap(e => e.sent))]
-      const foreign = input.own?.file ? [] : table.rows.flatMap((r, i) => (rowWrittenBy(r, input.own?.texts ?? []) ? [] : [i]))
+      const foreign = table.rows.flatMap((r, i) => (input.given?.own?.has(i) || rowWrittenBy(r, input.given?.texts ?? []) ? [] : [i]))
+      const changed = Object.fromEntries([...(input.given?.changed ?? [])].filter(([row]) => foreign.includes(row)))
       const owner = { server: deps.server(), userId, companyId: input.companyId, cardId: `bq_${crypto.randomBytes(16).toString('hex')}` }
       const kept: KeptList = {
         task: {
           conversationId: input.conversationId, companyRoot: input.companyRoot, site: input.site, skill: input.skill, task: input.task, said: [...input.said],
-          columns: placed, foreign, ...(input.file ? { file: input.file } : {}), leftOut: input.table.columns.filter((_, i) => !columns.some(c => c.at === i)),
+          columns: placed, foreign, changed, ...(input.given?.own ? { copied: true as const } : {}), ...(input.file ? { file: input.file } : {}), leftOut: input.table.columns.filter((_, i) => !columns.some(c => c.at === i)),
         },
         run: leftOutBefore(startList(table, () => crypto.randomUUID()), before), seen: {}, doubt: null, since: new Date(now()).toISOString(),
       }

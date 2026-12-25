@@ -69,13 +69,9 @@ export interface BrowserSkillSendView {
   mark: { undoWords: string; byName: string | null; at: string } | null
 }
 
-/** POST /browser-skill-approvals/marks (owner/admin): `undoWords` marks the write (1 to 200 characters), null takes the mark off. */
-export interface BrowserSkillMarkBody {
-  skill: string
-  declarationHash: string
-  write: number
-  undoWords: string | null
-}
+/** POST /browser-skill-approvals/marks (owner/admin): `undoWords` marks the write (1 to 200 characters), with the
+ * admin's word that it reaches nobody outside the company and is no contract; null takes the mark off. */
+export type BrowserSkillMarkBody = { skill: string; declarationHash: string; write: number } & ({ undoWords: string; inHouse: true } | { undoWords: null })
 
 /** GET /browser-skill-approvals (owner/admin). */
 export interface BrowserSkillsView {

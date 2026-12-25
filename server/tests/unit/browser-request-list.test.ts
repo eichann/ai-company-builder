@@ -148,9 +148,9 @@ async function world(subject: Subject, over: { writes?: string; mode?: 'per_run'
   }
   const one = async (n: number, report?: Parameters<typeof send>[1]) => { value(press([n], false)); return send(n, report) }
   /** The admin's 「表で見て、まとめて押してよい」 for the declaration's write `write`; null takes it off. */
-  const mark = async (undoWords: unknown = '一覧の［取り下げる］', write: unknown = 1, by: Member = me) => {
+  const mark = async (undoWords: unknown = '一覧の［取り下げる］', write: unknown = 1, by: Member = me, more: Record<string, unknown> = undoWords === null ? {} : { inHouse: true }) => {
     const [item] = value(await skills.list(me)).items
-    return skills.markSend(by, { skill: path, declarationHash: item.declarationHash, write, undoWords })
+    return skills.markSend(by, { skill: path, declarationHash: item.declarationHash, write, undoWords, ...more })
   }
   const listed = async () => { const run = value(await frames.start(me, { skill: path, press: 1 }, PC)); frames.end(me, run.runId, {}); return run.frames.map(f => f.listed) }
   return { mark, listed, conn, frames, draft, register, press, send, sendLetInTogether, one, approve, state: (n: number) => draft(n).state }
@@ -338,6 +338,8 @@ describe('who may mark which write', () => {
     expect(code(await w.mark('x', 1, other))).toBe('BROWSER_SKILL_FORBIDDEN')
     for (const bad of ['', '  ', 'あ'.repeat(201), 'a\u202eb', 3, undefined]) expect(code(await w.mark(bad === undefined ? {} : bad))).toBe('BROWSER_SKILL_BAD_REQUEST')
     for (const n of [0, 2, 99]) expect(code(await w.mark('一覧', n))).toBe('BROWSER_SKILL_NOT_MARKABLE')
+    // The admin's own word that it reaches nobody outside and is no contract: asked for, and kept.
+    for (const more of [{}, { inHouse: false }, { inHouse: 'yes' }]) expect(code(await w.mark('一覧', 1, me, more))).toBe('BROWSER_SKILL_BAD_REQUEST')
     const v = value(await w.mark(' 一覧の［取り下げる］ '))
     expect(v.sends?.map(s => [s.write, s.mark?.undoWords, s.mark?.byName])).toEqual([[1, '一覧の［取り下げる］', me.userId]])
     expect(code(await w.mark('べつ'))).toBe('BROWSER_SKILL_MARK_MOVED')
@@ -346,16 +348,20 @@ describe('who may mark which write', () => {
     // Off and on again: another row, the ended one kept as it was.
     now += 1000
     value(await w.mark('また'))
-    expect(w.conn.prepare('SELECT count(*) n, count(ended_at) ended FROM browser_send_marks').get()).toEqual({ n: 2, ended: 1 })
-    expect(() => w.conn.prepare("UPDATE browser_send_marks SET ended_at = 'x', ended_by = 'x' WHERE ended_at IS NOT NULL").run()).toThrow(/ends once/)
-    expect(() => w.conn.prepare("UPDATE browser_send_marks SET undo_words = 'x'").run()).toThrow(/fixed once written/)
+    expect(w.conn.prepare('SELECT count(*) n, count(ended_at) ended FROM browser_send_list_marks').get()).toEqual({ n: 2, ended: 1 })
+    expect(() => w.conn.prepare("UPDATE browser_send_list_marks SET ended_at = 'x', ended_by = 'x' WHERE ended_at IS NOT NULL").run()).toThrow(/ends once/)
+    expect(() => w.conn.prepare("UPDATE browser_send_list_marks SET undo_words = 'x'").run()).toThrow(/fixed once written/)
   })
   it('never one with a file, nor one no person sends', async () => {
     const file = await world(EXPENSES, { writes: '  - { method: POST, path: /claims, max: 1, body: [who], bind: { who: 受け取る人 }, confirm: person, files: { doc: 領収書 } }\n' })
     expect(code(await file.mark())).toBe('BROWSER_SKILL_NOT_MARKABLE')
     expect(code(await (await world(EQUIPMENT)).mark())).toBe('BROWSER_SKILL_NOT_MARKABLE')
+    for (const taking of ['method: DELETE, path: /claims', 'method: POST, path: /claims, fields: { _method: DELETE }']) {
+      const w = await world(EXPENSES, { writes: `  - { ${taking}, max: 1, body: [who], bind: { who: 受け取る人 }, confirm: person }\n` })
+      expect(code(await w.mark()), taking).toBe('BROWSER_SKILL_NOT_MARKABLE')
+    }
     // A row put there by hand is not enough either: a file is never sent by a list's press.
-    file.conn.prepare("INSERT INTO browser_send_marks (company_id, approval_seq, frame_idx, undo_words, marked_by, marked_at) SELECT company_id, seq, 1, 'x', 'u', 't' FROM browser_skill_approvals").run()
+    file.conn.prepare("INSERT INTO browser_send_list_marks (company_id, approval_seq, frame_idx, undo_words, in_house, marked_by, marked_at) SELECT company_id, seq, 1, 'x', 1, 'u', 't' FROM browser_skill_approvals").run()
     expect(await file.listed()).toEqual([undefined])
   })
 })

@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
-  SEND_MARKED, SEND_MARK_BUTTON, SEND_UNDO_LABEL, SEND_UNDO_PLACEHOLDER, SEND_UNMARKED, SEND_UNMARK_BUTTON, SENDS_NOTE, SENDS_TITLE, sendMarkedBy,
+  SEND_IN_HOUSE, SEND_MARKED, SEND_MARK_BUTTON, SEND_UNDO_LABEL, SEND_UNDO_PLACEHOLDER, SEND_UNMARKED, SEND_UNMARK_BUTTON, SENDS_NOTE, SENDS_TITLE, sendMarkedBy,
 } from '@/lib/agent-browser-skills'
 import { browserSkillsApi, type BrowserSkillView } from '@/lib/api'
 import { describeError } from '@/lib/errors'
@@ -17,6 +17,7 @@ import { formatDateTime } from '@/lib/format'
 export function SendMarks({ companyId, skill, onChanged }: { companyId: string; skill: BrowserSkillView; onChanged: () => void }) {
   const [asking, setAsking] = useState<number | null>(null)
   const [undo, setUndo] = useState('')
+  const [inHouse, setInHouse] = useState(false)
   const [busy, setBusy] = useState(false)
   const sends = skill.sends ?? []
   if (sends.length === 0) return null
@@ -24,7 +25,7 @@ export function SendMarks({ companyId, skill, onChanged }: { companyId: string; 
   const save = async (write: number, undoWords: string | null) => {
     setBusy(true)
     try {
-      await browserSkillsApi.mark(companyId, { skill: skill.path, declarationHash: skill.declarationHash, write, undoWords })
+      await browserSkillsApi.mark(companyId, { skill: skill.path, declarationHash: skill.declarationHash, write, ...(undoWords === null ? { undoWords } : { undoWords, inHouse: true }) })
       toast.success(undoWords === null ? '1件ずつに戻しました' : 'まとめて押せるようにしました')
       setAsking(null)
       setUndo('')
@@ -48,16 +49,20 @@ export function SendMarks({ companyId, skill, onChanged }: { companyId: string; 
               <Badge variant={s.mark ? 'success' : 'info'}>{s.mark ? SEND_MARKED : SEND_UNMARKED}</Badge>
               {s.mark
                 ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void save(s.write, null)}>{SEND_UNMARK_BUTTON}</Button>
-                : asking !== s.write && <Button size="sm" variant="outline" disabled={busy} onClick={() => { setAsking(s.write); setUndo('') }}>{SEND_MARK_BUTTON}</Button>}
+                : asking !== s.write && <Button size="sm" variant="outline" disabled={busy} onClick={() => { setAsking(s.write); setUndo(''); setInHouse(false) }}>{SEND_MARK_BUTTON}</Button>}
             </div>
             {s.mark && <p className="text-muted-foreground">{sendMarkedBy(s.mark.byName, formatDateTime(s.mark.at), s.mark.undoWords)}</p>}
             {!s.mark && asking === s.write && (
-              <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (undo.trim() !== '') void save(s.write, undo.trim()) }}>
+              <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (undo.trim() !== '' && inHouse) void save(s.write, undo.trim()) }}>
                 <label className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                   {SEND_UNDO_LABEL}
                   <Input value={undo} maxLength={200} placeholder={SEND_UNDO_PLACEHOLDER} onChange={(e) => setUndo(e.target.value)} className="min-w-0 flex-1" />
                 </label>
-                <Button size="sm" type="submit" disabled={busy || undo.trim() === ''}>{SEND_MARK_BUTTON}</Button>
+                <label className="flex basis-full items-center gap-2">
+                  <input type="checkbox" checked={inHouse} onChange={(e) => setInHouse(e.target.checked)} />
+                  {SEND_IN_HOUSE}
+                </label>
+                <Button size="sm" type="submit" disabled={busy || undo.trim() === '' || !inHouse}>{SEND_MARK_BUTTON}</Button>
                 <Button size="sm" type="button" variant="outline" disabled={busy} onClick={() => setAsking(null)}>やめる</Button>
               </form>
             )}

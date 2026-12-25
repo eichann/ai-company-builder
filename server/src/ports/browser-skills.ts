@@ -59,7 +59,7 @@ export interface BrowserSendMarkRow {
 export interface BrowserSkillApprovalRepository {
   /** The mark not ended of this write of this approval, or null (whether the approval is in force is the caller's to ask). */
   sendMark(approvalSeq: number, frameIdx: number): BrowserSendMarkRow | null
-  /** False: this write has one already. */
+  /** Kept with the admin's word that it reaches nobody outside and is no contract (`in_house`). False: this write has one already. */
   insertSendMark(row: BrowserSendMarkRow): boolean
   /** End the mark not ended yet; false when there is none. */
   endSendMark(approvalSeq: number, frameIdx: number, at: string, by: string): boolean

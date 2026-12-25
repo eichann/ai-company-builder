@@ -95,7 +95,7 @@ export const isOpenRequest = (r: { state: string }) => r.state === 'pending' || 
 // 「まとめて1回」: which of the writes a person sends may go as a list, by one press (services/browser-skills.ts `markSend`).
 export const SENDS_TITLE = '人が押して送る書き込み'
 export const SENDS_NOTE =
-  '印を付けると、同じ申請が何件もある時に、最初の2件は1件ずつ、残りは表で見て1回で押せるようになります。いつもと違う行は、印を付けても1件ずつです。社外の人に届く物と、契約になる物には付けないでください。'
+  '印を付けると、同じ申請が何件もある時に、最初の2件は1件ずつ、残りは表で見て1回で押せるようになります。いつもと違う行は、1件ずつのままです。社外の人に届く物、契約になる物、後で取り消せない物には付けないでください。Skill を承認し直すと、印は外れます。'
 export const SEND_MARKED = '表で見て、まとめて押してよい'
 export const SEND_UNMARKED = '1件ずつ押す'
 export const SEND_MARK_BUTTON = 'まとめて押せるようにする'
@@ -103,3 +103,4 @@ export const SEND_UNMARK_BUTTON = '1件ずつに戻す'
 export const SEND_UNDO_LABEL = '間違えて送った時に、取り消す所'
 export const SEND_UNDO_PLACEHOLDER = '例：申請の一覧の［取り下げる］'
 export const sendMarkedBy = (name: string | null, at: string, undoWords: string) => `取り消す所：${undoWords}・${name ?? '（いまはメンバーでない人）'}さんが ${at} に決めました`
+export const SEND_IN_HOUSE = '社外の人には届かず、契約にもならないことを確かめました'

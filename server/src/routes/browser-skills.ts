@@ -6,7 +6,7 @@
  *   GET  /browser-skill-approvals          the company Skills with `browser.yaml`, as the server reads them now
  *   POST /browser-skill-approvals          { skill, declarationHash, files, mode }: approve exactly the version seen
  *   POST /browser-skill-approvals/revoke   { skill }: take the approval back
- *   POST /browser-skill-approvals/marks    { skill, declarationHash, write, undoWords }: 「表で見て、まとめて押してよい」 on / off (null)
+ *   POST /browser-skill-approvals/marks    { skill, declarationHash, write, undoWords, inHouse }: 「表で見て、まとめて押してよい」 on / off (null)
  *   GET  /browser-skill-approvals?steps=   a Skill's steps now, who changed them when, and the steps its approval saw
  */
 import { Hono } from 'hono'

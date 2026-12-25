@@ -11,7 +11,7 @@
  * - A row in doubt stands everything still until the member answers.
  */
 import { BROWSER_REQUEST_LIST } from '../../shared/core/browser-request'
-import { LIST_WORDS, NO_LIST_EDITS, listEdited, listOdds, listTableView, type ListEdits, type ListPerson, type ListRowNow, type ListRowStates, type ListStop, type ListTable } from './browser-list'
+import { LIST_WORDS, NO_LIST_EDITS, listAlone, listEdited, listOdds, listTableView, type ListEdits, type ListPerson, type ListRowNow, type ListRowStates, type ListStop, type ListTable } from './browser-list'
 
 export interface ListRun {
   origin: string
@@ -79,7 +79,8 @@ export function nextRow(run: ListRun): number | null {
   if (run.phase === 'each') return run.each?.find(row => waits(run, row)) ?? null
   if (run.phase !== 'first') return null
   const table = listEdited(run.table, run.edits)
-  const odds = listOdds(table)
+  // Whatever is out of the ordinary is not what the others are measured by (which columns are filled is not known yet).
+  const odds: ReadonlyMap<number, unknown> = run.person ? listAlone(table, { ...run.person, firsts: [] }) : listOdds(table)
   const waiting = table.rows.map((_, row) => row).filter(row => waits(run, row))
   const plain = waiting.filter(row => !odds.has(row))
   // The one least like a row already in: two rows alike leave open which column a value of the site comes from

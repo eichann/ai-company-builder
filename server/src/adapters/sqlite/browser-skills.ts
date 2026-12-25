@@ -52,16 +52,16 @@ export function sqliteBrowserSkillApprovalRepository(conn: Database.Database, co
       })()
     },
     sendMark(approvalSeq, frameIdx) {
-      const r = conn.prepare('SELECT undo_words, marked_by, marked_at FROM browser_send_marks WHERE company_id = ? AND approval_seq = ? AND frame_idx = ? AND ended_at IS NULL')
+      const r = conn.prepare('SELECT undo_words, marked_by, marked_at FROM browser_send_list_marks WHERE company_id = ? AND approval_seq = ? AND frame_idx = ? AND ended_at IS NULL')
         .get(companyId, approvalSeq, frameIdx) as { undo_words: string; marked_by: string; marked_at: string } | undefined
       return r ? { approvalSeq, frameIdx, undoWords: r.undo_words, markedBy: r.marked_by, markedAt: r.marked_at } : null
     },
     insertSendMark(m) {
-      return conn.prepare('INSERT OR IGNORE INTO browser_send_marks (company_id, approval_seq, frame_idx, undo_words, marked_by, marked_at) VALUES (?, ?, ?, ?, ?, ?)')
+      return conn.prepare('INSERT OR IGNORE INTO browser_send_list_marks (company_id, approval_seq, frame_idx, undo_words, in_house, marked_by, marked_at) VALUES (?, ?, ?, ?, 1, ?, ?)')
         .run(companyId, m.approvalSeq, m.frameIdx, m.undoWords, m.markedBy, m.markedAt).changes === 1
     },
     endSendMark(approvalSeq, frameIdx, at, by) {
-      return conn.prepare('UPDATE browser_send_marks SET ended_at = ?, ended_by = ? WHERE company_id = ? AND approval_seq = ? AND frame_idx = ? AND ended_at IS NULL')
+      return conn.prepare('UPDATE browser_send_list_marks SET ended_at = ?, ended_by = ? WHERE company_id = ? AND approval_seq = ? AND frame_idx = ? AND ended_at IS NULL')
         .run(at, by, companyId, approvalSeq, frameIdx).changes === 1
     },
     everRevoked(declarationHash) {

@@ -92,7 +92,7 @@ export const BROWSER_SKILL_WORDS = Object.freeze({
   badBody: '頼み方の形が正しくありません。',
   notApproved: 'この Skill のいまの宣言は、まだ承認されていません。',
   changed: 'この Skill の宣言が、見ている間に変わりました。読み込み直してから、もう一度確かめてください。',
-  notMarkable: 'この送信は、まとめて押す形にできません（人が押して送る、添付のない送信だけです）。',
+  notMarkable: 'この送信は、まとめて押す形にできません（人が押して送る、添付のない、消す物でない送信だけです）。',
   markMoved: 'まとめて押してよいかの設定が、見ている間に変わりました。読み込み直してから、もう一度確かめてください。',
   notRevocable: 'この Skill には、取り消せる承認がありません。',
   ambiguous: 'その名前の Skill が、全社と部署（または複数の部署）にあります。どれを使うか決められないので、動かしていません。Skill のパス（全社のものは .claude/skills/<名前>、部署のものは <部署のフォルダ>/.claude/skills/<名前>）で頼み直してください。',
@@ -211,10 +211,11 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
     return latest.mode === 'pre_approved' ? 'pre_approved' : 'approved'
   }
 
-  /** The writes a list's press could ever stand for: a person's own send, and never one with a file. */
+  /** The writes a list's press could ever stand for: a person's own send, never one with a file nor one that deletes (nothing takes it back). */
   const markable = (d: BrowserSkillDeclaration, write: number): boolean => {
     const w = d.writes[write - 1]
     return w !== undefined && w.confirm === 'person' && w.files === undefined
+      && w.method !== 'DELETE' && !Object.entries(w.fields).some(([k, v]) => k.toLowerCase() === '_method' && v.toLowerCase() === 'delete')
   }
 
   function viewOf(companyId: string, j: Judged): BrowserSkillView {
@@ -454,14 +455,16 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
     },
 
     /**
-     * POST /browser-skill-approvals/marks { skill, declarationHash, write, undoWords } (owner/admin): 「表で見て、まとめて押して
+     * POST /browser-skill-approvals/marks { skill, declarationHash, write, undoWords, inHouse } (owner/admin): 「表で見て、まとめて押して
      * よい」 for one write a person sends, under the approval in force; `undoWords` null takes it off, at once for the lists
-     * going now (their next permit asks). Whether it reaches someone outside or is a contract is the admin's to judge.
+     * going now (their next permit asks). Whether it reaches someone outside or is a contract is the admin's to
+     * judge, and a mark needs their word that it is neither (`inHouse`), kept with it.
      */
     async markSend(member: Member, body: unknown): Promise<Outcome<BrowserSkillView>> {
       if (!hasFullAccess(member.role)) return forbidden()
-      if (!isMap(body) || !exactKeys(body, ['skill', 'declarationHash', 'write', 'undoWords'])) return bad()
+      if (!isMap(body) || !exactKeys(body, ['skill', 'declarationHash', 'write', 'undoWords', ...(body.undoWords === null ? [] : ['inHouse'])])) return bad()
       const { declarationHash, write, undoWords } = body
+      if (undoWords !== null && body.inHouse !== true) return bad()
       const place = browserSkillPlaceOf(body.skill)
       const words = typeof undoWords === 'string' ? undoWords.normalize('NFC').trim() : null
       if (!place || !Number.isSafeInteger(write) || (undoWords !== null && (!words || words.length > 200 || HIDDEN_RE.test(words)))) return bad()

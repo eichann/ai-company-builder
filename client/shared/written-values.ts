@@ -12,6 +12,9 @@ function plain(text: string): string {
     .replace(/(?<!\d)(\d{4})[年/.-](\d{1,2})[月/.-](\d{1,2})(?!\d)日?/g, (_, y: string, m: string, d: string) => `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`)
 }
 
+/** A cell as one spelling of its value: saved again by another program (「1,200円」「2027/2/1」) it is still the same. */
+export const sameSpelling = (value: string): string => plain(value).replace(/^[¥]?(-?\d+(?:\.\d+)?)円?$/, '$1')
+
 /**
  * Whether `value`, as the card shows it, stands in one of `texts` as a word of its own: 「3000」 is not in 「13000」, nor
  * 「部長」 in 「営業部長」. Never said to be there: a value of one letter, a number of one or two digits (it is in any date) or
