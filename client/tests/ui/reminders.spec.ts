@@ -133,7 +133,7 @@ test('two in a step the site does not name: the member says who gets it before a
 
 test('the site names the steps alone: it says a change of approver is not noticed', async ({ page }) => {
   await open(page, { names: '1' })
-  await expect(page.getByText('サイトには段の名前だけが出るので、承認する人が替わっても分かりません。')).toBeVisible()
+  await expect(page.getByText('サイトに人の名前が出ないので、承認者が替わっても、ACB には分かりません。')).toBeVisible()
   await expect(page.getByText('催促しません：社長承認（人がいません）')).toBeVisible()
 })
 
