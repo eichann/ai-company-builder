@@ -119,9 +119,9 @@ test('a send carrying a file from the disk, stopped, still says the names of its
 
 test('a site whose background program passes the page\'s requests on: the send is asked about, stopped and recorded as the page\'s own', { skip }, async () => {
   const { result, reached } = await run({ host: SITES[1].host, kind: 'relay' })
-  assert.deepEqual([result.asked, reached], [1, []], JSON.stringify(result))
+  assert.deepEqual([result.questions, reached], [Array(8).fill({ pressed: '申請する', to: '/relayed/send', nth: 1 }), []], JSON.stringify(result))
   const sends = (result.sent as { content: BrowserRecordingContent }).content.steps.flatMap(s => (s.kind === 'send' && s.method === 'POST' ? [s] : []))
-  assert.deepEqual(sends.map(s => [s.address, s.held, s.fields?.map(f => f.name)]), [['/relayed/send', true, ['title']]])
+  assert.deepEqual(sends.map(s => [s.address, s.held, s.fields?.map(f => f.name)]), Array(8).fill(['/relayed/send', true, ['title']]))
 })
 
 test('a held window has only the kinds of connection its hook is asked about: a page using another ends the showing, and says so', { skip }, async () => {

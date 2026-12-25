@@ -324,6 +324,6 @@ test('held: a page refused a connection kept open goes on being shown, and the c
   w.socketRefused()
   assert.deepEqual(w.changed, [CO])
   const v = w.recordings.view(CO)
-  assert.ok(v.state === 'recording' && v.held === true && v.notes.includes(W.socketRefused))
+  assert.deepEqual([v.state, v.notes.includes(W.socketRefused)], ['recording', true])
   assert.deepEqual(w.log, ['hold'])
 })

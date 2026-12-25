@@ -141,12 +141,11 @@ async function main() {
     await wait(1500)
     await press('title')
     await type('見積')
-    await press('go')
-    await until(() => asked > 0)
-    await wait(1500)
+    // Again and again: a press and its send race to the app, and each send must find its press.
+    for (let i = 1; i <= 8; i++) { await press('go'); await until(() => asked >= i); await wait(900) }
     await recordings.stop('company-1')
     await recordings.send('company-1')
-    finish({ first, asked, sent: sent[0] })
+    finish({ first, asked, questions, sent: sent[0] })
     return
   }
   const held = page().session
