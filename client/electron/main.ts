@@ -1195,7 +1195,10 @@ const lstep = lstepConnector()
 // leaves none behind); the window puts nothing but a stand-in from here into a page.
 const browserStandInRoot = () => path.join(userDataDir(), 'browser-attach')
 try { fs.rmSync(browserStandInRoot(), { recursive: true, force: true }) } catch { /* emptied at the next start */ }
-const browserShell = createBrowserWindowShell({ standInRoot: browserStandInRoot })
+const browserShell = createBrowserWindowShell({
+  standInRoot: browserStandInRoot, appWindow: mainWindowHost.window,
+  notify: (title, words) => desktopShell.notify(title, words, () => mainWindowHost.focus()),
+})
 const browserPartitionsDir = () => path.join(userDataDir(), 'Partitions')
 const keptLogins = createKeptLogins({
   partitionsDir: browserPartitionsDir,
