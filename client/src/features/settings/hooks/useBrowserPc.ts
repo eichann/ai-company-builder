@@ -40,6 +40,7 @@ export function useBrowserPc(companyId: string, onState?: (state: BrowserPcView[
 
   return {
     loadRef, view, message, busy,
+    reload: () => run(() => getBrowserPc(companyId)),
     register: (label: string) => run(() => registerBrowserPc(companyId, label)),
     withdraw: () => run(() => withdrawBrowserPc(companyId)),
   }

@@ -29,7 +29,7 @@ import {
 } from '../../../shared/browser-frame-writes'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
 import { browserSkillRef, parseBrowserSkillDeclaration } from '../../../../shared/core/browser-skill'
-import { BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftWriteBodyNotes, browserSkillDraftWriteMarks } from '../../../../shared/core/browser-skill-draft'
+import { BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftWriteBodyNotes, browserSkillDraftWriteHeld, browserSkillDraftWriteMarks } from '../../../../shared/core/browser-skill-draft'
 import type { BrowserSkillDraftDetail } from '../../../../shared/types/browser-skill-drafts'
 import { browserSkillStepsCheck, browserSkillStepsText, type BrowserSkillStepsText } from '../../../../shared/core/browser-skill-steps'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome, type BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
@@ -46,7 +46,7 @@ import { DEFAULT_BROWSER_OPERATOR_TOOLSET, type BrowserOperatorToolset } from '.
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { CarriedValues } from './carried-values'
-import { readPageValues } from './page-values'
+import { createSentPages, oneValuePerLabel, readPageValues, type SentPages } from './page-values'
 import type { PreparedAttach, RunAttachments } from './attach-files'
 import { attachOperatorLabel, carriesFileLabel, ownWordsWithhold, privateNamesIn, valueWithFilePath, withFileLabels, withFileNames } from '../../../shared/browser-attach'
 import { isOwnWordsFragment, type OwnWords } from '../../../shared/own-words'
@@ -60,7 +60,7 @@ import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lin
 import { sendEnd, type PendingEnds } from './pending-ends'
 import { NO_PAGE_WRITES, operatePage, pause, signInPlace, type PageAttach, type PageOperationEnd, type PageTask } from './page-operation'
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
-import { CARRIED_WORDS, carriedText, carriedUnseen, carriedWordsForAi, type WorkValue } from '../../../shared/browser-carried'
+import { CARRIED_WORDS, carriedUnseen, carriedWordsForAi, type WorkValue } from '../../../shared/browser-carried'
 import type { Pointed } from '../../../shared/browser-point'
 import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
 
@@ -335,10 +335,12 @@ function draftMarkSentences(d: Pick<BrowserSkillDraftDetail, 'declaration' | 'ba
   if (!now.ok || !base.ok) return []
   const marks = browserSkillDraftWriteMarks(now.declaration, base.declaration, d.notes.writes)
   const bodies = browserSkillDraftWriteBodyNotes(now.declaration, base.declaration, d.notes.writes)
+  const held = browserSkillDraftWriteHeld(now.declaration, base.declaration, d.notes.writes)
   return frames.flatMap((_, i) => {
     const shown = [
       ...(marks[i] ?? []).filter(m => m === 'may-delete' || m === 'updates-existing').map(m => BROWSER_SKILL_DRAFT_WORDS.marks[m]),
       ...(bodies[i] ?? []).map(b => BROWSER_SKILL_DRAFT_WORDS.body[b]),
+      ...(held[i] ? [BROWSER_SKILL_DRAFT_WORDS.held] : []),
     ]
     return shown.length === 0 ? [] : [`${CW.frameAt(i, frames.length)}：${shown.join('')}`]
   })
@@ -365,6 +367,12 @@ type WorkAttach = PageAttach & { labels: readonly string[] }
 /** What the page after a send shows (`FrameWriter.look`): the site's sign-in page, a company account's screen too, is no success. */
 const afterSendLook = (win: BrowserBrowseSurface, page: BrowserPageSnapshot | null): AfterSendLook =>
   win.signingIn?.() || (page && browserPageAsksSignIn(page)) ? 'sign-in' : page ? 'page' : 'unread'
+/** The same, telling the reader of the values asked for (page-values.ts) that a page of the site is looked at. */
+const lookAt = async (win: BrowserBrowseSurface, page: BrowserPageSnapshot | null, sentPages: SentPages | null | undefined, afterSend: boolean): Promise<AfterSendLook> => {
+  const look = afterSendLook(win, page)
+  if (look === 'page') await sentPages?.looked(afterSend)
+  return look
+}
 /**
  * The person's cards still to come: a frame with a unit left whose write the page has not made yet (after ［やめる］ nothing
  * invites another press). None when any frame is sent without that card: "the app stops it first" would not be true of it.
@@ -1077,6 +1085,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       const workLog: BrowserRunLogStep[] = []
       const actions = { n: 0 }
+      /** The headings' values off the page after its last send and the one the work ended on, by the heading's place. */
+      const pageValues = new Map<number, Pointed>()
+      const sentPages = deps.carried && input.conversationId && !trial && input.items.length > 0 ? createSentPages(win) : null
       // The Skill's account marker: read when the work enters the window, then before each permit; a write is sent only
       // while it reads the same (a window without the reader, a page without the marker: nothing is sent).
       const marker = typeof run.accountMarker === 'string' && run.accountMarker !== '' ? run.accountMarker : null
@@ -1085,7 +1096,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const writer = createFrameWriter({
         companyId, runId: run.runId, host, frames: workFrames(run.frames), api: deps.api,
         going: current, stepsSoFar: () => workLog.length, actionsSoFar: () => actions.n, now, ...(deps.monoMs ? { monoMs: deps.monoMs } : {}),
-        lookedAfter: async () => afterSendLook(win, await win.snapshot()),
+        lookedAfter: async () => lookAt(win, await win.snapshot(), sentPages, true),
         // A pattern after-read address the held write fits is read right before it (its "before").
         readBefore: async (heldPath) => {
           lastBefore.delete(heldPath)
@@ -1133,10 +1144,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const approvedPlan: WorkApprovedPlan | null = plan ? { summary: plan.summary, affects: plan.affects, values: plan.values } : null
       /** The site's confirm windows answered OK in the work, for the member's card (memory only, never logged). */
       const confirmed: string[] = []
-      /** The headings' values off the page the work ended on, by the heading's place. */
-      const pageValues = new Map<number, Pointed>()
       const worked = await runOperator({
-        trial, ...(deps.carried && input.conversationId && !trial ? { pageValues } : {}),
+        trial, ...(deps.carried && input.conversationId && !trial ? { pageValues, sentPages } : {}),
         phase: 'work', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: approvedPlan, items: operatorItems, steps,
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         // A write to a `confirm: person` frame is held for the card only with these (frame-writes.ts); else it is refused.
@@ -1217,7 +1226,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const answer = worked.kind === 'answer' ? worked.answer : null
       const checks = answer?.do === 'done' ? answer.checks : []
       // The numbers the site answered for what the run made, of the approved Skill's shape only (gap 20, 12/23).
-      const receipts = workReceipts(records, workFrames(run.frames))
+      const { receipts, seen } = oneValuePerLabel(workReceipts(records, workFrames(run.frames)), end.kind === 'done' ? [...pageValues].map(([i, read]) => ({ label: input.items[i], read })) : [])
       e.card = workResultCard({
         end, summary: answer?.do === 'done' ? shown(answer.result) : null,
         writes: records.map(r => ({ line: r.line, outcome: r.outcome, status: r.status, ...(r.refusal ? { refusal: r.refusal } : {}), ...(r.signedOut ? { signedOut: true as const } : {}) })),
@@ -1245,16 +1254,15 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       e.inDoubt = doubt ? { write: doubt.write as number, from: confirmableAt(doubt.permittedAt ?? null), line: doubt.line } : null
       // The server's own time for the answer (and whatever it already knows of that write) drives the card's buttons.
       if (e.inDoubt) await syncDoubt(e)
-      const unread = answer && answer.do !== 'plan' ? answer.unread : []
+      // A heading the page it ended on no longer shows, read off the one right after the send, was read.
+      const unread = answer && answer.do !== 'plan' ? answer.unread.filter(n => (pageValues.get(n - 1)?.value.kind ?? 'unsure') === 'unsure') : []
       if (worked.kind === 'refused') return said(worked.words)
       const wordsFor = (onward: boolean) => workWordsForAi(end, input.items, unread, unreadAddresses, e.next?.kind === 'decide' ? true : e.next?.kind === 'login' && e.next.resume ? 'login' : false, receipts, workCardButtons(viewOf(e)), onward)
       // What the consultation's next site may need goes on by reference: the numbers the site answered (their source is the
       // app's word, never the answer's text), and the headings' values off the page.
-      const seen = end.kind === 'done' ? [...pageValues].map(([i, read]) => ({ label: input.items[i], read })) : []
-      const toCarry = [...receipts.map((r): { label: string; read: Pointed } => ({ label: r.label, read: { value: { kind: 'code', value: r.value }, line: CARRIED_WORDS.answered } })), ...seen]
-      const carried = toCarry.length > 0 && deps.userId() === userId
-        ? carriedWordsForAi(deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, toCarry.map(c => c.label), toCarry.map(c => c.read)) ?? [],
-          seen.map(s => s.label).filter(l => !toCarry.some(c => c.label === l && carriedText(c.read.value) !== null))) : ''
+      const toCarry = [...receipts.map((r): { label: string; read: Pointed } => ({ label: r.label, read: { value: { kind: 'code', value: r.value }, line: r.asSent ? CARRIED_WORDS.answeredAsSent : CARRIED_WORDS.answered } })), ...seen]
+      const onward = toCarry.length > 0 && deps.userId() === userId ? deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, toCarry.map(c => c.label), toCarry.map(c => c.read)) ?? [] : null
+      const carried = onward ? carriedWordsForAi(onward, seen.map(s => s.label).filter(l => !onward.some(c => c.label === l))) : ''
       const answered = (onward: boolean) => [wordsFor(onward), carried].filter(Boolean).join('\n')
       if (!input.signal.aborted && workMayAskAgain(end)) return { ...said(answered(false)), again: answered(true) }
       return {
@@ -1344,6 +1352,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     finished?: { ok: boolean }
     /** The work only: filled with the headings' values off the page it ended on, once it wrote and was done; absent: none read. */
     pageValues?: Map<number, Pointed>
+    /** Beside `pageValues`: the pages this work's operator looked at. */
+    sentPages?: SentPages | null
     /** Set to the operator run's id once the server gave it (a stopped preview's card is named by it). */
     ran?: { runId: string | null }
   }): Promise<
@@ -1419,7 +1429,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           settle: afterAction => settleWrites(writer, o.win, afterAction, o.cut.signal),
           unknown: () => writer.locked(), sending: () => writer.sending() + (writer.unlooked() ? 1 : 0), heldCount: () => writer.heldCount(),
           cameLate: (since, at) => writeCameLate(writer, since, at, o.cut.signal),
-          look: () => { const told = writer.look(); return page => told(afterSendLook(o.win, page)) },
+          look: () => { const told = writer.look(); return async page => told(await lookAt(o.win, page, o.sentPages, writer.unlooked())) },
           acting: n => { if (o.actions) o.actions.n = n },
         } : NO_PAGE_WRITES,
         going: {
@@ -1440,13 +1450,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       if (o.pageValues && got.kind === 'answer' && got.answer.do === 'done' && writer?.records().some(r => r.outcome === 'done')) {
         // Before the window is given back: the page a write moved to shows its number once.
-        const { unread } = got.answer
-        const at = o.items.flatMap((_, i) => (unread.includes(i + 1) ? [] : [i]))
+        const notHere = got.answer.unread.map(n => n - 1)
         const read = await readPageValues({
-          runId: browseRunId, ...(deps.log ? { log: deps.log } : {}), win: o.win, task: o.task, labels: at.map(i => o.items[i]), operator: o.operator, cli: o.cli, parentEnv, signal: o.cut.signal, current: o.current, timeLeft: () => deadline - now(),
+          runId: browseRunId, ...(deps.log ? { log: deps.log } : {}), win: o.win, task: o.task, labels: o.items, notHere, sent: o.sentPages, operator: o.operator, cli: o.cli, parentEnv, signal: o.cut.signal, current: o.current, timeLeft: () => deadline - now(),
           renew: async () => (await deps.api.runContinue(o.companyId, browseRunId)).kind === 'ok',
         }).catch(() => [])
-        read.forEach((v, i) => o.pageValues?.set(at[i], v))
+        read.forEach((v, i) => { if (v.value.kind !== 'unsure' || !notHere.includes(i)) o.pageValues?.set(i, v) })
       }
       return got
     } finally {

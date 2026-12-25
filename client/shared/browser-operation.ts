@@ -290,6 +290,14 @@ export function proxyHelperHosts(state: Pick<BrowserWindowState, 'mode' | 'helpe
   return state.mode === 'human' ? [...state.helpers.map(h => h.host), ...(state.signIns ?? []).map(p => p.host)] : []
 }
 
+/**
+ * Whether the window's proxy lets a new WebSocket (ws / wss) through: in `human` mode of an ordinary window only. The AI's
+ * page is refused one by `decideWindowRequest` too; this is the rule of the session's proxy.
+ */
+export function proxyLetsSockets(state: Pick<BrowserWindowState, 'mode'> & { sockets: boolean }): boolean {
+  return state.sockets && state.mode === 'human'
+}
+
 // ---------------------------------------------------------------------------
 // Sign-in providers (「ログインの時に移る先」, shared/core/browser-sign-ins.ts)
 // ---------------------------------------------------------------------------
@@ -375,13 +383,13 @@ export function foreignFrameCount(site: BrowserSiteSetting, mainProcessId: numbe
  * shell's own refusing proxy on 127.0.0.1 (`refusePort`). It reaches what the request hook cannot
  * see — preconnect, the Reporting API / NEL, WebRTC's TCP — since every connection of the session
  * asks the proxy. Hosts are the setting's (`normalizeBrowserHost`: [a-z0-9.-]) and are embedded as
- * JSON, so the script is data, never the setting's code.
+ * JSON, so the script is data, never the setting's code. `sockets`: whether a new WebSocket (ws / wss) may go to them.
  */
-export function browserProxyScript(site: BrowserSiteSetting, refusePort: number, helperHosts: readonly string[] = []): string {
+export function browserProxyScript(site: BrowserSiteSetting, refusePort: number, helperHosts: readonly string[], sockets: boolean): string {
   if (!Number.isInteger(refusePort) || refusePort <= 0 || refusePort > 65535) throw new Error('bad refusing proxy port')
   const hosts = [site.host, ...site.assetHosts, ...helperHosts].map(h => normalizeBrowserHost(h)).filter((h): h is string => !!h)
   return `var DIRECT_HOSTS = ${JSON.stringify(hosts)};
-function FindProxyForURL(url, host) {
+function FindProxyForURL(url, host) {${!sockets ? "\n  if (/^wss?:/i.test(url)) return 'PROXY 127.0.0.1:" + refusePort + "';" : ''}
   host = String(host).toLowerCase();
   if (host.charAt(host.length - 1) === '.') host = host.slice(0, -1);
   for (var i = 0; i < DIRECT_HOSTS.length; i++) if (DIRECT_HOSTS[i] === host) return 'DIRECT';

@@ -6,6 +6,8 @@ import { APP_COMMANDS_SERVER, startAppCommandsMcp } from '../app-commands/tools'
 import { RECORDS_SERVER, startRecordsMcp } from '../records/tools'
 import { WEB_RESEARCH_SERVER, startWebResearchMcp } from '../web-research/tools'
 import { SECOND_OPINION_SERVER, startSecondOpinionMcp } from './second-opinion'
+import { BROWSER_REQUEST_SERVER } from '../../shared/browser-plans'
+import { BROWSER_BROWSE_TOOL, browserBrowseSchema } from '../browser-request/inspect-tool'
 import { MissingAgentSession } from './recovery'
 import type { AgentInteraction } from '../../shared/agent-interaction'
 import { readQuestions, describePermissions } from './codex-interactions'
@@ -120,6 +122,7 @@ function createModel(config: Config, request: Request, title = false, createRpc:
       let recordsMcp: Awaited<ReturnType<typeof startRecordsMcp>> | undefined
       let webResearchMcp: Awaited<ReturnType<typeof startWebResearchMcp>> | undefined
       let secondOpinionMcp: Awaited<ReturnType<typeof startSecondOpinionMcp>> | undefined
+      let browserStandInMcp: Awaited<ReturnType<typeof startLoopbackMcp>> | undefined
       let askMcp: Awaited<ReturnType<typeof startLoopbackMcp>> | undefined
       // ask_user calls Codex has started and not yet asked (oldest first): links the card to its tool row.
       const askItems: string[] = []
@@ -185,6 +188,7 @@ function createModel(config: Config, request: Request, title = false, createRpc:
         appCommandsMcp?.close()
         recordsMcp?.close()
         webResearchMcp?.close()
+        browserStandInMcp?.close()
         secondOpinionMcp?.close()
         askMcp?.close()
         rpc?.close()
@@ -428,7 +432,7 @@ function createModel(config: Config, request: Request, title = false, createRpc:
                   }
                   emit({ type: 'text-end', id: item.id }); openText.delete(item.id)
                 }
-                const appTool = item.type === 'mcpToolCall' && (item.server === 'acb_consultations' || item.server === COMPANY_FILES_SERVER || item.server === REVIEW_SERVER || item.server === APP_COMMANDS_SERVER || item.server === RECORDS_SERVER || item.server === WEB_RESEARCH_SERVER || item.server === SECOND_OPINION_SERVER || item.server === CODEX_CHOICE_SERVER)
+                const appTool = item.type === 'mcpToolCall' && (item.server === 'acb_consultations' || item.server === COMPANY_FILES_SERVER || item.server === REVIEW_SERVER || item.server === APP_COMMANDS_SERVER || item.server === RECORDS_SERVER || item.server === WEB_RESEARCH_SERVER || item.server === SECOND_OPINION_SERVER || item.server === BROWSER_REQUEST_SERVER || item.server === CODEX_CHOICE_SERVER)
                 if (appTool && item.server === CODEX_CHOICE_SERVER && item.tool === CODEX_CHOICE_TOOL) {
                   if (message.method === 'item/started' && !tools.has(item.id)) askItems.push(item.id)
                   else if (message.method === 'item/completed') { const at = askItems.indexOf(item.id); if (at >= 0) askItems.splice(at, 1) }
@@ -463,6 +467,11 @@ function createModel(config: Config, request: Request, title = false, createRpc:
             if (!title && request.records && !ended) recordsMcp = await startRecordsMcp(request.records)
             if (!title && request.webResearch && !ended) webResearchMcp = await startWebResearchMcp(request.webResearch)
             if (!title && request.secondOpinion && !ended) secondOpinionMcp = await startSecondOpinionMcp(request.secondOpinion)
+            // The one browser tool of an agent that cannot operate a site (browser-request/pc-first.ts), under the name it has for the other.
+            const standIn = request.browserStandIn
+            if (!title && standIn && !ended) {
+              browserStandInMcp = await startLoopbackMcp(BROWSER_REQUEST_SERVER, [{ name: BROWSER_BROWSE_TOOL, description: standIn.description, inputSchema: browserBrowseSchema.shape, execute: args => standIn.execute(args) }])
+            }
             const askUser = request.askUser
             if (!title && askUser && !ended) {
               askMcp = await startLoopbackMcp(CODEX_CHOICE_SERVER, [codexAskUserTool(
@@ -471,7 +480,7 @@ function createModel(config: Config, request: Request, title = false, createRpc:
                 interactionAbort.signal,
               )], { toolTimeoutSec: Math.ceil(CHOICE_TIMEOUT_MS / 1000) + 60 })
             }
-            if (ended) { referenceMcp?.close(); companyFilesMcp?.close(); reviewMcp?.close(); appCommandsMcp?.close(); recordsMcp?.close(); webResearchMcp?.close(); secondOpinionMcp?.close(); askMcp?.close(); return }
+            if (ended) { referenceMcp?.close(); companyFilesMcp?.close(); reviewMcp?.close(); appCommandsMcp?.close(); recordsMcp?.close(); webResearchMcp?.close(); secondOpinionMcp?.close(); browserStandInMcp?.close(); askMcp?.close(); return }
             await rpc.initialize()
             await requireChatGPT(rpc)
             // The full snapshot once per turn; `account/rateLimits/updated` follows as usage changes.
@@ -503,6 +512,7 @@ function createModel(config: Config, request: Request, title = false, createRpc:
               ...(recordsMcp ? { [RECORDS_SERVER]: recordsMcp.config } : {}),
               ...(webResearchMcp ? { [WEB_RESEARCH_SERVER]: webResearchMcp.config } : {}),
               ...(secondOpinionMcp ? { [SECOND_OPINION_SERVER]: secondOpinionMcp.config } : {}),
+              ...(browserStandInMcp ? { [BROWSER_REQUEST_SERVER]: browserStandInMcp.config } : {}),
               ...(askMcp ? { [CODEX_CHOICE_SERVER]: askMcp.config } : {}),
             }
             // 「AI の囲い」 enforce (agent-sandbox.md): the app's permission profile

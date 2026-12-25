@@ -21,6 +21,8 @@ import { PARAGRAPH_PROPOSAL_CARD, type ParagraphProposalCardRef } from '../../..
 import { WORK_PROPOSAL_CARD, type WorkProposalCardRef } from '../../../shared/work-proposals'
 import { COMPANY_SKILL_CARD, type CompanySkillCardRef } from '../../../shared/browser-show/company-skill-card'
 import { SHOW_EXAMPLE_CARD, type ShowExampleCardRef } from '../../../shared/browser-show/example-card'
+import { CARRIED_RECORDED_CARD, type CarriedRecordedCard } from '../../../shared/carried-recorded-card'
+import { BROWSER_PC_CARD } from '../../../shared/browser-pc-card'
 import { ChatFollowContext } from './chatFollow'
 import { PluginOperationCard } from './components/PluginOperationCard'
 import { ShareProposalCard } from './components/ShareProposalCard'
@@ -29,7 +31,7 @@ import { AiAskedCardView } from './components/AiAskedCard'
 import { MailDraftCard } from './components/MailDraftCard'
 import { MirroredMailDraftCard } from './components/PreparedMailCard'
 import { DriveOverwriteCard } from './components/DriveOverwriteCard'
-import { ApprovalCardView, BrowserInspectionCardView, BrowserPlanCardView, JobProposalCardView } from './components/ScreenAwareCards'
+import { ApprovalCardView, BrowserInspectionCardView, BrowserPcCardView, BrowserPlanCardView, JobProposalCardView } from './components/ScreenAwareCards'
 
 // How the chat panel draws each of the app's cards (client/shared/app-card-kinds.ts): one entry per kind, so the panel
 // (`MessageParts.tsx`) never names one. A card that waits for the person's answer (`awaitsAnswer`) tells
@@ -67,6 +69,7 @@ const SettleProposalCard = lazyCard<SettleProposalCardRef>(() => import('./compo
 const ShowExampleCard = lazyCard<ShowExampleCardRef>(() => import('../browser-show/ShowExampleCard').then(m => m.ShowExampleCard))
 const CompanySkillCard = lazyCard<CompanySkillCardRef>(() => import('../browser-show/CompanySkillCard').then(m => m.CompanySkillCard))
 const MinutesBundleChoiceCard = lazyCard<MinutesBundleChoiceCardRef>(() => import('./components/MinutesBundleChoiceCard').then(m => m.MinutesBundleChoiceCard))
+const CarriedRecordedCardView = lazyCard<CarriedRecordedCard>(() => import('./components/CarriedRecordedCard').then(m => m.CarriedRecordedCardView))
 
 function view<Card extends AppCard>(kind: AppCardKind<Card>, View: ComponentType<{ card: Card }>, Mirrored?: ComponentType<{ card: Card }>): AppCardView {
   return {
@@ -96,6 +99,8 @@ export const APP_CARD_VIEWS: readonly AppCardView[] = [
   view(PARAGRAPH_PROPOSAL_CARD, ParagraphProposalCard),
   view(COMPANY_SKILL_CARD, CompanySkillCard),
   view(SHOW_EXAMPLE_CARD, ShowExampleCard),
+  view(CARRIED_RECORDED_CARD, CarriedRecordedCardView),
+  view(BROWSER_PC_CARD, BrowserPcCardView),
 ]
 
 const byPartType: ReadonlyMap<string, AppCardView> = new Map(APP_CARD_VIEWS.map(v => [v.kind.partType, v]))

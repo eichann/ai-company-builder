@@ -18,7 +18,8 @@ import { reaches } from '../contract'
 import { client, must, signIn, type Req, type Session } from './api'
 import { importedTitleProblems, importedTypesOf, loadFixture, mappingOf, mappingWithPeople, sinkSeed, type Fixture } from './fixture'
 import { lateWords, waitMs } from './start-wait'
-import { CORE, freePort, startServer, startSink, type Running } from './processes'
+import { claimPort } from './port-claim'
+import { CORE, startServer, startSink, type Running } from './processes'
 import { checkFolder } from '../checker'
 import { MEETING_TYPE, typesWithCore } from '../sample-data'
 import { makeMeetings, meetingProblems, startPracticeGoogle, type Planned } from './meetings'
@@ -139,7 +140,8 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
     throw err
   }
 
-  const port = await freePort()
+  // Its own for as long as the company runs, over every restart.
+  const { port, release: releasePort } = await claimPort()
   const base = `http://127.0.0.1:${port}`
   let sinkProc: (Running & { url: string }) | null = null
   let serverProc: Running | null = null
@@ -212,6 +214,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
   } catch (err) {
     // Whatever was started goes, whichever step failed.
     await stopAll().catch(() => {})
+    await releasePort()
     if (!opts.home) rmSync(home, { recursive: true, force: true })
     throw err
   }
@@ -256,6 +259,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
       if (closed) return
       closed = true
       await stopAll()
+      await releasePort()
       if (!opts.home) rmSync(home, { recursive: true, force: true })
     }),
   }

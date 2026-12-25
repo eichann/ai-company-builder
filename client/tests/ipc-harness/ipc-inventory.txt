@@ -2010,6 +2010,7 @@ main.send agent-interaction:${event} @ main.ts
 main.send app:closeRequested @ main.ts
 main.send appCommand:request @ features/app-commands/ipc.ts
 main.send appUpdate:required @ main.ts
+main.send browser:changed @ features/browser/show/example.ts
 main.send browser:changed @ main.ts
 main.send browserLines:waitingChanged @ main.ts
 main.send chat-server:info @ main.ts

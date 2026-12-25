@@ -40,6 +40,8 @@ export interface ToolLine {
   detail?: string
   /** A tool the app does not know (a member's own MCP server): drawn muted. */
   muted?: boolean
+  /** The call ended without doing its work (browser-not-ready.ts `browserNotOpenedLine`): no check mark, never grouped with ones that did. */
+  stopped?: true
   /** Its server and tool (「my_crm・find_customer」): only in the expanded row, never in the line. */
   technical?: string
 }
@@ -195,13 +197,17 @@ function plainReason(text: unknown): string | undefined {
   return JAPANESE_RE.test(first) ? shortText(first, 80) : undefined
 }
 
+/** The texts of a tool's answer: plain text, or MCP content (Claude Code hands the text, Codex the whole result). */
+export function outputTexts(output: unknown): string[] {
+  if (typeof output === 'string') return [output]
+  if (Array.isArray(output)) return output.flatMap(item => (typeof (item as { text?: unknown })?.text === 'string' ? [(item as { text: string }).text] : []))
+  if (output && typeof output === 'object' && Array.isArray((output as { content?: unknown }).content)) return outputTexts((output as { content: unknown[] }).content)
+  return []
+}
+
 /** The ACB tools answer a refusal as `{"error":"…"}` text (records/tools.ts), possibly inside MCP content. */
 function refusalIn(output: unknown): string | undefined {
-  const texts: string[] = []
-  if (typeof output === 'string') texts.push(output)
-  else if (Array.isArray(output)) for (const item of output) { if (typeof (item as { text?: unknown })?.text === 'string') texts.push((item as { text: string }).text) }
-  else if (output && typeof output === 'object' && Array.isArray((output as { content?: unknown }).content)) return refusalIn((output as { content: unknown[] }).content)
-  for (const text of texts) {
+  for (const text of outputTexts(output)) {
     if (!text.trimStart().startsWith('{"error"')) continue
     try {
       const reason = plainReason((JSON.parse(text) as { error?: unknown }).error)

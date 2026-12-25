@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { after, test } from 'node:test'
 import { checkFolder } from '../src/checker'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
+import { parseTypeFile } from '../../shared/core/record-types'
 import { compareVersions } from '../src/upgrade-compare'
 import { parseCase, type AcceptanceCase } from '../src/real/cases'
 import { readCases } from '../src/real/run-cases'
@@ -219,4 +220,23 @@ test('作れる人を絞る・同じ物は1つだけを足す版は、止めず�
   assert.match(said(packageOf(SAMPLE_DIR), at(V2, unique('[purpose, next_step]'))), /「purpose×next_step」が同じ記録は1つだけ（one_purpose）になります/)
   assert.equal(said(at(unique('[purpose, next_step]')), at(V2, unique('[purpose, next_step]'))), '')
   assert.match(said(at(unique('[purpose]')), at(V2, unique('[purpose, next_step]'))), /に変わります/)
+})
+
+test('待ち（waits）を足す・変える・なくす版は、止めずに、いま待っている記録がどうなるかを言う', () => {
+  const type = (waits: string) => {
+    const r = parseTypeFile('loan', `---\nlabel: 貸し出し\nversion: 1\nstorage: server\nfields:\n  keeper: { label: 係, kind: person }\nstates: [lent, returned]\nstate_labels: { lent: 貸し出し中 }\nfinal: [returned]\n${waits}---\n`, { rules: true })
+    if (!r.ok) throw new Error(r.errors.join('\n'))
+    return r.definition
+  }
+  const wait = (days: number) => `waits:\n  not_back: { state: lent, after: { business_days: ${days} }, notify: [keeper], say: 戻るのを待っています }\n`
+  const base = packageOf(SAMPLE_DIR)
+  const said = (a: string, b: string) => {
+    const c = compareVersions({ ...base, types: { loan: type(a) } }, { ...base, types: { loan: { ...type(b), version: 2 } } })
+    assert.deepEqual(c.breaking, [])
+    return c.notes.filter(n => n.includes('待ち')).join('\n')
+  }
+  assert.match(said('', wait(2)), /「not_back」が増えます。いまその状態の記録も数えます。入れた時点でもう時間が過ぎている物は、1件ずつでなく/)
+  assert.match(said(wait(2), wait(3)), /「not_back」が変わります/)
+  assert.match(said(wait(2), ''), /「not_back」がなくなります。いま待っている記録も、時間がたっても知らせません/)
+  assert.equal(said(wait(2), wait(2)), '')
 })

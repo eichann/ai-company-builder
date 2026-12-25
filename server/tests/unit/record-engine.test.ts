@@ -133,6 +133,7 @@ beforeEach(() => {
     roleOf: (_c, userId) => (userId === 'u-owner' ? 'owner' : PEOPLE.includes(userId) ? 'member' : null),
     notify: (companyId, userIds) => notified.push([companyId, userIds]),
     timeZoneOf: () => zone,
+    aiAskedOn: () => true,
   })
   service = createRecordService({ companyData: source, clock, indexer: { schedule: async () => {} } })
   company('a')
@@ -180,6 +181,28 @@ describe('duties 1 and 2: from where, and who', () => {
     ok(await act(m('u-bob'), t.id, 'assign', { expectedVersion: 1, args: { assignee: 'u-bob' }, note: '私がやります', actor: ai }))
     // The person's own press (the card's) hands it on.
     ok(await act(m('u-bob'), t.id, 'assign', { expectedVersion: 2, args: { assignee: 'u-carol' }, note: '替わって' }))
+  })
+
+  it('the AI asked by the member never moves the turn to someone else through `hand_to`; to the member themself it does, and a person\'s press still does', async () => {
+    const ask = `---\nlabel: 申請\nversion: 1\nimplements: [work]\nstorage: server\nfields:\n  requested_by: { label: 依頼, kind: person, source: server }\n  assignee: { label: 担当, kind: person, source: server }\n  next_actor: { label: 次, kind: person, source: server }\n  waiting_on: { label: 待ち, kind: text, source: server }\n  due: { label: 期限, kind: date, source: server }\nstates: [open, sent, back]\ninitial: open\nactions:\n  send: { label: 出す, from: [open], to: sent, who: [requested_by], hand_to: assignee, ai_on_request: [requested_by] }\n  pull: { label: 引き取る, from: [open, sent], to: back, who: [requested_by], hand_to: requested_by, ai_on_request: [requested_by] }\n---\n`
+    sqliteTransactions(conn).run(() => applyRecordChanges(source.forCompany('a').records, {
+      repoKey: 'company', scopeId: null, prefix: '', full: false, tip: 'a'.repeat(40), at: at(), scopes: [], changes: [{ path: '.acb/types/ask.md', text: ask }],
+    }))
+    const token = 'tok-hand'
+    source.forCompany('a').records.insertAiToken({ id: token, userId: 'u-alice', tokenHash: 'h-hand', scope: 'act', agent: 'claude-code', conversationId: 'conv-hand', createdAt: TS, expiresAt: '2099-01-01T00:00:00.000Z', revokedAt: null, memberTurn: true })
+    const asked = { kind: 'ai', source: 'claude-code', conversationId: 'conv-hand', askedTurn: { tokenId: token } }
+    const one = ok(await create(m('u-alice'), { type: 'ask', title: '備品', fields: { assignee: 'u-bob' } })).record
+    expect(await act(m('u-alice'), one.id, 'send', { expectedVersion: 1, actor: asked })).toMatchObject({ ok: false, kind: 'forbidden', body: { code: 'AI_HANDS_BY_CARD' } })
+    expect(source.forCompany('a').records.ledger(one.id)).toHaveLength(1)
+    expect(notified.filter(([, users]) => users.includes('u-bob'))).toHaveLength(1)
+    // The turn comes to the member themself: their AI may, for the same record.
+    expect(ok(await act(m('u-alice'), one.id, 'pull', { expectedVersion: 1, actor: asked })).record).toMatchObject({ state: 'back', fields: { next_actor: 'u-alice' } })
+    // Nobody but the member next: `hand_to` a 担当 who is the member.
+    const own = ok(await create(m('u-alice'), { type: 'ask', title: '自分の', fields: { assignee: 'u-alice' } })).record
+    expect(ok(await act(m('u-alice'), own.id, 'send', { expectedVersion: 1, actor: asked })).record).toMatchObject({ state: 'sent', fields: { next_actor: 'u-alice' } })
+    // The person's own press hands it on.
+    const two = ok(await create(m('u-alice'), { type: 'ask', title: '備品 2', fields: { assignee: 'u-bob' } })).record
+    expect(ok(await act(m('u-alice'), two.id, 'send', { expectedVersion: 1 })).record).toMatchObject({ state: 'sent', fields: { next_actor: 'u-bob' } })
   })
 
   it('a note is required where the type says so', async () => {
