@@ -172,7 +172,7 @@ export const REMINDER_WORDS = {
   who: (step: string, seenAs: string) => `${step}・${seenAs}さん`,
   notFound: '会社のメンバーに見つかりません。催促は',
   nobody: '送らない',
-  stepNamesOnly: 'サイトには段の名前だけが出るので、承認する人が替わっても分かりません。',
+  stepNamesOnly: 'サイトに人の名前が出ないので、承認者が替わっても、ACB には分かりません。',
   onAnswer: (via: string) => `相手から ${via} で連絡が来たら、別の話でも、その人への催促は止めます。`,
   hears: (via: string) => heard(via),
   notWatched: '期限などが変わっても、文はこのままです。変わったときは、催促を止めてください。',
