@@ -65,7 +65,7 @@ test('each declared word is read as its choice on the thing\'s own page, however
     for (const [word, value] of said) {
       for (const [drawn, at] of [
         [`番号|${key}\n今の様子|${word}`, 2], [`番号: ${key}\n今の様子：${word}`, 2], [`#番号|${key}\n#今の様子|${word}`, 2], [`${key} の詳細\n【${word}】 12/24 10:12`, 2],
-        [`いすの購入 ${key}|${word}`, 1], [`‹${key}›\n● ${word}`, 2], [`#番号|${key}|受付|佐倉\n今の様子|${word}`, 2],
+        [`いすの購入 ${key}|${word}`, 1], [`‹${key}›\n● ${word}`, 2],
       ] as const) assert.equal(brief(look(name, drawn, at)), value, `${name}: ${drawn}`)
       assert.equal(brief(look(name, `#番号|件名|様子\n#1-1|机|${said.at(-1)![0]}\n#${key}|いす|${word}`, 3, { words: word })), value, `${name}: a list`)
       assert.equal(brief(look(name, `#件名|番号|日|様子\n#いす|${key}|12/24|${word}`, 2, { words: word })), value, `${name}: a list whose number is not first`)
@@ -102,6 +102,7 @@ test('another thing\'s state is never taken for this one\'s', () => {
       ['another number\'s line on a page that names this one', `関連 ${key}\n1-1|${a}`, 2, 'not-its-own'],
       ['another thing named with letters beside its state', `関連 ${key}\nXB-1机|${a}`, 2, 'not-its-own'],
       ['a state elsewhere, while the number\'s own row says something unknown', `#番号|件名|様子\n#${key}|いす|？\n今の様子|${a}`, 3, 'not-its-own'],
+      ['a state elsewhere, while the number\'s row of four cells says something unknown', `#いす|${key}|12/24|？\n今の様子|${a}`, 2, 'not-its-own'],
       ['two choices side by side', `番号|${key}\n${b}|${a}`, 2, 'not-its-own'],
       ['two rows with the number', `#${key}|いす|${a}\n#${key}|いす|${b}`, 1, 'several', a],
       ['one row that says two things', `#${key}|${a}|${b}`, 1, 'other-words', a],

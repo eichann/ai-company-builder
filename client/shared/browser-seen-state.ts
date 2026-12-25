@@ -6,8 +6,8 @@
  * - the thing's number is on the page as itself;
  * - a table row that holds the number answers from that row alone (the only one, saying one choice);
  * - else the page is the thing's own: the place is a line of its own, a heading and its value, or a line that names the
- *   number, and no other such place on the page says another choice. A line of somebody or something else (a step of an
- *   approval route, another row of a list) is no such place.
+ *   number, and no other such place on the page says another choice. A line with more on it (a step of an approval route with
+ *   who and when, another row of a list) is no such place.
  *
  * Anything else is `unsure`, never a guess, and nothing is recorded. `line` is the page's own text: for the person's screen
  * alone, never for a record or an AI. Who opens the page and when is the caller's.
@@ -26,9 +26,12 @@ export type Seen =
 
 type Choices = Extract<PointItem, { kind: 'choice' }>['choices']
 
-/** What the AI is asked to point at: the field, with the site's words for each choice. */
+/**
+ * What the AI is asked to point at: the field, with the site's words for each choice. That a heading beside a state is of
+ * the thing and not of one step (課長 | 承認済み) only the AI can tell: it is asked for the whole's, and the person is shown the line.
+ */
 export const seenItem = (field: Pick<FieldDef, 'label'>, seen: Pick<SeenOnSite, 'words'>): Extract<PointItem, { kind: 'choice' }> =>
-  ({ label: field.label, kind: 'choice', choices: Object.entries(seen.words).map(([value, words]) => ({ value, words })) })
+  ({ label: `${field.label}（全体の状態。途中の1人・1段の状態は答えにしない）`, kind: 'choice', choices: Object.entries(seen.words).map(([value, words]) => ({ value, words })) })
 
 const bare = (s: string) => s.replace(/[‹›]/g, '')
 const PART = /[\p{N}A-Za-z_-]/u
@@ -57,8 +60,8 @@ function ownState(choices: Choices, line: PointLine, key: string): string | null
   return found.size === 1 ? [...found][0] : null
 }
 
-/** The thing's own page may hold its number in a table of headings and values (番号 | R-1042), never as a row of a list. */
-const pairOf = (cells: readonly string[], key: string) => cells.length % 2 === 0 && cells.every((c, i) => bare(c) !== key || i % 2 === 1)
+/** The thing's own page may hold its number in a table of headings and values (番号 | R-1042). More cells may be a list's row, so they count as one. */
+const pairOf = (cells: readonly string[], key: string) => cells.length === 2 && bare(cells[1]) === key
 
 /** What the page says of the thing numbered `key`, where the AI's `answer` (the point prompt's form) points; null when the answer is not in its form at all. */
 export function readSeen(answer: string, item: Extract<PointItem, { kind: 'choice' }>, page: PointPage, key: string): Seen | null {
