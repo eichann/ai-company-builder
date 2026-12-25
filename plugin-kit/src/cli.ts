@@ -40,6 +40,9 @@
  *   acb-kit real sink <METHOD> <path> [json] [--home d]            the practice outside service (/__fake/faults, /__fake/requests)
  *   acb-kit test-ui <version folder> --data f [--specs dir] [--demo script | --no-demo] [--shots dir]
  *                                                    the demo's script (demo/script.yaml) runs too, when there is one (not with --no-demo)
+ *   acb-kit look <version folder> [--data f]          another AI looks at the pictures of the screens once, just before people
+ *                                                    see them (src/look/look.ts; tells, never stops). finish, export-demo and
+ *                                                    go-live end with it (not with --no-look); a picture seen before is not looked at again
  *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f] [--words-ok] [--no-play]   (plays the script once in Chromium first)
  *                                                    one HTML file a client opens without ACB (src/demo/export.ts)
  *   acb-kit pack <new folder>                         check + export-demo as one program that needs neither this repository nor
@@ -73,6 +76,7 @@ import { runComputeSteps } from './compute-cases'
 import { DemoRefused, buildDemo, demoMark, demoScriptFor } from './demo/export'
 import { demoRunsFor } from './demo/runs-for'
 import { PLUGIN_KINDS, createPlugin, type PluginKind } from './create'
+import { lookCommand } from './look/command'
 import { partNames, syncParts } from './parts'
 import { loadPlugin, sampleBeside } from './load'
 import { PARTS, renderReference, type Part } from './reference'
@@ -214,7 +218,7 @@ async function tryOnce(dir: string, flags: Record<string, string | true>): Promi
     return 0
   }
   const id = resolve(dir).split(sep).pop()!.split('@')[0]
-  return run(['export-demo', dir, ...given(['data', 'script', 'words-ok']), '--out', typeof flags.out === 'string' ? flags.out : `${id}.demo.html`])
+  return run(['export-demo', dir, ...given(['data', 'script', 'words-ok']), '--no-look', '--out', typeof flags.out === 'string' ? flags.out : `${id}.demo.html`])
 }
 
 /** `finish`: `try` first (a minute is not spent on what it already refuses), then both slow ones, so one run tells everything. */
@@ -230,9 +234,14 @@ async function finish(dir: string, flags: Record<string, string | true>): Promis
   const cases = await run(['test', dir, ...data])
   console.log([
     '', `画面の試験: ${screens === 0 ? '通りました' : '直すところがあります'} / 受け入れのケース: ${cases === 0 ? '落ちた物はありません' : '直すところがあります'}`,
-    ...(screens === 0 ? [`写真は良し悪しを判定していません。${join(SHOTS, 'index.html')} を1枚ずつ見てください`] : []),
+    ...(screens === 0 ? [`写真は ${join(SHOTS, 'index.html')} にあります。グラフの線や、押したあとの画面は、1枚ずつ見てください`] : []),
     ...(screens + cases === 0 ? [] : ['直している間は acb-kit try で確かめ、直し終えたらもう一度 acb-kit finish']),
   ].join('\n'))
+  // Last (what took minutes to learn is told by now), and only once the screens work: an AI is not asked about a screen that has to change anyway.
+  if (screens + cases === 0) {
+    console.log('\n--- 見た目')
+    await lookCommand(dir, dataFor(dir, flags.data), { shots: SHOTS, skip: flags['no-look'] === true })
+  }
   return screens || cases
 }
 
@@ -332,7 +341,7 @@ async function run(argv: string[]): Promise<number> {
       return bad || failed ? 1 : 0
     }
     case 'export-demo': {
-      if (!pos[0]) { console.error('使い方: acb-kit export-demo <版のフォルダ> [--data 見本.json] [--script 台本.yaml] [--out デモ.html] [--words-ok] [--no-play]'); return 2 }
+      if (!pos[0]) { console.error('使い方: acb-kit export-demo <版のフォルダ> [--data 見本.json] [--script 台本.yaml] [--out デモ.html] [--words-ok] [--no-play] [--no-look]'); return 2 }
       const data = dataFor(pos[0], flags.data)
       if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
       const script = typeof flags.script === 'string' ? flags.script : demoScriptFor(pos[0], existsSync)
@@ -355,6 +364,7 @@ async function run(argv: string[]): Promise<number> {
         throw err
       }
       console.log(`デモを書き出しました: ${out}（中身の指紋 ${demoMark(html)?.demo.slice(0, 12)}）\nブラウザでも、アプリの HTML の表示でも、開くだけで動きます（どこにもつながりません）。台本: ${script}`)
+      await lookCommand(pos[0], data, { script, skip: flags['no-look'] === true })
       return 0
     }
     case 'ui': {
@@ -515,8 +525,16 @@ async function run(argv: string[]): Promise<number> {
       console.log(parts.map(renderReference).join('\n\n\n'))
       return 0
     }
-    case 'go-live':
-      return goLiveCommand(pos)
+    case 'look': {
+      if (!pos[0]) { console.error('使い方: acb-kit look <版のフォルダ> [--data 見本.json]'); return 2 }
+      await lookCommand(pos[0], dataFor(pos[0], flags.data))
+      return 0
+    }
+    case 'go-live': {
+      const listed = goLiveCommand(pos)
+      if (listed === 0) await lookCommand(pos[0], dataFor(pos[0], undefined), { skip: flags['no-look'] === true })
+      return listed
+    }
     case 'sync-parts': {
       if (!pos[0] || flags.replace === true) { console.error(`使い方: acb-kit sync-parts <版のフォルダ> [足す部品（${partNames().join(' / ')}）] [--replace 部品] [--rest]`); return 2 }
       const r = syncParts(pos[0], { add: pos.slice(1), replace: typeof flags.replace === 'string' ? flags.replace.split(',') : [], rest: flags.rest === true })
@@ -534,7 +552,7 @@ async function run(argv: string[]): Promise<number> {
     case 'browser':
       return browserCommand(pos, flags)
     default:
-      console.log('acb-kit create | try | finish | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | export-demo | beside | build-ui | reference | ui add | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
+      console.log('acb-kit create | try | finish | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | look | export-demo | beside | build-ui | reference | ui add | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0
   }
 }

@@ -559,6 +559,8 @@ export interface BridgeLogEntry {
   op: string
   ok: boolean
   code?: string
+  /** What a refusal said: a screen that shows this and nothing else shows only an error (ui-test/smoke.spec.ts). */
+  message?: string
   /** `ui.open`'s target, as the core app would open it. */
   opened?: unknown
 }
@@ -735,7 +737,7 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
   async function onFrameMessage(data: unknown, pressed = false): Promise<({ id: string | number } & PluginBridgeAnswer) | null> {
     const at = new Date().toISOString()
     const msg = isObj(data) ? data : null
-    const said = (answer: PluginBridgeAnswer, op: string) => { log.push({ at, op, ok: answer.ok, ...(answer.ok ? {} : { code: answer.error.code }) }); return answer }
+    const said = (answer: PluginBridgeAnswer, op: string) => { log.push({ at, op, ok: answer.ok, ...(answer.ok ? {} : { code: answer.error.code, message: answer.error.message }) }); return answer }
     // The run's own ops of the core (ui.confirm, the app's own since #1519): answered by an attached player or channel, as
     // the app answers them; with none attached, unknown (the preview has no run to open a sheet for). The consult's ops the
     // app reads itself (screen.context, consult.events) go through its envelope below, which checks their shape first.

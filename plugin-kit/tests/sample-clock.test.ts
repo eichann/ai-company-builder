@@ -25,6 +25,7 @@ test('画面の Date は「きょう」から始まり、時刻を渡した時�
   assert.equal(run('new Date().toDateString()'), 'Mon Mar 10 2025')
   assert.equal(run('new Date(Date.now()).toDateString()'), 'Mon Mar 10 2025')
   assert.match(String(run('Date()')), /^Mon Mar 10 2025/)
+  assert.equal(vm.runInNewContext(`${clockScript('2025-03-10', true)};const from = Date.now(); let n = 0; while (n < 3e6) n++; Date.now() - from + ' ' + new Date().getHours() + ' ' + new Date().getMinutes() + ' ' + new Date().getMilliseconds()`), '0 10 0 0')
   assert.equal(run('new Date(0).toISOString() + Date.UTC(1970, 0, 2) + (new Date() instanceof Date)'), '1970-01-01T00:00:00.000Z86400000true')
 })
 

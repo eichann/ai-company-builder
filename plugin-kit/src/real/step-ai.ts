@@ -2,13 +2,12 @@
  * How `acb-kit run-step` meets an AI: the step's tools on a small MCP server of this machine, and the member's own
  * Claude Code started with those tools and nothing else. Tests put another `StepAi` in its place (no AI, no cost).
  */
-import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { runAi } from '../run-ai'
 import type { StepTool } from './step-tools'
 
 /** The name the app gives the same server, so the AI sees the same tool ids. */
@@ -84,54 +83,27 @@ export function readClaude(lines: string[]): StepAnswer {
   return out
 }
 
-/** Stopped by a signal, the AI and its folder go with this process. */
-const running = new Set<ChildProcess>()
-const folders = new Set<string>()
-process.on('exit', () => {
-  for (const c of running) c.kill('SIGKILL')
-  for (const d of folders) rmSync(d, { recursive: true, force: true })
-})
-
 /**
  * The member's own Claude Code, once: no built-in tool, none of their settings, connectors or project files (as the app
  * starts an unattended step), in an empty folder.
  */
 export const claudeCode: StepAi = async job => {
-  const dir = mkdtempSync(join(tmpdir(), 'acb-kit-step-'))
-  folders.add(dir)
-  try {
-    const cwd = join(dir, 'empty')
-    const config = join(dir, 'mcp.json')
-    writeFileSync(config, JSON.stringify({ mcpServers: { [TOOL_SERVER]: { type: 'http', url: job.url, headers: { Authorization: `Bearer ${job.token}` } } } }), { mode: 0o600 })
-    mkdirSync(cwd)
-    const env = { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }
-    // Started from inside another Claude Code (an FDE's own): this one is not its child.
-    for (const k of Object.keys(env)) if (k === 'CLAUDECODE' || k === 'CLAUDE_CODE_ENTRYPOINT') delete env[k as keyof typeof env]
-    const child = spawn('claude', [
-      '-p', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--disable-slash-commands',
-      '--tools', '', '--strict-mcp-config', '--mcp-config', config, '--setting-sources', '', '--allowedTools', job.tools.map(idOf).join(','),
-      ...(job.model ? ['--model', job.model] : []),
-    ], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
-    running.add(child)
-    let out = ''
-    let err = ''
-    let late = false
-    child.stdout.setEncoding('utf8').on('data', (d: string) => { out += d })
-    child.stderr.setEncoding('utf8').on('data', (d: string) => { err = (err + d).slice(-2000) })
-    child.stdin.on('error', () => {})
-    child.stdin.end(job.message)
-    const timer = setTimeout(() => { late = true; child.kill('SIGKILL') }, job.timeoutMs)
-    const failed = await new Promise<string | null>(r => {
-      child.once('error', e => r((e as NodeJS.ErrnoException).code === 'ENOENT' ? 'Claude Code（claude）がこの PC に見つかりません' : e.message))
-      child.once('close', code => r(code === 0 ? null : `Claude Code が終了コード ${code ?? '（なし）'} で終わりました${err ? `: ${err.trim()}` : ''}`))
-    })
-    clearTimeout(timer)
-    running.delete(child)
-    const answer = readClaude(out.split('\n'))
-    if (late) return { ...answer, stopped: `AI が ${Math.round(job.timeoutMs / 60_000)} 分で終わらないので止めました` }
-    // Its own words on why it stopped come first; without any (it never started), how the process ended.
-    return failed && (!answer.stopped || answer.had === null) ? { ...answer, stopped: failed } : answer
-  } finally { rmSync(dir, { recursive: true, force: true }); folders.delete(dir) }
+  const ran = await runAi({
+    command: 'claude', name: 'Claude Code', input: job.message, timeoutMs: job.timeoutMs,
+    args: dir => {
+      const config = join(dir, 'mcp.json')
+      writeFileSync(config, JSON.stringify({ mcpServers: { [TOOL_SERVER]: { type: 'http', url: job.url, headers: { Authorization: `Bearer ${job.token}` } } } }), { mode: 0o600 })
+      return [
+        '-p', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--disable-slash-commands',
+        '--tools', '', '--strict-mcp-config', '--mcp-config', config, '--setting-sources', '', '--allowedTools', job.tools.map(idOf).join(','),
+        ...(job.model ? ['--model', job.model] : []),
+      ]
+    },
+  })
+  const answer = readClaude(ran.lines)
+  if (ran.late) return { ...answer, stopped: `AI が ${Math.round(job.timeoutMs / 60_000)} 分で終わらないので止めました` }
+  // Its own words on why it stopped come first; without any (it never started), how the process ended.
+  return ran.failed && (!answer.stopped || answer.had === null) ? { ...answer, stopped: ran.failed } : answer
 }
 
 /** Tools the AI had beyond the step's (none, when it was started as asked). */
