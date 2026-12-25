@@ -52,6 +52,10 @@ export interface ListPerson {
   firsts: readonly number[]
   /** The member gave this table, and the app has its copy: a foreign row is one that changed since. */
   copied?: true
+  /** …and an AI made it, in another consultation. */
+  byAi?: true
+  /** Why the app has no copy, where it can tell. */
+  noCopy?: 'by-ai' | 'saved-since'
   /** The columns the Skill names as amounts. */
   money: readonly number[]
   /** The Skill's own word for the press (its `button`): the card says every row's coming and going in it. */
@@ -98,6 +102,14 @@ function amountsOf(cells: readonly string[]): Array<number | null> | null {
   return read.map(a => a?.n ?? null)
 }
 
+/** A column nobody named, nearly all of it amounts of one kind: read as a named one, so that one odd cell does not hide the others. */
+function mostlyAmounts(cells: readonly string[]): ReturnType<typeof namedAmounts> | null {
+  const read = namedAmounts(cells)
+  const usual = cells.filter((_, i) => read.n[i] !== null)
+  const filled = cells.filter(c => flat(c) !== '').length
+  return usual.length * 5 >= filled * 4 && amountsOf(usual) !== null ? read : null
+}
+
 /** An amount this many digits longer or shorter than the column's usual one looks like a slip of the hand. */
 const DIGITS_APART = 2
 const digitsOf = (n: number) => String(Math.trunc(Math.abs(n))).length
@@ -138,7 +150,7 @@ export function listOdds(table: ListTable, money: readonly number[] = []): Map<n
 
     cells.forEach((c, row) => { if (flat(c).startsWith('=')) add(row, { kind: 'formula', column, why: `${label}が、計算した値でなく式のままです（${flat(c)}）` }) })
 
-    const said = money.includes(column) ? namedAmounts(cells) : null
+    const said = money.includes(column) ? namedAmounts(cells) : mostlyAmounts(cells)
     said?.odd.forEach((odd, row) => { if (odd) add(row, { kind: 'amount', column, why: `${label}${odd === 'unit' ? 'の単位が、ほかの行と違います' : 'が、金額として読めません'}（${flat(cells[row])}）` }) })
     const amounts = said?.n ?? amountsOf(cells)
     const digits = (amounts ?? []).flatMap(n => (n === null ? [] : [digitsOf(n)])).sort((a, b) => a - b)
@@ -169,7 +181,7 @@ export function listOdds(table: ListTable, money: readonly number[] = []): Map<n
 export function listForeignAtOnce(person: ListPerson | undefined, left: readonly number[]): string | null {
   const foreign = left.filter(r => person?.foreign.includes(r)).length
   if (!person || foreign === 0) return null
-  return person.copied ? (foreign * 2 > left.length ? LIST_WORDS.changedSince : null) : foreign === left.length ? LIST_WORDS.unproven : null
+  return person.copied ? (foreign * 2 > left.length ? LIST_WORDS.changedSince : null) : foreign === left.length ? LIST_WORDS.unproven[person.noCopy ?? 'unknown'] : null
 }
 
 /** Why a row of a person's own list goes on its own card, by row; `table` as the member put it right. */
@@ -182,9 +194,13 @@ export function listAlone(table: ListTable, person: ListPerson, odds: ReadonlyMa
     const key = JSON.stringify(cells.map(sameSpelling))
     const twin = whole.get(key)
     if (twin === undefined) whole.set(key, row)
-    const other = person.changed?.[row]
+    const was = person.changed?.[row]
+    // As it stands now; put back to what they gave, the row is theirs again.
+    const to = was && cells[table.columns.indexOf(was.column)]
+    const other = was && { ...was, to: to ?? was.to }
+    const back = other !== undefined && sameSpelling(other.to) === sameSpelling(other.from)
     const why = [
-      ...(person.foreign.includes(row) ? [other ? LIST_WORDS.changed(other) : LIST_WORDS.foreign] : []), ...(twin === undefined ? [] : [LIST_WORDS.twin(twin)]), ...(odds.get(row) ?? []).map(o => o.why),
+      ...(person.foreign.includes(row) && !back ? [other ? LIST_WORDS.changed(other) : LIST_WORDS.foreign] : []), ...(twin === undefined ? [] : [LIST_WORDS.twin(twin)]), ...(odds.get(row) ?? []).map(o => o.why),
       ...(shapes.length > 0 && !shapes.includes(shape(row)) ? [LIST_WORDS.otherShape] : []),
     ]
     if (why.length > 0) found.set(row, why)
@@ -303,7 +319,7 @@ export const LIST_WORDS = Object.freeze({
   press: (n: number, verb: string) => `${n}件を${verb}`,
   tooMany: `一度に任せられるのは ${BROWSER_REQUEST_PRESSES.list.max} 件までです。入れない行を選ぶと進めます。`,
   cancel: 'やめる',
-  unseenRest: 'まだ送っていません。表の続きを出しました。終わりと右端まで見てから、もう一度押してください。',
+  unseenRest: 'まだ送っていません。表を下まで（横に続く時は右端まで）動かして見てから、もう一度押してください。',
   file: '元の表：',
   fileByAi: '（AI がこの相談で作りました）',
   sentBefore: '前の一覧で送った行と同じです。入れると二重になるかもしれません',
@@ -312,12 +328,19 @@ export const LIST_WORDS = Object.freeze({
   moved: 'この一覧からは、もう送りません。新しい一覧に無い行は、相談で頼み直してください。',
   notInMore: (n: number) => `ほか ${n} 件`,
   foreign: 'あなたの頼みの中に、この行の値がそろって見つかりません',
+  changedMark: 'あなたが渡した表と違います',
   changed: ({ column, from, to }: { column: string; from: string; to: string }) => `${column}が、あなたが渡した表と違います（${from || '（空）'} → ${to || '（空）'}）`,
   twin: (row: number) => `${row + 1}行目と、全部の値が同じです`,
   /** Not one row can be shown to be theirs: said once, with what helps, not row by row. */
-  unproven: 'この表は、あなたが渡したままの物か確かめられないので、1件ずつになります。新しい相談でこの表を付けて頼むと、まとめて押せます。',
+  unproven: {
+    'by-ai': 'AI が作った表なので、1件ずつになります。表を開いて中身を確かめてから、新しい相談で付けると、まとめて押せます。',
+    'saved-since': '相談を始めた後に保存された表なので、1件ずつになります。表を開いて中身を確かめてから、新しい相談で付けると、まとめて押せます。',
+    unknown: 'あなたが渡したままの表か確かめられないので、1件ずつになります。表を開いて中身を確かめてから、新しい相談で付けると、まとめて押せます。',
+  },
+  /** Beside the press of a table the member gave and an AI made. */
+  madeByAi: 'AI が作った表です。中身を確かめてから押してください。',
   /** Most of what is left differs from what they gave: said once as well. */
-  changedSince: '表が、相談を始めた後に変わっています。新しい相談でこの表を付けて頼むと、まとめて押せます。',
+  changedSince: '表が、相談を始めた後に変わっています。表を開いて中身を確かめてから、新しい相談で付けると、まとめて押せます。',
   otherShape: '最初の2件と、値のある欄が違います',
   alone: (n: number) => `次の ${n} 件は、あとで1件ずつ確かめます`,
   aloneNote: 'まとめては送りません。1件ずつカードを出すので、中身を見て押してください。',

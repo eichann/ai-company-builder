@@ -36,6 +36,8 @@ export interface AttachedFile {
   folder: string
   /** When it last changed (ISO), as read with the copy; '' when the service did not say. */
   modified: string
+  /** ISO: when the system last saw the file change in any way (a program cannot set it back); a file of the company folder only. */
+  changed?: string
   /**
    * A file picked in a connected service: the service's display name the card says it came from (as the server named it;
    * `folder` is then ''). Absent: a file of the company folder.

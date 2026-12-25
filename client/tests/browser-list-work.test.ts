@@ -798,3 +798,31 @@ describe('what the AI may ask', () => {
     assert.deepEqual(w.lists().waiting(COMPANY), [])
   })
 })
+
+describe('a word from a card that had not heard', () => {
+  it('［続ける］ pressed again while the list goes: the row that waits is still pressed for', async () => {
+    const w = world(FURNITURE)
+    w.start()
+    await w.until(v => !!v.first?.places)
+    await w.act({ do: 'pause' })
+    await w.until(v => v.phase === 'stopped')
+    await new Promise(r => setTimeout(r, 20))
+    await w.act({ do: 'go-on' })
+    await w.until(v => !!v.first?.places)
+    void w.act({ do: 'go-on' })
+    await new Promise(r => setTimeout(r, 20))
+    await w.first()
+    assert.equal(w.site.length, 1)
+  })
+  it('a row that went with a value put right keeps it: edits that leave it out are not taken', async () => {
+    const w = world(FURNITURE)
+    await w.toRest()
+    const row = w.view().table.rows.findIndex((_, i) => w.view().states[i]?.state !== 'done')
+    const edits = { cells: { [row]: { 0: '机 直し' } }, go: {} }
+    await w.act({ do: 'edit', edits })
+    await w.act({ do: 'press', edits })
+    await w.until(v => v.phase === 'finished')
+    await w.act({ do: 'edit', edits: { cells: {}, go: {} } })
+    assert.equal(w.view().edits.cells[row][0], '机 直し')
+  })
+})

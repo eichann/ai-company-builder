@@ -26,7 +26,8 @@ import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
 import { logErrorKind, safeLog, type SafeLog } from '../../app-log'
 import type { FrameWriteRecord, WriterApplication } from './frame-writes'
 import { BROWSER_CONFIRM_BUTTON_DEFAULT } from '../../../../shared/core/browser-skill'
-import { rowWrittenBy, type RowsBesideCopy } from '../../../shared/own-rows'
+import { rowsWrittenBy } from '../../../shared/own-rows'
+import type { MemberRows } from './member-given'
 import { sameSpelling } from '../../../shared/written-values'
 import type { BrowserListStore, ListKept, ListOwner } from './list-store'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRequestsApi } from './lines-api'
@@ -47,8 +48,10 @@ interface ListTask {
   foreign?: readonly number[]
   /** Of those, the one cell that differs from the table they gave. */
   changed?: ListPerson['changed']
-  /** The app has the copy of the table they gave. */
+  /** The app has the copy of the table they gave; an AI made it; or why there is no copy. */
   copied?: true
+  byAi?: true
+  noCopy?: ListPerson['noCopy']
 }
 export interface KeptList extends ListKept {
   task: ListTask
@@ -86,7 +89,7 @@ export interface BrowserListStart {
   /** The file the table was read from, for the card. */
   file?: BrowserListView['file']
   /** What the member gave by their own hand (member-given.ts; none: nothing of the table is taken for theirs). */
-  given?: { texts: readonly string[] } & Partial<RowsBesideCopy>
+  given?: MemberRows
   onCard(cardId: string): void
 }
 
@@ -168,7 +171,7 @@ function personOf(task: ListTask, run: BrowserFrameRunStart, before: ListPerson 
   const [frame] = run.frames
   if (frame.confirm !== 'person') return undefined
   const money = (frame.money ?? []).map(field => task.columns.findIndex(c => c.label === frame.bind?.[field]))
-  return { foreign: task.foreign ?? [...Array(LIST_ROWS_MAX).keys()], ...(task.changed ? { changed: task.changed } : {}), ...(task.copied ? { copied: task.copied } : {}), firsts: before?.firsts ?? [], money, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT }
+  return { foreign: task.foreign ?? [...Array(LIST_ROWS_MAX).keys()], ...(task.changed ? { changed: task.changed } : {}), ...(task.copied ? { copied: task.copied } : {}), ...(task.byAi ? { byAi: task.byAi } : {}), ...(task.noCopy ? { noCopy: task.noCopy } : {}), firsts: before?.firsts ?? [], money, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT }
 }
 
 /** How far a row's run got. */
@@ -547,6 +550,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
         if (!valueOk(v)) return `${W.badValue}。`
       }
     }
+    // …also one left out here: what was sent must stay known (`sharedWith`).
+    for (const [r, cells] of Object.entries(run.edits.cells)) if (run.states[Number(r)]?.state === 'done' && Object.entries(cells).some(([c, v]) => edits.cells[Number(r)]?.[Number(c)] !== v)) return T.notNow
     if (Object.keys(edits.go).some(r => run.table.rows[Number(r)] === undefined)) return T.notNow
     set(l, { ...run, edits })
     return null
@@ -593,13 +598,14 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
         .map(l => ({ l, ...sharedWith(l, table, placed) })).filter(e => e.all.length > 0)
       if (earlier.some(e => e.sent.length > 0 && goesOn(e.l))) return no(T.unfinished)
       const before = [...new Set(earlier.flatMap(e => e.sent))]
-      const foreign = table.rows.flatMap((r, i) => (input.given?.own?.has(i) || rowWrittenBy(r, input.given?.texts ?? []) ? [] : [i]))
+      const written = rowsWrittenBy(table.rows, input.given?.texts ?? [])
+      const foreign = [...table.rows.keys()].filter(i => !input.given?.own?.has(i) && !written.has(i))
       const changed = Object.fromEntries([...(input.given?.changed ?? [])].filter(([row]) => foreign.includes(row)))
       const owner = { server: deps.server(), userId, companyId: input.companyId, cardId: `bq_${crypto.randomBytes(16).toString('hex')}` }
       const kept: KeptList = {
         task: {
           conversationId: input.conversationId, companyRoot: input.companyRoot, site: input.site, skill: input.skill, task: input.task, said: [...input.said],
-          columns: placed, foreign, changed, ...(input.given?.own ? { copied: true as const } : {}), ...(input.file ? { file: input.file } : {}), leftOut: input.table.columns.filter((_, i) => !columns.some(c => c.at === i)),
+          columns: placed, foreign, changed, ...(input.given?.own ? { copied: true as const } : {}), ...(input.given?.byAi ? { byAi: true as const } : {}), ...(input.given?.why ? { noCopy: input.given.why } : {}), ...(input.file ? { file: input.file } : {}), leftOut: input.table.columns.filter((_, i) => !columns.some(c => c.at === i)),
         },
         run: leftOutBefore(startList(table, () => crypto.randomUUID()), before), seen: {}, doubt: null, since: new Date(now()).toISOString(),
       }
@@ -662,6 +668,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
           case 'cancel': if (run.phase === 'rest') set(l, stopped(run, { kind: 'person' })); break
           case 'answer': l.message = await answer(l, action.row, action.was); break
           case 'go-on': {
+            // Pressed again, or by a window that had not heard: the list goes on already, and nothing waits here for it.
+            if (l.kept.run.phase !== 'stopped' && l.kept.run.phase !== 'finished') break
             // A row still ending has its end first.
             await l.driving
             const { stop } = l.kept.run

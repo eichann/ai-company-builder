@@ -93,6 +93,18 @@ describe('a list of the person\'s own to send', () => {
     assert.deepEqual(v.rows.map(r => r.alone), [null, ['金額の単位が、ほかの行と違います（8,000円）'], null, ['金額の桁が、ほかの行と大きく違います（1,200,000）'], ['金額が、金額として読めません（お見積り）'], null])
     assert.deepEqual(v.sums, [{ label: '金額', text: '32,500' }])
   })
+  it('the same where the Skill names no amount: a column nearly all of amounts', () => {
+    const at = (cells: string[]) => [...listOdds({ columns: ['品', '額'], rows: cells.map((v, i) => [`品${i}`, v]) }).keys()].sort()
+    assert.deepEqual(at(['12,000', '9,500', '11,000', '10,500', '1,200,000', '8,000', '9,000', 'お見積り']), [4, 7])
+    // Half words, half numbers: a column of words.
+    assert.deepEqual(at(['12,000', '応相談', '11,000', '未定']), [])
+  })
+  it('a cell the AI changed, put back by the member: the row is theirs again; put otherwise, the card says as what it goes', () => {
+    const by = { foreign: [2], changed: { 2: { column: '金額', from: '980円', to: '9,800円' } }, copied: true as const, firsts: [], money: [1] }
+    const now = (v: string) => listTableView({ ...table, rows: table.rows.map((r, i) => (i === 2 ? [r[0], '9,800円', r[2]] : r)) }, { cells: { 2: { 1: v } }, go: {} }, {}, by).rows[2].alone
+    assert.equal(now('980円'), null)
+    assert.deepEqual(now('990円'), [LIST_WORDS.changed({ column: '金額', from: '980円', to: '990円' })])
+  })
   it('a row whose every value stands in an earlier one, sent already or written another way, says so', () => {
     const rows = [...table.rows.slice(0, 3), ['見本A', '1000円', ''], ['見本A', '1,100円', '']]
     const v = listTableView({ ...table, rows }, NO_LIST_EDITS, { 0: { state: 'done' } }, { foreign: [], firsts: [], money: [1] })
@@ -101,7 +113,8 @@ describe('a list of the person\'s own to send', () => {
   })
   it('rows that are not theirs are said at once when none is, or when most of what is left changed since', () => {
     const at = (foreign: number[], left: number[], copied?: true) => listForeignAtOnce({ foreign, firsts: [], money: [], ...(copied ? { copied } : {}) }, left)
-    assert.equal(at([0, 1, 2], [1, 2]), LIST_WORDS.unproven)
+    assert.equal(at([0, 1, 2], [1, 2]), LIST_WORDS.unproven.unknown)
+    assert.equal(listForeignAtOnce({ foreign: [0], firsts: [], money: [], noCopy: 'by-ai' }, [0]), LIST_WORDS.unproven['by-ai'])
     assert.equal(at([1], [0, 1, 2]), null)
     assert.equal(at([1, 2], [0, 1, 2], true), LIST_WORDS.changedSince)
     assert.equal(at([1, 2], [0, 1, 2, 3], true), null)

@@ -77,7 +77,7 @@ test('nothing goes before the table was seen to its last row and column: the pre
   await press.scrollIntoViewIfNeeded()
   await expect(press).not.toHaveAttribute('aria-disabled', 'true')
   await press.click()
-  await expect(page.getByText('まだ送っていません。表の続きを出しました')).toBeVisible()
+  await expect(page.getByText('まだ送っていません。表を下まで')).toBeVisible()
   const at = () => page.locator('[data-list-table]').evaluate(el => [el.scrollTop > 0, el.scrollLeft > 0])
   // To the right end first, the row's name staying in sight.
   expect(await at()).toEqual([false, true])
@@ -239,7 +239,7 @@ test('one of the first rows: only that row, the source column named where it is 
 
 test('values the member did not give are said on the first rows\' own card too', async ({ page }) => {
   await openPreview(page, 'browser-list-card', q({ table: 'loans', at: 'first', foreign: 'all' }))
-  await expect(page.getByText('新しい相談でこの表を付けて頼むと、まとめて押せます')).toHaveCount(1)
+  await expect(page.getByText('表を開いて中身を確かめてから、新しい相談で付けると、まとめて押せます')).toHaveCount(1)
 })
 
 test('many rows apart: two are open, the others one press away; when none is theirs, one sentence instead of a list', async ({ page }) => {
@@ -249,7 +249,7 @@ test('many rows apart: two are open, the others one press away; when none is the
   await page.getByRole('button', { name: 'ほか 9 件も見る' }).click()
   await expect(page.locator('[data-odd-row]')).toHaveCount(11)
   await openPreview(page, 'browser-list-card', q({ table: 'loans', foreign: 'all' }))
-  await expect(page.getByText('新しい相談でこの表を付けて頼むと、まとめて押せます')).toHaveCount(1)
+  await expect(page.getByText('表を開いて中身を確かめてから、新しい相談で付けると、まとめて押せます')).toHaveCount(1)
   // What else is odd still stands with its row.
   await expect(page.locator('[data-odd-row]')).toHaveCount(1)
   await openPreview(page, 'browser-list-card', q({ table: 'payments', foreign: 'changed' }))
@@ -279,4 +279,15 @@ test('in a low window the table\'s end still comes into view', async ({ page }) 
     await page.waitForTimeout(150)
   }
   expect(await calls(page)).toHaveLength(1)
+})
+
+test('a table an AI made and the member gave: said on the first rows\' card and beside the one press, with the table one press away', async ({ page }) => {
+  for (const at of ['first', 'rest']) {
+    await openPreview(page, 'browser-list-card', q({ table: 'payments', at, foreign: 'by-ai' }))
+    await expect(page.getByText('AI が作った表です。中身を確かめてから押してください。')).toBeInViewport()
+    await expect(page.getByRole('button', { name: '経理/1月の支払い.csv' })).toBeVisible()
+  }
+  await expect(page.getByRole('button', { name: '9件を依頼する' })).toBeVisible()
+  await openPreview(page, 'browser-list-card', q({ table: 'payments' }))
+  await expect(page.getByText('AI が作った表です')).toHaveCount(0)
 })

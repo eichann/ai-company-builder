@@ -180,6 +180,8 @@ export interface ChatServerConfig extends AgentHost {
    * consultation-task.ts `newFilesOfCall`); never for an unattended step. Must not throw or block.
    */
   fileCreated?: (companyId: string, conversationId: string, companyPath: string) => void
+  /** Was this consultation saved before this app run began? Its AI may have worked then, unseen here. */
+  beganEarlier?: (companyId: string, conversationId: string) => boolean
   /** This PC's consultations about a record (their titles, newest first), but `exceptConversationId`: in a dropped record's summary. */
   consultationsAbout?: (companyId: string, recordId: string, exceptConversationId?: string) => string[]
   /**
@@ -554,7 +556,9 @@ export async function startChatServer(config: ChatServerConfig) {
     const redeemed = ownWordsMarks !== undefined && config.redeemOwnWords
       ? config.redeemOwnWords(ownWordsMarks, { companyId: companyId ?? '', conversationId: appSessionId ?? '', text: ownText }) : null
     const ownWords = requestedStep === undefined && !requestedPluginStep && ownText.trim() !== '' ? redeemed : null
-    if (appSessionId && Array.isArray(messages) && !messages.some(m => m.role === 'assistant') && !beganAt.has(appSessionId)) beganAt.set(appSessionId, Date.now())
+    if (appSessionId && Array.isArray(messages) && !messages.some(m => m.role === 'assistant') && !beganAt.has(appSessionId)
+      // One of an earlier app run, opened again with its first message sent anew: when it began is not known here.
+      && !(companyId && config.beganEarlier?.(companyId, appSessionId))) beganAt.set(appSessionId, Date.now())
     const began = (appSessionId && beganAt.get(appSessionId)) || null
     // A line the app inserted (shared/own-words.ts `appLineOf`) never starts the AI's turn.
     const lastMessage = Array.isArray(messages) ? messages.at(-1) : undefined

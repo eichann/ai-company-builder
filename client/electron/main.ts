@@ -1602,6 +1602,7 @@ const auth = registerAuthIpc(ipc, {
     browserWorks.clear()
     reminderDesk.clear()
     browserLists.clear()
+    memberGiven.clear()
     browserPendingEnds.clear()
     browserLoginWaits.clear()
     browserWrites.clear()

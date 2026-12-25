@@ -179,8 +179,8 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
   const before = view.rows.filter(r => r.before).length
   // Said once instead of row by row; only what else is odd stays with its row.
   const atOnce = listForeignAtOnce(person, view.rows.filter(r => r.goes).map(r => r.row))
-  const whyForeign = (row: number) => { const c = person?.changed?.[row]; return c ? W.changed(c) : W.foreign }
-  const whyAlone = (row: ListRowView | undefined) => (row?.alone ?? []).filter(why => !(atOnce !== null && whyForeign(row!.row) === why))
+  const whyForeign = (why: string) => why === W.foreign || why.includes(W.changedMark)
+  const whyAlone = (row: ListRowView | undefined) => (row?.alone ?? []).filter(why => !(atOnce !== null && whyForeign(why)))
   const oddRows = atOnce !== null ? odd.filter(r => r.why !== null || whyAlone(r).length > 0) : odd
   const notIn = view.rows.filter(r => r.state !== 'done' && !r.before)
   const choosing = phase === 'rest'
@@ -203,7 +203,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
         : ownCard ? (ownCard.of === undefined ? W.first(ownCard.nth, view.rows.length, v) : W.eachOne(ownCard.nth, ownCard.of)) : choosing ? W.rest({ going: view.going, each: view.each, left: view.left - before }, v) : undefined
   const alerts = [
     ...(message ? [message] : []), ...(leaving ? [T.leaving] : []), ...(phase === 'stopped' && words && stop?.kind !== 'person' ? [words.headline] : []),
-    ...(ownCard?.why ? [ownCard.why] : []), ...(ownCard && atOnce !== null && ownCard.of === undefined ? [atOnce] : []),
+    ...(ownCard?.why ? [ownCard.why] : []), ...(person?.byAi && (choosing || ownCard) ? [W.madeByAi] : []), ...(ownCard && atOnce !== null && ownCard.of === undefined ? [atOnce] : []),
     // The first rows say what the others will be like, so theirs are looked at with whatever is odd about them.
     ...(ownCard ? whyAlone(view.rows[ownCard.row]).filter(why => ownCard.of !== undefined || why !== W.otherShape) : []), ...(choosing && byYou.length > 0 ? [W.seenByYou(byYou)] : []), ...(choosing && tooMany ? [W.tooMany] : []),
   ]

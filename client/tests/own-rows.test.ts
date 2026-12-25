@@ -1,7 +1,9 @@
 // Which rows of a table are the member's own (shared/own-rows.ts): one press may stand only for those.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { namesFile, rowsBesideCopy, rowWrittenBy } from '../shared/own-rows'
+import { namesFile, rowsBesideCopy, rowsWrittenBy } from '../shared/own-rows'
+
+const rowWrittenBy = (row: string[], texts: string[]) => rowsWrittenBy([row], texts).has(0)
 
 describe('a row is the member\'s own', () => {
   it('when all its values stand in one line of their words: a pasted table, a comma list, a sentence', () => {
@@ -16,6 +18,26 @@ describe('a row is the member\'s own', () => {
     const row = ['見本商店', '12,000円']
     for (const texts of [['見本商店\t9,000円\n例示堂\t12,000円'], ['見本商店', '12,000円'], ['見本商店に払って'], []]) assert.equal(rowWrittenBy(row, texts), false, JSON.stringify(texts))
     assert.equal(rowWrittenBy(['', ''], ['']), false)
+  })
+})
+
+describe('a line that says two records', () => {
+  const SAID = '田中 12,000円、佐藤 8,000円'
+  it('says none of the rows: not the right ones, not one with the values changed about, alone in the table or not', () => {
+    for (const rows of [[['田中', '12,000円'], ['佐藤', '8,000円']], [['田中', '8,000円'], ['佐藤', '12,000円']], [['田中', '8,000円']]]) assert.equal(rowsWrittenBy(rows, [SAID]).size, 0, JSON.stringify(rows))
+    // Nor with words only, dates, a tab between, or one amount for both.
+    assert.equal(rowWrittenBy(['田中', '総務部', '5,000円'], ['田中 経理部、佐藤 総務部 5,000円ずつ']), false)
+    assert.equal(rowWrittenBy(['会議室', '2027-02-02'], ['会議室\t2027/2/1\t応接室\t2027/2/2']), false)
+    assert.equal(rowWrittenBy(['田中', '2000'], ['田中\t1000\t佐藤\t2000']), false)
+  })
+  it('a pasted table with a column more than goes in: its rows are theirs, one that took its value from the other column is not', () => {
+    const text = '見本\t1,000円\t5,000円\t至急\n例示\t2,000円\t4,000円\t\n架空\t3,000円\t3,000円\t確かめ中\n仮置\t4,500円\t9,000円\t'
+    assert.deepEqual([...rowsWrittenBy([['見本', '1000'], ['例示', '2000'], ['架空', '3000'], ['仮置', '9000']], [text])], [0, 1, 2])
+    // Alone it cannot be told by the others.
+    assert.equal(rowWrittenBy(['仮置', '9000'], ['仮置\t4,500円\t9,000円']), false)
+  })
+  it('one record with what to do about it, or its number in a list, is still the row\'s', () => {
+    for (const said of ['仮置商会 文房具 7,800円 も追加して', '3. 仮置商会、文房具、7,800円', '12\t仮置商会\t文房具\t7,800円']) assert.equal(rowWrittenBy(['仮置商会', '文房具', '7,800円'], [said]), true, said)
   })
 })
 
@@ -40,8 +62,10 @@ describe('a table beside the copy of what the member gave', () => {
 })
 
 describe('a file named in the member\'s words', () => {
-  it('its whole name, and the folder where one is written; never the end of another\'s name', () => {
-    for (const said of ['支払.csv を入れて', '「支払.csv」です', '表/支払.csv で', '経理/表/支払.csv']) assert.equal(namesFile(said, '経理/表/支払.csv'), true, said)
-    for (const said of ['11月支払.csv を', '前の-支払.csv', '別/支払.csv', '支払.csvx', '支払']) assert.equal(namesFile(said, '経理/表/支払.csv'), false, said)
+  it('its whole name, and the folder where one is written; never the end of another\'s name, or a name that goes on before it', () => {
+    for (const said of ['支払.csv を入れて', '「支払.csv」です', '表/支払.csv で', '経理/表/支払.csv', 'これです。支払.csv', '一覧：\n 支払.csv']) assert.equal(namesFile(said, '経理/表/支払.csv'), true, said)
+    for (const said of ['11月支払.csv を', '11月の支払.csv を', '11月 支払.csv を', '(控え)支払.csv', '前の-支払.csv', '別/支払.csv', '11月 表/支払.csv', '支払.csvx', '支払']) assert.equal(namesFile(said, '経理/表/支払.csv'), false, said)
+    // Another table that is there: its longer name is that table's.
+    assert.equal(namesFile('控え、支払.csv を', '支払.csv', ['支払.csv', '控え、支払.csv']), false)
   })
 })
