@@ -35,7 +35,22 @@ let running = 'the start'
 const took: string[] = []
 let since = performance.now()
 const seconds = () => `${Math.round((performance.now() - since) / 1000)} s`
-setTimeout(() => { writeResult({ error: `the harness timed out at ${running} (${seconds()} into it; before it: ${took.join(', ') || 'nothing'})` }); app.exit(1) }, 280_000)
+/** The last things asked of the page or its window in the case under way, and whether each has answered (told when the time is up). */
+let asked: Array<{ what: string; at: number; answered: string }> = []
+function told<T>(what: string, answer: Promise<T>): Promise<T> {
+  const one = { what: what.slice(0, 100), at: performance.now(), answered: 'no answer' }
+  asked = [...asked.slice(-3), one]
+  const done = () => { one.answered = `answered in ${Math.round(performance.now() - one.at)} ms` }
+  answer.then(done, done)
+  return answer
+}
+/** What the page last opened is doing, as far as it can be told. */
+let state: () => Promise<string> = async () => 'none opened'
+setTimeout(async () => {
+  const page = await Promise.race([state().catch(String), wait(3000).then(() => 'it does not answer')])
+  writeResult({ error: `the harness timed out at ${running} (${seconds()} into it; before it: ${took.join(', ') || 'nothing'}); last asked: ${asked.map(a => `${a.what} — ${a.answered}`).join(' | ')}; the page: ${page}` })
+  app.exit(1)
+}, 280_000)
 // The person's notices, told here instead of shown.
 const notices: string[] = []
 dialog.showMessageBox = (async (...args: unknown[]) => { notices.push((args.at(-1) as { message: string }).message); return { response: 0, checkboxChecked: false } }) as typeof dialog.showMessageBox
@@ -136,7 +151,9 @@ async function open(at: string, move = '') {
   await new Promise<void>(resolve => { if (!page.isLoading() && page.getURL()) resolve(); else page.once('did-stop-loading', () => resolve()) })
   await page.loadURL(`https://op.test${at}`)
   // Asked of the frame: `webContents` would wait for the page's load to end first.
-  const js = (code: string): Promise<unknown> => (page.isDestroyed() ? Promise.resolve('closed') : page.mainFrame.executeJavaScript(code, true).catch(() => 'gone'))
+  const js = (code: string): Promise<unknown> => (page.isDestroyed() ? Promise.resolve('closed') : told(code, page.mainFrame.executeJavaScript(code, true).catch(() => 'gone')))
+  state = async () => (page.isDestroyed() ? 'closed' : `${page.getURL()}${page.isLoading() ? ', loading' : ''}, ${await page.mainFrame.executeJavaScript(
+    `(async () => { const r = await navigator.serviceWorker.getRegistration(); return document.readyState + ', worker ' + (r ? [r.installing, r.waiting, r.active].map(w => w && w.state).join('/') : 'not registered') })()`, true)}`)
   if (move) { await js(`${move}; 0`); await wait(200) }
   await js(`sessionStorage.setItem('kept', 'yes')`)
   const press = async (code: string) => {
@@ -322,8 +339,8 @@ async function withWorker(at: string) {
   const o = await open(at)
   await o.js('registered.then(() => navigator.serviceWorker.ready).then(() => keep())')
   // The next page of the person's is answered through the worker.
-  await o.page.loadURL('https://op.test/p/a')
-  await o.page.loadURL(`https://op.test${at}`)
+  await told('load /p/a', o.page.loadURL('https://op.test/p/a'))
+  await told('load the page again', o.page.loadURL(`https://op.test${at}`))
   const controlled = await o.js('!!navigator.serviceWorker.controller')
   const cleared: unknown[] = []
   const clear = o.page.session.clearStorageData.bind(o.page.session)
@@ -331,18 +348,18 @@ async function withWorker(at: string) {
   const before = entries(o)
   const kept = await o.js('kept()')
   await o.js(`navigator.serviceWorker.controller.postMessage({ name: '${o.id}-waiting', ms: 1500 }); 0`)
-  const entered = await o.win.browse.enter(() => false)
+  const entered = await told('enter', o.win.browse.enter(() => false))
   // The site's own try to register is answered first (refused while the AI has the window).
   const ai = { registered: await o.js('registered'), workers: await o.js('workers()'), kept: await o.js('kept()'), loggedIn: pages.at(-1)?.loggedIn }
   const pressed = await o.press('0')
   await wait(1700)
   const began = Date.now()
-  await o.win.browse.leave()
+  await told('leave', o.win.browse.leave())
   const ms = Date.now() - began
   const loggedIn = pages.at(-1)?.loggedIn
   const person = { registered: await o.js('registered'), kept: await o.js('kept()'), loggedIn, sameBack: JSON.stringify(entries(o)) === JSON.stringify(before) }
   await o.js('navigator.serviceWorker.ready.then(() => 0)')
-  await o.page.loadURL('https://op.test/w/next')
+  await told('load /w/next', o.page.loadURL('https://op.test/w/next'))
   const next = { workers: await o.js('workers()'), controlled: await o.js('!!navigator.serviceWorker.controller'), saves: await o.js(`save('${o.id}-person')`) }
   o.win.close()
   return { at, controlled, kept, entered, ai, pressed, ms, person, next, cleared, reached: o.got() }
