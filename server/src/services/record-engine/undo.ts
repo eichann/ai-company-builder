@@ -8,6 +8,7 @@ import { RECORD_TITLE_CHANGE, replayRecordState, type LedgerEntry, type LedgerVa
 import { ERASED_PREFIX } from '../../../shared/core/record-contents'
 import { writeTitle } from './act'
 import { RECORD_ID_RE } from '../../../shared/core/records'
+import { seenByAction, seenOfAnother } from '../../../shared/core/seen-on-site'
 import type { RecordSummary } from '../../../shared/types/records'
 import type { RecordLinkRow } from '../../ports/records'
 import type { Member } from '../access'
@@ -180,6 +181,17 @@ export function undoing(ctx: EngineContext) {
         return conflict('そのあとにも変更があるため、この変更だけを取り消せません', 'CHANGED_SINCE')
       }
       const changes = target.changes.map(c => ({ field: c.field, before: c.after, after: c.before }))
+      // A look taken back says it was not so: what it kept is not known any more, not what an earlier look saw (which a second
+      // look at the same state did not write again). The same when the number or the page goes back to another one.
+      const forget = (fields: string[]) => {
+        for (const field of fields) {
+          const change = changes.find(c => c.field === field)
+          if (change) change.after = null
+          else if ((now.fields[field] ?? null) !== null) changes.push({ field, before: now.fields[field], after: null })
+        }
+      }
+      if (def) forget(seenByAction(def.fields, target.action))
+      if (def) forget(seenOfAnother(def.fields, now.fields, { ...now.fields, ...Object.fromEntries(changes.map(c => [c.field, c.after])) }).filter(f => !changes.some(c => c.field === f)))
       const nextFields = Object.fromEntries(Object.entries(now.fields).filter(([k]) => !isPlaceOrLinkChange(k)))
       let nextState = now.state
       let nextLinks: RecordLinkRow[] | null = null

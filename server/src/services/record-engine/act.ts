@@ -18,6 +18,7 @@ import { acceptanceOf, argDefaultOf, argDefaultValue, isActorArg, startsAiTurn }
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../shared/core/calendar'
 import { actionRefusedByHistory } from '../../../shared/core/interaction-closure'
 import { WriteEffect } from '../../../shared/core/send-outcome'
+import { seenOfAnother } from '../../../shared/core/seen-on-site'
 import { withFieldValues } from '../../../shared/core/who-subjects'
 import { applyAcceptance } from './acceptance'
 import { followLinkName, followWords, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
@@ -723,6 +724,8 @@ export function acting(ctx: EngineContext) {
       } else if (nextState !== current.state && Object.values(def.actions).some(a => a.okFrom)) {
         for (const f of Object.values(OK_FIELDS)) if ((nextFields[f] ?? null) !== null) nextFields[f] = null
       }
+      // What a site showed was of the number and the page the record had.
+      for (const f of seenOfAnother(def.fields, current.fields, nextFields)) if ((nextFields[f] ?? null) !== null) nextFields[f] = null
       const changes: LedgerChange[] = []
       if (nextState !== current.state) changes.push({ field: 'state', before: current.state, after: nextState })
       const retitled = nextTitle !== null && nextTitle !== row.title
