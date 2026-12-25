@@ -146,6 +146,7 @@ test('another thing\'s table is never this one\'s', () => each([
   ['another number in it', table('1次|森下 葵|<W>', 'OTHER|森下 葵|<L>'), 'not-its-own'],
   ['the page is another thing\'s', `NO|OTHER\n前の物|KEY\n${HEAD}#1次|森下 葵|<W>`, 'not-its-own'],
   ['the page is of two', `NO|KEY\nNO|OTHER\n${HEAD}#1次|森下 葵|<W>`, 'not-its-own'],
+  ['the page is of two, this one the nearer', `NO|OTHER\nNO|KEY\n${HEAD}#1次|森下 葵|<W>`, 'not-its-own'],
   ['its number only below', `${HEAD}#1次|森下 葵|<W>\nNO|KEY`, 'not-its-own'],
   ['its number without the heading', `KEY\n${HEAD}#1次|森下 葵|<W>`, 'not-its-own'],
   ['its number nowhere', `NO|OTHER\n${HEAD}#1次|森下 葵|<W>`, 'not-there'],
@@ -169,7 +170,7 @@ test('a table that cannot be read whole says nothing, not even that all is done'
 
 test('a table whose steps have no heading of their own: each row is a step, without a name', () => {
   for (const name of NAMES) {
-    const { step: _, ...turn } = declared(name, {})
+    const turn = { ...declared(name, {}), step: undefined }
     const t = TYPES[name]
     const page = (...rows: string[][]) => pointPage({ lines: [[t.number, t.key], [t.who, t.state], ...rows].map(places => ({ row: true, places })), truncated: false })
     const got = readTurn(turn, page(['佐倉 花', t.words.done[0]], ['木村 直', t.words.waiting[0]]), t.key)
@@ -193,6 +194,7 @@ test('a site that only says who has it now: beside its heading, or in the thing\
   ['such a remark against the page', 'NO|KEY\nNOW|佐倉 花\nNOW：木村 直', 'several'],
   ['each heading and value in one text', 'NO：KEY\nNOW：佐倉 花', '- 佐倉 花'],
   ['another thing\'s page', 'NO|OTHER\nNOW|佐倉 花\n前の物|KEY', 'not-its-own'],
+  ['a page of two things', 'NO|KEY\nNO|OTHER\nNOW|佐倉 花', 'not-its-own'],
   ['its row of a list', '#NO|件名|NOW\n#OTHER|机|森下 葵\n#KEY|いす|佐倉 花', '- 佐倉 花'],
   ['its row, with the step', '#NO|STEP|NOW\n#KEY|3次|佐倉 花\n#OTHER|1次|森下 葵', '3次 佐倉 花'],
   ['its row, nobody', '#NO|件名|NOW\n#OTHER|机|森下 葵\n#KEY|いす|NONE', 'nobody: said-none'],
