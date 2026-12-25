@@ -1,0 +1,11 @@
+domain: training.acb-twin.test
+writes:
+  - method: POST
+    path: /entries
+    max: 1
+    body: [course, day]
+    bind: { course: 講座, day: 受講する日 }
+  - method: PUT
+    path: /entries/survey
+    max: 1
+    body: [wish, level]

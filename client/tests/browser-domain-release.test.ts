@@ -214,7 +214,7 @@ test('the incident: the work\'s finish and the frames run\'s end lost to the net
   const said = await run()
   await settle()
   // The card and the AI say the network, not a catch-all.
-  assert.equal(said, workWordsForAi({ kind: 'stopped', why: 'network' }, [], []))
+  assert.equal(said, workWordsForAi({ kind: 'stopped', why: 'network', nothingWritten: true }, [], [], [], false, [], { now: ['見る'], later: [] }))
   assert.equal(pending.size(), 2, 'the operator run\'s finish and the frames run\'s end are both kept')
   // The next task: the leftover ends go first (before its frames run starts), now heard.
   w.calls.length = 0
@@ -263,25 +263,25 @@ test('each stop says its own fixed words in the card and the AI\'s sentence', as
   const button = world()
   button.w.onStep = () => button.turn.abort()
   button.w.answers = ['{"do":"wait","seconds":1}']
-  assert.equal(await button.run(), workWordsForAi({ kind: 'stopped', why: 'stop-button' }, [], []))
+  assert.equal(await button.run(), workWordsForAi({ kind: 'stopped', why: 'stop-button', nothingWritten: true }, [], [], [], false, [], { now: ['見る'], later: [] }))
   const card = button.wiring.card(COMPANY, FRAME_RUN)
   assert.ok(card?.ok && card.view.card?.headline.includes(W.stoppedBy['stop-button']), JSON.stringify(card))
   // The AI stop (an administrator's emergency stop).
   const ai = world()
   ai.w.onStep = () => { ai.w.stopped = true }
   ai.w.answers = ['{"do":"wait","seconds":1}']
-  assert.equal(await ai.run(), workWordsForAi({ kind: 'stopped', why: 'ai-stopped' }, [], []))
+  assert.equal(await ai.run(), workWordsForAi({ kind: 'stopped', why: 'ai-stopped', nothingWritten: true }, [], [], [], false, [], { now: ['見る'], later: [] }))
   // The site's login, the operator's own word (nothing written: the card goes on once the member comes back from the login).
   const login = world({ answers: ['{"do":"stop","why":"need-login","unread":[]}'] })
-  assert.equal(await login.run(), workWordsForAi({ kind: 'stopped', why: 'need-login' }, [], [], [], 'login'))
-  // The operator not answering in its form (asked again once), or not answering at all.
-  const garbled = world({ answers: ['not json', 'not json either'] })
-  assert.equal(await garbled.run(), workWordsForAi({ kind: 'stopped', why: 'operator' }, [], []))
+  assert.equal(await login.run(), workWordsForAi({ kind: 'stopped', why: 'need-login', nothingWritten: true }, [], [], [], 'login', [], { now: ['開いてログインする'], later: [] }))
+  // The operator never answering in its form (told the rule at every step the run has), or not answering at all.
+  const garbled = world({ answers: Array<string>(200).fill('not json') })
+  assert.equal(await garbled.run(), workWordsForAi({ kind: 'stopped', why: 'operator', nothingWritten: true }, [], [], [], false, [], { now: ['見る'], later: [] }))
   const silent = world({ stepFails: true })
-  assert.equal(await silent.run(), workWordsForAi({ kind: 'stopped', why: 'operator' }, [], []))
+  assert.equal(await silent.run(), workWordsForAi({ kind: 'stopped', why: 'operator', nothingWritten: true }, [], [], [], false, [], { now: ['見る'], later: [] }))
   // The server refusing to go on (a setting changed).
   const refused = world({ runContinue: () => ({ kind: 'refused', code: 'BROWSER_NOT_ALLOWED' }) })
-  assert.equal(await refused.run(), workWordsForAi({ kind: 'stopped', why: 'server-refused' }, [], []))
+  assert.equal(await refused.run(), workWordsForAi({ kind: 'stopped', why: 'server-refused', nothingWritten: true }, [], [], [], false, [], { now: ['見る'], later: [] }))
   // Every reason has words of its own, and none is the old catch-all.
   const words = WORK_STOP_REASONS.map(r => W.stoppedBy[r])
   assert.equal(new Set(words).size, words.length)

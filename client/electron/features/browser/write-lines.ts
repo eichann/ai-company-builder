@@ -359,7 +359,7 @@ export function wireBrowserWriteLines<E extends IpcInvokeEvent>(ipc: IpcRegistra
       return { name, label, value: e.proposed[name], needsConfirm, confirmed: e.confirmed.has(name) }
     })
     return {
-      title: CW.title(e.site.line.label), siteLabel: e.siteLabel, phase: e.phase, values,
+      title: CW.title(e.site.line.label), siteLabel: e.siteLabel, siteHost: e.site.host, phase: e.phase, values,
       sentences: browserWriteSentences(e.site.line, e.site.map, e.proposed), card: e.card, readAt: e.readAt,
       contentHash: e.phase === 'ready' ? e.contentHash : null, message: e.message, result: resultView(e),
     }

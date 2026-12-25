@@ -6,8 +6,12 @@ import { BROWSER_CARD_CHECKED_BY_WORDS, BROWSER_CARD_MARK_WORDS, type BrowserCar
 import { BROWSER_INSPECTION_CARD_WORDS as W, type BrowserInspectionView } from '../../../../shared/browser-inspection'
 import type { BrowserInspectionReads } from '../api'
 import { useBrowserInspection } from '../hooks/useBrowserInspection'
-import { BrowserWriteCard, type CardWaitAround } from './BrowserWriteCard'
+import { useCardWait, type CardWaitAround } from '../hooks/useCardWait'
+import { BrowserWriteCard } from './BrowserWriteCard'
 import { OperatorTrail } from './OperatorTrail'
+import { OpenSiteWindow } from '../../../shared/ui/OpenSiteWindow'
+import { BROWSER_WORDS } from '../../../../shared/browser-operation'
+import { openBrowserSite } from '../api'
 import { StopAsk } from './StopAsk'
 import { FixDraftAsk } from './FixDraftAsk'
 
@@ -63,10 +67,11 @@ export const BrowserInspectionCard = memo(function BrowserInspectionCard({ compa
   if (planId.startsWith('wp_') || planId.startsWith('bf_')) {
     return <BrowserWriteCard companyId={companyId} cardId={planId} say={say} wait={wait} readCard={(v, o) => <InspectionBody view={v} headline={o.headline} />} />
   }
-  return <InspectionCardOf companyId={companyId} planId={planId} reads={reads} say={say} />
+  return <InspectionCardOf companyId={companyId} planId={planId} reads={reads} say={say} wait={wait} />
 })
 
-function InspectionCardOf({ companyId, planId, reads, say }: { companyId: string; planId: string; reads?: BrowserInspectionReads; say?: (text: string) => void }) {
+function InspectionCardOf({ companyId, planId, reads, say, wait }: { companyId: string; planId: string; reads?: BrowserInspectionReads; say?: (text: string) => void; wait?: CardWaitAround }) {
+  const { stopRef } = useCardWait(wait)
   const { view, message } = useBrowserInspection(companyId, planId, reads)
   if (!view) {
     return (
@@ -75,7 +80,7 @@ function InspectionCardOf({ companyId, planId, reads, say }: { companyId: string
       </section>
     )
   }
-  return <InspectionBody view={view} companyId={companyId} cardId={planId} say={say} />
+  return <InspectionBody view={view} companyId={companyId} cardId={planId} say={say} askRef={stopRef} />
 }
 
 /**
@@ -98,7 +103,7 @@ function BeforeAfter({ row }: { row: Extract<BrowserCardRow, { before: BrowserCa
  * answers, or the window), then its fixed reason once; inside a write card that already says its result, `headline`
  * false leaves the reason to that card (said once).
  */
-export function InspectionBody({ view, companyId, cardId, say, headline = true }: { view: BrowserInspectionView; companyId?: string; cardId?: string; say?: (text: string) => void; headline?: boolean }) {
+export function InspectionBody({ view, companyId, cardId, say, headline = true, askRef }: { view: BrowserInspectionView; companyId?: string; cardId?: string; say?: (text: string) => void; headline?: boolean; askRef?: (el: HTMLElement | null) => void }) {
   const { card } = view
   const next = view.next
   const checkedBy = card.sections.some(s => s.rows.some(r => 'before' in r && r.by !== undefined))
@@ -109,9 +114,9 @@ export function InspectionBody({ view, companyId, cardId, say, headline = true }
         <span className="text-title text-text">{card.title}</span>
         <span className="text-small text-text-muted">{view.siteLabel}</span>
       </div>
-      {next && next.kind !== 'login' && companyId && <StopAsk next={next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} />}
+      {next && next.kind !== 'login' && companyId && <StopAsk next={next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} blockRef={askRef} />}
       {headline && <p role="status" className="mt-1 text-body text-text">{card.headline}</p>}
-      {next?.kind === 'login' && companyId && <StopAsk next={next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} />}
+      {next?.kind === 'login' && companyId && <StopAsk next={next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} blockRef={askRef} />}
       {view.fixDraft && <FixDraftAsk say={say} />}
 
       {card.checks.length > 0 && <div className="mt-2">
@@ -163,6 +168,8 @@ export function InspectionBody({ view, companyId, cardId, say, headline = true }
       </div>}
 
       {card.notes.map((n, i) => <Callout key={i} tone="warning" className="mt-2">{n}</Callout>)}
+      {/* A read's own card asks them to check what matters on the site's screen. */}
+      {companyId && cardId?.startsWith('bo_') && !next && <div data-see-site className="mt-2 flex flex-wrap items-center gap-2"><OpenSiteWindow label={BROWSER_WORDS.see} open={() => openBrowserSite(companyId, view.siteLabel)} /></div>}
       {view.trail && <OperatorTrail trail={view.trail} asked={next && next.kind !== 'login' ? next.question : null} />}
     </section>
   )

@@ -46,21 +46,27 @@ import {
   type BrowserRecordingObservation, type BrowserRecordingObserver, type BrowserRecordSurface,
 } from '../shared/browser-recorder'
 import {
-  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFileField, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
+  browserStoppedWord, type BrowserStoppedWord,
+  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFileField, readBrowserFieldHeadings, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserScrolled, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
   type BrowserActDialog, type BrowserActResult, type BrowserAim, type BrowserAimRefusal, type BrowserBrowseAction, type BrowserBrowseSurface,
+  type BrowserKey,
 } from '../shared/browser-browse'
 import {
-  BROWSE_CLICKED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, BROWSER_BROWSE_WORLD, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browsePointScript, browseSelectScript, browseStateScript, browsePutDateScript, BROWSE_DATE_KIND_SCRIPT,
+  BROWSE_CLICKED_SCRIPT, BROWSE_SCROLLED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, BROWSER_BROWSE_WORLD, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browseHasWordsScript, browsePointScript, browseScrollScript, browseSelectScript, browseStateScript, browsePutDateScript, BROWSE_DATE_KIND_SCRIPT,
 } from '../shared/browser-browse-script'
 import { drawScreenMarks, screenMarks } from '../shared/browser-screen-marks'
 import { settlePage } from './features/browser/page-settle'
 import { BrowserNotSentError, createSessionLanes, exactRead, throughSession, writeThroughSession, type PagelessSession, type SessionAnswer, type SessionRequest } from './features/browser/read-session'
+import { BROWSER_POINT_SCRIPT, readBrowserPageWords } from '../shared/browser-point'
 import { workWindowSend, type BrowserWorkHooks, type HeldBody, type HeldPageWriteAnswer } from '../shared/browser-frame-writes'
 import { builtBodySendable, heldPartsOf, type HeldPart } from '../shared/browser-attach'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
 import { appLog } from './app-log'
 import { isStandIn } from './features/browser/attach-files'
 import type { BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
+
+/** Electron's names for the operator's keys. */
+const KEY_CODES: Readonly<Record<BrowserKey, string>> = { Enter: 'Return', Escape: 'Escape', Tab: 'Tab', ArrowDown: 'Down', ArrowUp: 'Up', ArrowLeft: 'Left', ArrowRight: 'Right' }
 
 /** What `ai` mode needs: the approved step's decider (none = no write) and the emergency stop. */
 export interface BrowserAiGate {
@@ -227,6 +233,8 @@ interface SessionState extends BrowserWindowState {
   blocked: ReturnType<typeof createBlockedCollector>
   /** The open window's `spec.onBlocked`, told at each flush (null: no window, or it asked for none). */
   onBlocked: ((found: BrowserBlockedLoad[]) => void) | null
+  /** Told each refusal while the operator has the window (null: it has not), to tell it what the app stopped. */
+  onRefused: ((reason: string, resourceType?: string) => void) | null
 }
 
 const REFUSAL_LOG_MS = 10_000
@@ -337,8 +345,9 @@ export function createBrowserWindowShell(options: {
       try { state.onBlocked?.(found) } catch { /* the controller's report never breaks the window */ }
     }
   }
-  const refuse = (state: SessionState, host: string, reason: string) => {
+  const refuse = (state: SessionState, host: string, reason: string, resourceType?: string) => {
     state.tally.add(host, reason)
+    state.onRefused?.(reason, resourceType)
     state.flushTimer ??= setTimeout(() => flush(state), REFUSAL_LOG_MS)
   }
 
@@ -361,7 +370,7 @@ export function createBrowserWindowShell(options: {
     if (state) return { ses, state }
     const created: SessionState = {
       site: null, mode: 'human', aiGateReady: false, helpers: [], signIns: [], contentsId: null, tally: createRefusalTally(), flushTimer: null,
-      blocked: createBlockedCollector(), onBlocked: null,
+      blocked: createBlockedCollector(), onBlocked: null, onRefused: null,
     }
     states.set(partition, created)
     state = created
@@ -380,7 +389,7 @@ export function createBrowserWindowShell(options: {
         // Collected only: the request is refused all the same (nothing is ever allowed from here).
         const found = blockedLoadOf(decision, request)
         if (found) created.blocked.add(found)
-        refuse(created, hostForLog(details.url), decision.reason)
+        refuse(created, hostForLog(details.url), decision.reason, details.resourceType)
       }
       callback({ cancel: !decision.allow })
     })
@@ -929,6 +938,7 @@ export function createBrowserWindowShell(options: {
       state.signIns = signInsOf(spec.site)
       state.blocked.drain()
       state.onBlocked = spec.onBlocked ?? null
+      state.onRefused = null
       state.mode = 'human'
       state.aiGateReady = false
       const win = new BrowserWindow({
@@ -1267,6 +1277,15 @@ export function createBrowserWindowShell(options: {
        * otherwise change something no frame, promise or press was asked about. The page's parts still load.
        */
       let okUnsent: BrowserActDialog | null = null
+      /** What the app stopped, not told yet; the page's own data from another site once per run (a page asks it over and over). */
+      const stoppedNow = new Set<BrowserStoppedWord>()
+      let otherDataTold = false
+      const tellStopped = (reason: string, resourceType?: string) => {
+        const word = browserStoppedWord(reason, resourceType)
+        if (!word || (word === 'data-from-other-site-stopped' && otherDataTold)) return
+        if (word === 'data-from-other-site-stopped') otherDataTold = true
+        stoppedNow.add(word)
+      }
       const answerDialog = (kind: unknown, message: unknown, stopped: () => boolean): boolean => {
         const d = browserDialog(kind, message)
         // Past the told dialogs: neither told nor OK (an OK is always told).
@@ -1330,6 +1349,9 @@ export function createBrowserWindowShell(options: {
           confirmed = work?.confirmed ?? null
           pressMayOk = false
           okUnsent = null
+          stoppedNow.clear()
+          otherDataTold = false
+          state.onRefused = tellStopped
           await setMode('ai', {
             decide: () => false, stopped, dismissDialogs: true,
             onDialog: (kind, message) => answerDialog(kind, message, stopped),
@@ -1367,6 +1389,7 @@ export function createBrowserWindowShell(options: {
           return browsing
         },
         async leave() {
+          state.onRefused = null
           confirmed = null
           okUnsent = null
           // What the operator's presses started on the page (a timer that sends later, an autosave, a retry) must not go out
@@ -1390,10 +1413,16 @@ export function createBrowserWindowShell(options: {
           browsing = false
           if (state.contentsId === contentsId) await setMode('human')
         },
+        // The page's words row by row, read as the snapshot is (the isolated world): nothing of the page is changed or allowed by it.
+        words: async () => readBrowserPageWords(await inWorld(BROWSER_POINT_SCRIPT)),
         // The account marker's content, digested here (never kept, logged or sent as itself).
         async accountMarker(meta: string) {
           const v = await inWorld(browserAccountMarkerScript(meta))
           return typeof v === 'string' && v !== '' && v.length <= 512 ? createHash('sha256').update(v, 'utf8').digest('hex') : null
+        },
+        // What the page calls its fields, for the person's card only (no value is read).
+        async fieldHeadings() {
+          return readBrowserFieldHeadings(await inWorld(BROWSER_FIELD_HEADINGS_SCRIPT))
         },
         async snapshot() {
           const text = await inWorld(BROWSER_SNAPSHOT_SCRIPT)
@@ -1440,12 +1469,16 @@ export function createBrowserWindowShell(options: {
           const result = (r: BrowserActResult): BrowserActResult => {
             pressMayOk = false
             const dialogs = dialogsSeen.splice(0)
-            return dialogs.length > 0 ? { ...r, dialogs } : r
+            const appStopped = [...stoppedNow]
+            stoppedNow.clear()
+            return { ...r, ...(dialogs.length > 0 ? { dialogs } : {}), ...(appStopped.length > 0 ? { appStopped } : {}) }
           }
           const failed = () => result({ outcome: 'failed' })
           const refused = (why: BrowserAimRefusal) => result({ outcome: 'refused', why })
           if (!browseReady() || signal.aborted) return failed()
-          if (action.do !== 'wait') { actedOnPage = true; okUnsent = null }
+          if (action.do !== 'wait') actedOnPage = true
+          // A scroll is no new thing asked of the page: what a confirm's OK still holds back stays held back.
+          if (action.do !== 'wait' && action.do !== 'scroll') okUnsent = null
           /** A real press of the window's own input (trusted, as a person's), only while the gate holds the window. */
           const pressAt = (x: number, y: number) => {
             pressMayOk = true
@@ -1492,7 +1525,7 @@ export function createBrowserWindowShell(options: {
                 if (!aimed.ok) return refused(aimed.why)
               } else {
                 const focused = await inWorld(browseFocusScript(action.ref))
-                if (focused === 'moved') return refused('moved')
+                if (focused === 'moved' || focused === 'disabled') return refused(focused)
                 if (focused !== true) return failed()
               }
               // A date field takes no typing: the date the words name, in the field's own form; words that name no whole
@@ -1511,7 +1544,7 @@ export function createBrowserWindowShell(options: {
             }
             case 'select': {
               const chosen = await inWorld(browseSelectScript(action.ref, action.option))
-              if (chosen === 'moved' || chosen === 'no-such-option' || chosen === 'several-options') return refused(chosen)
+              if (chosen === 'moved' || chosen === 'disabled' || chosen === 'no-such-option' || chosen === 'several-options') return refused(chosen)
               if (chosen !== true) return failed()
               break
             }
@@ -1527,19 +1560,64 @@ export function createBrowserWindowShell(options: {
               if (!contents.navigationHistory.canGoBack()) return failed()
               contents.navigationHistory.goBack()
               break
+            case 'key': {
+              // Checked again right before it; Enter is a press (its confirm, what it sends and the page it opens are a press's).
+              const aimed = await aimNow(action)
+              if (!aimed.ok) return refused(aimed.why)
+              if (!browseReady()) return failed()
+              const enter = action.key === 'Enter'
+              if (enter) pressMayOk = true
+              const keyCode = KEY_CODES[action.key]
+              contents.sendInputEvent({ type: 'keyDown', keyCode })
+              if (enter) contents.sendInputEvent({ type: 'char', keyCode })
+              contents.sendInputEvent({ type: 'keyUp', keyCode })
+              // The button Enter pressed (a form's own too), when it pressed one.
+              const clicked = enter ? await reached() : undefined
+              if (clicked !== 'none') pressed = clicked
+              break
+            }
+            case 'scroll': {
+              const went = async (a: Parameters<typeof browseScrollScript>[0]) => { const at = await inWorld(browseScrollScript(a)); return at === null ? null : readBrowserAim(at) }
+              let at = await went(action)
+              // Words a list only loads (or draws) further down: gone on down for, until they come, there is no more, the
+              // time is up, or the page writes something (the operator sees that first).
+              if ('text' in action) {
+                const until = Date.now() + BROWSER_BROWSE_LIMITS.scrollSeekMs
+                for (let ends = 0; at && !at.ok && at.why === 'no-such-text' && ends < 2 && Date.now() < until && pageWrites === writesBefore;) {
+                  if (!(await went({ to: 'down' }))) return failed()
+                  ends = readBrowserScrolled(await inWorld(BROWSE_SCROLLED_SCRIPT))?.result === 'moved' ? 0 : ends + 1
+                  await pause(BROWSER_BROWSE_LIMITS.scrollSeekEveryMs, signal)
+                  if (signal.aborted) return failed()
+                  at = await went(action)
+                }
+              }
+              if (!at) return failed()
+              if (!at.ok) return refused(at.why)
+              break
+            }
             case 'wait':
+              if ('text' in action) {
+                const until = Date.now() + BROWSER_BROWSE_LIMITS.waitTextSeconds * 1000
+                while (browseReady() && !signal.aborted) {
+                  if ((await inWorld(browseHasWordsScript(action.text))) === true) return result({ outcome: 'ok' })
+                  if (Date.now() >= until) return refused('no-such-text')
+                  await pause(BROWSER_BROWSE_LIMITS.waitTextEveryMs, signal)
+                }
+                return failed()
+              }
               await pause(Math.min(action.seconds, BROWSER_BROWSE_LIMITS.waitSeconds) * 1000, signal)
               return browseReady() ? result({ outcome: 'ok' }) : failed()
           }
-          await settle(signal, action.do === 'click' || action.do === 'back')
+          await settle(signal, action.do === 'click' || action.do === 'back' || (action.do === 'key' && action.key === 'Enter'))
           if (!browseReady()) return failed()
           const done: BrowserActResult = { outcome: 'ok' }
+          if (action.do === 'scroll') done.scrolled = readBrowserScrolled(await inWorld(BROWSE_SCROLLED_SCRIPT))
           // A click the page took after the first moments (a busy machine) is still told: read once more once it settled
           // (the capture stays armed until a click comes; Codex review).
           if (pressed === 'none') pressed = readBrowserPressed(await inWorld(BROWSE_CLICKED_SCRIPT))
           if (pressed !== undefined) done.pressed = pressed
           // No click told: whether the page wrote meanwhile (so the operator does not press again blindly).
-          if (pressed === 'none') done.pageWrite = pageWrites > writesBefore
+          if (pressed === 'none' || (action.do === 'key' && action.key === 'Enter')) done.pageWrite = pageWrites > writesBefore
           // What the field holds once the page settled, against what was typed (a cut, an empty date field, a refusal).
           if (typed !== null) done.typed = typedResult(typed, readBrowserTypedValue(await inWorld(BROWSE_TYPED_VALUE_SCRIPT)))
           // A press on a tick box, radio or option: what it is now (a second press would un-tick what was meant).

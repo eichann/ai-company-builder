@@ -7,7 +7,10 @@
  *   POST /browser-runs/:runId/continue     + this PC's key header: before each step, the gate again; the lease renewed
  *                                          ({ wait: true }: while the person answers a card, the lease without a step)
  *   POST /browser-runs/:runId/finish       { outcome, reason?, steps }: the run's log (no value), the lock released
- *   GET  /browser-runs                     the member's own runs; owner / admin: everyone's
+ *   POST /browser-runs/:runId/login-wait   no body: the member has not come back to this run's sign-in; they alone are told, once
+ *                                          (services/browser-runs.ts `loginWaits`)
+ *   GET  /browser-runs ?user=&host=&from=&to=  the member's own runs; owner / admin: everyone's, narrowed; those with a send
+ *                                          nobody knows the end of, apart and whatever their age
  */
 import { Hono } from 'hono'
 import { BROWSER_DEVICE_HEADER } from '../../shared/core/browser-device'
@@ -33,8 +36,13 @@ browserRunsRoute.post('/browser-runs/:runId/finish', companyMember, serviceBody,
   return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })
 
+browserRunsRoute.post('/browser-runs/:runId/login-wait', companyMember, (c) => {
+  const r = browserRuns.loginWaits.tell(c.var.member, c.req.param('runId'))
+  return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
+})
+
 browserRunsRoute.get('/browser-runs', companyMember, (c) => {
-  const r = browserRuns.list(c.var.member)
+  const r = browserRuns.list(c.var.member, { user: c.req.query('user'), host: c.req.query('host'), from: c.req.query('from'), to: c.req.query('to') })
   if (!r.ok) return refusal(c, r)
   c.header('Cache-Control', 'no-store')
   return c.json({ success: true, data: r.value })

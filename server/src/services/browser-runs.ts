@@ -34,6 +34,12 @@
  * - **The log** (I8): only steps that pass `browserRunLogProblem` (page patterns, the fixed actions, labels already in
  *   the kept form): no value can be stored. Written once per run, append-only (trigger). The member sees their own runs,
  *   an owner / admin everyone's; another company's run is the same 404 as none.
+ * - **A sign-in nobody comes to** (`loginWaits`): a run that stopped at a site's sign-in while its member is away is told to
+ *   that member, once. The app names the run and nothing else; whom, which site and the words come from this run's row, so
+ *   no one can be sent a text or told of another's work: the member's own run, ended needing a sign-in between
+ *   `BROWSER_LOGIN_WAIT.tellAfterMs` and `goneAfterMs` ago, no run of theirs on that site since (they went on), the site
+ *   still the company's. Once per run by the notice's unique key, written before anything is sent (a send that fails is not
+ *   tried again). The words hold the site as registered — never a page's text or address, nor the request's words.
  * Nothing here reads, stores or answers a value the site showed or the operator typed.
  */
 import { browserAiStopped, levelAllows, normalizeBrowserHost, type BrowserOperationSettings } from '../../shared/core/browser-operation'
@@ -41,14 +47,19 @@ import {
   BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, BROWSER_RUN_OUTCOMES, browserRunLogProblem, browserRunWritesProblem, isBrowserRunEndReason,
   type BrowserRunLogStep, type BrowserRunOutcome, type BrowserRunState, type BrowserRunWriteStep,
 } from '../../shared/core/browser-run-log'
+import { BROWSER_LOGIN_WAIT } from '../../shared/core/browser-login-wait'
 import { BROWSER_RUN_BUDGETS, browserRunBudgetFor, browserRunWindow } from '../../shared/core/browser-run-budget'
-import type { BrowserRunContinued, BrowserRunsList, BrowserRunStarted, BrowserRunView } from '../../shared/types/browser-runs'
-import type { BrowserRunRepository, BrowserRunRow } from '../ports/browser-runs'
+import type { BrowserRunContinued, BrowserRunSend, BrowserRunsList, BrowserRunStarted, BrowserRunView } from '../../shared/types/browser-runs'
+import type { NotificationKind } from '../../shared/types/notifications'
+import type { BrowserRunFilter, BrowserRunRepository, BrowserRunRow } from '../ports/browser-runs'
+import type { AccountDirectory } from '../ports/accounts'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
+import type { NotificationRow } from '../ports/notifications'
 import type { Transactions } from '../ports/transactions'
 import { hasFullAccess, type Member } from './access'
 import type { BrowserDeviceGate } from './browser-devices'
+import type { BrowserFrameRunSends } from './browser-frames'
 import type { BrowserSiteGrants } from './browser-site-grants'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 
@@ -68,10 +79,23 @@ export interface BrowserRunDeps {
    * way, or null. Absent: no frames service (tests of ④).
    */
   frameRunOn?: (companyId: string, host: string) => { runId: string; userId: string; source: string; draft?: boolean; state: string; endsAt: number } | 'busy' | null
+  /** What the frames runs sent, for the list (services/browser-frames.ts `sendsOf`, `runsInDoubt`). */
+  sends: {
+    sendsOf: (companyId: string, frameRunIds: readonly string[]) => ReadonlyMap<string, BrowserFrameRunSends>
+    runsInDoubt: (companyId: string) => string[]
+  }
+  /** A Skill's path as this reader may be told it (services/browser-skills.ts `readsSkill`). */
+  readsSkill: (member: Member, skill: string) => Outcome<string>
+  accounts: Pick<AccountDirectory, 'byIds'>
+  /** The member's apps read their notices again. Absent: they do at their next check. */
+  noticesChanged?: (companyId: string, userIds: string[]) => void
+  /** The notices' way out of ACB (as services/notifications.ts `outside`); must not block. Absent: told in ACB only. */
+  outside?: (companyId: string, rows: NotificationRow[]) => void
 }
 
 export const BROWSER_OPERATOR_RUN_WORDS = {
   badRun: '頼み方の形が正しくありません',
+  badFilter: '絞り込みの形が正しくありません',
   notFound: 'この作業が見つかりません',
   notAllowed: 'この会社では、いまこのサイトは使えません',
   aiStopped: 'AI が止められているので、ブラウザ操作はできません',
@@ -80,14 +104,46 @@ export const BROWSER_OPERATOR_RUN_WORDS = {
   ended: 'この作業は、もう終わっています',
   elsewhere: 'この作業は、別の PC で始めたものです',
   workTaken: 'この計画の作業は、もう始まっています。もう一度頼んでください',
+  notWaiting: 'この作業は、いまログインを待っていません',
+  loginNotice: (site: string) => `ブラウザの仕事が、ログインのところで止まりました（サイト：${site}）。「AIへの相談」を開いてログインすると、続けられます。時間がたっていたら、もう一度頼んでください`,
+  loginOutside: (site: string) => `ACB：ブラウザの仕事が、ログインのところで止まりました（サイト：${site}）。\nACB を開いてログインすると、続けられます。時間がたっていたら、もう一度頼んでください。`,
   tooLate: '時間切れです。計画の残り時間が足りないため、作業を始めませんでした。もう一度頼んでください',
 } as const
 const W = BROWSER_OPERATOR_RUN_WORDS
+
+const LOGIN_KIND: NotificationKind = 'browser_login_waiting'
+/** A run waiting for its member's sign-in: one notice per run. */
+const LOGIN_KEY_RE = /^browser_login_waiting:(bo_[0-9a-f]{32})$/
+/** The member's newest runs looked through for a later one on the site (runs take turns on a site: few fit in the wait). */
+const LATER_RUNS_SEEN = 200
 
 const CONVERSATION_RE = /^[A-Za-z0-9_-]{1,100}$/
 const FRAME_RUN_ID_RE = /^bf_[0-9a-f]{32}$/
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const iso = (ms: number) => new Date(ms).toISOString()
+
+function grouped<T, K>(items: readonly T[], keyOf: (item: T) => K): Map<K, T[]> {
+  const groups = new Map<K, T[]>()
+  for (const item of items) groups.set(keyOf(item), [...(groups.get(keyOf(item)) ?? []), item])
+  return groups
+}
+
+/** What GET /browser-runs may be asked, as it came. */
+export interface BrowserRunListQuery {
+  user?: string
+  host?: string
+  from?: string
+  to?: string
+}
+
+/** The list's query as a filter, or null: a part that is there but not a time, a person or a site. */
+function listFilter(query: BrowserRunListQuery): BrowserRunFilter | null {
+  const { user, host, from, to } = query
+  const time = (v: string) => (/^\d{4}-\d{2}-\d{2}T/.test(v) && !Number.isNaN(Date.parse(v)) ? iso(Date.parse(v)) : null)
+  const [since, until] = [from, to].map(v => (v === undefined ? undefined : time(v)))
+  if (since === null || until === null || (user !== undefined && (user === '' || user.length > 200)) || (host !== undefined && normalizeBrowserHost(host) !== host)) return null
+  return { ...(user !== undefined ? { userId: user } : {}), ...(host !== undefined ? { host } : {}), ...(since !== undefined ? { from: since } : {}), ...(until !== undefined ? { to: until } : {}) }
+}
 
 /** A run's refusal reason word as stored (fixed words only). */
 const REFUSAL_REASON: Record<string, string> = {
@@ -124,11 +180,55 @@ export function createBrowserRunService(deps: BrowserRunDeps) {
     return row && row.userId === member.userId ? row : null
   }
 
-  function view(row: BrowserRunRow, steps: BrowserRunLogStep[]): BrowserRunView {
+  function view(row: BrowserRunRow, steps: BrowserRunLogStep[]) {
     return { id: row.id, userId: row.userId, host: row.host, state: row.state, reason: row.reason, startedAt: row.startedAt, endedAt: row.endedAt, steps }
   }
 
+  /** Does this run of the member still wait for their sign-in? */
+  function waitsForSignIn(member: Member, run: BrowserRunRow): boolean {
+    if (run.reason !== 'need-login' || run.endedAt === null) return false
+    const ended = Date.parse(run.endedAt)
+    if (deps.clock.nowMs() - ended > BROWSER_LOGIN_WAIT.goneAfterMs) return false
+    const settings = deps.browserPolicy(member)
+    if (settings.mode !== 'on' || !settings.sites.some(s => s.host === run.host)) return false
+    return !repo(member.companyId).list(LATER_RUNS_SEEN, { userId: member.userId }).some(r => r.id !== run.id && r.host === run.host && Date.parse(r.startedAt) >= ended)
+  }
+
+  const loginWaits = {
+    /** POST /browser-runs/:runId/login-wait (no body): the member's app says they have not come back to this run's sign-in. */
+    tell(member: Member, runId: string): Outcome<{ told: boolean }> {
+      const run = ownRun(member, runId)
+      if (!run) return refuse('not-found', W.notFound, { code: 'BROWSER_RUN_NOT_FOUND' })
+      if (!waitsForSignIn(member, run) || deps.clock.nowMs() - Date.parse(run.endedAt as string) < BROWSER_LOGIN_WAIT.tellAfterMs) {
+        return refuse('conflict', W.notWaiting, { code: 'BROWSER_LOGIN_NOT_WAITING' })
+      }
+      const row: NotificationRow = {
+        id: deps.ids.newId(), userId: member.userId, kind: LOGIN_KIND, recordId: '', recordVersion: 0, action: '', actorId: null, actorKind: null,
+        dedupeKey: `${LOGIN_KIND}:${run.id}`, createdAt: deps.clock.now(), readAt: null,
+      }
+      if (deps.companyData.forCompany(member.companyId).notifications.insert([row]).length === 0) return ok({ told: false })
+      deps.noticesChanged?.(member.companyId, [member.userId])
+      deps.outside?.(member.companyId, [row])
+      return ok({ told: true })
+    },
+
+    /** The notice's text in the member's inbox, built when read: only while the run still waits (else null, not shown). */
+    noticeText(member: Member, dedupeKey: string | null): string | null {
+      const run = ownRun(member, LOGIN_KEY_RE.exec(dedupeKey ?? '')?.[1])
+      return run && waitsForSignIn(member, run) ? W.loginNotice(run.host) : null
+    },
+
+    /** The words sent outside for a notice of this kind; null for any other. */
+    outsideText(companyId: string, row: NotificationRow): string | null {
+      const id = row.kind === LOGIN_KIND ? LOGIN_KEY_RE.exec(row.dedupeKey ?? '')?.[1] : undefined
+      const run = id ? repo(companyId).byId(id) : null
+      return run && run.userId === row.userId ? W.loginOutside(run.host) : null
+    },
+  }
+
   return {
+    loginWaits,
+
     /**
      * POST /browser-runs { host, conversationId?, frameRunId? } + this PC's key header: the gate, then the lock. One lock per
      * company × domain across both kinds of run (step ⑤b): while a frames run holds the domain, only its own member's run
@@ -258,19 +358,59 @@ export function createBrowserRunService(deps: BrowserRunDeps) {
       })
     },
 
-    /** GET /browser-runs: the member's own runs; an owner / admin: everyone's. Newest first, with their logs. */
-    list(member: Member): Outcome<BrowserRunsList> {
+    /**
+     * GET /browser-runs ?user=&host=&from=&to=: the member's own runs; an owner / admin: everyone's. The query only narrows
+     * that (a member's `user` is not read: theirs is always their own). Newest first with their logs, `more` when older ones
+     * were left out; and apart from them every run with a send in doubt, whatever its age or the asked period.
+     */
+    list(member: Member, query: BrowserRunListQuery = {}): Outcome<BrowserRunsList> {
+      const asked = listFilter(query)
+      if (!asked) return refuse('bad-request', W.badFilter, { code: 'BROWSER_BAD_RUN' })
+      const own = hasFullAccess(member.role) ? undefined : member.userId
+      const filter: BrowserRunFilter = { ...asked, ...(own !== undefined ? { userId: own } : {}) }
       const r = repo(member.companyId)
-      const rows = r.list(BROWSER_RUN_LIMITS.list, hasFullAccess(member.role) ? undefined : member.userId)
       const now = deps.clock.nowMs()
-      const settled = rows.map(row => (settleTime(member.companyId, row, now) ? r.byId(row.id) ?? row : row))
-      const log = r.logOf(settled.map(row => row.id))
-      const writes = r.writesOf(settled.map(row => row.id))
+      const settled = (rows: BrowserRunRow[]) => rows.map(row => (settleTime(member.companyId, row, now) ? r.byId(row.id) ?? row : row))
+      const found = settled(r.list(BROWSER_RUN_LIMITS.list + 1, filter))
+      const rows = found.slice(0, BROWSER_RUN_LIMITS.list)
+
+      // Every operator run of the frames runs concerned: a send belongs to the last one started when it was permitted (the
+      // preview and the work name the same frames run).
+      const frameRunIds = [...new Set([...rows.map(row => row.frameRunId).filter(id => id !== null), ...deps.sends.runsInDoubt(member.companyId)])]
+      const framed = deps.sends.sendsOf(member.companyId, frameRunIds)
+      const siblings = grouped(r.ofFrameRuns(frameRunIds), row => row.frameRunId)
+      const sendsOf = (row: BrowserRunRow): BrowserRunSend[] => {
+        const runs = siblings.get(row.frameRunId) ?? []
+        return (framed.get(row.frameRunId ?? '')?.sends ?? [])
+          .filter(s => (runs.filter(x => x.startedAt <= s.at).at(-1) ?? runs[0])?.id === row.id)
+          .map(s => ({ outcome: s.outcome, answer: s.answer, inDoubt: s.inDoubt }))
+      }
+      const inDoubt = settled([...siblings.values()].flat()
+        .filter(row => (filter.userId === undefined || row.userId === filter.userId) && (filter.host === undefined || row.host === filter.host))
+        .filter(row => sendsOf(row).some(s => s.inDoubt))
+        .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1)))
+      const unanswered = inDoubt.slice(0, BROWSER_RUN_LIMITS.list)
+
+      const ids = [...new Set([...rows, ...unanswered].map(row => row.id))]
+      const log = grouped(r.logOf(ids), l => l.runId)
+      const writes = grouped(r.writesOf(ids), w => w.runId)
+      const named = r.named(own)
+      const people = deps.accounts.byIds(named.userIds)
+      const shown = (row: BrowserRunRow): BrowserRunView => {
+        const frameRun = framed.get(row.frameRunId ?? '')
+        const skill = frameRun?.skill ? deps.readsSkill(member, frameRun.skill) : null
+        return {
+          ...view(row, (log.get(row.id) ?? []).map(l => ({ page: l.page, action: l.action, label: l.label }))),
+          writes: (writes.get(row.id) ?? []).map(w => ({ after: w.after, frame: w.frame, method: w.method, page: w.page, outcome: w.outcome })),
+          name: people.get(row.userId)?.name ?? null,
+          skill: skill?.ok ? skill.value : null,
+          preview: frameRun !== undefined && (frameRun.approvedAt === null || row.startedAt < frameRun.approvedAt),
+          sends: sendsOf(row),
+        }
+      }
       return ok({
-        runs: settled.map(row => ({
-          ...view(row, log.filter(l => l.runId === row.id).map(l => ({ page: l.page, action: l.action, label: l.label }))),
-          writes: writes.filter(w => w.runId === row.id).map(w => ({ after: w.after, frame: w.frame, method: w.method, page: w.page, outcome: w.outcome })),
-        })),
+        runs: rows.map(shown), more: found.length > rows.length || inDoubt.length > unanswered.length, unanswered: unanswered.map(shown),
+        people: named.userIds.map(userId => ({ userId, name: people.get(userId)?.name ?? null })), hosts: named.hosts,
       })
     },
 

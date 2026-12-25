@@ -3,8 +3,9 @@
 // client/tests/architecture-boundaries.test.ts and server/tests/unit/layering.test.ts).
 // Only imports that name a value count: `import type` is erased at build.
 import { describe, expect, it } from 'vitest'
-import { readdirSync, readFileSync, statSync } from 'fs'
+import { readdirSync, statSync } from 'fs'
 import { dirname, join, relative, resolve } from 'path'
+import { importsIn, importsOfFile, type ModuleImport } from '../../shared/testing/module-imports'
 
 const SRC = resolve(__dirname, '../src')
 
@@ -16,17 +17,8 @@ function sourceFiles(dir: string): string[] {
   })
 }
 
-/** Imports that name a value (static, side-effect, dynamic); `import type` and all-`type` lists are left out. */
-function valueImportsOf(source: string): string[] {
-  const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1')
-  const typeOnly = (clause: string) => /^\s*type\s/.test(clause)
-    || (/^\s*\{[^}]*\}\s*$/.test(clause) && clause.replace(/[{}]/g, '').split(',').map(n => n.trim()).filter(Boolean).every(n => /^type\s/.test(n)))
-  return [
-    ...[...code.matchAll(/(?:^|\n)\s*(?:import|export)\b([^'"]*?)from\s+['"]([^'"]+)['"]/g)].filter(m => !typeOnly(m[1])).map(m => m[2]),
-    ...[...code.matchAll(/(?:^|\n)\s*import\s+['"]([^'"]+)['"]/g)].map(m => m[1]),
-    ...[...code.matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)].map(m => m[1]),
-  ]
-}
+/** The modules a source imports a value from; type-only imports are left out. */
+const valueSpecs = (imports: ModuleImport[]) => imports.filter(i => !i.typeOnly).map(i => i.spec)
 
 /**
  * The folder a src/ file counts under: two levels (app/companies,
@@ -71,7 +63,7 @@ describe('folder-level import cycles', () => {
     const resolveFile = (t: string) => [`${t}.ts`, `${t}.tsx`, `${t}/index.ts`, `${t}/index.tsx`, t].find(c => inTree.has(c))
     const edges: Array<[string, string]> = []
     for (const file of files) {
-      for (const spec of valueImportsOf(readFileSync(file, 'utf8'))) {
+      for (const spec of valueSpecs(importsOfFile(file))) {
         const t = spec.startsWith('@/') ? spec.slice(2)
           : spec.startsWith('.') ? relative(SRC, resolve(dirname(file), spec)) : null
         const to = t === null ? undefined : resolveFile(t)
@@ -91,7 +83,7 @@ describe('folder-level import cycles', () => {
   it('finds cycles through several folders and skips type-only imports (self-test)', () => {
     expect(cyclesIn([['a', 'b'], ['b', 'c'], ['c', 'a'], ['c', 'd'], ['e', 'f'], ['f', 'e']])).toEqual(['a ⇄ b ⇄ c', 'e ⇄ f'])
     expect(cyclesIn([['a', 'b'], ['b', 'c'], ['a', 'c']])).toEqual([])
-    expect(valueImportsOf("import type { A } from './a'\nimport { type B } from './b'\nimport { type C, d } from '@/c'"))
+    expect(valueSpecs(importsIn("import type { A } from './a'\nimport { type B } from './b'\nimport { type C, d } from '@/c'")))
       .toEqual(['@/c'])
     expect(folderOf('components/groups/groups-page.tsx')).toBe('components/groups')
     expect(folderOf('lib/api.ts')).toBe('lib/api')

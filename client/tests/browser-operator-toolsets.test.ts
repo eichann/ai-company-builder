@@ -70,6 +70,31 @@ const SAID: Record<BrowserOperatorToolset, string[]> = {
   ],
 }
 
+test('scrolling, waiting for words and keys are the app\'s own words in every set: one way each, a slip told; a typing still goes into the field pressed before a scroll', () => {
+  const good: Array<[string, unknown]> = [
+    ['{"do":"scroll","to":"down"}', { do: 'scroll', to: 'down' }],
+    ['{"do":"scroll","to":"up","ref":3}', { do: 'scroll', to: 'up', ref: 3 }],
+    ['{"do":"scroll","to":"down","x":250,"y":150,"notes":"n"}', { do: 'scroll', to: 'down', x: 501, y: 301 }],
+    ['{"do":"scroll","text":" 第3条 "}', { do: 'scroll', text: '第3条' }],
+    ['{"do":"wait","text":"終わりました"}', { do: 'wait', text: '終わりました' }],
+    ['{"do":"key","key":"Enter"}', { do: 'key', key: 'Enter' }],
+  ]
+  const slips: Array<[string, string]> = [
+    ['{"do":"scroll"}', 'scroll'], ['{"do":"scroll","to":"left"}', 'scroll'], ['{"do":"scroll","to":"down","text":"条"}', 'scroll'], ['{"do":"scroll","text":"  "}', 'scroll'],
+    ['{"do":"scroll","to":"down","ref":3,"x":1,"y":1}', 'scroll'], ['{"do":"scroll","to":"down","ref":9}', 'ref'], ['{"do":"scroll","to":"down","x":900,"y":1}', 'point'],
+    ['{"do":"scroll","to":"down","by":3}', 'keys'], ['{"do":"key","key":"a"}', 'key'], ['{"do":"key","key":"Meta+w"}', 'key'], ['{"do":"key","key":"Enter","ref":3}', 'keys'], ['{"do":"wait","text":""}', 'seconds'], ['{"do":"wait","text":"a","seconds":2}', 'seconds'],
+  ]
+  const typing = { compact: '{"do":"set","value":"冬"}', current: '{"do":"type","text":"冬"}', playwright: '{"do":"browser_type","text":"冬"}', openai: '{"type":"type","text":"冬"}', anthropic: '{"action":"type","text":"冬"}' }
+  for (const set of BROWSER_OPERATOR_TOOLSETS) {
+    for (const [said, answer] of good) assert.deepEqual((parse(set, said) as { answer?: unknown }).answer, answer, `${set} ${said}`)
+    for (const [said, problem] of slips) assert.deepEqual(parse(set, said), { problem }, `${set} ${said}`)
+    for (const p of ['browse', 'work-preview', 'work'] as const) assert.match(browserToolsetPrompt(set, p), /"do":"scroll","to":"down\|up"/, `${set} ${p}`)
+    const scrolled: BrowserBrowseHistoryEntry = { do: 'scroll', outcome: 'ok', scrolled: 'moved' }
+    assert.ok('answer' in parse(set, typing[set], [...PRESSED_FIELD, scrolled]), set)
+    assert.deepEqual(toolsetHistory(set, [scrolled]), [scrolled])
+  }
+})
+
 test('every set\'s answer is read as exactly today\'s action, its memo keys kept (a computer-use set has no typing into a named field: it presses, then types)', () => {
   for (const set of BROWSER_OPERATOR_TOOLSETS) {
     SAID[set].forEach((answer, i) => {
@@ -231,8 +256,8 @@ test('each set\'s prompts teach only its own words and keep every end and rule o
       has: [/"do":"browser_click","target"/, /"do":"browser_mouse_click_xy"/, /"do":"browser_select_option".*"values"/, /"do":"browser_navigate","url"/, /"do":"browser_wait_for","time"/],
       not: ['"do":"type"', '"do":"select"', '"do":"back"', '"do":"set"', 'ref なしで'],
     },
-    openai: { has: [/"type":"click","button":"left","x"/, /"type":"type","text"/, /"type":"wait"/, /"do":"select"/], not: ['"do":"type"', '"do":"wait"', '"do":"set"', 'ref なしで'] },
-    anthropic: { has: [/"action":"left_click","coordinate"/, /"action":"type","text"/, /"action":"wait","duration"/, /"do":"select"/], not: ['"do":"type"', '"do":"wait"', '"do":"set"', 'ref なしで'] },
+    openai: { has: [/"type":"click","button":"left","x"/, /"type":"type","text"/, /"type":"wait"/, /"do":"select"/], not: ['"do":"type"', '"do":"wait","seconds"', '"do":"set"', 'ref なしで'] },
+    anthropic: { has: [/"action":"left_click","coordinate"/, /"action":"type","text"/, /"action":"wait","duration"/, /"do":"select"/], not: ['"do":"type"', '"do":"wait","seconds"', '"do":"set"', 'ref なしで'] },
   }
   for (const p of ['browse', 'work-preview', 'work'] as const) {
     const current = browserToolsetPrompt('current', p)

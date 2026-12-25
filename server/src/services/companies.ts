@@ -418,6 +418,8 @@ export function createCompanyService(deps: CompanyServiceDeps) {
         handle.tasks.removeMember(targetUserId, actor.userId, at)
         // …and on no members-only record's list (records.md "Members-only records").
         companyData.forCompany(companyId).records.forgetMember(targetUserId)
+        // …and what the AI could not correct for them (a run's own lines, read by them alone) goes.
+        companyData.forCompany(companyId).aiRuns.forgetCorrectionLeft(targetUserId)
         // …and in no group (server.md "Groups"): joining again starts from nothing.
         companyData.forCompany(companyId).groups.forgetMember(targetUserId)
         // …and hold no business role (plugin-roles.md): a role reads student data through a connector's calls.

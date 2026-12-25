@@ -455,6 +455,15 @@ test('recording and the AI never hold the window together; the preview reads not
   assert.deepEqual(r.endedOnClose, ['closed'])
 })
 
+test('the page\'s words row by row (what a value is read off): a table\'s row keeps every cell, an empty one too; what only stands side by side, a table laying out the page and a cell shared by rows give no row; an unchosen option, a typed field, what is hidden and a button give nothing', { skip }, () => {
+  const { lines } = result.browse.rows as { lines: Array<{ row: boolean; places: string[] }> }
+  assert.deepEqual(lines.filter(l => l.row).map(l => l.places), [['合計', '1,200,000円'], ['R-1', '', '申請中', '‹教材›'], ['内 1', '内 2'], ['未']])
+  assert.ok(lines.some(l => !l.row && l.places.join() === '品番,KB-20-A7'))
+  const rows = JSON.stringify(lines)
+  assert.match(rows, /発注 222/)
+  assert.doesNotMatch(rows, /111|333|444|555/)
+})
+
 test('the operator\'s window tools read only: a submit, a fetch button, a confirmed button and a write scheduled for after the run send nothing; another site is never reached; a stopped navigation ends', { skip }, () => {
   const r = result.browse
   assert.equal(r.entered, true)
@@ -476,6 +485,8 @@ test('the operator\'s window tools read only: a submit, a fetch button, a confir
   assert.equal(r.dateUnclearValue, '')
   assert.deepEqual((r.date as { result: { typed?: unknown } }).result.typed, { result: 'value-same' })
   assert.deepEqual(r.dateValue, ['2027-01-20', '2027-01-20'])
+  // What the page calls its fields, for the person's card.
+  assert.deepEqual(r.fieldHeadings, [['day', '希望日'], ['y', '年'], ['m', '月'], ['d', '日'], ['body', '本文'], ['subject', '件名']])
   assert.deepEqual(r.dateParts, ['value-same', 'value-same', 'value-same'])
   // Long text with line breaks: whole in a text area; a one-line field says the line breaks were dropped.
   assert.deepEqual(r.longArea, { typed: 'value-same', same: true })
@@ -715,7 +726,7 @@ test('what a press did (the real-window probe of 2026-11-27): a ref whose row wa
   assert.deepEqual(r.down, { outcome: 'ok', pressed: { role: 'button', name: '更新', row: 'changed' } })
   assert.deepEqual(r.downClicks, ['down-丁'])
   // The page stopped the click before the window's listener: unknown (never "nothing pressed"), and the page wrote.
-  assert.deepEqual(r.stopper, { outcome: 'ok', pressed: 'none', pageWrite: true })
+  assert.deepEqual(r.stopper, { outcome: 'ok', pressed: 'none', pageWrite: true, appStopped: ['page-send-stopped'] })
   // 2. A banner over the button after the snapshot: refused as covered — neither the button nor the banner pressed.
   assert.deepEqual(r.covered, { outcome: 'refused', why: 'covered' })
   assert.deepEqual(r.coveredClicks, [])

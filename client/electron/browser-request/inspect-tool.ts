@@ -26,7 +26,7 @@ import { BROWSER_CATALOG_NONE } from '../../shared/browser-tool-catalog'
 import { BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_TOOL, BROWSER_BROWSE_WORDS as BW, browseHeading } from '../../shared/browser-browse'
 import { normalizeBrowserHost } from '../../../shared/core/browser-operation'
 import type { BrowserBrowseOutcome } from '../features/browser/browse'
-import { BROWSER_WORK_LIMITS, BROWSER_WORK_TOOL, BROWSER_WORK_WORDS as KW, pressValueShowable, workHeading } from '../../shared/browser-frame-writes'
+import { BROWSER_WORK_LIMITS, BROWSER_WORK_TOOL, BROWSER_WORK_WORDS as KW, pressValueShowable, workHeading, type WorkAnswered } from '../../shared/browser-frame-writes'
 import { browserValueText } from '../../../shared/core/browser-run-promise'
 import { browserSkillRef } from '../../../shared/core/browser-skill'
 import { BROWSER_ATTACH_LIMITS } from '../../shared/browser-attach'
@@ -131,6 +131,7 @@ export function browserWorkDescription(domains: readonly string[]): string {
     '係の AI が手本にするのは、said（ユーザーがはっきり言った禁止・制約）と values（ユーザーが言った値）、Skill の手順だけ。Skill を使うときは、手順や止まる条件を足さない（task も係の AI には渡らない）。ユーザーが言っていない禁止や確認を said に書かない。' +
     'ユーザーがこのパソコンでそのサイトの窓を開いてログインしていて、そのサイトを「変えてよい」になっている必要がある。結果はカードとして相談に出て、ユーザーだけが見る。' +
     'あなたに返るのは決まった言葉（済みました／止まりました／分からない書き込みがあります／読めなかったもの：見出し）だけ。サイトの内容は見えないので推測して書かない。済んだら、相談や作業の次の段に進む。' +
+    `続きが別のサイトにあるときは、済んだと確かめられたあとなら、同じ返事の中で続けて頼める（1つずつ、全部で${BROWSER_WORK_LIMITS.callsPerTurn}回まで。同じサイトには頼めない）。次のサイトで使う値（番号など）は items に見出しを入れておき、次のサイトには、返ってきた <<読んだ値N>> を values の value にそれだけ書く。続けて頼めないと断られたら、ユーザーに聞いて次の返事で頼む。` +
     '1回に数分かかる（カードの承認を待つ間も）。' +
     'Skill を作った・直したあと、本番で動かす前に確かめたいときは trial: true（事前テスト）で頼む。送る直前まで通して止め、サイトには何も送らない。結果（本番なら送れる／本人に聞く／止まる）はカードに出る。' +
     '見本から作ったユーザー本人の手順の下書きは、draft にその id と version を入れて頼む（2回目からはこれで動く）。下書きの書き込みの枠の中だけで書き、送る前にユーザーがカードで［任せる］を押す。\n' +
@@ -140,16 +141,23 @@ export function browserWorkDescription(domains: readonly string[]): string {
 ${domains.length > 0 ? domains.map(d => `- ${d}`).join('\n') : BROWSER_CATALOG_NONE}`
 }
 
-/** `browser_work`'s tool: checks the input's shape, runs the write task (one per turn), puts the card's reference into the reply. */
+/** `browser_work`'s tool: checks the input's shape, runs the write task, puts the card's reference into the reply. One at a time, each on another site, the next only after the one before surely finished. */
 export function createBrowserWorkTool(
-  run: (input: { site: string; task: string; skill: string | null; draft: { id: string; version: string } | null; said: string[]; values: Array<{ label: string; value: string }>; items: string[]; files: string[]; picked: string[]; decision: string | null; trial: boolean }) => Promise<{ words: string }>,
+  run: (input: { site: string; task: string; skill: string | null; draft: { id: string; version: string } | null; said: string[]; values: Array<{ label: string; value: string }>; items: string[]; files: string[]; picked: string[]; decision: string | null; trial: boolean }) => Promise<WorkAnswered>,
   domains: readonly string[] = [],
 ): { description: string; execute(args: unknown): Promise<string> } {
   let calls = 0
+  // Whether the turn may go on: shut before a task starts (a second call beside it finds it shut), opened again only by the
+  // task's own answer that it surely finished, or never began.
+  let settled = true
+  const asked = new Set<string>()
+  /** The sites already asked once more after a stop that wrote nothing. */
+  const again = new Set<string>()
   return {
     description: browserWorkDescription(domains),
     async execute(args) {
       if (calls >= BROWSER_WORK_LIMITS.callsPerTurn) return KW.tooMany
+      if (!settled) return KW.notSettled
       const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>
       if (typeof a.site !== 'string' || normalizeBrowserHost(a.site) !== a.site) return KW.badInput
       if (typeof a.task !== 'string' || a.task.trim() === '' || a.task.length > BROWSER_BROWSE_LIMITS.task) return KW.badInput
@@ -181,9 +189,29 @@ export function createBrowserWorkTool(
       // The member's own draft: its id and version by their shape only (the server reads whose it is), never beside a Skill or a test.
       const draft = a.draft === undefined ? null : draftRefOf(a.draft)
       if (a.draft !== undefined && (draft === null || skill !== null || trial)) return KW.badInput
+      if (asked.has(a.site)) return KW.sameSite
       calls++
+      settled = false
+      asked.add(a.site)
       try {
-        return (await run({ site: a.site, task: a.task, skill, draft, said: person.said, values: person.values, items, files: files as string[], picked: picked as string[], decision: (a.decision as string | undefined) ?? null, trial })).words
+        const got = await run({ site: a.site, task: a.task, skill, draft, said: person.said, values: person.values, items, files: files as string[], picked: picked as string[], decision: (a.decision as string | undefined) ?? null, trial })
+        if (got.notStarted) {
+          // Nothing began: as if it had not been asked.
+          calls--
+          asked.delete(a.site)
+          settled = true
+          return got.words
+        }
+        const more = calls < BROWSER_WORK_LIMITS.callsPerTurn
+        // Nothing reached the site: the same site once more (it counts as a task; a second such stop waits for the person).
+        if (got.again !== undefined && more && !again.has(a.site)) {
+          again.add(a.site)
+          asked.delete(a.site)
+          settled = true
+          return got.again
+        }
+        settled = got.onward !== undefined
+        return more ? got.onward ?? got.words : got.words
       } catch {
         return KW.failed
       }
@@ -220,7 +248,7 @@ export function workPersonOf(said: unknown, values: unknown): { said: string[]; 
 /** The work wiring's side the tool needs (features/browser/work.ts). */
 export interface BrowserWorkPlans {
   available(): boolean
-  work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; draft?: { id: string; version: string } | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; files?: readonly string[]; picked?: readonly string[]; decision?: string | null; trial?: boolean; signal: AbortSignal; onCard(runId: string): void; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> }): Promise<{ words: string }>
+  work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; draft?: { id: string; version: string } | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; files?: readonly string[]; picked?: readonly string[]; decision?: string | null; trial?: boolean; signal: AbortSignal; onCard(runId: string): void; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> }): Promise<WorkAnswered>
 }
 
 export const browserBrowseSchema = z.object({

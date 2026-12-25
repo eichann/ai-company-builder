@@ -191,9 +191,12 @@ export interface BrowserFrameRepository {
   /** Which application's page a frames write is (none: not an application's write). */
   requestWrite(runId: string, seq: number): { requestId: string; page: number } | null
   insertRequestWrite(runId: string, seq: number, requestId: string, page: number): void
-  /** A press card's registration (its one-time value's digest, when and in which process it was made). */
-  requestCard(tokenHash: string): { userId: string; registeredMonoMs: number; registeredBoot: string } | null
-  insertRequestCard(card: { tokenHash: string; userId: string; registeredMonoMs: number; registeredBoot: string; createdAt: string }): void
+  /**
+   * A press card's registration (its one-time value's digest, when and in which process it was made). `listApprovalSeq`: a
+   * list's card, good only for runs of exactly that Skill approval; null: a card of 1 to 5 applications.
+   */
+  requestCard(tokenHash: string): { userId: string; registeredMonoMs: number; registeredBoot: string; listApprovalSeq: number | null } | null
+  insertRequestCard(card: { tokenHash: string; userId: string; registeredMonoMs: number; registeredBoot: string; createdAt: string; listApprovalSeq: number | null }): void
 
   run(runId: string): FrameRunRow | null
   /** The run not ended on this domain, if any (at most one: a unique index). */
@@ -239,6 +242,8 @@ export interface BrowserFrameRepository {
    * that run's refused writes (its own corrected try goes on).
    */
   ledgerDoubts(host: string, account: string, target?: string, exceptRun?: string): WriteDoubtRow[]
+  /** Every write of the company in doubt by that same rule, whatever its site or member. */
+  writesInDoubt(): Array<{ runId: string; seq: number }>
   /** Compare-and-set of a write's state; false when it was not `from`. */
   setWriteState(runId: string, seq: number, from: FrameWriteState, to: FrameWriteState, change: { settledAt: string; reason?: string | null }): boolean
   /** The run's press confirmations, by seq. */

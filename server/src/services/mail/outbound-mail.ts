@@ -42,7 +42,7 @@ import {
   chatReplyCanonical, chatReplyProblems, chatStartCanonical, chatStartTo, countLinks, emailDomain, isExternalAddress, mailContentCanonical, mailContentProblems, MAIL_LIMITS,
   MESSAGE_ID_RE, normalizeEmail, REPLY_REFERENCES_MAX, type MailReplyHeaders, type RecipientSource,
   ALREADY_SENT_OLD_APP_TEXT, alreadySentHiddenText, alreadySentText, CONTACTS_SOURCE, RESEND_REASON_MAX, resendReasonOf, triedToSendText,
-  canonicalMailText,
+  canonicalMailText, mailLines,
 } from '../../../shared/core/mail'
 import { sourceKey, type Source } from '../../../shared/core/source-slots'
 import { MEETING_TYPE } from '../../../shared/core/minutes'
@@ -78,8 +78,10 @@ import { implementsInterface } from '../../../shared/core/record-types'
 import { draftScheduleSlot, parseDraftSchedule, type DraftSchedule } from '../../../shared/core/reply-schedule'
 import { parseDraftBasis, type StoredDraftBasis } from '../../../shared/core/reply-context'
 import { createReplyContextService } from './reply-context'
+import { attachLinkedFile, type LinkedFilesDeps } from './linked-files'
 import { documentAsked, documentFileName, type DocumentPlugin } from './record-documents'
 import type { Role } from '../../../shared/core/roles'
+import type { PressLine } from '../../../shared/core/run-correction'
 
 /** How long a sent / discarded mail's body stays on the server (§9 q9); its files' bytes go with it. */
 export const MAIL_BODY_RETENTION_DAYS = 30
@@ -171,6 +173,14 @@ const NO_DOCUMENT = () => refuse('not-found', 'この記録から作れる資料
 const RECORD_CHANGED_TEXT = 'もとの記録が変わったため、まだ送っていません。付いているファイルを確かめてから、もう一度押してください。新しい PDF にならないときは、ファイルを外すと、メールだけを送れます。'
 
 export interface OutboundMailDeps {
+  /** 「直す」 (prepared-press.ts): nothing of a set being corrected is sent. */
+  corrections: {
+    sendRefusal(companyId: string, kind: 'mail', messageId: string): Refusal | null
+    /** The run, then each run it corrects: a correction's one mail is the one they made. */
+    chainOf(companyId: string, runId: string): string[]
+    /** The request that stands for this one now (a correction asks anew in its place). */
+    standsFor(companyId: string, approvalId: string): string
+  }
   companyData: CompanyDataSource
   clock: Clock
   /**
@@ -198,6 +208,8 @@ export interface OutboundMailDeps {
   scheduleOnCalendar?: (companyId: string, userId: string, interactionId: string, recipients: readonly string[]) => boolean
   /** sha256 hex of a text (the refs; not a secret). */
   digest: (text: string) => string
+  /** What a file linked to a mail's case is read with (linked-files.ts); absent → none can be attached. */
+  linked?: LinkedFilesDeps
   /** How a record's document is made now; absent → none can be attached or sent. */
   documents?: {
     /** The type of a record the member reads now; null: none to read. */
@@ -305,6 +317,15 @@ const RUN_DRAFT_REVISED_NOTE =
   'この手順のメールは1通です。前に作った下書きを、今回の内容に直しました（新しくは作っていません）。 / This step sends one mail: your earlier draft was revised to this content; nothing new was made.'
 const RUN_DRAFT_KEPT_TEXT =
   'この手順のメールは1通です。前の下書きは本人が直しているので、そのまま残しました（上書きも、ファイルを付けることも、新しく作ることもしていません）。このメールはこれで用意できています。作り直さず、残りの作業を続けて終えてください。 / This step sends one mail and its draft was edited by the person: it was kept as it is; nothing was written over, attached or made. The mail is ready as it is: do not make it again; go on with the rest of the work and finish it.'
+/** …when its draft was edited by the person: their words are theirs. */
+const CORRECTION_KEPT_TEXT =
+  'このメールは本人が自分で直しているので、AI は変えていません。直っていない所として本人に伝えてください。 / The person edited this mail: it was kept as it is. Report it as not corrected.'
+/** …and when it would make another mail beside the set's one. */
+const RUN_MAIL_IS_THERE_TEXT =
+  'この直しのメールは、前に作った下書き（draftId）です。新しくは作っていません。その下書きを直してください。 / The mail to correct is the draft already there (draftId): nothing new was made. Update that draft.'
+/** What the AI of a correction (「直す」) is told when the set's mail was sent, or may have been. */
+const RUN_MAIL_GONE_TEXT =
+  'この手順のメールは、もう送ったか、送れたか分からない状態なので、この直しでは変えられません。何も作っていません。直っていない所として本人に伝えてください。 / Already sent, or it may have been: this correction cannot change it. Nothing was made; report it as not corrected.'
 /** Told when the files of before came off with the new words (an app that does not attach after: `filesAfter`). */
 const RUN_DRAFT_FILES_OFF_NOTE = ' 前に付けたファイルは外したので、付けるものは今回の attachments で付けてください。 / Its earlier files were taken off: attach what it needs with this call\'s attachments.'
 /** `bundleContacts`' answer for a まとまり tied to no outside record (plugin-import.ts `recordContacts`). */
@@ -962,6 +983,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const now = ownDraft(member, messageId)
       if (!now) return notFound()
       if (now.state !== 'draft') return refuse('conflict', 'この下書きはもう送ったか、捨てたか、結果を確かめている途中です。', { code: 'NOT_DRAFT', state: now.state })
+      // Asked in the send's own transaction: a correction that began while something was awaited holds it too.
+      const correcting = deps.corrections.sendRefusal(member.companyId, 'mail', messageId)
+      if (correcting) return correcting
       const payload = deps.payloads.current(member.companyId, KIND, messageId)
       // The content itself still there (retention may have erased it meanwhile: the hash stays, the body is gone).
       if (!payload || payload.canonical === null) return notFound()
@@ -1257,7 +1281,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const ids = [
       ...records.linksFrom([recordId]).filter(l => l.name === 'prepared').map(l => l.targetId),
       ...records.linksTo([recordId]).filter(l => l.name === 'task').map(l => l.sourceId),
-    ]
+    ].map(id => (id === null ? null : deps.corrections.standsFor(companyId, id)))
     if (ids.length === 0 || ids.some(id => id === null)) return false
     const rows = new Map(records.byIds(ids as string[]).map(r => [r.id, r]))
     const states = new Map(records.states(ids as string[]).map(st => [st.recordId, st.state]))
@@ -1868,19 +1892,25 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
    * still a draft, about the same meeting, まとまり, 連絡 and やること — and only that one. Null: make a new draft as always (no run, a step that sends more than one mail or none, nothing of the run's, or
    * more than one: a thank-you and a proposal are never made one).
    */
-  async function runsOwnDraft(member: Member, actor: ActorInput, ctx: { meetingId: string | null; bundleId: string | null; interactionId: string | null; taskId: string | null }): Promise<string | null> {
+  async function runsOwnDraft(member: Member, actor: ActorInput, ctx: { meetingId: string | null; bundleId: string | null; interactionId: string | null; taskId: string | null }): Promise<string | Refusal | null> {
     if (actor.kind !== 'ai' || !actor.runId || !deps.oneMailOfRun) return null
     const runId = actor.runId
+    const chain = deps.corrections.chainOf(member.companyId, runId)
     const handle = companyData.forCompany(member.companyId)
     const about = [ctx.interactionId, ctx.taskId, ctx.meetingId, ctx.bundleId]
     // Made by this run: its keyed write named it, and the draft's first entry is the run's (a mail the create only
     // returned — the meeting's thank-you made before, `findMeetingOutput` — is another's).
-    const mine = () => [...new Set(handle.aiRuns.operations(runId).flatMap(o => (o.kind === 'mail-draft' && o.refKind === 'outbound' && o.refId ? [o.refId] : [])))]
-      .filter(id => handle.records.ledger(id)[0]?.runId === runId)
+    const mine = () => [...new Set(chain.flatMap(id => handle.aiRuns.operations(id)).flatMap(o => (o.kind === 'mail-draft' && o.refKind === 'outbound' && o.refId ? [o.refId] : [])))]
+      .filter(id => chain.includes(handle.records.ledger(id)[0]?.runId ?? ''))
       .flatMap(id => { const d = ownDraft(member, id); return d && d.state !== 'discarded' ? [d] : [] })
     const before = mine()
-    if (before.length !== 1 || before[0].state !== 'draft' || aboutOf(member.companyId, before[0].mail).some((v, i) => v !== about[i])) return null
+    // 「直す」: the set has one mail — never a second one beside it (said to be about something else), nor after it went.
+    const correcting = chain.length > 1
+    const elsewhere = before.length === 1 && aboutOf(member.companyId, before[0].mail).some((v, i) => v !== about[i])
+    if (before.length !== 1 || (!correcting && (before[0].state !== 'draft' || elsewhere))) return null
     if (!(await deps.oneMailOfRun(member.companyId, runId))) return null
+    if (correcting && before[0].state !== 'draft') return refuse('conflict', RUN_MAIL_GONE_TEXT, { code: 'CORRECTION_TOO_LATE' })
+    if (correcting && elsewhere) return refuse('conflict', RUN_MAIL_IS_THERE_TEXT, { code: 'CORRECTION_SAME_MAIL', draftId: before[0].mail.messageId })
     // Read again after the await: still the run's one draft.
     const now = mine()
     return now.length === 1 && now[0].mail.messageId === before[0].mail.messageId && now[0].state === 'draft' ? now[0].mail.messageId : null
@@ -1895,6 +1925,22 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   }
 
   const service = {
+    /**
+     * What the member's own mail says now, or said at `asOf` (its newest version by then), line by line: what a correction
+     * (「直す」, prepared-press.ts) is compared by. A version whose text retention cleared says nothing.
+     */
+    lines(member: Member, messageId: string, asOf: string | null): PressLine[] {
+      const d = ownDraft(member, messageId)
+      if (!d) return []
+      const { outbound } = companyData.forCompany(member.companyId)
+      let version = typeof d.fields.payload_version === 'number' ? d.fields.payload_version : 1
+      while (asOf !== null && version > 1 && (outbound.version(messageId, version)?.createdAt ?? '') > asOf) version--
+      const row = outbound.version(messageId, version)
+      const text = deps.payloads.at(member.companyId, KIND, messageId, version)?.canonical ?? null
+      if (!row || text === null) return []
+      return mailLines({ canonical: text, schedule: scheduleIn(text), to: row.to, cc: row.cc, files: row.attachments ?? [] })
+    },
+
     /** Verified recipients of a context (POST /outbound-recipients; the AI's mail_recipients). */
     async recipients(member: Member, rawBody: unknown): Promise<Outcome<MailRecipientsView>> {
       const off = enabled(member.companyId)
@@ -1969,11 +2015,14 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       // The run's one mail drafted again: its earlier draft is that mail — revised (the AI's own words), or kept as it is
       // when a person wrote on it. Never a second draft the set could not send as one.
       const redraft = await runsOwnDraft(asked, actor, ctx)
+      if (redraft !== null && typeof redraft !== 'string') return redraft
       if (redraft) {
         const d = ownDraft(asked, redraft)!
         const version = typeof d.fields.payload_version === 'number' ? d.fields.payload_version : 0
         // A refusal, so an app attaches nothing after it (it adds the files only to a draft it was given).
-        if (touchedByPerson(asked.companyId, redraft, version)) return refuse('conflict', RUN_DRAFT_KEPT_TEXT, { code: 'RUN_DRAFT_KEPT' })
+        // (A correction's too: its AI says it was not corrected.)
+        const correcting = !!actor.runId && deps.corrections.chainOf(asked.companyId, actor.runId).length > 1
+        if (touchedByPerson(asked.companyId, redraft, version)) return refuse('conflict', correcting ? CORRECTION_KEPT_TEXT : RUN_DRAFT_KEPT_TEXT, { code: 'RUN_DRAFT_KEPT' })
         // This call says the whole mail. An app that attaches its files after it and then takes off the ones it did not
         // name (`filesAfter`: it adds first, so a failed upload leaves the files of before) keeps them; for any other the
         // files of before come off with the new words, in the same version (a document made again is another file:
@@ -2465,7 +2514,17 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       return { deleted, draftFiles }
     },
   }
-  return service
+  return {
+    ...service,
+    /**
+     * A PDF linked to the mail's case and kept outside, attached by the member's AI in a consultation: POST
+     * /outbound/:id/attachments { linked, expectedVersion, replaces? } → the new version and the file's sha256 (rules: linked-files.ts).
+     */
+    async attachLinked(asked: Member, actor: ActorInput, messageId: unknown, body: { linked: unknown; expectedVersion?: unknown; replaces?: unknown }, signal?: AbortSignal): Promise<Outcome<{ draft: OutboundMailView; attached: string }>> {
+      return attachLinkedFile(deps.linked, asked, actor, member => service.get(member, messageId), body,
+        (member, file) => service.attach(member, actor, messageId, { ...file, expectedVersion: body.expectedVersion, replaces: body.replaces }), signal)
+    },
+  }
 }
 
 export type OutboundMailService = ReturnType<typeof createOutboundMailService>

@@ -435,6 +435,8 @@ async function browseScenarios(win: BrowserShellWindow, sites: Sites) {
   out.goOther = await act({ do: 'go', path: '@evil.test/x' }, signal)
   out.go = await act({ do: 'go', path: '/browse-next' }, signal)
   out.urlAfterGo = page.getURL()
+  await act({ do: 'go', path: '/browse-rows' }, signal)
+  out.rows = await win.browse.words?.()
   // A navigation to a page that never answers ends when the run is stopped (and the load is stopped).
   const stop = new AbortController()
   setTimeout(() => stop.abort(), 500)
@@ -505,6 +507,7 @@ async function browseScenarios(win: BrowserShellWindow, sites: Sites) {
     await win.browse.enter(() => false)
     await act({ do: 'go', path: '/browse-date' }, signal)
     const dates = await snapshot()
+    out.fieldHeadings = [...await win.browse.fieldHeadings!()].map(([name, h]) => [name, h.heading])
     out.dateUnclear = { outcome: await act({ do: 'type', ref: dates('希望日'), text: '1月20日' }, signal), result: last }
     out.dateUnclearValue = await page.executeJavaScript(`document.getElementById('day').value`, true)
     out.date = { outcome: await act({ do: 'type', ref: dates('希望日'), text: '2027年1月20日' }, signal), result: last }
