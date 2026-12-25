@@ -49,10 +49,6 @@ export function hiddenText(view: Pick<ApprovalView, 'contentHidden' | 'recordGon
   return pending && view.viewerMayApprove ? `${why}差し戻しはできます。` : why
 }
 
-/** Whether ［くわしく］ has anything to open to. */
-export const hasDetails = (view: ApprovalView): boolean => glanceSplit(view.changes, foldsRest(view)).rest.length > 0
-  || basisSummary(view) !== null || view.precedents.total > 0 || (view.similarRequests?.length ?? 0) > 0
-
 /** What becomes of the meeting a new record was prepared from: before the press what it will do, after it how it stands. */
 export function joinText(join: Pick<ApprovalJoin, 'meeting' | 'typeLabel' | 'viewers'>, pending: boolean): string {
   if (join.meeting === 'linked') return `会議も、作った${join.typeLabel}につながっています。`
@@ -94,6 +90,10 @@ export function mainChange(changes: readonly ApprovalFieldView[]): ApprovalField
  * A write to an outside system (a connector's operation) keeps every change in sight: money goes first, nothing folds.
  */
 export const foldsRest = (view: Pick<ApprovalView, 'glance'>): boolean => !!view.glance && view.glance.fold !== false
+
+/** Whether ［くわしく］ has anything to open to. */
+export const hasDetails = (view: ApprovalView): boolean => glanceSplit(view.changes, foldsRest(view)).rest.length > 0
+  || basisSummary(view) !== null || view.precedents.total > 0 || (view.similarRequests?.length ?? 0) > 0
 
 /** The approve button: not while a rule the OK was asked under has been written otherwise since (the server refuses it). */
 export const approvable = (view: Pick<ApprovalView, 'glance' | 'state'>): boolean => !(view.state === 'pending' && view.glance?.rulesChanged)
