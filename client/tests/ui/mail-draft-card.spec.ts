@@ -715,12 +715,16 @@ test('whom it goes to is said once: by the card while its list is on screen, by 
   await expect(card.locator('[data-mail-to]')).toBeHidden()
   await expect(send).toHaveAccessibleDescription(/suzuki@a-corp\.example/)
   await expect(send).toBeEnabled()
+  const inCard = () => send.evaluate(el => el.getBoundingClientRect().top - el.closest('[role="group"]')!.getBoundingClientRect().top)
+  const before = await inCard()
   // The window made low: the button is still there, the list is not.
   await page.setViewportSize({ width: 1280, height: 260 })
   await send.evaluate(el => el.scrollIntoView({ block: 'end' }))
   await expect(card.getByRole('list', { name: '宛先' })).not.toBeInViewport()
   await expect(card.locator('[data-mail-to]')).toBeVisible()
   await expect(card.locator('[data-mail-to]')).toContainText('鈴木 一郎 <suzuki@a-corp.example>（はじめて）')
+  // Its place was kept: the button did not move for it.
+  expect(await inCard()).toBe(before)
   expectNoPageErrors(state)
 })
 
@@ -744,3 +748,21 @@ test('something lies over the card\'s list of whom it goes to: the press sends n
   await expect(page.getByLabel('受け取った印')).toHaveCount(0)
   expectNoPageErrors(state)
 })
+
+for (const [width, height] of [[1280, 800], [1280, 420], [420, 520], [420, 300]] as const) {
+  test(`one press, a second after the card and its button are on screen, sends (${width}×${height}, four recipients): the button stays where it was seen`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    const state = await openPreview(page, 'mail-draft-card')
+    const card = page.getByRole('group', { name: 'メール：本日はありがとうございました' })
+    const send = card.getByRole('button', { name: 'この内容で送る' })
+    // Read from the top, as a person does, until the button has just come into view.
+    await send.evaluate(el => el.scrollIntoView({ block: 'end' }))
+    const seen = (await send.boundingBox())!
+    await page.waitForTimeout(1_500)
+    expect(await send.boundingBox()).toEqual(seen)
+    // One press where it was seen, nothing waited for: no second try.
+    await page.mouse.click(seen.x + seen.width / 2, seen.y + seen.height / 2)
+    await expect(page.getByLabel('受け取った印')).toHaveText(SHOWN_HASH)
+    expectNoPageErrors(state)
+  })
+}

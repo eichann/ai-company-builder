@@ -8,8 +8,9 @@ import { Button } from '../../../shared/ui/primitives'
 /**
  * A mail's send button, which counts only with whom it goes to in sight: the card's own list of them (`whom`), or, where that
  * is not wholly on screen or there is none, a line beside the button — a chat scrolls to its bottom by itself, so in a
- * low window the card's own top may never have been seen. The line stands above
- * the button: wherever the button has just come into view from below, the line already has. One press sends, and nothing takes it back, so only a press meant
+ * low window the card's own top may never have been seen. The line stands above the button, so wherever the button has just
+ * come into view from below, the line already has; its place is kept while it is not shown, so the button never moves as it
+ * comes and goes. One press sends, and nothing takes it back, so only a press meant
  * for this very text counts: they and the button have been in plain sight together a moment, and are so at
  * the press (`useSettledPress`). Key it by the draft's id and hash — a text that replaced another, the next mail
  * of a list and a card a plugin just opened are each a new button, however soon it lies under the pointer. The rest of a
@@ -40,8 +41,8 @@ export function MailSendButton({ draft, disabled, quiet = false, lead, whom, onS
   const to = sendTarget(draft)
   return (
     <>
-      {/* Not drawn, it still tells assistive tools whom the button sends to. */}
-      <p ref={line} id={lineId} data-mail-to hidden={!lined} className="w-full break-words text-body text-text">
+      {/* Not shown, it still tells assistive tools whom the button sends to. */}
+      <p ref={line} id={lineId} data-mail-to className={`w-full break-words text-body text-text ${lined ? '' : 'invisible'}`}>
         <span className="text-text-muted">{MAIL_WORDS.sendTo}：</span>
         {unread ? MAIL_WORDS.sendToUnread : to === null ? MAIL_WORDS.sendToThread : <>
           {to.shown.map((r, i) => <span key={r.ref}>{i > 0 && '、'}{r.name ? `${r.name} <${r.email}>` : r.email}{r.firstTime && <span className="font-medium text-warning-text">（{MAIL_WORDS.sendToFirst}）</span>}</span>)}
