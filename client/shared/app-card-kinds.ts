@@ -29,6 +29,7 @@ import { PARAGRAPH_PROPOSAL_CARD } from './paragraph-proposals'
 import { COMPANY_SKILL_CARD } from './browser-show/company-skill-card'
 import { SHOW_EXAMPLE_CARD } from './browser-show/example-card'
 import { CARRIED_RECORDED_CARD } from './carried-recorded-card'
+import { BROWSER_PC_CARD } from './browser-pc-card'
 
 export const APP_CARD_KINDS = [
   PLUGIN_OPERATION_CARD,
@@ -52,6 +53,7 @@ export const APP_CARD_KINDS = [
   COMPANY_SKILL_CARD,
   SHOW_EXAMPLE_CARD,
   CARRIED_RECORDED_CARD,
+  BROWSER_PC_CARD,
 ] as const
 
 type Kind = typeof APP_CARD_KINDS[number]

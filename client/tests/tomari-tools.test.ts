@@ -11,6 +11,7 @@
  * - the read tools answer only what the member can see now: 気づき only from a confirmed answer, each record read again
  *   with the turn's token (unreadable → left out, counted, no id); 「頼んだこと」 the same, titles never from the file.
  */
+import { createBrowserPcFirst } from '../electron/browser-request/pc-first'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { claudeCode } from 'ai-sdk-provider-claude-code'
@@ -150,7 +151,7 @@ const builtTools = {
   browserRequest: { description: 'x', execute: async () => '' },
   browserInspect: { description: 'x', execute: async () => '' },
   secondOpinion: { tools: [{ id: 'mcp__acb_second_opinion__ask_codex', target: 'codex' }] },
-} as unknown as Pick<Parameters<AgentConnection['createChatModel']>[0], 'webResearch' | 'browserRequest' | 'browserInspect' | 'secondOpinion'>
+} as unknown as Pick<Parameters<AgentConnection['createChatModel']>[0], 'webResearch' | 'browserRequest' | 'browserInspect' | 'browserStandIn' | 'secondOpinion'>
 
 test('とまり\'s requests go without its own tools, 「Web で調べる」, 「ブラウザ操作」 and 「もう一方の AI に聞く」 even when a caller built them', () => {
   const { connection, seen } = fakeConnection()
@@ -182,7 +183,7 @@ test('とまり\'s turn on an agent without dropsOwnTools is refused before the 
 test('the chat server config: とまり\'s conversation gets no 「Web で調べる」, 「ブラウザ操作」 or 「もう一方の AI に聞く」, and its connection is narrowed', () => {
   const plans = { requestAvailable: () => true, request: async () => ({}) }
   const deps = {
-    narrowing,
+    narrowing, browserPc: createBrowserPcFirst({ sites: () => ['shop.example.test'], enabledFor: () => true, state: async () => 'enabled', now: () => '' }),
     browserPlans: plans, history: { get: () => undefined },
     claudeCli: { path: () => '/none' }, shellEnv: { env: () => ({}) },
   } as unknown as ChatServerConfigDeps
@@ -190,9 +191,11 @@ test('the chat server config: とまり\'s conversation gets no 「Web で調べ
   const signal = new AbortController().signal
   assert.equal(config.createWebResearch?.({ agent: 'claude-code', conversationId: TOMARI, signal }), undefined)
   assert.ok(config.createWebResearch?.({ agent: 'claude-code', conversationId: 'other', signal }))
-  const turn = (conversationId: string) => ({ companyId: 'co', conversationId, signal, onPlan: () => {}, onCard: () => {} })
+  const turn = (conversationId: string) => ({ companyId: 'co', conversationId, signal, onPlan: () => {}, onCard: () => {}, pc: { cardId: 'c', onAppCard: () => {} } })
   assert.equal(config.createBrowserRequest?.(turn(TOMARI)), undefined)
   assert.ok(config.createBrowserRequest?.(turn('other')))
+  assert.equal(config.createBrowserStandIn?.({ ...turn(TOMARI), agent: 'codex' }), undefined)
+  assert.ok(config.createBrowserStandIn?.({ ...turn('other'), agent: 'codex' }))
   // 「もう一方の AI に聞く」: とまり's turn is neither given the tool nor told of it; an ordinary consultation keeps it.
   assert.equal(config.secondOpinionOffered?.(TOMARI), false)
   assert.equal(config.secondOpinionOffered?.('other'), true)

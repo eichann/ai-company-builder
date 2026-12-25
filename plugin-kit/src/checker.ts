@@ -35,6 +35,8 @@
  * - `procedure-tool`    a step's procedure naming a tool, action or function its AI does not have (procedure-tools.ts).
  * - `waits-unannounced` an action into a state another role must move on, handing the turn to nobody (warning);
  * - `prior-on-action`   `approval: prior` on a type's action: no approval request comes of it (warning; waiting-states.ts).
+ * - `asked-ai-judges`   `ai_on_request` on an action a person should press: a decision, `approval: prior`, or one that
+ *                       hands or tells another person (warning; asked-ai.ts).
  * - `open-create`       a field only a role (or a manager) may set by an action, which anyone may give when making the
  *                       record, and a state only they may move it to, in `create_states`: `who` guards changes, not
  *                       creates (warning).
@@ -51,6 +53,7 @@ import {
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { basename, posix } from 'node:path'
+import { askedAiFindings } from './asked-ai'
 import { leftOutChoices, versionBefore } from './left-out-choices'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
 import { procedureFindings } from './procedure-tools'
@@ -61,7 +64,7 @@ import { writtenBackFindings } from './written-back'
 
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'sample-data' | 'open-create'
-  | 'sheet-words' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
+  | 'sheet-words' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'asked-ai-judges' | 'type-rule' | 'unique' | 'left-out-choice'
   | 'outside-no-approvals'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
@@ -131,6 +134,7 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
 
   findings.push(...flowFindings(manifest, types))
   findings.push(...waitingFindings(manifest, types))
+  findings.push(...askedAiFindings(types))
   findings.push(...procedureFindings(manifest, types, pkg.steps))
   findings.push(...writtenBackFindings(manifest, types, pkg.mapping))
   findings.push(...createFindings(types))

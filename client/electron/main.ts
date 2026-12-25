@@ -65,6 +65,7 @@ import { createPageSaver, registerReplyPagesIpc } from './features/reply-pages/i
 import { wireSync, PRIVATE_HELD_DIR } from './features/sync/wire'
 import { isolateCheckoutFor } from './sync/private-sync'
 import { createAccountFolders } from './services/account-folders'
+import { createBrowserPcFirst } from './browser-request/pc-first'
 import { createChatServerConfig } from './features/chat/server-config'
 import { companyCloneAmong, companyRootRefusal, type CompanyRootCheckDeps } from './features/fs/company-roots'
 import { createOwnWordsMarks } from './features/chat/own-words'
@@ -1808,6 +1809,11 @@ app.whenReady().then(async () => {
       agentStop: agentControl.stop,
       // This PC made usable while the app was open: the next turn has the browser tools (gap 22 of 12/23).
       browserFreshBeforeTurn: createFreshBeforeTurn({ on: browserAiSwitch, hasKey: () => browserDeviceKey.header() !== null, ask: companyId => browserDevice.view(companyId) }),
+      // Not usable yet: the tools are offered all the same, and a call stops with the one next thing for the person.
+      browserPc: createBrowserPcFirst({
+        sites: browser.usableHosts, enabledFor: browserDevice.enabledFor,
+        state: async companyId => (await browserDevice.view(companyId)).state, now: () => new Date().toISOString(),
+      }),
       serverUrl: getServerApiUrl,
       brokerTokens,
       drivePicking,
