@@ -17,7 +17,7 @@ function NextDeal({ deal, act, onCopied }: { deal: Deal; act: (d: Deal, action: 
   const f = deal.fields
   const confidence = CONFIDENCE.find(([k]) => k === f.confidence)?.[1]
   return (
-    <InfoCard state="ask" title={f.next_step ? '次のアクションを進めてください' : '次のアクションを決めてください'} data-record={deal.id}
+    <InfoCard state="ask" title="打ち合わせの結果を待っています" data-record={deal.id}
       keyValues={[{ label: '相手と中身', value: deal.title }, { label: '金額', value: yen(f.amount) }]}
       values={[
         { label: '次のアクション', value: <EditInPlace name="次のアクション" value={f.next_step ?? ''} onSave={next => act(deal, 'set_next', { next_step: next })} /> },
@@ -63,6 +63,7 @@ function Board() {
           {first ? <NextDeal key={first.id} deal={first} act={act} onCopied={ok => setSaid(ok ? '' : 'コピーできませんでした。文を選んでコピーしてください')} /> : null}
           {rest.length ? <InfoRows label="ほかの案件" rows={rest.map(d => ({
             id: d.id, title: d.title, value: yen(d.fields.amount),
+            action: d.state === 'open' ? { label: '打ち合わせをした', onPress: () => act(d, 'meeting_held') } : undefined,
             next: d.state === 'after_meeting' ? 'AI が打ち合わせの中身を反映しています' : d.fields.next_step ? `次は「${d.fields.next_step}」` : '次のアクションを決めてください',
           }))} /> : null}
         </>}

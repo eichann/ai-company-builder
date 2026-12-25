@@ -62,6 +62,9 @@ const next = (r, manager) => ({
 }[r.state]())
 const open = r => pressed(() => ask('ui.open', { target: 'record', recordId: r.id }))
 
+/** いまどうなっているか。青いボタンと同じ一歩の話にする。 */
+const now = r => (r.state !== 'checking' ? STATE_LABELS[r.state] : r.fields.level === 'over' ? '決まりの金額を超えるので、承認者の OK が要ります' : '決まりの金額の中なので、進められます')
+
 /** 自分の番か。承認者には OK を待つ物、担当にはそのほか。 */
 const mine = (r, manager) => (r.state === 'waiting_ok') === manager
 
@@ -71,15 +74,14 @@ function screen(records, manager) {
   const rest = records.filter(r => r !== first)
   return [
     card({
-      key: first.id, record: first.id, state: next(first, manager) ? 'ask' : 'awaiting', title: STATE_LABELS[first.state],
+      key: first.id, record: first.id, state: next(first, manager) ? 'ask' : 'awaiting', title: now(first),
       keyValues: [{ label: '買う物', value: first.title }, { label: '金額', value: yen(first.fields.amount) || 'まだ決まっていません' }],
       primary: next(first, manager),
       others: [first.state === 'waiting_ok' && manager ? { label: '戻す', onclick: pressed(() => sendBack(first)) } : null, { label: '開く', onclick: open(first) }],
-      note: first.state === 'checking' && first.fields.level === 'over' ? '決まりの金額を超えるので、承認者の OK が要ります' : null,
     }),
     rest.length ? el('span', { class: 'acb-muted' }, `ほかに ${rest.length}件`) : null,
     rest.length ? rows(rest.map(r => ({
-      key: r.id, record: r.id, title: r.title, next: STATE_LABELS[r.state], value: yen(r.fields.amount),
+      key: r.id, record: r.id, title: r.title, next: now(r), value: yen(r.fields.amount),
       action: next(r, manager), open: () => { shown = r.id; load() },
     })), { label: 'ほかの買い物' }) : null,
   ]

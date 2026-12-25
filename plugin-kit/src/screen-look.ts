@@ -16,7 +16,8 @@ export interface ScreenSeen { text: string; presses: PressSeen[] }
 
 /**
  * Read in the screen's own page (passed to `evaluate`, so it names nothing outside itself). By the colour drawn, not a
- * class: a part the writer made is seen too. A choice that is on, or a tab, is not a press.
+ * class: a part the writer made is seen too. A choice that is on, or a tab, is not a press;
+ * one inside a closed ［くわしく］ is not in sight (it still has a box: only `checkVisibility` knows).
  */
 export function readScreen(body: HTMLElement): ScreenSeen {
   const colourOf = (token: string) => {
@@ -30,7 +31,7 @@ export function readScreen(body: HTMLElement): ScreenSeen {
   const none = 'rgba(0, 0, 0, 0)'
   const [blue, red] = [colourOf('--color-primary'), colourOf('--color-danger')]
   const presses = Array.from(body.querySelectorAll<HTMLElement>('button, [role="button"], a'))
-    .filter(b => b.getClientRects().length > 0 && getComputedStyle(b).visibility !== 'hidden' && !b.matches('[aria-pressed], [role="tab"], [role="radio"], [role="switch"]'))
+    .filter(b => b.checkVisibility({ visibilityProperty: true }) && !b.matches('[aria-pressed], [role="tab"], [role="radio"], [role="switch"]'))
     .map(b => { const colour = getComputedStyle(b).backgroundColor; return { words: b.innerText.trim(), blue: colour === blue && blue !== none, red: colour === red && red !== none } })
   return { text: body.innerText, presses }
 }

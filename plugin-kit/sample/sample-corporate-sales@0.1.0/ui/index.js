@@ -18,9 +18,9 @@ async function load() {
   show(
     problem ? el('p', { class: 'acb-error', role: 'alert' }, problem) : null,
     first ? card({
-      key: first.id, record: first.id, state: 'ask', title: next(first),
+      key: first.id, record: first.id, state: 'ask', title: '打ち合わせの結果を待っています',
       keyValues: [{ label: '相手と中身', value: first.title }, { label: '金額', value: yen(first.fields.amount) }],
-      values: [{ label: '確度', value: CONFIDENCE[first.fields.confidence] }, { label: '受注予定日', value: day(first.fields.close_date) }],
+      values: [{ label: '次のアクション', value: first.fields.next_step || 'まだ決まっていません' }, { label: '確度', value: CONFIDENCE[first.fields.confidence] }, { label: '受注予定日', value: day(first.fields.close_date) }],
       primary: { label: '打ち合わせをした', onclick: () => meetingHeld(first) }, others: [open(first)],
       note: '押すと、AI が打ち合わせの中身を反映します',
       more: first.fields.purpose ? el('p', {}, `なんのため：${first.fields.purpose}`) : null,

@@ -1,8 +1,8 @@
 // 頼みごとのタブ: 次にする1件を一番上に大きく出し、ほかは1行ずつ並べる（期日の早い順）。
 // 状態ごとの次の一歩（表から引く。操作の名前は types/request.md の actions にあるもの）。
 const NEXT = {
-  open: { now: '引き受けるのを待っています', action: 'take', label: '引き受ける' },
-  doing: { now: '終わるのを待っています', action: 'finish', label: '終えた' },
+  open: { now: '引き受ける人を待っています', action: 'take', label: '引き受ける' },
+  doing: { now: '引き受けて、進めています', action: 'finish', label: '終えた' },
 }
 const { el, draw, card, rows, day } = window.acbUi
 const { errorText } = window.acbParts

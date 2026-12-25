@@ -47,7 +47,7 @@ test('主ボタンは、動いている間とダブルクリックの2回目で�
 })
 
 test('見た目の注意は、部品でなく描かれた色で見つける。card と rows の画面には何も言わない', async ({ page }) => {
-  const good = `draw(app, card({ title: '申請', keyValues: [{ label: '金額', value: yen(23100) }], primary: { label: '申請する', onclick() {} }, others: [{ label: '削除する', danger: true, onclick() {} }] }), rows([{ key: 1, title: '名刺', value: yen(4200), action: { label: '進める', onclick() {} } }]))`
+  const good = `draw(app, card({ title: '申請', keyValues: [{ label: '金額', value: yen(23100) }], primary: { label: '申請する', onclick() {} }, others: [{ label: '削除する', danger: true, onclick() {} }], more: el('button', { class: 'acb-button', 'data-primary': true }, 'コピーする') }), rows([{ key: 1, title: '名刺', value: yen(4200), action: { label: '進める', onclick() {} } }]))`
   await screen(page, good)
   expect(lookNotes(await page.locator('body').evaluate(readScreen))).toEqual([])
   await screen(page, `${good}\nfor (const [w, c] of [['保存する', 'primary'], ['送る', 'danger']]) { const b = document.createElement('button'); b.textContent = w; b.style.background = 'var(--color-' + c + ')'; app.append(b) }`)
