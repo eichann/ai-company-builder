@@ -525,8 +525,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
       if (correctedRunOf(recordId)) {
         if (!corrections || !correction || !COMPANY.test(companyId) || !CONVERSATION.test(conversationId)) return { claimed: false, reason: 'not-allowed' }
         if (!deps.windowOpen() || !deps.aiAllowed() || !agentCan(deps.agent(), 'recordActions')) return { claimed: false, reason: 'not-allowed' }
-        if (!(await deps.stopPolicyConfirmed(companyId).catch(() => false))) return { claimed: false, reason: 'not-allowed' }
-        return corrections.claim(companyId, recordId, conversationId, companyRoot ?? null, correction)
+        return corrections.claim(companyId, recordId, conversationId, companyRoot ?? null, correction, () => deps.stopPolicyConfirmed(companyId).catch(() => false))
       }
       // An outside work (`ow:<id>`): the same refusals as a job's (no person present), then its own claim.
       if (isOutsideWorkCandidate(recordId)) {

@@ -58,8 +58,8 @@ interface Held {
 export function createCorrectionRuns(deps: CorrectionRunDeps) {
   /** The consultations this app holds a correction for. */
   const byConversation = new Map<string, Held>()
-  /** Claims on their way (`company\nkey`): ［直すのをやめる］ meanwhile ends what they answer. */
-  const claiming = new Map<string, { stopped: boolean }>()
+  /** Claims on their way (`company\nkey`), from before anything is asked: ［直すのをやめる］ meanwhile ends what they answer, and waits for that. */
+  const claiming = new Map<string, { stopped: boolean; ended: Promise<StopCorrectionResult>; end: (r: StopCorrectionResult) => void }>()
   /** Corrections the server took as finished (`company\nkey`), until the runner settles them. */
   const finished = new Set<string>()
   const at = (companyId: string, key: string) => `${companyId}\n${key}`
@@ -75,15 +75,25 @@ export function createCorrectionRuns(deps: CorrectionRunDeps) {
   const refused = (said: string): AiTurnClaimResult => ({ claimed: false, reason: 'taken', said })
   const correct = (companyId: string, of: string, conversationId: string) =>
     deps.session(companyId, 'POST', `/ai-runs/${encodeURIComponent(of)}/correct`, { deviceId: deps.deviceId, conversationId })
-  const stopOnServer = (companyId: string, runId: string) => deps.session(companyId, 'POST', `/ai-runs/${encodeURIComponent(runId)}/stop-correcting`, {})
+  const stopOnServer = async (companyId: string, runId: string): Promise<StopCorrectionResult> => {
+    const r = await deps.session(companyId, 'POST', `/ai-runs/${encodeURIComponent(runId)}/stop-correcting`, {})
+    if (!r) return { ok: false, error: OFFLINE }
+    // Ended already (finished meanwhile): the card reads what there is now.
+    return r.status < 300 || r.code === 'RUN_DONE' ? { ok: true } : { ok: false, error: r.error ?? OFFLINE }
+  }
 
-  async function claim(companyId: string, key: string, conversationId: string, companyRoot: string | null, ask: { words: string; run: string | null }): Promise<AiTurnClaimResult> {
+  /** `mayStart`: the checks of any run nobody watches, asked once this claim can already be stopped. */
+  async function claim(companyId: string, key: string, conversationId: string, companyRoot: string | null, ask: { words: string; run: string | null }, mayStart: () => Promise<boolean>): Promise<AiTurnClaimResult> {
     const of = correctedRunOf(key)
     const words = ask.words.trim()
     if (!of || words === '' || words.length > CORRECTION_WORDS_MAX || claiming.has(at(companyId, key))) return { claimed: false, reason: 'not-allowed' }
-    const mine = { stopped: false }
+    let end: (r: StopCorrectionResult) => void = () => {}
+    const ended = new Promise<StopCorrectionResult>(resolve => { end = resolve })
+    const mine = { stopped: false, ended, end }
     claiming.set(at(companyId, key), mine)
     try {
+      if (!(await mayStart())) return { claimed: false, reason: 'not-allowed' }
+      if (mine.stopped) return refused(REFUSED)
       let r = await correct(companyId, of, conversationId)
       // One left halfway waits for its person's 「もう一度」 (or for its time): this press is it.
       if (r?.code === 'RUN_WAITING' && ask.run && !mine.stopped) {
@@ -96,8 +106,9 @@ export function createCorrectionRuns(deps: CorrectionRunDeps) {
       const runId = run.id
       const recordId = run.recordId
       if (mine.stopped) {
-        await stopOnServer(companyId, runId)
-        return refused(REFUSED)
+        const stopped = await stopOnServer(companyId, runId)
+        mine.end(stopped)
+        return refused(stopped.ok ? REFUSED : stopped.error)
       }
       finished.delete(at(companyId, key))
       const held: Held = { companyId, key, runId, step: run.step, hold: null as unknown as HoldHandle, access: null, folder: null }
@@ -128,6 +139,8 @@ export function createCorrectionRuns(deps: CorrectionRunDeps) {
       }
     } finally {
       claiming.delete(at(companyId, key))
+      // Nothing of it is left on the server to end (else it was answered above).
+      mine.end({ ok: true })
     }
   }
 
@@ -174,16 +187,19 @@ export function createCorrectionRuns(deps: CorrectionRunDeps) {
 
     /** ［直すのをやめる］: `runId` is the open correction as the card read it (null: none yet). */
     async stop(companyId: string, key: string, runId: string | null): Promise<StopCorrectionResult> {
-      const underWay = claiming.get(at(companyId, key))
-      if (underWay) underWay.stopped = true
       const mine = heldBy(companyId, key)
+      const underWay = claiming.get(at(companyId, key))
+      if (underWay && !mine) {
+        underWay.stopped = true
+        const r = await underWay.ended
+        // A correction open before it (one left halfway) is still to be ended.
+        if (!r.ok || !runId) return r
+      }
       const id = mine?.[1].runId ?? runId
-      // Not started yet: nothing of it is on the server (a claim on its way ends what it is answered).
+      // Not started yet: nothing of it is on the server.
       if (!id) return { ok: true }
       const r = await stopOnServer(companyId, id)
-      if (!r) return { ok: false, error: OFFLINE }
-      // Ended already (finished meanwhile): the card reads what there is now.
-      if (r.status >= 300 && r.code !== 'RUN_DONE') return { ok: false, error: r.error ?? OFFLINE }
+      if (!r.ok) return r
       if (mine && byConversation.get(mine[0]) === mine[1]) {
         byConversation.delete(mine[0])
         if (deps.holds(companyId, key, mine[1].hold)) deps.release(companyId, key)

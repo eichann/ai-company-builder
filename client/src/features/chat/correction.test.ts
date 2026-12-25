@@ -3,6 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { PreparedChange, PreparedSetView } from '../../../../shared/types/prepared-press'
+import { CORRECTION_NOTHING_LINE, CORRECTION_STOPPED_LINE } from '../../../../shared/core/run-correction'
 import { changedTextLines, changeRows } from './correctionChanges'
 import { correctionAlerts, correctionLine, correctionStage, maySendCorrected } from './correctionStage'
 import { askCorrection, correctionAsks, correctionClaimed, correctionEnded, type KeptAsk } from './correctionAsks'
@@ -33,6 +34,10 @@ test('at work on another PC is not 「途中で止まっています」; one lef
 test('what is not corrected and why it did not start stay in sight', () => {
   const ended = correcting(false, 'ready')
   assert.deepEqual(correctionAlerts(ended, { stage: correctionStage(ended, []), stopError: null }), ['直っていない所：途中で止めました'])
+  const stopped = set({ correction: { of: 'run-a', working: false, changes: [], others: [], left: [CORRECTION_STOPPED_LINE] } })
+  assert.deepEqual(correctionAlerts(stopped, { stage: correctionStage(stopped, []), stopError: null }), [CORRECTION_STOPPED_LINE])
+  // Stopped, or over with nothing changed, it is never 「直しました」.
+  assert.deepEqual([stopped, set({ correction: { of: 'run-a', changes: [], others: [], left: [CORRECTION_NOTHING_LINE] } })].map(s => correctionLine(s, correctionStage(s, []))), ['途中で止めた内容です。確かめてください', '直しが終わりました。内容を確かめてください'])
   assert.deepEqual(correctionAlerts(set(), { stage: correctionStage(set(), [ask('refused', 'run-b', 'いま送っています')]), stopError: 'x' }), ['いま送っています', 'x'])
   assert.equal(correctionLine(set(), correctionStage(set(), [])), null)
   assert.equal(correctionLine(set(), correctionStage(set(), [ask('waiting', 'run-b')], 'Claude を選んでください')), 'Claude を選んでください')
@@ -62,19 +67,33 @@ test('nothing that changed goes unsaid: a moved line, a line taken out, a differ
 test('the words are kept until the correction ended; only a claim that was refused stops the wait', () => {
   const co = 'co-words'
   const now = () => correctionAsks(co)[0]
-  askCorrection(co, { of: 'run-a', correction: null, step: 'p__s', title: 't', words: 'w' })
-  correctionClaimed(co, 'fix:run-a', { claimed: false, reason: 'unavailable' })
+  askCorrection(co, { of: 'run-a', correction: null, step: 'p__s', title: 't', words: 'w' }, 1)
+  correctionClaimed(co, 'fix:run-a', 1, { claimed: false, reason: 'unavailable' })
   assert.equal(now().state, 'waiting')
-  correctionClaimed(co, 'fix:run-a', { claimed: false, reason: 'taken', said: 'だめでした' })
+  correctionClaimed(co, 'fix:run-a', 1, { claimed: false, reason: 'taken', said: 'だめでした' })
   assert.deepEqual([now().state, now().said, now().words], ['refused', 'だめでした', 'w'])
-  askCorrection(co, { of: 'run-a', correction: 'run-b', step: 'p__s', title: 't', words: 'w2' })
+  askCorrection(co, { of: 'run-a', correction: 'run-b', step: 'p__s', title: 't', words: 'w2' }, 2)
+  // What comes back late of the first press touches nothing of the second.
+  correctionClaimed(co, 'fix:run-a', 1, { claimed: false, reason: 'taken' })
+  correctionEnded(co, 'fix:run-a', 1, true)
+  assert.deepEqual([now().state, now().words], ['waiting', 'w2'])
   assert.equal(correctionAsks(co).length, 1)
-  correctionClaimed(co, 'fix:run-a', { claimed: true, version: 1, message: 'm' })
+  correctionClaimed(co, 'fix:run-a', 2, { claimed: true, version: 1, message: 'm' })
   assert.equal(now().state, 'started')
-  correctionEnded(co, 'fix:run-a', false)
+  correctionEnded(co, 'fix:run-a', 2, false)
   assert.deepEqual([now().state, now().words], ['refused', 'w2'])
-  correctionEnded(co, 'deal-1', true)
+  correctionEnded(co, 'deal-1', 2, true)
   assert.equal(correctionAsks(co).length, 1)
-  correctionEnded(co, 'fix:run-a', true)
+  correctionEnded(co, 'fix:run-a', 2, true)
   assert.deepEqual(correctionAsks(co), [])
+})
+
+test('the app opened again: what had started runs nowhere, what was asked long ago is not started unasked; their words stay', () => {
+  const H = 60 * 60_000
+  const stored = [{ ...ask('started', 'run-1'), at: 99 * H }, { ...ask('waiting', 'run-2'), at: 99 * H }, { ...ask('waiting', 'run-3'), at: 80 * H }]
+  const g = globalThis as { localStorage?: unknown }
+  const had = g.localStorage
+  g.localStorage = { getItem: () => JSON.stringify(stored) }
+  try { assert.deepEqual(correctionAsks('co-reopened', 100 * H).map(a => [a.of, a.state, a.words]), [['run-1', 'refused', '金額を直して'], ['run-2', 'waiting', '金額を直して'], ['run-3', 'refused', '金額を直して']]) }
+  finally { g.localStorage = had }
 })

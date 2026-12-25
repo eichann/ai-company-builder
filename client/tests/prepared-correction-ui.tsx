@@ -33,16 +33,17 @@ const correcting = (working: boolean): PreparedSetView => ({ ...plain('run-b'), 
 let served: PreparedSetView = params.get('case') === 'halted' ? correcting(false) : plain('run-a')
 let changed = () => {}
 const stops: unknown[] = []
+const pressedAt = () => correctionAsks(CO)[0]?.at ?? 0
 installElectronAPI({ stopCorrection: async (...args: unknown[]) => {
   stops.push(args)
   served = { ...plain('run-b'), correction: { of: 'run-a', working: false, changes: [], others: [], left: ['途中で止めました。全部は直っていないかもしれません'] } }
   return { ok: true }
 } } as never)
 Object.assign(window, { server: {
-  start: () => { served = correcting(true); correctionClaimed(CO, 'fix:run-a', { claimed: true, version: 1, message: '' }); changed() },
-  end: (left: string[]) => { served = { ...plain('run-b'), correction: { of: 'run-a', working: false, changes: CHANGES, others: [{ title: '架空製作所の議事録' }, { title: null }], left } }; correctionEnded(CO, 'fix:run-a', true); changed() },
-  break: () => { served = correcting(false); correctionEnded(CO, 'fix:run-a', false); changed() },
-  refuse: (said: string) => { correctionClaimed(CO, 'fix:run-a', { claimed: false, reason: 'taken', said }) },
+  start: () => { served = correcting(true); correctionClaimed(CO, 'fix:run-a', pressedAt(), { claimed: true, version: 1, message: '' }); changed() },
+  end: (left: string[]) => { served = { ...plain('run-b'), correction: { of: 'run-a', working: false, changes: CHANGES, others: [{ title: '架空製作所の議事録' }, { title: null }], left } }; correctionEnded(CO, 'fix:run-a', pressedAt(), true); changed() },
+  break: () => { served = correcting(false); correctionEnded(CO, 'fix:run-a', pressedAt(), false); changed() },
+  refuse: (said: string) => { correctionClaimed(CO, 'fix:run-a', pressedAt(), { claimed: false, reason: 'taken', said }) },
   asked: () => correctionAsks(CO).map(a => ({ of: a.of, correction: a.correction, words: a.words, state: a.state })),
   stops: () => stops,
 } })

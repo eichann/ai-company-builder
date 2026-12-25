@@ -16,7 +16,7 @@ const STEP = 'sample-sales__prepare'
 const PIN = { source: 'plugin', pluginId: 'sample-sales', version: '0.2.0', fingerprint: 'a'.repeat(64) }
 const ASK = { words: '金額を 120 万円に直して', run: null }
 
-function world(over: { answers?: Record<string, (body: Record<string, unknown>, nth: number) => { status: number; body: unknown } | Promise<{ status: number; body: unknown }>>; procedure?: string | null; stopPolicy?: boolean; autoRun?: boolean } = {}) {
+function world(over: { answers?: Record<string, (body: Record<string, unknown>, nth: number) => { status: number; body: unknown } | Promise<{ status: number; body: unknown }>>; procedure?: string | null; stopPolicy?: boolean; policyAsked?: Promise<void> } = {}) {
   const calls: Array<{ call: string; body: Record<string, unknown> }> = []
   const stopped: string[] = []
   const pins: unknown[] = []
@@ -43,7 +43,7 @@ function world(over: { answers?: Record<string, (body: Record<string, unknown>, 
   const runs = createRunRegistry()
   const claims = createAiTurnClaims({
     ...base, records: createRecordsApi({ ...base, fetch: doFetch, runOf: runs.runOf }), runs, deviceId: 'device-fix-0001', renewEveryMs: 3_600_000, fetch: doFetch,
-    agent: () => 'claude-code', windowOpen: () => true, aiAllowed: () => true, stopPolicyConfirmed: async () => over.stopPolicy ?? true, log: { warn: () => {} },
+    agent: () => 'claude-code', windowOpen: () => true, aiAllowed: () => true, stopPolicyConfirmed: async () => { await over.policyAsked; return over.stopPolicy ?? true }, log: { warn: () => {} },
     readProcedure: async (_c, pin) => { pins.push(pin); return over.procedure === undefined ? '# 用意の手順' : over.procedure },
     jobs: { stopTurn: (c: string) => { stopped.push(c) } } as unknown as NonNullable<Parameters<typeof createAiTurnClaims>[0]['jobs']>,
   })
@@ -188,9 +188,31 @@ test('stopped while its claim is on the way: what the claim made is ended, no AI
   const w: ReturnType<typeof world> = world({ answers: { 'POST /ai-runs/run-a/correct': async () => { await new Promise<void>(r => { answer = r }); return { status: 201, body: { data: { run: w.run(), step: w.step } } } } } })
   const claimed = w.claim()
   while (w.calls.length === 0) await new Promise(r => setTimeout(r, 1))
-  assert.deepEqual(await w.claims.stopCorrection(CO, KEY, null), { ok: true })
+  const stop = w.claims.stopCorrection(CO, KEY, null)
   answer()
+  assert.deepEqual(await stop, { ok: true })
   assert.equal((await claimed).claimed, false)
   assert.equal(w.sent('POST /ai-runs/run-b/stop-correcting').length, 1)
   assert.equal(w.claims.pluginStepTools(CONV, STEP), null)
+})
+
+test('stopped before the server was asked: nothing is; and a stop the server did not take is not said to have gone', async () => {
+  let policy = () => {}
+  const early = world({ policyAsked: new Promise<void>(r => { policy = r }) })
+  const claimed = early.claim()
+  const stop = early.claims.stopCorrection(CO, KEY, null)
+  policy()
+  assert.deepEqual([(await claimed).claimed, await stop, early.calls], [false, { ok: true }, []])
+
+  let answer = () => {}
+  const w: ReturnType<typeof world> = world({ answers: {
+    'POST /ai-runs/run-a/correct': async () => { await new Promise<void>(r => { answer = r }); return { status: 201, body: { data: { run: w.run(), step: w.step } } } },
+    'POST /ai-runs/run-b/stop-correcting': () => ({ status: 409, body: { code: 'RUN_NEEDS_RECONCILE', error: '確かめてから続きを進めます。' } }),
+  } })
+  const second = w.claim()
+  while (w.calls.length === 0) await new Promise(r => setTimeout(r, 1))
+  const refused = w.claims.stopCorrection(CO, KEY, null)
+  answer()
+  assert.deepEqual(await refused, { ok: false, error: '確かめてから続きを進めます。' })
+  assert.equal((await second).claimed, false)
 })

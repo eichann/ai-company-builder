@@ -11,8 +11,8 @@ export interface KeptAsk extends CorrectionAsk {
   said?: string
 }
 
-/** One that waited this long is not started any more (the app was closed): its words stay for the member's next press. */
-export const WAITS_MS = 12 * 60 * 60_000
+/** Opened again this long after the press, the app starts it no more: its words stay for the member's next press. */
+const WAITS_MS = 12 * 60 * 60_000
 /** Words nobody came back to are forgotten. */
 const KEPT_MS = 14 * 24 * 60 * 60_000
 const REFUSED = 'いまは直しを始められませんでした。少し待ってから、もう一度頼んでください。'
@@ -35,8 +35,8 @@ export function correctionAsks(companyId: string, now = Date.now()): readonly Ke
   if (there) return there
   let read: unknown = null
   try { read = JSON.parse(localStorage.getItem(keyOf(companyId)) ?? 'null') } catch { /* unreadable or unavailable: none */ }
-  // One that had started when the app was closed runs nowhere now: its words, to go on with.
-  const asks = Array.isArray(read) ? read.filter(isAsk).filter(a => now - a.at < KEPT_MS).map((a): KeptAsk => (a.state === 'started' ? { ...a, state: 'refused' } : a)) : NONE
+  // One that had started when the app was closed runs nowhere now, and one asked long ago is not started unasked: their words stay.
+  const asks = Array.isArray(read) ? read.filter(isAsk).filter(a => now - a.at < KEPT_MS).map((a): KeptAsk => (a.state === 'started' || (a.state === 'waiting' && now - a.at >= WAITS_MS) ? { ...a, state: 'refused' } : a)) : NONE
   kept.set(companyId, asks)
   return asks
 }
@@ -51,8 +51,9 @@ function save(companyId: string, asks: readonly KeptAsk[]): void {
 }
 
 const others = (companyId: string, of: string) => correctionAsks(companyId).filter(a => a.of !== of)
-const change = (companyId: string, of: string, to: (a: KeptAsk) => KeptAsk) => {
-  const mine = correctionAsks(companyId).find(a => a.of === of)
+/** `at`: the press it is of. What comes back of an earlier press changes nothing of a newer one. */
+const change = (companyId: string, of: string, at: number, to: (a: KeptAsk) => KeptAsk) => {
+  const mine = correctionAsks(companyId).find(a => a.of === of && a.at === at)
   if (mine) save(companyId, [...others(companyId, of), to(mine)])
 }
 
@@ -67,18 +68,18 @@ export function forgetCorrection(companyId: string, of: string): void {
 }
 
 /** The runner's claim was answered (one that only could not be asked now keeps waiting). */
-export function correctionClaimed(companyId: string, key: string, result: AiTurnClaimResult): void {
+export function correctionClaimed(companyId: string, key: string, at: number, result: AiTurnClaimResult): void {
   const of = correctedRunOf(key)
   if (!of || (!result.claimed && result.reason !== 'taken')) return
-  change(companyId, of, a => (result.claimed ? { ...a, state: 'started', said: undefined } : { ...a, state: 'refused', said: result.said ?? REFUSED }))
+  change(companyId, of, at, a => (result.claimed ? { ...a, state: 'started', said: undefined } : { ...a, state: 'refused', said: result.said ?? REFUSED }))
 }
 
 /** The runner settled a correction (any other id: nothing). Left halfway, the words stay to go on with. */
-export function correctionEnded(companyId: string, key: string, done: boolean): void {
+export function correctionEnded(companyId: string, key: string, at: number, done: boolean): void {
   const of = correctedRunOf(key)
   if (!of) return
-  if (done) forgetCorrection(companyId, of)
-  else change(companyId, of, a => ({ ...a, state: 'refused', said: undefined }))
+  if (done) { if (correctionAsks(companyId).some(a => a.of === of && a.at === at)) forgetCorrection(companyId, of) }
+  else change(companyId, of, at, a => ({ ...a, state: 'refused', said: undefined }))
 }
 
 export function subscribeCorrections(listener: () => void): () => void {

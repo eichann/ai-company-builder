@@ -3,7 +3,7 @@ import type { PreparedSetView } from '../../../../../shared/types/prepared-press
 import { correctionKey, type CorrectionAsk } from '../../../../shared/ai-turn-steps/correction'
 import { useInterval } from '../../../shared/hooks/useInterval'
 import { stopCorrection } from '../api'
-import { askCorrection, correctionAsks, correctionWaitReason, forgetCorrection, subscribeCorrections, WAITS_MS, type KeptAsk } from '../correctionAsks'
+import { askCorrection, correctionAsks, correctionWaitReason, forgetCorrection, subscribeCorrections, type KeptAsk } from '../correctionAsks'
 import { correctionStage, type CorrectionStage } from '../correctionStage'
 
 const NO_ASKS: readonly KeptAsk[] = []
@@ -15,7 +15,7 @@ function useAsks(companyId: string | undefined): readonly KeptAsk[] {
 /** What the member asked to be corrected and the runner has not started yet. */
 export function useWaitingCorrections(companyId: string | undefined): readonly CorrectionAsk[] {
   const asks = useAsks(companyId)
-  return useMemo(() => asks.filter(a => a.state === 'waiting' && Date.now() - a.at < WAITS_MS), [asks])
+  return useMemo(() => asks.filter(a => a.state === 'waiting'), [asks])
 }
 
 /** How often a set being corrected is read again (the correction may run, or end, on another PC). */

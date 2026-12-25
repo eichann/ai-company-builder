@@ -1,6 +1,7 @@
 // Where ［AI に直してもらう］ stands for the set on the card: the server's view of the set first (another PC may be at work on
 // it), then what the member asked here. Pure.
 import type { PreparedSetView } from '../../../../shared/types/prepared-press'
+import { CORRECTION_NOTHING_LINE, CORRECTION_STOPPED_LINE, OTHERS_REQUEST_LINE } from '../../../../shared/core/run-correction'
 import type { KeptAsk } from './correctionAsks'
 
 export interface CorrectionStage {
@@ -49,6 +50,8 @@ export const CORRECTION_WORDS = {
   working: 'AI が直しています',
   halted: '直しが途中で止まっています。前の内容は送れません',
   done: '直しました。変わった所を確かめてください',
+  over: '直しが終わりました。内容を確かめてください',
+  stopped: '途中で止めた内容です。確かめてください',
 } as const
 
 /** The card's one line while a correction stands there or has just ended; null: the card's own. */
@@ -56,11 +59,16 @@ export function correctionLine(set: PreparedSetView, stage: CorrectionStage): st
   if (stage.name === 'waiting') return stage.said ?? CORRECTION_WORDS.waiting
   if (stage.name === 'working') return CORRECTION_WORDS.working
   if (stage.name === 'halted') return CORRECTION_WORDS.halted
-  return set.correction ? CORRECTION_WORDS.done : null
+  const c = set.correction
+  if (!c) return null
+  return c.left.includes(CORRECTION_STOPPED_LINE) ? CORRECTION_WORDS.stopped : c.changes.length + c.others.length > 0 ? CORRECTION_WORDS.done : CORRECTION_WORDS.over
 }
+
+/** The server's own sentences among what is left; the others are what the AI said it could not correct. */
+const OWN_SENTENCES: readonly string[] = [CORRECTION_STOPPED_LINE, CORRECTION_NOTHING_LINE, OTHERS_REQUEST_LINE]
 
 /** What must stay in sight: what is not corrected, why it did not start or stop. Never behind ［くわしく］. */
 export function correctionAlerts(set: PreparedSetView, { stage, stopError }: { stage: CorrectionStage; stopError: string | null }): string[] {
-  const left = stage.name === 'none' ? (set.correction?.left ?? []).map(l => `直っていない所：${l}`) : []
+  const left = stage.name === 'none' ? (set.correction?.left ?? []).map(l => (OWN_SENTENCES.includes(l) ? l : `直っていない所：${l}`)) : []
   return [...left, ...(stage.said && stage.name !== 'waiting' ? [stage.said] : []), ...(stopError ? [stopError] : [])]
 }
