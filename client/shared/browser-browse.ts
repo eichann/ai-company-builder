@@ -487,6 +487,16 @@ export type BrowserBrowseAnswer =
   | { do: 'done'; result: string; unread: number[] }
   | { do: 'stop'; why: BrowserBrowseStop; unread: number[] }
 
+/** The window as a look at one page uses it, beside `enter` / `leave`. */
+export interface BrowserLookSurface {
+  /** The person is using the window, or typed something the look would lose; true as well when that cannot be told. */
+  inUse(): Promise<boolean>
+  /** The writes to the site itself the gate refused since `enter`: a page that asks by a write does not draw by reading alone. */
+  writesRefused(): number
+  /** Since `enter`, the page was going to a registered sign-in page (refused, as for every AI): the login ran out. */
+  signInRefused(): boolean
+}
+
 /** The page's words as drawn (`BROWSER_POINT_SCRIPT`); outside text. */
 export interface BrowserPageWords {
   /** `row`: a table's row, its places the cells in order (an empty one is ''); else what is drawn side by side. */
@@ -501,10 +511,13 @@ export interface BrowserBrowseSurface {
   /**
    * `ai` mode with a gate that refuses every write; false when it could not (closed, a recording, not loaded). With `work`
    * (a write run, step ⑤b) every write the page makes is held and handed to `work.holdWrite` instead, and a read
-   * `work.neverRead` names is refused.
+   * `work.neverRead` names is refused. With `at` (a look at one page, browser-look.ts) the window goes to that address of
+   * the domain under the gate instead of loading the page it shows, and `leave` brings it back to that page.
    */
-  enter(stopped: () => boolean, work?: BrowserWorkHooks): Promise<boolean>
+  enter(stopped: () => boolean, work?: BrowserWorkHooks, at?: string): Promise<boolean>
   leave(): Promise<void>
+  /** What a look at one page asks of the window (browser-look.ts): only `look.ts` uses it. */
+  look?: BrowserLookSurface
   /** The page now (the main frame), or null when it cannot be read. */
   snapshot(): Promise<BrowserPageSnapshot | null>
   /** The page's words row by row, for reading a value off them (browser-point.ts); null when they cannot be read. Optional: a surface without it gives no values. */

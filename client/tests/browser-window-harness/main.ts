@@ -35,6 +35,9 @@ import { createFrameWriter } from '../../electron/features/browser/frame-writes'
 import { browserPromiseState } from '../../../shared/core/browser-run-promise'
 import type { HeldPageWrite, HeldPageWriteAnswer } from '../../shared/browser-frame-writes'
 import { wireBrowserWork } from '../../electron/features/browser/work'
+import { createBrowserLook } from '../../electron/features/browser/look'
+import type { LookQuestion } from '../../shared/browser-look'
+import { readPointed, type Pointed, type PointItem } from '../../shared/browser-point'
 import { createBrowserContext } from '../../electron/features/browser/context'
 import type { PreviewOperator } from '../../electron/features/browser/preview'
 import type { BrowserLinesAnswer } from '../../electron/features/browser/lines-api'
@@ -109,6 +112,11 @@ async function focusScenario(shell: ReturnType<typeof createBrowserWindowShell>,
     const win = shell.open({ partition, site, openedBy, onClosed: () => {} })
     await loaded(win)
     await wait(800)
+    // Whether a look would take it from the person: now, and with the window left as it is, four minutes on.
+    const inUse = await win.browse!.look!.inUse()
+    const clock = Date.now
+    Date.now = () => clock() + 4 * 60_000
+    const inUseLater = await win.browse!.look!.inUse().finally(() => { Date.now = clock })
     const own = BrowserWindow.fromWebContents(win.webContents)!
     const now = () => ({ visible: own.isVisible(), behind: own.isAlwaysOnTop(), appKeepsKeyboard: BrowserWindow.getFocusedWindow() === appWindow })
     const answer = now()
@@ -127,7 +135,7 @@ async function focusScenario(shell: ReturnType<typeof createBrowserWindowShell>,
     win.close()
     appWindow.focus()
     await wait(300)
-    return { ...answer, ...(asked ? { asked } : {}) }
+    return { ...answer, inUse, inUseLater, ...(asked ? { asked } : {}) }
   }
   const before = BrowserWindow.getFocusedWindow() === appWindow
   const ai = await shown('ai')
@@ -237,6 +245,7 @@ async function run() {
   result.runner = await runnerScenarios(win, site, sites, js, partition)
   result.recording = await recordingScenarios(win, shell, site, js)
   result.browse = await browseScenarios(win, sites)
+  result.look = await lookScenarios(win, site, sites)
   result.work = await workScenarios(win, sites)
   result.workPress = await workPressScenario(win, sites)
   result.attach = await attachScenario(win, sites, dir)
@@ -360,6 +369,80 @@ async function recordingScenarios(win: BrowserShellWindow, shell: ReturnType<typ
   await page.loadURL('https://op.test/')
   await wait(800)
   return out
+}
+
+/**
+ * A look at one page through the real window (electron/features/browser/look.ts): it goes to the asked address under the
+ * gate, the person's own page is back afterwards, and a page that draws by a write is told as one this way cannot see.
+ */
+async function lookScenarios(win: BrowserShellWindow, site: BrowserSiteSetting, sites: Sites) {
+  const page = win.webContents
+  win.updateSite({ ...site, signIns: [{ host: 'idp.test', pathPrefixes: ['/login/'] }] } as BrowserSiteSetting)
+  await wait(300)
+  await page.loadURL('https://op.test/browse-next')
+  const from = sites.hits.length
+  const shown: string[] = []
+  const look = createBrowserLook({
+    aiSwitch: () => true, userId: () => 'user-1', context: createBrowserContext({ userId: () => 'user-1', aiSwitch: () => true }), stopped: () => false,
+    window: () => win.browse, registered: () => true, busyWindows: new Set(), cliPath: () => '', parentEnv: () => ({}),
+    api: {
+      runStart: async () => ({ kind: 'ok', value: { runId: `bo_${'c'.repeat(32)}` } }), runContinue: async () => ({ kind: 'ok', value: {} }), runFinish: async () => ({ kind: 'ok', value: {} }),
+    },
+    operator: () => ({
+      model: 'm', resolve: async () => ({ ok: true, cli: { path: '', pathDirs: [] } }),
+      step: async job => { shown.push((job.material as { page: { outside: string } }).page.outside); return { ok: true, text: '{"answers":[{"item":1,"line":2,"words":"承認済み"},{"item":2,"line":3,"words":"2026/12/24"}]}' } },
+    }),
+  })
+  const ask = async (path: string) => {
+    const items: PointItem[] = [{ label: '状態', kind: 'choice', choices: [{ value: 'approved', words: ['承認済み'] }, { value: 'waiting', words: ['承認待ち'] }] }, { label: '承認日', kind: 'date' }]
+    const question: LookQuestion<Pointed[]> = {
+      path, target: 'R-1042', items,
+      read: (answer, shownPage) => { const value = readPointed(answer, items, shownPage); return value && { value, nothing: value.every(v => v.value.kind === 'unsure') } },
+    }
+    const outcome = await look({ companyId: 'company-1', host: 'op.test', question, signal: new AbortController().signal })
+    return { outcome, urlAfter: page.isDestroyed() ? '' : page.getURL() }
+  }
+  // The first look opens both pages as `openAfresh` does (without the site's service worker): on the way there and back.
+  const clear = page.session.clearStorageData.bind(page.session)
+  const openedAfresh: Array<{ from: string; cleared: unknown }> = []
+  page.session.clearStorageData = options => { openedAfresh.push({ from: page.getURL(), cleared: options }); return clear(options) }
+  const read = await ask('/approval/1042')
+  page.session.clearStorageData = clear
+  const out = { read, openedAfresh, missing: await ask('/approval/9'), byWrite: await ask('/approval/by-write'), lapsed: await ask('/approval/lapsed'), hung: await ask('/browse-hang'),
+    redirect: await ask('/approval/sso-redirect'), script: await ask('/approval/sso-script'), choices: await ask('/approval/choices'), framed: await ask('/approval/framed') }
+  const choicesShown = shown.at(-1)
+  await ask('/approval/rows')
+  const rowsShown = shown.at(-1)
+  const crumb = await ask('/approval/crumb')
+  const toggle = await ask('/approval/toggle')
+  // The person typed on a page (real keys), then went elsewhere: only what would be lost keeps the look away.
+  await page.loadURL('https://op.test/approval/typed')
+  // Pressing on the page and a key that writes nothing, a field the page itself filled: nothing of the person's.
+  page.sendInputEvent({ type: 'mouseDown', x: 300, y: 250, button: 'left', clickCount: 1 })
+  page.sendInputEvent({ type: 'mouseUp', x: 300, y: 250, button: 'left', clickCount: 1 })
+  for (const type of ['keyDown', 'keyUp'] as const) page.sendInputEvent({ type, keyCode: 'Shift', modifiers: ['shift'] })
+  await wait(300)
+  const idle = await ask('/approval/1042')
+  // A busy machine may lose a key of a window without the keyboard: pressed again until the field has it.
+  for (let i = 0; i < 10 && await page.executeJavaScript(`document.getElementById('memo').value`) === ''; i++) {
+    BrowserWindow.fromWebContents(page)?.showInactive()
+    await page.executeJavaScript(`document.getElementById('memo').focus()`)
+    for (const type of ['keyDown', 'char', 'keyUp'] as const) page.sendInputEvent({ type, keyCode: 'a' })
+    await wait(500)
+  }
+  const typed = { ...await ask('/approval/1042'), kept: await page.executeJavaScript(`document.getElementById('memo')?.value`) as unknown }
+  await page.executeJavaScript(`document.getElementById('memo').value = ''`)
+  // A draft put in without a key, its section closed since; then the page takes that section away.
+  await page.executeJavaScript(`document.getElementById('closed').style.display = 'block'; document.getElementById('draft').focus()`)
+  await page.insertText('draft')
+  await wait(300)
+  await page.executeJavaScript(`document.getElementById('closed').style.display = 'none'`)
+  const closedDraft = await ask('/approval/1042')
+  await page.executeJavaScript(`document.getElementById('closed').remove()`)
+  const cleared = await ask('/approval/1042')
+  win.updateSite(site)
+  await wait(300)
+  return { ...out, choicesShown, rowsShown, crumb, toggle, idle, typed, closedDraft, cleared, idpHits: sites.hits.slice(from).filter(h => h.host === 'idp.test').length, writes: sites.hits.slice(from).filter(h => h.method !== 'GET' && h.method !== 'HEAD').length }
 }
 
 /**

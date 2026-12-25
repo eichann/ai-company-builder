@@ -19,12 +19,15 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
 import { BROWSER_OPERATOR_TOOLSETS } from '../shared/browser-operator-toolset-choice'
+import { pointPage, readPointed } from '../shared/browser-point'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
 
 /** `behind`: below every app's windows (a Mac's level under the ordinary ones). */
 interface Shown { visible: boolean; behind: boolean; appKeepsKeyboard: boolean }
+/** Whether a look would take the window from the person: now, and four minutes on. */
+interface InUse { inUse: boolean; inUseLater: boolean }
 
 interface Hit { host: string; method: string; path: string; body: string }
 interface Result {
@@ -61,6 +64,8 @@ interface Result {
   signIns: Record<string, unknown>
   recording: Record<string, unknown>
   browse: Record<string, unknown>
+  look: Record<'read' | 'missing' | 'byWrite' | 'lapsed' | 'hung' | 'redirect' | 'script' | 'choices' | 'framed' | 'crumb' | 'toggle' | 'idle' | 'cleared' | 'closedDraft', { outcome: Record<string, unknown>; urlAfter: string }>
+    & { typed: { outcome: Record<string, unknown>; urlAfter: string; kept: unknown }; choicesShown: string; rowsShown: string; idpHits: number; writes: number; openedAfresh: Array<{ from: string; cleared: unknown }> }
   work: Record<string, unknown>
   workPress: Record<string, unknown>
   attach: Record<string, unknown>
@@ -71,7 +76,7 @@ interface Result {
   whenLoadedCut: boolean
   whenLoaded: boolean
   whenLoadedUrl: string
-  focus: { appFocusedFirst: boolean; ai: Shown & { asked: { during: Shown & { page: string }; pressed: Shown } }; person: Shown }
+  focus: { appFocusedFirst: boolean; ai: Shown & InUse & { asked: { during: Shown & { page: string }; pressed: Shown } }; person: Shown & InUse }
 }
 
 function freePort(): Promise<number> {
@@ -159,10 +164,10 @@ test('a window the AI opened never takes the keyboard or the front, also when it
   const behind = process.platform === 'darwin'
   assert.equal(result.focus.appFocusedFirst, true, JSON.stringify(result.focus))
   const { asked, ...opened } = result.focus.ai
-  assert.deepEqual(opened, { visible: true, behind, appKeepsKeyboard: true })
+  assert.deepEqual(opened, { visible: true, behind, appKeepsKeyboard: true, inUse: false, inUseLater: false })
   assert.deepEqual(asked.during, { page: 'dismissed', visible: false, behind, appKeepsKeyboard: true }, 'no box of the page brings the window up')
   assert.deepEqual(asked.pressed, { visible: true, behind: false, appKeepsKeyboard: false }, '「開いてログインする」 on the window that is there')
-  assert.deepEqual(result.focus.person, { visible: true, behind: false, appKeepsKeyboard: false })
+  assert.deepEqual(result.focus.person, { visible: true, behind: false, appKeepsKeyboard: false, inUse: true, inUseLater: false })
 })
 
 test('the login lives in memory only: no session folder on disk', { skip }, () => {
@@ -824,4 +829,47 @@ test('a sign-in page (「ログインの時に移る先」): the person moves th
   assert.equal(JSON.stringify(s.recorded).includes('secret-pw-9999'), false)
   assert.equal(s.onIdpBeforeRemoval, 'https://idp.test/login/removed')
   assert.equal(s.afterRemoval, 'https://op.test/', 'a sign-in page the admin removed: the window goes back to the site')
+})
+
+test('a look at one page: the asked address by reads only, the person\'s page back afterwards', { skip }, () => {
+  const r = result.look
+  assert.deepEqual(r.read.outcome, { kind: 'read', value: [{ value: { kind: 'choice', value: 'approved' }, line: '状態 | 承認済み' }, { value: { kind: 'date', value: '2026-12-24' }, line: '承認日 | 2026/12/24 10:12' }] })
+  assert.deepEqual(r.openedAfresh, ['https://op.test/browse-next', 'https://op.test/approval/1042'].map(from => ({ from, cleared: { storages: ['serviceworkers'] } })), 'opened afresh there and back, as for any use of the window')
+  assert.deepEqual(r.missing.outcome, { kind: 'not-read', why: 'not-found' })
+  // A page that asks its site by a write: the write never left, and the answer says this way cannot see it.
+  assert.deepEqual(r.byWrite.outcome, { kind: 'not-read', why: 'cannot-see' })
+  assert.deepEqual(r.lapsed.outcome, { kind: 'not-read', why: 'need-login' })
+  assert.deepEqual(r.hung.outcome, { kind: 'not-read', why: 'cannot-see' })
+  assert.equal(r.writes, 0)
+  for (const one of [r.read, r.missing, r.byWrite, r.lapsed, r.hung, r.redirect, r.script, r.choices, r.framed]) assert.equal(one.urlAfter, 'https://op.test/browse-next')
+})
+
+test('a look: a login that ran out at the company account (a redirect, the page\'s script) is need-login, and that screen is still never reached', { skip }, () => {
+  const r = result.look
+  assert.deepEqual(r.redirect.outcome, { kind: 'not-read', why: 'need-login' })
+  assert.deepEqual(r.script.outcome, { kind: 'not-read', why: 'need-login' })
+  assert.equal(r.idpHits, 0)
+})
+
+test('a look is given what is chosen, never what could be; the words of one place whole; the number in a frame is not "not found"', { skip }, () => {
+  const r = result.look
+  assert.deepEqual(r.choicesShown.split('\n'), ['1: 申請番号 R-1042', '2: 状態 | 差し戻し', '3: 差し戻し', '4: 承認済み(取り消し)'])
+  assert.deepEqual(r.framed.outcome, { kind: 'not-read', why: 'cannot-see' })
+})
+
+test('a look takes a row drawn side by side as one, a link never as the state; a number only in a breadcrumb or a button is not "not found"', { skip }, () => {
+  const r = result.look
+  assert.deepEqual(r.rowsShown.split('\n'), ['1: 申請番号 ‹R-1042›', '2: 承認 | 未', '3: 承認 | 0/2', '4: 承認済み | 取り消し', '5: 承認済み | (取り消し)', '6: 未完了 | 承認済み', '7: ‹承認済み›', '8: 状態 | ●承認済み'])
+  const state = { label: '状態', kind: 'choice' as const, choices: [{ value: 'approved', words: ['承認済み', '承認'] }] }
+  const says = (line: string) => readPointed('{"answers":[{"item":1,"line":1,"words":"承認"}]}', [state], pointPage({ lines: [{ row: false, places: line.split(' | ') }], truncated: false }))![0].value.kind
+  assert.deepEqual(r.rowsShown.split('\n').map(line => line.slice(3)).filter(line => says(line) !== 'unsure'), ['状態 | ●承認済み'])
+  for (const one of [r.crumb, r.toggle]) assert.deepEqual(one.outcome, { kind: 'not-read', why: 'cannot-see' })
+})
+
+test('a look never takes the window from a person using it or loses what they typed', { skip }, () => {
+  const r = result.look
+  assert.deepEqual(r.typed, { outcome: { kind: 'not-read', why: 'busy' }, urlAfter: 'https://op.test/approval/typed', kept: 'a' })
+  assert.deepEqual(r.closedDraft.outcome, { kind: 'not-read', why: 'busy' }, 'pasted by the mouse, then out of sight')
+  assert.equal(r.cleared.outcome.kind, 'read', 'emptied again, or gone from the page: nothing to lose')
+  assert.equal(r.idle.outcome.kind, 'read', 'a press on the page, a Shift key and what the page filled in itself are not the person\'s words')
 })

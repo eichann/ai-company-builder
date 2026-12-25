@@ -47,7 +47,7 @@ import {
 } from '../shared/browser-recorder'
 import {
   browserStoppedWord, type BrowserStoppedWord,
-  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFileField, readBrowserFieldHeadings, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserScrolled, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
+  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFileField, browsePathProblem, readBrowserFieldHeadings, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserScrolled, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
   type BrowserActDialog, type BrowserActResult, type BrowserAim, type BrowserAimRefusal, type BrowserBrowseAction, type BrowserBrowseSurface,
   type BrowserKey,
 } from '../shared/browser-browse'
@@ -61,6 +61,7 @@ import { BROWSER_POINT_SCRIPT, readBrowserPageWords } from '../shared/browser-po
 import { workWindowSend, type BrowserWorkHooks, type HeldBody, type HeldPageWriteAnswer } from '../shared/browser-frame-writes'
 import { builtBodySendable, heldPartsOf, type HeldPart } from '../shared/browser-attach'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
+import { BROWSER_LOOK_LIMITS, BROWSER_UNSAVED_SCRIPT } from '../shared/browser-look'
 import { appLog } from './app-log'
 import { isStandIn } from './features/browser/attach-files'
 import type { BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
@@ -233,6 +234,8 @@ interface SessionState extends BrowserWindowState {
   blocked: ReturnType<typeof createBlockedCollector>
   /** The open window's `spec.onBlocked`, told at each flush (null: no window, or it asked for none). */
   onBlocked: ((found: BrowserBlockedLoad[]) => void) | null
+  /** The main page was refused a registered sign-in page while the AI had the window (reset at `enter`). */
+  signInRefused: boolean
   /** Told each refusal while the operator has the window (null: it has not), to tell it what the app stopped. */
   onRefused: ((reason: string, resourceType?: string) => void) | null
 }
@@ -345,6 +348,10 @@ export function createBrowserWindowShell(options: {
       try { state.onBlocked?.(found) } catch { /* the controller's report never breaks the window */ }
     }
   }
+  /** The AI's window was turned back from a registered sign-in page (still refused): remembered for a look's `need-login`. */
+  const noteSignInRefused = (state: SessionState, url: string) => {
+    if (state.mode === 'ai' && onSignInHost(state.signIns, url)) state.signInRefused = true
+  }
   const refuse = (state: SessionState, host: string, reason: string, resourceType?: string) => {
     state.tally.add(host, reason)
     state.onRefused?.(reason, resourceType)
@@ -370,7 +377,7 @@ export function createBrowserWindowShell(options: {
     if (state) return { ses, state }
     const created: SessionState = {
       site: null, mode: 'human', aiGateReady: false, helpers: [], signIns: [], contentsId: null, tally: createRefusalTally(), flushTimer: null,
-      blocked: createBlockedCollector(), onBlocked: null, onRefused: null,
+      blocked: createBlockedCollector(), onBlocked: null, signInRefused: false, onRefused: null,
     }
     states.set(partition, created)
     state = created
@@ -386,6 +393,7 @@ export function createBrowserWindowShell(options: {
       }
       const decision = decideWindowRequest(created, request)
       if (!decision.allow) {
+        if (request.fromWindow && request.resourceType === 'mainFrame') noteSignInRefused(created, details.url)
         // Collected only: the request is refused all the same (nothing is ever allowed from here).
         const found = blockedLoadOf(decision, request)
         if (found) created.blocked.add(found)
@@ -471,6 +479,7 @@ export function createBrowserWindowShell(options: {
     contents.on('will-frame-navigate', event => {
       if (allowed(event.url, event.isMainFrame)) return
       event.preventDefault()
+      if (event.isMainFrame) noteSignInRefused(state, event.url)
       refuse(state, hostForLog(event.url), event.isMainFrame ? 'navigation' : 'frame-navigation')
       // Refused while the person logs in on a sign-in page: they are told, rather than left on a page that does nothing.
       if (event.isMainFrame && state.mode === 'human' && onSignInHost(state.signIns, contents.getURL())) signIn.refused(BROWSER_WORDS.signInOff)
@@ -478,6 +487,7 @@ export function createBrowserWindowShell(options: {
     contents.on('will-redirect', event => {
       if (allowed(event.url, event.isMainFrame)) return
       event.preventDefault()
+      if (event.isMainFrame) noteSignInRefused(state, event.url)
       refuse(state, hostForLog(event.url), 'redirect')
       if (event.isMainFrame) signIn.refusedTarget = event.url
       // The site (or a sign-in page) sent the window elsewhere — often a login screen not written yet: said, not a blank page.
@@ -1148,6 +1158,14 @@ export function createBrowserWindowShell(options: {
       // decider that refuses every write, dialogs dismissed; the page read and acted on from an isolated world (its script
       // cannot see or replace what is used), presses and typing as real input through the gate's DevTools connection.
       let browsing = false
+      /** The person at the window in their own mode, for a look: when they last did something, and whether on the document shown now. */
+      const person = { at: Date.now(), touched: false }
+      contents.on('input-event', () => { if (state.mode === 'human') { person.at = Date.now(); person.touched = true } })
+      contents.on('before-input-event', () => { if (state.mode === 'human') { person.at = Date.now(); person.touched = true } })
+      win.on('focus', () => { person.at = Date.now() })
+      const askUnsaved = (): Promise<unknown> => contents.executeJavaScriptInIsolatedWorld(BROWSER_BROWSE_WORLD, [{ code: BROWSER_UNSAVED_SCRIPT }]).catch(() => null)
+      contents.on('did-navigate', () => { person.touched = false; void askUnsaved() })
+      contents.on('did-frame-finish-load', () => { void askUnsaved() })
       const browseReady = () => browsing && !closed() && !contents.isDestroyed() && state.mode === 'ai' && state.aiGateReady
       const inWorld = async (code: string): Promise<unknown> => {
         if (!browseReady()) return null
@@ -1307,6 +1325,10 @@ export function createBrowserWindowShell(options: {
       }
       /** The page's writes so far in this run (held or refused by the gate). */
       let pageWrites = 0
+      /** Of those, the ones to the site itself the gate refused since `enter` (`writesRefused`). */
+      let refusedWrites = 0
+      /** The address the window goes back to after a look at another page (`enter`'s `at`); null: none. */
+      let returnTo: string | null = null
       /** Whether the operator did anything in this run (then the page is loaded afresh before the member gets it back). */
       let actedOnPage = false
       /** Why the page did not open, only when it is known: the site asked for a login, or sent the window to an address not registered. */
@@ -1343,17 +1365,20 @@ export function createBrowserWindowShell(options: {
         return outcome
       }
       const browse: BrowserBrowseSurface = {
-        async enter(stopped, work) {
+        async enter(stopped, work, at) {
           if (closed() || pageDebugger.record.active()) return false
+          if (at !== undefined && browsePathProblem(at) !== null) return false
           if (!(await offSignIn())) return false
           confirmed = work?.confirmed ?? null
           pressMayOk = false
           okUnsent = null
+          refusedWrites = 0
+          state.signInRefused = false
           stoppedNow.clear()
           otherDataTold = false
           state.onRefused = tellStopped
           await setMode('ai', {
-            decide: () => false, stopped, dismissDialogs: true,
+            decide: () => { refusedWrites++; return false }, stopped, dismissDialogs: true,
             onDialog: (kind, message) => answerDialog(kind, message, stopped),
             readAfterOk,
             onPageWrite: () => { pageWrites++ },
@@ -1372,20 +1397,23 @@ export function createBrowserWindowShell(options: {
           // through it. A GET of the address it shows (else the site's start page); a load that does not end refuses the run.
           const host = state.site.host
           const shown = contents.getURL()
-          const url = sameDomainPath(shown, host) !== null ? shown : `https://${host}/`
+          const own = sameDomainPath(shown, host) !== null ? shown : `https://${host}/`
           const kept = contents.navigationHistory.getActiveIndex()
-          const opened = await openAfresh(url)
-          if (opened === 'emptied') {
+          const opened = await openAfresh(at === undefined ? own : `https://${host}${at}`)
+          // The asked page (`at`) did not open: the person's own comes back now. A sign-in screen the site moved to stays for them.
+          const back = at !== undefined && opened === 'kept' && !closed() && !signingIn() ? await openAfresh(own) : opened
+          if (back === 'emptied') {
             // The AI does not start; the person gets the address back as they would open it (a login can go on there). The
             // earlier page is gone and nothing was done in this one, so `human` mode comes first: the site may ask them to sign in.
             // Again from an empty page (the second try may have got halfway).
             if (!closed() && contents.getURL() !== EMPTY_PAGE) await loadDocument(EMPTY_PAGE, AbortSignal.timeout(BROWSER_BROWSE_LIMITS.settleMs))
             browsing = false
             await setMode('human')
-            if (closed() || !(await openForPerson(url, kept))) closeInstead()
+            if (closed() || !(await openForPerson(own, kept))) closeInstead()
             return false
           }
           browsing = opened === 'fresh' && browseReady()
+          if (at !== undefined && browsing) returnTo = own
           return browsing
         },
         async leave() {
@@ -1399,19 +1427,37 @@ export function createBrowserWindowShell(options: {
           // The page cannot refuse to go (a beforeunload is let go: `will-prevent-unload` and the dialog handler). When the
           // fresh load cannot be made under the gate — the gate gone, the load refused or not ending — the window is closed
           // instead of handed back with that document (its login stays: the next run opens it again, agent-browser.md "The window a run needs"; review M, L1).
-          if (actedOnPage) {
+          if (actedOnPage || returnTo !== null) {
             let opened: 'fresh' | 'kept' | 'emptied' = 'kept'
             signIn.refusedTarget = null
             if (browseReady() && state.site) {
               const host = state.site.host
               const now = contents.getURL()
-              opened = await openAfresh(sameDomainPath(now, host) !== null ? now : `https://${host}/`)
+              opened = await openAfresh(returnTo ?? (sameDomainPath(now, host) !== null ? now : `https://${host}/`))
             }
             if (opened !== 'fresh' || !browseReady()) { closeInstead(); return }
           }
           actedOnPage = false
+          returnTo = null
           browsing = false
           if (state.contentsId === contentsId) await setMode('human')
+        },
+        look: {
+          async inUse() {
+            // In front of the person, unless they left it there and went away.
+            const atIt = () => closed() || (win.isFocused() && Math.abs(Date.now() - person.at) < BROWSER_LOOK_LIMITS.awayMs)
+            if (atIt()) return true
+            if (!person.touched) return false
+            let timer: ReturnType<typeof setTimeout> | undefined
+            const unsaved = await Promise.race([
+              askUnsaved(),
+              new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 3_000) }),
+            ]).finally(() => clearTimeout(timer))
+            // Anything but a plain "no" (no answer, a page that cannot be asked) counts as in use.
+            return unsaved !== false || atIt()
+          },
+          writesRefused: () => refusedWrites,
+          signInRefused: () => state.signInRefused,
         },
         // The page's words row by row, read as the snapshot is (the isolated world): nothing of the page is changed or allowed by it.
         words: async () => readBrowserPageWords(await inWorld(BROWSER_POINT_SCRIPT)),

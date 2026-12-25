@@ -38,6 +38,30 @@ const BROWSE_PAGE = `<!doctype html><meta charset="utf-8"><title>events</title>
 <a id="next" href="/browse-next">次のページ</a>
 <script>document.addEventListener('click', e => { (window.__clicks = window.__clicks || []).push(e.target.id || e.target.tagName) }, true)</script>`
 
+const APPROVAL_PAGES: Record<string, string> = {
+  '/approval/1042': '<!doctype html><meta charset="utf-8"><table><tr><td>申請番号</td><td>R-1042</td></tr><tr><td>状態</td><td>承認済み</td></tr><tr><td>承認日</td><td>2026/12/24 10:12</td></tr></table>',
+  '/approval/by-write': `<!doctype html><meta charset="utf-8"><p id="p">読み込み中</p>
+<script>fetch('/approval/data', { method: 'POST', body: '{}' }).then(() => { document.getElementById('p').textContent = 'R-1042 承認済み' }, () => {})</script>`,
+  '/approval/sso-script': `<!doctype html><meta charset="utf-8"><p>移動しています</p><script>location.replace('https://idp.test/login/start?look=1')</script>`,
+  // What can be chosen beside what is: a select, radios with and without labels, a button; the words of one place in pieces.
+  '/approval/choices': `<!doctype html><meta charset="utf-8"><p>申請番号 R‐1042</p>
+<table><tr><td>状態</td><td><select><option>承認待ち</option><option>承認済み</option><option selected>差し戻し</option></select></td></tr></table>
+<p><label><input type="radio" name="r"> 承認済み</label><label><input type="radio" name="r" checked> 差し戻し</label></p>
+<p><input type="radio" name="q"> 承認済み <input type="radio" name="q"> 差し戻し</p>
+<button>承認済み</button><p><b>承認済み</b><i>（取り消し）</i></p><p hidden>承認済み</p>`,
+  // One row in pieces: a table, a flex row, two floats; a state in a link; the marks around one.
+  '/approval/rows': `<!doctype html><meta charset="utf-8"><p>申請番号 <a href="/approval/1042">R-1042</a></p>
+<table><tr><td>承認</td><td>未</td></tr><tr><td>承認</td><td>0/2</td></tr><tr><td>承認済み</td><td>取り消し</td></tr></table>
+<div style="display:flex"><div>承認済み</div><div>（取り消し）</div></div>
+<div><div style="float:left">未完了</div><div style="float:left">承認済み</div></div><p style="clear:both"><a href="/approval/1042">承認済み</a></p>
+<div style="display:flex"><div>状態</div><div>●承認済み</div></div>`,
+  '/approval/crumb': '<!doctype html><meta charset="utf-8"><nav><a href="/">申請</a> R-1042</nav><p>読めない形です</p>',
+  '/approval/toggle': '<!doctype html><meta charset="utf-8"><h2><button>R-1042</button></h2><p>読めない形です</p>',
+  '/approval/framed': '<!doctype html><meta charset="utf-8"><h1>申請</h1><iframe src="/approval/1042" width="600" height="300"></iframe>',
+  '/approval/typed': '<!doctype html><meta charset="utf-8"><input id="memo" autofocus><div id="closed" style="display:none"><textarea id="draft"></textarea></div><input id="given"><script>document.getElementById("given").value = "2026"</script>',
+  '/approval/lapsed': '<!doctype html><meta charset="utf-8"><form><input name="id"><input type="password" name="pw"></form>',
+}
+
 /** Values as pages draw them: a table's row, two pieces side by side, a chosen and an unchosen option, a typed field, a hidden row and a button. */
 const ROWS_PAGE = `<!doctype html><meta charset="utf-8"><title>rows</title>
 <table><tr><th>合計</th><td>1,200,000円</td></tr></table>
@@ -570,6 +594,13 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
       if (host === 'op.test' && url === '/browse-tree') {
         res.setHeader('content-type', 'text/html; charset=utf-8')
         res.end(TREE_PAGE)
+        return
+      }
+      // A fictional approval site for a look at one page: drawn by GET, drawn by a write, gone, and a login that ran out.
+      if (host === 'op.test' && url.startsWith('/approval/')) {
+        if (url === '/approval/sso-redirect') { res.writeHead(302, { location: 'https://idp.test/login/start?look=1' }); res.end(); return }
+        res.setHeader('content-type', 'text/html; charset=utf-8')
+        res.end(APPROVAL_PAGES[url] ?? '<!doctype html><meta charset="utf-8"><p>申請が見つかりません</p>')
         return
       }
       if (host === 'op.test' && (url === '/browse' || url === '/browse-next')) {
