@@ -116,7 +116,7 @@ const textOf = (d: OutboundMailView) => `${d.subject}\n${d.body ?? ''}`
  * ［くわしく］. `whomRef`: the element that lists whom it goes to, for the press (`MailSendButton`). `body`: drawn in the body's place instead (the reply box's editable text). `fills`: the places its AI left
  * open, filled in where they stand. Once it is over the body is behind ［くわしく］ too (`MailMore`).
  */
-function MailContent({ draft, body, fills, onFill, busy, whomRef }: { whomRef: (el: HTMLElement | null) => void; draft: OutboundMailView; body?: ReactNode; fills: Fills; onFill?: (f: Fills) => void; busy: boolean }) {
+function MailContent({ row, draft, body, fills, onFill, busy, whomRef }: { row: boolean; whomRef: (el: HTMLElement | null) => void; draft: OutboundMailView; body?: ReactNode; fills: Fills; onFill?: (f: Fills) => void; busy: boolean }) {
   const slack = draft.channel === 'slack'
   const mine = draft.byMe !== false
   const where = sendNamesWhomShown(draft) ? (mine ? MAIL_WORDS.chatWhere : MAIL_WORDS.chatWhereOthers) : mine ? MAIL_WORDS.slackWhere : MAIL_WORDS.slackWhereOthers
@@ -129,7 +129,7 @@ function MailContent({ draft, body, fills, onFill, busy, whomRef }: { whomRef: (
   ]
   return (
     <>
-      {!slack && <KeyValues values={[{ label: '件名', value: <span className={draft.subject.length > SUBJECT_LARGE ? 'text-title' : ''}><UnfilledText text={draft.subject} values={fills.subject} disabled={busy} onFill={onFill && (v => onFill({ ...fills, subject: v }))} /></span> }]} />}
+      {!slack && !row && <KeyValues values={[{ label: '件名', value: <span className={draft.subject.length > SUBJECT_LARGE ? 'text-title' : ''}><UnfilledText text={draft.subject} values={fills.subject} disabled={busy} onFill={onFill && (v => onFill({ ...fills, subject: v }))} /></span> }]} />}
       <div ref={whomRef}><Facts values={values} /></div>
       {body ?? (draft.body === null
         ? <p className="mt-2 text-small text-text-muted">{bodyGoneText(draft, draft.state)}</p>
@@ -248,7 +248,7 @@ export interface ReplyBoxHandle { send(intent: { draftId: string; hash: string; 
  * repeating the same content was dropped 2026-12-23: it added a press, not a check. The reply box, whose text is typed in
  * the card, keeps its confirm step for what it warns of: `replyNeedsConfirm`.)
  */
-export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mailOutbound(), onDone, onResolved, replyBox = false, handle, justRead = false, inSet = false, onFileRead }: {
+export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mailOutbound(), onDone, onResolved, replyBox = false, handle, justRead = false, inSet = false, row = false, onFileRead }: {
   /** Whether this file's pages are shown here, or cannot be (`MailAttachmentPages`): a set waits for each before its one press. */
   onFileRead?: (sha256: string, ready: boolean) => void
   /** 「届いていた / 届いていなかった」 recorded here: where the card stands in a set, the set reads itself again. */
@@ -259,6 +259,8 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
    * no change, nothing taken off — so what is pressed is what is drawn. The caller keys it by the draft's id, version and hash.
    */
   inSet?: boolean
+  /** Under a row that says whom it goes to, its subject and its state (the set's card): neither is said again, nor what could not be confirmed (it stands beside that card's press), and there is no frame. */
+  row?: boolean
   /** `card.draft` was read from the server for this drawing: not read again as the card opens. */
   justRead?: boolean
   /** The reply box pressed from outside (`ReplyBoxHandle`); only with `replyBox`. */
@@ -747,7 +749,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           : [null, null, null]
 
   return (
-    <InfoCard cardRef={rootRef} label={slack ? slackName : `メール：${draft.subject}`} data={{ 'data-state': draft.state }} state={state} title={step === 'confirm' ? MAIL_WORDS.confirmTitle : heading}
+    <InfoCard part={row} cardRef={rootRef} label={slack ? slackName : `メール：${draft.subject}`} data={{ 'data-state': draft.state }} state={state} title={step === 'confirm' ? MAIL_WORDS.confirmTitle : heading}
       where={draft.lastChangedBy === 'ai' ? MAIL_WORDS.byAi : undefined}
       alerts={draft.state === 'unknown' && !notice ? [belowTitle(unknownText(draft, draft.byMe !== false), heading)] : []}
       primary={primary} note={note}
@@ -781,7 +783,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
         </div>
       ) : (
         <>
-          <MailContent whomRef={whomRef} draft={draft} fills={fills} onFill={canFill ? setFills : undefined} busy={busy} body={boxShown
+          <MailContent row={row} whomRef={whomRef} draft={draft} fills={fills} onFill={canFill ? setFills : undefined} busy={busy} body={boxShown
             ? <label className="mt-3 block text-small text-text-muted">{MAIL_WORDS.replyBoxLabel}
               <textarea aria-label={MAIL_WORDS.replyBoxName} value={body} disabled={busy} onChange={e => write(e.target.value)} rows={8} className={`${FIELD} font-sans`} />
             </label>
@@ -790,7 +792,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           <AttachmentList files={files} unsent={draft.state === 'draft'} busy={busy} onOpen={f => void openFile(f)} onRemove={!inSet && draft.state === 'draft' && step === 'view' ? f => void removeFile(f) : null} pagesOf={pagesOf} />
         </>
       )}
-      {draft.basis && (draft.state === 'draft' || draft.state === 'unknown') && <BasisOnCard basis={draft.basis} said={unconfirmed.length > 0} />}
+      {draft.basis && (draft.state === 'draft' || draft.state === 'unknown') && <BasisOnCard basis={draft.basis} said={unconfirmed.length > 0 || row} />}
 
       {atSend && offer && <fieldset className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-body text-text">
         <label className="flex items-center gap-1.5">

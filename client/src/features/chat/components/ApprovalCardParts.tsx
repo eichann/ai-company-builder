@@ -30,8 +30,7 @@ export function ChangeSection({ view, unfolded = false }: { view: ApprovalView; 
   const steady = view.glance?.steady ?? []
   return (
     <section aria-label="何がどう変わるか">
-      {alerts.length > 0 && <div role="note" className={`mt-2 space-y-1 rounded-control border px-2 py-1.5 text-small text-text ${STATE_BOX.warn}`}>{alerts.map(a => <p key={a}>{a}</p>)}</div>}
-      {unfolded && view.recordTitle && <p className="mt-2 text-body text-text">{view.recordTitle}</p>}
+      {alerts.length > 0 && <div role="note" className="mt-3 space-y-1 rounded-control bg-warning-bg px-3 py-2 text-body font-medium text-warning-text">{alerts.map(a => <p key={a}>{a}</p>)}</div>}
       {main && <KeyValues values={[changeFact(main, true)]} />}
       {others.length > 0 && <Facts label="変える項目" values={others.map(c => changeFact(c))} />}
       {steady.length > 0 && <Facts label="変わらない項目" values={steady.map(x => ({ label: x.label, value: <>{x.shown}<span className="text-text-muted">（変わりません）</span></> }))} />}
@@ -78,7 +77,7 @@ function Fold({ summary, empty, open, children }: { summary: ReactNode; empty?: 
     <details className="group" open={open}>
       <summary className="flex cursor-pointer list-none items-center gap-1 rounded-small py-1 text-small text-text-muted hover:text-text [&::-webkit-details-marker]:hidden">
         <CaretRight size={12} aria-hidden className="flex-shrink-0 transition-transform group-open:rotate-90" />
-        <span className="min-w-0 truncate">{summary}</span>
+        <span className="min-w-0 break-words">{summary}</span>
       </summary>
       <div className="mb-1 ml-4 text-small text-text">{children}</div>
     </details>
@@ -89,14 +88,14 @@ function Fold({ summary, empty, open, children }: { summary: ReactNode; empty?: 
 export function BasisFolds({ view, names, openShort = false }: {
   view: ApprovalView
   names: Record<string, string>
-  /** Beside a press that sends: what the change rests on stands open when it is a few lines. */
+  /** Beside a press that sends: what the change rests on is in sight — its line, or opened when the line cuts a short quote. That there is no precedent changes no press: it is told inside. */
   openShort?: boolean
 }) {
   const basis = basisSummary(view)
   const requests = view.similarRequests ?? []
   return (
     <div>
-      {basis ? <Fold summary={basis} open={openShort && (view.basis.quote?.length ?? 0) <= 160 && view.materials.length <= 3}>
+      {basis ? <Fold summary={basis} open={openShort && view.basis.quote !== null && quotePeek(view.basis.quote) !== view.basis.quote && view.basis.quote.length <= 160 && view.materials.length <= 3}>
         {view.basis.quote && <>
           <p className="text-caption text-text-muted">{view.basis.meetingTitle ? `会議「${view.basis.meetingTitle}」の議事録から` : '議事録から'}</p>
           <blockquote className="mt-0.5 whitespace-pre-wrap border-l-2 border-border-control pl-2">{view.basis.quote}</blockquote>
@@ -104,6 +103,7 @@ export function BasisFolds({ view, names, openShort = false }: {
         {view.materials.length > 0 && <ul aria-label="材料" className="mt-1 space-y-0.5 text-text-muted">
           {view.materials.map(m => <li key={m.recordId}>{m.kind === 'meeting' ? '会議' : '記録'}「{m.title}」{m.version !== null ? `（お願いしたときの版 ${m.version}）` : ''}</li>)}
         </ul>}
+        {openShort && view.precedents.total === 0 && <p className="mt-1 text-text-muted">前例：なし</p>}
       </Fold> : !view.contentHidden && <Fold summary="根拠：なし" empty />}
       {view.precedents.total > 0 ? <Fold summary={`前例（同じ部署・同じ欄の承認）：${view.precedents.total} 件`}>
         {view.precedents.items.length === 0 ? <p className="text-text-muted">見られる前例はありません</p> : <ul aria-label="前例" className="space-y-1">
@@ -115,7 +115,7 @@ export function BasisFolds({ view, names, openShort = false }: {
             {p.nowShown && p.nowShown.length > 0 && <span className="block text-text-subtle">（その後：{p.nowShown.map(n => `${n.label} ${n.shown}`).join('、')}）</span>}
           </li>)}
         </ul>}
-      </Fold> : <Fold summary="前例：なし" empty />}
+      </Fold> : !openShort && <Fold summary="前例：なし" empty />}
       {requests.length > 0 && <Fold summary={`似ているお願い（まだ承認待ちのもの）：${requests.length} 件`}>
         <ul aria-label="似ているお願い" className="space-y-0.5">{requests.map(x => <li key={x.approvalId}>
           <span className="font-strong">{x.title || '（名前なし）'}</span>
