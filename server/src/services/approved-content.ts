@@ -35,7 +35,8 @@ export type { ApprovedContent, ChatReplyToSend, MailToSend }
 /** The approved text of each proof made here (and the company it was made for). */
 const approvedTexts = new WeakMap<ApprovedContent, string>()
 type OpenedMail = Readonly<{ companyId: string; raw: string; threadId: string | null; upload: boolean }>
-type OpenedReply = Readonly<{ companyId: string; text: string } & ({ ref: Readonly<ChatThreadRef>; person?: undefined } | { person: string; ref?: undefined })>
+/** `from`: the one member it may leave as, where what it was made from names them. */
+type OpenedReply = Readonly<{ companyId: string; text: string; from?: string } & ({ ref: Readonly<ChatThreadRef>; person?: undefined } | { person: string; ref?: undefined })>
 const mails = new WeakMap<MailToSend, OpenedMail>()
 const chatReplies = new WeakMap<ChatReplyToSend, OpenedReply>()
 
@@ -183,13 +184,14 @@ export function reminderToSend(companyData: CompanyDataSource, companyId: string
   const person = content?.people.find(p => p.member === send.to)?.destination
   if (!text || !person) return null
   const message = Object.freeze({ version: 1 }) as ChatReplyToSend
-  chatReplies.set(message, Object.freeze({ companyId, person, text }))
+  chatReplies.set(message, Object.freeze({ companyId, from: kept.userId, person, text }))
   return message
 }
 
-/** For the chat adapter: the thread (or the first message's person) and the text — only for a value made here, into its own company; frozen. */
-export function openChatReplyToSend(reply: ChatReplyToSend, companyId: string): OpenedReply {
+/** For the chat adapter: the thread (or the first message's person) and the text — only for a value made here, into its own company and as the member it is of (`userId`: who it would leave as); frozen. */
+export function openChatReplyToSend(reply: ChatReplyToSend, companyId: string, userId: string): OpenedReply {
   const opened = chatReplies.get(reply)
   if (!opened || opened.companyId !== companyId) throw new Error('approved-content: not a reply made from approved content of this company')
+  if (opened.from !== undefined && opened.from !== userId) throw new Error('approved-content: a reply of another member')
   return opened
 }

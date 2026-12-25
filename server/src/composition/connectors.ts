@@ -139,8 +139,8 @@ export interface ConnectorsLaneDeps {
   publicUrl(): string
   /** The member's own 受信を読む (services/work-switches.ts): Slack's signals only while it is on. */
   readsIncoming(companyId: string, userId: string): boolean
-  /** Somebody (`from`, as the chat's own id) sent this member a direct message: only that, for 任せた催促 to stop by. */
-  wroteInChat(companyId: string, userId: string, from: string): void
+  /** Somebody (`from`, as the chat's own id) wrote in this one-to-one conversation: only that, for 任せた催促 to stop by. */
+  wroteInChat(companyId: string, conversation: string, from: string): void
   /** …and their own 来た連絡 too (「使う記録」, tasks.md): what Slack's signals ask. */
   takesIncoming(companyId: string, userId: string): boolean
   /** The company's own mail domains (the inbox's, lane B; called after construction only): 身内 by mail. */
@@ -192,7 +192,7 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
     vaultEnabled: () => brokerVault.status().enabled,
     readsIncoming: deps.takesIncoming,
     onSignal: signal => { for (const listen of signalListeners) listen(signal) },
-    onWrote: wrote => deps.wroteInChat(wrote.companyId, wrote.userId, wrote.senderSlackUserId),
+    onWrote: wrote => deps.wroteInChat(wrote.companyId, wrote.channelId, wrote.senderSlackUserId),
     names: slackNames,
   })
 

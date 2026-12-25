@@ -75,7 +75,7 @@ export function wireEntrustedReminders(deps: EntrustedRemindersWiringDeps) {
       },
       async send(companyId, from, message, options) {
         const r = await deps.chat.reply(companyId, from, message, options)
-        return r.ok ? { ok: true, ref: r.ts } : { ok: false, kind: r.kind, reason: r.reason }
+        return r.ok ? { ok: true, ref: r.channelId ?? null } : { ok: false, kind: r.kind, reason: r.reason }
       },
     },
     tell(companyId, userId, { key }) {

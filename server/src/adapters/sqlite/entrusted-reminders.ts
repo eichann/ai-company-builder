@@ -52,6 +52,11 @@ export function sqliteEntrustedReminderRepository(conn: Database.Database, compa
       return (conn.prepare(`SELECT ${COLUMNS} FROM entrusted_reminders WHERE company_id = ? AND user_id = ? AND ended_at IS NULL ORDER BY entrusted_at, id`)
         .all(companyId, userId) as RRow[]).map(toReminder)
     },
+    sentInto(conversation) {
+      return (conn.prepare(`SELECT ${COLUMNS} FROM entrusted_reminders r WHERE company_id = ? AND ended_at IS NULL
+            AND EXISTS (SELECT 1 FROM entrusted_reminder_sends t WHERE t.company_id = r.company_id AND t.reminder_id = r.id AND t.sent_ref = ?) ORDER BY id`)
+        .all(companyId, conversation) as RRow[]).map(toReminder)
+    },
     rounds(id) {
       return conn.prepare(`SELECT round, from_at AS "from", until_at AS "until", state, reason
           FROM entrusted_reminder_rounds WHERE company_id = ? AND reminder_id = ? ORDER BY round`).all(companyId, id) as ReminderRoundRow[]
