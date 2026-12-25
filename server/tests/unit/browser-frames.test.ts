@@ -147,6 +147,8 @@ function makeFrames(extra: Partial<Parameters<typeof createBrowserFrameService>[
     },
     siteGrants: { allows: (m, host, effect) => host === DOMAIN && (effect === 'read' ? level[m.userId] !== 'none' : level[m.userId] === 'write') },
     skills: {
+      // No write marked for a list here (that is browser-request-list.test.ts).
+      sendMarked: () => false,
       resolve: (m, s) => skills.resolve(m, s),
       readsSkill: (m, s) => skills.readsSkill(m, s),
       approvedFrames: async (m, s) => { const r = await skills.approvedFrames(m, s); betweenReadAndWrite?.(); return r },
@@ -675,7 +677,7 @@ describe('step ⑤b: what the app is answered, one lock with the operator runs',
       monotonic: { bootId: 'boot-1', monoMs: () => now - monoBase }, browserPolicy: () => policy, aiStops: () => ({ all: false, tools: [] }),
       devices: { check: (_m, key) => ({ ok: true, value: { deviceId: key === undefined ? null : `bd_${key}` } }) },
       siteGrants: { allows: () => true },
-      skills: { resolve: async () => { throw new Error('no skill here') }, readsSkill: () => { throw new Error('no skill here') }, approvedFrames: async () => { throw new Error('no skill here') }, stillApproved: () => false, runCardShown: () => {}, stepsSeal: async () => null },
+      skills: { resolve: async () => { throw new Error('no skill here') }, sendMarked: () => false, readsSkill: () => { throw new Error('no skill here') }, approvedFrames: async () => { throw new Error('no skill here') }, stillApproved: () => false, runCardShown: () => {}, stepsSeal: async () => null },
       operatorRunOn: () => (operatorRunning ? { until: now + 60_000 } : null),
     })
     expect(code(await withRuns.start(alice, { plan: adhoc }, PC))).toBe('BROWSER_RUN_BUSY')

@@ -88,7 +88,7 @@ beforeEach(() => {
   const no = () => { throw new Error('the list never reads a Skill') }
   const frames = createBrowserFrameService({
     ...shared, monotonic: { bootId: 'b', monoMs: () => now }, tokenDigest: sha256TokenDigest,
-    skills: { resolve: no, readsSkill: no, approvedFrames: no, stillApproved: no, approvalMode: no, runCardShown: no, stepsSeal: no },
+    skills: { resolve: no, readsSkill: no, approvedFrames: no, stillApproved: no, approvalMode: no, sendMarked: no, runCardShown: no, stepsSeal: no },
   })
   runs = createBrowserRunService({
     ...shared, sends: frames,
