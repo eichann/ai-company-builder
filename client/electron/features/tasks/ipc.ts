@@ -41,7 +41,6 @@ import { drivePreselectIds } from '../../../../shared/core/google-drive'
 import { driveLinkTarget, fileLinkPath, RECORD_ID_RE } from '../../../../shared/core/records'
 import { implementsInterface, isDateValue, normalizeTagsValue } from '../../../../shared/core/record-types'
 import type { BundleKindsResult, RecordDetail, RecordQueryResult, RecordSummary, RecordTypeView } from '../../../../shared/types/records'
-import type { LedgerEntry } from '../../../../shared/core/record-ledger'
 import type { TypeDefinition } from '../../../../shared/core/record-types'
 import type { AiRunView } from '../../../../shared/types/ai-runs'
 import type { MyWorkSwitches } from '../../../../shared/types/work-switches'
@@ -344,7 +343,7 @@ export function createTasksApi(deps: TasksDeps) {
       // Not awaited: the card never waits for it (records.md "Whose turn it was").
       void call(companyId, 'POST', `/records/item/${id}/opened`, {})
       const detail = item.json?.data as RecordDetail
-      const entries = history?.status === 200 ? (history.json?.data as { entries?: LedgerEntry[] }).entries ?? [] : []
+      const entries = history?.status === 200 ? (history.json?.data as { entries?: Parameters<typeof taskCardOf>[0]['entries'] }).entries ?? [] : []
       const runList = runs?.status === 200 ? (runs.json?.data as { runs?: AiRunView[] }).runs ?? [] : []
       // チームの進め方 is the company's (off by default, also when it cannot be read): how the card looks, not who may.
       const teamMode = switches?.status === 200 && (switches.json?.data as MyWorkSwitches | undefined)?.teamMode?.on === true

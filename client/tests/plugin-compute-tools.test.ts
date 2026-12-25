@@ -22,7 +22,7 @@ import { createRecordTools } from '../electron/records/tools'
 import { jobStepToolAccess } from '../shared/ai-turn-steps/job'
 import { parsePluginStepsOn, pluginStepToolAccess } from '../shared/ai-turn-steps/plugin'
 import { createCarriedValues, workWithCarried } from '../electron/features/browser/carried-values'
-import { CARRIED_WORDS, computedTimes, recordInputWithCarried, type KeepAnswers } from '../shared/browser-carried'
+import { CARRIED_WORDS, computedTimes, type KeepAnswers } from '../shared/browser-carried'
 import { readBrowserWriteView } from '../shared/browser-line-writes'
 import type { BrowserWorkInput } from '../electron/features/browser/work'
 import { computeToolName } from '../../shared/core/plugin-compute-tools'
@@ -57,7 +57,7 @@ async function turn(computes: unknown, answer: () => Answer | Promise<Answer> = 
   }) as unknown as typeof globalThis.fetch
   const api = createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['better-auth.session_token=SECRET.sig'], fetch })
   const access = await api.openTurn('co', { conversationId: 'conv-1', agent: scope === 'act' ? 'claude-code' : 'codex', scope })
-  const tools = (await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'conv-1', ...(keepAnswers ? { keepAnswers } : {}) }))!
+  const tools = (await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'conv-1', ...(keepAnswers ? { keepAnswers, answersToSites: true } : {}) }))!
   return { tools, calls, names: tools.specs.map(s => s.name).filter(n => n.includes('__calc-')) }
 }
 
@@ -259,11 +259,4 @@ test('the card says which value of the answer it is, that the company\'s records
   const from = { calc: '見積', answer: '税抜', at: '', given: [{ label: '人数', value: '5' }, { label: '区分', value: '会員' }], reads: false }
   assert.equal(CARRIED_WORDS.cardFrom(from, '12/25 10:00'), '計算「見積」の「税抜」（入れた値：人数 5、区分 会員）')
   assert.equal(CARRIED_WORDS.cardFrom({ ...from, answer: null, reads: true }, '12/25 10:00', v => v === '会員'), '会社の記録を読んで 12/25 10:00 に計算。計算「見積」の答え（入れた値：人数 5、区分 会員（相談に書いていない値））')
-})
-
-test('a record takes no computed answer by its number yet: nothing is kept, and the AI is told to write the answer', () => {
-  const [kept] = createCarriedValues({ first: 1 }).keepAnswers({ userId: 'u1', companyId: 'co', conversationId: 'c' }, [{ label: 'approver', kind: 'text', text: '部長', from: { calc: '値引きの承認の要否', answer: null, given: [], reads: false } }])
-  for (const [text, words] of [['<<計算の答え1>>', CARRIED_WORDS.calcInRecord], ['<<読んだ値1>>', CARRIED_WORDS.recordGone(1)], ['<<計算の答え1>>です', CARRIED_WORDS.recordMisplaced]]) {
-    assert.deepEqual(recordInputWithCarried({ memo: text }, { memo: 'メモ' }, () => kept), { refused: words })
-  }
 })

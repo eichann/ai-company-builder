@@ -7,7 +7,7 @@
 import { linkedDriveFileOf, type LinkedDriveFile } from './drive-links'
 import { handOverInForce, REVIEW_OKS, WAIT_OVER, waitCameBack } from '../../shared/core/core-types'
 import { actionWho, fieldLabel, parseTagsValue, type TypeDefinition } from '../../shared/core/record-types'
-import type { LedgerEntry } from '../../shared/core/record-ledger'
+import type { ComputedField, LedgerEntry } from '../../shared/core/record-ledger'
 import type { AiRunView } from '../../shared/types/ai-runs'
 import type { ViewersLabel } from '../../shared/types/viewers'
 import type { RecordDetail, RecordSummary } from '../../shared/types/records'
@@ -235,7 +235,7 @@ export interface TaskCardSources {
   meeting?: RecordDetail
   def: TypeDefinition | undefined
   defs: Map<string, TypeDefinition>
-  entries: LedgerEntry[]
+  entries: Array<LedgerEntry & { computed?: ComputedField[] }>
   people: Record<string, string>
   runs: AiRunView[]
   /** The company's チームの進め方 (`/me/work-switches` `teamMode.on`); absent = off. */
