@@ -78,12 +78,11 @@ for (const theme of ['light', 'dark'] as const) {
       expect(await style(reason.locator('svg'), 'color')).toBe(await token(page, 'failed-icon'))
     })
 
-    test('the approval card awaiting approval is amber (awaiting), not grey', async ({ page }) => {
+    test('the approval card awaiting approval has the amber awaiting mark on a plain card: colour is the mark\'s, not the frame\'s (owner 2026-12-25)', async ({ page }) => {
       await open(page, 'approval-card', theme)
       const card = page.locator('[role="group"][aria-label="承認のお願い"][data-state="pending"]')
       await expect(card).toBeVisible()
-      expect(await style(card, 'backgroundColor')).toBe(await token(page, 'awaiting-bg'))
-      expect(await style(card, 'borderTopColor')).toBe(await token(page, 'awaiting-border'))
+      expect(await style(card, 'backgroundColor')).toBe(await token(page, 'surface-raised'))
       expect(await style(card.locator('svg').first(), 'color')).toBe(await token(page, 'awaiting-icon'))
     })
 

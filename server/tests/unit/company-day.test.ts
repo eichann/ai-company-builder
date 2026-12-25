@@ -4,7 +4,7 @@
  * yesterday's (or past due). The decisions are the test names; each was broken once in the PR.
  */
 import { describe, expect, it } from 'vitest'
-import { companyDateText, companyDayOf, companyDayText, companyToday, parseCompanyDay } from '../../shared/core/company-day'
+import { companyDateText, companyDayOf, companyDayText, readableDay, companyToday, parseCompanyDay } from '../../shared/core/company-day'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
 
 const TOKYO = DEFAULT_COMPANY_TIME_ZONE
@@ -60,5 +60,12 @@ describe('会社が書いた日', () => {
   it('日付の表示は年まで出す', () => {
     const day = parseCompanyDay('2027-01-05')
     expect(day && companyDayText(day)).toBe('2027年1月5日')
+  })
+})
+
+describe('readableDay: a day on a card to be checked', () => {
+  it('a real day, with its weekday; anything else is left to be shown as it is written, never guessed', () => {
+    expect(readableDay('2027-01-22')).toBe('2027年1月22日（金）')
+    for (const v of ['2027-02-30', '1/22', '2027-1-22', '2027-01-22T10:00', ' 2027-01-22', '20270122', '']) expect(readableDay(v), v).toBeNull()
   })
 })

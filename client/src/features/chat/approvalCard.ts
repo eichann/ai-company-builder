@@ -96,3 +96,19 @@ export function changeShown(c: ApprovalFieldView): { before: string; after: stri
   const word = (shown: string, raw: unknown) => (shown === STATE_UNNAMED && typeof raw === 'string' ? stateWord(raw) ?? STATE_UNNAMED : shown)
   return { before: word(c.beforeShown, c.before), after: word(c.afterShown, c.after) }
 }
+
+/**
+ * What the card says on top, before the change itself: why it shows no content, the rules' own words for why the OK is
+ * needed (while it still is), a rule written otherwise since, and requests like this one still waiting.
+ */
+export function changeAlerts(view: ApprovalView): string[] {
+  const hidden = hiddenText(view)
+  const pending = view.state === 'pending'
+  const waiting = view.similarRequests?.length ?? 0
+  return [
+    ...(hidden ? [hidden] : []),
+    ...(pending ? view.glance?.reasons ?? [] : []),
+    ...(pending && view.glance?.rulesChanged ? [rulesChangedText(view.viewerIsRequester)] : []),
+    ...(pending && waiting > 0 ? [`似ているお願いが、ほかに ${waiting} 件承認を待っています`] : []),
+  ]
+}

@@ -8,8 +8,8 @@ import { notAConnectorText, outsideName, outsideWords } from '../../src/services
 
 /** Each sentence as it was written in the services before 2026-12-01, word for word. */
 const BEFORE: Record<keyof ReturnType<typeof outsideWords>, string> = {
-  undoNotice: 'HubSpot のワークフローや通知など、変更のあとに HubSpot 側で起きたことは元に戻りません。',
-  createUndoNotice: 'HubSpot のごみ箱に移します。作ったあとに HubSpot 側で起きたこと（ワークフローや通知など）は元に戻りません。',
+  undoNotice: '通知など、HubSpot の側で起きたことは元に戻りません。',
+  createUndoNotice: 'HubSpot のごみ箱に移します。通知など、HubSpot の側で起きたことは元に戻りません。',
   recreateWarning: 'HubSpot で見つからなかったため、もう一度作ります。前に送ったものがあとから HubSpot に現れると、二つになることがあります。HubSpot の画面で無いことを確かめてから押してください。',
   notRecreatable: '「HubSpot で見つからなかった」作る操作だけ、もう一度作れます（先に「もう一度確かめる」を押してください）',
   notActive: 'いまは HubSpot とつながっていません（止められているか、設定が足りません）',

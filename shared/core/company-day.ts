@@ -69,3 +69,13 @@ export function companyDateText(instant: number | string, timeZone: string): str
   const day = companyDayOf(instant, timeZone)
   return day === null ? '' : companyDayText(day)
 }
+
+/**
+ * A value that is one real day written `YYYY-MM-DD`, as a card shows it to be checked (「2027年1月22日（金）」); null for
+ * anything else, which the card then shows as it is. Nothing is guessed (「1/22」, 2027-02-30, a day with a time): a card
+ * never shows another day than the one that is sent.
+ */
+export function readableDay(value: string): string | null {
+  const day = parseCompanyDay(value)
+  return day === null ? null : `${companyDayText(day)}（${'日月火水木金土'[new Date(`${day}T00:00Z`).getUTCDay()]}）`
+}

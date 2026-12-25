@@ -82,7 +82,9 @@ test('the approver sees the change, basis, precedents and materials; 「承認�
   await expect(change).toContainText('1,200,000')
   await expect(change).toContainText('1,500,000')
   await expect(change).toContainText('+25%')
-  // The basis is one folded line that already shows the quote's first words (owner decision 2026-11-28).
+  // Behind ［くわしく］ (owner 2026-12-25) the basis is one line with the quote's first words (owner decision 2026-11-28).
+  await expect(card.getByText('根拠：『チャット窓口も最初から入れたい』（材料 2）')).toBeHidden()
+  await card.getByText('くわしく', { exact: true }).click()
   await expect(card.getByText('根拠：『チャット窓口も最初から入れたい』（材料 2）')).toBeVisible()
   await expect(card.getByRole('list', { name: '材料' })).toBeHidden()
   await card.getByText('根拠：『チャット窓口も最初から入れたい』（材料 2）').click()
@@ -93,7 +95,7 @@ test('the approver sees the change, basis, precedents and materials; 「承認�
   await expect(card).toContainText('中身が変わっていないことを確かめて承認します')
   const reason = card.getByRole('textbox')
   await expect(reason).toHaveValue('先方が対象を広げたいと言ったため')
-  await expect(card).toContainText('AI の下書きが入っています。直せます')
+  await expect(card).toContainText('AI の下書き。直せます')
   await reason.fill('')
   await expect(card.getByRole('button', { name: '承認する', exact: true })).toBeDisabled()
   await expect(card.getByRole('button', { name: '承認する', exact: true })).toHaveAccessibleDescription('理由を書くと押せます')
@@ -109,10 +111,10 @@ test('the approver sees the change, basis, precedents and materials; 「承認�
 // 承認疲れを減らす (owner 2026-12-23): what the approver must look at is on top — what the rule asking the OK speaks of,
 // money with its difference, the state in words — with the rule's own words; a field the rule speaks of that does not
 // change shows its value; the other changes fold under one line and open to all of them. Approving sends the same hash.
-test('an OK for an action: the rule\'s field, money and the state on top with the rule\'s words; the rest folded, all there', async ({ page }) => {
+test('an OK for an action: the rule\'s field, money and the state on top with the rule\'s words; the rest named in sight, their values before one press away', async ({ page }) => {
   const state = await openPreview(page, 'approval-card', { kind: 'ok' })
   const card = page.getByRole('group', { name: '承認のお願い' })
-  const top = card.getByRole('list', { name: '変える項目' }).getByRole('listitem')
+  const top = card.locator('[aria-label="変える項目"] [data-fact]')
   await expect(top).toHaveCount(3)
   await expect(top.nth(0)).toContainText('割引')
   await expect(top.nth(0)).toContainText('18')
@@ -122,12 +124,15 @@ test('an OK for an action: the rule\'s field, money and the state on top with th
   await expect(top.nth(2)).toContainText('進めている')
   await expect(top.nth(2)).toContainText('受注')
   await expect(card).not.toContainText('open')
-  await expect(card.getByRole('list', { name: 'OK が要る理由' })).toHaveText('割引が 15% を超えるので、営業の責任者の OK が要ります')
-  await expect(card.getByRole('list', { name: '変わらない項目' })).toHaveText('区分：大企業（変わりません）')
-  const rest = card.getByRole('list', { name: 'ほかに変わる項目' })
+  await expect(card.getByRole('note')).toHaveText('割引が 15% を超えるので、営業の責任者の OK が要ります')
+  // The other changes are named in sight with what they become; from which value is one press away.
+  await expect(card.locator('[data-other-changes]')).toHaveText('ほかに変わる 2 件：次のアクション → 契約書を送る、メモ → 先方の稟議は来週')
+  const rest = card.locator('[aria-label="ほかに変わる項目"]')
   await expect(rest).toBeHidden()
-  await card.getByText('ほかに変わる項目（2 件）').click()
-  await expect(rest.getByRole('listitem')).toHaveCount(2)
+  await card.getByText('くわしく', { exact: true }).click()
+  await expect(card.getByRole('list', { name: '変わらない項目' })).toHaveText('区分：大企業（変わりません）')
+  await expect(rest.locator('[data-fact]')).toHaveCount(2)
+  await expect(rest).toContainText('見積を送る')
   await expect(rest).toContainText('契約書を送る')
   await expect(rest).toContainText('先方の稟議は来週')
   await card.getByRole('button', { name: '承認する', exact: true }).click()
@@ -138,7 +143,7 @@ test('an OK for an action: the rule\'s field, money and the state on top with th
 test('an OK whose rule was written otherwise since: no reason is told, it cannot be approved, and the card says so', async ({ page }) => {
   const state = await openPreview(page, 'approval-card', { kind: 'ok', ruleChanged: '1' })
   const card = page.getByRole('group', { name: '承認のお願い' })
-  await expect(card.getByRole('list', { name: 'OK が要る理由' })).toHaveCount(0)
+  await expect(card).not.toContainText('OK が要ります')
   await expect(card.getByRole('note')).toContainText('お願いの後で決まりが書き換わりました')
   // The server would refuse it: the button cannot be pressed, and sending back stays.
   await expect(card.getByRole('button', { name: '承認する', exact: true })).toBeDisabled()
@@ -183,7 +188,7 @@ test('the buttons stay at the bottom of a short screen while a long card is on i
   const state = await openPreview(page, 'approval-card', { kind: 'create' })
   const card = page.getByRole('group', { name: '承認のお願い' })
   await card.getByRole('region', { name: '何がどう変わるか' }).scrollIntoViewIfNeeded()
-  const bar = card.locator('[data-approval-bar]')
+  const bar = card.locator('[data-card-actions]')
   await expect(bar.getByRole('button', { name: '承認する', exact: true })).toBeInViewport()
   const cardBox = (await card.boundingBox())!
   const barBox = (await bar.boundingBox())!

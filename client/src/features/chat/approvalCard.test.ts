@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { APPROVE_HASH_NOTE } from '../../../../shared/types/approvals'
-import { answerHint, basisSummary, foldsRest, hiddenText, pressFinished, quotePeek, QUOTE_PEEK_MAX } from './approvalCard'
+import { answerHint, basisSummary, changeAlerts, foldsRest, hiddenText, pressFinished, quotePeek, QUOTE_PEEK_MAX } from './approvalCard'
 
 test('the folded basis row shows the quote\'s first line, cut where it is long and marked when more follows', () => {
   assert.equal(quotePeek('受講者を 40 名から 60 名に増やしたい'), '受講者を 40 名から 60 名に増やしたい')
@@ -92,4 +92,11 @@ test('an OK asked for an ACB action folds the unmarked changes; a write outside 
   assert.equal(foldsRest({ glance }), true)
   assert.equal(foldsRest({ glance: { ...glance, fold: false } }), false)
   assert.equal(foldsRest({ glance: null }), false)
+})
+
+test('what is out of the ordinary stands on top: the reasons only while the OK is awaited, and like requests still waiting', () => {
+  const view = { state: 'pending', viewerIsRequester: false, viewerMayApprove: true, glance: { reasons: ['割引が 15% を超えるので'], rulesChanged: false, steady: [] }, similarRequests: [{}, {}] } as unknown as Parameters<typeof changeAlerts>[0]
+  assert.deepEqual(changeAlerts(view), ['割引が 15% を超えるので', '似ているお願いが、ほかに 2 件承認を待っています'])
+  assert.deepEqual(changeAlerts({ ...view, state: 'approved' }), [])
+  assert.match(changeAlerts({ ...view, glance: { reasons: [], rulesChanged: true, steady: [] } })[0], /決まりが書き換わりました/)
 })
