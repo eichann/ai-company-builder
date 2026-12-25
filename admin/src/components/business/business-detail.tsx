@@ -12,7 +12,6 @@ import { ArrowsClockwise } from '@phosphor-icons/react'
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { ErrorState, ListSkeleton } from '@/components/app/states'
 import { AcknowledgeDialog, ImportReportView, MappingEditor, type AckRequest } from '@/components/business/mapping-editor'
-import { MoneyBatchesSection } from '@/components/business/money-batches'
 import { SheetCopiesSection } from '@/components/business/sheet-copies'
 import { RolesSection } from '@/components/business/roles'
 import { StepRunsSection } from '@/components/business/step-runs'
@@ -254,10 +253,7 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
       {tab === 'people' && <AudienceSection business={current} nameOf={nameOf} onChanged={detail.reload} />}
 
       {tab === 'roles' && (install ? (
-        <>
-          <RolesSection pluginId={item.id} members={members} nameOf={nameOf} />
-          <MoneyBatchesSection pluginId={item.id} nameOf={nameOf} />
-        </>
+        <RolesSection pluginId={item.id} members={members} nameOf={nameOf} />
       ) : <NotYet />)}
 
       {tab === 'steps' && (install ? (

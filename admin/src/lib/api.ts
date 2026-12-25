@@ -81,7 +81,6 @@ import {
   pluginAudiencePreviewSchema,
   pluginAudienceSchema,
   pluginMappingCheckSchema,
-  pluginMoneyBatchesSchema,
   pluginSheetsSchema,
   sheetCheckSchema,
   sheetEmptySchema,
@@ -1669,7 +1668,6 @@ export type {
   PluginPackageView,
   PluginProblem,
   PluginReadScopeView,
-  PluginMoneyBatchesView,
   PluginSheetsView,
   SheetAudienceVerdict,
   SheetOpenersView,
@@ -1722,11 +1720,6 @@ export const pluginsApi = {
   /** The company's holders of one role (empty = nobody; an approval then goes to an owner / admin). */
   assignRole: (companyId: string, pluginId: string, role: string, userIds: string[]) =>
     getData(`${pluginPath(companyId, pluginId)}/roles/${enc(role)}`, pluginRolesSchema, { method: 'PUT', body: { userIds } }),
-  /** 「見込みの金額はまとめて承認」: each money field and its batch setting (null = approved one by one). */
-  moneyBatches: (companyId: string, pluginId: string) => getData(`${pluginPath(companyId, pluginId)}/money-batches`, pluginMoneyBatchesSchema),
-  /** One money field's threshold (whole yen) and window, or null to approve its changes one by one again. */
-  setMoneyBatch: (companyId: string, pluginId: string, field: string, setting: { thresholdYen: number; window: 'day' | 'week' } | null) =>
-    getData(`${pluginPath(companyId, pluginId)}/money-batches/${enc(field)}`, pluginMoneyBatchesSchema, { method: 'PUT', body: setting ?? { setting: null } }),
   /** The business's sheets copied into company spreadsheets: where each is copied, and places with rows left to empty. */
   sheets: (companyId: string, pluginId: string) => getData(`${pluginPath(companyId, pluginId)}/sheets`, pluginSheetsSchema),
   /** Who can open the file at `link`, read with the admin's own Google account (nothing is written). */
