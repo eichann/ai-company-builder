@@ -16,10 +16,12 @@ import { normalizeBrowserHost } from './browser-operation'
 
 /**
  * The format the app writes. 2 (2026-11-27, agent-browser.md "A Skill's draft from a recording"): every send also says
- * whether its address's query was kept exactly (`bareQuery`). The server still takes format 1 (an app from before).
+ * whether its address's query was kept exactly (`bareQuery`). The server still takes format 1 (an app from before), and
+ * already takes format 3, which no app writes yet: every send also says whether the app stopped it before it left
+ * (`held`). The server learns to read a format before any app writes it, so an app is never refused what it recorded.
  */
 export const BROWSER_RECORDING_FORMAT = 2
-export type BrowserRecordingFormat = 1 | 2
+export type BrowserRecordingFormat = 1 | 2 | 3
 /** A stored recording is deleted this many days after it was sent (owner decision D2). */
 export const BROWSER_RECORDING_DAYS = 30
 
@@ -93,6 +95,11 @@ export interface BrowserRecordedSend {
    * is the first one's (a draft reads writes only). The app's word, as the whole recording is.
    */
   bareQuery?: boolean
+  /**
+   * Format 3: the app stopped this write before it left the PC, so the site never saw it: no status, no answer, only ever a
+   * write. Apart from `status: null` alone (sent, no answer seen: it may have been taken). Absent in formats 1 and 2.
+   */
+  held?: boolean
 }
 export type BrowserRecordingStep = BrowserRecordedPage | BrowserRecordedClick | BrowserRecordedInput | BrowserRecordedSend
 
@@ -310,6 +317,8 @@ export function browserBodyFields(contentType: string | undefined, body: string)
 
 const SEND_KEYS = ['id', 'kind', 'method', 'override', 'address', 'fields', 'status', 'answerKeys', 'after', 'count'] as const
 const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'OTHER'] as const
+/** Every method but a read: the only sends the app ever stops (`held`). An unknown one counts as a write. */
+const WRITES = ['POST', 'PUT', 'PATCH', 'DELETE', 'OTHER'] as const
 const OVERRIDES = ['PUT', 'PATCH', 'DELETE'] as const
 
 /** A word as `wordPattern` writes it (or a placeholder). */
@@ -361,8 +370,8 @@ const posInt = (v: unknown, max = Number.MAX_SAFE_INTEGER): v is number => typeo
 export function browserRecordingProblem(content: unknown, domain: string): string | null {
   if (normalizeBrowserHost(domain) !== domain) return 'domain'
   if (!isObj(content) || !exactKeys(content, ['format', 'domain', 'steps', 'hosts'])) return 'shape'
-  if (content.format !== 1 && content.format !== 2) return 'format'
-  const sendKeys = content.format === 1 ? SEND_KEYS : [...SEND_KEYS, 'bareQuery']
+  if (content.format !== 1 && content.format !== 2 && content.format !== 3) return 'format'
+  const sendKeys = content.format === 1 ? SEND_KEYS : content.format === 2 ? [...SEND_KEYS, 'bareQuery'] : [...SEND_KEYS, 'bareQuery', 'held']
   if (content.domain !== domain) return 'domain'
   const { steps, hosts } = content
   if (!Array.isArray(steps) || steps.length === 0 || steps.length > BROWSER_RECORDING_LIMITS.steps) return 'steps'
@@ -406,11 +415,16 @@ export function browserRecordingProblem(content: unknown, domain: string): strin
         if (!exactKeys(s, sendKeys)) return 'send'
         if (!(METHODS as readonly unknown[]).includes(s.method) || !(s.override === null || (OVERRIDES as readonly unknown[]).includes(s.override))) return 'send'
         if (!isBrowserAddressPattern(s.address)) return 'send'
-        // Format 2 says for every send whether its query was kept exactly; "exactly" needs a query (the address is a string
+        // Format 2 on says for every send whether its query was kept exactly; "exactly" needs a query (the address is a string
         // by now: Codex review).
-        if (content.format === 2 && (typeof s.bareQuery !== 'boolean' || (s.bareQuery && !s.address.includes('?')))) return 'send'
+        if (content.format !== 1 && (typeof s.bareQuery !== 'boolean' || (s.bareQuery && !s.address.includes('?')))) return 'send'
         if (!(s.status === null || (typeof s.status === 'number' && Number.isInteger(s.status) && s.status >= 100 && s.status <= 599))) return 'send'
         if (!posInt(s.count, BROWSER_RECORDING_LIMITS.count)) return 'send'
+        // Format 3: a stopped write never left, so nothing can have answered it; a read is never stopped.
+        if (content.format === 3) {
+          if (typeof s.held !== 'boolean') return 'send'
+          if (s.held && (!(WRITES as readonly unknown[]).includes(s.method) || s.status !== null || s.answerKeys !== null)) return 'send'
+        }
         if (s.after !== null) {
           const a = posInt(s.after) && s.after < s.id ? kinds.get(s.after) : undefined
           if (!a || (a.kind !== 'click' && a.kind !== 'input')) return 'send'
@@ -533,6 +547,7 @@ export const BROWSER_RECORDING_WORDS = Object.freeze({
   click: '押した',
   input: '入力した',
   send: '送った',
+  held: '送る前に止めた',
   link: 'リンク',
   choice: '（選んだ）',
   noLabel: '（見出しなし）',
@@ -572,7 +587,7 @@ export function browserRecordingLine(step: BrowserRecordingStep): { kind: string
       if (step.answerKeys && step.answerKeys.length > 0) parts.push(`｜${W.answerKeys}：${step.answerKeys.join(', ')}`)
       const estimated = [step.after !== null ? W.after(step.after) : null, ...(step.fields ?? []).map(f => (f.from ? `${f.name}：${fromText(f.from)}` : null))]
         .filter((x): x is string => x !== null)
-      return { kind: W.send, text: parts.join(' '), estimated: estimated.length > 0 ? estimated.join('／') : null }
+      return { kind: step.held ? W.held : W.send, text: parts.join(' '), estimated: estimated.length > 0 ? estimated.join('／') : null }
     }
   }
 }
