@@ -24,13 +24,14 @@ import { BROWSER_CARD_CHECKED_BY_WORDS, type BrowserCard, type BrowserCardCheck,
 import type { BrowserFrameView } from '../../shared/types/browser-frames'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from './browser-runner'
 import type { HeldPart } from './browser-attach'
+import { said } from './browser-point'
 import { BROWSER_WORDS } from './browser-operation'
 import { BROWSER_WRITE_CARD_WORDS, type BrowserWriteView } from './browser-line-writes'
 import { answerProblemWords, BROWSER_STOP_WORDS, DRAFT_FIX_WORDS, stopQuestion, type BrowserAnswerProblem, type BrowserStopNext } from './browser-operator-trail'
 import type { BrowserOperatorToolset } from './browser-operator-toolset-choice'
 import {
   BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, operatorReason, pageMaterial, parseBrowseAnswer,
-  type BrowserAttachAction, type BrowserBrowseAction, type BrowserBrowseStop, type BrowserFieldHeading, type BrowserOperatorHistoryEntry, type BrowserPageSnapshot,
+  type BrowserAttachAction, type BrowserBrowseAction, type BrowserBrowseStop, type BrowserFieldHeading, type BrowserOperatorHistoryEntry, type BrowserPageSnapshot, type BrowserPageWords,
 } from './browser-browse'
 
 /** The chat AI's one generic write tool (`mcp__acb_browser__browser_work`). */
@@ -111,6 +112,10 @@ export interface HeldWritePage {
   siteWindow: boolean
   /** The page as it is now; null when it cannot be read. */
   snapshot(): Promise<BrowserPageSnapshot | null>
+  /** Its words as it is now, as `BrowserBrowseSurface.words`; null when they cannot be read. */
+  words(): Promise<BrowserPageWords | null>
+  /** Its window, to tell it from another one only (`BrowserBrowseSurface.shownWindow`). */
+  window: object
 }
 
 /**
@@ -294,22 +299,30 @@ export const workFrameOf = (f: BrowserFrameView): WorkFrame => ({
 export const workPersonButtons = (frames: readonly Pick<WorkFrame, 'confirm' | 'button'>[]): string[] =>
   [...new Set(frames.filter(f => f.confirm === 'person').map(f => f.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT))]
 
-/** A number the site answered for what a write made, of its frame's declared shape (`receipt`): the one value handed on. */
-export interface WorkReceipt { label: string; value: string }
+/**
+ * A number the site answered for what a write made, of its frame's declared shape (`receipt`): the one value handed on.
+ * `asSent`: the write itself carried it (a number given at the draft and sent back to settle it, or a page that shows back
+ * what was entered): handed on, and never called a number the site has just given.
+ */
+export interface WorkReceipt { label: string; value: string; asSent?: true }
+/** One or two digits are as likely a quantity that happens to be the same: nothing is said of them. */
+const tellsAsSent = (value: string): boolean => /\D/.test(value) || value.length >= 3
 const MAX_RECEIPTS = 4
 
 /**
  * The receipts of a run's done writes (12/23 run-through, gap 20): for each write the site took whose frame declares a
  * `receipt`, the first number of that shape in the site's answer (`browserReceiptIn`). Nothing else of the answer is kept.
  */
-export function workReceipts(records: ReadonlyArray<{ outcome: BrowserRunWriteOutcome; frame: number | null; answerText: string | null }>, frames: readonly Pick<WorkFrame, 'frame' | 'receipt'>[]): WorkReceipt[] {
+export function workReceipts(records: ReadonlyArray<{ outcome: BrowserRunWriteOutcome; frame: number | null; answerText: string | null; sent: Readonly<Record<string, string>> | null }>, frames: readonly Pick<WorkFrame, 'frame' | 'receipt'>[]): WorkReceipt[] {
   const out: WorkReceipt[] = []
   for (const r of records) {
     if (out.length >= MAX_RECEIPTS) break
     if (r.outcome !== 'done' || r.frame === null || r.answerText === null) continue
     const receipt = frames.find(f => f.frame === r.frame)?.receipt
     const value = receipt ? browserReceiptIn(receipt, r.answerText) : null
-    if (receipt && value !== null) out.push({ label: receipt.label, value })
+    if (!receipt || value === null) continue
+    const asSent = tellsAsSent(value) && Object.values(r.sent ?? {}).some(v => said(v) === said(value))
+    out.push({ label: receipt.label, value, ...(asSent ? { asSent: true as const } : {}) })
   }
   return out
 }
@@ -1400,7 +1413,7 @@ export const BROWSER_WORK_WORDS = {
   badDecision: 'decision のカードの番号は、ユーザーが［そのまま進める］を押した、または［開いてログインする］から戻ったカードのものではありません（もう使った、別のサイトや Skill のもの、時間が過ぎたなど）。何もしていません。ユーザーにカードで答えてもらうか、新しく頼み直してください。',
   unread: (headings: readonly string[]) => `読めなかったもの：${headings.map(h => `「${h}」`).join('、')}`,
   /** A receipt the app read from the site's answer by the approved Skill's shape: the one site value the AI is told. */
-  receipt: (r: WorkReceipt) => `サイトが答えた「${r.label}」：${r.value}（手順の書き込みの形に合うものだけを、ACB がサイトの答えから読みました。この値は記録に入れてかまいません。手順で記録に残すことになっていれば、本人に聞かずに入れてください）`,
+  receipt: (r: WorkReceipt) => `サイトが答えた「${r.label}」：${r.value}（手順の書き込みの形に合うものだけを、ACB がサイトの答えから読みました。この値は記録に入れてかまいません。手順で記録に残すことになっていれば、本人に聞かずに入れてください）${r.asSent ? 'この番号は、こちらが送った値と同じ番号です。「新しく付いた番号」とは言わないでください。' : ''}`,
 } as const
 const WW = BROWSER_WORK_WORDS
 
@@ -1479,8 +1492,9 @@ export const BROWSER_WORK_CARD_WORDS = {
   summary: 'ブラウザ操作の係の AI のまとめ（係の AI がページを読んで書いたもので、確かめた事実ではありません。相談の AI には渡していません）',
   done: '済みました。読み直して、約束した値と送った値になっていることを確かめました。',
   doneUnconfirmed: '送りました（サイトは受け付けました）。済んだかは、読み直して確かめられませんでした。サイトの画面で確かめてください。',
+  receipt: (r: WorkReceipt) => `${r.label} ${r.value}${r.asSent ? '（送った値と同じ番号です）' : ''}`,
   /** Sent, and the site answered a receipt of the approved shape (12/23 gap 19: not 「確かめられませんでした」 beside it). */
-  doneReceipt: (receipts: readonly WorkReceipt[]) => `送りました。${receipts.map(r => `${r.label} ${r.value}`).join('、')}`,
+  doneReceipt: (receipts: readonly WorkReceipt[]): string => `送りました。${receipts.map(CW.receipt).join('、')}`,
   /** The write the person sends never came up as a card (`WorkEnd.notReached`). */
   doneNotReached: (buttons: readonly string[]) => `まだ${buttonList(buttons)}は済んでいません。サイトには何も送っていません。あなたに確かめてもらうカードを出す前に、AI が作業を終えました。続けるなら、相談でそう伝えてください。`,
   doneNothingSent: 'サイトには何も送っていません。AI は終わったと答えましたが、送るところまで行っていません。サイトの画面で確かめてください。',
@@ -1717,7 +1731,7 @@ const confirmedSections = (texts: readonly string[] | undefined): BrowserCardSec
   texts?.length ? [{ heading: CW.confirmed, rows: texts.map((t, i) => ({ label: `${i + 1}.`, value: read(t || CW.confirmedNoText) })) }] : []
 
 const receiptsLine = (receipts: readonly WorkReceipt[] | undefined): string =>
-  receipts?.length ? `（${receipts.map(r => `${r.label} ${r.value}`).join('、')}）` : ''
+  receipts?.length ? `（${receipts.map(CW.receipt).join('、')}）` : ''
 
 /**
  * The after-read card (design memo §6-1 step 5): the writes and what became of each, each after-read address before → after

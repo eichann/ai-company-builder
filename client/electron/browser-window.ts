@@ -39,7 +39,7 @@ import type { BrowserSignInProvider } from '../../shared/core/browser-sign-ins'
 import { exploreAddressProblem, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
 import {
   BROWSER_WORDS, blockedLoadOf, browserProxyScript, createBlockedCollector, browserReadPartition, browserWritePartition, browserResponseHeaders, createRefusalTally, decideAiRead, decideAiWrite, decideWindowRequest,
-  foreignFrameCount, frameSeenByPageGate, hostForLog, isReadMethod, onSignInHost, proxyHelperHosts, navigationAllowed, windowNavigationAllowed,
+  foreignFrameCount, frameSeenByPageGate, hostForLog, isReadMethod, onSignInHost, proxyHelperHosts, proxyLetsSockets, navigationAllowed, windowNavigationAllowed,
   type BrowserReadDecider, type BrowserWindowMode, type BrowserWindowState, type BrowserWriteAttempt, type BrowserWriteDecider,
 } from '../shared/browser-operation'
 import type { BrowserGateDecision, BrowserPreviewSurface, BrowserRunSurface, BrowserSessionRequest } from '../shared/browser-runner'
@@ -394,13 +394,13 @@ export function createBrowserWindowShell(options: {
 
   /**
    * Points the session's proxy at the site's hosts (DIRECT) and the refusing proxy (the rest). The
-   * window's own session (`state` given) also sends its login helpers DIRECT, in `human` mode only, as
-   * the mode is when the script is made (after the wait for the port); a page-less session never.
+   * window's own session (`state` given) also sends its login helpers and the connections kept open DIRECT, in
+   * `human` mode only, as the mode is when the script is made (after the wait for the port); a page-less session never.
    */
   async function routeOnly(ses: Session, site: BrowserSiteSetting, state?: SessionState) {
     refusingProxy ??= startRefusingProxy()
     const port = await refusingProxy
-    const script = browserProxyScript(site, port, state ? proxyHelperHosts(state) : [], state?.sockets)
+    const script = browserProxyScript(site, port, state ? proxyHelperHosts(state) : [], state ? proxyLetsSockets(state) : false)
     await ses.setProxy({ mode: 'pac_script', pacScript: `data:application/x-ns-proxy-autoconfig;base64,${Buffer.from(script).toString('base64')}` })
   }
 
@@ -1422,6 +1422,8 @@ export function createBrowserWindowShell(options: {
           gone: () => on.isDestroyed(),
           siteWindow: on !== contents,
           snapshot: async () => { const text = await inWorld(BROWSER_SNAPSHOT_SCRIPT, on); return state.site ? readBrowserPageSnapshot(text, state.site.host) : null },
+          words: async () => readBrowserPageWords(await inWorld(BROWSER_POINT_SCRIPT, on)),
+          window: on,
         }
       }
       /** The page the operator was last shown: its numbers and points mean nothing on another one. */
@@ -1698,6 +1700,7 @@ export function createBrowserWindowShell(options: {
         },
         // The page's words row by row, read as the snapshot is (the isolated world): nothing of the page is changed or allowed by it.
         words: async () => readBrowserPageWords(await inWorld(BROWSER_POINT_SCRIPT)),
+        shownWindow: () => operated().contents,
         // The account marker's content, digested here (never kept, logged or sent as itself).
         async accountMarker(meta: string) {
           const v = await inWorld(browserAccountMarkerScript(meta), contents)

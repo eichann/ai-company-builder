@@ -112,9 +112,11 @@ test('the second window saves no file, moves to no other site, keeps no connecti
   assert.deepEqual({ ...(result.stops as object), この窓で聞く: 0, 元の窓で聞く: 0 }, {
     保存する: stopped(['download-not-saved']), よそを読む: stopped(['data-from-other-site-stopped']),
     よそへ移る: stopped(['move-to-other-site-stopped']), よそへ送られる: stopped(['move-to-other-site-stopped']), ファイルを選ぶ: stopped(['file-dialog-not-opened']),
-    つなぐ: stopped([], 'つながらない'), 許可を求める: stopped([], '許可 denied'), この窓で聞く: 0, 元の窓で聞く: 0,
+    つなぐ: stopped([], 'つながらない'), 裏でつなぐ: stopped([], '裏で つながらない'), 許可を求める: stopped([], '許可 denied'), この窓で聞く: 0, 元の窓で聞く: 0,
   })
-  assert.ok(!result.got.some(g => g.startsWith('UPGRADE') || g.includes('other.test')), String(result.got))
+  // The person's own, once the AI let go of the window, are the only ones made.
+  assert.deepEqual(result.got.filter(g => g.startsWith('UPGRADE')).sort(), ['UPGRADE /live-person', 'UPGRADE /live-person-shared'])
+  assert.ok(!result.got.some(g => g.includes('other.test')), String(result.got))
 })
 
 test('a confirm is answered OK only in the window the operator pressed in: one that comes up in the other is cancelled', { skip }, () => {

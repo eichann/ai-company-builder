@@ -38,12 +38,13 @@ const BROWSE_PAGE = `<!doctype html><meta charset="utf-8"><title>events</title>
 <a id="next" href="/browse-next">次のページ</a>
 <script>document.addEventListener('click', e => { (window.__clicks = window.__clicks || []).push(e.target.id || e.target.tagName) }, true)</script>`
 
-/** Values as pages draw them: a table's row, two pieces side by side, a chosen and an unchosen option, a typed field, a hidden row and a button. */
+/** Values as pages draw them: a table's row, two pieces side by side, a chosen and an unchosen option, a typed field, a hidden row, a button and one that sorts a column. */
 const ROWS_PAGE = `<!doctype html><meta charset="utf-8"><title>rows</title>
 <table><tr><th>合計</th><td>1,200,000円</td></tr></table>
 <table><tr><td>R-1</td><td></td><td><span>申請中</span></td><td><a href="/x">教材</a></td></tr></table>
 <table><tr><td><table><tr><td>内 1</td><td>内 2</td></tr></table></td><td>枠の外</td></tr></table>
 <table><tr><td rowspan="2">R-2</td><td>承認</td></tr><tr><td>未</td></tr></table>
+<table><tr><th><button>番号</button></th><th><div role="button">状態</div> ▼</th></tr><tr><td>R-3</td><td>審査中<button>666</button></td></tr></table>
 <div style="display:flex"><div>品番</div><div>KB-20-A7</div></div>
 <label>区分</label><select><option>見積 111</option><option selected>発注 222</option></select>
 <input value="333"><p style="display:none">444</p><button>555 件を消す</button>`

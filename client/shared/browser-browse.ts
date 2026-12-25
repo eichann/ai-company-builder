@@ -514,6 +514,8 @@ export interface BrowserBrowseSurface {
   snapshot(): Promise<BrowserPageSnapshot | null>
   /** The page's words row by row, for reading a value off them (browser-point.ts); null when they cannot be read. Optional: a surface without it gives no values. */
   words?(): Promise<BrowserPageWords | null>
+  /** The window the operator is shown now (its own, or one the site opened), to tell it from another one only. Absent: there is one. */
+  shownWindow?(): object
   /**
    * The screen as the window draws it now, with `page`'s elements marked by their numbers (agent-browser.md "The operator
    * sees the screen"): for the operator's next step only, memory only; null when it cannot be made (the step goes on with

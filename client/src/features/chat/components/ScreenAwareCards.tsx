@@ -8,6 +8,8 @@ import { ApprovalCard } from './ApprovalCard'
 import { JobProposalCard } from './JobProposalCard'
 import { BrowserPlanCard } from '../../browser-plans/components/BrowserPlanCard'
 import { BrowserInspectionCard } from '../../browser-plans/components/BrowserInspectionCard'
+import type { BrowserPcCardRef } from '../../../../shared/browser-pc-card'
+import { BrowserPcCard } from '../../settings/components/BrowserPcCard'
 import { CardWaitContext } from '../cardWait'
 import { ReviewActionsContext } from '../review-context'
 
@@ -34,4 +36,10 @@ export function BrowserInspectionCardView({ card }: { card: BrowserInspectionRef
   const { say } = useContext(ReviewActionsContext)
   const wait = useContext(CardWaitContext)
   return <BrowserInspectionCard companyId={card.companyId} planId={card.planId} say={say} wait={wait ? { until: wait.until(card.planId), written: wait.written, onWaits: wait.onWaits } : undefined} />
+}
+
+/** 「ブラウザ操作を使う準備」: once this PC is usable, the asked work goes on through the conversation's ordinary send. */
+export function BrowserPcCardView({ card }: { card: BrowserPcCardRef }) {
+  const { say, openBrowserPcCard } = useContext(ReviewActionsContext)
+  return <BrowserPcCard card={card} say={say} wentOn={!!say && openBrowserPcCard !== card.id} />
 }

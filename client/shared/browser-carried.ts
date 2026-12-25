@@ -69,6 +69,9 @@ export const CARRIED_WORDS = {
   cardFrom: (from: CarriedFrom, when: string) => `${from.site} で ${when} に読んだ値（元の文：「${from.line}」）`,
   /** In place of a line, for a number the site answered to a write: its answer is no line of a page anyone saw. */
   answered: '送った時に、サイトが答えた番号',
+  /** Added to a line of the page it ended on: the value stood on a page before the send too. */
+  stoodBefore: '（送る前から画面にあった番号です）',
+  answeredAsSent: '送った時に、サイトが答えた番号（送った値と同じ番号です）',
 } as const
 
 /** What the consultation AI is told of the values just read, and of the asked headings (`missing`) no value was read for; '' for neither. */

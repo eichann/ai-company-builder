@@ -48,7 +48,8 @@ const PICK = html(`<title>選ぶ</title><p><label>名前 <input id="q" onkeydown
 <p><button onclick="fetch('/in-second',{method:'POST',body:'keep=1'}).then(r=>r.text(),()=>'x').then(t=>{document.getElementById('said').textContent='答え '+t})">よく使う先に入れる</button> <span id="said"></span></p>
 <p><label>暗証 <input type="password" name="pin"></label> <input type="file" id="file"> <button onclick="document.getElementById('file').click()">ファイルを選ぶ</button> <button onclick="location='https://other.test/moved'">よそへ移る</button> <button onclick="location='/away'">よそへ送られる</button>
 <button onclick="const s=new WebSocket('wss://op.test/live');s.onopen=()=>{told.textContent='つながった'};s.onerror=()=>{told.textContent='つながらない'}">つなぐ</button> <button onclick="Notification.requestPermission().then(a=>{told.textContent='許可 '+a})">許可を求める</button>
-<button onclick="told.textContent='窓の答え '+confirm('この窓で')">この窓で聞く</button> <button onclick="opener.setTimeout(()=>{opener.document.getElementById('asked').textContent='元の答え '+opener.confirm('元の窓で')},50)">元の窓で聞く</button> <span id="told"></span></p>
+<button onclick="told.textContent='窓の答え '+confirm('この窓で')">この窓で聞く</button> <button onclick="opener.setTimeout(()=>{opener.document.getElementById('asked').textContent='元の答え '+opener.confirm('元の窓で')},50)">元の窓で聞く</button> <span id="told"></span>
+<button onclick="const w=new SharedWorker('/live.js');w.port.onmessage=e=>{told.textContent='裏で '+e.data};w.port.postMessage('shared')">裏でつなぐ</button></p>
 <p><button onclick="print()">一覧を印刷する</button> <button onclick="window.open('/pick?deeper')">さらに開く</button> <button onclick="navigator.sendBeacon('/closing-beacon','1');fetch('/closing-keepalive',{method:'POST',body:'1',keepalive:true}).catch(()=>{});window.close()">決めて閉じる</button> <button onclick="fetch('/closing-soon',{method:'POST',body:'keep=1'}).catch(()=>{});setTimeout(()=>window.close(),700)">送って少しで閉じる</button> <button onclick="fetch('https://other.test/a').catch(()=>{})">よそを読む</button> <a href="/file.csv" download>保存する</a></p>
 <script>fetch('/on-load',{method:'POST',body:'1'}).catch(()=>{});
 function find(){const q=document.getElementById('q').value;document.getElementById('list').innerHTML=['青葉紙業','青空文具','川辺印刷'].filter(n=>n.includes(q)).map(n=>'<li><button onclick="opener.document.getElementById(\\'who\\').value=\\''+n+'\\';window.close()">'+n+'</button></li>').join('')}</script>`)
@@ -56,6 +57,7 @@ const got: string[] = []
 https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')) }, (req, res) => {
   got.push(`${req.method} ${req.headers.host === 'op.test' ? '' : req.headers.host}${req.url}`)
   const at = String(req.url)
+  if (at === '/live.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(`onconnect=c=>{const p=c.ports[0];p.onmessage=e=>{const s=new WebSocket('wss://op.test/live-'+e.data);s.onerror=()=>p.postMessage('つながらない')}}`); return }
   if (at === '/away') { res.writeHead(302, { location: 'https://other.test/sent-on' }); res.end(); return }
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
   res.end(at.startsWith('/pick') ? PICK : at.startsWith('/detail') ? html('<h1>7番</h1><p>届け先 みほん倉庫</p><label>別の欄 <input id="who"></label>') : at === '/order' ? FORM : html('ok'))
@@ -210,7 +212,7 @@ app.whenReady().then(async () => {
   // What the first window stops is stopped in it too, and told: where it is afterwards, and what the page made of it.
   const stops: Record<string, unknown> = {}
   const inSecond = () => BrowserWindow.getAllWindows().find(w => w.webContents !== win.webContents)
-  for (const name of ['保存する', 'よそを読む', 'よそへ移る', 'よそへ送られる', 'ファイルを選ぶ', 'つなぐ', '許可を求める', 'この窓で聞く', '元の窓で聞く']) {
+  for (const name of ['保存する', 'よそを読む', 'よそへ移る', 'よそへ送られる', 'ファイルを選ぶ', 'つなぐ', '裏でつなぐ', '許可を求める', 'この窓で聞く', '元の窓で聞く']) {
     const did = await does('click', name)
     await wait(700)
     const later = await win.browse.act({ do: 'wait', seconds: 0 }, signal)
@@ -331,6 +333,9 @@ app.whenReady().then(async () => {
   await win.webContents.executeJavaScript(`window.open('/pick'); 1`, true)
   await wait(500)
   out.human = windows()
+  // The person's own page has them: tried from the page and from the shared program.
+  await win.webContents.executeJavaScript(`new WebSocket('wss://op.test/live-person'); new SharedWorker('/live.js?person').port.postMessage('person-shared'); 1`, true)
+  await until(() => got.filter(g => g.includes('-person')).length > 1)
   // The person's own print of a page the AI only looked at: theirs again, the computer's panel and no other box.
   await enter()
   await win.browse.leave()
