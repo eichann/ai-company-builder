@@ -489,3 +489,36 @@ test('the mail\'s own card, to mend it by hand, is one press away beside the sen
   await expect(c.locator('[data-slot-state="sent"]')).toHaveCount(2)
   await expect(c.getByRole('button', { name: 'メールのカードを開く' })).toHaveCount(0)
 })
+
+test('a row folded by hand whose text changed is open again: the new text is never sent from behind a fold', async ({ page }) => {
+  await openPreview(page, 'prepared-set-card', { case: 'changed', newtext: '1' })
+  const c = card(page)
+  const [first, mail] = [c.locator('[data-slot]').nth(0).locator('details').first(), c.locator('[data-slot="thanks"]')]
+  await first.locator('summary').first().click()
+  await mail.locator('summary').first().click()
+  await expect(mail.getByText('お見積りは 1,500,000 円で進めます。')).toBeHidden()
+  await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
+  await expect(c).toContainText('内容が変わったので、読み直しました。もう一度確かめてください')
+  await expect(mail.getByText('金額を直した新しい本文です。')).toBeVisible()
+  // What did not change stays as the member left it.
+  await expect(first).not.toHaveAttribute('open')
+})
+
+test('an 案 that was a やること already is not counted as added', async ({ page }) => {
+  await openPreview(page, 'prepared-set-card', { case: 'homework', already: '1' })
+  const c = card(page)
+  await page.evaluate(() => (window as unknown as { givePages: () => void }).givePages())
+  await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
+  await expect(c.locator('[data-adopted]')).toHaveText('やることに1件足しました。')
+  await expect(c.locator('[data-adopted-already]')).toHaveText('1件は、もうやることに入っていました。')
+})
+
+test('an 案 whose assignee cannot be named says so, and a due with a time is shown whole', async ({ page }) => {
+  await openPreview(page, 'prepared-set-card', { case: 'homework', unnamed: '1' })
+  await expect(card(page).locator('[data-proposals]')).toContainText('研修の会場を仮で押さえる担当の名前を読めません・2027年1月8日 17:00まで')
+})
+
+test('a change resting on nothing says both: no basis, no precedent', async ({ page }) => {
+  await openPreview(page, 'prepared-set-card', { nobasis: '1' })
+  await expect(card(page).getByText('前例：なし')).toBeVisible()
+})

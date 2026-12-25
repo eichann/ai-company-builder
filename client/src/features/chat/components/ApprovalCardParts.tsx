@@ -115,7 +115,7 @@ export function BasisFolds({ view, names, openShort = false }: {
             {p.nowShown && p.nowShown.length > 0 && <span className="block text-text-subtle">（その後：{p.nowShown.map(n => `${n.label} ${n.shown}`).join('、')}）</span>}
           </li>)}
         </ul>}
-      </Fold> : !openShort && <Fold summary="前例：なし" empty />}
+      </Fold> : !(openShort && basis) && <Fold summary="前例：なし" empty />}
       {requests.length > 0 && <Fold summary={`似ているお願い（まだ承認待ちのもの）：${requests.length} 件`}>
         <ul aria-label="似ているお願い" className="space-y-0.5">{requests.map(x => <li key={x.approvalId}>
           <span className="font-strong">{x.title || '（名前なし）'}</span>

@@ -32,6 +32,8 @@ const SET_WORDS = {
   proposals: '会議で出た宿題も、やることに足します',
   proposalsLeft: '外した物は、案のまま残ります。',
   adopted: (n: number) => `やることに${n}件足しました。`,
+  already: (n: number) => `${n}件は、もうやることに入っていました。`,
+  assigneeUnread: '担当の名前を読めません',
   notAdopted: (title: string, why: string) => `「${title}」は、やることに足せませんでした。${why}${why === '' || why.endsWith('。') ? '' : '。'}`,
   stillProposal: '案のまま残っています。',
   openProposal: '案を開く',
@@ -160,7 +162,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   /** The 案 the member unticked (their ids): left as they are. */
   const [left, setLeft] = useState<ReadonlySet<string>>(new Set())
   /** What the last press said of the 案 it was asked to add. */
-  const [adopted, setAdopted] = useState<{ added: number; not: Array<{ id: string; text: string }> } | null>(null)
+  const [adopted, setAdopted] = useState<{ added: number; already: number; not: Array<{ id: string; text: string }> } | null>(null)
   /** The mail's files (sha256) whose pages are shown, or cannot be (`MailAttachmentPages`): the press waits for each. */
   const [filesRead, setFilesRead] = useState<ReadonlySet<string>>(new Set())
   /** A set was drawn here: a read failing after that is said (a task that never had one stays quiet offline). */
@@ -251,7 +253,8 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
         setStopped(r.press.outcome === 'stopped')
         const answers = r.press.adopted ?? []
         if (answers.length > 0) setAdopted({
-          added: answers.filter(x => x.state !== 'not-added').length,
+          added: answers.filter(x => x.state === 'added').length,
+          already: answers.filter(x => x.state === 'already').length,
           not: answers.filter(x => x.state === 'not-added').map(x => ({ id: x.id, text: SET_WORDS.notAdopted(adopt.find(p => p.id === x.id)?.title ?? '', x.error ?? '') })),
         })
       } else {
@@ -300,6 +303,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
         <div className="mt-2 flex flex-wrap items-center gap-2">{blockedItem && blockedItem !== mail && <OpenCardButton item={blockedItem} />}<RereadButton busy={reading} onRead={reread} /></div>
       </>}
       {adopted && adopted.added > 0 && <Said data-adopted>{SET_WORDS.adopted(adopted.added)}</Said>}
+      {adopted && adopted.already > 0 && <Said data-adopted-already>{SET_WORDS.already(adopted.already)}</Said>}
       {/* Still offered by the server's own read after the press: it is there to add by itself, on its own page. */}
       {adopted?.not.map(({ id, text }) => {
         const still = (set.proposals ?? []).some(p => p.id === id)
@@ -327,9 +331,12 @@ function Said({ warn = false, children, ...data }: { warn?: boolean; children: R
 /** The 案 of the meeting this came from: ticked at first, added as やること by the same one press; an unticked one stays an 案. */
 function Proposals({ list, names, left, busy, onTick }: { list: readonly PreparedProposalView[]; names: Record<string, string>; left: ReadonlySet<string>; busy: boolean; onTick: (id: string, on: boolean) => void }) {
   const about = (p: PreparedProposalView) => {
-    const day = parseCompanyDay(p.due)
-    const who = p.assignee === null ? undefined : names[p.assignee]
-    return [who && `${who}さん`, day && `${companyDayText(day)}まで`].filter(Boolean).join('・')
+    // A day, or a time of it on the company's clock (`2027-01-08T17:00`); anything else as it is written.
+    const day = parseCompanyDay(p.due?.slice(0, 10))
+    const time = p.due?.slice(10) ?? ''
+    const due = p.due === null ? null : day && /^(T\d{2}:\d{2})?$/.test(time) ? `${companyDayText(day)}${time && ` ${time.slice(1)}`}` : p.due
+    const who = p.assignee === null ? null : names[p.assignee] ? `${names[p.assignee]}さん` : SET_WORDS.assigneeUnread
+    return [who, due && `${due}まで`].filter(Boolean).join('・')
   }
   return <fieldset data-proposals className="border-t border-[color:var(--color-border)] pt-3">
     <legend className="float-left w-full text-small text-text-muted">{SET_WORDS.proposals}（{SET_WORDS.proposalsLeft}）</legend>
@@ -382,7 +389,8 @@ function SlotItem({ n, slot, item, companyId, onResolved, onFileRead }: { n: num
     : [SET_WORDS.to(whomTitled(item.draft) ?? '元の Slack のスレッド', item.draft.channel === 'slack'), item.draft.subject]
   return (
     // What is still to go stands open, whole, before the press; what went is its one line.
-    <details className="group/slot" open={!sent}>
+    // Keyed by what it holds: a row folded by hand whose content changed is a new row, open again.
+    <details key={slot.hash ?? slot.slot} className="group/slot" open={!sent}>
       <summary className="flex cursor-pointer list-none flex-wrap items-baseline gap-x-2 rounded-small text-body text-text [&::-webkit-details-marker]:hidden">
         <CaretRight size={12} aria-hidden className="shrink-0 self-center text-text-subtle transition-transform group-open/slot:rotate-90" />
         <span className="font-strong">{n}. {title}</span>

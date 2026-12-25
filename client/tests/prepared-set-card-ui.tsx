@@ -84,8 +84,8 @@ const approval: ApprovalView = {
   // `many`: the money first and the rest folded, as the approval card draws it.
   ...(many ? { glance: { reasons: [], rulesChanged: false, steady: [] } } : {}),
   create: null, similar: null, precedents: { total: 0, items: [] }, proposedReason: '商談で金額が決まったため',
-  basis: { meetingId: 'meeting-preview01', meetingTitle: '研修導入のお打ち合わせ', quote: params.has('longquote') ? '金額は 150 万円で進めることになりました。月2回の研修を、半年のあいだ続けることを前提にした金額で、会場の費用は別に見積もることも、その場で確かめています' : '金額は 150 万円で進めることになりました' },
-  materials: [{ kind: 'meeting', recordId: 'meeting-preview01', title: '研修導入のお打ち合わせ', version: 3 }],
+  basis: { meetingId: 'meeting-preview01', meetingTitle: '研修導入のお打ち合わせ', quote: params.has('nobasis') ? null : params.has('longquote') ? '金額は 150 万円で進めることになりました。月2回の研修を、半年のあいだ続けることを前提にした金額で、会場の費用は別に見積もることも、その場で確かめています' : '金額は 150 万円で進めることになりました' },
+  materials: params.has('nobasis') ? [] : [{ kind: 'meeting', recordId: 'meeting-preview01', title: '研修導入のお打ち合わせ', version: 3 }],
   requestedBy: 'u-sato', requestedByAi: true, approver: 'u-sato', approverRule: 'requester', approverRuleLabel: '頼んだ人',
   ...(CASE === 'similar' ? { create: { title: '架空商事 研修', fields: [] }, similar: { items: [{ recordId: 'deal-preview02', title: '架空商事 研修（昨年）' }], typeLabel: '案件', outside: 'checked' } } : {}),
   hash: H('a'), version: 1, createdAt: '2026-12-24T01:00:00.000Z', viewerMayApprove: true, viewerIsRequester: true, outcome: null,
@@ -106,7 +106,7 @@ const noMail = CASE === 'nomail'
 if (noMail) states = { ...states, thanks: 'absent' }
 let homework: NonNullable<PreparedSetView['proposals']> = HOMEWORK ? [
   { id: 'task-homework001', version: 2, title: '1/8 までに見積を送る', assignee: 'u-sato', due: '2027-01-08' },
-  { id: 'task-homework002', version: 1, title: '研修の会場を仮で押さえる', assignee: null, due: null },
+  { id: 'task-homework002', version: 1, title: '研修の会場を仮で押さえる', ...(params.has('unnamed') ? { assignee: 'u-gone', due: '2027-01-08T17:00' } : { assignee: null, due: null }) },
   { id: 'task-homework003', version: 4, title: '受講者の名簿をもらう', assignee: 'u-sato', due: '2027-01-15' },
 ] : []
 let reads = 0
@@ -171,6 +171,7 @@ installElectronAPI({
   pressPreparedSet: async (_c: string, _r: string, input: PreparedPressInput): Promise<PreparedPressResult> => {
     log(input)
     presses++
+    if (CASE === 'changed' && params.has('newtext') && presses === 1) Object.assign(draft, { hash: H('e'), version: 2, body: '山田様\n\n金額を直した新しい本文です。' })
     if (CASE === 'changed' && presses === 1) return { success: true, press: { outcome: 'changed', slots: [] } }
     if (CASE === 'consent' || CASE === 'off') {
       states = { amount: 'sent', thanks: 'ready' }
@@ -198,7 +199,7 @@ installElectronAPI({
     if (CASE === 'lost') { states = { amount: 'sent', thanks: 'unknown' }; return { success: false, offline: true, code: null, error: 'つながりませんでした' } }
     const went = CASE === 'waiting' ? { amount: 'waiting', thanks: 'waiting' } as const : { amount: 'sent', thanks: 'sent' } as const
     states = went
-    const adopted = input.adopt?.map(p => (p.id === 'task-homework003' ? { id: p.id, state: 'not-added' as const, error: params.has('gone') ? 'この案は、もう足せない状態になっていました。やることの一覧で確かめてください' : 'ほかの人が内容を変えました。' } : { id: p.id, state: 'added' as const }))
+    const adopted = input.adopt?.map(p => (params.has('already') && p.id === 'task-homework002' ? { id: p.id, state: 'already' as const } : p.id === 'task-homework003' ? { id: p.id, state: 'not-added' as const, error: params.has('gone') ? 'この案は、もう足せない状態になっていました。やることの一覧で確かめてください' : 'ほかの人が内容を変えました。' } : { id: p.id, state: 'added' as const }))
     homework = homework.filter(p => !adopted?.some(a => a.id === p.id && (a.state === 'added' || params.has('gone'))))
     return { success: true, press: { outcome: CASE === 'waiting' ? 'waiting' : 'done', ...(adopted ? { adopted } : {}), slots: [
       { slot: 'amount', kind: 'operation', id: approval.id, state: went.amount, code: null },
