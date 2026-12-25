@@ -397,7 +397,7 @@ export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' |
 }
 
 /** A value for the card with what stands under a password, token or session name inside its JSON left out (`isSecretFieldName`). */
-function withoutSecrets(value: string): string {
+export function withoutSecrets(value: string): string {
   if (!/^\s*[[{]/.test(value)) return value
   let found = false
   try {

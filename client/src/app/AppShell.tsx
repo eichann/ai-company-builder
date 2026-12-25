@@ -114,6 +114,7 @@ import { BrowserInspectionCard, BrowserPlanCard } from '../features/browser-plan
 import { BrowserWaitingStrip } from '../features/browser-plans/components/BrowserWaitingStrip'
 import { useWaitingBrowserCards } from '../features/browser-plans/hooks/useWaitingBrowserCards'
 import { BROWSER_FRAME_RUN_REF_RE } from '../../shared/browser-inspection'
+import { BROWSER_LIST_REF_RE } from '../../shared/browser-list-card'
 import { listBrowserPlans } from '../features/browser-plans/api'
 import { planStatesVersion, subscribePlanStates } from '../features/browser-plans/planStore'
 import { FileLinkRow, RecordRow } from '../features/records/components/RecordRows'
@@ -871,10 +872,10 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     renderContactReply,
     // 「ブラウザ操作」's plans: main decides (the switch is per PC, agent-browser.md "This PC's registration"); switched off,
     // `browserPlans:list` answers empty and asks the server nothing, so there is no row.
-    // A write run's card waiting for a press (`bf_…`) is the consultation's own card, opened here as it is there.
+    // A write run's card waiting for a press (`bf_…`), or a list's (`bq_…`), is the consultation's own card, opened here as it is there.
     browserPlans: currentCompany ? {
       list: listBrowserPlans, planStates: PLAN_STATES, waiting: waitingBrowserCards,
-      renderCard: (id, onDone) => (BROWSER_FRAME_RUN_REF_RE.test(id)
+      renderCard: (id, onDone) => (BROWSER_FRAME_RUN_REF_RE.test(id) || BROWSER_LIST_REF_RE.test(id)
         ? <BrowserInspectionCard key={id} companyId={currentCompany.id} planId={id} />
         : <BrowserPlanCard key={id} companyId={currentCompany.id} planId={id} onDone={onDone} />),
     } : undefined,
