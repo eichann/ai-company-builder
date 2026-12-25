@@ -68,7 +68,7 @@ const POSTS = () => result.got.filter(g => !/^(GET|HEAD|UPGRADE) /.test(g))
 test('the operator picks in the site\'s own window with its ordinary actions, and the page has the value', { skip }, () => {
   assert.equal(result.entered, true)
   assert.deepEqual(result.opened, { window: 'site-opened-new-window-now-shown', windows: 2, focused: false, onTop: false, login: true, titles: ['ブラウザ操作 — op.test', 'ブラウザ操作 — op.test（サイトが開いた小窓）'] })
-  assert.deepEqual(result.screen, { ofSecond: true, tellsThemApart: true }, 'the picture is of the window shown')
+  assert.deepEqual(result.screen, { drawn: true, mostlyBlue: true }, 'the picture is of the window shown')
   assert.equal(result.secondSeen, false, `the site's own window was on the screen (the first one: ${result.firstSeen})`)
   assert.equal(result.key, 'ok')
   assert.deepEqual(result.picked, { outcome: 'ok', window: 'new-window-closed-first-window-shown', windows: 1 })
