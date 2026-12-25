@@ -1,5 +1,6 @@
 /** What people's corrections taught (src/lessons/): only a person's press adds a rule, what it may hold, what is counted, and that the looking AI never hears of it. */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -88,6 +89,8 @@ test('見本の記録・人の名前・宛先・番号の入った案は、人�
     assert.equal(await p.decide({ propose: propose('あ', 'い', 'う') }, [0]), 1, 'three at once')
     assert.equal(await p.decide({ propose: JSON.stringify([{ text: RIGHT, kind: 'lines', said: '元の言葉' }]) }, [0]), 1, 'a key of its own')
     assert.equal(p.pages.length + Number(existsSync(p.file)), 0)
+    const english = { ...sample, records: [{ ...sample.records[0], title: 'AcmeCorp renewal' }] }
+    assert.match(proposalProblems([{ text: 'AcmeCorp の行を上に出す', kind: 'list' }], full(0), english, '').join(), /AcmeCorp/)
     assert.deepEqual(proposalProblems([{ text: '担当の名前は、右の上に出す', kind: 'lines' }], full(0), sample, ''), [], 'a word of every screen')
   }
 })
@@ -116,6 +119,30 @@ test('聞いている間に決まりが増えても、10個を超えない', asy
     return true
   }, 1)
   assert.deepEqual([r, inUse(readRules(p.file)).length], [1, MOST_RULES])
+})
+
+test('同じ画面のページが2つ開いても、答えは先の1つだけ。日本語の名前の画面も覚えられる', async () => {
+  const p = copied()
+  const page = join(p.dir, 'ui', '一覧 表.html')
+  cpSync(join(p.dir, 'ui', 'index.html'), page)
+  const screen = 'ui/一覧 表.html'
+  const late = await decidedCommand(p.dir, p.data, { screen, propose: propose(RIGHT) }, async url => {
+    assert.equal(await p.decide({ screen, propose: propose(SHORT) }, [0]), 0)
+    await fetch(`${url}/answer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"keep":[0]}' })
+    return true
+  }, 1)
+  assert.equal(late, 1)
+  assert.deepEqual(inUse(readRules(p.file)).map(r => r.text), [SHORT])
+  assert.equal(readRules(p.file).screens[screen].asked, true)
+})
+
+test('値を書き忘れた指定は「なし」として数えない', () => {
+  const p = copied()
+  writeRules(p.file, full(1))
+  const before = readFileSync(p.file, 'utf8')
+  const r = spawnSync(process.execPath, [join(KIT, 'bin', 'acb-kit.mjs'), 'decided', p.dir, '--again'], { encoding: 'utf8', env: { ...process.env, CI: '' } })
+  assert.equal(r.status, 2, r.stderr)
+  assert.equal(readFileSync(p.file, 'utf8'), before)
 })
 
 test('ファイルに置けるのは決めた欄だけ。知らない欄や、手で変えた文があれば読まず、上書きもしない', async () => {

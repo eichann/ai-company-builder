@@ -1,11 +1,11 @@
 /** The page where the FDE presses ［次からも守る］ or ［今回だけ］, in a real browser from the command to the file. Run by the kit's `test:ui`; `ACB_KIT_PAGE_PICTURES=<folder>` leaves its pictures. */
-import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
 import { decidedCommand } from '../../src/lessons/command'
-import { inUse, readRules, rulesFile } from '../../src/lessons/rules'
+import { idOf, inUse, readRules, rulesFile } from '../../src/lessons/rules'
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 let root = ''
@@ -35,6 +35,10 @@ const press = (page: Page, name: string) => () => page.getByRole('button', { nam
 
 test('案が1つなら、［次からも守る］を1回押すだけで決まりになる', async ({ page }) => {
   expect(await asked(page, [ONE], press(page, '次からも守る'), 'one')).toEqual([ONE.text])
+  // The next screen: said again, so its words are put right.
+  writeFileSync(join(root, 'sample-time-sheet@0.1.0', 'ui', 'note.css'), '/* next */')
+  const better = { text: '金額は右の端をそろえ、単位の「円」まで付ける', kind: 'lines', replaces: idOf(ONE.text) }
+  expect(await asked(page, [better], press(page, '次からも守る'), 'instead')).toEqual([better.text])
 })
 
 test('案が2つでも押すのは1回。印を外した物は今回だけになる', async ({ page }) => {

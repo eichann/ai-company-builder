@@ -47,7 +47,7 @@ const only = (v: unknown, keys: string[], optional: string[] = []): v is Record<
   typeof v === 'object' && v !== null && !Array.isArray(v) && keys.every(k => k in v) && Object.keys(v).every(k => keys.includes(k) || optional.includes(k))
 const day = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
 const textOk = (v: unknown): v is string => typeof v === 'string' && v.trim() === v && v.length > 0 && v.length <= MOST_LETTERS && !/[\r\n]/.test(v)
-const SCREEN = /^ui\/[\w./-]+\.html$/
+const SCREEN = /^ui\/[^\r\n]+\.html$/
 
 /** Throws on a file it cannot read whole: it is never written over, nor half of it used. */
 export function readRules(file: string): Rules {
@@ -85,7 +85,7 @@ function sampleWords(data: SampleData, typesText: string): string[] {
   const pieces = (s: string) => [s, ...s.split(/[\s・、。（）()「」/]+/)]
   const names = data.people.flatMap(p => pieces(p.name.replace(/[（(].*?[）)]/g, ''))).filter(w => w.length >= 2)
   const values = data.records.flatMap(r => [r.title, ...Object.values(r.fields ?? {})])
-  const words = values.filter((v): v is string => typeof v === 'string').flatMap(pieces).filter(w => w.length >= 3 && w.length <= MOST_LETTERS && /[^\x20-\x7e]/.test(w) && !typesText.includes(w))
+  const words = values.filter((v): v is string => typeof v === 'string').flatMap(pieces).filter(w => w.length >= (/[^\x20-\x7e]/.test(w) ? 3 : 4) && w.length <= MOST_LETTERS && !typesText.includes(w))
   return [...new Set([...names, ...words])]
 }
 const digits = (s: string) => s.replace(/[,，]/g, '')

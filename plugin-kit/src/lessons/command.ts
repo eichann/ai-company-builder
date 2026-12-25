@@ -58,10 +58,12 @@ export async function decidedCommand(versionDir: string, data: string | null, in
   if ('stopped' in got) { console.log('答えがなかったので閉じました。決まりは足していません'); return 0 }
   // Read again: another decision may have been written while the page was open. What was shown must still hold.
   const latest = readRules(file)
+  const mine = latest.screens[screen]
+  if (mine?.mark !== mark || mine.asked) return no('聞いている間に、この画面はほかで答えをもらったか、決め直されています。足していません')
   const pressed = got.answer.keep.map(i => proposals[i])
   const problems = fitProblems(pressed, latest)
   if (problems.length) return no('聞いている間に決まりが変わったので、足していません', ...problems)
-  writeRules(file, added({ ...latest, screens: { ...latest.screens, [screen]: { mark, asked: false } } }, screen, pressed, todayInJapan()))
+  writeRules(file, added(latest, screen, pressed, todayInJapan()))
   console.log(pressed.length ? `次からも守ります: ${pressed.map(p => p.text).join('／')}` : '今回だけにしました。決まりは足していません')
   return 0
 }

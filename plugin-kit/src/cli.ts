@@ -541,7 +541,8 @@ async function run(argv: string[]): Promise<number> {
     }
     case 'decided': {
       stopOnSignal()
-      if (!pos[0]) { console.error('使い方: acb-kit decided <版のフォルダ> [--screen ui/index.html] [--again 番号,番号] [--propose \'[{"text":"決まりの文","kind":"words"}]\'] [--data 見本.json]'); return 2 }
+      // A flag without its value is a slip, not 「なし」: what is counted once cannot be counted again.
+      if (!pos[0] || ['screen', 'again', 'propose'].some(f => flags[f] === true)) { console.error('使い方: acb-kit decided <版のフォルダ> [--screen ui/index.html] [--again 番号,番号] [--propose \'[{"text":"決まりの文","kind":"words"}]\'] [--data 見本.json]'); return 2 }
       const given = (name: string) => (typeof flags[name] === 'string' ? flags[name] as string : undefined)
       return decidedCommand(pos[0], dataFor(pos[0], flags.data), { screen: given('screen'), again: given('again'), propose: given('propose') })
     }
