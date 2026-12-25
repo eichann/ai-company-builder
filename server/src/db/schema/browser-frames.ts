@@ -348,7 +348,9 @@ export function migrateBrowserFrameWriteRefused(conn: Database.Database): boolea
       'DROP TRIGGER IF EXISTS browser_frame_promises_before_writes',
       // 事前テスト's triggers name this table (migrateBrowserFrameTrials makes them again after this, on every start).
       'DROP TRIGGER IF EXISTS browser_frame_writes_not_in_trial', 'DROP TRIGGER IF EXISTS browser_frame_trials_at_start',
-      'DROP TRIGGER IF EXISTS browser_frame_writes_not_from_draft', 'DROP TRIGGER IF EXISTS browser_frame_run_drafts_at_start'],
+      'DROP TRIGGER IF EXISTS browser_frame_writes_not_from_draft', 'DROP TRIGGER IF EXISTS browser_frame_run_drafts_at_start',
+      // Sends that may leave without a press (migrateBrowserFamiliar makes them again after this, on every start).
+      'DROP TRIGGER IF EXISTS browser_send_shapes_beside_write', 'DROP TRIGGER IF EXISTS browser_send_free_permissions_end_on_bad'],
     columns: ['company_id', 'run_id', 'seq', 'frame_idx', 'state', 'reason', 'permitted_at', 'permitted_mono_ms', 'permitted_boot', 'settled_at'],
   })
 }

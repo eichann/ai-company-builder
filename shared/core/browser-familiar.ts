@@ -1,0 +1,120 @@
+/**
+ * 慣れた仕事は、押さずに任せる, for a browser send: a person who pressed the same send, one by one, often enough may let the
+ * next ones of the same shape leave without the press. The one rule of when: the server applies it at the permit, the app
+ * asks it before it holds a card open. An AI never answers it. Pure; names no site, reads no value, keeps no clock.
+ *
+ * Anything not sure is a press, with its reason. What only the app can know (`told`) is the app's word: neither a value nor
+ * what the person wrote reaches the server.
+ */
+import type { BrowserRequestPart } from './browser-request'
+import { browserPromiseImplicitField } from './browser-run-promise'
+import type { BrowserSkillWrite } from './browser-skill'
+import { canonicalJson } from './fixed-content'
+import { WAIVER_ASK, WAIVER_DECLINE_DAYS } from './ok-waivers'
+
+const DAY_MS = 86_400_000
+
+/** When to ask whether the next ones may leave without a press. */
+export interface BrowserFamiliarAsk { sends: number; spanDays: number; watchDays: number }
+/** The same numbers as 「OK を省く」: changed here only for the browser, there for both. */
+export const BROWSER_FAMILIAR_ASK: Readonly<BrowserFamiliarAsk> = Object.freeze({ sends: WAIVER_ASK.minOks, spanDays: WAIVER_ASK.minSpanDays, watchDays: WAIVER_ASK.watchDays })
+/** After 「今のままにする」, not asked again for this long. */
+export const BROWSER_FAMILIAR_DECLINE_DAYS = WAIVER_DECLINE_DAYS
+/** How long the person's request stands for its one send, and how long ago they may last have touched the PC. */
+export const BROWSER_FAMILIAR_FRESH = Object.freeze({ askedMs: 10 * 60_000, touchedMs: 5 * 60_000 })
+
+/** Why the company may not mark this send: null when it may. In-house and no contract is what the admin confirms, never read here. */
+export type BrowserFamiliarMarkRefusal = 'not-pressed' | 'shows-all' | 'money' | 'files' | 'fields-unknown' | 'not-a-field'
+export function browserFamiliarMarkRefusal(w: BrowserSkillWrite, changing: readonly string[]): BrowserFamiliarMarkRefusal | null {
+  if (w.confirm !== 'person') return 'not-pressed'
+  if (w.showAll) return 'shows-all'
+  if (w.money && w.money.length > 0) return 'money'
+  if (w.files && Object.keys(w.files).length > 0) return 'files'
+  if (!w.body) return 'fields-unknown'
+  const body = w.body
+  // A field with one fixed value never changes; a field the Skill does not name is nobody's to let change.
+  if (new Set(changing).size !== changing.length || changing.some(f => !body.includes(f) || Object.prototype.hasOwnProperty.call(w.fields, f))) return 'not-a-field'
+  return null
+}
+
+/** A held write, as the app reads it: everything it carries. */
+export interface BrowserFamiliarWrite {
+  method: string
+  /** The path with its raw query, as the page sent it. */
+  address: string
+  fields: BrowserRequestPart
+}
+
+/**
+ * The two texts the app makes keyed digests of, with a key that stays on the person's PC. `same`: where it goes, which fields
+ * and how many of each, and every value but those of `changing`. `whole`: every value. The pages' anti-forgery fields are new
+ * each time and hold nothing of the send: their names count, their values do not.
+ */
+export function browserFamiliarTexts(w: BrowserFamiliarWrite, changing: readonly string[]): { same: string; whole: string } {
+  const text = (kind: string, open: (field: string) => boolean) => `acb-familiar-${kind}-v1\n${canonicalJson({
+    method: w.method.toUpperCase(), address: w.address,
+    fields: Object.fromEntries(Object.entries(w.fields).map(([k, v]) => [k, open(k) ? v.length : [...v]])),
+  })}`
+  const token = (k: string) => k !== '_method' && browserPromiseImplicitField(k)
+  return { same: text('same', k => token(k) || changing.includes(k)), whole: text('whole', token) }
+}
+
+/** What the app alone knows of the person's request. */
+export interface BrowserFamiliarTold {
+  /** The fields whose value the person wrote, with the field's name, in this request: never an earlier value, never the AI's words. */
+  given: readonly string[]
+  askedAgoMs: number
+  touchedAgoMs: number
+  /** Started by a time or an event rather than by the person. */
+  byItself: boolean
+}
+
+export interface BrowserFamiliarInput {
+  /** The company's mark in force on this very send, or null. */
+  mark: { changing: readonly string[] } | null
+  /** This person's permission in force under that mark, on this PC, for this `same`; or null. */
+  permitted: boolean
+  /** The names of the fields the held write carries. */
+  sent: readonly string[]
+  /** An earlier send of theirs was wholly the same. */
+  sentBefore: boolean
+  /** A send already left without a press for this request. */
+  requestUsed: boolean
+  told: BrowserFamiliarTold
+}
+
+export type BrowserFamiliarPress = 'no-mark' | 'no-permission' | 'by-itself' | 'request-used' | 'request-old' | 'away' | 'not-given' | 'sent-before'
+
+const within = (ms: number, max: number) => ms >= 0 && ms <= max
+
+/** Null: it may leave without the press. Else why the person presses. */
+export function browserFamiliarPress(i: BrowserFamiliarInput): BrowserFamiliarPress | null {
+  if (!i.mark) return 'no-mark'
+  if (!i.permitted) return 'no-permission'
+  if (i.told.byItself) return 'by-itself'
+  if (i.requestUsed) return 'request-used'
+  if (!within(i.told.askedAgoMs, BROWSER_FAMILIAR_FRESH.askedMs)) return 'request-old'
+  if (!within(i.told.touchedAgoMs, BROWSER_FAMILIAR_FRESH.touchedMs)) return 'away'
+  if (i.mark.changing.some(f => i.sent.includes(f) && !i.told.given.includes(f))) return 'not-given'
+  if (i.sentBefore) return 'sent-before'
+  return null
+}
+
+/** One earlier send of the same `same`, pressed on its own card. */
+export interface BrowserFamiliarSample {
+  at: string
+  /** `arrived`: the site took it. `bad`: refused, or not known whether it arrived. `none`: it never left. */
+  went: 'arrived' | 'bad' | 'none'
+}
+
+/**
+ * Whether to ask now, from the sends pressed one by one: those that arrived since the last one that went badly and since
+ * `since` (the last permission's end), each at least `watchDays` old; enough of them, over enough days.
+ */
+export function browserFamiliarCount(samples: readonly BrowserFamiliarSample[], since: string | null, now: string, ask: BrowserFamiliarAsk = BROWSER_FAMILIAR_ASK): { count: number; ready: boolean } {
+  const nowMs = Date.parse(now)
+  const from = Math.max(since === null ? -Infinity : Date.parse(since), ...samples.filter(s => s.went === 'bad').map(s => Date.parse(s.at)))
+  const at = samples.filter(s => s.went === 'arrived').map(s => Date.parse(s.at)).filter(t => t > from && nowMs - t >= ask.watchDays * DAY_MS)
+  const ready = at.length >= ask.sends && Math.max(...at) - Math.min(...at) >= ask.spanDays * DAY_MS
+  return { count: at.length, ready }
+}

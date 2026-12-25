@@ -133,6 +133,10 @@ const LATER_TABLES = [
   'browser_requests',
   'browser_request_writes',
   'browser_request_cards',
+  // Browser sends that may leave without the person's press (shared/core/browser-familiar.ts).
+  'browser_send_free_marks',
+  'browser_send_free_permissions',
+  'browser_send_shapes',
   // private-folders.md "Access removed: holding tickets": who stopped reading which private folder.
   'holding_tickets',
   // private-folders.md "Holding: the member's upload": what members handed over with their tickets.

@@ -1116,7 +1116,7 @@ describe('事前テスト\'s triggers across a rebuild of the writes table (inde
     const trigger = (name: string) => (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(name) as { sql: string } | undefined)?.sql ?? null
     expect(trigger('browser_frame_trials_at_start')).toMatch(/browser_frame_writes/)
     initDatabase(db)
-    for (const name of ['browser_frame_trials_at_start', 'browser_frame_writes_not_in_trial']) {
+    for (const name of ['browser_frame_trials_at_start', 'browser_frame_writes_not_in_trial', 'browser_send_shapes_beside_write', 'browser_send_free_permissions_end_on_bad']) {
       expect(trigger(name), name).toMatch(/browser_frame_writes/)
       expect(trigger(name), name).not.toMatch(/before_rebuild/)
     }

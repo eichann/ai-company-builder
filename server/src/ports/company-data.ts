@@ -73,6 +73,7 @@ import type { BrowserSkillDraftRepository } from './browser-skill-drafts'
 import type { BrowserSkillRequestRepository } from './browser-skill-requests'
 import type { BrowserSkillApprovalRepository } from './browser-skills'
 import type { BrowserRunRepository } from './browser-runs'
+import type { BrowserFamiliarRepository } from './browser-familiar'
 import type { BrowserFrameRepository } from './browser-frames'
 import type { OutsideWorkRepository } from './outside-works'
 // lane C ▲
@@ -174,6 +175,8 @@ export interface CompanyData {
   readonly browserRuns: BrowserRunRepository
   /** Writes within frames: a run's frames and the writes permitted (ports/browser-frames.ts, agent-browser.md "Writes within frames"). */
   readonly browserFrames: BrowserFrameRepository
+  /** Sends that may leave without the person's press (services/browser-familiar.ts). */
+  readonly browserFamiliar: BrowserFamiliarRepository
   /** Outside works: one work about one outside subject, and its writes by idempotency key (ports/outside-works.ts, outside-works.md). */
   readonly outsideWorks: OutsideWorkRepository
   // lane C ▲

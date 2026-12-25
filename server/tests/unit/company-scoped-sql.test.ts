@@ -254,6 +254,9 @@ const HANDLE_TABLES: Record<string, string[]> = {
   browser_frame_runs: ['adapters/sqlite/browser-frames.ts'],
   browser_frames: ['adapters/sqlite/browser-frames.ts'],
   browser_frame_writes: ['adapters/sqlite/browser-frames.ts'],
+  browser_send_free_marks: ['adapters/sqlite/browser-familiar.ts'],
+  browser_send_free_permissions: ['adapters/sqlite/browser-familiar.ts'],
+  browser_send_shapes: ['adapters/sqlite/browser-familiar.ts'],
   // The write ledger across requests (agent-browser.md "The write ledger across requests").
   browser_write_ledger: ['adapters/sqlite/browser-frames.ts'],
   // Outside works (outside-works.md).
