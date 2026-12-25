@@ -10,15 +10,19 @@
 //   address's form, how the page is made. Any of it changed = asked again, and always where no heading names the number. So is
 //   it when a person took back what was kept from there, on this record or another. That the page is this record's own thing
 //   is checked every time by its number (`readSeen`), pressed or not;
+// - whose turn it is comes with the state and has a place of its own to confirm, by the same press; unread, unconfirmed or
+//   not all of them is `unread`, never a part of the people and never the ones of an earlier look;
 // - the record is written at the version it had before the look: changed meanwhile = `changed`, never overwritten;
 // - with nobody there (`person: false`) an unconfirmed thing is never kept, and nothing waits for a press.
 import { randomUUID } from 'node:crypto'
 import { carriedNote } from '../../../shared/browser-carried'
 import type { PointItem, PointPage } from '../../../shared/browser-point'
 import { sameDomainPath } from '../../../shared/browser-browse'
+import { readTurn, type Turn } from '../../../shared/browser-seen-turn'
 import { readSeen, seenItem, type Seen, type SeenRead, type SeenUnsure } from '../../../shared/browser-seen-state'
 import type { LedgerEntry } from '../../../../shared/core/record-ledger'
 import type { FieldDef, TypeDefinition } from '../../../../shared/core/record-types'
+import type { SeenMeaning } from '../../../../shared/core/seen-on-site'
 import type { RecordDetail, RecordTypeView } from '../../../../shared/types/records'
 import type { RecordsApi, RecordTurnAccess } from '../../records/api'
 import type { ConfirmedPlaces } from './seen-confirmed'
@@ -46,16 +50,29 @@ export type SeenWhyNot =
   | 'not-confirmed'
   /** Nor can a person now: there is no picture of the place to look at. */
   | 'no-picture'
-/** How it was read: no number, no name and no text of the page. `turn`: whose turn it is, not read yet. */
-export interface HowSeen { where: SeenRead['where']; headings: SeenRead['headings'] & { turn: string | null }; address: string }
-export interface SeenShown { value: string; valueLabel: string; number: string; site: string; at: string; how: HowSeen }
+/** How the state was read: no number, no name and no text of the page. */
+export interface HowSeen { where: SeenRead['where']; headings: SeenRead['headings']; address: string }
+/** Whom it waits for, all of them, as the site writes them: for the person's screen and the server's match alone, never for a record, a log or an AI. */
+export type TurnSeen = { is: 'read'; now: Array<{ step: string | null; name: string }> } | { is: 'unread' }
+export interface SeenShown {
+  value: string
+  valueLabel: string
+  number: string
+  site: string
+  at: string
+  how: HowSeen
+  /** What the type says the state is to somebody waiting; null: nothing certain. */
+  means: SeenMeaning | null
+  /** Whose turn it is; null: it does not wait, or its type does not read it. */
+  turn: TurnSeen | null
+}
 export type SeenOutcome<Why extends string = string> =
   | ({ kind: 'kept' } & SeenShown)
   /** The person looks at the place, then `keep(id)`. */
   | ({ kind: 'to-confirm'; id: string; line: string; picture: string } & SeenShown)
   /** Looked, and it cannot be said: the record stays as it is. */
   | { kind: 'unsure'; why: SeenWhyNot; line: string | null }
-  /** Not looked. `no-page`: the record has no number or no address of a page yet; `not-now`: the record is where nothing is looked at. */
+  /** Not looked. `no-page`: the record has no number, or no address of a page that can be opened by itself; `not-now`: the record is where nothing is looked at. */
   | { kind: 'not-looked'; why: Why | 'no-page' | 'not-now' | 'no-record' | 'offline' }
   /** The record changed while it was looked at. */
   | { kind: 'changed' }
@@ -76,26 +93,33 @@ export interface SeenDeps<Why extends string> {
   now?: () => number
 }
 
-interface Held extends SeenShown { same: () => boolean; companyId: string; recordId: string; action: string; args: Record<string, string>; note: string; version: number; place: string }
+interface Held extends SeenShown { same: () => boolean; companyId: string; recordId: string; action: string; args: Record<string, string>; note: string; version: number; places: string[] }
 
 const codeOf = (error: unknown) => (error as { code?: unknown } | null)?.code
 const enc = encodeURIComponent
 
-/** The site and the path of the record's own address, or null (`sameDomainPath`: `https` on its usual port, nobody's name in it). */
+/** The site and the path of the record's own address, or null (`sameDomainPath`: `https` on its usual port, nobody's name in it; no page kept behind the `#`, which would open another one). */
 function pageOf(url: unknown): { host: string; path: string } | null {
-  if (typeof url !== 'string' || !URL.canParse(url)) return null
+  if (typeof url !== 'string' || !URL.canParse(url) || /^#!?\//.test(new URL(url).hash)) return null
   const host = new URL(url).hostname
   const path = sameDomainPath(url, host)
   return path === null ? null : { host, path }
 }
 
-/** The address with `#` for whatever may be one thing's own: every part but plain words in ASCII letters, and its number. */
-export function addressForm(path: string, key: string): string {
-  const plain = (part: string) => { try { return decodeURIComponent(part) } catch { return part } }
-  const form = (part: string) => (!/^[A-Za-z_.-]*$/.test(plain(part)) || plain(part).includes(key) ? '#' : part)
+/**
+ * The address with `#` for whatever may be one thing's own: every part but plain words in ASCII letters, and its number.
+ * `apart`: a number that is not the thing's stays (the 12 of `/app/12/items/8841` says which form it is), to compare places; never shown.
+ */
+export function addressForm(path: string, key: string, apart = false): string {
   const u = new URL(path, 'https://site.invalid')
-  const asked = [...u.searchParams].map(([k, v]) => `${form(k)}=${form(v)}`).sort().join('&')
-  return u.pathname.split('/').map(form).join('/') + (asked && `?${asked}`)
+  const plain = (part: string) => { try { return decodeURIComponent(part) } catch { return part } }
+  const parts = [...u.pathname.split('/').map(plain), ...[...u.searchParams].flat()]
+  // The site's own number of the thing, unless its number is in the address itself.
+  const last = parts.includes(key) ? -1 : parts.map(p => /^\d+$/.test(p)).lastIndexOf(true)
+  const form = (part: string, i: number) => (part.includes(key) || !/^[A-Za-z_.-]*$/.test(part) && !(apart && /^\d+$/.test(part) && i !== last) ? '#' : part)
+  const formed = parts.map(form)
+  const asked = formed.slice(u.pathname.split('/').length)
+  return formed.slice(0, u.pathname.split('/').length).join('/') + (asked.length > 0 ? `?${asked.flatMap((k, i) => (i % 2 === 0 ? [`${k}=${asked[i + 1]}`] : [])).sort().join('&')}` : '')
 }
 
 /** Whether what was last seen of this record was taken back: a person said it was wrong, so a person looks again. */
@@ -146,9 +170,9 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
     // Another person may be signed in by now: this one's place is not theirs, nor is what was read.
     if (!held.same()) return { kind: 'unknown' }
     // Kept first: a place counts as confirmed only once what was read there is in the record.
-    deps.confirmed.add(held.companyId, held.place, { recordId: held.recordId, version: held.version + 1 }, pressed)
-    const { value, valueLabel, number, site, at, how } = held
-    return { kind: 'kept', value, valueLabel, number, site, at, how }
+    for (const place of held.places) deps.confirmed.add(held.companyId, place, { recordId: held.recordId, version: held.version + 1 }, pressed)
+    const { value, valueLabel, number, site, at, how, means, turn } = held
+    return { kind: 'kept', value, valueLabel, number, site, at, how, means, turn }
   }
 
   /** The record, what its type says of the field, and its history. */
@@ -188,26 +212,39 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       const asksAgain = takenBack(entries, seen.action)
       if (asksAgain && !person) return { kind: 'unsure', why: 'not-confirmed', line: null }
 
+      const whose = seen.keyHeading && seen.turn && !('onlyOne' in seen.turn) ? { ...seen.turn, keyHeading: seen.keyHeading } : null
+      const theirTurn: { read: Turn | null } = { read: null }
       const looked = await deps.look({
-        companyId, ...page, target: key, item: seenItem(fieldDef, seen), read: (answer, words) => readSeen(answer, seen, words, key), ...(signal ? { signal } : {}),
+        companyId, ...page, target: key, item: seenItem(fieldDef, seen),
+        // Both off one copy of the page: they cannot be of two moments.
+        read: (answer, words) => { theirTurn.read = whose && readTurn(whose, words, key); return readSeen(answer, seen, words, key) }, ...(signal ? { signal } : {}),
       })
       if (!same()) return { kind: 'not-kept', why: 'gone' }
       if (looked.kind === 'not-read') return { kind: 'not-looked', why: looked.why }
       if (looked.value.kind === 'unsure') return looked.value
       const { value, number, line, read: { where, headings, layout } } = looked.value
-      const how: HowSeen = { where, headings: { ...headings, turn: null }, address: addressForm(page.path, key) }
-      const place = JSON.stringify([def.name, def.version, field, page.host, how, layout])
+      const theirs = theirTurn.read
+      const means = seen.means?.[value] ?? null
+      const how: HowSeen = { where, headings, address: addressForm(page.path, key) }
+      const placeOf = (what: unknown) => JSON.stringify([def.name, def.version, field, page.host, addressForm(page.path, key, true), what])
+      const place = placeOf([how, layout])
+      // The place of whose turn it is, apart: it goes when it is nobody's any more, and the state is still kept with nobody there.
+      const turnPlace = means === 'waiting' && theirs?.kind === 'turn' ? placeOf(theirs.read) : null
       // Where no heading says which number the page is of, a person looks every time.
       const confirmed = !asksAgain && headings.number !== null && await stillConfirmed(companyId, place)
+      const turnConfirmed = turnPlace !== null && !asksAgain && await stillConfirmed(companyId, turnPlace)
       if (!same()) return { kind: 'not-kept', why: 'gone' }
       if (!confirmed && !person) return { kind: 'unsure', why: 'not-confirmed', line }
+      const toPress = !confirmed || (person && turnPlace !== null && !turnConfirmed)
+      const turn: TurnSeen | null = means !== 'waiting' || !whose ? null
+        : theirs?.kind === 'turn' && (turnConfirmed || toPress) ? { is: 'read', now: theirs.now } : { is: 'unread' }
       const at = new Date(now()).toISOString()
-      const shown: SeenShown = { value, valueLabel: fieldDef.optionLabels?.[value] ?? value, number, site: page.host, at, how }
+      const shown: SeenShown = { value, valueLabel: fieldDef.optionLabels?.[value] ?? value, number, site: page.host, at, how, means, turn }
       const held: Held = {
-        ...shown, same, place, companyId, recordId, action: seen.action, args: { [field]: value, [seen.at]: at }, version: record.version,
+        ...shown, same, places: [place, ...(turn?.is === 'read' ? [turnPlace!] : [])], companyId, recordId, action: seen.action, args: { [field]: value, [seen.at]: at }, version: record.version,
         note: carriedNote([{ label: fieldDef.label, value: { from: { site: page.host, at } } }]),
       }
-      if (confirmed) return write(held, false)
+      if (!toPress) return write(held, false)
       const { picture } = looked
       if (!picture) return { kind: 'unsure', why: 'no-picture', line }
       for (const [id, w] of waiting) if (w.until <= now() || (w.companyId === companyId && w.recordId === recordId && w.action === seen.action)) waiting.delete(id)

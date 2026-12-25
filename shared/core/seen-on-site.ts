@@ -68,11 +68,16 @@ export interface SeenTurn {
   who: string[]
   step?: string[]
   none?: string[]
+  /** Headings that may stand right after the people or the table: anything else there may be more of them. */
+  after?: string[]
   steps?: {
     state: string[]
     words: Partial<Record<typeof SEEN_STEP_SAYS[number], string[]>> & Record<'waiting' | 'done', string[]>
     together?: 'all' | 'any'
-    inOrder?: boolean
+    /** Which end is the first step; not said: `down`. */
+    order?: 'down' | 'up'
+    /** Steps to come say that they wait, too. */
+    allWait?: true
   }
 }
 
@@ -93,20 +98,20 @@ const strange = (raw: Record<string, YamlValue>, allowed: readonly string[]) => 
 function parseTurn(raw: YamlValue, headings: readonly string[]): SeenOnSite['turn'] | string {
   const lists = `見出しと言葉は、サイトに書いてある物の一覧です（それぞれ ${L.words} 個・${L.chars} 文字まで）`
   if (!isYamlMap(raw)) return 'は { only_one: true } か { who, step, none, steps } の形で書いてください'
-  const unknown = strange(raw, ['who', 'step', 'none', 'steps', 'only_one'])
-  if (unknown !== undefined) return `に知らない項目「${unknown}」があります（書けるのは who・step・none・steps・only_one）`
+  const unknown = strange(raw, ['who', 'step', 'none', 'after', 'steps', 'only_one'])
+  if (unknown !== undefined) return `に知らない項目「${unknown}」があります（書けるのは who・step・none・after・steps・only_one）`
   if (own(raw, 'only_one')) return Object.keys(raw).length === 1 && raw.only_one === true ? { onlyOne: true } : 'の only_one は true だけで、ほかの項目と一緒には書けません（1人だけで終わる物では、だれの番かを読みません）'
-  const { who, step, none, steps } = raw
-  if (!listed(who) || (step !== undefined && !listed(step)) || (none !== undefined && !listed(none))) return `の who（人の見出し）は必ず書いてください。${lists}`
+  const { who, step, none, after, steps } = raw
+  if (!listed(who) || (step !== undefined && !listed(step)) || (none !== undefined && !listed(none)) || (after !== undefined && !listed(after))) return `の who（人の見出し）は必ず書いてください。${lists}`
   // One heading for two things would read a name as a state, or a step as a person.
   if (!once([...headings, ...who, ...(step ?? [])])) return 'の who・step には、state_heading・key_heading と同じ見出しも、同じ言葉の繰り返しも書けません'
-  const read: SeenTurn = { who, ...(step ? { step } : {}), ...(none ? { none } : {}) }
+  const read: SeenTurn = { who, ...(step ? { step } : {}), ...(none ? { none } : {}), ...(after ? { after } : {}) }
   if (steps === undefined) return read
   if (none) return 'の none は、段の表（steps）と一緒には書けません（だれの番でもない時は、段の状態で分かります）'
-  if (!isYamlMap(steps)) return 'の steps は { state, words, together, in_order } の形で書いてください'
-  const other = strange(steps, ['state', 'words', 'together', 'in_order'])
-  if (other !== undefined) return `の steps に知らない項目「${other}」があります（書けるのは state・words・together・in_order）`
-  const { state, words, together, in_order: inOrder } = steps
+  if (!isYamlMap(steps)) return 'の steps は { state, words, together, order, all_wait } の形で書いてください'
+  const other = strange(steps, ['state', 'words', 'together', 'order', 'all_wait'])
+  if (other !== undefined) return `の steps に知らない項目「${other}」があります（書けるのは state・words・together・order・all_wait）`
+  const { state, words, together, order, all_wait: allWait } = steps
   if (!listed(state) || !once([...who, ...(step ?? []), ...state])) return `の steps.state（段の状態の見出し）を、who・step と違う言葉で書いてください。${lists}`
   if (!isYamlMap(words) || !SEEN_STEP_SAYS.every(k => (own(words, k) ? listed(words[k]) : k !== 'waiting' && k !== 'done')) || strange(words, SEEN_STEP_SAYS) !== undefined) {
     return `の steps.words は「${SEEN_STEP_SAYS.join('・')}: [サイトの言葉]」の形で、waiting と done は必ず書いてください。${lists}`
@@ -114,8 +119,9 @@ function parseTurn(raw: YamlValue, headings: readonly string[]): SeenOnSite['tur
   const said = words as NonNullable<SeenTurn['steps']>['words']
   if (!once(Object.values(said).flat())) return 'の steps.words には、同じ言葉を2度書けません'
   if (together !== undefined && together !== 'all' && together !== 'any') return 'の steps.together は、同じ段の全員が要るなら all、だれか1人でよいなら any です'
-  if (inOrder !== undefined && typeof inOrder !== 'boolean') return 'の steps.in_order は true か false です'
-  return { ...read, steps: { state, words: said, ...(together ? { together } : {}), ...(inOrder ? { inOrder } : {}) } }
+  if (order !== undefined && order !== 'down' && order !== 'up') return 'の steps.order は、上が1つ目の段なら down、下が1つ目なら up です'
+  if (allWait !== undefined && allWait !== true) return 'の steps.all_wait は true だけです'
+  return { ...read, steps: { state, words: said, ...(together ? { together } : {}), ...(order ? { order } : {}), ...(allWait ? { allWait } : {}) } }
 }
 
 /** `seen_on_site` as written on the choice field `name`, or undefined with its problem told; `seenOnSiteProblems` is the other half. */

@@ -66,7 +66,7 @@ describe('what a site shows of a record (`seen_on_site`)', () => {
   })
 
   const MEANS = 'means: { waiting: waiting, done: done }'
-  const STEPS = 'steps: { state: [状態], words: { waiting: [承認待ち], done: [承認済み], returned: [差し戻し] }, together: any, in_order: true }'
+  const STEPS = 'steps: { state: [状態], words: { waiting: [承認待ち], done: [承認済み], returned: [差し戻し] }, together: any, order: up, all_wait: true }'
   const more = (extra: string) => SEEN.replace(/ \}$/, `, ${extra} }`)
   const turn = (t: string) => errors({ seen: more(`${MEANS}, turn: ${t}`) })
 
@@ -78,10 +78,10 @@ describe('what a site shows of a record (`seen_on_site`)', () => {
   it('may say how to read whose turn it is, or that one person settles it', () => {
     const read = (t: string) => def({ seen: more(`${MEANS}, turn: ${t}`) }).fields.state_there.seenOnSite?.turn
     expect(read('{ only_one: true }')).toEqual({ onlyOne: true })
-    expect(read('{ who: [担当], none: [なし] }')).toEqual({ who: ['担当'], none: ['なし'] })
+    expect(read('{ who: [担当], none: [なし], after: [申請日] }')).toEqual({ who: ['担当'], none: ['なし'], after: ['申請日'] })
     // A table's own 状態 may be written as the whole's is.
     expect(read(`{ who: [承認者], step: [段階], ${STEPS} }`)).toEqual({
-      who: ['承認者'], step: ['段階'], steps: { state: ['状態'], words: { waiting: ['承認待ち'], done: ['承認済み'], returned: ['差し戻し'] }, together: 'any', inOrder: true },
+      who: ['承認者'], step: ['段階'], steps: { state: ['状態'], words: { waiting: ['承認待ち'], done: ['承認済み'], returned: ['差し戻し'] }, together: 'any', order: 'up', allWait: true },
     })
   })
 
@@ -91,7 +91,7 @@ describe('what a site shows of a record (`seen_on_site`)', () => {
       ['{ who: [状態] }', '同じ見出し'], ['{ who: [承認者], step: [承認者] }', '同じ見出し'], ['{ who: [申請番号] }', '同じ見出し'],
       [`{ who: [承認者], none: [なし], ${STEPS} }`, 'none'], [`{ who: [承認者], ${STEPS.replace('[状態]', '[承認者]')} }`, 'steps.state'], [`{ who: [承認者], ${STEPS.replace('done: [承認済み], ', '')} }`, 'steps.words'],
       [`{ who: [承認者], ${STEPS.replace('returned:', 'gone:')} }`, 'steps.words'], [`{ who: [承認者], ${STEPS.replace('差し戻し', '承認済み')} }`, '2度'],
-      [`{ who: [承認者], ${STEPS.replace('any', 'some')} }`, 'together'], [`{ who: [承認者], ${STEPS.replace('true', '1')} }`, 'in_order'], [`{ who: [承認者], ${STEPS.replace('steps: {', 'steps: { row: 2,')} }`, '知らない項目「row」'],
+      [`{ who: [承認者], ${STEPS.replace('any', 'some')} }`, 'together'], [`{ who: [承認者], ${STEPS.replace('true', 'false')} }`, 'all_wait'], [`{ who: [承認者], ${STEPS.replace('up', 'left')} }`, 'steps.order'], ['{ who: [承認者], after: 申請日 }', 'who'], [`{ who: [承認者], ${STEPS.replace('steps: {', 'steps: { row: 2,')} }`, '知らない項目「row」'],
     ]) expect(turn(t), t).toContain(says)
   })
 

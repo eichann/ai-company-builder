@@ -77,12 +77,12 @@ export const EXAMPLE_TYPE: Doc = {
     site_state: {
       label: '申請の状態', kind: 'choice', source: 'server', on_create: 'refuse', options: ['waiting', 'approved'],
       seen_on_site: { key: 'request_no', page: 'request_url', at: 'seen_at', action: 'seen', words: { waiting: ['承認待ち'], approved: ['承認済み'] }, state_heading: ['状態'], key_heading: ['申請番号'],
-        means: { waiting: 'waiting', approved: 'done' }, turn: { who: ['承認者'], step: ['段階'], steps: { state: ['状態'], words: { waiting: ['承認待ち'], done: ['承認済み'] }, together: 'all', in_order: true } } },
+        means: { waiting: 'waiting', approved: 'done' }, turn: { who: ['承認者'], step: ['段階'], steps: { state: ['状態'], words: { waiting: ['承認待ち'], done: ['承認済み'] }, together: 'all', order: 'down', all_wait: true } } },
     },
     handed_at: { label: '見た日時', kind: 'datetime', source: 'server', on_create: 'refuse' },
     handed: {
       label: '回覧の状態', kind: 'choice', source: 'server', on_create: 'refuse', options: ['waiting'],
-      seen_on_site: { key: 'request_no', page: 'request_url', at: 'handed_at', action: 'see_handed', words: { waiting: ['回覧中'] }, state_heading: ['状態'], key_heading: ['申請番号'], means: { waiting: 'waiting' }, turn: { who: ['いまの担当'], none: ['なし'] } },
+      seen_on_site: { key: 'request_no', page: 'request_url', at: 'handed_at', action: 'see_handed', words: { waiting: ['回覧中'] }, state_heading: ['状態'], key_heading: ['申請番号'], means: { waiting: 'waiting' }, turn: { who: ['いまの担当'], none: ['なし'], after: ['申請日'] } },
     },
     settled_at: { label: '見た日時', kind: 'datetime', source: 'server', on_create: 'refuse' },
     settled: {

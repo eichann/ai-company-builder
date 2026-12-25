@@ -94,6 +94,18 @@ export function pairsOf(line: PointLine, key: string): Pair[] | null {
   return pairs
 }
 
+/**
+ * How the thing's own page is made around its state: the headings of the table it stands in, down to the state's row (two
+ * forms of one site differ there). Not the rows after it: one is often added when the state changes (承認日), and the same form would look new.
+ */
+function layoutOf(page: PointPage, line: PointLine, k: string): string[] {
+  if (!line.cells) return ['text']
+  const at = page.lines.indexOf(line)
+  let top = at
+  while (top > 0 && page.lines[top - 1].cells) top--
+  return ['table', ...page.lines.slice(top, at + 1).flatMap(l => (pairsOf(l, k) ?? []).map(p => p.heading))]
+}
+
 /** What the page says of the thing numbered `key`, where the AI's `answer` (the point prompt's form) points; null when the answer is not in its form at all. */
 export function readSeen(answer: string, seen: Declared, page: PointPage, key: string): Seen | null {
   const places = pointedPlaces(answer, 1, page)
@@ -170,7 +182,7 @@ export function readSeen(answer: string, seen: Declared, page: PointPage, key: s
   const rows = [...under].filter(([l, heads]) => [...under.values()].filter(h => h === heads).length === 1 && !likeKey(l.text, k).some(n => n !== k))
   const only = rows.flatMap(([l, heads]) => l.cells!.filter((_, i) => isState(heads[i])).map(choice))
   const seenAt = answered([...states.map(s => s.value), ...texts], {
-    where: 'page', headings: { state: together(states.map(s => s.heading))!, number: together(numbered) }, layout: [at.line.cells ? 'table' : 'text'],
+    where: 'page', headings: { state: together(states.map(s => s.heading))!, number: together(numbered) }, layout: layoutOf(page, at.line, k),
   })
   return seenAt.kind === 'seen' && [...beside, ...only].some(v => v !== seenAt.value) ? unsure('several') : seenAt
 }

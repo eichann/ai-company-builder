@@ -208,6 +208,13 @@ test('a page made another way, another heading, another form of address, another
   const list = next('request', first.places, 'R-2042', url, '#番号 | 状態\n#R-2042 | 承認済み')
   await list.confirmed()
   assert.equal((await list.look(false)).kind, 'kept')
+  // The thing's own page: another table of headings around the state is another form; a row after the state is not.
+  const form = next('request', first.places, 'R-2042', url, '#番号 | R-2042\n#状態 | 承認済み')
+  await form.confirmed()
+  assert.equal((await next('request', first.places, 'R-2044', url.replace('2042', '2044'), '#番号 | R-2044\n#状態 | 承認済み\n#承認日 | 2026/12/24').look(false)).kind, 'kept')
+  const another = next('request', first.places, 'R-2042', url, '#番号 | R-2042\n#契約先 | 見本商事\n#状態 | 承認済み')
+  another.w.points = 3
+  assert.equal((await another.look()).kind, 'to-confirm', 'another form')
   await asks('a column more', { page: '#番号 | 件名 | 状態\n#R-2042 | 机 | 承認済み' })
 })
 
@@ -227,7 +234,7 @@ test('how it was read comes with what was kept: where, the headings and the addr
     w.record.fields.url = `https://${SITE}/items/${w.c.key}/8841?of=${w.c.key}&by=${encodeURIComponent('山田')}&tab=now`
     const kept = await confirmed()
     assert.ok(kept.kind === 'kept')
-    assert.deepEqual(kept.how, { where: 'page', headings: { state: w.c.state, number: '番号', turn: null }, address: '/items/#/#?by=#&of=#&tab=now' })
+    assert.deepEqual(kept.how, { where: 'page', headings: { state: w.c.state, number: '番号' }, address: '/items/#/#?by=#&of=#&tab=now' })
     const text = JSON.stringify(kept.how)
     for (const gone of [w.c.key, '8841', '山田', w.c.shown, w.c.value]) assert.ok(!text.includes(gone), gone)
     w.page = `#番号 | ${w.c.state}\n#${w.c.key} | ${w.c.shown}`
@@ -243,6 +250,12 @@ test('an address is alike when only the thing\'s own number and other numbers in
   const form = (p: string, key = 'R-1') => addressForm(p, key)
   assert.equal(form('/a/R-1/8841?tab=now&id=7'), form('/a/R-9/12?id=99&tab=now', 'R-9'))
   assert.equal(form('/a/ABC/x-ABC?ABC=1', 'ABC'), '/a/#/#?#=#')
+  // To compare places, a number that says which form it is stays; the thing's own does not.
+  const apart = (p: string, key = 'R-1') => addressForm(p, key, true)
+  assert.equal(apart('/app/12/items/8841'), apart('/app/12/items/9'))
+  assert.notEqual(apart('/app/12/items/8841'), apart('/app/13/items/8841'))
+  assert.equal(apart('/view?app=12&id=8841'), apart('/view?app=12&id=77'))
+  assert.notEqual(apart('/app/12/R-1'), apart('/app/13/R-1'))
   assert.notEqual(form('/a/R-1'), form('/b/R-1'))
   assert.notEqual(form('/a/R-1'), form('/a/R-1/history'))
   assert.notEqual(form('/a/R-1?view=now'), form('/a/R-1?view=old'))
@@ -386,6 +399,8 @@ test('no answer to the write is said as not known; a refusal as not kept', async
 test('nothing is looked at without the record\'s own number and an ordinary https address, or where the type does not look', async () => {
   for (const [fields, why] of [
     [{ no: '' }, 'no-page'], [{ url: null }, 'no-page'], [{ url: `http://${SITE}/a` }, 'no-page'], [{ url: `https://u:p@${SITE}/a` }, 'no-page'], [{ url: `https://${SITE}:8443/a` }, 'no-page'],
+    // The page behind the `#` cannot be opened by the address alone: another one would be looked at.
+    [{ url: `https://${SITE}/#/items/12` }, 'no-page'], [{ url: `https://${SITE}/#!/items/12` }, 'no-page'],
   ] as const) {
     const { w, look } = world('request')
     Object.assign(w.record.fields, fields)
