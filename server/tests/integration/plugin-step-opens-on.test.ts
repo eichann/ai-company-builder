@@ -99,6 +99,8 @@ beforeAll(async () => {
   }
   put('sample-hiring', manifest('sample-hiring', '応募の面談', 'applicant_look'), 'applicant_look', typeFile('応募の下調べ'))
   put('sample-repairs', manifest('sample-repairs', '機械の修理', 'repair_look'), 'repair_look', typeFile('修理の下調べ', 'create_who: [dept_manager, admin, ai]\naudience: [{ field: assignee }]'))
+  // Two works of one business, each begun by the same meeting (turned on by its own test).
+  put('sample-twins', manifest('sample-twins', '現場の相談', 'site_look').replace('  again:', `${/ {2}look:\n[\s\S]*?(?= {2}again:)/.exec(manifest('sample-twins', '現場の相談', 'site_look'))![0].replace('look:', 'price:')}  again:`), 'site_look', typeFile('現場の下調べ'))
   put('sample-plain', manifest('sample-plain', '行がない手順', 'plain_look', ''), 'plain_look', typeFile('行がない'))
   process.env.PLUGINS_DIR = shelf
   for (const k of ['log', 'warn', 'error'] as const) vi.spyOn(console, k).mockImplementation(() => {})
@@ -343,6 +345,21 @@ describe('until its person presses what it brought, the record is theirs alone',
     expect(place(id)).toEqual(ALONE)
     services.pluginSteps.pressed(member, { runId: null, pluginId: 'sample-hiring', meetingId: m })
     expect(place(id)).toEqual({ folder: '現場', personalOwner: null })
+  })
+
+  it('two works begun by one meeting, asked again in a consultation: neither is shown by a guess, the one named is', async () => {
+    const i = await services.plugins.install(owner, 'sample-twins', { version: '0.1.0', keyId: null })
+    expect(i.ok, JSON.stringify(i)).toBe(true)
+    expect((await services.plugins.setEnabled(owner, 'sample-twins', { enabled: true })).ok).toBe(true)
+    try {
+      const m = meeting(1)
+      await finish(member, m)
+      const [a, b] = opened(m).filter(r => r.type === 'site_look').map(r => r.id)
+      services.pluginSteps.pressed(member, { runId: null, pluginId: 'sample-twins', meetingId: m })
+      expect([place(a), place(b)]).toEqual([ALONE, ALONE])
+      services.pluginSteps.pressed(member, { runId: null, pluginId: 'sample-twins', meetingId: m, recordId: b })
+      expect([place(a), place(b)]).toEqual([ALONE, { folder: '現場', personalOwner: null }])
+    } finally { await services.plugins.setEnabled(owner, 'sample-twins', { enabled: false }) }
   })
 
   it('only a mail or a reply was prepared: sent by them is the press; not sent, or thrown away, is not', async () => {

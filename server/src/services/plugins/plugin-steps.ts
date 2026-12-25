@@ -727,8 +727,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
     /**
      * The member pressed (approved, sent) what came of a record that began by itself, theirs alone until now: it stands where
      * the plugin's records do from here on, read by whom its type says, and with it what its runs made (`showMade`). Which
-     * record: the one the run was on; pressed without a step's run (asked again in a consultation), the plugin's own for that
-     * meeting, or the one named. Called with the press; not placed (no folder, one they do not read, an error) it stays theirs
+     * record: the one the run was on; pressed without a step's run (asked again in a consultation), the one named, or the
+     * plugin's own for that meeting when there is one alone. Called with the press; not placed (no folder, one they do not read, an error) it stays theirs
      * alone, to be shown from its card. Never throws: what was pressed is sent already.
      */
     pressed(member: Member, by: StepPress): void {
@@ -741,11 +741,11 @@ export function createPluginStepService(deps: PluginStepDeps) {
         const install = plugins.install(pluginId)
         const steps = !bound && by.meetingId && install ? shelf.find(member.companyId, pluginId, install.version)?.pkg.manifest.steps ?? {} : {}
         const ids = run && bound ? [run.subject.id] : [by.recordId, ...Object.keys(steps).map(n => (steps[n].opensOn && steps[n].for ? openedId(pluginId, n, steps[n].for.type, by.meetingId!) : null))]
-        for (const row of records.byIds(ids.filter(id => id != null))) {
-          if (row.removedAt !== null || row.personalOwner !== member.userId || !unpressed(member.companyId, row)) continue
-          const folder = usualFolder(member, pluginId)
-          if (folder && showOwn(member, row.id, folder)) showMade(member, row.id, folder)
-        }
+        const own = records.byIds(ids.filter(id => id != null)).filter(r => r.removedAt === null && r.personalOwner === member.userId && unpressed(member.companyId, r))
+        // The one named, else the only one: of two works the same meeting began, which was pressed for is not guessed.
+        const row = own.find(r => r.id === by.recordId) ?? (own.length === 1 ? own[0] : undefined)
+        const folder = row ? usualFolder(member, pluginId) : null
+        if (row && folder && showOwn(member, row.id, folder)) showMade(member, row.id, folder)
       } catch (err) { logError('plugins', "a record that began by itself stays its person's alone", err, { companyId: logId(member.companyId) }) }
     },
 
