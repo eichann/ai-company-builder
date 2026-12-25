@@ -124,6 +124,14 @@ test('the recordings\' lines reach the AI as one block of outside text; SKILL.md
   assert.ok(gone.includes(W.sourcesGone) && !gone.includes(OUTSIDE_TEXT_HEADER))
 })
 
+test('a stopped send and one no card can show are told to the AI; a server that says neither changes nothing', () => {
+  const words = draftDetailWords(detail({ notes: { writes: [{ write: 1, marks: [], held: true, idFields: [] }], leftOut: [], heldOut: [{ recording: 0, step: 4, reason: 'many' }] } }))
+  assert.ok(words.includes(`- 1番目：${BROWSER_SKILL_DRAFT_WORDS.held} ${W.heldSend}`))
+  assert.ok(words.includes(`- 記録1の手順4：${BROWSER_SKILL_DRAFT_WORDS.heldOut.many}`))
+  const before = draftDetailWords(detail({ notes: { writes: [{ write: 1, marks: [], idFields: [] }], leftOut: [] } }))
+  assert.ok(!before.includes('入れなかった書き込み') && !before.includes('1番目'))
+})
+
 test('the server\'s refusals reach the AI as fixed words: a moved version, a wider browser.yaml, no answer', async () => {
   const cases: Array<[Response | null, string]> = [
     [new Response(JSON.stringify({ error: '下書きが、ほかの所で直されました。', code: 'BROWSER_SKILL_DRAFT_CHANGED', version: `sha256:${'2'.repeat(64)}` }), { status: 409 }), W.changed(`sha256:${'2'.repeat(64)}`)],
@@ -161,8 +169,8 @@ test('who presses the last send is asked, never assumed: a save of the steps or 
   assert.ok((await tool.execute({ action: 'save', draft: DRAFT, version: VERSION, name: 'order-note' })).startsWith(W.saved(VERSION)))
   assert.deepEqual(seen.map(r => r.method), ['GET', 'PUT', 'PUT', 'PUT'])
   assert.equal(await tool.execute({ action: 'save', draft: DRAFT, version: VERSION, steps: '# 手順', last_send: 'everyone' }), W.badInput)
-  // The question is one of the 2–4 the AI already asks.
-  assert.match(BROWSER_SKILL_DRAFT_DESCRIPTION, /2〜4問だけ聞く：[^\n]*最後の送るボタン/)
+  // The question is among those asked once at the end.
+  assert.match(BROWSER_SKILL_DRAFT_DESCRIPTION, /質問は最後にまとめて1回[^\n]*最後の送るボタン/)
 })
 
 test('a few calls per turn', async () => {
@@ -186,9 +194,9 @@ test('the tool exists only beside browser_work: its switch on and its wiring giv
   assert.equal(browserInspectForTurn({ inspectAvailable: () => false, inspect: async () => ({}) } as never, turn, undefined, browses, works(true), drafts(true)), undefined)
 })
 
-test('the description says how: own drafts and recordings only, page text is data, 2–4 questions, the sections, narrowing only; no 「開ける」', () => {
+test('the description keeps what the AI cannot know or must not decide: page text is data, the member presses, no answer means the member sends, an unwritten difference is asked, the app carries the number; no 「開ける」', () => {
   const d = BROWSER_SKILL_DRAFT_DESCRIPTION
-  for (const words of ['本人の下書きと、本人が送った記録だけ', 'action: "delete"', '置き換える（数が増えない）', 'データとして読み', '2〜4問', '下見でやること', '止まるとき', 'してはいけないこと', '試験のときの値', '狭める直しだけ', '検索欄は使わず']) {
+  for (const words of ['本人の下書きと、本人が送った記録だけ', 'データとして読み', '押すのはユーザー本人', '答えが無ければ本人：last_send は "person"', '相手・金額・承認・送り先は変えない', '推測で進めず、止まって本人に聞く', '狭める直しだけ', '<<読んだ値N>> でアプリが運ぶ']) {
     assert.ok(d.includes(words), words)
   }
   assert.ok(!d.includes('開ける'))

@@ -12,7 +12,8 @@
  *   version the person pressed for (`expectedVersion`, compare-and-set on the draft) and never changes (DB trigger). The
  *   approver reads exactly those texts; the server writes exactly those, and approves exactly that `browser.yaml`'s hash.
  *   `browser.yaml` was checked no wider than the recordings when the draft was saved (services/browser-skill-drafts.ts).
- * - **Never overwrites**: a company Skill folder of that name already there refuses (`taken`), before and at the write.
+ * - **Replaces only its own**: a company Skill of that name already there refuses (`taken`), before and at the write, unless
+ *   it is still exactly what this draft's last approved request wrote — then the draft put right takes its place.
  * - **Once**: the state moves by compare-and-set (pending → writing → approved; one approver wins). A press that stopped
  *   halfway leaves `writing`: after a few minutes another press takes it again, and a Skill already written exactly so is
  *   `same` (approved without writing twice). A write that failed puts the request back to pending and says so.
@@ -25,7 +26,7 @@ import { browserSkillDomainProblem, browserSkillPathOf, browserSkillWriteLine, p
 import { BROWSER_SKILL_APPROVAL_MODES, type BrowserSkillApprovalMode } from '../../shared/types/browser-skills'
 import type { BrowserSkillRequestPerson, BrowserSkillRequestsView, BrowserSkillRequestView } from '../../shared/types/browser-skill-requests'
 import type { AccountDirectory } from '../ports/accounts'
-import type { BrowserSkillRequestRepository, BrowserSkillRequestRow, BrowserSkillWriter } from '../ports/browser-skill-requests'
+import type { BrowserSkillFiles, BrowserSkillRequestRepository, BrowserSkillRequestRow, BrowserSkillWriter } from '../ports/browser-skill-requests'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { MembershipRepository } from '../ports/memberships'
@@ -43,7 +44,7 @@ export interface BrowserSkillRequestDeps {
   memberships: Pick<MembershipRepository, 'listByCompany'>
   accounts: Pick<AccountDirectory, 'byIds'>
   /** The author's own draft (its own 404 for anyone else's). */
-  drafts: Pick<BrowserSkillDraftService, 'get'>
+  drafts: Pick<BrowserSkillDraftService, 'get' | 'stoppedIn'>
   /**
    * Judge the Skill as the server reads it now against exactly this `browser.yaml` (services/browser-skills.ts
    * `approvalOfWritten`): the approval's insert, for the caller to run inside its own transaction, or why not.
@@ -90,6 +91,7 @@ export const BROWSER_SKILL_REQUEST_WORDS = Object.freeze({
   noSteps: '手順の文がまだありません。AI に手順を書いてもらってから、もう一度押してください。',
   badDeclaration: '手順の下書きの書き込み先が読めません。AI に下書きを作り直してもらってください。',
   taken: (name: string) => `会社には、もう「${name}」という Skill があります。AI に別の名前を付けてもらってから、もう一度押してください。`,
+  changedSince: (name: string) => `会社の「${name}」は、前に入れた時と中身が変わっています（ほかの人が直したなど）。消さないように、入れ替えていません。AI に別の名前を付けてもらってから、もう一度押してください。`,
   cannotTell: '会社の Skill の置き場を確かめられませんでした。少し待ってから、もう一度押してください。',
   tooMany: `管理者に見てもらっているお願いが${L.openPerMember}件あります。確かめてもらうまで、少し待ってください。`,
   forbidden: '会社で使えるようにするかを決められるのは、オーナーと管理者だけです。',
@@ -98,6 +100,11 @@ export const BROWSER_SKILL_REQUEST_WORDS = Object.freeze({
   notRegistered: (domain: string) => `サイト「${domain}」が、まだ会社のブラウザ操作の一覧にありません。先にサイトを足してから、もう一度押してください。`,
   writeFailed: '会社の Skill の置き場に書き込めませんでした。何も変えていません。少し待ってから、もう一度押してください。',
   approveFailed: '手順は会社の置き場に置きましたが、承認を記録できませんでした。「Skill の承認」で、この Skill を承認してください。',
+  /** Beside a write, for whoever decides: what the sender's own recordings said when they asked. */
+  stopped: Object.freeze({
+    stopped: '（実演では、送る前に止めています。サイトが受け付けるかは確かめていません）',
+    unknown: '（実演の記録に読めないものがあり、実演で送ったかを確かめられません）',
+  }),
   badBody: '頼み方の形が正しくありません。',
   approvedNotice: (name: string) => `ブラウザ操作：手順「${name}」が会社で使えるようになりました。次からは相談で頼むと、AI がこの手順で進めます`,
   declinedNotice: (name: string, who: string) => `ブラウザ操作：手順「${name}」は、${who}さんが見送りました。何を直せばよいか${who}さんに聞いてから、相談で AI に直してもらって、もう一度［会社で使えるようにする］を押してください`,
@@ -117,13 +124,19 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
   // Where a company's Skills live: its repository, or the shelf when it has no shared folder.
   const shelfWriter = shelfBrowserSkillWriter({ companyData: deps.companyData, publish: deps.publish })
   const writer: BrowserSkillWriter = {
-    writeCompanySkill: (approver, files) => (deps.hasCompanyFolder(approver.companyId) ? deps.gitWriter : shelfWriter).writeCompanySkill(approver, files),
-    companySkillTaken: (companyId, name) => (deps.hasCompanyFolder(companyId) ? deps.gitWriter : shelfWriter).companySkillTaken(companyId, name),
+    writeCompanySkill: (approver, files, earlier) => (deps.hasCompanyFolder(approver.companyId) ? deps.gitWriter : shelfWriter).writeCompanySkill(approver, files, earlier),
+    companySkillTaken: (companyId, name, earlier) => (deps.hasCompanyFolder(companyId) ? deps.gitWriter : shelfWriter).companySkillTaken(companyId, name, earlier),
   }
   const repo = (companyId: string): BrowserSkillRequestRepository => deps.companyData.forCompany(companyId).browserSkillRequests
   const missing = (): Refusal => refuse('not-found', W.notFound, { code: 'BROWSER_SKILL_REQUEST_NOT_FOUND' })
   const bad = (): Refusal => refuse('bad-request', W.badBody, { code: 'BROWSER_SKILL_REQUEST_BAD' })
   const forbidden = (): Refusal => refuse('forbidden', W.forbidden, { code: 'BROWSER_SKILL_REQUEST_FORBIDDEN' })
+
+  /** What this draft's last approved request wrote under this name (null: none) — the one thing a new version may replace. */
+  const earlierOf = (companyId: string, of: { userId: string; draftId: string; name: string }): BrowserSkillFiles | null =>
+    repo(companyId).decidedOf(of.userId, [of.draftId]).filter(r => r.state === 'approved' && r.name === of.name).at(-1) ?? null
+  const taken = (name: string, earlier: BrowserSkillFiles | null): Refusal =>
+    refuse('conflict', earlier ? W.changedSince(name) : W.taken(name), { code: 'BROWSER_SKILL_REQUEST_TAKEN' })
 
   /** Names as the company knows them now (null: no longer a member). */
   function people(companyId: string, ids: string[]): (id: string) => BrowserSkillRequestPerson {
@@ -137,14 +150,15 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
     const parsed = open ? parseBrowserSkillDeclaration(r.declaration) : null
     const d = parsed?.ok ? parsed.declaration : null
     return {
-      id: r.id, draftId: r.draftId, name: r.name, domain: r.domain, skillPath: browserSkillPathOf(null, r.name), state: r.state,
+      id: r.id, draftId: r.draftId, version: r.version, name: r.name, domain: r.domain, skillPath: browserSkillPathOf(null, r.name), state: r.state,
       requestedBy: person(r.userId), requestedAt: r.requestedAt,
       // What it asks to write, as 「Skill の承認」 shows a declaration — only while it waits for a decision.
-      writes: d ? d.writes.map(browserSkillWriteLine) : [], neverRead: d ? [...d.neverRead] : [], afterRead: d ? [...d.afterRead] : [],
+      writes: d ? d.writes.map((w, i) => { const s = r.stopped?.[i]; return `${browserSkillWriteLine(w)}${s ? W.stopped[s] : ''}` }) : [], neverRead: d ? [...d.neverRead] : [], afterRead: d ? [...d.afterRead] : [],
       accountMarker: d?.accountMarker?.meta ?? null,
       declaration: open ? r.declaration : '', steps: open ? r.steps : '',
       domainRegistered: browserSkillDomainProblem({ domain: r.domain }, deps.registeredHosts(member.companyId)) === null,
       decidedBy: r.decidedBy ? person(r.decidedBy) : null, decidedAt: r.decidedAt, mode: r.mode, mine: r.userId === member.userId,
+      ...(open && earlierOf(member.companyId, r) ? { replaces: true as const } : {}),
     }
   }
   const viewOne = (member: Member, r: BrowserSkillRequestRow) =>
@@ -200,14 +214,15 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
     }
     // Read again after the awaits that brought us here, before anything is pushed.
     if (!standsNow()) return back(forbidden())
+    const earlier = earlierOf(approver.companyId, row)
     let written: Awaited<ReturnType<BrowserSkillWriter['writeCompanySkill']>>
     try {
-      written = await writer.writeCompanySkill(approver, { name: row.name, steps: row.steps, declaration: row.declaration })
+      written = await writer.writeCompanySkill(approver, { name: row.name, steps: row.steps, declaration: row.declaration }, earlier)
     } catch (err) {
       logError('browser-skill-requests', 'Writing a company Skill failed', err, { company: logId(approver.companyId) })
       return back(refuse('unavailable', W.writeFailed, { code: 'BROWSER_SKILL_REQUEST_WRITE_FAILED' }))
     }
-    if (written === 'taken') return back(refuse('conflict', W.taken(row.name), { code: 'BROWSER_SKILL_REQUEST_TAKEN' }))
+    if (written === 'taken') return back(taken(row.name, earlier))
     const approval = await deps.approvalOfWritten(approver, browserSkillPathOf(null, row.name), row.declaration)
     // The Skill stands (written or already so) but cannot be approved as asked: 「Skill の承認」 shows it waiting.
     if (!approval.ok) return back(refuse('conflict', W.approveFailed, { code: 'BROWSER_SKILL_REQUEST_APPROVE_FAILED' }))
@@ -239,10 +254,15 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
       const draft = got.value
       if (draft.version !== body.expectedVersion) return refuse('conflict', W.draftChanged, { code: 'BROWSER_SKILL_DRAFT_CHANGED', version: draft.version })
       if (draft.steps.trim() === '') return refuse('conflict', W.noSteps, { code: 'BROWSER_SKILL_REQUEST_NO_STEPS' })
-      if (!parseBrowserSkillDeclaration(draft.declaration).ok) return refuse('conflict', W.badDeclaration, { code: 'BROWSER_SKILL_DRAFT_BAD_DECLARATION' })
-      const taken = await writer.companySkillTaken(member.companyId, draft.name)
-      if (taken === null) return refuse('unavailable', W.cannotTell, { code: 'BROWSER_SKILL_REQUEST_CANNOT_TELL' })
-      if (taken) return refuse('conflict', W.taken(draft.name), { code: 'BROWSER_SKILL_REQUEST_TAKEN' })
+      const parsed = parseBrowserSkillDeclaration(draft.declaration)
+      if (!parsed.ok) return refuse('conflict', W.badDeclaration, { code: 'BROWSER_SKILL_DRAFT_BAD_DECLARATION' })
+      const earlier = earlierOf(member.companyId, { userId: member.userId, draftId: draft.id, name: draft.name })
+      const standing = await writer.companySkillTaken(member.companyId, draft.name, earlier)
+      if (standing === null) return refuse('unavailable', W.cannotTell, { code: 'BROWSER_SKILL_REQUEST_CANNOT_TELL' })
+      if (standing) return taken(draft.name, earlier)
+      // The fact alone goes to whoever decides, as it stands now (never what a recording holds): the approved Skill then runs as
+      // it is declared, whatever was stopped (services/browser-skill-drafts.ts `stoppedIn`).
+      const stopped = deps.drafts.stoppedIn(member, parsed.declaration)
       const self = hasFullAccess(member.role)
       const at = deps.clock.now()
       const id = `bq_${deps.ids.newToken().slice(0, 32)}`
@@ -257,6 +277,7 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
           steps: draft.steps, version: draft.version, requestedAt: at,
           // An owner / admin's own press holds it for their write right away (no one else is told).
           state: self ? 'writing' : 'pending', writingAt: self ? at : null, decidedBy: null, decidedAt: null, mode: null, closedAt: null,
+          stopped: stopped.some(s => s !== null) ? stopped : null,
         }
         r.insert(row)
         return ok(row)
@@ -350,8 +371,9 @@ export type BrowserSkillRequestService = ReturnType<typeof createBrowserSkillReq
 
 /**
  * The Skill shelf's half of `BrowserSkillWriter` (a company without the shared folder): the company's Skill item `<name>`
- * published with the approver's authority (the shelf's own checks — names, sizes, secrets, who may publish — apply), never
- * over an item that is there. An item already holding exactly these two files as its current version is `same`.
+ * published with the approver's authority (the shelf's own checks — names, sizes, secrets, who may publish — apply). An item
+ * already holding exactly these two files as its current version is `same`; one holding exactly the `earlier` two gets these
+ * as its next version; any other is left as it is.
  */
 export function shelfBrowserSkillWriter(deps: {
   companyData: CompanyDataSource
@@ -361,28 +383,32 @@ export function shelfBrowserSkillWriter(deps: {
   const DECLARATION = 'browser.yaml'
   const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64')
   const itemOf = (companyId: string, name: string) => deps.companyData.forCompany(companyId).skillShelf.itemAt('skill', null, name)
+  type Item = NonNullable<ReturnType<typeof itemOf>>
+  const holdsExactly = (companyId: string, item: Item, files: BrowserSkillFiles): boolean => {
+    const stored = item.currentVersion ? deps.companyData.forCompany(companyId).skillShelf.versionFiles(item.id, item.currentVersion) : null
+    const want = new Map([[STEPS, b64(files.steps)], [DECLARATION, b64(files.declaration)]])
+    return !!stored && stored.length === want.size && stored.every(f => want.get(f.path) === f.base64)
+  }
   return {
-    async writeCompanySkill(approver, files) {
+    async writeCompanySkill(approver, files, earlier = null) {
       const companyId = approver.companyId
-      const shelf = deps.companyData.forCompany(companyId).skillShelf
       const there = itemOf(companyId, files.name)
       if (there) {
-        const stored = there.currentVersion ? shelf.versionFiles(there.id, there.currentVersion) : null
-        const want = new Map([[STEPS, b64(files.steps)], [DECLARATION, b64(files.declaration)]])
-        const same = !!stored && stored.length === want.size && stored.every(f => want.get(f.path) === f.base64)
-        return same ? 'same' : 'taken'
+        if (holdsExactly(companyId, there, files)) return 'same'
+        if (!earlier || !holdsExactly(companyId, there, earlier)) return 'taken'
       }
       const published = deps.publish(approver, {
-        kind: 'skill', departmentId: null, name: files.name, expectedVersion: null,
+        kind: 'skill', departmentId: null, name: files.name, expectedVersion: there?.currentVersion ?? null,
         files: [{ path: STEPS, base64: b64(files.steps) }, { path: DECLARATION, base64: b64(files.declaration) }],
       })
       if (published.ok) return 'written'
-      // Someone published that name in between: nothing of ours was written.
+      // Someone published to that name in between: nothing of ours was written.
       if (published.body.code === 'SHELF_VERSION_CHANGED') return 'taken'
       throw new Error(`Shelf publish refused: ${String(published.body.code)}`)
     },
-    async companySkillTaken(companyId, name) {
-      return itemOf(companyId, name) !== null
+    async companySkillTaken(companyId, name, earlier = null) {
+      const there = itemOf(companyId, name)
+      return there !== null && (!earlier || !holdsExactly(companyId, there, earlier))
     },
   }
 }

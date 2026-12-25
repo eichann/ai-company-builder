@@ -20,7 +20,7 @@ import type { BrowserCard, BrowserCardValue } from '../../shared/core/browser-ca
 import { installElectronAPI } from './ui/fixtures/electron-api'
 import { CardWaitContext, type CardWait } from '../src/features/chat/cardWait'
 import { ReviewActionsContext, type ReviewActions } from '../src/features/chat/review-context'
-import { workPreviewStoppedCard, workResultCard } from '../shared/browser-frame-writes'
+import { workCardButtons, workPreviewStoppedCard, workResultCard } from '../shared/browser-frame-writes'
 import { BROWSER_STOP_WORDS, type BrowserOperatorTrail, type BrowserStopNext } from '../shared/browser-operator-trail'
 
 const params = new URLSearchParams(location.search)
@@ -87,9 +87,9 @@ type PressRow = NonNullable<BrowserWriteView['press']>['items'][number]
 function pressRows(kind: string): PressRow[] {
   const six: PressRow[] = [
     { label: '金額（税込・円）', value: '88,000 円', byAi: true }, { label: '申請の種類', value: '契約・発注', byAi: true }, { label: '件名', value: '社内報の印刷 500部', byAi: true },
-    { label: '取引先', value: '株式会社みほん食品', byAi: true }, { label: 'level（画面で見た覚えのない項目）', value: '（空）', byAi: true }, { label: '希望日', value: '2027-01-29', byAi: true },
+    { label: '取引先', value: '株式会社みほん食品', byAi: true }, { label: 'level（画面で見た覚えのない項目）', value: 'standard', byAi: true }, { label: '備考', value: '（空）', byAi: true }, { label: '希望日', value: '2027-01-29', byAi: true },
   ]
-  if (kind === '30') return [...six, ...Array.from({ length: 24 }, (_, i): PressRow => ({ label: `明細 ${i + 1}`, value: `品目 ${i + 1}・見本`, byAi: i === 11 }))]
+  if (kind === '30') return [...six, ...Array.from({ length: 23 }, (_, i): PressRow => ({ label: `明細 ${i + 1}`, value: `品目 ${i + 1}・見本`, byAi: i === 10 }))]
   if (kind === 'long') return [...six, { label: '申請の理由', value: Array.from({ length: 45 }, (_, i) => `${i + 1}行目：取引先から依頼が来たため、社内報の印刷をお願いします。`).join('\n'), byAi: true }]
   if (kind === 'file') return [...six, { label: '付けるファイル', value: '見積書_みほん食品.pdf\n1.2 MB・営業部/見積・12/20 更新', byAi: false }]
   return six
@@ -97,17 +97,25 @@ function pressRows(kind: string): PressRow[] {
 const PRESS = FRAME && params.get('press') === '1'
 let pressed: boolean | null = null
 const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? {
-  seq: 7, line: '（/api/orders/register）・すること：送る（作る・保存する）', verb: '申請する',
+  seq: 7, does: '送る（作る・保存する）', address: '/api/orders/register', verb: '申請する',
   items: ROWS ? pressRows(ROWS) : [{ label: '金額', value: '12,000 円', byAi: false }, { label: '件名', value: '冬の研修の申し込み', byAi: false }, { label: '承認経路', value: '部長', byAi: true }],
 } : undefined)
 const frameView = (): BrowserWriteView => ({
   title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shop.example.test',
   phase: frameStep === 'ready' ? 'ready' : frameStep === 'running' ? 'running' : frameStep === 'cancelled' ? 'failed' : 'finished',
   values: [{ name: 'v1', label: '複製元', value: '秋のクーポン（番号 3001）', needsConfirm: false, confirmed: false }],
-  sentences: ['秋のクーポンを複製して、冬のクーポンを作ります', '書く先：/coupons に作成：1回まで'],
+  // `?summary=long`: what the AI wrote of the work, as main hands it to the card (its value numbers already put as the values).
+  sentences: [params.get('summary') === 'long' ? '新しい申請の画面で、『件名』に「社内報の印刷 500部」、『取引先』に「株式会社みほん食品」、『金額』に「88000」を入れて、［確認へ］、［申請する］の順に押します' : '秋のクーポンを複製して、冬のクーポンを作ります', 'サイトへ書くこと：送る（作る・保存する） 1回まで', '書く先の決まった項目：status=公開'],
+  addresses: ['書く先：/coupons に送る（作る・保存する）：1回まで'],
   card: frameStep === 'finished' ? afterCard : null, readAt: frameStep === 'finished' ? new Date().toISOString() : null,
   contentHash: frameStep === 'ready' ? HASH : null, message: null, result: null, ...(frameStep === 'ready' ? { cancellable: true } : {}),
   ...(pressView() ? { press: pressView() } : {}),
+  // `?carried=1`: values the app carried from another site, beside one the member gave.
+  ...(params.get('carried') === '1' ? { mine: [
+    { label: '合計', value: '1200000', from: { site: 'keihi.example.test', at: '2026-12-24T01:12:00.000Z', line: '合計 | 1,200,000円' } },
+    { label: '申請番号', value: 'R-1042', from: { site: 'keihi.example.test', at: '2026-12-24T01:12:00.000Z', line: '申請番号 | R-1042' } },
+    { label: '件名', value: '冬の研修の申し込み' },
+  ] } : {}),
 })
 if (PRESS) frameStep = 'running'
 
@@ -118,11 +126,13 @@ if (PRESS) frameStep = 'running'
 // (`window.__calls`).
 const STOP = params.get('stop')
 const STILL_SIGN_IN = params.get('still') === '1'
-const WORK_STOP = STOP === 'work' || STOP === 'wrote'
+// `doubt` / `doubt-later`: a write nobody knows the end of, its two answers now or from their time; `fix`: a draft's stop.
+const DOUBT = STOP === 'doubt' || STOP === 'doubt-later'
+const WORK_STOP = STOP === 'work' || STOP === 'wrote' || DOUBT
 const STOP_ID = WORK_STOP ? `bf_${'5d'.repeat(16)}` : `bo_${'5d'.repeat(16)}`
 const QUESTION = '同じ名前のタグ「見本セミナー参加」がもうあります。そのタグを使ってよいですか？'
-const stopWhy = STOP === 'login' || STOP === 'resume' ? 'need-login' : STOP === 'blocked' ? 'blocked' : 'need-person'
-const stopNext: BrowserStopNext | undefined = STOP === 'login' ? { kind: 'login' } : STOP === 'resume' ? { kind: 'login', resume: true } : STOP === 'decide' || STOP === 'work' ? { kind: 'decide', question: QUESTION } : undefined
+const stopWhy = STOP === 'login' || STOP === 'look' || STOP === 'resume' ? 'need-login' : STOP === 'blocked' || STOP === 'fix' ? 'blocked' : 'need-person'
+const stopNext: BrowserStopNext | undefined = STOP === 'login' ? { kind: 'login' } : STOP === 'look' ? { kind: 'login', look: true } : STOP === 'resume' ? { kind: 'login', resume: true } : STOP === 'decide' || STOP === 'work' ? { kind: 'decide', question: QUESTION } : undefined
 const stopTrail: BrowserOperatorTrail = [{
   phase: WORK_STOP ? 'work' : 'preview', steps: [{ action: 'click', page: '/tags', label: 'タグを作る', reason: 'タグの一覧を開くため' }], more: 0,
   end: { kind: 'stop', reason: STOP === 'blocked' ? '保存ボタンが押せないため' : QUESTION }, notes: null,
@@ -131,22 +141,23 @@ const stopTrail: BrowserOperatorTrail = [{
 const STOP_SCREEN = { mediaType: 'image/jpeg' as const, base64: '/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==' }
 const stoppedPreview: BrowserInspectionView = {
   card: workPreviewStoppedCard({ kind: 'stopped', why: stopWhy }), readAt: new Date().toISOString(), siteLabel: 'shop.example.test', trail: stopTrail,
-  ...(stopNext ? { next: stopNext, screen: STOP_SCREEN } : {}),
+  ...(stopNext ? { next: stopNext, screen: STOP_SCREEN } : {}), ...(STOP === 'fix' ? { fixDraft: true as const } : {}),
 }
 const stoppedWork = (): BrowserWriteView => {
   const wrote = STOP === 'wrote'
   const writes = wrote ? [{ line: 'POST /tags', outcome: 'done' as const, status: null }] : []
-  const card = workResultCard({ end: { kind: 'stopped', why: 'need-person' }, summary: null, writes, afterReads: [], checks: [], comparedName: null })
+  const card = workResultCard({ end: { kind: 'stopped', why: 'need-person', ...(wrote ? {} : { nothingWritten: true as const }) }, summary: null, writes, afterReads: [], checks: [], comparedName: null })
   return {
     title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shop.example.test', phase: 'finished', values: [], sentences: ['見本セミナーの申し込みに付けるタグを作ります'],
     card, readAt: new Date().toISOString(), contentHash: null, message: null,
-    result: { outcome: wrote ? 'partial' : 'stopped', headline: card.headline, done: wrote ? ['POST /tags'] : [], notDone: [], unknown: [], byHand: [], confirm: null },
-    trail: stopTrail, next: { kind: wrote ? 'question' : 'decide', question: QUESTION }, screen: STOP_SCREEN,
+    result: { outcome: wrote ? 'partial' : 'stopped', headline: card.headline, done: wrote ? ['POST /tags'] : [], notDone: [], unknown: [], byHand: [], confirm: DOUBT ? { from: new Date(2026, 11, 24, 11, 17).toISOString(), canNow: STOP === 'doubt' } : null },
+    trail: stopTrail, ...(DOUBT ? {} : { next: { kind: wrote ? 'question' as const : 'decide' as const, question: QUESTION }, screen: STOP_SCREEN }),
   }
 }
 const calls: string[] = []
 const said: string[] = []
-Object.assign(window, { __calls: calls, __said: said })
+// `__buttons`: what the consultation AI would be told stands on this very card.
+Object.assign(window, { __calls: calls, __said: said, __buttons: STOP ? workCardButtons(WORK_STOP ? stoppedWork() : stoppedPreview).now : null })
 
 installElectronAPI({
   getBrowserWriteCard: async () => {

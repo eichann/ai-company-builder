@@ -167,7 +167,7 @@ export const CONCEPTS: readonly Concept[] = [
   {
     id: 'sheet-copies', label: '表への写し', area: 'connectors',
     definition: '業務プラグインが宣言した欄の、記録の今の値を、会社の表の ACB 専用のタブに写すこと。写す先は管理者が認めたものだけ、控えは1回ずつ。',
-    tables: ['sheet_destinations', 'sheet_copies'],
+    tables: ['sheet_destinations', 'sheet_copies', 'sheet_viewer_choices'],
     differsFrom: { 'google-drive': 'ドライブに置くのはファイルそのもの。表への写しは、決まったタブの決まった行のセルだけを書く。' },
   },
   { id: 'slack', label: 'Slack', area: 'connectors', definition: 'Slack のつなぎと届いた出来事。', tables: ['slack_apps', 'slack_accounts', 'slack_events_seen', 'slack_history'] },
@@ -226,7 +226,7 @@ export const CONCEPTS: readonly Concept[] = [
       'browser_line_locks', 'browser_line_reports', 'browser_site_grants', 'browser_site_grant_history', 'browser_shape_notices', 'browser_shape_report_counts', 'browser_frames',
       'browser_frame_runs', 'browser_frame_promises', 'browser_frame_promise_adds', 'browser_frame_made', 'browser_frame_writes',
       'browser_frame_write_confirms', 'browser_frame_refusal_checks', 'browser_frame_presses', 'browser_frame_trials', 'browser_frame_trial_results', 'browser_frame_run_drafts', 'browser_draft_trial_results', 'browser_frame_draft_runs', 'browser_requests', 'browser_request_writes', 'browser_request_cards', 'browser_write_ledger', 'browser_runs', 'browser_run_log', 'browser_run_writes',
-      'browser_recordings', 'browser_skill_drafts', 'browser_skill_draft_recordings', 'browser_skill_requests', 'browser_skill_approvals', 'browser_skill_text_editors', 'browser_skill_text_seen', 'browser_skill_approval_steps', 'browser_flow_approvals', 'agent_browser_settings', 'agent_browser_overrides',
+      'browser_recordings', 'browser_skill_drafts', 'browser_skill_draft_recordings', 'browser_skill_requests', 'browser_skill_approvals', 'browser_skill_text_editors', 'browser_skill_text_seen', 'browser_skill_approval_steps', 'agent_browser_settings', 'agent_browser_overrides',
       'agent_browser_history', 'agent_browser_site_parts', 'browser_blocked_hosts', 'agent_browser_sign_ins'],
     differsFrom: { 'ai-runs': '単発・線・枠の3系列が、許可の期限と「結果が分からない」の確認を別々に持つ（棚卸し 2-6）。' },
   },

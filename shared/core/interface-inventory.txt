@@ -59,7 +59,7 @@ bundle	code	client/shared/minutes-app.ts	bundleChoiceToldToAi	# the minutes AI i
 bundle	code	client/shared/record-views.ts	recordKindOf	# a record whose type claims bundle shows as the bundle kind
 bundle	code	client/shared/records-table.ts	rank	# the records table orders bundle types right after tasks
 bundle	code	client/shared/thing-words.ts	thingKindOf	# a bundle record is called a 案件・プロジェクト in the app's words
-bundle	code	client/src/app/AppShell.tsx	recordCard	# a bundle card opened is remembered as a bundle (recent looks)
+bundle	code	client/src/app/AppShell.tsx	readOnly	# a bundle card opened is remembered as a bundle (recent looks)
 bundle	code	client/src/features/search/model.ts	paletteItems	# a palette hit of a bundle is remembered as a bundle (recent looks)
 bundle	code	server/src/services/approvals.ts	recordDecision	# the approval's decision links the bundle when the approved record is one
 bundle	code	server/src/services/approvals.ts	request	# an approval request is linked to its record under bundle when that record is one

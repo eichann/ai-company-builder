@@ -26,7 +26,8 @@ import { createBrowserContext } from '../electron/features/browser/context'
 import { wireBrowserWriteLines } from '../electron/features/browser/write-lines'
 import { registerChatWindowsIpc } from '../electron/features/chat-windows/ipc'
 import { browserInspectForTurn } from '../electron/browser-request/inspect-tool'
-import { BROWSER_WRITE_WORDS, type BrowserLineWriters, type BrowserWriteGetResult } from '../shared/browser-line-writes'
+import { readBrowserCard } from '../shared/browser-inspection'
+import { BROWSER_WRITE_WORDS, readBrowserWriteView, type BrowserLineWriters, type BrowserWriteGetResult } from '../shared/browser-line-writes'
 import type { BrowserRunSurface, BrowserStepRecord, BrowserWriteOutcome } from '../shared/browser-runner'
 import type { IpcInvokeEvent, IpcRegistrar } from '../electron/ipc/registrar'
 
@@ -265,6 +266,7 @@ test('a write in doubt stays in doubt on the card while the server still holds i
   const r = await h.call('browserLines:runWrite', 1, id, card.view.contentHash!)
   if (!r.ok) throw new Error('no result')
   assert.equal(r.view.result?.outcome, 'unknown')
+  assert.equal(readBrowserWriteView(JSON.parse(JSON.stringify(r.view)), readBrowserCard)?.siteHost, HOST, 'what ［見る］ opens: the site\'s domain, not its name')
   assert.equal(r.view.result?.unknown.length, 1, 'the write that may have been sent is under 「分からないこと」')
   assert.equal(r.view.result?.notDone.length, 1, 'only the write surely not sent is under 「していないこと」')
   assert.equal(r.view.result?.confirm?.from, later)

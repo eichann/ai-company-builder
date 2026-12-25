@@ -206,6 +206,7 @@ describe('plugin reads, key use', () => {
     // A video's playing (google-drive.md "Streaming a picked video") counts its answers there too: not key use.
     use('u-owner', today, 5000, 'drive-view:bytes')
     use('u-owner', today, 5000, 'drive-view:refused')
+    use('u-owner', today, 5000, 'sheet-upkeep:d-1')
     expect(await svc.sweep('a')).toBe(1)
     expect(alerts()[0]).toMatchObject({ kind: 'key_use', user_id: 'u-alice' })
   })

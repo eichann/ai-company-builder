@@ -74,6 +74,56 @@ for (const record of ['interaction', 'reply'] as const) {
   })
 }
 
+// A clicked Mac notification, another row or another tab takes the card off the screen: what was being written is there when it
+// comes back — in that company, for that member, until it is sent.
+const screen = (page: Page, call: 'away' | 'signOut' | 'rewriteElsewhere', ...args: unknown[]) =>
+  page.evaluate(([c, a]) => { (window as unknown as { __screen: Record<string, (...x: unknown[]) => void> }).__screen[c as string](...(a as unknown[])) }, [call, args] as const)
+const leaveAndBack = async (page: Page, company?: string) => {
+  await screen(page, 'away', true)
+  await expect(replyBox(page)).toHaveCount(0)
+  await screen(page, 'away', false, ...(company ? [company] : []))
+}
+const text = (page: Page) => replyBox(page).getByRole('textbox', { name: '返事の本文' })
+
+test('a reply being written survives leaving the card; another company\'s box, a sent one and a sign-out keep nothing', async ({ page }) => {
+  const state = await openPreview(page, 'record-thread', { box: 'open' })
+  await text(page).fill('書きかけの返事')
+  await leaveAndBack(page)
+  await expect(text(page)).toHaveValue('書きかけの返事')
+  await leaveAndBack(page, 'co-other')
+  await expect(text(page)).toHaveValue('')
+  await leaveAndBack(page)
+  await expect(text(page)).toHaveValue('書きかけの返事')
+  await pressMailSend(replyBox(page).getByRole('button', { name: '送る', exact: true }))
+  await expect(page.getByRole('list', { name: 'メインが受け取ったもの' })).toContainText('sent')
+  await leaveAndBack(page)
+  await expect(text(page)).toHaveValue('')
+  await text(page).fill('また書きかけ')
+  await screen(page, 'signOut')
+  await leaveAndBack(page)
+  await expect(text(page)).toHaveValue('')
+  expectNoPageErrors(state)
+})
+
+test('the AI\'s draft edited but not sent survives leaving the card; rewritten elsewhere meanwhile, the member\'s text stays and it is said', async ({ page }) => {
+  const state = await openPreview(page, 'record-thread', { box: 'draft' })
+  await text(page).fill('承知しました。今日中にお送りします。')
+  await leaveAndBack(page)
+  await expect(text(page)).toHaveValue('承知しました。今日中にお送りします。')
+  await expect(replyBox(page)).not.toContainText('下書きがほかの所')
+  await screen(page, 'rewriteElsewhere', 'AI が書き直した返事')
+  await leaveAndBack(page)
+  await expect(text(page)).toHaveValue('承知しました。今日中にお送りします。')
+  await expect(replyBox(page)).toContainText('下書きがほかの所（AI など）で変わりました。')
+  // Nothing of the member's in the box: the draft of now, as before.
+  await text(page).fill('AI が書き直した返事')
+  await screen(page, 'rewriteElsewhere', 'もう一度書き直した返事')
+  await leaveAndBack(page)
+  await expect(text(page)).toHaveValue('もう一度書き直した返事')
+  await expect(page.getByRole('list', { name: 'メインが受け取ったもの' }).getByRole('listitem')).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
 test('with the AI\'s draft: the box is that draft, editable, and the thread does not list it a second time; nothing is sent until ［送る］', async ({ page }) => {
   const state = await openPreview(page, 'record-thread', { box: 'draft' })
   await expect(replyBox(page).getByRole('textbox', { name: '返事の本文' })).toHaveValue('承知しました。明日までにお送りします。')

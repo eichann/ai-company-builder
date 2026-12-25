@@ -26,9 +26,10 @@ import { browserConfirmUnexplained } from './browser-skill'
 /**
  * The body fields every write may carry without being in a promise: the frameworks' own anti-forgery tokens (a page puts
  * them in; they hold no business value). Narrow on purpose — anything else that only looks like a login field is checked
- * against `body` like any field (independent review of #907).
+ * against `body` like any field (independent review of #907). `form[_token]`: a framework that names its fields under the
+ * form's name puts the same token there; only exactly `_token`, one level down.
  */
-const IMPLICIT_FIELD_RE = /^(?:_?token|authenticity_token|__requestverificationtoken|_?csrf(?:[_-]?token)?|_?xsrf(?:[_-]?token)?|csrfmiddlewaretoken|_wpnonce)$/i
+const IMPLICIT_FIELD_RE = /^(?:_?token|[a-z][a-z0-9_-]*\[_token\]|authenticity_token|__requestverificationtoken|_?csrf(?:[_-]?token)?|_?xsrf(?:[_-]?token)?|csrfmiddlewaretoken|_wpnonce)$/i
 export const browserPromiseImplicitField = (name: string): boolean => name === '_method' || IMPLICIT_FIELD_RE.test(name)
 
 export type BrowserPromiseSource = 'person' | 'preview' | 'asked'
@@ -90,6 +91,11 @@ export interface BrowserPromiseFrame {
   bind?: Readonly<Record<string, string>>
   confirm?: 'person'
   show?: Readonly<Record<string, string>>
+  /**
+   * A `confirm: person` frame nobody declared the fields of (a one-off plan's write its member presses themselves): the card
+   * shows every field the write carries and where it goes, so nothing of it is unexplained and nothing is asked before it.
+   */
+  showAll?: true
 }
 
 /** The promise in force: the first one and every addition since. */
@@ -234,7 +240,7 @@ export function browserPromiseVerdict(input: {
   }
   const segments = browserPathSegments(input.path)
   const targets: number[] = []
-  for (const i of browserOpenSegments(frame.path)) {
+  for (const i of frame.confirm === 'person' && frame.showAll ? [] : browserOpenSegments(frame.path)) {
     if (input.made.has(segments[i] ?? '')) continue
     const d = check.segments[i]
     if (d !== null && d !== undefined && (promise.values.has(d) || promise.targets.get(frameIdx)?.has(d) === true)) continue

@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ComponentType, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, useLayoutEffect, type ComponentType, type ReactNode } from 'react'
 import type { AppCard, AppCardKind } from '../../../shared/app-card'
 import { appCardKindOf } from '../../../shared/app-card-kinds'
 import { PLUGIN_OPERATION_CARD } from '../../../shared/plugin-operations'
@@ -21,6 +21,8 @@ import { PARAGRAPH_PROPOSAL_CARD, type ParagraphProposalCardRef } from '../../..
 import { WORK_PROPOSAL_CARD, type WorkProposalCardRef } from '../../../shared/work-proposals'
 import { COMPANY_SKILL_CARD, type CompanySkillCardRef } from '../../../shared/browser-show/company-skill-card'
 import { SHOW_EXAMPLE_CARD, type ShowExampleCardRef } from '../../../shared/browser-show/example-card'
+import { CARRIED_RECORDED_CARD, type CarriedRecordedCard } from '../../../shared/carried-recorded-card'
+import { ChatFollowContext } from './chatFollow'
 import { PluginOperationCard } from './components/PluginOperationCard'
 import { ShareProposalCard } from './components/ShareProposalCard'
 import { RelayCard } from './components/RelayCard'
@@ -42,10 +44,15 @@ interface AppCardView { kind: AppCardKind; View: ComponentType<{ card: AppCard }
 
 /**
  * A card not needed at start (「頼む案」, 「ひとこと」, 「知らせる案」, 「渡す案」, 「まとめて片づける案」 and the minutes' bundle choice: drawn only by the turns that make them) loads with its first card, keeping
- * the renderer's start-up JavaScript within its budget (scripts/check-bundle-size.mjs).
+ * the renderer's start-up JavaScript within its budget (scripts/check-bundle-size.mjs). The first one takes its height only
+ * after its message was drawn, so it tells the conversation then (`ChatFollowContext`): its button is not left below the view.
  */
 function lazyCard<Card extends AppCard>(load: () => Promise<ComponentType<{ card: Card }>>): ComponentType<{ card: Card }> {
-  const Lazy = lazy(() => load().then(C => ({ default: C })))
+  const Lazy = lazy(() => load().then(C => ({ default: function LoadedCard({ card }: { card: Card }) {
+    const follow = useContext(ChatFollowContext)
+    useLayoutEffect(() => { follow() }, [follow])
+    return <C card={card} />
+  } })))
   function LazyCard({ card }: { card: Card }) {
     return <Suspense fallback={null}><Lazy card={card} /></Suspense>
   }
@@ -61,6 +68,7 @@ const SettleProposalCard = lazyCard<SettleProposalCardRef>(() => import('./compo
 const ShowExampleCard = lazyCard<ShowExampleCardRef>(() => import('../browser-show/ShowExampleCard').then(m => m.ShowExampleCard))
 const CompanySkillCard = lazyCard<CompanySkillCardRef>(() => import('../browser-show/CompanySkillCard').then(m => m.CompanySkillCard))
 const MinutesBundleChoiceCard = lazyCard<MinutesBundleChoiceCardRef>(() => import('./components/MinutesBundleChoiceCard').then(m => m.MinutesBundleChoiceCard))
+const CarriedRecordedCardView = lazyCard<CarriedRecordedCard>(() => import('./components/CarriedRecordedCard').then(m => m.CarriedRecordedCardView))
 
 function view<Card extends AppCard>(kind: AppCardKind<Card>, View: ComponentType<{ card: Card }>, Mirrored?: ComponentType<{ card: Card }>): AppCardView {
   return {
@@ -90,6 +98,7 @@ export const APP_CARD_VIEWS: readonly AppCardView[] = [
   view(PARAGRAPH_PROPOSAL_CARD, ParagraphProposalCard),
   view(COMPANY_SKILL_CARD, CompanySkillCard),
   view(SHOW_EXAMPLE_CARD, ShowExampleCard),
+  view(CARRIED_RECORDED_CARD, CarriedRecordedCardView),
 ]
 
 const byPartType: ReadonlyMap<string, AppCardView> = new Map(APP_CARD_VIEWS.map(v => [v.kind.partType, v]))

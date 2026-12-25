@@ -169,6 +169,8 @@ describe('会社で使えるようにしてほしい手順', () => {
     renderInCompany(<BrowserSkillsPage />)
     const li = (await screen.findByText('order-entry')).closest('li[data-request]') as HTMLElement
     expect(screen.queryByText('old-entry')).toBeNull()
+    // A new one is not said to take another's place.
+    expect(within(li).queryByText(/入れ替わります/)).toBeNull()
     expect(within(li).getByText(/佐倉 みどり/)).toBeInTheDocument()
     expect(within(li).getByText('/api/orders に送る（作る・保存する）：1回まで')).toBeInTheDocument()
     expect(within(li).getByText(/注文の画面を開く/)).toBeInTheDocument()
@@ -178,6 +180,12 @@ describe('会社で使えるようにしてほしい手順', () => {
     expect(within(li).getByText(/アカウントの目印：店舗A/)).toBeInTheDocument()
     await userEvent.click(within(li).getByRole('button', { name: '会社で使えるようにする' }))
     await waitFor(() => expect(calls.find(c => c.method === 'POST' && c.url.endsWith('/approve'))?.body).toEqual({ mode: 'pre_approved' }))
+  })
+
+  it('one that takes the place of the steps in use says so', async () => {
+    stubApi(ownerCapabilities, reqRoutes({ ...request, replaces: true } as typeof request))
+    renderInCompany(<BrowserSkillsPage />)
+    expect(await screen.findByText(/いまの手順と入れ替わります/)).toBeInTheDocument()
   })
 
   it('turned off, the approval asks each run; 見送る declines', async () => {

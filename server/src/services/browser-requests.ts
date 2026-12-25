@@ -1,8 +1,9 @@
 /**
  * One application as one operation (shared/core/browser-request.ts; `model/browser-plan/RequestLife.tla`), on the server:
  * the app keeps the approved contents in its main process and hands the server digests only (the payload's and each page's
- * part); the person presses once for one or several applications of the same origin (owner 12-23: 「1回の押しでまとめて」);
- * a frames run of the same host is ADMITTED to send one within 10 minutes of the press, once; then each page's permit (the
+ * part); the person presses once for one or several applications of the same origin (owner 12-23: 「1回の押しでまとめて」), or
+ * once for the rest of a list after its first rows were pressed one by one and done (`list`, owner 12-24);
+ * a frames run of the same host is ADMITTED to send one within the press's time (10 minutes; a list's: 2 hours), once; then each page's permit (the
  * frames service's own permit, in its transaction) also asks `MayPermit` here, and each write's report moves its page.
  *
  * Built by the frames service only (services/browser-frames.ts): the admission and the page permit share its gate (this PC,
@@ -10,9 +11,11 @@
  * site or keeps a value; the routes are the member's session only (never in AI_ROUTES), so the AI never presses.
  */
 import {
-  BROWSER_REQUEST_HOLD_MS, BROWSER_REQUEST_MAX_PAGES, browserRequestAdmitRefusal, browserRequestPermitRefusal,
+  BROWSER_REQUEST_HOLD_MS, BROWSER_REQUEST_LIST, BROWSER_REQUEST_MAX_PAGES, BROWSER_REQUEST_PRESSES, browserRequestAdmitRefusal, browserRequestListStopped,
+  browserRequestPermitRefusal,
   type BrowserRequestPageState,
 } from '../../shared/core/browser-request'
+import type { BrowserSkillApprovalMode } from '../../shared/types/browser-skills'
 import type { BrowserRequestPress, BrowserRequestPressRegistered, BrowserRequestView } from '../../shared/types/browser-requests'
 import type { BrowserFrameRepository, BrowserRequestRow, FrameRunRow } from '../ports/browser-frames'
 import type { Clock, IdGenerator, MonotonicClock } from '../ports/clock'
@@ -29,6 +32,13 @@ export const BROWSER_REQUEST_WORDS = {
   sent: 'この申請は送り始めたか、もう終わっているので、中身を変えられません',
   shapeChanged: '申請の送り先か画面の数が変わりました。新しい申請として作り直してください',
   tooMany: '一度に押せる申請は 5 件までです。分けて確かめてください',
+  listTooMany: '一覧で一度に任せられるのは 50 件までです。分けて確かめてください',
+  listFirst: '一覧でまとめて任せられるのは、最初の 2 件を1件ずつ確かめて送り終えてからです',
+  listNotAhead: 'この作業は、前もって承認された Skill ではないので、まとめて任せられません。1件ずつ確かめてください',
+  listOneByOne: 'この作業は、人が1件ずつ確かめて送る決まりなので、まとめて任せられません',
+  listOtherSkill: '一覧を確かめた後に、Skill か承認が変わりました（送っていません）。残りをもう一度確かめてください',
+  listLate: '一覧を任せてから 2 時間が過ぎたので、残りは送りませんでした。残りをもう一度確かめてください',
+  listStopped: 'サイトに 2 件続けて断られたので、残りを止めました。断られた行を確かめてください',
   notTogether: '一緒に押せるのは、同じ作業の申請だけです',
   versionChanged: '申請の中身が変わりました。カードからもう一度確かめてください',
   pressRefused: 'この押しは受け付けられません。カードからもう一度確かめてください',
@@ -46,9 +56,6 @@ export const BROWSER_REQUEST_WORDS = {
   cardLate: 'このカードは、出てから 10 分が過ぎました。カードからもう一度確かめてください',
 } as const
 const W = BROWSER_REQUEST_WORDS
-
-/** Most applications one press covers (owner 12-23: one press for several; 10 minutes must be enough to send them all). */
-export const BROWSER_REQUEST_BATCH_MAX = 5
 
 const ID_RE = /^br_[0-9a-f]{32}$/
 const KEY_RE = /^[A-Za-z0-9._:-]{1,80}$/
@@ -70,6 +77,8 @@ export interface BrowserRequestDeps {
   gate: (member: Member, host: string, deviceKey: string | undefined) => Outcome<unknown>
   /** This PC's registration only (an answer about the past is recorded whatever the levels or the stop say now). */
   pc: (member: Member, deviceKey: string | undefined) => Outcome<unknown>
+  /** How this very approval of the Skill was given (`pre_approved`: 「前もって承認」), or null when it is no longer in force. */
+  approvalMode: (member: Member, skill: string, declarationHash: string, approval: number) => BrowserSkillApprovalMode | null
 }
 
 const view = (row: BrowserRequestRow): BrowserRequestView => ({
@@ -97,7 +106,7 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
    */
   function fresh(companyId: string, row: BrowserRequestRow): BrowserRequestRow {
     if (row.state !== 'approved' && row.state !== 'sending') return row
-    if (!pressPast(row)) return row
+    if (!pressPast(companyId, row)) return row
     const r = repo(companyId)
     if (row.state === 'approved') r.updateRequest(row.id, 'approved', row.version, { state: 'drafted', ...PRESS_CLEARED })
     // `SendingEnds` at the deadline (or after a restart): with no page in flight, nothing more of it is sent.
@@ -107,18 +116,26 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
     return r.request(row.id) as BrowserRequestRow
   }
 
-  /** Past the press's 10 minutes, or the press made by another start of the server. */
-  function pressPast(row: BrowserRequestRow): boolean {
+  /** The approval a row's list press is good for, or null: pressed (or registered) with a card of 1 to 5. */
+  const listOf = (companyId: string, row: BrowserRequestRow): number | null =>
+    (row.pressTokenHash === null ? null : repo(companyId).requestCard(row.pressTokenHash)?.listApprovalSeq ?? null)
+  const holdOf = (companyId: string, row: BrowserRequestRow): number => BROWSER_REQUEST_PRESSES[listOf(companyId, row) === null ? 'each' : 'list'].holdMs
+
+  /** The rows pressed together with this one. */
+  const batchRows = (companyId: string, row: BrowserRequestRow) => repo(companyId).requestsOfOrigin(row.origin).filter(x => x.pressBatch === row.pressBatch)
+
+  /** Past the press's time (10 minutes; a list's: 2 hours), or the press made by another start of the server. */
+  function pressPast(companyId: string, row: BrowserRequestRow): boolean {
     const age = monotonic.monoMs() - (row.pressedMonoMs as number)
-    return row.pressedBoot !== monotonic.bootId || !(age >= 0 && age < BROWSER_REQUEST_HOLD_MS)
+    return row.pressedBoot !== monotonic.bootId || !(age >= 0 && age < holdOf(companyId, row))
   }
 
   /** Why a press no longer counts, judged before it is cleared (the member reads the true reason). */
-  function pressPastWhy(member: Member, id: string): 'press-late' | 'restarted' | null {
+  function pressPastWhy(member: Member, id: string): 'press-late' | 'list-late' | 'restarted' | null {
     if (!ID_RE.test(id)) return null
     const raw = repo(member.companyId).request(id)
-    if (!raw || raw.userId !== member.userId || raw.state !== 'approved' || !pressPast(raw)) return null
-    return raw.pressedBoot !== monotonic.bootId ? 'restarted' : 'press-late'
+    if (!raw || raw.userId !== member.userId || raw.state !== 'approved' || !pressPast(member.companyId, raw)) return null
+    return raw.pressedBoot !== monotonic.bootId ? 'restarted' : listOf(member.companyId, raw) === null ? 'press-late' : 'list-late'
   }
 
   /** `[{ id, version }]` of a press or its registration (1 to the batch's most, no repeats), or null. */
@@ -132,8 +149,8 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
   }
 
   /** The rows a press names: all the member's own, of one origin, each at the version the card showed. */
-  function batchOf(member: Member, refs: Array<{ id: string; version: number }>): Outcome<BrowserRequestRow[]> {
-    if (refs.length > BROWSER_REQUEST_BATCH_MAX) return refuse('conflict', W.tooMany, { code: 'BROWSER_REQUEST_BATCH_TOO_MANY' })
+  function batchOf(member: Member, refs: Array<{ id: string; version: number }>, kind: keyof typeof BROWSER_REQUEST_PRESSES): Outcome<BrowserRequestRow[]> {
+    if (refs.length > BROWSER_REQUEST_PRESSES[kind].max) return refuse('conflict', kind === 'list' ? W.listTooMany : W.tooMany, { code: 'BROWSER_REQUEST_BATCH_TOO_MANY' })
     const rows: BrowserRequestRow[] = []
     for (const ref of refs) {
       const row = own(member, ref.id)
@@ -143,6 +160,36 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
     }
     if (new Set(rows.map(r => r.origin)).size !== 1) return refuse('conflict', W.notTogether, { code: 'BROWSER_REQUEST_NOT_TOGETHER' })
     return ok(rows)
+  }
+
+  /**
+   * May these rows be pressed as one list, and for which Skill approval? Read from this server's own rows, never the app's
+   * word: at least `firstDone` rows of the same list (origin, kind, site, pages) are done, each pressed on its own, by
+   * runs of one approval that is still in force and approved ahead — and no write of that Skill is one the person sends
+   * one by one (`confirm: person`: something for a customer, money, a contract).
+   */
+  function listApproval(member: Member, rows: BrowserRequestRow[]): Outcome<number> {
+    const r = repo(member.companyId)
+    const { origin, capability, host, pages } = rows[0]
+    if (rows.some(x => x.capability !== capability || x.host !== host || x.pages !== pages)) return refuse('conflict', W.notTogether, { code: 'BROWSER_REQUEST_NOT_TOGETHER' })
+    const first = new Map<number, { run: FrameRunRow; presses: Set<string> }>()
+    const all = r.requestsOfOrigin(origin)
+    for (const row of all) {
+      if (row.userId !== member.userId || row.state !== 'done' || row.capability !== capability || row.host !== host || row.pages !== pages) continue
+      const run = row.sendingRunId === null ? null : r.run(row.sendingRunId)
+      // Its own press: nothing else was pressed with it.
+      if (!run || run.approvalSeq === null || row.pressBatch === null || all.some(x => x.id !== row.id && x.pressBatch === row.pressBatch)) continue
+      const seen = first.get(run.approvalSeq) ?? { run, presses: new Set<string>() }
+      seen.presses.add(row.pressBatch)
+      first.set(run.approvalSeq, seen)
+    }
+    const latest = Math.max(...first.keys())
+    const { run, presses } = first.get(latest) ?? { run: null, presses: new Set<string>() }
+    const mode = run ? deps.approvalMode(member, run.skill as string, run.declarationHash as string, latest) : null
+    if (!run || mode === null || presses.size < BROWSER_REQUEST_LIST.firstDone) return refuse('conflict', W.listFirst, { code: 'BROWSER_REQUEST_LIST_FIRST' })
+    if (r.frames(run.id).some(f => f.confirm === 'person')) return refuse('conflict', W.listOneByOne, { code: 'BROWSER_REQUEST_LIST_ONE_BY_ONE' })
+    if (mode !== 'pre_approved') return refuse('conflict', W.listNotAhead, { code: 'BROWSER_REQUEST_LIST_NOT_AHEAD' })
+    return ok(latest)
   }
 
   /** `DoubtBlocks`: an application of this member's, of the same origin, whose result is not known (`except` itself). */
@@ -188,16 +235,19 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
     },
 
     /**
-     * `Register` — POST /browser-request-presses { requests: [{ id, version }] } with this PC's key: the card for one press
-     * of 1 to 5 applications of one origin, each drafted at the version the card shows. Answers the one-time `pressToken`
+     * `Register` — POST /browser-request-presses { requests: [{ id, version }], list? } with this PC's key: the card for one
+     * press of 1 to 5 applications of one origin — or, with `list: true`, of up to 50 rows of a list (`listApproval` says
+     * when) — each drafted at the version the card shows. Answers the one-time `pressToken`
      * (only here; each row keeps its sha256). A new card for the same applications retires the old value.
      */
     registerPress(member: Member, body: unknown, deviceKey?: string): Outcome<BrowserRequestPressRegistered> {
-      if (!isMap(body) || !keysWithin(body, ['requests'])) return bad()
+      if (!isMap(body) || !keysWithin(body, ['requests', 'list']) || (body.list !== undefined && body.list !== true)) return bad()
       const refs = refsOf(body.requests)
       if (!refs) return bad()
-      const batch = batchOf(member, refs)
+      const batch = batchOf(member, refs, body.list ? 'list' : 'each')
       if (!batch.ok) return batch
+      const list = body.list ? listApproval(member, batch.value) : null
+      if (list && !list.ok) return list
       for (const row of batch.value) {
         if (row.state !== 'drafted') return refuse('conflict', W.versionChanged, { code: 'BROWSER_REQUEST_NOT_DRAFTED' })
         const passed = deps.gate(member, row.host, deviceKey)
@@ -206,7 +256,7 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
       const pressToken = ids.newToken()
       const hash = tokenDigest.digest(pressToken)
       const r = repo(member.companyId)
-      r.insertRequestCard({ tokenHash: hash, userId: member.userId, registeredMonoMs: monotonic.monoMs(), registeredBoot: monotonic.bootId, createdAt: iso(clock.nowMs()) })
+      r.insertRequestCard({ tokenHash: hash, userId: member.userId, registeredMonoMs: monotonic.monoMs(), registeredBoot: monotonic.bootId, createdAt: iso(clock.nowMs()), listApprovalSeq: list ? list.value : null })
       for (const row of batch.value) {
         if (!r.updateRequest(row.id, 'drafted', row.version, { pressTokenHash: hash })) return refuse('conflict', W.versionChanged, { code: 'BROWSER_REQUEST_VERSION_CHANGED' })
       }
@@ -222,9 +272,10 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
       if (!isMap(body) || !keysWithin(body, ['pressToken', 'requests']) || typeof body.pressToken !== 'string' || !TOKEN_RE.test(body.pressToken)) return bad()
       const refs = refsOf(body.requests)
       if (!refs) return bad()
-      const batch = batchOf(member, refs)
-      if (!batch.ok) return batch
       const hash = tokenDigest.digest(body.pressToken)
+      const card = repo(member.companyId).requestCard(hash)
+      const batch = batchOf(member, refs, card && card.listApprovalSeq !== null ? 'list' : 'each')
+      if (!batch.ok) return batch
       if (batch.value.some(row => row.pressTokenHash !== hash)) return refuse('forbidden', W.pressRefused, { code: 'BROWSER_REQUEST_PRESS_REFUSED' })
       // Pressed already with this very card (its answer lost): the same answer.
       if (batch.value.every(row => row.state === 'approved')) {
@@ -232,7 +283,6 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
         if (batches.size === 1) return ok({ requests: batch.value.map(view) })
       }
       // The card is good for 10 minutes from its registration, in the process that registered it (an old card: register again).
-      const card = repo(member.companyId).requestCard(hash)
       const cardAge = card ? monotonic.monoMs() - card.registeredMonoMs : -1
       if (!card || card.userId !== member.userId || card.registeredBoot !== monotonic.bootId || !(cardAge >= 0 && cardAge < BROWSER_REQUEST_HOLD_MS)) {
         return refuse('conflict', W.cardLate, { code: 'BROWSER_REQUEST_CARD_LATE' })
@@ -266,11 +316,22 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
       if (row.host !== run.host) return refuse('conflict', W.otherHost, { code: 'BROWSER_REQUEST_OTHER_HOST' })
       if (row.state === 'sending' && row.sendingRunId === run.id) return ok(view(row))
       const why = browserRequestAdmitRefusal({
-        state: row.state, pressedVersion: row.pressedVersion, version: row.version, pressedMonoMs: row.pressedMonoMs, pressedBoot: row.pressedBoot,
+        state: row.state, pressedVersion: row.pressedVersion, version: row.version, pressedMonoMs: row.pressedMonoMs, pressedBoot: row.pressedBoot, holdMs: holdOf(member.companyId, row),
         nowMonoMs: monotonic.monoMs(), bootId: monotonic.bootId, gateOpen, doubtInOrigin: doubtIn(member, row.origin),
       })
       if (why) return admitRefusal(why)
       const r = repo(member.companyId)
+      const list = listOf(member.companyId, row)
+      if (list !== null) {
+        // A list's press is for the runs of the approval its first rows went with, and ends with refusals in a row: the rows
+        // not sent yet go back to `drafted` (the model's `Lapse`), to be seen and pressed again.
+        const batch = batchRows(member.companyId, row)
+        const stopped = browserRequestListStopped(batch)
+        if (stopped || run.approvalSeq !== list) {
+          for (const x of batch) if (x.state === 'approved') r.updateRequest(x.id, 'approved', x.version, { state: 'drafted', ...PRESS_CLEARED })
+          return stopped ? refuse('conflict', W.listStopped, { code: 'BROWSER_REQUEST_LIST_STOPPED' }) : refuse('conflict', W.listOtherSkill, { code: 'BROWSER_REQUEST_LIST_OTHER_SKILL' })
+        }
+      }
       if (!r.updateRequest(row.id, 'approved', row.version, { state: 'sending', sendingRunId: run.id, admittedAt: iso(clock.nowMs()) })) {
         return refuse('conflict', W.versionChanged, { code: 'BROWSER_REQUEST_VERSION_CHANGED' })
       }
@@ -296,13 +357,17 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
       }
       const why = browserRequestPermitRefusal({
         state: row.state, page: application.page, pages: row.pageStates, expectedPart: row.parts[application.page - 1] ?? '', heldPart: application.part,
-        readBack: row.readBack, pressedMonoMs: row.pressedMonoMs as number, pressedBoot: row.pressedBoot as string,
+        readBack: row.readBack, pressedMonoMs: row.pressedMonoMs as number, pressedBoot: row.pressedBoot as string, holdMs: holdOf(companyId, row),
         nowMonoMs: monotonic.monoMs(), bootId: monotonic.bootId, gateOpen: true,
       })
-      if (!why) return null
+      if (!why) {
+        // A row admitted before the list stopped does not start either; one whose first page went is let finish.
+        const stopped = application.page === 1 && listOf(companyId, row) !== null && browserRequestListStopped(batchRows(companyId, row))
+        return stopped ? refuse('conflict', W.listStopped, { code: 'BROWSER_REQUEST_LIST_STOPPED' }) : null
+      }
       if (why === 'part') return refuse('conflict', W.part, { code: 'BROWSER_REQUEST_PART_MISMATCH' })
       if (why === 'read-back') return refuse('conflict', W.readBack, { code: 'BROWSER_REQUEST_READ_BACK' })
-      if (why === 'late') return refuse('conflict', W.pressLate, { code: 'BROWSER_REQUEST_PRESS_LATE' })
+      if (why === 'late') return refuse('conflict', listOf(companyId, row) === null ? W.pressLate : W.listLate, { code: 'BROWSER_REQUEST_PRESS_LATE' })
       if (why === 'restarted') return refuse('conflict', W.restarted, { code: 'BROWSER_REQUEST_RESTARTED' })
       if (why === 'in-doubt') return refuse('conflict', W.inDoubt, { code: 'BROWSER_REQUEST_IN_DOUBT' })
       if (why === 'not-sending') return refuse('conflict', W.notSending, { code: 'BROWSER_REQUEST_NOT_SENDING' })
@@ -320,10 +385,12 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
 
     /**
      * The report of an application's page write (frames `report`, same transaction): done → the page done (the last page:
-     * the application done); not sent or refused by the site → nothing more of it (`not_sent` before any page went,
-     * `partial` after); unknown → the page and the application unknown (nothing more of its origin until it is settled).
+     * the application done); not sent, or refused by the site and read again unchanged (`checked`) → nothing more of it
+     * (`not_sent` before any page went, `partial` after); unknown, or refused and not read again (the site's error is no
+     * proof that nothing was saved, as the write ledger has it) → the page and the application unknown: nothing more of
+     * its origin until it is settled.
      */
-    pageReported(companyId: string, runId: string, seq: number, result: 'done' | 'not_sent' | 'unknown' | 'refused'): void {
+    pageReported(companyId: string, runId: string, seq: number, result: 'done' | 'not_sent' | 'unknown' | 'refused', checked = false): void {
       const r = repo(companyId)
       const link = r.requestWrite(runId, seq)
       if (!link) return
@@ -334,13 +401,27 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
       if (result === 'done') {
         const last = link.page === row.pages
         r.updateRequest(row.id, 'sending', row.version, { pageStates: at('done'), ...(last ? { state: 'done', endedAt: now } : {}) })
-      } else if (mayHaveLeft(sendOutcomeOf({ ok: false, kind: result === 'not_sent' ? 'not-sent' : result }))) {
+      } else if (mayHaveLeft(sendOutcomeOf({ ok: false, kind: result === 'not_sent' ? 'not-sent' : result === 'refused' && !checked ? 'unknown' : result }))) {
         // The page may have gone (send-outcome.ts judges the words): stopped here until a person settles it.
         r.updateRequest(row.id, 'sending', row.version, { pageStates: at('unknown'), state: 'unknown' })
       } else {
         const anyDone = row.pageStates.some(p => p === 'done')
         r.updateRequest(row.id, 'sending', row.version, { state: anyDone ? 'partial' : 'not_sent', endReason: result === 'refused' ? 'refused' : 'not-sent', endedAt: now })
       }
+    },
+
+    /**
+     * `Reconcile` by the write itself (frames `report` / `confirm`, same transaction): the doubt about an application's page
+     * write is over — the site's sure answer came late, or the person answered about the write — so the application's is
+     * too, and nobody is asked twice. Only an `unknown` application moves; it ends there, never back to sending.
+     */
+    pageSettled(companyId: string, runId: string, seq: number, landed: boolean, by: 'person' | 'site'): void {
+      const r = repo(companyId)
+      const link = r.requestWrite(runId, seq)
+      const row = link ? r.request(link.requestId) : null
+      if (!link || !row || row.state !== 'unknown' || row.pageStates[link.page - 1] !== 'unknown') return
+      const state = landed && link.page === row.pages ? 'done' : landed || row.pageStates.includes('done') ? 'partial' : 'not_sent'
+      r.updateRequest(row.id, 'unknown', row.version, { state, endReason: by === 'site' && !landed ? 'refused' : by, endedAt: iso(clock.nowMs()) })
     },
 
     /**
@@ -394,11 +475,12 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
     },
   }
 
-  function admitRefusal(why: NonNullable<ReturnType<typeof browserRequestAdmitRefusal>>): Refusal {
+  function admitRefusal(why: NonNullable<ReturnType<typeof browserRequestAdmitRefusal>> | 'list-late'): Refusal {
     switch (why) {
       case 'in-doubt': return refuse('conflict', W.inDoubt, { code: 'BROWSER_REQUEST_IN_DOUBT' })
       case 'not-pressed': case 'not-approved': return refuse('conflict', W.notPressed, { code: 'BROWSER_REQUEST_NOT_PRESSED' })
       case 'stale-press': return refuse('conflict', W.versionChanged, { code: 'BROWSER_REQUEST_VERSION_CHANGED' })
+      case 'list-late': return refuse('conflict', W.listLate, { code: 'BROWSER_REQUEST_PRESS_LATE' })
       case 'press-late': return refuse('conflict', W.pressLate, { code: 'BROWSER_REQUEST_PRESS_LATE' })
       case 'restarted': return refuse('conflict', W.restarted, { code: 'BROWSER_REQUEST_RESTARTED' })
       case 'gate': return refuse('conflict', W.notPressed, { code: 'BROWSER_REQUEST_GATE' })

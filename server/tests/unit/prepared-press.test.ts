@@ -10,9 +10,10 @@ import { readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
 import { pressOutcome, PRESSED_REASON, slotGate } from '../../../shared/core/prepared-press'
-import type { PluginStepSend } from '../../../shared/core/plugin-declaration'
+import { changedLines } from '../../../shared/core/run-correction'
+import { sendsOneMail, type PluginStepSend } from '../../../shared/core/plugin-declaration'
 import { validatePluginPackage } from '../../../shared/core/plugins'
-import { createPreparedPress, PREPARED_UNREADABLE, PRESS_IN_PROGRESS, PRESS_LEASE_MS, type PressApprovals, type PressMail } from '../../src/services/prepared-press'
+import { createPreparedPress, createRunCorrections, requestLines, PREPARED_UNREADABLE, PRESS_IN_PROGRESS, PRESS_LEASE_MS, type PressApprovals, type PressMail, type PressRecords } from '../../src/services/prepared-press'
 import type { AiRunOperationRow, AiRunPress } from '../../src/ports/ai-runs'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import type { Member } from '../../src/services/access'
@@ -73,6 +74,13 @@ describe('a step\'s sends: (the order is the declaration\'s)', () => {
   })
   const errorsOf = (r: ReturnType<typeof withSends>) => (r.ok ? '' : r.errors.join('\n'))
 
+  it('a step sends one mail only when its sends: name exactly one (then its run\'s drafts are that one mail)', () => {
+    expect(sendsOneMail([AMOUNT, MAIL])).toBe(true)
+    expect(sendsOneMail([MAIL, { ...MAIL, slot: 'proposal' }])).toBe(false)
+    expect(sendsOneMail([AMOUNT])).toBe(false)
+    expect(sendsOneMail(undefined)).toBe(false)
+  })
+
   it('reads the slots in order', () => {
     const r = withSends('      - { slot: thanks, kind: mail }\n      - { slot: amount, kind: operation, operation: update_deal, rests_on: [thanks], optional: true }\n')
     expect(errorsOf(r)).toBe('')
@@ -121,6 +129,13 @@ function world(o: {
   pluginOps?: Record<string, string>
   approve?: (id: string) => ReturnType<PressApprovals['approve']>
   send?: (id: string) => ReturnType<PressMail['send']>
+  /** The run's record's meetings (`at`: when held) and the 案 of each; absent: the press is given no records. */
+  meetings?: Array<{ id: string; at: string; unreadable?: boolean }>
+  proposals?: Array<{ id: string; meeting: string; state?: string; version?: number; title?: string; may?: boolean; type?: string }>
+  /** 案 someone else adds in the moment between this press reading them and adding them. */
+  addedMeanwhile?: string[]
+  /** The run is a correction (「直す」) begun then, of a run of 2026-12-20. */
+  correctionBegan?: string
 }) {
   const calls: string[] = []
   const seenByApprove: { id: string; hash: string; showsOkReasons: boolean }[] = []
@@ -136,9 +151,12 @@ function world(o: {
     operations: () => ops,
     runsOf: () => o.runsOf ?? [],
     closedOnRecordsSince: () => o.closed ?? [],
+    openOf: () => (o.closed ?? []).map(run => ({ ...run, state: 'running', claimExpiresAt: '2026-12-23T10:05:00.000Z', createdAt: '2026-12-23T09:59:00.000Z' })),
     newestRunsOf: () => [...(o.runsOf ?? [])].reverse(),
-    byId: () => ({ id: 'run-1', step: 'p__after_meeting', state: o.runState ?? 'done', updatedAt: '2026-12-20T09:00:00.000Z' }),
+    byId: (id: string) => ({ ...(o.correctionBegan && id === 'run-1' ? { revises: 'run-0' } : {}), id, step: 'p__after_meeting', state: o.runState ?? 'done', updatedAt: '2026-12-20T09:00:00.000Z', createdAt: (id === 'run-1' && o.correctionBegan) || '2026-12-20T08:00:00.000Z', subject: { kind: 'record', id: 'deal-1' } }),
     press: () => press,
+    correctionOf: () => null,
+    correctionLeft: () => null,
     claimPress: (_r: string, p: { hash: string; claim: string; by: string; at: string; leaseUntil: string }, nowIso: string) => {
       calls.push('claim')
       if (press && press.state === 'pressing' && press.leaseUntil >= nowIso) return false
@@ -152,7 +170,38 @@ function world(o: {
     },
   }
   const plugins = { operation: (id: string) => (o.pluginOps?.[id] ? { id, state: o.pluginOps[id] } : null) }
-  const companyData = { forCompany: () => ({ aiRuns, plugins }) } as unknown as CompanyDataSource
+  // The 案: each its state and version, moved only by `adopt` below (a proposed one at its version → todo).
+  const props = new Map((o.proposals ?? []).map((p, i) => [p.id, { type: 'task', state: 'proposed', version: 1, title: `案${i}`, may: true, ...p }]))
+  const meetings = new Map((o.meetings ?? []).map(m => [m.id, m]))
+  const adopts: string[] = []
+  const records = {
+    // A record's ledger (the set's run reads who made each item).
+    ledger: () => [{ runId: 'run-1' }],
+    writtenByRun: () => [],
+    linksTo: (ids: string[]) => ids.flatMap(id => id === 'deal-1'
+      ? [...meetings.keys()].map(m => ({ sourceId: m, name: 'bundle', targetId: id }))
+      : [...props.values()].filter(p => p.meeting === id).map(p => ({ sourceId: p.id, name: 'meeting', targetId: id }))),
+    byIds: (ids: string[]) => ids.flatMap(id => meetings.has(id) ? [{ id, type: 'meeting', removedAt: null, createdAt: 'x' }]
+      : props.has(id) ? [{ id, type: props.get(id)!.type, title: props.get(id)!.title, removedAt: null, createdAt: `2026-12-20T07:00:0${[...props.keys()].indexOf(id)}Z` }] : []),
+    states: (ids: string[]) => ids.flatMap(id => meetings.has(id) ? [{ recordId: id, state: 'read', version: 1, fields: JSON.stringify({ meeting_at: meetings.get(id)!.at }) }]
+      : props.has(id) ? [{ recordId: id, state: props.get(id)!.state, version: props.get(id)!.version, fields: JSON.stringify({ assignee: 'u1', due: '2027-01-08' }) }] : []),
+  }
+  const companyData = { forCompany: () => ({ aiRuns, plugins, records }) } as unknown as CompanyDataSource
+  const pressRecords: PressRecords = {
+    whoMay: (_m, id, actions) => {
+      if (meetings.has(id)) return meetings.get(id)!.unreadable ? null : { may: {} }
+      const p = props.get(id)
+      return p ? { may: Object.fromEntries(actions.map(a => [a, a === 'adopt' && p.may && p.state === 'proposed'])) } : null
+    },
+    act: async (_m, _actor, id, action, body) => {
+      adopts.push(`${action}:${id}`)
+      const p = props.get(id)!
+      if (o.addedMeanwhile?.includes(id)) { p.state = 'todo'; p.version++ }
+      if (p.state !== 'proposed' || (body as { expectedVersion: number }).expectedVersion !== p.version) return refuse('conflict', 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', { code: 'VERSION_CONFLICT' })
+      p.state = 'todo'; p.version++
+      return ok({})
+    },
+  }
   /** The requests whose card (`get`) was read. */
   const cards: string[] = []
   const presses: PressApprovals = {
@@ -175,6 +224,7 @@ function world(o: {
     },
   }
   const mail: PressMail = {
+    lines: () => [],
     get: (_m, id) => {
       const d = drafts.get(id as string)
       return d && !o.unreadable?.includes(id as string) ? ok({ draft: d }) : refuse('not-found', 'ありません')
@@ -189,14 +239,15 @@ function world(o: {
   }
   let claims = 0
   const service = createPreparedPress({
-    companyData, approvals: presses, mail, now: () => new Date(clock), newClaim: () => `claim-${++claims}`,
-    runs: { get: (_m, runId) => runId === 'run-1' ? ok({ run: { id: 'run-1' } as AiRunView }) : refuse('not-found', '実行の記録が見つかりません', { code: 'RUN_NOT_FOUND' }) },
+    companyData, approvals: presses, mail, corrections: createRunCorrections({ companyData, reads: () => true }), now: () => new Date(clock), newClaim: () => `claim-${++claims}`,
+    runs: { claimCorrection: async () => { throw new Error('not here') }, get: (_m, runId) => runId === 'run-1' ? ok({ run: { id: 'run-1' } as AiRunView }) : refuse('not-found', '実行の記録が見つかりません', { code: 'RUN_NOT_FOUND' }) },
     plugin: async () => ({ version: '1.0.0', fingerprint: 'fp', sends: step => (step === 'after_meeting' ? o.sends : undefined) }),
+    ...(o.meetings ? { records: pressRecords } : {}),
   })
   /** What the person saw: the set's hash and each slot's, as the app sends them back with the press. */
   const hash = async () => { const v = await service.view(member, 'run-1'); if (!v.ok) throw new Error(JSON.stringify(v)); return { hash: v.value.prepared.hash, slots: v.value.prepared.slots.map(x => ({ slot: x.slot, hash: x.hash })) } }
   return {
-    service, calls, cards, hash, approvals, drafts, seenByApprove,
+    service, calls, cards, hash, approvals, drafts, seenByApprove, adopts, props,
     pressNow: async () => service.press(member, 'run-1', await hash()),
     /** A crash: a press took the claim and the process died (its finally never ran). */
     leftClaim: () => { press = { state: 'pressing', hash: 'h', claim: 'claim-dead', by: 'u1', at: new Date(clock).toISOString(), leaseUntil: new Date(clock + PRESS_LEASE_MS).toISOString() } },
@@ -493,6 +544,16 @@ describe('the sets still to press, for 決めること (one job, one row)', () =
   })
 })
 
+describe('what a run at work still prepares a set around (no rows in 決めること meanwhile)', () => {
+  const working = (step: string) => [{ id: 'run-1', userId: 'u1', step, subject: { kind: 'record' as const, id: 'deal-abc123' } }]
+  it('only the requests its step declares a slot for, of its own plugin; a step with no set holds nothing back', async () => {
+    const asked = [approval('apr-1'), approval('apr-2', { operation: 'add_note' }), approval('apr-3', { pluginId: 'other' })]
+    const w = world({ sends: [AMOUNT], approvals: asked, drafts: [draft('m1')], closed: working('p__after_meeting') })
+    expect(await w.service.preparing(member)).toEqual(new Set(['apr-1']))
+    expect(await world({ sends: [AMOUNT], approvals: asked, drafts: [], closed: working('p__other_step') }).service.preparing(member)).toEqual(new Set())
+  })
+})
+
 describe('an approval request opened on its own finds the set that made it', () => {
   it('the run on the record it is about, only when that run made it; one the member cannot read finds nothing', async () => {
     const mine = approval('approval-abc123', { recordId: 'deal-abc123' })
@@ -592,5 +653,104 @@ describe('a write the outside refused for sure is 送れていない, with its w
     const none = world({ sends: [AMOUNT], approvals: [approval('apr-1', failedBy('op-gone'))], drafts: [] })
     const v2 = await none.service.view(member, 'run-1')
     expect(v2.ok && v2.value.prepared.slots[0]!.state).toBe('unknown')
+  })
+})
+
+describe('what a correction changed in a request (「前→後」)', () => {
+  it('is told by the values: another person of the same name is a change', () => {
+    const change = (after: string) => requestLines({ create: null, proposedReason: null, changes: [{ field: 'assignee', label: '担当', before: null, after, beforeShown: '（なし）', afterShown: '架空 太郎', changePercent: null }] })
+    expect(changedLines(change('u-1'), change('u-1'))).toEqual([])
+    expect(changedLines(change('u-1'), change('u-2'))).toEqual([{ label: '担当', before: '架空 太郎', after: '架空 太郎（見た目は同じですが、前と違います）' }])
+  })
+})
+
+describe('the 案 of the meeting the record came from are offered beside the set, and added by the same press (owner decision 2026-12-24, 片付け ア)', () => {
+  const meetings = [{ id: 'meeting-old', at: '2026-12-01T10:00:00Z' }, { id: 'meeting-1', at: '2026-12-19T10:00:00Z' }, { id: 'meeting-later', at: '2026-12-21T10:00:00Z' }]
+  const proposals = [
+    { id: 'task-aaaaaa', meeting: 'meeting-1', title: '1/8 までに見積を送る' },
+    { id: 'task-bbbbbb', meeting: 'meeting-1', title: '別の人の案', may: false },
+    { id: 'task-cccccc', meeting: 'meeting-1', state: 'dismissed' },
+    { id: 'task-dddddd', meeting: 'meeting-1', type: 'decision' },
+    { id: 'task-oldold', meeting: 'meeting-old' },
+    { id: 'task-later1', meeting: 'meeting-later' },
+  ]
+  const adoptOf = (w: ReturnType<typeof world>, ids: string[]) => async () => {
+    const v = await w.service.view(member, 'run-1')
+    if (!v.ok) throw new Error(JSON.stringify(v))
+    const shown = v.value.prepared.proposals ?? []
+    return w.service.press(member, 'run-1', { ...(await w.hash()), adopt: ids.map(id => ({ id, version: shown.find(p => p.id === id)?.version ?? 1 })) })
+  }
+
+  it('only the 案 still to add of the newest meeting held before the run, that the member may add: never another meeting\'s, one put away, or one they could not add', async () => {
+    const w = world({ sends: [MAIL], approvals: [], drafts: [draft('mail-1')], meetings, proposals })
+    const v = await w.service.view(member, 'run-1')
+    expect(v.ok && v.value.prepared.proposals).toEqual([{ id: 'task-aaaaaa', version: 1, title: '1/8 までに見積を送る', assignee: 'u1', due: '2027-01-08' }])
+    // The newest meeting the member cannot read is not the record's meeting for them: the one before it is.
+    const hidden = world({ sends: [MAIL], approvals: [], drafts: [draft('mail-1')], meetings: [meetings[0]!, { ...meetings[1]!, unreadable: true }], proposals })
+    const h = await hidden.service.view(member, 'run-1')
+    expect(h.ok && h.value.prepared.proposals?.map(p => p.id)).toEqual(['task-oldold'])
+    // No records given (a server without them): nothing offered, and the answer is as before.
+    const before = world({ sends: [MAIL], approvals: [], drafts: [draft('mail-1')] })
+    const b = await before.service.view(member, 'run-1')
+    expect(b.ok && 'proposals' in b.value.prepared).toBe(false)
+  })
+
+  it('a correction offers those of the meeting its first run was about, not of one held since', async () => {
+    const w = world({ sends: [MAIL], approvals: [], drafts: [draft('mail-1')], meetings, proposals, correctionBegan: '2026-12-22T08:00:00.000Z' })
+    const v = await w.service.view(member, 'run-1')
+    expect(v.ok && v.value.prepared.proposals?.map(p => p.id)).toEqual(['task-aaaaaa'])
+  })
+
+  it('added after the sends, as the presser; pressed again it is already a やること, never a second one; an 案 not offered is never pressed', async () => {
+    const w = world({ sends: [MAIL], approvals: [], drafts: [draft('mail-1')], meetings, proposals })
+    const r = await adoptOf(w, ['task-aaaaaa', 'task-oldold', 'task-bbbbbb'])()
+    expect(r.ok && r.value.press.outcome).toBe('done')
+    expect(w.calls).toEqual(['claim', 'send:mail-1'])
+    expect(w.adopts).toEqual(['adopt:task-aaaaaa'])
+    expect(r.ok && r.value.press.adopted).toEqual([
+      { id: 'task-aaaaaa', state: 'added' },
+      { id: 'task-oldold', state: 'not-added', error: 'この案は、ここからは足せません。議事録の確認から足してください' },
+      { id: 'task-bbbbbb', state: 'not-added', error: 'この案は、ここからは足せません。議事録の確認から足してください' },
+    ])
+    const again = await w.service.press(member, 'run-1', { ...(await w.hash()), adopt: [{ id: 'task-aaaaaa', version: 1 }] })
+    expect(again.ok && again.value.press.adopted).toEqual([{ id: 'task-aaaaaa', state: 'already' }])
+    expect(w.adopts).toEqual(['adopt:task-aaaaaa'])
+    expect(w.props.get('task-aaaaaa')!.state).toBe('todo')
+  })
+
+  it('a mail that did not go never stops the 案 being added, and an 案 changed since it was shown never stops the send: each says what became of it', async () => {
+    const refused = world({
+      sends: [MAIL], approvals: [], drafts: [draft('mail-1')], meetings, proposals,
+      send: async () => refuse('conflict', '資料が変わりました。', { code: 'DOCUMENT_CHANGED' }),
+    })
+    const r1 = await adoptOf(refused, ['task-aaaaaa'])()
+    expect(r1.ok && [r1.value.press.outcome, r1.value.press.slots[0]!.state]).toEqual(['stopped', 'not-sent'])
+    expect(r1.ok && r1.value.press.adopted).toEqual([{ id: 'task-aaaaaa', state: 'added' }])
+
+    const moved = world({ sends: [MAIL], approvals: [], drafts: [draft('mail-1')], meetings, proposals })
+    const shown = await moved.hash()
+    moved.props.get('task-aaaaaa')!.version = 2
+    const r2 = await moved.service.press(member, 'run-1', { ...shown, adopt: [{ id: 'task-aaaaaa', version: 1 }] })
+    expect(r2.ok && r2.value.press.slots[0]!.state).toBe('sent')
+    expect(r2.ok && r2.value.press.adopted).toEqual([{ id: 'task-aaaaaa', state: 'not-added', error: 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください' }])
+    expect(moved.props.get('task-aaaaaa')!.state).toBe('proposed')
+  })
+
+  it('added by someone else in the moment between: already a やること, not said to be not added', async () => {
+    const w = world({ sends: [MAIL], approvals: [], drafts: [draft('mail-1')], meetings, proposals, addedMeanwhile: ['task-aaaaaa'] })
+    const r = await adoptOf(w, ['task-aaaaaa'])()
+    expect(r.ok && r.value.press.adopted).toEqual([{ id: 'task-aaaaaa', state: 'already' }])
+  })
+
+  it('a press that starts nothing adds nothing; an older app (no adopt) gets the answer as before', async () => {
+    const w = world({ sends: [MAIL], approvals: [], drafts: [draft('mail-1')], meetings, proposals })
+    const shown = await w.hash()
+    const r = await w.service.press(member, 'run-1', { ...shown, hash: 'sha256:other', adopt: [{ id: 'task-aaaaaa', version: 1 }] })
+    expect(r.ok && r.value.press.outcome).toBe('changed')
+    expect(w.adopts).toEqual([])
+    const plain = await w.service.press(member, 'run-1', shown)
+    expect(plain.ok && 'adopted' in plain.value.press).toBe(false)
+    expect(w.adopts).toEqual([])
+    expect((await w.service.press(member, 'run-1', { ...shown, adopt: [{ id: '../x', version: 1 }] })).ok).toBe(false)
   })
 })

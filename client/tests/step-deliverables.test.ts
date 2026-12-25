@@ -12,13 +12,14 @@ const DEAL = 'deal-0a1b2c3d4e5f'
 const task = (id: string, state: string, prep: string | null, updatedAt: string) =>
   ({ id, type: 'task', state, title: `提案書を用意する：A社 ${id}`, summary: '', fields: prep === null ? {} : { prep_summary: prep }, version: 2, updatedAt })
 
-function deliverablesIpc(tasks: unknown[]) {
+function deliverablesIpc(tasks: unknown[], failing?: RegExp) {
   const handlers = new Map<string, (...args: unknown[]) => unknown>()
   const ipc = { handle: (channel: string, fn: (...args: unknown[]) => unknown) => { handlers.set(channel, fn) } } as unknown as IpcRegistrar
   const asked: string[] = []
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input))
+    if (failing?.test(url.pathname)) return json(503, {})
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null
     if (url.pathname === `/api/companies/${COMPANY}/records/query`) {
       const mine = body?.type === 'task' && body.link?.name === 'bundle' && body.link?.id === DEAL
@@ -41,7 +42,7 @@ function deliverablesIpc(tasks: unknown[]) {
     baseUrl: () => 'https://acb.example', cookies: () => ['s=1'], fetch, readProcedure: async () => null,
     paths: { validate: (p: string) => p, add: () => {}, rootOf: () => null },
   })
-  return { asked, read: (recordId: string) => handlers.get('pluginSteps:deliverables')!({ sender: { id: 1 } }, COMPANY, recordId) as Promise<StepDeliverablesView | null> }
+  return { asked, read: (recordId: string) => handlers.get('pluginSteps:deliverables')!({ sender: { id: 1 } }, COMPANY, recordId) as Promise<StepDeliverablesView | 'unread' | null> }
 }
 
 test('the card gets the newest open やること with the AI\'s preparation: its points to check, files and the mail draft', async () => {
@@ -52,7 +53,7 @@ test('the card gets the newest open やること with the AI\'s preparation: its
     task('task-older', 'todo', '・前の版', '2026-11-01T10:05:00Z'),
   ])
   const view = await ipc.read(DEAL)
-  assert.ok(view)
+  assert.ok(view && view !== 'unread')
   assert.equal(view.taskId, 'task-made1')
   assert.equal(view.questions, '・予算の上限を確かめてください')
   assert.deepEqual(view.files.map(f => f.path), ['営業部/.personal/提案書/2026-11-06_A社/提案書.pdf'])
@@ -65,4 +66,10 @@ test('nothing on the card while the step has handed nothing over (or for an id t
   assert.equal(await ipc.read(DEAL), null)
   assert.equal(await ipc.read('../records'), null)
   assert.deepEqual(ipc.asked, [])
+})
+
+test('the server not answering is told apart from 「nothing was made」, whichever of the two reads fails', async () => {
+  const tasks = [task('task-made1', 'todo', '・予算の上限を確かめてください', '2026-11-06T10:05:00Z')]
+  assert.equal(await deliverablesIpc(tasks, /records\/query$/).read(DEAL), 'unread')
+  assert.equal(await deliverablesIpc(tasks, /records\/item/).read(DEAL), 'unread')
 })

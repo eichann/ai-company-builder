@@ -35,6 +35,7 @@ import {
   browserBlockedHostsSchema,
   browserRecordingSchema,
   browserRecordingsSchema,
+  browserRunsSchema,
   agentStopSchema,
   recordSettingsSchema,
   secondOpinionSchema,
@@ -1012,6 +1013,16 @@ export const browserPcsApi = {
     getData(`/api/companies/${enc(companyId)}/browser-devices/${enc(deviceId)}/revoke`, browserDeviceSchema, { method: 'POST' }),
 }
 
+export type { BrowserRunSend, BrowserRunsList, BrowserRunView } from '../../../shared/types/browser-runs'
+
+/** 「だれがどのサイトを使ったか」: the AI's runs in the members' browsers (owner/admin see everyone's; read only). */
+export const browserRunsApi = {
+  list: (companyId: string, query: { user?: string; host?: string; from?: string; to?: string } = {}) => {
+    const search = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined)).toString()
+    return getData(`/api/companies/${enc(companyId)}/browser-runs${search ? `?${search}` : ''}`, browserRunsSchema)
+  },
+}
+
 export type { BrowserRecordingDetail, BrowserRecordingSummary, BrowserRecordingsList } from '../../../shared/types/browser-recordings'
 
 /** 「ブラウザ操作の記録」: what members recorded and sent (owner/admin see every one; never given to the AI). */
@@ -1657,6 +1668,7 @@ export type {
   PluginMoneyBatchesView,
   PluginSheetsView,
   SheetAudienceVerdict,
+  SheetOpenersView,
   SheetDestinationView,
   PluginRolesView,
   PluginStepSkillsView,
@@ -1717,8 +1729,14 @@ export const pluginsApi = {
   checkSheetFile: (companyId: string, pluginId: string, sheet: string, link: string) =>
     getData(`${pluginPath(companyId, pluginId)}/sheets/${enc(sheet)}/check`, sheetCheckSchema, { method: 'POST', body: { link } }),
   /** Copy the sheet into the file at `link`: ACB's tab is added with its headings (the groups are those the admin saw). */
-  approveSheet: (companyId: string, pluginId: string, sheet: string, link: string, groups: string[]) =>
-    getData(`${pluginPath(companyId, pluginId)}/sheets/${enc(sheet)}/approve`, pluginSheetsSchema, { method: 'POST', body: { link, groups } }),
+  approveSheet: (companyId: string, pluginId: string, sheet: string, link: string, groups: string[], viewers: boolean) =>
+    getData(`${pluginPath(companyId, pluginId)}/sheets/${enc(sheet)}/approve`, pluginSheetsSchema, { method: 'POST', body: { link, groups, ...(viewers ? { viewers } : {}) } }),
+  /** Who can open the file the sheet is copied into now, read with the asking admin's own account. */
+  sheetOpeners: (companyId: string, pluginId: string, sheet: string) =>
+    getData(`${pluginPath(companyId, pluginId)}/sheets/${enc(sheet)}/check`, sheetCheckSchema, { method: 'POST', body: {} }),
+  /** Whether whoever opens the file may also see the records only the business's viewers read. */
+  chooseSheetViewers: (companyId: string, pluginId: string, sheet: string, allowed: boolean) =>
+    getData(`${pluginPath(companyId, pluginId)}/sheets/${enc(sheet)}/approve`, pluginSheetsSchema, { method: 'POST', body: { viewers: allowed } }),
   /** Stop copying the sheet (rows already written stay until emptied). */
   endSheet: (companyId: string, pluginId: string, sheet: string) =>
     getData(`${pluginPath(companyId, pluginId)}/sheets/${enc(sheet)}/end`, pluginSheetsSchema, { method: 'POST', body: {} }),

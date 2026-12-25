@@ -169,6 +169,13 @@ test('records.history tells each write the screen made, newest first, in the ser
   for (const e of entries) for (const k of ['before', 'after', 'reason', 'quote', 'sourceId']) assert.equal(k in e, false, k)
 })
 
+test('records.correct: a field an AI may only ask for (ai_prior) is still corrected in place by the person', async () => {
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  world.manifest.ui!.bridge = 4
+  world.manifest.fieldPolicyDefaults.next_step = 'ai_prior'
+  assert.ok((await createFakeBridge(world).call('records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 1, fields: { next_step: '電話する' } })).ok)
+})
+
 test('records.history: a field the plugin does not hand its screen is neither named nor shown, and a write of only such fields is left out', async () => {
   const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
   world.manifest.ui!.bridge = 4

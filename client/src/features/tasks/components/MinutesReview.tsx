@@ -35,6 +35,8 @@ interface Props {
   onAct: (id: string, action: string, version: number, note?: string) => Promise<string | null>
   /** The meeting's own card shows its summary already: only the proposals and decisions here. */
   onMeetingCard?: boolean
+  /** The card has another thing to press first: no button here is the card's main one. */
+  quiet?: boolean
   /** The meeting's own card: its linked tasks, among them the proposals, each listed once. */
   made?: readonly RecordViewSummary[]
   /** The meeting's own card: 「やることを足す」 (a task of this meeting by the member, `MeetingTaskAdd`). */
@@ -43,7 +45,7 @@ interface Props {
   onUndo?: (id: string, version: number) => Promise<string | null>
 }
 
-export function MinutesReview({ companyId, review, busy, onAct, onMeetingCard = false, made = [], onCreate, onUndo }: Props) {
+export function MinutesReview({ companyId, review, busy, onAct, onMeetingCard = false, quiet = false, made = [], onCreate, onUndo }: Props) {
   const { result, reload } = useTaskProposals(companyId, review.meetingId)
   const [picking, setPicking] = useState<Set<string> | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -78,7 +80,7 @@ export function MinutesReview({ companyId, review, busy, onAct, onMeetingCard = 
         <Sparkle size={14} weight="fill" className="text-ai-icon" />
         <h2 className="mr-auto text-body font-semibold text-gray-700 dark:text-zinc-200">{listTitle}</h2>
         {!picking && <>
-          {addable.length > 0 && <button type="button" disabled={busy} onClick={() => void act(addable, 'adopt')} className={MAIN_BUTTON}>全部足す</button>}
+          {addable.length > 0 && <button type="button" disabled={busy} onClick={() => void act(addable, 'adopt')} className={quiet ? SMALL_BUTTON : MAIN_BUTTON}>全部足す</button>}
           {addable.length > 0 && <button type="button" disabled={busy} onClick={() => setPicking(new Set(addable.map(p => p.id)))} className={SMALL_BUTTON}>選んで足す</button>}
           {removable.length > 0 && <button type="button" disabled={busy} onClick={() => void act(removable, 'dismiss')} className={SMALL_BUTTON}>要らない</button>}
         </>}
@@ -98,7 +100,7 @@ export function MinutesReview({ companyId, review, busy, onAct, onMeetingCard = 
       </ul>
       {picking && (
         <div className="mt-2 flex gap-2">
-          <button type="button" disabled={busy || picking.size === 0} onClick={() => void act(addable.filter(p => picking.has(p.id)), 'adopt')} className={MAIN_BUTTON}>選んだものを足す</button>
+          <button type="button" disabled={busy || picking.size === 0} onClick={() => void act(addable.filter(p => picking.has(p.id)), 'adopt')} className={quiet ? SMALL_BUTTON : MAIN_BUTTON}>選んだものを足す</button>
         </div>
       )}
       {error && <p role="alert" className="mt-1 text-small text-red-600 dark:text-red-400">{error}</p>}

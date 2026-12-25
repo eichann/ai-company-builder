@@ -28,8 +28,6 @@ const LATER_TABLES = [
   'browser_draft_trial_results',
   // A real run of the member's own draft (`migrateBrowserFrameDraftRuns`): which draft its frames came from.
   'browser_frame_draft_runs',
-  // A browser flow's approval (db/schema/browser-skills.ts): over exactly its steps' Skill approvals.
-  'browser_flow_approvals',
   // 業務の関数 (ports/compute.ts): confirmed answers, kept with what they were confirmed for.
   'compute_confirmations',
   // google-drive.md "Picker and its token": the one-time pick tickets.
@@ -197,6 +195,8 @@ const LATER_TABLES = [
   // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts).
   'sheet_destinations',
   'sheet_copies',
+  // Whether such a place also takes the records only the business's viewers read (an admin's choice).
+  'sheet_viewer_choices',
   // 「OK を省く」 (services/ok-waivers.ts): the waivers given, the writes through them, who declined.
   'ok_waivers',
   'ok_waiver_uses',
@@ -233,6 +233,10 @@ const LATER_INDEXES = [
   'idx_plugin_operations_open',
   // One outside operation per approval (services/plugins/plugin-operation-approvals.ts).
   'idx_plugin_operations_approval',
+  // 「直す」 (services/prepared-press.ts): one correction per run, the runs that hold a prepared thing, what a run wrote.
+  'idx_ai_runs_revises',
+  'idx_ai_run_operations_ref',
+  'idx_record_ledger_run',
 ]
 /**
  * Columns later builds add to a table that was there before (each an idempotent `ALTER TABLE … ADD COLUMN`, so
@@ -240,7 +244,8 @@ const LATER_INDEXES = [
  */
 const LATER_COLUMNS: Record<string, string[]> = {
   // 「確かめて1回押す」: the person's one press of what a run prepared (services/prepared-press.ts).
-  ai_runs: ['press_state TEXT', 'press_hash TEXT', 'press_claim TEXT', 'press_lease_until TEXT', 'pressed_by TEXT', 'pressed_at TEXT'],
+  // 「直す」: the run whose set this one corrects, and what it could not correct (the same service).
+  ai_runs: ['press_state TEXT', 'press_hash TEXT', 'press_claim TEXT', 'press_lease_until TEXT', 'pressed_by TEXT', 'pressed_at TEXT', 'revises TEXT', 'revise_left TEXT'],
   // records.md "Audiences".
   records: ['audience_id TEXT'],
   // records.md "Audiences": a type's own audience and the plugin that stored it.

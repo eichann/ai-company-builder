@@ -15,6 +15,8 @@
 //   outboundMail:openAttachment 「開いて確かめる」: the stored PDF downloaded with the session into a
 //                               temporary folder and opened with the OS viewer (the bytes never reach
 //                               the renderer; the session never leaves main)
+//   outboundMail:attachmentPages the same bytes, checked the same way, as a picture of each page for the card
+//                               (doc-frames/pdf-pages.ts): the renderer gets the pictures, never the PDF
 //   outboundMail:removeAttachment 「外す」: a new version without that file
 //   outboundMail:replyRecipients the people of a 連絡's thread (a reply written on its card)
 //   outboundMail:createReply    that reply made as the member's own draft (sent like any draft, above)
@@ -25,13 +27,14 @@ import os from 'os'
 import path from 'path'
 import { MAIL_LIMITS, looksLikePdf, sanitizeAttachmentName } from '../../../../shared/core/mail'
 import {
-  INTERACTION_ID_RE, MESSAGE_ID_RE, OUTBOUND_MAIL_OFFLINE_TEXT, isAttachmentId, isAwaitReply, isContentHash, isResendReason, isShownAttachments, readAlreadySent,
-  type MailAttachmentOpenResult, type MailAwaitReply, type MailDraftEdit, type MailReplyInput, type OutboundMailResult,
+  ATTACHMENT_NOT_THE_SAME, INTERACTION_ID_RE, MESSAGE_ID_RE, OUTBOUND_MAIL_OFFLINE_TEXT, isAttachmentId, isAwaitReply, isContentHash, isResendReason, isShownAttachments, readAlreadySent,
+  type MailAttachmentOpenResult, type MailAttachmentPagesResult, type MailAwaitReply, type MailDraftEdit, type MailReplyInput, type OutboundMailResult,
 } from '../../../shared/outbound-mail'
 import type { MailRecipientsView, MailRecipientView, OutboundMailView } from '../../../../shared/types/outbound-mail'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { DesktopShell } from '../ports'
 import type { PdfOfPage } from '../../records/mail-attachments'
+import type { PagesOfPdf } from '../doc-frames/pdf-pages'
 import type { DraftFiles, MadePdfs } from './made-pdfs'
 import { withRecordPdfsNow } from './record-pdfs'
 import { safeLog, logCode, type SafeLog, logAnswerCode } from '../../app-log'
@@ -52,7 +55,12 @@ export interface OutboundMailDeps {
   madePdfs?: Pick<MadePdfs, 'mark' | 'refresh' | 'refusal'>
   /** The PDF of a record's document (record-pdfs.ts); absent: none is made again here. */
   pagePdf?: PdfOfPage
+  /** The pages of a PDF as pictures (doc-frames/pdf-pages.ts); absent: the card shows none. */
+  pdfPages?: PagesOfPdf
 }
+
+/** The card's send waits for a file's pages this long at most: fetched and drawn. */
+const PAGES_WAIT_MS = 25_000
 
 /** Opened files older than this are removed the next time a file is opened. */
 const OPENED_FILE_TTL_MS = 24 * 60 * 60 * 1000
@@ -70,21 +78,22 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
   const log = deps.log ?? safeLog
   const marked = (companyId: string, draft: OutboundMailView) => deps.madePdfs?.mark(companyId, draft) ?? draft
 
+  const refused = { success: false as const, offline: false, error: 'ファイルを開けませんでした。' }
+
   /**
-   * 「開いて確かめる」: the bytes the server will send, fetched with the session, checked (a PDF whose
-   * sha256 is the one asked for), saved under a fresh folder of the temp directory and opened with the
-   * OS viewer. Nothing of the file reaches the renderer.
+   * The one way a mail's file is read, to open it and to show it: the bytes the server will send, fetched with the session
+   * (the server gives them to the draft's author alone), and only when they are a PDF whose sha256 is the one asked for —
+   * the one the draft lists and the send carries. The bytes stay in main.
    */
-  async function openAttachment(companyId: string, messageId: string, sha256: string): Promise<MailAttachmentOpenResult> {
-    const refused = { success: false as const, offline: false, error: 'ファイルを開けませんでした。' }
-    if (!COMPANY.test(companyId) || !MESSAGE_ID_RE.test(messageId) || !isAttachmentId(sha256) || !deps.shell) return refused
+  async function readAttachment(companyId: string, messageId: string, sha256: string, timeoutMs = deps.timeoutMs ?? 60_000): Promise<{ success: true; bytes: Uint8Array; name: string } | Extract<MailAttachmentOpenResult, { success: false }>> {
+    if (!COMPANY.test(companyId) || !MESSAGE_ID_RE.test(messageId) || !isAttachmentId(sha256)) return refused
     const base = deps.baseUrl().replace(/\/+$/, '')
     const cookies = deps.cookies()
     if (!base || cookies.length === 0) return { success: false, offline: true, error: OUTBOUND_MAIL_OFFLINE_TEXT }
     let res: Response
     try {
       res = await doFetch(`${base}/api/companies/${encodeURIComponent(companyId)}/outbound/${messageId}/attachments/${sha256}`, {
-        method: 'GET', redirect: 'error', signal: AbortSignal.timeout(deps.timeoutMs ?? 60_000), headers: { Cookie: cookies.join('; ') },
+        method: 'GET', redirect: 'error', signal: AbortSignal.timeout(timeoutMs), headers: { Cookie: cookies.join('; ') },
       })
     } catch {
       log.warn('[outbound-mail] attachment: the server could not be reached')
@@ -99,23 +108,42 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
         ...(json?.code === 'ATTACHMENT_GONE' ? { code: 'ATTACHMENT_GONE' } : {}),
       }
     }
-    const bytes = new Uint8Array(await res.arrayBuffer().catch(() => new ArrayBuffer(0)))
-    if (!looksLikePdf(bytes) || createHash('sha256').update(bytes).digest('hex') !== sha256) return refused
-    const name = sanitizeAttachmentName(nameFromDisposition(res.headers.get('content-disposition'))) ?? 'file.pdf'
+    const whole = await res.arrayBuffer().catch(() => null)
+    // Cut off on the way is not another file: said as offline.
+    if (!whole) { log.warn('[outbound-mail] attachment: the answer was cut off'); return { success: false, offline: true, error: OUTBOUND_MAIL_OFFLINE_TEXT } }
+    const bytes = new Uint8Array(whole)
+    if (!looksLikePdf(bytes) || createHash('sha256').update(bytes).digest('hex') !== sha256) return { ...refused, code: ATTACHMENT_NOT_THE_SAME }
+    return { success: true, bytes, name: sanitizeAttachmentName(nameFromDisposition(res.headers.get('content-disposition'))) ?? 'file.pdf' }
+  }
+
+  /** 「開いて確かめる」: saved under a fresh folder of the temp directory and opened with the OS viewer. */
+  async function openAttachment(companyId: string, messageId: string, sha256: string): Promise<MailAttachmentOpenResult> {
+    if (!deps.shell) return refused
+    const file = await readAttachment(companyId, messageId, sha256)
+    if (!file.success) return file
     try {
       const root = deps.filesDir?.() ?? path.join(os.tmpdir(), 'acb-mail-files')
       clearOld(root)
       const dir = path.join(root, randomBytes(8).toString('hex'))
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-      const file = path.join(dir, name)
-      fs.writeFileSync(file, bytes, { mode: 0o600 })
-      const problem = await deps.shell.openPath(file)
+      const saved = path.join(dir, file.name)
+      fs.writeFileSync(saved, file.bytes, { mode: 0o600 })
+      const problem = await deps.shell.openPath(saved)
       if (problem) { log.warn('[outbound-mail] attachment: the viewer did not open'); return refused }
       return { success: true }
     } catch {
       log.warn('[outbound-mail] attachment: could not be saved')
       return refused
     }
+  }
+
+  /** The file's pages as pictures; `pages: null`: it is the file, and its pages cannot be shown (too long, locked, broken). */
+  async function attachmentPages(companyId: string, messageId: string, sha256: string): Promise<MailAttachmentPagesResult> {
+    // One time for both, as the send waits for it: a file that comes late leaves the drawing only what is left.
+    const ms = Math.min(deps.timeoutMs ?? PAGES_WAIT_MS, PAGES_WAIT_MS)
+    const until = Date.now() + ms
+    const file = await readAttachment(companyId, messageId, sha256, ms)
+    return file.success ? { success: true, pages: await deps.pdfPages?.(file.bytes, until) ?? null } : file
   }
 
   /** Folders of files opened more than a day ago (best effort). */
@@ -239,6 +267,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
       return request(companyId, messageId, 'DELETE', `/attachments/${sha256}?expectedVersion=${expectedVersion}`)
     },
     openAttachment,
+    attachmentPages,
     resolve(companyId: string, messageId: string, sent: boolean) {
       if (typeof sent !== 'boolean') return Promise.resolve(BAD)
       return request(companyId, messageId, 'POST', '/resolve', { sent })
@@ -282,6 +311,7 @@ export function registerOutboundMailIpc(ipc: IpcRegistrar, deps: OutboundMailDep
   ipc.handle('outboundMail:send', (_event, companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown) => api.send(companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown))
 
   ipc.handle('outboundMail:openAttachment', (_event, companyId, messageId, sha256) => api.openAttachment(companyId, messageId, sha256))
+  ipc.handle('outboundMail:attachmentPages', (_event, companyId, messageId, sha256) => api.attachmentPages(companyId, messageId, sha256))
   ipc.handle('outboundMail:removeAttachment', (_event, companyId, messageId, sha256, expectedVersion) => api.removeAttachment(companyId, messageId, sha256, expectedVersion))
   ipc.handle('outboundMail:resolve', (_event, companyId, messageId, sent) => api.resolve(companyId, messageId, sent))
   ipc.handle('outboundMail:discard', (_event, companyId, messageId) => api.discard(companyId, messageId))

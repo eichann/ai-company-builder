@@ -93,6 +93,8 @@ const RIGHTS_ASKED_LATER: Record<string, string> = {
   'services/plugins/plugin-pages.ts': 'outsidePage hands back still (the plugin, its connection and account, the record\'s link) as the URL was built',
   'services/operations/records-tools.ts': 'page asks the page\'s still and the caller (stillNow) after the build\'s await, before the URL leaves',
   'services/operations/mail-tools.ts': 'messages / thread ask the record\'s counterparts right (still) and the caller (stillNow) after the reader\'s last await, before anything leaves',
+  'services/google-drive.ts': 'pdfForMail: attachCopyOf asks the caller\'s still after Google\'s last answer, before the bytes are handed over',
+  'services/mail/linked-files.ts': 'attachLinkedFile asks still (the token, the member, the draft, the link) after its last await, right before the file is put on (linked-files.test.ts)',
 }
 
 /**

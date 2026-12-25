@@ -6,9 +6,10 @@
  *   consultation chat on the right, the real plugin frame and its bridge host, the core's mail card as the send
  *   confirmation — over a fake preload API, built once by Vite into one script and one style sheet (cached by the
  *   sources it is built from) and put inline here with this demo's data (the sample company, the screens, the script).
- * - No network: the page's content security policy (a <meta>; the screens' frames, blob: copies made in the page,
+ * - No network: the page's content security policy (a <meta>; the screens' frames, written in the page itself,
  *   inherit it and carry their own) is `default-src 'none'`, scripts only by their hash. The chat's server is a
  *   stand-in inside the page; a screen that calls fetch or loads an outside image is refused by the browser.
+ * - Opened in the app's own HTML viewer too: its screens are frames written in the page (closed-page.ts of the host).
  * - The screens run as in the app: the real frame (`allow-scripts` only), one MessagePort with the app's hello, every
  *   call through the kit's gate (the fake bridge, checked against the server's). Their files are put inline.
  * - Sample only (guard.ts): the data must be the plugin's sample set, and no real-looking address or number that
@@ -16,23 +17,19 @@
  */
 import { createHash } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
-import { spawnSync, execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { functionExpression } from '../contract'
 import { loadPlugin } from '../load'
 import { clockScript } from '../sample-clock'
-import { slotsOf } from '../preview-server'
+import { slotsOf } from '../slots'
 import { dataSourceProblem, strayContacts } from './guard'
 import type { DemoData } from './data'
+import { demoPieces } from './pieces-built'
+import { DemoRefused } from './refused'
+import { recordedWords, sitePlayFiles } from './site/play'
 import { readDemoScript } from './script'
 
-const HERE = dirname(fileURLToPath(import.meta.url))
-
-export class DemoRefused extends Error {
-  constructor(readonly problems: string[]) { super(['デモを書き出せません:', ...problems.map(p => `- ${p}`)].join('\n')) }
-}
+export { DemoRefused }
 
 /** The demo script beside the version folder: `demo/<id>/script.yaml`, else `demo/script.yaml` (a plugin repository's). */
 export function demoScriptFor(versionDir: string, exists: (p: string) => boolean): string | null {
@@ -67,6 +64,8 @@ function packagePath(from: string, ref: string): string | null {
  * pressed, presses it for ［次へ］, and answers whether the script's texts are seen. Talks only to its parent.
  */
 export const FRAME_HELPER = `(() => {
+  // The app opens a screen at a secure address, where this exists; a page opened from a file has none.
+  if (window.crypto && !crypto.randomUUID) crypto.randomUUID = () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16))
   const CARD = 'li, tr, article, section, [data-record], .acb-card'
   let target = null, pressed = false, lastFound = -1, observing = false
   const sleep = ms => new Promise(r => setTimeout(r, ms))
@@ -216,52 +215,11 @@ function inlineScreen(entry: string, files: Map<string, Uint8Array>, problems: s
   return { html, scripts }
 }
 
-const REPO = resolve(HERE, '..', '..', '..')
-const CLIENT = join(REPO, 'client')
-/** Where the built host is kept, one folder per source state. */
-const HOST_CACHE = join(REPO, 'plugin-kit', '.acb-kit', 'demo-host')
-/** What the host is built from: a change in any of these builds it again. */
-const HOST_SOURCES = ['client/src', 'client/shared', 'client/electron/features/plugins', 'client/tests/plugin-demo', 'client/tests/ui/fixtures', 'client/package.json', 'client/tailwind.config.js', 'client/postcss.config.js', 'pnpm-lock.yaml', 'shared/core', 'shared/types', 'shared/design-tokens', 'plugin-kit/src']
-
-/** The source state's key: the files as committed, plus what is changed and not yet committed. */
-function hostKey(): string {
-  const git = (args: string[]) => execFileSync('git', args, { cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
-  const h = createHash('sha256')
-  h.update(git(['ls-files', '-s', '--', ...HOST_SOURCES]))
-  h.update(git(['diff', 'HEAD', '--', ...HOST_SOURCES]))
-  // Files not yet committed: by their content (their names alone would keep a stale build).
-  for (const f of git(['ls-files', '--others', '--exclude-standard', '--', ...HOST_SOURCES]).split('\n').filter(Boolean)) h.update(f).update(readFileSync(join(REPO, f)))
-  return h.digest('hex').slice(0, 16)
-}
-
-/** The real app's demo host, built (or taken from the cache): its one script and its one style sheet. */
-export function demoHost(): { js: string; css: string } {
-  const dir = join(HOST_CACHE, hostKey())
-  if (!existsSync(join(dir, 'demo.js'))) {
-    mkdirSync(HOST_CACHE, { recursive: true })
-    // Builds of other source states are ~8 MB each: dropped once no export can still be reading them.
-    for (const old of readdirSync(HOST_CACHE)) {
-      const p = join(HOST_CACHE, old)
-      if (p !== dir && Date.now() - statSync(p).mtimeMs > 60 * 60 * 1000) rmSync(p, { recursive: true, force: true })
-    }
-    // Built beside its place and moved there when whole: two exports at once never read each other's half-written build.
-    const making = `${dir}.${process.pid}`
-    const r = spawnSync('npx', ['vite', 'build', '-c', 'tests/plugin-demo/vite.config.ts'], { cwd: CLIENT, env: { ...process.env, ACB_DEMO_OUT: making }, encoding: 'utf8' })
-    if (r.status !== 0 || !existsSync(join(making, 'demo.js'))) {
-      rmSync(making, { recursive: true, force: true })
-      throw new DemoRefused([`本体の画面（デモの土台）を組み立てられませんでした。本体の client の準備（pnpm install）を確かめてください。\n${(r.stderr || r.stdout || '').slice(-2000)}`])
-    }
-    try { renameSync(making, dir) } catch (e) {
-      // Another export finished the same build first: its copy is the same.
-      rmSync(making, { recursive: true, force: true })
-      if (!existsSync(join(dir, 'demo.js'))) throw e
-    }
-  }
-  return { js: readFileSync(join(dir, 'demo.js'), 'utf8'), css: existsSync(join(dir, 'demo.css')) ? readFileSync(join(dir, 'demo.css'), 'utf8') : '' }
-}
-
-/** Build the demo. Throws DemoRefused with every problem (sentences for the FDE) when it may not be written. */
-export async function buildDemo(opts: { dir: string; data: string; script: string }): Promise<string> {
+/**
+ * Build the demo. Throws DemoRefused with every problem (sentences for the FDE) when it may not be written. `wordsOk`: the
+ * FDE looked through the words a site sample made from someone's recording shows (`browser replica`'s rule: a name may hide).
+ */
+export async function buildDemo(opts: { dir: string; data: string; script: string; wordsOk?: boolean }): Promise<string> {
   const source = dataSourceProblem(opts.data)
   if (source) throw new DemoRefused([source])
   const loaded = loadPlugin(opts.dir, opts.data)
@@ -269,6 +227,8 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
   const read = readDemoScript(opts.script, loaded, slots)
   if (!read.ok) throw new DemoRefused(read.problems)
   const { script } = read
+  const shownWords = recordedWords(script.sites)
+  if (shownWords.length > 0 && !opts.wordsOk) throw new DemoRefused(['見せてもらった操作から作った画面が入ります。次の言葉に、お客さんや人の名前・業務の中身が混ざっていないか確かめてから、--words-ok をつけてもう一度', ...shownWords.map(w => `  ${w}`)])
   const files = new Map(loaded.check.pkg.files.filter(f => f.path.startsWith('ui/')).map(f => [f.path, f.bytes]))
   // The declaration and the types go into the page too (as written, comments included).
   const declared = loaded.check.pkg.files.filter(f => f.path === 'plugin.yaml' || f.path.startsWith('types/')).map(f => ({ where: f.path, text: Buffer.from(f.bytes).toString('utf8') }))
@@ -293,13 +253,14 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
   if (problems.length > 0) throw new DemoRefused(problems)
   const unsupported = script.steps.find(st => (st.screen.hello as { context?: { slot?: string } }).context?.slot === 'file_action')
   if (unsupported) throw new DemoRefused([`手順「${unsupported.title}」: ファイルの操作の画面（${unsupported.screen.label}）は、本体の画面のデモでは、まだ見せられません（タブと記録のカードの画面だけです）`])
-  const host = demoHost()
+  const host = demoPieces()
   const js = inlineSafe(host.js, 'script')
+  const sites = sitePlayFiles(script.steps, CSP_SLOT, host)
   // One policy for the page and its screens' frames: nothing from the network, only these scripts.
   const policy = [
     "default-src 'none'",
-    `script-src ${[...new Set([js, ...functionScripts, ...scripts])].map(sha256).join(' ')}`,
-    "style-src 'unsafe-inline'", 'img-src data: blob:', 'font-src data:', 'frame-src blob:', 'worker-src blob:', "base-uri 'none'", "form-action 'none'",
+    `script-src ${[...new Set([js, ...functionScripts, ...scripts, ...(sites?.scripts ?? [])])].map(sha256).join(' ')}`,
+    "style-src 'unsafe-inline'", 'img-src data: blob:', 'font-src data:', "frame-src 'none'", 'worker-src blob:', "base-uri 'none'", "form-action 'none'",
   ].join('; ')
   for (const entry of Object.keys(frames)) frames[entry] = frames[entry].replace(CSP_SLOT, () => policy)
   const { manifest } = loaded.world
@@ -308,15 +269,16 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
     plugin: { id: manifest.id, version: manifest.version, label: manifest.label },
     manifest, manifestText: Buffer.from(loaded.check.pkg.files.find(f => f.path === 'plugin.yaml')!.bytes).toString('utf8'),
     packageFiles: loaded.check.pkg.files.map(f => f.path),
-    types: [...loaded.world.types], sample: loaded.data, frames, steps: script.steps,
+    types: [...loaded.world.types], sample: loaded.data, frames, steps: script.steps.map(({ browser: _browser, ...step }) => step),
     runs: script.runs, consult: script.consult, outside: script.outside,
     // AI runs play between a press and what it shows (a few seconds each): the checks wait for them.
     checkWaitMs: script.runs.length > 0 ? 30_000 : 8000,
   }
   const json = JSON.stringify(data).replace(/</g, '\\u003c')
   const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
-  return `<!doctype html>
+  const page = (mark: string) => `<!doctype html>
 <html lang="ja"><head><meta charset="utf-8">
+<meta name="acb-demo" content="${mark}">
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
@@ -326,7 +288,19 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
 <div id="root"></div>
 <script type="application/json" id="acb-demo-data">${json}</script>
 ${functionScripts.map(s => `<script>${s}</script>`).join('\n')}
-<script type="module">${js}</script>
+<script type="module">${js}</script>${sites ? `\n${sites.html(policy)}` : ''}
 </body></html>
 `
+  const of = `${manifest.id}@${manifest.version} ${loaded.check.fingerprint ?? '-'}`
+  return page(`${of} ${createHash('sha256').update(page(of), 'utf8').digest('hex')}`)
+}
+
+/**
+ * What a written demo was made from: the package's own fingerprint (the one `check` prints and a company's install
+ * keeps) and the whole demo's (its sample company, script and ACB's screens too). The version alone does not tell two
+ * demos apart: a package is corrected many times under one version before it is put in.
+ */
+export function demoMark(html: string): { plugin: string; package: string; demo: string } | null {
+  const m = /<meta name="acb-demo" content="(\S+) (\S+) ([0-9a-f]{64})">/.exec(html)
+  return m && { plugin: m[1], package: m[2], demo: m[3] }
 }

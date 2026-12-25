@@ -50,6 +50,7 @@ test('the released names of each kind never change (stored history and released 
     ['data-paragraph-proposal', 'paragraph-proposal', 'paragraphProposals'],
     ['data-browser-company-skill', 'browser-company-skill', 'browserCompanySkills'],
     ['data-browser-show-example', 'browser-show-example', 'browserShowExamples'],
+    ['data-carried-recorded', 'carried-recorded', 'carriedRecorded'],
   ])
 })
 

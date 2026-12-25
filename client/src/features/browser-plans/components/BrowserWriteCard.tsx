@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef, useState, type ReactNode } from 'react'
+import { memo, useState, type ReactNode } from 'react'
 import { CheckCircle, Globe, PencilSimple, WarningCircle } from '@phosphor-icons/react'
 import { Button, Callout } from '../../../shared/ui/primitives'
 import { STATE_BOX, type StateBoxTone } from '../../../shared/ui/stateStyles'
@@ -7,13 +7,17 @@ import type { BrowserInspectionView } from '../../../../shared/browser-inspectio
 import { useInterval } from '../../../shared/hooks/useInterval'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
 import { BROWSER_WORK_CARD_WORDS as WW } from '../../../../shared/browser-frame-writes'
+import { CARRIED_WORDS } from '../../../../shared/browser-carried'
 import { BROWSER_WAITING_WORDS } from '../../../../shared/browser-waiting-cards'
-import { allowBrowserWrite, pressBrowserWrite, cancelBrowserWrite, confirmBrowserWrite, confirmBrowserWriteValue, getBrowserWriteCard, runBrowserWrite, type BrowserStopDecisions, type BrowserWriteAnswers, type BrowserWriteOutbound, type BrowserWriteReads } from '../api'
+import { allowBrowserWrite, pressBrowserWrite, cancelBrowserWrite, confirmBrowserWrite, confirmBrowserWriteValue, getBrowserWriteCard, openBrowserSite, runBrowserWrite, type BrowserStopDecisions, type BrowserWriteAnswers, type BrowserWriteOutbound, type BrowserWriteReads } from '../api'
 import { WRITE_CARD_UNREADABLE, useBrowserWrite } from '../hooks/useBrowserWrite'
+import { useCardWait, type CardWaitAround } from '../hooks/useCardWait'
 import { putWrite } from '../writeStore'
 import { writeCardRefreshMs } from '../model'
 import { OperatorTrail } from './OperatorTrail'
-import { PressAsk, SettledButton } from './PressAsk'
+import { OpenSiteWindow } from '../../../shared/ui/OpenSiteWindow'
+import { BROWSER_WORDS } from '../../../../shared/browser-operation'
+import { Folded, PressAsk, SendsTo, SettledButton } from './PressAsk'
 import { StopAsk } from './StopAsk'
 import { FixDraftAsk } from './FixDraftAsk'
 
@@ -32,6 +36,11 @@ const time = (iso: string | null) => {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
 }
 
+const dayTime = (iso: string) => {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '' : `${d.getMonth() + 1}/${d.getDate()} ${time(iso)}`
+}
+
 function List({ heading, items, tone }: { heading: string; items: readonly string[]; tone?: 'muted' }) {
   if (items.length === 0) return null
   return (
@@ -42,16 +51,6 @@ function List({ heading, items, tone }: { heading: string; items: readonly strin
       </ul>
     </div>
   )
-}
-
-/** What the conversation tells a card that waits for the member, and hears from it. */
-export interface CardWaitAround {
-  /** When the wait ends (ISO), as the app's one list of waiting cards says; null: not known here. */
-  until: string | null
-  /** What the member wrote in this consultation themselves (never the app's words or the AI's). */
-  written: () => readonly string[]
-  /** The part that waits is on the card now, or is gone. */
-  onWaits: (el: HTMLElement, waits: boolean) => void
 }
 
 type Ports = { reads?: BrowserWriteReads; answers?: BrowserWriteAnswers; outbound?: BrowserWriteOutbound; decisions?: BrowserStopDecisions }
@@ -71,14 +70,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   /** What the conversation around the card knows while it waits for the member; absent outside one. */
   wait?: CardWaitAround
 }) {
-  // The part that waits for the member's press, told to the conversation when it is drawn and when it goes.
-  const waiting = useRef<HTMLElement | null>(null)
-  const onWaits = wait?.onWaits
-  const waitRef = useCallback((el: HTMLElement | null) => {
-    if (waiting.current) onWaits?.(waiting.current, false)
-    waiting.current = el
-    if (el) onWaits?.(el, true)
-  }, [onWaits])
+  const { waitRef, stopRef } = useCardWait(wait)
   const { view, message, key } = useBrowserWrite(companyId, cardId, ports.reads)
   const [busy, setBusy] = useState(false)
   // Read again while a run goes on or answer buttons are up (an answer given in the card's other window shows here too),
@@ -107,7 +99,11 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
     )
   }
   const result = view.result
+  const carried = (view.mine ?? []).filter(v => v.from)
+  const given = (view.mine ?? []).filter(v => !v.from)
   const ready = view.phase === 'ready' && !!view.contentHash
+  // A write task's card names its site by the domain; an opened line's card by a label, with the domain beside it.
+  const seeHost = view.siteHost ?? (cardId.startsWith('bf_') ? view.siteLabel : null)
   const until = wait?.until ? BROWSER_WAITING_WORDS.until(time(wait.until)) : null
   // What the press card already says on top is not said again below it.
   const willDo = view.press ? view.sentences.slice(1) : view.sentences
@@ -125,7 +121,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
         <div ref={waitRef} data-promise-ask className="mt-2">
           <Callout tone="warning">
             <p className="text-body font-strong text-text">{WW.askHeadline}</p>
-            <p className="mt-1 break-words text-small text-text-muted">{W.sendsTo(view.siteLabel, view.ask.line)}</p>
+            <SendsTo site={view.siteLabel} does={view.ask.does} address={view.ask.address} />
             <ul className="mt-1 list-disc pl-5 text-body text-text">{view.ask.items.map((s, i) => <li key={i} className="whitespace-pre-wrap break-words">{s}</li>)}</ul>
           </Callout>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -145,9 +141,9 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
           onAnswer={pressed => sendPress(view.press!.seq, pressed)} />
       )}
 
-      {result && view.next && view.next.kind !== 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} />}
+      {result && view.next && view.next.kind !== 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} blockRef={stopRef} />}
       {result && <p role="status" className="mt-1 text-body font-strong text-text">{result.headline}</p>}
-      {result && view.next?.kind === 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} />}
+      {result && view.next?.kind === 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} blockRef={stopRef} />}
       {result && view.fixDraft && <FixDraftAsk say={say} />}
 
       {view.phase === 'confirming' && (
@@ -184,12 +180,30 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
         </div>
       )}
 
+      {/* Values the app carried from a site: whole and in sight, each with where it was read. */}
+      {carried.length > 0 && (
+        <div data-carried-values className="mt-2">
+          <p className="text-small font-strong text-text-muted">{CARRIED_WORDS.cardHeading}</p>
+          <dl className="mt-1">
+            {carried.map((v, i) => (
+              <div key={i} className="flex flex-wrap gap-2 py-1">
+                <dt className="w-36 shrink-0 text-small text-text-muted">{v.label}</dt>
+                <dd className="min-w-0 flex-1 break-words text-body text-text">
+                  {v.value}
+                  <p className="text-small text-text-muted">{CARRIED_WORDS.cardFrom(v.from!, dayTime(v.from!.at))}</p>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+
       {/* The member's own values, whole: each label with its length, opening to the full text (line breaks kept). */}
-      {view.mine && (
+      {given.length > 0 && (
         <div data-own-values className="mt-2">
           <p className="text-small font-strong text-text-muted">{W.ownValues}</p>
           <dl className="mt-1">
-            {view.mine.map((v, i) => (
+            {given.map((v, i) => (
               <div key={i} className="flex flex-wrap gap-2 py-1">
                 <dt className="w-36 shrink-0 text-small text-text-muted">{v.label}</dt>
                 <dd className="min-w-0 flex-1 text-body text-text">
@@ -212,6 +226,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
           ))}
         </ul>
       </div>}
+      {view.addresses && <Folded label={W.planAddresses}>{view.addresses.join('\n')}</Folded>}
 
       {view.phase === 'preparing' && <p role="status" className="mt-2 text-body text-text-muted">{W.preparing}</p>}
       {/* What was read; a card left with nothing to say once its headline is this card's (a stop before any write) is not drawn. */}
@@ -239,6 +254,8 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
           <List heading={W.notDoneList} items={result.notDone} tone="muted" />
           <List heading={W.unknownList} items={result.unknown} />
           <List heading={W.byHandList} items={result.byHand} />
+          {/* However it ended, the site's own screen is one press away (what a stop asks has its own button). */}
+          {seeHost && !view.next && <div data-see-site className="mt-2 flex flex-wrap items-center gap-2"><OpenSiteWindow label={BROWSER_WORDS.see} open={() => openBrowserSite(companyId, seeHost)} /></div>}
           {result.confirm && (
             <div className="mt-2">
               <p className="text-small text-text-muted">{W.confirmUnknown}</p>

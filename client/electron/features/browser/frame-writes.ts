@@ -27,9 +27,10 @@
 // page's own retry is a new hold that needs a new unit. A write held when the run stops or the window goes is failed,
 // never sent. No Electron; the HTTP client and the clocks are injected.
 import {
-  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, pressCardItems, pressValueShowable, type PressCardItem, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
+  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, pressCardItems, pressValueShowable, pressWithEarlier, type PressCardItem, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workBrokenWriteLine, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type HeldWriteShape, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
 } from '../../../shared/browser-frame-writes'
+import type { BrowserFieldHeading } from '../../../shared/browser-browse'
 import { browserPathSegments, browserPromiseVerdict, browserValueText, type BrowserPermitCheck, type BrowserPromiseState, type BrowserRunPromiseAddition } from '../../../../shared/core/browser-run-promise'
 import { browserMadeFrom } from '../../../../shared/core/browser-skill'
 import type { BrowserRunWriteOutcome, BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
@@ -47,7 +48,7 @@ export interface FrameWritesApi {
 }
 
 /** What the card asks before a write outside the run's promise is sent: its line and each item in plain words (the person's card only). */
-export interface PromiseAsk { frame: number; line: string; items: string[]; addition: BrowserRunPromiseAddition }
+export interface PromiseAsk { frame: number; does: string; address: string; items: string[]; addition: BrowserRunPromiseAddition }
 
 /**
  * The run's promise as the writer uses it (the work wiring holds it): the promise in force, the run's keyed digest, and the
@@ -65,7 +66,7 @@ export interface WriterPromise {
  * What the person's card shows before a write they send from ACB (`confirm: person`; browser design 12-22 §2): the
  * write's line, each row as sent, the button's words and the held write's fingerprint (what the press is registered for).
  */
-export interface PressAsk { frame: number; line: string; items: PressCardItem[]; verb: string; fingerprint: string }
+export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string }
 
 /**
  * The person's press as the writer uses it (the work wiring holds it): it registers the held write with the server, shows
@@ -124,11 +125,21 @@ export interface FrameWriteRecord {
   frame: number | null
   afterAction: number
   why: WorkWriteWhy | null
+  /** The button the person pressed on ACB's card for it, before it was sent. */
+  pressed?: string
   /** A refused write read again and found unchanged, or not (agent-browser.md "Sent is not done"). */
   refusal?: 'unchanged' | 'unconfirmed'
   /** What the run promised for its bound fields, as the write sent them (the card's read-back compares with it). */
   promised?: Record<string, string> | null
+  /** The site answered success, and the page after it asked to sign in: `unknown` (`FrameWriterDeps.lookedAfter`). */
+  signedOut?: true
 }
+
+/**
+ * What the page after a send showed: a page of the site (`page`), its sign-in page (`sign-in`), nothing readable
+ * (`unread`), or nobody looked (`none`: the run was stopped or its window closed first).
+ */
+export type AfterSendLook = 'page' | 'sign-in' | 'unread' | 'none'
 
 export interface FrameWriterDeps {
   companyId: string
@@ -160,12 +171,24 @@ export interface FrameWriterDeps {
   promise?: () => WriterPromise | null
   /** The person's press for a `confirm: person` frame (absent or null: such a write is refused, never sent). */
   press?: () => WriterPress | null
+  /** The values the person gave or saw in the preview, by name: what names a field nobody declared on their card (`showAll`). */
+  known?: ReadonlyArray<{ label: string; value: string }>
+  /** What the page calls its fields now (the person's card only); without it, or when it fails, the site's own names stand. */
+  headings?: () => Promise<ReadonlyMap<string, BrowserFieldHeading>>
   /**
    * The files this run put into the page, by the field each went into (attach-files.ts `approved`): a held write carrying
    * a file element is built from these copies (browser-attach.ts), and only for a `confirm: person` frame that declares the
    * field. Absent: a write carrying a file is refused, as before.
    */
   attachments?: () => ReadonlyMap<string, AttachedFile>
+  /**
+   * The caller looks at the page after a send and says what it showed (`look`). A success the site answered is then told
+   * to the server, the card and the operator only after that look: a login that ran out at the send answers with a
+   * success of its own (its sign-in page, or a redirect to an address that shows it), and that is `unknown`, never done.
+   * Called when the page makes its next write before that look: the page as it is now.
+   * Absent: the answer's number alone decides.
+   */
+  lookedAfter?: () => Promise<AfterSendLook>
   /**
    * A run under test (事前テスト): the first held write that fits a frame is handed here — its frame, its shape and the
    * promise's check (digests) — for the server's judgment, and is **never sent** (no permit, no press, no card question);
@@ -215,6 +238,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
 
   /** Every id this run's done writes made, as the server recorded it (the promise's "a target this run made"). */
   const madeAll = new Set<string>()
+  /** The rows of the last write that reached the site, when it took it: what a card with nothing of its own to show tells. */
+  let lastSent: PressCardItem[] | null = null
   /** Held writes waiting for the person's answer on the card (no permit asked yet). */
   let asking = 0
   /** When the last question on the card was answered (`performance.now()`; 0: none yet): the send after it starts its own wait. */
@@ -222,9 +247,23 @@ export function createFrameWriter(deps: FrameWriterDeps) {
 
   /** One held write from the moment it is held until its outcome is kept (once: `abandon` may keep it first). */
   /** `write` / `permittedAt`: its permit once given, so a write given up as unknown can still be answered about on the card. */
-  interface Held { method: string; path: string; line: string; frame: number | null; recorded: boolean; write: number | null; permittedAt: string | null; afterAction: number; asking: boolean }
-  type Kept = Omit<FrameWriteRecord, 'frame' | 'afterAction' | 'why'> & { why?: WorkWriteWhy }
+  interface Held { method: string; path: string; line: string; frame: number | null; recorded: boolean; write: number | null; permittedAt: string | null; afterAction: number; asking: boolean; nth: number; pressed?: string }
+  type Kept = Omit<FrameWriteRecord, 'frame' | 'afterAction' | 'why' | 'pressed'> & { why?: WorkWriteWhy }
   const pending = new Set<Held>()
+  /** A write the site answered with success, not told yet: the page after it was not looked at (`lookedAfter`). */
+  let unseen: ((shown: AfterSendLook) => Promise<void>) | null = null
+  let unseenHeld: Held | null = null
+  /** A look at the page begins: what it shows is said of the send answered before it, once (one answered meanwhile waits for the next). */
+  function look(): (shown: AfterSendLook) => Promise<void> {
+    const mine = unseen
+    return async (shown) => {
+      if (!mine || unseen !== mine) return
+      unseen = null
+      await mine(shown)
+    }
+  }
+  /** The place (`Held.nth`) of each kept write, beside `records`. */
+  const keptNth: number[] = []
   /** Every write held in this run (a write that came and went between two looks still counts). */
   let heldSoFar = 0
 
@@ -232,8 +271,11 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     pending.delete(h)
     if (h.recorded) return
     h.recorded = true
-    records.push({ ...r, frame: h.frame, afterAction: h.afterAction, why: r.why ?? null })
-    if (log.length < 60) log.push(workWriteLogStep({ after: deps.stepsSoFar(), frame: h.frame, method: h.method, path: h.path, host: deps.host, outcome }))
+    // In the order the page made them: a send told after its page was looked at stands before the writes that followed it.
+    const at = keptNth.filter(n => n < h.nth).length
+    keptNth.splice(at, 0, h.nth)
+    records.splice(at, 0, { ...r, frame: h.frame, afterAction: h.afterAction, why: r.why ?? null, ...(h.pressed ? { pressed: h.pressed } : {}) })
+    if (log.length < 60) log.splice(at, 0, workWriteLogStep({ after: deps.stepsSoFar(), frame: h.frame, method: h.method, path: h.path, host: deps.host, outcome }))
   }
 
   /** The report, sent at most 3 times with the same body; true once the server recorded it. */
@@ -277,10 +319,23 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     h.method = shape.method
     h.path = shape.path
     // Outside every frame (an autosave, another target, a frame used up): refused, never asked for.
-    const picked = pickFrame(deps.frames, shape, made)
+    let picked = pickFrame(deps.frames, shape, made)
+    // The page goes on with a write that could be sent before the last send was looked at: looked at now, for the server
+    // takes one write at a time. A sign-in page: this one is not sent. Unreadable (the page is moving on): told as the
+    // site answered. A write no frame fits is refused below and says nothing of the last send, which waits for its look.
+    if (unseen && deps.lookedAfter && (!('mismatch' in picked) || picked.mismatch === 'made')) {
+      const told = look()
+      const shown = await deps.lookedAfter().catch((): AfterSendLook => 'unread')
+      await told(shown === 'unread' ? 'page' : shown)
+      if (closed || locked || over || !deps.going()) {
+        keep({ line: h.line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'run-over' }, 'not-sent')
+        return fail
+      }
+      picked = pickFrame(deps.frames, shape, made)
+    }
     if ('mismatch' in picked) {
       const why: WorkWriteWhy = picked.mismatch === 'used-up' ? 'used-up' : picked.mismatch === 'made' ? 'not-made-here' : 'outside-frames'
-      keep({ line: workRefusedWriteLine(shape.method, held.url, deps.host), outcome: 'refused', status: null, sent: null, path: null, answerText: null, why }, 'refused')
+      keep({ line: workRefusedWriteLine(shape.method, held.url, deps.host, picked.differs), outcome: 'refused', status: null, sent: null, path: null, answerText: null, why }, 'refused')
       return fail
     }
     const { frame, request } = picked
@@ -333,7 +388,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       const verdictNow = () => browserPromiseVerdict({ frameIdx: frame.frame, frame, path: shape.path, check: c, promise: promise.state(), made: madeAll })
       let verdict = verdictNow()
       if (verdict.kind === 'broken') {
-        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'outside-promise' }, 'refused')
+        keep({ line: workBrokenWriteLine(line, frame, verdict, Object.keys(c.fields)), outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'outside-promise' }, 'refused')
         return fail
       }
       if (verdict.kind === 'ask') {
@@ -359,7 +414,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         }
         h.asking = true
         asking++
-        const answer = await promise.ask({ frame: frame.frame, line: workWaitingLine(frame), items, addition }).catch(() => 'failed' as const)
+        const answer = await promise.ask({ frame: frame.frame, ...workWaitingLine(frame), items, addition }).catch(() => 'failed' as const)
         const allowed = answer === 'allowed'
         asking--
         askEnded = performance.now()
@@ -382,13 +437,34 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     // from the write held now. A press the card's wait counts as a question (the send's own wait does not run meanwhile).
     let pressRef: { seq: number; fingerprint: string } | undefined
     const pressPort = frame.confirm === 'person' ? (deps.press?.() ?? null) : null
+    let headings: ReadonlyMap<string, BrowserFieldHeading> | undefined
+    let attached: PressCardItem[] = []
     if (frame.confirm === 'person') {
       const fingerprint = pressPort ? heldFingerprint(held, d => pressPort.sha256Hex(d), built?.body) : null
-      const fields = pressCardItems(frame, shape)
+      if (frame.showAll && deps.headings) {
+        // Part of the question: nothing may have been sent, whatever ends the run meanwhile.
+        h.asking = true
+        asking++
+        headings = await deps.headings().catch(() => undefined)
+        asking--
+        askEnded = performance.now()
+        h.asking = false
+        if (closed || locked || over || !deps.going()) {
+          keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'run-over' }, 'not-sent')
+          return fail
+        }
+      }
+      const fields = pressCardItems(frame, shape, deps.known, headings)
       // Each file under the target's heading for its field: its name, size, folder and date (and who may read it, when
       // only some may). A name the card cannot show as it is (a character that hides or turns text) is refused.
       const fileRows = (built?.files ?? []).map(f => (pressValueShowable(f.file.name) && pressValueShowable(f.file.folder) ? attachCardItem((frame.files as Record<string, string>)[f.field], f.file) : null))
-      const items = fields === null || fileRows.some(r => r === null) ? null : [...fields, ...(fileRows as PressCardItem[])]
+      const rows = fields === null || fileRows.some(r => r === null) ? null : [...fields, ...(fileRows as PressCardItem[])]
+      attached = fileRows.flatMap(x => (x === null ? [] : [x]))
+      const items = rows !== null && frame.showAll ? pressWithEarlier(rows, lastSent) : rows
+      if (rows !== null && items === null) {
+        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'nothing-to-show' }, 'refused')
+        return fail
+      }
       // Without the run's promise nothing checked that every field is explained (the card would leave some out): refused,
       // as is a value the card cannot show as it is sent.
       if (!pressPort || !promise || fingerprint === null || items === null) {
@@ -397,7 +473,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       }
       h.asking = true
       asking++
-      const answer = await pressPort.ask({ frame: frame.frame, line: workWaitingLine(frame), items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint })
+      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint })
         .catch(() => ({ kind: 'failed' as const }))
       asking--
       askEnded = performance.now()
@@ -411,9 +487,17 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         return fail
       }
       pressRef = { seq: answer.seq, fingerprint }
+      h.pressed = frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT
     }
     // What the run promised for this frame's bound fields, as this write carries them (the card's read-back compares with it).
     const promised = promise && frame.bind ? Object.fromEntries(Object.keys(frame.bind).map(k => [k, (shape.fields.get(k) ?? [''])[0]])) : null
+    // Read off the page that sends it, for a later card that may have only this to show.
+    let told: PressCardItem[] | null = null
+    if (deps.frames.some(f => f.showAll && f.left > (f === frame ? 1 : 0))) {
+      headings ??= await deps.headings?.().catch(() => undefined)
+      const rows = pressCardItems({ path: frame.path, showAll: true }, shape, deps.known, headings)
+      told = rows && [...rows, ...attached]
+    }
     if (deps.readBefore) await deps.readBefore(shape.path).catch(() => {})
     if (await otherAccount()) return fail
     let permit: BrowserFramePermit | null = null
@@ -487,30 +571,43 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     const location = (answer.headers ?? []).find(([k]) => k.toLowerCase() === 'location')?.[1] ?? null
     const kind = browserWriteAnswerKind(answer.status, { location: location === null ? null : absoluteFrom(location, held.url), host: deps.host })
     if (kind === 'unknown') locked = true
-    // What it made, when a later frame may write only to that (a done write of such a frame; none read → none kept) — and,
-    // with the run's promise (a server that keeps ids of every frame), what any done write made: a target this run made. An
-    // id the request itself carried (a body value or a path segment: an upsert, an id the caller chose) is not one the site
-    // minted for this run — never reported (independent review).
-    const named = kind === 'done' && (makers.has(frame.frame) || promise) ? createdIdOf(answer.body) : null
-    const createdNow = named !== null && !sentCarries(shape, named) ? named : undefined
-    // The site's error proves nothing was saved only when the write's own address, read right before it, reads the same now.
-    const refusal = kind === 'refused'
-      ? ((await deps.readAgain?.(shape.path, sentBodyWhole(shape) ? sentFields(shape) : null).catch(() => null)) === 'unchanged' ? 'unchanged' as const : 'unconfirmed' as const)
-      : undefined
-    const recorded = await report(write, kind, kind === 'unknown' ? 'other-state' : undefined, createdNow, refusal === 'unchanged' && promise ? 'unchanged' : undefined)
-    // A result the server did not record: nothing more is sent in this run (the server's time-out makes it unknown).
-    if (!recorded) locked = true
-    else if (createdNow !== undefined) {
-      madeAll.add(createdNow)
-      if (makers.has(frame.frame)) made.set(frame.frame, (made.get(frame.frame) ?? new Set()).add(createdNow))
+    const tell = async (result: typeof kind, signedOut = false): Promise<void> => {
+      lastSent = result === 'done' ? told : null
+      // What it made, when a later frame may write only to that (a done write of such a frame; none read → none kept) — and,
+      // with the run's promise (a server that keeps ids of every frame), what any done write made: a target this run made. An
+      // id the request itself carried (a body value or a path segment: an upsert, an id the caller chose) is not one the site
+      // minted for this run — never reported (independent review).
+      const named = result === 'done' && (makers.has(frame.frame) || promise) ? createdIdOf(answer.body) : null
+      const createdNow = named !== null && !sentCarries(shape, named) ? named : undefined
+      // The site's error proves nothing was saved only when the write's own address, read right before it, reads the same now.
+      const refusal = result === 'refused'
+        ? ((await deps.readAgain?.(shape.path, sentBodyWhole(shape) ? sentFields(shape) : null).catch(() => null)) === 'unchanged' ? 'unchanged' as const : 'unconfirmed' as const)
+        : undefined
+      const recorded = await report(write, result, result === 'unknown' ? 'other-state' : undefined, createdNow, refusal === 'unchanged' && promise ? 'unchanged' : undefined)
+      // A result the server did not record: nothing more is sent in this run (the server's time-out makes it unknown).
+      if (!recorded) locked = true
+      else if (createdNow !== undefined) {
+        madeAll.add(createdNow)
+        if (makers.has(frame.frame)) made.set(frame.frame, (made.get(frame.frame) ?? new Set()).add(createdNow))
+      }
+      // A refusal the server did not record is kept as unknown (an older server does not know `refused`: its run log would
+      // refuse `site-refused` whole; independent review of #859) — the run is locked above anyway.
+      const kept: BrowserRunWriteOutcome = result === 'refused' ? (recorded ? 'site-refused' : 'unknown') : result
+      keep({
+        line, outcome: kept, status: result === 'done' ? null : answer.status, sent: sentFields(shape), sentWhole: sentBodyWhole(shape), path: shape.path,
+        answerText: result === 'done' ? answer.body : null, ...ids, ...(kept === 'site-refused' && refusal ? { refusal } : {}), ...(promised ? { promised } : {}), ...(signedOut ? { signedOut: true as const } : {}),
+      }, kept)
     }
-    // A refusal the server did not record is kept as unknown (an older server does not know `refused`: its run log would
-    // refuse `site-refused` whole; independent review of #859) — the run is locked above anyway.
-    const kept: BrowserRunWriteOutcome = kind === 'refused' ? (recorded ? 'site-refused' : 'unknown') : kind
-    keep({
-      line, outcome: kept, status: kind === 'done' ? null : answer.status, sent: sentFields(shape), sentWhole: sentBodyWhole(shape), path: shape.path,
-      answerText: kind === 'done' ? answer.body : null, ...ids, ...(kept === 'site-refused' && refusal ? { refusal } : {}), ...(promised ? { promised } : {}),
-    }, kept)
+    // A success is told once the page after it was looked at (`lookedAfter`): the page needs this answer first.
+    if (kind === 'done' && deps.lookedAfter) {
+      pending.delete(h)
+      unseenHeld = h
+      unseen = shown => {
+        if (shown === 'page' || shown === 'none') return tell('done')
+        locked = true
+        return tell('unknown', shown === 'sign-in')
+      }
+    } else await tell(kind)
     // The page gets the site's answer (its Set-Cookie never: the window drops it too), so its flow goes on.
     return { kind: 'fulfill', status: answer.status, headers: (answer.headers ?? []).filter(([k]) => !/^set-cookie2?$/i.test(k)), body: answer.bytes ?? new TextEncoder().encode(answer.body) }
   }
@@ -520,7 +617,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     hold(held: HeldPageWrite): Promise<HeldPageWriteAnswer> {
       let path = '/'
       try { path = new URL(held.url).pathname } catch { /* kept as / */ }
-      const h: Held = { method: held.method.toUpperCase(), path, line: workWriteLine(held.method.toUpperCase(), null), frame: null, recorded: false, write: null, permittedAt: null, afterAction: deps.actionsSoFar?.() ?? 0, asking: false }
+      const h: Held = { method: held.method.toUpperCase(), path, line: workWriteLine(held.method.toUpperCase(), null), frame: null, recorded: false, write: null, permittedAt: null, afterAction: deps.actionsSoFar?.() ?? 0, asking: false, nth: heldSoFar }
       pending.add(h)
       heldSoFar++
       const next = chain.then(() => decide(held, h), () => decide(held, h))
@@ -564,6 +661,9 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     },
     /** Writes held and not yet kept (on their way, or queued behind one): the operator is told they are being sent. */
     sending: () => pending.size,
+    look,
+    /** The site answered a send with success and the page after it was not looked at yet (`lookedAfter`). */
+    unlooked: () => unseen !== null,
     /** Held writes waiting for the person's answer on the card (the wait for them is the card's, not the 45 s of a send). */
     asking: () => asking,
     /** When the last question on the card was answered (0: none): what comes after it is not counted from before it. */
@@ -575,8 +675,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
      * (once matched), the action it followed, the outcome or `sending`, a refusal's fixed reason. No value, path or text.
      */
     seen: (): WorkWriteSeen[] => [
-      ...records.map(r => ({ state: r.outcome, frame: r.frame, afterAction: r.afterAction, why: r.why })),
-      ...[...pending].map(h => ({ state: 'sending' as const, frame: h.frame, afterAction: h.afterAction, why: null })),
+      ...records.map(r => ({ state: r.outcome, frame: r.frame, afterAction: r.afterAction, why: r.why, ...(r.pressed ? { pressed: r.pressed } : {}) })),
+      ...[...pending, ...(unseen && unseenHeld ? [unseenHeld] : [])].map(h => ({ state: 'sending' as const, frame: h.frame, afterAction: h.afterAction, why: null, ...(h.pressed ? { pressed: h.pressed } : {}) })),
     ],
     gaveUp: () => gaveUp,
     locked: () => locked,

@@ -3,11 +3,15 @@
 // - nothing is asked while the switch is off, and the watcher's own moments (its first look, a push signal) read it only for
 //   the company whose switch is on — no clock of its own;
 // - another company, the switch off or a sign-out forgets what was read, and an answer asked before is never shown;
+// - a set made ready to press after the first answer is told once (its record only, nothing of its words);
+// - that set and its request new in あなたの番 are one notification, and a request no set spoke for keeps its own;
 // - an older server (404 NOT_FOUND) is said as `unsupported` (today's 受け箱), a failure keeps the last answer with its time.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createInFlightReads } from '../electron/services/in-flight-reads'
 import { createDecideReads } from '../electron/services/decide-reads'
+import { createToldOnce, SAME_NEWS_MS } from '../electron/features/notifications/told-once'
+import { SET_READY_NOTICE } from '../shared/decide-inbox'
 import { createDecideWatch } from '../electron/features/inbox/decide-watch'
 import { registerDecideIpc } from '../electron/features/inbox/decide-ipc'
 import { createNotificationsWatcher } from '../electron/features/notifications/watcher'
@@ -21,6 +25,7 @@ function world() {
   const asked: string[] = []
   const held: Array<() => void> = []
   let hold = false
+  let turn: string[] = []
   let decide: { status: number; body: unknown } | 'offline' = { status: 200, body: { data: answer('見積を出すか') } }
   let cookies = ['s=1']
   const fetch = (async (input: string) => {
@@ -33,16 +38,20 @@ function world() {
       if (now === 'offline') throw new Error('offline')
       return new Response(JSON.stringify(now.body), { status: now.status })
     }
-    if (path === '/records/my-turn') return new Response(JSON.stringify({ data: { records: [], total: 0 } }))
+    if (path === '/records/my-turn') return new Response(JSON.stringify({ data: { records: turn.map(id => ({ id, type: 'approval', title: '金額の変更', state: 'pending', fields: {} })), total: turn.length } }))
     if (path === '/me/notifications') return new Response(JSON.stringify({ data: { available: true, unread: 0, items: [] } }))
     return new Response('null', { status: 404 })
   }) as typeof globalThis.fetch
   const reads = createInFlightReads(() => `${BASE}\n${cookies.join('; ')}`)
   const changed: string[] = []
-  const decideWatch = createDecideWatch({ reads: createDecideReads({ baseUrl: () => BASE, cookies: () => cookies, reads, fetch }), onChanged: c => changed.push(c), now: () => new Date('2026-12-02T01:30:00.000Z') })
-  const notices = createNotificationsWatcher({ baseUrl: () => BASE, cookies: () => cookies, onChanged: () => {}, onLook: c => { void decideWatch.look(c) }, fetch, log: quiet, setInterval: () => 0, clearInterval: () => {} })
+  const setsReady: string[] = []
+  /** The Mac notifications, wired as main.ts does. */
+  const told: string[] = []
+  const toldOnce = createToldOnce()
+  const decideWatch = createDecideWatch({ reads: createDecideReads({ baseUrl: () => BASE, cookies: () => cookies, reads, fetch }), onChanged: c => changed.push(c), onSetReady: (c, id, items) => { setsReady.push(`${c}/${id}`); if (toldOnce.claim('set', c, items)) told.push(SET_READY_NOTICE.title) }, now: () => new Date('2026-12-02T01:30:00.000Z') })
+  const notices = createNotificationsWatcher({ baseUrl: () => BASE, cookies: () => cookies, onChanged: () => {}, onLook: c => decideWatch.look(c), mayTell: (c, id) => toldOnce.claim('turn', c, [id]), desktopNotify: title => told.push(title), fetch, log: quiet, setInterval: () => 0, clearInterval: () => {} })
   return {
-    asked, changed, decideWatch, notices, reads,
+    asked, changed, setsReady, told, turn: (ids: string[]) => { turn = ids }, decideWatch, notices, reads,
     decides: () => asked.filter(a => /\/me\/decide(\?|$)/.test(a)),
     set: (v: typeof decide) => { decide = v },
     hold: (on: boolean) => { hold = on; if (!on) held.splice(0).forEach(r => r()) },
@@ -168,6 +177,103 @@ test('頼まれごと are asked only when the window asks for them (やること
   await tick()
   const after = w.decideWatch.state('co')
   assert.equal(after.status === 'ready' && after.answer.handed, undefined)
+})
+
+test('a set ready to press is told once, with its record: not what waited at the first look, nor again while it stays, goes and comes back', async () => {
+  const w = world()
+  const withSets = (...sets: Array<[string, string]>) => w.set({ status: 200, body: { data: { ...answer(''), total: sets.length,
+    items: sets.map(([key, deal], i) => ({ key: `record:approval-aaa11${i}`, kind: 'approval', recordId: `approval-aaa11${i}`, recordType: 'approval', title: '金額の変更', at: '2026-12-02T01:00:00.000Z', due: null, set: { key: `set:${key}`, recordId: deal, title: '架空商事 研修導入', count: 2 } })) } } })
+  withSets(['run-1', 'deal-aaa111'])
+  await w.decideWatch.watch('co')
+  assert.deepEqual(w.setsReady, [])
+  withSets(['run-1', 'deal-aaa111'], ['run-2', 'deal-bbb222'], ['run-2', 'deal-bbb222'])
+  await w.decideWatch.look('co')
+  assert.deepEqual(w.setsReady, ['co/deal-bbb222'], 'one set of two items: once')
+  w.set('offline')
+  await w.decideWatch.look('co')
+  withSets()
+  await w.decideWatch.look('co')
+  withSets(['run-2', 'deal-bbb222'])
+  await w.decideWatch.look('co')
+  assert.equal(w.setsReady.length, 1)
+  // Many at once (the PC opened in the morning): three are told, and the others are not told later one by one.
+  const many = ['3', '4', '5', '6', '7'].map(n => [`run-${n}`, `deal-ccc${n}${n}${n}`] as [string, string])
+  withSets(...many)
+  await w.decideWatch.look('co')
+  await w.decideWatch.look('co')
+  assert.deepEqual(w.setsReady.slice(1), many.slice(0, 3).map(([, deal]) => `co/${deal}`))
+  w.setsReady.splice(1)
+  // Another watch starts from nothing: what waits there is not news.
+  await w.decideWatch.watch('co2')
+  assert.equal(w.setsReady.length, 1)
+})
+
+// One notification for one thing (features/notifications/told-once.ts): the set speaks for its request, and a request no set
+// spoke for is told as it always was.
+const REQUEST = '承認のお願いが来ました'
+const setOf = (id: string, key: string) => ({ status: 200, body: { data: { ...answer(''), total: 1,
+  items: [{ key: `record:${id}`, kind: 'approval', recordId: id, recordType: 'approval', title: '金額の変更', at: '2026-12-02T01:00:00.000Z', due: null, set: { key: `set:${key}`, recordId: 'deal-aaa111', title: '架空商事 研修導入', count: 1 } }] } } })
+/** The app opened with nothing waiting, then one look with `ids` new in the turn and `decide` as 決めること's answer. */
+async function told(decide: Parameters<ReturnType<typeof world>['set']>[0], ids = ['approval-aaa111'], on = true) {
+  const w = world()
+  await w.notices.watch('co')
+  if (on) await w.decideWatch.watch('co')
+  w.turn(ids)
+  w.set(decide)
+  w.reads.changed('co')
+  w.notices.signal('co')
+  await tick(12)
+  return w
+}
+
+test('a set made ready is one notification, the set\'s, though its request is new in あなたの番 at the same look', async () => {
+  const w = await told(setOf('approval-aaa111', 'run-1'))
+  assert.deepEqual(w.told, [SET_READY_NOTICE.title])
+  w.notices.signal('co')
+  await tick(12)
+  assert.equal(w.told.length, 1)
+})
+
+test('a request no set speaks for is told as before: in no set, 決めること unreadable or not used here, or beside another set', async () => {
+  assert.deepEqual((await told({ status: 200, body: { data: answer('') } })).told, [REQUEST])
+  assert.deepEqual((await told({ status: 404, body: { code: 'NOT_FOUND' } })).told, [REQUEST])
+  assert.deepEqual((await told(setOf('approval-aaa111', 'run-1'), ['approval-aaa111'], false)).told, [REQUEST])
+  assert.deepEqual((await told(setOf('approval-aaa111', 'run-1'), ['approval-aaa111', 'approval-bbb222'])).told, [SET_READY_NOTICE.title, REQUEST])
+  // Its set found only at the next look: told already, not twice.
+  const w = await told('offline')
+  assert.deepEqual(w.told, [REQUEST])
+  w.set(setOf('approval-aaa111', 'run-1'))
+  await w.decideWatch.look('co')
+  assert.deepEqual(w.told, [REQUEST])
+})
+
+test('a request that comes back is news again, and a sign-out before the answer tells nobody', async () => {
+  const w = await told(setOf('approval-aaa111', 'run-1'))
+  const look = async (ids: string[]) => { w.turn(ids); w.reads.changed('co'); w.notices.signal('co'); await tick(12) }
+  await look([])
+  await look(['approval-aaa111'])
+  assert.deepEqual(w.told, [SET_READY_NOTICE.title, REQUEST])
+
+  w.hold(true)
+  await look(['approval-ccc333'])
+  w.notices.stop()
+  w.signOut()
+  w.hold(false)
+  await tick(12)
+  assert.equal(w.told.length, 2)
+})
+
+test('told-once: one side is refused only for what the other told, once, for a while, in the same company', () => {
+  let now = 0
+  const once = createToldOnce(() => now)
+  assert.equal(once.claim('set', 'co', ['a', 'b']), true)
+  assert.equal(once.claim('turn', 'co2', ['a']), true)
+  assert.equal(once.claim('turn', 'co', ['a']), false)
+  assert.equal(once.claim('turn', 'co', ['a']), true)
+  now = SAME_NEWS_MS + 1
+  assert.equal(once.claim('turn', 'co', ['b']), true)
+  once.forget()
+  assert.equal(once.claim('set', 'co', ['b']), true)
 })
 
 // A Skill asked to be shared is in 決めること only for an app that shows its card (approvals.md "Skills asked to be

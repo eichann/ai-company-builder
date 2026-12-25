@@ -107,9 +107,10 @@ export function createDecideListService(deps: DecideListDeps) {
     /**
      * `handed`: the app asked for 頼まれごと too (tasks in the member's turn they did not make). `skillShare`: the app
      * shows a Skill asked to be shared (approvals.md "Skills asked to be shared"); to any other app such an approval
-     * is no decision (it would approve it without placing it).
+     * is no decision (it would approve it without placing it). `preparing`: requests a run at work still prepares the rest of
+     * its set around (prepared-press.ts `preparing`): no rows until it ends or stops.
      */
-    list(member: Member, ask: { handed?: boolean; skillShare?: boolean; sets?: readonly SetToPress[]; setRows?: boolean } = {}): DecideListAnswer {
+    list(member: Member, ask: { handed?: boolean; skillShare?: boolean; sets?: readonly SetToPress[]; setRows?: boolean; preparing?: ReadonlySet<string> } = {}): DecideListAnswer {
       const checkedAt = deps.clock.now()
       const handle = deps.companyData.forCompany(member.companyId)
       const records = handle.records
@@ -171,6 +172,7 @@ export function createDecideListService(deps: DecideListDeps) {
         const approvals = [...candidates.values()].filter(c => c.row.type === APPROVAL_TYPE).map(c => c.row.id)
         for (const f of records.stateFields(approvals, ['operation'])) if (f.values.operation === SKILL_SHARE_OPERATION) candidates.delete(f.recordId)
       }
+      for (const id of ask.preparing ?? []) candidates.delete(id)
       const ids = [...candidates.keys()]
       const facts = new Map(records.stateFields(ids, [...FIELDS]).map(f => [f.recordId, f]))
       const proposals = openProposalsOf(records, reads, ids.filter(id => {

@@ -15,6 +15,7 @@ import type { AppCardPart, AppCardSink } from '../../../shared/app-card'
 import type { CompanyFilesApi } from '../../company-files/api'
 import { missingReasonOf, type RecordsApi } from '../../records/api'
 import { createRecordTools, type ExtraRecordTools } from '../../records/tools'
+import type { CarriedValue } from '../../../shared/browser-carried'
 import { mailAttachmentReader, type MadeFrom, type PdfOfDocument, type PdfOfPage } from '../../records/mail-attachments'
 import { originOfFile } from '../../private-origin'
 import { recordToolProviders, type RecordToolProviderDeps } from '../../records/tool-providers'
@@ -91,7 +92,10 @@ export interface ChatServerConfigDeps {
   /** Its read task on a registered domain (features/browser/browse.ts): `browser_browse` exists only while the same switch is on. */
   browserBrowses?: BrowserBrowsePlans
   /** Its write task on a registered domain (features/browser/work.ts, step ⑤b): `browser_work` exists only while the same switch is on. */
-  browserWorks?: BrowserWorkPlans
+  browserWorks?: BrowserWorkPlans & {
+    /** A value a consultation's browser task read, by its number: its record tools take it as the task's own values do. */
+    carriedValue: (companyId: string, conversationId: string, n: number) => CarriedValue | null
+  }
   /** The member's own Skill drafts (features/browser/skill-drafts.ts): `browser_skill_draft` exists only beside `browser_work`. */
   browserSkillDrafts?: BrowserSkillDraftPlans
   /** Cancel a conversation's pending choice cards (agent-interactions.ts). */
@@ -343,6 +347,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
         return { ...attached, ...(origin ? { origin } : {}), ...(madeFrom?.unfilled ? { unfilled: madeFrom.unfilled } : {}) }
       } : undefined
       return createRecordTools(access, signal, { tools, companyId, conversationId, department, largeContext, onRecordChanged, onRecordCreated, onAppCard, jobProposals: jobProposals && !readOnly, memberId: deps.memberId?.() ?? null, toolProviders, readMailAttachment: readAttachment, pagePdf: deps.pagePdf,
+        carriedValue: n => deps.browserWorks?.carriedValue(companyId, conversationId, n) ?? null,
         ...(deps.jobMinutesRead ? { onMinutesText: (recordId: string, text: string, docVersion: string | null) => deps.jobMinutesRead?.(conversationId, recordId, text, docVersion) } : {}) })
         .catch(error => ({ unavailable: missingReasonOf(error) }))
     },

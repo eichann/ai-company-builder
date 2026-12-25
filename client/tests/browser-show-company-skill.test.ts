@@ -129,14 +129,24 @@ test('the card drawn again shows the member\'s own latest request made from this
       requestView('declined', { requestedAt: '2026-12-23T04:00:00.000Z', draftId: `bd_${'b'.repeat(32)}` }),
     ] } }),
   })
-  assert.deepEqual(await w.companySkill.state(CO, DRAFT), { kind: 'state', state: 'pending', mine: true })
+  assert.deepEqual(await w.companySkill.state(CO, DRAFT, VERSION), { kind: 'state', state: 'pending', mine: true })
   const none = world({ answer: () => json(200, { success: true, data: { requests: [] } }) })
-  assert.deepEqual(await none.companySkill.state(CO, DRAFT), { kind: 'none' })
+  assert.deepEqual(await none.companySkill.state(CO, DRAFT, VERSION), { kind: 'none' })
+})
+
+test('a draft put right after the company got it is not shown as done: only the version the request was made from', async () => {
+  const PUT_RIGHT = `sha256:${'2'.repeat(64)}`
+  const w = world({ answer: () => json(200, { success: true, data: { requests: [requestView('approved', { version: VERSION })] } }) })
+  assert.deepEqual(await w.companySkill.state(CO, DRAFT, VERSION), { kind: 'state', state: 'approved', mine: true })
+  assert.deepEqual(await w.companySkill.state(CO, DRAFT, PUT_RIGHT), { kind: 'none' })
+  // A server that does not say the version yet: as before.
+  const old = world({ answer: () => json(200, { success: true, data: { requests: [requestView('approved')] } }) })
+  assert.deepEqual(await old.companySkill.state(CO, DRAFT, PUT_RIGHT), { kind: 'state', state: 'approved', mine: true })
 })
 
 test('the card drawn again reads only the member\'s request: no 送らない試し of a draft is asked any more (owner decision 2026-12-23)', async () => {
   const w = world({ answer: () => json(200, { success: true, data: { requests: [] } }) })
-  assert.deepEqual(await w.companySkill.state(CO, DRAFT), { kind: 'none' })
+  assert.deepEqual(await w.companySkill.state(CO, DRAFT, VERSION), { kind: 'none' })
   assert.deepEqual(w.seen.map(r => new URL(r.url).pathname.split('/').pop()), ['browser-skill-requests'])
 })
 
@@ -158,7 +168,7 @@ test('the press and the state answer only a window showing a consultation of tha
   const state = handlers.get('browserShow:companySkillState')!
   assert.deepEqual(await press(other, CO, DRAFT, VERSION), { kind: 'refused', text: W.failed })
   assert.deepEqual(await press(shown, 'co-2', DRAFT, VERSION), { kind: 'refused', text: W.failed })
-  assert.deepEqual(await state(other, CO, DRAFT), { kind: 'none' })
+  assert.deepEqual(await state(other, CO, DRAFT, VERSION), { kind: 'none' })
   assert.equal(pressed.length, 0)
   assert.deepEqual(await press(shown, CO, DRAFT, VERSION, 'conv-2'), { kind: 'refused', text: W.failed })
   assert.equal(pressed.length, 0)
@@ -166,7 +176,7 @@ test('the press and the state answer only a window showing a consultation of tha
   pressed.length = 0
   assert.deepEqual(await press(shown, CO, DRAFT, VERSION), { kind: 'approved', name: 'order-entry' })
   assert.deepEqual(pressed, [[CO, DRAFT, VERSION]])
-  assert.deepEqual(await state(shown, CO, DRAFT), { kind: 'state', state: 'pending', mine: true })
+  assert.deepEqual(await state(shown, CO, DRAFT, VERSION), { kind: 'state', state: 'pending', mine: true })
 })
 
 test('a stored card is read back only when well-formed (a changed or swollen card is drawn as nothing)', () => {

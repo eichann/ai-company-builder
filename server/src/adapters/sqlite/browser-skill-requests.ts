@@ -8,21 +8,22 @@ import type { BrowserSkillRequestRepository, BrowserSkillRequestRow } from '../.
 type DbRow = {
   id: string; user_id: string; draft_id: string; name: string; domain: string; declaration: string; steps: string; version: string
   state: BrowserSkillRequestRow['state']; requested_at: string; writing_at: string | null; decided_by: string | null; decided_at: string | null
-  mode: BrowserSkillRequestRow['mode']; closed_at: string | null
+  mode: BrowserSkillRequestRow['mode']; closed_at: string | null; stopped: string | null
 }
-const COLUMNS = 'id, user_id, draft_id, name, domain, declaration, steps, version, state, requested_at, writing_at, decided_by, decided_at, mode, closed_at'
+const COLUMNS = 'id, user_id, draft_id, name, domain, declaration, steps, version, state, requested_at, writing_at, decided_by, decided_at, mode, closed_at, stopped'
 const toRow = (r: DbRow): BrowserSkillRequestRow => ({
   id: r.id, userId: r.user_id, draftId: r.draft_id, name: r.name, domain: r.domain, declaration: r.declaration, steps: r.steps,
   version: r.version, state: r.state, requestedAt: r.requested_at, writingAt: r.writing_at, decidedBy: r.decided_by,
-  decidedAt: r.decided_at, mode: r.mode, closedAt: r.closed_at,
+  decidedAt: r.decided_at, mode: r.mode, closedAt: r.closed_at, stopped: r.stopped === null ? null : JSON.parse(r.stopped) as BrowserSkillRequestRow['stopped'],
 })
 
 export function sqliteBrowserSkillRequestRepository(conn: Database.Database, companyId: string): BrowserSkillRequestRepository {
   return {
     insert(row) {
-      conn.prepare(`INSERT INTO browser_skill_requests (company_id, ${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      conn.prepare(`INSERT INTO browser_skill_requests (company_id, ${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
         companyId, row.id, row.userId, row.draftId, row.name, row.domain, row.declaration, row.steps, row.version, row.state,
         row.requestedAt, row.writingAt, row.decidedBy, row.decidedAt, row.mode, row.closedAt,
+        row.stopped === null ? null : JSON.stringify(row.stopped),
       )
     },
     byId(id) {
