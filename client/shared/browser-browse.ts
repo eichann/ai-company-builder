@@ -1066,7 +1066,7 @@ export const BROWSER_BROWSE_WORDS = {
     blocked: '止まりました：画面が先に進めませんでした。',
   } satisfies Record<BrowserBrowseStop, string>,
   /** The site asks for a login in a window it opened (`BrowserBrowseSurface.inSiteWindow`). */
-  siteWindowLogin: '止まりました：サイトが開いた小窓での確認（ログインなど）が要るため、この仕事は AI ではできません。サイトは読んだだけで、何も変えていません。もう一度は頼まず、ユーザーに、いつものブラウザでそのサイトを開いて進めるよう伝えてください。',
+  siteWindowLogin: '止まりました：サイトが開いた小窓での確認（ログインなど）が要るため、AI はここから先へ進めません。サイトは読んだだけで、何も変えていません。ユーザーに、サイトにログインし直してからもう一度頼むか、それでも同じなら、いつものブラウザで進めるよう伝えてください。',
   stoppedFooter: 'サイトは何も変えていません。ユーザーにカードを見て、サイトの画面で確かめてもらってください。',
   unread: (headings: readonly string[]) => `読めなかったもの：${headings.map(h => `「${h}」`).join('、')}`,
 } as const

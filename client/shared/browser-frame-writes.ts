@@ -1371,7 +1371,7 @@ export const BROWSER_WORK_WORDS = {
     // A run of the member's own draft: its steps are read from the server, never from a folder or a sync.
     'draft-steps-missing': '始めませんでした：手順の下書きを読めませんでした（サーバーに届かなかった、または下書きが消えた）。サイトには何も書いていません。少しあとで、もう一度頼んでください。',
     'draft-steps-changed': '始めませんでした：頼んだあとで、手順の下書きが直されました。サイトには何も書いていません。今の下書きを読んで、その版でもう一度頼んでください。',
-    'site-window-login': '止まりました：サイトが開いた小窓での確認（ログインなど）が要るため、この仕事は AI ではできません。もう一度は頼まず、いつものブラウザでそのサイトを開いて、続きを進めてください。',
+    'site-window-login': '止まりました：サイトが開いた小窓での確認（ログインなど）が要るため、AI はここから先へ進めません。サイトにログインし直してから、もう一度頼んでください。それでも同じなら、いつものブラウザで続きを進めてください。',
   } satisfies Record<WorkStopReason, string>,
   /** Beside the operator's own reason (`refusedWrite`), on the card and to the AI. */
   alsoRefused: 'その前に、承認した範囲に合わない書き込みがあり、送らずに止めています。',
