@@ -28,7 +28,10 @@ const name = z.string().max(L.name * 2)
 const Plan = z.object({
   title: z.string().max(L.title * 2), recordId: id, subject: z.string().max(L.subject * 2).nullable(),
   subjectIn: id.nullable(), watched: z.array(id).max(L.watched * 2), onlyOne: z.boolean(), waitHours: z.number(),
-  steps: z.array(z.object({ name, people: z.array(z.object({ member: id, seenAs: name }).strict()).max(L.people * 2) }).strict()).max(L.steps * 2),
+  steps: z.array(z.object({
+    number: z.number().nullable(), name, asks: z.enum(['all', 'one', 'nobody']), chosen: id.nullable(),
+    people: z.array(z.object({ member: id.nullable(), seenAs: name }).strict()).max(L.people * 2),
+  }).strict()).max(L.steps * 2),
   times: z.array(z.object({ from: z.string().max(40), until: z.string().max(40) }).strict()).max(L.times * 2),
   texts: z.array(z.string().max(L.body * 2)).max(L.texts * 2),
 }).strict()
@@ -41,12 +44,17 @@ const Seen = z.object({
     z.object({
       is: z.literal('waiting'),
       turn: z.discriminatedUnion('is', [
-        z.object({ is: z.literal('read'), now: z.array(z.object({ step: name.nullable(), name }).strict()).max(L.people * 2) }).strict(),
+        z.object({
+          is: z.literal('read'),
+          now: z.array(z.object({ number: z.number().nullable(), step: name.nullable(), people: z.array(name).max(L.people * 2).nullable() }).strict()).max(L.steps * 2),
+          route: z.array(z.object({ number: z.number(), step: name }).strict()).max(L.steps * 4).nullable(),
+        }).strict(),
         z.object({ is: z.literal('unread') }).strict(),
       ]),
     }).strict(),
     z.object({ is: z.literal('done'), said }).strict(),
     z.object({ is: z.literal('cannot_go_on'), said }).strict(),
+    z.object({ is: z.literal('not_found') }).strict(),
     z.object({ is: z.literal('unsure') }).strict(),
   ]),
 }).strict()

@@ -1172,6 +1172,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     operatorStopped: connectorId => pluginShelf.isStopped(connectorId, ''),
     shelf: pluginShelf,
     readsIncoming: readIncoming.on,
+    // Whoever answers a member is not reminded on their behalf any more; of a message from anybody else nothing is done or kept.
+    wroteInChat: (companyId, userId, from) => entrustedReminders.heard(companyId, userId, from),
     takesIncoming: (companyId, userId) => readIncoming.on(companyId, userId) && recordRuns(companyId, userId, 'messages'),
     // The inbox (lane B) is built below: called only after construction.
     internalDomains: companyId => inboxLane.inbox.internalDomains(companyId),
@@ -1434,11 +1436,6 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       push.notify(companyId, rows.map(r => r.userId), { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) })
       connectorsLane.noticesOutside(companyId, rows)
     },
-  })
-  // Whoever writes to a member is not reminded on their behalf any more.
-  connectorsLane.onSlackSignal(signal => {
-    if (signal.kind === 'own' || signal.senderSlackUserId === null) return
-    try { entrustedReminders.heard(signal.companyId, signal.userId, signal.senderSlackUserId) } catch (err) { logError('entrusted-reminders', 'an answer was not taken in', err, { company: logId(signal.companyId) }) }
   })
 
   // After a restore (deployment.md "After a restore"): jobs and the AI stopped, owners / admins told. The operator's

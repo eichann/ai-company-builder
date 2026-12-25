@@ -90,7 +90,6 @@ beforeAll(async () => {
   expect(saved.ok, JSON.stringify(saved)).toBe(true)
   await connect('er-sakura', ['read', 'reply', 'notices'])
   await connect('er-hayashi', ['read'])
-  for (const id of ['er-sakura', 'er-hayashi']) expect((await services.workSwitches.set(member(id), { switch: 'readIncoming', on: true })).ok).toBe(true)
 })
 
 afterAll(async () => {
@@ -113,12 +112,12 @@ function task(by: string, more: Json = {}): string {
 }
 const planOf = (recordId: string, more: Json = {}) => ({
   title: '貸し出したプロジェクター', recordId, subject: '貸出 77', subjectIn: null, watched: ['due'], onlyOne: false, waitHours: 20,
-  steps: [{ name: '返却', people: [{ member: 'er-kashiwagi', seenAs: '柏木 みのり' }] }, { name: '点検', people: [{ member: 'er-morishita', seenAs: '森下 太一' }] }],
+  steps: [{ number: 1, asks: 'all', chosen: null, name: '返却', people: [{ member: 'er-kashiwagi', seenAs: '柏木 みのり' }] }, { number: 2, asks: 'all', chosen: null, name: '点検', people: [{ member: 'er-morishita', seenAs: '森下 太一' }] }],
   times: [{ from: '2026-11-25T10:00', until: '2026-11-25T12:00' }, { from: '2026-11-26T10:00', until: '2026-11-26T12:00' }],
   texts: ['{相手}さん、{段}をお願いします。', '{相手}さん、{段}がまだのようです。'],
   ...more,
 })
-const only = (member: string) => ({ steps: [{ name: '返却', people: [{ member, seenAs: 'だれか' }] }] })
+const only = (member: string) => ({ steps: [{ number: null, asks: 'all', chosen: null, name: '返却', people: [{ member, seenAs: 'だれか' }] }] })
 let presses = 0
 async function entrust(plan: Json, by = 'er-sakura') {
   const shown = await call(by, 'POST', '/entrusted-reminders-preview', plan)
@@ -170,11 +169,8 @@ describe('任せる・見る・止める', () => {
     expect((await call(null, 'GET', '/entrusted-reminders')).status).toBe(401)
   })
 
-  it('本人か会社が「受信を読む」を切っていれば任せられない。記録の機能を止めている間も', async () => {
+  it('会社が「受信を読む」を許していなければ任せられない。記録の機能を止めている間も', async () => {
     const recordId = task('er-sakura')
-    await services.workSwitches.set(member('er-sakura'), { switch: 'readIncoming', on: false })
-    expect((await call('er-sakura', 'POST', '/entrusted-reminders-preview', planOf(recordId))).json.code).toBe('REMINDER_CANNOT_HEAR')
-    await services.workSwitches.set(member('er-sakura'), { switch: 'readIncoming', on: true })
     const { DEFAULT_TASK_SETTINGS } = await import('../../../shared/core/task-settings')
     const before = services.taskSettings.settingsOf
     vi.spyOn(services.taskSettings, 'settingsOf').mockImplementation(c => ({ ...before(c), readIncoming: { ...DEFAULT_TASK_SETTINGS.readIncoming, allowed: false } }))
@@ -186,7 +182,7 @@ describe('任せる・見る・止める', () => {
 })
 
 describe('見に行った答えで送る', () => {
-  const seen = (step: string | null, name: string, more: Json = {}) => ({ subject: '貸出 77', standing: { is: 'waiting', turn: { is: 'read', now: [{ step, name }] } }, ...more })
+  const seen = (step: string | null, name: string | null) => ({ subject: '貸出 77', standing: { is: 'waiting', turn: { is: 'read', now: [{ number: null, step, people: name === null ? null : [name] }], route: null } } })
   async function look(id: string, body: Json, by = 'er-sakura') {
     const started = await call(by, 'POST', `/entrusted-reminders/${id}/looks`)
     if (started.status !== 200) return started.status
@@ -209,7 +205,7 @@ describe('見に行った答えで送る', () => {
     vi.setSystemTime(NOW + 4 * H)
     expect(await look(id, seen('点検', '森下 太一'))).toEqual({ is: 'held', why: 'not_now' })
     vi.setSystemTime(NOW + 25 * H)
-    expect(await look(id, seen('点検', '森下 太一'))).toEqual({ is: 'sends', sends: [{ to: 'er-morishita', state: 'sent' }], held: [] })
+    expect(await look(id, seen('点検', null))).toEqual({ is: 'sends', sends: [{ to: 'er-morishita', state: 'sent' }], held: [] })
     expect(sent()).toEqual([['U0KASHIWAGI', 'kashiwagiさん、返却をお願いします。'], ['U0MORISHITA', 'morishitaさん、点検をお願いします。']])
   })
 
@@ -230,7 +226,7 @@ describe('見に行った答えで送る', () => {
     vi.setSystemTime(NOW + H)
     expect(await look(id, seen('返却', '柏木 みのり'), 'er-owner')).toBe(404)
     expect(await look(id, { subject: '貸出 77', standing: { is: 'approved' } })).toBe(400)
-    expect(await look(id, { subject: '貸出 77', standing: { is: 'waiting', turn: { is: 'read', now: [{ name: '柏木 みのり' }] } } })).toBe(400)
+    expect(await look(id, { subject: '貸出 77', standing: { is: 'waiting', turn: { is: 'read', now: [{ name: '柏木 みのり' }], route: null } } })).toBe(400)
     expect(await look(id, { subject: '貸出 77', standing: { is: 'waiting' } })).toBe(400)
     expect(sent()).toEqual([])
     await call('er-sakura', 'POST', `/entrusted-reminders/${id}/stop`)
@@ -245,7 +241,10 @@ describe('見に行った答えで送る', () => {
     await writes('U0HAYASHI', 'U0SAKURA')
     await writes('U0MORISHITA', 'U0SAKURA')
     expect(await quiet()).toEqual([null, null])
+    // 受信を読む is off for them: that this person wrote is all that is used, and nothing of it is kept.
+    expect((await services.workSwitches.my(member('er-sakura'))).readIncoming.on).toBe(false)
     await writes('U0KASHIWAGI', 'U0SAKURA')
+    expect(db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type LIKE '%interaction%'").get(CO)).toEqual({ n: 0 })
     expect(await quiet()).toEqual(['replied', null])
     expect((await bell())[0]).toBe('「貸し出したプロジェクター」：kashiwagiさんから連絡が来たので、kashiwagiさんへの催促だけを止めました。ほかの人への催促は続きます。')
     vi.setSystemTime(NOW + 25 * H)

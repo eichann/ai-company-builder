@@ -55,6 +55,7 @@ let oauth: MemberOAuth
 let client: SlackClient
 let connector: SlackConnector
 let signals: SlackSignal[]
+let wrote: Array<{ companyId: string; userId: string; senderSlackUserId: string }>
 let operatorStop: boolean
 let warnings: string[]
 /** `<company>/<user>` whose own 受信を読む is off. */
@@ -75,6 +76,7 @@ beforeEach(async () => {
   }
   fake = createFakeSlack()
   signals = []
+  wrote = []
   warnings = []
   readingOff = new Set()
   operatorStop = false
@@ -106,7 +108,7 @@ beforeEach(async () => {
   const events = createSlackEvents({
     companyData, slackData, slack: client, clock: systemClock, isMember, operatorStopped,
     vaultEnabled: () => brokerVault.status().enabled, readsIncoming: (co, userId) => !readingOff.has(`${co}/${userId}`),
-    onSignal: s => signals.push(s), log: { warn: collectLines(warnings) }, names,
+    onSignal: s => signals.push(s), onWrote: w => wrote.push(w), log: { warn: collectLines(warnings) }, names,
   })
   route = createSlackRoute(events)
   await registerApp('c1', 'a1', 0)
@@ -453,6 +455,18 @@ describe('the event receiver: Slack\'s signature', () => {
     expect(signals).toEqual([{
       companyId: 'c1', userId: 'u1', kind: 'dm', channelId: 'D0ONE', ts: body.event.ts, threadTs: null, senderSlackUserId: 'U0TWO', senderName: '二宮 二郎', external: false,
     }])
+  })
+
+  it('受信を読む off: a direct message says only who wrote to whom, to onWrote alone; a channel, the reading not allowed or the member\'s own message says nothing', async () => {
+    readingOff.add('c1/u1')
+    await postEvent('c1', message('T0DIV', { channel_type: 'im', channel: 'D0ONE', text: 'secret plans for Q4' }))
+    expect(wrote).toEqual([{ companyId: 'c1', userId: 'u1', senderSlackUserId: 'U0TWO' }])
+    await postEvent('c1', message('T0DIV', { text: '<@U0ONE> hello' }))
+    await postEvent('c1', message('T0DIV', { channel_type: 'im', channel: 'D0ONE', user: 'U0ONE' }))
+    await postEvent('c1', message('T0DIV', { channel_type: 'im', channel: 'D0ONE', bot_id: 'B0X' }))
+    expect((await connector.setFeature({ companyId: 'c1', userId: 'u1', role: 'member' }, { feature: 'read', on: false })).ok).toBe(true)
+    await postEvent('c1', message('T0DIV', { channel_type: 'im', channel: 'D0ONE' }))
+    expect([wrote.length, signals]).toEqual([1, []])
   })
 
   it('refuses no signature, a wrong secret, an old timestamp, a changed body and an unknown company — all the same 401', async () => {

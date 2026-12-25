@@ -94,7 +94,7 @@ export interface EntrustedReminderRepository {
   /** The last look could not tell. */
   turnsUnread(id: string): void
   /** Nothing more to this person, in any step; false when it was so already. */
-  quiet(id: string, member: string, why: string, at: string): boolean
+  quiet(id: string, person: { step: number; member: string }, why: string, at: string): boolean
   people(id: string): ReminderPersonRow[]
   sends(id: string): ReminderSendRow[]
   /** The one right to send to this person in this round, while it is in force and the round is waiting; false: taken, or not. */

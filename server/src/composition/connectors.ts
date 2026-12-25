@@ -139,6 +139,8 @@ export interface ConnectorsLaneDeps {
   publicUrl(): string
   /** The member's own 受信を読む (services/work-switches.ts): Slack's signals only while it is on. */
   readsIncoming(companyId: string, userId: string): boolean
+  /** Somebody (`from`, as the chat's own id) sent this member a direct message: only that, for 任せた催促 to stop by. */
+  wroteInChat(companyId: string, userId: string, from: string): void
   /** …and their own 来た連絡 too (「使う記録」, tasks.md): what Slack's signals ask. */
   takesIncoming(companyId: string, userId: string): boolean
   /** The company's own mail domains (the inbox's, lane B; called after construction only): 身内 by mail. */
@@ -190,6 +192,7 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
     vaultEnabled: () => brokerVault.status().enabled,
     readsIncoming: deps.takesIncoming,
     onSignal: signal => { for (const listen of signalListeners) listen(signal) },
+    onWrote: wrote => deps.wroteInChat(wrote.companyId, wrote.userId, wrote.senderSlackUserId),
     names: slackNames,
   })
 
@@ -262,12 +265,12 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
   })
 
   /**
-   * Whether ACB would be told that someone wrote to this member in the chat: the company's app on, their own permission to
-   * read it granted and on, and their 受信を読む on (off, ACB takes in nothing of theirs, and so hears nobody).
+   * Whether ACB would be told that someone wrote to this member in the chat: the company's app on, and their own permission to
+   * read it granted and on. Their 受信を読む is not asked: of who wrote, that alone reaches 任せた催促 (never what), and only it.
    */
   const chatHeard = (companyId: string, userId: string): 'yes' | 'no' | 'unsure' => {
     const grant = companyData.forCompany(companyId).connectors.grant('slack', userId)
-    if (!slackData.forCompany(companyId).app()?.enabled || grant?.status !== 'active' || !slackFeaturesOf(grant.scopes).includes('read') || grant.featuresOff.includes('read') || !deps.takesIncoming(companyId, userId)) return 'no'
+    if (!slackData.forCompany(companyId).app()?.enabled || grant?.status !== 'active' || !slackFeaturesOf(grant.scopes).includes('read') || grant.featuresOff.includes('read')) return 'no'
     return brokerVault.status().enabled ? 'yes' : 'unsure'
   }
 
