@@ -13,6 +13,7 @@
 // says why it needs macOS; add a file here only with such a reason.
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -98,6 +99,12 @@ if (missing.length > 0) {
   console.error(`client-tests.mjs names files that do not exist: ${missing.join(', ')}`)
   process.exit(1)
 }
+// A window test outside the list would run on Linux, skip itself there and pass without guarding anything.
+const unlisted = all.filter(f => f.endsWith('-electron.test.ts') && !(f in MACOS))
+if (unlisted.length > 0) {
+  console.error(`client-tests.mjs: add these window tests to MACOS: ${unlisted.join(', ')}`)
+  process.exit(1)
+}
 
 const files = os === 'macos' ? Object.keys(MACOS).sort() : all.filter(f => !(f in MACOS))
 console.log(`Client node tests (${os}): ${files.length} files`)
@@ -111,8 +118,18 @@ if (process.argv.includes('--list')) {
 // the player test (#881) added its windows (2026-11-27). The rest keep node's parallel run.
 const windowed = files.filter(f => f.endsWith('-electron.test.ts'))
 const rest = files.filter(f => !windowed.includes(f))
+const starts = path.join(fs.mkdtempSync(path.join(tmpdir(), 'acb-client-tests-')), 'starts')
+const env = { ...process.env, REAL_ELECTRON_STARTS: starts }
 const runs = [
   rest.length > 0 ? spawnSync('npx', ['tsx', '--test', ...rest], { cwd: clientDir, stdio: 'inherit' }) : null,
-  windowed.length > 0 ? spawnSync('npx', ['tsx', '--test', '--test-concurrency=1', ...windowed], { cwd: clientDir, stdio: 'inherit' }) : null,
+  windowed.length > 0 ? spawnSync('npx', ['tsx', '--test', '--test-concurrency=1', ...windowed], { cwd: clientDir, stdio: 'inherit', env }) : null,
 ]
+// A skipped test passes: each window test must have asked for Electron (tests/real-electron.ts notes it), or CI
+// would be green with no window ever opened. By hand, without ACB_REAL_WINDOWS=1, they are skipped and may be.
+const started = fs.existsSync(starts) ? fs.readFileSync(starts, 'utf-8').split('\n') : []
+const skipped = windowed.filter(f => !started.includes(path.basename(f)))
+if (skipped.length > 0) {
+  console.error(`client-tests.mjs: ${skipped.length} of ${windowed.length} window tests started no Electron: ${skipped.join(', ')}`)
+  if (process.env.CI) process.exit(1)
+}
 process.exit(runs.every(r => r === null || r.status === 0) ? 0 : 1)

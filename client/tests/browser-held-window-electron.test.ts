@@ -6,7 +6,6 @@
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
@@ -15,10 +14,9 @@ import { browserRecordingProblem, type BrowserRecordingContent } from '../../sha
 import { browserSkillDraftFrom } from '../../shared/core/browser-skill-draft'
 import { BROWSER_RECORDING_MAIN_WORDS } from '../electron/features/browser/recording'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronPath, skip } from './real-electron'
 import { SITES, startSites } from './browser-held-window/sites'
 
-const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
-const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 let root = ''
 let port = 0
@@ -26,7 +24,7 @@ let sites: ReturnType<typeof startSites> | null = null
 let runs = 0
 
 before(async () => {
-  if (!canRun) return
+  if (skip) return
   root = makeTempDir('acb-held-window-')
   fs.writeFileSync(path.join(root, 'cert.cnf'), ['[req]', 'distinguished_name = dn', 'x509_extensions = ext', 'prompt = no', '[dn]', 'CN = held', '[ext]', `subjectAltName = ${SITES.map(s => `DNS:${s.host}`).join(', ')}`].join('\n'))
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-keyout', path.join(root, 'key.pem'), '-out', path.join(root, 'cert.pem'), '-config', path.join(root, 'cert.cnf')], { stdio: 'ignore' })
@@ -41,7 +39,7 @@ async function run(scenario: { host: string; kind: string }) {
   fs.mkdirSync(dir)
   fs.copyFileSync(path.join(root, 'cert.pem'), path.join(dir, 'cert.pem'))
   const from = sites!.hits.length
-  const child = spawn(createRequire(import.meta.url)('electron') as string, [path.join(clientDir, 'tests/browser-held-window/app.ts')], {
+  const child = spawn(electronPath(), [path.join(clientDir, 'tests/browser-held-window/app.ts')], {
     cwd: clientDir, stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', HELD_DIR: dir, HELD_PORT: String(port), HELD_SCENARIO: JSON.stringify(scenario) },
   })
