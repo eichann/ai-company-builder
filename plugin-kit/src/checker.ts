@@ -42,6 +42,7 @@
  *                       creates (warning).
  * - `sheet-words`       a choice copied into a company spreadsheet whose word on screen is another option's word or code:
  *                       the sheet's formulas cannot tell the two apart (warning).
+ * - `seen-number`       `seen_on_site` without `key_heading`: a person looks at every one of them (info).
  * - `type-rule`         a rule of a type asking for a field no action sets (warning).
  * - `left-out-choice`   an option or state added since the version beside it, which a 業務の関数 or a table names the
  *                       others of but not this one (left-out-choices.ts): a table certain to send it to `otherwise`
@@ -64,7 +65,7 @@ import { writtenBackFindings } from './written-back'
 
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'sample-data' | 'open-create'
-  | 'sheet-words' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'asked-ai-judges' | 'type-rule' | 'unique' | 'left-out-choice'
+  | 'sheet-words' | 'seen-number' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'asked-ai-judges' | 'type-rule' | 'unique' | 'left-out-choice'
   | 'outside-no-approvals'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
@@ -139,6 +140,7 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
   findings.push(...writtenBackFindings(manifest, types, pkg.mapping))
   findings.push(...createFindings(types))
   findings.push(...sheetWordFindings(manifest, types))
+  findings.push(...seenNumberFindings(types))
   findings.push(...ruleFindings(manifest, types))
   findings.push(...roleFindings(manifest, types, data))
   findings.push(...settingFindings(manifest, pkg))
@@ -296,6 +298,13 @@ export function sheetWordFindings(manifest: PluginManifest, types: Record<string
     if (alike.length > 0) out.push({ rule: 'sheet-words', severity: 'warning', where: `types/${type}.md: fields.${name}`, message: `欄「${field.label}」の選択肢 ${alike.join('・')} は、画面での言葉（option_labels。無ければ値そのもの）が同じです。会社の表にはこの言葉が写るので、表の式で見分けられません。違う言葉にしてください` })
   }
   return out
+}
+
+/** Without the number's heading the app cannot say by itself whose page it read, so nothing is kept without a press. */
+export function seenNumberFindings(types: Record<string, TypeDefinition>): Finding[] {
+  return Object.entries(types).flatMap(([type, t]) => Object.entries(t.fields).flatMap(([name, f]): Finding[] => (f.seenOnSite && !f.seenOnSite.keyHeading
+    ? [{ rule: 'seen-number', severity: 'info', where: `types/${type}.md: fields.${name}`, message: `欄「${f.label}」は、サイトで見るたびに人が確かめます。seen_on_site に key_heading（サイトで番号の横や上に書いてある見出し）を書くと、2件目から押さずに済みます` }]
+    : [])))
 }
 
 /** What only chosen people may set or reach by an action, but anyone who makes a record may give at once. */

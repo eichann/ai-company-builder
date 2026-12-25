@@ -24,9 +24,18 @@ import { CELLS, choiceSaid, evidence, headingSaid, pointedPlaces, said, saysWhen
 
 /** Why nothing is recorded: the number is not on the page; nothing (or two places) pointed at; the page was too long to see whole; the place is not this thing's own state; its words are none of the declared ones; the page says two things. */
 export type SeenUnsure = 'not-there' | 'not-pointed' | 'cut-short' | 'not-its-own' | 'other-words' | 'several'
+/** How it was read, the same for every thing on pages made alike: no number, no name, no value. */
+export interface SeenRead {
+  /** A row of a list, or the thing's own page. */
+  where: 'list' | 'page'
+  /** The declared headings it stood under. `number` null: no heading said which number the page is of, only that no other one like it is there. */
+  headings: { state: string; number: string | null }
+  /** The page's own words of how it is made (a list's columns): to compare, never to show or keep as it is. */
+  layout: string[]
+}
 export type Seen =
   /** `number`: the thing's number as it stands on the page (the page's own, found there letter for letter). */
-  | { kind: 'seen'; value: string; number: string; line: string }
+  | { kind: 'seen'; value: string; number: string; line: string; read: SeenRead }
   | { kind: 'unsure'; why: SeenUnsure; line: string | null }
 
 type Declared = Pick<SeenOnSite, 'words' | 'stateHeading' | 'keyHeading'>
@@ -61,6 +70,9 @@ function inText(text: string): [heading: string, value: string] | null {
   const [, h, v] = /^([^:]{1,40}?) ?: ?(.+)$/.exec(text) ?? []
   return h === undefined ? null : [headingSaid(h), v]
 }
+
+/** The headings used as one text, null for none. */
+const together = (headings: string[]) => [...new Set(headings)].sort().join('・') || null
 
 interface Pair { heading: string; value: string; inText: boolean }
 /**
@@ -100,11 +112,11 @@ export function readSeen(answer: string, seen: Declared, page: PointPage, key: s
   const stateHeads = new Set(seen.stateHeading.map(headingSaid))
   const keyHeads = seen.keyHeading ? new Set(seen.keyHeading.map(headingSaid)) : null
   const isState = (s: string) => stateHeads.has(headingSaid(s))
-  const answered = (values: ReadonlyArray<string | null>): Seen => {
+  const answered = (values: ReadonlyArray<string | null>, read: SeenRead): Seen => {
     const [value] = values
     if (value === undefined) return unsure('not-its-own')
     if (values.includes(null)) return unsure('other-words')
-    return new Set(values).size === 1 ? { kind: 'seen', value: value!, number: k, line: line! } : unsure('several')
+    return new Set(values).size === 1 ? { kind: 'seen', value: value!, number: k, line: line!, read } : unsure('several')
   }
 
   // A table's headings: a row with the state's heading and no state or date on it.
@@ -127,21 +139,27 @@ export function readSeen(answer: string, seen: Declared, page: PointPage, key: s
     const [[row, heads]] = listed
     // Which of its numbers the row is of, nobody said.
     if (at.line !== row || (!keyHeads && likeKey(row.text, k).some(n => n !== k))) return unsure('not-its-own')
-    return answered(row.cells!.filter((_, i) => isState(heads[i])).map(choice))
+    return answered(row.cells!.filter((_, i) => isState(heads[i])).map(choice), {
+      where: 'list',
+      headings: { state: together(heads.filter(isState).map(headingSaid))!, number: keyHeads ? together(heads.filter((h, i) => bare(row.cells![i]) === k && keyHeads.has(headingSaid(h))).map(headingSaid)) : null },
+      layout: heads.map(headingSaid),
+    })
   }
 
   const read = page.lines.filter(l => !headings.has(l)).map(l => ({ line: l, pairs: pairsOf(l, k) }))
   let numberInText = false
+  let numbered: string[] = []
   if (keyHeads) {
     const numbers = read.flatMap(r => (r.pairs ?? []).filter(p => keyHeads.has(p.heading) && /\p{N}/u.test(p.value)))
     numberInText = numbers.every(p => p.inText)
+    numbered = numbers.map(p => p.heading)
     if (numbers.length === 0 || numbers.some(p => bare(p.value) !== k)) return unsure('not-its-own')
   } else {
     // A link leads to other things; where the number itself is only a link, every one counts.
     const own = page.lines.some(l => names(unlinked(l.text), k))
     if (!/\d/.test(k) || page.lines.some(l => likeKey(own ? unlinked(l.text) : l.text, k).some(n => n !== k))) return unsure('not-its-own')
   }
-  const states = read.flatMap(r => (r.pairs ?? []).filter(p => stateHeads.has(p.heading) && (!p.inText || numberInText)).map(p => ({ line: r.line, value: choice(p.value) })))
+  const states = read.flatMap(r => (r.pairs ?? []).filter(p => stateHeads.has(p.heading) && (!p.inText || numberInText)).map(p => ({ line: r.line, heading: p.heading, value: choice(p.value) })))
   const texts = page.lines.flatMap(l => cellsOf(l).map(inText)).filter(p => p !== null && stateHeads.has(p[0])).map(p => choice(p![1]))
   // A heading of the state on a line that does not come out even says something nobody can read.
   const torn = read.some(r => r.pairs === null && cellsOf(r.line).some(isState))
@@ -151,6 +169,8 @@ export function readSeen(answer: string, seen: Declared, page: PointPage, key: s
   // A table's only row (not one of another number) may be this thing's own.
   const rows = [...under].filter(([l, heads]) => [...under.values()].filter(h => h === heads).length === 1 && !likeKey(l.text, k).some(n => n !== k))
   const only = rows.flatMap(([l, heads]) => l.cells!.filter((_, i) => isState(heads[i])).map(choice))
-  const seenAt = answered([...states.map(s => s.value), ...texts])
+  const seenAt = answered([...states.map(s => s.value), ...texts], {
+    where: 'page', headings: { state: together(states.map(s => s.heading))!, number: together(numbered) }, layout: [at.line.cells ? 'table' : 'text'],
+  })
   return seenAt.kind === 'seen' && [...beside, ...only].some(v => v !== seenAt.value) ? unsure('several') : seenAt
 }

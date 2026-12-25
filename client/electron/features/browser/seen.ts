@@ -5,20 +5,22 @@
 //
 // What always holds:
 // - only what the app read for certain is kept; anything else is an answer with a reason, and the record stays as it is;
-// - the first time for this number and this page, a person sees the place first (`to-confirm`, then `keep`). That it was done
-//   is read off the record's own history each time: no second mark that could disagree with it;
+// - the first time in a business, each person sees the place first (`to-confirm`, then `keep`). Which places they confirmed is
+//   kept on this PC (seen-confirmed.ts) with all that made the place what it was: the type and its version, the site, the
+//   address's form, how the page is made. Any of it changed = asked again, and always where no heading names the number. That the page is this record's own thing is
+//   checked every time by its number (`readSeen`), pressed or not;
 // - the record is written at the version it had before the look: changed meanwhile = `changed`, never overwritten;
 // - with nobody there (`person: false`) an unconfirmed thing is never kept, and nothing waits for a press.
 import { randomUUID } from 'node:crypto'
-import { carriedNote, splitCarriedNote } from '../../../shared/browser-carried'
+import { carriedNote } from '../../../shared/browser-carried'
 import type { PointItem, PointPage } from '../../../shared/browser-point'
 import { sameDomainPath } from '../../../shared/browser-browse'
-import { readSeen, seenItem, type Seen, type SeenUnsure } from '../../../shared/browser-seen-state'
+import { readSeen, seenItem, type Seen, type SeenRead, type SeenUnsure } from '../../../shared/browser-seen-state'
 import type { LedgerEntry } from '../../../../shared/core/record-ledger'
 import type { FieldDef, TypeDefinition } from '../../../../shared/core/record-types'
-import type { SeenOnSite } from '../../../../shared/core/seen-on-site'
 import type { RecordDetail, RecordTypeView } from '../../../../shared/types/records'
 import type { RecordsApi, RecordTurnAccess } from '../../records/api'
+import type { ConfirmedPlaces } from './seen-confirmed'
 
 export const SEEN_LIMITS = Object.freeze({ confirmMs: 10 * 60_000, waiting: 20 })
 
@@ -39,11 +41,13 @@ export type PageLooked<Why extends string = string> = { kind: 'read'; value: See
 
 export type SeenWhyNot =
   | SeenUnsure
-  /** Nobody has confirmed this number on this page yet, and nobody is here to. */
+  /** The person has not confirmed a place like this one yet, or took back what was seen here, and nobody is here to look. */
   | 'not-confirmed'
   /** Nor can a person now: there is no picture of the place to look at. */
   | 'no-picture'
-export interface SeenShown { value: string; valueLabel: string; number: string; site: string; at: string }
+/** How it was read: no number, no name and no text of the page. `turn`: whose turn it is, not read yet. */
+export interface HowSeen { where: SeenRead['where']; headings: SeenRead['headings'] & { turn: string | null }; address: string }
+export interface SeenShown { value: string; valueLabel: string; number: string; site: string; at: string; how: HowSeen }
 export type SeenOutcome<Why extends string = string> =
   | ({ kind: 'kept' } & SeenShown)
   /** The person looks at the place, then `keep(id)`. */
@@ -66,10 +70,12 @@ export interface SeenDeps<Why extends string> {
   agent: () => string
   /** "Still the same person, company and switch?" from now on (features/browser/context.ts). */
   capture: (scope: { companyId: string }) => () => boolean
+  /** The places the signed-in person confirmed on this PC (seen-confirmed.ts). */
+  confirmed: ConfirmedPlaces
   now?: () => number
 }
 
-interface Held extends SeenShown { same: () => boolean; companyId: string; recordId: string; action: string; args: Record<string, string>; note: string; version: number }
+interface Held extends SeenShown { same: () => boolean; companyId: string; recordId: string; action: string; args: Record<string, string>; note: string; version: number; place: string }
 
 const codeOf = (error: unknown) => (error as { code?: unknown } | null)?.code
 const enc = encodeURIComponent
@@ -82,16 +88,19 @@ function pageOf(url: unknown): { host: string; path: string } | null {
   return path === null ? null : { host, path }
 }
 
-/**
- * Whether what was seen of this number on this page was kept before, and so confirmed by a person the first time: the newest
- * such entry stands (nobody took it back) and neither the number nor the page changed after it.
- */
-export function confirmedBefore(entries: readonly LedgerEntry[], seen: Pick<SeenOnSite, 'action' | 'key' | 'page'>, label: string, site: string): boolean {
-  const last = entries.filter(e => e.actorKind === 'ai' && e.action === seen.action
-    && splitCarriedNote(e.note).carried.some(c => c.label === label.replace(/\s+/g, ' ') && c.site === site))
-    .reduce<LedgerEntry | null>((a, e) => (a && a.version > e.version ? a : e), null)
-  return last !== null && !entries.some(e => e.version > last.version
-    && (e.reversesVersion === last.version || e.changes.some(c => c.field === seen.key || c.field === seen.page)))
+/** The address with `#` for whatever may be one thing's own: every part but plain words in ASCII letters, and its number. */
+export function addressForm(path: string, key: string): string {
+  const plain = (part: string) => { try { return decodeURIComponent(part) } catch { return part } }
+  const form = (part: string) => (!/^[A-Za-z_.-]*$/.test(plain(part)) || plain(part).includes(key) ? '#' : part)
+  const u = new URL(path, 'https://site.invalid')
+  const asked = [...u.searchParams].map(([k, v]) => `${form(k)}=${form(v)}`).sort().join('&')
+  return u.pathname.split('/').map(form).join('/') + (asked && `?${asked}`)
+}
+
+/** Whether what was last seen of this record was taken back: a person said it was wrong, so a person looks again. */
+export function takenBack(entries: readonly LedgerEntry[], action: string): boolean {
+  const last = Math.max(...entries.filter(e => e.actorKind === 'ai' && e.action === action).map(e => e.version))
+  return entries.some(e => e.reversesVersion === last)
 }
 
 export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
@@ -121,13 +130,15 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       if (code === 'VERSION_CONFLICT') return { kind: 'changed' }
       return sent && (code === undefined || code === 'OFFLINE' || code === 'SERVER_ERROR') ? { kind: 'unknown' } : { kind: 'not-kept', why: 'refused' }
     }
-    const { value, valueLabel, number, site, at } = held
-    return { kind: 'kept', value, valueLabel, number, site, at }
+    // Kept first: a place counts as confirmed only once what was read there is in the record.
+    deps.confirmed.add(held.companyId, held.place)
+    const { value, valueLabel, number, site, at, how } = held
+    return { kind: 'kept', value, valueLabel, number, site, at, how }
   }
 
-  /** The record, what its type says of the field, and whether a person confirmed this number and page before. */
+  /** The record, what its type says of the field, and its history. */
   async function asked(access: RecordTurnAccess, recordId: string, field: string) {
-    // The history after the record, never beside it: a number changed in between then stands in it (or the write finds another version).
+    // The history after the record, never before it: what was taken back in between then stands in it (or the write finds another version).
     const { record } = await access.call('GET', `/item/${enc(recordId)}`) as RecordDetail
     const { entries } = await access.call('GET', `/item/${enc(recordId)}/history`) as { entries: LedgerEntry[] }
     const { types } = await access.call('GET', '/types') as { types: RecordTypeView[] }
@@ -159,8 +170,8 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       const key = record.fields[seen.key]
       const page = pageOf(record.fields[seen.page])
       if (typeof key !== 'string' || key.trim() === '' || !page) return { kind: 'not-looked', why: 'no-page' }
-      const confirmed = confirmedBefore(entries, seen, fieldDef.label, page.host)
-      if (!confirmed && !person) return { kind: 'unsure', why: 'not-confirmed', line: null }
+      const asksAgain = takenBack(entries, seen.action)
+      if (asksAgain && !person) return { kind: 'unsure', why: 'not-confirmed', line: null }
 
       const looked = await deps.look({
         companyId, ...page, target: key, item: seenItem(fieldDef, seen), read: (answer, words) => readSeen(answer, seen, words, key), ...(signal ? { signal } : {}),
@@ -168,11 +179,16 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       if (looked.kind === 'not-read') return { kind: 'not-looked', why: looked.why }
       if (looked.value.kind === 'unsure') return looked.value
       if (!same()) return { kind: 'not-kept', why: 'gone' }
-      const { value, number, line } = looked.value
+      const { value, number, line, read: { where, headings, layout } } = looked.value
+      const how: HowSeen = { where, headings: { ...headings, turn: null }, address: addressForm(page.path, key) }
+      const place = JSON.stringify([def.name, def.version, field, page.host, how, layout])
+      // Where no heading says which number the page is of, a person looks every time.
+      const confirmed = !asksAgain && headings.number !== null && deps.confirmed.has(companyId, place)
+      if (!confirmed && !person) return { kind: 'unsure', why: 'not-confirmed', line }
       const at = new Date(now()).toISOString()
-      const shown: SeenShown = { value, valueLabel: fieldDef.optionLabels?.[value] ?? value, number, site: page.host, at }
+      const shown: SeenShown = { value, valueLabel: fieldDef.optionLabels?.[value] ?? value, number, site: page.host, at, how }
       const held: Held = {
-        ...shown, same, companyId, recordId, action: seen.action, args: { [field]: value, [seen.at]: at }, version: record.version,
+        ...shown, same, place, companyId, recordId, action: seen.action, args: { [field]: value, [seen.at]: at }, version: record.version,
         note: carriedNote([{ label: fieldDef.label, value: { from: { site: page.host, at } } }]),
       }
       if (confirmed) return write(held)
