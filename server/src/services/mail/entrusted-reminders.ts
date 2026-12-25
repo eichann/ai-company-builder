@@ -168,8 +168,6 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
       if (at.is !== 'found') return no(at.is === 'none' ? 'unreachable' : 'cannot_check')
       p.destination = at.destination
     }
-    // The sender was asked in between: what was read before that is answered only while it still stands.
-    if (!stillStands(who, given)) return no('changed')
     const canonical = reminderCanonical(given)
     return ok({ canonical, hash: hashCanonical(canonical), content: reminderContentOf(canonical)! })
   }
@@ -239,7 +237,9 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     /** What the member's screen shows before the press, and its hash. Keeps nothing. */
     async show(who: ReminderOwner, plan: ReminderPlan): Promise<ReminderAnswer<{ hash: string; content: ReminderShown }>> {
       const c = await contentOf(who, plan)
-      return c.ok ? ok({ hash: c.value.hash, content: shownOf(c.value.content) }) : c
+      if (!c.ok) return c
+      // The sender was asked in between: what was read before that is answered only while it still stands.
+      return stillStands(who, c.value.content) ? ok({ hash: c.value.hash, content: shownOf(c.value.content) }) : no('changed')
     },
 
     /** The member's one press on what they were shown. `pressId`: the app's id of the press; again, it is the same reminder. */
