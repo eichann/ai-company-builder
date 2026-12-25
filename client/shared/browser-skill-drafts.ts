@@ -130,7 +130,7 @@ export const BROWSER_SKILL_DRAFT_AI_WORDS = Object.freeze({
   lastSendMissing: 'SKILL.md や browser.yaml を直すときは last_send が要ります。ユーザーに「最後の送るボタン（［申請する］など）は、毎回ご自分で押しますか？ それとも AI が押してもよいですか？」と聞き、ご本人が押すなら "person"、AI も押してよいなら "ai" を入れてください。答えが無いときは "person" です。',
   lastSendNotPerson: '最後の送るボタンはユーザー本人が押すので、browser.yaml の最後の書き込みに confirm: person を付けてから、もう一度 save してください。そのとき、送る欄（body）はそれぞれ show に「欄の名前: 見出し」を書き、元の記録で（ファイル）だった欄は body から外して files に「欄の名前: 見出し」を書きます（ファイルは送る前にユーザーがカードで確かめます）。',
   /** Beside `BROWSER_SKILL_DRAFT_WORDS.held`, for the AI that writes the steps. */
-  heldSend: '毎回ご本人がカードで中身を見て押します（confirm: person は外せません）。受付番号や送った後の画面は、推測で書かないでください。カードの見出し（show・files）は欄の名前のままなので、元の記録の見出しに直してください。まだ確かめていないことは、SKILL.md の終わりにサーバーが書き足します。',
+  heldSend: '毎回ご本人がカードで中身を見て押します（confirm: person は外せません）。受付番号や送った後の画面は、推測で書かないでください。カードには送る欄が全部出るので、show: all はそのままにし、欄を並べ直さないでください。files の見出しだけ、元の記録の見出しに直してください。まだ確かめていないことは、SKILL.md の終わりにサーバーが書き足します。',
   noExample: 'この相談では、やって見せてもらうカードを出せません。ユーザーに、設定の「ブラウザ操作」で［記録する］を押してもらってください。',
 })
 const W = BROWSER_SKILL_DRAFT_AI_WORDS

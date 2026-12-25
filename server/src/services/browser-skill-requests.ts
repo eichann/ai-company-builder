@@ -44,7 +44,7 @@ export interface BrowserSkillRequestDeps {
   memberships: Pick<MembershipRepository, 'listByCompany'>
   accounts: Pick<AccountDirectory, 'byIds'>
   /** The author's own draft (its own 404 for anyone else's). */
-  drafts: Pick<BrowserSkillDraftService, 'get'>
+  drafts: Pick<BrowserSkillDraftService, 'get' | 'stoppedIn'>
   /**
    * Judge the Skill as the server reads it now against exactly this `browser.yaml` (services/browser-skills.ts
    * `approvalOfWritten`): the approval's insert, for the caller to run inside its own transaction, or why not.
@@ -100,6 +100,11 @@ export const BROWSER_SKILL_REQUEST_WORDS = Object.freeze({
   notRegistered: (domain: string) => `サイト「${domain}」が、まだ会社のブラウザ操作の一覧にありません。先にサイトを足してから、もう一度押してください。`,
   writeFailed: '会社の Skill の置き場に書き込めませんでした。何も変えていません。少し待ってから、もう一度押してください。',
   approveFailed: '手順は会社の置き場に置きましたが、承認を記録できませんでした。「Skill の承認」で、この Skill を承認してください。',
+  /** Beside a write, for whoever decides: what the sender's own recordings said when they asked. */
+  stopped: Object.freeze({
+    stopped: '（実演では、送る前に止めています。サイトが受け付けるかは確かめていません）',
+    unknown: '（実演の記録に読めないものがあり、実演で送ったかを確かめられません）',
+  }),
   badBody: '頼み方の形が正しくありません。',
   approvedNotice: (name: string) => `ブラウザ操作：手順「${name}」が会社で使えるようになりました。次からは相談で頼むと、AI がこの手順で進めます`,
   declinedNotice: (name: string, who: string) => `ブラウザ操作：手順「${name}」は、${who}さんが見送りました。何を直せばよいか${who}さんに聞いてから、相談で AI に直してもらって、もう一度［会社で使えるようにする］を押してください`,
@@ -148,7 +153,7 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
       id: r.id, draftId: r.draftId, version: r.version, name: r.name, domain: r.domain, skillPath: browserSkillPathOf(null, r.name), state: r.state,
       requestedBy: person(r.userId), requestedAt: r.requestedAt,
       // What it asks to write, as 「Skill の承認」 shows a declaration — only while it waits for a decision.
-      writes: d ? d.writes.map(browserSkillWriteLine) : [], neverRead: d ? [...d.neverRead] : [], afterRead: d ? [...d.afterRead] : [],
+      writes: d ? d.writes.map((w, i) => { const s = r.stopped?.[i]; return `${browserSkillWriteLine(w)}${s ? W.stopped[s] : ''}` }) : [], neverRead: d ? [...d.neverRead] : [], afterRead: d ? [...d.afterRead] : [],
       accountMarker: d?.accountMarker?.meta ?? null,
       declaration: open ? r.declaration : '', steps: open ? r.steps : '',
       domainRegistered: browserSkillDomainProblem({ domain: r.domain }, deps.registeredHosts(member.companyId)) === null,
@@ -249,11 +254,15 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
       const draft = got.value
       if (draft.version !== body.expectedVersion) return refuse('conflict', W.draftChanged, { code: 'BROWSER_SKILL_DRAFT_CHANGED', version: draft.version })
       if (draft.steps.trim() === '') return refuse('conflict', W.noSteps, { code: 'BROWSER_SKILL_REQUEST_NO_STEPS' })
-      if (!parseBrowserSkillDeclaration(draft.declaration).ok) return refuse('conflict', W.badDeclaration, { code: 'BROWSER_SKILL_DRAFT_BAD_DECLARATION' })
+      const parsed = parseBrowserSkillDeclaration(draft.declaration)
+      if (!parsed.ok) return refuse('conflict', W.badDeclaration, { code: 'BROWSER_SKILL_DRAFT_BAD_DECLARATION' })
       const earlier = earlierOf(member.companyId, { userId: member.userId, draftId: draft.id, name: draft.name })
       const standing = await writer.companySkillTaken(member.companyId, draft.name, earlier)
       if (standing === null) return refuse('unavailable', W.cannotTell, { code: 'BROWSER_SKILL_REQUEST_CANNOT_TELL' })
       if (standing) return taken(draft.name, earlier)
+      // The fact alone goes to whoever decides, as it stands now (never what a recording holds): the approved Skill then runs as
+      // it is declared, whatever was stopped (services/browser-skill-drafts.ts `stoppedIn`).
+      const stopped = deps.drafts.stoppedIn(member, parsed.declaration)
       const self = hasFullAccess(member.role)
       const at = deps.clock.now()
       const id = `bq_${deps.ids.newToken().slice(0, 32)}`
@@ -268,6 +277,7 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
           steps: draft.steps, version: draft.version, requestedAt: at,
           // An owner / admin's own press holds it for their write right away (no one else is told).
           state: self ? 'writing' : 'pending', writingAt: self ? at : null, decidedBy: null, decidedAt: null, mode: null, closedAt: null,
+          stopped: stopped.some(s => s !== null) ? stopped : null,
         }
         r.insert(row)
         return ok(row)
