@@ -15,7 +15,7 @@ export function sqliteBrowserFamiliarRepository(conn: Database.Database, company
       return r ? { ...r, changing: JSON.parse(r.changing) as string[] } : null
     },
     insertMark(m) {
-      conn.prepare(`INSERT INTO browser_send_free_marks (company_id, approval_seq, frame_idx, changing, undo_words, in_house, marked_by, marked_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)`)
+      conn.prepare(`INSERT INTO browser_send_free_marks (company_id, approval_seq, frame_idx, changing, undo_words, in_house, no_money, marked_by, marked_at) VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?)`)
         .run(companyId, m.approvalSeq, m.frameIdx, JSON.stringify(m.changing), m.undoWords, m.markedBy, m.markedAt)
     },
     endMark(approvalSeq, frameIdx, by, at) {
@@ -44,10 +44,25 @@ export function sqliteBrowserFamiliarRepository(conn: Database.Database, company
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(companyId, p.id, ...shapeArgs(p), p.markedAt, p.grantedAt, declined ? p.grantedAt : null, declined ? 'declined' : null)
     },
-    endPermission(id, at, end) {
-      const about = end.reason === 'wrong' ? [end.runId, end.seq] : [null, null]
-      return conn.prepare('UPDATE browser_send_free_permissions SET ended_at = ?, end_reason = ?, ended_run_id = ?, ended_seq = ? WHERE company_id = ? AND id = ? AND ended_at IS NULL')
-        .run(at, end.reason, ...about, companyId, id).changes === 1
+    endPermission(id, at, reason) {
+      return conn.prepare('UPDATE browser_send_free_permissions SET ended_at = ?, end_reason = ? WHERE company_id = ? AND id = ? AND ended_at IS NULL')
+        .run(at, reason, companyId, id).changes === 1
+    },
+    insertWrong(w) {
+      conn.prepare('INSERT INTO browser_send_wrongs (company_id, run_id, seq, said, said_by, said_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING')
+        .run(companyId, w.runId, w.seq, w.said, w.saidBy, w.saidAt)
+    },
+    lastWrong(key) {
+      return (conn.prepare(`SELECT max(w.said_at) AS at FROM browser_send_wrongs w JOIN browser_send_shapes s ON s.company_id = w.company_id AND s.run_id = w.run_id AND s.seq = w.seq
+        WHERE w.company_id = ? AND ${OF_SHAPE('s')}`).get(companyId, ...shapeArgs(key)) as { at: string | null }).at
+    },
+    lastFree(key) {
+      return (conn.prepare(`SELECT max(s.recorded_at) AS at FROM browser_send_shapes s WHERE s.company_id = ? AND s.how = 'free' AND ${OF_SHAPE('s')}`)
+        .get(companyId, ...shapeArgs(key)) as { at: string | null }).at
+    },
+    freeSince(userId, since) {
+      return (conn.prepare(`SELECT count(*) AS n FROM browser_send_shapes WHERE company_id = ? AND user_id = ? AND how = 'free' AND recorded_at > ?`)
+        .get(companyId, userId, since) as { n: number }).n
     },
     shape(runId, seq) {
       return (conn.prepare(`SELECT run_id AS runId, seq, user_id AS userId, device_id AS deviceId, approval_seq AS approvalSeq, frame_idx AS frameIdx, how, permission_id AS permissionId,
@@ -68,8 +83,9 @@ export function sqliteBrowserFamiliarRepository(conn: Database.Database, company
       return conn.prepare(`SELECT 1 FROM browser_send_shapes s JOIN browser_frame_writes w ON w.company_id = s.company_id AND w.run_id = s.run_id AND w.seq = s.seq
         WHERE s.company_id = ? AND s.user_id = ? AND s.device_id = ? AND s.whole_mark = ? AND w.state <> 'not_sent' LIMIT 1`).get(companyId, userId, deviceId, wholeMark) !== undefined
     },
-    requestUsed(userId, askId) {
-      return conn.prepare(`SELECT 1 FROM browser_send_shapes WHERE company_id = ? AND user_id = ? AND ask_id = ? AND how = 'free' LIMIT 1`).get(companyId, userId, askId) !== undefined
+    requestUsed(userId, askId, runId) {
+      return conn.prepare(`SELECT 1 FROM browser_send_shapes WHERE company_id = ? AND how = 'free' AND ((user_id = ? AND ask_id = ?) OR run_id = ?) LIMIT 1`)
+        .get(companyId, userId, askId, runId) !== undefined
     },
   }
 }

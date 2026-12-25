@@ -23,15 +23,30 @@ export const BROWSER_FAMILIAR_DECLINE_DAYS = WAIVER_DECLINE_DAYS
 /** How long the person's request stands for its one send, and how long ago they may last have touched the PC. */
 export const BROWSER_FAMILIAR_FRESH = Object.freeze({ askedMs: 10 * 60_000, touchedMs: 5 * 60_000 })
 
-/** Why the company may not mark this send: null when it may. In-house and no contract is what the admin confirms, never read here. */
-export type BrowserFamiliarMarkRefusal = 'not-pressed' | 'shows-all' | 'money' | 'files' | 'fields-unknown' | 'not-a-field'
+/** Sends of one person that leave without a press in any 24 hours, at most: past it they press, as on a day of many. */
+export const BROWSER_FAMILIAR_PER_DAY = 10
+/** A permission not used for this long is asked about again before the next one leaves. */
+export const BROWSER_FAMILIAR_UNUSED_DAYS = 90
+
+/**
+ * A name or a heading that speaks of money. A Skill need not say which of its fields are amounts (`money`), so these words
+ * refuse the mark too; what slips past them is the admin's own word (`noMoney`), asked every time.
+ */
+const MONEY_RE = /金額|料金|費用|価格|値段|代金|単価|総額|税込|税抜|円|¥|支払|請求|振込|入金|報酬|給与|予算|amount|price|cost|payment|salary|invoice|budget|jpy|yen|(?:^|[^a-z])(?:fees?|pay)(?:[^a-z]|$)/
+const speaksOfMoney = (text: string): boolean => MONEY_RE.test(text.normalize('NFKC').toLowerCase())
+
+/** Why the company may not mark this send: null when it may. In-house, no contract, no money is what the admin confirms, never read here. */
+export type BrowserFamiliarMarkRefusal = 'not-pressed' | 'shows-all' | 'money' | 'files' | 'deletes' | 'fields-unknown' | 'not-a-field'
 export function browserFamiliarMarkRefusal(w: BrowserSkillWrite, changing: readonly string[]): BrowserFamiliarMarkRefusal | null {
   if (w.confirm !== 'person') return 'not-pressed'
   if (w.showAll) return 'shows-all'
   if (w.money && w.money.length > 0) return 'money'
   if (w.files && Object.keys(w.files).length > 0) return 'files'
+  // What is deleted cannot be withdrawn.
+  if (w.method === 'DELETE' || Object.entries(w.fields).some(([k, v]) => k.toLowerCase() === '_method' && v.toLowerCase() === 'delete')) return 'deletes'
   if (!w.body) return 'fields-unknown'
   const body = w.body
+  if ([...body, ...Object.keys(w.fields), ...Object.entries({ ...w.bind, ...w.show }).flat()].some(speaksOfMoney)) return 'money'
   // A field with one fixed value never changes; a field the Skill does not name is nobody's to let change.
   if (new Set(changing).size !== changing.length || changing.some(f => !body.includes(f) || Object.prototype.hasOwnProperty.call(w.fields, f))) return 'not-a-field'
   return null
@@ -78,12 +93,16 @@ export interface BrowserFamiliarInput {
   sent: readonly string[]
   /** An earlier send of theirs was wholly the same. */
   sentBefore: boolean
-  /** A send already left without a press for this request. */
+  /** That permission has not been used for `BROWSER_FAMILIAR_UNUSED_DAYS`. */
+  unused: boolean
+  /** A send already left without a press for this request, or in this run. */
   requestUsed: boolean
+  /** How many of theirs left without a press in the last 24 hours. */
+  today: number
   told: BrowserFamiliarTold
 }
 
-export type BrowserFamiliarPress = 'no-mark' | 'no-permission' | 'by-itself' | 'request-used' | 'request-old' | 'away' | 'not-given' | 'sent-before'
+export type BrowserFamiliarPress = 'no-mark' | 'no-permission' | 'unused' | 'by-itself' | 'request-used' | 'day-full' | 'request-old' | 'away' | 'not-given' | 'sent-before'
 
 const within = (ms: number, max: number) => ms >= 0 && ms <= max
 
@@ -91,8 +110,10 @@ const within = (ms: number, max: number) => ms >= 0 && ms <= max
 export function browserFamiliarPress(i: BrowserFamiliarInput): BrowserFamiliarPress | null {
   if (!i.mark) return 'no-mark'
   if (!i.permitted) return 'no-permission'
+  if (i.unused) return 'unused'
   if (i.told.byItself) return 'by-itself'
   if (i.requestUsed) return 'request-used'
+  if (i.today >= BROWSER_FAMILIAR_PER_DAY) return 'day-full'
   if (!within(i.told.askedAgoMs, BROWSER_FAMILIAR_FRESH.askedMs)) return 'request-old'
   if (!within(i.told.touchedAgoMs, BROWSER_FAMILIAR_FRESH.touchedMs)) return 'away'
   if (i.mark.changing.some(f => i.sent.includes(f) && !i.told.given.includes(f))) return 'not-given'
@@ -103,18 +124,18 @@ export function browserFamiliarPress(i: BrowserFamiliarInput): BrowserFamiliarPr
 /** One earlier send of the same `same`, pressed on its own card. */
 export interface BrowserFamiliarSample {
   at: string
-  /** `arrived`: the site took it. `bad`: refused, or not known whether it arrived. `none`: it never left. */
-  went: 'arrived' | 'bad' | 'none'
+  /** `taken`: the site took it, which is all that is known (not that it went in as meant). `bad`: refused, or not known whether it arrived. `none`: it never left. */
+  went: 'taken' | 'bad' | 'none'
 }
 
 /**
- * Whether to ask now, from the sends pressed one by one: those that arrived since the last one that went badly and since
- * `since` (the last permission's end), each at least `watchDays` old; enough of them, over enough days.
+ * Whether to ask now, from the sends pressed one by one: those the site took since the last one that went badly and since
+ * `since` (the last permission's end, or the last send said to be wrong), each at least `watchDays` old; enough of them, over enough days.
  */
 export function browserFamiliarCount(samples: readonly BrowserFamiliarSample[], since: string | null, now: string, ask: BrowserFamiliarAsk = BROWSER_FAMILIAR_ASK): { count: number; ready: boolean } {
   const nowMs = Date.parse(now)
   const from = Math.max(since === null ? -Infinity : Date.parse(since), ...samples.filter(s => s.went === 'bad').map(s => Date.parse(s.at)))
-  const at = samples.filter(s => s.went === 'arrived').map(s => Date.parse(s.at)).filter(t => t > from && nowMs - t >= ask.watchDays * DAY_MS)
+  const at = samples.filter(s => s.went === 'taken').map(s => Date.parse(s.at)).filter(t => t > from && nowMs - t >= ask.watchDays * DAY_MS)
   const ready = at.length >= ask.sends && Math.max(...at) - Math.min(...at) >= ask.spanDays * DAY_MS
   return { count: at.length, ready }
 }

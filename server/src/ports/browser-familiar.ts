@@ -16,7 +16,7 @@ export interface FreeSendMarkRow {
 /** Whose sends, of which shape: what a permission and a count are about. */
 export interface SendShapeKey { userId: string; deviceId: string; approvalSeq: number; frameIdx: number; sameMark: string }
 
-export type FreeSendEnd = 'declined' | 'person' | 'wrong' | 'refused' | 'unknown'
+export type FreeSendEnd = 'declined' | 'person' | 'unused' | 'wrong' | 'differs' | 'refused' | 'unknown'
 export interface FreeSendPermissionRow extends SendShapeKey {
   id: string
   markedAt: string
@@ -49,8 +49,16 @@ export interface BrowserFamiliarRepository {
   /** The person's permissions in force under marks in force, whichever the PC. */
   livePermissionsOf(userId: string): FreeSendPermissionRow[]
   insertPermission(row: Omit<FreeSendPermissionRow, 'endedAt' | 'endReason'>, declined: boolean): void
-  /** False when it is over already. `wrong` names the send it is about. */
-  endPermission(id: string, at: string, end: { reason: 'person' } | { reason: 'wrong'; runId: string; seq: number }): boolean
+  /** False when it is over already. The other reasons are the tables' own triggers'. */
+  endPermission(id: string, at: string, reason: 'person' | 'unused'): boolean
+  /** Said once per send, by whose it is; ends the permission of its shape. A second word changes nothing. */
+  insertWrong(row: { runId: string; seq: number; said: 'differs' | 'wrong'; saidBy: string; saidAt: string }): void
+  /** When a send of that shape was last said to be wrong, or null. */
+  lastWrong(key: SendShapeKey): string | null
+  /** When a send of that shape last left without a press, or null. */
+  lastFree(key: SendShapeKey): string | null
+  /** How many of the person's sends left without a press after `since`. */
+  freeSince(userId: string, since: string): number
   shape(runId: string, seq: number): SendShapeRow | null
   /** Only in the permit's transaction, beside its write (the trigger). */
   insertShape(row: SendShapeRow): void
@@ -58,6 +66,6 @@ export interface BrowserFamiliarRepository {
   pressedSends(key: SendShapeKey): Array<{ at: string; state: 'permitted' | 'done' | 'verified' | 'not_sent' | 'unknown' | 'refused' }>
   /** Did an earlier send of theirs from this PC, wholly the same, leave (or may it have)? */
   sentWhole(userId: string, deviceId: string, wholeMark: string): boolean
-  /** Did a send leave without a press for this request already? */
-  requestUsed(userId: string, askId: string): boolean
+  /** Did a send leave without a press for this request, or in this run, already? */
+  requestUsed(userId: string, askId: string, runId: string): boolean
 }

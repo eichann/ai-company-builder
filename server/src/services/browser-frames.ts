@@ -400,7 +400,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     approvalMode: (member, skill, hash, approval) => deps.skills.approvalMode(member, skill, hash, approval),
   })
   // Sends that may leave without the person's press (services/browser-familiar.ts): it answers this service's permit.
-  const familiar = createBrowserFamiliarService({ companyData: deps.companyData, transactions, clock, ids, skills: deps.skills })
+  const familiar = createBrowserFamiliarService({ companyData: deps.companyData, transactions, clock, ids, skills: deps.skills, devices: deps.devices })
 
   /** Permit + 5 s + 30 s on both clocks, from this write's permit (a restart counts from the start). */
   function pastWindow(w: FrameWriteRow, now: number): boolean {

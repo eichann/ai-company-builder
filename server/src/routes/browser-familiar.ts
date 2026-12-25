@@ -4,15 +4,17 @@
  *
  * Mounted at /api/companies/:companyId:
  *   GET  /browser-send-free-marks?skill=                 owners / admins: the marks on the Skill's approval in force
- *   POST /browser-send-free-marks                        { skill, approval, frame, changing, undoWords, inHouse: true }
+ *   POST /browser-send-free-marks                        { skill, approval, frame, changing, undoWords, inHouse: true,
+ *                                                        noMoney: true }
  *   POST /browser-send-free-marks/end                    { approval, frame }
  *   GET  /browser-send-free-permissions                  the member's own, in force
  *   GET  /browser-send-free-permissions/ask?run=&write=  after a send of their own: whether to ask
- *   POST /browser-send-free-permissions                  { run, write, answer: free | press }
- *   POST /browser-send-free-permissions/wrong            { run, write }: 「間違っていた」
+ *   POST /browser-send-free-permissions                  { run, write, answer: free | press } (free: this PC's key)
  *   POST /browser-send-free-permissions/end              { id }
+ *   POST /browser-send-wrongs                            { run, write, said: differs | wrong }: once per send, pressed or not
  */
 import { Hono } from 'hono'
+import { BROWSER_DEVICE_HEADER } from '../../shared/core/browser-device'
 import { services } from '../composition'
 import { refusal } from './respond'
 import { companyMember, serviceBody } from './guards'
@@ -41,10 +43,10 @@ browserFamiliarRoute.get('/browser-send-free-permissions/ask', companyMember, (c
   return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })
 browserFamiliarRoute.post('/browser-send-free-permissions', companyMember, serviceBody, (c) => {
-  const r = browserFamiliar.answer(c.var.member, c.var.body)
+  const r = browserFamiliar.answer(c.var.member, c.var.body, c.req.header(BROWSER_DEVICE_HEADER))
   return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })
-browserFamiliarRoute.post('/browser-send-free-permissions/wrong', companyMember, serviceBody, (c) => {
+browserFamiliarRoute.post('/browser-send-wrongs', companyMember, serviceBody, (c) => {
   const r = browserFamiliar.wrong(c.var.member, c.var.body)
   return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })

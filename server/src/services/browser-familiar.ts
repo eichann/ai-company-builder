@@ -3,22 +3,25 @@
  * 慣れた仕事は、押さずに任せる, for a browser send (shared/core/browser-familiar.ts is the one rule; tables:
  * db/schema/browser-familiar.ts). An owner or admin marks one send of an approved Skill; the person who pressed that same
  * send often enough lets the next ones leave; one that is refused, not known to have arrived, or said to be wrong takes it
- * back. This service keeps the three and answers one question, `press`, to the frames' permit: it opens no other guard.
+ * back. The site's answer is all this server knows: that a send went in as meant is the person's to say (`wrong`). This service keeps the three and answers one question, `press`, to the frames' permit: it opens no other guard.
  *
  * - **Marks and answers are people's**: none of it is reachable with the AI's pass (not in `AI_ROUTES`), and a yes is
- *   taken only when this server's own rows say it is time to ask.
+ *   taken only when this server's own rows say it is time to ask, from the very PC that sent (its key, as for a press).
+ * - `press` sees neither a site taken off, the AI stop nor an approval taken back: it stands in the permit's place of the
+ *   press and nowhere else, behind the guards that do.
  * - **Pressed one by one** is what counts: a send whose press covered several is never given to `record`.
  */
 import {
-  BROWSER_FAMILIAR_DECLINE_DAYS, browserFamiliarCount, browserFamiliarMarkRefusal, browserFamiliarPress,
+  BROWSER_FAMILIAR_DECLINE_DAYS, BROWSER_FAMILIAR_UNUSED_DAYS, browserFamiliarCount, browserFamiliarMarkRefusal, browserFamiliarPress,
   type BrowserFamiliarPress, type BrowserFamiliarSample, type BrowserFamiliarTold,
 } from '../../shared/core/browser-familiar'
 import type { BrowserFreeSendAsk, BrowserFreeSendMark, BrowserFreeSendPermission } from '../../shared/types/browser-familiar'
-import type { FreeSendMarkRow, SendShapeKey, SendShapeRow } from '../ports/browser-familiar'
+import type { FreeSendMarkRow, FreeSendPermissionRow, SendShapeKey, SendShapeRow } from '../ports/browser-familiar'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { Transactions } from '../ports/transactions'
 import { hasFullAccess, type Member } from './access'
+import type { BrowserDeviceGate } from './browser-devices'
 import type { BrowserSkillService } from './browser-skills'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 
@@ -27,8 +30,9 @@ const W = {
   notFound: '見つかりません',
   bad: '送られた内容を読めませんでした',
   changed: '手順の承認が新しくなっています。開き直して、もう一度確かめてください',
-  notMarkable: 'この送信は、毎回本人が押して送ります（お金・添付・欄を決めていない送信は対象になりません）',
+  notMarkable: 'この送信は、毎回本人が押して送ります（お金・添付・消す操作・欄を決めていない送信は対象になりません）',
   already: 'この送信は、もう決めてあります。変える時は、いまの決めを外してください',
+  otherPc: '送った PC の ACB で答えてください',
   notYet: 'まだ決められません。同じ形の送信がもう少し続いてから、お聞きします',
 } as const
 
@@ -46,10 +50,11 @@ export interface BrowserFamiliarDeps {
   clock: Clock
   ids: IdGenerator
   skills: Pick<BrowserSkillService, 'approvedFrames' | 'stillApproved'>
+  devices: Pick<BrowserDeviceGate, 'check'>
 }
 
 /** A send about to be permitted, as the permit knows it (`sent`: the names of the fields it carries). */
-export interface FamiliarSend { key: SendShapeKey; wholeMark: string; askId: string; sent: readonly string[]; told: BrowserFamiliarTold }
+export interface FamiliarSend { runId: string; key: SendShapeKey; wholeMark: string; askId: string; sent: readonly string[]; told: BrowserFamiliarTold }
 
 export function createBrowserFamiliarService(deps: BrowserFamiliarDeps) {
   const repo = (companyId: string) => deps.companyData.forCompany(companyId).browserFamiliar
@@ -65,18 +70,26 @@ export function createBrowserFamiliarService(deps: BrowserFamiliarDeps) {
     return s && s.userId === member.userId ? s : null
   }
 
+  /** A permission not used for long: it lets nothing leave until the person was asked again. */
+  function isUnused(companyId: string, p: FreeSendPermissionRow): boolean {
+    const last = repo(companyId).lastFree(p)
+    return deps.clock.nowMs() - Math.max(Date.parse(p.grantedAt), last === null ? 0 : Date.parse(last)) >= BROWSER_FAMILIAR_UNUSED_DAYS * DAY_MS
+  }
+
   /** Whether to ask about sends of this shape now: marked, not allowed yet, not declined lately, and enough of them. */
   function askOf(companyId: string, key: SendShapeKey): BrowserFreeSendAsk {
     const r = repo(companyId)
-    if (!r.mark(key.approvalSeq, key.frameIdx) || r.permission(key)) return { ask: false, count: 0 }
+    if (!r.mark(key.approvalSeq, key.frameIdx)) return { ask: false, count: 0, again: false }
+    const live = r.permission(key)
+    if (live) return { ask: isUnused(companyId, live), count: 0, again: true }
     const past = r.permissionsOf(key)
     const samples = r.pressedSends(key).map((s): BrowserFamiliarSample => ({
-      at: s.at, went: s.state === 'done' || s.state === 'verified' ? 'arrived' : s.state === 'refused' || s.state === 'unknown' ? 'bad' : 'none',
+      at: s.at, went: s.state === 'done' || s.state === 'verified' ? 'taken' : s.state === 'refused' || s.state === 'unknown' ? 'bad' : 'none',
     }))
-    const over = past.filter(p => p.endedAt !== null && p.endReason !== 'declined').map(p => p.endedAt as string).sort()
+    const over = [r.lastWrong(key), ...past.filter(p => p.endReason !== 'declined').map(p => p.endedAt)].filter((at): at is string => at !== null).sort()
     const { count, ready } = browserFamiliarCount(samples, over[over.length - 1] ?? null, iso())
     const declined = past.some(p => p.endReason === 'declined' && deps.clock.nowMs() - Date.parse(p.grantedAt) < BROWSER_FAMILIAR_DECLINE_DAYS * DAY_MS)
-    return { ask: ready && !declined, count }
+    return { ask: ready && !declined, count, again: false }
   }
 
   return {
@@ -92,9 +105,9 @@ export function createBrowserFamiliarService(deps: BrowserFamiliarDeps) {
     /** POST /browser-send-free-marks — on exactly the approval the admin saw, for a send the rule lets be marked. */
     async mark(member: Member, body: unknown): Promise<Outcome<BrowserFreeSendMark>> {
       if (!hasFullAccess(member.role)) return refuse('forbidden', W.forbidden, { code: 'BROWSER_FREE_SEND_FORBIDDEN' })
-      if (!isMap(body) || !onlyKeys(body, ['skill', 'approval', 'frame', 'changing', 'undoWords', 'inHouse'])) return bad()
+      if (!isMap(body) || !onlyKeys(body, ['skill', 'approval', 'frame', 'changing', 'undoWords', 'inHouse', 'noMoney'])) return bad()
       const { skill, approval, frame, changing, undoWords } = body
-      if (typeof skill !== 'string' || !isPlace(approval) || !isPlace(frame) || !isLine(undoWords, 200) || body.inHouse !== true) return bad()
+      if (typeof skill !== 'string' || !isPlace(approval) || !isPlace(frame) || !isLine(undoWords, 200) || body.inHouse !== true || body.noMoney !== true) return bad()
       if (!Array.isArray(changing) || !changing.every((f): f is string => typeof f === 'string')) return bad()
       const a = await deps.skills.approvedFrames(member, skill)
       if (!a.ok) return a
@@ -133,17 +146,25 @@ export function createBrowserFamiliarService(deps: BrowserFamiliarDeps) {
     },
 
     /** POST /browser-send-free-permissions — the person's ［はい］ or ［今のままにする］, only while it is time to ask. */
-    answer(member: Member, body: unknown): Outcome<{ free: boolean }> {
+    answer(member: Member, body: unknown, deviceKey?: string): Outcome<{ free: boolean }> {
       if (!isMap(body) || !onlyKeys(body, ['run', 'write', 'answer']) || (body.answer !== 'free' && body.answer !== 'press')) return bad()
       const free = body.answer === 'free'
       return deps.transactions.run((): Outcome<{ free: boolean }> => {
         const s = ownSend(member, body.run, body.write)
         if (!s) return missing()
         const r = repo(member.companyId)
+        // A yes weighs as much as the presses it stands for: this PC's key, and the PC that sent.
+        if (free) {
+          const pc = deps.devices.check(member, deviceKey, null)
+          if (!pc.ok) return pc
+          if (pc.value.deviceId !== s.deviceId) return refuse('conflict', W.otherPc, { code: 'BROWSER_DEVICE_ELSEWHERE' })
+        }
+        const live = r.permission(s)
         // Pressed twice: the same answer.
-        if (free && r.permission(s)) return ok({ free })
+        if (free && live && !isUnused(member.companyId, live)) return ok({ free })
         const mark = r.mark(s.approvalSeq, s.frameIdx)
         if (!mark || !askOf(member.companyId, s).ask) return refuse('conflict', W.notYet, { code: 'BROWSER_FREE_SEND_NOT_YET' })
+        if (live) r.endPermission(live.id, iso(), 'unused')
         r.insertPermission({
           id: deps.ids.newId(), userId: s.userId, deviceId: s.deviceId, approvalSeq: s.approvalSeq, frameIdx: s.frameIdx, sameMark: s.sameMark, markedAt: mark.markedAt, grantedAt: iso(),
         }, !free)
@@ -157,21 +178,20 @@ export function createBrowserFamiliarService(deps: BrowserFamiliarDeps) {
       const id = body.id
       const p = repo(member.companyId).permissionById(id)
       if (!p || p.userId !== member.userId) return missing()
-      repo(member.companyId).endPermission(id, iso(), { reason: 'person' })
+      repo(member.companyId).endPermission(id, iso(), 'person')
       return ok({ ended: true })
     },
 
-    /** POST /browser-send-free-permissions/wrong { run, write } — 「間違っていた」 about a send that left without a press. */
-    wrong(member: Member, body: unknown): Outcome<{ ended: true }> {
-      if (!isMap(body) || !onlyKeys(body, ['run', 'write'])) return bad()
+    /**
+     * POST /browser-send-wrongs { run, write, said } — 「間違っていた」, or that it went in as something else: about any send of
+     * theirs whose shape was kept, pressed or not. From any PC: it only takes back.
+     */
+    wrong(member: Member, body: unknown): Outcome<{ said: true }> {
+      if (!isMap(body) || !onlyKeys(body, ['run', 'write', 'said']) || (body.said !== 'differs' && body.said !== 'wrong')) return bad()
       const s = ownSend(member, body.run, body.write)
-      if (!s || s.permissionId === null) return missing()
-      return deps.transactions.run((): Outcome<{ ended: true }> => {
-        const r = repo(member.companyId)
-        // The one it left under, and one given again since for the same shape.
-        for (const p of new Set([s.permissionId as string, r.permission(s)?.id])) if (p) r.endPermission(p, iso(), { reason: 'wrong', runId: s.runId, seq: s.seq })
-        return ok({ ended: true })
-      })
+      if (!s) return missing()
+      repo(member.companyId).insertWrong({ runId: s.runId, seq: s.seq, said: body.said, saidBy: member.userId, saidAt: iso() })
+      return ok({ said: true })
     },
 
     /**
@@ -183,8 +203,9 @@ export function createBrowserFamiliarService(deps: BrowserFamiliarDeps) {
       const mark = r.mark(send.key.approvalSeq, send.key.frameIdx)
       const permission = r.permission(send.key)
       const why = browserFamiliarPress({
-        mark, permitted: permission !== null, sent: send.sent, told: send.told,
-        sentBefore: r.sentWhole(send.key.userId, send.key.deviceId, send.wholeMark), requestUsed: r.requestUsed(send.key.userId, send.askId),
+        mark, permitted: permission !== null, unused: permission !== null && isUnused(companyId, permission), sent: send.sent, told: send.told,
+        sentBefore: r.sentWhole(send.key.userId, send.key.deviceId, send.wholeMark), requestUsed: r.requestUsed(send.key.userId, send.askId, send.runId),
+        today: r.freeSince(send.key.userId, new Date(deps.clock.nowMs() - DAY_MS).toISOString()),
       })
       if (why) return { press: why }
       return permission ? { free: permission.id } : { press: 'no-permission' }

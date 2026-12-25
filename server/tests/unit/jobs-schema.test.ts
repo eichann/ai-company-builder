@@ -137,6 +137,7 @@ const LATER_TABLES = [
   'browser_send_free_marks',
   'browser_send_free_permissions',
   'browser_send_shapes',
+  'browser_send_wrongs',
   // private-folders.md "Access removed: holding tickets": who stopped reading which private folder.
   'holding_tickets',
   // private-folders.md "Holding: the member's upload": what members handed over with their tickets.

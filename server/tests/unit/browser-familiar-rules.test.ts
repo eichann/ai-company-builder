@@ -14,11 +14,22 @@ describe('which send the company may mark', () => {
   it.each([[LOAN, ['from', 'until']], [ROOM, ['slot', 'people']], [ROOM, []]] as const)('a send whose every field is declared', (w, changing) => {
     expect(browserFamiliarMarkRefusal(w, changing)).toBeNull()
   })
+  it('a word that only holds the letters of money is not money', () => {
+    expect(browserFamiliarMarkRefusal({ ...ROOM, body: ['slot', 'people', 'coffee', 'feedback', 'payload'] }, [])).toBeNull()
+  })
   it.each([
     ['not-pressed', { confirm: undefined }, []],
     ['shows-all', { showAll: true, body: undefined }, []],
     ['money', { money: ['people'] }, []],
     ['files', { files: { paper: '書類' } }, []],
+    ['money', { show: { people: '合計金額' } }, []],
+    ['money', { bind: { slot: '利用料金（税込）' } }, []],
+    ['money', { body: ['slot', 'people', 'unitPrice'] }, []],
+    ['money', { body: ['slot', 'people', 'late_fee'] }, []],
+    ['money', { show: { people: 'Ａｍｏｕｎｔ' } }, []],
+    ['money', { fields: { yen: '0' } }, []],
+    ['deletes', { method: 'DELETE' }, []],
+    ['deletes', { method: 'POST', fields: { _method: 'delete' } }, []],
     ['fields-unknown', { body: undefined }, []],
     ['not-a-field', {}, ['other']],
     ['not-a-field', {}, ['slot', 'slot']],
@@ -55,7 +66,7 @@ describe('the same send as before', () => {
 
 describe('may it leave without the press', () => {
   const MAY: BrowserFamiliarInput = {
-    mark: { changing: ['from', 'until'] }, permitted: true, sent: ['kind', 'model', 'from', 'until'], sentBefore: false, requestUsed: false,
+    mark: { changing: ['from', 'until'] }, permitted: true, unused: false, today: 9, sent: ['kind', 'model', 'from', 'until'], sentBefore: false, requestUsed: false,
     told: { given: ['from', 'until'], askedAgoMs: 60_000, touchedAgoMs: 1000, byItself: false },
   }
   it('yes, when everything holds; a field it does not carry needs no value', () => {
@@ -66,6 +77,8 @@ describe('may it leave without the press', () => {
   it.each([
     ['no-mark', { mark: null }],
     ['no-permission', { permitted: false }],
+    ['unused', { unused: true }],
+    ['day-full', { today: 10 }],
     ['by-itself', told({ byItself: true })],
     ['request-used', { requestUsed: true }],
     ['request-old', told({ askedAgoMs: 10 * 60_000 + 1 })],
@@ -81,9 +94,9 @@ describe('may it leave without the press', () => {
 
 describe('when to ask', () => {
   const day = (n: number) => new Date(Date.UTC(2027, 0, 1 + n)).toISOString()
-  const sends = (days: number[], went: BrowserFamiliarSample['went'] = 'arrived') => days.map(d => ({ at: day(d), went }))
+  const sends = (days: number[], went: BrowserFamiliarSample['went'] = 'taken') => days.map(d => ({ at: day(d), went }))
   const EIGHT = sends([0, 2, 4, 6, 8, 10, 12, 14])
-  it('eight that arrived, over fourteen days, the last a week ago', () => {
+  it('eight the site took, over fourteen days, the last a week ago', () => {
     expect(BROWSER_FAMILIAR_ASK).toEqual({ sends: 8, spanDays: 14, watchDays: 7 })
     expect(browserFamiliarCount(EIGHT, null, day(21))).toEqual({ count: 8, ready: true })
   })

@@ -9,6 +9,7 @@ import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { createBrowserFamiliarService, type FamiliarSend } from '../../src/services/browser-familiar'
 import type { BrowserSkillApproved } from '../../src/services/browser-skills'
 import type { Member } from '../../src/services/access'
+import { BROWSER_FAMILIAR_PER_DAY } from '../../../shared/core/browser-familiar'
 import { ok, refuse } from '../../src/services/outcome'
 import type { BrowserSkillWrite } from '../../../shared/core/browser-skill'
 
@@ -50,16 +51,17 @@ function service() {
       },
       stillApproved: (_m, _p, _h, approval) => inForce.has(approval),
     },
+    devices: { check: (_m, key) => (key === undefined ? refuse('forbidden', 'x', { code: 'BROWSER_DEVICE_REQUIRED' }) : ok({ deviceId: key })) } as Parameters<typeof createBrowserFamiliarService>[0]['devices'],
   })
 }
 
 const keyOf = (s: Subject, over: Partial<FamiliarSend['key']> = {}) => ({ userId: ogawa.userId, deviceId: 'pc-1', approvalSeq: s.approval, frameIdx: s.frame, sameMark: H('a'), ...over })
 const sendOf = (s: Subject, whole: string, askId = `ask-${whole}-0000`): FamiliarSend => ({
-  key: keyOf(s), wholeMark: H(whole), askId, sent: ['model', ...s.changing], told: { given: s.changing, askedAgoMs: 1000, touchedAgoMs: 1000, byItself: false },
+  runId: 'run-next', key: keyOf(s), wholeMark: H(whole), askId, sent: ['model', ...s.changing], told: { given: s.changing, askedAgoMs: 1000, touchedAgoMs: 1000, byItself: false },
 })
 
 /** One write as the frames' permit leaves it, with its shape kept by `record`; then what became of it. */
-function send(s: Subject, how: Parameters<ReturnType<typeof service>['record']>[3], over: { whole?: string; ends?: string; key?: Partial<FamiliarSend['key']> } = {}): string {
+function send(s: Subject, how: Parameters<ReturnType<typeof service>['record']>[3], over: { request?: string; whole?: string; ends?: string; key?: Partial<FamiliarSend['key']> } = {}): string {
   const run = `run-${++runs}`
   const key = keyOf(s, over.key)
   conn.prepare(`INSERT INTO browser_frame_runs (company_id, id, user_id, host, device_id, source, skill, declaration_hash, files, approval_seq, plan_hash, state, approval, approved_at, created_at, expires_at)
@@ -72,6 +74,7 @@ function send(s: Subject, how: Parameters<ReturnType<typeof service>['record']>[
     conn.prepare("UPDATE browser_frame_presses SET state = 'pressed', pressed_by = ?, pressed_at = ? WHERE run_id = ?").run(ogawa.userId, iso(), run)
     conn.prepare("UPDATE browser_frame_presses SET state = 'used', used_write = 1 WHERE run_id = ?").run(run)
   }
+  if (over.request) conn.prepare('INSERT INTO browser_request_writes (company_id, run_id, seq, request_id, page) VALUES (?, ?, 1, ?, 1)').run(CO, run, over.request)
   try { service().record(CO, { runId: run, seq: 1 }, { key, wholeMark: H(over.whole ?? '0') }, how) }
   finally {
     conn.prepare('UPDATE browser_frame_writes SET state = ?, settled_at = ? WHERE run_id = ?').run(over.ends ?? 'done', iso(), run)
@@ -80,7 +83,7 @@ function send(s: Subject, how: Parameters<ReturnType<typeof service>['record']>[
   return run
 }
 
-const markBody = (s: Subject) => ({ skill: s.skill, approval: s.approval, frame: s.frame, changing: [...s.changing], undoWords: '予定の一覧から取り消し', inHouse: true })
+const markBody = (s: Subject) => ({ skill: s.skill, approval: s.approval, frame: s.frame, changing: [...s.changing], undoWords: '予定の一覧から取り消し', inHouse: true, noMoney: true })
 const mark = (s: Subject) => service().mark(admin, markBody(s))
 /** Eight pressed one by one, every other day, then a week. The last one's run. */
 function pressEight(s: Subject): string {
@@ -92,7 +95,7 @@ function pressEight(s: Subject): string {
 async function allowed(s: Subject): Promise<string> {
   expect((await mark(s)).ok).toBe(true)
   const run = pressEight(s)
-  expect(service().answer(ogawa, { run, write: 1, answer: 'free' })).toEqual({ ok: true, value: { free: true } })
+  expect(service().answer(ogawa, { run, write: 1, answer: 'free' }, 'pc-1')).toEqual({ ok: true, value: { free: true } })
   return run
 }
 const pressOf = (s: Subject, over: Partial<FamiliarSend> = {}) => service().press(CO, { ...sendOf(s, 'e'), ...over })
@@ -124,19 +127,19 @@ describe.each(Object.entries(SUBJECTS))('%s', (_name, s) => {
     }
   })
 
-  it('refused, not known to have arrived, or said to be wrong: pressed again, for good, and counted from nothing', async () => {
-    for (const how of ['refused', 'unknown', 'wrong'] as const) {
+  it('refused, not known to have arrived, or said to be wrong or to differ: pressed again, for good, and counted from nothing', async () => {
+    for (const how of ['refused', 'unknown', 'wrong', 'differs'] as const) {
       if (how === 'refused') await allowed(s)
-      else expect(service().answer(ogawa, { run: pressEight(s), write: 1, answer: 'free' }).ok, how).toBe(true)
-      const run = send(s, { free: live()[0].id, askId: `ask-${how}-0000` }, { whole: 'e', ends: how === 'wrong' ? 'done' : how })
-      if (how === 'wrong') expect(service().wrong(ogawa, { run, write: 1 }).ok).toBe(true)
+      else expect(service().answer(ogawa, { run: pressEight(s), write: 1, answer: 'free' }, 'pc-1').ok, how).toBe(true)
+      const run = send(s, { free: live()[0].id, askId: `ask-${how}-0000` }, { whole: 'e', ends: how === 'wrong' || how === 'differs' ? 'done' : how })
+      if (how === 'wrong' || how === 'differs') expect(service().wrong(ogawa, { run, write: 1, said: how }).ok).toBe(true)
       expect(live(), how).toEqual([])
       expect(pressOf(s, { wholeMark: H('f') }), how).toEqual({ press: 'no-permission' })
       if (how === 'unknown') {
         conn.prepare("UPDATE browser_frame_writes SET state = 'done' WHERE run_id = ?").run(run)
         expect(live()).toEqual([])
       }
-      expect(service().ask(ogawa, run, 1)).toEqual({ ok: true, value: { ask: false, count: 0 } })
+      expect(service().ask(ogawa, run, 1)).toEqual({ ok: true, value: { ask: false, count: 0, again: false } })
       now += DAY
     }
   })
@@ -145,6 +148,52 @@ describe.each(Object.entries(SUBJECTS))('%s', (_name, s) => {
     await allowed(s)
     send(s, 'pressed', { whole: 'f', ends: 'refused' })
     expect(live()).toEqual([])
+  })
+
+  it('one the person pressed and says was wrong ends it too, once, and only their own', async () => {
+    const pressed = await allowed(s)
+    expect(service().wrong(other, { run: pressed, write: 1, said: 'wrong' }).ok).toBe(false)
+    expect(live()).toHaveLength(1)
+    expect(service().wrong(ogawa, { run: pressed, write: 1, said: 'wrong' }).ok).toBe(true)
+    expect(live()).toEqual([])
+    now += 60 * DAY
+    expect(service().ask(ogawa, pressed, 1)).toMatchObject({ value: { ask: false, count: 0 } })
+    expect(service().wrong(ogawa, { run: pressed, write: 1, said: 'differs' }).ok).toBe(true)
+    expect(conn.prepare('SELECT said FROM browser_send_wrongs').all()).toEqual([{ said: 'wrong' }])
+  })
+
+  it('said to be wrong before any yes: the eight no longer count', async () => {
+    await mark(s)
+    const run = pressEight(s)
+    expect(service().wrong(ogawa, { run, write: 1, said: 'wrong' }).ok).toBe(true)
+    expect(service().answer(ogawa, { run, write: 1, answer: 'free' }, 'pc-1')).toMatchObject({ ok: false, body: { code: 'BROWSER_FREE_SEND_NOT_YET' } })
+  })
+
+  it('not used for ninety days: pressed, asked whether it still stands, and in force again only with a yes', async () => {
+    await allowed(s)
+    now += 80 * DAY
+    send(s, { free: live()[0].id, askId: 'ask-one-0000' }, { whole: 'c' })
+    now += 89 * DAY
+    expect(pressOf(s)).toHaveProperty('free')
+    now += DAY
+    expect(pressOf(s)).toEqual({ press: 'unused' })
+    const run = send(s, 'pressed', { whole: 'd' })
+    expect(service().ask(ogawa, run, 1)).toMatchObject({ value: { ask: true, again: true } })
+    expect(service().answer(ogawa, { run, write: 1, answer: 'free' }, 'pc-1').ok).toBe(true)
+    expect(pressOf(s)).toHaveProperty('free')
+    expect(live()).toHaveLength(1)
+  })
+
+  it('no more than the day allows leave without a press; a day later they may again', async () => {
+    await allowed(s)
+    const free = live()[0].id
+    for (let i = 0; i < BROWSER_FAMILIAR_PER_DAY; i++) {
+      expect(pressOf(s), String(i)).toHaveProperty('free')
+      send(s, { free, askId: `ask-many-${i}` }, { whole: 'c' })
+    }
+    expect(pressOf(s)).toEqual({ press: 'day-full' })
+    now += DAY
+    expect(pressOf(s)).toHaveProperty('free')
   })
 
   it('the mark taken off: everyone presses, and what was let is not in force under a new one', async () => {
@@ -162,7 +211,7 @@ describe('the mark', () => {
   it('is an owner\'s or admin\'s, on the approval they saw, once, with their word that it stays in the company', async () => {
     expect(await service().mark(ogawa, markBody(s))).toMatchObject({ ok: false, body: { code: 'BROWSER_FREE_SEND_FORBIDDEN' } })
     expect(service().endMark(ogawa, { approval: 2, frame: 2 })).toMatchObject({ ok: false, body: { code: 'BROWSER_FREE_SEND_FORBIDDEN' } })
-    for (const over of [{ inHouse: false }, { inHouse: undefined }, { undoWords: '' }, { undoWords: 'a\nb' }, { extra: 1 }]) {
+    for (const over of [{ inHouse: false }, { inHouse: undefined }, { noMoney: undefined }, { undoWords: '' }, { undoWords: 'a\nb' }, { extra: 1 }]) {
       expect(await service().mark(admin, { ...markBody(s), ...over }), JSON.stringify(over)).toMatchObject({ ok: false, body: { code: 'BROWSER_FREE_SEND_BAD_REQUEST' } })
     }
     expect(await service().mark(admin, { ...markBody(s), approval: 9 })).toMatchObject({ ok: false, body: { code: 'BROWSER_FREE_SEND_APPROVAL_CHANGED' } })
@@ -182,12 +231,20 @@ describe('the person\'s answer', () => {
   it('is taken only when it is time to ask, and only about their own send', async () => {
     await mark(s)
     const first = send(s, 'pressed')
-    expect(service().answer(ogawa, { run: first, write: 1, answer: 'free' })).toMatchObject({ ok: false, body: { code: 'BROWSER_FREE_SEND_NOT_YET' } })
+    expect(service().answer(ogawa, { run: first, write: 1, answer: 'free' }, 'pc-1')).toMatchObject({ ok: false, body: { code: 'BROWSER_FREE_SEND_NOT_YET' } })
     now += DAY
     const run = pressEight(s)
     expect(service().ask(other, run, 1).ok).toBe(false)
-    expect(service().answer(other, { run, write: 1, answer: 'free' }).ok).toBe(false)
+    expect(service().answer(other, { run, write: 1, answer: 'free' }, 'pc-1').ok).toBe(false)
     expect(service().ask(ogawa, run, 1)).toMatchObject({ value: { ask: true } })
+  })
+  it('a yes needs the key of the very PC that sent; a no does not', async () => {
+    await mark(s)
+    const run = pressEight(s)
+    expect(service().answer(ogawa, { run, write: 1, answer: 'free' })).toMatchObject({ ok: false, body: { code: 'BROWSER_DEVICE_REQUIRED' } })
+    expect(service().answer(ogawa, { run, write: 1, answer: 'free' }, 'pc-2')).toMatchObject({ ok: false, body: { code: 'BROWSER_DEVICE_ELSEWHERE' } })
+    expect(live()).toEqual([])
+    expect(service().answer(ogawa, { run, write: 1, answer: 'press' }).ok).toBe(true)
   })
   it('今のままにする: not asked for thirty days, then asked again with what was counted', async () => {
     await mark(s)
@@ -227,6 +284,29 @@ describe('the tables, whatever the code does', () => {
     const run = send(s, 'pressed')
     expect(() => service().record(CO, { runId: run, seq: 1 }, { key: keyOf(s), wholeMark: H('9') }, 'pressed')).toThrow(/beside its permitted write/)
   })
+  it('one run lets one leave without a press', async () => {
+    await allowed(s)
+    const free = live()[0].id
+    const run = send(s, { free, askId: 'ask-x-0000' }, { whole: 'c' })
+    expect(pressOf(s, { runId: run })).toEqual({ press: 'request-used' })
+    conn.prepare("INSERT INTO browser_frame_writes (company_id, run_id, seq, frame_idx, state, permitted_at) VALUES (?, ?, 2, ?, 'permitted', ?)").run(CO, run, s.frame, iso())
+    expect(() => service().record(CO, { runId: run, seq: 2 }, { key: keyOf(s), wholeMark: H('d') }, { free, askId: 'ask-y-0000' })).toThrow(/UNIQUE/)
+  })
+  it('a press that covered several is never kept as pressed one by one', async () => {
+    await mark(s)
+    const request = (id: string, batch: string, token: string) => {
+      conn.prepare(`INSERT INTO browser_requests (company_id, id, user_id, origin, capability, item, host, pages, version, payload_digest, parts, state, page_states, created_at)
+        VALUES (?, ?, ?, 'o', 'c', ?, 'desk.example.test', 1, 1, ?, ?, 'drafted', '["none"]', 'x')`).run(CO, id, ogawa.userId, id, H('1'), JSON.stringify([H('1')]))
+      conn.prepare('UPDATE browser_requests SET press_token_hash = ? WHERE id = ?').run(token, id)
+      conn.prepare("UPDATE browser_requests SET state = 'approved', pressed_version = 1, pressed_by = ?, pressed_at = 'x', pressed_mono_ms = 1, pressed_boot = 'b', press_batch = ? WHERE id = ?").run(ogawa.userId, batch, id)
+    }
+    request('alone', 'b-1', 't-1'); request('one', 'b-2', 't-2'); request('two', 'b-2', 't-2'); request('listed', 'b-3', 't-3')
+    conn.prepare("INSERT INTO browser_request_cards (company_id, token_hash, user_id, registered_mono_ms, registered_boot, created_at, list_approval_seq) VALUES (?, 't-3', ?, 1, 'b', 'x', 1)").run(CO, ogawa.userId)
+    const of = (id: string) => () => send(s, 'pressed', { request: id })
+    expect(of('two')).toThrow(/beside its permitted write/)
+    expect(of('listed')).toThrow(/beside its permitted write/)
+    expect(of('alone')).not.toThrow()
+  })
   it('nothing is rewritten: a mark and a permission are only ended, once; a shape never', async () => {
     await allowed(s)
     const sql = (text: string) => () => conn.prepare(text).run()
@@ -234,7 +314,9 @@ describe('the tables, whatever the code does', () => {
     expect(sql(`UPDATE browser_send_free_permissions SET same_mark = '${H('b')}'`)).toThrow(/only ended/)
     expect(sql(`UPDATE browser_send_shapes SET same_mark = '${H('b')}'`)).toThrow(/kept as recorded/)
     expect(sql('DELETE FROM browser_send_shapes')).toThrow(/kept as recorded/)
-    service().endPermission(ogawa, { id: live()[0].id })
+    expect(service().wrong(ogawa, { run: 'run-1', write: 1, said: 'wrong' }).ok).toBe(true)
+    expect(sql("UPDATE browser_send_wrongs SET said = 'differs'")).toThrow(/kept as said/)
+    expect(sql('DELETE FROM browser_send_wrongs')).toThrow(/kept as said/)
     service().endMark(admin, { approval: 1, frame: 1 })
     expect(sql('UPDATE browser_send_free_permissions SET ended_at = NULL, end_reason = NULL')).toThrow(/only ended/)
     expect(sql('UPDATE browser_send_free_marks SET ended_at = NULL, ended_by = NULL')).toThrow(/only ended/)
@@ -242,6 +324,6 @@ describe('the tables, whatever the code does', () => {
   it('goes with its company', async () => {
     await allowed(s)
     conn.prepare('DELETE FROM companies WHERE id = ?').run(CO)
-    for (const t of ['browser_send_free_marks', 'browser_send_free_permissions', 'browser_send_shapes']) expect(conn.prepare(`SELECT count(*) AS n FROM ${t}`).get(), t).toEqual({ n: 0 })
+    for (const t of ['browser_send_free_marks', 'browser_send_free_permissions', 'browser_send_shapes', 'browser_send_wrongs']) expect(conn.prepare(`SELECT count(*) AS n FROM ${t}`).get(), t).toEqual({ n: 0 })
   })
 })
