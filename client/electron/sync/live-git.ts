@@ -59,23 +59,22 @@ export async function gitRunningIn(repoPath: string, ask: AskComputer = askCompu
   if (process.platform === 'win32') return 'no'
   let root: string
   try { root = fs.realpathSync(repoPath).normalize('NFC') } catch { return 'unknown' }
-  /** The processes whose place was not told so far; null: none asked yet. Asked again, as one may just have ended. */
-  let untold: string[] | null = null
-  for (let round = 0; round < 3; round++) {
+  /** The processes told to work in another folder. The rest is listed and asked again: one may just have ended, or begun. */
+  const elsewhere = new Set<string>()
+  for (let round = 0; round < 5; round++) {
     const listed = await ask('ps', ['-x', '-o', 'pid=,stat=,comm='])
     // A computer without the command cannot be asked, and that must not stop sync for good.
     if (listed.code === 'ENOENT') return 'no'
     if (listed.code !== 0) return 'unknown'
-    const running = gitPids(listed.stdout)
-    const asked: string[] = untold === null ? running : running.filter(pid => untold!.includes(pid))
+    const asked = gitPids(listed.stdout).filter(pid => !elsewhere.has(pid))
     if (asked.length === 0) return 'no'
     const told = await ask('lsof', ['-a', '-d', 'cwd', '-p', asked.join(','), '-Fpn'])
     if (told.code === 'ENOENT') return 'no'
     const places = placesOf(told.stdout)
     if ([...places.values()].some(cwd => (cwd === root || cwd.startsWith(`${root}${path.sep}`)) && !inNestedRepo(cwd, root))) return 'yes'
     if (told.code === null) return 'unknown'
-    untold = asked.filter(pid => !places.has(pid))
-    if (untold.length === 0) return 'no'
+    for (const pid of places.keys()) elsewhere.add(pid)
+    if (asked.every(pid => elsewhere.has(pid))) return 'no'
   }
   return 'unknown'
 }
