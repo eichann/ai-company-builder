@@ -69,10 +69,12 @@ const occ: JobOccurrences = createJobOccurrences({
   companyData, transactions, clock, ids: randomIds, timeZoneOf: () => 'Asia/Tokyo', holidaysOf: () => [], roleOf, jobs: jobService, writer,
   log: () => {},
 })
+const stoppedReminders: string[] = []
 // As composition.ts binds it.
 const restorePause = createRestorePause({
   companyData, transactions, clock, ids: randomIds, memberships, agentStops,
   holdDue: co => occ.holdDue(co, null, 'COMPANY_STOPPED'),
+  stopReminders: co => { stoppedReminders.push(co) },
 })
 
 const owner = { companyId: CO, userId: 'u-owner', role: 'owner' }

@@ -10,6 +10,9 @@
  *   (`MailSender.send`, `ChatSender.reply`): the message is built from the approved text alone, and each file's bytes
  *   must be the approved version's (size, sha256, a PDF) — so a sender cannot be handed anything that was not approved.
  *   `openMailToSend` / `openChatReplyToSend` give the adapters the bytes back, only for a value made here.
+ * - `reminderToSend(companyData, companyId, claim)`: the one message no person looked at again. A person entrusted it whole
+ *   (services/mail/entrusted-reminders.ts); it is made only from that kept text, unchanged (its hash), for a claim that is
+ *   being sent right now.
  * - `stillApproved(fixed, approved)` is the check right before it leaves: the owner's newest version is still the
  *   approved one, with its text. Outbound mail refuses edits once its send row is written; this is the last stop for a
  *   road that forgot to (asked by the Google client after the token's refresh, `beforeSend`).
@@ -17,11 +20,13 @@
  * The three types may be made only in this file (`shared/guardrails/gates.mjs`): a cast into one elsewhere is an ESLint
  * error. A copy (`{ ...approved }`) or a forged value opens nothing — the content is kept here, not on the value.
  */
+import { reminderContentOf, renderReminder } from '../../shared/core/entrusted-reminders'
 import { chatStartTo, looksLikePdf, type MailAttachment, type MailReplyHeaders } from '../../shared/core/mail'
 import type { ApprovedContent, ChatReplyToSend, MailToSend } from '../ports/approved-content'
 import type { ChatThreadRef } from '../ports/chat'
+import type { CompanyDataSource } from '../ports/company-data'
 import type { FixedPayloadOwnerKind } from '../ports/fixed-payloads'
-import { sha256Hex } from '../lib/content-hash'
+import { hashCanonical, sha256Hex } from '../lib/content-hash'
 import { buildMailMessage, gmailRaw } from '../lib/mail-message'
 import { isFixedPayloadService, type FixedPayloadService } from './fixed-payloads'
 
@@ -30,7 +35,8 @@ export type { ApprovedContent, ChatReplyToSend, MailToSend }
 /** The approved text of each proof made here (and the company it was made for). */
 const approvedTexts = new WeakMap<ApprovedContent, string>()
 type OpenedMail = Readonly<{ companyId: string; raw: string; threadId: string | null; upload: boolean }>
-type OpenedReply = Readonly<{ companyId: string; text: string } & ({ ref: Readonly<ChatThreadRef>; person?: undefined } | { person: string; ref?: undefined })>
+/** `from`: the one member it may leave as, where what it was made from names them. */
+type OpenedReply = Readonly<{ companyId: string; text: string; from?: string } & ({ ref: Readonly<ChatThreadRef>; person?: undefined } | { person: string; ref?: undefined })>
 const mails = new WeakMap<MailToSend, OpenedMail>()
 const chatReplies = new WeakMap<ChatReplyToSend, OpenedReply>()
 
@@ -167,9 +173,25 @@ export function chatReplyToSend(approved: ApprovedContent): { ok: true; reply: C
   return { ok: true, reply, content }
 }
 
-/** For the chat adapter: the thread (or the first message's person) and the text — only for a value made here, into its own company; frozen. */
-export function openChatReplyToSend(reply: ChatReplyToSend, companyId: string): OpenedReply {
+/** The message of one claim of an entrusted reminder: its person's place and text exactly as entrusted; null when there is no such claim on its way, or what was entrusted is not whole. */
+export function reminderToSend(companyData: CompanyDataSource, companyId: string, claim: { reminderId: string; round: number; to: string }): ChatReplyToSend | null {
+  const repo = companyData.forCompany(companyId).entrustedReminders
+  const kept = repo.byId(claim.reminderId)
+  const send = repo.sends(claim.reminderId).find(x => x.round === claim.round && x.to === claim.to)
+  if (!kept || kept.content === null || kept.endedAt !== null || hashCanonical(kept.content) !== kept.hash || send?.state !== 'sending') return null
+  const content = reminderContentOf(kept.content)
+  const text = content && renderReminder(content, { step: send.step, member: send.to, nth: send.nth })
+  const person = content?.people.find(p => p.member === send.to)?.destination
+  if (!text || !person) return null
+  const message = Object.freeze({ version: 1 }) as ChatReplyToSend
+  chatReplies.set(message, Object.freeze({ companyId, from: kept.userId, person, text }))
+  return message
+}
+
+/** For the chat adapter: the thread (or the first message's person) and the text — only for a value made here, into its own company and as the member it is of (`userId`: who it would leave as); frozen. */
+export function openChatReplyToSend(reply: ChatReplyToSend, companyId: string, userId: string): OpenedReply {
   const opened = chatReplies.get(reply)
   if (!opened || opened.companyId !== companyId) throw new Error('approved-content: not a reply made from approved content of this company')
+  if (opened.from !== undefined && opened.from !== userId) throw new Error('approved-content: a reply of another member')
   return opened
 }
