@@ -41,6 +41,11 @@ export interface SendHoldDeps {
   stay: () => void
   /** The page asked for a connection kept open, and was refused. */
   socketRefused?: () => void
+  /**
+   * Ends once every press the page has made so far was told (`acted`). A press and the send it makes come by different ways,
+   * and the send may be here first: without this it would be stopped as the page's own, or asked about by an earlier press.
+   */
+  heard?: () => Promise<void>
   now?: () => number
   /** Calls `fn` after `ms`; answers how to cancel it. */
   after?: (ms: number, fn: () => void) => () => void
@@ -67,7 +72,7 @@ export interface SendHold {
 export function createSendHold(deps: SendHoldDeps): SendHold {
   const now = deps.now ?? Date.now
   const after = deps.after ?? ((ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t) })
-  const held = new Map<number, { send: HeldSend; answer: (goes: boolean) => void; cancel: () => void }>()
+  const held = new Map<number, { send: HeldSend; answer: (goes: boolean) => void; cancel: () => void; asked: boolean }>()
   let state: 'off' | 'proving' | 'on' | 'ended' = 'off'
   let sample: string | null = null
   let proved = false
@@ -96,10 +101,20 @@ export function createSendHold(deps: SendHoldDeps): SendHold {
       if (state !== 'on' || !request.fromWindow) { answer(false); return true }
       const id = next++
       const send: HeldSend = { id, method: request.method.toUpperCase(), url: request.url, resourceType: request.resourceType, ...(request.body ? { body: request.body } : {}) }
-      const ask = actedAt !== null && now() - actedAt <= SEND_HOLD_LIMITS.pressedMs && held.size < SEND_HOLD_LIMITS.waiting
-      held.set(id, { send, answer, cancel: ask ? after(SEND_HOLD_LIMITS.waitMs, () => { settle(id, false) }) : () => {} })
-      if (!ask) { settle(id, false); return true }
-      try { deps.waiting(send) } catch { settle(id, false) }
+      const at = now()
+      const h = { send, answer, cancel: () => {}, asked: false }
+      held.set(id, h)
+      const ask = () => {
+        // Stopped meanwhile: the window is gone.
+        if (!held.has(id)) return
+        const asked = [...held.values()].filter(x => x.asked).length
+        if (actedAt === null || at - actedAt > SEND_HOLD_LIMITS.pressedMs || asked >= SEND_HOLD_LIMITS.waiting) { settle(id, false); return }
+        h.asked = true
+        h.cancel = after(SEND_HOLD_LIMITS.waitMs, () => { settle(id, false) })
+        try { deps.waiting(send) } catch { settle(id, false) }
+      }
+      if (deps.heard) deps.heard().then(ask, ask)
+      else ask()
       return true
     },
     prove(url) { if (state === 'off') { state = 'proving'; sample = url } },
@@ -153,6 +168,8 @@ export interface HeldWindowSteps {
   /** The site's first page, opened afresh. */
   open: () => Promise<boolean>
   stay: () => void
+  /** Every press the page has made so far was told to the recording's observer; ends in any case, soon. */
+  heard: () => Promise<void>
   /** Asks the person about one send over the window: true = this one goes. The signal takes the question away. */
   ask: (about: HeldQuestion, signal: AbortSignal) => Promise<boolean>
   close: () => void
@@ -174,6 +191,7 @@ export function heldWindow(record: BrowserRecordSurface, w: HeldWindowSteps): { 
   let socketTold = false
   const hold = createSendHold({
     stay: w.stay,
+    heard: w.heard,
     // Told once: a page tries again and again.
     socketRefused() { if (!socketTold) { socketTold = true; observer?.socketRefused?.() } },
     waiting(send) {

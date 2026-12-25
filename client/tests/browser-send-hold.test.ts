@@ -165,6 +165,7 @@ function shown(over: Partial<HeldWindowSteps> & { recordStarts?: boolean } = {})
     connect: async () => { log.push('connect') },
     open: async () => { log.push('open'); return true },
     stay: () => {},
+    heard: () => new Promise(resolve => { setImmediate(resolve) }),
     ask: about => new Promise(resolve => { asked.push(about); answers.push(resolve) }),
     close: () => log.push('close'),
     ...over,
@@ -285,4 +286,18 @@ test('a connection kept open is refused and told once, and the showing goes on',
   assert.deepEqual([socket(), socket()], [[false], [false]])
   assert.equal(s.refused(), 1)
   assert.deepEqual([s.ends, s.log.includes('close')], [[], false])
+})
+
+test('a send that is here before its own press is told: asked about by that press, not the one before; with none on its way, stopped as the page\'s own', async () => {
+  const s = shown({ heard: () => new Promise(resolve => { setImmediate(resolve) }) })
+  await s.record.start(s.to)
+  const alone = s.sends(`${SITE}/draft`)
+  await tick(); await tick()
+  assert.deepEqual([alone, s.asked], [[false], []])
+  s.press('日程を見る')
+  s.sends()
+  s.press('申し込む')
+  await tick(); await tick()
+  await s.record.stop()
+  assert.deepEqual(s.asked, [{ pressed: '申し込む', to: '/requests', nth: 1 }])
 })

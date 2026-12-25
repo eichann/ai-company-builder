@@ -148,6 +148,8 @@ const RECORDING_START_MS = 20_000
 const EMPTY_PAGE = 'about:blank'
 /** A held window's one send made on purpose: how long it may take to fail. */
 const HELD_SAMPLE_MS = 5_000
+/** The page is asked whether a press is still on its way at most this long (one waiting for its own send answers nothing). */
+const HELD_HEARD_MS = 500
 /** A page that draws its login a moment after it loaded is still seen as one. */
 const HELD_LOGIN_LOOK_MS = 1_000
 const HELD_LOGIN_WORLD = 1_207
@@ -960,6 +962,8 @@ export function createBrowserWindowShell(options: {
     }
     /** The same, saying only whether it was done. */
     const command = async (method: string, params: Record<string, unknown>): Promise<boolean> => (await commandAnswer(method, params)) !== null
+    /** What the page reported before now has been heard: its answer comes by the same connection, after them. */
+    const heard = async (): Promise<void> => { try { await contents.debugger.sendCommand('Runtime.evaluate', { expression: '0' }) } catch { /* gone */ } }
     /** The page's first load (the one an `ai` gate waits for before attaching): true once it happened, false at `ms` or the signal. */
     const firstLoaded = (signal: AbortSignal, ms: number): Promise<boolean> => new Promise(resolve => {
       if (loaded) { resolve(true); return }
@@ -978,7 +982,7 @@ export function createBrowserWindowShell(options: {
       contents.once('destroyed', onAbort)
       firstLoad.push(() => done(true))
     })
-    return { setMode, record, command, commandAnswer, firstLoaded, windowClosed: () => endRecording('closed'), endForSignIn }
+    return { setMode, record, command, commandAnswer, heard, firstLoaded, windowClosed: () => endRecording('closed'), endForSignIn }
   }
 
   return {
@@ -1763,6 +1767,7 @@ export function createBrowserWindowShell(options: {
           connect: () => routeOnly(ses, spec.site, state),
           open: () => loadDocument(`https://${spec.site.host}/`, settled()),
           stay: () => contents.stop(),
+          heard: () => Promise.race([pageDebugger.heard(), new Promise<void>(resolve => setTimeout(resolve, HELD_HEARD_MS))]),
           ask: (about, signal) => options.askSend?.(win, about, signal) ?? Promise.resolve(false),
           // Not inside the page's own event that ended it.
           close: () => { setImmediate(() => { revoke(); if (!win.isDestroyed()) win.destroy() }) },
