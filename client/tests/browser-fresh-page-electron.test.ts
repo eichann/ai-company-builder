@@ -254,7 +254,7 @@ test('a page\'s own question comes up as a box while the window is the person\'s
   assert.deepEqual(result.pageBoxes.after, { answer: 'ok', box: ['戻りますか'] })
 })
 
-test('while the AI has the window, a connection kept open is refused to the page and to its background programs alike; the person has them before and after', { skip }, () => {
+test('while the AI has the window, a new WebSocket is refused to the page and to its shared worker; the person has them before and after', { skip }, () => {
   const { person, entered, ai, changed, again } = result.sockets
   const all = (who: string) => ['page', 'service', 'shared'].map(kind => `${who} ${kind}`)
   const opened = (who: string) => ({ open: all(who).map(n => `${n} by socket`), refused: [] })

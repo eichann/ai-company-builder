@@ -96,14 +96,14 @@ test('a refusal is logged by host only, never with its path or query', () => {
 
 
 test('every connection of the window not to the site\'s hosts goes to the refusing proxy', () => {
-  const find = new Function(`${browserProxyScript(site, 4321)}; return FindProxyForURL`)() as (url: string, host: string) => string
+  const find = new Function(`${browserProxyScript(site, 4321, [], true)}; return FindProxyForURL`)() as (url: string, host: string) => string
   assert.equal(find('https://manager.example.net/x', 'manager.example.net'), 'DIRECT')
   assert.equal(find('https://manager.example.net./x', 'MANAGER.example.net.'), 'DIRECT')
   assert.equal(find('https://cdn.example.net/a.js', 'cdn.example.net'), 'DIRECT')
   for (const host of ['evil.example.org', 'example.net', 'x.manager.example.net', 'manager.example.net.evil.org', '127.0.0.1', '']) {
     assert.equal(find(`https://${host}/`, host), 'PROXY 127.0.0.1:4321', host)
   }
-  assert.throws(() => browserProxyScript(site, 0))
+  assert.throws(() => browserProxyScript(site, 0, [], true))
 })
 
 test('a response never registers a reporting endpoint, and a page turns off DNS prefetching', () => {
