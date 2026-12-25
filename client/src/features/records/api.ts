@@ -3,6 +3,7 @@
 // the member may read.
 import type { ElectronPort } from '../../shared/ipc/electron-api'
 import type { RemovableLink } from '../../../shared/record-views'
+import type { ReminderCardAct } from '../../../shared/reminder-views'
 import type { ShareTarget } from '../../../shared/share-wider'
 import type { OpenLink } from '../../../shared/record-details'
 
@@ -82,3 +83,8 @@ export function participantPorts(ports: ParticipantPorts = window.electronAPI) {
     companyMembers: (companyId: string, path: string) => ports.getPrivateFolderCreateContext(companyId, path),
   }
 }
+
+/** 「任せた催促」 of a record, the member's own, and their presses on it (null: done, else why not). */
+export type RecordReminderCalls = ElectronPort<'getRecordReminders' | 'actOnRecordReminder'>
+export const getRecordReminders = (companyId: string, recordId: string, calls: RecordReminderCalls = window.electronAPI) => calls.getRecordReminders(companyId, recordId)
+export const actOnRecordReminder = (companyId: string, recordId: string, act: ReminderCardAct, calls: RecordReminderCalls = window.electronAPI) => calls.actOnRecordReminder(companyId, recordId, act)

@@ -138,6 +138,9 @@ import type { ChatTurns } from './chat-turns'
 // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
 import { registerSlackIpc } from './features/slack/ipc'
+import { createRemindersHttp } from './features/reminders/api'
+import { createReminderDesk } from './features/reminders/desk'
+import { registerRemindersIpc } from './features/reminders/ipc'
 import { registerCloudRunnerIpc } from './features/cloud-runner/ipc'
 import { registerThreadsIpc } from './features/threads/ipc'
 import { createPluginBridgeApi, registerPluginBridgeIpc } from './features/plugins/bridge-ipc'
@@ -866,7 +869,7 @@ registerAiTurnsIpc(ipc, {
 // Lanes (ipc-and-main-process.md "Lane markers"): one line per feature, `register<Feature>Ipc(ipc, { … })`
 // or `wire<Feature>(ipc, { … })` from features/<feature>/, right under your lane's ▼.
 // lane A ▼
-registerSlackIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell })
+const slackApi = registerSlackIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell })
 registerCloudRunnerIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell })
 registerThreadsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // A plugin's screen (plugin-frame.md): acb-plugin:// from the verified packages only, and its bridge.
@@ -1334,7 +1337,22 @@ const browserBrowses = wireBrowserBrowse({
 // `browser_work`, the server's frames run (a company Skill's approved declaration, or the plan the member approves on the
 // card), the operator in the member's window with every page write held and sent once. The card through the write card's IPC.
 const browserPrivateFolders = createPrivateFoldersApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
+// 任せた催促 (features/reminders/desk.ts): offered beside a request's one press, followed on its record. The server sends them, as
+// the member, through the one chat service there is; the permission is asked for in its own page.
+const reminderDesk = createReminderDesk({
+  http: createRemindersHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
+  userId: session.userId,
+  service: {
+    name: 'Slack',
+    offered: async companyId => { const s = await slackApi.status(companyId); return s.success && s.data.available },
+    // Both at once where nothing is allowed yet: one trip to the browser, as the row says.
+    allow: async (companyId, needs) => { const r = await slackApi.connect(companyId, needs === 'send' ? ['reply', 'read'] : ['read']); return r.success ? null : r.error },
+  },
+  changed: () => {},
+})
+registerRemindersIpc(ipc, { desk: reminderDesk, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 const browserWorks = wireBrowserWork({
+  reminders: reminderDesk,
   carried: browserCarried,
   aiSwitch: browserAiSwitch,
   userId: session.userId,
@@ -1423,7 +1441,8 @@ const browserWrites = wireBrowserWriteLines(ipc, {
     cancel: (companyId, runId) => browserWorks.cancel(companyId, runId),
     confirm: (companyId, runId, answer) => browserWorks.confirm(companyId, runId, answer),
     allow: (companyId, runId, allow) => browserWorks.allow(companyId, runId, allow),
-    press: (companyId, runId, seq, pressed) => browserWorks.press(companyId, runId, seq, pressed),
+    press: (companyId, runId, seq, pressed, choice) => browserWorks.press(companyId, runId, seq, pressed, choice),
+    reminder: (companyId, runId, act) => browserWorks.reminder(companyId, runId, act),
     placeOf: (companyId, runId) => browserWorks.placeOf(companyId, runId),
     waiting: companyId => browserWorks.waiting(companyId),
   },
@@ -1505,6 +1524,7 @@ const auth = registerAuthIpc(ipc, {
     browserBrowses.clear()
     browserCarried.clear()
     browserWorks.clear()
+    reminderDesk.clear()
     browserPendingEnds.clear()
     browserLoginWaits.clear()
     browserWrites.clear()

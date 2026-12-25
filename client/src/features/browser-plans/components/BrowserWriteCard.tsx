@@ -9,7 +9,7 @@ import { useEventListener } from '../../../shared/hooks/useEventListener'
 import { BROWSER_WORK_CARD_WORDS as WW } from '../../../../shared/browser-frame-writes'
 import { CARRIED_WORDS } from '../../../../shared/browser-carried'
 import { BROWSER_WAITING_WORDS } from '../../../../shared/browser-waiting-cards'
-import { allowBrowserWrite, pressBrowserWrite, cancelBrowserWrite, confirmBrowserWrite, confirmBrowserWriteValue, getBrowserWriteCard, openBrowserSite, runBrowserWrite, type BrowserStopDecisions, type BrowserWriteAnswers, type BrowserWriteOutbound, type BrowserWriteReads } from '../api'
+import { cardReminderCalls, type ReminderCalls, allowBrowserWrite, pressBrowserWrite, cancelBrowserWrite, confirmBrowserWrite, confirmBrowserWriteValue, getBrowserWriteCard, openBrowserSite, runBrowserWrite, type BrowserStopDecisions, type BrowserWriteAnswers, type BrowserWriteOutbound, type BrowserWriteReads } from '../api'
 import { WRITE_CARD_UNREADABLE, useBrowserWrite } from '../hooks/useBrowserWrite'
 import { useCardWait, type CardWaitAround } from '../hooks/useCardWait'
 import { putWrite } from '../writeStore'
@@ -21,7 +21,7 @@ import { Folded, PressAsk, SendsTo, SettledButton } from './PressAsk'
 import { StopAsk } from './StopAsk'
 import { ReminderPanel } from '../../../shared/ui/reminders/ReminderPanel'
 import { ReminderEntrust, ReminderPermit } from '../../../shared/ui/reminders/ReminderEntrust'
-import { REMINDER_WORDS, type ReminderChoice, type ReminderPorts } from '../../../../shared/reminder-views'
+import { REMINDER_WORDS, type ReminderChoice } from '../../../../shared/reminder-views'
 import { FixDraftAsk } from './FixDraftAsk'
 
 
@@ -56,12 +56,8 @@ function List({ heading, items, tone }: { heading: string; items: readonly strin
   )
 }
 
-/** The calls of a card's 催促, each answered with the card as it then is. */
-export type ReminderCalls = { press: (seq: number, choice: ReminderChoice) => Promise<BrowserWriteGetResult> }
-  & { [K in keyof ReminderPorts]: (...args: Parameters<ReminderPorts[K]>) => Promise<BrowserWriteGetResult> }
-
 type Ports = { reads?: BrowserWriteReads; answers?: BrowserWriteAnswers; outbound?: BrowserWriteOutbound; decisions?: BrowserStopDecisions
-  /** 催促 with this card's request (`view.reminders`): `press` is the request's one press, naming the content it entrusts. Absent: no row. */
+  /** 催促 with this card's request (`view.reminders`): `press` is the request's one press, naming the content it entrusts. */
   reminders?: ReminderCalls
 }
 
@@ -106,12 +102,12 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
     putWrite(key, r, WRITE_CARD_UNREADABLE)
     return null
   }
-  const calls = ports.reminders
-  const reminders = calls && view?.reminders
+  const calls = ports.reminders ?? cardReminderCalls(companyId, cardId)
+  const reminders = view?.reminders
     ? { card: view.reminders, ports: { revise: drawn(calls.revise), permit: drawn(calls.permit), entrust: drawn(calls.entrust), stop: drawn(calls.stop) } }
     : undefined
   const sendPress = (seq: number, pressed: boolean, choice?: ReminderChoice) =>
-    press(() => (pressed && choice !== undefined && ports.reminders ? ports.reminders.press(seq, choice) : ports.answers ? pressBrowserWrite(companyId, cardId, seq, pressed, ports.answers) : pressBrowserWrite(companyId, cardId, seq, pressed)))
+    press(() => (pressed && choice !== undefined ? calls.press(seq, choice) : ports.answers ? pressBrowserWrite(companyId, cardId, seq, pressed, ports.answers) : pressBrowserWrite(companyId, cardId, seq, pressed)))
   if (!view) {
     return (
       <section role="group" aria-label="書き込みのカード" className={`my-2 rounded-card border p-3 ${STATE_BOX.plain}`}>

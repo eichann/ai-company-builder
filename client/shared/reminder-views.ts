@@ -7,9 +7,9 @@
 
 /** A person who may be reminded: `seenAs` is the name the site writes (without a title), `name` the colleague in ACB it is taken for; null: nobody, so no 催促 goes to them. */
 export interface ReminderPerson { name: string | null; seenAs: string }
-/** One step of the approval, in its order; `name` as the site calls it (「1次承認」). `unnamed`: only where the site shows
- * the step alone and several people are in it: who gets the reminder (the place in `people`; null: all of them must approve,
- * so nobody gets one and the member is told), or `ask` until the member says it. */
+/** One step of the approval, in its order; `name` as the site calls it (「1次承認」). `unnamed`: only where several
+ * people are in it: who gets the reminder where one of them settles it (the place in `people`; null: all of them must approve,
+ * so it goes to whoever has not yet), or `ask` until the member says it. */
 export interface ReminderStep { name: string; people: ReminderPerson[]; unnamed?: 'ask' | { to: number | null } }
 /** One of the times: the company's local `YYYY-MM-DDTHH:MM`, the same day. */
 export interface ReminderTime { from: string; until: string }
@@ -82,6 +82,9 @@ export type ReminderChoice = { hash: string } | null
 /** What the member may change of an offer, one thing at a time. */
 export type ReminderChange = { texts: string[] } | { times: ReminderTime[] } | { waitHours: number } | { step: number; to: number | null } | { step: number; person: number; member: string | null }
 
+/** A press on a card's 催促, as it reaches main. */
+export type ReminderCardAct = { do: 'revise'; hash: string; change: ReminderChange } | { do: 'permit'; needs: ReminderNeed } | { do: 'entrust'; hash: string } | { do: 'stop'; id: string }
+
 /** The calls behind the rows. Each answers null when done (the screen is then drawn from what main hands over), else why not, in words. */
 export interface ReminderPorts {
   /** The same offer with this changed, fixed anew by the server. */
@@ -119,9 +122,9 @@ export function onlyPerson(steps: readonly ReminderStep[]): ReminderPerson | nul
   const all = steps.flatMap(s => s.people)
   return all.length === 1 ? all[0] : null
 }
-/** Everyone 催促 can go to, in the steps' order. */
+/** Everyone 催促 can go to, in the steps' order; of a step one of several settles, the chosen one alone. */
 const remindable = (steps: readonly ReminderStep[]): Array<{ step: number; name: string }> =>
-  steps.flatMap((s, step) => s.people.flatMap(p => (p.name === null ? [] : [{ step, name: p.name }])))
+  steps.flatMap((s, step) => (typeof s.unnamed === 'object' && s.unnamed.to !== null ? [s.people[s.unnamed.to]] : s.people).flatMap(p => (p.name === null ? [] : [{ step, name: p.name }])))
 /** Not said yet who gets it in a step the site does not name the people of: said before anything is entrusted. */
 export const toBePicked = (steps: readonly ReminderStep[]): boolean => steps.some(s => s.unnamed === 'ask')
 /** 「半日」「2日」, else in hours. */
@@ -140,8 +143,8 @@ export const REMINDER_WORDS = {
   pickOf: (step: string) => `${step}は何人かいます。催促は`,
   pick: '選んでください',
   pickOne: (name: string) => `1人の承認でよい：${name}さんへ`,
-  pickAll: '全員の承認が要る：送らずに知らせる',
-  picked: (name: string | null) => (name === null ? '（全員の承認が要るので、催促は送らずにお知らせします）' : `（催促は${name}さんへ）`),
+  pickAll: '全員の承認が要る：まだの人みんなへ',
+  picked: (name: string | null) => (name === null ? '' : `（催促は${name}さんへ）`),
   pickMissing: '催促をだれへ送るかを選んでから、もう一度押してください。まだ送っていません。',
   nth: (n: number) => `${n}通目の文`,
   open: '文と時間を見る',
@@ -170,7 +173,7 @@ export const REMINDER_WORDS = {
   }).join('、')}`,
   leftOut: (seenAs: string) => `${seenAs}さん（催促しません）`,
   who: (step: string, seenAs: string) => `${step}・${seenAs}さん`,
-  notFound: '会社のメンバーに見つかりません。催促は',
+  notFound: '催促する相手が決まっていません。催促は',
   nobody: '送らない',
   stepNamesOnly: 'サイトには段の名前だけが出るので、承認する人が替わっても分かりません。',
   onAnswer: (via: string) => `相手から ${via} で連絡が来たら、別の話でも、その人への催促は止めます。`,
@@ -181,7 +184,7 @@ export const REMINDER_WORDS = {
   emptyText: '文を書いてください。',
   permit: (via: string, needs: ReminderNeed) => (needs === 'hear'
     ? `催促も任せられます。相手から連絡が来たら止めるため、${heard(via)}`
-    : `催促も任せられます。${via} であなたの名前で送るための許可が要ります。`),
+    : `催促も任せられます。${via} であなたの名前で送る許可が要ります。相手から連絡が来たら止めるため、${heard(via)}`),
   permitButton: (via: string) => `${via} で許可する`,
   permitOpened: (via: string) => `ブラウザで ${via} の画面を開きました。許可したら、この画面に戻ってください。`,
   later: '申請は済みました。催促はまだ任せられていません。',
@@ -213,6 +216,34 @@ export function reminderOutcome(r: ReminderOnRecord['rounds'][number]): string {
     unknown: `${s.to}さんへ届いたか分かりません。相手とのやりとりを確かめてください`,
     not_sent: `${s.to}さんへは送っていません${why(s.why)}`,
   })[s.state]).join('、')
+}
+
+// --- As the screens hand it to main: read whole, out of shape is refused. ---
+const isHash = (v: unknown): v is string => typeof v === 'string' && v !== '' && v.length <= 200
+/** Undefined: no choice came with the press (or none that can be read). */
+export function readReminderChoice(v: unknown): ReminderChoice | undefined {
+  if (v === null) return null
+  const hash = raw(v).hash
+  return isHash(hash) ? { hash } : undefined
+}
+const place = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0
+export function readReminderChange(v: unknown): ReminderChange | null {
+  const x = raw(v)
+  if (Array.isArray(x.texts)) { const texts = some(textsOf(x.texts)); return texts && { texts } }
+  if (Array.isArray(x.times)) { const times = some(each(x.times, timeOf)); return times && { times } }
+  if (typeof x.waitHours === 'number' && Number.isFinite(x.waitHours)) return { waitHours: x.waitHours }
+  if (!place(x.step)) return null
+  if (place(x.person)) return x.member === null || isHash(x.member) ? { step: x.step, person: x.person, member: x.member } : null
+  return x.to === null || place(x.to) ? { step: x.step, to: x.to } : null
+}
+export function readReminderCardAct(v: unknown): ReminderCardAct | null {
+  const x = raw(v)
+  if (x.do === 'permit') return x.needs === 'hear' || x.needs === 'send' ? { do: 'permit', needs: x.needs } : null
+  if (x.do === 'stop') return isHash(x.id) ? { do: 'stop', id: x.id } : null
+  if (!isHash(x.hash)) return null
+  if (x.do === 'entrust') return { do: 'entrust', hash: x.hash }
+  const change = x.do === 'revise' ? readReminderChange(x.change) : null
+  return change && { do: 'revise', hash: x.hash, change }
 }
 
 // --- As main hands it over: every field checked and copied alone; out of shape is null whole, never a part shown as all. ---
