@@ -4,7 +4,8 @@ window.where = (() => {
   const { date } = window.acbUi
   const { sentTo, contents } = window.request
   const time = t => new Date(t).toLocaleString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-  const siteOf = f => `「${f.sent_to || sentTo}」`
+  const siteName = f => f.sent_to || sentTo
+  const siteOf = f => `「${siteName(f)}」`
   const missing = r => contents.filter(c => r.fields[c.key] == null || r.fields[c.key] === '').map(c => c.label)
   /** 差し戻されて、まだ出し直していない。 */
   const cameBack = r => r.state === 'returned' || (r.state === 'preparing' && Boolean(r.fields.numbers_before))
@@ -16,19 +17,20 @@ window.where = (() => {
   function next(r, { me, nameOf, sending }) {
     const f = r.fields
     const site = siteOf(f)
-    const who = f.assignee === me ? 'あなた' : nameOf(f.assignee) ? `${nameOf(f.assignee)}さん` : '担当'
-    const does = (what, detail = '') => ({ what: `${who}が、${what}`, reason: cameBack(r) ? `理由: ${f.return_reason}` : '', detail, wait: false })
+    // 自分の番なら名前は付けない。ほかの人が担当の時だけ、だれがするかを付ける。
+    const who = f.assignee === me ? '' : nameOf(f.assignee) ? `${nameOf(f.assignee)}さんが` : '担当が'
+    const does = (what, detail = '') => ({ what: `${who}${what}`, reason: cameBack(r) ? `理由: ${f.return_reason}` : '', detail, wait: false })
     if (r.state === 'preparing') {
       if (missing(r).length) return does('申請の中身を書く', `まだ書いていない所: ${missing(r).join('、')}`)
-      return cameBack(r) ? does(`中身を直して、${site}に出し直す`) : does(`${site}に出す`)
+      return cameBack(r) ? does(`直して、${siteName(f)}に出し直す`) : does(`${siteName(f)}に出す`)
     }
     if (r.state === 'confirming') return sending
-      ? does('「AIへの相談」に出るカードを確かめて押す', `AI が${site}に入れています。送る前に、カードが出ます。`)
-      : does(`${site}に届いているか確かめる`, `${date(f.applied_on)} に出しかけて、届いたか分かっていません。確かめるまで、もう一度は出せません。`)
-    if (r.state === 'returned') return does('差し戻しの理由を見て、直す')
+      ? does('カードを確かめて押す', `AI が${site}に入れています。送る前に、「AIへの相談」にカードが出ます。`)
+      : does(`${siteName(f)}に届いているか確かめる`, `${date(f.applied_on)} に出しかけて、届いたか分かっていません。確かめるまで、もう一度は出せません。`)
+    if (r.state === 'returned') return does('差し戻しを直す')
     if (r.state === 'applied') return {
       what: `承認を待っています（${date(f.applied_on)} から）`, wait: true,
-      detail: `${f.seen_at ? `最後に見たのは ${time(f.seen_at)} です。` : ''}${who}が${site}で状況を見て、変わっていたら下のボタンで残します。`,
+      detail: `${f.seen_at ? `最後に見たのは ${time(f.seen_at)} です。` : ''}${who}${site}で状況を見て、変わっていたら下のボタンで残します。`,
     }
     if (r.state === 'approved') return { what: '承認されました', detail: '', wait: false }
     // 出し直しの途中でやめた時、番号と出した日は前の物かもしれないので、取り下げたとは言わない。

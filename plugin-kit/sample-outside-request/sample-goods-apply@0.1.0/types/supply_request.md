@@ -45,6 +45,8 @@ actions:
   fix_again:     { label: 直して出し直す, from: [returned], to: preparing, who: [assignee], args: { numbers_before: text }, hand_to: assignee, via: [screen, plugin] }
   fix_number:    { label: 番号と出した日を直す, from: [applied, returned], who: [assignee], args: { number: text, applied_on: date }, optional: [number, applied_on], via: [screen, plugin] }
   withdraw:      { label: 取り下げた, from: [preparing, applied, returned], to: withdrawn, who: [assignee], note: optional, via: [screen, plugin] }
+  # 終わりの押し間違いを戻す。人だけ。「申請中」に戻るだけなので、もう一度送られることはない
+  mistaken:      { label: 押し間違いを戻す, from: [approved, withdrawn], to: applied, who: [assignee], args: { number: text, applied_on: date }, optional: [number, applied_on], hand_to: assignee, via: [screen, plugin] }
   take_over:     { label: 引き継ぐ, from: [preparing, confirming, applied, returned], who: ["role:desk"], args: { assignee: person }, hand_to: assignee, notify: [assignee], via: [screen, plugin] }
 ---
 # 備品の購入申請

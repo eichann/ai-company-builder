@@ -83,11 +83,19 @@ const NEXT = {
   ]),
   applied: r => [...window.found(r, { button, act, askFor, seenNow }), more(r, fixNumber(r), withdraw(r, '取り下げた'))],
   returned: r => [button('直して出し直す', () => act(r, 'fix_again', { numbers_before: window.where.numbersBefore(r.fields) }), true), more(r, fixNumber(r), withdraw(r, '取り下げた'))],
+  approved: r => [more(r, button('押し間違いを戻す', async () => {
+    if (await ask({ title: `${r.title}は、まだ承認されていませんか？`, yes: '申請中に戻す' }, '承認を待っている所に戻します。戻したことは、経緯に残ります。')) await act(r, 'mistaken')
+  }))],
+  // 一度も出していない物は、申請中には戻さない。番号は、出し直す前の物かもしれないので、人が確かめる。
+  withdrawn: r => (r.fields.number ? [more(r, button('押し間違いを戻す', async () => {
+    const said = await askFor(`${r.title}は、サイトでまだ申請中ですか？ 番号と出した日を確かめてください`, '申請中に戻す', [NUMBER, APPLIED_ON], r.fields)
+    if (said) await act(r, 'mistaken', said)
+  }))] : []),
 }
 /** たまにしか押さない物は、ふだんの物と並べない。 */
 const more = (r, ...buttons) => el('details', { key: `more ${r.id} ${r.state}`, class: 'more' }, el('summary', {}, 'ほか'), el('div', { class: 'acb-row' }, buttons))
 const withdraw = (r, label) => button(label, async () => {
-  const words = r.state === 'preparing' ? 'この申請は終わりになり、あとから戻せません。' : 'サイトで取り下げた後に押してください。ここで押しても、サイトの申請は取り下げられません。'
+  const words = r.state === 'preparing' ? 'この申請は終わりになります。' : 'サイトで取り下げた後に押してください。ここで押しても、サイトの申請は取り下げられません。'
   if (await ask({ title: `${r.title}: ${label}`, yes: label, danger: true }, words)) await act(r, 'withdraw')
 })
 const fixNumber = r => button('番号を直す', async () => {
@@ -115,8 +123,8 @@ function one(r) {
     problem(),
     el('section', { class: 'next', 'data-wait': next.wait, 'aria-label': '次にすること' },
       el('p', { class: 'next-what' }, next.what), next.reason ? el('p', { class: 'next-reason' }, next.reason) : null, next.detail ? el('p', {}, next.detail) : null,
-      DONE.includes(r.state) ? null : el('div', { class: 'acb-row' },
-        mine ? NEXT[r.state](r) : now.desk ? button('引き継ぐ', () => act(r, 'take_over', { assignee: now.me }), true) : el('span', { class: 'acb-muted' }, '進めるのは担当です。'))),
+      el('div', { class: 'acb-row' },
+        mine ? NEXT[r.state](r) : DONE.includes(r.state) ? null : now.desk ? button('引き継ぐ', () => act(r, 'take_over', { assignee: now.me }), true) : el('span', { class: 'acb-muted' }, '進めるのは担当です。'))),
     el('ol', { class: 'steps', 'aria-label': '段の並び' }, window.where.steps(r, id => now.names[id]).map((s, i) => el('li', { 'data-at': s.at, 'aria-current': s.at === 'now' ? 'step' : null },
       el('b', {}, s.at === 'done' ? '✓' : String(i + 1)),
       el('span', { class: 'step-label' }, s.label, s.date ? el('span', { class: 'acb-muted' }, `　${s.date}`) : null, s.at === 'now' ? el('span', { class: 'acb-muted' }, '　今ここ') : null),
