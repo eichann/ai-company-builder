@@ -569,6 +569,12 @@ export function createPluginStepService(deps: PluginStepDeps) {
       return refuse('conflict', NOT_AI_TURN.error, { code: NOT_AI_TURN.code })
     },
 
+    /** A run of a plugin step finished as done: it answers the request that started it (a later meeting's stays open). */
+    afterDoneRun(member: Member, run: { recordId: string; step: string; createdAt: string }): void {
+      const bound = parsePluginRunStep(run.step)
+      if (bound) repo(member.companyId).answerRequest(run.recordId, bound.pluginId, bound.step, run.createdAt, clock.now())
+    },
+
     /**
      * Whether an AI's call is of a run nobody asked for: not a consultation, not a person's 「直す」 of a set, and not a step's
      * run whose work the member's own press brought to it (`pressedBy`: a button of the plugin's screen, a まとまり they chose).
@@ -583,12 +589,6 @@ export function createPluginStepService(deps: PluginStepDeps) {
       const bound = run?.subject.kind === 'record' ? parsePluginRunStep(run.step) : null
       if (!run || !bound || installedStep(member.companyId, bound.pluginId, bound.step)?.step.start !== 'ai_turn') return true
       return !pressedBy(member, handle.records.arrivals([run.subject.id])[0], uiAppIn(member.companyId))
-    },
-
-    /** A run of a plugin step finished as done: it answers the request that started it (a later meeting's stays open). */
-    afterDoneRun(member: Member, run: { recordId: string; step: string; createdAt: string }): void {
-      const bound = parsePluginRunStep(run.step)
-      if (bound) repo(member.companyId).answerRequest(run.recordId, bound.pluginId, bound.step, run.createdAt, clock.now())
     },
 
     /** The pin a claim of `<pluginId>__<step>` runs with (pinned now when it is the work's first run). */
