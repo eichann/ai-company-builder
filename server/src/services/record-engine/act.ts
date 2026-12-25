@@ -22,7 +22,7 @@ import { seenOfAnother } from '../../../shared/core/seen-on-site'
 import { withFieldValues } from '../../../shared/core/who-subjects'
 import { applyAcceptance } from './acceptance'
 import { followLinkName, followWords, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
-import { inAudience, linkAllowed, type RecordReader } from '../record-access'
+import { inTypeAudience, linkAllowed, type RecordReader } from '../record-access'
 import type { EngineContext } from './context'
 import { evidenceToWrite, refId } from './evidence'
 import { checkReviewedFiles, handedFilesOf, okAttachments, withBlob, type FilePlace } from './reviewed-files'
@@ -751,8 +751,9 @@ export function acting(ctx: EngineContext) {
       // (an approved request's write was asked when it was requested, and is not asked again). The row was read through
       // `reader.record` above; the write moves only the type's audience, so that part alone is asked again.
       if (row.typeAudience != null && !approved) {
-        if (!inAudience({ subjects: withFieldValues(row.typeAudience, nextFields) }, member)) {
-          const fed = row.typeAudience.filter(s => s.type === 'field' && current.fields[s.id] !== nextFields[s.id]).map(s => def.fields[s.id]?.label ?? s.id)
+        const next = { subjects: withFieldValues(row.typeAudience.subjects, nextFields), draft: nextState !== null && !!def.drafts?.includes(nextState) }
+        if (!inTypeAudience(next, member)) {
+          const fed = row.typeAudience.subjects.filter(s => s.type === 'field' && current.fields[s.id] !== nextFields[s.id]).map(s => def.fields[s.id]?.label ?? s.id)
           const labels = fed.join('・') || '見られる人'
           if (actor.kind === 'ai') return refuse('conflict', WOULD_LOSE_SIGHT.ai(labels), { code: WOULD_LOSE_SIGHT.code })
           if (b.loseSight !== true) return refuse('conflict', WOULD_LOSE_SIGHT.error(labels), { code: WOULD_LOSE_SIGHT.code })

@@ -32,7 +32,7 @@
 import {
   canReadPrivateScope, findPrivateScope, FULL_ACCESS_ROLES, listIncludes, resolveAccess, type ListSubject, type PermissionRepository, type ScopeWithRules,
 } from '../../shared/core/permissions'
-import type { RecordAccessRow, RecordAudience } from '../ports/records'
+import type { RecordAccessRow, RecordAudience, TypeAudience } from '../ports/records'
 
 type ListedRow = Pick<RecordAccessRow, 'members' | 'memberSets'>
 
@@ -67,8 +67,8 @@ import { subjectsInclude, subjectUserIds, type ResolvedWhoSubject } from '../../
 /**
  * Is the member in this audience (null = no audience: everyone is)? Owners and admins always. An audience
  * with no subject left is nobody's but theirs. The one rule for both narrowings of a record: the audience a company
- * chose (`RecordAudience`) and its type's own (`RecordAccessRow.typeAudience`, asked as `{ subjects: typeAudience }`:
- * the people its person fields hold and its plugin's role holders, owner decision 2026-12-23 案B; a department manager
+ * chose (`RecordAudience`) and its type's own (`RecordAccessRow.typeAudience`, asked by `inTypeAudience`: the people its
+ * person fields hold and its plugin's role holders, owner decision 2026-12-23 案B; a department manager
  * only when named). Owners and admins pass both, but 「持ち主だけ」「この人たちだけ」 still decide for them in `byPlace`.
  */
 export function inAudience(audience: { readonly subjects: readonly ResolvedWhoSubject[] } | null | undefined, member: { userId: string; role: string }): boolean {
@@ -78,11 +78,16 @@ export function inAudience(audience: { readonly subjects: readonly ResolvedWhoSu
   return subjectsInclude(audience.subjects, member.userId)
 }
 
-/** A record's type's own audience as an audience `inAudience` asks (null: the type declares none). */
-const typeAudienceOf = (r: Pick<RecordAccessRow, 'typeAudience'>) => (r.typeAudience == null ? null : { subjects: r.typeAudience })
+/**
+ * Is the member in the record's type's own audience (null: the type declares none)? While the record is a draft (the
+ * type's `drafts`, by its state now) it holds for owners and admins as for anyone.
+ */
+export function inTypeAudience(audience: TypeAudience | null | undefined, member: { userId: string; role: string }): boolean {
+  return audience?.draft ? subjectsInclude(audience.subjects, member.userId) : inAudience(audience, member)
+}
 
 /** Both narrowings of a record: the company-chosen audience and its type's own. */
-const withinAudiences = (r: RecordAccessRow, member: { userId: string; role: string }) => inAudience(r.audience, member) && inAudience(typeAudienceOf(r), member)
+const withinAudiences = (r: RecordAccessRow, member: { userId: string; role: string }) => inAudience(r.audience, member) && inTypeAudience(r.typeAudience, member)
 
 /** Everyone an audience names now (its people, its groups' and departments'), owners and admins not added. */
 export function audienceUserIds(audience: RecordAudience | null | undefined): string[] {

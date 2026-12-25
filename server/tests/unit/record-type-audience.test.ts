@@ -13,6 +13,8 @@
  * - a 決めたこと or a やること made from such a record is refused (it would be read by its own place's readers);
  * - the declaration: only person fields of the server, never changed by `anyone`, not dropped or changed later, roles
  *   the plugin declares; a parser that does not know the key (an older server) refuses the type;
+ * - a draft (`drafts`): in those states nobody but the people named reads it, owners and admins included, on every path;
+ *   from the write that leaves them it is read as the type says, and an admin who puts it back is asked first;
  * - the read gate's speed over many records.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -307,6 +309,93 @@ describe('the declaration', () => {
     migrateRecordTypeAudience(conn); migrateRecordTypeAudience(conn)
     const got = conn.prepare("SELECT audience, plugin_id FROM record_types WHERE name = 'contract'").get() as { audience: string; plugin_id: string }
     expect([JSON.parse(got.audience), got.plugin_id]).toEqual([[{ type: 'field', id: 'sales_rep' }, { type: 'role', id: 'legal' }], PLUGIN])
+  })
+})
+
+describe('a draft (`drafts`): until its writer hands it in, owners and admins do not read it either', () => {
+  const NOTE = (version: number, extra = 'audience: [{ field: requested_by }, { field: assignee }]\ndrafts: [writing, dropped]', work = 'implements: [work]\n') => `---
+label: 訪問の控え
+version: ${version}
+storage: server
+${work}fields:
+  requested_by: { label: 書いた人, kind: person, source: server }
+  assignee: { label: 担当, kind: person, source: server }
+  next_actor: { label: 次に動く人, kind: person, source: server }
+  waiting_on: { label: 待っているもの, kind: text, source: server }
+  due: { label: 期限, kind: date, source: server }
+  memo: { label: メモ, kind: text, source: server }
+states: [writing, handed_in, dropped]
+initial: writing
+final: [dropped]
+actions:
+  hand_in: { label: 出す, from: [writing], to: handed_in, who: [requested_by] }
+  take_back: { label: 書き直す, from: [handed_in], to: writing, who: [requested_by, admin] }
+  drop: { label: 捨てる, from: [writing, handed_in], to: dropped, who: [requested_by] }
+${extra}
+---
+`
+  const parseNote = (text: string, rules = true) => parseTypeFile('visit_note', text, { rules })
+  const noteType = (text: string) => { const r = parseNote(text); if (!r.ok) throw new Error(r.errors.join('\n')); return r.definition }
+  function note(by = 'u-rep1'): string {
+    const r = engine.create(m(by), HUMAN, { type: 'visit_note', title: 'サンプル商事 訪問の控え', folder: '営業部', fields: { assignee: by } })
+    if (!r.ok) throw new Error(JSON.stringify(r.body))
+    return r.value.record.id
+  }
+  const act = (who: string, id: string, action: string, more: Record<string, unknown> = {}) => engine.act(m(who), HUMAN, id, action, { expectedVersion: version(id), ...more })
+  async function seenNote(who: string, id: string) {
+    const list = service.query(m(who), { type: 'visit_note' })
+    return { ...(await seen(who, id)), list: list.ok && list.value.records.some(r => r.id === id), count: list.ok ? list.value.records.length : 0 }
+  }
+  const ALL = { detail: true, history: true, list: true, count: 1, text: true, find: true, told: true }
+  const BOSSES = ['u-owner', 'u-admin']
+  beforeEach(() => { expect(storeBusinessTypes(source, CO, PLUGIN, { contract: typeOf(TYPE(1)), visit_note: noteType(NOTE(1)) }, TS)).toEqual([]) })
+
+  it('written: its writer alone, on every path; handed in: the type\'s people, owners and admins; dropped: its writer alone again', async () => {
+    const id = note()
+    expect(await seenNote('u-rep1', id)).toMatchObject(ALL)
+    for (const who of [...BOSSES, 'u-mgr', 'u-rep2']) expect(await seenNote(who, id), who).toEqual(NOTHING)
+    expect(readers(id)).toEqual(['u-rep1'])
+    expect(await act('u-rep1', id, 'hand_in')).toMatchObject({ ok: true })
+    for (const who of BOSSES) expect(await seenNote(who, id), who).toMatchObject(ALL)
+    for (const who of ['u-mgr', 'u-rep2']) expect(await seenNote(who, id), who).toEqual(NOTHING)
+    expect(readers(id)).toEqual(['u-admin', 'u-owner', 'u-rep1'])
+    expect(await act('u-rep1', id, 'drop')).toMatchObject({ ok: true })
+    for (const who of BOSSES) expect(await seenNote(who, id), who).toEqual(NOTHING)
+    // One dropped without ever being handed in: the same.
+    const other = note()
+    expect(await act('u-rep1', other, 'drop')).toMatchObject({ ok: true })
+    expect(readers(other)).toEqual(['u-rep1'])
+  })
+
+  it('an admin cannot act on a draft; one who sends it back to a draft is asked first, as for anything that hides it from them', async () => {
+    const id = note()
+    expect(await act('u-admin', id, 'take_back')).toMatchObject({ ok: false, kind: 'not-found' })
+    await act('u-rep1', id, 'hand_in')
+    expect(await act('u-admin', id, 'take_back')).toMatchObject({ ok: false, body: { code: 'WOULD_LOSE_SIGHT' } })
+    // Said so: written, and the answer for them is that of a record they do not read.
+    await act('u-admin', id, 'take_back', { loseSight: true })
+    expect(records().states([id])[0].state).toBe('writing')
+    expect(readers(id)).toEqual(['u-rep1'])
+  })
+
+  it('an admin\'s own draft is theirs, not the owner\'s', () => {
+    expect(readers(note('u-admin'))).toEqual(['u-admin'])
+  })
+
+  it('the declaration: states of the type, a work, person fields with its writer among them; a parser without the key refuses it', () => {
+    expect(parseNote(NOTE(1), false).ok).toBe(false)
+    const says = (text: string) => { const r = parseNote(text); return r.ok ? '' : r.errors.join('\n') }
+    for (const bad of ['drafts: [gone]', 'drafts: []', 'drafts: [writing, writing]']) expect(says(NOTE(1, `audience: [{ field: requested_by }]\n${bad}`)), bad).toMatch(/drafts は、この型の states にある状態/)
+    for (const extra of ['drafts: [writing]', 'audience: [{ field: assignee }]\ndrafts: [writing]', 'audience: [{ field: requested_by }, { role: legal }]\ndrafts: [writing]']) expect(says(NOTE(1, extra)), extra).toMatch(/作った人（- field: requested_by）/)
+    expect(says(NOTE(1, undefined, ''))).toMatch(/implements: \[work\]/)
+  })
+
+  it('leaving a state out later is breaking (drafts already written would be shown); adding one is not', () => {
+    const audience = 'audience: [{ field: requested_by }, { field: assignee }]'
+    const [both, one, none] = ['\ndrafts: [writing, dropped]', '\ndrafts: [writing]', ''].map((d, i) => noteType(NOTE(i + 1, audience + d)))
+    expect(compareTypeDefinitions(both, one).breaking).toEqual(['下書きの状態（drafts）から「dropped」を外す'])
+    expect(compareTypeDefinitions(both, none).breaking).toHaveLength(2)
+    expect(compareTypeDefinitions(none, both).breaking).toEqual([])
   })
 })
 

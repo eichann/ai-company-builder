@@ -72,7 +72,7 @@ export interface RecordRow {
    * The type's own audience as read now (`RecordAccessRow.typeAudience`): read with the row, never written (an upsert
    * ignores it; what decides it is the type and the record's fields).
    */
-  typeAudience: readonly ResolvedWhoSubject[] | null
+  typeAudience: TypeAudience | null
   title: string
   summary: string
   createdAt: string
@@ -201,6 +201,13 @@ export interface RecordArrivalRow {
   at: string
 }
 
+/** A type's own audience, read with a record: who it names now, and whether the record is a draft of theirs (`drafts`). */
+export interface TypeAudience {
+  subjects: readonly ResolvedWhoSubject[]
+  /** In a state its type calls a draft: nobody else reads it, owners and admins included. */
+  draft: boolean
+}
+
 /** The columns read access is decided from. */
 export interface RecordAccessRow {
   id: string
@@ -223,7 +230,7 @@ export interface RecordAccessRow {
    * with whom the record's field holds, each `role` with its plugin's holders. ANDed onto all of the above like
    * `audience`; null = the type declares none. **Never optional**, for the same reason.
    */
-  typeAudience: readonly ResolvedWhoSubject[] | null
+  typeAudience: TypeAudience | null
 }
 
 /**

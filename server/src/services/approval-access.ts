@@ -19,7 +19,7 @@ import type { RecordAccessRow, RecordLinkRow, RecordStateRow } from '../ports/re
 import type { Member } from './access'
 import type { FixedPayloadRow } from '../ports/fixed-payloads'
 import type { FixedPayloadService } from './fixed-payloads'
-import { BY_PLACE, inAudience, recordReader, type ConcernedCheck, type ConcernedReading } from './record-access'
+import { BY_PLACE, inTypeAudience, recordReader, type ConcernedCheck, type ConcernedReading } from './record-access'
 import { mailReadingOf, NARROWEST_MAIL_READING, type MailReadingDeps } from './mail'
 
 export const APPROVAL_TYPE = 'approval'
@@ -160,11 +160,11 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
   /**
    * The requests (of `ids`) about a record whose type says who reads it (`typeAudience`: its 担当, its roles) that the
    * member is not among: such a request is never read wider than its record — not even by someone who would qualify to
-   * approve it, nor by its requester once out (owners and admins are always in it, `inAudience`). A Skill asked to be
+   * approve it, nor by its requester once out (owners and admins are in it, but not in a draft: `inTypeAudience`). A Skill asked to be
    * shared names no record. A few queries for a page of requests: their fixed contents, then their records.
    */
   function outsideItsRecord(member: Member, handle: CompanyData, ids: string[]): Set<string> {
-    if (ids.length === 0 || FULL_ACCESS_ROLES.has(member.role)) return new Set()
+    if (ids.length === 0) return new Set()
     const targets = new Map<string, string>()
     for (const f of deps.fixed.currentOf(member.companyId, 'approval', ids)) {
       if (f.canonical === null) continue
@@ -175,7 +175,7 @@ export function createApprovalAccess(deps: ApprovalAccessDeps) {
       } catch { /* unreadable content: judged by the rest of the rule (it shows no values) */ }
     }
     const rows = new Map(handle.records.byIds([...new Set(targets.values())]).map(r => [r.id, r]))
-    return new Set([...targets].filter(([, t]) => { const r = rows.get(t); return !!r && r.typeAudience != null && !inAudience({ subjects: r.typeAudience }, member) }).map(([a]) => a))
+    return new Set([...targets].filter(([, t]) => { const r = rows.get(t); return !!r && !inTypeAudience(r.typeAudience, member) }).map(([a]) => a))
   }
   const namesRecord = (a: ApprovalFacts) => a.fields.operation !== SKILL_SHARE_OPERATION
 

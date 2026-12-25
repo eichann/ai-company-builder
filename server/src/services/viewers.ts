@@ -151,7 +151,7 @@ export function createViewersService(deps: ViewersDeps) {
       // A type that says who reads it (`typeAudience`: its 担当, its roles): its own people, in the type's words.
       if (row.members !== null || row.audience !== null || row.typeAudience !== null || asksRule(row.type)) {
         const def = row.typeAudience !== null ? types.get(row.type)?.definition : undefined
-        const named = row.typeAudience?.map(s => (s.type === 'field' ? def?.fields[s.id]?.label : deps.roleLabel?.(member.companyId, row.type, s.id)) ?? s.id)
+        const named = row.typeAudience?.subjects.map(s => (s.type === 'field' ? def?.fields[s.id]?.label : deps.roleLabel?.(member.companyId, row.type, s.id)) ?? s.id)
         out.records[row.id] = viewersLabel({
           viewerId: member.userId, readers: readers.filter(r => r.reader.record(row)).map(r => r.userId), ownerOnly: false,
           companyMembers: members.length, privateFolder: null, department: null, fullAccess, nameOf, ...(named ? { named } : {}),
