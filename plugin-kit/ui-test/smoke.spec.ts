@@ -10,10 +10,13 @@ import { expect, pluginUnderTest, test, watch } from './fixtures'
 import { loadPlugin, onTheFirstDay } from '../src/load'
 import { FRAME_MIN_WIDTH, slotsOf, startPreviewServer } from '../src/preview-server'
 import type { Page } from '@playwright/test'
+import { lookNotes, readScreen } from '../src/screen-look'
 import { strayEmptyValues } from '../src/screen-text'
 
 const { dir, data } = pluginUnderTest()
-const slots = slotsOf(loadPlugin(dir, data))
+const loaded = loadPlugin(dir, data)
+const slots = slotsOf(loaded)
+const stateNames = [...new Set(Object.values(loaded.world.types).flatMap(t => t.states))]
 
 test('the plugin has a screen to test', () => {
   expect(slots.length, 'plugin.yaml の ui に画面がありません').toBeGreaterThan(0)
@@ -27,6 +30,8 @@ for (const slot of slots) {
     expect(kit.problems(), '画面でエラーが出ました').toEqual([])
     expect(kit.calls().length, '画面が橋を一度も呼びませんでした（acb-bridge.js を読み込んでいますか）').toBeGreaterThan(0)
     expect(strayEmptyValues(await frame.locator('body').innerText())).toEqual([])
+    // Told, never failed: the look of a screen in use is its plugin's to change.
+    for (const note of lookNotes(await frame.locator('body').evaluate(readScreen), stateNames)) console.log(`見た目の注意: ${slot.label}: ${note}`)
   })
 }
 

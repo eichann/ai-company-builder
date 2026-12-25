@@ -30,6 +30,7 @@
  *                       screen would stay blank, without a word.
  * - `ui-network`        what the frame's CSP and sandbox refuse at run time: network calls, outside URLs,
  *                       inline scripts and handlers, eval, storage.
+ * - `ui-look`           a red button whose words delete nothing (info; screen-look.ts, with what the screen test sees).
  * - `ui-silent`         what the frame's sandbox ignores without a word to the person: printing, saving a file, the
  *                       browser's own dialogs. In a library the plugin carries, only mentioned (info).
  * - `procedure-tool`    a step's procedure naming a tool, action or function its AI does not have (procedure-tools.ts).
@@ -58,13 +59,14 @@ import { askedAiFindings } from './asked-ai'
 import { leftOutChoices, versionBefore } from './left-out-choices'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
 import { procedureFindings } from './procedure-tools'
+import { redPresses } from './screen-look'
 import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } from './sample-data'
 import { unreachableNeeds } from './type-rules'
 import { waitingFindings } from './waiting-states'
 import { writtenBackFindings } from './written-back'
 
 export type Severity = 'error' | 'warning' | 'info'
-export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'sample-data' | 'open-create'
+export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'ui-look' | 'sample-data' | 'open-create'
   | 'sheet-words' | 'seen-number' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'asked-ai-judges' | 'type-rule' | 'unique' | 'left-out-choice'
   | 'outside-no-approvals'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
@@ -597,6 +599,9 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
     if (isScript || isHtml) out.push(...silentFindings(f.path, text, isScript, ownNames))
     if (!isScript) continue
     const code = withoutComments(text)
+    if (!f.path.startsWith('ui/acb/')) for (const r of redPresses(code)) {
+      out.push({ rule: 'ui-look', severity: 'info', where: `${f.path}:${lineOf(r.at)}`, message: `消す以外のボタンが赤です（［${r.words}］）。赤は消す時だけ、送る・申請する・承認するは青にします` })
+    }
     for (const p of NETWORK_PATTERNS) {
       const m = p.re.exec(code)
       if (m) out.push({ rule: 'ui-network', severity: 'error', where: `${f.path}:${lineOf(m.index)}`, message: p.what })
