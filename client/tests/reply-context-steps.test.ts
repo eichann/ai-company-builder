@@ -11,7 +11,7 @@ import { aiTurnRouteAllowed, matchAiRoute } from '../../shared/core/ai-turn-rout
 import { DEFAULT_FEATURES } from '../../shared/core/features'
 import { REPLY_CONTEXT_TOOL, MAIL_ACTION_TOOLS } from '../electron/records/tools'
 import { readMailDraft } from '../shared/outbound-mail'
-import { basisLine, basisNeedsCare, unconfirmedWrittenFirst } from '../../shared/core/reply-context'
+import { basisCare, basisLine, unconfirmedWrittenFirst } from '../../shared/core/reply-context'
 
 const DRAFTS = ['mail_draft_create', 'mail_draft_update']
 const idFor = (step: { recordId: RegExp }) => ['interaction', 'reply_request', 'task', 'meeting'].map(t => `${t}-abcdef12`).find(id => step.recordId.test(id))!
@@ -64,15 +64,15 @@ test('カードの一行は、サーバーが言った調べたことだけか�
   const shown = readMailDraft({ ...base, basis: good })?.basis
   assert.ok(shown)
   assert.equal(basisLine(shown), '調べたこと：やること1　確かめられなかったこと1')
-  assert.equal(basisNeedsCare(shown), true)
+  assert.equal(basisCare(shown), '確かめられなかったこと：日程')
   for (const bad of [{ ...good, sources: [{ id: 'task-abcdef12', kind: 'secret', title: 'x' }] }, { ...good, unconfirmed: 'x' }, { ...good, lookedUp: 'yes' }, 'x']) {
     assert.equal(readMailDraft({ ...base, basis: bad })?.basis, undefined, JSON.stringify(bad))
   }
   // An AI draft written without looking anything up says so, in the attention colour.
   const none = { lookedUp: false, sources: [], unconfirmed: [], leftOut: [] }
   assert.match(basisLine(none), /調べずに書きました/)
-  assert.equal(basisNeedsCare(none), true)
-  assert.equal(basisNeedsCare({ ...none, lookedUp: true }), false)
+  assert.equal(basisCare(none), basisLine(none))
+  assert.equal(basisCare({ ...none, lookedUp: true }), null)
 })
 
 test('確かめられなかったこと: what shares a word with the mail or a file name first, the rest after it, none left out', () => {

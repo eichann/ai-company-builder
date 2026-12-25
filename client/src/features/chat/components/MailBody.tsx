@@ -22,7 +22,7 @@ export function MailBody({ text, children }: { text: string; children: ReactNode
   }, [])
   return (
     <>
-      <pre key={text} ref={box} aria-label="本文" onScroll={e => measure(e.currentTarget)} className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-control bg-gray-50 p-2 font-sans text-xs text-gray-800 dark:bg-zinc-900 dark:text-zinc-200"><span className="block">{children}</span></pre>
+      <pre key={text} ref={box} aria-label="本文" onScroll={e => measure(e.currentTarget)} className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-control bg-surface-sunken p-3 font-sans text-body text-text"><span className="block">{children}</span></pre>
       {below !== 'fits' && <p data-body-below={below} className={`mt-1 text-small ${below === 'more' ? 'font-medium text-warning-text' : 'text-text-muted'}`}>{below === 'more' ? MAIL_WORDS.bodyMore : MAIL_WORDS.bodyEnd}</p>}
     </>
   )

@@ -338,11 +338,14 @@ test('the press waits while the points are read, but not for ever; not read is s
   const c = card(page)
   const button = c.getByRole('button', { name: '確かめて送る' })
   await expect(c).toContainText('確かめる点を読み込んでいます')
-  // Past the moment the mail has to be in plain sight anyway: only the read keeps it off now.
+  // On screen, and past the moment the mail has to be in plain sight anyway: only the read keeps it off now.
+  await button.scrollIntoViewIfNeeded()
   await page.waitForTimeout(2_500)
   await expect(c).toContainText('確かめる点を読み込んでいます')
   expect(await button.isDisabled()).toBe(true)
   await expect(c.locator('[data-points-unread]')).toBeVisible({ timeout: 10_000 })
+  // The line above pushed it down.
+  await button.scrollIntoViewIfNeeded()
   await expect(button).toBeEnabled()
   await openPreview(page, 'prepared-set-card', { points: 'unread' })
   await expect(c.locator('[data-points-unread]')).toContainText('読み込めませんでした')
