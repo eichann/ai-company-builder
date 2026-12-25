@@ -245,13 +245,17 @@ export function listReadsSources(
 export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'recordWritten' | 'featureOff'>) {
   const { companyData } = deps
 
+  /** Does this member of the company read a record standing at `place`, asked by its place? */
+  function readsAt(companyId: string, scopes: ScopeWithRules[], userId: string, place: RecordAccessRow): boolean {
+    const role = deps.roleOf(companyId, userId)
+    return role !== null && recordReader({ companyId, userId, role }, scopes, BY_PLACE).record(place)
+  }
+
   /** Every person value can read a record at `place` (a private folder's name is never said). */
   function readersOk(companyId: string, place: RecordAccessRow, values: Record<string, LedgerValue>, def: TypeDefinition): boolean {
     const scopes = companyData.forCompany(companyId).scopes.listWithRules()
     return Object.entries(values).every(([name, v]) => {
-      if (def.fields[name]?.kind !== 'person' || typeof v !== 'string') return true
-      const role = deps.roleOf(companyId, v)
-      return role !== null && recordReader({ companyId, userId: v, role }, scopes, BY_PLACE).record(place)
+      return def.fields[name]?.kind !== 'person' || typeof v !== 'string' || readsAt(companyId, scopes, v, place)
     })
   }
 
@@ -266,8 +270,8 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
   /** Where `row` moves so that nobody reads it who would not read `place` (`noWiderThan`); null: it is so already. */
   function narrowerPlace(companyId: string, row: RecordRow, place: ServicePlace, actorId: string): { folder: string | null; personalOwner: string | null } | 'refused' | null {
     const scopes = companyData.forCompany(companyId).scopes.listWithRules()
-    const role = deps.roleOf(companyId, actorId)
-    if (role === null || !recordReader({ companyId, userId: actorId, role }, scopes, BY_PLACE).record(row)) return 'refused'
+    const alone = { folder: null, personalOwner: actorId }
+    if (!readsAt(companyId, scopes, actorId, row)) return 'refused'
     if (row.personalOwner !== null) return null
     const within = (a: RecordAccessRow, b: RecordAccessRow) => placeWithin(companyId, scopes, id => deps.roleOf(companyId, id), a, b)
     const list = 'members' in place ? place.members : null
@@ -277,7 +281,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
     }
     if (within(row, target)) return null
     const moved = { ...target, audience: row.audience }
-    return target.folder !== null && list === null && within(moved, target) && within(moved, row) ? { folder: target.folder, personalOwner: null } : { folder: null, personalOwner: actorId }
+    return target.folder !== null && list === null && within(moved, target) && within(moved, row) ? { folder: target.folder, personalOwner: null } : alone
   }
 
   function checkFields(companyId: string, def: TypeDefinition, raw:Record<string, LedgerValue> | undefined): { values: Record<string, LedgerValue> } | ServiceWriteFailed {

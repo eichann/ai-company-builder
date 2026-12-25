@@ -66,7 +66,7 @@ import type { Member } from '../access'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { VAULT_UNAVAILABLE } from '../../ports/secret-cipher'
 import { NOT_SENT_VAULT_TEXT } from '../../../shared/core/vault-words'
-import { BY_PLACE, primed, recordReader, type ConcernedReading } from '../record-access'
+import { primed, recordReader, type ConcernedReading } from '../record-access'
 import { actorGone, credentialGone, listReadsSources, placeOfRow, restrictedPlaceOf, type ActorInput, type ServicePlace, type ServiceRecordWriter, type ServiceWriteFailed } from '../record-engine'
 import { currentTypes } from '../record-index'
 import { RECORDS_DISABLED } from '../records'
@@ -360,6 +360,8 @@ function base64Bytes(raw: unknown): Uint8Array | null {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_BASE64 || raw.length % 4 !== 0 || !BASE64_RE.test(raw)) return null
   return new Uint8Array(Buffer.from(raw, 'base64'))
 }
+/** A message at the chat service (a reply there, or one to a colleague), not a mail. */
+const isChat = (fields: Record<string, LedgerValue>) => fields.channel === 'slack'
 const notFound = () => refuse('not-found', MAIL_NOT_FOUND.error, { code: MAIL_NOT_FOUND.code })
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const REF_RE = /^r[0-9a-f]{24}$/
@@ -435,7 +437,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
 
   /** 「返事を待つ」 is offered for a new mail (not a reply in a thread, not Slack) while the inbox feature is on. */
   const offersAwait = (companyId: string, messageId: string, fields: Record<string, LedgerValue>) =>
-    fields.channel !== 'slack' && interactionOf(companyId, messageId) === null && (deps.inboxOn?.(companyId) ?? true)
+    !isChat(fields) && interactionOf(companyId, messageId) === null && (deps.inboxOn?.(companyId) ?? true)
 
   /** What a draft is about, for the draft check: its 連絡, やること, meeting and まとまり. */
   const aboutOf = (companyId: string, mail: OutboundMailRow) => [interactionOf(companyId, mail.messageId), taskOf(companyId, mail.messageId), mail.meetingId, mail.bundleId]
@@ -674,7 +676,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       state: s.state as OutboundMailState,
       version,
       hash: payload.hash,
-      channel: fields.channel === 'slack' ? 'slack' : 'email',
+      channel: isChat(fields) ? 'slack' : 'email',
       interactionId: interactionOf(companyId, mail.messageId),
       from: mail.fromEmail,
       byMe: mail.authorId === member.userId,
@@ -1136,7 +1138,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const view = viewOf(member, d.mail, d.mail.messageId)
       return refuse('conflict', SET_FIRST_TEXT, { code: 'SET_FIRST', ...(view ? { draft: { ...view, first } } : {}) })
     }
-    if (d.fields.channel === 'slack') return chatSendStep(member, d, approved, resendReason, body)
+    if (isChat(d.fields)) return chatSendStep(member, d, approved, resendReason, body)
     let content: { from: string; to: string[]; cc: string[]; subject: string; body: string; reply?: MailReplyHeaders; attachments?: MailAttachment[] }
     try { content = JSON.parse(approvedText(approved, member.companyId)) as typeof content } catch { return notFound() }
     // A place marked as not known yet never goes unless the person said to leave it, for this very content (the hash above).
@@ -1740,20 +1742,22 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
 
   /**
    * Whom a draft written again may at most be read by: who would read one made now from the same sources; its author alone
-   * where none could be made (a list wider than a source, a source the author no longer reads). Undefined: it stands where
-   * its author does not read by place, and stays there.
+   * where none could be made (a list wider than a source, a source the author no longer reads).
    */
-  function noWiderNow(member: Member, messageId: string): ServicePlace | undefined {
-    const { records, scopes } = companyData.forCompany(member.companyId)
-    const row = records.byIds([messageId])[0]
-    if (!row || !recordReader(member, scopes.listWithRules(), BY_PLACE).record(row)) return undefined
+  function noWiderNow(member: Member, messageId: string): ServicePlace {
+    const { records } = companyData.forCompany(member.companyId)
     const links = records.linksFrom([messageId])
-    const live = new Map(records.byIds(links.flatMap(l => (l.targetId ? [l.targetId] : []))).filter(r => r.removedAt === null).map(r => [r.id, r]))
-    const source = (name: string) => links.flatMap(l => (l.name === name && l.targetId ? [live.get(l.targetId) ?? null] : []))[0] ?? null
+    const live = new Set(records.byIds(links.flatMap(l => (l.targetId ? [l.targetId] : []))).filter(r => r.removedAt === null).map(r => r.id))
+    let unread = false
+    const source = (name: 'meeting' | 'bundle' | 'interaction' | 'task') => {
+      const id = links.find(l => l.name === name && l.targetId !== null && live.has(l.targetId))?.targetId
+      const row = id ? readable(member, id, name) : null
+      if (id && !row) unread = true
+      return row
+    }
     const ctx = { meeting: source('meeting'), bundle: source('bundle'), interaction: source('interaction'), task: source('task') }
-    const reader = recordReader(member, scopes.listWithRules(), deps.concerned)
-    const place = Object.values(ctx).some(r => r !== null && !reader.record(r)) ? null : draftPlace(member, ctx)
-    return place === null || 'ok' in place ? { personalOwner: member.userId } : place
+    const place = draftPlace(member, ctx)
+    return unread || 'ok' in place ? { personalOwner: member.userId } : place
   }
 
   const linksOf = (ctx: { meetingId: string | null; bundleId: string | null; interactionId: string | null; taskId?: string | null }) => ({
@@ -1969,11 +1973,13 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (accepted) throw new WriteFailed({ ok: false, reason: 'stale' })
       const fixed = deps.payloads.fix(member.companyId, KIND, d.mail.messageId, canonical)
       if (!fixed || fixed.version !== next) throw new WriteFailed({ ok: false, reason: 'stale' })
-      const noWiderThan = noWiderNow(member, d.mail.messageId)
-      const r = writer.transition(member.companyId, {
-        recordId: d.mail.messageId, action: 'edit', expectedVersion: d.recordVersion, to: null, ...(noWiderThan ? { noWiderThan } : {}),
+      const edit: Parameters<typeof writer.transition>[1] = {
+        recordId: d.mail.messageId, action: 'edit', expectedVersion: d.recordVersion, to: null,
         fields: { subject, payload_hash: fixed.hash, payload_version: next, ...extra }, actor: { id: member.userId, ...actor, source: actor.source ?? null },
-      })
+      }
+      const placed = writer.transition(member.companyId, { ...edit, noWiderThan: noWiderNow(member, d.mail.messageId) })
+      // Standing where its author does not read by place: the words are still theirs to correct, and it stays there.
+      const r = !placed.ok && placed.reason === 'bad-place' ? writer.transition(member.companyId, edit) : placed
       if (!r.ok) throw new WriteFailed(r)
       // A new file's bytes with the version that names it (all or nothing).
       files.store?.()
@@ -2037,7 +2043,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     // A Slack message is never that mail, whatever it is about.
     const mine = () => [...new Set(chain.flatMap(id => handle.aiRuns.operations(id)).flatMap(o => (o.kind === 'mail-draft' && o.refKind === 'outbound' && o.refId ? [o.refId] : [])))]
       .filter(id => chain.includes(handle.records.ledger(id)[0]?.runId ?? ''))
-      .flatMap(id => { const d = ownDraft(member, id); return d && d.state !== 'discarded' && d.fields.channel !== 'slack' ? [d] : [] })
+      .flatMap(id => { const d = ownDraft(member, id); return d && d.state !== 'discarded' && !isChat(d.fields) ? [d] : [] })
     const before = mine()
     // 「直す」: the set has one mail — never a second one beside it (said to be about something else), nor after it went.
     const correcting = chain.length > 1
@@ -2325,7 +2331,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (actor.kind === 'ai' && actor.runId && changesWords && wordsBy(member.companyId, d.mail.messageId, version) === 'human') {
         return refuse('conflict', PERSON_WORDS_KEPT_TEXT, { code: 'PERSON_WORDS_KEPT' })
       }
-      if (d.fields.channel === 'slack') {
+      if (isChat(d.fields)) {
         if ((toRefs?.length ?? 0) > 0 || (ccRefs?.length ?? 0) > 0) return bad('Slack への返事には宛先がありません（スレッドに返します）。', 'MAIL_INVALID')
         const start = chatStartTo(payload.canonical)
         if (!old.from || (!old.thread && !start)) return notFound()
@@ -2387,7 +2393,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const bytes = base64Bytes(body.contentBase64)
       if (!bytes) return bad('ファイルの中身を読めませんでした（10 MB までの PDF だけ付けられます）。', 'ATTACHMENT_INVALID')
       if (!looksLikePdf(bytes)) return bad('付けられるのは PDF のファイルだけです。', 'ATTACHMENT_INVALID')
-      if (d.fields.channel === 'slack' || interactionOf(member.companyId, d.mail.messageId) !== null) {
+      if (isChat(d.fields) || interactionOf(member.companyId, d.mail.messageId) !== null) {
         return bad('ファイルを付けられるのは、新しく送るメールだけです（返事や Slack には付けられません）。', 'ATTACHMENT_NOT_HERE')
       }
       if (!deps.digestBytes) return refuse('unavailable', 'いまはファイルを付けられません。', { code: 'ATTACHMENTS_UNAVAILABLE' })
@@ -2520,7 +2526,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         let to: string[] = []
         const v = last ? handle.outbound.version(d.mail.messageId, last.version) : null
         if (v) to = [...v.to, ...v.cc].map(r => r.email)
-        const r = d.fields.channel === 'slack'
+        const r = isChat(d.fields)
           ? finishChatSent(member, d.mail, d.recordVersion, at, null, { channelId: '', threadTs: '' }, actor, resendNote(last?.resendReason))
           : finishSent(member, d.mail, d.recordVersion, at, null, to, actor, last?.id ?? null, {
             threadId: null, waitDay: typeof d.fields.reply_wait_until === 'string' ? d.fields.reply_wait_until : null,
