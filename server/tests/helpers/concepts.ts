@@ -108,8 +108,8 @@ export const CONCEPTS: readonly Concept[] = [
     tables: ['outbound_mails', 'outbound_mail_versions', 'outbound_mail_attachments', 'outbound_sends', 'outbound_typed_recipients', 'mail_visibility_settings'],
   },
   {
-    id: 'entrusted-reminders', label: '任せた催促', area: 'mail', tables: ['entrusted_reminders', 'entrusted_reminder_rounds'],
-    definition: '本人が一度に見て任せた催促（文・相手・時間）と、回ごとの結果。外で済むまで、時間が来るたびに会社のメンバーへ1通。',
+    id: 'entrusted-reminders', label: '任せた催促', area: 'mail', tables: ['entrusted_reminders', 'entrusted_reminder_rounds', 'entrusted_reminder_people', 'entrusted_reminder_sends'],
+    definition: '本人が一度に見て任せた催促（文・相手・順番・時間）と、回と相手ごとの結果。外で済むまで、時間が来るたびに会社のメンバーへ1通。',
     differsFrom: {
       'outbound-mail': '送るメールは、1通ごとに本人が見て押す。任せた催促は、先に全部の回を見て1回押し、送る直前に外の様子を確かめる。',
       notifications: '知らせは ACB が本人に伝える。任せた催促は、本人の名前で相手に送る。',

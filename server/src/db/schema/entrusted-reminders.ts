@@ -20,6 +20,7 @@ export const entrustedReminderSchema = `
       content TEXT,
       content_hash TEXT NOT NULL CHECK (content_hash GLOB 'sha256:*' AND length(content_hash) = 71),
       round_count INTEGER NOT NULL CHECK (round_count >= 1),
+      text_count INTEGER NOT NULL CHECK (text_count >= 1),
       subject TEXT,
       entrusted_at TEXT NOT NULL,
       look_id TEXT,
@@ -37,8 +38,7 @@ export const entrustedReminderSchema = `
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_entrusted_reminders_live ON entrusted_reminders(company_id, record_id) WHERE ended_at IS NULL;
 
-    -- Each round: when it may leave, and what became of it. One row is one right to send, taken once
-    -- (waiting -> sending) by one look, to one member. sending -> sent | not_sent | unknown; waiting -> skipped.
+    -- Each round: when any may leave. waiting -> over, once.
     CREATE TABLE IF NOT EXISTS entrusted_reminder_rounds (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       reminder_id TEXT NOT NULL REFERENCES entrusted_reminders(id) ON DELETE CASCADE,
@@ -47,13 +47,46 @@ export const entrustedReminderSchema = `
       until_at TEXT NOT NULL,
       state TEXT NOT NULL DEFAULT 'waiting',
       reason TEXT,
-      to_user TEXT,
-      look_id TEXT,
-      claimed_at TEXT,
-      settled_at TEXT,
-      sent_ref TEXT,
+      over_at TEXT,
       PRIMARY KEY (company_id, reminder_id, round)
     );
+
+    -- Each person in each step that was shown: whether it is their turn as last seen (on | unread: it was, the last look
+    -- could not tell | off) and since when; and that nothing more goes to them (quiet).
+    CREATE TABLE IF NOT EXISTS entrusted_reminder_people (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      reminder_id TEXT NOT NULL REFERENCES entrusted_reminders(id) ON DELETE CASCADE,
+      step INTEGER NOT NULL,
+      member TEXT NOT NULL,
+      turn TEXT NOT NULL DEFAULT 'off',
+      since_at TEXT,
+      quiet_at TEXT,
+      quiet_why TEXT,
+      PRIMARY KEY (company_id, reminder_id, step, member),
+      CHECK ((quiet_at IS NULL) = (quiet_why IS NULL)),
+      CHECK (turn = 'off' OR since_at IS NOT NULL)
+    );
+
+    -- One row is one right to send, taken by being made: one per person in a round, whatever runs at the same time.
+    -- sending -> sent | not_sent | unknown. nth: which of the texts; none reaches one person of a step twice.
+    CREATE TABLE IF NOT EXISTS entrusted_reminder_sends (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      reminder_id TEXT NOT NULL REFERENCES entrusted_reminders(id) ON DELETE CASCADE,
+      round INTEGER NOT NULL,
+      to_user TEXT NOT NULL,
+      step INTEGER NOT NULL,
+      nth INTEGER NOT NULL,
+      state TEXT NOT NULL DEFAULT 'sending',
+      reason TEXT,
+      look_id TEXT NOT NULL,
+      claimed_at TEXT NOT NULL,
+      settled_at TEXT,
+      sent_ref TEXT,
+      PRIMARY KEY (company_id, reminder_id, round, to_user),
+      -- Only to one who was shown.
+      FOREIGN KEY (company_id, reminder_id, step, to_user) REFERENCES entrusted_reminder_people(company_id, reminder_id, step, member) ON DELETE CASCADE
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_entrusted_reminder_sends_nth ON entrusted_reminder_sends(company_id, reminder_id, step, to_user, nth) WHERE state <> 'not_sent';
 `
 
 export function migrateEntrustedReminders(conn: Database.Database): void {
@@ -62,7 +95,7 @@ export function migrateEntrustedReminders(conn: Database.Database): void {
       DROP TRIGGER IF EXISTS entrusted_reminders_fixed;
       CREATE TRIGGER entrusted_reminders_fixed BEFORE UPDATE ON entrusted_reminders
       WHEN NEW.id IS NOT OLD.id OR NEW.company_id IS NOT OLD.company_id OR NEW.user_id IS NOT OLD.user_id OR NEW.press_id IS NOT OLD.press_id
-        OR NEW.record_id IS NOT OLD.record_id OR NEW.content_hash IS NOT OLD.content_hash OR NEW.round_count IS NOT OLD.round_count
+        OR NEW.record_id IS NOT OLD.record_id OR NEW.content_hash IS NOT OLD.content_hash OR NEW.round_count IS NOT OLD.round_count OR NEW.text_count IS NOT OLD.text_count
         OR NEW.entrusted_at IS NOT OLD.entrusted_at
         OR (NEW.content IS NOT OLD.content AND NEW.content IS NOT NULL)
         OR (NEW.subject IS NOT OLD.subject AND (OLD.subject IS NOT NULL OR OLD.ended_at IS NOT NULL) AND NOT (NEW.subject IS NULL AND NEW.content IS NULL))
@@ -81,13 +114,27 @@ export function migrateEntrustedReminders(conn: Database.Database): void {
       CREATE TRIGGER entrusted_reminder_rounds_way BEFORE UPDATE ON entrusted_reminder_rounds
       WHEN NEW.company_id IS NOT OLD.company_id OR NEW.reminder_id IS NOT OLD.reminder_id OR NEW.round IS NOT OLD.round
         OR NEW.from_at IS NOT OLD.from_at OR NEW.until_at IS NOT OLD.until_at
-        OR OLD.state NOT IN ('waiting', 'sending')
-        OR (OLD.state = 'waiting' AND NEW.state NOT IN ('waiting', 'sending', 'skipped'))
-        OR (OLD.state = 'sending' AND NEW.state NOT IN ('sent', 'not_sent', 'unknown'))
-        OR ((NEW.to_user IS NOT OLD.to_user OR NEW.look_id IS NOT OLD.look_id) AND NOT (OLD.state = 'waiting' AND NEW.state = 'sending'))
-        OR (NEW.state = 'sending' AND (NEW.to_user IS NULL OR NEW.look_id IS NULL OR NEW.claimed_at IS NULL
-          OR NOT EXISTS (SELECT 1 FROM entrusted_reminders r WHERE r.id = NEW.reminder_id AND r.ended_at IS NULL)))
-      BEGIN SELECT RAISE(ABORT, 'a round is sent at most once, while its reminder is in force'); END;
+        OR OLD.state IS NOT 'waiting' OR NEW.state NOT IN ('waiting', 'over')
+      BEGIN SELECT RAISE(ABORT, 'a round is over once, at the times that were shown'); END;
+
+      DROP TRIGGER IF EXISTS entrusted_reminder_people_way;
+      CREATE TRIGGER entrusted_reminder_people_way BEFORE UPDATE ON entrusted_reminder_people
+      WHEN NEW.company_id IS NOT OLD.company_id OR NEW.reminder_id IS NOT OLD.reminder_id OR NEW.step IS NOT OLD.step OR NEW.member IS NOT OLD.member
+        OR (OLD.quiet_at IS NOT NULL AND NEW.quiet_at IS NULL)
+      BEGIN SELECT RAISE(ABORT, 'nobody is put in, and one left in peace stays so'); END;
+
+      DROP TRIGGER IF EXISTS entrusted_reminder_sends_made;
+      CREATE TRIGGER entrusted_reminder_sends_made BEFORE INSERT ON entrusted_reminder_sends
+      WHEN NOT EXISTS (SELECT 1 FROM entrusted_reminders r
+        WHERE r.id = NEW.reminder_id AND r.company_id = NEW.company_id AND NEW.round BETWEEN 1 AND r.round_count AND NEW.nth BETWEEN 1 AND r.text_count)
+      BEGIN SELECT RAISE(ABORT, 'one of the texts, in one of the rounds, that were shown'); END;
+
+      DROP TRIGGER IF EXISTS entrusted_reminder_sends_way;
+      CREATE TRIGGER entrusted_reminder_sends_way BEFORE UPDATE ON entrusted_reminder_sends
+      WHEN NEW.company_id IS NOT OLD.company_id OR NEW.reminder_id IS NOT OLD.reminder_id OR NEW.round IS NOT OLD.round OR NEW.to_user IS NOT OLD.to_user
+        OR NEW.step IS NOT OLD.step OR NEW.nth IS NOT OLD.nth OR NEW.look_id IS NOT OLD.look_id OR NEW.claimed_at IS NOT OLD.claimed_at
+        OR OLD.state IS NOT 'sending' OR NEW.state NOT IN ('sent', 'not_sent', 'unknown')
+      BEGIN SELECT RAISE(ABORT, 'what became of a send is written once'); END;
     `)
   })()
 }

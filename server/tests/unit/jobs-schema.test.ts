@@ -204,6 +204,8 @@ const LATER_TABLES = [
   // 「任せた催促」 (services/mail/entrusted-reminders.ts): what was entrusted, and its rounds.
   'entrusted_reminders',
   'entrusted_reminder_rounds',
+  'entrusted_reminder_people',
+  'entrusted_reminder_sends',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [
