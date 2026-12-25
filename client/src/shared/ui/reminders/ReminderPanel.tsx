@@ -25,10 +25,11 @@ export function ReminderPanel({ reminder, ports }: { reminder: ReminderOnRecord;
         <div className="text-body text-text">
           <p className="font-strong">{turn ? W.turn(turn, steps) : W.turnUnseen}</p>
           <p>{coming[0] ? W.next(coming[0], steps) : W.noNext}</p>
+          <p className="text-small text-text-muted">{reminder.looked ? W.looked(reminder.looked) : W.notLooked}</p>
         </div>
       )}
       {reminder.notes.length > 0 && <Callout tone="warning">{reminder.notes.map((n, i) => <p key={i}>{n}</p>)}</Callout>}
-      {!onlyPerson(steps) && <ReminderOrder steps={steps} now={ended ? null : turn?.step} />}
+      {!onlyPerson(steps) && !(ended && again) && <ReminderOrder steps={steps} now={ended ? null : turn?.step} />}
       {!ended && reminder.answered.length > 0 && <p className="text-small text-text-muted">{W.answered(reminder.answered)}</p>}
       {!ended && letters && (
         <details>

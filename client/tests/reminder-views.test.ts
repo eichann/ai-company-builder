@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readReminderCard, readReminderOffer, reminderOutcome, reminderTimes, type ReminderOffer } from '../shared/reminder-views'
 
 const OFFER: ReminderOffer = {
-  hash: 'h1', via: '連絡ツール', waitHours: 24, on: true, watchesSource: true, warnings: [],
+  hash: 'h1', via: '連絡ツール', waitHours: 24, on: true, watchesSource: true, stepNamesOnly: false, skipped: [{ name: '法務', why: 'only_look' }], members: [{ id: 'u1', name: '柏木' }], warnings: [],
   steps: [{ name: '1次承認', people: [{ name: '柏木', seenAs: '柏木 透' }] }, { name: '2次承認', people: [{ name: '森下', seenAs: '森下 葵' }] }],
   times: [{ from: '2026-12-16T09:00', until: '2026-12-16T11:00' }],
   texts: ['{相手}さん、ご確認をお願いします。'],
@@ -20,6 +20,13 @@ test('an offer that does not show everyone each text they would get is no offer:
   assert.equal(readReminderOffer({ ...OFFER, letters: OFFER.letters.slice(0, 1) }), null)
   assert.equal(readReminderOffer({ ...OFFER, letters: [OFFER.letters[0], { ...OFFER.letters[1], name: '高梨' }] }), null)
   assert.equal(readReminderOffer({ ...OFFER, texts: [...OFFER.texts, '2通目'] }), null)
+})
+
+test('someone taken for no colleague has no text, and an offer that reaches nobody is none', () => {
+  const steps = [OFFER.steps[0], { name: '2次承認', people: [{ name: null, seenAs: '森下 葵' }] }]
+  assert.ok(readReminderOffer({ ...OFFER, steps, letters: OFFER.letters.slice(0, 1) }))
+  assert.equal(readReminderOffer({ ...OFFER, steps }), null)
+  assert.equal(readReminderOffer({ ...OFFER, steps: steps.slice(1), letters: [] }), null)
 })
 
 test('one part out of shape leaves the whole row off', () => {

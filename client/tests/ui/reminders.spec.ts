@@ -11,21 +11,46 @@ test('one press sends the request and entrusts what the row shows; the card then
   const state = await open(page)
   const box = page.getByRole('checkbox', { name: '承認されるまで、番の人へ Slack で催促する' })
   await expect(box).toBeChecked()
-  await expect(page.locator('[data-reminder-ask]')).toContainText('12/16（水）9:00〜11:00・16:00〜18:00、12/17（木）9:00〜11:00')
-  await expect(page.locator('[data-reminder-text="1"]')).toContainText('柏木さん、契約の申請の件です。')
+  await expect(page.locator('[data-reminder-ask]')).toContainText('番になって半日後から、1人に1日1通、2通まで（12/16（水）〜12/21（月））')
+  await expect(page.getByText('この PC で様子を確かめられた時だけ送ります。PC を閉じている間は送りません。')).toBeVisible()
+  await expect(page.locator('[data-reminder-text="1"]')).toContainText('の承認をお願いできますでしょうか。')
   await apply(page).click()
   await expect.poll(() => calls(page)).toEqual([expect.stringMatching(/^press 7 h/)])
-  await expect(page.locator('[data-reminder="on"]')).toContainText('次の催促は 12/16（水）9:00〜11:00、そのとき番の人へ')
+  await expect(page.locator('[data-reminder="on"]')).toContainText('次の催促は 12/16（水）10:00〜12:00、そのとき番の人へ')
   expectNoPageErrors(state)
 })
 
-test('every step, with the name on the site and who that is, and everyone\'s text are one press away', async ({ page }) => {
-  await open(page)
+test('everyone it goes to is filled in and in sight; the site\'s names and everyone\'s text are one press away', async ({ page }) => {
+  await open(page, { text: 'name' })
+  await expect(page.getByRole('list', { name: '承認する順' }).getByRole('listitem')).toHaveText(['1次承認：柏木さん', '2次承認：森下さん・野々村さん', '最終承認：高梨さん'])
   await page.getByText('承認する人と、文と時間を見る').click()
-  await expect(page.getByRole('list', { name: '承認する順' }).getByRole('listitem')).toHaveText(['1次承認：柏木 透 → 柏木さん', '2次承認：森下 葵 → 森下さん・野々村 直 → 野々村さん', '最終承認：高梨 圭 → 高梨さん'])
+  await expect(page.getByLabel('最終承認・高梨 圭さん')).toHaveValue('u3')
   await page.getByText('ほかの人へ届く文も見る').click()
   await expect(page.locator('[data-reminder-letters]')).toContainText('最終承認・高梨さんへ')
-  await expect(page.locator('[data-reminder-letters]')).toContainText('高梨さん、契約の申請の件です。')
+  await expect(page.locator('[data-reminder-letters]')).toContainText('高梨さん、お疲れさまです。')
+})
+
+test('a wrong colleague is put right where they stand, and the texts follow', async ({ page }) => {
+  await open(page, { text: 'name' })
+  await page.getByText('承認する人と、文と時間を見る').click()
+  await page.getByLabel('最終承認・高梨 圭さん').selectOption({ label: '小田さん' })
+  await expect(page.getByRole('list', { name: '承認する順' })).toContainText('最終承認：小田さん')
+  await page.getByText('ほかの人へ届く文も見る').click()
+  await expect(page.locator('[data-reminder-letters]')).toContainText('小田さん、お疲れさまです。')
+})
+
+test('one who is no colleague ACB knows is asked in sight, gets none until picked, and never holds the request', async ({ page }) => {
+  await open(page, { stranger: '1' })
+  await expect(page.getByRole('list', { name: '承認する順' })).toContainText('高梨 圭さん（催促しません）')
+  await expect(page.getByLabel('最終承認・高梨 圭さん')).toBeVisible()
+  await apply(page).click()
+  await expect.poll(() => calls(page)).toEqual([expect.stringMatching(/^press 7 h/)])
+})
+
+test('of many steps only those with someone to remind stand in the list; the others are one quiet line', async ({ page }) => {
+  await open(page, { many: '1' })
+  await expect(page.getByRole('list', { name: '承認する順' }).getByRole('listitem')).toHaveCount(3)
+  await expect(page.getByText('催促しません：所属長・本部長・役員（人がいません）、法務・経理（確認だけ）')).toBeVisible()
 })
 
 test('one person approves: named, with no steps', async ({ page }) => {
@@ -66,8 +91,48 @@ test('while a text stands open or was refused, the request waits and says why; n
   await expect(page.getByText('文が長すぎます。短くしてください。')).toBeVisible()
   await page.waitForTimeout(1500) // the button has stood long enough: only the open text holds it
   await apply(page).click()
-  await expect(page.getByText('催促の文を直している途中です。')).toBeVisible()
+  await expect(page.getByText('催促の文か時間を直している途中です。')).toBeVisible()
   expect((await calls(page)).filter(c => c.startsWith('press'))).toEqual([])
+})
+
+test('a time and the wait are changed where they stand; an unsaved time holds the press', async ({ page }) => {
+  await open(page)
+  await page.getByText('承認する人と、文と時間を見る').click()
+  const row = page.getByRole('group', { name: '12/16（水）10:00〜12:00' })
+  await row.getByLabel('始まり').fill('11:00')
+  await expect(row).toHaveAttribute('data-editing', '')
+  await row.getByLabel('始まり').blur()
+  await expect(page.getByRole('group', { name: '12/16（水）11:00〜12:00' })).toBeVisible()
+  await page.getByRole('button', { name: '12/21（月）10:00〜12:00を外す' }).click()
+  await page.getByLabel('番になってから最初の1通まで').selectOption({ label: '1日後' })
+  await expect(page.getByText('番になって1日後から、1人に1日1通、2通まで（12/16（水）〜12/18（金））')).toBeVisible()
+  await open(page, { refuse: '1' })
+  await page.getByText('承認する人と、文と時間を見る').click()
+  await row.getByLabel('始まり').fill('11:30')
+  await page.waitForTimeout(1500)
+  await apply(page).click()
+  await page.waitForTimeout(1500)
+  await apply(page).click()
+  await expect(page.getByText('催促の文か時間を直している途中です。')).toBeVisible()
+  expect((await calls(page)).filter(c => c.startsWith('press'))).toEqual([])
+})
+
+test('two in a step the site does not name: the member says who gets it before anything is sent', async ({ page }) => {
+  await open(page, { ask: '1' })
+  await page.waitForTimeout(1500)
+  await apply(page).click()
+  await expect(page.getByText('催促をだれへ送るかを選んでから')).toBeVisible()
+  expect(await calls(page)).toEqual([])
+  await page.getByLabel('2次承認は何人かいます。催促は').selectOption({ label: '1人の承認でよい：野々村さんへ' })
+  await expect(page.getByRole('list', { name: '承認する順' })).toContainText('（催促は野々村さんへ）')
+  await apply(page).click()
+  await expect.poll(async () => (await calls(page)).at(-1)).toMatch(/^press 7 h/)
+})
+
+test('the site names the steps alone: it says a change of approver is not noticed', async ({ page }) => {
+  await open(page, { names: '1' })
+  await expect(page.getByText('サイトには段の名前だけが出るので、承認する人が替わっても分かりません。')).toBeVisible()
+  await expect(page.getByText('催促しません：社長承認（人がいません）')).toBeVisible()
 })
 
 test('not allowed yet: the row asks once and turns into the box; the request can go without it', async ({ page }) => {
@@ -83,11 +148,12 @@ test('not allowed yet: the row asks once and turns into the box; the request can
 })
 
 test('what ACB takes in is said whole where it is allowed and where it is entrusted: who wrote, during the 催促, no mail', async ({ page }) => {
-  const words = '催促を任せている間だけ、催促する相手から Slack の DM が来たことを ACB が受け取ります。分かるのは、だれから来たかだけで、中身は読みません。催促が終わったら受け取りません。メールは対象外です。'
+  const words = '催促している相手から Slack の DM が来たことだけを、ACB が受け取ります。中身は読みません。催促が終われば受け取りません。メールは対象外です。'
   await open(page, { permit: 'hear' })
   await expect(page.locator('[data-reminder-permit]')).toContainText(words)
   await open(page)
-  await expect(page.locator('[data-reminder-ask]')).toContainText(words)
+  await page.getByText('承認する人と、文と時間を見る').click()
+  await expect(page.getByText(words)).toBeVisible()
 })
 
 test('what the server warns of stands in sight before the press; what was not sent stands on the record', async ({ page }) => {
@@ -118,10 +184,11 @@ test('the record says whose turn it is, when the next goes and what went; ［催
   await open(page, { at: 'record' })
   const panel = page.locator('[data-reminder]')
   await expect(panel).toContainText('2次承認・森下さん・野々村さんの承認を待っています')
-  await expect(panel).toContainText('次の催促は 12/17（木）9:00〜11:00、そのとき番の人へ')
+  await expect(panel).toContainText('次の催促は 12/18（金）10:00〜12:00、そのとき番の人へ')
   await expect(panel).toContainText('柏木さんから連絡が来たので、その後の催促は送りません。')
+  await expect(panel).toContainText('最後に確かめたのは 12/17（木）14:05')
   await expect(panel.locator('[aria-current="step"]')).toContainText('2次承認')
-  await expect(panel).toContainText('送っていません（PC で様子を見に行けなかったため）')
+  await expect(panel).toContainText('送っていません（PC で様子を確かめられなかったため）')
   await panel.getByRole('button', { name: '催促を止める' }).click()
   await expect(page.locator('[data-reminder="ended"]')).toBeVisible()
   expect(await calls(page)).toEqual(['stop r1'])
@@ -131,6 +198,6 @@ test('stopped: why, what is left, and ［続ける］ entrusts exactly that', as
   await open(page, { at: 'record', ended: '1' })
   await expect(page.locator('[data-reminder="ended"]')).toContainText('期限が変わったので、催促を止めました。')
   await page.getByRole('button', { name: '続ける', exact: true }).click()
-  await expect.poll(() => calls(page)).toEqual([expect.stringMatching(/^entrust h\d+-1$/)])
+  await expect.poll(() => calls(page)).toEqual([expect.stringMatching(/^entrust h\d+$/)])
   await expect(page.locator('[data-reminder="on"]')).toBeVisible()
 })

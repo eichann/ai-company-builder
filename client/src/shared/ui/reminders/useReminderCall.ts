@@ -1,8 +1,12 @@
 import { useState } from 'react'
-import { REMINDER_WORDS as W } from '../../../../shared/reminder-views'
+import { REMINDER_WORDS as W, toBePicked, type ReminderOffer } from '../../../../shared/reminder-views'
 
-/** A text of it stands open in `box`, or its correction is on its way: what is drawn is not yet what would be entrusted. */
-export const editingIn = (box: HTMLElement | null): boolean => box?.querySelector('textarea') != null
+/**
+ * Why what stands in `box` cannot be entrusted yet, or null: a text or a time stands open (or its correction is on its way), so
+ * what is drawn is not what would be entrusted; or the member has not said yet who gets it in one of the steps.
+ */
+export const reminderHold = (box: HTMLElement | null, offer: ReminderOffer): string | null =>
+  (box?.querySelector('textarea, [data-editing]') ? W.stillEditing : toBePicked(offer.steps) ? W.pickMissing : null)
 
 /** A call of the rows: busy while it goes, and why it did not go through. */
 export function useReminderCall() {

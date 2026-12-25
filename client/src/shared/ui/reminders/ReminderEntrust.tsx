@@ -3,20 +3,20 @@ import { REMINDER_WORDS as W, type ReminderNeed, type ReminderOffer, type Remind
 import { useSettledPress } from '../../hooks/useSettledPress'
 import { Button } from '../primitives'
 import { ReminderContent } from './ReminderContent'
-import { editingIn, useReminderCall } from './useReminderCall'
+import { reminderHold, useReminderCall } from './useReminderCall'
 
 /** What is entrusted with a press of its own: after the request went without it, or once it stopped. Key it by the offer's hash. */
 export function ReminderEntrust({ offer, lead, label, ports }: { offer: ReminderOffer; lead: string; label: string; ports: Pick<ReminderPorts, 'entrust' | 'revise'> }) {
   const box = useRef<HTMLDivElement>(null)
   const { busy, failure, setFailure, call, press } = useReminderCall()
   const button = useSettledPress({
-    onPress: () => { if (editingIn(box.current)) setFailure(W.stillEditing); else press(() => ports.entrust(offer.hash)) },
+    onPress: () => { const hold = reminderHold(box.current, offer); if (hold) setFailure(hold); else press(() => ports.entrust(offer.hash)) },
     onEarly: () => setFailure(W.tooEarly),
   })
   return (
     <div ref={box} data-reminder-entrust className="space-y-2">
       <p className="text-body text-text">{lead}</p>
-      <ReminderContent offer={offer} busy={busy} onRevise={texts => call(() => ports.revise(offer.hash, texts))} />
+      <ReminderContent offer={offer} busy={busy} onRevise={change => call(() => ports.revise(offer.hash, change))} />
       <Button {...button} variant="primary" size="sm" disabled={busy}>{label}</Button>
       {failure && <p role="status" className="text-small text-warning-text">{failure}</p>}
     </div>

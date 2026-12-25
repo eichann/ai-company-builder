@@ -5,10 +5,12 @@
  * through, always handed in: no service is named here. Pure.
  */
 
-/** A person who may be reminded: `seenAs` is the name the site writes, `name` the colleague in ACB it is taken for. */
-export interface ReminderPerson { name: string; seenAs: string }
-/** One step of the approval, in its order; `name` as the site calls it (「1次承認」). */
-export interface ReminderStep { name: string; people: ReminderPerson[] }
+/** A person who may be reminded: `seenAs` is the name the site writes (without a title), `name` the colleague in ACB it is taken for; null: nobody, so no 催促 goes to them. */
+export interface ReminderPerson { name: string | null; seenAs: string }
+/** One step of the approval, in its order; `name` as the site calls it (「1次承認」). `unnamed`: only where the site shows
+ * the step alone and several people are in it: who gets the reminder (the place in `people`; null: all of them must approve,
+ * so nobody gets one and the member is told), or `ask` until the member says it. */
+export interface ReminderStep { name: string; people: ReminderPerson[]; unnamed?: 'ask' | { to: number | null } }
 /** One of the times: the company's local `YYYY-MM-DDTHH:MM`, the same day. */
 export interface ReminderTime { from: string; until: string }
 
@@ -28,6 +30,12 @@ export interface ReminderOffer {
   on: boolean
   /** The texts name something of the record (a due date): changed, it stops by itself. False: a change is not noticed. */
   watchesSource: boolean
+  /** The site names the steps alone, not who is in them: a change of approver cannot be noticed. */
+  stepNamesOnly: boolean
+  /** Steps nobody is reminded in (none of them in `steps`), by the site's name for them: no one is in it, or they only look. */
+  skipped: Array<{ name: string; why: 'nobody' | 'only_look' }>
+  /** The colleagues a name on the site may be taken for, to put a wrong or a missing one right. */
+  members: Array<{ id: string; name: string }>
   /** What to know before the press, in words (too few times to reach the 2nd step, perhaps): never folded. */
   warnings: string[]
 }
@@ -47,7 +55,9 @@ export interface ReminderOnRecord {
   letters: ReminderOffer['letters'] | null
   /** Who answered: nothing more goes to them, the others go on. */
   answered: string[]
-  /** What the member must know of it as it stands, in words: someone got none, the texts are used up. */
+  /** When it was last looked at (local, as the times); null: not yet. */
+  looked: string | null
+  /** What the member must know of it as it stands, in words: why the next cannot go, someone got none, the texts are used up. */
   notes: string[]
   /** The end in words; null while it goes on. */
   ended: string | null
@@ -69,10 +79,13 @@ export type ReminderCard =
 /** What the card's press takes with it: the content it entrusts, by its hash; null: they turned it off. */
 export type ReminderChoice = { hash: string } | null
 
+/** What the member may change of an offer, one thing at a time. */
+export type ReminderChange = { texts: string[] } | { times: ReminderTime[] } | { waitHours: number } | { step: number; to: number | null } | { step: number; person: number; member: string | null }
+
 /** The calls behind the rows. Each answers null when done (the screen is then drawn from what main hands over), else why not, in words. */
 export interface ReminderPorts {
-  /** The same offer with these texts, fixed anew by the server. */
-  revise: (hash: string, texts: string[]) => Promise<string | null>
+  /** The same offer with this changed, fixed anew by the server. */
+  revise: (hash: string, change: ReminderChange) => Promise<string | null>
   /** Opens the service's page where the member allows it. */
   permit: (needs: ReminderNeed) => Promise<string | null>
   /** Entrusts what stands on the screen, where there is no other press to do it with. */
@@ -106,19 +119,30 @@ export function onlyPerson(steps: readonly ReminderStep[]): ReminderPerson | nul
   const all = steps.flatMap(s => s.people)
   return all.length === 1 ? all[0] : null
 }
-/** 「森下 葵 → 森下さん」 where the site's name and ACB's differ: the same press confirms who is meant. */
-export const personLine = (p: ReminderPerson): string => (p.seenAs === p.name ? `${p.name}さん` : `${p.seenAs} → ${p.name}さん`)
-const toWhom = (steps: readonly ReminderStep[]): string => { const one = onlyPerson(steps); return one ? `${one.name}さん` : '番の人' }
+/** Everyone 催促 can go to, in the steps' order. */
+const remindable = (steps: readonly ReminderStep[]): Array<{ step: number; name: string }> =>
+  steps.flatMap((s, step) => s.people.flatMap(p => (p.name === null ? [] : [{ step, name: p.name }])))
+/** Not said yet who gets it in a step the site does not name the people of: said before anything is entrusted. */
+export const toBePicked = (steps: readonly ReminderStep[]): boolean => steps.some(s => s.unnamed === 'ask')
+/** 「半日」「2日」, else in hours. */
+export const waitName = (hours: number): string => (hours === 12 ? '半日' : hours % 24 === 0 ? `${hours / 24}日` : `${hours}時間`)
+export const WAIT_CHOICES: readonly number[] = [12, 24, 48, 72]
+const toWhom = (steps: readonly ReminderStep[]): string => { const one = onlyPerson(steps); return one ? `${one.name ?? one.seenAs}さん` : '番の人' }
 
 /** All ACB takes in for it, and until when: no more than this is ever asked for 催促 (no mail, not the member's messages at large). */
 const heard = (via: string) =>
-  `催促を任せている間だけ、催促する相手から ${via} の DM が来たことを ACB が受け取ります。分かるのは、だれから来たかだけで、中身は読みません。催促が終わったら受け取りません。メールは対象外です。`
+  `催促している相手から ${via} の DM が来たことだけを、ACB が受け取ります。中身は読みません。催促が終われば受け取りません。メールは対象外です。`
 
 export const REMINDER_WORDS = {
   entrust: (o: Pick<ReminderOffer, 'via' | 'steps'>) => `承認されるまで、${toWhom(o.steps)}へ ${o.via} で催促する`,
   order: '承認する順',
-  /** Over the list: what the arrow in it means. */
-  orderLead: 'サイトに書いてある名前と、ACB の人です。合っているか見てください。',
+  orderLead: 'サイトの名前と、催促を送る人です。違うときは選び直してください。',
+  pickOf: (step: string) => `${step}は何人かいます。催促は`,
+  pick: '選んでください',
+  pickOne: (name: string) => `1人の承認でよい：${name}さんへ`,
+  pickAll: '全員の承認が要る：送らずに知らせる',
+  picked: (name: string | null) => (name === null ? '（全員の承認が要るので、催促は送らずにお知らせします）' : `（催促は${name}さんへ）`),
+  pickMissing: '催促をだれへ送るかを選んでから、もう一度押してください。まだ送っていません。',
   nth: (n: number) => `${n}通目の文`,
   open: '文と時間を見る',
   openOrder: '承認する人と、文と時間を見る',
@@ -128,13 +152,31 @@ export const REMINDER_WORDS = {
   marks: '{相手} は受け取る人の名前に、{段} は承認の段の名前に変わります。',
   everyone: 'ほかの人へ届く文も見る',
   letterTo: (step: string | null, name: string) => `${step ? `${step}・` : ''}${name}さんへ`,
-  how: (o: Pick<ReminderOffer, 'steps' | 'waitHours' | 'via'>) => (onlyPerson(o.steps)
-    ? `送る前に、まだ承認されていないことをサイトで確かめます。相手から ${o.via} で連絡が来たら、別の話でも止まります。`
-    : `送る前に、だれの番かをサイトで確かめ、番の人にだけ送ります。番になってから${o.waitHours}時間は送りません。${o.via} で連絡が来た人へは、別の話でも、それより後は送りません。`),
-  /** Beside it, always: what ACB looks at while it goes on (allowed once, long ago perhaps). */
-  hears: (via: string) => `そのため、${heard(via)}`,
+  /** All of when, in one line; each time is one press away. */
+  pace: (o: Pick<ReminderOffer, 'steps' | 'waitHours' | 'texts' | 'times'>) => {
+    const [first, last] = [dayOf(o.times[0].from), dayOf(o.times[o.times.length - 1].from)]
+    return `番になって${waitName(o.waitHours)}後から、${onlyPerson(o.steps) ? '' : '1人に'}1日1通、${o.texts.length}通まで（${first === last ? first : `${first}〜${last}`}）`
+  },
+  wait: '番になってから最初の1通まで',
+  waitChoice: (hours: number) => `${waitName(hours)}後`,
+  day: '日', from: '始まり', until: '終わり',
+  removeTime: (t: string) => `${t}を外す`,
+  remove: '外す',
+  onlyWhenSeen: 'この PC で様子を確かめられた時だけ送ります。PC を閉じている間は送りません。',
+  /** One quiet line for all of them. */
+  skipped: (steps: ReminderOffer['skipped']) => `催促しません：${([['nobody', '人がいません'], ['only_look', '確認だけ']] as const).flatMap(([why, said]) => {
+    const of = steps.filter(s => s.why === why).map(s => s.name)
+    return of.length > 0 ? [`${of.join('・')}（${said}）`] : []
+  }).join('、')}`,
+  leftOut: (seenAs: string) => `${seenAs}さん（催促しません）`,
+  who: (step: string, seenAs: string) => `${step}・${seenAs}さん`,
+  notFound: '会社のメンバーに見つかりません。催促は',
+  nobody: '送らない',
+  stepNamesOnly: 'サイトには段の名前だけが出るので、承認する人が替わっても分かりません。',
+  onAnswer: (via: string) => `相手から ${via} で連絡が来たら、別の話でも、その人への催促は止めます。`,
+  hears: (via: string) => heard(via),
   notWatched: '期限などが変わっても、文はこのままです。変わったときは、催促を止めてください。',
-  stillEditing: '催促の文を直している途中です。直し終わってから、もう一度押してください。まだ送っていません。',
+  stillEditing: '催促の文か時間を直している途中です。直し終わってから、もう一度押してください。まだ送っていません。',
   tooEarly: '内容を確かめてから、もう一度押してください。',
   emptyText: '文を書いてください。',
   permit: (via: string, needs: ReminderNeed) => (needs === 'hear'
@@ -149,6 +191,8 @@ export const REMINDER_WORDS = {
     `${onlyPerson(steps) || !steps[t.step] ? '' : `${steps[t.step].name}・`}${named(t.people)}の承認を待っています`,
   turnUnseen: '承認を待っています',
   next: (t: ReminderTime, steps: readonly ReminderStep[]) => `次の催促は ${reminderTime(t)}、${onlyPerson(steps) ? toWhom(steps) : 'そのとき番の人'}へ`,
+  looked: (at: string) => `最後に確かめたのは ${dayOf(at)}${clock(at)}`,
+  notLooked: 'まだ様子を確かめていません',
   noNext: 'これより後の催促はありません',
   answered: (people: readonly string[]) => `${named(people)}から連絡が来たので、その後の催促は送りません。`,
   past: 'これまでの催促',
@@ -188,8 +232,12 @@ const textsOf = (v: unknown): string[] | null => (Array.isArray(v) && v.every(is
 const timeOf = (x: Raw): ReminderTime | null =>
   (isText(x.from) && isText(x.until) && LOCAL.test(x.from) && LOCAL.test(x.until) ? { from: x.from, until: x.until } : null)
 const stepsOf = (v: unknown): ReminderStep[] | null => some(each(v, s => {
-  const people = some(each(s.people, p => (isText(p.name) && isText(p.seenAs) ? { name: p.name, seenAs: p.seenAs } : null)))
-  return isText(s.name) && people ? { name: s.name, people } : null
+  const people = some(each(s.people, p => ((p.name === null || isText(p.name)) && isText(p.seenAs) ? { name: p.name as string | null, seenAs: p.seenAs } : null)))
+  if (!isText(s.name) || !people) return null
+  if (s.unnamed === undefined) return { name: s.name, people }
+  if (s.unnamed === 'ask') return { name: s.name, people, unnamed: 'ask' }
+  const to = raw(s.unnamed).to
+  return to === null || (Number.isInteger(to) && people[to as number]) ? { name: s.name, people, unnamed: { to: to as number | null } } : null
 }))
 const lettersOf = (v: unknown, steps: ReminderStep[]): ReminderOffer['letters'] | null => each(v, l => {
   const texts = some(textsOf(l.texts))
@@ -203,11 +251,13 @@ export function readReminderOffer(v: unknown): ReminderOffer | null {
   const texts = some(textsOf(o.texts))
   const letters = steps && lettersOf(o.letters, steps)
   const warnings = textsOf(o.warnings)
-  if (!isText(o.hash) || !isText(o.via) || !steps || !times || !texts || !letters || typeof o.waitHours !== 'number' || typeof o.on !== 'boolean' || typeof o.watchesSource !== 'boolean' || !warnings) return null
+  const skipped = each(o.skipped, x => (isText(x.name) && (x.why === 'nobody' || x.why === 'only_look') ? { name: x.name, why: x.why as 'nobody' | 'only_look' } : null))
+  const members = each(o.members, m => (isText(m.id) && isText(m.name) ? { id: m.id, name: m.name } : null))
+  if (!isText(o.hash) || !isText(o.via) || !steps || !times || !texts || !letters || typeof o.waitHours !== 'number' || typeof o.on !== 'boolean' || typeof o.watchesSource !== 'boolean' || typeof o.stepNamesOnly !== 'boolean' || !warnings || !skipped || !members) return null
   // Everyone it can go to is drawn with every text, in the steps' order: nobody gets one the member was not shown.
-  const everyone = steps.flatMap((s, step) => s.people.map(p => `${step} ${p.name}`))
-  if (letters.length !== everyone.length || letters.some((l, i) => `${l.step} ${l.name}` !== everyone[i] || l.texts.length !== texts.length)) return null
-  return { hash: o.hash, via: o.via, steps, times, texts, letters, waitHours: o.waitHours, on: o.on, watchesSource: o.watchesSource, warnings }
+  const everyone = remindable(steps)
+  if (everyone.length === 0 || letters.length !== everyone.length || letters.some((l, i) => l.step !== everyone[i].step || l.name !== everyone[i].name || l.texts.length !== texts.length)) return null
+  return { hash: o.hash, via: o.via, steps, times, texts, letters, waitHours: o.waitHours, on: o.on, watchesSource: o.watchesSource, stepNamesOnly: o.stepNamesOnly, skipped, members, warnings }
 }
 
 const SEND_STATES: readonly unknown[] = ['sending', 'sent', 'not_sent', 'unknown'] satisfies ReminderSendState[]
@@ -227,7 +277,7 @@ export function readReminderOnRecord(v: unknown): ReminderOnRecord | null {
   const t = raw(r.turn)
   const people = some(textsOf(t.people))
   return {
-    id: r.id, via: r.via, steps, rounds, answered, notes,
+    id: r.id, via: r.via, steps, rounds, answered, notes, looked: isText(r.looked) && LOCAL.test(r.looked) ? r.looked : null,
     turn: people && Number.isInteger(t.step) && steps[t.step as number] ? { step: t.step as number, people } : null,
     letters: lettersOf(r.letters, steps), ended: wordsOrNull(r.ended), again: readReminderOffer(r.again),
   }
