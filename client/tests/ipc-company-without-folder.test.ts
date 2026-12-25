@@ -71,6 +71,23 @@ test('a company without the shared folder opens in a plain folder with its depar
   assert.equal(fs.existsSync(path.join(folder, '営業部', '.git')), false)
 })
 
+test('nobody picked a place: such a company with departments opens in the default folder, and a link there is never followed', async () => {
+  h.fake.paths.home = path.join(h.base, 'home')
+  fs.mkdirSync(h.fake.paths.home, { recursive: true })
+  const { folder: parent } = await h.invoke<{ success: boolean; folder: string }>('companySetup:defaultParentFolder')
+  company('co-default', 'none')
+  const folder = path.join(parent, '標準の場所商事')
+  assert.deepEqual(await h.invoke('companySetup:openWorkingFolder', folder, 'co-default'), { success: true })
+  assert.deepEqual(fs.readdirSync(folder), ['営業部'])
+
+  company('co-default-link', 'none')
+  const linked = path.join(parent, 'リンクのある商事')
+  const outside = h.companyDir('outside-default')
+  fs.mkdirSync(linked)
+  fs.symlinkSync(outside, path.join(linked, '営業部'))
+  assert.equal((await h.invoke<{ success: boolean }>('companySetup:openWorkingFolder', linked, 'co-default-link')).success, false)
+})
+
 test('only an exact `none` from the server opens a working folder: a git company or an older server\'s answer is refused, nothing made', async () => {
   const parent = h.companyDir('parent-kinds')
   await h.allowRoot(parent)

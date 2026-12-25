@@ -572,6 +572,13 @@ export function migrateBrowserRequests(conn: Database.Database): void {
       SELECT RAISE(ABORT, 'an application is kept as made');
     END;
   `)
+  // A list's press card (owner decision 2026-12-24): the Skill approval whose runs alone it is good for; null on every card
+  // of 1 to 5 applications, and on those made before. `browser_request_cards_fixed` holds it as made, so a card never
+  // becomes a list's afterwards. An older server ignores it and applies the shorter limits.
+  const cards = conn.prepare('PRAGMA table_info(browser_request_cards)').all() as Array<{ name: string }>
+  if (!cards.some(c => c.name === 'list_approval_seq')) {
+    conn.exec('ALTER TABLE browser_request_cards ADD COLUMN list_approval_seq INTEGER CHECK (list_approval_seq IS NULL OR list_approval_seq >= 1)')
+  }
 }
 
 /**

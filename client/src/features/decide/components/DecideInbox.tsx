@@ -59,11 +59,12 @@ function Row({ item, current, onOpen, tasksHidden, meetingQuestion }: { item: De
       <button type="button" data-work-row={item.key} aria-current={current ? 'true' : undefined} onClick={onOpen}
         className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left hover:bg-surface-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
         <span className="flex shrink-0 text-text-subtle">
-          {stopped ? <WarningOctagon size={14} weight="fill" className="text-failed-icon" aria-label="止まりました" /> : <ThingIcon kind={THING[item.kind]} size={14} />}
+          {stopped ? <WarningOctagon size={14} weight="fill" className="text-failed-icon" aria-label="止まりました" /> : <ThingIcon kind={THING[item.set ? 'approval' : item.kind]} size={14} />}
         </span>
         <span className="min-w-0 shrink truncate text-body text-text">{item.title}</span>
-        <span className={`min-w-0 flex-1 truncate text-small ${stopped ? 'text-failed-text' : item.kind === 'came_back' ? 'text-link' : 'text-text-muted'}`}>{decideLine(item)}</span>
-        {item.kind === 'came_back' && !tasksHidden && <span data-decide-tasks-tag className="shrink-0 rounded-small bg-surface-sunken px-1 text-caption text-text-muted">やること</span>}
+        <span className={`min-w-0 flex-1 truncate text-small ${stopped ? 'text-failed-text' : item.kind === 'came_back' || item.set ? 'text-link' : 'text-text-muted'}`}>{decideLine(item)}</span>
+        {/* A job to press (`set`) is no やること coming back, whatever row the server gave it. */}
+        {item.kind === 'came_back' && !item.set && !tasksHidden && <span data-decide-tasks-tag className="shrink-0 rounded-small bg-surface-sunken px-1 text-caption text-text-muted">やること</span>}
         {due && <span data-decide-due className="shrink-0 text-caption tabular-nums text-text-muted">{due}</span>}
         <span className="w-9 shrink-0 text-right text-caption tabular-nums text-text-subtle">{shortWhen(item.at)}</span>
       </button>

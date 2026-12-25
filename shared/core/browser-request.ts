@@ -44,6 +44,32 @@ export const browserRequestFinal = (s: BrowserRequestState): boolean => BROWSER_
 /** How long after the press sending may be admitted, and every page sent (owner decision D2: 10 minutes). */
 export const BROWSER_REQUEST_HOLD_MS = BROWSER_PRESS_HOLD_MS
 
+/**
+ * What one press may cover, by its kind. `each`: the applications shown on one card (owner 12-23). `list`: the rest of a
+ * list of the same input, seen as one table (owner decision 2026-12-24, 案2) — only with a Skill approved ahead, none of
+ * whose writes the person must send one by one, and only after `firstDone` rows of the same list were each pressed on
+ * their own and done; it stops after `refusedInRow` refusals in a row.
+ */
+export const BROWSER_REQUEST_PRESSES = Object.freeze({
+  each: Object.freeze({ max: 5, holdMs: BROWSER_REQUEST_HOLD_MS }),
+  list: Object.freeze({ max: 50, holdMs: 2 * 60 * 60_000 }),
+})
+export const BROWSER_REQUEST_LIST = Object.freeze({ firstDone: 2, refusedInRow: 2 })
+
+/**
+ * Did the site refuse `refusedInRow` rows of one list press in a row, so that nothing more of it is sent? Only rows the
+ * site answered count (done, or refused): one that ended for another reason neither breaks nor makes a row of refusals.
+ * Once so, always so: a row done afterwards (it was on its way) does not start the list again.
+ */
+export function browserRequestListStopped(rows: ReadonlyArray<{ state: BrowserRequestState; endedAt: string | null; endReason: string | null }>): boolean {
+  const answered = rows.filter(r => r.endedAt !== null && (r.state === 'done' || r.endReason === 'refused'))
+    .sort((a, b) => ((a.endedAt as string) < (b.endedAt as string) ? -1 : 1))
+  const refusedAt = new Set(answered.filter(r => r.state !== 'done').map(r => r.endedAt))
+  let inRow = 0
+  // A row done at the very moment another was refused breaks no row of refusals: their order is not known, so it stops.
+  return answered.some((r) => { inRow = r.state !== 'done' ? inRow + 1 : refusedAt.has(r.endedAt) ? inRow : 0; return inRow >= BROWSER_REQUEST_LIST.refusedInRow })
+}
+
 /** Most pages one application may have (a guard on what the server keeps, not a site's limit). */
 export const BROWSER_REQUEST_MAX_PAGES = 8
 
@@ -67,6 +93,8 @@ export interface BrowserRequestAdmitInput {
   version: number
   pressedMonoMs: number | null
   pressedBoot: string | null
+  /** How long this press holds (`BROWSER_REQUEST_PRESSES` of its kind). */
+  holdMs: number
   nowMonoMs: number
   bootId: string
   /** The AI stop, the browser levels, the Skill's approval and the PC all still allow writing (the frames' gate). */
@@ -85,7 +113,7 @@ export function browserRequestAdmitRefusal(i: BrowserRequestAdmitInput): Browser
   if (i.pressedVersion !== i.version) return 'stale-press'
   if (i.pressedBoot !== i.bootId) return 'restarted'
   const age = i.nowMonoMs - i.pressedMonoMs
-  if (!(age >= 0 && age < BROWSER_REQUEST_HOLD_MS)) return 'press-late'
+  if (!(age >= 0 && age < i.holdMs)) return 'press-late'
   if (!i.gateOpen) return 'gate'
   return null
 }
@@ -105,6 +133,8 @@ export interface BrowserRequestPermitInput {
   readBack: 'none' | 'same' | 'differ'
   pressedMonoMs: number
   pressedBoot: string
+  /** How long this press holds (`BROWSER_REQUEST_PRESSES` of its kind). */
+  holdMs: number
   nowMonoMs: number
   bootId: string
   gateOpen: boolean
@@ -123,7 +153,7 @@ export function browserRequestPermitRefusal(i: BrowserRequestPermitInput): Brows
   if (i.pages[k - 1] !== 'none') return 'written'
   if (i.pressedBoot !== i.bootId) return 'restarted'
   const age = i.nowMonoMs - i.pressedMonoMs
-  if (!(age >= 0 && age < BROWSER_REQUEST_HOLD_MS)) return 'late'
+  if (!(age >= 0 && age < i.holdMs)) return 'late'
   if (!i.gateOpen) return 'gate'
   if (i.heldPart !== i.expectedPart) return 'part'
   if (k === i.pages.length && i.pages.length > 1 && i.readBack !== 'same') return 'read-back'

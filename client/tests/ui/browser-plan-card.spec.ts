@@ -97,6 +97,9 @@ test('a result nobody knows, past its time: ［済んでいた］［されてい
   const state = await openPreview(page, 'browser-plan-card', q({ state: 'unknown' }))
   const card = page.getByRole('group', { name: '承認のお願い（ブラウザ操作）' })
   await shot(page, `unknown-confirm-${process.env.THEME ?? 'light'}`)
+  // They are asked what the site shows: the site is one press away.
+  await card.getByRole('button', { name: '見る', exact: true }).click()
+  await expect(page.locator('#sent')).toHaveText(JSON.stringify({ open: 'manager.linestep.net' }))
   await card.getByRole('button', { name: 'されていなかった' }).click()
   await expect(page.locator('#sent')).toHaveText(JSON.stringify({ executionId: `bx_${'3c'.repeat(16)}`, result: 'not_done' }))
   await expect(card).toContainText('確かめました：されていませんでした。')

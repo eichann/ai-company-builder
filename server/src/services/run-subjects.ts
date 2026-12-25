@@ -23,7 +23,8 @@ export type AiTurnCheck = 'yes' | 'not-ai-turn' | 'not-found' | 'disabled'
  */
 export interface PluginStepRuns {
   isPluginStep(step: string): boolean
-  turnOf(member: Member, recordId: string, step: string): AiTurnCheck
+  /** `correcting`: 「直す」 of what the member's earlier run of the step prepared — the record's state is not asked. */
+  turnOf(member: Member, recordId: string, step: string, correcting?: boolean): AiTurnCheck
   pinForRun(member: Member, recordId: string, step: string): Promise<Outcome<PluginStepProcedurePin>>
   /**
    * Asked inside the claim's transaction (4b-4 §3 ④): a refusal when the work's Skill is one a scheduled job takes over now;
@@ -36,6 +37,11 @@ export interface PluginStepRuns {
 
 export interface RecordRunSubjectDeps {
   aiTurnOf: (member: Member, recordId: string, step: string) => AiTurnCheck
+  /**
+   * A business plugin's step ended, done or not: what it prepared is a set to press from now on, or rows of their own again
+   * (決めること, `prepared-press.ts`), and no record changed with it — the run's person is told to read again, once.
+   */
+  stepEnded?: (member: Member) => void
   /**
    * A run finished as failed: its step may give the record back to 「AI の番」 (minutes reading:
    * still 「読んでいる」 → 「届いた」), recorded as caused by the run, not by the member.
@@ -58,7 +64,9 @@ export function createRecordRunSubjects(deps: RecordRunSubjectDeps) {
       // A plugin step's name (`<pluginId>__<step>`) is never a core step's: unbound, it is nobody's turn.
       const steps = step.includes('__') ? pluginSteps : null
       if (step.includes('__') && !steps?.isPluginStep(step)) return refuse('conflict', NOT_AI_TURN.error, { code: NOT_AI_TURN.code })
-      const turn = steps ? steps.turnOf(member, recordId, step) : deps.aiTurnOf(member, recordId, step)
+      // Only a business plugin's step prepares a set to correct.
+      if (subject.correcting && !steps) return refuse('conflict', NOT_AI_TURN.error, { code: NOT_AI_TURN.code })
+      const turn = steps ? steps.turnOf(member, recordId, step, subject.correcting === true) : deps.aiTurnOf(member, recordId, step)
       if (turn === 'disabled') return refuse('not-found', 'この会社では記録の機能が有効になっていません', { code: 'RECORDS_DISABLED' })
       if (turn === 'not-found') return refuse('not-found', '記録が見つかりません', { code: 'RECORD_NOT_FOUND' })
       if (turn === 'not-ai-turn') return refuse('conflict', NOT_AI_TURN.error, { code: NOT_AI_TURN.code })
@@ -74,13 +82,17 @@ export function createRecordRunSubjects(deps: RecordRunSubjectDeps) {
 
     afterDone(member, run: RunSubjectRun) {
       if (run.subject.kind !== 'record') return
-      if (pluginSteps?.isPluginStep(run.step)) pluginSteps.afterDoneRun?.(member, { recordId: run.subject.id, step: run.step, createdAt: run.createdAt })
+      if (!pluginSteps?.isPluginStep(run.step)) return
+      // A correction answers no request for the step: one made meanwhile (a later meeting's) still waits for its own run.
+      try { if (!run.corrects) pluginSteps.afterDoneRun?.(member, { recordId: run.subject.id, step: run.step, createdAt: run.createdAt }) } finally { deps.stepEnded?.(member) }
     },
 
     afterFailed(member, run: RunSubjectRun) {
       // The minutes' read-back puts a record back to 「AI の番」: never for a run of another kind.
       if (run.subject.kind !== 'record') return
-      deps.afterFailedRun?.(member, { id: run.id, recordId: run.subject.id, step: run.step, ...(run.state ? { state: run.state } : {}) })
+      try {
+        deps.afterFailedRun?.(member, { id: run.id, recordId: run.subject.id, step: run.step, ...(run.state ? { state: run.state } : {}) })
+      } finally { if (pluginSteps?.isPluginStep(run.step)) deps.stepEnded?.(member) }
     },
   }
 

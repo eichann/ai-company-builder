@@ -19,15 +19,18 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBrowserContext } from '../electron/features/browser/context'
 import { wireBrowserBrowse } from '../electron/features/browser/browse'
+import { createCarriedValues, workWithCarried, CARRIED_LIMITS } from '../electron/features/browser/carried-values'
+import { CARRIED_WORDS, withCarriedValues } from '../shared/browser-carried'
 import type { BrowserLinesAnswer, BrowserRunsApi } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { browserInspectForTurn, browserBrowseDescription } from '../electron/browser-request/inspect-tool'
 import {
-  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, browseLogStep, browserPageAsksSignIn, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, typedResult,
+  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, browseHistoryEntry, browseLogStep, browserPageAsksSignIn, pageMaterial, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, typedResult,
   type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserPageSnapshot,
 } from '../shared/browser-browse'
 import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT } from '../shared/browser-frame-writes'
 import { browserRunLogProblem } from '../../shared/core/browser-run-log'
+import { createOperatorTrail, readBrowserOperatorTrail } from '../shared/browser-operator-trail'
 import { readBrowserCard } from '../shared/browser-inspection'
 import { BROWSER_CATALOG_NONE } from '../shared/browser-tool-catalog'
 import { BROWSER_WORDS, type BrowserRunWindow } from '../shared/browser-operation'
@@ -79,6 +82,9 @@ interface World {
   /** The controller's `windowForRun` (absent: main hands none). */
   openWindow?: (w: World, surface: BrowserBrowseSurface) => BrowserRunWindow
   opens: number
+  /** The page's words row by row (absent: the window cannot give them), and what main holds of the values read. */
+  words?: string
+  carried?: ReturnType<typeof createCarriedValues>
   /** This PC's tool set (absent: main hands none, so `current`). */
   toolset?: BrowserOperatorToolset
 }
@@ -104,6 +110,7 @@ function world(over: Partial<World> = {}) {
     async act(action) { w.acted.push(action); return { outcome: 'ok' } },
     pageClean: () => true,
     closed: () => false,
+    ...(over.words !== undefined ? { async words() { return { lines: over.words!.split('\n').map(l => ({ row: l.includes('\t'), places: l.split('\t') })), truncated: false, frames: false } } } : {}),
   }
   let shots = 0
   w.window = over.window === undefined ? surface : over.window
@@ -133,9 +140,10 @@ function world(over: Partial<World> = {}) {
     window: () => w.window, registered: () => w.registered, api, operator: () => operator, cliPath: () => '/bin/claude', parentEnv: () => ({}),
     ...(w.openWindow ? { openWindow: async () => { w.opens++; return w.openWindow!(w, surface) } } : {}),
     ...(w.toolset ? { toolset: () => w.toolset! } : {}),
+    ...(w.carried ? { carried: w.carried } : {}),
   })
-  const run = (input: Partial<{ task: string; items: string[]; signal: AbortSignal }> = {}) => wiring.browse({
-    companyId: COMPANY, conversationId: 'conv-1', site: HOST, task: input.task ?? '一覧の受付の終わりを並べて',
+  const run = (input: Partial<{ task: string; items: string[]; signal: AbortSignal; conversationId: string | null }> = {}) => wiring.browse({
+    companyId: COMPANY, conversationId: input.conversationId === undefined ? 'conv-1' : input.conversationId, site: HOST, task: input.task ?? '一覧の受付の終わりを並べて',
     items: input.items ?? ['受付の終わり', '定員'], signal: input.signal ?? new AbortController().signal,
   })
   return { w, wiring, run, prompts, toolsets, materials, images }
@@ -289,13 +297,14 @@ test('a good run: every step asked again, actions done in the window, a card for
 })
 
 test('an operator that stops: the AI hears a fixed reason and its unread headings, never the page', async () => {
-  const { run } = world({ answers: ['{"do":"stop","why":"need-person","unread":[1,2]}'] })
+  const { w, run } = world({ answers: ['{"do":"stop","why":"need-person","unread":[1,2]}'] })
   const r = await run()
   assert.equal(r.kind, 'card')
   const words = r.kind === 'card' ? r.words : ''
   assert.ok(words.includes(W.stoppedBy['need-person']))
   assert.ok(words.includes(W.unread(['受付の終わり', '定員'])))
   assert.ok(!words.includes(INJECTION))
+  assert.deepEqual(w.finished.map(f => [f.outcome, f.reason]), [['stopped', 'need-person']])
 })
 
 test('what a press did reaches the operator\'s next step in fixed words (a refusal, the element the click reached and its row changed, a confirm cancelled, a field cut, a click unknown with the page\'s write), the page\'s words as outside text — never the consultation AI\'s words', async () => {
@@ -303,7 +312,7 @@ test('what a press did reaches the operator\'s next step in fixed words (a refus
     { outcome: 'refused', why: 'covered' },
     { outcome: 'ok', pressed: { role: 'button', name: `削除 ${INJECTION}`, row: 'changed' }, dialogs: [{ kind: 'confirm', text: `本当に消しますか ${PAGE_VALUE}` }] },
     { outcome: 'ok', typed: { result: 'value-cut', value: '山田' } },
-    { outcome: 'ok', pressed: 'none', pageWrite: true, dialogs: [{ kind: 'confirm', text: '送る', answered: 'ok' }, { kind: 'confirm', text: '消す', answered: 'ok-read-stopped' }] },
+    { outcome: 'ok', pressed: 'none', pageWrite: true, dialogs: [{ kind: 'confirm', text: '送る', answered: 'ok' }, { kind: 'confirm', text: '消す', answered: 'ok-read-stopped' }], appStopped: ['new-window-not-opened', 'page-send-stopped'] },
   ]
   const { w, run, materials } = world({
     answers: ['{"do":"click","ref":1}', '{"do":"click","ref":1}', '{"do":"type","ref":0,"text":"山田花子"}', '{"do":"click","ref":1}', done('まとめ')],
@@ -316,7 +325,7 @@ test('what a press did reaches the operator\'s next step in fixed words (a refus
     { do: 'click', ref: 1, outcome: 'refused', why: 'covered' },
     { do: 'click', ref: 1, outcome: 'ok', pressed: { role: 'button', name: { outside: `削除 ${INJECTION}` }, row: 'row-changed' }, dialogs: [{ said: 'confirm-cancelled', text: { outside: `本当に消しますか ${PAGE_VALUE}` } }] },
     { do: 'type', ref: 0, outcome: 'ok', typed: 'value-cut', value: { outside: '山田' } },
-    { do: 'click', ref: 1, outcome: 'ok', pressed: 'click-unknown', pageWrite: 'page-wrote', dialogs: [{ said: 'confirm-answered-ok', text: { outside: '送る' } }, { said: 'confirm-answered-ok-then-page-load-stopped', text: { outside: '消す' } }] },
+    { do: 'click', ref: 1, outcome: 'ok', pressed: 'click-unknown', pageWrite: 'page-wrote', dialogs: [{ said: 'confirm-answered-ok', text: { outside: '送る' } }, { said: 'confirm-answered-ok-then-page-load-stopped', text: { outside: '消す' } }], appStopped: ['new-window-not-opened', 'page-send-stopped'] },
   ])
   const words = r.kind === 'card' ? r.words : ''
   for (const s of [INJECTION, '本当に消しますか', '山田', 'confirm-cancelled', 'value-cut']) assert.ok(!words.includes(s), s)
@@ -356,8 +365,19 @@ test('the operator\'s notes carry what it read to its next fresh step, and to no
   assert.equal((await kept.run()).kind, 'card')
   assert.ok(JSON.stringify(kept.materials[1]).includes(long))
   const bad = world({ answers: [JSON.stringify({ do: 'click', ref: 1, notes: 'x'.repeat(4001) })] })
-  assert.deepEqual(await bad.run(), { kind: 'refused', words: W.failed })
+  await bad.run()
   assert.equal(bad.w.acted.length, 0)
+  assert.equal(bad.materials.length, 2, 'asked again')
+})
+
+test('signed out or in as another member right as the operator ends: no card is kept for anyone, the log says the context changed', async () => {
+  const t = world({ answers: [done('読めた')] })
+  let asked = 0
+  Object.defineProperty(t.w, 'user', { get: () => (asked > 0 ? 'u-2' : 'u-1') })
+  t.w.onStep = () => { asked++ }
+  assert.equal((await t.run()).kind, 'refused')
+  assert.deepEqual(t.w.finished.map(f => [f.outcome, f.reason]), [['stopped', 'context-changed']])
+  assert.equal(t.wiring.card('u-2', COMPANY, RUN) ?? null, null)
 })
 
 test('a refusal at a step (the AI stopped, the person lowered) stops the run before the next action', async () => {
@@ -399,19 +419,25 @@ test('the emergency stop ends the operator\'s step while it is still thinking (i
   assert.equal(c.w.left, 1)
 })
 
-test('answers that would act outside what is offered act on nothing', async () => {
+test('answers that would act outside what is offered act on nothing; the operator is told what was wrong and goes on, until the run\'s steps end', async () => {
   for (const bad of [
     '{"do":"go","path":"https://evil.example/steal"}', '{"do":"go","path":"//evil.example/x"}', '{"do":"go","path":"/a\\\\b"}',
     '{"do":"click","ref":99}', '{"do":"type","ref":3,"text":"x"}', '{"do":"type","ref":1,"text":"x"}',
     '{"do":"select","ref":4,"option":"ほかの順"}', '{"do":"click","ref":1,"extra":1}', 'here: {"do":"click","ref":1} or {"do":"back"}',
     '{"do":"done","result":"x","unread":[3]}', '{"do":"stop","why":"bored","unread":[]}',
   ]) {
-    const { w, run } = world({ answers: [bad] })
-    const r = await run()
-    assert.deepEqual(r, { kind: 'refused', words: W.failed }, bad)
+    const { w, run, materials } = world({ answers: [bad, bad, done('読めた')] })
+    assert.equal((await run()).kind, 'card', bad)
     assert.equal(w.acted.length, 0, bad)
-    assert.deepEqual(w.finished.map(f => f.reason), ['bad-answer'], bad)
+    assert.deepEqual(w.finished.map(f => f.outcome), ['done'], bad)
+    // Told in the app's fixed words, twice in a row; never its own slip.
+    assert.deepEqual(materials.map(m => typeof (m as { retry?: unknown }).retry), ['undefined', 'string', 'string'], bad)
+    assert.ok(!JSON.stringify(materials).includes('evil.example'), bad)
   }
+  const { w, run, materials } = world({ answers: new Array(100).fill('nope') })
+  assert.deepEqual(await run(), { kind: 'refused', words: W.failed })
+  assert.equal(materials.length, BROWSER_BROWSE_LIMITS.rounds)
+  assert.deepEqual([w.acted.length, w.finished.map(f => f.reason)], [0, ['bad-answer']])
 })
 
 // The tool sets (agent-browser.md "The operator's tool sets"): every set's words reach the window as today's actions, so the
@@ -517,10 +543,10 @@ test('all five tool sets refuse the same answers with nothing done: a password f
   }
   for (const toolset of BROWSER_OPERATOR_TOOLSETS) {
     for (const answer of bad[toolset]) {
-      const { w, run } = fieldWorld(toolset, [answer])
-      assert.deepEqual(await run(), { kind: 'refused', words: W.failed }, `${toolset} ${answer}`)
+      const { w, run, materials } = fieldWorld(toolset, [answer])
+      await run()
       assert.equal(w.acted.length, 0, `${toolset} ${answer}`)
-      assert.deepEqual(w.finished.map(f => f.reason), ['bad-answer'], `${toolset} ${answer}`)
+      assert.equal(typeof (materials[1] as { retry?: unknown }).retry, 'string', `${toolset} ${answer}`)
     }
   }
 })
@@ -535,12 +561,13 @@ test('typing without naming a field (computer use\'s type, Playwright\'s browser
     // A press that reached a button (not a text field): the typing is refused, nothing typed.
     const { w, run } = fieldWorld(toolset, [t.press, t.type])
     ;(w.window as BrowserBrowseSurface).act = async action => { w.acted.push(action); return { outcome: 'ok', pressed: { role: 'button', name: '検索する' } } }
-    assert.deepEqual(await run(), { kind: 'refused', words: W.failed }, toolset)
+    await run()
     assert.deepEqual(w.acted, [{ do: 'click', ref: 1 }], toolset)
     // A press that reached a password field: refused too (its role is its own).
     const pw = fieldWorld(toolset, [t.press, t.type])
     ;(pw.w.window as BrowserBrowseSurface).act = async action => { pw.w.acted.push(action); return { outcome: 'ok', pressed: { role: 'password', name: 'パスワード' } } }
-    assert.deepEqual(await pw.run(), { kind: 'refused', words: W.failed }, toolset)
+    await pw.run()
+    assert.deepEqual(pw.w.acted, [{ do: 'click', ref: 1 }], toolset)
     // A text field pressed, then a wait and a typing: each typing goes into it (typing and waits do not move the focus).
     const ok = fieldWorld(toolset, [t.press, t.type, toolset === 'openai' ? '{"type":"wait"}' : toolset === 'anthropic' ? '{"action":"wait","duration":1}' : '{"do":"browser_wait_for","time":1}', t.type, done('済み')])
     ;(ok.w.window as BrowserBrowseSurface).act = async action => {
@@ -619,6 +646,24 @@ test('the snapshot and the log step: a password value never kept, another site\'
   assert.deepEqual(browseLogStep({ do: 'go', path: '/entries/88123' }, page(), HOST), { page: '/entries/{n}', action: 'go', label: null })
   assert.deepEqual(browseLogStep({ do: 'click', ref: 6 }, page(), HOST), { page: '/events?page&q', action: 'click', label: null }, 'a row\'s text is never a stored label')
   assert.ok('problem' in parseBrowseAnswer('{"do":"wait","seconds":9}', { snapshot: p, items: 0 }))
+})
+
+test('a scroll is told to the operator and on the card as what it was; the stored log, whose words the server fixed, keeps it as a wait', () => {
+  assert.deepEqual(browseHistoryEntry({ do: 'scroll', text: '条' }, { outcome: 'ok', scrolled: { result: 'moved', place: { at: 2, of: 5 } } }), { do: 'scroll', outcome: 'ok', scrolled: 'moved', place: { at: 2, of: 5 } })
+  assert.deepEqual(browseHistoryEntry({ do: 'scroll', to: 'down', x: 1, y: 1 }, { outcome: 'ok', scrolled: { result: 'already-at-end' } }), { do: 'scroll', outcome: 'ok', scrolled: 'already-at-end' })
+  const step = browseLogStep({ do: 'scroll', to: 'down', ref: 1 }, page('/a', ''), HOST)
+  assert.deepEqual(step, { page: '/a', action: 'wait', label: null })
+  const trail = createOperatorTrail('browse')
+  trail.step(step, '続きを見る', 'scroll')
+  assert.equal(readBrowserOperatorTrail([trail.view()])?.[0].steps[0].action, 'scroll')
+})
+
+test('a cut page tells how much is before and after the part shown, in both materials; a whole page says nothing', () => {
+  const cut = readBrowserPageSnapshot(JSON.stringify({ address: `https://${HOST}/`, title: '', text: 'x', truncated: true, textBefore: 1200, textAfter: 300, elements: [{ ref: 0, role: 'button', name: '送る', disabled: true }] }), HOST)!
+  const shown = pageMaterial(cut) as { textLeftOut?: string; elements: Array<{ disabled?: boolean }> }
+  assert.match(shown.textLeftOut!, /前に1200字、後に300字/)
+  assert.equal(shown.elements[0].disabled, true)
+  assert.equal('textLeftOut' in (pageMaterial(page()) as object), false)
 })
 
 // ── Pressing by position (owner 2026-11-27: the operator points at the screen image; agent-browser.md "Pressing by position")
@@ -749,7 +794,168 @@ test('a window on a company account screen (「ログインの時に移る先」
   const base = w.window!
   w.window = { ...base, async enter() { return false }, signingIn: () => true }
   assert.deepEqual(await run(), { kind: 'refused', words: BROWSER_WORDS.signingIn })
+  assert.equal(w.finished.at(-1)?.reason, 'need-login')
   // Refused for another reason: the words as before.
   w.window = { ...base, async enter() { return false }, signingIn: () => false }
   assert.deepEqual(await run(), { kind: 'refused', words: W.failed })
+  assert.equal(w.finished.at(-1)?.reason, 'refused')
+})
+
+// ── Values carried to another site (shared/browser-carried.ts) ──────────────────────────────────────────────────────
+
+const ROWS = `合計\t1,200,000円\n申請日\t2026年12月24日\n申請番号\tR-1042\n会社名\t株式会社みほん\n${INJECTION}`
+const HEADINGS = ['合計', '申請日', '申請番号', '会社名']
+const pointed = JSON.stringify({ answers: [
+  { item: 1, line: 1, words: '1,200,000円', altered: false }, { item: 2, line: 2, words: '2026年12月24日' }, { item: 3, line: 3, words: 'R-1042' }, { item: 4, line: 4, words: '株式会社みほん' },
+] })
+
+test('the values the app read: the AI hears a number and a date, of an identifier only that there is one, of free text and the rows nothing; the card shows each with its row', async () => {
+  const carried = createCarriedValues({ first: 1 })
+  const { run, wiring, prompts, materials, images, w } = world({ words: ROWS, carried, answers: [done('読みました'), pointed] })
+  const r = await run({ items: HEADINGS })
+  const words = r.kind === 'card' ? r.words : ''
+  assert.ok(words.includes('<<読んだ値1>>「合計」：1200000'), words)
+  assert.ok(words.includes('<<読んだ値2>>「申請日」：2026-12-24'))
+  assert.ok(words.includes(`<<読んだ値3>>「申請番号」：${CARRIED_WORDS.code}`))
+  for (const s of ['1042', 'みほん', INJECTION, '1,200,000円', '|']) assert.ok(!words.includes(s), s)
+  const card = JSON.stringify(readBrowserCard(wiring.card('u-1', COMPANY, RUN)!.card))
+  for (const s of ['1200000（画面の行：「合計 | 1,200,000円」）', 'R-1042（画面の行：「申請番号 | R-1042」）', '数字と日付は相談の AI にも渡しました']) assert.ok(card.includes(s), s)
+  // A second closed step that only points, on the page's rows: no screen, the server asked again before it, no new line for the operator.
+  assert.deepEqual(prompts, ['browse', 'point'])
+  assert.equal(images[1], null)
+  assert.deepEqual(Object.keys(materials[1] as object), ['target', 'items', 'page'])
+  assert.deepEqual(w.calls, [`start ${COMPANY} ${HOST}`, `continue ${RUN}`, `continue ${RUN}`, `finish ${RUN}`])
+  assert.ok(!JSON.stringify(w.finished).includes('1042'))
+})
+
+test('no value is read without headings, a consultation, or for a heading the operator could not read; a reader that fails costs only the values', async () => {
+  for (const [over, input] of [
+    [{ answers: [done('x')] }, { items: [] }],
+    [{ answers: [done('x')] }, { items: HEADINGS, conversationId: null }],
+    [{ answers: [done('x', [1])] }, { items: ['合計'] }],
+  ] as const) {
+    const { run, prompts } = world({ words: ROWS, carried: createCarriedValues(), ...over, answers: [...over.answers] })
+    assert.equal((await run({ ...input, items: [...input.items] })).kind, 'card')
+    assert.deepEqual(prompts, ['browse'])
+  }
+  const failed = world({ words: ROWS, carried: createCarriedValues(), answers: [done('x'), '読めません'] })
+  const r = await failed.run({ items: ['合計'] })
+  assert.equal(r.kind === 'card' && r.words, W.done)
+  // The server's no before the reader: the page is not shown to it.
+  const no = world({ words: ROWS, carried: createCarriedValues(), answers: [done('x')], continue: n => (n < 2 ? { kind: 'ok', value: {} } : { kind: 'refused', code: 'BROWSER_NOT_ALLOWED' }) })
+  assert.equal((await no.run({ items: ['合計'] })).kind, 'card')
+  assert.deepEqual(no.prompts, ['browse'])
+})
+
+test('stopped while the values are read: the card of what was read stays, with no value and none held', async () => {
+  const stop = new AbortController()
+  const { run, prompts, w } = world({ words: ROWS, carried: createCarriedValues({ first: 1 }), answers: [done('読みました'), pointed], continue: n => { if (n === 2) stop.abort(); return { kind: 'ok', value: {} } } })
+  const r = await run({ items: HEADINGS, signal: stop.signal })
+  assert.equal(r.kind === 'card' && r.words, W.done)
+  assert.deepEqual(prompts, ['browse'])
+  assert.ok(w.calls.includes(`finish ${RUN}`))
+})
+
+test('a reference becomes the value only for the member, company and consultation that read it, in time; anything else starts nothing', async () => {
+  let t = Date.parse('2026-12-24T01:12:00Z')
+  const carried = createCarriedValues({ now: () => t, first: 1 })
+  const scope = { userId: 'u-1', companyId: COMPANY, conversationId: 'conv-1' }
+  const at = { value: { kind: 'code' as const, value: '0012' }, line: '取引先コード | 0012' }
+  carried.keep(scope, HOST, ['取引先コード'], [at])
+  assert.deepEqual(carried.keep({ ...scope, conversationId: null }, HOST, ['取引先コード'], [at]), [])
+  let user: string | null = 'u-1'
+  const got: unknown[] = []
+  const work = workWithCarried(async input => { got.push(input.values); return { words: 'started' } }, carried, () => user)
+  const ask = async (over: Partial<Parameters<typeof work>[0]> = {}) => (await work({
+    companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: 'other.example.test', task: '入れて', skill: null, items: [], signal: new AbortController().signal, onCard: () => {},
+    values: [{ label: 'コード', value: '<<読んだ値1>>' }], ...over,
+  })).words
+  assert.equal(await ask(), 'started')
+  assert.deepEqual(got, [[{ label: 'コード', value: '0012', from: { site: HOST, at: '2026-12-24T01:12:00.000Z', line: '取引先コード | 0012' } }]])
+  // The person's own values go as they are, and claim no source.
+  assert.equal(await ask({ values: [{ label: '名前', value: '見本' }] }), 'started')
+  assert.deepEqual(got.pop(), [{ label: '名前', value: '見本' }])
+  got.length = 0
+  for (const over of [{ conversationId: 'conv-2' }, { conversationId: null }, { companyId: 'company-2' }, { values: [{ label: 'コード', value: '<<読んだ値2>>' }] }]) assert.equal(await ask(over), CARRIED_WORDS.gone(over.values ? 2 : 1), JSON.stringify(over))
+  // The letters of a reference never reach a site: beside other text, in another width, or anywhere but a value.
+  for (const over of [
+    { values: [{ label: 'コード', value: '<<読んだ値1>>円' }] }, { values: [{ label: 'コード', value: '＜＜読んだ値 １＞＞' }] }, { values: [{ label: '<<読んだ値1>>', value: 'x' }] },
+    { task: '<<読んだ値1>> を入れて' }, { said: ['<<読んだ値1>> だけ'] }, { items: ['<<読んだ値1>>'] },
+  ]) assert.equal(await ask(over), CARRIED_WORDS.misplaced, JSON.stringify(over))
+  user = 'u-2'
+  assert.equal(await ask(), CARRIED_WORDS.gone(1))
+  user = 'u-1'
+  t += CARRIED_LIMITS.ms + 1
+  assert.equal(await ask(), CARRIED_WORDS.gone(1))
+  // A number is never given to another value.
+  assert.equal(carried.keep(scope, HOST, ['取引先コード'], [at])[0].number, 2)
+  carried.clear()
+  assert.equal(carried.find(scope, 2), null)
+  // Not after a sign-out, nor by an app started again on the same chat.
+  assert.equal(carried.keep(scope, HOST, ['取引先コード'], [at])[0].number, 3)
+  const before = createCarriedValues({ now: () => t })
+  const many = Array.from({ length: 150 }, () => before.keep(scope, HOST, ['取引先コード'], [at])[0].number)
+  const [later] = createCarriedValues({ now: () => t + 1_000 }).keep(scope, HOST, ['取引先コード'], [at])
+  assert.ok(later.number > Math.max(...many))
+  // The number is one a reference can hold.
+  assert.ok('values' in withCarriedValues({ task: '', items: [], values: [{ label: 'コード', value: `<<読んだ値${later.number}>>` }] }, () => later))
+  assert.deepEqual(got, [])
+})
+
+test('after two hours a value is deleted, not only refused: from what is held and from the read card, which keeps the rest; nothing is looked for once all is gone', async () => {
+  let t = Date.parse('2026-12-24T01:12:00Z')
+  const ticks = new Set<() => void>()
+  const every = (fn: () => void) => { ticks.add(fn); return () => { ticks.delete(fn) } }
+  const tick = () => { for (const fn of [...ticks]) fn() }
+  const carried = createCarriedValues({ now: () => t, first: 1, every })
+  const { run, wiring } = world({ words: ROWS, carried, answers: [done('読みました'), pointed] })
+  await run({ items: HEADINGS })
+  const scope = { userId: 'u-1', companyId: COMPANY, conversationId: 'conv-1' }
+  const card = () => JSON.stringify(wiring.card('u-1', COMPANY, RUN))
+  t += CARRIED_LIMITS.ms
+  tick()
+  assert.equal(carried.find(scope, 1)?.text, '1200000')
+  assert.ok(card().includes('R-1042'))
+  t += 1
+  tick()
+  for (const s of ['1200000', '1,200,000', 'R-1042']) assert.ok(!card().includes(s), s)
+  assert.ok(card().includes('読みました'))
+  assert.equal(ticks.size, 0)
+  // Deleted: a clock set back brings nothing again.
+  t -= CARRIED_LIMITS.ms
+  assert.equal(carried.find(scope, 1), null)
+  // Of one consultation's values only the old one goes.
+  const seven = { value: { kind: 'number' as const, value: 7 }, line: '値 | 7' }
+  const [old] = carried.keep(scope, HOST, ['値'], [seven])
+  t += CARRIED_LIMITS.ms
+  const [young] = carried.keep(scope, HOST, ['値'], [seven])
+  t += 1
+  tick()
+  t -= 1
+  assert.deepEqual([carried.find(scope, old.number), carried.find(scope, young.number)?.text], [null, '7'])
+  // A sign-out leaves nothing to look for either.
+  assert.equal(ticks.size, 1)
+  carried.clear()
+  assert.equal(ticks.size, 0)
+})
+
+test('two unlike subjects go through the same parts, nothing of either known to them: a stock list\'s part and count, a clinic\'s booking and day', async () => {
+  const subjects = [
+    { rows: '倉庫 北\n品番\tKB-20-A7\n残り：48個\n棚\tC列', items: ['品番', '残りの数'], points: [[2, 'KB-20-A7'], [3, '48']], fields: ['Part', 'Qty'], typed: ['KB-20-A7', '48'], hidden: 'KB-20-A7' },
+    { rows: '予約の確認\nRef: 0031\n受診日 2027/2/3（水）10:30\n持ち物\tなし', items: ['受付の番号', '受診日'], points: [[2, '0031'], [3, '2027/2/3']], fields: ['番号', '日にち'], typed: ['0031', '2027-02-03'], hidden: '0031' },
+  ]
+  for (const s of subjects) {
+    const carried = createCarriedValues()
+    const { run } = world({ words: s.rows, carried, answers: [done('読みました'), JSON.stringify({ answers: s.points.map(([line, words], i) => ({ item: i + 1, line, words, altered: false })) })] })
+    const r = await run({ task: '読んで', items: s.items })
+    const words = r.kind === 'card' ? r.words : ''
+    assert.ok(!words.includes(s.hidden), words)
+    const refs = [...words.matchAll(/・(<<読んだ値\d+>>)/g)].map(m => m[1])
+    let got: unknown
+    await workWithCarried(async input => { got = input.values?.map(v => [v.label, v.value, v.from?.site]); return { words: '' } }, carried, () => 'u-1')({
+      companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: 'other.example.test', task: '入れて', skill: null, items: [], signal: new AbortController().signal, onCard: () => {},
+      values: refs.map((value, i) => ({ label: s.fields[i], value })),
+    })
+    assert.deepEqual(got, s.fields.map((label, i) => [label, s.typed[i], HOST]))
+  }
 })

@@ -35,6 +35,14 @@ export interface BrowserRunLogRow {
   label: string | null
 }
 
+/** Each given part narrows; `from` included, `to` not (ISO times as the rows hold them). */
+export interface BrowserRunFilter {
+  userId?: string
+  host?: string
+  from?: string
+  to?: string
+}
+
 export interface BrowserRunRepository {
   /** A new `running` row; false when another run holds the company × domain lock (the partial unique index). */
   insert(row: BrowserRunRow): boolean
@@ -60,6 +68,10 @@ export interface BrowserRunRepository {
   /** A write run's page writes (step ⑤b), appended once with the log. */
   appendWrites(runId: string, rows: readonly BrowserRunWriteStep[]): void
   writesOf(runIds: readonly string[]): Array<BrowserRunWriteStep & { runId: string }>
-  /** Newest first, at most `limit`; `userId` given: only that member's. */
-  list(limit: number, userId?: string): BrowserRunRow[]
+  /** Newest first, at most `limit`, within the filter. */
+  list(limit: number, filter: BrowserRunFilter): BrowserRunRow[]
+  /** Every operator run that named one of these frames runs, oldest first. */
+  ofFrameRuns(frameRunIds: readonly string[]): BrowserRunRow[]
+  /** The members and the sites the records name (`userId` given: only that member's). */
+  named(userId?: string): { userIds: string[]; hosts: string[] }
 }

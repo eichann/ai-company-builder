@@ -7,4 +7,10 @@ import type { Readiness } from '../core/readiness'
 
 export type { BrowserReadinessCondition }
 
-export type BrowserReadinessView = Readiness<BrowserReadinessCondition>
+export type BrowserReadinessView = Readiness<BrowserReadinessCondition> & {
+  /**
+   * The newest recording format this server takes (`BROWSER_RECORDING_FORMAT_TAKEN`), whether ready or not. Absent: a server
+   * from before it said so, which takes format 2 at most (an app must not send it a newer one). Older apps ignore it.
+   */
+  recordingFormat?: number
+}

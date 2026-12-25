@@ -26,6 +26,10 @@
 //   pressing   a press is out elsewhere when the card opens; it ends, and ［読み直す］ shows what went
 //   over       everything of it went before the card opened: nothing is shown
 //   broken     the request was taken back and the mail sent by hand (the set no longer whole): nothing is shown
+//   file       a proposal is attached: its pages (three) are shown in the card; the press waits for them (`window.givePages()`)
+//   nofile     … its pages cannot be shown: ［開いて確かめる］ only, as before
+//   otherfile  … what was read is not that file: nothing shown, no press; ［読み直す］ reads it again, and it is
+//   nomail     the run prepared no mail (an optional slot left empty): said plainly, only the change is pressed
 //   (any)      ［…のカードを開く］ writes the card it opened into `#opened` (`card.open`)
 // `?theme=dark` for dark mode. Fictional data only.
 import { createRoot } from 'react-dom/client'
@@ -38,6 +42,8 @@ import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import type { PreparedSetView } from '../../shared/types/prepared-press'
 import type { PreparedPressInput, PreparedPressResult } from '../shared/tasks'
 import { installElectronAPI } from './ui/fixtures/electron-api'
+import type { StepDeliverablesView } from '../shared/step-deliverables'
+import { RecordPrepared } from '../src/app/RecordPrepared'
 import { commands } from '../src/shared/commands/commands'
 
 const params = new URLSearchParams(location.search)
@@ -48,6 +54,20 @@ useAppStore.setState({ currentCompany: { id: 'co-preview', name: 'プレビュ�
 const H = (c: string) => `sha256:${c.repeat(64)}`
 const SET_HASH = H('5')
 const many = CASE === 'many'
+/** The record's page part (RecordPrepared) with the AI's preparation: of this set (`own`, `slow`, `none`), of another (`other`), or not read (`unread` once). */
+const POINTS = params.get('points')
+let pointsRead = 0
+const FILE = ['file', 'nofile', 'otherfile'].includes(CASE)
+const PROPOSAL = 'e'.repeat(64)
+/** A page as main draws it (a picture; here a made-up one). */
+const pageOf = (n: number, title: string, lines: string[]) => ({ width: 1280, height: 720, src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" font-family="sans-serif"><rect width="1280" height="720" fill="#fff"/><rect width="24" height="720" fill="#1d4f91"/><text x="90" y="150" font-size="54" font-weight="700">${title}</text>${lines.map((l, i) => `<text x="90" y="${260 + i * 70}" font-size="34" fill="#333">${l}</text>`).join('')}<text x="1180" y="680" font-size="24" fill="#777">${n}</text></svg>`)}` })
+const PAGES = [
+  pageOf(1, '研修のご提案', ['架空商事株式会社 御中', 'みほん株式会社']),
+  pageOf(2, '進め方', ['月2回・オンライン（想定）', '全6回、1回90分（想定）', '開始：2月（想定）']),
+  pageOf(3, 'お見積り', ['合計 1,500,000円（税別）', '打ち合わせで伺った金額です']),
+]
+let pagesRead = 0
+const given = new Promise<void>(resolve => { (window as unknown as { givePages: () => void }).givePages = resolve })
 const approval: ApprovalView = {
   id: 'approval-preview0101', state: 'pending', recordVersion: 1, pluginId: 'sample-crm', operation: 'update_deal',
   operationLabel: '案件の欄を書き換える', systemLabel: 'サンプルCRM', recordId: 'deal-preview01', recordTitle: '研修導入（架空商事）',
@@ -57,7 +77,9 @@ const approval: ApprovalView = {
   ],
   // `many`: the money first and the rest folded, as the approval card draws it.
   ...(many ? { glance: { reasons: [], rulesChanged: false, steady: [] } } : {}),
-  create: null, similar: null, basis: null, precedents: { total: 0, items: [] }, materials: [], proposedReason: '商談で金額が決まったため',
+  create: null, similar: null, precedents: { total: 0, items: [] }, proposedReason: '商談で金額が決まったため',
+  basis: { meetingId: 'meeting-preview01', meetingTitle: '研修導入のお打ち合わせ', quote: '金額は 150 万円で進めることになりました' },
+  materials: [{ kind: 'meeting', recordId: 'meeting-preview01', title: '研修導入のお打ち合わせ', version: 3 }],
   requestedBy: 'u-sato', requestedByAi: true, approver: 'u-sato', approverRule: 'requester', approverRuleLabel: '頼んだ人',
   ...(CASE === 'similar' ? { create: { title: '架空商事 研修', fields: [] }, similar: { items: [{ recordId: 'deal-preview02', title: '架空商事 研修（昨年）' }], typeLabel: '案件', outside: 'checked' } } : {}),
   hash: H('a'), version: 1, createdAt: '2026-12-24T01:00:00.000Z', viewerMayApprove: true, viewerIsRequester: true, outcome: null,
@@ -68,18 +90,22 @@ const draft: OutboundMailView = {
   subject: CASE.startsWith('chat') ? '' : '本日はありがとうございました', body: CASE.startsWith('chat') ? '架空商事の契約書の申請が、承認待ちになっています。木曜までに確認をお願いできますか。' : `山田様\n\n本日はありがとうございました。\nお見積りは 1,500,000 円で進めます。\n${CASE === 'marked' ? '次回は（要確認：日程）に伺います。\n' : ''}`,
   bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null, sentAt: null, providerMessageId: null,
   lastChangedBy: 'ai', updatedAt: '2026-12-24T01:00:00Z', awaitReply: CASE === 'await' ? { expected: true, defaultUntil: '2099-01-07', chosenUntil: null } : null,
-  basis: { lookedUp: true, sources: [], unconfirmed: ['次回の日程'], leftOut: [] },
+  basis: { lookedUp: true, sources: [], unconfirmed: POINTS && !params.has('unconfirmed') ? [] : FILE ? ['研修は月2回、オンラインと想定しました', '開始の時期（2月と想定しました）'] : ['次回の日程'], leftOut: [] },
+  ...(FILE ? { attachments: [{ name: '提案書（架空商事様）.pdf', size: 1_250_000, sha256: PROPOSAL, bytesDeleted: false }] } : {}),
 } as unknown as OutboundMailView
 
 type Slot = PreparedSetView['slots'][number]
 let states: { amount: Slot['state']; thanks: Slot['state'] } = CASE === 'over' ? { amount: 'sent', thanks: 'sent' } : CASE === 'broken' ? { amount: 'not-sent', thanks: 'absent' } : CASE === 'allwait' ? { amount: 'waiting', thanks: 'waiting' } : CASE === 'unknown' ? { amount: 'sent', thanks: 'unknown' } : { amount: 'ready', thanks: 'ready' }
+const noMail = CASE === 'nomail'
+if (noMail) states = { ...states, thanks: 'absent' }
 let reads = 0
 let presses = 0
 const set = (): PreparedSetView => ({
   runId: 'run-preview01', readiness: CASE === 'broken' ? 'incomplete' : 'ready', hash: SET_HASH, pressing: CASE === 'pressing' && reads === 1 ? { pressAgainAt: '2099-01-01T01:10:00.000Z' } : null,
   slots: [
     { slot: 'amount', kind: 'operation', id: approval.id, hash: approval.hash, state: states.amount },
-    { slot: 'thanks', kind: 'mail', id: draft.id, hash: draft.hash, state: states.thanks },
+    noMail ? { slot: 'thanks', kind: 'mail', id: null, hash: null, state: 'absent' }
+      : { slot: 'thanks', kind: 'mail', id: draft.id, hash: draft.hash, state: states.thanks },
   ],
 })
 const log = (input: PreparedPressInput) => {
@@ -101,8 +127,25 @@ installElectronAPI({
     if (CASE === 'pressing' && reads > 1) states = { amount: 'sent', thanks: 'sent' }
     return { success: true, prepared: set() }
   },
+  readStepDeliverables: async () => {
+    pointsRead++
+    if (POINTS === 'unread' && pointsRead === 1) return 'unread'
+    if (POINTS === 'slow') await given
+    return {
+      taskId: 'task-preview09', title: 'お礼と金額を確かめる', files: [], questions: POINTS === 'none' ? '確かめる点はありません' : '・人数は30名としました。合っていますか',
+      prepared: [{ id: POINTS === 'other' ? 'outbound_message-other' : draft.id, type: 'outbound_message', state: 'draft', title: 'お礼のメール', version: 1, updatedAt: '2026-12-24T01:00:00Z' }],
+    } as unknown as StepDeliverablesView
+  },
   getApproval: async () => { const el = document.getElementById('approval-reads')!; el.textContent = String(Number(el.textContent) + 1); return { success: true, approval, names: {} } },
   getOutboundMail: async () => { mailReads++; document.getElementById('mail-reads')!.textContent = String(mailReads); return { success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : { ...draft, state: states.thanks === 'unknown' ? 'unknown' : states.thanks === 'sent' ? 'sent' : 'draft' } as OutboundMailView } },
+  readOutboundMailAttachmentPages: async (_c: string, _id: string, sha256: string) => {
+    if (sha256 !== PROPOSAL) throw new Error('another file')
+    pagesRead++
+    if (CASE === 'otherfile' && pagesRead === 1) return { success: false, offline: false, error: 'ファイルを開けませんでした。', code: 'ATTACHMENT_NOT_THE_SAME' }
+    if (CASE === 'nofile') return { success: true, pages: null }
+    if (CASE === 'file') await given
+    return { success: true, pages: CASE === 'otherfile' ? PAGES.map((p, i) => (i === 1 ? { ...p, unsure: true as const } : p)) : PAGES }
+  },
   resolveOutboundMail: async (_c: string, _id: string, sent: boolean) => {
     states = { ...states, thanks: sent ? 'sent' : 'ready' }
     return { success: true, draft: { ...draft, state: sent ? 'sent' : 'draft' } as OutboundMailView }
@@ -144,7 +187,8 @@ installElectronAPI({
 
 createRoot(document.getElementById('root')!).render(
   <div className="mx-auto max-w-2xl bg-bg pb-5 text-text">
-    <PreparedSetCard companyId="co-preview" recordId="task-preview01" />
+    {POINTS === null ? <PreparedSetCard companyId="co-preview" recordId="task-preview01" />
+      : <RecordPrepared companyId="co-preview" rootPath="/preview" recordId="deal-preview01" renderPrepared={p => <p>{p.title}</p>} renderFile={() => null}>{({ set, made }) => <>{set}{made}</>}</RecordPrepared>}
     <pre id="pressed" aria-label="押した中身" className="hidden" />
     <pre id="approval-reads" aria-label="承認を読んだ回数" className="hidden">0</pre>
     <pre id="opened" aria-label="開いたカード" className="hidden" />

@@ -24,6 +24,8 @@ export interface FixedPayloadRepository {
   insert(row: { ownerKind: FixedPayloadOwnerKind; ownerId: string; version: number; canonical: string; hash: string; createdAt: string }): boolean
   /** The newest version of an owner, or null. */
   latest(ownerKind: FixedPayloadOwnerKind, ownerId: string): FixedPayloadRow | null
+  /** One version of an owner, or null. */
+  at(ownerKind: FixedPayloadOwnerKind, ownerId: string, version: number): FixedPayloadRow | null
   /** The newest version of each owner listed (owners without one are left out). */
   latestOf(ownerKind: FixedPayloadOwnerKind, ownerIds: string[]): FixedPayloadRow[]
   /** Every approval version whose stored content still carries a quote of minutes (`basis`), with the meeting it names. */

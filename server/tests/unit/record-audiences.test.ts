@@ -114,6 +114,7 @@ beforeEach(() => {
   viewers = createViewersService({ companyData: source, concerned, memberships, accounts: accounts as never })
   decisions = createDecisionService({ companyData: source, concerned, writer, ids, roleOf, tokenDigest: { digest: (t: string) => createHash('sha256').update(t).digest('hex') } })
   mail = createOutboundMailService({
+      corrections: { sendRefusal: () => null, standsFor: (_co, id) => id, chainOf: (_co, runId) => [runId] },
     dailySendLimit: 300,
     companyData: source, transactions: sqliteTransactions(conn), clock, ids, writer, roleOf,
     payloads: createFixedPayloads({ companyData: source, clock }), digest: t => createHash('sha256').update(t).digest('hex'),
@@ -518,6 +519,19 @@ describe('what is made from a record of an audience', () => {
     const open = deal(null), kept = deal('aud')
     const labels = ok(viewers.labels(m('u-bob'), { records: [open, kept] })).records
     expect([labels[open].count, labels[kept].count]).toEqual([7, 4])
+  })
+
+  it('見られる人: narrowed to some, it never says 「会社のみんな」, though all the company has now are among them', () => {
+    // Everyone but the owner, the admin and 営業部's two leaves: those left all read the 営業部 audience's 案件.
+    for (const u of ['u-bob', 'u-carol', 'u-erin']) run('DELETE FROM memberships WHERE company_id = ? AND user_id = ?', CO, u)
+    audience('sales', 'department:d-sales'); audience('all', 'everyone')
+    const open = deal(null), kept = deal('sales'), toAll = deal('all')
+    const list = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: 'b', members: ['u-owner', 'u-admin', 'u-dave'] })).record.id
+    const labels = ok(viewers.labels(m('u-alice'), { records: [open, kept, toAll, list] })).records
+    expect(labels[open]).toEqual({ kind: 'company', text: '会社のみんな', count: 4 })
+    expect(labels[toAll]).toEqual({ kind: 'company', text: '会社のみんな', count: 4 })
+    expect(labels[kept]).toEqual({ kind: 'people', text: '4人が見られます', count: 4 })
+    expect(labels[list]).toEqual({ kind: 'people', text: '4人が見られます', count: 4 })
   })
 })
 

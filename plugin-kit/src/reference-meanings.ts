@@ -20,7 +20,7 @@ export const REFERENCE_MEANINGS = {
     connector: '使うつなぎ先と、その最低の版。ACB の中だけなら書かない',
     objects: 'つなぎ先の対象を、どの型の記録にするか',
     operations: '使うつなぎ先の操作と、だれが頼めるか',
-    field_policy_defaults: 'つなぎ先に書く欄ごとの、承認の要り方のおすすめ',
+    field_policy_defaults: 'つなぎ先に書く欄ごとの、承認の要り方のおすすめ。ai_prior は、人が書く時は自動、AI が書く時は本人が押してから（会社の読み替え表でもゆるめられない）',
     roles: '業務の役割。だれが持つかは会社が管理画面で決める。操作の who に role:<名前> と書く',
     settings: '会社ごとの設定。いまの本体は値を読まないので、会社ごとの数字は記録に置く',
     steps: '手順。記録がある状態になったら AI か人が始める仕事',
@@ -259,7 +259,7 @@ export const STEP_TOOL_MEANINGS: Record<string, { means: string; tools: readonly
  * tests/procedure-tools.test.ts). A procedure of an `ai_turn` step naming one is refused (procedure-tools.ts).
  */
 export const CONSULTATION_TOOLS: readonly string[] = [
-  'ask_user', 'browser_inspect', 'browser_request', 'browser_skill_draft', 'browser_write', 'calendar_free_slots',
+  'ask_user', 'browser_browse', 'browser_inspect', 'browser_request', 'browser_skill_draft', 'browser_work', 'browser_write', 'calendar_free_slots',
   'company_list', 'company_read_file', 'company_search', 'drive_pick_files', 'drive_pick_folder', 'drive_picked',
   'drive_put', 'drive_put_check', 'drive_read', 'inbox_judge', 'inbox_read', 'inbox_reply_check',
   'job_proposal_create', 'job_proposal_places', 'job_report', 'job_step', 'minutes_link_bundle',

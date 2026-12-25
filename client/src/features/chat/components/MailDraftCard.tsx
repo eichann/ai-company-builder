@@ -16,11 +16,14 @@ import { mailOutbound, onMailMayHaveChanged, type MailOutbound } from '../api'
 import { useInView } from '../../../shared/hooks/useInView'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
+import { MailAttachmentPages } from './MailAttachmentPages'
+import { filesAllRead, withFileRead } from './filesRead'
 import { MailBody } from './MailBody'
 import { MailSendButton } from './MailSendButton'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import { UnfilledNote, UnfilledText } from './UnfilledText'
+import { keepUnsentReply, unsentReplyOf } from '../unsentReplies'
 import { useOnOpen } from '../hooks/useOutboundMail'
 
 type Step = 'view' | 'edit' | 'confirm'
@@ -59,8 +62,10 @@ const showsUnfilled = (draft: OutboundMailView) => draft.attachments?.some(f => 
  * The PDFs that go with the mail: each one's name and size, 「開いて確かめる」 (the very bytes that
  * will be sent, opened in the computer's viewer) and, on a draft, 「外す」 (a new version).
  */
-function AttachmentList({ files, unsent, busy, onOpen, onRemove }: {
+function AttachmentList({ files, unsent, busy, onOpen, onRemove, pagesOf }: {
   files: readonly MailAttachmentView[]; unsent: boolean; busy: boolean; onOpen: (f: MailAttachmentView) => void; onRemove: ((f: MailAttachmentView) => void) | null
+  /** What a file says, under its line. */
+  pagesOf?: ((f: MailAttachmentView) => ReactNode) | null
 }) {
   if (files.length === 0) return null
   return (
@@ -79,6 +84,7 @@ function AttachmentList({ files, unsent, busy, onOpen, onRemove }: {
           {unsent && !!f.made?.unfilled && <p className="w-full text-caption text-warning-text">{MAIL_WORDS.attachmentUnfilled(f.made.unfilled)}</p>}
           {f.record && <p className={`w-full text-caption ${f.record.changed || f.record.notRenewed ? 'text-warning-text' : 'text-text-muted'}`}>{f.record.notRenewed ? MAIL_WORDS.attachmentNotRenewed : f.record.changed ? MAIL_WORDS.attachmentRecordChanged : MAIL_WORDS.attachmentOfRecord}</p>}
           {f.origin && <p className="w-full text-caption text-text-muted">{MAIL_WORDS.attachmentOrigin[f.origin]}</p>}
+          {!f.bytesDeleted && pagesOf?.(f)}
         </li>)}
       </ul>
     </div>
@@ -149,7 +155,7 @@ function BasisLine({ basis }: { basis: DraftBasisView }) {
  * 「確かめられなかったこと」 just above the send button, open: one press sends, so what the AI did not know (and may have
  * guessed) is read without opening anything. Nothing to press on it.
  */
-function UnconfirmedList({ lines }: { lines: readonly string[] }) {
+export function UnconfirmedList({ lines }: { lines: readonly string[] }) {
   if (lines.length === 0) return null
   return (
     <div data-unconfirmed className={`w-full rounded-control border px-2 py-1.5 text-small ${NOTICE_CLASS.warn}`}>
@@ -198,7 +204,9 @@ export interface ReplyBoxHandle { send(intent: { draftId: string; hash: string; 
  * repeating the same content was dropped 2026-12-23: it added a press, not a check. The reply box, whose text is typed in
  * the card, keeps its confirm step for what it warns of: `replyNeedsConfirm`.)
  */
-export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mailOutbound(), onDone, onResolved, replyBox = false, handle, justRead = false, inSet = false }: {
+export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mailOutbound(), onDone, onResolved, replyBox = false, handle, justRead = false, inSet = false, onFileRead }: {
+  /** Whether this file's pages are shown here, or cannot be (`MailAttachmentPages`): a set waits for each before its one press. */
+  onFileRead?: (sha256: string, ready: boolean) => void
   /** 「届いていた / 届いていなかった」 recorded here: where the card stands in a set, the set reads itself again. */
   onResolved?: () => void
   card: Card
@@ -222,16 +230,21 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   onDone?: (how: 'sent' | 'discarded') => void
 }) {
   const [draft, setDraft] = useState(card.draft)
+  // The reply box as the member left it (`unsentReplies.ts`): their text over the draft as it was read now.
+  const [unsent] = useState(() => {
+    const kept = replyBox && card.draft.state === 'draft' ? unsentReplyOf(card.companyId, card.draft.id) : null
+    return kept && kept.text !== (card.draft.body ?? '') ? { text: kept.text, moved: kept.from !== (card.draft.body ?? '') } : null
+  })
   const [step, setStep] = useState<Step>('view')
   const [busy, drawBusy] = useState(false)
-  const [notice, setNotice] = useState<Notice | null>(null)
+  const [notice, setNotice] = useState<Notice | null>(unsent?.moved ? { tone: 'warn', text: MAIL_WORDS.replyBoxChangedKept } : null)
   // The draft as it is now, changed under what the member is writing: said, and shown when they ask for it.
   const [newer, setNewer] = useState<OutboundMailView | null>(null)
   const [needsConsent, setNeedsConsent] = useState(false)
   const [needsSlack, setNeedsSlack] = useState(false)
   // Edit step.
   const [subject, setSubject] = useState(draft.subject)
-  const [body, setBody] = useState(draft.body ?? '')
+  const [body, setBody] = useState(unsent?.text ?? draft.body ?? '')
   const [choices, setChoices] = useState<MailRecipientView[]>([])
   const [to, setTo] = useState<string[]>([])
   const [cc, setCc] = useState<string[]>([])
@@ -243,6 +256,8 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const [resendReason, setResendReason] = useState('')
   // The draft being read with its files, which may take a PDF's making: said on the card.
   const [checking, setChecking] = useState(false)
+  // The files (sha256) whose pages were shown here, or cannot be: the send waits for each.
+  const [filesRead, setFilesRead] = useState<ReadonlySet<string>>(new Set())
   // The places the AI left open: what is typed into them (for the version shown only), and the second yes asked for the rest.
   const [typedFills, setFills] = useState<Fills>({ of: '', subject: [], body: [] })
   // The hash it was asked for: another version is asked about anew.
@@ -258,6 +273,9 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   // The reply box: the saved body its text started from, so a change of the member's is told from one made elsewhere. A
   // ref, as a press reads it again after its own awaits.
   const boxFrom = useRef(draft.body ?? '')
+  // Kept for the box's next drawing while it is not in the saved draft (`unsentReplies.ts`); null: nothing of theirs is left in it.
+  const keepBox = (text: string | null) => { if (replyBox) keepUnsentReply(card.companyId, draft.id, text === null || text === boxFrom.current ? null : { text, from: boxFrom.current }) }
+  const write = (text: string) => { setBody(text); keepBox(text) }
 
   /** `box`: what the reply box held when ［送る］ was pressed and the saved body it started from (else as drawn now). */
   const failed = (r: Extract<OutboundMailResult, { success: false }>, box: { typed: string; from: string } = { typed: body, from: boxFrom.current }) => {
@@ -273,6 +291,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       const kept = box.typed !== box.from
       if (!kept) setBody(fresh)
       boxFrom.current = fresh
+      keepBox(kept ? box.typed : null)
       if (kept) { setNotice({ tone: 'warn', text: `${toMoved ? MAIL_WORDS.recipientsChanged : ''}${MAIL_WORDS.replyBoxChangedKept}` }); return }
     }
     if (r.needsGoogleConsent === 'mail') setNeedsConsent(true)
@@ -321,10 +340,11 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   // A consultation keeps the card as it was drawn: with files on it, opening it reads the draft as it is now (a PDF whose
   // document changed is made again there). Nothing can be pressed meanwhile; unreadable, the card stays as it was.
   const readsFilesFirst = !justRead && draft.state === 'draft' && draft.byMe !== false && !!draft.attachments?.length
+  const [draftRead, setDraftRead] = useState(!readsFilesFirst)
   useOnOpen(() => {
     if (!readsFilesFirst) return
     setBusy(true)
-    void readNow().then(now => { if (now?.success) setDraft(now.draft) }).finally(() => setBusy(false))
+    void readNow().then(now => { if (now?.success) setDraft(now.draft) }).finally(() => { setDraftRead(true); setBusy(false) })
   })
 
   const slack = draft.channel === 'slack'
@@ -351,6 +371,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     setDraft(fresh)
     setBody(fresh.body ?? '')
     boxFrom.current = fresh.body ?? ''
+    keepBox(null)
     setFills({ of: '', subject: [], body: [] })
     setResendReason('')
     setNewer(null)
@@ -419,6 +440,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const save = () => run(() => outbound.updateOutboundMail(card.companyId, draft.id, edit, card.conversationId ?? undefined), r => {
     setDraft(r.draft)
     boxFrom.current = r.draft.body ?? ''
+    keepBox(null)
     setStep('view')
     setNotice({ tone: 'ok', text: '下書きを保存しました。' })
   })
@@ -429,11 +451,12 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const waitChoice = offer && awaitOn ? { until: awaitDay } : null
   const files = draft.attachments ?? []
   // A file whose copy was removed cannot be sent: its line says to attach it again (the server refuses too).
-  const cannotSend = files.some(f => f.bytesDeleted) || (!!waitChoice && !awaitDay) || (!!earlier && resendReason.trim() === '')
+  const cannotSend = files.some(f => f.bytesDeleted) || !filesAllRead(files, filesRead) || (!!waitChoice && !awaitDay) || (!!earlier && resendReason.trim() === '')
   // The files this card shows go with the send, so the server knows the person saw them.
   const sent = (r: Extract<OutboundMailResult, { success: true }>) => {
     setEarlier(null)
     setDraft(r.draft)
+    keepBox(null)
     setStep('view')
     setNotice(r.outcome === 'unknown' ? { tone: 'warn', text: r.message ?? outboundWords(r.draft).unknown } : { tone: 'ok', text: outboundWords(r.draft).sent })
     // A send whose result nobody knows stays on screen: the member must read what to do about it.
@@ -492,6 +515,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
         shown = saved.draft
         setDraft(shown)
         boxFrom.current = shown.body ?? ''
+        keepBox(null)
       }
       // What the confirm step warns of goes through it (independent review of #1077): a new mail that may wait for an answer,
       // more links than before, files, an address written to for the first time, a place still marked 要確認. Otherwise one press.
@@ -521,7 +545,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     onResolved?.()
     setNotice(sent ? { tone: 'ok', text: '送られていたと記録しました。' } : { tone: 'ok', text: '下書きに戻しました。送るときは、もう一度送るボタンを押してください。' })
   })
-  const discard = () => run(() => outbound.discardOutboundMail(card.companyId, draft.id), r => { setDraft(r.draft); onDone?.('discarded') })
+  const discard = () => run(() => outbound.discardOutboundMail(card.companyId, draft.id), r => { setDraft(r.draft); keepBox(null); onDone?.('discarded') })
   const openFile = async (f: MailAttachmentView) => {
     if (busy) return
     setBusy(true)
@@ -540,6 +564,11 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       setBusy(false)
     }
   }
+  // On the member's own unsent draft, once it is read: another's file is not theirs to read, a sent one has nothing to press.
+  const pagesOf = draftRead && draft.state === 'draft' && draft.byMe !== false
+    ? (f: MailAttachmentView) => <MailAttachmentPages key={`${draft.id}:${f.sha256}`} file={f} read={() => outbound.readOutboundMailAttachmentPages(card.companyId, draft.id, f.sha256)}
+      onRead={ready => { setFilesRead(was => withFileRead(was, f.sha256, ready)); onFileRead?.(f.sha256, ready) }} onNotTheSame={() => { if (inSet) onResolved?.(); else void look.current() }} />
+    : null
   const removeFile = (f: MailAttachmentView) => run(() => outbound.removeOutboundMailAttachment(card.companyId, draft.id, f.sha256, draft.version), r => {
     setDraft(r.draft)
     setNotice({ tone: 'ok', text: `「${f.name}」を外しました。` })
@@ -563,7 +592,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const atSend = !inSet && draft.state === 'draft' && (step === 'confirm' || (step === 'view' && !replyBox))
 
   // Said once: beside the send button while there is one, else in the folded line.
-  const unconfirmed = atSend || (inSet && draft.state === 'draft') || (replyBox && draft.state === 'draft' && step === 'view')
+  const unconfirmed = atSend || (replyBox && draft.state === 'draft' && step === 'view')
     ? unconfirmedWrittenFirst(draft.basis?.unconfirmed ?? [], [textOf(draft), ...files.map(f => f.name)].join('\n')) : []
 
   const toggle = (list: string[], set: (v: string[]) => void, ref: string) => set(list.includes(ref) ? list.filter(r => r !== ref) : [...list, ref])
@@ -605,7 +634,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
             </div>
           </fieldset>}
           {!slack && <label className="block">件名<input value={subject} onChange={e => setSubject(e.target.value)} className="mt-0.5 w-full rounded-small border border-gray-300 px-2 py-1 dark:border-zinc-600 dark:bg-zinc-900" /></label>}
-          <label className="block">本文<textarea value={body} onChange={e => setBody(e.target.value)} rows={10} className="mt-0.5 w-full rounded-small border border-gray-300 px-2 py-1 font-sans dark:border-zinc-600 dark:bg-zinc-900" /></label>
+          <label className="block">本文<textarea value={body} onChange={e => write(e.target.value)} rows={10} className="mt-0.5 w-full rounded-small border border-gray-300 px-2 py-1 font-sans dark:border-zinc-600 dark:bg-zinc-900" /></label>
           {/* Saving says the words were written beside these files: what changed of them is said here too. */}
           <AttachmentList files={files} unsent={draft.state === 'draft'} busy={busy} onOpen={f => void openFile(f)} onRemove={null} />
           <div className="flex gap-2">
@@ -618,15 +647,14 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           {step === 'confirm' && <p className="mt-2 text-xs font-medium text-gray-900 dark:text-zinc-100">{MAIL_WORDS.confirmTitle}</p>}
           <MailContent draft={draft} fills={fills} onFill={canFill ? setFills : undefined} busy={busy} body={boxShown
             ? <label className="mt-2 block text-small text-text-muted">{MAIL_WORDS.replyBoxLabel}
-              <textarea aria-label={MAIL_WORDS.replyBoxName} value={body} disabled={busy} onChange={e => setBody(e.target.value)} rows={8}
+              <textarea aria-label={MAIL_WORDS.replyBoxName} value={body} disabled={busy} onChange={e => write(e.target.value)} rows={8}
                 className="mt-0.5 w-full rounded-small border border-border-control bg-bg px-2 py-1 font-sans text-small text-text focus:border-focus-border" />
             </label>
             : undefined} />
           {draft.state === 'draft' && <UnfilledNote left={boxShown ? [...marksLeft(draft.subject), ...marksLeft(body)] : left} reply={boxShown} />}
-          <AttachmentList files={files} unsent={draft.state === 'draft'} busy={busy} onOpen={f => void openFile(f)} onRemove={!inSet && draft.state === 'draft' && step === 'view' ? f => void removeFile(f) : null} />
+          <AttachmentList files={files} unsent={draft.state === 'draft'} busy={busy} onOpen={f => void openFile(f)} onRemove={!inSet && draft.state === 'draft' && step === 'view' ? f => void removeFile(f) : null} pagesOf={pagesOf} />
           {atSend && files.length > 0 && <p className="mt-1 text-caption font-normal text-gray-600 dark:text-zinc-400">{MAIL_WORDS.attachmentsConfirm}</p>}
           {/* In a set, what could not be confirmed stands open here, just above the set's one button. */}
-          {inSet && unconfirmed.length > 0 && <div className="mt-2"><UnconfirmedList lines={unconfirmed} /></div>}
         </>
       )}
 

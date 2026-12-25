@@ -8,6 +8,9 @@
  * - **Only a record every member of the company reads now** is copied (not owner-only, members-only, in a private
  *   folder, with an audience or in a folder some cannot read): the file is opened more widely than such a record.
  *   Asked before anything is read outside and again right before the write leaves.
+ *   One exception, off until an admin chooses it for that place (owner decision 12/24): a record narrowed only by the
+ *   business's own viewers (見られる人) goes in too, while the approval is in force and the file is not open to the whole
+ *   company (`mayBeIn`, the one rule). Who opens such a file is also looked at by every sweep (`watchOpeners`).
  * - **Only into a destination an admin approved**, for this declaration's shape; the file is asked who can open it
  *   on every copy (fresh): someone outside the company's domain, a link anyone can open, a group the admin did not
  *   see, or a list that cannot be read ends the approval with its reason (the admin approves again). This lowers the
@@ -34,7 +37,7 @@ import type { Clock, IdGenerator } from '../ports/clock'
 import { VAULT_UNAVAILABLE } from '../ports/secret-cipher'
 import type { CompanyDataSource } from '../ports/company-data'
 import { MAX_SHEET_TAB_ID, type SheetCallFailure, type SheetCaller, type SheetCells, type SheetValue } from '../ports/spreadsheet-cells'
-import { SHEET_LEFT_COUNTED, type PluginSheetsView, type SheetAudienceVerdict, type SheetDestinationView } from '../../shared/types/plugins'
+import { SHEET_LEFT_COUNTED, type PluginSheetsView, type SheetDestinationView, type SheetOpenersView } from '../../shared/types/plugins'
 import type { SheetCopyRepository, SheetCopyRow, SheetCopyState, SheetDestinationRow } from '../ports/sheet-copies'
 import { logCode, logId, logInfo, logWarn } from '../lib/error-log'
 import type { MembershipRepository } from '../ports/memberships'
@@ -102,6 +105,10 @@ export interface SheetCopyDeps {
   sheetsFor(companyId: string, type: string): DeclaredSheet[]
   /** Every member of the company reads the record now (as their memberships are now). */
   everyoneReads(companyId: string, recordId: string): boolean
+  /** Only the plugin's own viewers (見られる人) narrow the record: without them every member would read it now. */
+  onlyViewersNarrow(companyId: string, pluginId: string, recordId: string): boolean
+  /** The company chose who sees the plugin's records. */
+  viewersChosen(companyId: string, pluginId: string): boolean
   /** The actor, as their membership is now, reads the record now. */
   actorReads(companyId: string, userId: string, recordId: string): boolean
   /** A live record as it is now (its type, title, server fields and version); null when removed or missing. */
@@ -114,12 +121,22 @@ export interface SheetCopyDeps {
   pluginSheets(companyId: string, pluginId: string): { enabled: boolean; sheets: PackageSheet[] } | null
 }
 
-/** Records looked at per destination and sweep (from where the last sweep stopped), and rows emptied at most (the rest the next time). */
-export const SHEET_SWEEP_LIMITS = { looked: 2000, page: 200, emptied: 50 } as const
+/** Records looked at per destination and sweep (from where the last sweep stopped), and cut-off or lost copies taken up at most (the rest the next time). */
+export const SHEET_SWEEP_LIMITS = { looked: 2000, page: 200, resumed: 50 } as const
+/** Rows emptied in one call (the tab read, one write for all of them, the tab read back), so many rows leave in seconds, not one call each. */
+export const SHEET_EMPTY_BATCH = 200
 /** How long the sweep waits before trying again a row it could not empty (an admin's press always tries). */
 export const SHEET_SWEEP_RETRY_MS = 60 * 60_000
+/**
+ * How long between two looks at who opens a file that takes viewers-only records, and between two tries of what could not
+ * be read or copied into it. Each look is one of the approver's Google calls of the day (`GOOGLE_RELAY_CAP`): every sweep
+ * would take over half of them. A little under 15 minutes, so the third sweep of 5 minutes makes it (the screen says 15).
+ */
+export const SHEET_WATCH_MS = 14 * 60_000
+/** Records copied in one call when an admin lets the viewers-only records in (one read of the tab, one of the openers, one write). */
+export const SHEET_FILL_BATCH = 200
 /** Rows an admin's press empties at most (the rest are said as left: press again). */
-export const SHEET_PRESS_EMPTIES = 200
+export const SHEET_PRESS_EMPTIES = 1000
 /** A wanted copy older than this that is still not made was cut off by a stop: the sweep makes it. */
 export const SHEET_RESUME_AFTER_MS = 2 * 60_000
 /** A copy whose answer was lost is settled by reading its tab back this long after it left (it has landed or not by then). */
@@ -128,6 +145,8 @@ export const SHEET_SETTLE_AFTER_MS = 10 * 60_000
 const SHEET_SETTLE_LOOKED = 500
 /** Names tried for ACB's own tab, one after the other, when the file already uses them. */
 const SHEET_TAB_NAMES_TRIED = 10
+/** The cause of a copy made because an admin let the viewers-only records in, not because of a change. */
+const FILL = 'fill'
 /** The causes of a control record that only empties a row (the sweep's, an admin's press): never a copy of values. */
 const EMPTYING: ReadonlySet<string> = new Set(['sweep', 'admin-empty'])
 /** Open copies whose cells may have reached the file (a lost answer, or cut off mid-send): settled by reading back, not overwritten. */
@@ -136,6 +155,9 @@ const LOST: ReadonlySet<SheetCopyState> = new Set<SheetCopyState>(['unknown'])
 const MAY_HAVE_LANDED: ReadonlySet<SheetCopyState> = new Set<SheetCopyState>(['unknown', 'sending'])
 /** How long a copy that left without a sure answer keeps its record looked at after its row was emptied (it may land late). */
 export const SHEET_UNCERTAIN_WATCH_MS = 24 * 60 * 60_000
+
+/** The relay's word for a day's calls used up (services/google-relay.ts). */
+const OVER_CAP = 'over-cap'
 
 /** The header of ACB's tab from the shape the admin approved (`sheetShape`), whatever the plugin declares now. */
 function headerOfShape(shape: string): string[] | null {
@@ -151,10 +173,14 @@ export const SHEET_COPY_REASONS = [
   'shape-changed', 'plugin-off', 'narrow-record', 'not-readable', 'run-ended', 'waiting-check', 'superseded', 'value-too-long',
   'audience-outside', 'audience-link', 'audience-new-group', 'audience-unknown', 'audience-unreadable',
   'tab-gone', 'tab-changed', 'two-rows', 'changed-before-send', 'approval-ended',
-  // The sweep's: the approving admin no longer keeps the destination; the record reads to everyone again.
+  // The sweep's: the approving admin no longer keeps the destination; the record may be there again.
   'keeper-gone', 'reads-again',
   // A lost answer settled by reading the tab back: the cells were there, or were not.
   'landed', 'not-landed',
+  // The day's calls of the member whose permission is used are used up.
+  'over-cap',
+  // An emptying read back: someone moved the rows meanwhile, or the tab could not be read.
+  'row-moved', 'not-checked',
 ] as const
 export type SheetCopyReason = typeof SHEET_COPY_REASONS[number]
 /**
@@ -198,7 +224,26 @@ export function createSheetCopyReach(deps: {
   roleOf(companyId: string, userId: string): Role | null
   /** The member as access.ts reads them now (null: not in the company). */
   memberOf(companyId: string, userId: string): Parameters<typeof readsRecordNow>[1] | null
-}): Pick<SheetCopyDeps, 'recordNow' | 'everyoneReads' | 'actorReads'> {
+}): Pick<SheetCopyDeps, 'recordNow' | 'everyoneReads' | 'onlyViewersNarrow' | 'viewersChosen' | 'actorReads'> {
+  /** Every member reads the record, looked at as `narrowedBy` allows: with no audience of its own, or with that one set aside. */
+  function allRead(companyId: string, recordId: string, narrowedBy: string | null): boolean {
+    const handle = deps.companyData.forCompany(companyId)
+    if (!handle.records.settings().enabled) return false
+    const stored = handle.records.byIds([recordId])[0]
+    if (!stored || stored.removedAt !== null || (stored.audience?.id ?? null) !== narrowedBy) return false
+    const row = { ...stored, audience: null }
+    // Never a record with a narrower place of its own, whoever is in the company now: owner-only, members-only or a
+    // private folder (a list that holds everyone today does not hold who joins tomorrow).
+    if (row.personalOwner !== null || row.members != null || row.scopeId !== null) return false
+    const scopes = handle.scopes.listWithRules()
+    const members = deps.memberships.listByCompany(companyId).map(m => ({ userId: m.user_id, role: m.role }))
+    // Today's members and someone who joins tomorrow (a plain member of no department, group or list): a private
+    // folder, or a folder whose rules name today's people or departments, does not let the newcomer in, even when
+    // today's members are everyone. The type's own audience stays in the question (a field that names people narrows).
+    const asked = [...members, { userId: NEWCOMER, role: 'member' as const }]
+    return members.length > 0 && recordReaders(companyId, row, asked, scopes).length === asked.length
+  }
+  const viewersOf = (companyId: string, pluginId: string) => deps.companyData.forCompany(companyId).plugins.audience(pluginId)?.audienceId ?? null
   return {
     recordNow(companyId, recordId) {
       const records = deps.companyData.forCompany(companyId).records
@@ -209,28 +254,24 @@ export function createSheetCopyReach(deps: {
       try { fields = JSON.parse(state.fields) as Record<string, unknown> } catch { fields = {} }
       return { type: row.type, title: row.title, version: state.version, fields }
     },
-    everyoneReads(companyId, recordId) {
-      const handle = deps.companyData.forCompany(companyId)
-      if (!handle.records.settings().enabled) return false
-      const row = handle.records.byIds([recordId])[0]
-      if (!row || row.removedAt !== null) return false
-      // Never a record with a narrower place of its own, whoever is in the company now: owner-only, members-only, an
-      // audience or a private folder (a list that holds everyone today does not hold who joins tomorrow).
-      if (row.personalOwner !== null || row.members != null || row.audience !== null || row.scopeId !== null) return false
-      const scopes = handle.scopes.listWithRules()
-      const members = deps.memberships.listByCompany(companyId).map(m => ({ userId: m.user_id, role: m.role }))
-      // Today's members and someone who joins tomorrow (a plain member of no department, group or list): a private
-      // folder, or a folder whose rules name today's people or departments, does not let the newcomer in, even when
-      // today's members are everyone.
-      const asked = [...members, { userId: NEWCOMER, role: 'member' as const }]
-      return members.length > 0 && recordReaders(companyId, row, asked, scopes).length === asked.length
+    everyoneReads: (companyId, recordId) => allRead(companyId, recordId, null),
+    onlyViewersNarrow(companyId, pluginId, recordId) {
+      const viewers = viewersOf(companyId, pluginId)
+      return viewers !== null && allRead(companyId, recordId, viewers)
     },
+    viewersChosen: (companyId, pluginId) => viewersOf(companyId, pluginId) !== null,
     actorReads(companyId, userId, recordId) {
       const member = deps.memberOf(companyId, userId)
       return member !== null && readsRecordNow(deps.companyData.forCompany(companyId), member, recordId, deps.roleOf)
     },
   }
 }
+
+/** What the tab may start with: nothing yet, or ACB's own header. */
+const freshTabOf = (rows: readonly (readonly SheetValue[])[]) => blankRow(rows[0]) && rows.length <= 1
+
+/** What became of a record's row that was to be emptied. */
+type Emptied = { state: SheetCopyState; reason: string | null }
 
 export function createSheetCopyService(deps: SheetCopyDeps) {
   const { companyData, cells, clock, ids } = deps
@@ -245,6 +286,28 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     chains.set(key, tail)
     void tail.then(() => { if (chains.get(key) === tail) chains.delete(key) })
     return next
+  }
+
+  /** The place takes the records only its business's viewers read now: still approved, and the newest choice says so. */
+  const takesViewersOnly = (companyId: string, destination: SheetDestinationRow) => {
+    const repo = companyData.forCompany(companyId).sheetCopies
+    return repo.destination(destination.id)?.endedAt === null && repo.viewerChoice(destination.id)?.allowed === true
+  }
+  /** Whether a record may be in a place: every member reads it, or only the business's viewers do and an admin chose to let those in. */
+  const mayBeIn = (companyId: string, destination: SheetDestinationRow, recordId: string) =>
+    deps.everyoneReads(companyId, recordId) || (takesViewersOnly(companyId, destination) && deps.onlyViewersNarrow(companyId, destination.pluginId, recordId))
+
+  /** The file is open to the whole company: the choice is taken back (the approval stays for the records every member reads). */
+  function takeBack(companyId: string, destination: SheetDestinationRow): void {
+    if (!takesViewersOnly(companyId, destination)) return
+    companyData.forCompany(companyId).sheetCopies.addViewerChoice(destination.id, { allowed: false, by: 'acb', reason: 'company-wide', at: clock.now() })
+    logWarn('sheet-copy', 'a place no longer takes viewers-only records', { company: logId(companyId), destination: logId(destination.id) })
+  }
+  /** End an approval as ACB, once, with why. */
+  function endAsAcb(companyId: string, destination: SheetDestinationRow, reason: string): void {
+    if (companyData.forCompany(companyId).sheetCopies.endDestination(destination.id, 'acb', reason, clock.now())) {
+      logWarn('sheet-copy', 'approval ended', { company: logId(companyId), destination: logId(destination.id), reason: logCode(reason) })
+    }
   }
 
   /** The record's row now: its version and cells (key, title, declared fields in the words in force), or null when it is gone. */
@@ -292,9 +355,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     }
     const refuse = (reason: SheetCopyReason): SheetCopyResult => {
       repo.moveCopy(id, 'pending', { state: 'refused', reason, settledAt: now() })
-      if (ENDS_APPROVAL.includes(reason) && repo.endDestination(destination.id, 'acb', reason, now())) {
-        logWarn('sheet-copy', 'approval ended', { company: logId(companyId), destination: logId(destination.id), reason: logCode(reason) })
-      }
+      if (ENDS_APPROVAL.includes(reason)) endAsAcb(companyId, destination, reason)
       return out('refused', reason)
     }
     /** A call that did not go: a write that may have reached the sheet stays unknown (never re-sent); a read only failed. */
@@ -312,7 +373,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
       const now = declaredNow()
       if (!now) return 'plugin-off'
       if (sheetShape(now.sheet, now.def) !== destination.shape || sheetShape(d.sheet, d.def) !== destination.shape) return 'shape-changed'
-      if (!deps.everyoneReads(companyId, recordId)) return 'narrow-record'
+      if (!mayBeIn(companyId, destination, recordId)) return 'narrow-record'
       if (!deps.actorReads(companyId, actor.userId, recordId)) return 'not-readable'
       if (actor.kind === 'ai' && actor.run && !runHolds(companyId, actor.userId, actor.run)) return 'run-ended'
       return null
@@ -338,7 +399,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
       return out('applied', 'cleared')
     }
     const first = holds()
-    // A record that no longer goes to everyone: its row, if ACB wrote one, is emptied (only its id stays) as the
+    // A record that may not be in the place any more: its row, if ACB wrote one, is emptied (only its id stays) as the
     // person who narrowed it — nothing of it leaves, so no audience is asked.
     const clearing = first === 'narrow-record' && deps.actorReads(companyId, actor.userId, recordId)
       && !(actor.kind === 'ai' && actor.run && !runHolds(companyId, actor.userId, actor.run))
@@ -368,6 +429,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     const audience = await cells.audience(caller, destination.spreadsheetId, approvedGroupsOf(destination))
     if (!audience.ok) return audience.kind === 'refused' ? refuse('audience-unreadable') : failed(audience)
     if (audience.verdict !== 'company') return refuse(`audience-${audience.verdict}` as SheetCopyReason)
+    if (audience.companyWide) takeBack(companyId, destination)
     const again = holds()
     if (again) return refuse(again)
     if (!sameAsNow(want)) return refuse('changed-before-send')
@@ -378,7 +440,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     // The row is addressed by its place as read above: the spreadsheet has no conditional write. Someone sorting ACB's
     // tab in between could have it overwrite another record's row; the record's id is written with it, so that record
     // is then found twice and refused (`two-rows`), never guessed. Accepted: the tab is ACB's alone (protected by the
-    // approval's screen), and nothing narrower than the whole company is ever in it.
+    // approval's screen), and every record in it may be seen by whoever opens it.
     const writes = [
       ...(freshTab ? [{ at: 0, cells: headerCells }] : []),
       { at: at.length === 1 ? at[0] : 'append' as const, cells: want.cells },
@@ -470,7 +532,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
    * alone (no call leaves): for the screen's 「係数表に未反映」 (owner decision 12/23 ①: an import's change is not copied;
    * the next change a person or their AI makes copies it). A row whose cells would read otherwise now (a choice's word
    * changed by a new version of the plugin or by the company, a title seen outside), or whose cells are not known, is
-   * behind too: the next copy rewrites it. Nothing is said of a record not every member reads (never copied, by design),
+   * behind too: the next copy rewrites it. Nothing is said of a record that may not be in the sheet (`leftOutOf` says so),
    * and no value, row or copier is told.
    */
   function statusOf(companyId: string, pluginId: string, recordId: string): Array<{ label: string; status: SheetCopyStatus }> {
@@ -478,11 +540,11 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     if (!record) return []
     const repo = companyData.forCompany(companyId).sheetCopies
     const sheets = deps.sheetsFor(companyId, record.type).filter(d => d.pluginId === pluginId)
-    if (sheets.length === 0 || !deps.everyoneReads(companyId, recordId)) return []
+    if (sheets.length === 0) return []
     const copies = repo.copiesOf(recordId, STATUS_COPIES_READ)
     return sheets.flatMap(d => {
       const destination = repo.liveDestination(d.pluginId, d.name)
-      if (!destination) return []
+      if (!destination || !mayBeIn(companyId, destination, recordId)) return []
       // The open copy is read for this sheet itself (at most one per record): never lost among other sheets' copies.
       const open = repo.openCopy(destination.id, recordId)
       const mine = copies.filter(c => c.destinationId === destination.id)
@@ -498,10 +560,24 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
   }
 
   /**
+   * The labels of the plugin's approved spreadsheets the record is not copied into because only the business's viewers read it
+   * and no admin let such records in: for the screen's 「係数表には写していません」. Told only to a reader of the record.
+   */
+  function leftOutOf(companyId: string, pluginId: string, recordId: string): string[] {
+    const record = deps.recordNow(companyId, recordId)
+    if (!record || !deps.onlyViewersNarrow(companyId, pluginId, recordId)) return []
+    const repo = companyData.forCompany(companyId).sheetCopies
+    return deps.sheetsFor(companyId, record.type).filter(d => d.pluginId === pluginId).flatMap(d => {
+      const destination = repo.liveDestination(d.pluginId, d.name)
+      return destination && !mayBeIn(companyId, destination, recordId) ? [d.sheet.label] : []
+    })
+  }
+
+  /**
    * The labels of the plugin's approved spreadsheets that hold the record's `version`: a settled copy (written, or found
    * already right) of that version, with no emptied row after it, in a sheet that carries one of the changed `fields`. For 「3か所直しました
    * （顧客の台帳・係数表）」: a sheet whose copy is still on its way, failed, or behind is not named (only what is true).
-   * Nothing for a record not every member reads (never copied, by design).
+   * Nothing of a sheet the record may not be in.
    */
   function writtenAt(companyId: string, pluginId: string, recordId: string, version: number, fields: readonly string[], everyoneReadsMemo: Map<string, boolean> = new Map()): string[] {
     const record = deps.recordNow(companyId, recordId)
@@ -513,12 +589,11 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     const readsKey = `${recordId}\n${record.version}`
     let everyone = everyoneReadsMemo.get(readsKey)
     if (everyone === undefined) { everyone = deps.everyoneReads(companyId, recordId); everyoneReadsMemo.set(readsKey, everyone) }
-    if (!everyone) return []
     const repo = companyData.forCompany(companyId).sheetCopies
     const copies = repo.copiesOf(recordId, STATUS_COPIES_READ)
     return sheets.flatMap(d => {
       const destination = repo.liveDestination(d.pluginId, d.name)
-      if (!destination) return []
+      if (!destination || !(everyone || mayBeIn(companyId, destination, recordId))) return []
       // Newest first: a settled copy of this very version (a later person's copy is not this change's), and no row
       // emptying since (a row emptied and shown again does not count by what it held before).
       for (const c of copies) {
@@ -530,8 +605,8 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     })
   }
 
-  /** A record that must not be in the tab: gone, or not read by every member now. */
-  const mustLeave = (companyId: string, recordId: string) => !deps.recordNow(companyId, recordId) || !deps.everyoneReads(companyId, recordId)
+  /** A record that must not be in the place's tab: gone, or not one that may be in it now. */
+  const mustLeave = (companyId: string, destination: SheetDestinationRow, recordId: string) => !deps.recordNow(companyId, recordId) || !mayBeIn(companyId, destination, recordId)
 
   /** When each lost answer was last tried to be settled (copy id), in this process. */
   const settleTried = new Map<string, number>()
@@ -541,17 +616,82 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
   const stillSwept = (repo: SheetCopyRepository, destination: SheetDestinationRow) => repo.destination(destination.id) !== null
 
   /**
-   * Empty every row of a record in a destination's tab (its id kept): for a record that went away or narrowed without a
-   * change of its own (a folder's readers, a role, a removal), in an approved place or one whose approval ended (its rows
-   * stay in the file). By the sweep as the admin who approved the destination (`as` null), or by an admin's press with
-   * their own permission (never anyone else's). Nothing of the record is sent, so no audience is asked; the header is the
-   * approved shape's, whatever the plugin says now. A copy that may have reached the file (its answer lost, or cut off
-   * mid-send) is left as it is for a person to settle: the row is emptied around it.
+   * Empty every row of these records in a destination's tab (their ids kept), all in one read, one write and one read back: for records
+   * that went away or narrowed without a change of their own (a folder's readers, a role, a removal, a file opened wider),
+   * in an approved place or one whose approval ended (its rows stay in the file). By the sweep as the admin who approved the
+   * destination (`as` null), or by an admin's press with their own permission (never anyone else's). Nothing of a record is
+   * sent, so no audience is asked; the header is the approved shape's, whatever the plugin says now. Only the rows found
+   * under these ids are written, and only ACB's columns of them. A copy that may have reached the file (its answer lost, or
+   * cut off mid-send) is left as it is for a person to settle: the row is emptied around it. Answers what became of each
+   * record tried, as the tab read back says (none: not its turn, or it may be there again).
    */
-  async function emptyRows(companyId: string, destination: SheetDestinationRow, recordId: string, as: string | null): Promise<{ state: SheetCopyState; reason: string | null } | null> {
+  async function emptyRows(companyId: string, destination: SheetDestinationRow, recordIds: readonly string[], as: string | null): Promise<Map<string, Emptied>> {
     const repo = companyData.forCompany(companyId).sheetCopies
     const user = as ?? destination.approvedBy
-    if (!stillSwept(repo, destination) || !mustLeave(companyId, recordId)) return null
+    const done = new Map<string, Emptied>()
+    if (!stillSwept(repo, destination)) return done
+    const taken = recordIds.flatMap(recordId => {
+      const t = takeToEmpty(companyId, repo, destination, recordId, as, done)
+      return t ? [t] : []
+    })
+    if (taken.length === 0) return done
+    const all = (state: SheetCopyState, reason: string) => { for (const t of taken) t.settle(state, reason); return done }
+    if (!deps.keepsSheets(companyId, user)) return all('refused', 'keeper-gone')
+    const header = headerOfShape(destination.shape)
+    if (!header) return all('refused', 'shape-changed')
+    const caller: SheetCaller = { companyId, userId: user, ai: false, upkeep: destination.id }
+    const tab = await cells.readCells(caller, destination.spreadsheetId, destination.tabId, header.length)
+    if (!tab.ok) return all(tab.kind === 'not-sent' ? 'refused' : 'failed', tab.reason.slice(0, 60))
+    if (tab.rows === null) return all('refused', 'tab-gone')
+    const rows = tab.rows
+    if (!(blankRow(rows[0]) && rows.length <= 1) && !sameRow(rows[0], header.map(text => ({ text })))) return all('refused', 'tab-changed')
+    const places = new Map<string, number[]>()
+    rows.forEach((r, i) => { if (i > 0 && typeof r[0] === 'string' && r[0] !== '') places.set(r[0], [...places.get(r[0]) ?? [], i]) })
+    let batch = taken.flatMap(t => {
+      const at = places.get(t.recordId) ?? []
+      const empty: SheetCell[] = [{ text: t.recordId }, ...header.slice(1).map(() => ({ text: '' }))]
+      // Nothing of it in the tab: settled as emptied, so it is not looked for again.
+      if (at.every(i => sameRow(rows[i], empty))) { t.settle('unchanged', 'cleared'); return [] }
+      return t.start(at[0]!, JSON.stringify(empty)) ? [{ ...t, at, empty }] : []
+    })
+    while (batch.length > 0) {
+      let stopped: SheetCopyReason | null = null
+      const back = new Set<string>()
+      const sent = await cells.writeCells(caller, destination.spreadsheetId, destination.tabId, batch.flatMap(t => t.at.map(i => ({ at: i, cells: t.empty }))), () => {
+        stopped = !stillSwept(repo, destination) ? 'approval-ended' : !deps.keepsSheets(companyId, user) ? 'keeper-gone' : null
+        if (stopped === null) for (const t of batch) if (!mustLeave(companyId, destination, t.recordId)) back.add(t.recordId)
+        return stopped === null && back.size === 0
+      })
+      if (!sent.ok && sent.kind === 'not-sent' && stopped === null && back.size > 0) {
+        // Some may be there again: those stay as they are, and the rest goes without them.
+        for (const t of batch) if (back.has(t.recordId)) t.settle('refused', 'reads-again', 'sending')
+        batch = batch.filter(t => !back.has(t.recordId))
+        continue
+      }
+      if (sent.ok) {
+        // Read back once: a row someone moved between the read and the write was not the one emptied. Only a record with no
+        // row left holding anything is emptied; the others stay in the tab's list and go again at the next sweep.
+        const after = await cells.readCells(caller, destination.spreadsheetId, destination.tabId, header.length)
+        const seen = after.ok ? after.rows ?? [] : null
+        for (const t of batch) {
+          if (seen === null) t.settle('unknown', 'not-checked', 'sending')
+          else if (seen.some((r, i) => i > 0 && r[0] === t.recordId && !sameRow(r, t.empty))) t.settle('failed', 'row-moved', 'sending')
+          else t.settle('applied', 'cleared', 'sending')
+        }
+        break
+      }
+      const [state, reason]: [SheetCopyState, string] = sent.kind === 'not-sent' && stopped !== null ? ['refused', stopped]
+        : [mayHaveLeft(sendOutcomeOf(sent)) ? 'unknown' : sent.kind === 'not-sent' ? 'refused' : 'failed', sent.reason.slice(0, 60)]
+      for (const t of batch) t.settle(state, reason, 'sending')
+      break
+    }
+    return done
+  }
+
+  /** One record's turn to be emptied: its control record written, how it starts to send and how it is settled; null when it is not tried now (or `done` says why). */
+  function takeToEmpty(companyId: string, repo: SheetCopyRepository, destination: SheetDestinationRow, recordId: string, as: string | null, done: Map<string, Emptied>) {
+    const user = as ?? destination.approvedBy
+    if (!mustLeave(companyId, destination, recordId)) return null
     const now = () => clock.now()
     if (as === null) {
       // The sweep does not try again what is sure to fail the same way, so the control records do not grow every run:
@@ -559,9 +699,10 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
       const last = repo.lastCopy(destination.id, recordId)
       if (last && last.cause === 'sweep' && (last.state === 'refused' || last.state === 'failed')) {
         if (last.reason === 'keeper-gone') {
-          if (!deps.keepsSheets(companyId, user)) return { state: 'refused', reason: 'keeper-gone' }
-        } else if (last.reason !== 'reads-again' && clock.nowMs() - Date.parse(last.createdAt) < SHEET_SWEEP_RETRY_MS) {
-          return { state: last.state, reason: last.reason }
+          if (!deps.keepsSheets(companyId, user)) { done.set(recordId, { state: 'refused', reason: 'keeper-gone' }); return null }
+        } else if (last.reason !== 'reads-again' && last.reason !== 'row-moved' && clock.nowMs() - Date.parse(last.createdAt) < SHEET_SWEEP_RETRY_MS) {
+          done.set(recordId, { state: last.state, reason: last.reason })
+          return null
         }
       }
     }
@@ -586,37 +727,28 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
       }
       if (!repo.insertCopy(copy)) return null
     }
-    const settle = (state: SheetCopyState, reason: string | null, from: SheetCopyState = 'pending') => {
-      if (!held) repo.moveCopy(id, from, { state, reason, settledAt: now() })
-      else if (state === 'applied') heldTried.delete(heldKey)
-      else heldTried.set(heldKey, clock.nowMs())
-      if (state !== 'applied' && !(state === 'unchanged' && reason === 'cleared')) logWarn('sheet-copy', 'a row to empty was not emptied', { company: logId(companyId), destination: logId(destination.id), reason: logCode(reason) })
-      return { state, reason }
+    return {
+      recordId,
+      start: (rowNumber: number, written: string) => !!held || repo.moveCopy(id, 'pending', { state: 'sending', rowNumber, written }),
+      settle(state: SheetCopyState, reason: string, from: SheetCopyState = 'pending') {
+        if (!held) repo.moveCopy(id, from, { state, reason, settledAt: now() })
+        else if (state === 'applied' || reason === 'row-moved') heldTried.delete(heldKey)
+        else heldTried.set(heldKey, clock.nowMs())
+        if (state !== 'applied' && !(state === 'unchanged' && reason === 'cleared')) logWarn('sheet-copy', 'a row to empty was not emptied', { company: logId(companyId), destination: logId(destination.id), reason: logCode(reason) })
+        done.set(recordId, { state, reason })
+      },
     }
-    if (!deps.keepsSheets(companyId, user)) return settle('refused', 'keeper-gone')
-    const header = headerOfShape(destination.shape)
-    if (!header) return settle('refused', 'shape-changed')
-    const caller: SheetCaller = { companyId, userId: user, ai: false }
-    const tab = await cells.readCells(caller, destination.spreadsheetId, destination.tabId, header.length)
-    if (!tab.ok) return settle(tab.kind === 'not-sent' ? 'refused' : 'failed', tab.reason.slice(0, 60))
-    if (tab.rows === null) return settle('refused', 'tab-gone')
-    const rows = tab.rows
-    if (!(blankRow(rows[0]) && rows.length <= 1) && !sameRow(rows[0], header.map(text => ({ text })))) return settle('refused', 'tab-changed')
-    const at = rows.flatMap((r, i) => (i > 0 && r[0] === recordId ? [i] : []))
-    const empty: SheetCell[] = [{ text: recordId }, ...header.slice(1).map(() => ({ text: '' }))]
-    // Nothing of it in the tab: settled as emptied, so it is not looked for again.
-    if (at.every(i => sameRow(rows[i], empty))) return settle('unchanged', 'cleared')
-    if (!held && !repo.moveCopy(id, 'pending', { state: 'sending', rowNumber: at[0], written: JSON.stringify(empty) })) return null
-    let lastCheck: SheetCopyReason | null = null
-    const sent = await cells.writeCells(caller, destination.spreadsheetId, destination.tabId, at.map(i => ({ at: i, cells: empty })), () => {
-      lastCheck = !stillSwept(repo, destination) ? 'approval-ended' : !deps.keepsSheets(companyId, user) ? 'keeper-gone' : !mustLeave(companyId, recordId) ? 'reads-again' : null
-      return lastCheck === null
-    })
-    if (!sent.ok) {
-      if (sent.kind === 'not-sent' && lastCheck !== null) return settle('refused', lastCheck, 'sending')
-      return settle(mayHaveLeft(sendOutcomeOf(sent)) ? 'unknown' : sent.kind === 'not-sent' ? 'refused' : 'failed', sent.reason.slice(0, 60), 'sending')
+  }
+
+  /** Empty these records' rows a batch at a time, each batch in the destination's own line (a copy may go in between). */
+  async function emptyAll(companyId: string, destination: SheetDestinationRow, recordIds: readonly string[], as: string | null): Promise<Map<string, Emptied>> {
+    const done = new Map<string, Emptied>()
+    for (let i = 0; i < recordIds.length; i += SHEET_EMPTY_BATCH) {
+      const part = recordIds.slice(i, i + SHEET_EMPTY_BATCH)
+      const r = await serialised(sheetKey(companyId, destination.pluginId, destination.sheet), () => emptyRows(companyId, destination, part, as))
+      for (const [id, x] of r) done.set(id, x)
     }
-    return settle('applied', 'cleared', 'sending')
+    return done
   }
 
   /**
@@ -630,7 +762,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     const leaving: string[] = []
     while (looked < lookAt && leaving.length < wanted) {
       const page = repo.recordsInTab(destination.id, after, SHEET_SWEEP_LIMITS.page, uncertainSince)
-      for (const r of page) if (mustLeave(companyId, r)) leaving.push(r)
+      for (const r of page) if (mustLeave(companyId, destination, r)) leaving.push(r)
       looked += page.length
       if (page.length < SHEET_SWEEP_LIMITS.page) return { leaving, next: '' }
       after = page[page.length - 1]!
@@ -652,7 +784,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     const repo = companyData.forCompany(companyId).sheetCopies
     const before = new Date(clock.nowMs() - SHEET_RESUME_AFTER_MS).toISOString()
     let resumed = 0
-    for (const stale of repo.stalePending(before, SHEET_SWEEP_LIMITS.emptied)) {
+    for (const stale of repo.stalePending(before, SHEET_SWEEP_LIMITS.resumed)) {
       const destination = repo.destination(stale.destinationId)
       const key = destination ? `${companyId}\n${destination.pluginId}\n${destination.sheet}` : `${companyId}\n${stale.destinationId}`
       try {
@@ -694,7 +826,10 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     const due = repo.staleUnknown(before, SHEET_SETTLE_LOOKED).filter(c => {
       const tried = settleTried.get(c.id)
       return tried === undefined || clock.nowMs() - tried >= SHEET_SWEEP_RETRY_MS
-    }).slice(0, SHEET_SWEEP_LIMITS.emptied)
+    }).slice(0, SHEET_SWEEP_LIMITS.resumed)
+    // One read of a tab per run, for all its lost answers: each has left at least `SHEET_SETTLE_AFTER_MS` before, and a
+    // record with one open gets no other copy meanwhile.
+    const tabs = new Map<string, Awaited<ReturnType<SheetCells['readCells']>>>()
     for (const lost of due) {
       settleTried.set(lost.id, clock.nowMs())
       const destination = repo.destination(lost.destinationId)
@@ -710,7 +845,8 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
             return false
           }
           if (!LOST.has(open.state) || !header || !deps.keepsSheets(companyId, destination.approvedBy)) return false
-          const tab = await cells.readCells({ companyId, userId: destination.approvedBy, ai: false }, destination.spreadsheetId, destination.tabId, header.length)
+          const tab = tabs.get(destination.id) ?? await cells.readCells({ companyId, userId: destination.approvedBy, ai: false }, destination.spreadsheetId, destination.tabId, header.length)
+          tabs.set(destination.id, tab)
           if (!tab.ok) return false
           // The tab is gone: nothing of the copy can be in it.
           if (tab.rows === null) return repo.moveCopy(lost.id, 'unknown', { state: 'failed', reason: 'not-landed', settledAt: clock.now() })
@@ -733,10 +869,169 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     return settled
   }
 
+  /** The last look at who opens each file that takes viewers-only records (destination id), in this process: when, and why it did not tell. */
+  const watched = new Map<string, { at: number; unseen: string | null }>()
+  /**
+   * Who can open each file that takes viewers-only records, read again as the admin who approved it (one call per file):
+   * open to the whole company → the choice is taken back; a link, someone outside or a group nobody approved → the
+   * approval ends, as at a copy. Either way the rows then leave in this same sweep. A look that could not tell changes
+   * nothing: it is shown to the admin and tried again later (an outside that does not answer must not empty the sheet).
+   */
+  async function watchOpeners(companyId: string): Promise<void> {
+    const repo = companyData.forCompany(companyId).sheetCopies
+    for (const destination of repo.liveDestinations()) {
+      if (!takesViewersOnly(companyId, destination)) { watched.delete(destination.id); continue }
+      const last = watched.get(destination.id)
+      if (last && clock.nowMs() - last.at < SHEET_WATCH_MS) continue
+      let unseen: string | null = null
+      if (!deps.keepsSheets(companyId, destination.approvedBy)) unseen = 'keeper-gone'
+      else {
+        const heard = await cells.audience({ companyId, userId: destination.approvedBy, ai: false, upkeep: destination.id }, destination.spreadsheetId, approvedGroupsOf(destination))
+        if (!heard.ok) unseen = heard.reason === OVER_CAP ? OVER_CAP : 'unreadable'
+        else if (heard.verdict === 'unknown') unseen = 'audience-unknown'
+        else if (heard.verdict !== 'company') endAsAcb(companyId, destination, `audience-${heard.verdict}`)
+        else if (heard.companyWide) takeBack(companyId, destination)
+      }
+      watched.set(destination.id, { at: clock.nowMs(), unseen })
+    }
+  }
+
+  /** The sheet a place was approved for, as the plugin (on now) declares it, with the words in force; null when it is off or its shape changed. */
+  function declaredFor(companyId: string, destination: SheetDestinationRow): DeclaredSheet | null {
+    const type = deps.pluginSheets(companyId, destination.pluginId)?.sheets.find(x => x.name === destination.sheet)?.sheet.type
+    const d = type === undefined ? undefined : deps.sheetsFor(companyId, type).find(x => x.pluginId === destination.pluginId && x.name === destination.sheet)
+    return d && sheetShape(d.sheet, d.def) === destination.shape ? d : null
+  }
+
+  /** Why the last batch of a place's fill was not copied (destination id), in this process: tried again after `SHEET_WATCH_MS`. */
+  const fillStopped = new Map<string, { at: number; reason: string }>()
+  /** Records a fill refused by themselves (a value too long, two rows): `destination\nrecord` → when; tried again after an hour. */
+  const fillPassed = new Map<string, number>()
+  const passedOver = (destinationId: string, recordId: string) => clock.nowMs() - (fillPassed.get(`${destinationId}\n${recordId}`) ?? -Infinity) < SHEET_SWEEP_RETRY_MS
+
+  /**
+   * One batch of the records there already when an admin let the viewers-only ones in: those that may be in the place and
+   * have no row there, copied as the admin who approved it, with the same checks as a copy after a change — who opens the
+   * file is read for the batch, and everything is asked again right before it leaves. Progress is the control records
+   * alone, so a stop goes on where it was and no record gets a second row. Answers where the next batch starts, or null
+   * when there is no more (or it stopped: `fillStopped`).
+   */
+  async function fillBatch(companyId: string, destinationId: string, after: string): Promise<string | null> {
+    const repo = companyData.forCompany(companyId).sheetCopies
+    const destination = repo.destination(destinationId)
+    const since = repo.viewerChoice(destinationId)
+    const d = destination && declaredFor(companyId, destination)
+    if (!destination || !since || !d || !takesViewersOnly(companyId, destination)) return null
+    const stop = (reason: string) => { fillStopped.set(destinationId, { at: clock.nowMs(), reason }); return null }
+    const page = repo.recordsToFill(destinationId, d.sheet.type, since.at, after, SHEET_FILL_BATCH)
+    const next = page.length < SHEET_FILL_BATCH ? null : page[page.length - 1]!.recordId
+    const wanted = page.filter(r => !r.there && !passedOver(destinationId, r.recordId) && mayBeIn(companyId, destination, r.recordId)).map(r => r.recordId)
+    if (wanted.length === 0) return next
+    const user = destination.approvedBy
+    if (!deps.keepsSheets(companyId, user)) return stop('keeper-gone')
+    const caller: SheetCaller = { companyId, userId: user, ai: false }
+    const header: SheetCell[] = sheetColumns(d.sheet, d.def).map(text => ({ text }))
+    const why = (f: SheetCallFailure) => stop(f.reason === OVER_CAP ? OVER_CAP : 'unreadable')
+    const tab = await cells.readCells(caller, destination.spreadsheetId, destination.tabId, header.length)
+    if (!tab.ok) return why(tab)
+    // A tab that is gone or changed ends the approval at the next copy, as always: nothing is written into it here.
+    if (tab.rows === null) return stop('tab-gone')
+    const rows = tab.rows
+    if (!freshTabOf(rows) && !sameRow(rows[0], header)) return stop('tab-changed')
+    const heard = await cells.audience(caller, destination.spreadsheetId, approvedGroupsOf(destination))
+    if (!heard.ok) return why(heard)
+    if (heard.verdict !== 'company') {
+      if (heard.verdict === 'unknown') return stop('audience-unknown')
+      endAsAcb(companyId, destination, `audience-${heard.verdict}`)
+      return null
+    }
+    if (heard.companyWide) { takeBack(companyId, destination); return null }
+
+    const places = new Map<string, number[]>()
+    rows.forEach((r, i) => { if (i > 0 && typeof r[0] === 'string') places.set(r[0], [...places.get(r[0]) ?? [], i]) })
+    const rowNow = (recordId: string) => { const x = declaredFor(companyId, destination); return x && mayBeIn(companyId, destination, recordId) && deps.actorReads(companyId, user, recordId) ? rowOf(companyId, recordId, x) : null }
+    let batch = wanted.flatMap(recordId => {
+      const row = rowNow(recordId)
+      const at = places.get(recordId) ?? []
+      if (!row) return []
+      if (at.length > 1 || row.cells.some(c => 'text' in c && c.text.length > SHEET_TEXT_MAX)) { fillPassed.set(`${destinationId}\n${recordId}`, clock.nowMs()); return [] }
+      const same = at.length === 1 && sameRow(rows[at[0]!], row.cells)
+      const id = ids.newId()
+      const written = JSON.stringify(row.cells)
+      // Someone's own copy of it is open (a change just made): theirs carries the record.
+      if (!repo.insertCopy({
+        id, destinationId, recordId, recordVersion: row.version, state: same ? 'unchanged' : 'sending', reason: null, cause: FILL,
+        actorKind: 'human', actorId: user, runId: null, rowNumber: at[0] ?? null, written, createdAt: clock.now(), settledAt: same ? clock.now() : null,
+      })) return []
+      return same ? [] : [{ id, recordId, at: at[0] ?? 'append' as const, cells: row.cells, version: row.version, written }]
+    })
+    const settle = (list: typeof batch, state: SheetCopyState, reason: string | null) => { for (const t of list) repo.moveCopy(t.id, 'sending', { state, reason, settledAt: clock.now() }) }
+    while (batch.length > 0) {
+      let ended = false
+      const changed = new Set<string>()
+      const sent = await cells.writeCells(caller, destination.spreadsheetId, destination.tabId, [
+        ...(freshTabOf(rows) ? [{ at: 0, cells: header }] : []), ...batch.map(t => ({ at: t.at, cells: t.cells })),
+      ], () => {
+        ended = !takesViewersOnly(companyId, destination) || !deps.keepsSheets(companyId, user)
+        if (!ended) for (const t of batch) { const now = rowNow(t.recordId); if (!now || now.version !== t.version || JSON.stringify(now.cells) !== t.written) changed.add(t.id) }
+        return !ended && changed.size === 0
+      })
+      if (sent.ok) { settle(batch, 'applied', null); break }
+      if (sent.kind === 'not-sent' && ended) { settle(batch, 'refused', 'approval-ended'); return null }
+      if (sent.kind === 'not-sent' && changed.size > 0) {
+        settle(batch.filter(t => changed.has(t.id)), 'refused', 'changed-before-send')
+        batch = batch.filter(t => !changed.has(t.id))
+        continue
+      }
+      settle(batch, mayHaveLeft(sendOutcomeOf(sent)) ? 'unknown' : sent.kind === 'not-sent' ? 'refused' : 'failed', sent.reason.slice(0, 60))
+      return why(sent)
+    }
+    fillStopped.delete(destinationId)
+    return next
+  }
+
+  /** Copy the records there already into every place that takes viewers-only records and lacks them (`fillBatch`), one batch after the other. */
+  async function fillPlaces(companyId: string): Promise<void> {
+    for (const destination of companyData.forCompany(companyId).sheetCopies.liveDestinations()) {
+      const last = fillStopped.get(destination.id)
+      if (!takesViewersOnly(companyId, destination)) { fillStopped.delete(destination.id); continue }
+      if (last && clock.nowMs() - last.at < SHEET_WATCH_MS) continue
+      let after: string | null = ''
+      while (after !== null) {
+        const from: string = after
+        after = await serialised(sheetKey(companyId, destination.pluginId, destination.sheet), () => fillBatch(companyId, destination.id, from))
+        await new Promise<void>(resolve => setImmediate(resolve))
+      }
+    }
+  }
+  /** Right after an admin's choice, not waited for by their press (the next sweep goes on with what is left). */
+  function fillSoon(companyId: string): void {
+    void fillPlaces(companyId).catch(err => logWarn('sheet-copy', 'the records there already could not be copied', { company: logId(companyId), error: logCode(err instanceof Error ? err.name : 'error') }))
+  }
+
+  /** How far the fill of a place is, for the admin's screen; null when nothing is left of it. */
+  async function fillOf(companyId: string, destination: SheetDestinationRow): Promise<NonNullable<SheetDestinationView['viewers']>['fill']> {
+    const repo = companyData.forCompany(companyId).sheetCopies
+    const since = repo.viewerChoice(destination.id)
+    const d = declaredFor(companyId, destination)
+    if (!since || !d || !takesViewersOnly(companyId, destination)) return null
+    let total = 0
+    let done = 0
+    let refused = 0
+    for (let after = '', more = true; more;) {
+      const page = repo.recordsToFill(destination.id, d.sheet.type, since.at, after, SHEET_SWEEP_LIMITS.page)
+      for (const r of page) if (mayBeIn(companyId, destination, r.recordId)) { total++; if (r.there) done++; else if (passedOver(destination.id, r.recordId)) refused++ }
+      more = page.length === SHEET_SWEEP_LIMITS.page
+      after = page[page.length - 1]?.recordId ?? after
+      await new Promise<void>(resolve => setImmediate(resolve))
+    }
+    return done < total ? { total, done, refused, stopped: fillStopped.get(destination.id)?.reason ?? null } : null
+  }
+
   /**
    * Look at every destination of the company, approved or ended (its rows stay in the file after an approval ends), and
-   * empty the rows of records that must not be there (gone, or not read by every member); first make the copies a
-   * stopped process left. Run by the server clock and right after a change of who reads what. Answers how many rows
+   * empty the rows of records that must not be there (`mustLeave`); first make the copies a stopped process left, and
+   * look at who opens the files that take viewers-only records; last copy into those the records they still lack. Run by the server clock and right after a change of who reads what. Answers how many rows
    * were emptied.
    */
   // Where each destination's sweep stopped (record id): the next one goes on from there and wraps around, so every row is
@@ -751,20 +1046,23 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     try { await settleUnknown(companyId) } catch (error) {
       logWarn('sheet-copy', 'copies whose answer was lost could not be settled', { company: logId(companyId), error: logCode(error instanceof Error ? error.name : 'error') })
     }
+    try { await watchOpeners(companyId) } catch (error) {
+      logWarn('sheet-copy', 'who opens a file could not be looked at', { company: logId(companyId), error: logCode(error instanceof Error ? error.name : 'error') })
+    }
     let emptied = 0
     for (const destination of repo.allDestinations()) {
       try {
-        const { leaving, next } = await leavingOf(companyId, destination, sweptTo.get(destination.id) ?? '', SHEET_SWEEP_LIMITS.emptied)
+        const { leaving, next } = await leavingOf(companyId, destination, sweptTo.get(destination.id) ?? '', SHEET_SWEEP_LIMITS.looked)
         sweptTo.set(destination.id, next)
-        // Every one found is emptied (the last page may take it a little past `emptied`): none is skipped past the stop.
-        for (const recordId of leaving) {
-          const r = await serialised(sheetKey(companyId, destination.pluginId, destination.sheet), () => emptyRows(companyId, destination, recordId, null))
-          if (r?.state === 'applied') emptied++
-        }
+        // Every one found is emptied: none is skipped past the stop.
+        for (const r of (await emptyAll(companyId, destination, leaving, null)).values()) if (r.state === 'applied') emptied++
       } catch (error) {
         // One destination's failure never holds up the others; the next sweep tries again.
         logWarn('sheet-copy', 'a destination could not be swept', { company: logId(companyId), destination: logId(destination.id), error: logCode(error instanceof Error ? error.name : 'error') })
       }
+    }
+    try { await fillPlaces(companyId) } catch (error) {
+      logWarn('sheet-copy', 'the records there already could not be copied', { company: logId(companyId), error: logCode(error instanceof Error ? error.name : 'error') })
     }
     return emptied
   }
@@ -784,7 +1082,9 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
         notEmptiedReason ??= shownReason(last.state, last.reason)
       }
     }
+    const choice = repo.viewerChoice(d.id)
     return {
+      viewers: choice && { ...choice, unseen: choice.allowed && d.endedAt === null ? watched.get(d.id)?.unseen ?? null : null, fill: await fillOf(companyId, d) },
       id: d.id, link: cells.linkOf(d.spreadsheetId, d.tabId), approvedBy: d.approvedBy, approvedAt: d.approvedAt, groups: approvedGroupsOf(d),
       endedAt: d.endedAt, endReason: d.endReason, toEmpty: Math.min(leaving.length, SHEET_LEFT_COUNTED), notEmptied, notEmptiedReason,
     }
@@ -828,20 +1128,68 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
         const v = await destinationView(member.companyId, ended)
         if (v.toEmpty > 0) left.push(v)
       }
-      sheets.push({ name, label: d?.sheet.label ?? name, typeLabel: d?.def.label ?? '', declared: d !== null, headings: d ? sheetColumns(d.sheet, d.def) : [], current: live ? await destinationView(member.companyId, live) : null, left })
+      sheets.push({ name, label: d?.sheet.label ?? name, typeLabel: d?.def.label ?? '', declared: d !== null, viewersChosen: deps.viewersChosen(member.companyId, pluginId), headings: d ? sheetColumns(d.sheet, d.def) : [], current: live ? await destinationView(member.companyId, live) : null, left })
     }
     return ok({ pluginId, sheets })
   }
 
   /** Who can open the file the admin pasted, read with their own permission (nothing is written). */
-  async function checkFile(member: SheetAdmin, pluginId: string, sheet: string, link: unknown): Promise<Outcome<{ verdict: SheetAudienceVerdict; groups: string[] }>> {
+  async function checkFile(member: SheetAdmin, pluginId: string, sheet: string, link: unknown): Promise<Outcome<SheetOpenersView>> {
     const a = adminSheet(member, pluginId, sheet)
     if (!a.ok) return a
     const fileId = typeof link === 'string' && link.length <= 2000 ? cells.fileOf(link) : null
     if (!fileId) return refuse('bad-request', SHEET_BAD_LINK.error, { code: SHEET_BAD_LINK.code })
-    const r = await cells.audience({ companyId: member.companyId, userId: member.userId, ai: false }, fileId, [])
+    return openersOf(member, fileId, [])
+  }
+
+  async function openersOf(member: SheetAdmin, fileId: string, approvedGroups: readonly string[]): Promise<Outcome<SheetOpenersView>> {
+    const r = await cells.audience({ companyId: member.companyId, userId: member.userId, ai: false }, fileId, approvedGroups)
     if (!r.ok) return refuse(r.kind === 'refused' || r.kind === 'not-sent' ? 'forbidden' : 'unavailable', SHEET_UNREADABLE.error, { code: SHEET_UNREADABLE.code })
-    return ok({ verdict: r.verdict, groups: r.groups })
+    return ok({ verdict: r.verdict, groups: r.groups, people: r.people, companyWide: r.companyWide })
+  }
+
+  /** Who can open the file the sheet is copied into now, read with the asking admin's own permission (nothing is written or decided). */
+  async function openers(member: SheetAdmin, pluginId: string, sheet: string): Promise<Outcome<SheetOpenersView>> {
+    if (!adminNow(member)) return refuse('forbidden', SHEETS_FORBIDDEN)
+    const live = companyData.forCompany(member.companyId).sheetCopies.liveDestination(pluginId, sheet)
+    if (!live) return refuse('not-found', SHEET_PLACE_NOT_FOUND.error, { code: SHEET_PLACE_NOT_FOUND.code })
+    return openersOf(member, live.spreadsheetId, approvedGroupsOf(live))
+  }
+
+  /** Why the records only the business's viewers read may not be let into a file, or null. */
+  function viewersRefusal(companyId: string, pluginId: string, heard: Pick<SheetOpenersView, 'companyWide'>): Outcome<never> | null {
+    if (!deps.viewersChosen(companyId, pluginId)) return refuse('conflict', SHEET_NO_VIEWERS.error, { code: SHEET_NO_VIEWERS.code })
+    if (heard.companyWide) return refuse('conflict', SHEET_COMPANY_WIDE.error, { code: SHEET_COMPANY_WIDE.code })
+    return null
+  }
+
+  /**
+   * 「この表を開ける人には、この業務の記録を見せてよい」 of the place in force, on or off. On: who opens the file is read again
+   * with the pressing admin's own permission. Off is always taken: the rows leave with the next sweep, or an admin's press.
+   */
+  async function chooseViewers(member: SheetAdmin, pluginId: string, sheet: string, allowed: unknown): Promise<Outcome<PluginSheetsView>> {
+    if (!adminNow(member)) return refuse('forbidden', SHEETS_FORBIDDEN)
+    if (typeof allowed !== 'boolean') return refuse('bad-request', 'viewers: true or false')
+    const done = await serialised(sheetKey(member.companyId, pluginId, sheet), async (): Promise<Outcome<null>> => {
+      const repo = companyData.forCompany(member.companyId).sheetCopies
+      const live = repo.liveDestination(pluginId, sheet)
+      if (!live) return refuse('not-found', SHEET_PLACE_NOT_FOUND.error, { code: SHEET_PLACE_NOT_FOUND.code })
+      if (allowed) {
+        const heard = await openersOf(member, live.spreadsheetId, approvedGroupsOf(live))
+        if (!heard.ok) return heard
+        if (heard.value.verdict !== 'company') return refuse('conflict', SHEET_AUDIENCE_CHANGED.error, { code: SHEET_AUDIENCE_CHANGED.code, verdict: heard.value.verdict, groups: heard.value.groups })
+        const no = viewersRefusal(member.companyId, pluginId, heard.value)
+        if (no) return no
+        // Read a moment ago: the admin, the place and the one whose permission empties its rows, as they are now.
+        if (!adminNow(member)) return refuse('forbidden', SHEETS_FORBIDDEN)
+        if (repo.liveDestination(pluginId, sheet)?.id !== live.id) return refuse('conflict', SHEET_AUDIENCE_CHANGED.error, { code: SHEET_AUDIENCE_CHANGED.code })
+        if (!deps.keepsSheets(member.companyId, live.approvedBy)) return refuse('conflict', SHEET_KEEPER_GONE.error, { code: SHEET_KEEPER_GONE.code })
+      }
+      if ((repo.viewerChoice(live.id)?.allowed ?? false) !== allowed) repo.addViewerChoice(live.id, { allowed, by: member.userId, reason: null, at: clock.now() })
+      if (allowed) { fillStopped.delete(live.id); fillSoon(member.companyId) }
+      return ok(null)
+    })
+    return done.ok ? sheetsView(member, pluginId) : done
   }
 
   /**
@@ -850,7 +1198,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
    * fixed by the company, plugin, sheet, file and how many choices came before, so a retry after a lost answer finds the
    * same tab instead of adding a second one. With the admin's own permission only.
    */
-  async function approve(member: SheetAdmin, pluginId: string, sheet: string, link: unknown, groups: unknown): Promise<Outcome<PluginSheetsView>> {
+  async function approve(member: SheetAdmin, pluginId: string, sheet: string, link: unknown, groups: unknown, viewers: unknown = false): Promise<Outcome<PluginSheetsView>> {
     const a = adminSheet(member, pluginId, sheet)
     if (!a.ok) return a
     const d = a.value.d!
@@ -867,6 +1215,8 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
       const heard = await cells.audience(caller, fileId, seen)
       if (!heard.ok) return refuse('forbidden', SHEET_UNREADABLE.error, { code: SHEET_UNREADABLE.code })
       if (heard.verdict !== 'company') return refuse('conflict', SHEET_AUDIENCE_CHANGED.error, { code: SHEET_AUDIENCE_CHANGED.code, verdict: heard.verdict, groups: heard.groups })
+      const noViewers = viewers === true ? viewersRefusal(companyId, pluginId, heard) : null
+      if (noViewers) return noViewers
       const before = repo.destinationsOf(pluginId).filter(x => x.sheet === sheet && x.spreadsheetId === fileId).length
       const tabId = tabIdFor(companyId, pluginId, sheet, fileId, before)
       if (repo.tabHeld(fileId, tabId)) return refuse('conflict', SHEET_TAB_TAKEN.error, { code: SHEET_TAB_TAKEN.code })
@@ -895,12 +1245,18 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
         if (!wrote.ok) return refuse('unavailable', SHEET_TAB_NOT_ADDED.error, { code: SHEET_TAB_NOT_ADDED.code })
       }
       if (!stillMine()) return refuse('conflict', SHEET_ALREADY.error, { code: SHEET_ALREADY.code })
+      const id = ids.newId()
       const kept = repo.insertDestination({
-        id: ids.newId(), pluginId, sheet, spreadsheetId: fileId, tabId, shape: sheetShape(d.sheet, d.def),
+        id, pluginId, sheet, spreadsheetId: fileId, tabId, shape: sheetShape(d.sheet, d.def),
         // The groups on the file as read now (all of them among those the admin saw), not every group the request named.
         audience: JSON.stringify({ groups: [...new Set(heard.groups)].sort() }), approvedBy: member.userId, approvedAt: clock.now(),
       })
       if (!kept) return refuse('conflict', SHEET_ALREADY.error, { code: SHEET_ALREADY.code })
+      // After the approval: a stop in between leaves it off, never on by itself.
+      if (viewers === true) {
+        repo.addViewerChoice(id, { allowed: true, by: member.userId, reason: null, at: clock.now() })
+        fillSoon(companyId)
+      }
       logInfo('sheet-copy', 'a destination was approved', { company: logId(companyId), plugin: logCode(pluginId) })
       return sheetsView(member, pluginId)
     })
@@ -932,11 +1288,9 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     const { leaving } = await leavingOf(member.companyId, d, '', SHEET_PRESS_EMPTIES, Infinity)
     let emptied = 0
     let reason: string | null = null
-    for (const recordId of leaving) {
-      const r = await serialised(sheetKey(member.companyId, d.pluginId, d.sheet), () => emptyRows(member.companyId, d, recordId, member.userId))
-      if (r?.state === 'applied') { emptied++; continue }
-      if (r === null || (r.state === 'unchanged' && r.reason === 'cleared')) continue
-      reason ??= shownReason(r.state, r.reason)
+    for (const r of (await emptyAll(member.companyId, d, leaving, member.userId)).values()) {
+      if (r.state === 'applied') emptied++
+      else if (!(r.state === 'unchanged' && r.reason === 'cleared')) reason ??= shownReason(r.state, r.reason)
     }
     const left = (await leavingOf(member.companyId, d, '', SHEET_LEFT_COUNTED, Infinity)).leaving.filter(r => {
       const last = repo.copiesOf(r, 20).find(c => c.destinationId === d.id)
@@ -945,7 +1299,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     return ok({ emptied, left, reason })
   }
 
-  return { copyRecord, follow, sweep, statusOf, writtenAt, sheetsView, checkFile, approve, end, emptyNow }
+  return { copyRecord, follow, sweep, statusOf, leftOutOf, writtenAt, sheetsView, checkFile, openers, approve, chooseViewers, end, emptyNow }
 }
 
 /** Who asks on the admin's screen (services/access.ts `Member`'s shape: whether they keep the sheets is asked again now). */
@@ -988,6 +1342,9 @@ export const SHEET_BAD_GROUPS = { error: '開ける人の確かめをやり直�
 export const SHEET_BAD_LINK = { error: 'スプレッドシートのリンクを貼ってください', code: 'SHEET_BAD_LINK' } as const
 export const SHEET_UNREADABLE = { error: 'この表を開ける人を確かめられませんでした。あなたの Google のアカウントでこの表を開けるか確かめて、もう一度ためしてください', code: 'SHEET_UNREADABLE' } as const
 export const SHEET_AUDIENCE_CHANGED = { error: 'この表を開ける人が、確かめたときと変わっています。もう一度確かめてください', code: 'SHEET_AUDIENCE_CHANGED' } as const
+export const SHEET_NO_VIEWERS = { error: 'この業務の「見られる人」が、まだ決まっていません', code: 'SHEET_NO_VIEWERS' } as const
+export const SHEET_COMPANY_WIDE = { error: '会社の全員が開ける表なので、一部の人だけが見られる記録は写せません', code: 'SHEET_COMPANY_WIDE' } as const
+export const SHEET_KEEPER_GONE = { error: '写し先を決めた人が、いまは管理者ではありません。写すのをやめて、表を決め直してください', code: 'SHEET_KEEPER_GONE' } as const
 export const SHEET_ALREADY = { error: 'この表の写し先は、もう決まっています', code: 'SHEET_ALREADY' } as const
 export const SHEET_TAB_TAKEN = { error: 'この表には、ACB のタブと同じ場所に別のタブがあります。別の表を選ぶか、管理者に相談してください', code: 'SHEET_TAB_TAKEN' } as const
 export const SHEET_TAB_NOT_ADDED = { error: 'ACB のタブを足せませんでした。あなたの Google のアカウントでこの表を直せるか確かめて、もう一度ためしてください', code: 'SHEET_TAB_NOT_ADDED' } as const

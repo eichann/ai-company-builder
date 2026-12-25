@@ -181,6 +181,8 @@ export interface MappingRow {
    * move to or from one of them still asks first; without them it is never automatic.
    */
   closing: { stagesNamed: boolean } | null
+  /** The package keeps an AI's write of this field for its person to press, also where it is automatic (`aiAsks`). */
+  aiAsks: boolean
 }
 
 type YamlMap = { [key: string]: YamlValue }
@@ -217,6 +219,7 @@ export function mappingRows(text: string, policies: PluginFieldPolicyView[]): { 
         object, field, from: typeof rule.from === 'string' ? rule.from : '',
         choice: choiceOf(field, rule.write === true, policy, policies),
         closing: CLOSING_FIELDS.includes(field) ? { stagesNamed } : null,
+        aiAsks: policies.some(v => v.object === object && v.field === field && v.aiAsks === true),
       })
     }
   }

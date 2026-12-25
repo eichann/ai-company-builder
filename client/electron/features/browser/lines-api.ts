@@ -81,6 +81,12 @@ export interface BrowserRunsApi {
   runFinish(companyId: string, runId: string, body: BrowserRunFinish): Promise<BrowserLinesAnswer>
 }
 
+/** The member is away from a run's sign-in (login-wait.ts). */
+export interface BrowserLoginWaitApi {
+  /** `POST /browser-runs/:runId/login-wait` (no more than the run's id): the member has not come back to its sign-in (login-wait.ts). */
+  runLoginWait(companyId: string, runId: string): Promise<BrowserLinesAnswer>
+}
+
 const refusedLocally: BrowserLinesAnswer = { kind: 'refused', code: null }
 
 /**
@@ -89,7 +95,7 @@ const refusedLocally: BrowserLinesAnswer = { kind: 'refused', code: null }
  * in the approve body, from main's memory (never an AI tool's answer).
  */
 export interface BrowserFramesApi {
-  frameStart(companyId: string, body: { skill: string; conversationId?: string; press?: 1; trial?: 1 } | { draft: { id: string; version: string }; conversationId?: string; press?: 1 } | { plan: { domain: string; writes: unknown[] }; conversationId?: string }): Promise<BrowserLinesAnswer>
+  frameStart(companyId: string, body: { skill: string; conversationId?: string; press?: 1 | 2; trial?: 1 } | { draft: { id: string; version: string }; conversationId?: string; press?: 1 | 2 } | { plan: { domain: string; writes: unknown[] }; conversationId?: string; press?: 1 }): Promise<BrowserLinesAnswer>
   frameApprove(companyId: string, runId: string, body: { planHash: string; approvalToken: string }): Promise<BrowserLinesAnswer>
   framePermit(companyId: string, runId: string, body: { frame: number; request: { method: string; path: string; fields: Record<string, string> }; check?: BrowserPermitCheck; press?: { seq: number; fingerprint: string }
     /** A write carrying files: the sha256 of each, by field (the server checks the frame declares each field). */
@@ -127,7 +133,7 @@ const FRAME_RUN_ID_RE = /^bf_[0-9a-f]{32}$/
 const APPROVAL_TOKEN_RE = /^[0-9a-f]{64}$/
 const PRESS_TOKEN_RE = /^[0-9a-f]{64}$/
 
-export function createBrowserLinesHttp(deps: BrowserLinesHttpDeps): BrowserLinesHttp & BrowserLineWritesApi & BrowserRunsApi & BrowserFramesApi {
+export function createBrowserLinesHttp(deps: BrowserLinesHttpDeps): BrowserLinesHttp & BrowserLineWritesApi & BrowserRunsApi & BrowserLoginWaitApi & BrowserFramesApi {
   const doFetch = deps.fetch ?? fetch
 
   /** 2xx with `data` → ok; 4xx → refused (the server's code); anything else → no answer. */
@@ -217,6 +223,8 @@ export function createBrowserLinesHttp(deps: BrowserLinesHttpDeps): BrowserLines
       ? post(`${company(companyId)}/browser-runs/${runId}/continue`, opts?.wait ? { wait: true } : {}, { device: true }) : refusedLocally,
     runFinish: async (companyId, runId, body) => companyOk(companyId) && BROWSER_RUN_ID_RE.test(runId)
       ? post(`${company(companyId)}/browser-runs/${runId}/finish`, body) : refusedLocally,
+    runLoginWait: async (companyId, runId) => companyOk(companyId) && BROWSER_RUN_ID_RE.test(runId)
+      ? post(`${company(companyId)}/browser-runs/${runId}/login-wait`, {}) : refusedLocally,
     createInspection: async (companyId, body) => companyOk(companyId) ? post(`${company(companyId)}/browser-line-plans`, body, { device: true }) : refusedLocally,
     // The result: exactly { reads, checks } (fixed words), once per plan; the runner calls it only for a judged run.
     result: async (companyId: string, planId: string, report: BrowserInspectionReport) => companyOk(companyId) && BROWSER_LINE_PLAN_ID_RE.test(planId)

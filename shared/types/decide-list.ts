@@ -104,4 +104,26 @@ export interface DecideItemView {
   askMeetingId?: string
   /** The absent member whose turn it is, when the member stands in for them as their delegate. */
   actingFor?: string
+  /**
+   * One job, one row (16段 4回目): the item is ready to press in a set the member's own AI run prepared, pressed at once
+   * with 「確かめて送る」 on the record it was prepared on. The app draws the items of one `key` as one row that opens that
+   * record; an older app ignores it and draws each item as before. Only when the member reads that record (its title is
+   * theirs to see); `count`: the set's items ready to press (all read by the member), in this list or not.
+   */
+  set?: DecideSetRef
+}
+
+/**
+ * The app's mark that it draws a set's row (`?sets=rows`): only then does a set none of whose items is a row (a mail draft
+ * only) come as a row of its own, on its record. An app without the mark would read that row as the record shown in
+ * 決めること and leave the record's notices out of お知らせ.
+ */
+export const DECIDE_SET_ROWS_QUERY = 'sets=rows'
+
+export interface DecideSetRef {
+  /** `set:<run id>`. */
+  key: string
+  recordId: string
+  title: string
+  count: number
 }

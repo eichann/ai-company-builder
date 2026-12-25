@@ -157,6 +157,8 @@ const NEWS_WORDS: Partial<Record<NotificationKind, { tone: InboxTone; word: stri
   job_set_declined: { tone: 'neutral', word: 'AI は作りませんでした' },
   // An owner / admin made the member's registered PC usable for 「ブラウザ操作」: news, nothing to press.
   browser_pc_ready: { tone: 'neutral', word: 'PC を使えるようにしました' },
+  // A browser run stopped at a site's sign-in: gone on from its card in the consultation, which this row cannot open.
+  browser_login_waiting: { tone: 'neutral', word: 'ログインを待っています' },
 }
 const NEWS_DEFAULT = { tone: 'neutral' as const, word: 'お知らせ' }
 
@@ -165,6 +167,9 @@ const AI_TURN_OVER_WORDS = { tone: 'neutral' as const, word: '読みました' }
 
 /** 「AI が…を始めました」 whose prepared changes wait for a person (`aiWaiting`): the line says for whom. */
 const AI_WAITING_WORDS = { tone: 'ai' as const, word: '準備しました' }
+
+/** 「AI が…をこれから始めます」 (`aiToStart`): the server says the AI has not started yet, so the badge never says it began. */
+const AI_TO_START_WORDS = { tone: 'ai' as const, word: 'これから始めます' }
 
 /** An unread notice the server marks settled (`shared/core/notification-settle.ts`): news that its matter is over. */
 const SETTLED_WORDS = { tone: 'success' as const, word: '片付きました' }
@@ -262,7 +267,7 @@ function noticeAction(n: NotificationItem): InboxAction {
   if (n.recordId === '') {
     if (n.kind === 'job_accept_needed') return { kind: 'openJobAccept' }
     if (n.kind === 'ok_waiver') return { kind: 'openOkWaivers' }
-    if (n.kind === 'browser_pc_ready') return { kind: 'none' }
+    if (n.kind === 'browser_pc_ready' || n.kind === 'browser_login_waiting') return { kind: 'none' }
     const job = jobNoticeTarget(n.kind)
     if (job === 'jobs') return { kind: 'openJobs' }
     if (job === 'none') return { kind: 'none' }
@@ -448,7 +453,7 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
       continue
     }
     if (stop) { rows.set(key, asContact({ ...noticeRow(n, 'waiting', { tone: stop, word: STOP_LOOK[stop].word }), stop: true }, contact)); continue }
-    const badge = n.settled === true && !n.read ? SETTLED_WORDS : n.aiTurnOver === true ? AI_TURN_OVER_WORDS : n.aiWaiting === true ? AI_WAITING_WORDS : NEWS_WORDS[n.kind] ?? NEWS_DEFAULT
+    const badge = n.settled === true && !n.read ? SETTLED_WORDS : n.aiTurnOver === true ? AI_TURN_OVER_WORDS : n.aiWaiting === true ? AI_WAITING_WORDS : n.aiToStart === true ? AI_TO_START_WORDS : NEWS_WORDS[n.kind] ?? NEWS_DEFAULT
     rows.set(key, asContact(noticeRow(n, !n.read && fresh(n.createdAt) ? 'new' : 'seen', badge), contact))
   }
   // A contact's one row says where it stands (the card's words); its reply over with a やること left → 確認したもの.

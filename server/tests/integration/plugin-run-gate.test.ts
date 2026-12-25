@@ -28,7 +28,8 @@
  * - `role:<name>` in an operation's `who` is held through C3's assignment (the
  *   company's, a まとまり's override, an absent holder's delegate).
  */
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CORRECTION_NOTHING_LINE, OTHERS_REQUEST_LINE } from '../../../shared/core/run-correction'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
@@ -114,6 +115,22 @@ steps:
     tools: [records]
     actions: [task.set_due]
     creates: [task]
+  prepare:
+    label: 金額の案を作る
+    for: { type: deal, state: open }
+    start: ai_turn
+    procedure: { default: steps/prepare.md }
+    tools: [plugin_operations, approvals]
+    sends:
+      - { slot: amount, kind: operation, operation: update_deal }
+  found:
+    label: 新しい案件を見つける
+    for: { type: deal, state: open }
+    start: ai_turn
+    procedure: { default: steps/found.md }
+    tools: [plugin_operations, approvals]
+    sends:
+      - { slot: deal, kind: operation, operation: create_deal }
 `
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -137,14 +154,14 @@ const outsideCalls = () => fake.requests.length
 
 /** The execution run of `step` on the deal, held by this test's app (as a claim would make it); returns its id. */
 const runs = new Map<string, string>()
-function runOf(step: string): string {
+function runOf(step: string, userId = member.userId): string {
   const known = runs.get(step)
   if (known) return known
   const id = `rg-run-${runs.size + 1}`
   runs.set(step, id)
   const at = ts()
   insertRun(companyData.forCompany(CO).aiRuns, {
-    id, subject: { kind: 'record', id: recordOf('1000000001') }, step, userId: member.userId, state: 'running', generation: 1, deviceId: 'device-rg-0001',
+    id, subject: { kind: 'record', id: recordOf('1000000001') }, step, userId, state: 'running', generation: 1, deviceId: 'device-rg-0001',
     conversationId: `conv-${id}`, claimExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), failureClass: null, failureCode: null,
     retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at, updatedAt: at, closedAt: null,
   })
@@ -178,7 +195,7 @@ beforeAll(async () => {
   expect(manifest).toContain('who: [role:deal_reviewer]\n    via: [screen]')
   writeFileSync(join(pkg, 'plugin.yaml'), manifest + ROLES + STEPS)
   mkdirSync(join(pkg, 'steps'))
-  for (const s of ['work', 'ask', 'plain', 'tidy', 'tags', 'said']) writeFileSync(join(pkg, 'steps', `${s}.md`), `# ${s}\n`)
+  for (const s of ['work', 'ask', 'plain', 'tidy', 'tags', 'said', 'prepare', 'found']) writeFileSync(join(pkg, 'steps', `${s}.md`), `# ${s}\n`)
   Object.assign(process.env, {
     BROKER_KEK_FILE: join(kekDir, 'kek'), PLUGINS_DIR: shelfDir, ACB_ALLOW_FAKE_UPSTREAMS: '1', ACB_FAKE_HUBSPOT_URL: `http://127.0.0.1:${port}`,
   })
@@ -194,6 +211,8 @@ beforeAll(async () => {
   const { Hono } = await import('hono')
   app = new Hono()
   app.route('/api/companies/:companyId', (await import('../../src/routes/records')).recordsRoute)
+  app.route('/api/companies/:companyId', (await import('../../src/routes/decide')).decideRoute)
+  app.route('/api/companies/:companyId', (await import('../../src/routes/ai-runs')).aiRunsRoute)
   app.route('/api/records-ai', (await import('../../src/routes/records-ai')).recordsAiRoute)
   app.route('/api/records-ai/inbox', (await import('../../src/routes/records-ai-inbox')).recordsAiInboxRoute)
   const loaded = await services.pluginShelf.load()
@@ -370,7 +389,7 @@ describe("a move to a closing stage in a step's run is only an approval request,
   const versionOf = (id: string) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version as number
   const STAGE = { from: 'dealstage', write: true, values: { appointmentscheduled: 'first_meeting', qualifiedtobuy: 'proposal', presentationscheduled: 'quote', decisionmakerboughtin: 'final' }, people: null }
   const body = (stage: string) => ({ expectedVersion: versionOf(recordOf('1000000001')), fields: { stage }, note: '議事録にもとづく' })
-  const forged = (unattended?: 'auto-fields' | string[], policy: Record<string, string> = {}, more: Json = {}) => {
+  const forged = (unattended?: 'auto-fields' | string[], policy: Record<string, string> = {}, more: Json = {}, declared: Record<string, string> = {}) => {
     const real = services.plugins.active.bind(services.plugins)
     return vi.spyOn(services.plugins, 'active').mockImplementation(async (...args: Json[]) => {
       const r = await (real as Json)(...args)
@@ -379,7 +398,7 @@ describe("a move to a closing stage in a step's run is only an approval request,
       const deal = mapping.objects.deal
       return { ok: true, plugin: {
         ...r.plugin,
-        manifest: { ...manifest, operations: { ...manifest.operations, update_deal: { ...manifest.operations.update_deal, movesMoney: false } } },
+        manifest: { ...manifest, fieldPolicyDefaults: { ...manifest.fieldPolicyDefaults, ...declared }, operations: { ...manifest.operations, update_deal: { ...manifest.operations.update_deal, movesMoney: false } } },
         mapping: { ...mapping, objects: { ...mapping.objects, deal: { ...deal, fields: { ...deal.fields, stage: STAGE, ...more } } }, policy: { ...mapping.policy, stage: 'auto', ...policy }, closingStages: ['final'], ...(unattended ? { unattended } : {}) },
       } }
     })
@@ -500,6 +519,66 @@ describe("a move to a closing stage in a step's run is only an approval request,
       expect(person, JSON.stringify(person)).toMatchObject({ ok: true, value: { operation: { state: 'applied' } } })
       expect(patches()).toBe(before + 2)
     } finally { spy.mockRestore() }
+  })
+
+  const AMOUNT = { amount: { from: 'amount', write: true, values: null, people: null } }
+  const patchCount = () => fake.requests.filter(q => q.method === 'PATCH').length
+
+  it("a field declared ai_prior: a consultation's AI never writes it before the person's press; the person writes it at once, the AI its other fields", async () => {
+    const id = recordOf('1000000001')
+    // The company's own `auto` (what the admin's table saves) does not free the AI's write.
+    const spy = forged(undefined, { next_step: 'auto', amount: 'auto' }, AMOUNT, { amount: 'ai_prior' })
+    const write = (fields: Json) => ({ expectedVersion: versionOf(id), fields, note: '相談の内容から' })
+    try {
+      expect((await refresh(null)).ok).toBe(true)
+      const before = patchCount()
+      // Alone, or beside an automatic field: the whole request waits on one card, for the person themself. Saying in the
+      // body that a person wrote it changes nothing.
+      for (const fields of [{ amount: 1321000 }, { amount: 1322000, next_step: '見積を送り直す' }]) {
+        const said = { ...write(fields), actor: { kind: 'human' }, kind: 'human', proposedBy: null }
+        expect(await services.pluginOperations.run(member, aiIn(null), 'sample-sales', id, 'update_deal', said)).toMatchObject({ ok: false, body: { code: 'APPROVAL_REQUIRED', fields: ['amount'] } })
+        const asked = await services.approvals.runOrRequest(member, aiIn(null), 'sample-sales', id, 'update_deal', said) as Json
+        expect(asked, JSON.stringify(asked)).toMatchObject({ ok: true, value: { outcome: 'approval-requested', approval: { approverRule: 'self' } } })
+        expect(asked.value.approval.changes.map((c: Json) => c.field).sort()).toEqual(Object.keys(fields).sort())
+      }
+      expect(patchCount()).toBe(before)
+      // Another automatic field alone is written by the AI as before.
+      expect(await services.pluginOperations.run(member, aiIn(null), 'sample-sales', id, 'update_deal', write({ next_step: 'お礼の電話' }))).toMatchObject({ ok: true, value: { operation: { state: 'applied' } } })
+      expect(patchCount()).toBe(before + 1)
+      // The person on the screen: at once, no request.
+      expect(await services.approvals.runOrRequest(member, { kind: 'human' }, 'sample-sales', id, 'update_deal', write({ amount: 1510000 }))).toMatchObject({ ok: true, value: { operation: { state: 'applied' } } })
+      expect(patchCount()).toBe(before + 2)
+      // The AI is told so before it asks: in a consultation the field is listed as one that needs the person.
+      const { createPluginAiTools } = await import('../../src/services/plugins/plugin-ai-tools')
+      const listing = createPluginAiTools({ companyData, clock: { now: ts, nowMs: () => Date.now() }, evaluation: { evaluate: async (c: string, install: Json) => {
+        const r = await services.plugins.active(c, install.pluginId) as Json
+        return r.ok ? { active: r.plugin } : { active: null }
+      } } } as Json)
+      const listed = ((await listing.aiTools(member, 'act', null, 'conv-rg-asks')) as Json).value.plugins.find((x: Json) => x.id === 'sample-sales').operations.find((o: Json) => o.name === 'update_deal').fields
+      expect(Object.fromEntries(listed.map((f: Json) => [f.name, f.policy]))).toMatchObject({ amount: 'prior', next_step: 'auto' })
+      // The person's one press writes the whole of what the AI asked.
+      const asked = await services.approvals.runOrRequest(member, aiIn(null), 'sample-sales', id, 'update_deal', write({ amount: 1323000, next_step: '見積を送る' })) as Json
+      const { id: approvalId, hash, recordVersion } = asked.value.approval
+      const pressed = await services.approvals.approve(member, approvalId, { expectedVersion: recordVersion, hash, reason: '議事録で確かめた' })
+      expect(pressed, JSON.stringify(pressed)).toMatchObject({ ok: true })
+      expect(patchCount()).toBe(before + 3)
+    } finally { spy.mockRestore() }
+  })
+
+  it('a field declared ai_prior in a run: prepared as before, also where the company lets a run write the automatic fields', async () => {
+    const id = recordOf('1000000001')
+    const work = runOf('sample-sales__work')
+    const write = (fields: Json) => ({ expectedVersion: versionOf(id), fields, note: '議事録にもとづく' })
+    for (const unattended of [undefined, 'auto-fields' as const, ['amount', 'next_step']]) {
+      const spy = forged(unattended, { next_step: 'auto' }, AMOUNT, { amount: 'ai_prior' })
+      try {
+        const before = patchCount()
+        // The step declares no `approvals`: what waits only because an AI writes it needs none, and is its person's own.
+        const asked = await services.approvals.runOrRequest(member, aiIn(work), 'sample-sales', id, 'update_deal', write({ amount: 1400000, next_step: '電話' }))
+        expect(asked, JSON.stringify(asked)).toMatchObject({ ok: true, value: { outcome: 'approval-requested', approval: { approverRule: 'self' } } })
+        expect(patchCount()).toBe(before)
+      } finally { spy.mockRestore() }
+    }
   })
 
   it('unattended as a list: beside a field that always asks, a listed one adds no approver; a closing stage still goes to the manager', async () => {
@@ -783,5 +862,333 @@ describe("a step's run with nobody there writes only the records its step may", 
     expect((await services.plugins.setEnabled(owner, 'sample-sales', { enabled: false })).ok).toBe(true)
     try { expect(await make(said)).toMatchObject(REFUSED) } finally { expect((await services.plugins.setEnabled(owner, 'sample-sales', { enabled: true })).ok).toBe(true) }
     expect(await services.pluginRunGate.runWriteRefusal(member, { runId: runOf('minutes-reading'), conversationId: 'conv-core' }, { kind: 'create', type: 'task' })).toBeNull()
+  })
+})
+
+describe('決めること follows a set as its run prepares and closes it', () => {
+  it('the run closing tells its person\'s apps once more: read then, the request is the set\'s row (「確かめて送る」)', async () => {
+    const seen: string[] = []
+    const others: string[] = []
+    const decide = async () => {
+      const res = await call({ user: owner.userId, method: 'GET', path: `/api/companies/${CO}/me/decide?sets=rows` })
+      return res.body.data.items.filter((i: Json) => i.kind === 'approval' && i.recordId === approvalId).map((i: Json) => i.set?.count ?? null)
+    }
+    let approvalId = ''
+    // お知らせ's row and the Mac notice 「承認のお願いが来ました」 are both made from the person's turn; the AI's look-up is not theirs.
+    const inTurn = async (path = `/api/companies/${CO}/records/my-turn`, token?: string) => {
+      const res = await call({ ...(token ? { token } : { user: owner.userId }), method: 'GET', path })
+      expect(res.status).toBe(200)
+      return { listed: res.body.data.records.some((x: Json) => x.id === approvalId), total: res.body.data.total as number }
+    }
+    const before = (await inTurn()).total
+    // As the app: every signal is a moment to read, and nothing else is.
+    const opened = services.push.open(CO, owner.userId, { send: (e: Json) => { seen.push(e.kind) } })
+    const other = services.push.open(CO, 'rg-lead', { send: (e: Json) => { others.push(e.kind) } })
+    try {
+      // The owner's run: they may decide its request themselves.
+      const runId = runOf('sample-sales__prepare', owner.userId)
+      const run = companyData.forCompany(CO).aiRuns.byId(runId)
+      const t = await call({ user: owner.userId, method: 'POST', path: `/api/companies/${CO}/me/record-tokens`, body: { conversationId: run.conversationId, agent: 'claude-code', scope: 'act', run: { id: runId, generation: 1 } } })
+      expect(t.status, JSON.stringify(t.body)).toBe(201)
+      currentUser.id = null
+      const id = recordOf('1000000001')
+      const version = (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version
+      const res: Response = await app.request(`/api/records-ai/plugins/sample-sales/records/${id}/operations/update_deal`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t.body.data.token}`, 'Idempotency-Key': crypto.randomUUID() },
+        body: JSON.stringify({ expectedVersion: version, fields: { next_step: '見積りの確かめ' }, note: '会議で次の一歩が決まったため' }),
+      })
+      const asked = await res.json() as Json
+      expect(res.status, JSON.stringify(asked)).toBeLessThan(300)
+      approvalId = (db.prepare("SELECT ref_id FROM ai_run_operations WHERE company_id = ? AND run_id = ? AND ref_kind = 'approval'").get(CO, runId) as Json).ref_id
+      // The run still prepares the rest of the set: no row to press apart from it, in 決めること or in the turn.
+      expect(await decide()).toEqual([])
+      expect(await inTurn()).toEqual({ listed: false, total: before })
+      expect(await inTurn('/api/records-ai/my-turn', t.body.data.token)).toMatchObject({ listed: true })
+      // Never hidden behind a run that is not at work: its claim run out (the app closed), or at it for too long.
+      const column = (name: string, value: string) => db.prepare(`UPDATE ai_runs SET ${name} = ? WHERE company_id = ? AND id = ?`).run(value, CO, runId)
+      const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
+      column('claim_expires_at', ago(1000))
+      expect(await decide()).toEqual([null])
+      expect(await inTurn()).toEqual({ listed: true, total: before + 1 })
+      column('claim_expires_at', run.claimExpiresAt)
+      column('created_at', ago(16 * 60_000))
+      expect(await decide()).toEqual([null])
+      column('created_at', run.createdAt)
+      expect(await decide()).toEqual([])
+      // A request the run was only given back (asked by the person, or by another run) stays a row.
+      const first = "UPDATE record_ledger SET run_id = ? WHERE company_id = ? AND record_id = ? AND version = (SELECT MIN(version) FROM record_ledger WHERE company_id = ? AND record_id = ?)"
+      const madeBy = (by: string | null) => db.prepare(first).run(by, CO, approvalId, CO, approvalId)
+      madeBy(null)
+      expect(await decide()).toEqual([null])
+      madeBy('rg-run-other')
+      expect(await decide()).toEqual([null])
+      madeBy(runId)
+      expect(await decide()).toEqual([])
+      // The run fails: the row is there again, and the person's apps are told to look.
+      seen.length = 0
+      expect(services.aiRuns.finish(owner, runId, { generation: 1, outcome: 'failed', failure: { class: 'bad-input' } })).toMatchObject({ ok: true, value: { run: { state: 'waiting_person' } } })
+      expect(await decide()).toEqual([null])
+      expect(await inTurn()).toEqual({ listed: true, total: before + 1 })
+      expect(seen).toEqual(['records'])
+      db.prepare("UPDATE ai_runs SET state = 'running', device_id = ?, claim_expires_at = ?, failure_class = NULL, failure_code = NULL WHERE company_id = ? AND id = ?").run(run.deviceId, run.claimExpiresAt, CO, runId)
+      expect(await decide()).toEqual([])
+      seen.length = 0
+      others.length = 0
+      expect(services.aiRuns.finish(owner, runId, { generation: 1, outcome: 'done' })).toMatchObject({ ok: true, value: { run: { state: 'done' } } })
+      expect(await decide()).toEqual([1])
+      expect(await inTurn()).toEqual({ listed: true, total: before + 1 })
+      expect(seen).toEqual(['records'])
+      expect(others).toEqual([])
+    } finally { opened.close?.(); other.close?.() }
+  })
+})
+
+// 「直す」 (services/prepared-press.ts, ai-runs.ts `claimCorrection`): each guard here fails when its line is removed.
+describe('「直す」: a new run corrects what the step prepared, and only its set can be pressed', () => {
+  const co = `/api/companies/${CO}`
+  const as = (method: string, path: string, body?: unknown, user = owner.userId) => call({ user, method, path: co + path, body })
+  const stateOf = (id: string) => (db.prepare('SELECT state FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).state as string
+  const made = (runId: string) => (db.prepare("SELECT ref_id FROM ai_run_operations WHERE company_id = ? AND run_id = ? AND ref_kind = 'approval' ORDER BY created_at").all(CO, runId) as Json[]).map(r => r.ref_id as string)
+  const view = async (runId: string, user = owner.userId) => (await as('GET', `/ai-runs/${runId}/prepared`, undefined, user)).body
+  const correct = (runId: string, user = owner.userId) => as('POST', `/ai-runs/${runId}/correct`, { deviceId: 'device-rg-0001', conversationId: `fix-${runId}` }, user)
+  const approve = async (id: string) => {
+    const card = await services.approvals.get(owner, id)
+    return services.approvals.approve(owner, id, { hash: card.value.approval.hash, reason: 'よい' })
+  }
+  /** The AI of `runId` asks for a change of the deal's next step (`meetingId`: for a new deal, from that meeting). */
+  async function ask(runId: string, next: string, meetingId: string | null = null) {
+    const run = companyData.forCompany(CO).aiRuns.byId(runId)
+    const t = await as('POST', '/me/record-tokens', { conversationId: run.conversationId, agent: 'claude-code', scope: 'act', run: { id: runId, generation: run.generation } })
+    expect(t.status, JSON.stringify(t.body)).toBe(201)
+    const id = recordOf('1000000001')
+    const version = (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version
+    currentUser.id = null
+    const res: Response = await app.request(`/api/records-ai/plugins/sample-sales/${meetingId ? 'create/create_deal' : `records/${id}/operations/update_deal`}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t.body.data.token}`, 'Idempotency-Key': crypto.randomUUID() },
+      body: JSON.stringify({ ...(meetingId ? { title: '新しい研修（架空製作所）', basis: { meetingId, quote: '新しい研修も相談したい' } } : { expectedVersion: version }), fields: { next_step: next }, note: '会議で次の一歩が決まったため' }),
+    })
+    return { status: res.status, body: await res.json() as Json }
+  }
+  const finish = (runId: string, more: Json = {}) => as('POST', `/ai-runs/${runId}/finish`, { generation: companyData.forCompany(CO).aiRuns.byId(runId).generation, outcome: 'done', ...more })
+  /** A finished run of the owner whose set holds one request. */
+  let n = 0
+  async function prepared(next: string, meetingId: string | null = null): Promise<{ runId: string; approvalId: string }> {
+    const runId = `rg-fix-${++n}`
+    // As the outside has it now.
+    const now = await services.pluginOperations.run(owner, aiIn(null), 'sample-sales', recordOf('1000000001'), 'refresh_deal', {})
+    expect(now.ok, JSON.stringify(now)).toBe(true)
+    const at = ts()
+    insertRun(companyData.forCompany(CO).aiRuns, {
+      id: runId, subject: { kind: 'record', id: recordOf('1000000001') }, step: meetingId ? 'sample-sales__found' : 'sample-sales__prepare', userId: owner.userId, state: 'running', generation: 1, deviceId: 'device-rg-0001',
+      conversationId: `conv-${runId}`, claimExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), failureClass: null, failureCode: null,
+      retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at, updatedAt: at, closedAt: null,
+    })
+    const asked = await ask(runId, next, meetingId)
+    expect(asked.status, JSON.stringify(asked.body)).toBeLessThan(300)
+    expect((await finish(runId)).status).toBe(200)
+    await new Promise(r => setTimeout(r, 5))
+    return { runId, approvalId: made(runId)[0] }
+  }
+  async function meetingHeld(): Promise<string> {
+    const { createServiceRecordWriter } = await import('../../src/services/record-engine')
+    const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
+    const { systemClock, randomIds } = await import('../../src/adapters/system')
+    const writer = createServiceRecordWriter({
+      companyData, transactions: sqliteTransactions(db), clock: systemClock, ids: randomIds,
+      isMember: () => true, roleOf: () => 'member', notify: () => {},
+    })
+    const meeting = writer.create(CO, {
+      type: 'meeting', title: '初回の打ち合わせ', folder: '営業部', state: 'received', fields: { assignee: owner.userId }, links: {}, actor: { id: owner.userId, kind: 'human', source: null },
+    })
+    return (meeting as Json).record.id
+  }
+  const press = async (runId: string, more: Json = {}) => {
+    const { prepared: set } = (await view(runId)).data
+    return as('POST', `/ai-runs/${runId}/prepared/press`, { hash: set.hash, slots: set.slots.map((s: Json) => ({ slot: s.slot, id: s.id, hash: s.hash })), ...more })
+  }
+  beforeAll(async () => {
+    expect((await services.plugins.setReadScope(owner, 'sample-hub', { userIds: ['rg-member', 'rg-owner'] })).ok).toBe(true)
+    // The deal is the owner's to work on: the step's own person.
+    expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING.replace('rg-member', 'rg-owner') })).ok).toBe(true)
+  })
+  beforeEach(() => {
+    db.prepare("UPDATE ai_runs SET state = 'done', claim_expires_at = NULL, closed_at = ? WHERE company_id = ? AND closed_at IS NULL").run(ts(), CO)
+  })
+
+  it('while it corrects nothing of the set leaves; its request takes the old one\'s place; the change is shown and pressed once', async () => {
+    const a = await prepared('見積りの確かめ')
+    const started = await correct(a.runId)
+    expect(started.status, JSON.stringify(started.body)).toBe(201)
+    const b = started.body.data.run
+    expect(b).toMatchObject({ corrects: a.runId, state: 'running' })
+    // Pressed again: the same correction, never a second one.
+    expect(await correct(a.runId)).toMatchObject({ status: 200, body: { data: { run: { id: b.id } } } })
+
+    expect(await press(a.runId)).toMatchObject({ status: 409, body: { code: 'SET_CORRECTED' } })
+    expect(companyData.forCompany(CO).aiRuns.claimPress(a.runId, { hash: 'h', claim: 'c', by: owner.userId, at: ts(), leaseUntil: ts() }, ts())).toBe(false)
+    expect(await approve(a.approvalId)).toMatchObject({ ok: false, body: { code: 'BEING_CORRECTED' } })
+    expect(stateOf(a.approvalId)).toBe('pending')
+
+    // Neither is it shown as one to press (決めること and the turn alike), and its own card opens the correction.
+    const listed = async () => (await as('GET', '/records/my-turn')).body.data.records.some((x: Json) => x.id === a.approvalId)
+    expect(await listed()).toBe(false)
+    expect((await services.preparedPress.ofRecord(owner, a.approvalId)).value.runId).toBe(b.id)
+
+    expect((await ask(b.id, '見積りを送る')).status).toBeLessThan(300)
+    expect(stateOf(a.approvalId)).toBe('withdrawn')
+    const [mine] = made(b.id)
+    expect(stateOf(mine)).toBe('pending')
+    // What the correction itself made does not leave before it ends either.
+    expect(await approve(mine)).toMatchObject({ ok: false, body: { code: 'BEING_CORRECTED' } })
+
+    expect(await finish(b.id, { left: ['い'.repeat(201)] })).toMatchObject({ status: 400 })
+    // Its set lacks the withdrawn request now: still said as what it is.
+    expect(await press(a.runId)).toMatchObject({ status: 409, body: { code: 'SET_CORRECTED' } })
+    const early = (await view(b.id)).data.prepared.hash
+    const finished = await finish(b.id, { left: ['添付の表紙は直せませんでした'] })
+    expect(finished.status, JSON.stringify(finished.body)).toBe(200)
+    const { prepared: set } = (await view(b.id)).data
+    // What was not corrected is part of what is pressed: a look from before it was said presses nothing.
+    expect(set.hash).not.toBe(early)
+    expect(set).toMatchObject({ readiness: 'ready', correction: { of: a.runId, left: ['添付の表紙は直せませんでした'] } })
+    expect(set.correction.changes).toEqual([expect.objectContaining({ slot: 'amount', before: '見積りの確かめ', after: '見積りを送る' })])
+    expect((await view(a.runId)).data.prepared.correctedBy).toBe(b.id)
+    // Read by its person alone.
+    expect((await as('GET', `/ai-runs/${b.id}/prepared`, undefined, member.userId)).status).toBe(404)
+
+    // An app that does not show what was corrected presses nothing.
+    expect(await press(b.id)).toMatchObject({ status: 409, body: { code: 'CORRECTION_NOT_SHOWN' } })
+    const pressed = await press(b.id, { correctionShown: true })
+    expect(pressed.status, JSON.stringify(pressed.body)).toBe(200)
+    expect(stateOf(mine), JSON.stringify(pressed.body)).toBe('approved')
+    expect(await correct(b.id)).toMatchObject({ status: 409, body: { code: 'NOTHING_TO_CORRECT' } })
+    expect(await correct(a.runId)).toMatchObject({ status: 409, body: { code: 'SET_CORRECTED' } })
+  })
+
+  it('［やめる］: the untouched request is still there to press, as the correction\'s set, saying it was stopped; the old set stays shut', async () => {
+    const a = await prepared('日程を決める')
+    const b = (await correct(a.runId)).body.data.run
+    expect((await as('POST', `/ai-runs/${b.id}/stop-correcting`, {}, member.userId)).status).toBe(404)
+    // A write of it still waits for its answer: nothing is stopped over it.
+    const unsettled = (state: string) => db.prepare("INSERT OR REPLACE INTO ai_run_operations (company_id, run_id, key, kind, fingerprint, generation, state, created_at, updated_at) VALUES (?, ?, 'k-late', 'plugin-operation', 'h', 1, ?, ?, ?)").run(CO, b.id, state, ts(), ts())
+    unsettled('in_progress')
+    expect(await as('POST', `/ai-runs/${b.id}/stop-correcting`, {})).toMatchObject({ status: 409, body: { code: 'OPERATION_IN_PROGRESS' } })
+    db.prepare("DELETE FROM ai_run_operations WHERE company_id = ? AND run_id = ?").run(CO, b.id)
+
+    expect(await as('POST', `/ai-runs/${b.id}/stop-correcting`, {})).toMatchObject({ status: 200, body: { data: { run: { state: 'done' } } } })
+    // Its AI's later calls are refused.
+    expect(await finish(b.id)).toMatchObject({ status: 409 })
+    const { prepared: set } = (await view(b.id)).data
+    expect(set).toMatchObject({ readiness: 'ready', correction: { changes: [], left: ['途中で止めました。全部は直っていないかもしれません'] } })
+    expect(set.slots[0].id).toBe(a.approvalId)
+    expect(await press(a.runId)).toMatchObject({ status: 409, body: { code: 'SET_CORRECTED' } })
+    expect((await press(b.id, { correctionShown: true })).status).toBe(200)
+    expect(stateOf(a.approvalId)).toBe('approved')
+  })
+
+  it('what was decided meanwhile is not asked again, and nothing is made', async () => {
+    const a = await prepared('先方の返事を待つ')
+    const b = (await correct(a.runId)).body.data.run
+    db.prepare("UPDATE record_state SET state = 'approved' WHERE company_id = ? AND record_id = ?").run(CO, a.approvalId)
+    const count = approvalCount()
+    expect(await ask(b.id, '別の案')).toMatchObject({ body: { code: 'CORRECTION_TOO_LATE' } })
+    expect(approvalCount()).toBe(count)
+    expect((await as('POST', `/ai-runs/${b.id}/stop-correcting`, {})).status).toBe(200)
+  })
+
+  it('a new deal asked from a meeting is asked again by a correction: the old request never answers for its own replacement', async () => {
+    const meetingId = await meetingHeld()
+    const a = await prepared('資料を送る', meetingId)
+    const b = (await correct(a.runId)).body.data.run
+    const asked = await ask(b.id, '見積りを送る', meetingId)
+    expect(asked.body.data, JSON.stringify(asked.body)).toMatchObject({ existing: false })
+    expect(stateOf(a.approvalId)).toBe('withdrawn')
+    expect((await finish(b.id)).status).toBe(200)
+    const { prepared: set } = (await view(b.id)).data
+    expect(set).toMatchObject({ readiness: 'ready', correction: { left: [] } })
+    expect(set.slots[0].id).toBe(asked.body.data.approval.id)
+    expect(set.correction.changes).toEqual([expect.objectContaining({ slot: 'deal', before: '資料を送る', after: '見積りを送る' })])
+  })
+
+  it('a request another member made first from the same meeting is theirs: a correction never withdraws it nor holds it up, and its person is told whose it is to change', async () => {
+    const meetingId = await meetingHeld()
+    const theirs = await services.approvals.createOrRequest(member, aiIn(null), 'sample-sales', 'create_deal', { title: '先に出したお願い（架空製作所）', fields: { next_step: '先の人の一歩' }, basis: { meetingId, quote: '新しい研修も相談したい' } })
+    expect(theirs, JSON.stringify(theirs)).toMatchObject({ ok: true, value: { existing: false } })
+    const id = theirs.value.approval.id
+    const a = await prepared('資料を送る', meetingId)
+    expect(a.approvalId).toBe(id)
+    const b = (await correct(a.runId)).body.data.run
+    const count = approvalCount()
+    expect((await ask(b.id, '見積りを送る', meetingId)).body.data).toMatchObject({ existing: true, alreadyRequestedBy: member.userId, approval: { id } })
+    // Their approver decides it as ever, whatever this correction does.
+    expect(services.approvals.corrections.sendRefusal(CO, 'approval', id)).toBeNull()
+
+    // The write asks again whose it is, whatever it was told to replace.
+    const told = vi.spyOn(services.approvals.corrections, 'replacing').mockReturnValue([{ id, state: 'pending', version: (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version }])
+    try {
+      expect(await ask(b.id, '見積りを送る', meetingId)).toMatchObject({ status: 403, body: { code: 'NOT_REQUESTER' } })
+    } finally { told.mockRestore() }
+    expect(stateOf(id)).toBe('pending')
+    expect(approvalCount()).toBe(count)
+
+    expect((await finish(b.id)).status).toBe(200)
+    expect((await view(b.id)).data.prepared.correction).toMatchObject({ changes: [], left: [OTHERS_REQUEST_LINE] })
+  })
+
+  it('the other records it wrote are named only where the member reads them now', async () => {
+    const a = await prepared('ほかの記録も直す')
+    const b = (await correct(a.runId)).body.data.run
+    const wrote = (title: string, hiddenFrom: string | null = null) => {
+      const r = services.recordEngine.create(owner, { kind: 'human' }, { type: 'task', title, folder: '営業部', fields: { assignee: owner.userId } })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      db.prepare('UPDATE record_ledger SET run_id = ? WHERE company_id = ? AND record_id = ?').run(b.id, CO, r.value.record.id)
+      if (hiddenFrom) db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run(member.userId, CO, r.value.record.id)
+    }
+    wrote('見積りを作り直す')
+    wrote('ほかの人だけの記録', owner.userId)
+    const others = services.approvals.corrections.otherWrites(owner, b.id)
+    expect(others).toHaveLength(2)
+    expect(others).toEqual(expect.arrayContaining([{ title: '見積りを作り直す' }, { title: null }]))
+    expect((await as('POST', `/ai-runs/${b.id}/stop-correcting`, {})).status).toBe(200)
+  })
+
+  it('a correction that changed nothing and says nothing is left never looks corrected: its person is told', async () => {
+    const a = await prepared('このまま')
+    const b = (await correct(a.runId)).body.data.run
+    // Still at work: nothing is said yet.
+    expect((await view(b.id)).data.prepared.correction.left).toEqual([])
+    expect((await ask(b.id, 'このまま')).body.data).toMatchObject({ existing: true })
+    expect((await finish(b.id)).status).toBe(200)
+    expect((await view(b.id)).data.prepared).toMatchObject({ readiness: 'ready', correction: { changes: [], left: [CORRECTION_NOTHING_LINE] } })
+  })
+
+  it('a press under way, or an item on its way outside, refuses 「直す」; not another\'s run, nor an older set', async () => {
+    const old = await prepared('古い方')
+    const a = await prepared('新しい方')
+    expect(await correct(old.runId)).toMatchObject({ status: 409, body: { code: 'NOT_NEWEST_SET' } })
+    expect((await correct(a.runId, member.userId)).status).toBe(404)
+    const { aiRuns } = companyData.forCompany(CO)
+    expect(aiRuns.claimPress(a.runId, { hash: 'h', claim: 'c1', by: owner.userId, at: ts(), leaseUntil: new Date(Date.now() + 60_000).toISOString() }, ts())).toBe(true)
+    expect(await correct(a.runId)).toMatchObject({ status: 409, body: { code: 'PRESS_IN_PROGRESS' } })
+    expect(aiRuns.correctionOf(a.runId)).toBeNull()
+    aiRuns.finishPress(a.runId, 'c1', 'released')
+    expect((await correct(a.runId)).status).toBe(201)
+    expect((await as('POST', `/ai-runs/${aiRuns.correctionOf(a.runId).id}/stop-correcting`, {})).status).toBe(200)
+  })
+
+  it('the step\'s own next turn waits for a correction at work, and ends one left where it stopped, saying so', async () => {
+    const a = await prepared('次の会議まで')
+    const b = (await correct(a.runId)).body.data.run
+    const claim = () => as('POST', '/ai-run-claims', { recordId: recordOf('1000000001'), step: 'sample-sales__prepare', deviceId: 'device-rg-0002', conversationId: 'conv-next' })
+    expect(await claim()).toMatchObject({ status: 409, body: { code: 'RUN_CLAIMED' } })
+    db.prepare('UPDATE ai_runs SET claim_expires_at = ? WHERE company_id = ? AND id = ?').run(new Date(Date.now() - 1000).toISOString(), CO, b.id)
+    const next = await claim()
+    expect(next.status, JSON.stringify(next.body)).toBe(201)
+    expect(next.body.data.run.corrects).toBeUndefined()
+    expect(companyData.forCompany(CO).aiRuns.byId(b.id).state).toBe('done')
+    expect(companyData.forCompany(CO).aiRuns.correctionLeft(b.id)).toContain('stopped')
+    // Leaving the company takes these lines away.
+    companyData.forCompany(CO).aiRuns.forgetCorrectionLeft(owner.userId)
+    expect(companyData.forCompany(CO).aiRuns.correctionLeft(b.id)).toBeNull()
   })
 })

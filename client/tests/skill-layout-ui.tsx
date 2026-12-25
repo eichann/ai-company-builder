@@ -40,7 +40,9 @@
 //             with 「AI が済ませたもの」 4 (set aside, no reply, bulk, an unknown put-back; presses recorded as actOnTask / markNeedsReply); aidone=old = a
 //             server with 決めること but without 「AI が済ませたもの」 (its 404 hides the entry);
 //             offline = read once, then off line (what was shown stays, with its time); window.__acbLayout.goOffline();
-//             notice = 1 plus 見積書の確認, the record of inbox=1's notice
+//             notice = 1 plus 見積書の確認, the record of inbox=1's notice; sets = 1 plus two prepared jobs (one row each,
+//             「確かめて送る（N件）」), sets-before = the same answered by a server before sets
+//   tostart   (with inbox=1) 1 = お知らせ also has an AI about to start on a 案件 (`aiToStart`) and one that began
 //   manual    1 = the user manual's fictional company (client/tests/manual/scenes.ts): 検証A社 (other: 検証B社),
 //             山田 太郎 in 営業部 (訪問メモ, 提案書, 下書き), 総務部 not downloaded, three Skills, and one
 //             consultation (お礼メールの下書き) in 「AIへの相談」 with a chat server faked for reading it
@@ -306,7 +308,7 @@ const fileChanges = emitter<Array<{ type: string; path: string }>>()
 const fileRequests = emitter<{ path: string }>()
 // The consultation's AI changed the task (records:changed): its version and linked files grow.
 const recordsChanged = emitter<{ companyId: string }>()
-const openTasksClicks = emitter<{ companyId: string }>()
+const openTasksClicks = emitter<{ companyId: string; recordId?: string }>()
 // The consultation AI running one of the app's commands here (shared/app-commands.ts), and the answers.
 const appCommandRequests = emitter<{ requestId: string; companyId: string; commandId: string; args: unknown }>()
 const appCommandAnswers = new Map<string, unknown>()
@@ -690,6 +692,11 @@ if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
     aiChange: { pluginId: 'corporate-sales', operationId: 'op-aichg001', undone: false, changed: ['確度', '次のアクション', '金額'], places: ['顧客の台帳'],
       ...(aiChange === 'old' ? {} : { shown: ['確度 C（低） → B（中）', '次のアクション （なし） → 見積を送る', '金額 800,000 → 1,500,000'] }) },
   } as unknown as (typeof more)[number])
+  // &tostart=1: the member's AI about to work on a 案件 (`aiToStart`: not begun yet), and one that began.
+  if (params.get('tostart') === '1') more.push(
+    { id: 'n-soon', kind: 'ai_started' as const, recordId: 'deal-soon0001', recordType: 'deal', recordTitle: 'あおば工業 研修導入', version: 2, createdAt: new Date().toISOString(), text: 'AI が「あおば工業 研修導入」の反映をこれから始めます', aiToStart: true } as unknown as (typeof more)[number],
+    { id: 'n-began', kind: 'ai_started' as const, recordId: 'deal-began001', recordType: 'deal', recordTitle: 'ひかり物産 更新', version: 2, createdAt: new Date().toISOString(), text: 'AI が「ひかり物産 更新」の反映を始めました' } as unknown as (typeof more)[number],
+  )
   // Looked at already (確認したもの): where it stays put however the list reads it.
   const moreRead = new Set<string>(aiChange ? ['n-ai'] : [])
   // `__acbLayout.noticeAgain()`: another notice about 見積書の確認 (unread) comes while its row is on screen.
@@ -748,11 +755,21 @@ if (params.get('decide')) {
   let asking = mode === 'question'
   const answeredNow = (name: string, args: unknown[]) => { record(name, args); asking = false; state = read(false); changed.emit({ companyId: COMPANY }) }
   decideHooks.askAgain = () => { asking = true; state = read(false); changed.emit({ companyId: COMPANY }) }
+  const SET_DEAL = { key: 'set:run-deal01', recordId: 'deal-sets0001', title: 'みなと商事 研修導入', count: 3 }
   const items = () => mode === 'empty' ? [] : [
     ...(mode === 'question' ? [{ key: 'record:task-review01', kind: 'minutes_proposals', recordId: 'task-review01', recordType: 'task', title: 'B社 商談', at, due: null, ...(asking ? { askMeetingId: ASKING } : {}) }] : []),
     { key: 'record:approval-0000aa', kind: 'approval', recordId: 'approval-0000aa', recordType: 'approval', title: '金額の変更', at, due: null },
     { key: `record:${RECORD_TASK.id}`, kind: 'came_back', back: 'draft_ready', recordId: RECORD_TASK.id, recordType: 'task', title: RECORD_TASK.title, at, due: null, returnKey: 'v:3' },
     { key: 'record:task-accept01', kind: 'asked', recordId: 'task-accept01', recordType: 'task', title: 'セキュリティのチェックシート', at, due: null },
+    // `sets`: the member's AI prepared two jobs — 案件の書き込み＋お礼メール on みなと商事 (two approvals of the member's own and a
+    // mail draft: one row 「確かめて送る（3件）」), and only a thank-you mail on あおば工業 (no decision of its own: the server's
+    // 「案ができました」 row on the 案件). `sets-before`: the same, as a server before sets answered it (each approval its own row,
+    // no row for the mail).
+    ...(mode === 'sets' || mode === 'sets-before' ? [
+      { key: 'record:approval-0000s1', kind: 'approval', recordId: 'approval-0000s1', recordType: 'approval', title: '金額の変更', at, due: null, ...(mode === 'sets' ? { set: SET_DEAL } : {}) },
+      { key: 'record:approval-0000s2', kind: 'approval', recordId: 'approval-0000s2', recordType: 'approval', title: '次のアクションの変更', at, due: null, ...(mode === 'sets' ? { set: SET_DEAL } : {}) },
+      ...(mode === 'sets' ? [{ key: 'record:deal-mail0001', kind: 'came_back', back: 'draft_ready', recordId: 'deal-mail0001', recordType: 'deal', title: 'あおば工業 研修導入', at, due: null, set: { key: 'set:run-mail01', recordId: 'deal-mail0001', title: 'あおば工業 研修導入', count: 1 } }] : []),
+    ] : []),
     // `notice`: also the task inbox=1's notice is about, so お知らせ leaves that row out and opening it here reads it.
     ...(mode === 'notice' ? [{ key: 'record:task-done0001', kind: 'asked', detail: 'review', recordId: 'task-done0001', recordType: 'task', title: '見積書の確認', at, due: null }] : []),
   ]
@@ -1423,7 +1440,7 @@ Object.assign(window, {
   __acbLayout: {
     calls,
     /** The morning's 「今日のあなたの番」 Mac notification was clicked (main's `notifications:openTasks`). */
-    macNotificationClicked() { openTasksClicks.emit({ companyId: COMPANY }) },
+    macNotificationClicked(recordId?: string) { openTasksClicks.emit({ companyId: COMPANY, ...(recordId ? { recordId } : {}) }) },
     /** The AI (or a sync) writes a file: it lands on the fake disk and the watcher reports it. */
     addSkill(folder: string, name: string) {
       ;(SKILLS[folder] ??= []).push(skill(folder, name, `${name} の説明`))

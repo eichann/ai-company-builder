@@ -36,7 +36,7 @@ export const RECORD_WRITE_CLASSES: Readonly<Record<keyof RecordRepository, Recor
   meetingEvent: 'read', setMeetingEvent: 'company', listedBy: 'read', listedRecordIds: 'read',
   linksFrom: 'read', driveFileFixed: 'read', driveLinkSources: 'read', fileLinksTo: 'read',
   retargetFileLinks: 'location', moveFolder: 'location', placedIn: 'read', linksTo: 'read', replaceLinks: 'content',
-  states: 'read', writeState: 'content', uniqueClash: 'read', rebuildUniqueKeys: 'company', ledger: 'read', appendLedger: 'content',
+  states: 'read', writeState: 'content', uniqueClash: 'read', rebuildUniqueKeys: 'company', ledger: 'read', writtenByRun: 'read', appendLedger: 'content',
   noteTurnOpened: 'company', turnOpens: 'read',
   candidates: 'read', candidatePage: 'read', stateFields: 'read', turnEntries: 'read', newestEntries: 'read', arrivals: 'read', byIds: 'read', requestTargets: 'read',
   head: 'read', setHead: 'company', clearHeads: 'company',

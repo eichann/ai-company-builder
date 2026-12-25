@@ -584,7 +584,8 @@ test('records_create\'s answer: where it went, in the member\'s words', async ()
   assert.match(await say({ personal: false, folder: null, membersOnly: true }, { assignee: 'u-tanaka', requested_by: 'u-me' }), /^決まった人だけに見えるやることに/)
   // Another kind of record the AI kept for the member alone (records.md "全社 is a choice"): said so, without the task's words.
   assert.equal(await say({ personal: true, folder: null }, { owner: 'u-me' }, 'project'), 'あなただけに見える記録として置きました（ほかの人には見えません。部署や全社に出すときは、カード右上の「あなただけ」から）')
-  assert.equal(await say({ personal: false, folder: null }, { owner: 'u-me' }, 'project'), '会社のみんなに見える記録として置きました')
+  assert.equal(await say({ personal: false, folder: null }, { owner: 'u-me' }, 'project'), '全社の記録として置きました（だれに見えるかは、記録のカードに出ます）')
+  assert.equal(await say({ personal: false, folder: '営業部' }, { owner: 'u-me' }, 'project'), '「営業部」の記録として置きました（だれに見えるかは、記録のカードに出ます）')
 })
 
 test('a record written by the member\'s own AI tells the app at once (the task list re-reads); a look-up or a refusal does not', async () => {

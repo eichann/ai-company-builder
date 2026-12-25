@@ -26,6 +26,13 @@
  *   drafted, its own note says why (`body`: `none` no field sent, `unread` a body not read or a masked name, `many` more
  *   fields than a body holds — a run of the draft asks the person each field, and cannot send more than a body holds). The same recordings
  *   always give the same text, and that text always parses.
+ * - **A write the app stopped before it left** (format 3's `held`: the person pressed, the site never saw it) is a target
+ *   too, and always one the person sends (`confirm: person`, `show: all`: every field it will carry on the card, also one
+ *   the example did not send): so is every other target that may
+ *   address the same thing (`writesMayMeet`), or what was stopped could go out through its neighbour unasked. One the
+ *   card could show nothing of (no field, and nothing sent before it), whose body was never read, or whose file fields cannot be declared, is not in
+ *   the draft (`heldOut`), and neither is such a neighbour. Pressed again and again in one recording it counts once. Nothing is guessed about its answer (no `receipt`,
+ *   no `{made}` from it): its note says `held` — taken by the site or not, nobody has seen.
  * - `browserSkillDraftCoveredProblem(draft, base)`: a change of a draft's declaration is taken only when it is no wider
  *   than what was made from the recordings (`base`): each write fits one base write — the same method and method override,
  *   the same query or one whose open values (`{n}` / `{x}`) are written out as values the base's query takes (all of them:
@@ -36,8 +43,8 @@
  *   delete, never a path beginning with a placeholder, the same domain. Reads (`never_read`, `after_read`) and the account
  *   marker may be added: they only narrow.
  */
-import { browserRecordingProblem, type BrowserRecordedSend, type BrowserRecordingContent } from './browser-recording'
-import { browserMadeSegmentPlace, browserPromiseFieldName, browserSkillQueryFits, browserSkillQueryHasPlaceholder, browserSkillQueryProblem, BROWSER_SKILL_LIMITS, isBrowserSkillPath, parseBrowserSkillDeclaration, type BrowserSkillDeclaration, type BrowserSkillWrite } from './browser-skill'
+import { browserRecordingProblem, isSensitiveFieldName, type BrowserRecordedSend, type BrowserRecordingContent } from './browser-recording'
+import { browserMadeSegmentPlace, browserPromiseFieldName, browserSkillQueryFits, browserSkillQueryHasPlaceholder, browserSkillQueryProblem, BROWSER_SKILL_LIMITS, isBrowserSkillPath, parseBrowserSkillDeclaration, writesMayMeet, type BrowserSkillDeclaration, type BrowserSkillTarget, type BrowserSkillWrite } from './browser-skill'
 import { browserPromiseImplicitField } from './browser-run-promise'
 
 export const BROWSER_SKILL_DRAFT_LIMITS = Object.freeze({
@@ -54,6 +61,11 @@ export type BrowserSkillDraftMark = 'updates-existing' | 'id-in-body' | 'may-del
  * holds. Kept apart from the marks: a released app prints every mark by its words and has none for these.
  */
 export type BrowserSkillDraftBodyNote = 'none' | 'unread' | 'many'
+/**
+ * A write the person would have to send from the card (stopped before it left, or going where a stopped one may go) that no
+ * card can show whole: not in the draft. Its own list, not `leftOut`: a released app prints every reason there by its words.
+ */
+export interface BrowserSkillDraftHeldOut { recording: number; step: number; reason: BrowserSkillDraftBodyNote }
 /** Why no draft is made. */
 export type BrowserSkillDraftRefusal = 'not-a-recording' | 'domains' | 'too-many-recordings' | 'no-writes' | 'too-many-writes'
 
@@ -63,6 +75,8 @@ export interface BrowserSkillDraftWriteNote {
   marks: readonly BrowserSkillDraftMark[]
   /** Why no `body` was drafted; absent when one was. */
   body?: BrowserSkillDraftBodyNote
+  /** The app stopped a send of it before it left: whether the site takes it, and the page after it, nobody has seen. */
+  held?: true
   /** The body fields `id-in-body` names (the recording's kept names). */
   idFields: readonly string[]
   /** Where it was seen: the recording (0-based) and the step id. */
@@ -75,9 +89,11 @@ export interface BrowserSkillDraft {
   declaration: BrowserSkillDeclaration
   writes: readonly BrowserSkillDraftWriteNote[]
   leftOut: ReadonlyArray<{ recording: number; step: number; reason: BrowserSkillDraftLeftOut }>
+  heldOut: readonly BrowserSkillDraftHeldOut[]
 }
 
-export type BrowserSkillDraftResult = { ok: true; draft: BrowserSkillDraft } | { ok: false; refusal: BrowserSkillDraftRefusal }
+/** `heldOut` of a refusal: what the recordings held but no card could show (else the refusal alone would not say why). */
+export type BrowserSkillDraftResult = { ok: true; draft: BrowserSkillDraft } | { ok: false; refusal: BrowserSkillDraftRefusal; heldOut?: readonly BrowserSkillDraftHeldOut[] }
 
 export const BROWSER_SKILL_DRAFT_WORDS = Object.freeze({
   marks: Object.freeze({
@@ -90,6 +106,12 @@ export const BROWSER_SKILL_DRAFT_WORDS = Object.freeze({
     none: '記録では送る欄がありませんでした。送る欄があれば、送る前に1つずつ聞きます。',
     unread: '送る欄の名前を記録から読み取れませんでした。送る前に1つずつ聞きます。',
     many: '送る欄が多すぎて、AI には送れないことがあります。送れなかったときは、ご本人がサイトで行ってください。',
+  } satisfies Record<BrowserSkillDraftBodyNote, string>),
+  held: 'やって見せたときに、送る前に止めた送信があります。サイトが受け付けるかはまだ確かめておらず、送った後の画面も見ていません。',
+  heldOut: Object.freeze({
+    none: '送る前に止めた書き込みに送る欄が無く、その前に送った中身も記録に無かったので、ご本人がカードで確かめられる物がありません。下書きには入れていません。',
+    unread: '送る前に止めた書き込み（同じところへの書き込みも）は、送る中身を記録から読み取れなかったか、ファイルを送る欄の名前を決まりの形で書けないので、下書きには入れていません。',
+    many: '送る前に止めた書き込み（同じところへの書き込みも）の、ファイルを送る欄が多すぎるので、下書きには入れていません。',
   } satisfies Record<BrowserSkillDraftBodyNote, string>),
   leftOut: Object.freeze({
     'no-answer': 'サイトから答えがなかった書き込みは入れていません。',
@@ -111,6 +133,15 @@ export const BROWSER_SKILL_DRAFT_WORDS = Object.freeze({
   } satisfies Record<BrowserSkillDraftRefusal, string>),
 })
 
+
+/** What a draft's `SKILL.md` says while one of its writes was only ever stopped (`browserSkillDraftStepsWithHeld`). */
+const HELD_STEPS = '送信のうち、やって見せたときに送る前に止めたものは、サイトが受け付けるかをまだ確かめていません。送った後の画面も見ていません。送った後は、画面に出たことをそのまま伝え、受け付けられたと決めつけないでください。'
+/**
+ * The steps with that said, once, at their end (as they are when it is already there, or when nothing is written yet). Put
+ * in by the app, not asked of the AI that writes the steps: whoever reads them later must not take the send for tried.
+ */
+export const browserSkillDraftStepsWithHeld = (steps: string): string =>
+  steps.trim() === '' || steps.includes(HELD_STEPS) ? steps : `${steps.trimEnd()}\n\n## まだ確かめていないこと\n\n${HELD_STEPS}\n`
 
 const isPlaceholder = (seg: string) => seg.startsWith('{')
 const ANSWER_ID_KEYS = ['id', 'data.id']
@@ -135,13 +166,23 @@ interface DraftTarget {
    * `body` is drafted and no field is "outside the promise" for it.
    */
   bodyNames: Set<string> | null
+  /** The names a file was sent under, as recorded (one that cannot be declared too). */
+  fileNames: Set<string>
+  /** The recordings a send of it was stopped in before it left (once each, however often the person pressed). */
+  heldIn: Set<number>
+  /** Some recording read what it carried (`fields` not null). */
+  read: boolean
+  /** The writes the site took right before a send of it, that carried something the card can tell again. */
+  before: Set<DraftTarget>
 }
 
 /** A recorded send as a write target, or why it is left out. */
 function targetOf(s: BrowserRecordedSend): { method: DraftTarget['method']; override: DraftTarget['override']; path: string; query: string | null } | BrowserSkillDraftLeftOut {
-  if (s.status === null) return 'no-answer'
-  // Only a 2xx: a redirect may be the site sending an expired session to its login page, having done nothing (review).
-  if (s.status < 200 || s.status > 299) return 'not-taken'
+  if (s.held !== true) {
+    if (s.status === null) return 'no-answer'
+    // Only a 2xx: a redirect may be the site sending an expired session to its login page, having done nothing (review).
+    if (s.status < 200 || s.status > 299) return 'not-taken'
+  }
   if (s.method === 'DELETE' || s.override === 'DELETE') return 'deletes'
   if (s.method !== 'POST' && s.method !== 'PUT' && s.method !== 'PATCH') return 'override'
   if (s.override !== null && (s.method !== 'POST' || (s.override !== 'PUT' && s.override !== 'PATCH'))) return 'override'
@@ -173,11 +214,55 @@ const saysDelete = (path: string, query: string | null) =>
 const bodyOf = (g: DraftTarget): string[] | null =>
   g.bodyNames && g.bodyNames.size > 0 && g.bodyNames.size <= BROWSER_SKILL_LIMITS.body ? [...g.bodyNames].sort() : null
 
+/** Why `bodyOf` gives none. */
+const bodyNoteOf = (g: DraftTarget): BrowserSkillDraftBodyNote => (g.bodyNames === null ? 'unread' : g.bodyNames.size === 0 ? 'none' : 'many')
+
+/**
+ * What a target the person sends declares beside `show: all`: the fields a file goes in (nothing but a declared one may
+ * carry a file), each under its own name. Else why the draft cannot hold it.
+ */
+function personFilesOf(g: DraftTarget): string[] | BrowserSkillDraftBodyNote {
+  const files = [...g.fileNames].sort()
+  if (!g.read || !files.every(n => browserPromiseFieldName(n) && !isSensitiveFieldName(n))) return 'unread'
+  return files.length > BROWSER_SKILL_LIMITS.files ? 'many' : files
+}
+/** Recorded without a field, at an address that names no record: its card has only what was sent before it to show. */
+const saysNothing = (g: DraftTarget) => g.bodyNames !== null && g.bodyNames.size === 0 && g.fileNames.size === 0 && !g.path.split('/').some(isPlaceholder)
+
+const whereOf = (t: { method: string; override: string | null; path: string }): BrowserSkillTarget =>
+  ({ method: t.method, path: t.path, fields: t.override === null ? {} : { _method: t.override } })
+
+/**
+ * Where the writes a recording says the app stopped would have gone, whether a draft could hold them or not. The one reading
+ * of "stopped" for the draft made from it and for a one-off plan of its author's: such a place is the person's to send.
+ * A POST whose body was never read may have carried a `_method` nobody saw: it counts for each of them too.
+ */
+export const browserStoppedTargets = (r: BrowserRecordingContent): BrowserSkillTarget[] =>
+  r.steps.flatMap((s) => {
+    if (s.kind !== 'send' || s.held !== true) return []
+    const overrides = s.method === 'POST' && s.fields === null && s.override === null ? [null, 'PUT', 'PATCH', 'DELETE'] : [s.override]
+    return overrides.map(override => whereOf({ method: s.method, override, path: s.address.split('?')[0] }))
+  })
+
+/** The targets the person sends: any that may address what a stopped write does, or what another of these does. */
+function personTargets(list: readonly DraftTarget[], stopped: readonly BrowserSkillTarget[]): Set<DraftTarget> {
+  const person = new Set<DraftTarget>()
+  const asked = [...stopped]
+  for (let i = 0; i < asked.length; i++) {
+    for (const g of list) {
+      if (person.has(g) || !writesMayMeet(asked[i], whereOf(g))) continue
+      person.add(g)
+      asked.push(whereOf(g))
+    }
+  }
+  return person
+}
+
 /** A body field's last word ends with `id` (`aid`, `group_id`, `items[{n}][id]`): it may name an existing thing. */
 const namesAnId = (name: string) => /id$/i.test(name.split(/[.[\]]+/).filter(Boolean).pop() ?? '')
 
 /** The declaration's one spelling: flow mappings, every string double-quoted (the words hold no `"` or `\`). */
-function declarationText(domain: string, writes: ReadonlyArray<{ id: string | null; method: string; path: string; query: string | null; max: number; override: string | null; body: readonly string[] | null }>): string {
+function declarationText(domain: string, writes: ReadonlyArray<{ id: string | null; method: string; path: string; query: string | null; max: number; override: string | null; body: readonly string[] | null; personFiles: readonly string[] | null }>): string {
   const lines = [`domain: ${domain}`, 'writes:']
   for (const w of writes) {
     const parts = [
@@ -188,6 +273,7 @@ function declarationText(domain: string, writes: ReadonlyArray<{ id: string | nu
       `max: ${w.max}`,
       ...(w.override ? [`fields: { _method: ${w.override} }`] : []),
       ...(w.body && w.body.length > 0 ? [`body: [${w.body.map(n => `"${n}"`).join(', ')}]`] : []),
+      ...(w.personFiles ? ['confirm: person', 'show: all', ...(w.personFiles.length > 0 ? [`files: { ${w.personFiles.map(n => `"${n}": "${n.slice(-BROWSER_SKILL_LIMITS.showLabel)}"`).join(', ')} }`] : [])] : []),
     ]
     lines.push(`  - { ${parts.join(', ')} }`)
   }
@@ -212,23 +298,32 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
   const leftOut: Array<{ recording: number; step: number; reason: BrowserSkillDraftLeftOut }> = []
   let order = 0
   recordings.forEach((r, recording) => {
+    /** The last write that left (a stopped one never did), when the site took it and it said something. */
+    let sentBefore: DraftTarget | null = null
     for (const s of r.steps) {
       if (s.kind !== 'send' || s.method === 'GET' || s.method === 'HEAD' || s.method === 'OPTIONS') continue
       order++
       const t = targetOf(s)
       if (typeof t === 'string') {
         leftOut.push({ recording, step: s.id, reason: t })
+        if (s.held !== true) sentBefore = null
         continue
       }
       const key = JSON.stringify([t.method, t.override, t.path, t.query])
       let g = groups.get(key)
       if (!g) {
-        g = { ...t, seen: [], perRecording: new Map(), idFields: new Set(), first: order, answersId: false, recording, bodyNames: new Set() }
+        g = { ...t, seen: [], perRecording: new Map(), idFields: new Set(), first: order, answersId: false, recording, bodyNames: new Set(), fileNames: new Set(), heldIn: new Set(), read: false, before: new Set() }
         groups.set(key, g)
         g.answersId = t.method === 'POST' && t.override === null && (s.answerKeys ?? []).some((k: string) => ANSWER_ID_KEYS.includes(k))
       }
       g.seen.push({ recording, step: s.id })
-      g.perRecording.set(recording, (g.perRecording.get(recording) ?? 0) + 1)
+      // A stopped write is pressed again and again (nothing happened on the page): once in a recording, however often.
+      if (s.held !== true || !g.heldIn.has(recording)) g.perRecording.set(recording, (g.perRecording.get(recording) ?? 0) + 1)
+      if (s.fields !== null) g.read = true
+      if (sentBefore) g.before.add(sentBefore)
+      if (s.held === true) g.heldIn.add(recording)
+      else sentBefore = s.fields?.some((f: { name: string }) => !browserPromiseImplicitField(f.name)) ? g : null
+      for (const f of s.fields ?? []) if (f.value === 'file') g.fileNames.add(f.name)
       for (const f of s.fields ?? []) if (f.from === null && f.value !== 'empty' && namesAnId(f.name)) g.idFields.add(f.name)
       // The draft's `body`: every name the sends carried (never `_method` or a login / CSRF / session one); one the promise
       // cannot name, or a body not read, leaves it undeclared.
@@ -243,15 +338,35 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
     }
   })
 
-  const list = [...groups.values()].sort((a, b) => a.first - b.first)
+  const all = [...groups.values()].sort((a, b) => a.first - b.first)
+  /** The targets the person sends, each with its file fields. */
+  const person = new Map<DraftTarget, readonly string[]>()
+  const heldOut: BrowserSkillDraftHeldOut[] = []
+  const list: DraftTarget[] = []
+  const asked = personTargets(all, recordings.flatMap(browserStoppedTargets))
+  const filesOf = new Map(all.filter(g => asked.has(g)).map(g => [g, personFilesOf(g)] as const))
+  for (const g of all) {
+    // What was sent before it counts only while the draft holds that write too: a run makes it, and the card tells it again.
+    const told = !saysNothing(g) || [...g.before].some(b => typeof filesOf.get(b) !== 'string')
+    const form = !asked.has(g) ? null : told ? filesOf.get(g) ?? null : 'none'
+    if (typeof form === 'string') {
+      for (const at of g.seen) heldOut.push({ ...at, reason: form })
+      continue
+    }
+    if (form) person.set(g, form)
+    list.push(g)
+  }
+  heldOut.sort((a, b) => a.recording - b.recording || a.step - b.step)
+  const noWrites: BrowserSkillDraftResult = { ok: false, refusal: 'no-writes', ...(heldOut.length > 0 ? { heldOut } : {}) }
 
-  // `{made}`: a path with exactly one placeholder, and exactly one earlier create of the same recording whose answer named an id.
+  // `{made}`: a path with exactly one placeholder, and exactly one earlier create of the same recording whose answer named an
+  // id — counted over every write recorded, so one left out of the draft never makes another look like the only one.
   const madeBy = new Map<DraftTarget, DraftTarget>()
   for (const g of list) {
     const segs = g.path.split('/')
     if (segs.filter(isPlaceholder).length !== 1) continue
-    const makers = list.filter(m => m !== g && m.first < g.first && m.recording === g.recording && m.answersId && !m.path.split('/').some(isPlaceholder))
-    if (makers.length === 1) madeBy.set(g, makers[0])
+    const makers = all.filter(m => m !== g && m.first < g.first && m.recording === g.recording && m.answersId && !m.path.split('/').some(isPlaceholder))
+    if (makers.length === 1 && list.includes(makers[0])) madeBy.set(g, makers[0])
   }
 
   /**
@@ -267,14 +382,14 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
       const path = maker ? g.path.split('/').map(seg => (isPlaceholder(seg) ? `{made:${ids.get(maker)}}` : seg)).join('/') : g.path
       // What one run of the work did: the most it was sent in one recording, never the sum over recordings (review).
       const max = Math.min(Math.max(...g.perRecording.values()), BROWSER_SKILL_LIMITS.max)
-      const body = bodyOf(g)
-      return { id: ids.get(g) ?? null, method: g.method, path, query: g.query, max, override: g.override, body }
+      const personFiles = person.get(g) ?? null
+      return { id: ids.get(g) ?? null, method: g.method, path, query: g.query, max, override: g.override, body: personFiles ? null : bodyOf(g), personFiles }
     }))
   }
 
   let links: ReadonlyMap<DraftTarget, DraftTarget> = madeBy
   let kept = keptWith(links)
-  if (kept.length === 0) return { ok: false, refusal: 'no-writes' }
+  if (kept.length === 0) return noWrites
   if (kept.length > BROWSER_SKILL_LIMITS.writes) return { ok: false, refusal: 'too-many-writes' }
   let text = build(links, kept)
   let parsed = parseBrowserSkillDeclaration(text)
@@ -282,12 +397,12 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
   if (!parsed.ok && links.size > 0) {
     links = new Map()
     kept = keptWith(links)
-    if (kept.length === 0) return { ok: false, refusal: 'no-writes' }
+    if (kept.length === 0) return noWrites
     text = build(links, kept)
     parsed = parseBrowserSkillDeclaration(text)
   }
   // The one spelling never fails to parse (every piece was checked above); if it ever does, no draft rather than a guess.
-  if (!parsed.ok) return { ok: false, refusal: 'no-writes' }
+  if (!parsed.ok) return noWrites
   for (const g of list) if (!kept.includes(g)) for (const s of g.seen) leftOut.push({ ...s, reason: 'any-segment' })
   leftOut.sort((a, b) => a.recording - b.recording || a.step - b.step)
 
@@ -305,10 +420,10 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
     if (g.query !== null && browserSkillQueryHasPlaceholder(g.query)) marks.push('query-value-open')
     // No `body` drafted: a run asks the person each field. Why, in the person's words: no field sent, a body not read or a
     // masked name, or more fields than a body holds.
-    const body: BrowserSkillDraftBodyNote | null = bodyOf(g) !== null ? null : g.bodyNames === null ? 'unread' : g.bodyNames.size === 0 ? 'none' : 'many'
-    return { write: i + 1, marks, ...(body ? { body } : {}), idFields, seen: g.seen }
+    const body: BrowserSkillDraftBodyNote | null = person.has(g) || bodyOf(g) !== null ? null : bodyNoteOf(g)
+    return { write: i + 1, marks, ...(body ? { body } : {}), ...(g.heldIn.size > 0 ? { held: true as const } : {}), idFields, seen: g.seen }
   })
-  return { ok: true, draft: { text, declaration: parsed.declaration, writes, leftOut } }
+  return { ok: true, draft: { text, declaration: parsed.declaration, writes, leftOut, heldOut } }
 }
 
 // ── A change of a draft: never wider than what the recordings gave ─────────────
@@ -362,7 +477,7 @@ function writeWithin(ctx: Within, draft: BrowserSkillWrite, base: BrowserSkillWr
 }
 
 /**
- * Every body name the draft write may send is one the recording carried (`recorded`, the base's `body`): its own `body`
+ * Every body name the draft write may send is one the recording carried (`recorded`, the base's `body` and `files`): its own `body`
  * (required), its fixed `fields` (but `_method`, kept equal to the base's), its `bind` and its `files` — a name added
  * anywhere would send a field the person never sent (review of #1652).
  */
@@ -413,7 +528,7 @@ export function browserSkillDraftWriteBodyNotes(draft: BrowserSkillDeclaration, 
  * where `before` had a `confirm: person` write inside a base write, `after` still has one inside it and none without it.
  * So narrowing it (a value written into `?x={x}`, a field fixed) is fine, but neither dropping it nor adding a neighbour
  * without it — not in one save, nor in two (narrow `/items/{n}` to `/items/5`, then add `/items/6`: the base write
- * `/items/{n}` still holds both). A remake (`base` null: the recordings change, and never give `confirm: person`) may drop
+ * `/items/{n}` still holds both). A remake (`base` null: the recordings change, and give `confirm: person` only where a write was stopped) may drop
  * a write no recording names any more, never keep one without it. The drafts' own rule: a company Skill's edit keeps
  * `browserConfirmDropped`.
  */
@@ -461,10 +576,12 @@ export function browserSkillDraftCoveredProblem(draft: BrowserSkillDeclaration, 
     // The recorded body (the fields the write carried) stays: required, and only fewer fields; a person's send stays theirs.
     for (const j of covering) {
       const b = base.writes[j]
-      if (b.body !== undefined && !namesWithinBody(w, b.body)) return { problem: 'body', write }
+      if (b.body !== undefined && !namesWithinBody(w, [...b.body, ...Object.keys(b.files ?? {})])) return { problem: 'body', write }
       // No recorded body: no field name is known to be one the person sent, so no fixed field is added (a fixed value is
       // sent unasked; Codex review of #1652). The base's own fixed fields stay as they are.
       if (b.body === undefined && Object.keys(w.fields).some(k => !Object.prototype.hasOwnProperty.call(b.fields, k))) return { problem: 'body', write }
+      // A `show: all` base names no text field (whatever goes is on the card), but the only fields a file may go in.
+      if (b.showAll && !Object.keys(w.files ?? {}).every(k => Object.prototype.hasOwnProperty.call(b.files ?? {}, k))) return { problem: 'body', write }
       if (b.confirm === 'person' && w.confirm !== 'person') return { problem: 'confirm', write }
     }
     // One target split into many narrower ones keeps one budget: every base write that covers it counts its uses, never past

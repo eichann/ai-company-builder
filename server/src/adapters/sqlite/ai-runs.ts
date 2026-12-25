@@ -14,12 +14,12 @@ import type { RunSubjectKind } from '../../ports/run-subjects'
 import { aiRunShapeSql, parseAiRunPhase } from '../../../shared/core/ai-run-machine'
 
 const RUN_COLUMNS = `id, subject_kind, record_id, step, user_id, state, generation, device_id, conversation_id, claim_expires_at, failure_class, failure_code,
-  retry_at, attempts, plugin_version, steps_version, procedure, created_at, updated_at, closed_at`
+  retry_at, attempts, plugin_version, steps_version, procedure, created_at, updated_at, closed_at, revises`
 type RunDbRow = {
   id: string; subject_kind: string; record_id: string; step: string; user_id: string; state: string; generation: number; device_id: string | null
   conversation_id: string | null; claim_expires_at: string | null; failure_class: string | null; failure_code: string | null
   retry_at: string | null; attempts: number; plugin_version: string | null; steps_version: string | null; procedure: string | null; created_at: string; updated_at: string
-  closed_at: string | null
+  closed_at: string | null; revises: string | null
 }
 /**
  * A stored run, or null when its state and columns disagree (`parseAiRunPhase`): the database refuses writing such a
@@ -33,7 +33,7 @@ const toRun = (r: RunDbRow): AiRunRow | null => {
     // A kind this build does not know is passed on as stored: every record-only path asks `kind === 'record'`.
     id: r.id, subject: { kind: r.subject_kind as RunSubjectKind, id: r.record_id }, step: r.step, userId: r.user_id, generation: r.generation,
     conversationId: r.conversation_id, failureCode: r.failure_code, attempts: r.attempts, pluginVersion: r.plugin_version, stepsVersion: r.steps_version,
-    procedure: r.procedure, createdAt: r.created_at, updatedAt: r.updated_at, ...phase,
+    procedure: r.procedure, createdAt: r.created_at, updatedAt: r.updated_at, ...(r.revises !== null ? { revises: r.revises } : {}), ...phase,
   }
 }
 /** Only rows the reader reads, in SQL (a page's LIMIT counts these). */
@@ -75,6 +75,11 @@ export function sqliteAiRunRepository(conn: Database.Database, companyId: string
       return toRuns(conn.prepare(`SELECT ${RUN_COLUMNS} FROM ai_runs WHERE company_id = ? AND subject_kind = ? AND record_id = ? ORDER BY created_at, id LIMIT 100`)
         .all(companyId, subject.kind, subject.id) as RunDbRow[])
     },
+    closedOnRecordsSince(userId, sinceIso, limit) {
+      return toRuns(conn.prepare(`SELECT ${RUN_COLUMNS} FROM ai_runs WHERE company_id = ? AND user_id = ? AND closed_at >= ? AND subject_kind = 'record'
+          ORDER BY closed_at DESC, id LIMIT ?`)
+        .all(companyId, userId, sinceIso, limit) as RunDbRow[])
+    },
     newestRunsOf(subject, limit) {
       return toRuns(conn.prepare(`SELECT ${RUN_COLUMNS} FROM ai_runs WHERE company_id = ? AND subject_kind = ? AND record_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`)
         .all(companyId, subject.kind, subject.id, limit) as RunDbRow[])
@@ -96,8 +101,8 @@ export function sqliteAiRunRepository(conn: Database.Database, companyId: string
       // Only a new run: a move from an existing one is an update.
       if (move.before !== null) throw new Error('ai_runs: insert of a run that already exists')
       const row = move.after
-      conn.prepare(`INSERT INTO ai_runs (company_id, ${RUN_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(companyId, row.id, ...runValues(row))
+      conn.prepare(`INSERT INTO ai_runs (company_id, ${RUN_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(companyId, row.id, ...runValues(row), row.revises ?? null)
     },
     update(move) {
       const row = move.after
@@ -154,8 +159,25 @@ export function sqliteAiRunRepository(conn: Database.Database, companyId: string
     },
     claimPress(runId, p, nowIso) {
       return conn.prepare(`UPDATE ai_runs SET press_state = 'pressing', press_hash = ?, press_claim = ?, press_lease_until = ?, pressed_by = ?, pressed_at = ?
-        WHERE company_id = ? AND id = ? AND (press_state IS NULL OR press_state != 'pressing' OR press_lease_until < ?)`)
+        WHERE company_id = ? AND id = ? AND (press_state IS NULL OR press_state != 'pressing' OR press_lease_until < ?)
+          AND NOT EXISTS (SELECT 1 FROM ai_runs c WHERE c.company_id = ai_runs.company_id AND c.revises = ai_runs.id)`)
         .run(p.hash, p.claim, p.leaseUntil, p.by, p.at, companyId, runId, nowIso).changes === 1
+    },
+    correctionOf(runId) {
+      const r = conn.prepare(`SELECT ${RUN_COLUMNS} FROM ai_runs WHERE company_id = ? AND revises = ?`).get(companyId, runId) as RunDbRow | undefined
+      return r ? toRun(r) : null
+    },
+    runsThatMade(refKind, refId) {
+      return (conn.prepare('SELECT DISTINCT run_id FROM ai_run_operations WHERE company_id = ? AND ref_id = ? AND ref_kind = ?').all(companyId, refId, refKind) as Array<{ run_id: string }>).map(r => r.run_id)
+    },
+    correctionLeft(runId) {
+      return (conn.prepare('SELECT revise_left FROM ai_runs WHERE company_id = ? AND id = ?').get(companyId, runId) as { revise_left: string | null } | undefined)?.revise_left ?? null
+    },
+    setCorrectionLeft(runId, text) {
+      conn.prepare('UPDATE ai_runs SET revise_left = ? WHERE company_id = ? AND id = ? AND revises IS NOT NULL').run(text, companyId, runId)
+    },
+    forgetCorrectionLeft(userId) {
+      conn.prepare('UPDATE ai_runs SET revise_left = NULL WHERE company_id = ? AND user_id = ? AND revise_left IS NOT NULL').run(companyId, userId)
     },
     finishPress(runId, claim, state) {
       return conn.prepare(`UPDATE ai_runs SET press_state = ? WHERE company_id = ? AND id = ? AND press_state = 'pressing' AND press_claim = ?`)

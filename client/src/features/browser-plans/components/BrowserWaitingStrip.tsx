@@ -1,13 +1,14 @@
 import { Globe } from '@phosphor-icons/react'
 import { Button } from '../../../shared/ui/primitives'
-import { BROWSER_WAITING_WORDS as W, browserWaitingText, type BrowserWaitingCard } from '../../../../shared/browser-waiting-cards'
+import { BROWSER_WAITING_WORDS as W, browserWaitingText, pressableAnywhere, type BrowserWaitingCard } from '../../../../shared/browser-waiting-cards'
 
 /**
  * Above a business plugin's screen (automation redesign 12-23 §3-2): the member's 「ブラウザ操作」 cards that wait for them
  * now, one line each, so a card made in a consultation behind the screen is not left until its time runs out. A line only
  * opens the card (受け箱's card tab); only the card's own buttons act. Nothing when none waits.
  */
-export function BrowserWaitingStrip({ cards, onOpen }: { cards: readonly BrowserWaitingCard[]; onOpen: (cardId: string) => void }) {
+export function BrowserWaitingStrip({ cards: waiting, onOpen }: { cards: readonly BrowserWaitingCard[]; onOpen: (cardId: string) => void }) {
+  const cards = pressableAnywhere(waiting)
   if (cards.length === 0) return null
   return (
     <section aria-label={W.stripHeading} data-browser-waiting className="flex-shrink-0 border-b border-warning-border bg-warning-bg px-3 py-2">

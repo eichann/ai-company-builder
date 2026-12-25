@@ -56,7 +56,7 @@ const MAIL_VIEW = {
 
 function world() {
   const log: string[] = []
-  const state = { listed: true, member: true, shelved: true, stale: false, endGrantAfterCheck: false, revokeOnWrite: false, demoteOnWrite: false, unshelveOnWrite: false, demoteOnPage: false, pageMoved: false, uiApp: 3 }
+  const state = { listed: true, member: true, shelved: true, stale: false, endGrantAfterCheck: false, revokeOnWrite: false, demoteOnWrite: false, unshelveOnWrite: false, demoteOnPage: false, pageMoved: false, uiApp: 3, wordsByHuman: false }
   const records = new Map<string, RecordSummary>([
     ['deal-000001', rec('deal-000001', 'deal', { stage: 'a', amount: 300, score: 2, owner: 'u-me', secret: 's1' })],
     ['deal-000002', rec('deal-000002', 'deal', { stage: 'b', amount: 500, score: 5, owner: 'u-other', secret: 's2' })],
@@ -172,7 +172,7 @@ function world() {
     mailsAbout: (m, recordId) => {
       fresh('mails')
       log.push(`mailsAbout ${m.userId} ${recordId}`)
-      return [MAIL_VIEW]
+      return [state.wordsByHuman ? { ...(MAIL_VIEW as object), wordsBy: 'human' } as never : MAIL_VIEW]
     },
     // The core's typed operation (plugin-operations.ts `run`, updates only) and its undo: the full view, trimmed by the door.
     runUpdate: async (_m, actor, pluginId, recordId, operation, body) => {
@@ -214,6 +214,7 @@ function world() {
     },
     // The record's company spreadsheets (services/sheet-copies.ts `statusOf`): asked only after the record was found readable.
     sheetStatus: (_co, pluginId, recordId) => (fresh('sheets'), [{ label: `係数表（${pluginId}・${recordId}）`, status: 'behind' as const }]),
+    sheetsLeftOut: () => (fresh('sheets'), []),
     // Version 3's entry is hidden from this reader (a link into another member's .personal/, say).
     // Its 経緯's entries as the reader is shown them (values of a field the screen is not handed among them).
     shownEntries: (m, recordId) => (fresh('ledger'), readable(m, recordId) ? new Map([
@@ -421,6 +422,10 @@ describe('画面が読むのは、本人のメールの見せる欄だけ（v3 �
       sentAt: null, updatedAt: '2026-12-22T00:00:00.000Z', lastChangedBy: 'ai',
     }] } } })
     for (const leak of ['@', 'sha256', 'gm-1', 'meeting-000001', 'hubspot', 'sources']) expect(JSON.stringify(answer)).not.toContain(leak)
+  })
+  it('lastChangedBy は件名・本文・宛先を書いた人：本人が直した文に AI がファイルだけ付けても、本人のまま', async () => {
+    const { answer } = await mails({ recordId: 'deal-000001' }, '2.0.0', s => { s.wordsByHuman = true })
+    expect((answer as never as { value: { value: { mails: Array<{ lastChangedBy: string }> } } }).value.value.mails[0].lastChangedBy).toBe('human')
   })
   it('メールを作る手順のないプラグイン・読めない記録・渡していない型・本人でなくなった時は、同じ断りで何も読まない', async () => {
     for (const [args, version, before] of [

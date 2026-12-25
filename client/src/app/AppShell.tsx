@@ -89,7 +89,6 @@ import { AfterMeetingPart } from '../features/after-meeting/entry'
 import { OCCURRENCE_TASK_ID_RE } from '../../shared/jobs'
 import { ContinueStepButton } from '../features/plugin-steps/components/ContinueStepButton'
 import { PersonStepButtons } from '../features/plugin-steps/components/PersonStepButtons'
-import { StepDeliverables } from '../features/plugin-steps/components/StepDeliverables'
 import { TASK_LIST_WORK_KEY, TaskListPanel } from '../features/tasks/components/TaskListPanel'
 import { useWorkThrough } from '../shared/hooks/useWorkThrough'
 import { WorkThroughBar } from '../shared/ui/WorkThrough'
@@ -104,6 +103,7 @@ import { LinkToTaskDialog } from '../features/tasks/components/LinkToTaskDialog'
 import { linkFileToTask, makeExistingBundlePrivate } from '../features/tasks/api'
 import { TaskCard } from '../features/tasks/components/TaskCard'
 import { PreparedMailCard } from '../features/chat/components/PreparedMailCard'
+import { RecordPrepared } from './RecordPrepared'
 import { PreparedSetCard } from '../features/chat/components/PreparedSetCard'
 import { ContactReply } from '../features/chat/components/ContactReply'
 import { ContactMessage } from '../features/threads/components/ContactMessage'
@@ -541,7 +541,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   // 「『…』の会議ですか？」 where the member looks first: the meeting's row in 受け箱, the top of 「議事録を確認する」.
   // Answered on a row, what was prepared for the meeting is brought on screen; 「議事録を確認する」 is being read and stays.
   const meetingQuestion = (meetingId: string, then?: (meetingId: string) => void) => currentCompany
-    ? <MeetingQuestion key={meetingId} companyId={currentCompany.id} meetingId={meetingId} word={bundleWord} onAnswered={title => { meetings.questionAnswered(meetingId, title); if (title !== null) then?.(meetingId) }} />
+    ? <MeetingQuestion key={meetingId} companyId={currentCompany.id} meetingId={meetingId} word={bundleWord} thanks={{ waiting: next.waiting, ...(activeRecordId === meetingId ? {} : { openCard: () => openTab(recordTabKey(meetingId)) }) }} onAnswered={title => { meetings.questionAnswered(meetingId, title); if (title !== null) then?.(meetingId) }} />
     : null
   const rowQuestion = (meetingId: string) => meetingQuestion(meetingId, next.show)
   // The same on a 決めること row. The server says it no longer asks: what it was answered with on this screen, while the row
@@ -606,8 +606,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     // A business plugin's `start: person` steps at the record's state (plugin-steps.md) sit above its card.
     // A まとまり chosen from the list or the title bar: a meeting's open card reads again (its key).
     // 「確かめて送る」 sits above any record the member's own AI run prepared a set on (the server answers whether there is one).
-    const set = <PreparedSetCard companyId={currentCompany.id} recordId={recordId} />
-    const readOnly = <div key={meetings.cardKey(recordId)}><PersonStepButtons companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><StepDeliverables companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} renderPrepared={renderPrepared} renderFile={f => <FileLinkRow rootPath={rootPath} path={f.path} broken={f.broken} />} /><RecordCard companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} shareFolders={shareFolders} renderSections={plugins.renderSections} renderSource={record => renderRecordSource(currentCompany.id, record, renderContactReply)} renderApproval={id => approvalCard(id, '')} consultations={recordConsultations.get(recordId)} onConsult={consultAbout} onEnded={ended} notDownloadedFolderOf={notDownloadedFolderOf}
+    const readOnly = (made: ReactNode) => <div key={meetings.cardKey(recordId)}><PersonStepButtons companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} />{made}<RecordCard companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} shareFolders={shareFolders} renderSections={plugins.renderSections} renderSource={record => renderRecordSource(currentCompany.id, record, renderContactReply)} renderApproval={id => approvalCard(id, '')} consultations={recordConsultations.get(recordId)} onConsult={consultAbout} onEnded={ended} notDownloadedFolderOf={notDownloadedFolderOf}
       // A 案件's やること worked through beside it: its own card, and finishing it there closes its automatic consultations too.
       renderPeek={(taskId, peekEnded) => recordCard(taskId, (id, undo) => {
         peekEnded(id, undo)
@@ -622,10 +621,12 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
       }}
       renderMeeting={(r, parts) => renderMeetingPanel(currentCompany.id, r.id, { parts, members: (taskList.data?.members ?? []).filter(p => p.id !== taskList.data?.me), onConsult: m => consultAbout(m), onChanged: meetings.changed })} onLoaded={r => noteRecordLook(recordId, { title: r.title, type: r.type, typeLabel: r.typeLabel, ...(r.kind === 'bundle' ? { implements: ['bundle'] } : {}) })} /></div>
     // An approval request also gets its own card on top: approving or sending back is the person's press.
-    if (recordId.startsWith('approval-')) {
-      return <div key={recordId}>{set}<div className="px-5 pt-5">{approvalCard(recordId, '')}</div>{readOnly}</div>
-    }
-    return <div key={recordId}>{set}{readOnly}</div>
+    const approval = recordId.startsWith('approval-') && <div className="px-5 pt-5">{approvalCard(recordId, '')}</div>
+    return <div key={recordId}>
+      <RecordPrepared companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} renderPrepared={renderPrepared} renderFile={f => <FileLinkRow rootPath={rootPath} path={f.path} broken={f.broken} />}>
+        {({ set, made }) => <>{set}{approval}{readOnly(made)}</>}
+      </RecordPrepared>
+    </div>
   }
   // A record's card in the middle; one of the task list's, while the list is beside it, under 「3 / 11」 and its keys.
   const middleCard = (recordId: string) => {
@@ -664,11 +665,19 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   const myTurnIds = (taskList.data?.items ?? []).filter(i => i.turn === 'mine' || i.turn === 'acceptance').map(i => i.id)
   // Opening the やること tab, or leaving it, means the member has seen what is in it.
   const tomariConversation = useRef<string | null>(null)
-  const selectLeftTab = (id: string) => {
+  const choosePlace = (id: string) => {
     if (id === 'tasks' || leftTab === 'tasks') seenTasks.markSeen(myTurnIds)
     showLeftTab(id)
+    // 受け箱 is a list beside the middle: a card opened with it in the same press must not turn the place to ファイル
+    // (showMiddle), whatever filled the screen before.
+    if (id === INBOX_DESTINATION_ID) middleHidden.current = false
     // とまり's place: its conversation in front, also when another one was chosen there; it stays on the right afterwards.
     if (id === TOMARI_DESTINATION_ID && tomariConversation.current) openConsultation(tomariConversation.current)
+  }
+  const selectLeftTab = (id: string) => {
+    choosePlace(id)
+    // 受け箱 opened with nothing in the middle: what waits first is opened with it, never over what the member has open.
+    if (id === INBOX_DESTINATION_ID && !activeFilePath) decide.openFirst()
   }
   const openTasks = () => { if (tasksShown) selectLeftTab('tasks'); else if (pressShown) selectLeftTab('press') }
   // The inbox (features/inbox): あなた待ち and 新着 from what main already read and the meetings; its approval and mail
@@ -879,7 +888,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
       // The place on screen once every place's tab is known (a remembered one now hidden opens the first): the inbox's
       // own two are told by the inbox.
       chosen: inboxPlaces => resolveLeftPanel(selectedPlace, destinationLeftTabs([...otherPanels, ...inboxPlaces.map(p => leftPanel(p.destination, { visible: p.visible }))])),
-      listShown: !hidden.has('fileTree'), select: selectLeftTab,
+      listShown: !hidden.has('fileTree'), select: choosePlace, open: selectLeftTab,
       cardTab: {
         open: inboxTabOpen,
         shown: inboxTabOpen && activeFilePath === INBOX_TAB,
@@ -903,7 +912,12 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   const toggleBottom = () => { inbox?.show() }
   // The morning's 「今日のあなたの番」 Mac notification and ⌘K 「受け箱」 choose 受け箱 (I2); without one, the task list.
   const showInbox = () => { if (!inbox) openTasks(); else inbox.show() }
-  useOpenTasksRequest(currentCompany?.id, showInbox)
+  // A clicked Mac notification about a record opens that record's card, 受け箱 beside it.
+  useOpenTasksRequest(currentCompany?.id, recordId => {
+    if (recordId === null) { showInbox(); return }
+    if (inbox) choosePlace(INBOX_DESTINATION_ID)
+    decide.openNoticed(recordId)
+  })
   // A skill opens where a click in the Skill tab opens it.
   const openSkillFromPalette = (id: string) => {
     skillsTab.selectSkill(id)

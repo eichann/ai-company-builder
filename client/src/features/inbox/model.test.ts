@@ -459,6 +459,13 @@ test('an AI turn whose prepared changes wait for a person says so as a new row, 
   assert.equal(inboxView(state([], [mixed, wrote])).news.find(r => r.key === 'record:deal-6')?.line, mixed.text)
 })
 
+test('an AI turn the server says has not started yet is 「これから始めます」, never 「AI が始めました」', () => {
+  const soon = notice('ai_started', 'deal-7', AFTER, false, { aiToStart: true, text: 'AI が「deal-7」の反映をこれから始めます' })
+  assert.deepEqual(inboxView(state([], [soon])).news.map(r => [r.key, r.badge.word]), [['record:deal-7', 'これから始めます']])
+  const began = notice('ai_started', 'deal-8', AFTER, false, { text: 'AI が「deal-8」の反映を始めました' })
+  assert.equal(inboxView(state([], [began])).news[0].badge.word, 'AI が始めました')
+})
+
 test('「受け取ってください」 opens the acceptance card beside the list, never the settings screen (UX check 12-23 ★4)', () => {
   const n = notice('job_accept_needed', '', AFTER, false, { text: '定期の仕事「朝の確かめ」の責任者になりました。' })
   const row = inboxView(state([], [n])).news.find(i => i.key === `notice:${n.id}`)
@@ -480,4 +487,11 @@ test('a PC made usable by an admin is news with its own word and nothing to open
   assert.deepEqual(row?.action, { kind: 'none' })
   assert.equal(row?.actionLabel, '確認した')
   assert.deepEqual(row?.badge, { tone: 'neutral', word: 'PC を使えるようにしました' })
+})
+
+test('a browser run waiting for a sign-in is news with its own word; its card is in the consultation, so the row opens nothing (not the task list)', () => {
+  const waiting = notice('browser_login_waiting', '', AFTER, false, { text: 'ブラウザの仕事が、ログインのところで止まりました（サイト：shop.example.com）' })
+  const row = inboxView(state([], [waiting])).news.find(i => i.key === `notice:${waiting.id}`)
+  assert.deepEqual(row?.action, { kind: 'none' })
+  assert.deepEqual(row?.badge, { tone: 'neutral', word: 'ログインを待っています' })
 })

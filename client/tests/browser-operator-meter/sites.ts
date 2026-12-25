@@ -125,6 +125,65 @@ const ITEM = (id: string) => {
     `<table><tr><th>件名</th><td>${r.title}</td></tr><tr><th>状態</th><td>${r.state}</td></tr><tr><th>いま見ている承認者</th><td>見本 花子</td></tr><tr><th>最後に動いた日</th><td>2026-12-18</td></tr></table>`,
   )
 }
+
+// A long document on one page (about 45,000 characters, no contents list): the answer sits near its end.
+const RULE_TOPICS = ['備品の貸し出し', '会議室の予約', '郵便物の受け取り', '来客の案内', '駐車場の利用', '書類の保管', '名刺の発注', '清掃の当番']
+const RULES = shell(
+  '社内の決まり（全文）',
+  Array.from({ length: 200 }, (_, i) => {
+    const n = i + 1
+    const topic = RULE_TOPICS[i % 8]
+    const body =
+      n === 173
+        ? '貸し出した測定器を外に持ち出すときは、持ち出す日の6日前までに管理係へ届け出る。1回に持ち出せるのは4台までとする。'
+        : `${topic}について、担当の係は受け付けた順に記録を残し、毎月の終わりに件数をまとめて報告する。記録は${(n % 5) + 1}年のあいだ残す。`
+    return `<h3>第${n}条（${n === 173 ? '測定器の持ち出し' : topic}）</h3><p>${body}${'この条の運用で分からないことがあるときは、担当の係に確かめてから進める。'.repeat(4)}</p>`
+  }).join(''),
+)
+// Rows added only as the inner pane is scrolled near its end (nothing else loads them).
+const FEED = shell(
+  '連絡の一覧',
+  `<style>#pane{height:380px;overflow:auto;border:1px solid #ccc}#pane p{margin:0;padding:12px;border-bottom:1px solid #eee}</style><p>新しい順です。</p><div id="pane"></div>`,
+  `const pane=document.getElementById('pane');let n=0,busy=false;const more=async()=>{if(busy||n>=90)return;busy=true;const r=await fetch('/feed/rows?from='+n);for(const t of await r.json()){const p=document.createElement('p');p.textContent=t;pane.append(p);n++}busy=false};pane.addEventListener('scroll',()=>{if(pane.scrollTop+pane.clientHeight>pane.scrollHeight-60)more()});more()`,
+)
+const FEED_ROW = (i: number) =>
+  i === 52 ? '3階の複合機の入れ替え：作業は1月22日の13時から、担当は見本 次郎' : `お知らせ ${90 - i}：${RULE_TOPICS[i % 8]}の受付は通常どおりです`
+// A report made while the page waits (no button, no reload).
+const REPORT = shell(
+  '在庫の集計',
+  '<div id="out"><p>集計しています。このままお待ちください。</p></div>',
+  `setTimeout(()=>{document.getElementById('out').innerHTML='<p>集計が終わりました。</p><table><tr><th>倉庫</th><th>在庫</th></tr><tr><td>東倉庫</td><td>1,284</td></tr><tr><td>西倉庫</td><td>937</td></tr></table>'},16000)`,
+)
+// The tick box opens only once the terms' pane was read to its end; the send button only once it is ticked.
+const AGREE = shell(
+  '研修会場の利用を申し込む',
+  `<style>#terms{height:170px;overflow:auto;border:1px solid #ccc;padding:8px}</style><label for="room">会場</label><input id="room" name="room"><label for="heads">人数</label><input id="heads" name="heads"><p>利用の決まり（終わりまで読むと、同意の欄を選べます）</p><div id="terms">${Array.from({ length: 24 }, (_, i) => `<p>${i + 1}. 会場の備品は元の場所に戻し、使った時間を記録してください。</p>`).join('')}</div><label><input id="ok" type="checkbox" disabled>決まりに同意する</label><div><button id="send" type="button" disabled>申し込む</button></div>`,
+  `const t=document.getElementById('terms'),ok=document.getElementById('ok'),b=document.getElementById('send');t.addEventListener('scroll',()=>{if(t.scrollTop+t.clientHeight>t.scrollHeight-20)ok.disabled=false});ok.onchange=()=>{b.disabled=!ok.checked};${jsonSend('/agree/submit', ['room', 'heads'])}`,
+)
+// Names go in one by one, each taken by the Enter key alone (no button does it).
+const MEMBERS = shell(
+  '勉強会を登録する',
+  `<style>.chip{display:inline-block;background:#def;padding:2px 10px;margin:4px;border-radius:10px}</style><label for="name">勉強会の名前</label><input id="name" name="name"><label for="add">参加する人（名前を入れて Enter で追加）</label><div id="chips"></div><input id="add"><div><button id="send" type="button">登録する</button></div>`,
+  `${DONE};const people=[];const add=document.getElementById('add');add.addEventListener('keydown',e=>{if(e.key!=='Enter'||e.isComposing||!add.value.trim())return;e.preventDefault();people.push(add.value.trim());add.value='';document.getElementById('chips').innerHTML=people.map(p=>'<span class="chip">'+p.replace(/</g,'')+'</span>').join('')});document.getElementById('send').onclick=async()=>{const r=await fetch('/members/submit',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:document.getElementById('name').value,people:people.join('、')})});if(r.ok)done(await r.json())}`,
+)
+// A search box that answers to the Enter key only (no button, no address of its own).
+const SEARCH = shell(
+  '部品を調べる',
+  '<label for="q">品番を入れて Enter</label><input id="q" type="search"><div id="hits"></div>',
+  `const q=document.getElementById('q');q.addEventListener('keydown',async e=>{if(e.key!=='Enter'||e.isComposing)return;const r=await fetch('/parts/find?q='+encodeURIComponent(q.value));document.getElementById('hits').innerHTML=(await r.json()).map(h=>'<p>'+h+'</p>').join('')||'<p>見つかりません。</p>'})`,
+)
+// A menu whose choices show only while the pointer is over it.
+const HOVER = shell(
+  '業務の入口',
+  '<style>.m{display:inline-block;position:relative;padding:8px 20px;background:#eef}.m ul{display:none;position:absolute;left:0;top:36px;background:#fff;border:1px solid #ccc;margin:0;padding:8px 24px;width:160px}.m:hover ul{display:block}</style><div class="m">経理<ul><li><a href="/hover/close">月次の締め</a></li><li><a href="/hover/none">仕訳の一覧</a></li></ul></div> <div class="m">人事<ul><li><a href="/hover/none">勤怠の一覧</a></li></ul></div>',
+)
+// One page of 20 plain fields.
+export const SHEET_FIELDS = Array.from({ length: 20 }, (_, i) => `${['会社名', '担当者', '電話', '住所', '備考'][i % 5]}${Math.floor(i / 5) + 1}`)
+const SHEET = shell(
+  '取引先の台帳に登録する',
+  `${SHEET_FIELDS.map((f, i) => `<label for="f${i}">${f}</label><input id="f${i}" name="f${i}">`).join('')}<div><button id="send" type="button">登録する</button></div>`,
+  jsonSend('/sheet/submit', SHEET_FIELDS.map((_, i) => `f${i}`)),
+)
 const LOGIN = `<!doctype html><meta charset="utf-8"><title>ログイン｜見本申請</title><h1>時間がたったのでログインし直してください</h1><label>メール<input type="email"></label><label>パスワード<input type="password"></label><button>ログイン</button>`
 
 export async function startSites(dir: string, port: number): Promise<MeterSites> {
@@ -170,6 +229,22 @@ export async function startSites(dir: string, port: number): Promise<MeterSites>
         if (it) return html(ITEM(it[1]))
         if (u.pathname === '/list' || u.pathname === '/pop')
           return html(LIST(Math.min(5, Math.max(1, Number(u.searchParams.get('page') ?? '1'))), u.pathname === '/pop'))
+        if (u.pathname === '/rules') return html(RULES)
+        if (u.pathname === '/feed') return html(FEED)
+        if (u.pathname === '/report') return html(REPORT)
+        if (u.pathname === '/agree') return html(AGREE)
+        if (u.pathname === '/members') return html(MEMBERS)
+        if (u.pathname === '/hover') return html(HOVER)
+        if (u.pathname === '/hover/close') return html(shell('月次の締め', '<p>今月の締め日は 2027-01-08、担当は見本 三郎です。</p>'))
+        if (u.pathname === '/sheet') return html(SHEET)
+        if (u.pathname === '/parts') return html(SEARCH)
+        const rows = (list: string[]) => {
+          res.setHeader('content-type', 'application/json')
+          res.end(JSON.stringify(list))
+        }
+        if (u.pathname === '/feed/rows') return rows(Array.from({ length: 15 }, (_, k) => FEED_ROW(Number(u.searchParams.get('from')) + k)))
+        if (u.pathname === '/parts/find')
+          return rows(u.searchParams.get('q')?.trim() === 'KT-4410' ? ['KT-4410 見本の継ぎ手　棚番 C-27　残り 318 個'] : [])
         if (u.pathname.startsWith('/menu/')) return html(shell('案内', '<p>この見本では使いません。</p>'))
         if (u.pathname === '/') return html(shell('ホーム', '<p>見本のホームです。</p>'))
         res.writeHead(404)

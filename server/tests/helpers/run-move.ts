@@ -7,11 +7,11 @@ import { nextRun, startRun } from '../../shared/core/ai-run-machine'
 import type { AiRunRepository, AiRunRow } from '../../src/ports/ai-runs'
 
 type Fixture = Pick<AiRunRow, 'id' | 'subject' | 'step' | 'userId' | 'conversationId' | 'pluginVersion' | 'stepsVersion' | 'procedure' | 'createdAt' | 'updatedAt'>
-  & { state: 'running' | 'done'; deviceId: string | null; claimExpiresAt: string | null }
+  & { state: 'running' | 'done'; deviceId: string | null; claimExpiresAt: string | null; revises?: string }
 
 export function insertRun(runs: AiRunRepository, row: Fixture & Record<string, unknown>): void {
   const { id, subject, step, userId, conversationId, pluginVersion, stepsVersion, procedure, createdAt, updatedAt } = row
-  const started = startRun<AiRunRow>({ id, subject, step, userId, conversationId, pluginVersion, stepsVersion, procedure, createdAt },
+  const started = startRun<AiRunRow>({ id, subject, step, userId, conversationId, pluginVersion, stepsVersion, procedure, createdAt, ...(row.revises ? { revises: row.revises } : {}) },
     { deviceId: row.deviceId ?? 'device-test-0001', expiresAt: row.claimExpiresAt }, updatedAt)
   runs.insert(started)
   if (row.state === 'running') return

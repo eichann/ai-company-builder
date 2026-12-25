@@ -4,7 +4,7 @@
 // a come-back this app does not know is never drawn; a contact id the server did not give never opens a card.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aiDoneStateOf, AI_DONE_NONE, decideAnswerOf, decideLine, decideOpenOf, decideRecordIds, decideTakesHanded, dueWords, fallsBackToToday, meetingsAskedOn, nextDecideState, rowMarksOf, takeUpWords, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
+import { aiDoneStateOf, AI_DONE_NONE, decideAnswerOf, decideLine, decideOpenOf, decideRecordIds, decideTakesHanded, dueWords, fallsBackToToday, meetingsAskedOn, nextDecideState, noticeOpenOf, rowMarksOf, takeUpWords, withSetRows, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
 
 const item = (over: Record<string, unknown>) => ({ key: 'record:task-aaa111', kind: 'came_back', back: 'draft_ready', recordId: 'task-aaa111', recordType: 'task', title: '見積を作る', at: '2026-12-02T01:00:00.000Z', due: null, returnKey: 'v:7', ...over })
 const answer = (items: unknown[], over: Record<string, unknown> = {}) => ({ available: true, items, total: items.length, coverage: [], checkedAt: '2026-12-02T01:00:00.000Z', ...over })
@@ -78,6 +78,23 @@ test('a row opens the inbox\'s own card for an approval and a contact the server
   assert.deepEqual(decideOpenOf(view({})), { record: 'task-aaa111' })
 })
 
+test('a clicked notification opens what 決めること has for the record: its set\'s record, the meeting that still asks; else its own card', () => {
+  const ready = nextDecideState(DECIDE_NONE, ok(answer([
+    item({ kind: 'approval', back: undefined, key: 'record:approval-aaa111', recordId: 'approval-aaa111', recordType: 'approval', set: { key: 'set:run-1', recordId: 'deal-abc123', title: '架空商事 研修導入', count: 2 } }),
+    item({ kind: 'minutes_proposals', back: undefined, key: 'record:task-rev111', recordId: 'task-rev111', askMeetingId: 'meeting-aaa111' }),
+    item({ kind: 'minutes_proposals', back: undefined, key: 'record:task-rev222', recordId: 'task-rev222' }),
+  ])), NOW)
+  assert.deepEqual(noticeOpenOf(ready, 'approval-aaa111'), { record: 'deal-abc123' })
+  assert.deepEqual(noticeOpenOf(ready, 'task-rev111'), { record: 'meeting-aaa111' })
+  assert.deepEqual(noticeOpenOf(ready, 'task-rev222'), { record: 'task-rev222' }, 'linked already: the review itself')
+  // Nothing of it in 決めること (another PC settled it, or today's 受け箱): its own card.
+  for (const state of [ready, DECIDE_NONE]) {
+    assert.deepEqual(noticeOpenOf(state, 'approval-zzz999'), { card: 'approval', id: 'approval-zzz999' })
+    assert.deepEqual(noticeOpenOf(state, 'interaction-zzz999'), { card: 'contact', id: 'interaction-zzz999' })
+    assert.deepEqual(noticeOpenOf(state, 'deal-abc123'), { record: 'deal-abc123' })
+  }
+})
+
 test('a row asks its meeting\'s question only for a minutes review and a well-formed id; the meetings asked there are known', () => {
   const review = (over: Record<string, unknown>) => item({ kind: 'minutes_proposals', back: undefined, askMeetingId: 'meeting-aaa111', ...over })
   const ready = nextDecideState(DECIDE_NONE, ok(answer([review({}), review({ key: 'record:task-bbb222', recordId: 'task-bbb222', askMeetingId: '../x' }), item({ key: 'record:task-ccc333', recordId: 'task-ccc333', askMeetingId: 'meeting-ccc333' })])), NOW)
@@ -143,4 +160,33 @@ test('やることに戻す: the AI is promised only while 自動で進める is
   for (const on of [true, false]) assert.doesNotMatch(takeUpWords(on), /見ます/)
   assert.match(takeUpWords(false), /「自動で進める」がオン/)
   for (const on of [true, false]) assert.doesNotMatch(takeUpWords(on), /決めること/)
+})
+
+test('one job, one row: a set still to press is one 「確かめて送る（N件）」 row in its most pressing item\'s place that opens its record; the rest keep their rows', () => {
+  const set = { key: 'set:run-1', recordId: 'deal-abc123', title: '架空商事 研修導入', count: 3 }
+  const approval = (id: string, over: Record<string, unknown> = {}) => item({ key: `record:${id}`, kind: 'approval', back: undefined, returnKey: undefined, recordId: id, recordType: 'approval', title: '段階の変更', ...over })
+  const read = nextDecideState(DECIDE_NONE, ok(answer([
+    approval('approval-aaa111', { set }), item({}), approval('approval-bbb222', { set }), approval('approval-ccc333', { title: '割引の OK' }),
+  ])), NOW)
+  const drawn = withSetRows(read) as Extract<DecideState, { status: 'ready' }>
+  assert.deepEqual(drawn.answer.items.map(i => i.key), ['set:run-1', 'record:task-aaa111', 'record:approval-ccc333'])
+  const row = drawn.answer.items[0]
+  assert.equal(row.title, '架空商事 研修導入')
+  assert.equal(decideLine(row), '確かめて送る（3件）')
+  assert.deepEqual(decideOpenOf(row), { record: 'deal-abc123' })
+  assert.equal(drawn.answer.total, 3)
+  // お知らせ still leaves out every item of it (they are on 決めること, in one row).
+  assert.deepEqual([...decideRecordIds(read)!].sort(), ['approval-aaa111', 'approval-bbb222', 'approval-ccc333', 'task-aaa111'])
+  // A malformed ref is no set: the item keeps its own row.
+  const bad = withSetRows(nextDecideState(DECIDE_NONE, ok(answer([approval('approval-aaa111', { set: { ...set, key: 'run-1' } })])), NOW)) as typeof drawn
+  assert.deepEqual(bad.answer.items.map(i => i.key), ['record:approval-aaa111'])
+})
+
+test('a set\'s own row (a mail draft only, on its 案件) leaves the 案件\'s notices in お知らせ: it shows the set, not the 案件', () => {
+  const mailOnly = item({ key: 'record:deal-mail01', recordId: 'deal-mail01', recordType: 'deal', title: '架空工業 研修導入',
+    set: { key: 'set:run-9', recordId: 'deal-mail01', title: '架空工業 研修導入', count: 1 } })
+  const ready = nextDecideState(DECIDE_NONE, ok(answer([mailOnly, item({})])), NOW)
+  assert.deepEqual([...decideRecordIds(ready)!], ['task-aaa111'])
+  const drawn = withSetRows(ready) as Extract<DecideState, { status: 'ready' }>
+  assert.equal(decideLine(drawn.answer.items[0]), '確かめて送る（1件）')
 })

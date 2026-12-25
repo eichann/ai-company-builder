@@ -253,7 +253,9 @@ export function readMailDraft(data: unknown): OutboundMailView | undefined {
     meetingId: nul(d.meetingId, 80), bundleId: nul(d.bundleId, 80), sentAt: nul(d.sentAt, 40), providerMessageId: nul(d.providerMessageId, 100),
     // Absent or malformed: not the member's own (never told to the AI as theirs).
     ...(typeof d.byMe === 'boolean' ? { byMe: d.byMe } : {}),
-    lastChangedBy: d.lastChangedBy === 'ai' ? 'ai' : 'human', updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt.slice(0, 40) : '',
+    lastChangedBy: d.lastChangedBy === 'ai' ? 'ai' : 'human',
+    ...(d.wordsBy === 'ai' || d.wordsBy === 'human' ? { wordsBy: d.wordsBy } : {}),
+    updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt.slice(0, 40) : '',
     ...readAwaitReply(d.awaitReply),
     attachments: readAttachments(d.attachments),
     ...readSchedule(d.schedule),
@@ -345,6 +347,9 @@ export function aiMailSummary(draft: OutboundMailView, shown = false): Record<st
     to: draft.to.map(r => ({ ref: r.ref, email: r.email, name: r.name, source: r.source })),
     cc: draft.cc.map(r => ({ ref: r.ref, email: r.email, name: r.name, source: r.source })),
     subject: draft.subject, body: draft.body,
+    // Who wrote the words as they are (a version that only attached files is not theirs): a step decides by it whether
+    // the words are its own to rewrite. An older server: the latest version's author.
+    lastChangedBy: draft.wordsBy ?? draft.lastChangedBy,
     // Names and sizes only (never a path): the member opens each file on the card.
     // A file retention removed says so (the member attaches it again to send it).
     attachments: (draft.attachments ?? []).map(a => ({ name: a.name, size: a.size, ...(a.bytesDeleted ? { removed: a.bytesDeletedText ?? MAIL_WORDS.attachmentGone } : {}),
@@ -375,6 +380,10 @@ export const DOCUMENT_STUCK_IN_SET_TEXT = '付いている資料のもとが変�
 export const UNFILLED_LEFT = 'UNFILLED_LEFT'
 export const documentUnfilledText = (name: string) => `付いている資料「${name}」に「要確認」の印が残っています。資料を直してから送ってください。何も送っていません。`
 
+/** The bytes read are not the file the draft lists: nothing of them is shown or opened. */
+export const ATTACHMENT_NOT_THE_SAME = 'ATTACHMENT_NOT_THE_SAME'
+/** Each page of the very file that will be sent, as a picture; `pages: null`: they cannot be shown here. */
+export type MailAttachmentPagesResult = { success: true; pages: Array<{ src: string; width: number; height: number; unsure?: true }> | null } | Extract<MailAttachmentOpenResult, { success: false }>
 export type MailAttachmentOpenResult = { success: true } | { success: false; offline: boolean; error: string; code?: string }
 
 /** The answer of the card's own actions (IPC `outboundMail:*`), sent with the person's session. */

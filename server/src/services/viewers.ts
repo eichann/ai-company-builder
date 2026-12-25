@@ -23,7 +23,7 @@
  * an item are computed once per set of folders above it (items in the same
  * place share one answer), so a list of 200 rows costs a few evaluations.
  */
-import { findPrivateScope, FULL_ACCESS_ROLES, isSameOrAncestorPath, normalizeScopePath, scopesKnownTo, type ScopeWithRules } from '../../shared/core/permissions'
+import { findPrivateScope, FULL_ACCESS_ROLES, isSameOrAncestorPath, normalizeScopePath, openToEveryone, scopesKnownTo, type ScopeWithRules } from '../../shared/core/permissions'
 import { pathKey } from '../../shared/core/paths'
 import { VIEWERS_LIMITS, viewersLabel, type ViewersLabel } from '../../shared/core/viewers'
 import type { CanOpenAnswer, ViewersAnswer } from '../../shared/types/viewers'
@@ -120,6 +120,7 @@ export function createViewersService(deps: ViewersDeps) {
         viewerId: member.userId,
         readers: readers.filter(r => canRead(r.reader)).map(r => r.userId),
         ownerOnly: false,
+        narrowed: !openToEveryone(scopes, member.companyId, path),
         companyMembers: members.length,
         privateFolder: privateFolder?.path ?? null,
         department: departmentOf(path),
@@ -154,6 +155,7 @@ export function createViewersService(deps: ViewersDeps) {
         out.records[row.id] = viewersLabel({
           viewerId: member.userId, readers: readers.filter(r => r.reader.record(row)).map(r => r.userId), ownerOnly: false,
           companyMembers: members.length, privateFolder: null, department: null, fullAccess, nameOf, ...(named ? { named } : {}),
+          narrowed: row.members !== null || asksRule(row.type) || !row.audience?.subjects.some(s => s.type === 'everyone'),
         })
         continue
       }

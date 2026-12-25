@@ -7,6 +7,7 @@ import { chromium, type Browser, type Page } from '@playwright/test'
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { guideNow } from './guide-now'
 
 const STEP_MS = 30_000
 const MAX_STEPS = 60
@@ -20,10 +21,7 @@ const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;
 /** Each step of one demo once it has settled, then ［次へ］, to the end; a step that does not settle or fails ends the walk. */
 async function walk(page: Page, file: string, out: string, prefix: string): Promise<{ shots: Shot[]; problem?: string }> {
   await page.goto(pathToFileURL(file).href)
-  const at = () => page.evaluate(() => {
-    const [count, title, check] = ['step-count', 'step-title', 'check'].map(id => document.getElementById(id)?.textContent ?? '')
-    return { count, title, check, state: document.getElementById('check')?.dataset.state, ended: check === 'デモはここまでです' }
-  })
+  const at = () => guideNow(page)
   /** The step after `before` once it says ok or ng (or the end); null when it never does. */
   const settled = async (before: string | null) => {
     const until = Date.now() + STEP_MS

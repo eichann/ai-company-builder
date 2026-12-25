@@ -55,7 +55,7 @@ import type { QueuedOutsideWork } from './ai-turn-steps/outside-work'
 import type { WorkSwitch, WorkSwitchesResult } from './work-switches'
 import type { RecordSwitch, RecordSwitchesResult, RecordSwitchValue } from './record-switches'
 import type { CanOpenResult, ViewersQuery, ViewersResult } from './viewers'
-import type { InviteSet, MeetingFindingsPressKind, MeetingFindingsResult, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult, LinkBundleOptions } from './minutes-app'
+import type { InviteSet, MeetingFindingsPressKind, MeetingFindingsResult, MeetingAfterResult, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult, LinkBundleOptions } from './minutes-app'
 import type { MeetingAutoReadMode } from '../../shared/core/minutes'
 import type { JobCandidateInput } from '../../shared/core/job-proposals'
 import type { WorkAct, WorkCreateResult, WorkStartResult, WorkWithdrawResult } from './work-proposals'
@@ -72,7 +72,7 @@ import type { DroppedThing, DropLinkResult } from './link-drop'
 import type { TagSuggestions } from './tag-suggest'
 import type { TaskCardResult } from './task-card'
 import type { AiTurnClaimResult, AiTurnSettleResult, AutoTurnSettings } from './ai-turns'
-import type { MailAttachmentOpenResult, MailAwaitReply, MailDraftEdit, MailReplyInput, OutboundMailResult } from './outbound-mail'
+import type { MailAttachmentOpenResult, MailAttachmentPagesResult, MailAwaitReply, MailDraftEdit, MailReplyInput, OutboundMailResult } from './outbound-mail'
 import type { AppCommandAnswer, AppCommandRequest } from './app-commands'
 import type { CompanyFolderKind } from './company-folder'
 import type { DocViewBounds, DocViewEvent, DocViewOpenResult } from './doc-frame'
@@ -824,6 +824,8 @@ export interface IpcInvokeChannels {
   'minutes:inviteChoices': { args: [companyId: string, recordId: string]; result: MeetingInviteChoicesResult }
   /** 「会議で分かったこと」 of a read meeting: what this member is shown (null: nothing). */
   'minutes:findings': { args: [companyId: string, meetingId: string]; result: MeetingFindingsResult }
+  /** Whether what follows a read meeting has not begun; `start`: begin it (［もう一度］; the server begins it once). */
+  'minutes:after': { args: [companyId: string, meetingId: string, start: boolean]; result: MeetingAfterResult }
   /** Hiding one or all (`finding`: an id or 'all') from the meeting's people, and putting back what the member hid; answers the list after. */
   'minutes:pressFindings': { args: [companyId: string, meetingId: string, press: MeetingFindingsPressKind, version: string, finding: string]; result: MeetingFindingsResult }
   // 「AI の番」 run automatically in the main window (ai-turns.md): main claims and settles, never runs the AI.
@@ -870,6 +872,7 @@ export interface IpcInvokeChannels {
   'outboundMail:send': { args: [companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean, asOfShown?: string[] | null, recipientsShown?: string[] | null]; result: OutboundMailResult }
 
   'outboundMail:openAttachment': { args: [companyId: string, messageId: string, sha256: string]; result: MailAttachmentOpenResult }
+  'outboundMail:attachmentPages': { args: [companyId: string, messageId: string, sha256: string]; result: MailAttachmentPagesResult }
   'outboundMail:removeAttachment': { args: [companyId: string, messageId: string, sha256: string, expectedVersion: number]; result: OutboundMailResult }
   'outboundMail:resolve': { args: [companyId: string, messageId: string, sent: boolean]; result: OutboundMailResult }
   'outboundMail:discard': { args: [companyId: string, messageId: string]; result: OutboundMailResult }
@@ -1198,7 +1201,7 @@ export interface IpcInvokeChannels {
   /** 「手順ができました」's ［会社で使えるようにする］: the person's press on their own draft at that version (features/browser/show). */
   'browserShow:makeCompanySkill': { args: [companyId: string, draftId: string, version: string, conversationId?: string | null]; result: CompanySkillPressResult }
   /** The card drawn again: its request's state (the member's own requests only). */
-  'browserShow:companySkillState': { args: [companyId: string, draftId: string, conversationId?: string | null]; result: CompanySkillState }
+  'browserShow:companySkillState': { args: [companyId: string, draftId: string, version: string, conversationId?: string | null]; result: CompanySkillState }
   /** 「やって見せてください」's presses: the member's recording in this company, from the window showing that consultation. */
   'browserShow:example': { args: [companyId: string, conversationId: string | null, call: ShowExampleCall]; result: BrowserRecordingResult }
   /** The member's records at a business plugin's ai_turn step (C5, plugin-steps.md); main remembers them for the claim. */
@@ -1212,7 +1215,7 @@ export interface IpcInvokeChannels {
   /** 「続きをする」 pressed: the person's consultation of that step, with what the automatic run left. */
   'pluginSteps:continue': { args: [companyId: string, recordId: string, companyRoot?: string]; result: PluginStepContinueResult }
   /** What a step made for a record (its やること's 確かめる点, files, mail draft) for the record's card. */
-  'pluginSteps:deliverables': { args: [companyId: string, recordId: string]; result: StepDeliverablesView | null }
+  'pluginSteps:deliverables': { args: [companyId: string, recordId: string]; result: StepDeliverablesView | 'unread' | null }
   /** 「段落の書き換え案」's ［この段落を書き換える］ / ［元に戻す］: the card's id only (main holds what it stands for). */
   'documents:rewriteParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
   'documents:undoParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
@@ -1256,7 +1259,7 @@ export interface IpcEventChannels {
    */
   'records:changed': [data: { companyId: string }]
   /** The morning's 「今日のあなたの番」 Mac notification was clicked: show the task list. */
-  'notifications:openTasks': [data: { companyId: string }]
+  'notifications:openTasks': [data: { companyId: string; recordId?: string }]
   'setup:progress': [data: DownloadProgress]
   'sparse:progress': [data: DownloadProgress]
   'agent-interaction:request': [request: AgentInteractionRequest]
@@ -1597,6 +1600,7 @@ export interface ElectronAPI {
   requestMeetingReading: Invoke<'minutes:requestReading'>
   skipMeetingReading: Invoke<'minutes:skipReading'>
   getMeetingFindings: Invoke<'minutes:findings'>
+  meetingAfter: Invoke<'minutes:after'>
   pressMeetingFindings: Invoke<'minutes:pressFindings'>
   setMeetingAutoSeries: Invoke<'minutes:autoSeries'>
   getMeetingAutoRead: Invoke<'minutes:autoRead'>
@@ -1638,6 +1642,7 @@ export interface ElectronAPI {
   resolveOutboundMail: Invoke<'outboundMail:resolve'>
   discardOutboundMail: Invoke<'outboundMail:discard'>
   openOutboundMailAttachment: Invoke<'outboundMail:openAttachment'>
+  readOutboundMailAttachmentPages: Invoke<'outboundMail:attachmentPages'>
   removeOutboundMailAttachment: Invoke<'outboundMail:removeAttachment'>
   getReplyRecipients: Invoke<'outboundMail:replyRecipients'>
   createReplyDraft: Invoke<'outboundMail:createReply'>

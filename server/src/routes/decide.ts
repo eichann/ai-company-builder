@@ -5,7 +5,8 @@
  *
  *   GET /me/decide         → DecideListAnswer (the member's own, built now; writes nothing);
  *                            `?include=handed` adds the member's other tasks (頼まれごと); another type's work that
- *                            first came to the member is listed to every app (decide-list.md)
+ *                            first came to the member is listed to every app (decide-list.md); `?sets=rows`: the app
+ *                            draws a set's row, so a set of only a mail draft comes as a row of its own
  *   GET /me/decide/ai-done → AiDoneAnswer (「AI が済ませたもの」: the member's own messages the AI closed; writes nothing)
  */
 import { Hono } from 'hono'
@@ -14,12 +15,20 @@ import { companyMember } from './guards'
 import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
 
 export const decideRoute = new Hono()
-const { decideList } = services
+const { decideList, preparedPress } = services
 
-decideRoute.get('/me/decide', companyMember, (c) => {
+decideRoute.get('/me/decide', companyMember, async (c) => {
   c.header('Cache-Control', 'no-store')
+  // Read before the sets: a run closing in between then has its set, whose items are never held back. A failed read hides nothing.
+  const preparing = await preparedPress.preparing(c.var.member).catch(() => new Set<string>())
+  // The member's own sets still to press, so one set is one row (「確かめて送る（N件）」); a failed read leaves the rows as they were.
+  const sets = await preparedPress.pendingSets(c.var.member).catch(() => [])
+  for (const id of sets.flatMap(s => s.itemIds)) preparing.delete(id)
   return c.json({ success: true, data: decideList.list(c.var.member, {
+    sets, preparing,
     handed: c.req.query('include') === 'handed',
+    // A set's own row only for an app that draws it (`DECIDE_SET_ROWS_QUERY`).
+    setRows: c.req.query('sets') === 'rows',
     // A Skill asked to be shared only for an app that shows its card (approvals.md "Skills asked to be shared").
     skillShare: approvalKindsOf(c.req.header(APPROVAL_KINDS_HEADER)).skillShare,
   }) }, 200)

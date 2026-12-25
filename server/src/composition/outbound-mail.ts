@@ -46,8 +46,16 @@ export interface OutboundMailWiringDeps {
   scheduleOnCalendar: OutboundMailDeps['scheduleOnCalendar']
   /** How a plugin of the company makes a record's document (a mail's PDF of a quote). */
   documents: OutboundMailDeps['documents']
+  /** 「直す」: what a set being corrected holds is not sent (prepared-press.ts). */
+  corrections: OutboundMailDeps['corrections']
+  /** Files linked to a mail's case and kept outside, read with the member's own permission. */
+  linked: Omit<NonNullable<OutboundMailDeps['linked']>, 'memberOf'>
   /** The one rule of concerned records (approval-access.ts): who reads an earlier send (outbound-mail.md "Who reads a sent mail"). */
   concerned: OutboundMailDeps['concerned']
+  /** Whether a run's step sends one mail (its `sends:` as the plugin is installed now). */
+  oneMailOfRun: OutboundMailDeps['oneMailOfRun']
+  /** Whether a job of the member waits for them to finish their meeting's review themselves (the jobs' own answer). */
+  reviewDoneAwaited: OutboundMailDeps['reviewDoneAwaited']
 }
 
 export function wireOutboundMail(deps: OutboundMailWiringDeps) {
@@ -95,6 +103,7 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
     // A reply into its 連絡's thread (outbound-mail.md "Replies"): the thread read through メールを読む; Slack's チャットに返す.
     mailReader: coreConnectors.roleProviders.mailReader,
     mailReadNow: deps.mailReadNow,
+    reviewDoneAwaited: deps.reviewDoneAwaited,
     chat: coreConnectors.roleProviders.chatSender,
     companyIds: () => repos.companies.allIds(),
     // 「返事を待つ」's default day counts the company's business days (task settings).
@@ -103,6 +112,9 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
     inboxOn: deps.inboxOn,
     scheduleOnCalendar: deps.scheduleOnCalendar,
     documents: deps.documents,
+    corrections: deps.corrections,
+    oneMailOfRun: deps.oneMailOfRun,
+    linked: { ...deps.linked, memberOf: deps.memberOf },
   })
 
   return { outboundMail }

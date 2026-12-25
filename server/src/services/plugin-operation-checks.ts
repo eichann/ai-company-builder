@@ -442,10 +442,11 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
   /**
    * Who writes, for the field policies (design 「確かめて1回押す」 §6): an AI with nobody there — its token bound to a run
    * (`runId`), or a consultation whose conversation is a live run's (the same server-side judgement as the step gate's,
-   * `callStepRefusal`). A person, and the AI of a person's consultation, are there.
+   * `callStepRefusal`). A person, and the AI of a person's consultation, are there. `ai`: the actor the route made from the
+   * token, never the body — a person's approval is what writes an `ai_prior` field an AI asked for.
    */
   function writeWhen(member: Member, actor: Pick<OperationActor, 'kind' | 'runId' | 'conversationId'>): WriteWhen {
-    return { unattended: actor.kind === 'ai' && (!!actor.runId || inRun(member, actor.conversationId)) }
+    return { ai: actor.kind === 'ai', unattended: actor.kind === 'ai' && (!!actor.runId || inRun(member, actor.conversationId)) }
   }
 
   return { writeWhen, readable, basisOf, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, createWhoHolds, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }

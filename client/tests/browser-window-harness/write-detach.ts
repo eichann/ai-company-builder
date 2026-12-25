@@ -16,6 +16,8 @@ import type { BrowserLinesAnswer } from '../../electron/features/browser/lines-a
 
 const dir = process.env.BROWSER_TEST_DIR!
 const port = Number(process.env.BROWSER_TEST_PORT)
+// Never the app in front on the Mac it runs on.
+if (process.platform === 'darwin') app.setActivationPolicy('prohibited')
 app.commandLine.appendSwitch('host-rules', `MAP op.test 127.0.0.1:${port}`)
 app.setPath('userData', path.join(dir, 'userData'))
 // Only this harness trusts its own certificate, for the test host only (production code never sets a certificate check).
@@ -70,7 +72,7 @@ const shell = createBrowserWindowShell({ show: false, log: { warn: () => {} } })
 
 async function one(i: number, when: When, how: How, kind: Kind) {
   const name = `w${i}`
-  const win = shell.open({ partition: browserPartition(`user-${i}`, 'company-1', 'op.test'), site, onClosed: () => {} })
+  const win = shell.open({ partition: browserPartition(`user-${i}`, 'company-1', 'op.test'), site, openedBy: 'ai', onClosed: () => {} })
   const page = win.webContents
   await new Promise<void>(resolve => { if (!page.isLoading() && page.getURL()) resolve(); else page.once('did-stop-loading', () => resolve()) })
   await page.loadURL('https://op.test/w')
@@ -127,7 +129,7 @@ async function one(i: number, when: When, how: How, kind: Kind) {
 
 /** The same window and page, nothing cut: the page still gets the site's answer through the held write (its flow goes on). */
 async function uncut(i: number) {
-  const win = shell.open({ partition: browserPartition(`user-${i}`, 'company-1', 'op.test'), site, onClosed: () => {} })
+  const win = shell.open({ partition: browserPartition(`user-${i}`, 'company-1', 'op.test'), site, openedBy: 'ai', onClosed: () => {} })
   const page = win.webContents
   await new Promise<void>(resolve => { if (!page.isLoading() && page.getURL()) resolve(); else page.once('did-stop-loading', () => resolve()) })
   await page.loadURL('https://op.test/w')
