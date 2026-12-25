@@ -15,8 +15,12 @@ test('one press: ［申請する］ sends the press of the registration it shows
   await expect(card.locator('[data-press-item][data-not-written="true"]')).toContainText('部長')
   // Not said to be writing while it waits for the person, and when the wait ends is said.
   await expect(page.getByText('書いています…')).toHaveCount(0)
-  // Where it goes, whole, in words a member reads.
-  await expect(card).toContainText('送り先：shop.example.test（/api/orders/register）・すること：送る（作る・保存する）')
+  // Where it goes and what is done there, in words a member reads; the whole address is one press away.
+  await expect(card.getByText('送り先：shop.example.test・すること：送る（作る・保存する）')).toBeVisible()
+  const address = card.getByText('shop.example.test/api/orders/register')
+  await expect(address).toBeHidden()
+  await card.getByText('くわしい送り先（アドレス）').click()
+  await expect(address).toBeVisible()
   await expect(card).not.toContainText('POST')
   await expect(card).toContainText('11:17 を過ぎると送らずに終わります。')
   await expect(card).toContainText('取り消せません')
@@ -55,8 +59,11 @@ test('only the values the member did not write are marked, and how many is said 
   await expect(card.locator('[data-not-written="true"]')).toContainText('level')
   await expect(card.locator('[data-press-look]')).toContainText('1 件')
   await expect(card).toContainText('見積書_みほん食品.pdf')
-  // Nothing of what is sent is folded.
-  await expect(card.locator('details')).toHaveCount(0)
+  // An empty field is shown, not coloured: it holds nothing to compare.
+  await expect(card.locator('[data-press-item]', { hasText: '（空）' })).not.toHaveAttribute('data-not-written', 'true')
+  // Nothing of what is sent is folded; the AI's words about the work are, below it.
+  await expect(card.locator('dl details, details dl')).toHaveCount(0)
+  await expect(card.getByText('秋のクーポンを複製して、冬のクーポンを作ります')).toBeHidden()
 })
 
 test('many values: jumping past them to the button sends nothing and goes to the first one not seen; read through, one press sends', async ({ page }) => {

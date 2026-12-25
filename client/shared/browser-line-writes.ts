@@ -243,8 +243,11 @@ export const BROWSER_WRITE_CARD_WORDS = {
   /** A preview value the operator gave as one of the member's own values (by its number): which one, never the number. */
   ownValueRef: (label: string) => `あなたが渡した値「${label}」`,
   ownValueLength: (chars: number) => `${chars.toLocaleString('ja-JP')} 字・押すと全文`,
-  /** Where a waiting write goes: the site, then main's line (the address and what is done there). */
-  sendsTo: (site: string, line: string) => `送り先：${site}${line}`,
+  /** Where a waiting write goes: the site and what is done there; the whole address is one press away. */
+  sendsTo: (site: string, does: string) => `送り先：${site}・すること：${does}`,
+  address: 'くわしい送り先（アドレス）',
+  planAddresses: 'くわしい書き込み先（アドレス）',
+  aiWords: 'AI の説明',
   /** The card a person sends from: which rows to look at first (compared by machine with what they wrote; writtenValues.ts). */
   pressNotWritten: (n: number) => `色の付いた ${n} 件は、あなたがこの相談に書いていない値です。先に確かめてください。`,
   pressNotWrittenRow: '相談に書いていない値',
@@ -325,6 +328,8 @@ export interface BrowserWriteView {
   phase: BrowserWriteCardPhase
   values: BrowserWriteCardValue[]
   sentences: string[]
+  /** Where it writes and reads, address by address (folded on the card). Absent: none. */
+  addresses?: string[]
   /** What main read from the site (the generic card), once read. */
   card: BrowserCard | null
   readAt: string | null
@@ -352,19 +357,21 @@ export interface BrowserWriteView {
    * A write outside the run's promise waiting for the person's ［書いてよい］／［書かない］ (agent-browser.md "The run's promise"):
    * its line and what is outside the promise, in plain words (the person's card only); absent: none waiting.
    */
-  ask?: { line: string; items: string[] }
+  ask?: { does: string; address: string; items: string[] }
   /**
    * A write the person sends from ACB (`confirm: person`) waiting for their ［申請する］ (or the target's own words, `verb`):
    * its registration's number (what the press names: a card replaced meanwhile is never pressed), the write's line and each
    * row as sent, the AI-entered ones marked (the person's card only; never the one-time value). Absent: none waiting.
    */
-  press?: { seq: number; line: string; verb: string; items: Array<{ label: string; value: string; byAi: boolean }> }
+  press?: { seq: number; does: string; address: string; verb: string; items: Array<{ label: string; value: string; byAi: boolean }> }
 }
 
 export type BrowserWriteGetResult = { ok: true; view: BrowserWriteView } | { ok: false; message: string }
 
 const isStrMax = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max
-const strList = (v: unknown, n = 20): v is string[] => Array.isArray(v) && v.length <= n && v.every(x => isStrMax(x, 1000))
+const strList = (v: unknown, n = 20, chars = 1000): v is string[] => Array.isArray(v) && v.length <= n && v.every(x => isStrMax(x, chars))
+/** The plan's sentences and addresses: room for all a declaration may hold (16 writes, 8 fixed and 8 bound fields each), so a full one never drops the card. */
+const planList = (v: unknown): v is string[] => strList(v, 40, 4000)
 const PHASES: readonly BrowserWriteCardPhase[] = ['confirming', 'preparing', 'ready', 'running', 'finished', 'failed']
 const OUTCOMES = ['succeeded', 'stopped', 'failed', 'partial', 'unknown']
 
@@ -373,7 +380,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   if (!v || typeof v !== 'object') return null
   const x = v as Record<string, unknown>
   if (!isStrMax(x.title, 200) || !isStrMax(x.siteLabel, 200) || !PHASES.includes(x.phase as BrowserWriteCardPhase)) return null
-  if (!Array.isArray(x.values) || x.values.length > 20 || !strList(x.sentences)) return null
+  if (!Array.isArray(x.values) || x.values.length > 20 || !planList(x.sentences) || (x.addresses !== undefined && !planList(x.addresses))) return null
   const values: BrowserWriteCardValue[] = []
   for (const raw of x.values) {
     const e = raw as Record<string, unknown>
@@ -407,7 +414,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   const a = x.ask as Record<string, unknown> | undefined
   // Each item may hold a value as long as the held body allows (a text area's long text): never cut, never dropped for its length.
   const askItems = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 50 && v.every(i => isStrMax(i, 1024 * 1024))
-  const ask = a && typeof a === 'object' && Object.keys(a).length === 2 && isStrMax(a.line, 300) && askItems(a.items) ? { line: a.line, items: [...a.items] } : null
+  const ask = a && typeof a === 'object' && Object.keys(a).length === 3 && isStrMax(a.does, 40) && isStrMax(a.address, 300) && askItems(a.items) ? { does: a.does, address: a.address, items: [...a.items] } : null
   // The member's own values only in their exact shape (else left off; the card still shows).
   const mine = readMine(x.mine)
   // One carried from a site is never shown without where it came from: such a view out of shape is no card to press.
@@ -417,7 +424,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   const press = readPress(x.press)
   const fixDraft = readFixDraft(x.fixDraft)
   return {
-    title: x.title, siteLabel: x.siteLabel, ...(isStrMax(x.siteHost, 253) ? { siteHost: x.siteHost } : {}), phase: x.phase as BrowserWriteCardPhase, values, sentences: [...x.sentences], card,
+    title: x.title, siteLabel: x.siteLabel, ...(isStrMax(x.siteHost, 253) ? { siteHost: x.siteHost } : {}), phase: x.phase as BrowserWriteCardPhase, values, sentences: [...x.sentences], ...(planList(x.addresses) && x.addresses.length > 0 ? { addresses: [...x.addresses] } : {}), card,
     readAt: x.readAt as string | null, contentHash: x.contentHash as string | null, message: x.message as string | null, result,
     ...(x.cancellable === true ? { cancellable: true } : {}), ...(trail ? { trail } : {}), ...(next ? { next } : {}), ...(screen ? { screen } : {}),
     ...(ask ? { ask } : {}), ...(press ? { press } : {}), ...(fixDraft ? { fixDraft } : {}), ...(mine ? { mine } : {}),
@@ -442,7 +449,7 @@ function readMine(v: unknown): NonNullable<BrowserWriteView['mine']> | null {
 function readPress(v: unknown): NonNullable<BrowserWriteView['press']> | null {
   if (!v || typeof v !== 'object') return null
   const p = v as Record<string, unknown>
-  if (!Number.isSafeInteger(p.seq) || (p.seq as number) < 1 || !isStrMax(p.line, 400) || !isStrMax(p.verb, 40) || p.verb === '') return null
+  if (!Number.isSafeInteger(p.seq) || (p.seq as number) < 1 || !isStrMax(p.does, 40) || !isStrMax(p.address, 400) || !isStrMax(p.verb, 40) || p.verb === '') return null
   // As many rows as main can make (the target's open address parts plus the checked fields; none for a write whose every
   // part is fixed), each value as long as the held body allows: the card shows the write whole, never cut.
   if (!Array.isArray(p.items) || p.items.length > BROWSER_PROMISE_LIMITS.checkFields + 16) return null
@@ -452,5 +459,5 @@ function readPress(v: unknown): NonNullable<BrowserWriteView['press']> | null {
     if (!i || typeof i !== 'object' || !isStrMax(i.label, 200) || !isStrMax(i.value, 1024 * 1024) || typeof i.byAi !== 'boolean') return null
     items.push({ label: i.label, value: i.value, byAi: i.byAi })
   }
-  return { seq: p.seq as number, line: p.line, verb: p.verb, items }
+  return { seq: p.seq as number, does: p.does, address: p.address, verb: p.verb, items }
 }

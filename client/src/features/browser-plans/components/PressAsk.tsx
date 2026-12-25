@@ -15,6 +15,24 @@ export function SettledButton({ onPress, disabled, size, children }: { onPress: 
   </>
 }
 
+/** What only a closer look needs, one press away: closed until it is asked for. */
+export function Folded({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <details className="mt-2 text-small text-text-muted">
+      <summary className="cursor-pointer hover:text-text">{label}</summary>
+      <div className="mt-1 whitespace-pre-wrap break-words">{children}</div>
+    </details>
+  )
+}
+
+/** Where a waiting write goes: the site and what is done there in sight, its whole address folded. */
+export function SendsTo({ site, does, address }: { site: string; does: string; address: string }) {
+  return <>
+    <p className="mt-1 break-words text-body text-text">{W.sendsTo(site, does)}</p>
+    <Folded label={W.address}>{`${site}${address}`}</Folded>
+  </>
+}
+
 /** A piece counts as seen when all of it was on screen at once (a hair less: the browser rounds). */
 const WHOLE = 0.95
 
@@ -22,8 +40,8 @@ const WHOLE = 0.95
 const pieces = (value: string): string[] => value.match(/[^\n]{1,60}\n?|\n/gu) ?? [value]
 
 /**
- * A write the person sends from ACB (confirm: person): what will be sent, row by row as the page holds it, whole — nothing
- * here folds — and the button under the last row. Nothing is sent until they press. The card is the confirmation (owner
+ * A write the person sends from ACB (confirm: person): the site and what is done there, then what will be sent, row by row
+ * as the page holds it, whole — no row folds; the address and the AI's words about the work do — and the button under the last row. Nothing is sent until they press. The card is the confirmation (owner
  * 12-23 §8-3: one press): the press names the registration it shows (a card replaced meanwhile is never pressed), and main
  * sends only the write whose fingerprint is the one pressed.
  *
@@ -69,14 +87,14 @@ export function PressAsk({ press, site, what, written, until, busy, blockRef, on
     },
     onEarly: () => setEarly(W.pressTooEarly),
   })
-  const marked = press.items.map(item => item.byAi && !(written && writtenByMember(item.value, written)))
+  // An empty field says nothing to compare: shown, never coloured.
+  const marked = press.items.map(item => item.byAi && item.value !== WW.pressEmpty && !(written && writtenByMember(item.value, written)))
   const count = marked.filter(Boolean).length
   return (
     <div ref={blockRef} data-press-card className="mt-2">
       <Callout tone="warning">
         <p className="text-body font-strong text-text">{WW.pressHeadline(press.verb)}</p>
-        {what && <p className="mt-1 whitespace-pre-wrap break-words text-body text-text">{what}</p>}
-        <p className="mt-1 break-words text-small text-text-muted">{W.sendsTo(site, press.line)}</p>
+        <SendsTo site={site} does={press.does} address={press.address} />
         {count > 0 && <p data-press-look className="mt-2 text-small font-strong text-warning-text">{written ? W.pressNotWritten(count) : W.pressNotGiven(count)}</p>}
         <dl ref={rows} className="mt-2 text-body">
           {press.items.map((item, i) => (
@@ -89,6 +107,7 @@ export function PressAsk({ press, site, what, written, until, busy, blockRef, on
             </div>
           ))}
         </dl>
+        {what && <Folded label={W.aiWords}>{what}</Folded>}
       </Callout>
       <div className="mt-2 flex flex-wrap gap-2">
         <Button {...button} variant="danger" size="sm" disabled={busy}>{press.verb}</Button>

@@ -242,3 +242,12 @@ test('a login stop of a run that wrote nothing: ［開いてログインする�
   expect(await calls(page)).toEqual([`decideBrowserStop ${id} login`, 'openBrowserSite shop.example.test', `decideBrowserStop ${id} returned`])
   expectNoPageErrors(state)
 })
+
+test('the plan before ［任せる］: what the write carries is in sight, its address one press away', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', { frame: '1' })
+  await expect(page.getByText('書く先の決まった項目：status=公開')).toBeVisible()
+  const address = page.getByText('書く先：/coupons に送る')
+  await expect(address).toBeHidden()
+  await page.getByText('くわしい書き込み先（アドレス）').click()
+  await expect(address).toBeVisible()
+})

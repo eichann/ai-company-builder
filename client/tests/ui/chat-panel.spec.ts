@@ -565,7 +565,7 @@ test.describe('a site card that waits for the press, in a long conversation', ()
       w.__waits = true
       w.electronAPI.getBrowserWriteCard = async () => ({ ok: true, view: {
         title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shop.example.test', phase: 'running', values: [], sentences: ['見積書の申請を1件出します'], card: null, readAt: null, contentHash: null, message: null, result: null,
-        ...(w.__waits ? { press: { seq: 1, line: '（/requests）・すること：送る（作る・保存する）', verb: '申請する', items: [{ label: '件名', value: '社内報の印刷 500部', byAi: true }, { label: '取引先', value: '株式会社みほん食品', byAi: true }] } } : {}),
+        ...(w.__waits ? { press: { seq: 1, does: '送る（作る・保存する）', address: '/requests', verb: '申請する', items: [{ label: '件名', value: '社内報の印刷 500部', byAi: true }, { label: '取引先', value: '株式会社みほん食品', byAi: true }] } } : {}),
       } })
     })
     await expect(page.getByText(/^質問120: /).locator('visible=true')).toBeVisible({ timeout: 15_000 })
