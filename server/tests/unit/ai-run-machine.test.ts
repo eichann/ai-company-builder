@@ -106,6 +106,28 @@ describe('失敗は、その種類の行き先へ', () => {
   })
 })
 
+describe('待つために終わる回と、待っていた物が来た時', () => {
+  const wait = (run: AiRunRow, at = T0 + MIN, more: { generation?: number; unsettled?: boolean } = {}) =>
+    nextRun(run, { kind: 'wait', generation: 1, nowMs: at, at: iso(at), unsettled: false, code: 'WAITING_ANSWER', ...more })
+  const waiting = () => moved(claimed(), { kind: 'wait', generation: 1, nowMs: T0 + MIN, at: iso(T0 + MIN), unsettled: false, code: 'WAITING_ANSWER' })
+  const came = (run: AiRunRow, more: { generation?: number; code?: string } = {}) => nextRun(run, { kind: 'waited', generation: 1, at: iso(T0 + 2 * MIN), code: 'WAITING_ANSWER', ...more })
+
+  it('待てるのは、持っている今の世代だけ。結果の分からない外の操作が残っていれば待てない', () => {
+    expect(waiting()).toMatchObject({ state: 'waiting_person', deviceId: null, claimExpiresAt: null, failureCode: 'WAITING_ANSWER' })
+    expect(wait(claimed(), T0 + 5 * MIN)).toEqual({ ok: false, refused: 'superseded' })
+    expect(wait(claimed(), T0 + MIN, { generation: 2 })).toEqual({ ok: false, refused: 'superseded' })
+    expect(wait(claimed(), T0 + MIN, { unsettled: true })).toEqual({ ok: false, refused: 'needs_reconcile' })
+  })
+
+  it('続けられるのは、その待ちのまま止まっている時だけ（ほかの理由の停止・別の世代・もう動いた実行は、そのまま）', () => {
+    expect(came(waiting())).toMatchObject({ ok: true, move: { after: { state: 'open', generation: 1, failureCode: null } } })
+    const stopped = moved(claimed(), { kind: 'finish', generation: 1, nowMs: T0 + MIN, at: iso(T0 + MIN), failure: { class: 'bad-input', code: 'NO_FILE' }, unsettled: false })
+    for (const [run, more] of [[stopped, {}], [waiting(), { generation: 2 }], [waiting(), { code: 'ANOTHER' }], [claimed(), {}], [moved(waiting(), { kind: 'asked_again', at: iso(T0 + 2 * MIN) }), {}]] as const) {
+      expect(came(run, more)).toEqual({ ok: false, refused: 'unchanged' })
+    }
+  })
+})
+
 describe('引き受けは、だれも持っていない実行だけ', () => {
   const done = () => moved(claimed(), { kind: 'finish', generation: 1, nowMs: T0 + MIN, at: iso(T0 + MIN), failure: null, unsettled: false })
   const claim = (run: AiRunRow, deviceId: string, nowMs: number, unsettled = false) =>
@@ -246,6 +268,8 @@ describe('どの状態にどのできごとが来ても、表にない行は作�
     { kind: 'give_back', nowMs, at: iso(nowMs), unsettled: true },
     { kind: 'hand_over', generation: 1, nowMs, at: iso(nowMs), unsettled: false },
     { kind: 'hand_over', generation: 1, nowMs, at: iso(nowMs), unsettled: true },
+    { kind: 'wait', generation: 1, nowMs, at: iso(nowMs), unsettled: false, code: 'WAITING_ANSWER' },
+    { kind: 'waited', generation: 1, at: iso(nowMs), code: 'WAITING_ANSWER' },
     { kind: 'asked_again', at: iso(nowMs) },
     { kind: 'reconciled', at: iso(nowMs), unsettled: false, mayGoOn: true },
     { kind: 'reconciled', at: iso(nowMs), unsettled: false, mayGoOn: false },
@@ -299,8 +323,9 @@ describe('実行の状態を書く道は、遷移の関数を通るものだけ'
       const text = fs.readFileSync(f, 'utf8')
       return /from '[^']*\/ai-run-machine'/.test(text) && /\b(?:startRun|nextRun)\s*[<(]/.test(text)
     }).map(rel).sort()
+    // run-waits.ts: a turn that ends to wait for an answer, and what it waited for being there (`wait`, `waited`).
     // job-runs.ts: a cloud run's quota wait closes it (`closed`, クラウド実行 Level 1 PR 4).
-    expect(writes).toEqual(['services/ai-runs.ts', 'services/job-occurrences.ts', 'services/job-retry.ts', 'services/job-runs.ts'])
+    expect(writes).toEqual(['services/ai-runs.ts', 'services/job-occurrences.ts', 'services/job-retry.ts', 'services/job-runs.ts', 'services/run-waits.ts'])
     const machine = fs.readFileSync(path.resolve(SRC, '../../shared/core/ai-run-machine.ts'), 'utf8')
     expect(machine).not.toMatch(/export\s+(?:let|const|function)\s+makeMove/)
     expect(machine).not.toMatch(/static\s+(?!\{)\w+\s*[<(]/)

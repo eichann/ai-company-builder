@@ -76,6 +76,8 @@ export function createRecordContentErasure(deps: RecordContentErasureDeps) {
         const approvalsCleared = approvalIds(copies.filter(a => a.meetingId === recordId))
         const toCheck = approvalIds(copies.filter(a => a.meetingId === null && quotes.some(q => isCopy(a.quote, q))))
         const erased = deps.eraser.eraseRecord(companyId, recordId, reason, at)
+        // What an AI that had read it asked a colleague, their answer and what it wrote for itself (run-questions.ts).
+        handle.runQuestions.eraseWordsAbout(recordId)
         let fixedPayloadsCleared = clearApprovals(companyId, [recordId, ...approvalsCleared], at)
         const mail = handle.fixedPayloads.clearBodies('outbound_message', [recordId], at)
         if (mail > 0) handle.outbound.markBodyDeleted(recordId, at)
@@ -104,6 +106,8 @@ export function createRecordContentErasure(deps: RecordContentErasureDeps) {
           .filter(id => !approvalsCleared.includes(id))
         const erased = deps.eraser.eraseContents(companyId, finding.contentIds, reason, at)
         clearApprovals(companyId, approvalsCleared, at)
+        // Its words may be in the questions of any run that read the meeting: which is not known, so all of them.
+        handle.runQuestions.eraseWordsAbout(recordId)
         return { erased, approvalsCleared, toCheck }
       })
     },

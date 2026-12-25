@@ -14,6 +14,7 @@ import { NOT_IN_STEP } from '../services/not-in-step'
 import type { Refusal } from '../services/outcome'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { noteRequestUser } from '../lib/request-log'
+import { logError } from '../lib/error-log'
 import { refusal } from './respond'
 
 const { recordAiTokens, aiRuns, pluginRunGate } = services
@@ -41,7 +42,22 @@ export async function connectorRoleRefusal(c: Context, h: RecordTokenHolder, rol
 }
 
 /** The AI route this request asks, as shared/core/ai-turn-routes.ts lists it, and its path's parameters. */
-const aiRouteOf = (c: Context) => [`${c.req.method} ${c.req.routePath.replace(/^\/api\/records-ai(?=\/)/, '')}`, c.req.param()] as const
+export const aiRouteOf = (c: Context) => [`${c.req.method} ${c.req.routePath.replace(/^\/api\/records-ai(?=\/)/, '')}`, c.req.param()] as const
+
+/**
+ * The answer about to leave is noted as read by the token's run (services/run-waits.ts `noteAnswer`), for every AI route
+ * — the one guard calls it, so a new route is followed too, as one whose answer is not known. It could not be kept →
+ * a 503 to answer instead. A refusal by the guards' own shapes (401 / 403 / 404) shows nothing and never comes here.
+ */
+export async function followRun(c: Context, h: RecordTokenHolder, [route, params]: ReturnType<typeof aiRouteOf>, answer: Response): Promise<Response | null> {
+  try {
+    await aiRuns.waits.noteAnswer(h.member, { runId: h.run?.id ?? null, conversationId: h.conversationId }, { route, recordId: params.recordId }, answer.status, () => answer.clone().json())
+    return null
+  } catch (error) {
+    logError('ai-runs', 'what a run read could not be kept', error)
+    return c.json({ error: 'いまは読めません。少し待ってから、もう一度お試しください', code: 'READ_NOT_KEPT' }, 503)
+  }
+}
 
 /**
  * An act route asked by a run of a business plugin's step (nobody there): only what the step may write

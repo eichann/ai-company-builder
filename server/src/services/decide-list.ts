@@ -30,7 +30,9 @@ import {
   aiDoneOf, AI_DONE_DAYS, AI_DONE_ENTRIES, AI_DONE_MAX, AI_DONE_STATES,
   decisionKindOf, needsOlderRows, DECIDE_MAX, SET_ROW_VERDICT, TURN_ENTRIES_MAX, TURN_FIELDS, UNCLAIMED_STATE, type DecideFacts, type DecideRun, type DecideVerdict, type TurnEntry, type TurnField,
 } from '../../shared/core/decide-list'
+import { isWaiting } from '../../shared/core/ai-run-machine'
 import { AI_RUN_PERSON_STATES } from '../../shared/core/ai-runs'
+import { WAITING_ANSWER_CODE } from '../../shared/core/run-questions'
 import { MESSAGE_TYPE, MINUTES_REVIEW_KIND, PROPOSALS, TASK_KIND_FIELD } from '../../shared/core/core-types'
 import { SKILL_SHARE_OPERATION } from '../../shared/core/approvals'
 import { turnHolder } from '../../shared/core/record-turns'
@@ -152,6 +154,9 @@ export function createDecideListService(deps: DecideListDeps) {
       for (;;) {
         const page = handle.aiRuns.openRecordRunsPage(member.userId, AI_RUN_PERSON_STATES, after, DECIDE_PAGE)
         for (const run of page) {
+          // One that waits for an answer is not stopped: it is said as what it waits for (run-questions.ts).
+          const wait = handle.runWaits.waitingOn(run.subject.id)
+          if (wait?.runId === run.id && isWaiting(run, wait.generation, WAITING_ANSWER_CODE)) continue
           const list = runsByRecord.get(run.subject.id) ?? []
           list.push({ id: run.id, state: run.state, generation: run.generation, updatedAt: run.updatedAt })
           runsByRecord.set(run.subject.id, list)

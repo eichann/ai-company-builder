@@ -38,6 +38,7 @@ import { slackSchema } from './schema/slack'
 import { migrateSheetCopies, sheetCopySchema } from './schema/sheet-copies'
 import { entrustedReminderSchema, migrateEntrustedReminders } from './schema/entrusted-reminders'
 import { migrateOkWaivers, okWaiverSchema } from './schema/ok-waivers'
+import { migrateRunQuestions, runQuestionSchema } from './schema/run-questions'
 import { webhookSchema } from './schema/webhooks'
 import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDrivePutDocFingerprints, migrateDrivePutPrivateSource, migrateDrivePutUpdates, migrateGoogleCompanyFeatures, migrateGoogleRelay } from './schema/connectors'
 // lane A ▲
@@ -146,6 +147,8 @@ const SCHEMA = [
   sheetCopySchema,
   // 「OK を省く」 (services/ok-waivers.ts): new tables only.
   okWaiverSchema,
+  // 「人に聞いて続ける」 (services/run-questions.ts): new tables only.
+  runQuestionSchema,
   // 「任せた催促」 (services/mail/entrusted-reminders.ts): new tables only.
   entrustedReminderSchema,
   // The Slack connection (slack-connector.md).
@@ -327,6 +330,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateSheetCopies(conn)
   // 「OK を省く」: a waiver is only ended, a use stays with its waiver.
   migrateOkWaivers(conn)
+  // 「人に聞いて続ける」: a wait ends once, a question only goes forward.
+  migrateRunQuestions(conn)
   // 「任せた催促」: never rewritten, each round sent at most once.
   migrateEntrustedReminders(conn)
   // lane A ▲

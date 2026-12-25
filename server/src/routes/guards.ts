@@ -41,7 +41,7 @@ import { services } from '../composition'
 import { hasFullAccess, NOT_MEMBER_ERROR, roleLowered, type Member } from '../services/access'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { tagged } from './guard-tags'
-import { holderAgain, recordTokenNow, stepRunRefusal } from './record-ai-auth'
+import { aiRouteOf, followRun, holderAgain, recordTokenNow, stepRunRefusal } from './record-ai-auth'
 
 export { guardKind, ownCredential, publicRoute } from './guard-tags'
 
@@ -100,14 +100,14 @@ function memberGuard(notMember: (c: Context) => Response, role?: { error: string
  * refusal (401 / 403 / 404, the guards' shapes) leaves as it is: it is already a refusal, and the more specific one
  * (a reviewer demoted under the lock gets that endpoint's 404, not the guard's 403).
  */
-async function answerGate(c: Context, refusalNow: () => Promise<Response | null> | Response | null, heldNow?: () => boolean): Promise<void> {
+async function answerGate(c: Context, refusalNow: (answer: Response) => Promise<Response | null> | Response | null, heldNow?: () => boolean): Promise<void> {
   if (OWN_REFUSALS.has(c.res.status)) return
   // Taken off first, an empty answer in its place: Hono copies the installed answer's headers onto any new one, and a
   // refusal built with `c` would otherwise start from the handler's prepared headers (Codex follow-up round 2).
   const answer = c.res
   c.res = undefined
   c.res = new Response(null)
-  const refused = await refusalNow()
+  const refused = await refusalNow(answer)
   c.res = undefined
   if (!refused) { c.res = heldNow && answer.body && isEventStream(answer) ? cutWhenLost(answer, heldNow) : answer; return }
   void answer.body?.cancel().catch(() => {})
@@ -238,6 +238,7 @@ function recordToken(needs: 'read' | 'act') {
   return tagged('record-token', createMiddleware<RecordTokenEnv>(async (c, next) => {
     const holder = recordTokenNow(c, needs)
     if (holder instanceof Response) return holder
+    const asked = aiRouteOf(c)
     // A run of a business plugin's step writes only what its step may.
     const outOfStep = needs === 'act' ? await stepRunRefusal(c, holder) : null
     if (outOfStep) return outOfStep
@@ -267,6 +268,9 @@ function recordToken(needs: 'read' | 'act') {
     // The answer gate for the token, with no await; lost → the token's own refusal (401, a stopped run's 403). A
     // refusal is gated too (it may name what it refused).
     await answerGate(c, () => { const now = tokenNow(); return now instanceof Response ? now : null })
+    // Then what a run's AI is about to be shown is kept (`followRun`): one that cannot be does not leave. It awaits, so
+    // the token is asked again after it.
+    await answerGate(c, async (answer) => { const unkept = await followRun(c, holder, asked, answer); const now = tokenNow(); return now instanceof Response ? now : unkept })
   }))
 }
 

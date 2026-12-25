@@ -32,6 +32,8 @@ import type { FixedPayloadRepository } from './fixed-payloads'
 import type { SheetCopyRepository } from './sheet-copies'
 import type { EntrustedReminderRepository } from './entrusted-reminders'
 import type { OkWaiverRepository } from './ok-waivers'
+import type { RunQuestionRepository } from './run-questions'
+import type { RunWaitRepository } from './run-waits'
 import type { GroupRepository, PermissionHistoryRepository } from './groups'
 import type { HoldingItemRepository, HoldingTicketRepository } from './holding'
 import type { InvitationRepository } from './invitations'
@@ -114,6 +116,9 @@ export interface CompanyData {
   readonly sheetCopies: SheetCopyRepository
   /** 「OK を省く」: waivers given, the writes through them, who declined (ports/ok-waivers.ts). */
   readonly okWaivers: OkWaiverRepository
+  /** A run that waits, and what it read (ports/run-waits.ts); the question it waits for (ports/run-questions.ts). */
+  readonly runWaits: RunWaitRepository
+  readonly runQuestions: RunQuestionRepository
   /** 「任せた催促」: what a member entrusted, and what became of each round (ports/entrusted-reminders.ts). */
   readonly entrustedReminders: EntrustedReminderRepository
   /** Notices per member, their read state and kind switches (ports/notifications.ts). */

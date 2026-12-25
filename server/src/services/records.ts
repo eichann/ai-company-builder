@@ -33,9 +33,9 @@ import { logError, logId } from '../lib/error-log'
 import { ok, refuse, type Outcome } from './outcome'
 import { keepPrimed, linkAllowed, recordReader, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
 import { MAIL_STUB_FIELDS } from '../../shared/core/mail-visibility'
-import { whoAndWhenOnlySummary } from './readable-row'
+import { readableRows, whoAndWhenOnlySummary } from './readable-row'
 import { currentTypes, unusedTypeParts, type CurrentType, type RecordIndexer } from './record-index'
-import { SOURCE_FIELD_NAMES, sourceFieldsView, sourceFieldTypes } from './source-fields'
+import { SOURCE_FIELD_NAMES, SOURCE_RULES, sourceFieldsView, sourceFieldTypes } from './source-fields'
 import type { Role } from '../../shared/core/roles'
 
 export const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効になっていません', code: 'RECORDS_DISABLED' }
@@ -852,6 +852,30 @@ export function createRecordService(deps: RecordServiceDeps) {
       if (step === TASK_WAIT_OVER_STEP && (row.type !== 'task' || !enteredByWaitOver(records.ledger(row.id)))) return 'not-ai-turn'
       if (!aiTakesUp(member, row)) return 'not-ai-turn'
       return 'yes'
+    },
+
+    /**
+     * Whether the member reads all of these records now (a missing or removed one: no). `whole`: with every value in
+     * them too — one copied from another record they do not read (source-fields.ts) is not theirs. Nothing says which.
+     */
+    readsAll(member: Member, recordIds: readonly string[], whole: boolean): boolean {
+      const handle = handleOf(member)
+      if (!handle.records.settings().enabled) return false
+      const wanted = [...new Set(recordIds)]
+      const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
+      const found = handle.records.byIds(wanted)
+      reader.prime(found)
+      const rows = readableRows(reader, member, handle.records, found)
+      if (rows.length !== wanted.length) return false
+      if (!whole) return true
+      const sources = sourceFieldsView(handle.records, reader)
+      const states = new Map(handle.records.states(wanted).map(s => [s.recordId, s]))
+      return rows.every((r) => {
+        let fields: Record<string, unknown>
+        try { fields = JSON.parse(states.get(r.id)?.fields ?? '{}') as Record<string, unknown> } catch { return false }
+        // `internal` values are in nobody's answer: they were not shown to the one who read it either.
+        return Object.entries(fields).every(([name, value]) => SOURCE_RULES[name]?.from === 'internal' || sources.shows(r, name, value))
+      })
     },
 
     /**
