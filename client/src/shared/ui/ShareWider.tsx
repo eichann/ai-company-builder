@@ -20,6 +20,8 @@ interface Props {
   folders: readonly ShareFolder[]
   /** 全社 is offered (the screen leaves it out where the server would refuse it: a やること of a まとまり). */
   company: boolean
+  /** Its type may say who sees it, of those in the department (a plugin's record): the words say so. */
+  byType?: boolean
   /** Its other owner-only records it links (a まとまり's やること, 決めたことの案): offered, never chosen for the member. */
   linked?: number
   busy: boolean
@@ -34,7 +36,7 @@ interface Props {
  * that names where it goes, says it cannot be made 「あなただけ」 again, and offers the linked owner-only records as a
  * choice that starts off. Nothing is shown to anyone until ［この部署に出す］ / ［全社に出す］.
  */
-export function ShareWider({ folders, company, linked = 0, busy, onShare, as = 'badge' }: Props) {
+export function ShareWider({ folders, company, byType = false, linked = 0, busy, onShare, as = 'badge' }: Props) {
   const [open, setOpen] = useState(false)
   const [value, setValue] = useState('')
   const [alsoLinked, setAlsoLinked] = useState(false)
@@ -95,7 +97,7 @@ export function ShareWider({ folders, company, linked = 0, busy, onShare, as = '
               {company && <option value={COMPANY}>全社（会社のみんな）</option>}
             </select>
           </label>
-          <span className="block text-text-muted">{shareWords(target)}</span>
+          <span className="block text-text-muted">{shareWords(target, byType)}</span>
           {linked > 0 && (
             <label className="flex items-start gap-1.5">
               <input type="checkbox" checked={alsoLinked} disabled={disabled} onChange={e => setAlsoLinked(e.target.checked)} className="mt-0.5" />

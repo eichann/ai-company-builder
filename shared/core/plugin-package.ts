@@ -195,7 +195,12 @@ function flowProblems(manifest: PluginManifest, owned: Record<string, TypeDefini
     else if (t.final.includes(p.state)) errors.push(`${where}: 状態「${p.state}」は終わりの状態です`)
   }
   const named = new Set<string>()
+  // What an `opens_on` record's steps make is one person's alone until they press; a file put in a folder is read there at once.
+  const opened = new Set(Object.values(manifest.steps).flatMap(s => (s.opensOn && s.for ? [s.for.type] : [])))
   for (const [name, step] of Object.entries(manifest.steps)) {
+    if (step.for && opened.has(step.for.type) && step.tools?.includes('files_write')) {
+      errors.push(`手順「${name}」: 型「${step.for.type}」の記録は opens_on で自動で作られ、本人が押すまで本人だけのものです。フォルダに置いたファイルは先にほかの人に見えるので、tools に files_write は書けません`)
+    }
     if (step.for) point(`手順「${name}」`, step.for)
     if (step.for && step.opensOn) errors.push(...openingProblems(name, step.for, step.opensOn, owned))
     for (const a of step.actions ?? []) {

@@ -9,6 +9,9 @@
  *   list, at the claim and, for a run already going, at everything but closing its own record;
  * - only for one who may make the record (`create_who`), run by that person's AI only, and read by that person alone — no
  *   owner, admin or department manager — until they press what it brought; then by whom its type says, as any other of it;
+ * - what counts as the press: an approval of theirs (by its run, or by its meeting when asked again in a consultation) or a mail
+ *   of its run sent by them — never a send-back, a withdrawal or a request gone stale (plugin-steps.test.ts); what its runs made
+ *   goes with it, except what names something fewer people read;
  * - which it is is the record's, not the step's: a second step going on from it is as little asked for as the first;
  * - a plugin without the line does as before;
  * - a declaration that would show the meeting to others, or could never run, is refused.
@@ -17,12 +20,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { ensureCoreTypes } from '../../src/services/record-index'
+import { insertRun } from '../helpers/run-move'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { validatePluginPackage } from '../../../shared/core/plugins'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 vi.mock('../../src/lib/auth', () => ({
-  getUserFromRequest: vi.fn().mockResolvedValue({ id: 'oo-member', email: 'oo-member@example.test', name: 'oo-member' }), getUsersByIds: vi.fn().mockReturnValue(new Map()),
+  getUserFromRequest: vi.fn().mockResolvedValue({ id: 'oo-member', email: 'oo-member@example.test', name: 'oo-member' }), getUsersByIds: vi.fn((ids: string[]) => new Map(ids.map(id => [id, { id, email: `${id}@example.test`, name: id }]))),
   auth: { handler: vi.fn(), api: { getSession: vi.fn().mockResolvedValue(null) } },
 }))
 
@@ -242,8 +246,8 @@ describe('a まとまり chosen after the step was opened: only one of the two g
     const step = async () => services.pluginSteps.stepOfRun(CO, handle.aiRuns.byId(run.value.run.id))
     expect(await step()).toMatchObject({ tools: ['records', 'approvals'], creates: ['task'], actions: ['applicant_look.finish', 'task.set_due'] })
     // What it asks is asked by nobody yet (approvals.ts: its person's alone until they press it) — by its token or its conversation; a consultation's is theirs.
-    for (const runId of [run.value.run.id, null]) expect(services.pluginSteps.nobodyAsked(member, ai(member, runId))).toBe('opened')
-    expect(services.pluginSteps.nobodyAsked(member, { kind: 'ai', conversationId: 'conv-oo-talk' })).toBe(false)
+    for (const runId of [run.value.run.id, null]) expect(services.pluginSteps.callOf(member, ai(member, runId))).toEqual({ asked: false, unpressed: true })
+    expect(services.pluginSteps.callOf(member, { kind: 'ai', conversationId: 'conv-oo-talk' })).toEqual({ asked: true, unpressed: false })
     link(id)
     expect(await step()).toMatchObject({ tools: ['records'], creates: [], actions: ['applicant_look.finish'] })
   })
@@ -264,13 +268,13 @@ describe('until its person presses what it brought, the record is theirs alone',
   it('pressed by them: read by whom its type says from then on; by anyone else, or closed by the AI with nothing pressed: as before', async () => {
     const { id, run } = await begun()
     expect(place(id)).toEqual(ALONE)
-    for (const [, m] of OTHERS) services.pluginSteps.pressed(m, run)
+    for (const [, m] of OTHERS) services.pluginSteps.pressed(m, { runId: run })
     expect(place(id)).toEqual(ALONE)
     const { version } = handle.records.states([id])[0]
     expect((await services.recordEngine.act(member, ai(member, run), id, 'finish', { expectedVersion: version })).ok).toBe(true)
     for (const [who, m] of OTHERS) expect(met(m, id), who).toEqual([])
 
-    services.pluginSteps.pressed(member, run)
+    services.pluginSteps.pressed(member, { runId: run })
     expect(place(id)).toEqual({ folder: '現場', personalOwner: null })
     // As one of the type a person made themselves is.
     const made = services.recordEngine.create(member, { kind: 'human', source: null }, { type: 'applicant_look', title: '本人が作った', folder: '現場', fields: { assignee: member.userId } })
@@ -279,35 +283,91 @@ describe('until its person presses what it brought, the record is theirs alone',
     expect(met(admin, id)).toContain('detail')
     // Pressed twice: nothing more is written.
     const entries = handle.records.ledger(id).length
-    services.pluginSteps.pressed(member, run)
+    services.pluginSteps.pressed(member, { runId: run })
     expect(handle.records.ledger(id)).toHaveLength(entries)
   })
 
   it('stopped inside the press: nothing of it stays, the record is theirs alone', async () => {
     const { id, run } = await begun()
     const entries = handle.records.ledger(id).length
-    expect(() => db.transaction(() => { services.pluginSteps.pressed(member, run); expect(place(id).personalOwner).toBeNull(); throw new Error('stopped') })()).toThrow('stopped')
+    expect(() => db.transaction(() => { services.pluginSteps.pressed(member, { runId: run }); expect(place(id).personalOwner).toBeNull(); throw new Error('stopped') })()).toThrow('stopped')
     expect(place(id)).toEqual(ALONE)
     expect(handle.records.ledger(id)).toHaveLength(entries)
   })
 
-  it('what its AI makes on the way is theirs alone too, wherever the AI said; what they ask for in a consultation goes there', async () => {
+  /** A やること made through the AI's own road: in a run (its conversation), or in a consultation. */
+  async function make(runId: string | null, extra: Json = {}, conversationId = runId ? `conv-oo-${member.userId}` : 'conv-oo-talk'): Promise<string> {
     const { app } = await import('../../src/app')
     const post = async (path: string, body: unknown, token?: string) => {
       const res = await app.request(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': `oo-${++n}`, ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) })
       return { status: res.status, body: await res.json() as Json }
     }
-    const make = async (runId: string | null) => {
-      const conversationId = runId ? `conv-oo-${member.userId}` : 'conv-oo-talk'
-      const t = await post(`/api/companies/${CO}/me/record-tokens`, { conversationId, agent: 'claude-code', scope: 'act', ...(runId ? { run: { id: runId, generation: 1 } } : {}) })
-      expect(t.status, JSON.stringify(t.body)).toBe(201)
-      const made = await post('/api/records-ai/item', { type: 'task', title: `応募の返事 ${++n}`, folder: '現場' }, t.body.data.token)
-      expect(made.status, JSON.stringify(made.body)).toBe(201)
-      return made.body.data.record.id as string
-    }
+    const t = await post(`/api/companies/${CO}/me/record-tokens`, { conversationId, agent: 'claude-code', scope: 'act', ...(runId ? { run: { id: runId, generation: 1 } } : {}) })
+    expect(t.status, JSON.stringify(t.body)).toBe(201)
+    const made = await post('/api/records-ai/item', { type: 'task', title: `応募の返事 ${++n}`, folder: '現場', ...extra }, t.body.data.token)
+    expect(made.status, JSON.stringify(made.body)).toBe(201)
+    return made.body.data.record.id as string
+  }
+
+  it('what its AI makes on the way is theirs alone too, wherever the AI said; what they ask for in a consultation goes there', async () => {
     const { run } = await begun()
     expect(place(await make(run))).toEqual(ALONE)
     expect(place(await make(null))).toEqual({ folder: '現場', personalOwner: null })
+  })
+
+  it('「直す」 before the press: what the correcting run makes is theirs alone too, and asked for by them', async () => {
+    const { id, run } = await begun()
+    expect(services.aiRuns.finish(member, run, { generation: 1, outcome: 'done' })).toMatchObject({ ok: true })
+    const fixing = `run-oo-fix-${++n}`
+    insertRun(handle.aiRuns, { ...handle.aiRuns.byId(run), id: fixing, state: 'running', conversationId: 'conv-oo-fix', claimExpiresAt: new Date(Date.now() + 600_000).toISOString(), createdAt: ts(), updatedAt: ts(), closedAt: null, revises: run })
+    expect(services.pluginSteps.callOf(member, ai(member, fixing))).toEqual({ asked: true, unpressed: true })
+    const task = await make(fixing, {}, 'conv-oo-fix')
+    expect(place(task)).toEqual(ALONE)
+    // Pressed on what the correction brought: the record, and what each of its runs made.
+    services.pluginSteps.pressed(member, { runId: fixing })
+    expect([place(id), place(task)]).toEqual([{ folder: '現場', personalOwner: null }, { folder: '現場', personalOwner: null }])
+  })
+
+  it('pressed: what its run made goes with it, not what names something fewer people read, nor what they made elsewhere', async () => {
+    const { meeting: m, id, run } = await begun()
+    const [plain, ofMeeting] = [await make(run), await make(run, { folder: undefined, links: { meeting: [m] } })]
+    const own = services.recordEngine.create(member, { kind: 'human', source: null }, { type: 'task', title: '自分の覚え書き', personal: true }).value.record.id
+    services.pluginSteps.pressed(member, { runId: run })
+    expect([id, plain, ofMeeting, own].map(x => place(x).personalOwner)).toEqual([null, null, member.userId, member.userId])
+  })
+
+  it('asked again in a consultation and pressed: found by its meeting, for its own plugin and its person only', async () => {
+    const { meeting: m, id } = await begun()
+    for (const [who, pluginId] of [[member, 'sample-plain'], [member, 'sample-repairs'], [admin, 'sample-hiring']] as const) services.pluginSteps.pressed(who, { runId: null, pluginId, meetingId: m })
+    services.pluginSteps.pressed(member, { runId: null, pluginId: 'sample-hiring', meetingId: meeting(1) })
+    expect(place(id)).toEqual(ALONE)
+    services.pluginSteps.pressed(member, { runId: null, pluginId: 'sample-hiring', meetingId: m })
+    expect(place(id)).toEqual({ folder: '現場', personalOwner: null })
+  })
+
+  it('only a mail or a reply was prepared: sent by them is the press; not sent, or thrown away, is not', async () => {
+    for (const channel of ['email', 'chat']) {
+      const { id, run } = await begun()
+      const draft = async () => {
+        const offered = await services.outboundMail.recipients(member, { bundleId: bundle() })
+        expect(offered.ok, JSON.stringify(offered)).toBe(true)
+        const to = offered.value.recipients.find((r: Json) => r.email === `${other.userId}@example.test`).ref
+        const made = await services.outboundMail.create(member, ai(member, run), { bundleId: bundle(), toRefs: [to], subject: `ご連絡 ${++n}`, body: '本日はありがとうございました。' })
+        expect(made.ok, JSON.stringify(made)).toBe(true)
+        // The outside did not say whether it went: the person looks and says.
+        db.prepare("UPDATE record_state SET state = 'unknown' WHERE company_id = ? AND record_id = ?").run(CO, made.value.draft.id)
+        if (channel === 'chat') db.prepare("UPDATE record_state SET fields = json_set(fields, '$.channel', 'slack') WHERE company_id = ? AND record_id = ?").run(CO, made.value.draft.id)
+        return made.value.draft.id as string
+      }
+      const first = await draft()
+      services.outboundMail.resolve(member, first, { sent: false })
+      services.outboundMail.discard(member, first)
+      expect(place(id), channel).toEqual(ALONE)
+      const second = await draft()
+      services.outboundMail.resolve(member, second, { sent: true })
+      expect(handle.records.states([second])[0].state).toBe('sent')
+      expect(place(id), channel).toEqual({ folder: '現場', personalOwner: null })
+    }
   })
 
   it('a second step going on from it is as little asked for, and stops with the first when the meeting has its まとまり', async () => {
@@ -317,12 +377,12 @@ describe('until its person presses what it brought, the record is theirs alone',
     expect(turnsOf(member)).toContain(id)
     const second = await claim(id, 'sample-hiring__again')
     expect(second.ok, JSON.stringify(second)).toBe(true)
-    expect(services.pluginSteps.nobodyAsked(member, ai(member, second.value.run.id))).toBe('opened')
+    expect(services.pluginSteps.callOf(member, ai(member, second.value.run.id))).toEqual({ asked: false, unpressed: true })
     link(m)
     expect(turnsOf(member)).not.toContain(id)
     expect(await services.pluginSteps.stepOfRun(CO, handle.aiRuns.byId(second.value.run.id))).toMatchObject({ tools: ['records'], creates: [] })
-    services.pluginSteps.pressed(member, second.value.run.id)
-    expect(services.pluginSteps.nobodyAsked(member, ai(member, second.value.run.id))).toBe('continued')
+    services.pluginSteps.pressed(member, { runId: second.value.run.id })
+    expect(services.pluginSteps.callOf(member, ai(member, second.value.run.id))).toEqual({ asked: false, unpressed: false })
   })
 })
 
@@ -336,6 +396,12 @@ describe('what a declaration may say', () => {
     expect(r.ok && r.value.manifest.steps.look.opensOn).toEqual({ event: 'minutes_read', field: 'meeting' })
     const plain = pkg(manifest('sample-hiring', '応募の面談', T, ''), T, typeFile('応募の下調べ'))
     expect(plain.ok && 'opensOn' in plain.value.manifest.steps.look).toBe(false)
+  })
+
+  it('refused: a step at work on such a record that puts files in a folder, the first or a later one; elsewhere it may', () => {
+    const files = (at: number) => { let k = 0; return M.replace(/tools: \[records, approvals\]/g, x => (k++ === at ? 'tools: [records, approvals, files_write]' : x)) }
+    for (const at of [0, 1]) expect(say(files(at)), String(at)).toMatch(/tools に files_write は書けません/)
+    expect(say(files(0).replace(`    ${OPENS}\n`, ''))).toBe('')
   })
 
   it('refused: a person’s step, another shape, a field that is no meeting, not the first state, nobody’s, or read by more than its people', () => {

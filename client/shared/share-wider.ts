@@ -3,6 +3,7 @@
  * the words of the choice, which of its linked records are the member's own too, and the order the presses go in.
  * Pure: the server decides every share (who may, where, never wider than a まとまり it follows).
  */
+import type { RecordKind } from './record-views'
 import { ONLY_YOU } from './thing-words'
 
 /** A department the member may show a record to: its folder as the company names it, and its name. */
@@ -14,8 +15,22 @@ export interface ShareFolder {
 /** Where it goes: a department's readers, or the whole company (said on purpose). */
 export type ShareTarget = { folder: string; name: string } | { company: true }
 
-/** The words of the choice: where it goes and that it cannot be made 「あなただけ」 again. */
-export function shareWords(target: ShareTarget | null): string {
+/**
+ * Whether the record card offers it, and where to: a まとまり or a 決めたこと also to 全社; a plugin's own record (one that began
+ * by itself and was not pressed for) to a department, where its type says who sees it; anything else shows itself elsewhere.
+ */
+export function widensOnCard(record: { kind: RecordKind; personal?: true }): 'company' | 'department' | null {
+  if (!record.personal) return null
+  if (record.kind === 'bundle' || record.kind === 'decision') return 'company'
+  return record.kind === 'other' ? 'department' : null
+}
+
+/** The words of the choice: where it goes and that it cannot be made 「あなただけ」 again. `byType`: its type may say who, of those there. */
+export function shareWords(target: ShareTarget | null, byType = false): string {
+  if (byType) {
+    const at = target !== null && 'name' in target ? `「${target.name}」` : '選んだ先'
+    return `${at}に出します。そこで、この種類の記録を見られる人に見えるようになります。あとから「${ONLY_YOU}」には戻せません。`
+  }
   const where = target === null ? '出すと、選んだ先の人みんなに見えるようになります。'
     : 'company' in target ? '会社のみんなに見えるようになります。' : `「${target.name}」を見られる人みんなに見えるようになります。`
   return `${where}あとから「${ONLY_YOU}」には戻せません。`

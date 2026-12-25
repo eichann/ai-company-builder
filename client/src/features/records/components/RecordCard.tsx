@@ -21,7 +21,7 @@ const LOSE_SIGHT_CODE = 'WOULD_LOSE_SIGHT'
 import { actOnRecord, shareRecord, undoRecordChange, unlinkRecord } from '../api'
 import { ShareWider } from '../../../shared/ui/ShareWider'
 import { lazyPart } from '../../../shared/ui/lazyPart'
-import { ownOnlyLinked, shareWithLinked, type ShareFolder, type ShareTarget } from '../../../../shared/share-wider'
+import { ownOnlyLinked, shareWithLinked, widensOnCard, type ShareFolder, type ShareTarget } from '../../../../shared/share-wider'
 import { useRecordCard } from '../hooks/useRecordCard'
 import { AiBand, BundleBody, type BundleTileEdit, type BundleWork } from './BundleBody'
 import { BundleActions, type BundleActInput } from './BundleActions'
@@ -315,8 +315,8 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
         return failure
       }} /></Suspense>
     : null
-  // 「部署・全社に出す」 from the 「あなただけ」 badge (records.md "Owner-only records"): a まとまり or a 決めたこと the AI made for
-  // the member alone. Its linked records of the member's alone follow only when chosen (off at first); each is its own share.
+  // 「部署・全社に出す」 from the 「あなただけ」 badge (records.md "Owner-only records"): a まとまり, a 決めたこと or a plugin's record
+  // the AI made for the member alone (`widensOnCard`). Its linked records of the member's alone follow only when chosen (off at first); each is its own share.
   const linkedOwn = ownOnlyLinked(card.links, card.record.id)
   const widen = async (target: ShareTarget, alsoLinked: boolean): Promise<string | null> => {
     if (card.version === undefined) return null
@@ -333,10 +333,11 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
     changed(`${where}に出しました${more}${refused}`, null)
     return null
   }
-  const widenable = !viewOnly && card.record.personal === true && card.version !== undefined && (card.record.kind === 'bundle' || card.record.kind === 'decision')
-  const seenBy = widenable ? <ShareWider folders={shareFolders} company busy={busy} linked={linkedOwn.length} onShare={widen} /> : null
+  const widens = !viewOnly && card.version !== undefined ? widensOnCard(card.record) : null
+  const widenTo = { folders: shareFolders, company: widens === 'company', byType: widens === 'department', busy, linked: linkedOwn.length, onShare: widen }
+  const seenBy = widens ? <ShareWider {...widenTo} /> : null
   // …and the same chooser as a plain button beside the title (usability memo 70): the badge alone was not seen as one.
-  const shareButton = widenable ? <ShareWider as="button" folders={shareFolders} company busy={busy} linked={linkedOwn.length} onShare={widen} /> : null
+  const shareButton = widens ? <ShareWider as="button" {...widenTo} /> : null
   const detail = card.detail
   const workable = detail?.kind === 'bundle' && renderPeek
   const cardBody = <CardBody companyId={companyId} seenByOwn={seenBy} shareOwn={shareButton} bundleEdit={bundleEdit} {...(renderPeek && detail?.kind === 'bundle' ? { bundleWork: { listKey: workKey, shown: peek, onOpen: work.show } } : {})} participants={participants} card={card} rootPath={rootPath} incoming={incoming} renderMeeting={viewOnly ? undefined : renderMeeting} onReload={reload} sections={renderSections?.(card.record)} source={renderSource?.(card.record)} renderApproval={renderApproval}

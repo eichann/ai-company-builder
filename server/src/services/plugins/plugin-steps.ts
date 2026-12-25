@@ -133,6 +133,11 @@ export interface PluginStepDeps {
   }
 }
 
+/** An AI's call as `callOf` tells it. */
+export interface StepCall { asked: boolean; unpressed: boolean }
+/** What a member pressed: the run it came of, and — for one asked again without a run — whose operation, its record and its meeting. */
+export interface StepPress { runId: string | null; pluginId?: string; recordId?: string | null; meetingId?: string | null }
+
 /**
  * The meeting's changes after which its まとまり moves: its reading finished, or a まとまり linked to
  * a meeting already read without one (the minutes service tells only that first link; the meeting
@@ -376,6 +381,36 @@ export function createPluginStepService(deps: PluginStepDeps) {
     })
   }
 
+  /** The id of the record a step opens for a meeting: made of the two, so there is one at most, and it is found again from them. */
+  const openedId = (pluginId: string, step: string, type: string, meetingId: string): string | null =>
+    deps.opening ? newRecordId(type, deps.opening.sha256(`step-opened:${pluginId}__${step}:${meetingId}`).slice(0, 24)) : null
+  /** The member's own record placed in a folder (the engine's 「見せる」, its checks included); not placed: logged, and still theirs alone. */
+  function showOwn(member: Member, recordId: string, folder: string): boolean {
+    let failed: string | null = 'error'
+    try {
+      const placed = deps.opening?.share(member, { kind: 'human' }, recordId, { folder, expectedVersion: companyData.forCompany(member.companyId).records.states([recordId])[0]?.version ?? 0 })
+      if (placed) failed = placed.ok ? null : placed.kind
+    } catch { /* stays theirs alone */ }
+    if (failed) logError('plugins', "a record that began by itself stays its person's alone", undefined, { companyId: logId(member.companyId), reason: logCode(failed) })
+    return failed === null
+  }
+  /**
+   * What the runs on a record made, theirs alone because it was: shown where it is. One that links something fewer people
+   * read (a meeting of its attendees, a mail of one person) stays theirs alone: that is not this press's to show.
+   */
+  function showMade(member: Member, recordId: string, folder: string): void {
+    const { aiRuns, records } = companyData.forCompany(member.companyId)
+    const ids = new Set(aiRuns.runsOf({ kind: 'record', id: recordId }).filter(r => r.userId === member.userId)
+      .flatMap(r => aiRuns.operations(r.id)).filter(o => o.kind === 'record-create' && o.state === 'done' && o.refKind === 'record').flatMap(o => o.refId ?? []))
+    const own = records.byIds([...ids]).filter(r => r.removedAt === null && r.personalOwner === member.userId)
+    const together = new Set(own.map(r => r.id))
+    for (const row of own) {
+      const linked = records.linksFrom([row.id]).flatMap(l => (l.targetId && !together.has(l.targetId) ? [l.targetId] : []))
+      if (records.byIds(linked).some(r => r.personalOwner !== null || r.members !== null || r.audience !== null)) continue
+      showOwn(member, row.id, folder)
+    }
+  }
+
   /**
    * A meeting read without a まとまり: each installed step that `opens_on` it gets its record, for the member whose AI read
    * it and by that AI — so only for one who may make it (`create_who`) where the plugin's records are put. It is theirs alone,
@@ -395,7 +430,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
         if (deps.switchStops?.(member.companyId, member.userId, `${i.pluginId}__${name}`) || takenBy(member.companyId, null, i.pluginId, name)) continue
         const made = opening.create(member, actor, {
           type: step.for.type, title: step.label.slice(0, 200), folder: usualFolder(member, i.pluginId), fields: { assignee: member.userId, [step.opensOn.field]: meetingId },
-        }, { id: newRecordId(step.for.type, opening.sha256(`step-opened:${i.pluginId}__${name}:${meetingId}`).slice(0, 24)), alone: true })
+        }, { id: openedId(i.pluginId, name, step.for.type, meetingId)!, alone: true })
         if (!made.ok && made.body.code !== 'ID_TAKEN') {
           logError('plugins', 'a step was not opened for a meeting read', undefined, { companyId: logId(member.companyId), reason: logCode(made.kind) })
         }
@@ -667,43 +702,51 @@ export function createPluginStepService(deps: PluginStepDeps) {
     },
 
     /**
-     * Whether an AI's call is of a run nobody asked for: not a consultation, not a person's 「直す」 of a set, and not a step's
-     * run whose work the member's own press brought to it (`pressedBy`: a button of the plugin's screen, a まとまり they chose).
-     * `opened`: on a record that began by itself and is its person's alone still (`unpressed`) — nobody has said yet that its
-     * meeting is this business at all.
+     * An AI's call, as those who keep what it makes ask it — two questions, answered apart:
+     * - `asked`: a person asked for it — a consultation, their 「直す」 of a set, or a step's run whose work their own press
+     *   brought to it (`pressedBy`: a button of the plugin's screen, a まとまり they chose);
+     * - `unpressed`: its run is on a record that began by itself and is its person's alone still (`unpressed`): nobody has said
+     *   yet that its meeting is this business at all, so whatever is made on the way is theirs alone too, also by a 「直す」.
      */
-    nobodyAsked(member: Member, actor: Pick<ActorInput, 'kind' | 'runId' | 'conversationId'>): false | 'opened' | 'continued' {
-      if (actor.kind !== 'ai') return false
+    callOf(member: Member, actor: Pick<ActorInput, 'kind' | 'runId' | 'conversationId'>): StepCall {
+      const asked: StepCall = { asked: true, unpressed: false }
+      if (actor.kind !== 'ai') return asked
       const handle = companyData.forCompany(member.companyId)
       const runId = actor.runId ?? runClaimedIn(handle, member.userId, actor.conversationId, clock.nowMs())
-      if (runId === null) return false
+      if (runId === null) return asked
       const run = handle.aiRuns.byId(runId)
-      if (run?.revises) return false
-      const bound = run && run.subject.kind === 'record' ? parsePluginRunStep(run.step) : null
-      const step = bound ? installedStep(member.companyId, bound.pluginId, bound.step)?.step : undefined
-      if (!run || step?.start !== 'ai_turn') return 'continued'
-      if (pressedBy(member, handle.records.arrivals([run.subject.id])[0], uiAppIn(member.companyId))) return false
-      return unpressed(member.companyId, handle.records.byIds([run.subject.id])[0]) ? 'opened' : 'continued'
+      if (!run) return { asked: false, unpressed: false }
+      const bound = run.subject.kind === 'record' ? parsePluginRunStep(run.step) : null
+      const turn = !!bound && installedStep(member.companyId, bound.pluginId, bound.step)?.step.start === 'ai_turn'
+      return {
+        asked: !!run.revises || turn && pressedBy(member, handle.records.arrivals([run.subject.id])[0], uiAppIn(member.companyId)),
+        unpressed: !!bound && unpressed(member.companyId, handle.records.byIds([run.subject.id])[0]),
+      }
     },
 
     /**
-     * The member pressed what the run `runId` brought: a record that began by itself, theirs alone until now, stands where
-     * the plugin's records do from here on, read by whom its type says. Called inside the transaction of the press; not
-     * placed (no folder, one they do not read, an error) it stays theirs alone. Never throws: what was pressed is sent already.
+     * The member pressed (approved, sent) what came of a record that began by itself, theirs alone until now: it stands where
+     * the plugin's records do from here on, read by whom its type says, and with it what its runs made (`showMade`). Which
+     * record: the one the run was on; pressed without a step's run (asked again in a consultation), the plugin's own for that
+     * meeting, or the one named. Called with the press; not placed (no folder, one they do not read, an error) it stays theirs
+     * alone, to be shown from its card. Never throws: what was pressed is sent already.
      */
-    pressed(member: Member, runId: string): void {
-      const { aiRuns, records } = companyData.forCompany(member.companyId)
-      const run = aiRuns.byId(runId)
-      const bound = run && run.subject.kind === 'record' ? parsePluginRunStep(run.step) : null
-      const row = run && bound ? records.byIds([run.subject.id])[0] : undefined
-      const folder = row && bound && row.personalOwner === member.userId && unpressed(member.companyId, row) ? usualFolder(member, bound.pluginId) : null
-      if (!row || !folder || !deps.opening) return
-      let failed: string | null = null
+    pressed(member: Member, by: StepPress): void {
+      const { aiRuns, records, plugins } = companyData.forCompany(member.companyId)
       try {
-        const placed = deps.opening.share(member, { kind: 'human' }, row.id, { folder, expectedVersion: records.states([row.id])[0]?.version ?? 0 })
-        if (!placed.ok) failed = placed.kind
-      } catch { failed = 'error' }
-      if (failed) logError('plugins', "a record that began by itself stays its person's alone", undefined, { companyId: logId(member.companyId), reason: logCode(failed) })
+        const run = by.runId ? aiRuns.byId(by.runId) : null
+        const bound = run && run.subject.kind === 'record' ? parsePluginRunStep(run.step) : null
+        const pluginId = bound?.pluginId ?? by.pluginId ?? null
+        if (!pluginId) return
+        const install = plugins.install(pluginId)
+        const steps = !bound && by.meetingId && install ? shelf.find(member.companyId, pluginId, install.version)?.pkg.manifest.steps ?? {} : {}
+        const ids = run && bound ? [run.subject.id] : [by.recordId, ...Object.keys(steps).map(n => (steps[n].opensOn && steps[n].for ? openedId(pluginId, n, steps[n].for.type, by.meetingId!) : null))]
+        for (const row of records.byIds(ids.filter(id => id != null))) {
+          if (row.removedAt !== null || row.personalOwner !== member.userId || !unpressed(member.companyId, row)) continue
+          const folder = usualFolder(member, pluginId)
+          if (folder && showOwn(member, row.id, folder)) showMade(member, row.id, folder)
+        }
+      } catch (err) { logError('plugins', "a record that began by itself stays its person's alone", err, { companyId: logId(member.companyId) }) }
     },
 
     /** The pin a claim of `<pluginId>__<step>` runs with (pinned now when it is the work's first run). */
