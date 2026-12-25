@@ -11,6 +11,7 @@ import { addressForm, createSeenOnSite, SEEN_LIMITS, type PageLook, type PageLoo
 import { createConfirmedPlaces, KEPT_PER_PRESS } from '../electron/features/browser/seen-confirmed'
 import { actionToolSpecs } from '../electron/records/tools'
 import { pointPage } from '../shared/browser-point'
+import { siteStateRows } from '../shared/seen-on-site'
 import { fieldText, historyLines } from '../shared/record-views'
 import type { LedgerEntry } from '../../shared/core/record-ledger'
 import { parseTypeFile, type TypeDefinition } from '../../shared/core/record-types'
@@ -649,4 +650,23 @@ test('a record whose page is of another site than its type\'s lists is not looke
     w.record.fields.url = url
     assert.deepEqual([await look(), w.looks.length], [{ kind: 'not-looked', why: 'no-page' }, 0], url)
   }
+})
+
+test('the card offers a look only where one can be made now, and says when it was last seen', () => {
+  const def = typeOf('request')
+  const at = (fields: Record<string, unknown>, state: string | null = 'open', d = def) => siteStateRows({ fields, state } as never, d)
+  const whole = { no: 'R-1', url: `https://${SITE}/1` }
+  assert.deepEqual(at(whole), [{ field: 'site_state', label: '申請の状態', value: null, seenAt: null }])
+  assert.deepEqual(at({ ...whole, site_state: 'approved', looked_at: '2026-12-25T02:40:00Z' })[0], { field: 'site_state', label: '申請の状態', value: '承認済み', seenAt: '2026-12-25T02:40:00Z' })
+  for (const [fields, state] of [[{ url: whole.url }, 'open'], [{ no: 'R-1' }, 'open'], [whole, 'closed'], [whole, null]] as const) assert.deepEqual(at(fields, state), [], JSON.stringify([fields, state]))
+  assert.equal(at({ no: 'R-1' }, 'open', typeOf('request', true, [`https://${SITE}/list`])).length, 1, 'a type\'s list needs no page of the record')
+})
+
+test('looked for by its number\'s field: the one state that says it waits, and none where two could answer', async () => {
+  const { w, seen } = waits('request')
+  const by = (waitsBy: string) => seen.look({ companyId: 'co', recordId: 'r1', waitsBy, person: true })
+  assert.equal((await by('no')).kind, 'to-confirm')
+  assert.deepEqual(await by('url'), { kind: 'not-looked', why: 'no-record' })
+  w.def.fields.twin = { ...w.def.fields.site_state }
+  assert.deepEqual(await by('no'), { kind: 'not-looked', why: 'no-record' })
 })
