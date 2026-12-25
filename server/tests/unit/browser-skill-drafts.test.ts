@@ -532,6 +532,47 @@ describe('which writes of a one-off plan may be a send its member decided to pre
   })
 })
 
+describe('a place the app stopped a write of is always its author\'s to send, in a one-off plan too (personSendsIn)', () => {
+  const plan = (path: string, method = 'POST', domain = DOMAIN) => {
+    const p = parseBrowserSkillDeclaration(`domain: ${domain}\nwrites:\n  - { method: ${method}, path: "${path}", max: 1 }\nsafe_pattern: none\n`)
+    if (!p.ok) throw new Error(p.problem)
+    return p.declaration
+  }
+  const stopped = (steps: BrowserRecordingStep[], domain = DOMAIN): BrowserRecordingContent => {
+    const r: BrowserRecordingContent = { format: 3, domain, hosts: [], steps: steps.map(s => (s.kind === 'send' ? { ...s, held: s.held ?? false } : s)) }
+    expect(browserRecordingProblem(r, domain)).toBeNull()
+    return r
+  }
+  /** A one-off plan's answer; a draft's run asks the same of its own declaration. */
+  const asked = (m: Member, ...of: Parameters<typeof plan>) => {
+    expect(drafts.stoppedIn(m, plan(...of))).toEqual(drafts.personSendsIn(m, plan(...of)))
+    return drafts.personSendsIn(m, plan(...of))[0]
+  }
+
+  it('whether a draft holds it or none was made: the place alone, for its author alone, while the recording is kept', () => {
+    // Its fields could not be read, so no draft; a masked word is a place the draft cannot name.
+    expect(sendRecording(alice, stopped([send(1, 'POST', '/loans/apply', { status: null, held: true, fields: null })])).draftId).toBeNull()
+    expect(sendRecording(alice, stopped([send(1, 'POST', '/rooms/{x}', { status: null, held: true, override: 'PUT' })])).draftId).toBeNull()
+    expect([asked(alice, '/loans/apply'), asked(alice, '/Loans/{x}'), asked(alice, '/loans/list'), asked(alice, '/loans/apply', 'PUT'), asked(alice, '/rooms/seven', 'PUT')]).toEqual([true, true, false, false, true])
+    expect([asked(alice, '/loans/apply', 'POST', OTHER_DOMAIN), asked(bob, '/loans/apply'), asked(owner, '/loans/apply')]).toEqual([false, false, false])
+    now = T0 + 31 * DAY
+    expect(asked(alice, '/loans/apply')).toBe(false)
+  })
+
+  it('a write the site took asks for nothing; the draft gone, the stopped place stays; a member who left has none', () => {
+    const f = [{ name: 'purpose', value: '値1', from: null }]
+    const d = draftOf(alice, stopped([send(1, 'POST', '/loans/check', { fields: f }), send(2, 'POST', '/loans/apply', { status: null, held: true, fields: f })]))
+    value(drafts.remove(alice, d.id))
+    expect([asked(alice, '/loans/check'), asked(alice, '/loans/apply')]).toEqual([false, true])
+    // A draft made from another recording, where the same send went: its declaration asks nothing, the place still does.
+    const other = draftOf(alice, stopped([send(1, 'POST', '/loans/apply', { fields: f })]))
+    const run = value(drafts.forRun(alice, other.id, other.version))
+    expect([run.declaration.writes[0].confirm, drafts.stoppedIn(alice, run.declaration)]).toEqual([undefined, [true]])
+    leave(CO, alice.userId)
+    expect(asked(alice, '/loans/apply')).toBe(false)
+  })
+})
+
 describe('read for a run of a draft (forRun, owner decision 2026-12-23): the author\'s own draft at exactly the version the card shows', () => {
   it('the author reads its declaration and steps; anyone else, a changed version or a gone draft is refused', () => {
     const d = draftOf(alice)
