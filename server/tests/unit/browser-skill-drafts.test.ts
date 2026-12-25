@@ -389,6 +389,39 @@ describe('a change never widens (I2, I6)', () => {
   })
 })
 
+describe('a write only ever stopped before it left (format 3)', () => {
+  const stopped = (extra: Partial<BrowserRecordedSend>): BrowserRecordingContent => {
+    const r: BrowserRecordingContent = { format: 3, domain: DOMAIN, hosts: [], steps: [send(1, 'POST', '/loans/apply', { status: null, held: true, fields: [{ name: 'purpose', value: '値1', from: null }], ...extra })] }
+    expect(browserRecordingProblem(r, DOMAIN)).toBeNull()
+    return r
+  }
+
+  it('its draft says so in the notes and, whatever is saved, in the steps; the person\'s press stays', () => {
+    const d = draftOf(alice, stopped({}))
+    expect(d.notes).toEqual({ writes: [{ write: 1, marks: [], held: true, idFields: [] }], leftOut: [] })
+    expect(d.steps).toBe('')
+    const named = value(drafts.save(alice, d.id, { expectedVersion: d.version, name: 'loan' }))
+    expect(named.steps).toBe('')
+    const said = value(drafts.save(alice, d.id, { expectedVersion: named.version, steps: '# 貸し出し\n1. 申し込む\n' }))
+    expect(said.steps).toMatch(/^# 貸し出し\n1\. 申し込む\n\n## まだ確かめていないこと\n\n.*受け付けるかをまだ確かめていません/)
+    // Saved again as it is: once only. Taken out by whoever writes the steps: put back.
+    const again = value(drafts.save(alice, d.id, { expectedVersion: said.version, steps: said.steps }))
+    expect([again.steps, again.version]).toEqual([said.steps, said.version])
+    expect(value(drafts.save(alice, d.id, { expectedVersion: said.version, steps: '# 貸し出し\n1. 申し込む\n' })).steps).toBe(said.steps)
+    expect(value(drafts.forRun(alice, d.id, said.version)).steps).toBe(said.steps)
+    expect(code(drafts.save(alice, d.id, { expectedVersion: said.version, declaration: d.declaration.replace(/, confirm: person, show: \{[^}]*\}/, '') }))).toBe('BROWSER_SKILL_DRAFT_WIDER')
+    // A draft of writes the site took says nothing of it.
+    const taken = draftOf()
+    expect(value(drafts.save(alice, taken.id, { expectedVersion: taken.version, steps: '# 手順\n' })).steps).toBe('# 手順\n')
+  })
+
+  it('one no card can show is not drafted, and the sender is told why', () => {
+    const sent = sendRecording(alice, stopped({ fields: null }))
+    expect(sent.draftId).toBeNull()
+    expect(sent.draftNote).toContain('読み取れなかったので、入れていません')
+  })
+})
+
 describe('changes: the version, the name, the size', () => {
   it('a change needs the version read; the later of two gets 409 with the current one', () => {
     const d = draftOf(alice)

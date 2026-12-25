@@ -10,7 +10,7 @@
  *   DELETE /browser-skill-drafts/:draftId   → { deleted: true }
  */
 import type { BrowserRecordingContent } from '../core/browser-recording'
-import type { BrowserSkillDraftBodyNote, BrowserSkillDraftLeftOut, BrowserSkillDraftMark } from '../core/browser-skill-draft'
+import type { BrowserSkillDraftBodyNote, BrowserSkillDraftHeldOut, BrowserSkillDraftLeftOut, BrowserSkillDraftMark } from '../core/browser-skill-draft'
 
 export interface BrowserSkillDraftSummary {
   id: string
@@ -30,9 +30,14 @@ export interface BrowserSkillDraftSummary {
 
 /** What the rule said about the declaration it made (fixed words; the writes counted from 1). */
 export interface BrowserSkillDraftNotes {
-  /** `body`: why no body was drafted (absent when one was; an older server never says). */
-  writes: Array<{ write: number; marks: BrowserSkillDraftMark[]; body?: BrowserSkillDraftBodyNote; idFields: string[] }>
+  /**
+   * `body`: why no body was drafted (absent when one was; an older server never says). `held`: a send of it was
+   * stopped before it left (whether the site takes it, nobody has seen).
+   */
+  writes: Array<{ write: number; marks: BrowserSkillDraftMark[]; body?: BrowserSkillDraftBodyNote; held?: true; idFields: string[] }>
   leftOut: Array<{ recording: number; step: number; reason: BrowserSkillDraftLeftOut }>
+  /** Writes no card could show whole, so not in the draft. Absent: none (or a draft made before). Older apps ignore it. */
+  heldOut?: BrowserSkillDraftHeldOut[]
 }
 
 /** One of the author's own recordings the draft was made from, in its kept form (no value). */
