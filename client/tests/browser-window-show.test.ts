@@ -59,6 +59,13 @@ void test('the person\'s window comes in front', () => {
   assert.deepEqual(w.calls, ['show'])
 })
 
+void test('a site\'s window keeps going from the start and is never set back: one put away and stopped takes no presses', () => {
+  const file = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'electron', 'browser-window.ts')
+  const code = fs.readFileSync(file, 'utf8')
+  assert.equal(code.match(/^\s*backgroundThrottling: false,$/gm)?.length, 1)
+  assert.doesNotMatch(code, /setBackgroundThrottling\(/)
+})
+
 void test('browser-window.ts shows, raises or focuses no window itself, and says nothing in a box of its own', () => {
   const file = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'electron', 'browser-window.ts')
   const code = fs.readFileSync(file, 'utf8').replace(/^\s*(\/\/|\*|\/\*).*$/gm, '')

@@ -954,6 +954,9 @@ export function createBrowserWindowShell(options: {
           navigateOnDragDrop: false,
           safeDialogs: true,
           spellcheck: false,
+          // The AI works in it wherever the member put it, behind others or in the Dock, and it is never brought up for that.
+          // From the start: a page once stopped there is not painted again until its window is shown.
+          backgroundThrottling: false,
           // Not offered to the sites opened here.
           disableBlinkFeatures: 'FetchLaterAPI',
         },
@@ -1324,10 +1327,6 @@ export function createBrowserWindowShell(options: {
         async enter(stopped, work) {
           if (closed() || pageDebugger.record.active()) return false
           if (!(await offSignIn())) return false
-          // The operator works in a window the member may have behind others or minimized: its page is kept going as a
-          // shown one's while the operator has it (restored when it is given back). The window itself stays as it is: a
-          // page kept so takes presses and is painted without being on the screen, and bringing it up would cover their work.
-          contents.setBackgroundThrottling(false)
           confirmed = work?.confirmed ?? null
           pressMayOk = false
           okUnsent = null
@@ -1389,7 +1388,6 @@ export function createBrowserWindowShell(options: {
           }
           actedOnPage = false
           browsing = false
-          if (!contents.isDestroyed()) contents.setBackgroundThrottling(true)
           if (state.contentsId === contentsId) await setMode('human')
         },
         // The account marker's content, digested here (never kept, logged or sent as itself).
