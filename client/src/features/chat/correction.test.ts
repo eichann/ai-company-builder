@@ -13,7 +13,7 @@ const set = (over: Partial<PreparedSetView> = {}): PreparedSetView => ({ runId: 
 const correcting = (working: boolean, readiness: PreparedSetView['readiness'] = 'preparing') => set({ readiness, correction: { of: 'run-a', working, changes: [], others: [], left: ['途中で止めました'] } })
 const ask = (state: KeptAsk['state'], of = 'run-a', said?: string): KeptAsk => ({ of, correction: null, step: 'p__s', title: 't', words: '金額を直して', at: 1, state, ...(said ? { said } : {}) })
 
-test('a set is sent only while no correction of it waits, runs or was left halfway', () => {
+void test('a set is sent only while no correction of it waits, runs or was left halfway', () => {
   const stages = [
     correctionStage(set(), []), correctionStage(set(), [ask('waiting', 'run-b')]), correctionStage(set(), [ask('started', 'run-b')]),
     correctionStage(correcting(true), []), correctionStage(correcting(false), []), correctionStage(correcting(false, 'stopped'), []), correctionStage(correcting(false, 'ready'), []),
@@ -22,7 +22,7 @@ test('a set is sent only while no correction of it waits, runs or was left halfw
   assert.deepEqual(stages.map(maySendCorrected), [true, false, false, false, false, false, true])
 })
 
-test('at work on another PC is not 「途中で止まっています」; one left halfway goes on as the same correction, with the words given back', () => {
+void test('at work on another PC is not 「途中で止まっています」; one left halfway goes on as the same correction, with the words given back', () => {
   assert.equal(correctionStage(correcting(true), [ask('refused')]).name, 'working')
   const halted = correctionStage(correcting(false), [ask('refused')])
   assert.deepEqual([halted.of, halted.run, halted.words], ['run-a', 'run-b', '金額を直して'])
@@ -32,7 +32,7 @@ test('at work on another PC is not 「途中で止まっています」; one lef
   assert.equal(correctionStage(set({ step: undefined }), []).of, null)
 })
 
-test('what is not corrected and why it did not start stay in sight', () => {
+void test('what is not corrected and why it did not start stay in sight', () => {
   const ended = correcting(false, 'ready')
   assert.deepEqual(correctionAlerts(ended, { stage: correctionStage(ended, []), stopError: null }), ['直っていない所：途中で止めました'])
   const stopped = set({ correction: { of: 'run-a', working: false, changes: [], others: [], left: [CORRECTION_STOPPED_LINE] } })
@@ -49,7 +49,7 @@ test('what is not corrected and why it did not start stay in sight', () => {
 
 const change = (label: string, before: string | null, after: string | null, kind: 'mail' | 'operation' = 'mail'): PreparedChange => ({ slot: 's', kind, label, before, after })
 
-test('whom, amounts and dates first, a mail\'s text last and only its lines that differ, in the text\'s order', () => {
+void test('whom, amounts and dates first, a mail\'s text last and only its lines that differ, in the text\'s order', () => {
   const body = ['架空製作所 様', '', '金額は 150 万円です。', '開始は 1/4 です。', 'よろしくお願いします。'].join('\n')
   const rows = changeRows([
     change('本文', body, body.replace('150', '120').replace('よろしくお願いします。', '資料を付けます。\nよろしくお願いします。')),
@@ -61,14 +61,14 @@ test('whom, amounts and dates first, a mail\'s text last and only its lines that
   ])
 })
 
-test('nothing that changed goes unsaid: a moved line, a line taken out, a difference nobody can see', () => {
+void test('nothing that changed goes unsaid: a moved line, a line taken out, a difference nobody can see', () => {
   assert.deepEqual(changedTextLines('a\nb\nc', 'b\nc\na'), [{ before: 'a', after: null }, { before: null, after: 'a' }])
   assert.deepEqual(changedTextLines('a\nb', 'a'), [{ before: 'b', after: null }])
   assert.deepEqual(changeRows([change('本文', 'a\nb', 'a\n\nb ')]).map(r => r.after), ['空白や改行だけが変わりました'])
   assert.deepEqual(changeRows([change('本文', 'a', null)]), [{ label: '本文', before: 'a', after: null }])
 })
 
-test('the words are kept until the correction ended; only a claim that was refused stops the wait', () => {
+void test('the words are kept until the correction ended; only a claim that was refused stops the wait', () => {
   const co = 'co-words'
   const now = () => correctionAsks(co)[0]
   askCorrection(co, { of: 'run-a', correction: null, step: 'p__s', title: 't', words: 'w' }, 1)
@@ -92,7 +92,7 @@ test('the words are kept until the correction ended; only a claim that was refus
   assert.deepEqual(correctionAsks(co), [])
 })
 
-test('the app opened again: what had started runs nowhere, what was asked long ago is not started unasked; their words stay', () => {
+void test('the app opened again: what had started runs nowhere, what was asked long ago is not started unasked; their words stay', () => {
   const H = 60 * 60_000
   const stored = [{ ...ask('started', 'run-1'), at: 99 * H }, { ...ask('waiting', 'run-2'), at: 99 * H }, { ...ask('waiting', 'run-3'), at: 80 * H }]
   const g = globalThis as { localStorage?: unknown }
@@ -102,7 +102,7 @@ test('the app opened again: what had started runs nowhere, what was asked long a
   finally { g.localStorage = had }
 })
 
-test('one with nobody at it any more is given back: words kept when left halfway, gone when it had ended; a waiting one is left alone', async () => {
+void test('one with nobody at it any more is given back: words kept when left halfway, gone when it had ended; a waiting one is left alone', async () => {
   const co = 'co-gone'
   for (const of of ['run-1', 'run-2', 'run-3']) askCorrection(co, { of, correction: null, step: 'p__s', title: 't', words: of }, 1)
   for (const of of ['run-1', 'run-2']) correctionClaimed(co, `fix:${of}`, 1, { claimed: true, version: 1, message: 'm' }, 'conv-1')
@@ -112,7 +112,7 @@ test('one with nobody at it any more is given back: words kept when left halfway
   assert.deepEqual(correctionAsks(co).map(a => [a.of, a.state]).sort(), [['run-1', 'refused'], ['run-3', 'waiting']])
 })
 
-test('only the press that still waits is started: not one stopped, nor one asked again since', () => {
+void test('only the press that still waits is started: not one stopped, nor one asked again since', () => {
   const co = 'co-press'
   askCorrection(co, { of: 'run-1', correction: null, step: 'p__s', title: 't', words: 'a' }, 1)
   assert.equal(correctionWaits(co, 'fix:run-1', 1), true)
@@ -122,7 +122,7 @@ test('only the press that still waits is started: not one stopped, nor one asked
   assert.equal(correctionWaits(co, 'fix:run-1', 2), false)
 })
 
-test('another member signed in on this PC reads none of the words', () => {
+void test('another member signed in on this PC reads none of the words', () => {
   const co = 'co-shared'
   useAuthStore.setState({ user: { id: 'u-1' } as never })
   askCorrection(co, { of: 'run-1', correction: null, step: 'p__s', title: 't', words: 'a' }, 1)
