@@ -136,13 +136,14 @@ const TYPE = '{"do":"type","ref":2,"text":"<<値1>>"}'
 const DONE = '{"do":"done","result":"登録しました","unread":[]}'
 
 /** Both sites' windows and one wiring. `first`: the first site's answer to its write (null: none came back). */
-function world(pair: typeof PAIRS[number], first: { status: number } | null = { status: 201 }, over: { steps?: string[]; stopWhenDone?: boolean; start?: BrowserLinesAnswer; after?: string[][]; point?: string; noReceipt?: true; cutAt?: number; detached?: true } = {}) {
+function world(pair: typeof PAIRS[number], first: { status: number } | null = { status: 201 }, over: { steps?: string[]; stopWhenDone?: boolean; start?: BrowserLinesAnswer; after?: string[][]; point?: string; noReceipt?: true; before?: string[][]; later?: string[][]; cutAt?: number; detached?: true } = {}) {
   const sent: string[] = []
   const typed: string[] = []
   const turn = new AbortController()
   const surfaceOf = (host: string): BrowserBrowseSurface => {
     let hooks: BrowserWorkHooks | null = null
     let entered = false
+    let moved = false
     return {
       async enter(_stopped, h) { hooks = h ?? null; entered = true; return true }, async leave() { entered = false }, async settled() {},
       async snapshot() {
@@ -153,12 +154,13 @@ function world(pair: typeof PAIRS[number], first: { status: number } | null = { 
       },
       async words() {
         // Only while the run holds the window: afterwards the page is the member's again.
-        const lines = entered && sent.includes(host) ? over.after ?? [] : [['新しく登録する']]
+        const lines = entered && sent.includes(host) ? (moved && over.later) || (over.after ?? []) : entered && over.before ? over.before : [['新しく登録する']]
         return { lines: lines.map(places => ({ row: places.length > 1, places })), truncated: false, frames: false }
       },
       async screenshot() { return null },
       async aim() { return { ok: true, role: 'textbox', logLabel: '番号' } },
       async act(a) {
+        if (a.do === 'go') moved = true
         if (a.do === 'type') typed.push(`${host} ${a.text}`)
         if (a.do === 'click' && over.detached) hooks?.detached?.(true)
         else if (a.do === 'click') {
@@ -338,6 +340,47 @@ test('a number the site shows after the write goes on with nothing declared: bes
     await w.wiring.approve('co-1', w.cards[1], `sha256:${'c'.repeat(64)}`)
     await second
     assert.deepEqual(w.typed, [`${s.pair.to} ${s.value}`])
+  }
+})
+
+test('a number shown once, right after the write, goes on although the operator moved off that page and said it is not there', async () => {
+  for (const s of [
+    { pair: PAIRS[0], after: [['申請番号は R-2041 です 社外秘']], words: 'R-2041', label: '申請番号' },
+    { pair: PAIRS[1], after: [['控え番号', '00417-A']], words: '00417-A', label: '控え番号' },
+  ]) {
+    const at = (unread: string) => world({ ...s.pair, body: '' }, undefined, {
+      noReceipt: true, after: s.after, later: [['一覧']], point: JSON.stringify({ answers: [{ item: 1, line: 1, words: s.words }] }),
+      // Several looks after it: only the one right after the send is kept, so its page is not crowded out.
+      steps: [SAVE, ...Array<string>(4).fill('{"do":"go","path":"/list"}'), DONE.replace('[]', unread)],
+    })
+    for (const unread of ['[]', '[1]']) {
+      const words = await at(unread).tool.execute({ site: s.pair.from, task: '登録する', skill: 'items', items: [s.label] })
+      assert.ok(words.includes(`<<読んだ値1>>「${s.label}」`), words)
+      assert.ok(!words.includes(W.unread([s.label])) && !words.includes(s.words) && !words.includes('社外秘'), words)
+    }
+  }
+})
+
+test('a number already on the page before the write, or one the answer and the page say differently, goes on nowhere: not to the AI, the card or the next site', async () => {
+  for (const s of [
+    { pair: PAIRS[0], line: ['申請番号は R-2040 です'], old: 'R-2040' },
+    { pair: PAIRS[1], line: ['伝票番号', '00416'], old: '00416' },
+  ]) {
+    const point = JSON.stringify({ answers: [{ item: 1, line: 1, words: s.old }] })
+    const label = s.pair.receipt.label
+    const stale = world({ ...s.pair, body: '' }, undefined, { noReceipt: true, before: [s.line], after: [s.line, ['登録できませんでした']], later: [['一覧']], point, steps: [SAVE, '{"do":"go","path":"/list"}', DONE.replace('[]', '[1]')] })
+    const words = await stale.tool.execute({ site: s.pair.from, task: '登録する', skill: 'items', items: [label] })
+    assert.ok(!words.includes('<<読んだ値') && words.includes(W.unread([label])), words)
+
+    const differs = world(s.pair, undefined, { after: [s.line], point })
+    const said = await differs.tool.execute({ site: s.pair.from, task: '登録する', skill: 'items', items: [label] })
+    assert.ok(!said.includes('<<読んだ値') && !said.includes(s.pair.value) && said.includes(CARRIED_WORDS.missing([label])), said)
+    const card = differs.wiring.card('co-1', differs.cards[0])
+    assert.ok(card?.ok && !JSON.stringify(card.view.card).includes(s.pair.value), JSON.stringify(card))
+
+    const alike = world(s.pair, undefined, { after: [s.line.map(t => t.replace(s.old, s.pair.value))], point: point.replace(s.old, s.pair.value) })
+    const once = await alike.tool.execute({ site: s.pair.from, task: '登録する', skill: 'items', items: [label] })
+    assert.ok(once.includes('・<<読んだ値1>>') && !once.includes('・<<読んだ値2>>') && !once.includes(CARRIED_WORDS.missing([label])), once)
   }
 })
 
