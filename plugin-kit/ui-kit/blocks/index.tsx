@@ -9,6 +9,7 @@ import { Badge } from '../ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible'
 import { Icon } from './icon'
 import { cn } from '../lib/utils'
+import { companyDayText, parseCompanyDay } from '../../../shared/core/company-day'
 import { yenFromDigits, yenText } from '../../../shared/core/money'
 
 /** 押している間は二度押せないボタン（押した後の約束は塊が持つ）。 */
@@ -29,20 +30,18 @@ export function yen(v: unknown): string {
   return read === null ? (v == null ? '' : String(v)) : yenText(read)
 }
 export function day(v: string | null | undefined): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v ?? '')
-  if (!m || !v) return v ?? ''
-  const at = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]))
-  return at.toISOString().slice(0, 10) === v ? `${+m[1]}年${+m[2]}月${+m[3]}日（${'日月火水木金土'[at.getUTCDay()]}）` : v
+  const read = parseCompanyDay(v)
+  return read === null ? (v ?? '') : `${companyDayText(read)}（${'日月火水木金土'[new Date(`${read}T00:00Z`).getUTCDay()]}）`
 }
 
 export interface InfoValue { label: string; value: React.ReactNode; /** 値の出どころ */ from?: React.ReactNode; /** 見てもらう値（色が付く） */ look?: boolean; /** 長い文（項目名が上） */ long?: boolean }
 export interface InfoPress { label: string; onPress: () => Promise<unknown> | void; /** 赤。消す時だけ */ danger?: boolean; disabled?: boolean }
 const isThere = (v: InfoValue) => v.value !== null && v.value !== undefined && v.value !== '' && v.value !== false
-const MARKS = { ask: ['bg-primary', '›'], running: ['border-2 border-dotted border-primary', ''], done: ['bg-success-icon', '✓'], attention: ['bg-warning-icon', '!'] } as const
+const MARKS = { ask: ['bg-primary', '›'], running: ['border-2 border-dotted border-primary', ''], done: ['bg-success-icon', '✓'], awaiting: ['bg-awaiting-icon', '…'], attention: ['bg-warning-icon', '!'], failed: ['bg-failed-icon', '×'] } as const
 
 /** 1件を強弱を付けて見せる：いまの状態1行 → いつもと違う事 → 大事な値（多くて2つ）→ 項目と値 → 中身 → 青いボタン1つ → くわしく。アプリの InfoCard と同じ名前と並び。金額は yen()、日付は day() で書く。値が無い項目は出さない。いつもと違う事・相手・金額・送り先は more に入れない。 */
 export function InfoCard({ state = 'plain', title, where, alerts = [], keyValues = [], values = [], children, primary, others = [], note, more, className, ...rest }: {
-  state?: 'ask' | 'running' | 'done' | 'attention' | 'plain'; title: string; where?: React.ReactNode
+  state?: 'ask' | 'running' | 'done' | 'awaiting' | 'attention' | 'failed' | 'plain'; title: string; where?: React.ReactNode
   alerts?: React.ReactNode[]; keyValues?: [] | [InfoValue] | [InfoValue, InfoValue]; values?: InfoValue[]
   primary?: InfoPress; others?: InfoPress[]; note?: React.ReactNode; more?: React.ReactNode; children?: React.ReactNode
 } & Omit<React.HTMLAttributes<HTMLElement>, 'title'>) {

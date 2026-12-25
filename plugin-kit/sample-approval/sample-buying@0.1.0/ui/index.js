@@ -70,7 +70,7 @@ function screen(records, manager) {
   const rest = records.filter(r => r !== first)
   return [
     card({
-      key: first.id, record: first.id, state: next(first, manager) ? 'ask' : 'plain', title: STATE_LABELS[first.state],
+      key: first.id, record: first.id, state: next(first, manager) ? 'ask' : 'awaiting', title: STATE_LABELS[first.state],
       keyValues: [{ label: '買う物', value: first.title }, { label: '金額', value: yen(first.fields.amount) || 'まだ決まっていません' }],
       primary: next(first, manager),
       others: [first.state === 'waiting_ok' && manager ? { label: '戻す', onclick: pressed(() => sendBack(first)) } : null, { label: '開く', onclick: open(first) }],

@@ -11,7 +11,7 @@
 //     note: '1件送ります。取り消せません', more: [el('p', {}, '…')],
 //   }, el('p', {}, 'your own content, between the values and the buttons'))
 //
-// state: ask (a person's turn) / running / done / attention / plain; only its mark is coloured.
+// state: ask (a person's turn) / running / done / awaiting (someone else's turn) / attention / failed / plain; only its mark is coloured.
 // alerts: what is not as usual (one band holds them all) · keyValues: at most two, large · values: label and value;
 // from: where the value comes from, look: true to have it looked at, long: true for a long text (label above) ·
 // primary: the one thing to do next, blue, sending too; there is no second · others: { danger: true } is red, for deleting only ·

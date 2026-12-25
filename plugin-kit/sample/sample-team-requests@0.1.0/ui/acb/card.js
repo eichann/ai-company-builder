@@ -1,4 +1,4 @@
-/* acb-kit part: card 1.0.0 needs base>=1.0 parts.css>=1.5 sha256:aa58914c328d3f4825c52a34ae1245da574124c8049d997c52be53af591e16f3 */
+/* acb-kit part: card 1.0.0 needs base>=1.0 parts.css>=1.5 sha256:7f751ed9f93c4c4df4498b55b060db8d5fe8915e8aa9b4e38d8c2426ca8c0e42 */
 // One matter, with the strong things strong: what is so now → anything unusual → the value that matters → the rest →
 // one press. The same names and order as the app's own InfoCard (and `@acb/blocks`' for a screen in React).
 //
@@ -11,7 +11,7 @@
 //     note: '1件送ります。取り消せません', more: [el('p', {}, '…')],
 //   }, el('p', {}, 'your own content, between the values and the buttons'))
 //
-// state: ask (a person's turn) / running / done / attention / plain; only its mark is coloured.
+// state: ask (a person's turn) / running / done / awaiting (someone else's turn) / attention / failed / plain; only its mark is coloured.
 // alerts: what is not as usual (one band holds them all) · keyValues: at most two, large · values: label and value;
 // from: where the value comes from, look: true to have it looked at, long: true for a long text (label above) ·
 // primary: the one thing to do next, blue, sending too; there is no second · others: { danger: true } is red, for deleting only ·

@@ -1,4 +1,4 @@
-/* acb-kit part: parts.css 1.5.0 sha256:0a3a3e1b13591f2959fe19a6300393d0c6335fd08b884c4d1f4cf30514d9a1ae */
+/* acb-kit part: parts.css 1.5.0 sha256:b72bee4d1ffe0225a7e9b64938d81067edc888d7eb4e4286fbce92119968ba23 */
 /* How the parts in ui/acb/ look. Every size, colour and width comes from a value in acb-look.css (the app's design
    tokens when that file is not loaded), so change them there. */
 .acb-ui-table { overflow: auto; position: relative; max-height: var(--acb-table-height, 70vh); border: var(--border-width) solid var(--acb-line, var(--color-border)); border-radius: var(--acb-corner, var(--radius-card)); background: var(--acb-ground, var(--color-surface-raised)); font-size: var(--acb-text, var(--font-size-body)); }
@@ -75,6 +75,10 @@
 .acb-ui-card-mark[data-state="done"]::before { content: '✓'; }
 .acb-ui-card-mark[data-state="attention"] { background: var(--color-warning-icon); }
 .acb-ui-card-mark[data-state="attention"]::before { content: '!'; }
+.acb-ui-card-mark[data-state="awaiting"] { background: var(--color-awaiting-icon); }
+.acb-ui-card-mark[data-state="awaiting"]::before { content: '…'; }
+.acb-ui-card-mark[data-state="failed"] { background: var(--color-failed-icon); }
+.acb-ui-card-mark[data-state="failed"]::before { content: '×'; }
 .acb-ui-card-alert { display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--color-warning-bg); color: var(--color-warning-text); font-weight: var(--weight-medium); }
 .acb-ui-card-big { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-8); }
 .acb-ui-card-big dt, .acb-ui-card-from { color: var(--color-text-muted); font-size: var(--acb-text-small, var(--font-size-small)); }
