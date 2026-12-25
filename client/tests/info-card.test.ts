@@ -1,5 +1,6 @@
 // The form of the app's cards (owner 2026-12-25, `InfoCard`): one blue main button a card, and red only for deleting what
-// cannot be taken back. What this reads is the source: a button made in another component and handed in is not seen.
+// cannot be taken back. What this reads is the source: a button made in another
+// component and handed in, or a `variant` given by a name, is not seen (write the variant's words on the tag).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'

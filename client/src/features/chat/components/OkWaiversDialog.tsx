@@ -120,7 +120,7 @@ export function OkWaiversDialog({ companyId, outbound, onClose }: Props) {
           <Button size="sm" disabled={busy} onClick={() => setStopAsk(true)}>OK を省くのを全部やめる</Button>
         </div>}
       </div>
-      <ConfirmDialog isOpen={stopAsk} confirmOnEnter={false} title="OK を省くのを全部やめますか？" message="会社のすべての決まりが、次から毎回 OK を待つようになります。"
+      <ConfirmDialog isOpen={stopAsk} stops title="OK を省くのを全部やめますか？" message="会社のすべての決まりが、次から毎回 OK を待つようになります。"
         confirmText="全部やめる" cancelText="やめる"
         onConfirm={() => { setStopAsk(false); void run(() => stopAllOkWaivers(companyId, outbound)) }} onCancel={() => setStopAsk(false)} />
     </Dialog>

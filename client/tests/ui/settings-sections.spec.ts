@@ -74,6 +74,8 @@ test('［つながりを切る］ says what happens first, does nothing on ［�
   await expect(dialog).toContainText('進んでいる仕事は止まり')
   await expect(dialog).toContainText('できたものは残ります')
   await expect(dialog.getByRole('button', { name: 'やめる' })).toBeFocused()
+  // Nothing of the member's is deleted: asked as carefully, but red is left to deletes.
+  await expect(dialog.getByRole('button', { name: 'つながりを切る' })).toHaveAttribute('data-variant', 'secondary')
   await dialog.getByRole('button', { name: 'やめる' }).click()
   expect(await pressed()).toBe(0)
   await section.getByRole('button', { name: 'つながりを切る' }).click()

@@ -49,7 +49,7 @@ export function CloudRunnerSection({ companyId }: { companyId: string }) {
       )}
       <ConfirmDialog
         isOpen={confirming}
-        confirmOnEnter={false}
+        stops
         title={CLOUD_RUNNER_DISCONNECT.title}
         message={CLOUD_RUNNER_DISCONNECT.message}
         confirmText={CLOUD_RUNNER_DISCONNECT.button}
