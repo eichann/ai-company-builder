@@ -56,7 +56,7 @@ it('the AI names a CSV and headings, with nothing beside them; the table goes fr
   assert.deepEqual([started[0].table, started[0].columns, disposed], [{ columns: ['品名'], rows: [['窓の机']] }, ask.list.columns, 1])
   const other = createBrowserWorkTool(async () => ({ words: 'one' }), [], async () => ({ words: 'list' }))
   assert.equal(await other.execute({ ...ask, skill: undefined }), T.noSkill)
-  for (const more of [{ values: [{ label: 'a', value: 'b' }] }, { trial: true }, { items: ['x'] }, { files: ['a.pdf'] }]) assert.equal(await other.execute({ ...ask, ...more }), T.alone, JSON.stringify(more))
+  for (const more of [{ values: [{ label: 'a', value: 'b' }] }, { trial: true }, { items: ['x'] }, { files: ['a.pdf'] }, { remind: { record: 'r1', title: '貸出', steps: [{ name: '承認', people: [{ name: '柏木 透' }] }] } }]) assert.equal(await other.execute({ ...ask, ...more }), T.alone, JSON.stringify(more))
   assert.equal(await createBrowserWorkTool(async () => ({ words: 'one' })).execute(ask), W.badInput)
   why = 'letters'
   const again = createBrowserWorkTool(async () => ({ words: 'one' }), [], i => list({ ...i, companyId: 'co-1', conversationId: 'c-1', companyRoot: '/x', onCard: () => {} }))
