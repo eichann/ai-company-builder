@@ -2765,6 +2765,27 @@ test('an app without the press never asks again for a plan refused for it: nothi
   assert.equal(w.site.requests.length, 0)
 })
 
+for (const [name, status, back] of [['refused by the site: they are taken back, though a draft was kept', 422, true], ['taken: they stay', 201, false]] as const) {
+  test(`催促 follow the write the person pressed for, not a draft kept before it — ${name}`, async () => {
+    let taken = 0
+    const reminder = { card: () => undefined, page: async () => {}, press: async () => null, notSent: async () => { taken++ }, revise: async () => null, permit: async () => null, entrust: async () => null, stop: async () => null }
+    const { w, wiring, tool } = workWorld({
+      promise: true, press: true, answers: ['{"do":"click","ref":2}', CLICK_SAVE, DONE_PLAIN], reminders: { prepare: async () => reminder },
+      site: { requests: [], answer: n => ({ status: n === 1 ? 201 : status, body: '{"id":7}' }) },
+      frameStart: body => {
+        const { frames: [request], ...run } = BOUND({ confirm: 'person', body: ['title'], show: {} } as never)
+        return (body as { press?: number }).press === 1 ? { kind: 'ok', value: { ...run, frames: [request, { ...BOUND().frames[0], frame: 2, path: '/autosave' }] } } : { kind: 'refused', code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' }
+      },
+    })
+    const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON, remind: REMIND })
+    for (let i = 0; i < 400 && !viewOf(wiring)?.press; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    await wiring.press(COMPANY, FRAME_RUN, 3, true, { hash: 'h1' })
+    await words
+    assert.deepEqual(w.site.requests.map(r => r.split(' ').slice(0, 2).join(' ')), ['POST /autosave', 'POST /coupons'])
+    assert.equal(taken, back ? 1 : 0)
+  })
+}
+
 test('after the person\'s ［申請する］ the operator is told that they pressed and what became of it, so it never says it sent before they checked (trial 12/24); a write nobody pressed for says no such thing', async () => {
   const PERSON_FRAME = { confirm: 'person', body: ['title'], show: {}, button: '申請する' }
   const { w, wiring, tool } = workWorld({
