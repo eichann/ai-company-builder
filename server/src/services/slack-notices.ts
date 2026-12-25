@@ -11,7 +11,8 @@
  * The DM says only that it is the member's turn and the record's title —
  * never a field, note, body or anything else of the record — and is sent only
  * through `sendNoticeDm` (active grant, 知らせの DM not turned off, the
- * company's Slack on). Like the Mac notification (E-27), it follows
+ * company's Slack on). A passed wait (`state_waiting`, shared/core/type-waits.ts) is not the member's turn and is said in
+ * its own words: the title, the state's label and what the type says it waits for. Like the Mac notification (E-27), it follows
  * 「あなたの番」, not the bell's kind switches (being handed a task is the
  * bell's `others`, off by default); the member's own switch is the Slack
  * permission's `notices` feature. A notice about no record is sent only when
@@ -20,6 +21,7 @@
  * logged.
  */
 import { implementsInterface, noTurnStates } from '../../shared/core/record-types'
+import { waitOfRoundKey, waitText } from '../../shared/core/type-waits'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { NotificationRow } from '../ports/notifications'
 import { currentTypes } from './record-index'
@@ -38,9 +40,11 @@ export interface SlackNoticesDeps {
   log?: Pick<SafeLog, 'warn'>
 }
 
+const shortTitle = (title: string) => (title.length > TITLE_MAX ? `${title.slice(0, TITLE_MAX)}…` : title)
+
 /** The DM's sentence: the turn and the title only. */
 export function noticeDmText(title: string, delegate: boolean): string {
-  const t = title.length > TITLE_MAX ? `${title.slice(0, TITLE_MAX)}…` : title
+  const t = shortTitle(title)
   return `ACB：あなたの番です。「${t}」${delegate ? '（不在の人の代わりとして）' : ''}\nACB のアプリで開いてください。`
 }
 
@@ -69,6 +73,13 @@ export function createSlackNotices(deps: SlackNoticesDeps) {
       const rec = recs.get(row.recordId)
       const def = rec ? types.get(rec.type)?.definition : undefined
       const state = states.get(row.recordId)
+      if (row.kind === 'state_waiting') {
+        // Written a moment ago for whoever reads the record: said only while it is still in that state.
+        const entry = rec && rec.removedAt === null ? records.arrivals([rec.id])[0] : undefined
+        if (!rec || !state || entry?.version !== row.recordVersion) continue
+        out.push({ userId: row.userId, text: `ACB：${waitText(shortTitle(rec.title), def, waitOfRoundKey(row.dedupeKey), { state: state.state, standing: true })}\nACB のアプリで開いてください。` })
+        continue
+      }
       if (!rec || rec.removedAt !== null || !def || !implementsInterface(def, 'work') || !state || state.state === null) continue
       if (noTurnStates(def).has(state.state)) continue
       let fields: Record<string, unknown> = {}

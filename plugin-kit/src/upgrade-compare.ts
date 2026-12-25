@@ -92,6 +92,17 @@ function createAndUnique(name: string, before: TypeDefinition, after: TypeDefini
   return out
 }
 
+/** `waits` added, changed or dropped (shared/core/type-waits.ts): nothing breaks, but who is told changes at once. */
+function waitsChanged(name: string, before: TypeDefinition, after: TypeDefinition): string[] {
+  const was = before.waits ?? {}
+  const now = after.waits ?? {}
+  return [
+    ...missing(Object.keys(was), Object.keys(now)).map(w => `型「${name}」: 待ち「${w}」がなくなります。いま待っている記録も、時間がたっても知らせません`),
+    ...Object.keys(now).filter(w => JSON.stringify(was[w]) !== JSON.stringify(now[w]))
+      .map(w => `型「${name}」: 待ち「${w}」${was[w] ? 'が変わります' : 'が増えます'}。いまその状態の記録も数えるため、時間が過ぎている物は入れ替えのあとに知らせます`),
+  ]
+}
+
 export function compareVersions(before: VersionPackage, after: VersionPackage): VersionComparison {
   const out: VersionComparison = { breaking: [], notes: [] }
   const add = (c: VersionComparison) => { out.breaking.push(...c.breaking); out.notes.push(...c.notes) }
@@ -105,7 +116,7 @@ export function compareVersions(before: VersionPackage, after: VersionPackage): 
     for (const l of loosenedRules(type, next)) {
       out.notes.push(`型「${name}」の決まり「${l.rule}」${l.gone ? 'がなくなり、守りが弱くなります（前は断られた物が通ります）' : 'が変わり、守りが弱くなることがあります（前は断られた物が通らないか、確かめてください）'}`)
     }
-    out.notes.push(...createAndUnique(name, type, next))
+    out.notes.push(...createAndUnique(name, type, next), ...waitsChanged(name, type, next))
     for (const [action, def] of Object.entries(type.actions)) {
       const same = next.actions[action]
       if (same) add(compareAction(`型「${name}」の操作「${action}」`, def, same))

@@ -32,6 +32,9 @@ import { createMemberOAuth, type MemberOAuth } from '../../src/services/member-o
 import { createSlackClient } from '../../src/services/slack-client'
 import { createSlackConnector, type SlackConnector } from '../../src/services/slack-connector'
 import { createSlackNotices, noticeDmText } from '../../src/services/slack-notices'
+import { parseTypeFile, canonicalTypeJson } from '../../../shared/core/record-types'
+import { waitRoundKey } from '../../../shared/core/type-waits'
+import type { NotificationRow } from '../../src/ports/notifications'
 import type { Member } from '../../src/services/access'
 import { createBrowserRunService, type BrowserRunService } from '../../src/services/browser-runs'
 import { createFakeSlack, type FakeSlack } from '../fakes/slack/fake-slack'
@@ -51,6 +54,7 @@ let fake: FakeSlack
 let oauth: MemberOAuth
 let connector: SlackConnector
 let loginWaits: BrowserRunService['loginWaits']
+let deliverNow: (rows: NotificationRow[]) => Promise<number>
 let pending: Array<Promise<number>>
 let warnings: string[]
 let output: LogOutput
@@ -100,6 +104,7 @@ beforeEach(async () => {
   })
   // Its own log is the server's (lib/error-log.ts), captured: 「ログに出るもの」 below reads it.
   const slackNotices = createSlackNotices({ companyData: source, sendNoticeDm: connector.sendNoticeDm, recordlessText: (co, row) => loginWaits.outsideText(co, row) })
+  deliverNow = rows => slackNotices.deliver('c1', rows)
   const shared = { companyData: source, transactions: sqliteTransactions(conn), clock: systemClock, ids: randomIds }
   loginWaits = createBrowserRunService({
     ...shared, browserPolicy: () => ({ mode: 'on', sites: [{ host: 'shop.example.com', level: 'write', assetHosts: [] }] }),
@@ -173,6 +178,38 @@ describe('notice DMs (あなたの番)', () => {
     const sent = await dms()
     expect(sent.map(s => s.channel)).toEqual(['D0TWO'])
     expect(sent[0].text).not.toContain('NOTE-TEXT')
+  })
+
+  it('a passed wait of a business type is not the member\'s turn: said in its own words, and only while it still waits', async () => {
+    const t = parseTypeFile('supplies', `---
+label: 備品の申請
+version: 1
+storage: server
+fields:
+  asker: { label: 頼んだ人, kind: person }
+  memo: { label: メモ, kind: text }
+states: [applying, approved]
+state_labels: { applying: 申請中 }
+final: [approved]
+actions:
+  approve: { label: 承認する, from: [applying], to: approved, who: [anyone] }
+waits:
+  no_answer: { state: applying, after: { working_hours: 4 }, notify: [asker], say: 承認する人の返事を待っています }
+---
+`, { rules: true })
+    if (!t.ok) throw new Error(t.errors.join())
+    source.forCompany('c1').records.insertTypeVersion({ name: 'supplies', version: 1, definition: canonicalTypeJson(t.definition), source: 'plugin', commitSha: null, createdAt: TS })
+    const rec = ok(engine.create(m('u-alice'), HUMAN, { type: 'supplies', title: '会議室のモニター', fields: { asker: 'u-bob', memo: 'SECRET-MEMO' } })).record
+    const row: NotificationRow = {
+      id: 'n1', userId: 'u-bob', kind: 'state_waiting', recordId: rec.id, recordVersion: 1, action: '', actorId: null, actorKind: null,
+      dedupeKey: waitRoundKey({ recordId: rec.id, enteredVersion: 1, wait: 'no_answer' }), createdAt: TS, readAt: null,
+    }
+    await dms()
+    fake.posted.length = 0
+    expect(await deliverNow([row])).toBe(1)
+    expect(fake.posted).toMatchObject([{ channel: 'D0ONE', text: 'ACB：「会議室のモニター」は、「申請中」になったままです。承認する人の返事を待っています\nACB のアプリで開いてください。' }])
+    ok(await engine.act(m('u-alice'), HUMAN, rec.id, 'approve', { expectedVersion: 1 }))
+    expect(await deliverNow([row])).toBe(0)
   })
 
   it('the AI\'s turn reaches nobody yet', async () => {
