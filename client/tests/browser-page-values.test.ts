@@ -6,12 +6,13 @@
  * - the second look takes a value by the same check as the first, and a page the AI was not sure on is not asked about twice;
  * - no second look past the run's time or after a stop;
  * - each look that gave nothing says why in a fixed word, never the page's words, the heading or a value;
- * - a value shown only on the page right after a send is read there; one two pages say differently is not chosen between; a
+ * - a value shown only on the page right after the last send is read there, unless it stood on a page before that send (or
+ *   what stood there is not known); one two pages say differently is not chosen between; a
  *   page with no value (an error, 「もう一度送りますか」) gives none, whatever the AI claims; a sign-in page is never kept.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createSentPages, readPageValues } from '../electron/features/browser/page-values'
+import { createSentPages, oneValuePerLabel, readPageValues } from '../electron/features/browser/page-values'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { safeLogText, type SafeLog } from '../electron/app-log'
 import type { BrowserBrowseSurface, BrowserPageWords } from '../shared/browser-browse'
@@ -25,7 +26,7 @@ const PAGES = [
 const pageOf = (lines: string[][]): BrowserPageWords => ({ lines: lines.map(places => ({ row: places.length > 1, places })), truncated: false, frames: false })
 const answer = (line: number | null, words = '', item = 1): Step => ({ ok: true, text: JSON.stringify({ answers: [{ item, line, words, altered: false }] }) })
 
-function world(o: { steps: Step[]; pages: Array<string[][] | null>; labels: string[]; renews?: boolean[]; timeLeft?: number[]; stopAfter?: number; sent?: string[][][]; notHere?: number[] }) {
+function world(o: { steps: Step[]; pages: Array<string[][] | null>; labels: string[]; renews?: boolean[]; timeLeft?: number[]; stopAfter?: number; sends?: Array<[string[][] | null, string[][] | null]>; notHere?: number[] }) {
   const logged: string[] = []
   const asked: Array<{ items: Array<{ label: string }>; timeoutMs: number }> = []
   let looks = 0
@@ -33,8 +34,15 @@ function world(o: { steps: Step[]; pages: Array<string[][] | null>; labels: stri
   let left = 0
   const last = <T>(list: T[], n: number) => list[Math.min(n, list.length - 1)]
   const log = { info: ((what, fields) => { logged.push(safeLogText(what, fields ?? {})) }) as SafeLog['info'] } as SafeLog
-  const run = () => readPageValues({
-    runId: `bo_${'a'.repeat(32)}`, log, task: '登録する', labels: o.labels, notHere: o.notHere, sent: o.sent?.map(p => pointPage(pageOf(p))), cli: { path: '/bin/x', pathDirs: [] }, parentEnv: {}, signal: new AbortController().signal,
+  const around = async () => {
+    if (!o.sends) return null
+    let shown: string[][] | null = null
+    const sent = createSentPages({ async words() { return shown && pageOf(shown) } } as unknown as BrowserBrowseSurface)
+    for (const [before, after] of o.sends) { shown = before; await sent.before(); shown = after; await sent.keep() }
+    return sent
+  }
+  const run = async () => readPageValues({
+    runId: `bo_${'a'.repeat(32)}`, log, task: '登録する', labels: o.labels, notHere: o.notHere, sent: await around(), cli: { path: '/bin/x', pathDirs: [] }, parentEnv: {}, signal: new AbortController().signal,
     win: { async settled() {}, async words() { const p = last(o.pages, looks++); return p && pageOf(p) } } as unknown as BrowserBrowseSurface,
     operator: { model: 'm', async step(job: { material: unknown; timeoutMs: number }) { asked.push({ items: (job.material as { items: Array<{ label: string }> }).items, timeoutMs: job.timeoutMs }); return o.steps[asked.length - 1] ?? { ok: false, code: 'start-failed' } } } as unknown as PreviewOperator,
     renew: async () => last(o.renews ?? [true], renewed++), current: () => o.stopAfter === undefined || asked.length < o.stopAfter, timeLeft: () => last(o.timeLeft ?? [600_000], left++),
@@ -108,20 +116,22 @@ test('no second look past the run\'s time, and none after a stop', async () => {
 })
 
 const LIST = [['一覧'], ['新しく登録する']]
+const FORM = [['新しい登録'], ['下の欄を埋めてください']]
 test('a value only on the page right after the send is read there, also when the operator said it is not on the page it ended on', async () => {
   for (const p of PAGES) {
-    const gone = world({ steps: [answer(null), answer(p.line, p.words)], pages: [LIST], sent: [p.lines], labels: [p.label] })
+    const sends: Array<[string[][], string[][]]> = [[FORM, p.lines]]
+    const gone = world({ steps: [answer(null), answer(p.line, p.words)], pages: [LIST], sends, labels: [p.label] })
     assert.deepEqual(texts(await gone.run()), [p.words])
-    const said = world({ steps: [answer(p.line, p.words)], pages: [LIST], sent: [p.lines], labels: [p.label], notHere: [0] })
+    const said = world({ steps: [answer(p.line, p.words)], pages: [LIST], sends, labels: [p.label], notHere: [0] })
     assert.deepEqual(texts(await said.run()), [p.words])
     assert.equal(said.asked.length, 1)
     // One step failing does not lose a page that is not shown again.
-    const again = world({ steps: [{ ok: false, code: 'timeout' }, answer(p.line, p.words)], pages: [LIST], sent: [p.lines], labels: [p.label], notHere: [0] })
+    const again = world({ steps: [{ ok: false, code: 'timeout' }, answer(p.line, p.words)], pages: [LIST], sends, labels: [p.label], notHere: [0] })
     assert.deepEqual([texts(await again.run()), again.why()], [[p.words], ['timeout']])
     // The page it ended on is the one after the send: asked about once, and not at all for what is not there.
-    const same = world({ steps: [answer(p.line, p.words)], pages: [p.lines], sent: [p.lines], labels: [p.label] })
+    const same = world({ steps: [answer(p.line, p.words)], pages: [p.lines], sends, labels: [p.label] })
     assert.deepEqual([texts(await same.run()), same.asked.length], [[p.words], 1])
-    const notThere = world({ steps: [answer(p.line, p.words)], pages: [p.lines], sent: [p.lines], labels: [p.label], notHere: [0] })
+    const notThere = world({ steps: [answer(p.line, p.words)], pages: [p.lines], sends, labels: [p.label], notHere: [0] })
     assert.deepEqual([texts(await notThere.run()), notThere.asked.length], [[null], 0])
   }
 })
@@ -129,13 +139,48 @@ test('a value only on the page right after the send is read there, also when the
 test('two pages that say a value differently: neither is taken; the same value on both is', async () => {
   for (const p of PAGES) {
     const other = p.lines.map(l => l.map(w => w.replace(p.words, 'Z-77')))
-    const w = world({ steps: [answer(p.line, 'Z-77'), answer(p.line, p.words)], pages: [other], sent: [p.lines], labels: [p.label] })
+    const w = world({ steps: [answer(p.line, 'Z-77'), answer(p.line, p.words)], pages: [other], sends: [[FORM, p.lines]], labels: [p.label] })
     assert.deepEqual([texts(await w.run()), w.why()], [[null], ['differs']])
     assert.ok(!w.logged.join().includes('Z-77') && !w.logged.join().includes(p.words))
-    const two = world({ steps: [answer(p.line, p.words), answer(p.line, 'Z-77'), answer(p.line, p.words)], pages: [LIST], sent: [p.lines, other, [...p.lines, ['控え']]], labels: [p.label], notHere: [0] })
-    assert.deepEqual(texts(await two.run()), [null], 'a third page agreeing with the first does not settle it')
-    const both = world({ steps: [answer(p.line, p.words)], pages: [[...p.lines, ['一覧']]], sent: [p.lines], labels: [p.label] })
+    const both = world({ steps: [answer(p.line, p.words)], pages: [[...p.lines, ['一覧']]], sends: [[FORM, p.lines]], labels: [p.label] })
     assert.deepEqual(texts(await both.run()), [p.words])
+  }
+})
+
+test('a number that stood there before the send is an earlier one: not taken off an error page or a page not changed yet, and no reason to doubt the page it ended on', async () => {
+  for (const p of PAGES) {
+    const error = [['登録できませんでした'], ...p.lines]
+    for (const after of [error, p.lines]) {
+      const w = world({ steps: [answer(p.line + (after === error ? 1 : 0), p.words)], pages: [LIST], sends: [[[...FORM, ...p.lines], after]], labels: [p.label], notHere: [0] })
+      assert.deepEqual([texts(await w.run()), w.asked.length], [[null], 1])
+    }
+    const now = p.lines.map(l => l.map(t => t.replace(p.words, 'Z-77')))
+    const later = world({ steps: [answer(p.line, 'Z-77'), answer(p.line, p.words)], pages: [now], sends: [[p.lines, error.slice(1).concat([['少しお待ちください']])]], labels: [p.label] })
+    assert.deepEqual(texts(await later.run()), ['Z-77'])
+    // What stood there could not be read: nothing rests on the page after the send alone.
+    const blind = world({ steps: [answer(p.line, p.words)], pages: [LIST], sends: [[null, p.lines]], labels: [p.label], notHere: [0] })
+    assert.deepEqual(texts(await blind.run()), [null])
+  }
+})
+
+test('the same amount or date before the send counts as the same however it is drawn; part of a longer number does not', async () => {
+  for (const [label, before, line, value] of [
+    ['合計', '前回 1,200 円', '合計は 1200 円です', null], ['合計', '前回 11,200 円', '合計は 1200 円です', 1200],
+    ['受付日', '前回 2026年3月5日', '受付日 2026-03-05', null], ['受付日', '前回 2026年3月15日', '受付日 2026-03-05', '2026-03-05'],
+  ] as const) {
+    const w = world({ steps: [answer(1, line)], pages: [LIST], sends: [[[[before]], [[line]]]], labels: [label], notHere: [0] })
+    assert.deepEqual(texts(await w.run()), [value], `${before} / ${line}`)
+  }
+})
+
+test('of two sends only the last one\'s page counts: a number only the first one\'s page showed is not taken, nor when the last page shows it back', async () => {
+  for (const p of PAGES) {
+    const plain = [['保存しました']]
+    const run = async (sends: Array<[string[][], string[][] | null]>) => texts(await world({ steps: [answer(p.line, p.words)], pages: [LIST], sends, labels: [p.label], notHere: [0] }).run())
+    assert.deepEqual(await run([[FORM, p.lines], [LIST, plain]]), [null])
+    assert.deepEqual(await run([[FORM, p.lines], [LIST, null]]), [null], 'the last page could not be read')
+    assert.deepEqual(await run([[FORM, p.lines], [LIST, [...p.lines, ['保存しました']]]]), [null])
+    assert.deepEqual(await run([[FORM, plain], [LIST, p.lines]]), [p.words])
   }
 })
 
@@ -143,27 +188,50 @@ test('an error or 「もう一度送りますか」 right after the send makes n
   for (const p of PAGES) {
     for (const lines of [[['エラーが起きました'], ['時間をおいてください']], [['もう一度送りますか'], [`${p.label}はまだありません`]]]) {
       for (const claim of [p.words, lines[1][0]]) {
-        const w = world({ steps: [answer(2, claim)], pages: [LIST], sent: [lines], labels: [p.label], notHere: [0] })
+        const w = world({ steps: [answer(2, claim)], pages: [LIST], sends: [[FORM, lines]], labels: [p.label], notHere: [0] })
         assert.deepEqual(texts(await w.run()), [null], claim)
       }
     }
   }
 })
 
-test('a page is kept only while it is the site\'s own and readable; past the limit none is used', async () => {
-  let signingIn = false
-  let lines: string[][] | null = PAGES[0].lines
-  const sent = createSentPages({ words: async () => lines && pageOf(lines), signingIn: () => signingIn } as unknown as BrowserBrowseSurface)
-  await sent.keep()
-  signingIn = true
-  await sent.keep()
-  signingIn = false
-  lines = null
-  await sent.keep()
-  assert.deepEqual(sent.pages(), [pointPage(pageOf(PAGES[0].lines))])
-  lines = PAGES[1].lines
-  for (let i = 0; i < 2; i++) await sent.keep()
-  assert.equal(sent.pages().length, 3)
-  await sent.keep()
-  assert.deepEqual(sent.pages(), [])
+test('the pages around a send: a sign-in page or one cut short is not used, too many are none, and a page that does not answer holds no send up', async () => {
+  const [p] = PAGES
+  const window = () => {
+    const at = { signingIn: false, truncated: false, lines: FORM as string[][], stuck: false }
+    const sent = createSentPages({ words: () => (at.stuck ? new Promise(() => {}) : Promise.resolve({ ...pageOf(at.lines), truncated: at.truncated })), signingIn: () => at.signingIn } as unknown as BrowserBrowseSurface)
+    return { at, sent }
+  }
+  const ok = window()
+  await ok.sent.before()
+  ok.at.lines = p.lines
+  await ok.sent.keep()
+  assert.deepEqual(ok.sent.last(), { page: pointPage(pageOf(p.lines)), earlier: [pointPage(pageOf(FORM))] })
+  ok.at.signingIn = true
+  await ok.sent.keep()
+  assert.equal(ok.sent.last(), null)
+  for (const spoil of [{ truncated: true }, { stuck: true }]) {
+    const w = window()
+    Object.assign(w.at, spoil)
+    await w.sent.before()
+    Object.assign(w.at, { truncated: false, stuck: false })
+    await w.sent.keep()
+    assert.equal(w.sent.last(), null, JSON.stringify(spoil))
+  }
+  const many = window()
+  for (let i = 0; i < 9; i++) { many.at.lines = [[`${i} 件目`]]; await many.sent.before() }
+  await many.sent.keep()
+  assert.equal(many.sent.last(), null)
+})
+
+test('the site\'s answer and its page under one heading: the same value goes on once, two that differ not at all (two unlike subjects)', () => {
+  const none = { value: { kind: 'unsure' }, line: null }
+  for (const [label, value, other] of [['申請番号', 'R-2041', 'R-2040'], ['伝票', '00417', '00416']]) {
+    const read = (v: string) => ({ label, read: { value: { kind: 'code' as const, value: v }, line: v } })
+    const receipts = [{ label, value }]
+    const more = { label: '合計', read: { value: { kind: 'number' as const, value: 3 }, line: '3' } }
+    assert.deepEqual(oneValuePerLabel(receipts, [read(value), more]), { receipts, seen: [more] })
+    assert.deepEqual(oneValuePerLabel(receipts, [read(other), more]), { receipts: [], seen: [{ label, read: none }, more] })
+    assert.deepEqual(oneValuePerLabel(receipts, [{ label, read: none } as never]), { receipts, seen: [{ label, read: none }] })
+  }
 })

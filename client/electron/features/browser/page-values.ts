@@ -2,10 +2,13 @@
 // points at them, the app reads them from its own copy of the page (shared/browser-point.ts). Nothing pointed at, the run
 // stopped meanwhile or this step failing costs only the values, never the run. What was not read is looked for once more
 // (12/25: a number stood on the page, one step gave nothing, and nobody was told), and why is logged as a fixed word.
-// A site may show its number only on the page right after a send, gone by the time the run ends: those pages' words are kept
-// too (`createSentPages`), each read by itself, and a value two pages say differently is not chosen between.
+// A site may show its number only on the page right after a send, gone by the time the run ends: the words of the page after
+// its last send are kept too (`createSentPages`) and read by themselves. A wrong number is worse than none: what stood on a
+// page before that send is not taken from it, and a value two pages say differently is not chosen between.
 import { BROWSER_BROWSE_LIMITS as L, type BrowserBrowseSurface } from '../../../shared/browser-browse'
-import { pointMaterial, pointPage, readPointed, type PointItem, type PointPage, type Pointed } from '../../../shared/browser-point'
+import { carriedText } from '../../../shared/browser-carried'
+import type { WorkReceipt } from '../../../shared/browser-frame-writes'
+import { pointMaterial, pointPage, readPointed, said, type PointItem, type PointPage, type PointValue, type Pointed } from '../../../shared/browser-point'
 import { logCode, logId, safeLog, type SafeLog } from '../../app-log'
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
 
@@ -23,28 +26,78 @@ const FINAL: readonly NotRead[] = ['no-time', 'stopped']
 
 const UNREAD: Pointed = { value: { kind: 'unsure' }, line: null }
 
-/** At most this many pages of a run; past it none is used: a page left out could have said a value differently. */
-const MAX_SENT_PAGES = 3
+/** So many different pages before the last send's are held to compare with; past it the page after a send is not used. */
+const MAX_EARLIER_PAGES = 8
+/** A page that cannot answer now (it may wait for the very send that is held) is not waited for. */
+const PAGE_WORDS_MS = 1_000
 
-/** The words of the pages shown right after a run's sends, in this run's memory only (never a file, never the log). */
+/** The page right after the run's last send, and every page seen before that send. */
+export interface AfterLastSend { page: PointPage; earlier: readonly PointPage[] }
+/** The words of the pages around a run's sends, in this run's memory only (never a file, never the log). */
 export interface SentPages {
+  /** The page as it is now, a send of it held and not gone yet. */
+  before(): Promise<void>
   /** The page as it is now, right after a send the site took and before the AI acts on it again. */
   keep(): Promise<void>
-  pages(): readonly PointPage[]
+  /** Null when there is none, or when what stood before the last send is not known whole. */
+  last(): AfterLastSend | null
 }
 /** `words()` itself is bounded (a page too long gives null) and reads the run's own site only. */
 export function createSentPages(win: Pick<BrowserBrowseSurface, 'words' | 'signingIn'>): SentPages {
-  const kept: PointPage[] = []
-  let tooMany = false
-  return {
-    async keep() {
-      const seen = await win.words?.().catch(() => null)
-      if (!seen || win.signingIn?.()) return
-      if (kept.length >= MAX_SENT_PAGES) tooMany = true
-      else kept.push(pointPage(seen))
-    },
-    pages: () => (tooMany ? [] : kept),
+  const earlier = new Map<string, PointPage>()
+  let last: PointPage | null = null
+  let known = true
+  const read = async (): Promise<PointPage | null> => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const seen = await Promise.race([win.words?.().catch(() => null), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), PAGE_WORDS_MS) })])
+    clearTimeout(timer)
+    return seen && !win.signingIn?.() ? pointPage(seen) : null
   }
+  const stood = (page: PointPage) => { earlier.set(JSON.stringify(page), page) }
+  return {
+    async before() {
+      const page = await read()
+      if (page) stood(page)
+      if (last) stood(last)
+      // Not known whole (cut short, too many): a number that stood there could pass for a new one.
+      if (!page || page.truncated || earlier.size > MAX_EARLIER_PAGES) known = false
+    },
+    async keep() { last = await read() },
+    last: () => (last && known && earlier.size > 0 ? { page: last, earlier: [...earlier.values()] } : null),
+  }
+}
+
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/** The value stands somewhere on the page, however a number's commas or a date's marks are drawn. */
+function standsOn(page: PointPage, value: PointValue): boolean {
+  if (value.kind === 'unsure') return false
+  const text = page.lines.map(l => l.text).join('\n')
+  if (value.kind === 'number') return new RegExp(`(?<![\\p{N}.])${escaped(String(Math.abs(value.value)))}(?![\\p{N}]|\\.\\p{N})`, 'u').test(text.replace(/(\d),(?=\d{3})/g, '$1'))
+  if (value.kind === 'date') {
+    const [y, m, d] = value.value.split('-').map(Number)
+    return new RegExp(`(?<!\\d)${y}\\D{1,3}0?${m}\\D{1,3}0?${d}(?!\\d)`).test(text)
+  }
+  return new RegExp(`(?<![A-Za-z0-9_-])${escaped(value.value)}(?![A-Za-z0-9_-])`).test(text)
+}
+
+type Read = { label: string; read: Pointed }
+/**
+ * One value under one heading: the number the site answered to a write and the one read off its page. The same value goes on
+ * once, as the answer's; two that differ, neither (an answer may name an earlier thing, and so may a page).
+ */
+export function oneValuePerLabel(receipts: readonly WorkReceipt[], seen: readonly Read[]): { receipts: WorkReceipt[]; seen: Read[] } {
+  const key = (label: string) => said(label)
+  const texts = (label: string) => receipts.filter(r => key(r.label) === key(label)).map(r => said(r.value))
+  const differs = new Set<string>()
+  const left = seen.flatMap((s): Read[] => {
+    const answered = texts(s.label)
+    const text = carriedText(s.read.value)?.text
+    if (answered.length === 0 || text === undefined) return [s]
+    if (answered.includes(said(text))) return []
+    differs.add(key(s.label))
+    return [{ label: s.label, read: UNREAD }]
+  })
+  return { receipts: receipts.filter(r => !differs.has(key(r.label))), seen: left }
 }
 
 /** One answer per label, in their order (`unsure` where nothing was read). */
@@ -54,8 +107,7 @@ export async function readPageValues(o: {
   labels: readonly string[]
   /** The labels (by place) the operator said are not on the page it ended on: read off `sent` alone. */
   notHere?: readonly number[]
-  /** The pages right after the run's sends (`SentPages.pages`). */
-  sent?: readonly PointPage[]
+  sent?: Pick<SentPages, 'last'> | null
   operator: PreviewOperator
   cli: PreviewOperatorCli
   parentEnv: Readonly<Record<string, string | undefined>>
@@ -127,18 +179,18 @@ export async function readPageValues(o: {
     if (why === 'unsure' && (!o.current() || JSON.stringify(await pageNow()) === asked)) break
   }
 
-  // Every label on every other page, also one already read: only then is a value said differently noticed.
+  // The page right after the last send, for every label: one already read too, only then is a value said differently noticed.
+  // What stood on a page before that send is of something earlier (a page not changed yet, 「前回の番号」 on an error): not taken.
   const all = o.labels.map((_, i) => i)
   const differs = new Set<number>()
-  const sent = new Map((o.sent ?? []).map(p => [JSON.stringify(p), p]))
-  // The page it ended on is among them: read above already, and what the operator said is not there is not asked again.
-  if (sent.size > 0) sent.delete(asked || JSON.stringify(await pageNow()))
-  for (const page of sent.values()) {
+  const after = o.sent?.last() ?? null
+  // The page it ended on is that very page: read above, and what the operator said is not there is not asked again.
+  if (after && JSON.stringify(after.page) !== (asked || JSON.stringify(await pageNow()))) {
     for (const n of [1, 2]) {
-      const read = await mayGoOn() ?? await ask(page, all)
+      const read = await mayGoOn() ?? await ask(after.page, all)
       if (typeof read !== 'string') {
         read.forEach((p, i) => {
-          if (p.value.kind === 'unsure') return
+          if (p.value.kind === 'unsure' || after.earlier.some(page => standsOn(page, p.value))) return
           if (out[i].value.kind === 'unsure') out[i] = p
           else if (JSON.stringify(out[i].value) !== JSON.stringify(p.value)) differs.add(i)
         })

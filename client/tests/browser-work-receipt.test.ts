@@ -37,20 +37,21 @@ test('the card says 「送りました。受付番号 R-0001」, not 「確か�
   assert.equal(workResultCard({ ...base, end: { kind: 'done', business: 'matched' }, receipts }).headline, `${CW.done}（受付番号 R-0001）`)
 })
 
-test('an answer whose number is one the write itself carried gives no number: the card and the AI say so, the value nowhere (two unlike subjects)', () => {
+test('a number the write itself carried (one given at the draft, sent back to settle it) goes on, said to be the same as what was sent (two unlike subjects)', () => {
   for (const s of [
-    { receipt: { label: '受付番号', number: 'R-{n}' }, sent: { ref: 'R-0001' }, answer: '<p>元の番号：R-0001 登録しました</p>', value: 'R-0001' },
+    { receipt: { label: '受付番号', number: 'R-{n}' }, sent: { ref: 'Ｒ－0001' }, answer: '<p>R-0001 を確定しました</p>', value: 'R-0001' },
     { receipt: { label: '伝票番号', number: '{n}' }, sent: { slip: ' 00417 ' }, answer: '{"slip":"00417"}', value: '00417' },
   ]) {
     const frames = [workFrameOf({ ...VIEW, receipt: s.receipt } as unknown as BrowserFrameView)]
     const receipts = workReceipts([{ ...done(s.answer), sent: s.sent }], frames)
-    assert.deepEqual(receipts, [{ label: s.receipt.label, asSent: true }])
+    assert.deepEqual(receipts, [{ label: s.receipt.label, value: s.value, asSent: true }])
     const end = { kind: 'done' as const, business: 'unconfirmed' as const }
     const words = workWordsForAi(end, [], [], [], false, receipts)
-    assert.ok(words.includes(WW.receiptAsSent(s.receipt.label)) && !words.includes(s.value), words)
-    const card = workResultCard({ end, summary: null, writes: [], afterReads: [], checks: [], comparedName: null, receipts })
-    assert.deepEqual([card.headline, card.notes], [CW.doneUnconfirmed, [CW.receiptAsSent([s.receipt.label])]])
-    // The site gave another one: that is the number.
+    assert.ok(words.includes(s.value) && words.includes('送った値と同じ番号です'), words)
+    assert.equal(workResultCard({ end, summary: null, writes: [], afterReads: [], checks: [], comparedName: null, receipts }).headline, `送りました。${s.receipt.label} ${s.value}（送った値と同じ番号です）`)
     assert.deepEqual(workReceipts([{ ...done(s.answer), sent: { ref: 'other' } }], frames), [{ label: s.receipt.label, value: s.value }])
   }
+  // A short number that happens to be a quantity sent: nothing is said of it.
+  const short = workFrameOf({ ...VIEW, receipt: { label: '受付番号', number: '{n}' } } as unknown as BrowserFrameView)
+  assert.deepEqual(workReceipts([{ ...done('<b>3</b>'), sent: { count: '3' } }], [short]), [{ label: '受付番号', value: '3' }])
 })
