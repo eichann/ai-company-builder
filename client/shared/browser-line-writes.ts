@@ -24,6 +24,7 @@ import type { BrowserOpenedLine } from '../../shared/core/browser-opened'
 import type { BrowserLineWrite } from '../../shared/core/browser-write-line'
 import type { BrowserGateDecision, BrowserRunGateHooks } from './browser-runner'
 import type { WorkValue } from './browser-carried'
+import { readReminderCard, type ReminderCard } from './reminder-views'
 import { readBrowserOperatorTrail, readBrowserStopNext, readBrowserStopScreen, readFixDraft, type BrowserOperatorTrail, type BrowserStopNext, type BrowserStopScreen } from './browser-operator-trail'
 
 /** A form write's value source: the written object's id, its parent's id, or the value the line adds. */
@@ -364,6 +365,8 @@ export interface BrowserWriteView {
    * row as sent, the AI-entered ones marked (the person's card only; never the one-time value). Absent: none waiting.
    */
   press?: { seq: number; does: string; address: string; verb: string; items: Array<{ label: string; value: string; byAi: boolean }> }
+  /** 催促 that go with this card's request (reminder-views.ts). Absent: none, and no row about them. */
+  reminders?: ReminderCard
 }
 
 export type BrowserWriteGetResult = { ok: true; view: BrowserWriteView } | { ok: false; message: string }
@@ -423,11 +426,13 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   // waits until the card's time and is not sent). Without this the card never shows its ［申請する］.
   const press = readPress(x.press)
   const fixDraft = readFixDraft(x.fixDraft)
+  // 催促 out of shape are left off whole: no row, and the request goes as it always did.
+  const reminders = readReminderCard(x.reminders)
   return {
     title: x.title, siteLabel: x.siteLabel, ...(isStrMax(x.siteHost, 253) ? { siteHost: x.siteHost } : {}), phase: x.phase as BrowserWriteCardPhase, values, sentences: [...x.sentences], ...(planList(x.addresses) && x.addresses.length > 0 ? { addresses: [...x.addresses] } : {}), card,
     readAt: x.readAt as string | null, contentHash: x.contentHash as string | null, message: x.message as string | null, result,
     ...(x.cancellable === true ? { cancellable: true } : {}), ...(trail ? { trail } : {}), ...(next ? { next } : {}), ...(screen ? { screen } : {}),
-    ...(ask ? { ask } : {}), ...(press ? { press } : {}), ...(fixDraft ? { fixDraft } : {}), ...(mine ? { mine } : {}),
+    ...(ask ? { ask } : {}), ...(press ? { press } : {}), ...(fixDraft ? { fixDraft } : {}), ...(mine ? { mine } : {}), ...(reminders ? { reminders } : {}),
   }
 }
 
