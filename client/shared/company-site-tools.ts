@@ -1,5 +1,5 @@
 // A site the company registered is opened in ACB's own browser: a call of any other tool that hands over such a site's address is
-// refused. Judged by what is handed over, never by the tool's name, so a tool nobody here has heard of counts too. It works in a
+// refused. Judged by what is handed over and in which field, never by the tool's name, so a tool nobody here has heard of counts too. It works in a
 // consultation of ACB alone: nothing is written to the member's or the company's agent settings.
 //
 // Commands and longer texts are not looked into: it stops the plain way there, and no text may say more than that.
@@ -17,26 +17,28 @@ const ACB_SERVERS: readonly string[] = [...APP_MCP_SERVERS, BROWSER_REQUEST_SERV
 
 export const COMPANY_SITE_WORDS = {
   // The first line is the member's too (their tool row shows it); the second is for the AI, one way on.
-  refused: '会社が決めたサイトなので、この道具では開きませんでした。ACB のブラウザで進めるよう、AI に伝えました。\n'
-    + 'ACB のブラウザ操作の道具で、同じ仕事を続けてください。ほかの道具や別の書き方で同じサイトを開かないでください。',
+  // A tool that only writes a link takes the address in the same field: how to go on with that is said too.
+  refused: '会社が決めたサイトは、ACB のブラウザで開きます。この道具では開かず、続け方を AI に伝えました。\n'
+    + 'サイトを見る・操作する時は、ACB のブラウザ操作の道具で続けてください。ほかの道具で同じサイトを開かないでください。\n'
+    + '開くのでなく、書類や文にリンクを書くだけの時は、リンクの欄を使わず、住所を本文の中に書いて続けてください。',
   // Where a call cannot be refused before it runs, the turn ends.
   stopped: '会社が決めたサイトを、ACB のブラウザではない道具で開こうとしたので、ここで止めました。もう開いていることもあります。「ACB のブラウザで続けて」と送ると、次にすることを出します。',
 } as const
 
-/** The field browser tools take an address in; there, one without `https://` is an address too. Elsewhere a bare name is only a name (a customer's domain, what a search is narrowed to). */
-const ADDRESS_FIELD = /^(url|uri)s?$/i
+/** A field an address is taken in to be opened (`url`, `pageUrl`, `start_urls`, `href`…). Anywhere else it is something said: a message that is only a link, a customer's domain, what a search is narrowed to. */
+const ADDRESS_FIELD = /(url|uri|href|address)(s|es)?$/i
 
-/** The host of a value that is one web address and nothing else. */
-function hostOf(value: string, field: string): string | null {
+/** The host of a value that is one web address and nothing else; with no `https://` before it too, as a browser takes it (a mail address is none). */
+function hostOf(value: string): string | null {
   const v = value.trim()
   if (v === '' || /\s/.test(v)) return null
-  const address = /^https?:\/\//i.test(v) ? v : ADDRESS_FIELD.test(field) ? `https://${v}` : null
+  const address = /^https?:\/\//i.test(v) ? v : v.includes('@') ? null : `https://${v}`
   try { return address === null ? null : new URL(address).hostname.replace(/\.$/, '') } catch { return null }
 }
 
 function handsOver(value: unknown, isSite: CompanySiteCheck, field: string): boolean {
   if (typeof value === 'string') {
-    const host = hostOf(value, field)
+    const host = ADDRESS_FIELD.test(field) ? hostOf(value) : null
     return host !== null && isSite(host)
   }
   if (Array.isArray(value)) return value.some(v => handsOver(v, isSite, field))

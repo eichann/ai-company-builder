@@ -22,13 +22,15 @@ const opens = (tool: string, input: unknown) => opensCompanySite(tool, input, is
 test('any other tool handed a registered site’s address is refused, whatever its name and wherever the address stands in what it is handed', () => {
   for (const [tool, input] of [
     ['mcp__personal_browser__open', { url: `https://${SITE}/items/1` }],
-    ['mcp__never_heard_of__go', { anything: `  http://${SITE.toUpperCase()}:443/ ` }],
+    ['mcp__never_heard_of__go', { startUrl: `  http://${SITE.toUpperCase()}:443/ ` }],
     ['mcp__personal_browser__open', { url: `${SITE}/items/1?tab=2`, tabId: 3 }],
     ['mcp__personal_browser__open', { url: SITE }],
     ['mcp__personal_browser__open', { url: `https://${SITE}.` }],
     ['mcp__personal_browser__open', { url: `https://someone@${SITE}/` }],
     ['mcp__personal_browser__batch', { actions: [{ name: 'go', input: { url: `https://${SITE}` } }] }],
     ['mcp__personal_browser__tabs', { urls: ['https://other.example.com', `https://${SITE}`] }],
+    ['mcp__personal_browser__open', { address: `https://${SITE}` }],
+    ['mcp__personal_browser__open', { target: { href: `https://${SITE}` } }],
     ['WebFetch', { url: `https://${SITE}/a`, prompt: '読んで' }],
     ['ToolOfTomorrow', { url: `https://${SITE}` }],
   ] as const) assert.equal(opens(tool, input), true, `${tool} ${JSON.stringify(input)}`)
@@ -37,6 +39,11 @@ test('any other tool handed a registered site’s address is refused, whatever i
 test('an address that is only part of what is written, searched or run is let through, and so are other sites and ACB’s own tools', () => {
   for (const [tool, input] of [
     ['mcp__personal_chat__send', { channel: 'C1', text: `この住所を見てください https://${SITE}/items/1` }],
+    // A message that is only the link.
+    ['mcp__personal_chat__send', { channel: 'C1', text: `https://${SITE}/items/1` }],
+    ['mcp__personal_chat__send', { message: { body: ` https://${SITE} ` } }],
+    ['mcp__personal_browser__batch', { actions: [{ name: 'type', input: { text: `https://${SITE}` } }] }],
+    ['mcp__personal_mail__draft', { emailAddress: `someone@${SITE}` }],
     ['mcp__personal_mail__draft', { to: `someone@${SITE}`, body: `<a href="https://${SITE}">一覧</a>` }],
     ['mcp__personal_docs__insert', { markdown: `[一覧](https://${SITE}/items)` }],
     ['WebSearch', { query: `${SITE} 使い方` }],
@@ -72,6 +79,8 @@ test('Claude: that call alone is refused, with the reason on the member’s row 
   assert.deepEqual([refused.continue, refused.hookSpecificOutput.permissionDecision, refused.hookSpecificOutput.permissionDecisionReason], [true, 'deny', W.refused])
   assert.deepEqual(events.map(e => [e.callId, e.decision]), [['n1', 'guard-denied']])
   assert.equal(failureOf('output-error', W.refused, undefined)?.reason, W.refused.split('\n')[0])
+  // Only a link to be written in a document: the AI is told how that goes on.
+  assert.match(W.refused, /リンクを書くだけの時は.*本文の中に書いて続けて/)
   assert.deepEqual(await call('https://other.example.com', 'n2'), { continue: true })
 })
 
