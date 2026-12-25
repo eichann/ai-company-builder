@@ -207,6 +207,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         outcome = got.reason === 'operator-failed' || got.reason === 'bad-answer' || got.reason === 'blocked' ? 'failed' : 'stopped'
         reason = got.reason === 'context-changed' ? whyNot() : got.reason
         if (refusal) return refused(refusedWords(refusal))
+        if (got.end.kind === 'stopped' && got.end.why === 'site-window-login') return refused(W.siteWindowLogin)
         return refused(got.reason === 'context-changed' || got.reason === 'timeout' || got.reason === 'rounds' ? W.interrupted : W.failed)
       }
       const answer = got.answer

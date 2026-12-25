@@ -51,7 +51,8 @@ type Content = Pick<ReminderOffer, 'texts' | 'times' | 'waitHours' | 'steps'>
 const START: Content = { texts: TEXTS, times: TIMES, waitHours: 12, steps: STEPS }
 const offer = (c: Content): ReminderOffer => ({
   ...c, via: VIA, hash: `h${[...JSON.stringify(c)].reduce((n, x) => (n * 31 + x.charCodeAt(0)) % 1_000_003, 7)}`,
-  letters: c.steps.flatMap((s, step) => s.people.flatMap(({ name }) => (name === null ? [] : [{ step, name, texts: c.texts.map(t => t.split('{相手}').join(name).split('{段}').join(s.name)) }]))),
+  // Of several where one settles it, the chosen one's alone: the card takes no other.
+  letters: c.steps.flatMap((s, step) => s.people.flatMap(({ name }, i) => (name === null || (typeof s.unnamed === 'object' && s.unnamed.to !== null && s.unnamed.to !== i) ? [] : [{ step, name, texts: c.texts.map(t => t.split('{相手}').join(name).split('{段}').join(s.name)) }]))),
   on: !has('off'), watchesSource: true, stepNamesOnly: has('names') || has('ask'), skipped: SKIPPED, members: MEMBERS, warnings: has('few') ? ['この回数だと、2次承認より後の人には届かないかもしれません。'] : [],
 })
 const changed = (o: ReminderOffer, change: ReminderChange): ReminderOffer => offer({

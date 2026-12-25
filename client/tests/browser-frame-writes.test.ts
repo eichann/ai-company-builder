@@ -29,7 +29,7 @@ import {
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
 } from '../shared/browser-frame-writes'
-import { readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserPageSnapshot } from '../shared/browser-browse'
+import { readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserPageSnapshot, type BrowserPageWords } from '../shared/browser-browse'
 import { readBrowserCard } from '../shared/browser-inspection'
 import { browserNeverReadFits, browserWriteAnswerKind } from '../../shared/core/browser-frame-match'
 import { browserRunWritesProblem } from '../../shared/core/browser-run-log'
@@ -223,6 +223,7 @@ interface Site { requests: string[]; answer: (n: number) => { status: number; bo
 /** A held write as the window gives it: `send` asks the permit, then the last check, then "reaches the site". */
 function held(site: Site, method: string, path: string, contentType: string, body: string, onReady?: () => Promise<void>): HeldPageWrite {
   return {
+    page: { headings: async () => new Map(), behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null, words: async () => ({ lines: [{ row: false, places: ['the page that sends'] }], truncated: false, frames: false }) },
     method, url: `https://${HOST}${path}`, contentType, body: text(body),
     async send(steps: BrowserWriteSteps) {
       if (!(await steps.ready())) return { sent: false, stage: 'ready' }
@@ -562,6 +563,8 @@ interface WorkWorld {
   pressLost?: number
   /** From this look at the page on (1-based), the page shows a password field (a sign-in page). */
   signInFrom?: number
+  /** The site's other window made the write: whether it is open behind the one the operator is shown, and what it shows. */
+  heldPage?: Partial<NonNullable<HeldPageWrite['page']>>
   /** The account marker's digest each read gives, in order (the last one repeats); absent: the window cannot read it. */
   accounts?: Array<string | null>
   /** How often the window was asked for the account marker. */
@@ -635,6 +638,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       if (action.do === 'click' && hooks) {
         const page = held(w.site, 'POST', action.ref === 1 ? '/coupons' : '/autosave', JSON_TYPE, w.saveBody ?? '{"title":"冬のクーポン","_token":"csrf-9"}',
           w.sendHangs ? () => new Promise<void>(() => {}) : w.siteDelayMs ? () => new Promise<void>(r => setTimeout(r, w.siteDelayMs)) : undefined)
+        if (w.heldPage) page.page = { ...page.page!, ...w.heldPage }
         const pageHooks = hooks
         if (w.autosaveEveryMs !== undefined) {
           const timer = setInterval(() => { if (stopAutosave) clearInterval(timer); else void pageHooks.holdWrite(held(w.site, 'POST', '/autosave', JSON_TYPE, '{}')) }, w.autosaveEveryMs)
@@ -2528,6 +2532,20 @@ test('the sign-in page right after a send (the login ran out at that moment): th
   assert.deepEqual(last.w.calls.filter(c => c.startsWith('frameReport')), ['frameReport unknown'])
 })
 
+test('the page after a send is the one that made it: a sign-in page in the window behind the one shown is no success, in the middle of the work and at its last step; a window that is gone leaves the page shown to say', async () => {
+  const skill = { frameStart: () => ({ kind: 'ok' as const, value: started({ needsApproval: false }) }) }
+  const signIn = { snapshot: async () => snapshot('', true) }
+  const last = [...Array.from({ length: 19 }, () => WAIT), CLICK_SAVE]
+  for (const [answers, heldPage, told] of [
+    [[CLICK_SAVE, DONE_PLAIN], { ...signIn, behind: () => true }, 'unknown'], [last, { ...signIn, behind: () => true }, 'unknown'],
+    [[CLICK_SAVE, DONE_PLAIN], { ...signIn, behind: () => false }, 'done'], [last, { behind: () => true, snapshot: async () => null }, 'unknown'],
+  ] as const) {
+    const { w, tool } = workWorld({ ...skill, answers: [...answers], heldPage })
+    await tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+    assert.deepEqual(w.calls.filter(c => c.startsWith('frameReport')), [`frameReport ${told}`])
+  }
+})
+
 test('a sign-in page met later does not touch a send already seen on the page after it; a send is told before the next one asks its permit', async () => {
   const skill = { frameStart: () => ({ kind: 'ok' as const, value: started({ needsApproval: false }) }) }
   const later = workWorld({ ...skill, answers: [CLICK_SAVE, WAIT, DONE_PLAIN], signInFrom: 3 })
@@ -2576,6 +2594,15 @@ test('the page after a send speaks only for a send answered before the look bega
     await on.save()
     await on.save()
     assert.deepEqual([on.calls, on.site.requests.length], [['done'], 2], now)
+  }
+  // The window that sent is gone, and the site's answer to the send is its login: no success, whatever the other page shows.
+  for (const [gone, body, result] of [[true, '<form><input name="p" type="password"></form>', 'unknown'], [true, '<p>受け付けました</p>', 'done'], [false, '<input type=password>', 'done']] as const) {
+    const w = world()
+    w.site.answer = () => ({ status: 200, body })
+    const write = held(w.site, 'POST', '/coupons', FORM, 'name=a')
+    await w.writer.hold({ ...write, page: { ...write.page!, gone: () => gone } })
+    await w.writer.look()('page')
+    assert.deepEqual([w.calls, w.writer.records()[0].signedOut ?? false], [[result], result === 'unknown'], body)
   }
   for (const [shown, result] of [['unread', 'unknown'], ['none', 'done'], ['page', 'done']] as const) {
     const w = world()
@@ -2637,13 +2664,13 @@ test('a write the person sends from ACB: the start says it knows the press only 
 // 催促 entrusted with the request's press (features/reminders/desk.ts): the order, and what is left when one of the two does not go.
 const REMIND = { record: 'r1', title: '研修の契約', steps: [{ name: '1次承認', people: [{ name: '柏木 透' }] }] }
 for (const [name, o, wanted] of [
-  ['entrusted, then sent', {}, { calls: ['prepare 1次承認', 'page', 'press h1', 'framePress 3 true'], sent: 1 }],
-  ['not entrusted: the request waits', { why: '催促を任せられませんでした。' }, { calls: ['prepare 1次承認', 'page', 'press h1'], sent: 0 }],
-  ['the request’s press is not taken: they are taken back', { refused: true }, { calls: ['prepare 1次承認', 'page', 'press h1', 'framePress 3 true', 'notSent'], sent: 0 }],
+  ['entrusted, then sent', {}, { calls: ['prepare 1次承認', 'the page that sends', 'press h1', 'framePress 3 true'], sent: 1 }],
+  ['not entrusted: the request waits', { why: '催促を任せられませんでした。' }, { calls: ['prepare 1次承認', 'the page that sends', 'press h1'], sent: 0 }],
+  ['the request’s press is not taken: they are taken back', { refused: true }, { calls: ['prepare 1次承認', 'the page that sends', 'press h1', 'framePress 3 true', 'notSent'], sent: 0 }],
 ] as const) {
   test(`催促 go with the request’s one press: ${name}`, async () => {
     const calls: string[] = []
-    const reminder = { card: () => undefined, page: async () => { calls.push('page') }, press: async (c: { hash: string } | null) => { calls.push(`press ${c?.hash}`); return 'why' in o ? o.why : null }, notSent: async () => { calls.push('notSent') }, revise: async () => null, permit: async () => null, entrust: async () => null, stop: async () => null }
+    const reminder = { card: () => undefined, page: async (words: BrowserPageWords | null) => { calls.push(words?.lines[0].places[0] ?? 'nothing') }, press: async (c: { hash: string } | null) => { calls.push(`press ${c?.hash}`); return 'why' in o ? o.why : null }, notSent: async () => { calls.push('notSent') }, revise: async () => null, permit: async () => null, entrust: async () => null, stop: async () => null }
     const { w, wiring, tool } = workWorld({
       promise: true, press: true, answers: [CLICK_SAVE, DONE_PLAIN], ...('refused' in o ? { pressLost: 99 } : {}),
       reminders: { prepare: async (_c, ask) => { calls.push(`prepare ${ask.steps[0].name}`); return reminder } },
@@ -3022,7 +3049,9 @@ test('事前テスト: a second write held while the check is asked is never jud
   assert.deepEqual(writer.records().map(r => r.why), ['trial', 'run-over'])
   // The shell's own guard is wired: the window's hold takes its send from `workWindowSend`, never `sendHeld` alone.
   const shell = readFileSync(new URL('../electron/browser-window.ts', import.meta.url), 'utf8')
-  assert.match(shell, /hold: \{ hooks: work, send: workWindowSend\(work, sendHeld\) \}/)
+  // A look's own window opens no other beside it.
+  assert.match(shell, /if \(!gate \|\| spec\.loginFrom \|\| spec\.look \|\| /)
+  assert.match(shell, /hold: \{ hooks: work, page: heldPage, send: workWindowSend\(work, sendHeld\) \}/)
 })
 
 test('事前テスト: how a test that reached no write is told — its own stop for the login, the time and the window; nothing (the server\'s own end) when the member, the AI stop or the app ended it; a check without an answer says so', () => {

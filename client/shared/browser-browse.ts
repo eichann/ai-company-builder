@@ -288,20 +288,21 @@ export type BrowserTypedResult = typeof BROWSER_TYPED_RESULTS[number]
  * What the app itself stopped while the operator had the window, told with the next result (else a press looks done and the
  * operator does it again): the app's fixed words only, never an address, a host or a word of the page.
  */
-export type BrowserStoppedWord = 'new-window-not-opened' | 'download-not-saved' | 'move-to-other-site-stopped' | 'data-from-other-site-stopped' | 'file-dialog-not-opened' | 'page-send-stopped'
+export type BrowserStoppedWord = 'new-window-not-opened' | 'download-not-saved' | 'move-to-other-site-stopped' | 'data-from-other-site-stopped' | 'file-dialog-not-opened' | 'page-send-stopped' | 'print-stopped'
 
 /**
  * The word for one refusal of the window (`reason` as its log names it; `resourceType` of a refused request), or null when
  * there is nothing the operator could do otherwise: a picture, a style, a counter's program.
  */
 export function browserStoppedWord(reason: string, resourceType?: string): BrowserStoppedWord | null {
-  if (reason.startsWith('ai-write:')) return 'page-send-stopped'
+  if (reason.startsWith('ai-write:') || reason === 'ai-unchecked-write') return 'page-send-stopped'
   switch (reason) {
     case 'popup': return 'new-window-not-opened'
     case 'download': return 'download-not-saved'
     case 'navigation':
     case 'redirect': return 'move-to-other-site-stopped'
     case 'file-chooser': return 'file-dialog-not-opened'
+    case 'print': return 'print-stopped'
     case 'host':
     case 'asset-use':
     case 'port':
@@ -312,6 +313,8 @@ export function browserStoppedWord(reason: string, resourceType?: string): Brows
 
 /** At most this many dialogs are told per action; each text at most this long. */
 export const BROWSER_ACT_LIMITS = Object.freeze({ dialogs: 5, dialogText: 200 })
+
+export type BrowserWindowWord = 'site-opened-new-window-now-shown' | 'new-window-closed-first-window-shown'
 
 /** One action's result from the window (`BrowserBrowseSurface.act`). */
 export interface BrowserActResult {
@@ -329,6 +332,8 @@ export interface BrowserActResult {
   dialogs?: BrowserActDialog[]
   /** What the app stopped since the previous action, each word once. */
   appStopped?: BrowserStoppedWord[]
+  /** The page shown from now on is another one: the site opened a window of its own, or that one is gone. */
+  window?: BrowserWindowWord
   /** Typing: what the field holds against what was typed (the field's value when not the same: page text, the operator's only). */
   typed?: { result: BrowserTypedResult; value?: string }
   /** A scroll: how far it went once the page settled (more may have loaded), and which place of the words it went to. */
@@ -530,6 +535,8 @@ export interface BrowserBrowseSurface {
   snapshot(): Promise<BrowserPageSnapshot | null>
   /** The page's words row by row, for reading a value off them (browser-point.ts); null when they cannot be read. Optional: a surface without it gives no values. */
   words?(): Promise<BrowserPageWords | null>
+  /** The window the operator is shown now (its own, or one the site opened), to tell it from another one only. Absent: there is one. */
+  shownWindow?(): object
   /**
    * The screen as the window draws it now, with `page`'s elements marked by their numbers (agent-browser.md "The operator
    * sees the screen"): for the operator's next step only, memory only; null when it cannot be made (the step goes on with
@@ -570,10 +577,10 @@ export interface BrowserBrowseSurface {
    * cannot tell, and a run whose Skill declares a marker then sends nothing.
    */
   accountMarker?(meta: string): Promise<string | null>
-  /** What the page calls its forms' fields now, for the person's card only; empty when it cannot be read. Optional: a surface without it leaves the site's own names. */
-  fieldHeadings?(): Promise<ReadonlyMap<string, BrowserFieldHeading>>
   /** No frame the write gate does not see (as a run's `pageClean`). */
   pageClean(): boolean
+  /** The operator is shown a window the site opened, not the window's own page: it goes with the operator's use, a login in it too. */
+  inSiteWindow?(): boolean
   /** On a company account screen or moving there (as a run's `signingIn`): `enter` then refuses. */
   signingIn?(): boolean
   closed(): boolean
@@ -662,6 +669,13 @@ export function readBrowserFieldHeadings(text: unknown): ReadonlyMap<string, Bro
     const had = out.get(row[0])
     out.set(row[0], { heading: had && had.heading !== heading ? null : heading, secret: row[2] === true || had?.secret === true })
   }
+  return out
+}
+
+/** What a page's fields were called at two looks at the same page: the later look's words; a password field stays one. */
+export function joinFieldHeadings(earlier: ReadonlyMap<string, BrowserFieldHeading> | null, later: ReadonlyMap<string, BrowserFieldHeading>): ReadonlyMap<string, BrowserFieldHeading> {
+  const out = new Map(earlier ?? [])
+  for (const [name, h] of later) out.set(name, { heading: h.heading, secret: h.secret || out.get(name)?.secret === true })
   return out
 }
 
@@ -925,6 +939,8 @@ export interface BrowserBrowseHistoryEntry {
   scrolled?: BrowserScrolled['result']
   /** Which place of the words it looked for it went to, and how many there are. */
   place?: { at: number; of: number }
+  /** Another page is shown from now on: the app's own words. */
+  window?: BrowserWindowWord
   /** A press on a tick box, radio or option: what it is now (so a second press never un-ticks what was meant). */
   state?: BrowserStateWord
 }
@@ -952,6 +968,7 @@ export function browseHistoryEntry(action: BrowserBrowseAction, r: BrowserActRes
   if (r.dialogs && r.dialogs.length > 0) entry.dialogs = r.dialogs.slice(0, BROWSER_ACT_LIMITS.dialogs).map(d => ({ said: dialogWord(d), text: o(d.text) }))
   if (r.appStopped && r.appStopped.length > 0) entry.appStopped = [...r.appStopped]
   if (r.state) entry.state = stateWord(r.state)
+  if (r.window) entry.window = r.window
   if (r.typed) {
     entry.typed = r.typed.result
     if (r.typed.value !== undefined) entry.value = o(r.typed.value)
@@ -1071,6 +1088,8 @@ export const BROWSER_BROWSE_WORDS = {
     'need-person': '止まりました：人の判断が要る画面になったので、ブラウザ操作の係の AI が止まりました。',
     blocked: '止まりました：画面が先に進めませんでした。',
   } satisfies Record<BrowserBrowseStop, string>,
+  /** The site asks for a login in a window it opened (`BrowserBrowseSurface.inSiteWindow`). */
+  siteWindowLogin: '止まりました：サイトが開いた小窓での確認（ログインなど）が要るため、AI はここから先へ進めません。サイトは読んだだけで、何も変えていません。ユーザーに、サイトにログインし直してからもう一度頼むか、それでも同じなら、いつものブラウザで進めるよう伝えてください。',
   stoppedFooter: 'サイトは何も変えていません。ユーザーにカードを見て、サイトの画面で確かめてもらってください。',
   unread: (headings: readonly string[]) => `読めなかったもの：${headings.map(h => `「${h}」`).join('、')}`,
 } as const

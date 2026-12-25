@@ -21,14 +21,14 @@ import { browserLoginHelpers, createBrowserCheckerRegistry, createBrowserConnect
 import { lstepConnector } from '../../connectors/lstep'
 import { LSTEP_DECLARATION } from '../../connectors/lstep/declaration'
 import { browserReadPartition, browserWritePartition } from '../../shared/browser-operation'
-import { browseLogStep, pageWithScreen, parseBrowseAnswer, type BrowserActResult, type BrowserBrowseAction } from '../../shared/browser-browse'
+import { browseLogStep, pageWithScreen, parseBrowseAnswer, readBrowserFieldHeadings, type BrowserActResult, type BrowserBrowseAction } from '../../shared/browser-browse'
 import { createRunGate, encodeForm, FORM_CONTENT_TYPE, type BrowserChecker, type BrowserRunSurface, type BrowserStepRecord } from '../../shared/browser-runner'
 import { readBrowserFacts } from '../../shared/browser-facts'
 import { parseBrowserHtml } from '../../electron/features/browser/html'
 import { fakePlansServer, type FakeServerFaults } from '../browser-plans-fake'
 import { startSites, type Sites } from './sites'
 import { createBrowserRecorder } from '../../shared/browser-recorder'
-import { BROWSE_TYPED_VALUE_SCRIPT, BROWSER_BROWSE_WORLD } from '../../shared/browser-browse-script'
+import { BROWSE_TYPED_VALUE_SCRIPT, BROWSER_BROWSE_WORLD, BROWSER_FIELD_HEADINGS_SCRIPT } from '../../shared/browser-browse-script'
 import { browserRecordingProblem } from '../../../shared/core/browser-recording'
 import { newRecordingDigest } from '../../electron/features/browser/recording'
 import { createFrameWriter } from '../../electron/features/browser/frame-writes'
@@ -507,7 +507,7 @@ async function browseScenarios(win: BrowserShellWindow, sites: Sites) {
     await win.browse.enter(() => false)
     await act({ do: 'go', path: '/browse-date' }, signal)
     const dates = await snapshot()
-    out.fieldHeadings = [...await win.browse.fieldHeadings!()].map(([name, h]) => [name, h.heading])
+    out.fieldHeadings = [...readBrowserFieldHeadings(await page.executeJavaScript(BROWSER_FIELD_HEADINGS_SCRIPT, true))].map(([name, h]) => [name, h.heading])
     out.dateUnclear = { outcome: await act({ do: 'type', ref: dates('希望日'), text: '1月20日' }, signal), result: last }
     out.dateUnclearValue = await page.executeJavaScript(`document.getElementById('day').value`, true)
     out.date = { outcome: await act({ do: 'type', ref: dates('希望日'), text: '2027年1月20日' }, signal), result: last }

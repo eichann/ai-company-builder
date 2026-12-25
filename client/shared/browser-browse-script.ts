@@ -919,6 +919,36 @@ export const BROWSE_TYPED_VALUE_SCRIPT = `(() => {
   return v ? JSON.stringify(v) : null
 })()`
 
+/** The text of the box a page's print becomes (`BROWSER_NO_PRINT_SCRIPT`): the shell's sign, never shown. */
+export const BROWSER_PRINT_SIGN = 'acb:print'
+/**
+ * In the page's own world, before its scripts: printing asks the shell with a box of its own (`BROWSER_PRINT_SIGN`), never
+ * the computer's print panel, which comes over the person's work and takes their keyboard. A window the page opens is made
+ * so at once (its own gate comes a moment later). The page sees a print that was called off.
+ */
+export const BROWSER_NO_PRINT_SCRIPT = `(() => {
+  const quiet = w => {
+    const box = w.alert.bind(w), exec = w.Document.prototype.execCommand, open = w.open
+    const print = () => {
+      w.dispatchEvent(new w.Event('beforeprint'))
+      box(${JSON.stringify(BROWSER_PRINT_SIGN)})
+      w.dispatchEvent(new w.Event('afterprint'))
+    }
+    w.print = print
+    w.Document.prototype.execCommand = function (command, ...rest) {
+      if (String(command).toLowerCase() !== 'print') return exec.call(this, command, ...rest)
+      print()
+      return true
+    }
+    w.open = function (...args) {
+      const made = open.apply(this === undefined ? w : this, args)
+      try { if (made && made !== w) quiet(made) } catch (e) { /* another site's */ }
+      return made
+    }
+  }
+  quiet(window)
+})()`
+
 /**
  * What the page calls each named field of its forms, for the person's card alone (never the operator or a log): JSON of
  * `[name, heading, secret]`, no value read. A field's own aria-label or label, else the cell or term it stands beside (a form

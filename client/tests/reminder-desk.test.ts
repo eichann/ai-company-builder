@@ -5,7 +5,7 @@ import { createReminderDesk, REMINDER_DESK_WORDS as W, type ReminderDeskDeps, ty
 import type { Answered, RemindersHttp } from '../electron/features/reminders/api'
 import type { ReminderAskInput, ReminderPlan, ReminderView, ShownContent } from '../electron/features/reminders/plan'
 import { readReminderCard, readReminderCardAct, type ReminderOffer } from '../shared/reminder-views'
-import type { BrowserPageWords } from '../shared/browser-point'
+import type { BrowserPageWords } from '../shared/browser-browse'
 import { reminderContentProblem, renderedReminders } from '../../shared/core/entrusted-reminders'
 
 const NAMES: Record<string, string> = { me: '申請 花子', a: '柏木 透', b: '森下 葵', c: '野々村 空' }

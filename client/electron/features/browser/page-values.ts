@@ -4,10 +4,11 @@
 // (12/25: a number stood on the page, one step gave nothing, and nobody was told), and why is logged as a fixed word.
 // A site may show its number only on the page right after a send, gone by the time the run ends: the words of the page after
 // its last send are kept too (`createSentPages`) and read by themselves. A wrong number is worse than none: what stood on a
-// page before that send is not taken from it, and a value two pages say differently is not chosen between.
-import { BROWSER_BROWSE_LIMITS as L, type BrowserBrowseSurface } from '../../../shared/browser-browse'
+// page before that send is not taken from it, and a value two pages say differently is not chosen between. A site may have two
+// windows open: the page after a send is the one of the window that made it, never the other.
+import { BROWSER_BROWSE_LIMITS as L, type BrowserBrowseSurface, type BrowserPageWords } from '../../../shared/browser-browse'
 import { CARRIED_WORDS, carriedText } from '../../../shared/browser-carried'
-import type { WorkReceipt } from '../../../shared/browser-frame-writes'
+import type { HeldWritePage, WorkReceipt } from '../../../shared/browser-frame-writes'
 import { pointMaterial, pointPage, readPointed, said, type PointItem, type PointPage, type PointValue, type Pointed } from '../../../shared/browser-point'
 import { logCode, logId, safeLog, type SafeLog } from '../../app-log'
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
@@ -36,23 +37,31 @@ export interface SentPages {
   /**
    * The operator looks at the page. `afterSend`: the first look since a send the site took. What stood before a send is what
    * the looks before it saw: while a form's send is held its page is loading, and the window answers nothing about it.
+   * `from`: the page that made the send (absent: the one shown). Its window gone, or another one than the operator was last
+   * shown before the send (what stood there may have changed unseen): no page is read as the one after it.
    */
-  looked(afterSend: boolean): Promise<void>
+  looked(afterSend: boolean, from?: Pick<HeldWritePage, 'gone' | 'words' | 'window'>): Promise<void>
   last(): AfterLastSend
 }
 /** `words()` itself is bounded (a page too long gives null) and reads the run's own site only; the looks are the run's steps. */
-export function createSentPages(win: Pick<BrowserBrowseSurface, 'words' | 'signingIn'>): SentPages {
+export function createSentPages(win: Pick<BrowserBrowseSurface, 'words' | 'signingIn' | 'shownWindow'>): SentPages {
   const seen = new Map<string, PointPage>()
-  let before: PointPage | null = null
+  let before: { window: object; page: PointPage } | null = null
   let last: AfterLastSend = { page: null, earlier: [] }
   return {
-    async looked(afterSend) {
-      const words = await win.words?.().catch(() => null)
-      const page = words && !win.signingIn?.() ? pointPage(words) : null
+    async looked(afterSend, from) {
+      const read = async (words: Promise<BrowserPageWords | null> | undefined) => {
+        const w = await words?.catch(() => null)
+        return w && !win.signingIn?.() ? pointPage(w) : null
+      }
+      const window = win.shownWindow?.() ?? win
+      const other = from !== undefined && from.window !== window
+      const [page, sender] = await Promise.all([read(win.words?.()), other && !from.gone() ? read(from.words()) : null])
       // The page the send was made on must be known whole: a number that stood there could pass for a new one.
-      if (afterSend) last = { page: before && !before.truncated ? page : null, earlier: [...seen.values()] }
-      if (page) seen.set(JSON.stringify(page), page)
-      before = page
+      const known = before !== null && before.window === (from?.window ?? window) && !before.page.truncated
+      if (afterSend) last = { page: known ? (other ? sender : page) : null, earlier: [...seen.values()] }
+      for (const p of [sender, page]) if (p) seen.set(JSON.stringify(p), p)
+      before = page && { window, page }
     },
     last: () => last,
   }

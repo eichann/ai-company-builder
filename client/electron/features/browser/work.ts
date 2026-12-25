@@ -55,7 +55,7 @@ import { isOwnWordsFragment, type OwnWords } from '../../../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../../../shared/choice-prompt'
 import { createFrameWriter, type AfterSendLook, type FrameWriteRecord, type FrameWriter, type PressAsk, type PromiseAsk, type WriterPress, type WriterPromise } from './frame-writes'
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
-import { pressValueShowable, WORK_VALUE_ASK, workPlanPromiseValues, workValueNamed, workValueQuestion, type PressCardItem } from '../../../shared/browser-frame-writes'
+import { pressValueShowable, WORK_VALUE_ASK, workPlanPromiseValues, workValueNamed, workValueQuestion, type HeldWritePage, type PressCardItem } from '../../../shared/browser-frame-writes'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
 import { browserPromiseState, browserPromiseValueKey, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
@@ -373,12 +373,15 @@ export function trialStopOf(worked: { kind: 'refused'; why: WorkStopReason } | {
 /** The work's files by number (`attachOperatorLabel`: never a name), and how one goes into a file field. */
 type WorkAttach = PageAttach & { labels: readonly string[] }
 /** What the page after a send shows (`FrameWriter.look`): the site's sign-in page, a company account's screen too, is no success. */
-const afterSendLook = (win: BrowserBrowseSurface, page: BrowserPageSnapshot | null): AfterSendLook =>
-  win.signingIn?.() || (page && browserPageAsksSignIn(page)) ? 'sign-in' : page ? 'page' : 'unread'
-/** The same, telling the reader of the values asked for (page-values.ts) that a page of the site is looked at. */
-const lookAt = async (win: BrowserBrowseSurface, page: BrowserPageSnapshot | null, sentPages: SentPages | null | undefined, afterSend: boolean): Promise<AfterSendLook> => {
-  const look = afterSendLook(win, page)
-  if (look === 'page') await sentPages?.looked(afterSend)
+const afterSendLook = async (win: BrowserBrowseSurface, from: HeldWritePage | undefined, shown: () => Promise<BrowserPageSnapshot | null>): Promise<AfterSendLook> => {
+  // The page that made the send, when the operator is shown another window; one that is gone left the site going on in the one shown.
+  const page = await (from?.behind() ? from.snapshot() : shown())
+  return win.signingIn?.() || (page && browserPageAsksSignIn(page)) ? 'sign-in' : page ? 'page' : 'unread'
+}
+/** The same, telling the reader of the values asked for (page-values.ts) that the page which made the send is looked at. */
+const lookAfterSend = async (win: BrowserBrowseSurface, from: HeldWritePage | undefined, shown: () => Promise<BrowserPageSnapshot | null>, sentPages: SentPages | null | undefined): Promise<AfterSendLook> => {
+  const look = await afterSendLook(win, from, shown)
+  if (look === 'page') await sentPages?.looked(true, from)
   return look
 }
 /**
@@ -997,7 +1000,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const api = deps.api
         if (!api.framePressRegister || !api.framePress) return { kind: 'failed' }
         // Whom the site itself says it goes through, before the press is registered: a card already up is not changed under the person.
-        if (e.reminder) await e.reminder.page((await win.words?.().catch(() => null)) ?? null).catch(() => {})
+        if (e.reminder) await e.reminder.page((await (q.page ? q.page.words() : win.words?.())?.catch(() => null)) ?? null).catch(() => {})
         const reg = await api.framePressRegister(companyId, run.runId, { frame: q.frame, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         const r = reg.kind === 'ok' ? pressRegisteredOf(reg.value) : null
         if (!r) return { kind: 'failed' }
@@ -1112,7 +1115,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const writer = createFrameWriter({
         companyId, runId: run.runId, host, frames: workFrames(run.frames), api: deps.api,
         going: current, stepsSoFar: () => workLog.length, actionsSoFar: () => actions.n, now, ...(deps.monoMs ? { monoMs: deps.monoMs } : {}),
-        lookedAfter: async () => lookAt(win, await win.snapshot(), sentPages, true),
+        lookedAfter: from => lookAfterSend(win, from, () => win.snapshot(), sentPages),
         // A pattern after-read address the held write fits is read right before it (its "before").
         readBefore: async (heldPath) => {
           lastBefore.delete(heldPath)
@@ -1133,7 +1136,6 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         },
         promise: () => writerPromise,
         press: () => writerPress,
-        headings: async () => (await win.fieldHeadings?.()) ?? new Map(),
         known: [...(input.values ?? []), ...(plan ? workPlanPromiseValues(plan.values, input.values ?? []) : [])],
         // The files this run put into the page, by field: a write carrying one is built from these copies.
         ...(runFiles ? { attachments: (files => () => files.approved())(runFiles) } : {}),
@@ -1452,7 +1454,14 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           settle: afterAction => settleWrites(writer, o.win, afterAction, o.cut.signal),
           unknown: () => writer.locked(), sending: () => writer.sending() + (writer.unlooked() ? 1 : 0), heldCount: () => writer.heldCount(),
           cameLate: (since, at) => writeCameLate(writer, since, at, o.cut.signal),
-          look: () => { const told = writer.look(); return async page => told(await lookAt(o.win, page, o.sentPages, writer.unlooked())) },
+          look: () => {
+            const told = writer.look()
+            return async page => {
+              let afterSend = false
+              await told(from => { afterSend = true; return lookAfterSend(o.win, from, async () => page, o.sentPages) })
+              if (!afterSend && await afterSendLook(o.win, undefined, async () => page) === 'page') await o.sentPages?.looked(false)
+            }
+          },
           acting: n => { if (o.actions) o.actions.n = n },
         } : NO_PAGE_WRITES,
         going: {
@@ -1492,7 +1501,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (writer.unlooked()) {
           if (o.current()) await o.win.settled?.(o.cut.signal).catch(() => {})
           const told = writer.look()
-          await told(o.current() ? await o.win.snapshot().then(page => afterSendLook(o.win, page), () => 'unread' as const) : 'none')
+          await told(o.current() ? from => afterSendLook(o.win, from, () => o.win.snapshot()) : 'none')
         }
       }
       if (entered) await o.win.leave().catch(() => {})

@@ -327,7 +327,7 @@ test('what a press did reaches the operator\'s next step in fixed words (a refus
     { outcome: 'refused', why: 'covered' },
     { outcome: 'ok', pressed: { role: 'button', name: `削除 ${INJECTION}`, row: 'changed' }, dialogs: [{ kind: 'confirm', text: `本当に消しますか ${PAGE_VALUE}` }] },
     { outcome: 'ok', typed: { result: 'value-cut', value: '山田' } },
-    { outcome: 'ok', pressed: 'none', pageWrite: true, dialogs: [{ kind: 'confirm', text: '送る', answered: 'ok' }, { kind: 'confirm', text: '消す', answered: 'ok-read-stopped' }], appStopped: ['new-window-not-opened', 'page-send-stopped'] },
+    { outcome: 'ok', pressed: 'none', pageWrite: true, dialogs: [{ kind: 'confirm', text: '送る', answered: 'ok' }, { kind: 'confirm', text: '消す', answered: 'ok-read-stopped' }], appStopped: ['new-window-not-opened', 'page-send-stopped'], window: 'site-opened-new-window-now-shown' },
   ]
   const { w, run, materials } = world({
     answers: ['{"do":"click","ref":1}', '{"do":"click","ref":1}', '{"do":"type","ref":0,"text":"山田花子"}', '{"do":"click","ref":1}', done('まとめ')],
@@ -340,7 +340,7 @@ test('what a press did reaches the operator\'s next step in fixed words (a refus
     { do: 'click', ref: 1, outcome: 'refused', why: 'covered' },
     { do: 'click', ref: 1, outcome: 'ok', pressed: { role: 'button', name: { outside: `削除 ${INJECTION}` }, row: 'row-changed' }, dialogs: [{ said: 'confirm-cancelled', text: { outside: `本当に消しますか ${PAGE_VALUE}` } }] },
     { do: 'type', ref: 0, outcome: 'ok', typed: 'value-cut', value: { outside: '山田' } },
-    { do: 'click', ref: 1, outcome: 'ok', pressed: 'click-unknown', pageWrite: 'page-wrote', dialogs: [{ said: 'confirm-answered-ok', text: { outside: '送る' } }, { said: 'confirm-answered-ok-then-page-load-stopped', text: { outside: '消す' } }], appStopped: ['new-window-not-opened', 'page-send-stopped'] },
+    { do: 'click', ref: 1, outcome: 'ok', pressed: 'click-unknown', pageWrite: 'page-wrote', dialogs: [{ said: 'confirm-answered-ok', text: { outside: '送る' } }, { said: 'confirm-answered-ok-then-page-load-stopped', text: { outside: '消す' } }], appStopped: ['new-window-not-opened', 'page-send-stopped'], window: 'site-opened-new-window-now-shown' },
   ])
   const words = r.kind === 'card' ? r.words : ''
   for (const s of [INJECTION, '本当に消しますか', '山田', 'confirm-cancelled', 'value-cut']) assert.ok(!words.includes(s), s)
@@ -777,6 +777,10 @@ test('a sign-in page (a password field) stops the reading before its screen is t
   assert.deepEqual(signIn.prompts, [])
   assert.equal(r.kind, 'card')
   assert.deepEqual(signIn.w.finished.map(f => [f.outcome, f.reason]), [['stopped', 'need-login']])
+  // In a window the site opened, which goes with the reading: not a login to come back from.
+  const inSite = world()
+  Object.assign(inSite.w.window as BrowserBrowseSurface, { snapshot: async () => page(undefined, undefined, true), inSiteWindow: () => true })
+  assert.deepEqual(await inSite.run(), { kind: 'refused', words: W.siteWindowLogin })
 })
 
 test('an answer typing into a password field acts on nothing, also behind the sign-in stop (the parser\'s own refusal)', () => {
