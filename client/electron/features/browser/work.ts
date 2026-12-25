@@ -996,6 +996,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const askPress = async (q: PressAsk): Promise<{ kind: 'pressed'; seq: number } | { kind: 'denied' } | { kind: 'failed' }> => {
         const api = deps.api
         if (!api.framePressRegister || !api.framePress) return { kind: 'failed' }
+        // Whom the site itself says it goes through, before the press is registered: a card already up is not changed under the person.
+        if (e.reminder) await e.reminder.page((await win.words?.().catch(() => null)) ?? null).catch(() => {})
         const reg = await api.framePressRegister(companyId, run.runId, { frame: q.frame, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         const r = reg.kind === 'ok' ? pressRegisteredOf(reg.value) : null
         if (!r) return { kind: 'failed' }

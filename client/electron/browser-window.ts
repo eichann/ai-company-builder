@@ -1883,7 +1883,8 @@ export function createBrowserWindowShell(options: {
         run,
         preview,
         record: spec.loginFrom ? holding() : record,
-        browse: spec.look ? undefined : browse,
+        // A look's window has none, as `BrowserWindowHandle` says; the harness alone reads this narrower type, and opens no look with it.
+        browse: (spec.look ? undefined : browse) as BrowserBrowseSurface,
         ...(spec.look ? { look } : {}),
         leftOver: () => spec.openedBy === 'ai' && finished && !touched && !onScreen && !closed() && state.mode === 'human' && !contents.isLoading()
           && state.sending.size === 0 && !pageDebugger.record.active(),

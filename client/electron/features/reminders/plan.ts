@@ -3,6 +3,7 @@
 // and every limit is the server's one list (`REMINDER_LIMITS`). No service and no business is named.
 import { addBusinessDays, isBusinessDay } from '../../../../shared/core/business-days'
 import { REMINDER_LIMITS as L, remindedIn, remindedOf, renderedReminders, reminderHoldWords, reminderNoticeText, type ReminderEndReason, type ReminderTime } from '../../../../shared/core/entrusted-reminders'
+import type { SeenRouteStep } from '../../../shared/browser-seen-route'
 import type { ReminderChange, ReminderOffer, ReminderOnRecord, ReminderSendState, ReminderStepShown } from '../../../shared/reminder-views'
 
 /** The plan as the server takes it (`POST …/entrusted-reminders-preview`). */
@@ -66,6 +67,22 @@ export function planSteps(read: readonly ReadStep[], members: ReadonlyArray<{ id
   })
 }
 
+/**
+ * The site's own table as the steps, with what it does not say in words (how a step is settled, a colleague's other name)
+ * taken from what the AI read of the same step. Said by neither, one of several is proposed: fewer are reminded, and the card shows whom.
+ */
+export function stepsOnPage(page: readonly SeenRouteStep[], ai: readonly ReadStep[]): ReadStep[] {
+  return page.map(s => {
+    const same = ai.filter(a => written(a.name) === written(s.step))
+    const said = same.length === 1 ? same[0] : null
+    const member = (name: string) => said?.people.find(p => written(p.seenAs) === written(name))?.member
+    return {
+      number: s.number, name: s.step, people: s.people.map(seenAs => ({ seenAs, ...(member(seenAs) ? { member: member(seenAs) } : {}) })),
+      asks: s.acts === 'look' ? 'nobody' : s.together === 'any' ? 'one' : s.together === 'all' ? 'all' : said?.asks ?? (s.people.length > 1 ? 'one' : 'all'),
+    }
+  })
+}
+
 /** The steps the card lists, by their place in the plan: those somebody stands in who may be reminded at all. */
 const listed = (steps: readonly PlanStep[]): number[] => steps.flatMap((s, i) => (s.asks !== 'nobody' && s.people.length > 0 ? [i] : []))
 
@@ -88,14 +105,14 @@ const lettersOf = (c: ShownContent, rendered: Preview['rendered']): ReminderOffe
   return rendered.map(r => ({ step: at.indexOf(r.step), name: c.people.find(p => p.member === r.member)?.name ?? '', texts: r.texts }))
 }
 
-export function offerOf(p: Preview, o: { via: string; on: boolean; members: ReadonlyArray<{ id: string; name: string }>; ownTexts: boolean }): ReminderOffer {
+export function offerOf(p: Preview, o: { via: string; on: boolean; members: ReadonlyArray<{ id: string; name: string }>; ownTexts: boolean; namesNoOne: boolean }): ReminderOffer {
   const c = p.content
   const reminded = c.steps.filter(s => remindedIn(s).length > 0).length
   return {
     hash: p.hash, via: o.via, steps: shownSteps(c), times: c.times.map(t => ({ ...t })), texts: [...c.texts], letters: lettersOf(c, p.rendered), waitHours: c.waitHours, on: o.on,
     // Texts that name nothing of the record cannot come to say something that is no longer so.
     watchesSource: o.ownTexts || c.watched.length > 0,
-    stepNamesOnly: false,
+    stepNamesOnly: o.namesNoOne,
     skipped: c.steps.flatMap((s): ReminderOffer['skipped'] => (s.asks === 'nobody' ? [{ name: s.name, why: 'only_look' as const }] : s.people.length === 0 ? [{ name: s.name, why: 'nobody' as const }] : [])),
     members: o.members.map(m => ({ ...m })),
     warnings: reminded > 1 && c.times.length < reminded * 2 ? ['回が少ないので、あとの段の人には届かないかもしれません。'] : [],

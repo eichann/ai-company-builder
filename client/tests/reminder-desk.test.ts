@@ -5,6 +5,7 @@ import { createReminderDesk, REMINDER_DESK_WORDS as W, type ReminderDeskDeps, ty
 import type { Answered, RemindersHttp } from '../electron/features/reminders/api'
 import type { ReminderAskInput, ReminderPlan, ReminderView, ShownContent } from '../electron/features/reminders/plan'
 import { readReminderCard, readReminderCardAct, type ReminderOffer } from '../shared/reminder-views'
+import type { BrowserPageWords } from '../shared/browser-point'
 import { reminderContentProblem, renderedReminders } from '../../shared/core/entrusted-reminders'
 
 const NAMES: Record<string, string> = { me: '申請 花子', a: '柏木 透', b: '森下 葵', c: '野々村 空' }
@@ -15,7 +16,7 @@ const ASK: ReminderAskInput = {
 }
 
 /** The server's part, faked with its own rules of what can be entrusted. */
-function world(o: { number?: string } = {}) {
+function world(o: { number?: string; turn?: object } = {}) {
   const kept: ReminderView[] = [], calls: string[] = [], pressed = new Map<string, ReminderView>()
   const s = { number: o.number ?? null as string | null, me: 'me' as string | null, refuse: null as Answered<never> | null, lose: 0, losesAnswer: 0, now: MONDAY, offered: true }
   const shown = (p: ReminderPlan): ShownContent => ({ ...p, timeZone: 'Asia/Tokyo', people: [...new Set(p.steps.flatMap(x => x.people.flatMap(y => y.member ?? [])))].map(member => ({ member, name: NAMES[member] })) })
@@ -41,7 +42,7 @@ function world(o: { number?: string } = {}) {
     async subject(_c, id, subject) { calls.push(`subject ${id} ${subject}`); const v = kept.find(x => x.id === id)!; v.subject = subject; return { ok: true, value: { ...v } } },
     async stop(_c, id) { calls.push(`stop ${id}`); const v = kept.find(x => x.id === id)!; v.endedAt = new Date(s.now).toISOString(); v.endReason = 'person'; return { ok: true, value: { ...v } } },
     record: async (_c, id) => (id === 'r1' ? { id, type: 'contract', fields: { number: s.number } } as never : null),
-    types: async () => [{ definition: { name: 'contract', fields: { number: { label: '番号' }, state: { label: '様子', seenOnSite: { key: 'number', means: { w: 'waiting' } } } } } }] as never,
+    types: async () => [{ definition: { name: 'contract', fields: { number: { label: '番号' }, state: { label: '様子', seenOnSite: { key: 'number', means: { w: 'waiting' }, turn: o.turn ?? { who: ['番'] }, route: { step: ['段'], who: ['人'], how: { words: { any: ['1人'], look: ['確認'] } } } } } } } }] as never,
     members: async () => Object.entries(NAMES).map(([id, name]) => ({ id, name })),
     holidays: async () => [],
   }
@@ -78,6 +79,45 @@ test('a name that is nobody’s, or two members’, is taken for no colleague; n
 
 test('a record that has a number already is of something else: nothing is offered for it', async () => {
   assert.deepEqual(await world({ number: 'R-1' }).desk.prepare('c1', ASK), { refused: W.hasNumber })
+})
+
+/** A page with one table, as the page's reader gives it: 段 and 人. */
+const drawn = (...rows: Array<[string, ...string[]]>): BrowserPageWords => {
+  const cells = [[['段'], ['人']], ...rows.map(([step, ...people]) => [step.split('／'), people])]
+  return {
+    lines: cells.map(([a, b]) => ({ row: true, places: [a.join(' '), b.join(' ')] })), truncated: false, frames: false,
+    marks: { tables: [{ at: cells.map((_, i) => i), rows: cells.map((c, i) => ({ at: [i], cells: c, heads: c.map(() => i === 0), from: c.map(() => 'own' as const), more: c.map(() => false) })) }], lists: [] },
+  }
+}
+
+test('the site’s own table stands in the place of what the AI read; what it does not say in words stays the AI’s', async () => {
+  const w = world(), r = await prepared(w)
+  await r.page(drawn(['1次承認', '森下 葵'], ['内容の確認／確認', '高梨 光'], ['2次承認', '森下 葵', '野々村 空'], ['3次承認', '柏木 透']))
+  const o = offerOf(r)
+  assert.deepEqual(o.steps.map(s => [s.name, s.people.map(p => p.name), s.unnamed]), [['1次承認', ['森下 葵'], undefined], ['2次承認', ['森下 葵', '野々村 空'], { to: 0 }], ['3次承認', ['柏木 透'], undefined]])
+  assert.equal(await r.press({ hash: o.hash }), null)
+  assert.deepEqual(w.kept[0].content?.steps.map(s => s.number), [1, 2, 3, 4])
+})
+
+test('a page not read whole changes nothing; one that names no colleague takes the AI’s own list away', async () => {
+  const r = await prepared(world()), before = offerOf(r).hash
+  for (const page of [null, { ...drawn(['1次承認', '森下 葵']), frames: true }, { ...drawn(['1次承認', '森下 葵']), truncated: true }]) await r.page(page)
+  assert.equal(offerOf(r).hash, before)
+  await r.page(drawn(['1次承認', '知らない 人']))
+  assert.equal(r.card(), undefined)
+})
+
+test('what the site shows and cannot be offered now is never replaced by what the AI read', async () => {
+  const w = world(), r = await prepared(w)
+  w.s.refuse = { ok: false, code: null, say: null }
+  await r.page(drawn(['1次承認', '森下 葵']))
+  assert.equal(r.card(), undefined)
+})
+
+test('where the site names no one the card says so; where nothing says how to read the turn, nothing is offered', async () => {
+  assert.equal(offerOf(await prepared(world())).stepNamesOnly, false)
+  assert.equal(offerOf(await prepared(world({ turn: { step: ['段'] } }))).stepNamesOnly, true)
+  assert.deepEqual(await world({ turn: { onlyOne: true } }).desk.prepare('c1', ASK), { refused: W.noNumberField })
 })
 
 test('a press entrusts only what stands on the screen', async () => {

@@ -2637,13 +2637,13 @@ test('a write the person sends from ACB: the start says it knows the press only 
 // 催促 entrusted with the request's press (features/reminders/desk.ts): the order, and what is left when one of the two does not go.
 const REMIND = { record: 'r1', title: '研修の契約', steps: [{ name: '1次承認', people: [{ name: '柏木 透' }] }] }
 for (const [name, o, wanted] of [
-  ['entrusted, then sent', {}, { calls: ['prepare 1次承認', 'press h1', 'framePress 3 true'], sent: 1 }],
-  ['not entrusted: the request waits', { why: '催促を任せられませんでした。' }, { calls: ['prepare 1次承認', 'press h1'], sent: 0 }],
-  ['the request’s press is not taken: they are taken back', { refused: true }, { calls: ['prepare 1次承認', 'press h1', 'framePress 3 true', 'notSent'], sent: 0 }],
+  ['entrusted, then sent', {}, { calls: ['prepare 1次承認', 'page', 'press h1', 'framePress 3 true'], sent: 1 }],
+  ['not entrusted: the request waits', { why: '催促を任せられませんでした。' }, { calls: ['prepare 1次承認', 'page', 'press h1'], sent: 0 }],
+  ['the request’s press is not taken: they are taken back', { refused: true }, { calls: ['prepare 1次承認', 'page', 'press h1', 'framePress 3 true', 'notSent'], sent: 0 }],
 ] as const) {
   test(`催促 go with the request’s one press: ${name}`, async () => {
     const calls: string[] = []
-    const reminder = { card: () => undefined, press: async (c: { hash: string } | null) => { calls.push(`press ${c?.hash}`); return 'why' in o ? o.why : null }, notSent: async () => { calls.push('notSent') }, revise: async () => null, permit: async () => null, entrust: async () => null, stop: async () => null }
+    const reminder = { card: () => undefined, page: async () => { calls.push('page') }, press: async (c: { hash: string } | null) => { calls.push(`press ${c?.hash}`); return 'why' in o ? o.why : null }, notSent: async () => { calls.push('notSent') }, revise: async () => null, permit: async () => null, entrust: async () => null, stop: async () => null }
     const { w, wiring, tool } = workWorld({
       promise: true, press: true, answers: [CLICK_SAVE, DONE_PLAIN], ...('refused' in o ? { pressLost: 99 } : {}),
       reminders: { prepare: async (_c, ask) => { calls.push(`prepare ${ask.steps[0].name}`); return reminder } },
@@ -2654,7 +2654,7 @@ for (const [name, o, wanted] of [
     for (let i = 0; i < 400 && !view?.press; i++) { view = viewOf(wiring); await new Promise(resolve => setTimeout(resolve, 5)) }
     const pressed = await wiring.press(COMPANY, FRAME_RUN, 3, true, { hash: 'h1' })
     assert.equal(pressed?.ok, wanted.sent === 1)
-    const order = [...calls.slice(0, 2), ...new Set(w.calls.filter(c => c.startsWith('framePress 3'))), ...new Set(calls.slice(2))]
+    const order = [...calls.slice(0, 3), ...new Set(w.calls.filter(c => c.startsWith('framePress 3'))), ...new Set(calls.slice(3))]
     assert.deepEqual(order, wanted.calls)
     if ('why' in o) { assert.ok(viewOf(wiring)?.press, 'the card still asks'); await wiring.press(COMPANY, FRAME_RUN, 3, false) }
     await words

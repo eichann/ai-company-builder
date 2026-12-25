@@ -13,10 +13,13 @@
 // To throw it away: this folder, its lines in main.ts, and `remind` of the request's tool.
 import { randomUUID } from 'node:crypto'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
+import type { SeenOnSite, SeenRouteTable } from '../../../../shared/core/seen-on-site'
 import { companyToday } from '../../../../shared/core/company-day'
+import { pointPage, type BrowserPageWords } from '../../../shared/browser-point'
+import { readSeenRoute } from '../../../shared/browser-seen-route'
 import type { ReminderCard, ReminderChange, ReminderChoice, ReminderNeed, ReminderOnRecord } from '../../../shared/reminder-views'
 import type { Answered, RemindersHttp } from './api'
-import { DEFAULT_TEXTS, DEFAULT_WAIT_HOURS, changedPlan, firstTimes, offerOf, onRecordOf, planAgain, planSteps, type Preview, type ReadStep, type ReminderAskInput, type ReminderPlan, type ReminderView } from './plan'
+import { DEFAULT_TEXTS, DEFAULT_WAIT_HOURS, changedPlan, firstTimes, offerOf, onRecordOf, planAgain, planSteps, stepsOnPage, type Preview, type ReadStep, type ReminderAskInput, type ReminderPlan, type ReminderView } from './plan'
 
 export const REMINDER_DESK_WORDS = {
   // To the AI, before anything is opened.
@@ -45,6 +48,8 @@ export interface ReminderDeskDeps {
 /** A request's 催促, held by the run that sends it (features/browser/work.ts). */
 export interface RunReminder {
   card(): ReminderCard | undefined
+  /** The page the request is sent from, right before its card is up: its own table of steps stands in the place of what the AI read. */
+  page(words: BrowserPageWords | null): Promise<void>
   /** With the request's press, before it goes. Null: go on; else why the press does not count yet. */
   press(choice: ReminderChoice): Promise<string | null>
   /** The request surely did not go. */
@@ -64,6 +69,12 @@ const PERMIT_AGAIN_MS = 3_000
 const AGAIN_MS = 10 * 60_000
 /** Ends after which there is something to go on with; the others say it is settled or not theirs. */
 const GOES_ON: ReadonlySet<string> = new Set(['person', 'not_found', 'unsure_sent', 'cannot_hear', 'not_allowed', 'restored', 'rounds_over'])
+
+/** The field that says the record's thing still waits. Of two, which may answer differently, neither (as the look itself decides). */
+const waitsOn = (fields: Readonly<Record<string, { seenOnSite?: SeenOnSite }>>): SeenOnSite | null => {
+  const all = Object.values(fields).flatMap(f => (f.seenOnSite && Object.values(f.seenOnSite.means ?? {}).includes('waiting') ? [f.seenOnSite] : []))
+  return all.length === 1 ? all[0] : null
+}
 
 export function createReminderDesk(deps: ReminderDeskDeps) {
   const now = deps.now ?? Date.now
@@ -108,23 +119,31 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
     }))
   }
 
+  /** Whether the site names the people whose turn it is, for one entrusted before; not known: no. */
+  async function turnRead(companyId: string, recordId: string): Promise<boolean> {
+    const [record, types] = await Promise.all([deps.http.record(companyId, recordId), deps.http.types(companyId)])
+    const turn = waitsOn(types?.find(t => t.definition.name === record?.type)?.definition.fields ?? {})?.turn
+    return !!turn && 'who' in turn && !!turn.who
+  }
+
   /** Read from the site, by whoever reads its approvers, or from the AI's words: the same thing from here on. */
-  async function planFor(companyId: string, me: string, ask: ReminderAskInput): Promise<{ plan: ReminderPlan; members: Array<{ id: string; name: string }> } | { refused: string } | null> {
+  async function planFor(companyId: string, me: string, ask: ReminderAskInput): Promise<{ plan: ReminderPlan; members: Array<{ id: string; name: string }>; route: SeenRouteTable | null; namesNoOne: boolean; holidays: readonly string[] } | { refused: string } | null> {
     const [record, types, members, holidays] = await Promise.all([deps.http.record(companyId, ask.record), deps.http.types(companyId), others(companyId, me), deps.http.holidays(companyId)])
     if (!types || !members) return null
     if (!record) return { refused: REMINDER_DESK_WORDS.noRecord }
     const fields = types.find(t => t.definition.name === record.type)?.definition.fields ?? {}
-    // Of two fields that say it still waits, which may answer differently, neither (as the look itself decides).
-    const keys = Object.values(fields).flatMap(f => (f.seenOnSite && Object.values(f.seenOnSite.means ?? {}).includes('waiting') ? [f.seenOnSite.key] : []))
-    if (keys.length !== 1) return { refused: REMINDER_DESK_WORDS.noNumberField }
-    const kept = record.fields[keys[0]]
+    const seen = waitsOn(fields)
+    const turn = seen?.turn
+    // A type that does not say how to read whose turn it is could be entrusted, and nothing would ever leave.
+    if (!seen || !turn || 'onlyOne' in turn) return { refused: REMINDER_DESK_WORDS.noNumberField }
+    const kept = record.fields[seen.key]
     if (typeof kept === 'string' && kept.trim() !== '') return { refused: REMINDER_DESK_WORDS.hasNumber }
     const steps = planSteps(ask.steps, members, me)
     if (!steps.some(s => s.asks !== 'nobody' && s.people.some(p => p.member !== null))) return { refused: REMINDER_DESK_WORDS.nobody }
     return {
-      members,
+      members, route: seen.route ?? null, namesNoOne: !turn.who, holidays,
       plan: {
-        title: ask.title, recordId: ask.record, subject: null, subjectIn: keys[0], watched: ask.texts ? ask.writtenFrom : [], onlyOne: false,
+        title: ask.title, recordId: ask.record, subject: null, subjectIn: seen.key, watched: ask.texts ? ask.writtenFrom : [], onlyOne: false,
         steps, times: firstTimes(steps, today(), holidays), texts: [...(ask.texts ?? DEFAULT_TEXTS)], waitHours: DEFAULT_WAIT_HOURS,
       },
     }
@@ -146,7 +165,7 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
       if (!me || !await deps.service.offered(companyId)) return null
       const got = await planFor(companyId, me, ask)
       if (!got || 'refused' in got) return got
-      const { members } = got
+      const { members, route, namesNoOne, holidays } = got
       const box = `${me}/${companyId}`
       let plan = got.plan
       let here: Offered | null = null
@@ -204,11 +223,25 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
         card() {
           if (!mine() || declined) return undefined
           if (on) { const reminder = onRecordOf(on, { via: deps.service.name, again: null }); return reminder ? { is: 'on', reminder } : undefined }
-          if (here) return { is: 'offer', offer: offerOf(here.preview, { via: deps.service.name, on: !turnedOff.has(box), members, ownTexts: ask.texts === null }) }
+          if (here) return { is: 'offer', offer: offerOf(here.preview, { via: deps.service.name, on: !turnedOff.has(box), members, ownTexts: ask.texts === null, namesNoOne }) }
           if (!needs) return undefined
           // The member may have allowed it in the browser meanwhile: the card is read again and again while it is up.
           if (!asking && now() - askedAt >= PERMIT_AGAIN_MS) asking = show(plan).catch(() => null).finally(() => { asking = null })
           return { is: 'permit', via: deps.service.name, needs }
+        },
+        async page(words) {
+          // A frame's words are not in it: its table may be another's.
+          if (!mine() || on || unsure || declined || !route || !words || words.frames) return
+          const read = readSeenRoute(route, pointPage(words))
+          if (read.is !== 'read') return
+          const steps = planSteps(stepsOnPage(read.steps, ask.steps), members, me)
+          // The site itself says so: what the AI read of others is not offered.
+          if (!steps.some(s => s.asks !== 'nobody' && s.people.some(p => p.member !== null))) { here = null; needs = null; declined = true; return }
+          await asking
+          // From here on it is the plan, whether it can be drawn now or not: what the AI read may say something else.
+          plan = { ...plan, steps, times: firstTimes(steps, today(), holidays) }
+          here = null
+          await show(plan)
         },
         async press(choice) {
           if (on) return null
@@ -261,7 +294,7 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
             if (a.ok && deps.userId() === me) again.set(key, { ...offered(plan, a.value), of: v.id, at: now() })
           }
           const o = again.get(key)
-          if (o && members) more = offerOf(o.preview, { via: deps.service.name, on: true, members, ownTexts: true })
+          if (o && members) more = offerOf(o.preview, { via: deps.service.name, on: true, members, ownTexts: true, namesNoOne: !(await turnRead(companyId, recordId)) })
         }
         return onRecordOf(v, { via: deps.service.name, again: more })
       }))).flatMap(v => v ?? [])
