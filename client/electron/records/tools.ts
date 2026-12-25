@@ -30,7 +30,7 @@ import { DEFAULT_FEATURES, featuresFrom, toolAllowed, type CompanyFeatures } fro
 import { DATE_VALUE_RE, fieldLabel, isSystemOnly, mayLeaveOut, RECORD_TITLE_ARG, RECORD_TITLE_MAX, setsRecordTitle, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type ActionDef, type FieldKind, type TypeDefinition } from '../../../shared/core/record-types'
 import { CALL_CURSOR_RE } from '../../../shared/core/plugin-call-answer'
 import { isAiMadeRecordSwitch, isRecordSwitch, RECORD_SWITCH_NAMES } from '../../../shared/core/record-switches'
-import type { PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
+import type { PluginAiCompute, PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
 import { OLD_CONNECTION_LABEL, type RecordDetail } from '../../../shared/types/records'
 import { droppedRecordSummary } from '../../shared/record-drop'
 import { CREATE_CONTENT_LABELS, PLUGIN_OPERATION_CARD, aiSummaryOf, cardFromAnswer, cardFromRefusal, type CardContext, type PluginOperationCard } from '../../shared/plugin-operations'
@@ -41,6 +41,7 @@ import { keepHeadAndTail, MINUTES_QUOTE_MAX, MINUTES_QUOTE_MIN, MINUTES_READ_CHA
 import { INSTRUCTION_LIKE_WORDS } from '../../../shared/core/instruction-like'
 import { outsideBracketsNote, outsideTextFlags, wrapOutsideText } from '../../../shared/core/outside-text'
 import { markRecordOutside } from '../../shared/record-outside'
+import { computeAnswerForAi, computeInputNote, computeRefusalForAi, computeRequest, computeToolDescription, computeToolName } from '../../../shared/core/plugin-compute-tools'
 import { MINUTES_BUNDLE_CHOICE_CARD, INTERNAL_MEETING_TOLD_TO_AI, asksNoBundle, bundleChoiceFor, bundleChoiceToldToAi } from '../../shared/minutes-app'
 import { BUNDLE_PROPOSAL_DESCRIPTOR, BUNDLE_PROPOSAL_INSTRUCTIONS, BUNDLE_PROPOSAL_SCHEMA, offersBundleProposal, proposeBundleLink } from './bundle-proposal-tool'
 import { MAIL_DRAFT_CARD, aiMailSummary, readAlreadySent, readMailDraft } from '../../shared/outbound-mail'
@@ -49,7 +50,7 @@ import { startLoopbackMcp } from '../agents/loopback-mcp'
 import { carriedMisuse, recordInputWithCarried, type CarriedValue, type RecordedCarried } from '../../shared/browser-carried'
 import { CARRIED_RECORDED_CARD } from '../../shared/carried-recorded-card'
 import { shortText, type ToolDisplay } from '../../shared/tool-display'
-import { actionToolDisplay, pluginOperationDisplay, recordToolDisplay } from '../../shared/acb-tool-displays'
+import { actionToolDisplay, pluginComputeDisplay, pluginOperationDisplay, recordToolDisplay } from '../../shared/acb-tool-displays'
 import { AI_ASKED_CARD, AI_ASKED_INSTRUCTIONS, aiAskedDoneWords, type AiAskedItem } from '../../shared/ai-asked'
 import { ASKED_AFTER_RENEWAL } from '../../shared/record-tools-missing'
 import { SHARE_PROPOSAL_CARD, shareFolderOf } from '../../shared/share-proposals'
@@ -130,6 +131,8 @@ export interface RecordToolSpec extends RecordToolDescriptor {
   timeoutMs?: number
   /** The tool's text from the server's answer and the tool's input (default: the answer as JSON, cut at MAX_OUTPUT). */
   format?(answer: unknown, input: Record<string, unknown>, turn: { minutesChars: number }): string
+  /** A business plugin's 業務の関数, by which its answer is read (`computeAnswerForAi`); asked one at a time in a turn. */
+  compute?: PluginAiCompute
   /** Reading minutes: when no まとまり is linked and not exactly one candidate, the app's 「どのまとまりの会議ですか？」 card. */
   bundleChoice?: boolean
   /** An action the AI runs at the member's request (`ai_on_request`): what it did joins the turn's card with ［取り消す］. */
@@ -979,6 +982,25 @@ export function pluginCallToolSpecs(tools: PluginAiTools): RecordToolSpec[] {
   return specs
 }
 
+/**
+ * The tools for the running business plugins' 業務の関数, one each: the AI asks the company's rule instead of working the
+ * answer out. They change nothing, so a read token gets them too; the server decides each call (the step gate).
+ */
+export function pluginComputeToolSpecs(tools: PluginAiTools): RecordToolSpec[] {
+  return tools.plugins.flatMap(p => (p.computes ?? []).flatMap((c): RecordToolSpec[] => {
+    const name = computeToolName(p.id, c.name)
+    // A kind of value this app does not know (a newer server): no tool rather than one that asks wrongly.
+    if (name === null || !TOOL_NAME_RE.test(name) || c.inputs.some(i => !(i.kind in CALL_INPUT_SCHEMA))) return []
+    return [{
+      name, readOnly: true, pureRead: true, compute: c,
+      schema: z.object(Object.fromEntries(c.inputs.map(i => [i.name, CALL_INPUT_SCHEMA[i.kind]().nullable().describe(computeInputNote(i))]))).strict(),
+      display: pluginComputeDisplay(p.label, c.label),
+      description: computeToolDescription(p.label, c),
+      request: input => computeRequest(p.id, c.name, input),
+    }]
+  }))
+}
+
 /** What every create tool says (milestone 4): never re-sent; approval is a person's. */
 const CREATE_RULES_JA = '作る操作は送り直さない：結果が「分からない（unknown）」でも、同じものをもう一度作らない（二重になる）。メンバーに確かめてもらう。' +
   '承認が要るものは「承認のお願い」になり、人が承認するまで何も作られない（あなたは承認できない）。そう伝え、言い換えて作り直そうとしない。'
@@ -1313,7 +1335,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   // A feature's tools follow the feature, not whether its type exists (the types stay installed).
   const specs: RecordToolSpec[] = [
     ...LOOKUPS, ...(types.some(t => t.name === 'meeting') ? [minutesReadTool(features)] : []), ...(types.some(t => t.name === 'approval') ? APPROVAL_LOOKUPS : []),
-    ...(access.scope === 'act' ? actionToolSpecs(types, { department: options.department, askedTurn, tools: options.tools, meetingFindings }, features, retired) : []), ...pluginToolSpecs(plugins, access.scope === 'act'), ...pluginCallToolSpecs(plugins), ...mail,
+    ...(access.scope === 'act' ? actionToolSpecs(types, { department: options.department, askedTurn, tools: options.tools, meetingFindings }, features, retired) : []), ...pluginToolSpecs(plugins, access.scope === 'act'), ...pluginCallToolSpecs(plugins), ...pluginComputeToolSpecs(plugins), ...mail,
     ...(offersJobProposals ? jobProposalToolSpecs() : []),
     // 「部署に出す」 widens who sees it and is never taken back: the AI only proposes it, in a turn the member started.
     ...(askedTurn && options.onAppCard && options.companyId ? [SHARE_PROPOSAL_TOOL] : []),
@@ -1321,6 +1343,8 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     ...(offersSettleCard ? [SETTLE_PROPOSAL_TOOL] : []),
     ...(offersBundleCard ? [BUNDLE_PROPOSAL_TOOL] : []),
   ].filter(spec => toolAllowed(spec.name, features))
+  // The company's computations take turns on the server (a full line refuses): this turn's go one after another.
+  let computing: Promise<unknown> = Promise.resolve()
   const newId = options.newId ?? (() => crypto.randomUUID())
   const now = options.now ?? (() => new Date())
   const byName = new Map(specs.map(s => [s.name, s]))
@@ -1416,6 +1440,17 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         return proposeBundleLink(BUNDLE_PROPOSAL_SCHEMA.parse(parsed.data), { access, signal, types, companyId: options.companyId, onAppCard: options.onAppCard, newId })
       }
       if (spec.jobProposalCard) return makeJobCandidate(req)
+      if (spec.compute) {
+        const c = spec.compute
+        const asked = computing.then(() => access.call(req.method, req.path, req.body, signal))
+        computing = asked.catch(() => undefined)
+        try {
+          return JSON.stringify(computeAnswerForAi(await asked, c, parsed.data))
+        } catch (error) {
+          if (error instanceof RecordsApiError) return JSON.stringify(computeRefusalForAi(error.code, error.message, c.readsRecords))
+          throw error
+        }
+      }
       try {
         const minutesId = spec.name === MINUTES_READ_NAME ? String(parsed.data.id) : null
         const laterPart = minutesId !== null && typeof parsed.data.part === 'number' && parsed.data.part > 1

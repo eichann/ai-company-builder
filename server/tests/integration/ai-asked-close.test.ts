@@ -3,7 +3,8 @@
  * decision 2026-11-26 「AI に完了を頼めるようにする」). Over HTTP, with real record tokens.
  *
  * Guards:
- * - the member's own setting decides: off (the default) → the fixed refusal `AI_ASK_OFF`, nothing written;
+ * - the member's own setting decides: on for who never chose (owner decision 2026-12-25), and then still only what
+ *   the member asked for in their own turn; turned off → the fixed refusal `AI_ASK_OFF`, nothing written;
  *   nobody else's setting (the owner's) reaches it;
  * - only the record's assignee's own AI, only where `who` lets the assignee do it now: a task the member
  *   only requested, a 「確かめてから」 task, decline / cancel → refused;
@@ -78,7 +79,7 @@ const setOwn = (user: string, on: boolean) => session(user, 'PUT', '/me/work-swi
 beforeAll(async () => {
   initDatabase()
   db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, 'u-owner', ts(), ts())
-  for (const [user, role] of [['u-owner', 'owner'], ['u-bob', 'member'], ['u-carol', 'member']]) {
+  for (const [user, role] of [['u-owner', 'owner'], ['u-bob', 'member'], ['u-carol', 'member'], ['u-dave', 'member']]) {
     db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${CO}-${user}`, user, CO, role, ts(), ts())
   }
   const { ensureCompanyScope } = await import('../../src/adapters/sqlite/permission-store')
@@ -89,15 +90,37 @@ beforeAll(async () => {
 })
 
 describe('the member\'s own setting', () => {
-  it('off by default, the member\'s alone: the AI is refused with the fixed sentence and nothing is written; the owner turning theirs on changes nothing for bob', async () => {
-    const mine = (await session('u-bob', 'GET', '/me/work-switches')).body.data.aiCompletes
-    expect(mine).toMatchObject({ on: false, allowed: true, chosen: null })
+  it('on for a member who never chose: their AI completes their task when asked in their own turn, and only then', async () => {
+    const mine = (await session('u-dave', 'GET', '/me/work-switches')).body.data.aiCompletes
+    expect(mine).toEqual({ on: true, allowed: true, companyDefault: true, chosen: null })
+    const id = await task('u-dave', '初めのまま', { assignee: 'u-dave' })
+    // Not asked: a token without the mark of a turn the member started, and a run's token.
+    const plain = await token('u-dave', {})
+    expect(await complete(plain.token, id, 1)).toMatchObject({ status: 403, body: { code: 'NOT_ALLOWED' } })
+    const prep = await task('u-dave', '下ごしらえ', { assignee: 'u-dave' }, 'preparing')
+    const claim = await session('u-dave', 'POST', '/ai-run-claims', { recordId: prep, step: 'task-prep', deviceId: 'device-dddd', conversationId: 'conv-dave-run', stepsVersion: 'steps-1' })
+    expect(claim.status).toBe(201)
+    const run = claim.body.data.run as { id: string; generation: number }
+    const bound = await token('u-dave', { memberTurn: true, conversationId: 'conv-dave-run', run: { id: run.id, generation: run.generation } })
+    expect(await complete(bound.token, id, 1)).toMatchObject({ status: 403, body: { code: 'NOT_ALLOWED' } })
+    // Asked, but another member's: only where dave holds the field.
+    const { token: t } = await token('u-dave')
+    const carols = await task('u-carol', 'キャロルの', { assignee: 'u-carol' })
+    expect(await complete(t, carols, 1)).toMatchObject({ status: 403, body: { code: 'NOT_ALLOWED' } })
+    expect(await record(id)).toMatchObject({ state: 'todo', version: 1 })
+    expect((await complete(t, id, 1)).status).toBe(200)
+    expect(await record(id)).toMatchObject({ state: 'done', version: 2 })
+  })
+
+  it('turned off, the member\'s alone: the AI is refused with the fixed sentence and nothing is written; the owner turning theirs on changes nothing for bob', async () => {
+    expect((await setOwn('u-bob', false)).body.data.aiCompletes).toMatchObject({ on: false, allowed: true, chosen: false })
     expect((await setOwn('u-owner', true)).status).toBe(200)
     const id = await task('u-bob', '請求書を送る', { assignee: 'u-bob' })
     const { token: t } = await token('u-bob')
     const r = await complete(t, id, 1)
     expect(r).toMatchObject({ status: 403, body: { code: 'AI_ASK_OFF' } })
     expect(r.body.error).toContain('設定の「AI に任せること」でオンにすると')
+    expect(r.body.error).toContain('業務の画面の操作のうち、AI に頼めるもの')
     expect(await record(id)).toMatchObject({ state: 'todo', version: 1 })
   })
 })

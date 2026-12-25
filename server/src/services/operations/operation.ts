@@ -230,16 +230,19 @@ export type KindsWithoutTools = OnlyNever<Exclude<OperationKind, KindsWithTools>
 /**
  * `role`: the connector role an operation reads with (`mail.read`…, shared/core/connector-roles.ts). The door asks it of
  * the member's AI: inside a run of a business plugin's step only when the step declares the role (the C4 gate). An
- * operation open to the AI (`ai`) must name one, and be a read: the door refuses any other there (design 「共通の口」 12/22 §3).
+ * operation open to the AI (`ai`) must name one, and be a read — or be a plugin's own computation (`aiGate`): the door
+ * refuses any other there (design 「共通の口」 12/22 §3).
  *
  * The entrances that may call an operation. One that counts as the person's own press says so (`press: 'person'`) and is
  * open to the press entrances alone (PRESS_SURFACES); any other may be open to any entrance.
  */
 export type OperationSurfaces =
-  | { press?: undefined; surfaces: readonly Exclude<Surface, 'ai'>[]; role?: `${ConnectorRole}.read` }
+  | { press?: undefined; aiGate?: undefined; surfaces: readonly Exclude<Surface, 'ai'>[]; role?: `${ConnectorRole}.read` }
   /** Open to the member's AI: it names the connector role it reads with (the door also refuses any kind but a read there). */
-  | { press?: undefined; surfaces: readonly Surface[]; role: `${ConnectorRole}.read` }
-  | { press: 'person'; surfaces: readonly PressSurface[]; role?: never }
+  | { press?: undefined; aiGate?: undefined; surfaces: readonly Surface[]; role: `${ConnectorRole}.read` }
+  /** Open to the member's AI by a plugin's 業務の関数: the step gate decides by its name (`mayCompute`); the door refuses another kind. */
+  | { press?: undefined; aiGate: 'compute'; surfaces: readonly Surface[]; role?: never }
+  | { press: 'person'; aiGate?: undefined; surfaces: readonly PressSurface[]; role?: never }
 
 export type Operation<S extends OperationSource, K extends KindOf<S>, I extends z.ZodType, A = unknown> = OperationSurfaces & {
   /** The contract's name: once released, never removed and never given another meaning. */
