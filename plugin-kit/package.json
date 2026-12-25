@@ -9,7 +9,9 @@
   },
   "scripts": {
     "test": "tsx --test tests/*.test.ts",
-    "test:ui": "node bin/acb-kit.mjs test-ui sample/sample-corporate-sales@0.1.0 --data sample/sample-corporate-sales.sample.json && node bin/acb-kit.mjs test-ui sample/sample-team-requests@0.1.0 --data sample/sample-team-requests.sample.json --specs ui-test/self && node bin/acb-kit.mjs test-ui sample-acb-only/sample-time-sheet@0.1.0 && node bin/acb-kit.mjs test-ui sample-mentor/sample-mentor-match@0.1.0 && node bin/acb-kit.mjs test-ui sample-approval/sample-buying@0.1.0 && node bin/acb-kit.mjs test-ui sample-flow/sample-voices@0.1.0 --specs sample-flow/tests && node bin/acb-kit.mjs test-ui sample-outside-request/sample-goods-apply@0.1.0 --specs sample-outside-request/tests",
+    "test:ui": "pnpm test:ui:kit && pnpm test:ui:samples",
+    "test:ui:kit": "node bin/acb-kit.mjs test-ui sample/sample-team-requests@0.1.0 --data sample/sample-team-requests.sample.json --specs ui-test/self",
+    "test:ui:samples": "node bin/acb-kit.mjs test-ui sample/sample-corporate-sales@0.1.0 --data sample/sample-corporate-sales.sample.json && node bin/acb-kit.mjs test-ui sample-acb-only/sample-time-sheet@0.1.0 && node bin/acb-kit.mjs test-ui sample-mentor/sample-mentor-match@0.1.0 && node bin/acb-kit.mjs test-ui sample-approval/sample-buying@0.1.0 && node bin/acb-kit.mjs test-ui sample-flow/sample-voices@0.1.0 --specs sample-flow/tests && node bin/acb-kit.mjs test-ui sample-outside-request/sample-goods-apply@0.1.0 --specs sample-outside-request/tests",
     "test:demo": "node bin/acb-kit.mjs export-demo sample/sample-corporate-sales@0.1.0 --out .acb-kit/sample-corporate-sales.demo.html && node bin/acb-kit.mjs export-demo sample-acb-only/sample-time-sheet@0.1.0 --out .acb-kit/sample-time-sheet.demo.html && node bin/acb-kit.mjs export-demo sample-mentor/sample-mentor-match@0.1.0 --out .acb-kit/sample-mentor-match.demo.html && node bin/acb-kit.mjs export-demo sample-show/sample-show-making@0.1.0 --out .acb-kit/sample-show-making.demo.html",
     "typecheck": "tsc --noEmit"
   },
