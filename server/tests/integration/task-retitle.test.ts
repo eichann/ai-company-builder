@@ -231,7 +231,9 @@ describe('no leaks', () => {
 
 describe('the member\'s AI', () => {
   it('in a turn the member started, without the member\'s setting: the assignee\'s and the requester\'s AI rename and set the purpose, recorded as asked', async () => {
-    expect((await session('u-bob', 'GET', '/me/work-switches')).body.data.aiCompletes).toMatchObject({ on: false })
+    for (const user of ['u-bob', 'u-carol']) {
+      expect((await session(user, 'PUT', '/me/work-switches', { switch: 'aiCompletes', on: false })).body.data.aiCompletes).toMatchObject({ on: false })
+    }
     const id = await task('u-carol', 'AI が直す', { fields: { assignee: 'u-bob' }, place: 'company' })
     const v = (await detail(id)).version
     const bob = await token('u-bob')

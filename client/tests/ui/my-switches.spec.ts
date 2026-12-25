@@ -5,8 +5,8 @@
 // neither mail nor chat connected shows no 受信を読む switch, only the line on what connecting does;
 // 「届いた議事録を AI が自動で読む」 suggests 「社外の人がいる会議だけ」 to a member who never chose, sends the
 // choice, says once (per PC) that past per-series 読まない are gone when 「全部」 is picked, and stays
-// hidden for a server that does not answer it; 「AI に完了を頼めるようにする」 (the member's alone) starts off, is sent for
-// itself, and is not shown for a server that does not answer it; 「気づきを出す」 likewise (off at first, sent for itself,
+// hidden for a server that does not answer it; 「AI に完了を頼めるようにする」 (the member's alone) starts on, is sent for
+// itself, shows off for a server that starts it off, and is not shown for a server that does not answer it; 「気づきを出す」 likewise (off at first, sent for itself,
 // says it only shows and changes nothing, absent from an older server).
 import { test, expect } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
@@ -83,15 +83,19 @@ test('a server that does not answer 「届いた議事録を AI が自動で読�
   expectNoPageErrors(state)
 })
 
-test('「AI に完了を頼めるようにする」: off at first, the member\'s own, sent for itself; absent from an older server', async ({ page }) => {
+test('「AI に完了を頼めるようにする」: on at first, the member\'s own, turned off for itself; what an older server says is what shows', async ({ page }) => {
   const state = await openPreview(page, 'download-folders', { tab: 'mine' })
   const ask = page.getByRole('switch', { name: 'AI に完了を頼めるようにする' })
-  await expect(ask).toHaveAttribute('aria-checked', 'false')
+  await expect(ask).toHaveAttribute('aria-checked', 'true')
   await expect(ask).toBeEnabled()
   await ask.click()
-  await expect(ask).toHaveAttribute('aria-checked', 'true')
-  expect(await page.evaluate(() => (window as unknown as { __switchesSet: string[] }).__switchesSet)).toEqual(['aiCompletes:true'])
+  await expect(ask).toHaveAttribute('aria-checked', 'false')
+  expect(await page.evaluate(() => (window as unknown as { __switchesSet: string[] }).__switchesSet)).toEqual(['aiCompletes:false'])
   expectNoPageErrors(state)
+  // A server from before the change still starts everyone off: the switch says so, never the app's own idea of it.
+  const startsOff = await openPreview(page, 'download-folders', { tab: 'mine', aiCompletes: 'starts-off' })
+  await expect(page.getByRole('switch', { name: 'AI に完了を頼めるようにする' })).toHaveAttribute('aria-checked', 'false')
+  expectNoPageErrors(startsOff)
   const older = await openPreview(page, 'download-folders', { tab: 'mine', aiCompletes: 'none' })
   await expect(page.getByRole('switch', { name: '受信を読む' })).toBeVisible()
   await expect(page.getByRole('switch', { name: 'AI に完了を頼めるようにする' })).toHaveCount(0)
