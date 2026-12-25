@@ -54,7 +54,7 @@ import { browserDeviceSchema } from './schema/browser-devices'
 import { browserBlockedHostSchema } from './schema/browser-blocked-hosts'
 import { browserRecordingSchema } from './schema/browser-recordings'
 import { browserSkillDraftRecordingsSchema, browserSkillDraftSchema, migrateBrowserSkillDraftRecordings } from './schema/browser-skill-drafts'
-import { browserSkillRequestSchema } from './schema/browser-skill-requests'
+import { browserSkillRequestSchema, migrateBrowserSkillRequestStopped } from './schema/browser-skill-requests'
 import { browserSkillSchema, migrateBrowserSkillTextVersions } from './schema/browser-skills'
 import { browserRunSchema, migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
 import { browserFrameSchema, migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserFrameDraftRuns, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
@@ -195,6 +195,7 @@ export function initDatabase(conn: Database.Database = sqlite) {
 
   // Single-use invitation links (services/invitations.ts signUp).
   migrateInvitationClaims(conn)
+  migrateBrowserSkillRequestStopped(conn)
   migrateCompanyFolderKind(conn)
   migrateRecordLedgerProvenance(conn)
   // The ledger's delivery numbers and origin marks (records.md "Delivery order"); before any migration writes a ledger row.

@@ -409,7 +409,7 @@ describe('a write only ever stopped before it left (format 3)', () => {
     expect([again.steps, again.version]).toEqual([said.steps, said.version])
     expect(value(drafts.save(alice, d.id, { expectedVersion: said.version, steps: '# 貸し出し\n1. 申し込む\n' })).steps).toBe(said.steps)
     expect(value(drafts.forRun(alice, d.id, said.version)).steps).toBe(said.steps)
-    expect(code(drafts.save(alice, d.id, { expectedVersion: said.version, declaration: d.declaration.replace(/, confirm: person, show: \{[^}]*\}/, '') }))).toBe('BROWSER_SKILL_DRAFT_WIDER')
+    expect(code(drafts.save(alice, d.id, { expectedVersion: said.version, declaration: d.declaration.replace(/, confirm: person, show: all/, '') }))).toBe('BROWSER_SKILL_DRAFT_WIDER')
     // A draft of writes the site took says nothing of it.
     const taken = draftOf()
     expect(value(drafts.save(alice, taken.id, { expectedVersion: taken.version, steps: '# 手順\n' })).steps).toBe('# 手順\n')
@@ -418,7 +418,7 @@ describe('a write only ever stopped before it left (format 3)', () => {
   it('one no card can show is not drafted, and the sender is told why', () => {
     const sent = sendRecording(alice, stopped({ fields: null }))
     expect(sent.draftId).toBeNull()
-    expect(sent.draftNote).toContain('読み取れなかったので、入れていません')
+    expect(sent.draftNote).toContain('下書きには入れていません')
   })
 })
 
@@ -545,7 +545,7 @@ describe('a place the app stopped a write of is always its author\'s to send, in
   }
   /** A one-off plan's answer; a draft's run asks the same of its own declaration. */
   const asked = (m: Member, ...of: Parameters<typeof plan>) => {
-    expect(drafts.stoppedIn(m, plan(...of))).toEqual(drafts.personSendsIn(m, plan(...of)))
+    expect(drafts.stoppedIn(m, plan(...of)).map(x => x !== null)).toEqual(drafts.personSendsIn(m, plan(...of)))
     return drafts.personSendsIn(m, plan(...of))[0]
   }
 
@@ -553,10 +553,28 @@ describe('a place the app stopped a write of is always its author\'s to send, in
     // Its fields could not be read, so no draft; a masked word is a place the draft cannot name.
     expect(sendRecording(alice, stopped([send(1, 'POST', '/loans/apply', { status: null, held: true, fields: null })])).draftId).toBeNull()
     expect(sendRecording(alice, stopped([send(1, 'POST', '/rooms/{x}', { status: null, held: true, override: 'PUT' })])).draftId).toBeNull()
-    expect([asked(alice, '/loans/apply'), asked(alice, '/Loans/{x}'), asked(alice, '/loans/list'), asked(alice, '/loans/apply', 'PUT'), asked(alice, '/rooms/seven', 'PUT')]).toEqual([true, true, false, false, true])
+    expect([asked(alice, '/loans/apply'), asked(alice, '/Loans/{x}'), asked(alice, '/loans/list'), asked(alice, '/rooms/seven'), asked(alice, '/rooms/seven', 'PUT')]).toEqual([true, true, false, false, true])
+    // A POST nobody could read may have said `_method`: each of them is asked too.
+    expect(['PUT', 'PATCH'].map(method => asked(alice, '/loans/apply', method))).toEqual([true, true])
     expect([asked(alice, '/loans/apply', 'POST', OTHER_DOMAIN), asked(bob, '/loans/apply'), asked(owner, '/loans/apply')]).toEqual([false, false, false])
     now = T0 + 31 * DAY
     expect(asked(alice, '/loans/apply')).toBe(false)
+  })
+
+  it('a recording of theirs on the site that cannot be read: nobody can tell, so every write there is theirs to press; another site and another member are as before', () => {
+    const put = (id: string, content: string) => conn.prepare(`INSERT INTO browser_recordings (company_id, id, user_id, domain, lines, content, created_at, delete_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?)`)
+      .run(CO, `br_${id.repeat(32)}`, alice.userId, DOMAIN, content, iso(now), iso(now + 30 * DAY))
+    expect(asked(alice, '/loans/list')).toBe(false)
+    for (const [id, content] of [['a', '{"format":3,'], ['b', JSON.stringify({ format: 99, domain: DOMAIN, hosts: [], steps: [] })]]) {
+      put(id, content)
+      expect(drafts.stoppedIn(alice, plan('/loans/list')), id).toEqual(['unknown'])
+      expect([asked(alice, '/loans/list'), asked(alice, '/loans/list', 'POST', OTHER_DOMAIN), asked(bob, '/loans/list')], id).toEqual([true, false, false])
+      conn.prepare('DELETE FROM browser_recordings WHERE company_id = ? AND id = ?').run(CO, `br_${id.repeat(32)}`)
+    }
+    // Beside one that says so, a stopped place is told as stopped.
+    put('c', '{')
+    sendRecording(alice, stopped([send(1, 'POST', '/loans/apply', { status: null, held: true })]))
+    expect([drafts.stoppedIn(alice, plan('/loans/apply')), drafts.stoppedIn(alice, plan('/loans/list'))]).toEqual([['stopped'], ['unknown']])
   })
 
   it('a write the site took asks for nothing; the draft gone, the stopped place stays; a member who left has none', () => {
@@ -567,7 +585,7 @@ describe('a place the app stopped a write of is always its author\'s to send, in
     // A draft made from another recording, where the same send went: its declaration asks nothing, the place still does.
     const other = draftOf(alice, stopped([send(1, 'POST', '/loans/apply', { fields: f })]))
     const run = value(drafts.forRun(alice, other.id, other.version))
-    expect([run.declaration.writes[0].confirm, drafts.stoppedIn(alice, run.declaration)]).toEqual([undefined, [true]])
+    expect([run.declaration.writes[0].confirm, drafts.stoppedIn(alice, run.declaration)]).toEqual([undefined, ['stopped']])
     leave(CO, alice.userId)
     expect(asked(alice, '/loans/apply')).toBe(false)
   })

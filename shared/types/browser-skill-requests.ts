@@ -45,7 +45,8 @@ export interface BrowserSkillRequestView {
   requestedAt: string
   /**
    * What it asks to write, as 「Skill の承認」 shows a declaration: one plain line per write (the core's
-   * `browserSkillWriteLine`), the addresses it never reads, those read again after a write, the account's marker. These
+   * `browserSkillWriteLine`; where the sender's own recording stopped a write of it before it left, that is said beside it),
+   * the addresses it never reads, those read again after a write, the account's marker. These
    * and the texts below only while it waits for a decision (empty once decided).
    */
   writes: string[]
