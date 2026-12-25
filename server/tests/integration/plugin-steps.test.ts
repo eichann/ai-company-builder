@@ -836,7 +836,7 @@ describe('a create from a meeting that was settled: a run nobody asked for never
       // Another meeting is asked as before.
       expect(await ask(meetingOf(), `別の会議の案（${how}）`, second)).toMatchObject(NEW)
       // The run of what a person's press started (a button of the plugin's screen).
-      const spy = vi.spyOn(services.pluginSteps, 'callOf').mockReturnValue({ asked: true, unpressed: false })
+      const spy = vi.spyOn(services.pluginSteps, 'callOf').mockReturnValue({ asked: true, inRun: true, unpressed: false })
       const pressed = await ask(m, `ボタンから（${how}）`, second)
       spy.mockRestore()
       expect(pressed).toMatchObject(NEW)
@@ -926,6 +926,21 @@ describe('a create from a meeting that was settled: a run nobody asked for never
       expect(await met(colleague, id)).toContain('card')
     })
 
+    it('the run a press of theirs started (a button of the business\'s screen) starts there too: theirs alone until they press the request', async () => {
+      const runId = running()
+      // As told of a run on a record their own press brought to its state (`pressed`).
+      const callOf = services.pluginSteps.callOf
+      const spy = vi.spyOn(services.pluginSteps, 'callOf').mockImplementation((...a: unknown[]) => ({ ...callOf(...a), asked: true, unpressed: false }))
+      const made = await ask(meetingOf(), 'ボタンから始めた案', runId)
+      spy.mockRestore()
+      expect(made, JSON.stringify(made)).toMatchObject(NEW)
+      const { id, hash } = made.value.approval
+      for (const [who, m] of OTHERS) expect(await met(m, id), who).toEqual([])
+      expect(await met(member, id)).toEqual(expect.arrayContaining(['card', 'to me', 'decide']))
+      await services.approvals.approve(member, id, { hash, reason: '確かめました' })
+      for (const [who, m] of OTHERS) expect(await met(m, id), who).toContain('card')
+    })
+
     it('one that someone else would have to approve: not filed for a step that began by itself; as before for one that goes on', async () => {
       const save = async (text: string) => { const r = await services.plugins.saveMapping(owner, 'sample-sales', { text, acknowledgeAuto: ['next_step'] }); expect(r.ok, JSON.stringify(r)).toBe(true) }
       await save(`${MAPPING}approval_by:\n  create_deal: dept_manager\n`)
@@ -933,7 +948,7 @@ describe('a create from a meeting that was settled: a run nobody asked for never
         const m = meetingOf()
         // Also by the person's 「直す」 of it: a correction asks for words, not for someone else to hear of it.
         for (const asked of [false, true]) {
-          const spy = vi.spyOn(services.pluginSteps, 'callOf').mockReturnValue({ asked, unpressed: true })
+          const spy = vi.spyOn(services.pluginSteps, 'callOf').mockReturnValue({ asked, inRun: true, unpressed: true })
           const began = await ask(m, 'ほかの人が確かめる案', running())
           spy.mockRestore()
           expect(began, String(asked)).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'NOT_THEIRS_TO_CONFIRM' } })

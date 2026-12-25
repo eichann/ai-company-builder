@@ -245,8 +245,8 @@ describe('a まとまり chosen after the step was opened: only one of the two g
     const step = async () => services.pluginSteps.stepOfRun(CO, handle.aiRuns.byId(run.value.run.id))
     expect(await step()).toMatchObject({ tools: ['records', 'approvals'], creates: ['task'], actions: ['applicant_look.finish', 'task.set_due'] })
     // What it asks is asked by nobody yet (approvals.ts: its person's alone until they press it) — by its token or its conversation; a consultation's is theirs.
-    for (const runId of [run.value.run.id, null]) expect(services.pluginSteps.callOf(member, ai(member, runId))).toEqual({ asked: false, unpressed: true })
-    expect(services.pluginSteps.callOf(member, { kind: 'ai', conversationId: 'conv-oo-talk' })).toEqual({ asked: true, unpressed: false })
+    for (const runId of [run.value.run.id, null]) expect(services.pluginSteps.callOf(member, ai(member, runId))).toEqual({ asked: false, inRun: true, unpressed: true })
+    expect(services.pluginSteps.callOf(member, { kind: 'ai', conversationId: 'conv-oo-talk' })).toEqual({ asked: true, inRun: false, unpressed: false })
     link(id)
     expect(await step()).toMatchObject({ tools: ['records'], creates: [], actions: ['applicant_look.finish'] })
   })
@@ -319,7 +319,7 @@ describe('until its person presses what it brought, the record is theirs alone',
     expect(services.aiRuns.finish(member, run, { generation: 1, outcome: 'done' })).toMatchObject({ ok: true })
     const fixing = `run-oo-fix-${++n}`
     insertRun(handle.aiRuns, { ...handle.aiRuns.byId(run), id: fixing, state: 'running', conversationId: 'conv-oo-fix', claimExpiresAt: new Date(Date.now() + 600_000).toISOString(), createdAt: ts(), updatedAt: ts(), closedAt: null, revises: run })
-    expect(services.pluginSteps.callOf(member, ai(member, fixing))).toEqual({ asked: true, unpressed: true })
+    expect(services.pluginSteps.callOf(member, ai(member, fixing))).toEqual({ asked: true, inRun: true, unpressed: true })
     const task = await make(fixing, {}, 'conv-oo-fix')
     expect(place(task)).toEqual(ALONE)
     // Pressed on what the correction brought: the record it was on.
@@ -381,12 +381,12 @@ describe('until its person presses what it brought, the record is theirs alone',
     expect(turnsOf(member)).toContain(id)
     const second = await claim(id, 'sample-hiring__again')
     expect(second.ok, JSON.stringify(second)).toBe(true)
-    expect(services.pluginSteps.callOf(member, ai(member, second.value.run.id))).toEqual({ asked: false, unpressed: true })
+    expect(services.pluginSteps.callOf(member, ai(member, second.value.run.id))).toEqual({ asked: false, inRun: true, unpressed: true })
     link(m)
     expect(turnsOf(member)).not.toContain(id)
     expect(await services.pluginSteps.stepOfRun(CO, handle.aiRuns.byId(second.value.run.id))).toMatchObject({ tools: ['records'], creates: [] })
     services.pluginSteps.pressed(member, { runId: second.value.run.id })
-    expect(services.pluginSteps.callOf(member, ai(member, second.value.run.id))).toEqual({ asked: false, unpressed: false })
+    expect(services.pluginSteps.callOf(member, ai(member, second.value.run.id))).toEqual({ asked: false, inRun: true, unpressed: false })
   })
 })
 

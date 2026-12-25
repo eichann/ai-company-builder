@@ -238,9 +238,11 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   // A first Slack message: the press names the colleague this card draws; with nobody to draw, `MailSendButton` stays off.
   const whom = mail ? whomShown(mail.draft) : undefined
   const earlier = mail ? earlierShown(mail.draft) : undefined
-  const blocked = marked ? SET_WORDS.marked(nameOf(mail!.draft)) : similar ? SET_WORDS.similar(similar.approval.similar!.typeLabel) : null
+  // The server says a press now would start nothing (the mail's files), in the words its refusal would have.
+  const refused = toGo.find(s => s.blocked)
+  const blocked = marked ? SET_WORDS.marked(nameOf(mail!.draft)) : refused ? refused.blocked!.error : similar ? SET_WORDS.similar(similar.approval.similar!.typeLabel) : null
   // Where it is settled: the item's own card (opened in the middle, wherever this card stands), never 「下のカード」.
-  const blockedItem: Item | undefined = marked ? mail : similar
+  const blockedItem: Item | undefined = marked ? mail : refused ? items[refused.slot] : similar
   // 「返事を待つ」 as the mail's own card would first show it (one rule: awaitReplyDefault).
   const offer = mail && mail.draft.channel !== 'slack' ? mail.draft.awaitReply ?? null : null
   const wait = offer ? awaitReplyDefault(offer, localDay()) : null

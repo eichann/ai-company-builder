@@ -127,6 +127,17 @@ test('a mail still marked 「要確認」: no place to fill it here, the button 
   expectNoPageErrors(state)
 })
 
+test('a mail whose file is gone: the button is off before any press, why is said, and the mail\'s own card is one press away', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'gonefile' })
+  const c = card(page)
+  await expect(c).toContainText('付けたファイルが、もうありません')
+  await expect(c.getByRole('button', { name: '確かめて送る' })).toBeDisabled()
+  await c.getByRole('button', { name: 'メールのカードを開く' }).click()
+  await expect(page.getByLabel('開いたカード')).toContainText('outbound_message-0123456789abcdef')
+  expect(await pressed(page)).toEqual([])
+  expectNoPageErrors(state)
+})
+
 test('a first Slack message goes with the set in the one press, which names the colleague it shows', async ({ page }) => {
   const state = await openPreview(page, 'prepared-set-card', { case: 'chatstart' })
   const c = card(page)

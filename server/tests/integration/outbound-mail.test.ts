@@ -1424,6 +1424,10 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
       const before = sentCount()
       const sent = await person('m-sato', 'POST', `/outbound/${idle.id}/send`, { hash: view.hash, attachmentsShown: [sha(shared)] })
       expect([sent.status, sent.body.code]).toEqual([409, 'ATTACHMENT_GONE'])
+      // Asked before a set's press starts anything: the same answer, and none about a mail that is not theirs.
+      const askedBy = (userId: string) => services.outboundMail.filesRefusal({ companyId: CO, userId, role: 'member' }, idle.id)
+      expect(await askedBy('m-sato')).toMatchObject({ ok: false, body: { code: 'ATTACHMENT_GONE', error: sent.body.error } })
+      expect(await askedBy('m-tanaka')).toBeNull()
       expect(sent.body.error).toContain('何も送っていません')
       expect(sentCount()).toBe(before)
       expect((db.prepare('SELECT COUNT(*) AS n FROM outbound_sends WHERE company_id = ? AND message_id = ?').get(CO, idle.id) as Json).n).toBe(0)

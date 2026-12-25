@@ -134,7 +134,7 @@ export interface PluginStepDeps {
 }
 
 /** An AI's call as `callOf` tells it. */
-export interface StepCall { asked: boolean; unpressed: boolean }
+export interface StepCall { asked: boolean; inRun: boolean; unpressed: boolean }
 /** What a member pressed: the run it came of, else the record it names and whose operation it is. */
 export interface StepPress { runId: string | null; pluginId?: string; recordId?: string | null }
 
@@ -672,24 +672,26 @@ export function createPluginStepService(deps: PluginStepDeps) {
     },
 
     /**
-     * An AI's call, as those who keep what it makes ask it — two questions, answered apart:
+     * An AI's call, as those who keep what it makes ask it — three questions, answered apart:
      * - `asked`: a person asked for it — a consultation, their 「直す」 of a set, or a step's run whose work their own press
      *   brought to it (`pressedBy`: a button of the plugin's screen, a まとまり they chose);
+     * - `inRun`: a run makes it, whoever started the run: its person has not looked at it yet;
      * - `unpressed`: its run is on a record that began by itself and is its person's alone still (`unpressed`): nobody has said
      *   yet that its meeting is this business at all, so whatever is made on the way is theirs alone too, also by a 「直す」.
      */
     callOf(member: Member, actor: Pick<ActorInput, 'kind' | 'runId' | 'conversationId'>): StepCall {
-      const asked: StepCall = { asked: true, unpressed: false }
+      const asked: StepCall = { asked: true, inRun: false, unpressed: false }
       if (actor.kind !== 'ai') return asked
       const handle = companyData.forCompany(member.companyId)
       const runId = actor.runId ?? runClaimedIn(handle, member.userId, actor.conversationId, clock.nowMs())
       if (runId === null) return asked
       const run = handle.aiRuns.byId(runId)
-      if (!run) return { asked: false, unpressed: false }
+      if (!run) return { asked: false, inRun: true, unpressed: false }
       const bound = run.subject.kind === 'record' ? parsePluginRunStep(run.step) : null
       const turn = !!bound && installedStep(member.companyId, bound.pluginId, bound.step)?.step.start === 'ai_turn'
       return {
         asked: !!run.revises || turn && pressedBy(member, handle.records.arrivals([run.subject.id])[0], uiAppIn(member.companyId)),
+        inRun: true,
         unpressed: !!bound && unpressed(member.companyId, handle.records.byIds([run.subject.id])[0]),
       }
     },

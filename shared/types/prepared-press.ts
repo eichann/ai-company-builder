@@ -26,6 +26,11 @@ export interface PreparedSlotView {
   state: SlotState | 'ready'
   /** A request the member's own correction asked for: what it was first based on (its quote) may no longer say its values. */
   corrected?: true
+  /**
+   * A slot `ready` in the order, whose own files stop it: a press now is refused before anything of the set starts, with
+   * these words (a file's copy is gone, its record gives another document). Added later: an older app shows the refusal.
+   */
+  blocked?: { code: string; error: string }
 }
 
 export interface PreparedSetView {
