@@ -306,6 +306,8 @@ export interface PluginAiCompute {
   outputs: Array<{ name: string; kind: ComputeValueKind | 'list'; of?: Record<string, ComputeItemKind> }>
   /** It reads records, so a text in its answer may be outside text. */
   readsRecords: boolean
+  /** This server puts its answer into a record's fields itself (`computed` on the AI's writes); absent: an older server, which would not look at it. */
+  intoRecords?: true
 }
 
 /** The company's running connector plugins, as the member's AI may use them (GET /api/records-ai/plugins). */

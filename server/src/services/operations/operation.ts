@@ -19,6 +19,7 @@ import { ok, refuse, type Outcome } from '../outcome'
 import type { CountAnswer, SumAnswer } from '../../../shared/core/record-aggregates'
 import type { HandedDetail, HandedQueryResult, HandedRecord } from './handed'
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
+import type { HeldInWrite } from '../../ports/transactions'
 import type { WorkInput } from '../../../shared/core/works'
 import type { ApprovalRequested, ApprovalView } from '../../../shared/types/approvals'
 import type { WorkListAnswer, WorkView } from '../../../shared/types/works'
@@ -33,7 +34,7 @@ import type { ApprovalStatusLine, ChangesAnswer, FilledDocument, LinkedHeading, 
  * The entrances that call the door. An operation names the ones it is open to (`surfaces`) and nothing else of them:
  * which entrance a call came through is the door's, never the operation's (tests/unit/door-paths.test.ts).
  */
-export const SURFACES = ['bridge', 'phone', 'ai', 'outboundMail'] as const
+export const SURFACES = ['bridge', 'phone', 'ai', 'outboundMail', 'aiRecords'] as const
 export type Surface = typeof SURFACES[number]
 /**
  * The entrances where a call is a person's own press on ACB's own screen, with their session: the phone page. Not a
@@ -149,7 +150,14 @@ export interface ComputeTools {
   run(body: { name: string; input?: Record<string, unknown> }): Promise<Outcome<{ answer: Record<string, unknown> }>>
   /** One of the plugin's `documents` filled from a record of the scope, as it is now: the page, its name and what it was made from. */
   document(body: { recordId: string; document: string }): Promise<Outcome<FilledDocument>>
+  /**
+   * The values of an answer for `fields` (a field → the name of a value of the answer), computed again now and the same as
+   * `answer`, with what the write holds in its own transaction. None on an empty input, for a list or for an empty value.
+   */
+  into(body: { name: string; input?: Record<string, unknown>; answer: Record<string, unknown>; fields: Record<string, string>; op: 'act' | 'create' }): Promise<Outcome<ComputedInto>>
 }
+/** What a write takes of an answer: each field's value, and the hold its transaction checks and keeps. */
+export interface ComputedInto { values: Record<string, string | number | boolean>; held: HeldInWrite<ReturnType<typeof refuse>> }
 
 // 任せた仕事 (services/works, through its own rules: who sees what, the moves at the version shown): the caller's own
 // and those they check. Never a run, an approval or a send.

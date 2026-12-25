@@ -4134,6 +4134,75 @@
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
       ]
+    },
+    {
+      "name": "compute.into",
+      "kind": "compute",
+      "surfaces": [
+        "aiRecords"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "input": {
+            "type": "object",
+            "propertyNames": { "type": "string" },
+            "additionalProperties": {}
+          },
+          "answer": {
+            "type": "object",
+            "propertyNames": { "type": "string" },
+            "additionalProperties": {}
+          },
+          "fields": {
+            "type": "object",
+            "propertyNames": { "type": "string" },
+            "additionalProperties": { "type": "string" }
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "act",
+              "create"
+            ]
+          }
+        },
+        "required": ["name", "answer", "fields", "op"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "ComputedInto"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "held": {
+            "type": "object",
+            "properties": {
+              "check": { "type": "object" },
+              "keep": { "type": "object" }
+            },
+            "required": ["check", "keep"]
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                { "type": "boolean" },
+                { "type": "number" },
+                { "type": "string" }
+              ]
+            }
+          }
+        },
+        "required": ["held", "values"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
     }
   ]
 }

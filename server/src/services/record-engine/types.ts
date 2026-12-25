@@ -95,6 +95,8 @@ export interface RecordEngineDeps {
    * request is accepted at once (as before version 7 of the task type).
    */
   autoAccepts?: (companyId: string, q: AcceptanceQuestion) => boolean
+  /** The fields a 業務の関数's answer was put into, by the record's version, with the function's label (routes/record-ai-computed.ts). */
+  computedFields?: (companyId: string, recordId: string) => Array<{ version: number | null; field: string; label: string }>
   /**
    * Does the company want the AI's homework of a meeting as proposals (案, `PROPOSALS`;
    * TaskSettings.meetingTasks `propose`)? Without it the AI's creates start as before.

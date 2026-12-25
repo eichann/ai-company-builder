@@ -743,8 +743,14 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const taskAcceptance = createTaskAcceptance({ ...shared, settingsOf: companyId => taskSettings.settingsOf(companyId) })
   // Which app builds members run (built here: the record engine's 全社 gate asks it; records.md "全社 is a choice").
   const clientActivity = createClientActivityService({ ...repos, ...shared })
+  // 業務の関数's confirmed answers: kept by the door's writes, named by a record's 経緯.
+  const computeConfirmations = sqliteComputeConfirmations(conn)
   const recordEngine = createRecordEngine({
     ...shared,
+    computedFields: (companyId, recordId) => computeConfirmations.fieldsOf(companyId, recordId).flatMap(r => {
+      const label = pluginShelf.find(companyId, r.pluginId, r.pluginVersion)?.pkg.manifest.compute?.[r.name]?.label ?? '計算'
+      return Object.keys(r.fields).map(field => ({ version: r.targetVersion, field, label }))
+    }),
     concerned,
     files: gitRecordFileWriter(),
     // The OK of 「見てもらう」 against the versions handed over (record-engine/reviewed-files.ts): git for company files, the
@@ -1288,7 +1294,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       approvalsOn: (m, pluginId, operations, recordId) => approvals.onRecord(m, pluginId, operations, recordId),
       // 業務の関数: the sandbox its function files run in, and where confirmed answers are kept.
       compute: quickJsSandbox,
-      confirmations: sqliteComputeConfirmations(conn),
+      confirmations: computeConfirmations,
       now: () => shared.clock.now(),
       // A plugin's person steps as runs its screen starts (lane C's steps, built below; called only after construction).
       steps: {
@@ -1692,6 +1698,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     absences,
     aiRuns,
     recordEngine,
+    // A 業務の関数's answer on its way into a record the member's AI writes (routes/record-ai-computed.ts): the door's entrance for it.
+    computedInto: inboxLane.operationsDoor.aiRecords,
     // Which company Skill a consultation used (records.md "Which Skill").
     skillUses: createSkillUseService(shared),
     // 気づき, the watch (notifications.md "気づき"): read only toward records; the member's own switch.
