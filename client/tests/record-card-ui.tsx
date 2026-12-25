@@ -158,11 +158,25 @@ const cardAnswer = () => ({ success: true as const, card: { ...(kind === 'slack'
     ...(params.get('retired') === 'retired' || params.get('retired') === 'withdrawn' ? { featureOff: true as const, retired: params.get('retired') as 'retired' | 'withdrawn' } : {}) } })
 // `?unreached=1`: the first read does not reach the server (the call throws), the next one does.
 let unreached = params.get('unreached') === '1'
+// `&sites=confirm|kept|unsure|login`: its site can be asked (［状況を見る］), and what a look comes to.
+const SITES = params.get('sites')
+let siteSeen: string | null = null
+const seenShown = { value: 'approved', valueLabel: '承認済み', number: 'R-2041', site: 'request.example', at: '2026-12-25T02:40:00Z', how: { where: 'page' as const, headings: { state: '状態', number: '申請番号' }, address: '/items/#' }, means: 'waiting' as const, turn: { is: 'read' as const, now: [{ number: null, step: '2次承認', people: ['森下 葵'] }] } }
+const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 installElectronAPI({
   getRecordCard: async () => {
     if (unreached) { unreached = false; throw new Error('not reached') }
-    return cardAnswer()
+    const answer = await cardAnswer()
+    return SITES && answer.success ? { ...answer, card: { ...answer.card, sites: [{ field: 'site_state', label: '申請の状態', value: siteSeen, seenAt: siteSeen && '2026-12-25T02:40:00Z' }] } } : answer
   },
+  lookOnSite: async (_c, id, field) => {
+    say(`look ${id} ${field}`)
+    if (SITES === 'unsure') return { kind: 'unsure', why: 'several', line: null }
+    if (SITES === 'login') return { kind: 'not-looked', why: 'need-login', site: 'request.example' }
+    return { kind: 'to-confirm', id: 'held-1', line: '', pictures: [PIXEL, PIXEL], ...seenShown }
+  },
+  keepSeenOnSite: async (_c, id) => { say(`keep ${id}`); siteSeen = '承認済み'; return { kind: 'kept', ...seenShown } },
+  openBrowserSite: async (_c, host) => { say(`open ${host}`); return { ok: true } },
   getPrivateFolderCreateContext: async () => ({ success: true, context: { role: 'member', managedDepartmentIds: ['d-sales'], department: { id: 'd-sales', name: '営業部', folder: '営業部' }, managerIds: [], members: [
     { userId: 'u-sato', name: '佐藤', email: null, role: 'member' }, { userId: 'u-kato', name: '加藤', email: null, role: 'member' }, { userId: 'u-admin', name: '管理', email: null, role: 'admin' },
   ] } }),

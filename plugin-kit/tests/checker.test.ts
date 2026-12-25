@@ -444,7 +444,7 @@ fields:
   seen: { label: 申請の状態, kind: choice, source: server, on_create: refuse, options: [done], seen_on_site: { key: no, page: url, at: looked_at, action: looked, words: { done: [承認済み] }, state_heading: [状態]${keyHeading} } }
 states: [open]
 actions:
-  looked: { label: 見た, who: [ai], args: { seen: choice, looked_at: datetime } }
+  looked: { label: 見た, who: [anyone, ai], args: { seen: choice, looked_at: datetime } }
 ---
 `)
     assert.ok(r.ok, JSON.stringify(r))

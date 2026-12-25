@@ -8,9 +8,11 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { addressForm, createSeenOnSite, SEEN_LIMITS, type PageLook, type PageLooked } from '../electron/features/browser/seen'
-import { createConfirmedPlaces, KEPT_AFTER_PRESS } from '../electron/features/browser/seen-confirmed'
+import { createConfirmedPlaces, KEPT_PER_PRESS } from '../electron/features/browser/seen-confirmed'
 import { actionToolSpecs } from '../electron/records/tools'
-import { pointPage } from '../shared/browser-point'
+import { JSDOM } from 'jsdom'
+import { BROWSER_POINT_SCRIPT, pointPage, readBrowserPageWords } from '../shared/browser-point'
+import { siteStateRows } from '../shared/seen-on-site'
 import { fieldText, historyLines } from '../shared/record-views'
 import type { LedgerEntry } from '../../shared/core/record-ledger'
 import { parseTypeFile, type TypeDefinition } from '../../shared/core/record-types'
@@ -24,7 +26,7 @@ const CASES = {
 type Name = keyof typeof CASES
 const NAMES = Object.keys(CASES) as Name[]
 
-function typeOf(name: Name, numbered = true): TypeDefinition {
+function typeOf(name: Name, numbered = true, lists: readonly string[] = []): TypeDefinition {
   const c = CASES[name]
   const r = parseTypeFile(name, `---
 label: 見本
@@ -42,16 +44,24 @@ fields:
     on_create: refuse
     options: ${c.options}
     option_labels: ${c.names}
-    seen_on_site: { key: no, page: url, at: looked_at, action: looked, words: ${c.words}, state_heading: [${c.state}, 今の様子]${numbered ? ', key_heading: [番号]' : ''} }
+    seen_on_site: { key: no, page: url, at: looked_at, action: looked, words: ${c.words}, state_heading: [${c.state}, 今の様子]${numbered ? ', key_heading: [番号]' : ''}${lists.length > 0 ? `, lists: [${lists.map(l => `"${l}"`).join(', ')}]` : ''} }
 states: [open, closed]
 actions:
-  looked: { label: サイトを見た, who: [ai], from: [open], args: { ${c.field}: choice, looked_at: datetime } }
+  looked: { label: サイトを見た, who: [anyone, ai], from: [open], args: { ${c.field}: choice, looked_at: datetime } }
   renumber: { label: 番号を直す, who: [anyone, ai], args: { no: text, url: text } }
 ---
 `)
   assert.ok(r.ok, JSON.stringify(r))
   return r.definition
 }
+
+/** A page as its own reader gives it (jsdom draws nothing: each cell stands in its row all the same). */
+function drawn(html: string) {
+  const { window } = new JSDOM(`<!doctype html><body>${html}`, { runScripts: 'outside-only' })
+  window.Range.prototype.getBoundingClientRect = () => ({ top: 0, bottom: 0, height: 0 }) as DOMRect
+  return pointPage(readBrowserPageWords(window.eval(BROWSER_POINT_SCRIPT))!)
+}
+const tableOf = (...rows: string[]) => `<table>${rows.map(r => `<tr>${r.split(' | ').map(c => (c.startsWith('!') ? `<th>${c.slice(1)}</th>` : `<td>${c}</td>`)).join('')}</tr>`).join('')}</table>`
 
 /** One person's PC and the company's records on the server: worlds that share it are records of one business. */
 function office() {
@@ -65,15 +75,15 @@ function office() {
 }
 
 /** The record as the server keeps it (its version, its history), and a site that shows `page`. */
-function world(name: Name, places = office(), numbered = true) {
+function world(name: Name, places = office(), numbered = true, lists: readonly string[] = []) {
   const id = `r${places.histories.size + 1}`
-  const c = CASES[name], def = typeOf(name, numbered)
+  const c = CASES[name], def = typeOf(name, numbered, lists)
   const w = {
     def, c, clock: Date.parse('2026-12-25T02:40:00Z'), current: true, looks: [] as PageLook[], calls: [] as string[], open: 0,
     record: { id, type: name, state: 'open', version: 3, fields: { no: c.key, url: `https://${SITE}/items/${c.key}?tab=1` } as Record<string, unknown> },
     entries: [] as LedgerEntry[],
-    page: `番号 | ${c.key}\n${c.state} | ${c.shown}`, points: 2,
-    duringLook: () => {}, afterRecord: () => {}, afterWrite: () => {}, onOpen: null as ((scope: string) => void) | null, picture: 'data:image/png;base64,AA' as string | null, lookAnswer: null as PageLooked | null, failWrite: null as string | null,
+    page: `番号 | ${c.key}\n${c.state} | ${c.shown}`, points: 2, pages: {} as Record<string, string | PageLooked>,
+    duringLook: () => {}, afterRecord: () => {}, afterWrite: () => {}, onOpen: null as ((scope: string) => void) | null, pictures: ['data:image/png;base64,AA'] as string[] | null, lookAnswer: null as PageLooked | null, failWrite: null as string | null,
   }
   places.histories.set(id, w.entries)
   const entry = (action: string, changes: LedgerEntry['changes'], more: Partial<LedgerEntry> = {}) => {
@@ -113,8 +123,10 @@ function world(name: Name, places = office(), numbered = true) {
       w.looks.push(ask)
       w.duringLook()
       if (w.lookAnswer) return w.lookAnswer
-      const page = pointPage({ lines: w.page.split('\n').map(l => ({ row: l.startsWith('#'), places: l.replace(/^#/, '').split(' | ') })), truncated: false })
-      return { kind: 'read', value: ask.read(JSON.stringify({ answers: [{ item: 1, line: w.points, words: page.lines[w.points - 1].text }] }), page)!, picture: w.picture }
+      const shown = w.pages[ask.path] ?? w.page
+      if (typeof shown !== 'string') return shown
+      const page = shown.startsWith('<') ? drawn(shown) : pointPage({ lines: shown.split('\n').map(l => ({ row: l.startsWith('#'), places: l.replace(/^#/, '').split(' | ') })), truncated: false })
+      return { kind: 'read', ...ask.read(JSON.stringify({ answers: [{ item: 1, line: w.points, words: page.lines[w.points - 1].text }] }), page)!, pictures: w.pictures }
     },
   })
   const look = (person = true, signal?: AbortSignal) => seen.look({ companyId: 'co', recordId: id, field: c.field, person, ...(signal ? { signal } : {}) })
@@ -128,7 +140,7 @@ for (const name of NAMES) {
     const { w, seen, look } = world(name)
     const first = await look()
     assert.ok(first.kind === 'to-confirm')
-    assert.deepEqual([first.number, first.value, first.valueLabel, first.site, first.picture], [w.c.key, w.c.value, w.c.shown, SITE, 'data:image/png;base64,AA'])
+    assert.deepEqual([first.number, first.value, first.valueLabel, first.site, first.pictures], [w.c.key, w.c.value, w.c.shown, SITE, ['data:image/png;base64,AA']])
     assert.equal(state(w), undefined, 'nothing is kept before the press')
     assert.deepEqual([w.looks[0].host, w.looks[0].path, w.looks[0].target], [SITE, `/items/${w.c.key}?tab=1`, w.c.key], 'the page and the number are the record\'s own')
     assert.equal((await seen.keep('co', first.id)).kind, 'kept')
@@ -153,7 +165,7 @@ for (const name of NAMES) {
       for (const person of [true, false]) assert.equal((await look(person)).kind, 'unsure', page)
     }
     w.lookAnswer = { kind: 'not-read', why: 'need-login' }
-    assert.deepEqual(await look(), { kind: 'not-looked', why: 'need-login' })
+    assert.deepEqual(await look(), { kind: 'not-looked', why: 'need-login', site: SITE })
     assert.equal(w.record.version, before)
   })
 }
@@ -208,6 +220,13 @@ test('a page made another way, another heading, another form of address, another
   const list = next('request', first.places, 'R-2042', url, '#番号 | 状態\n#R-2042 | 承認済み')
   await list.confirmed()
   assert.equal((await list.look(false)).kind, 'kept')
+  // The thing's own page: another table of headings around the state is another form; a row after the state is not.
+  const form = next('request', first.places, 'R-2042', url, '#番号 | R-2042\n#状態 | 承認済み')
+  await form.confirmed()
+  assert.equal((await next('request', first.places, 'R-2044', url.replace('2042', '2044'), '#番号 | R-2044\n#状態 | 承認済み\n#承認日 | 2026/12/24').look(false)).kind, 'kept')
+  const another = next('request', first.places, 'R-2042', url, '#番号 | R-2042\n#契約先 | 見本商事\n#状態 | 承認済み')
+  another.w.points = 3
+  assert.equal((await another.look()).kind, 'to-confirm', 'another form')
   await asks('a column more', { page: '#番号 | 件名 | 状態\n#R-2042 | 机 | 承認済み' })
 })
 
@@ -227,7 +246,7 @@ test('how it was read comes with what was kept: where, the headings and the addr
     w.record.fields.url = `https://${SITE}/items/${w.c.key}/8841?of=${w.c.key}&by=${encodeURIComponent('山田')}&tab=now`
     const kept = await confirmed()
     assert.ok(kept.kind === 'kept')
-    assert.deepEqual(kept.how, { where: 'page', headings: { state: w.c.state, number: '番号', turn: null }, address: '/items/#/#?by=#&of=#&tab=now' })
+    assert.deepEqual(kept.how, { where: 'page', headings: { state: w.c.state, number: '番号' }, address: '/items/#/#?by=#&of=#&tab=now' })
     const text = JSON.stringify(kept.how)
     for (const gone of [w.c.key, '8841', '山田', w.c.shown, w.c.value]) assert.ok(!text.includes(gone), gone)
     w.page = `#番号 | ${w.c.state}\n#${w.c.key} | ${w.c.shown}`
@@ -243,6 +262,12 @@ test('an address is alike when only the thing\'s own number and other numbers in
   const form = (p: string, key = 'R-1') => addressForm(p, key)
   assert.equal(form('/a/R-1/8841?tab=now&id=7'), form('/a/R-9/12?id=99&tab=now', 'R-9'))
   assert.equal(form('/a/ABC/x-ABC?ABC=1', 'ABC'), '/a/#/#?#=#')
+  // To compare places, a number that says which form it is stays; the thing's own does not.
+  const apart = (p: string, key = 'R-1') => addressForm(p, key, true)
+  assert.equal(apart('/app/12/items/8841'), apart('/app/12/items/9'))
+  assert.notEqual(apart('/app/12/items/8841'), apart('/app/13/items/8841'))
+  assert.equal(apart('/view?app=12&id=8841'), apart('/view?app=12&id=77'))
+  assert.notEqual(apart('/app/12/R-1'), apart('/app/13/R-1'))
   assert.notEqual(form('/a/R-1'), form('/b/R-1'))
   assert.notEqual(form('/a/R-1'), form('/a/R-1/history'))
   assert.notEqual(form('/a/R-1?view=now'), form('/a/R-1?view=old'))
@@ -282,6 +307,16 @@ test('taken back on one record, the place is asked again on every other, whether
   third.entry('renumber', [{ field: 'title', before: 'a', after: 'b' }])
   third.entry('undo', [], { reversesVersion: pressed })
   await asked(record(first.places, 'R-2045'), 'the press was taken back')
+})
+
+test('many looked at together: any one of them taken back asks again for the next, however long ago it was kept', async () => {
+  const first = world('request')
+  await first.confirmed()
+  const many = Array.from({ length: 2 * SEEN_LIMITS.together + 1 }, (_, i) => next('request', first.places, `R-3${100 + i}`, `https://${SITE}/items/R-3${100 + i}?tab=1`))
+  for (const one of many) assert.equal((await one.look(false)).kind, 'kept')
+  many[4].entry('undo', [], { reversesVersion: many[4].w.record.version })
+  const after = await next('request', first.places, 'R-2042', `https://${SITE}/items/R-2042?tab=1`).look(false)
+  assert.ok(after.kind === 'unsure' && after.why === 'not-confirmed')
 })
 
 test('a record kept from the place that can be read no more confirms nothing', async () => {
@@ -326,10 +361,15 @@ test('the confirmed places are each account\'s own on this PC, hold no word of a
   assert.deepEqual([open().kept('co', '状態 R-2041'), open().kept('co2', '状態 R-2041'), open().kept('co', '別')], [[at(1)], null, null])
   const file = path.join(dir, 'places', 'u-a.json')
   assert.match(fs.readFileSync(file, 'utf8'), /^\[\{"place":"[0-9a-f]{64}","by":"id-u-a","at":"2026-12-25T02:40:00.000Z","kept":\[\{"recordId":"r1","version":1\}\]\}\]$/, 'who confirmed it, when, and what was kept')
-  // The press stays however many come after it; one record looked at again and again counts once.
-  for (let n = 2; n <= KEPT_AFTER_PRESS + 3; n++) for (const version of [n, n + 100]) open().add('co', '状態 R-2041', { recordId: `r${n}`, version }, false)
-  const kept = open().kept('co', '状態 R-2041')!
-  assert.deepEqual([kept.length, kept[0], kept[1].recordId, kept.at(-1)], [KEPT_AFTER_PRESS + 1, at(1), 'r4', { recordId: `r${KEPT_AFTER_PRESS + 3}`, version: KEPT_AFTER_PRESS + 103 }])
+  // Every one kept since the press stays (also a record's earlier look), so taking any back counts; full, a person looks once more.
+  for (let n = 2; n < KEPT_PER_PRESS; n++) {
+    open().add('co', '状態 R-2041', { recordId: `r${n % 7}`, version: n }, false)
+    if (n < KEPT_PER_PRESS - 1) assert.deepEqual(open().kept('co', '状態 R-2041')?.map(k => k.version), Array.from({ length: n }, (_, i) => i + 1))
+  }
+  open().add('co', '状態 R-2041', at(KEPT_PER_PRESS), false)
+  assert.equal(open().kept('co', '状態 R-2041'), null)
+  open().add('co', '状態 R-2041', at(1), true)
+  assert.deepEqual(open().kept('co', '状態 R-2041'), [at(1)])
   owner = 'u-b'
   assert.equal(open().kept('co', '状態 R-2041'), null)
   owner = null
@@ -386,6 +426,8 @@ test('no answer to the write is said as not known; a refusal as not kept', async
 test('nothing is looked at without the record\'s own number and an ordinary https address, or where the type does not look', async () => {
   for (const [fields, why] of [
     [{ no: '' }, 'no-page'], [{ url: null }, 'no-page'], [{ url: `http://${SITE}/a` }, 'no-page'], [{ url: `https://u:p@${SITE}/a` }, 'no-page'], [{ url: `https://${SITE}:8443/a` }, 'no-page'],
+    // The page behind the `#` cannot be opened by the address alone: another one would be looked at.
+    [{ url: `https://${SITE}/#/items/12` }, 'no-page'], [{ url: `https://${SITE}/#!/items/12` }, 'no-page'],
   ] as const) {
     const { w, look } = world('request')
     Object.assign(w.record.fields, fields)
@@ -423,12 +465,12 @@ test('a number changed while the record is read: nothing is written over it', as
 
 test('the first time is never confirmed without the picture of the place; later looks need none', async () => {
   const { w, look, confirmed } = world('request')
-  w.picture = null
+  w.pictures = null
   const r = await look()
   assert.ok(r.kind === 'unsure' && r.why === 'no-picture')
-  w.picture = 'data:image/png;base64,AA'
+  w.pictures = ['data:image/png;base64,AA']
   await confirmed()
-  w.picture = null
+  w.pictures = null
   assert.equal((await look()).kind, 'kept')
 })
 
@@ -466,4 +508,195 @@ test('stopped while the credential for the write comes, or taken back while it w
   cancel.abort()
   assert.deepEqual(await b.seen.keep('co', first.id), { kind: 'not-kept', why: 'gone' })
   assert.equal(state(b.w), undefined)
+})
+
+// ── Whose turn it is, with the state ──────────────────────────────────────────────────────────────
+
+/** A thing that waits, on a page that says for whom; the second business writes it in its own words. */
+const WAITS = {
+  request: { word: '承認待ち', value: 'waiting', who: '今の承認者', people: '森口', other: '佐倉' },
+  parcel: { word: 'In transit', value: 'moving', who: '配達員', people: '木村', other: '青山' },
+} as const
+function waits(name: Name, places = office(), no: string = CASES[name].key, url = `https://${SITE}/items/${no}?tab=1`) {
+  const it = next(name, places, no, url)
+  const { word, value, who, people } = WAITS[name]
+  Object.assign(it.w.def.fields[it.w.c.field].seenOnSite!, { means: { [value]: 'waiting', [it.w.c.value]: 'done' }, turn: { who: [who] } })
+  const page = (person: string | null, state: string = word, heading: string = who) => { it.w.page = tableOf(`!番号 | ${no}`, `!${it.w.c.state} | ${state}`, ...(person === null ? [] : [`!${heading} | ${person}`])) }
+  page(people)
+  return { ...it, page }
+}
+const reads = (name: string) => ({ is: 'read', now: [{ number: null, step: null, people: [name] }] })
+
+for (const name of NAMES) {
+  test(`${name}: one press confirms the state and whose turn it is; the next one's turn is read with nobody there, and its end is still kept`, async () => {
+    const first = waits(name)
+    const { people, other } = WAITS[name]
+    const shown = await first.look()
+    assert.ok(shown.kind === 'to-confirm')
+    assert.deepEqual([shown.means, shown.turn], ['waiting', reads(people)], 'the person sees both before pressing')
+    const kept = await first.seen.keep('co', shown.id)
+    assert.ok(kept.kind === 'kept')
+    assert.deepEqual(kept.turn, reads(people))
+    assert.ok(!JSON.stringify([first.w.record.fields, first.w.entries, first.w.calls]).includes(people), 'nobody\'s name is in the record')
+
+    first.page(other)
+    const later = await first.look(false)
+    assert.ok(later.kind === 'kept')
+    assert.deepEqual(later.turn, reads(other), 'the one it waits for now, never the one before')
+
+    const { shown: done } = CASES[name]
+    first.page(null, done)
+    const end = await first.look(false)
+    assert.ok(end.kind === 'kept', 'nobody\'s turn any more: the state goes in all the same')
+    assert.deepEqual([end.value, end.means, end.turn], [CASES[name].value, 'done', null])
+  })
+}
+
+test('with nobody there, a turn whose place nobody confirmed is not told, and the state still is', async () => {
+  const first = waits('request')
+  first.page(null)
+  const none = await first.look()
+  assert.ok(none.kind === 'to-confirm')
+  assert.deepEqual(none.turn, { is: 'unread', why: 'not-read' })
+  await first.seen.keep('co', none.id)
+  first.page('森口')
+  const alone = await first.look(false)
+  assert.ok(alone.kind === 'kept')
+  assert.deepEqual([alone.means, alone.turn], ['waiting', { is: 'unread', why: 'not-confirmed' }])
+  // A person is there: shown to them, and good from then on.
+  const asked = await first.look()
+  assert.ok(asked.kind === 'to-confirm')
+  assert.deepEqual(asked.turn, reads('森口'))
+  await first.seen.keep('co', asked.id)
+  const again = await first.look(false)
+  assert.ok(again.kind === 'kept')
+  assert.deepEqual(again.turn, reads('森口'))
+})
+
+test('taking a look back takes the word of its press for the turn, too', async () => {
+  const first = waits('request')
+  await first.confirmed()
+  const other = waits('request', first.places, 'R-2042')
+  const kept = await other.look(false)
+  assert.ok(kept.kind === 'kept' && kept.turn?.is === 'read')
+  other.entry('undo', [], { reversesVersion: other.w.record.version })
+  const third = await waits('request', first.places, 'R-2043').look(false)
+  assert.ok(third.kind === 'unsure' && third.why === 'not-confirmed')
+})
+
+test('the same page of another form of the site is another place', async () => {
+  const at = (app: number, id: number) => `https://${SITE}/app/${app}/items/${id}`
+  const first = world('request')
+  first.w.record.fields.url = at(12, 1)
+  await first.confirmed()
+  assert.equal((await next('request', first.places, 'R-2042', at(12, 2)).look(false)).kind, 'kept')
+  const other = await next('request', first.places, 'R-2043', at(13, 3)).look(false)
+  assert.ok(other.kind === 'unsure' && other.why === 'not-confirmed')
+})
+
+const ABSENT: PageLooked = { kind: 'not-read', why: 'not-found', here: 'absent' }
+const UNREAD: PageLooked = { kind: 'not-read', why: 'cannot-see', here: 'unread' }
+for (const name of NAMES) {
+  const c = CASES[name]
+  const [open, over] = [`https://${SITE}/list/open`, `https://${SITE}/list/over?sort=new`]
+  const row = (key: string) => `#番号 | 件名 | ${c.state}\n#${key} | 見本 | ${c.shown}`
+
+  test(`${name}: looked for in the type's lists in their order, then on its own page, and no further than where it is read`, async () => {
+    const { w, look, places } = world(name, office(), true, [open, over])
+    w.pages = { '/list/open': row(c.key), '/list/over?sort=new': row(c.key) }
+    const first = await look()
+    assert.ok(first.kind === 'to-confirm' && first.value === c.value)
+    assert.deepEqual(w.looks.map(l => l.path), ['/list/open'])
+    w.looks.length = 0
+    w.pages['/list/open'] = ABSENT
+    w.pages['/list/over?sort=new'] = ABSENT
+    assert.equal((await look()).kind, 'to-confirm', 'its own page comes last')
+    assert.deepEqual(w.looks.map(l => l.path), ['/list/open', '/list/over?sort=new', `/items/${c.key}?tab=1`])
+
+    // A record that has no page of its own is looked for in the lists alone.
+    const bare = world(name, places, true, [open, over])
+    bare.w.record.fields.url = null
+    bare.w.pages = { '/list/open': UNREAD, '/list/over?sort=new': row(c.key) }
+    assert.equal((await bare.look()).kind, 'to-confirm', 'one list that could not be read does not hide another')
+  })
+
+  test(`${name}: on none of the lists is never an end of it, and what is told is the page that could not be read`, async () => {
+    const { w, look } = world(name, office(), true, [open, over])
+    w.record.fields.url = null
+    w.pages = { '/list/open': ABSENT, '/list/over?sort=new': ABSENT }
+    assert.deepEqual(await look(), { kind: 'not-looked', why: 'not-found', site: SITE })
+    for (const pages of [{ '/list/open': ABSENT, '/list/over?sort=new': UNREAD }, { '/list/open': UNREAD, '/list/over?sort=new': ABSENT }]) {
+      w.pages = pages
+      assert.deepEqual(await look(), { kind: 'not-looked', why: 'cannot-see', site: SITE })
+    }
+    w.pages = { '/list/open': row(c.key).replace(c.shown, c.other), '/list/over?sort=new': ABSENT }
+    const unsure = await look()
+    assert.equal(unsure.kind, 'unsure')
+    assert.equal(state(w), undefined)
+    // What stops every page alike (signed out, the site's window is open) is told at once.
+    w.looks.length = 0
+    w.pages = { '/list/open': { kind: 'not-read', why: 'need-login' }, '/list/over?sort=new': row(c.key) }
+    assert.deepEqual([await look(), w.looks.length], [{ kind: 'not-looked', why: 'need-login', site: SITE }, 1])
+  })
+
+  test(`${name}: one press serves the type's lists made alike, and no list made another way`, async () => {
+    const { w, look, confirmed } = world(name, office(), true, [open, over])
+    w.pages = { '/list/open': row(c.key), '/list/over?sort=new': row(c.key) }
+    assert.equal((await confirmed()).kind, 'kept')
+    w.pages['/list/open'] = ABSENT
+    assert.equal((await look(false)).kind, 'kept')
+    w.pages['/list/over?sort=new'] = row(c.key).replace('件名', '名前')
+    assert.equal((await look(false)).kind, 'unsure')
+    w.pages['/list/over?sort=new'] = ABSENT
+    w.page = row(c.key)
+    assert.equal((await look(false)).kind, 'unsure', 'its own page is another place')
+  })
+}
+
+test('a record whose page is of another site than its type\'s lists is not looked at anywhere', async () => {
+  const { w, look } = world('request', office(), true, [`https://${SITE}/list`])
+  for (const url of ['https://other.example.jp/items/1', `http://${SITE}/items/1`]) {
+    w.record.fields.url = url
+    assert.deepEqual([await look(), w.looks.length], [{ kind: 'not-looked', why: 'no-page' }, 0], url)
+  }
+})
+
+test('the card offers a look only where one can be made now, and says when it was last seen', () => {
+  const def = typeOf('request')
+  const at = (fields: Record<string, unknown>, state: string | null = 'open', d = def) => siteStateRows({ fields, state } as never, d)
+  const whole = { no: 'R-1', url: `https://${SITE}/1` }
+  assert.deepEqual(at(whole), [{ field: 'site_state', label: '申請の状態', value: null, seenAt: null }])
+  assert.deepEqual(at({ ...whole, site_state: 'approved', looked_at: '2026-12-25T02:40:00Z' })[0], { field: 'site_state', label: '申請の状態', value: '承認済み', seenAt: '2026-12-25T02:40:00Z' })
+  for (const [fields, state] of [[{ url: whole.url }, 'open'], [{ no: 'R-1' }, 'open'], [whole, 'closed'], [whole, null]] as const) assert.deepEqual(at(fields, state), [], JSON.stringify([fields, state]))
+  assert.equal(at({ no: 'R-1' }, 'open', typeOf('request', true, [`https://${SITE}/list`])).length, 1, 'a type\'s list needs no page of the record')
+})
+
+test('looked for by its number\'s field: the one state that says it waits, and none where two could answer', async () => {
+  const { w, seen } = waits('request')
+  const by = (waitsBy: string) => seen.look({ companyId: 'co', recordId: 'r1', waitsBy, person: true })
+  assert.equal((await by('no')).kind, 'to-confirm')
+  assert.deepEqual(await by('url'), { kind: 'not-looked', why: 'no-record' })
+  w.def.fields.twin = { ...w.def.fields.site_state }
+  assert.deepEqual(await by('no'), { kind: 'not-looked', why: 'no-record' })
+})
+
+test('a list that says the step alone: its name is told and that nobody is named; over, the step\'s cell is empty and the state is kept', async () => {
+  for (const name of NAMES) {
+    const c = CASES[name], { word, value } = WAITS[name]
+    const { w, look, confirmed } = world(name, office(), true, [`https://${SITE}/list`])
+    Object.assign(w.def.fields[c.field].seenOnSite!, { means: { [value]: 'waiting', [c.value]: 'done' }, turn: { step: ['進み'] } })
+    const list = (state: string, step: string) => { w.pages['/list'] = tableOf(`!番号 | !件名 | !${c.state} | !進み`, `${c.key} | 見本 | ${state} | ${step}`, `Z-9 | 別 | ${word} | 社長確認`) }
+    list(word, '課長確認')
+    const kept = await confirmed()
+    assert.ok(kept.kind === 'kept')
+    assert.deepEqual(kept.turn, { is: 'read', now: [{ number: null, step: '課長確認', people: null }] })
+    list(word, '部長確認')
+    const next = await look(false)
+    assert.ok(next.kind === 'kept' && next.turn?.is === 'read')
+    assert.equal(next.turn.now[0].step, '部長確認')
+    list(c.shown, '')
+    const over = await look(false)
+    assert.ok(over.kind === 'kept')
+    assert.deepEqual([over.means, over.turn], ['done', null])
+  }
 })

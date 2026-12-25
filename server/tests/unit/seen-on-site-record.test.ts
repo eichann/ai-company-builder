@@ -128,6 +128,21 @@ describe.each([['request', 'waiting', 'approved'], ['parcel', 'moving', 'arrived
     expect(known(id)).toEqual([null, null])
   })
 
+  it('does not stand in the way of taking back a corrected number, and goes with it', async () => {
+    const id = made(type)
+    await looked(id, first, 1)
+    await act(id, 'correct', { no: 'N-2' })
+    const corrected = now(id).version
+    await looked(id, second, 2)
+    expect((await undo(id, corrected)).ok).toBe(true)
+    expect([now(id).fields.no, ...known(id)]).toEqual(['N-1', null, null])
+    // Another field changed since still does.
+    await act(id, 'correct', { no: 'N-3', memo: 'a' })
+    const both = now(id).version
+    await act(id, 'correct', { memo: 'b' })
+    expect(await undo(id, both)).toMatchObject({ ok: false, body: { code: 'CHANGED_SINCE' } })
+  })
+
   it('goes too when an outside system changes the number', async () => {
     const id = made(type)
     await looked(id, first, 1)

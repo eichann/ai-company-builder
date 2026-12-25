@@ -408,6 +408,14 @@ export interface TypeDefinition {
 }
 
 /**
+ * The person fields that make a record the member's for an AI-only action (`who: [ai]`): the one it
+ * waits for (`assignee`, `next_actor` — the same rule as 「AI の番」, services/records.ts `aiTurnOf`)
+ * or the one who asked for it (`requested_by`: a task the member's consultation made in 準備中 for a
+ * colleague). Audit B-M4: never another member's or another department's record.
+ */
+export const AI_ONLY_OWNER_FIELDS = ['assignee', 'next_actor', 'requested_by'] as const
+
+/**
  * The `who` of an action on a record holding `fields` (its `who_unless` applied): what the engine
  * checks and what a screen offers from. Pure.
  */
@@ -1200,7 +1208,15 @@ export function validateTypeDefinition(name: string, raw: YamlValue, opts: TypeP
     }
   }
   if (Object.keys(actions).length > 0 && states.length === 0) err('操作があるときは states を書いてください')
-  for (const [f, d] of Object.entries(fields)) if (d.seenOnSite) seenOnSiteProblems(f, d.seenOnSite, fields, actions).forEach(err)
+  for (const [f, d] of Object.entries(fields)) {
+    if (!d.seenOnSite) continue
+    seenOnSiteProblems(f, d.seenOnSite, fields, actions).forEach(err)
+    const who = Object.prototype.hasOwnProperty.call(actions, d.seenOnSite.action) ? actions[d.seenOnSite.action].who : []
+    // Otherwise every look would be refused, and what was seen never kept.
+    if (who.length > 0 && who.every(w => w === 'ai') && !AI_ONLY_OWNER_FIELDS.some(o => fields[o]?.kind === 'person')) {
+      err(`操作「${d.seenOnSite.action}」の who が ai だけだと、担当（${AI_ONLY_OWNER_FIELDS.join('・')} の欄の人）の記録にしか残せません。この型にはその欄がないので、見に行ける人も書いてください（who: [anyone, ai] など）`)
+    }
+  }
 
   const rules = opts.rules ? parseTypeRules(raw.rules, fields, isDateValue, err) : undefined
   const createWho = opts.rules ? parseCreateWho(raw.create_who, err) : undefined

@@ -105,6 +105,8 @@ import type { TomariReviewResult, TomariReviewTarget } from './tomari-review'
 import type { AiDoneState, DecideState, NeedsReplyAnswer } from './decide-inbox'
 // lane B ▲
 // lane C ▼
+import type { ReminderCardAct, ReminderChoice, ReminderOnRecord } from './reminder-views'
+import type { SeenOutcome } from './seen-on-site'
 import type { BrowserActionResult, BrowserSitesResult } from './browser-operation'
 import type { BrowserConfirmResult, BrowserPlanActAnswer, BrowserPlanGetResult, BrowserPlanListResult, BrowserPlanRunAnswer } from './browser-plans'
 import type { BrowserInspectionGetResult } from './browser-inspection'
@@ -858,6 +860,10 @@ export interface IpcInvokeChannels {
   'recordViews:forFile': { args: [companyId: string, companyPath: string]; result: RecordListResult }
   /** The やること / 案件 of the member's AI consultations (topic record ids); unreadable → null. */
   'recordViews:topics': { args: [companyId: string, recordIds: string[]]; result: ConsultationTopicsResult }
+  /** ［状況を見る］: the record's one page on its site looked at in a hidden window, read only (main window only). */
+  'seenOnSite:look': { args: [companyId: string, recordId: string, field: string]; result: SeenOutcome }
+  /** The member saw the place and pressed: kept once, as shown. */
+  'seenOnSite:keep': { args: [companyId: string, id: string]; result: SeenOutcome }
   'recordViews:lineage': { args: [companyId: string, recordId: string]; result: RecordLineage }
   /** 「記録の一覧」: one page of one kind (records-table.ts; the server answers only what the member reads). */
   'recordsTable:page': { args: [companyId: string, query: RecordsTableQuery]; result: RecordsTablePage }
@@ -1173,7 +1179,13 @@ export interface IpcInvokeChannels {
   'browserLines:cancelWrite': { args: [companyId: string, cardId: string]; result: BrowserWriteGetResult }
   /** ［書いてよい］／［書かない］ about a write outside the run's promise (agent-browser.md "The run's promise"; a window showing its consultation). */
   'browserLines:allowWrite': { args: [companyId: string, cardId: string, allow: boolean]; result: BrowserWriteGetResult }
-  'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean]; result: BrowserWriteGetResult }
+  'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean, choice?: ReminderChoice]; result: BrowserWriteGetResult }
+  /** 催促 beside the request on its card: changed, allowed, entrusted afterwards or stopped (a window showing its consultation). */
+  'browserLines:reminder': { args: [companyId: string, cardId: string, act: ReminderCardAct]; result: BrowserWriteGetResult }
+  /** 「任せた催促」 of a record: the member's own alone; [] also from a server that has none. */
+  'reminders:onRecord': { args: [companyId: string, recordId: string]; result: ReminderOnRecord[] }
+  /** ［催促を止める］／［続ける］ and a correction before it (main window only): null when done, else why not, in words. */
+  'reminders:act': { args: [companyId: string, recordId: string, act: ReminderCardAct]; result: string | null }
   /** The member's 「ブラウザ操作」 cards that wait for them now (受け箱, a business plugin's screen); the main window only. */
   'browserLines:waiting': { args: [companyId: string]; result: BrowserWaitingListResult }
   /** ［そのまま進める］／［やめる］ on a stopped card that asks to decide: its fixed answer, kept in main (agent-browser.md "The stopped card's answer"). */
@@ -1630,6 +1642,8 @@ export interface ElectronAPI {
   getRecordCard: Invoke<'recordViews:card'>
   getRecordsForFile: Invoke<'recordViews:forFile'>
   getConsultationTopics: Invoke<'recordViews:topics'>
+  lookOnSite: Invoke<'seenOnSite:look'>
+  keepSeenOnSite: Invoke<'seenOnSite:keep'>
   getRecordLineage: Invoke<'recordViews:lineage'>
   getRecordsTablePage: Invoke<'recordsTable:page'>
   readAfterMeeting: Invoke<'afterMeeting:read'>
@@ -1817,6 +1831,9 @@ export interface ElectronAPI {
   cancelBrowserWrite: Invoke<'browserLines:cancelWrite'>
   allowBrowserWrite: Invoke<'browserLines:allowWrite'>
   pressBrowserWrite: Invoke<'browserLines:pressWrite'>
+  actOnCardReminder: Invoke<'browserLines:reminder'>
+  getRecordReminders: Invoke<'reminders:onRecord'>
+  actOnRecordReminder: Invoke<'reminders:act'>
   listWaitingBrowserCards: Invoke<'browserLines:waiting'>
   onWaitingBrowserCardsChanged: Subscribe<'browserLines:waitingChanged'>
   decideBrowserStop: Invoke<'browserLines:decide'>

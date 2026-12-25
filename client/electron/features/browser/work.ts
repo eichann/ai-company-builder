@@ -46,6 +46,8 @@ import { DEFAULT_BROWSER_OPERATOR_TOOLSET, type BrowserOperatorToolset } from '.
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { CarriedValues } from './carried-values'
+import type { ReminderAskInput, ReminderDesk, RunReminder } from '../reminders/desk'
+import type { ReminderCard, ReminderCardAct, ReminderChoice } from '../../../shared/reminder-views'
 import { createSentPages, oneValuePerLabel, readPageValues, type SentPages } from './page-values'
 import type { PreparedAttach, RunAttachments } from './attach-files'
 import { attachOperatorLabel, carriesFileLabel, ownWordsWithhold, privateNamesIn, valueWithFilePath, withFileLabels, withFileNames } from '../../../shared/browser-attach'
@@ -127,6 +129,8 @@ export interface BrowserWorkDeps {
   attachments?(companyId: string, companyRoot: string | null): RunAttachments
   /** Where the values read under the consultation's headings, and the numbers a site answered, are held for its next write task; absent: none. */
   carried?: CarriedValues
+  /** 催促 that go with a request (features/reminders/desk.ts): offered beside its press. Absent: none. */
+  reminders?: Pick<ReminderDesk, 'prepare'>
 }
 
 export interface BrowserWorkInput {
@@ -173,6 +177,8 @@ export interface BrowserWorkInput {
    * nothing — the server judges that write as a permit would and keeps the result. Only with a Skill.
    */
   trial?: boolean
+  /** 催促 to offer with the request's press, as the AI read whom it goes through; absent / null: none. */
+  remind?: ReminderAskInput | null
   signal: AbortSignal
   /** Puts the card's reference (the frames run's id) into the reply. */
   onCard(runId: string): void
@@ -236,6 +242,8 @@ interface Entry {
   ask?: { does: string; address: string; items: string[] } | null
   /** The card's ［書いてよい］／［書かない］, waited for by the writer (set while `ask` is up). */
   answerAsk?: ((allow: boolean) => void) | null
+  /** 催促 offered with its request, or entrusted with it. */
+  reminder?: RunReminder | null
   /** A write the person sends from ACB waiting for their press (the person's card only), or null. */
   press?: { seq: number; does: string; address: string; verb: string; items: PressCardItem[] } | null
   /**
@@ -443,6 +451,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     return 'text' in named && named.text !== value ? BROWSER_WRITE_CARD_WORDS.ownValueRef(mine.find(m => m.value === named.text)?.label ?? '') : value
   }
 
+  const remindersOf = (e: Entry): { reminders?: ReminderCard } => { const card = e.reminder?.card(); return card ? { reminders: card } : {} }
+
   function viewOf(e: Entry): BrowserWriteView {
     // A write in doubt: ［済んでいた］［されていなかった］ from its time (the server decides at the press).
     const result = e.result && e.inDoubt
@@ -454,7 +464,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       result, ...(e.phase === 'ready' ? { cancellable: true } : {}), ...trailOf(e.trails), ...(e.next ? { next: e.next, ...(e.screen ? { screen: e.screen } : {}) } : {}),
       ...(e.ask ? { ask: { does: e.ask.does, address: e.ask.address, items: [...e.ask.items] } } : {}), ...(e.fixDraft ? { fixDraft: true as const } : {}),
       ...(e.press ? { press: { seq: e.press.seq, does: e.press.does, address: e.press.address, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })) } } : {}),
-      ...(e.mine.length > 0 ? { mine: e.mine.map(v => ({ ...v })) } : {}),
+      ...(e.mine.length > 0 ? { mine: e.mine.map(v => ({ ...v })) } : {}), ...remindersOf(e),
     }
   }
 
@@ -655,8 +665,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     if (!win || win.closed() || !reader) return refused(noWindowWords(W.noWindow, found))
     const windowKey = `${companyId}\0${host}`
     if (busyWindows.has(windowKey)) return refused(W.busy)
-    if (!stillCurrent()) return said(W.stoppedBy[input.signal.aborted ? 'stop-button' : 'context-changed'])
+    // Taken before the server is asked about them: two requests at once for one site would both go on.
     busyWindows.add(windowKey)
+    // Before anything opens: a plan that cannot be entrusted goes back to the AI, and one that cannot be asked about now leaves the row out.
+    const reminder = input.remind && !input.trial ? await deps.reminders?.prepare(companyId, input.remind).catch(() => null) ?? null : null
+    if (reminder && 'refused' in reminder) { busyWindows.delete(windowKey); return refused(reminder.refused) }
+    if (!stillCurrent()) { busyWindows.delete(windowKey); return said(W.stoppedBy[input.signal.aborted ? 'stop-button' : 'context-changed']) }
 
     const conversation = input.conversationId ? { conversationId: input.conversationId } : {}
     const cut = new AbortController()
@@ -924,7 +938,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : shown(input.task), affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) }), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks],
         addresses: workPlanAddresses(workFrames(run.frames), draft !== null ? run.afterRead ?? [] : []),
         planHash: run.planHash, approvalToken: run.approvalToken, card: null, readAt: null, message: null, result: null, decide: null,
-        inDoubt: null, doubtSettled: null, conversationId: input.conversationId, pressing: null, trails: plan ? [previewTrail, workTrail] : [workTrail], next: null, screen: null,
+        inDoubt: null, doubtSettled: null, conversationId: input.conversationId, pressing: null, trails: plan ? [previewTrail, workTrail] : [workTrail], next: null, screen: null, reminder,
       }
       const e = entry
       keep(e)
@@ -985,6 +999,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const askPress = async (q: PressAsk): Promise<{ kind: 'pressed'; seq: number } | { kind: 'denied' } | { kind: 'failed' }> => {
         const api = deps.api
         if (!api.framePressRegister || !api.framePress) return { kind: 'failed' }
+        // Whom the site itself says it goes through, before the press is registered: a card already up is not changed under the person.
+        if (e.reminder) await e.reminder.page((await (q.page ? q.page.words() : win.words?.())?.catch(() => null)) ?? null).catch(() => {})
         const reg = await api.framePressRegister(companyId, run.runId, { frame: q.frame, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         const r = reg.kind === 'ok' ? pressRegisteredOf(reg.value) : null
         if (!r) return { kind: 'failed' }
@@ -1225,6 +1241,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           : landed && worked.kind === 'end' && worked.end.kind === 'unknown' ? { kind: 'stopped', why: 'read-back' }
           : workEndAfterRefusals(worked.kind === 'end' ? worked.end
             : worked.answer.do === 'done' ? { kind: 'done', business, ...(notReached.length > 0 ? { notReached } : {}) } : { kind: 'stopped', why: worked.answer.do === 'stop' ? worked.answer.why : 'blocked' }, records.map(r => r.outcome)), records.length, writer.gaveUp() || writer.locked())
+      // Nothing of the request can have reached the site: its 催促 go with it.
+      if (reminder && !records.some(r => r.outcome === 'done' || r.outcome === 'unknown')) await reminder.notSent()
       const answer = worked.kind === 'answer' ? worked.answer : null
       const checks = answer?.do === 'done' ? answer.checks : []
       // The numbers the site answered for what the run made, of the approved Skill's shape only (gap 20, 12/23).
@@ -1267,9 +1285,14 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const carried = onward ? carriedWordsForAi(onward, seen.map(s => s.label).filter(l => !onward.some(c => c.label === l))) : ''
       const answered = (onward: boolean) => [wordsFor(onward), carried].filter(Boolean).join('\n')
       if (!input.signal.aborted && workMayAskAgain(end)) return { ...said(answered(false)), again: answered(true) }
+      const settled = !input.signal.aborted && workSettled(end, records.map(r => r.outcome))
+      // Nothing left for the person to do with it either: a look may close the window it opened (`leftOver`). A write whose
+      // number was not taken off the site stays on the screen: that page is all there is to say it was made.
+      const numbered = doneRecords.length === 0 || toCarry.some(c => c.read.value.kind === 'code')
+      if (settled && !trial && e.next === null && e.inDoubt === null && numbered) win.finished?.()
       return {
         ...said(answered(false)),
-        ...(!input.signal.aborted && workSettled(end, records.map(r => r.outcome)) ? { onward: answered(true) } : {}),
+        ...(settled ? { onward: answered(true) } : {}),
       }
     } finally {
       clearInterval(watchStop)
@@ -1673,17 +1696,34 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
      * consultation, the caller checked), naming the registration the card showed (`seq`: a card replaced meanwhile is never
      * pressed). One press wins: a second, from another window, waits for it. The AI's tools never reach this.
      */
-    async press(companyId: string, runId: string, seq: unknown, pressed: unknown): Promise<BrowserWriteGetResult | null> {
+    async press(companyId: string, runId: string, seq: unknown, pressed: unknown, choice?: ReminderChoice): Promise<BrowserWriteGetResult | null> {
       const e = mine(deps.userId(), companyId, runId)
       if (!e) return null
       if (e.pressing) { await e.pressing.catch(() => {}); return { ok: true, view: viewOf(e) } }
       if (typeof pressed !== 'boolean' || !e.press || !e.answerPress || e.press.seq !== seq) return { ok: false, message: CW.pressGone }
-      const answered = e.answerPress(pressed)
+      // Entrusted first, then sent: it lies still until the request has its number, and one that did not go takes it back.
+      const answered = (async (): Promise<{ why: string } | 'pressed' | 'denied' | 'failed' | 'gone'> => {
+        const why = pressed && choice !== undefined ? await e.reminder?.press(choice) ?? null : null
+        if (why !== null) return { why }
+        const came = e.answerPress && e.press?.seq === seq ? await e.answerPress(pressed) : 'gone' as const
+        if (came !== 'pressed') await e.reminder?.notSent()
+        return came
+      })()
       e.pressing = answered
       const a = await answered.finally(() => { e.pressing = null })
+      if (typeof a === 'object') return { ok: false, message: a.why }
       if (a === 'failed') return { ok: false, message: CW.pressFailed }
       if (a === 'gone') return { ok: false, message: CW.pressGone }
       return { ok: true, view: viewOf(e) }
+    },
+    /** A press on the card's 催促 (a window showing its consultation, the caller checked): the card as it then is, or why not. The AI's tools never reach this. */
+    async reminder(companyId: string, runId: string, act: ReminderCardAct): Promise<BrowserWriteGetResult | null> {
+      const e = mine(deps.userId(), companyId, runId)
+      if (!e) return null
+      const r = e.reminder
+      if (!r) return { ok: false, message: CW.askGone }
+      const why = await (act.do === 'revise' ? r.revise(act.hash, act.change) : act.do === 'permit' ? r.permit(act.needs) : act.do === 'entrust' ? r.entrust(act.hash) : r.stop(act.id))
+      return why === null ? { ok: true, view: viewOf(e) } : { ok: false, message: why }
     },
     /**
      * ［そのまま進める］／［やめる］ on a stopped card that asks the member to decide (agent-browser.md "The stopped card's answer"):

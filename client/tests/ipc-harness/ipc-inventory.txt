@@ -87,6 +87,7 @@ contract.invoke browserLines:confirmValue
 contract.invoke browserLines:confirmWrite
 contract.invoke browserLines:decide
 contract.invoke browserLines:pressWrite
+contract.invoke browserLines:reminder
 contract.invoke browserLines:runWrite
 contract.invoke browserLines:waiting
 contract.invoke browserLines:writeCard
@@ -342,7 +343,11 @@ contract.invoke relay:press
 contract.invoke relay:requeue
 contract.invoke relay:settle
 contract.invoke relay:withdraw
+contract.invoke reminders:act
+contract.invoke reminders:onRecord
 contract.invoke replyPage:save
+contract.invoke seenOnSite:keep
+contract.invoke seenOnSite:look
 contract.invoke shell:openExternal
 contract.invoke skillAsk:ask
 contract.invoke skillAsk:place
@@ -541,6 +546,8 @@ contract.type EditorBackupResult.success = success: boolean
 contract.type ElectronAPI = export interface ElectronAPI { }
 contract.type ElectronAPI.acceptAppLinkServer = acceptAppLinkServer: Invoke<'appLink:acceptServer'>
 contract.type ElectronAPI.acceptJob = acceptJob: Invoke<'jobs:accept'>
+contract.type ElectronAPI.actOnCardReminder = actOnCardReminder: Invoke<'browserLines:reminder'>
+contract.type ElectronAPI.actOnRecordReminder = actOnRecordReminder: Invoke<'reminders:act'>
 contract.type ElectronAPI.actOnTask = actOnTask: Invoke<'tasks:act'>
 contract.type ElectronAPI.actOnWork = actOnWork: Invoke<'works:act'>
 contract.type ElectronAPI.addAbsence = addAbsence: Invoke<'absences:add'>
@@ -701,6 +708,7 @@ contract.type ElectronAPI.getPrivateFolderCreateContext = getPrivateFolderCreate
 contract.type ElectronAPI.getPrivateFolderMembers = getPrivateFolderMembers: Invoke<'privateFolders:members'>
 contract.type ElectronAPI.getRecordCard = getRecordCard: Invoke<'recordViews:card'>
 contract.type ElectronAPI.getRecordLineage = getRecordLineage: Invoke<'recordViews:lineage'>
+contract.type ElectronAPI.getRecordReminders = getRecordReminders: Invoke<'reminders:onRecord'>
 contract.type ElectronAPI.getRecordSwitches = getRecordSwitches: Invoke<'recordSwitches:get'>
 contract.type ElectronAPI.getRecordThread = getRecordThread: Invoke<'threads:get'>
 contract.type ElectronAPI.getRecordsForFile = getRecordsForFile: Invoke<'recordViews:forFile'>
@@ -749,6 +757,7 @@ contract.type ElectronAPI.handTomariReview = handTomariReview: Invoke<'tomari:re
 contract.type ElectronAPI.hasApiKey = hasApiKey: Invoke<'config:hasApiKey'>
 contract.type ElectronAPI.inviteToRecord = inviteToRecord: Invoke<'minutes:invite'>
 contract.type ElectronAPI.isTomariShown = isTomariShown: Invoke<'tomari:shown'>
+contract.type ElectronAPI.keepSeenOnSite = keepSeenOnSite: Invoke<'seenOnSite:keep'>
 contract.type ElectronAPI.linkDriveFilesToTask = linkDriveFilesToTask: Invoke<'tasks:linkDriveFiles'>
 contract.type ElectronAPI.linkFileToTask = linkFileToTask: Invoke<'tasks:linkFile'>
 contract.type ElectronAPI.linkMinutesBundle = linkMinutesBundle: Invoke<'minutes:linkBundle'>
@@ -763,6 +772,7 @@ contract.type ElectronAPI.listPersonSteps = listPersonSteps: Invoke<'pluginSteps
 contract.type ElectronAPI.listPluginStepTurns = listPluginStepTurns: Invoke<'aiTurns:pluginTurns'>
 contract.type ElectronAPI.listSkills = listSkills: Invoke<'skills:list'>
 contract.type ElectronAPI.listWaitingBrowserCards = listWaitingBrowserCards: Invoke<'browserLines:waiting'>
+contract.type ElectronAPI.lookOnSite = lookOnSite: Invoke<'seenOnSite:look'>
 contract.type ElectronAPI.makeBundlePrivate = makeBundlePrivate: Invoke<'tasks:makeBundlePrivate'>
 contract.type ElectronAPI.makeBundlePrivatePlan = makeBundlePrivatePlan: Invoke<'tasks:makeBundlePrivatePlan'>
 contract.type ElectronAPI.makeCompanySkill = makeCompanySkill: Invoke<'browserShow:makeCompanySkill'>
@@ -1169,7 +1179,8 @@ contract.type IpcInvokeChannels.'browserLines:card' = 'browserLines:card': { arg
 contract.type IpcInvokeChannels.'browserLines:confirmValue' = 'browserLines:confirmValue': { args: [companyId: string, cardId: string, name: string]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:confirmWrite' = 'browserLines:confirmWrite': { args: [companyId: string, cardId: string, result: 'done' | 'not_done']; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:decide' = 'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned' | 'signedIn']; result: { ok: true } | { ok: false; message: string; waiting?: true } }
-contract.type IpcInvokeChannels.'browserLines:pressWrite' = 'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean]; result: BrowserWriteGetResult }
+contract.type IpcInvokeChannels.'browserLines:pressWrite' = 'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean, choice?: ReminderChoice]; result: BrowserWriteGetResult }
+contract.type IpcInvokeChannels.'browserLines:reminder' = 'browserLines:reminder': { args: [companyId: string, cardId: string, act: ReminderCardAct]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:runWrite' = 'browserLines:runWrite': { args: [companyId: string, cardId: string, contentHash: string]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:waiting' = 'browserLines:waiting': { args: [companyId: string]; result: BrowserWaitingListResult }
 contract.type IpcInvokeChannels.'browserLines:writeCard' = 'browserLines:writeCard': { args: [companyId: string, cardId: string]; result: BrowserWriteGetResult }
@@ -1425,7 +1436,11 @@ contract.type IpcInvokeChannels.'relay:press' = 'relay:press': { args: [relayId:
 contract.type IpcInvokeChannels.'relay:requeue' = 'relay:requeue': { args: [relayId: string, companyId: string, sessionId: string]; result: { ok: boolean } }
 contract.type IpcInvokeChannels.'relay:settle' = 'relay:settle': { args: [relayId: string, companyId: string, sessionId: string, outcome: 'delivered' | 'failed' | 'unsure']; result: { ok: boolean } }
 contract.type IpcInvokeChannels.'relay:withdraw' = 'relay:withdraw': { args: [relayId: string, companyId: string, sourceSessionId: string]; result: RelayCardAnswer }
+contract.type IpcInvokeChannels.'reminders:act' = 'reminders:act': { args: [companyId: string, recordId: string, act: ReminderCardAct]; result: string | null }
+contract.type IpcInvokeChannels.'reminders:onRecord' = 'reminders:onRecord': { args: [companyId: string, recordId: string]; result: ReminderOnRecord[] }
 contract.type IpcInvokeChannels.'replyPage:save' = 'replyPage:save': { args: [rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string]; result: ReplyPageSaveResult }
+contract.type IpcInvokeChannels.'seenOnSite:keep' = 'seenOnSite:keep': { args: [companyId: string, id: string]; result: SeenOutcome }
+contract.type IpcInvokeChannels.'seenOnSite:look' = 'seenOnSite:look': { args: [companyId: string, recordId: string, field: string]; result: SeenOutcome }
 contract.type IpcInvokeChannels.'shell:openExternal' = 'shell:openExternal': { args: [url: string]; result: SimpleResult }
 contract.type IpcInvokeChannels.'skillAsk:ask' = 'skillAsk:ask': { args: [rootPath: string, skillPath: string]; result: SkillAskResult }
 contract.type IpcInvokeChannels.'skillAsk:place' = 'skillAsk:place': { args: [rootPath: string, approvalId: string, hash: string, reason: string]; result: SkillPlaceResult }
@@ -1648,7 +1663,8 @@ main.handle browserLines:card @ features/browser/inspect.ts (companyId, planId)
 main.handle browserLines:confirmValue @ features/browser/write-lines.ts (companyId, cardId, name)
 main.handle browserLines:confirmWrite @ features/browser/write-lines.ts (companyId, cardId, result)
 main.handle browserLines:decide @ features/browser/write-lines.ts (companyId, cardId, choice)
-main.handle browserLines:pressWrite @ features/browser/write-lines.ts (companyId, cardId, seq, pressed)
+main.handle browserLines:pressWrite @ features/browser/write-lines.ts (companyId, cardId, seq, pressed, choice)
+main.handle browserLines:reminder @ features/browser/write-lines.ts (companyId, cardId, act)
 main.handle browserLines:runWrite @ features/browser/write-lines.ts (companyId, cardId, contentHash)
 main.handle browserLines:waiting @ features/browser/write-lines.ts (companyId)
 main.handle browserLines:writeCard @ features/browser/write-lines.ts (companyId, cardId)
@@ -1904,7 +1920,11 @@ main.handle relay:press @ features/relay/ipc.ts (relayId: unknown, companyId: un
 main.handle relay:requeue @ features/relay/ipc.ts (relayId: unknown, companyId: unknown, sessionId: unknown)
 main.handle relay:settle @ features/relay/ipc.ts (relayId: unknown, companyId: unknown, sessionId: unknown, outcome: unknown)
 main.handle relay:withdraw @ features/relay/ipc.ts (relayId: unknown, companyId: unknown, sourceSessionId: unknown)
+main.handle reminders:act @ features/reminders/ipc.ts (companyId, recordId, act)
+main.handle reminders:onRecord @ features/reminders/ipc.ts (companyId, recordId)
 main.handle replyPage:save @ features/reply-pages/ipc.ts (rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string)
+main.handle seenOnSite:keep @ features/browser/seen-ipc.ts (companyId, heldId)
+main.handle seenOnSite:look @ features/browser/seen-ipc.ts (companyId, recordId, field)
 main.handle shell:openExternal @ features/shell/ipc.ts (url: string)
 main.handle skillAsk:ask @ features/skill-shelf/asks.ts (rootPath: string, skillPath: string)
 main.handle skillAsk:place @ features/skill-shelf/asks.ts (rootPath: string, approvalId: string, hash: string, reason: string)
@@ -2043,6 +2063,10 @@ preload acceptAppLinkServer -> invoke appLink:acceptServer($0)
 preload acceptAppLinkServer : (shown: string) => Promise<SimpleResult>
 preload acceptJob -> invoke jobs:accept($0, $1, $2, $3)
 preload acceptJob : (companyId: string, jobId: string, version: number, fingerprint: string) => Promise<JobActionResult>
+preload actOnCardReminder -> invoke browserLines:reminder($0, $1, $2)
+preload actOnCardReminder : (companyId: string, cardId: string, act: ReminderCardAct) => Promise<BrowserWriteGetResult>
+preload actOnRecordReminder -> invoke reminders:act($0, $1, $2)
+preload actOnRecordReminder : (companyId: string, recordId: string, act: ReminderCardAct) => Promise<string | null>
 preload actOnTask -> invoke tasks:act($0, $1, $2)
 preload actOnTask : (companyId: string, recordId: string, input: TaskActInput) => Promise<TaskWriteResult>
 preload actOnWork -> invoke works:act($0, $1, $2, $3)
@@ -2363,6 +2387,8 @@ preload getRecordCard -> invoke recordViews:card($0, $1)
 preload getRecordCard : (companyId: string, recordId: string) => Promise<RecordCardResult>
 preload getRecordLineage -> invoke recordViews:lineage($0, $1)
 preload getRecordLineage : (companyId: string, recordId: string) => Promise<RecordLineage>
+preload getRecordReminders -> invoke reminders:onRecord($0, $1)
+preload getRecordReminders : (companyId: string, recordId: string) => Promise<ReminderOnRecord[]>
 preload getRecordSwitches -> invoke recordSwitches:get($0)
 preload getRecordSwitches : (companyId: string) => Promise<RecordSwitchesResult>
 preload getRecordThread -> invoke threads:get($0, $1)
@@ -2459,6 +2485,8 @@ preload inviteToRecord -> invoke minutes:invite($0, $1, $2, $3, $4)
 preload inviteToRecord : (companyId: string, recordId: string, memberIds: string[], expectedVersion: number, sets?: InviteSet[] | undefined) => Promise<MeetingInviteResult>
 preload isTomariShown -> invoke tomari:shown($0)
 preload isTomariShown : (companyId: string) => Promise<boolean>
+preload keepSeenOnSite -> invoke seenOnSite:keep($0, $1)
+preload keepSeenOnSite : (companyId: string, id: string) => Promise<SeenOutcome>
 preload linkDriveFilesToTask -> invoke tasks:linkDriveFiles($0, $1, $2, $3)
 preload linkDriveFilesToTask : (companyId: string, recordId: string, expectedVersion: number, options?: TaskDriveLinkOptions | undefined) => Promise<TaskDriveLinkResult>
 preload linkFileToTask -> invoke tasks:linkFile($0, $1, $2, $3)
@@ -2487,6 +2515,8 @@ preload listSkills -> invoke skills:list($0, $1, $2, $3, $4)
 preload listSkills : (rootPath: string, departmentFolder: string, departmentId: string, departmentName?: string | undefined, options?: { force?: boolean | undefined; } | undefined) => Promise<SkillsResult>
 preload listWaitingBrowserCards -> invoke browserLines:waiting($0)
 preload listWaitingBrowserCards : (companyId: string) => Promise<BrowserWaitingListResult>
+preload lookOnSite -> invoke seenOnSite:look($0, $1, $2)
+preload lookOnSite : (companyId: string, recordId: string, field: string) => Promise<SeenOutcome>
 preload makeBundlePrivate -> invoke tasks:makeBundlePrivate($0, $1, $2, $3)
 preload makeBundlePrivate : (companyId: string, recordId: string, folder: string, expectedVersion: number) => Promise<TaskWriteResult>
 preload makeBundlePrivatePlan -> invoke tasks:makeBundlePrivatePlan($0, $1)
@@ -2625,8 +2655,8 @@ preload playDocViewDriveVideo -> invoke docView:playDriveVideo($0, $1)
 preload playDocViewDriveVideo : (viewId: number, index: number) => Promise<void>
 preload playDocViewLinkedVideo -> invoke docView:playLinkedVideo($0, $1)
 preload playDocViewLinkedVideo : (viewId: number, videoLink: number) => Promise<void>
-preload pressBrowserWrite -> invoke browserLines:pressWrite($0, $1, $2, $3)
-preload pressBrowserWrite : (companyId: string, cardId: string, seq: number, pressed: boolean) => Promise<BrowserWriteGetResult>
+preload pressBrowserWrite -> invoke browserLines:pressWrite($0, $1, $2, $3, $4)
+preload pressBrowserWrite : (companyId: string, cardId: string, seq: number, pressed: boolean, choice?: ReminderChoice | undefined) => Promise<BrowserWriteGetResult>
 preload pressMeetingFindings -> invoke minutes:pressFindings($0, $1, $2, $3, $4)
 preload pressMeetingFindings : (companyId: string, meetingId: string, press: MeetingFindingsPressKind, version: string, finding: string) => Promise<MeetingFindingsResult>
 preload pressPreparedSet -> invoke tasks:pressPreparedSet($0, $1, $2)
@@ -2816,7 +2846,7 @@ preload setWritingStyleEnabled : (companyId: string, on: boolean) => Promise<Wri
 preload settleAiTurn -> invoke aiTurns:settle($0, $1)
 preload settleAiTurn : (companyId: string, recordId: string) => Promise<AiTurnSettleResult>
 preload settleRelay -> invoke relay:settle($0, $1, $2, $3)
-preload settleRelay : (relayId: string, companyId: string, sessionId: string, outcome: "delivered" | "failed" | "unsure") => Promise<{ ok: boolean; }>
+preload settleRelay : (relayId: string, companyId: string, sessionId: string, outcome: "failed" | "delivered" | "unsure") => Promise<{ ok: boolean; }>
 preload shareTask -> invoke tasks:share($0, $1, $2, $3)
 preload shareTask : (companyId: string, recordId: string, folder: string, expectedVersion: number) => Promise<TaskWriteResult>
 preload shareTaskToBundle -> invoke tasks:shareToBundle($0, $1, $2)

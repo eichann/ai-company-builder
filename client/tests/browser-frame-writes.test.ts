@@ -29,7 +29,7 @@ import {
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
 } from '../shared/browser-frame-writes'
-import { readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserPageSnapshot } from '../shared/browser-browse'
+import { readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserPageSnapshot, type BrowserPageWords } from '../shared/browser-browse'
 import { readBrowserCard } from '../shared/browser-inspection'
 import { browserNeverReadFits, browserWriteAnswerKind } from '../../shared/core/browser-frame-match'
 import { browserRunWritesProblem } from '../../shared/core/browser-run-log'
@@ -223,7 +223,7 @@ interface Site { requests: string[]; answer: (n: number) => { status: number; bo
 /** A held write as the window gives it: `send` asks the permit, then the last check, then "reaches the site". */
 function held(site: Site, method: string, path: string, contentType: string, body: string, onReady?: () => Promise<void>): HeldPageWrite {
   return {
-    page: { headings: async () => new Map(), behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null },
+    page: { headings: async () => new Map(), behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null, words: async () => ({ lines: [{ row: false, places: ['the page that sends'] }], truncated: false, frames: false }) },
     method, url: `https://${HOST}${path}`, contentType, body: text(body),
     async send(steps: BrowserWriteSteps) {
       if (!(await steps.ready())) return { sent: false, stage: 'ready' }
@@ -495,6 +495,7 @@ interface WorkWorld {
   /** Who is signed in now (absent: u-1 all along). */
   user?: string
   carried?: Parameters<typeof wireBrowserWork>[0]['carried']
+  reminders?: Parameters<typeof wireBrowserWork>[0]['reminders']
   calls: string[]
   answers: string[]
   frameStart: (body: unknown) => BrowserLinesAnswer
@@ -733,7 +734,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     ...(w.now ? { now: w.now } : {}),
     ...(w.toolset ? { toolset: () => w.toolset! } : {}),
     ...(w.onWaiting ? { onWaiting: w.onWaiting } : {}),
-    ...(w.carried ? { carried: w.carried } : {}),
+    ...(w.carried ? { carried: w.carried } : {}), ...(w.reminders ? { reminders: w.reminders } : {}),
     ...(w.attachments ? { attachments: w.attachments } : {}),
     ...(w.skillSteps ? { skillSteps: async (_company: string, _root: string, skill: string) => { const t = w.skillSteps?.(skill) ?? null; return t === null ? { kind: 'none' as const } : { kind: 'text' as const, text: t } } } : {}),
     ...(w.draftSteps ? { draftRead: async (_companyId: string, draftId: string) => {
@@ -746,7 +747,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     const turn = new AbortController()
     if (w.abortAfterMs !== undefined) setTimeout(() => turn.abort(), w.abortAfterMs)
     return wiring.work({
-      companyId: COMPANY, conversationId: 'conv-1', companyRoot: w.skillSteps || w.files ? '/company' : null, site: input.site, task: input.task, skill: input.skill, draft: input.draft, items: input.items,
+      companyId: COMPANY, conversationId: 'conv-1', companyRoot: w.skillSteps || w.files ? '/company' : null, site: input.site, task: input.task, skill: input.skill, draft: input.draft, remind: input.remind, items: input.items,
       said: input.said, values: input.values, decision: input.decision, trial: input.trial, files: input.files, picked: input.picked,
       signal: turn.signal, onCard: id => cards.push(id),
       ...(w.ownWords !== undefined ? { ownWords: w.ownWords } : {}),
@@ -2660,6 +2661,60 @@ test('a write the person sends from ACB: the start says it knows the press only 
   }
 })
 
+// 催促 entrusted with the request's press (features/reminders/desk.ts): the order, and what is left when one of the two does not go.
+const REMIND = { record: 'r1', title: '研修の契約', steps: [{ name: '1次承認', people: [{ name: '柏木 透' }] }] }
+for (const [name, o, wanted] of [
+  ['entrusted, then sent', {}, { calls: ['prepare 1次承認', 'the page that sends', 'press h1', 'framePress 3 true'], sent: 1 }],
+  ['not entrusted: the request waits', { why: '催促を任せられませんでした。' }, { calls: ['prepare 1次承認', 'the page that sends', 'press h1'], sent: 0 }],
+  ['the request’s press is not taken: they are taken back', { refused: true }, { calls: ['prepare 1次承認', 'the page that sends', 'press h1', 'framePress 3 true', 'notSent'], sent: 0 }],
+] as const) {
+  test(`催促 go with the request’s one press: ${name}`, async () => {
+    const calls: string[] = []
+    const reminder = { card: () => undefined, page: async (words: BrowserPageWords | null) => { calls.push(words?.lines[0].places[0] ?? 'nothing') }, press: async (c: { hash: string } | null) => { calls.push(`press ${c?.hash}`); return 'why' in o ? o.why : null }, notSent: async () => { calls.push('notSent') }, revise: async () => null, permit: async () => null, entrust: async () => null, stop: async () => null }
+    const { w, wiring, tool } = workWorld({
+      promise: true, press: true, answers: [CLICK_SAVE, DONE_PLAIN], ...('refused' in o ? { pressLost: 99 } : {}),
+      reminders: { prepare: async (_c, ask) => { calls.push(`prepare ${ask.steps[0].name}`); return reminder } },
+      frameStart: body => ((body as { press?: number }).press === 1 ? { kind: 'ok', value: BOUND({ confirm: 'person', body: ['title'], show: {} } as never) } : { kind: 'refused', code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' }),
+    })
+    const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON, remind: REMIND })
+    let view: BrowserWriteView | undefined
+    for (let i = 0; i < 400 && !view?.press; i++) { view = viewOf(wiring); await new Promise(resolve => setTimeout(resolve, 5)) }
+    const pressed = await wiring.press(COMPANY, FRAME_RUN, 3, true, { hash: 'h1' })
+    assert.equal(pressed?.ok, wanted.sent === 1)
+    const order = [...calls.slice(0, 3), ...new Set(w.calls.filter(c => c.startsWith('framePress 3'))), ...new Set(calls.slice(3))]
+    assert.deepEqual(order, wanted.calls)
+    if ('why' in o) { assert.ok(viewOf(wiring)?.press, 'the card still asks'); await wiring.press(COMPANY, FRAME_RUN, 3, false) }
+    await words
+    assert.equal(w.site.requests.length, wanted.sent)
+    assert.equal(calls.includes('notSent'), wanted.sent === 0)
+  })
+}
+
+test('a plan of 催促 that cannot be entrusted goes back to the AI before anything is opened', async () => {
+  const { w, tool } = workWorld({ reminders: { prepare: async () => ({ refused: '直してください' }) } })
+  assert.equal(await tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON, remind: REMIND }), '直してください')
+  assert.deepEqual(w.calls, [])
+})
+
+test('two requests at once for one site: the second waits its turn while the first asks about its 催促; one refused leaves the site free', async () => {
+  let asked = 0
+  let go = () => {}
+  const { tool } = workWorld({ reminders: { prepare: async () => { asked++; await new Promise<void>(r => { go = r }); return { refused: '直してください' } } } })
+  const ask = () => tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON, remind: REMIND })
+  const until = async (n: number) => { for (let i = 0; i < 500 && asked < n; i++) await new Promise(r => setTimeout(r, 1)); assert.equal(asked, n) }
+  const first = ask()
+  await until(1)
+  const second = await ask()
+  assert.equal(asked, 1)
+  assert.notEqual(second, '直してください')
+  go()
+  assert.equal(await first, '直してください')
+  const again = ask()
+  await until(2)
+  go()
+  assert.equal(await again, '直してください')
+})
+
 // Two unlike pairs: what is asked for, and the member's draft of another job at the same address (which this app never sees).
 for (const [job, person, body, rows] of [
   ['出張（下書きは備品）', [{ label: '行き先', value: '大阪支店' }],
@@ -3013,6 +3068,8 @@ test('事前テスト: a second write held while the check is asked is never jud
   assert.deepEqual(writer.records().map(r => r.why), ['trial', 'run-over'])
   // The shell's own guard is wired: the window's hold takes its send from `workWindowSend`, never `sendHeld` alone.
   const shell = readFileSync(new URL('../electron/browser-window.ts', import.meta.url), 'utf8')
+  // A look's own window opens no other beside it.
+  assert.match(shell, /if \(!gate \|\| spec\.loginFrom \|\| spec\.look \|\| /)
   assert.match(shell, /hold: \{ hooks: work, page: heldPage, send: workWindowSend\(work, sendHeld\) \}/)
 })
 

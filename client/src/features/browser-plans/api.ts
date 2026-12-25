@@ -2,6 +2,12 @@
 // tool"), as small ports by what they can do. Every function takes its port last (default window.electronAPI).
 import type { ElectronPort } from '../../shared/ipc/electron-api'
 import type { BrowserConfirmResult } from '../../../shared/browser-plans'
+import type { BrowserWriteGetResult } from '../../../shared/browser-line-writes'
+import type { ReminderCardAct, ReminderChoice, ReminderPorts } from '../../../shared/reminder-views'
+
+/** The calls of a card's 催促, each answered with the card as it then is. */
+export type ReminderCalls = { press: (seq: number, choice: ReminderChoice) => Promise<BrowserWriteGetResult> }
+  & { [K in keyof ReminderPorts]: (...args: Parameters<ReminderPorts[K]>) => Promise<BrowserWriteGetResult> }
 
 /** Reading the member's own plans from the company server (and whether ［任せる］ can be pressed here). */
 export type BrowserPlanReads = ElectronPort<'getBrowserPlan' | 'listBrowserPlans'>
@@ -68,6 +74,17 @@ export function confirmBrowserWrite(companyId: string, cardId: string, result: '
 /** ［書いてよい］／［書かない］ about a write outside the run's promise (agent-browser.md "The run's promise"). */
 export function allowBrowserWrite(companyId: string, cardId: string, allow: boolean, answers: BrowserWriteAnswers = window.electronAPI) {
   return answers.allowBrowserWrite(companyId, cardId, allow)
+}
+
+/** The card's 催促 row: entrusted with the request's one press, or changed, allowed, entrusted afterwards and stopped. */
+export type BrowserReminderCalls = ElectronPort<'pressBrowserWrite' | 'actOnCardReminder'>
+export const cardReminderCalls = (companyId: string, cardId: string, calls: BrowserReminderCalls = window.electronAPI): ReminderCalls => {
+  const act = (a: ReminderCardAct) => calls.actOnCardReminder(companyId, cardId, a)
+  return {
+    press: (seq, choice) => calls.pressBrowserWrite(companyId, cardId, seq, true, choice),
+    revise: (hash, change) => act({ do: 'revise', hash, change }), permit: needs => act({ do: 'permit', needs }),
+    entrust: hash => act({ do: 'entrust', hash }), stop: id => act({ do: 'stop', id }),
+  }
 }
 
 /** ［申請する］ (true) or ［やめる］ (false) for a write the person sends from ACB, naming the registration the card showed. */

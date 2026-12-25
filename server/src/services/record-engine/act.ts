@@ -1,7 +1,7 @@
 /** Running an action of a record's type: the engine's five duties (records.md "The state engine"). */
 import { FULL_ACCESS_ROLES, findPrivateScope } from '../../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../../shared/core/paths'
-import { actionWho, asGiven, AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, aiAskedNeedsSetting, aiOnRequestField, implementsInterface, givesNothing, interfaceDef, isCorrection, isSystemOnly, linkPersonWho, linkWhoName, mayLeaveOut, normalizeRecordTitle, NOTHING_GIVEN, OK_FIELDS, RECORD_TITLE_ARG, setsRecordTitle, callOf, reaches, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
+import { actionWho, asGiven, AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, AI_ONLY_OWNER_FIELDS, aiAskedNeedsSetting, aiOnRequestField, implementsInterface, givesNothing, interfaceDef, isCorrection, isSystemOnly, linkPersonWho, linkWhoName, mayLeaveOut, normalizeRecordTitle, NOTHING_GIVEN, OK_FIELDS, RECORD_TITLE_ARG, setsRecordTitle, callOf, reaches, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
 import { ROLE_WHO_PREFIX } from '../../../shared/core/plugin-roles'
 import { RECORD_TITLE_CHANGE, type LedgerAttachment, type LedgerChange, type LedgerDecision, type LedgerEntry, type LedgerValue } from '../../../shared/core/record-ledger'
 import { driveLinkTarget, fileLinkPath, isOwnOnlyLinkTarget, RECORD_ID_RE } from '../../../shared/core/records'
@@ -34,14 +34,6 @@ import { okByLabel, okNeededBy } from '../../../shared/core/type-rules'
 import { actorGone, credentialGone, type ActorInput } from './types'
 import { checkValue, NOTE_MAX } from '../../../shared/core/record-values'
 import { OK_REQUIRED, parseMaterials, parseOkStatement, provenance, REF_RE } from './values'
-
-/**
- * The person fields that make a record the member's for an AI-only action (`who: [ai]`): the one it
- * waits for (`assignee`, `next_actor` — the same rule as 「AI の番」, services/records.ts `aiTurnOf`)
- * or the one who asked for it (`requested_by`: a task the member's consultation made in 準備中 for a
- * colleague). Audit B-M4: never another member's or another department's record.
- */
-export const AI_ONLY_OWNER_FIELDS = ['assignee', 'next_actor', 'requested_by'] as const
 
 /**
  * May `member` (acting as `actor`) do an action whose `who` is this, on a record with these values?
