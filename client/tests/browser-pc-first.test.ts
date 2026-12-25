@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { MockLanguageModelV3 } from 'ai/test'
 import { simulateReadableStream } from 'ai'
 import { trustingChatPlace } from './chat-place-trusting.ts'
-import { createBrowserPcFirst, startBrowserStandInMcp } from '../electron/browser-request/pc-first'
+import { createBrowserPcFirst } from '../electron/browser-request/pc-first'
 import { BROWSER_NOT_READY_AI_WORDS as AI, BROWSER_PC_CARD, browserNotReady, readBrowserPcCard, type BrowserPcCardRef } from '../shared/browser-pc-card'
 import type { BrowserPcView } from '../shared/browser-device'
 import type { AppCardPart } from '../shared/app-card'
@@ -113,15 +113,6 @@ test('an AI that cannot operate a site: its one tool names the company\'s sites,
   assert.equal(await tool.execute(CALLS.browse), AI.agent)
   assert.match(AI.agent, /Claude Code/)
   assert.equal(readBrowserPcCard(s.cards[0].data)?.agent, 'Codex')
-  const mcp = await startBrowserStandInMcp(tool)
-  try {
-    const res = await fetch(mcp.config.url, {
-      method: 'POST', headers: { ...mcp.config.http_headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
-    })
-    const listed = (await res.json() as { result: { tools: Array<{ name: string }> } }).result.tools.map(t => t.name)
-    assert.deepEqual(listed, ['browser_browse'])
-  } finally { mcp.close() }
 })
 
 test('a card that is not one is neither drawn nor kept', () => {

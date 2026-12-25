@@ -12,10 +12,9 @@ import { appCardPart, type AppCardSink } from '../../shared/app-card'
 import { BROWSER_NOT_READY_AI_WORDS, BROWSER_PC_CARD, browserNotReady, type BrowserNotReady } from '../../shared/browser-pc-card'
 import type { BrowserPcView } from '../../shared/browser-device'
 import { AGENTS, type AgentId } from '../../shared/agents/registry'
-import { startLoopbackMcp } from '../agents/loopback-mcp'
-import { browserRequestForTurn, BROWSER_REQUEST_SERVER, type BrowserRequestPlans, type BrowserRequestTools } from './tools'
+import { browserRequestForTurn, type BrowserRequestPlans, type BrowserRequestTools } from './tools'
 import {
-  BROWSER_BROWSE_TOOL, browserBrowseSchema, browserInspectForTurn,
+  browserInspectForTurn,
   type BrowserBrowsePlans, type BrowserInspectPlans, type BrowserInspectTools, type BrowserWorkPlans, type BrowserWritePlans,
 } from './inspect-tool'
 import type { BrowserSkillDraftPlans } from './skill-draft-tool'
@@ -98,9 +97,4 @@ export function createBrowserPcFirst(deps: BrowserPcFirstDeps) {
       }
     },
   }
-}
-
-/** Codex: the stand-in behind a request-scoped loopback MCP endpoint, under the name the tool has for the other AI. */
-export function startBrowserStandInMcp(tool: BrowserStandInTool) {
-  return startLoopbackMcp(BROWSER_REQUEST_SERVER, [{ name: BROWSER_BROWSE_TOOL, description: tool.description, inputSchema: browserBrowseSchema.shape, execute: args => tool.execute(args) }])
 }

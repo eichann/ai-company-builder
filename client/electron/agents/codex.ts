@@ -7,7 +7,7 @@ import { RECORDS_SERVER, startRecordsMcp } from '../records/tools'
 import { WEB_RESEARCH_SERVER, startWebResearchMcp } from '../web-research/tools'
 import { SECOND_OPINION_SERVER, startSecondOpinionMcp } from './second-opinion'
 import { BROWSER_REQUEST_SERVER } from '../../shared/browser-plans'
-import { startBrowserStandInMcp } from '../browser-request/pc-first'
+import { BROWSER_BROWSE_TOOL, browserBrowseSchema } from '../browser-request/inspect-tool'
 import { MissingAgentSession } from './recovery'
 import type { AgentInteraction } from '../../shared/agent-interaction'
 import { readQuestions, describePermissions } from './codex-interactions'
@@ -122,7 +122,7 @@ function createModel(config: Config, request: Request, title = false, createRpc:
       let recordsMcp: Awaited<ReturnType<typeof startRecordsMcp>> | undefined
       let webResearchMcp: Awaited<ReturnType<typeof startWebResearchMcp>> | undefined
       let secondOpinionMcp: Awaited<ReturnType<typeof startSecondOpinionMcp>> | undefined
-      let browserStandInMcp: Awaited<ReturnType<typeof startBrowserStandInMcp>> | undefined
+      let browserStandInMcp: Awaited<ReturnType<typeof startLoopbackMcp>> | undefined
       let askMcp: Awaited<ReturnType<typeof startLoopbackMcp>> | undefined
       // ask_user calls Codex has started and not yet asked (oldest first): links the card to its tool row.
       const askItems: string[] = []
@@ -467,7 +467,11 @@ function createModel(config: Config, request: Request, title = false, createRpc:
             if (!title && request.records && !ended) recordsMcp = await startRecordsMcp(request.records)
             if (!title && request.webResearch && !ended) webResearchMcp = await startWebResearchMcp(request.webResearch)
             if (!title && request.secondOpinion && !ended) secondOpinionMcp = await startSecondOpinionMcp(request.secondOpinion)
-            if (!title && request.browserStandIn && !ended) browserStandInMcp = await startBrowserStandInMcp(request.browserStandIn)
+            // The one browser tool of an agent that cannot operate a site (browser-request/pc-first.ts), under the name it has for the other.
+            const standIn = request.browserStandIn
+            if (!title && standIn && !ended) {
+              browserStandInMcp = await startLoopbackMcp(BROWSER_REQUEST_SERVER, [{ name: BROWSER_BROWSE_TOOL, description: standIn.description, inputSchema: browserBrowseSchema.shape, execute: args => standIn.execute(args) }])
+            }
             const askUser = request.askUser
             if (!title && askUser && !ended) {
               askMcp = await startLoopbackMcp(CODEX_CHOICE_SERVER, [codexAskUserTool(

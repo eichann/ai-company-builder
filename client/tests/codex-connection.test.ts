@@ -325,8 +325,14 @@ test('the browser tool that says which AI can: served as acb_browser, its call r
   const reader = stream.getReader()
   const pump = (async () => { for (;;) { const next = await reader.read(); if (next.done) break; parts.push(next.value) } })()
   for (let i = 0; i < 50 && !rpc.calls.some(c => c.method === 'turn/start'); i++) await tick()
-  const config = rpc.calls.find(c => c.method === 'thread/start')!.params.config as { mcp_servers?: Record<string, { url?: string }> }
-  assert.match(config.mcp_servers!.acb_browser.url!, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/)
+  const config = rpc.calls.find(c => c.method === 'thread/start')!.params.config as { mcp_servers?: Record<string, { url: string; http_headers: Record<string, string> }> }
+  const served = config.mcp_servers!.acb_browser
+  assert.match(served.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/)
+  const called = await fetch(served.url, {
+    method: 'POST', headers: { ...served.http_headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'browser_browse', arguments: { site: 'shop.example.test', task: '読む' } } }),
+  }).then(r => r.json()) as { result: { content: Array<{ text: string }> } }
+  assert.equal(called.result.content[0].text, 'r')
   rpc.onMessage({ method: 'item/started', params: { threadId: 'thread-a', item: { id: 'b', type: 'mcpToolCall', server: 'acb_browser', tool: 'browser_browse', arguments: {} } } })
   rpc.complete()
   await pump
