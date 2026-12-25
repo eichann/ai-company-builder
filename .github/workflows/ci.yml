@@ -335,7 +335,8 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.kit != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Usually 9-10 minutes, 14 on a slow runner: 15 cut a healthy run off in its last step.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup
