@@ -1451,7 +1451,7 @@ test('the card offers ［済んでいた］［されていなかった］ for a 
   const said = await doubt.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
   assert.equal(said, workWordsForAi({ kind: 'unknown' }, [], [], [], false, [], DOUBT_LATER))
   const card = () => (doubt.wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: BrowserWriteView }).view
-  assert.deepEqual(card().result?.confirm, { from: new Date(t + 35_000).toISOString(), canNow: false })
+  assert.deepEqual(card().result?.confirm, { from: new Date(t + 35_000).toISOString(), canNow: false, line: 'POST /coupons' })
   assert.deepEqual(card().result?.unknown, ['POST /coupons'])
   // A bad answer asks nothing; one too early is the server's to refuse (it decides on both clocks).
   assert.equal((await doubt.wiring.confirm(COMPANY, FRAME_RUN, 'maybe'))?.ok, false)
@@ -1566,7 +1566,7 @@ test('the card follows the server: its time for the answer, an answer it already
   await doubt.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
   const card = () => (doubt.wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: BrowserWriteView }).view
   // The server's own time drives the buttons.
-  assert.deepEqual(card().result?.confirm, { from: at, canNow: false })
+  assert.deepEqual(card().result?.confirm, { from: at, canNow: false, line: 'POST /coupons' })
   // Answered elsewhere already (another press, a reply lost): the card takes the server's answer instead of asking again.
   held = { ...held, confirmed: { answer: 'not_done', by: 'u-1', at } }
   const settled = await doubt.wiring.confirm(COMPANY, FRAME_RUN, 'done') as { ok: true; view: BrowserWriteView }
@@ -2246,6 +2246,19 @@ test('readBackUnchanged: "not saved" only when the read shows every sent field a
   assert.equal(readBackUnchanged({}, '{"title":"a"}', '{"title":"a"}'), false)
   assert.equal(readBackUnchanged(null, '{"title":"a"}', '{"title":"a"}'), false)
   assert.equal(readBackUnchanged(sent, '<html>', '<html>'), false)
+})
+
+test('two writes of the same line in doubt: the answer settles the one it names, the other stays not known', async () => {
+  const twice = { ...started({ needsApproval: false }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: {}, max: 2, used: 0, left: 2 }] }
+  const w = workWorld({
+    now: () => Date.now() + 60_000, answers: [CLICK_SAVE, CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: twice }), frameConfirm: async () => ({ kind: 'ok', value: {} }),
+    site: { requests: [], answer: () => ({ status: 422, body: '{}' }) },
+  })
+  await w.tool.execute({ site: HOST, task: '登録する', skill: 'coupons' })
+  const result = () => (w.wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: BrowserWriteView }).view.result
+  assert.deepEqual([result()?.unknown, result()?.confirm?.line], [['POST /coupons', 'POST /coupons'], 'POST /coupons'])
+  assert.equal((await w.wiring.confirm(COMPANY, FRAME_RUN, 'done'))?.ok, true)
+  assert.deepEqual([result()?.done, result()?.unknown], [['POST /coupons'], ['POST /coupons']])
 })
 
 test('sent is not done: a refused write is "not saved" only when its address, read right before, reads the same now; else not known', async () => {

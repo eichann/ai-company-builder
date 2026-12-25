@@ -291,6 +291,9 @@ export const BROWSER_WRITE_CARD_WORDS = {
   doneList: '済んだこと',
   notDoneList: 'していないこと（送っていません）',
   unknownList: '分からないこと',
+  /** Beside ［済んでいた］: the one write it is about, then the others nobody knows of either. */
+  confirmList: '確かめる書き込み',
+  otherUnknownList: 'ほかの、届いたか分からない書き込み',
   byHandList: '手でやること',
   confirmUnknown: '［済んでいた］［されていなかった］は、サイトで確かめてから押してください。',
   confirmDone: '済んでいた',
@@ -339,8 +342,8 @@ export interface BrowserWriteResultView {
   notDone: string[]
   unknown: string[]
   byHand: string[]
-  /** The unknown write's confirm: from when (ISO, the server's estimate), and whether it can be pressed now. */
-  confirm: { from: string | null; canNow: boolean } | null
+  /** The unknown write's confirm: from when (ISO, the server's estimate), whether it can be pressed now, and which write the answer is of (`line`). */
+  confirm: { from: string | null; canNow: boolean; line?: string } | null
   /** The numbers the site answered to the writes (`asSent`: the write itself carried it), shown large. Absent: none. */
   receipts?: Array<{ label: string; value: string; asSent?: true }>
 }
@@ -434,8 +437,8 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
     let confirm: BrowserWriteResultView['confirm'] = null
     if (r.confirm !== null) {
       const c = r.confirm as Record<string, unknown>
-      if (!c || !(c.from === null || isStrMax(c.from, 40)) || typeof c.canNow !== 'boolean') return null
-      confirm = { from: c.from as string | null, canNow: c.canNow }
+      if (!c || !(c.from === null || isStrMax(c.from, 40)) || typeof c.canNow !== 'boolean' || !(c.line === undefined || isStrMax(c.line, 1000))) return null
+      confirm = { from: c.from as string | null, canNow: c.canNow, ...(c.line !== undefined ? { line: c.line as string } : {}) }
     }
     result = { outcome: r.outcome as BrowserWriteResultView['outcome'], headline: r.headline, done: [...r.done], notDone: [...r.notDone], unknown: [...r.unknown], byHand: [...r.byHand], confirm, ...readReceipts(r.receipts) }
   }

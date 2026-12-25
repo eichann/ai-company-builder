@@ -136,7 +136,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   const read = view.card && (view.card.headline !== result?.headline || view.card.sections.length > 0 || view.card.checks.length > 0 || view.card.notes.length > 0 || view.card.account)
     ? readCard({ card: view.card, readAt: view.readAt ?? '', siteLabel: view.siteLabel }) : null
   const values = <>
-    <CarriedValues values={mine} readAt={dayTime} written={wait?.written() ?? null} after={!!result} />
+    <CarriedValues values={mine.map(v => (v.money && v.from && !('calc' in v.from) ? { ...v, value: pressMoneyText(v.value) } : v))} readAt={dayTime} written={wait?.written() ?? null} after={!!result} />
     <Headed heading={W.ownValues} values={given} data={{ 'data-own-values': '' }} />
   </>
   const trail = view.trail ? <OperatorTrail trail={view.trail} asked={next && next.kind !== 'login' ? next.question : null} /> : null
@@ -193,12 +193,16 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
     // Some went and some did not: which is which stands in sight. Else the addresses are a closer look.
     const split = result.outcome === 'partial' || (result.outcome !== 'succeeded' && result.done.length > 0)
     const lists = <><List heading={W.doneList} items={result.done} /><List heading={W.notDoneList} items={result.notDone} /></>
+    // The answer is of one write; the others in doubt stay in sight, never as if it were of them too.
+    const about = confirm?.line === undefined ? result.unknown : [confirm.line]
+    const at = confirm?.line === undefined ? -1 : result.unknown.indexOf(confirm.line)
+    const others = confirm?.line === undefined ? [] : result.unknown.filter((_, i) => i !== at)
     const settle = (answer: 'done' | 'not_done') => press(() => (ports.answers ? confirmBrowserWrite(companyId, cardId, answer, ports.answers) : confirmBrowserWrite(companyId, cardId, answer)))
     const seen = !asks && state === 'attention' && rest !== ''
     return (
       <InfoCard label={view.title} data={{ 'data-write-phase': view.phase }} state={state} title={asks ? STOP.decide : said.title} where={asks || seeHost === null ? view.siteLabel : undefined}
         line={asks || seen || rest === '' ? undefined : rest}
-        alerts={[...(problem ? [problem] : []), ...(seen ? [<span key="said" role="status">{rest}</span>] : []), ...checks.alerts, ...(result.unknown.length > 0 && result.outcome !== 'unknown' ? [W.unknownCount(result.unknown.length)] : [])]}
+        alerts={[...(problem ? [problem] : []), ...(seen ? [<span key="said" role="status">{rest}</span>] : []), ...checks.alerts, ...(result.unknown.length > 0 && (result.outcome !== 'unknown' || (!confirm && result.done.length + result.notDone.length > 0)) ? [W.unknownCount(result.unknown.length)] : [])]}
         primary={site ?? undefined}
         others={confirm?.canNow ? <>
           <Button disabled={busy} onClick={() => settle('done')}>{W.confirmDone}</Button>
@@ -215,7 +219,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
         {checks.differs.length > 0 && <Facts label={W.differs} values={checks.differs} />}
         {split && lists}
         {/* Asked of the member: which write it is about stands with the question. */}
-        {confirm && <List heading={W.unknownList} items={result.unknown.map(writeLineSaid)} />}
+        {confirm && <><List heading={W.confirmList} items={about.map(writeLineSaid)} /><List heading={W.otherUnknownList} items={others.map(writeLineSaid)} /></>}
         {values}
         {/* The request went: its 催促 as they go on, or what is still missing to entrust them. */}
         {result.outcome === 'succeeded' && reminders && reminderPorts && (
