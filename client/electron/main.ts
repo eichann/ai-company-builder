@@ -1878,6 +1878,7 @@ app.whenReady().then(async () => {
       browserSkillDrafts: { available: browserWorks.available, ...browserSkillDraftsHttp, offer: input => companySkill.offer(input), askExample: input => showExample.offer(input) },
       browserWrites,
       agentStop: agentControl.stop,
+      isCompanySite: (companyId, host) => browser.siteNow(companyId, host) !== null,
       // This PC made usable while the app was open: the next turn has the browser tools (gap 22 of 12/23).
       browserFreshBeforeTurn: createFreshBeforeTurn({ on: browserAiSwitch, hasKey: () => browserDeviceKey.header() !== null, ask: companyId => browserDevice.view(companyId) }),
       // Not usable yet: the tools are offered all the same, and a call stops with the one next thing for the person.
