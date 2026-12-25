@@ -44,6 +44,7 @@ import {
 } from '../shared/browser-operation'
 import type { BrowserGateDecision, BrowserPreviewSurface, BrowserRunSurface, BrowserSessionRequest } from '../shared/browser-runner'
 import type { BrowserShell, BrowserWindowHandle, BrowserWindowSpec } from './features/browser/controller'
+import type { LookPage } from '../shared/browser-look'
 import {
   BROWSER_RECORDING_BINDING, BROWSER_RECORDING_SCRIPT, BROWSER_RECORDING_WINDOW_TITLE, BROWSER_RECORDING_WORLD, createPageDebuggerOwner,
   type BrowserRecordingObservation, type BrowserRecordingObserver, type BrowserRecordSurface,
@@ -60,7 +61,7 @@ import {
 import { drawScreenMarks, screenMarks } from '../shared/browser-screen-marks'
 import { settlePage } from './features/browser/page-settle'
 import { BrowserNotSentError, createSessionLanes, exactRead, throughSession, writeThroughSession, type PagelessSession, type SessionAnswer, type SessionRequest } from './features/browser/read-session'
-import { BROWSER_POINT_SCRIPT, readBrowserPageWords } from '../shared/browser-point'
+import { BROWSER_POINT_SCRIPT, browserPointMarkScript, readBrowserPageWords, readMarkedShown } from '../shared/browser-point'
 import { workWindowSend, type BrowserWorkHooks, type HeldBody, type HeldPageWriteAnswer, type HeldWritePage } from '../shared/browser-frame-writes'
 import { builtBodySendable, heldPartsOf, type HeldPart } from '../shared/browser-attach'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
@@ -267,6 +268,8 @@ interface SessionState extends BrowserWindowState {
    * open is no request, from the page or a worker. Here and not a caller's to pass, so no way of making the route forgets it.
    */
   sockets: boolean
+  /** The writes the site has not answered yet, by the request's id. */
+  sending: Set<number>
 }
 /** The state of a window the site opened (`openSecond`). */
 interface SecondWindowState extends SessionState {
@@ -431,7 +434,7 @@ export function createBrowserWindowShell(options: {
     if (state) return { ses, state }
     const created: SessionState = {
       site: null, mode: 'human', aiGateReady: false, helpers: [], signIns: [], contentsId: null, tally: createRefusalTally(), flushTimer: null,
-      blocked: createBlockedCollector(), onBlocked: null, onRefused: null, second: null, hold: null, sockets: true,
+      blocked: createBlockedCollector(), onBlocked: null, onRefused: null, second: null, hold: null, sockets: true, sending: new Set(),
     }
     states.set(partition, created)
     state = created
@@ -454,6 +457,7 @@ export function createBrowserWindowShell(options: {
         if (found) created.blocked.add(found)
         refuse(created, hostForLog(details.url), decision.reason, details.resourceType)
       }
+      if (decision.allow && !isReadMethod(details.method)) created.sending.add(details.id)
       if (decision.allow && created.hold?.take({ ...request, body: bodyAroundFiles(details.uploadData) }, goes => callback({ cancel: !goes }))) return
       if (decision.allow && of.mode === 'ai' && !isReadMethod(details.method)) gatedWrites.add(details.id)
       callback({ cancel: !decision.allow })
@@ -475,6 +479,8 @@ export function createBrowserWindowShell(options: {
       if (move) second.moveStopped(details.method, details.url)
       callback({ cancel: true })
     })
+    ses.webRequest.onCompleted(details => { created.sending.delete(details.id) })
+    ses.webRequest.onErrorOccurred(details => { created.sending.delete(details.id) })
     // The one response header hook: no reporting endpoints, no DNS prefetch of a page's links.
     ses.webRequest.onHeadersReceived((details, callback) => {
       callback({ responseHeaders: browserResponseHeaders(details.responseHeaders ?? {}, details.resourceType) })
@@ -1067,7 +1073,8 @@ export function createBrowserWindowShell(options: {
       state.onBlocked = spec.onBlocked ?? null
       state.onRefused = null
       state.hold = null
-      state.mode = 'human'
+      // A look's window is never the person's: what the site left running (its worker) is refused from its first moment.
+      state.mode = spec.look ? 'ai' : 'human'
       state.aiGateReady = false
       const win = new BrowserWindow({
         ...SITE_WINDOW_SIZE,
@@ -1081,6 +1088,19 @@ export function createBrowserWindowShell(options: {
       })
       // From its opening on: one made while the person logs in would still be there afterwards.
       state.sockets = !spec.loginFrom
+      // What `leftOver` asks: false until each is known.
+      let finished = false
+      let touched = false
+      let onScreen = true
+      const touch = () => { touched = true }
+      // On a Mac both are told when others' windows cover it wholly, or it comes out again; elsewhere only by hiding or minimizing it.
+      win.on('hide', () => { onScreen = false })
+      win.on('show', () => { onScreen = true })
+      win.on('focus', touch)
+      win.on('will-move', touch)
+      win.on('will-resize', touch)
+      win.on('minimize', touch)
+      win.on('restore', touch)
       const showing = windowShowing(win, { openedBy: spec.openedBy, place: () => placeBeside(options.appWindow?.()) })
       const contents = win.webContents
       const contentsId = contents.id
@@ -1099,6 +1119,8 @@ export function createBrowserWindowShell(options: {
         },
       }
       guardContents(contents, state, signIn, details => openSecond(details))
+      // The AI's own presses and keys come here as well, while it has the window; it never turns a wheel or uses a trackpad.
+      contents.on('input-event', (_event, input) => { if (/^(mouseWheel|gesture|touch)/.test(input.type) || (state.mode === 'human' && /^(mouseDown|rawKeyDown|keyDown|char)$/.test(input.type))) touch() })
       const pageDebugger = createPageDebugger(contents, state, () => { if (!win.isDestroyed()) win.setTitle(`${BROWSER_WORDS.section} — ${spec.site.host}`) })
       signIn.reached = () => pageDebugger.endForSignIn()
       /**
@@ -1166,8 +1188,8 @@ export function createBrowserWindowShell(options: {
       }
       function openSecond(details: Electron.HandlerDetails): Electron.WindowOpenHandlerResponse | null {
         const gate = operatorGate
-        // Never beside a held window (`spec.loginFrom`): one window is what it promises to hold.
-        if (!gate || spec.loginFrom || closed() || second?.shown || state.mode !== 'ai' || !state.aiGateReady || performance.now() - lastInput > SECOND_WINDOW_PRESS_MS) return null
+        // Never beside a held window (`spec.loginFrom`): one window is what it promises to hold. Nor beside a look's, which presses nothing.
+        if (!gate || spec.loginFrom || spec.look || closed() || second?.shown || state.mode !== 'ai' || !state.aiGateReady || performance.now() - lastInput > SECOND_WINDOW_PRESS_MS) return null
         // A form sent into a new window would set out before its gate is on.
         if (details.postBody) return null
         const empty = details.url === '' || details.url === EMPTY_PAGE
@@ -1242,6 +1264,8 @@ export function createBrowserWindowShell(options: {
               await openWaiting()
             })
             c.on('will-prevent-unload', event => event.preventDefault())
+            // The person's wheel there is theirs as much as on the first (as above).
+            c.on('input-event', (_event, input) => { if (/^(mouseWheel|gesture|touch)/.test(input.type)) touch() })
             w.on('page-title-updated', event => event.preventDefault())
             w.on('closed', () => { if (second === page) { second = null; state.second = null } })
             // The AI's, whoever opened the first: behind every app's windows and without the keyboard. Out of sight when the shell's windows are.
@@ -1360,7 +1384,7 @@ export function createBrowserWindowShell(options: {
       }
       // The title always names the site, whatever the page calls itself.
       win.on('page-title-updated', event => event.preventDefault())
-      if (options.show !== false) win.once('ready-to-show', () => showing.first())
+      if (options.show !== false && !spec.look) win.once('ready-to-show', () => showing.first())
       win.on('closed', () => {
         // A recording in progress is discarded with its window.
         pageDebugger.windowClosed()
@@ -1371,7 +1395,7 @@ export function createBrowserWindowShell(options: {
       })
       // Nothing loads before the session's connections are routed: the site's hosts or the refusing proxy.
       void (spec.loginFrom ? carryLogin(spec.loginFrom, ses, spec.site.host) : Promise.resolve()).then(() => routeOnly(ses, spec.site, state)).then(
-        () => { if (!win.isDestroyed() && state.contentsId === contentsId) return win.loadURL(`https://${spec.site.host}/`) },
+        () => { if (!win.isDestroyed() && state.contentsId === contentsId) return win.loadURL(spec.look ? EMPTY_PAGE : `https://${spec.site.host}/`) },
         error => {
           log.warn(`[browser] the window's connections could not be limited; not opened (${error instanceof Error ? error.message : 'unknown'})`)
           revoke()
@@ -1619,8 +1643,26 @@ export function createBrowserWindowShell(options: {
         if (outcome.sent && okUnsent) { okUnsent.answered = 'ok'; okUnsent = null }
         return outcome
       }
+      /** The page's viewport as drawn, at most `imageWidth` wide; null: not made, or the gate does not hold the window. */
+      const capture = async (): Promise<{ image: Electron.NativeImage; width: number; height: number } | null> => {
+        if (!browseReady()) return null
+        // Through the gate's own DevTools connection (works for a window behind others too, where capturePage may fail),
+        // only while the gate holds the window.
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const answer = await Promise.race([
+          pageDebugger.commandAnswer('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }),
+          new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 5_000) }),
+        ]).finally(() => clearTimeout(timer))
+        const data = (answer as { data?: unknown } | null)?.data
+        if (typeof data !== 'string' || !browseReady()) return null
+        const captured = nativeImage.createFromBuffer(Buffer.from(data, 'base64'))
+        if (captured.isEmpty()) return null
+        const image = captured.getSize().width > BROWSER_BROWSE_LIMITS.imageWidth ? captured.resize({ width: BROWSER_BROWSE_LIMITS.imageWidth, quality: 'good' }) : captured
+        return { image, ...image.getSize() }
+      }
       const browse: BrowserBrowseSurface = {
         async enter(stopped, work) {
+          finished = false
           if (closed() || pageDebugger.record.active()) return false
           if (!(await offSignIn())) return false
           confirmed = work?.confirmed ?? null
@@ -1655,7 +1697,7 @@ export function createBrowserWindowShell(options: {
           // through it. A GET of the address it shows (else the site's start page); a load that does not end refuses the run.
           const host = state.site.host
           const shown = contents.getURL()
-          const url = sameDomainPath(shown, host) !== null ? shown : `https://${host}/`
+          const url = spec.look ? `https://${host}${spec.look.path}` : sameDomainPath(shown, host) !== null ? shown : `https://${host}/`
           const kept = contents.navigationHistory.getActiveIndex()
           const opened = await openAfresh(url)
           if (opened === 'emptied') {
@@ -1698,6 +1740,7 @@ export function createBrowserWindowShell(options: {
           browsing = false
           if (state.contentsId === contentsId) await setMode('human')
         },
+        finished: () => { finished = true },
         // The page's words row by row, read as the snapshot is (the isolated world): nothing of the page is changed or allowed by it.
         words: async () => readBrowserPageWords(await inWorld(BROWSER_POINT_SCRIPT)),
         shownWindow: () => operated().contents,
@@ -1720,20 +1763,9 @@ export function createBrowserWindowShell(options: {
         async screenshot(page) {
           if (!browseReady()) return null
           try {
-            // Through the gate's own DevTools connection (the page's viewport as drawn; works for a window behind others
-            // too, where capturePage may fail), only while the gate holds the window.
-            let timer: ReturnType<typeof setTimeout> | undefined
-            const answer = await Promise.race([
-              operated().debugger.commandAnswer('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }),
-              new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 5_000) }),
-            ]).finally(() => clearTimeout(timer))
-            const data = (answer as { data?: unknown } | null)?.data
-            if (typeof data !== 'string' || !browseReady()) return null
-            const captured = nativeImage.createFromBuffer(Buffer.from(data, 'base64'))
-            if (captured.isEmpty()) return null
-            const size = captured.getSize()
-            const image = size.width > BROWSER_BROWSE_LIMITS.imageWidth ? captured.resize({ width: BROWSER_BROWSE_LIMITS.imageWidth, quality: 'good' }) : captured
-            const { width, height } = image.getSize()
+            const drawn = await capture()
+            if (!drawn) return null
+            const { image, width, height } = drawn
             const bitmap = image.toBitmap()
             drawScreenMarks(bitmap, width, height, screenMarks(page, width, height))
             const jpeg = nativeImage.createFromBitmap(bitmap, { width, height }).toJPEG(BROWSER_BROWSE_LIMITS.imageQuality)
@@ -1977,6 +2009,39 @@ export function createBrowserWindowShell(options: {
         signingIn,
         closed,
       }
+      /**
+       * The one page of a look, read under the gate from its first request on. Nothing here presses, types or goes on to another
+       * page, and the window ends with `close`, never handed to the person: what the page would send as it goes is refused.
+       */
+      const look = async (signal: AbortSignal): Promise<LookPage | 'need-login' | null> => {
+        if (!(await pageDebugger.firstLoaded(signal, RUN_WINDOW_LOAD_MS))) return null
+        const opened = await browse.enter(() => signal.aborted)
+        if (signIn.refusedTarget !== null && onSignInHost(state.signIns, signIn.refusedTarget)) return 'need-login'
+        if (!opened) return null
+        return {
+          snapshot: () => browse.snapshot(),
+          words: async () => (await browse.words?.()) ?? null,
+          async pictures(lines, words) {
+            const pictures: string[] = []
+            for (let left = [...lines]; left.length > 0;) {
+              const answer = await inWorld(browserPointMarkScript(left))
+              const [now, shown] = [readBrowserPageWords(answer), readMarkedShown(answer)]
+              if (!now || lines.some(line => JSON.stringify(now.lines[line]) !== JSON.stringify(words.lines[line]))) return null
+              const drawn = await capture()
+              // One line that cannot be shown is a place nobody could confirm.
+              if (!drawn || !shown[0]) return null
+              pictures.push(`data:image/jpeg;base64,${drawn.image.toJPEG(BROWSER_BROWSE_LIMITS.imageQuality).toString('base64')}`)
+              left = left.filter((_, i) => !shown[i])
+            }
+            return pictures
+          },
+          writesRefused: () => pageWrites,
+          signIn: () => signingIn() || (signIn.refusedTarget !== null && onSignInHost(state.signIns, signIn.refusedTarget)),
+          pageClean,
+          closed,
+          close: async () => { revoke(); if (!win.isDestroyed()) win.destroy() },
+        }
+      }
       const title = spec.loginFrom ? `${HELD_WINDOW_TITLES.notYet} — ${spec.site.host}` : `${BROWSER_WORDS.section} — ${spec.site.host}`
       if (spec.loginFrom) win.setTitle(title)
       // The title says while the window records (the page cannot change it: page-title-updated is refused).
@@ -2038,7 +2103,7 @@ export function createBrowserWindowShell(options: {
       return {
         webContents: contents,
         // The person's own press: the site's second window comes with it once it has a page, so they see where the AI is.
-        focus: () => { showing.toFront(); if (second?.shown) second.showing.toFront() },
+        focus: () => { touch(); showing.toFront(); if (second?.shown) second.showing.toFront() },
         // The app closes it: the session refuses everything at once, and no page handler
         // (beforeunload) can keep the window open.
         close() {
@@ -2065,7 +2130,11 @@ export function createBrowserWindowShell(options: {
         run,
         preview,
         record: spec.loginFrom ? holding() : record,
-        browse,
+        // A look's window has none, as `BrowserWindowHandle` says; the harness alone reads this narrower type, and opens no look with it.
+        browse: (spec.look ? undefined : browse) as BrowserBrowseSurface,
+        ...(spec.look ? { look } : {}),
+        leftOver: () => spec.openedBy === 'ai' && finished && !touched && !onScreen && !closed() && state.mode === 'human' && !contents.isLoading()
+          && state.sending.size === 0 && !pageDebugger.record.active(),
         // A run that opened the window again waits for its page before entering it (agent-browser.md "The window a run needs").
         whenLoaded: signal => pageDebugger.firstLoaded(signal, RUN_WINDOW_LOAD_MS),
       }

@@ -66,7 +66,8 @@ export interface WriterPromise {
  * What the person's card shows before a write they send from ACB (`confirm: person`; browser design 12-22 §2): the
  * write's line, each row as sent, the button's words and the held write's fingerprint (what the press is registered for).
  */
-export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string }
+/** `page`: the very page that makes the write (another may be the one shown), where the window tells it. */
+export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string; page?: HeldWritePage }
 
 /**
  * The person's press as the writer uses it (the work wiring holds it): it registers the held write with the server, shows
@@ -477,7 +478,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       }
       h.asking = true
       asking++
-      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint })
+      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint, ...(held.page ? { page: held.page } : {}) })
         .catch(() => ({ kind: 'failed' as const }))
       asking--
       askEnded = performance.now()

@@ -3,7 +3,10 @@ import { Button, Callout } from '../../../shared/ui/primitives'
 import { useSettledPress } from '../../../shared/hooks/useSettledPress'
 import { BROWSER_WRITE_CARD_WORDS as W, type BrowserWriteView } from '../../../../shared/browser-line-writes'
 import { BROWSER_WORK_CARD_WORDS as WW } from '../../../../shared/browser-frame-writes'
+import type { ReminderChoice, ReminderPorts } from '../../../../shared/reminder-views'
 import { writtenByMember } from '../writtenValues'
+import { useReminderChoice } from '../hooks/useReminderChoice'
+import { ReminderAsk } from './ReminderAsk'
 
 /** A press that lets the AI go on: it counts only once the button has been in plain sight a moment (the chat moves by itself). */
 export function SettledButton({ onPress, disabled, size, children }: { onPress: () => void; disabled: boolean; size?: 'sm' | 'md'; children: ReactNode }) {
@@ -33,6 +36,10 @@ export function SendsTo({ site, does, address }: { site: string; does: string; a
   </>
 }
 
+function SendButton({ disabled, onPress, onEarly, children }: { disabled: boolean; onPress: () => void; onEarly: () => void; children: ReactNode }) {
+  return <Button {...useSettledPress({ onPress, onEarly })} variant="danger" size="sm" disabled={disabled}>{children}</Button>
+}
+
 /** A piece counts as seen when all of it was on screen at once (a hair less: the browser rounds). */
 const WHOLE = 0.95
 
@@ -51,7 +58,7 @@ const pieces = (value: string): string[] => value.match(/[^\n]{1,60}\n?|\n/gu) ?
  *   (`writtenByMember`, compared by machine).
  * Key it by the registration: another write starts unseen.
  */
-export function PressAsk({ press, site, what, written, until, busy, blockRef, onAnswer }: {
+export function PressAsk({ press, site, what, written, until, busy, blockRef, reminders, onAnswer }: {
   press: NonNullable<BrowserWriteView['press']>
   /** The site it is sent to. */
   site: string
@@ -62,8 +69,12 @@ export function PressAsk({ press, site, what, written, until, busy, blockRef, on
   until: string | null
   busy: boolean
   blockRef: (el: HTMLElement | null) => void
-  onAnswer: (pressed: boolean) => void
+  /** 催促 that can go with the request, and the calls behind the row; absent: no row. */
+  reminders?: { card: NonNullable<BrowserWriteView['reminders']>; ports: ReminderPorts }
+  /** `choice`: whether the 催促 shown go with it; absent when the card offers none. */
+  onAnswer: (pressed: boolean, choice?: ReminderChoice) => void
 }) {
+  const choice = useReminderChoice(reminders?.card)
   const [early, setEarly] = useState<string | null>(null)
   // The pieces of the values not on screen yet, in the rows' order.
   const unseen = useRef(new Set<Element>())
@@ -75,18 +86,17 @@ export function PressAsk({ press, site, what, written, until, busy, blockRef, on
     unseen.current = new Set(list.querySelectorAll('[data-row-piece]'))
     for (const piece of unseen.current) observer.observe(piece)
   }, [])
-  const button = useSettledPress({
-    onPress: () => {
-      const first = unseen.current.values().next().value
-      if (first) {
-        first.scrollIntoView({ block: 'center' })
-        setEarly(W.pressUnseen)
-        return
-      }
-      onAnswer(true)
-    },
-    onEarly: () => setEarly(W.pressTooEarly),
-  })
+  const send = () => {
+    const first = unseen.current.values().next().value
+    if (first) {
+      first.scrollIntoView({ block: 'center' })
+      setEarly(W.pressUnseen)
+      return
+    }
+    const wait = choice.hold()
+    if (wait) { setEarly(wait); return }
+    onAnswer(true, choice.answer())
+  }
   // An empty field says nothing to compare: shown, never coloured.
   const marked = press.items.map(item => item.byAi && item.value !== WW.pressEmpty && !(written && writtenByMember(item.value, written)))
   const count = marked.filter(Boolean).length
@@ -109,8 +119,10 @@ export function PressAsk({ press, site, what, written, until, busy, blockRef, on
         </dl>
         {what && <Folded label={W.aiWords}>{what}</Folded>}
       </Callout>
+      {reminders && reminders.card.is !== 'on' && <ReminderAsk card={reminders.card} on={choice.on} onTurn={choice.setTurned} box={choice.box} busy={busy} ports={reminders.ports} />}
       <div className="mt-2 flex flex-wrap gap-2">
-        <Button {...button} variant="danger" size="sm" disabled={busy}>{press.verb}</Button>
+        {/* Another content to entrust is a new button: it too stands on screen a moment before a press counts. */}
+        <SendButton key={reminders?.card.is === 'offer' ? reminders.card.offer.hash : ''} disabled={busy} onPress={send} onEarly={() => setEarly(W.pressTooEarly)}>{press.verb}</SendButton>
         <Button size="sm" disabled={busy} onClick={() => onAnswer(false)}>{WW.pressCancel}</Button>
       </div>
       {early && <p role="status" className="mt-1 text-small font-strong text-warning-text">{early}</p>}

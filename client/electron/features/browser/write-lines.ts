@@ -45,6 +45,7 @@ import type { ChatWindows, ConsultationSenderEvent } from '../chat-windows/ipc'
 import type { BrowserRunRecords } from './runner'
 import { createBrowserWriteRunner, type BrowserWritePrepared, type BrowserWriteRunResult, type BrowserWriteRunSite } from './write-line-runner'
 import { type SafeLog } from '../../app-log'
+import { readReminderCardAct, readReminderChoice, type ReminderCardAct, type ReminderChoice } from '../../../shared/reminder-views'
 
 /** One site's map with its writers (client/connector-maps/<site>/, handed in by main.ts only). */
 /** A stopped card that may ask to decide: a write run's (`bf_`) or a stopped preview's (`bo_`). */
@@ -105,7 +106,9 @@ export interface BrowserWriteLinesDeps {
     /** ［書いてよい］／［書かない］ about a write outside the run's promise (absent: none asked). */
     allow?(companyId: string, runId: string, allow: unknown): BrowserWriteGetResult | null
     /** ［申請する］／［やめる］ for a write the person sends from ACB, naming the registration the card showed (absent: none asked). */
-    press?(companyId: string, runId: string, seq: unknown, pressed: unknown): Promise<BrowserWriteGetResult | null>
+    press?(companyId: string, runId: string, seq: unknown, pressed: unknown, choice?: ReminderChoice): Promise<BrowserWriteGetResult | null>
+    /** A press on the card's 催促 (absent: it has none). */
+    reminder?(companyId: string, runId: string, act: ReminderCardAct): Promise<BrowserWriteGetResult | null>
     /** The signed-in member's cards of the company that wait for them now (absent: none listed). */
     waiting?(companyId: string): BrowserWaitingCard[]
   }
@@ -456,11 +459,22 @@ export function wireBrowserWriteLines<E extends IpcInvokeEvent>(ipc: IpcRegistra
 
   // ［申請する］［やめる］ on a write run's card: a write the person sends from ACB waits for it (the page's request held). Only
   // a window showing the card's consultation presses it; no AI tool reaches this channel.
-  ipc.handle('browserLines:pressWrite', async (event, companyId, cardId, seq, pressed): Promise<BrowserWriteGetResult> => {
+  ipc.handle('browserLines:pressWrite', async (event, companyId, cardId, seq, pressed, choice): Promise<BrowserWriteGetResult> => {
     const framed = frameCard(event, companyId, cardId)
     if (!framed) return { ok: false, message: MESSAGES.badInput }
     if ('message' in framed) return { ok: false, message: framed.message }
-    return deps.frameCards!.press ? gone(await deps.frameCards!.press(framed.companyId, framed.runId, seq, pressed)) : { ok: false, message: MESSAGES.badInput }
+    const wanted = readReminderChoice(choice)
+    if (choice !== undefined && wanted === undefined) return { ok: false, message: MESSAGES.badInput }
+    return deps.frameCards!.press ? gone(await deps.frameCards!.press(framed.companyId, framed.runId, seq, pressed, wanted)) : { ok: false, message: MESSAGES.badInput }
+  })
+
+  // 催促 beside the request on the same card: changed, allowed, entrusted afterwards or stopped. The same window rule.
+  ipc.handle('browserLines:reminder', async (event, companyId, cardId, act): Promise<BrowserWriteGetResult> => {
+    const framed = frameCard(event, companyId, cardId)
+    if (!framed) return { ok: false, message: MESSAGES.badInput }
+    if ('message' in framed) return { ok: false, message: framed.message }
+    const asked = readReminderCardAct(act)
+    return asked && deps.frameCards!.reminder ? gone(await deps.frameCards!.reminder(framed.companyId, framed.runId, asked)) : { ok: false, message: MESSAGES.badInput }
   })
 
   // The member's cards that wait for them now (受け箱 and a business plugin's screen, automation redesign 12-23 §3-2): the

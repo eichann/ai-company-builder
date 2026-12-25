@@ -7,7 +7,7 @@ import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, type IpcMainEven
 import path from 'path'
 import os from 'node:os'
 import fs, { existsSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'url'
 
 import { startChatServer } from './chat-server'
@@ -116,6 +116,11 @@ import { createSetWatchFs } from './features/ai-turns/set-watch-run'
 import { createRunRegistry } from './records/runs'
 import { registerAiTurnsIpc } from './features/ai-turns/ipc'
 import { createNotificationsWatcher } from './features/notifications/watcher'
+import { createBrowserLook } from './features/browser/look'
+import { createSeenOnSite } from './features/browser/seen'
+import { createConfirmedPlaces } from './features/browser/seen-confirmed'
+import { registerSeenOnSiteIpc } from './features/browser/seen-ipc'
+import { createReminderLooks, entrustedReminderOf, reminderLooksHttp } from './features/browser/reminder-looks'
 import { createToldOnce } from './features/notifications/told-once'
 import { createDecideWatch } from './features/inbox/decide-watch'
 import { SET_READY_NOTICE } from '../shared/decide-inbox'
@@ -138,6 +143,9 @@ import type { ChatTurns } from './chat-turns'
 // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
 import { registerSlackIpc } from './features/slack/ipc'
+import { createRemindersHttp } from './features/reminders/api'
+import { createReminderDesk } from './features/reminders/desk'
+import { registerRemindersIpc } from './features/reminders/ipc'
 import { registerCloudRunnerIpc } from './features/cloud-runner/ipc'
 import { registerThreadsIpc } from './features/threads/ipc'
 import { createPluginBridgeApi, registerPluginBridgeIpc } from './features/plugins/bridge-ipc'
@@ -866,7 +874,7 @@ registerAiTurnsIpc(ipc, {
 // Lanes (ipc-and-main-process.md "Lane markers"): one line per feature, `register<Feature>Ipc(ipc, { … })`
 // or `wire<Feature>(ipc, { … })` from features/<feature>/, right under your lane's ▼.
 // lane A ▼
-registerSlackIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell })
+const slackApi = registerSlackIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell })
 registerCloudRunnerIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell })
 registerThreadsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // A plugin's screen (plugin-frame.md): acb-plugin:// from the verified packages only, and its bridge.
@@ -1330,11 +1338,72 @@ const browserBrowses = wireBrowserBrowse({
   // This PC's tool set for the operator (Settings → ブラウザ操作; agent-browser.md "The operator's tool sets").
   toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
 })
+// What a site shows of a record's thing (features/browser/seen.ts): ［状況を見る］ on its card, and the looks at the times of a
+// 催促 the member entrusted. One page, in a hidden window that can write nothing, never beside the site's own window.
+const seenOnSite = createSeenOnSite({
+  records: recordsApi,
+  agent: () => config.authMode(),
+  capture: scope => browserPlans.context.capture(scope),
+  confirmed: createConfirmedPlaces(() => path.join(userDataDir(), 'seen-places'), () => {
+    const userId = session.userId()
+    return userId ? { folder: createHash('sha256').update(JSON.stringify([getServerApiUrl(), userId])).digest('hex').slice(0, 32), userId } : null
+  }),
+  look: createBrowserLook({
+    aiSwitch: browserAiSwitch,
+    userId: session.userId,
+    context: browserPlans.context,
+    stopped: companyId => browserAiStopped(agentControl.policy.stop(companyId)),
+    registered: (companyId, host) => browser.siteNow(companyId, host) !== null,
+    openPage: (companyId, host, at, signal) => browser.lookWindow(companyId, host, at, signal),
+    windowOpen: (companyId, host) => browser.windowOpen(companyId, host),
+    api: browserRunsHttp,
+    operator: () => browserOperatorOf(config.authMode()),
+    cliPath: () => claudeCli.path(),
+    parentEnv: () => shellEnv.env(),
+    busyWindows: browserPlans.busyWindows,
+    pendingEnds: browserPendingEnds,
+  }),
+})
+registerSeenOnSiteIpc(ipc, {
+  seen: seenOnSite,
+  fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
+  refresh: companyId => agentControl.policy.refresh(companyId),
+})
+// 任せた催促 (features/reminders/desk.ts): offered beside a request's one press, followed on its record. The server sends them, as
+// the member, through the one chat service there is; the permission is asked for in its own page.
+let remindersChanged: (companyId: string) => void = () => {}
+const reminderDesk = createReminderDesk({
+  http: createRemindersHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
+  userId: session.userId,
+  service: {
+    name: 'Slack',
+    offered: async companyId => { const s = await slackApi.status(companyId); return s.success && s.data.available },
+    // Both at once where nothing is allowed yet: one trip to the browser, as the row says.
+    allow: async (companyId, needs) => { const r = await slackApi.connect(companyId, needs === 'send' ? ['reply', 'read'] : ['read']); return r.success ? null : r.error },
+  },
+  changed: companyId => remindersChanged(companyId),
+})
+registerRemindersIpc(ipc, { desk: reminderDesk, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
+const reminderLooks = createReminderLooks({
+  api: {
+    ...reminderLooksHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
+    // Through the desk: one entrusted before its thing had a number is given it there, and is looked at from then on.
+    list: async companyId => (await reminderDesk.list(companyId))?.flatMap(r => entrustedReminderOf(r) ?? []) ?? null,
+  },
+  look: ask => seenOnSite.look(ask),
+  mayRun: async companyId => agentControl.stop.oneShotAiAllowed() && await agentControl.stop.stopPolicyConfirmed(companyId),
+  userId: session.userId,
+  tell: (companyId, reminder, words) => notifyAndOpen('催促のための確かめ', words, { companyId, target: { recordId: reminder.recordId } }),
+})
+remindersChanged = companyId => reminderLooks.changed(companyId)
+agentControl.policy.onPolicy(companyId => reminderLooks.know(companyId))
+lifecycle.beforeQuit(() => reminderLooks.stop())
 // Its write task on a registered domain (agent-browser.md "Writes within frames, in the app", step ⑤b): the chat's
 // `browser_work`, the server's frames run (a company Skill's approved declaration, or the plan the member approves on the
 // card), the operator in the member's window with every page write held and sent once. The card through the write card's IPC.
 const browserPrivateFolders = createPrivateFoldersApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
 const browserWorks = wireBrowserWork({
+  reminders: reminderDesk,
   carried: browserCarried,
   aiSwitch: browserAiSwitch,
   userId: session.userId,
@@ -1423,7 +1492,8 @@ const browserWrites = wireBrowserWriteLines(ipc, {
     cancel: (companyId, runId) => browserWorks.cancel(companyId, runId),
     confirm: (companyId, runId, answer) => browserWorks.confirm(companyId, runId, answer),
     allow: (companyId, runId, allow) => browserWorks.allow(companyId, runId, allow),
-    press: (companyId, runId, seq, pressed) => browserWorks.press(companyId, runId, seq, pressed),
+    press: (companyId, runId, seq, pressed, choice) => browserWorks.press(companyId, runId, seq, pressed, choice),
+    reminder: (companyId, runId, act) => browserWorks.reminder(companyId, runId, act),
     placeOf: (companyId, runId) => browserWorks.placeOf(companyId, runId),
     waiting: companyId => browserWorks.waiting(companyId),
   },
@@ -1505,6 +1575,7 @@ const auth = registerAuthIpc(ipc, {
     browserBrowses.clear()
     browserCarried.clear()
     browserWorks.clear()
+    reminderDesk.clear()
     browserPendingEnds.clear()
     browserLoginWaits.clear()
     browserWrites.clear()

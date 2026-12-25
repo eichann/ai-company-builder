@@ -10,7 +10,7 @@ import path from 'node:path'
 /** A record's entry that kept what was seen. */
 export interface KeptAt { recordId: string; version: number }
 export interface ConfirmedPlaces {
-  /** What was kept from a confirmed place (the press first, then the latest without one), or null: nobody confirmed it. The caller asks whether any was taken back. */
+  /** All that was kept from a confirmed place since its press, or null: nobody confirmed it, or as many as one press is good for were kept. The caller asks whether any was taken back. */
   kept(companyId: string, place: string): readonly KeptAt[] | null
   /** Kept from the place. `pressed`: the person looked at it now, so what was kept before says nothing more of it. */
   add(companyId: string, place: string, at: KeptAt, pressed: boolean): void
@@ -18,8 +18,11 @@ export interface ConfirmedPlaces {
 
 /** The oldest go first. */
 export const CONFIRMED_PLACES_MAX = 500
-/** Of one place: the press and this many of the latest records after it (each is read again at every look). */
-export const KEPT_AFTER_PRESS = 10
+/**
+ * How many records one press is good for: every one of them is read again at every look, so that taking any back counts, and
+ * none is ever forgotten while the press still stands. The next look asks a person once more.
+ */
+export const KEPT_PER_PRESS = 50
 
 /** `by`, `at`: who pressed for it last, and when. */
 interface Confirmed { place: string; by: string; at: string; kept: KeptAt[] }
@@ -42,7 +45,8 @@ export function createConfirmedPlaces(dir: () => string, account: () => { folder
   return {
     kept(companyId, place) {
       const who = account(), d = digest(companyId, place)
-      return (who && read(fileOf(who.folder)).find(c => c.place === d)?.kept) ?? null
+      const kept = who && read(fileOf(who.folder)).find(c => c.place === d)?.kept
+      return kept && kept.length < KEPT_PER_PRESS ? kept : null
     },
     add(companyId, place, at, pressed) {
       const who = account()
@@ -50,10 +54,9 @@ export function createConfirmedPlaces(dir: () => string, account: () => { folder
       const file = fileOf(who.folder), d = digest(companyId, place)
       const all = read(file), before = all.find(c => c.place === d)
       if (!before && !pressed) return
-      const [press, ...after] = before?.kept ?? []
       const mine: Confirmed = pressed || !before
         ? { place: d, by: who.userId, at: new Date(now()).toISOString(), kept: [at] }
-        : { ...before, kept: [press, ...[...after.filter(k => k.recordId !== at.recordId), at].slice(-KEPT_AFTER_PRESS)] }
+        : { ...before, kept: [...before.kept, at].slice(0, KEPT_PER_PRESS) }
       const next = [...all.filter(c => c.place !== d), mine]
       try {
         fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })

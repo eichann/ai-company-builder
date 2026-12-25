@@ -177,7 +177,10 @@ export function undoing(ctx: EngineContext) {
         const l = linkOf(field)
         return l ? linkLedgerValue(l.target, currentLinks.filter(x => x.name === l.name)) : undefined
       }
-      if (target.changes.some(c => valueOf(c.field) !== c.after)) {
+      const back = { ...now.fields, ...Object.fromEntries(target.changes.map(c => [c.field, c.before])) }
+      // Seen of the number or page this undo takes away: emptied below whatever it is now, so a look since is no change in its way.
+      const ofAnother = def ? seenOfAnother(def.fields, now.fields, back) : []
+      if (target.changes.some(c => valueOf(c.field) !== c.after && !ofAnother.includes(c.field))) {
         return conflict('そのあとにも変更があるため、この変更だけを取り消せません', 'CHANGED_SINCE')
       }
       const changes = target.changes.map(c => ({ field: c.field, before: c.after, after: c.before }))
@@ -185,8 +188,7 @@ export function undoing(ctx: EngineContext) {
       // look at the same state did not write again). Nor is what was seen brought back with a number or a page: the other of
       // the two may have changed since.
       if (def) {
-        const after = { ...now.fields, ...Object.fromEntries(changes.map(c => [c.field, c.after])) }
-        for (const field of new Set([...seenByAction(def.fields, target.action), ...seenOfAnother(def.fields, now.fields, after)])) {
+        for (const field of new Set([...seenByAction(def.fields, target.action), ...ofAnother])) {
           const before = now.fields[field] ?? null
           const at = changes.findIndex(c => c.field === field)
           if (at >= 0) changes.splice(at, 1)

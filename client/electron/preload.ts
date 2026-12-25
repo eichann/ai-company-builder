@@ -56,6 +56,7 @@ import type { InsightTuning } from '../../shared/core/insights'
 // lane B ▲
 // lane C ▼
 import type { BrowserConfirmResult } from '../shared/browser-plans'
+import type { ReminderCardAct, ReminderChoice } from '../shared/reminder-views'
 import type { BrowserRecordingEdit } from '../shared/browser-recorder'
 import type { ShowExampleCall } from '../shared/browser-show/example-card'
 // lane C ▲
@@ -350,6 +351,8 @@ const api: ElectronAPI = {
   findRecordsHome: (companyId: string, today: string, from: string, to: string) => invoke('recordViews:findHome', companyId, today, from, to),
   getRecordCard: (companyId: string, recordId: string) => invoke('recordViews:card', companyId, recordId),
   getConsultationTopics: (companyId: string, recordIds: string[]) => invoke('recordViews:topics', companyId, recordIds),
+  lookOnSite: (companyId: string, recordId: string, field: string) => invoke('seenOnSite:look', companyId, recordId, field),
+  keepSeenOnSite: (companyId: string, id: string) => invoke('seenOnSite:keep', companyId, id),
   getRecordLineage: (companyId: string, recordId: string) => invoke('recordViews:lineage', companyId, recordId),
   getRecordsTablePage: (companyId: string, query: RecordsTableQuery) => invoke('recordsTable:page', companyId, query),
   readAfterMeeting: (companyId: string, rootPath: string, occurrenceId: string) => invoke('afterMeeting:read', companyId, rootPath, occurrenceId),
@@ -663,7 +666,10 @@ const api: ElectronAPI = {
   confirmBrowserWrite: (companyId: string, cardId: string, result: 'done' | 'not_done') => invoke('browserLines:confirmWrite', companyId, cardId, result),
   cancelBrowserWrite: (companyId: string, cardId: string) => invoke('browserLines:cancelWrite', companyId, cardId),
   allowBrowserWrite: (companyId: string, cardId: string, allow: boolean) => invoke('browserLines:allowWrite', companyId, cardId, allow),
-  pressBrowserWrite: (companyId: string, cardId: string, seq: number, pressed: boolean) => invoke('browserLines:pressWrite', companyId, cardId, seq, pressed),
+  pressBrowserWrite: (companyId: string, cardId: string, seq: number, pressed: boolean, choice?: ReminderChoice) => invoke('browserLines:pressWrite', companyId, cardId, seq, pressed, choice),
+  actOnCardReminder: (companyId: string, cardId: string, act: ReminderCardAct) => invoke('browserLines:reminder', companyId, cardId, act),
+  getRecordReminders: (companyId: string, recordId: string) => invoke('reminders:onRecord', companyId, recordId),
+  actOnRecordReminder: (companyId: string, recordId: string, act: ReminderCardAct) => invoke('reminders:act', companyId, recordId, act),
   listWaitingBrowserCards: (companyId: string) => invoke('browserLines:waiting', companyId),
   onWaitingBrowserCardsChanged: callback => subscribe('browserLines:waitingChanged', callback),
   decideBrowserStop: (companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned' | 'signedIn') => invoke('browserLines:decide', companyId, cardId, choice),
