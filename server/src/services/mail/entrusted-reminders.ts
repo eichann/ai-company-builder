@@ -17,7 +17,7 @@
  * How a message travels is `ReminderSender`'s. Never logged: texts, names, what was seen.
  */
 import {
-  judgeReminder, ownerStop, reminderCanonical, reminderContentOf, reminderContentProblem, isReminderSubject, reminderBasis, reminderSaid, reminderTimeMs, REMINDER_LIMITS, REMINDER_REFUSALS,
+  judgeReminder, ownerStop, reminderCanonical, reminderContentOf, reminderContentProblem, isReminderSubject, reminderWatched, reminderSaid, reminderTimeMs, REMINDER_LIMITS, REMINDER_REFUSALS,
   type ReminderContent, type ReminderEndReason, type ReminderHold, type ReminderNotice, type ReminderOwnerNow, type ReminderVerdict, type Standing,
 } from '../../../shared/core/entrusted-reminders'
 import { provenNotSent, sendOutcomeOf, type SendFailureKind } from '../../../shared/core/send-outcome'
@@ -61,13 +61,16 @@ export interface ReminderPlan {
   subject: string | null
   recipients: string[]
   /** The names of the record's fields the texts were written from; their values are read here, never given. */
-  basis: string[]
+  watched: string[]
   rounds: ReminderContent['rounds']
 }
 
-/** What a screen needs of the content: not where the sender reaches them. `watchesSource` false: the plan named no field, so a change of what the texts were
- * written from is not noticed, and the screen says so. */
-export type ReminderShown = Omit<ReminderContent, 'recipients'> & { recipients: Array<{ member: string; name: string | null }>; watchesSource: boolean }
+/**
+ * What a screen needs of the content: not where the sender reaches them, and of the watched fields their names alone — a
+ * value may come from what this member reads no more. None: a change of what the texts were written from is not noticed,
+ * and the screen says so.
+ */
+export type ReminderShown = Omit<ReminderContent, 'recipients' | 'watched'> & { recipients: Array<{ member: string; name: string | null }>; watched: string[] }
 export type ReminderRoundView = Pick<ReminderRoundRow, 'round' | 'from' | 'until' | 'state' | 'reason' | 'to' | 'settledAt'>
 
 export interface ReminderView {
@@ -96,9 +99,9 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
   const isMember = (companyId: string, userId: string) => deps.members(companyId).some(m => m.userId === userId)
   const ownerNow = (companyId: string, r: EntrustedReminderRow): ReminderOwnerNow => ({
     member: isMember(companyId, r.userId), record: deps.readRecord(companyId, r.userId, r.recordId), hears: deps.hears(companyId, r.userId),
-    basis: reminderContentOf(r.content)?.basis ?? {},
+    watched: reminderContentOf(r.content)?.watched ?? {},
   })
-  const shownOf = (c: ReminderContent): ReminderShown => ({ ...c, recipients: c.recipients.map(p => ({ member: p.member, name: p.name })), watchesSource: Object.keys(c.basis).length > 0 })
+  const shownOf = (c: ReminderContent): ReminderShown => ({ ...c, recipients: c.recipients.map(p => ({ member: p.member, name: p.name })), watched: Object.keys(c.watched) })
   const own = (who: ReminderOwner, id: string) => {
     const r = repo(who.companyId).byId(id)
     return r && r.userId === who.userId ? r : null
@@ -139,6 +142,10 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     } catch { return { is: 'unsure' as const } }
   }
 
+  const stillStands = (who: ReminderOwner, c: Pick<ReminderContent, 'recordId' | 'watched'>) => ownerStop({
+    member: isMember(who.companyId, who.userId), record: deps.readRecord(who.companyId, who.userId, c.recordId), hears: deps.hears(who.companyId, who.userId), watched: c.watched,
+  }) === null
+
   /** The content of a plan as the member is to see it, with the names of now; every person a member, none of them oneself. */
   async function contentOf(who: ReminderOwner, plan: ReminderPlan): Promise<ReminderAnswer<{ canonical: string; hash: string; content: ReminderContent }>> {
     const members = new Map(deps.members(who.companyId).map(m => [m.userId, m]))
@@ -148,11 +155,11 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     if (hears === 'no') return no('cannot_hear')
     if (record.is !== 'read' || hears !== 'yes') return no('cannot_check')
     if (plan.recipients.some(id => id === who.userId || !members.has(id))) return no('not_colleague')
-    const basis = reminderBasis(plan.basis, record.fields)
-    if (!basis) return no('no_such_field')
+    const watched = reminderWatched(plan.watched, record.fields)
+    if (!watched) return no('no_such_field')
     const given: ReminderContent = {
       title: plan.title, recordId: plan.recordId, subject: plan.subject, rounds: plan.rounds, timeZone: deps.timeZoneOf(who.companyId),
-      recipients: plan.recipients.map(id => ({ member: id, name: members.get(id)!.name, destination: '' })), basis,
+      recipients: plan.recipients.map(id => ({ member: id, name: members.get(id)!.name, destination: '' })), watched,
     }
     const problem = reminderContentProblem(given, deps.clock.nowMs(), deps.holidaysOf(who.companyId))
     if (problem) return { ok: false, refused: 'bad_plan', say: problem }
@@ -161,6 +168,8 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
       if (at.is !== 'found') return no(at.is === 'none' ? 'unreachable' : 'cannot_check')
       p.destination = at.destination
     }
+    // The sender was asked in between: what was read before that is answered only while it still stands.
+    if (!stillStands(who, given)) return no('changed')
     const canonical = reminderCanonical(given)
     return ok({ canonical, hash: hashCanonical(canonical), content: reminderContentOf(canonical)! })
   }
@@ -249,8 +258,7 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
         const meanwhile = kept()
         if (meanwhile) return meanwhile
         // The sender was asked in between: nothing it was made from may have ended or changed.
-        const { basis } = c.value.content
-        if (ownerStop({ member: isMember(who.companyId, who.userId), record: deps.readRecord(who.companyId, who.userId, plan.recordId), hears: deps.hears(who.companyId, who.userId), basis })) return no('changed')
+        if (!stillStands(who, c.value.content)) return no('changed')
         if (c.value.hash !== press.shownHash) return no('changed')
         const { recordId, subject, timeZone } = c.value.content
         const at = (local: string) => new Date(reminderTimeMs(local, timeZone)).toISOString()

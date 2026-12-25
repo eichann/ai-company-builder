@@ -42,7 +42,7 @@ export interface ReminderContent {
    */
   recipients: Array<{ member: string; name: string | null; destination: string }>
   /** The record's fields the texts were written from (a due date…), as they were: changed, the texts are no longer true. */
-  basis: Record<string, LedgerValue>
+  watched: Record<string, LedgerValue>
   /** The company's time zone at the press: the rounds' times are of it. */
   timeZone: string
   /** All there will ever be: no more of them, and none after the last one's end. */
@@ -50,7 +50,7 @@ export interface ReminderContent {
 }
 
 export const REMINDER_LIMITS = Object.freeze({
-  title: 200, subject: 200, body: CHAT_REPLY_LIMITS.body, said: 40, recipients: 5, basis: 10, rounds: 6,
+  title: 200, subject: 200, body: CHAT_REPLY_LIMITS.body, said: 40, recipients: 5, watched: 10, rounds: 6,
   windowMinMs: 10 * 60_000,
   /** Between one round's end and the next one's start: two never leave back to back. */
   gapMs: 2 * 3_600_000,
@@ -65,7 +65,7 @@ const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 export function reminderCanonical(c: ReminderContent): string {
   return canonicalJson({
     v: 1, kind: 'entrusted_reminder', title: c.title, recordId: c.recordId, subject: c.subject,
-    recipients: c.recipients.map(r => ({ member: r.member, name: r.name, destination: r.destination })), basis: c.basis, timeZone: c.timeZone,
+    recipients: c.recipients.map(r => ({ member: r.member, name: r.name, destination: r.destination })), watched: c.watched, timeZone: c.timeZone,
     rounds: c.rounds.map(r => ({ from: r.from, until: r.until, body: canonicalMailText(r.body) })),
   })
 }
@@ -89,12 +89,12 @@ const line = (s: unknown, max: number): s is string => typeof s === 'string' && 
 export const isReminderSubject = (s: unknown): s is string => line(s, REMINDER_LIMITS.subject)
 
 /** The record's fields of these names, as a content keeps them (null: empty). Null when one is no field of it: a wrong name would watch nothing. */
-export const reminderBasis = (names: readonly string[], fields: Readonly<Record<string, LedgerValue>>): Record<string, LedgerValue> | null =>
+export const reminderWatched = (names: readonly string[], fields: Readonly<Record<string, LedgerValue>>): Record<string, LedgerValue> | null =>
   names.every(n => own(fields, n)) ? Object.fromEntries(names.map(n => [n, fields[n]])) : null
-const sameBasis = (basis: Record<string, LedgerValue>, fields: Readonly<Record<string, LedgerValue>>): boolean =>
+const sameWatched = (watched: Record<string, LedgerValue>, fields: Readonly<Record<string, LedgerValue>>): boolean =>
 {
-  const now = reminderBasis(Object.keys(basis), fields)
-  return now !== null && canonicalJson(basis) === canonicalJson(now)
+  const now = reminderWatched(Object.keys(watched), fields)
+  return now !== null && canonicalJson(watched) === canonicalJson(now)
 }
 
 /** Why a plan cannot be entrusted (for the member), or null. Whether its people are members is the server's to ask. */
@@ -104,7 +104,7 @@ export function reminderContentProblem(c: ReminderContent, nowMs: number, holida
   if (c.subject !== null && !isReminderSubject(c.subject)) return 'どの申し込みや品物についてかを、確かめられませんでした。'
   if (c.recipients.length === 0 || c.recipients.length > L.recipients) return `催促する相手は、1人から ${L.recipients} 人までです。`
   if (new Set(c.recipients.map(r => r.member)).size !== c.recipients.length) return '同じ相手が2回入っています。'
-  if (Object.keys(c.basis).length > L.basis) return '文のもとにした欄が多すぎます。'
+  if (Object.keys(c.watched).length > L.watched) return '文のもとにした欄が多すぎます。'
   if (c.rounds.length === 0 || c.rounds.length > L.rounds) return `催促は、1回から ${L.rounds} 回までです。`
   const off = [...holidays]
   let before = -Infinity
@@ -147,7 +147,7 @@ export const REMINDER_REFUSALS = {
 
 /** Why nothing more is sent. A word this build does not know is an end all the same. */
 export const REMINDER_END_REASONS = [
-  'person', 'done', 'cannot_go_on', 'replied', 'unsure_sent', 'owner_gone', 'record_gone', 'basis_changed', 'cannot_hear', 'not_allowed', 'restored', 'rounds_over',
+  'person', 'done', 'cannot_go_on', 'replied', 'unsure_sent', 'owner_gone', 'record_gone', 'watched_changed', 'cannot_hear', 'not_allowed', 'restored', 'rounds_over',
 ] as const
 export type ReminderEndReason = typeof REMINDER_END_REASONS[number]
 
@@ -166,7 +166,7 @@ export interface ReminderOwnerNow {
   member: boolean
   record: { is: 'read'; fields: Readonly<Record<string, LedgerValue>> } | { is: 'gone' } | { is: 'unsure' }
   hears: 'yes' | 'no' | 'unsure'
-  basis: Record<string, LedgerValue>
+  watched: Record<string, LedgerValue>
 }
 
 export interface ReminderFacts {
@@ -193,7 +193,7 @@ const hold = (why: ReminderHold): ReminderVerdict => ({ is: 'hold', why })
 /** Whether the owner's side still stands; asked without a look too (the clock's sweep). */
 export function ownerStop(o: ReminderOwnerNow): ReminderEndReason | null {
   return !o.member ? 'owner_gone' : o.record.is === 'gone' ? 'record_gone' : o.hears === 'no' ? 'cannot_hear'
-    : o.record.is === 'read' && !sameBasis(o.basis, o.record.fields) ? 'basis_changed' : null
+    : o.record.is === 'read' && !sameWatched(o.watched, o.record.fields) ? 'watched_changed' : null
 }
 
 /** May a reminder leave now, and to whom? Only a fresh look at the very thing, still waiting on one who was shown, lets it. */
@@ -247,7 +247,7 @@ const END_WORDS: Record<Exclude<ReminderEndReason, 'person' | 'owner_gone'>, str
   replied: '相手から連絡が来たので、催促を止めました。',
   unsure_sent: '催促が届いたか分からないので、続きを止めました。相手とのやりとりを確かめてください。もう一度は送っていません。',
   record_gone: 'もとの記録を見られなくなったので、任せていた催促を1つ止めました。',
-  basis_changed: '文のもとにした内容（期限など）が変わったので、催促を止めました。続けるときは、新しい文で任せてください。',
+  watched_changed: '文のもとにした内容（期限など）が変わったので、催促を止めました。続けるときは、新しい文で任せてください。',
   cannot_hear: '相手の返事を受け取れなくなったので、催促を止めました。',
   not_allowed: 'あなたの名前で送る許可がなくなったので、催促を止めました。',
   restored: '会社のデータを前の状態に戻したので、催促を止めました。続けるときは、もう一度任せてください。',

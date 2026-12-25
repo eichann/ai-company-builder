@@ -26,14 +26,14 @@ const hayashi = { companyId: CO, userId: 'u-hayashi' }
 
 const SUBJECTS: Array<[string, ReminderPlan]> = [
   ['承認を待つ申請', {
-    title: '北浜精機さまの契約の申請', recordId: 'request-aaaaaa', subject: 'R-1042', recipients: ['u-kashiwagi', 'u-morishita'], basis: ['due'],
+    title: '北浜精機さまの契約の申請', recordId: 'request-aaaaaa', subject: 'R-1042', recipients: ['u-kashiwagi', 'u-morishita'], watched: ['due'],
     rounds: [
       { from: at(T0 + H), until: at(T0 + 3 * H), body: '契約の申請の件です。ご確認をお願いできますか。' },
       { from: at(T0 + 5 * H), until: at(T0 + 7 * H), body: '契約の申請の件です。明日の夕方までにお願いします。' },
     ],
   }],
   ['返してもらう備品', {
-    title: '貸し出したプロジェクター', recordId: 'lending-bbbbbb', subject: '貸出 77', recipients: ['u-kashiwagi'], basis: ['back_by', 'place'],
+    title: '貸し出したプロジェクター', recordId: 'lending-bbbbbb', subject: '貸出 77', recipients: ['u-kashiwagi'], watched: ['back_by', 'place'],
     rounds: [
       { from: at(T0 + H), until: at(T0 + 3 * H), body: 'プロジェクターの返却をお願いします。' },
       { from: at(T0 + 26 * H), until: at(T0 + 28 * H), body: '明日使うので、プロジェクターを今日中に戻してもらえますか。' },
@@ -316,6 +316,21 @@ describe('送らない', () => {
     for (const v of [svc.listOwn(sakura)[0], value(await svc.entrust(sakura, PLAN, press))]) expect([v.content, v.subject]).toEqual([null, null])
   })
 
+  it('もとにした欄の値は、見せる時・一覧・知らせのどれにも出ない（名前だけ）。値の元を後で見られなくなっても残らない', async () => {
+    fields = { ...fields, due: '値-7f3a' }
+    const shown = value(await svc.show(sakura, PLAN))
+    const id = await made()
+    fields = { ...fields, due: null }
+    svc.sweep(CO)
+    expect(row(id).endReason).toBe('watched_changed')
+    expect(JSON.stringify([shown, svc.listOwn(sakura), value(svc.stop(sakura, id)), told])).not.toContain('値-7f3a')
+  })
+
+  it('送る先を尋ねている間に記録を見られなくなったら、見せずに断る', async () => {
+    duringReach = () => { reads = 'gone' }
+    expect(code(await svc.show(sakura, PLAN))).toBe('changed')
+  })
+
   it('ほかの人は、任せた催促に触れない', async () => {
     const id = await made()
     expect(code(svc.stop(hayashi, id))).toBe('not_found')
@@ -509,12 +524,12 @@ describe('任せた時と変わったら', () => {
     fields = { ...fields, other: 'x' }
     onTheWay = () => { fields = { ...fields, due: '2026-12-04' } }
     expect(await go(id)).toEqual({ is: 'not_sent', round: 1 })
-    expect([posted, row(id).endReason]).toEqual([[], 'basis_changed'])
+    expect([posted, row(id).endReason]).toEqual([[], 'watched_changed'])
     now = T0
     const next = value(await entrust(PLAN, sakura, 'press-0002')).id
     fields = {}
     svc.sweep(CO)
-    expect([row(next).endReason, told[told.length - 1]]).toEqual(['basis_changed', { of: 'end', why: 'basis_changed' }])
+    expect([row(next).endReason, told[told.length - 1]]).toEqual(['watched_changed', { of: 'end', why: 'watched_changed' }])
   })
 
   it('見せたあと、押すまでに欄が変われば、もう一度見せる（押している途中でも）', async () => {
@@ -527,25 +542,25 @@ describe('任せた時と変わったら', () => {
   })
 
   it('宣言に無い欄を文のもとにした計画は、押す前に断る。空の欄はよい', async () => {
-    expect(code(await svc.show(sakura, { ...PLAN, basis: ['due_date'] }))).toBe('no_such_field')
-    const id = await made({ ...PLAN, basis: ['place'] })
+    expect(code(await svc.show(sakura, { ...PLAN, watched: ['due_date'] }))).toBe('no_such_field')
+    const id = await made({ ...PLAN, watched: ['place'] })
     svc.sweep(CO)
     expect(row(id).endedAt).toBeNull()
     fields = { due: '2026-11-27' }
     svc.sweep(CO)
-    expect(row(id).endReason).toBe('basis_changed')
+    expect(row(id).endReason).toBe('watched_changed')
   })
 
   it('文のもとにできる欄は10個まで', async () => {
     const names = Array.from({ length: 11 }, (_, i) => `f${i}`)
     fields = Object.fromEntries(names.map(n => [n, null]))
-    expect(code(await svc.show(sakura, { ...PLAN, basis: names }))).toBe('bad_plan')
-    expect(code(await svc.show(sakura, { ...PLAN, basis: names.slice(1) }))).toBe('ok')
+    expect(code(await svc.show(sakura, { ...PLAN, watched: names }))).toBe('bad_plan')
+    expect(code(await svc.show(sakura, { ...PLAN, watched: names.slice(1) }))).toBe('ok')
   })
 
   it('文のもとの欄を挙げない計画は、変わりを見ていないと答える', async () => {
-    expect(value(await svc.show(sakura, { ...PLAN, basis: [] })).content.watchesSource).toBe(false)
-    expect(value(await entrust()).content?.watchesSource).toBe(true)
+    expect(value(await svc.show(sakura, { ...PLAN, watched: [] })).content.watched).toEqual([])
+    expect(value(await entrust()).content?.watched).toEqual(['due'])
   })
 
   it('別の理由で止まった時は、見た物の呼び名を残さない', async () => {
