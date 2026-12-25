@@ -22,7 +22,7 @@ import { createRecordTools } from '../electron/records/tools'
 import { jobStepToolAccess } from '../shared/ai-turn-steps/job'
 import { parsePluginStepsOn, pluginStepToolAccess } from '../shared/ai-turn-steps/plugin'
 import { createCarriedValues, workWithCarried } from '../electron/features/browser/carried-values'
-import { CARRIED_WORDS, recordInputWithCarried, type KeepAnswers } from '../shared/browser-carried'
+import { CARRIED_WORDS, computedTimes, recordInputWithCarried, type KeepAnswers } from '../shared/browser-carried'
 import { readBrowserWriteView } from '../shared/browser-line-writes'
 import type { BrowserWorkInput } from '../electron/features/browser/work'
 import { computeToolName } from '../../shared/core/plugin-compute-tools'
@@ -220,6 +220,8 @@ test('a computed value reaches the card with its function and what it was asked 
   const view = (from: unknown) => ({ ...card, mine: [{ label: '承認する人', value: '部長', from }] })
   const from = { calc: '値引きの承認の要否', at: '2026-12-25T01:00:00.000Z', given: '値引き率（%） 16' }
   assert.deepEqual(readBrowserWriteView(view(from), () => null)?.mine?.[0].from, from)
+  // Its time is said in a closer look; one read on a site says its own where it stands.
+  assert.equal(computedTimes([{ label: '承認する人', value: '部長', from }, { label: '合計', value: '1', from: { site: 'a.example.test', at: from.at, line: '合計 1' } }, { label: '件名', value: 'x' }], iso => iso), `承認する人：${from.at}`)
   for (const broken of [{ ...from, given: undefined }, { ...from, calc: '' }, { at: from.at }]) assert.equal(readBrowserWriteView(view(broken), () => null), null)
 })
 

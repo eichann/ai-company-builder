@@ -96,6 +96,12 @@ function pressRows(kind: string): PressRow[] {
   return six
 }
 const PRESS = FRAME && params.get('press') === '1'
+// `?carried=calc`: a value a site said beside one a 業務の関数 answered (the text it was asked on holds two spaces and a line break).
+const CALC_MINE: NonNullable<BrowserWriteView['mine']> = [
+  { label: '合計', value: '1200000', from: { site: 'keihi.example.test', at: '2026-12-24T01:12:00.000Z', line: '合計 | 1,200,000円' } },
+  { label: '値引き後', value: '1080000', from: { calc: '値引きの計算', at: '2026-12-24T01:13:00.000Z', given: '合計 1200000、区分 特別  会員\n継続' } },
+  { label: '件名', value: '冬の研修の申し込み' },
+]
 let pressed: boolean | null = null
 const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? {
   seq: 7, does: '送る（作る・保存する）', address: '/api/orders/register', verb: '申請する',
@@ -105,7 +111,7 @@ const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? 
 // site, nothing read back, an amount read back otherwise, nobody knows — or one still going on. `fix=1`: with the ask to mend the draft.
 const RESULT = params.get('result')
 function endedView(kind: string): BrowserWriteView {
-  const base = { title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shiharai.example.test', values: [], sentences: ['支払いを1件頼みます', 'サイトへ書くこと：送る（作る・保存する） 1回まで'], addresses: ['書く先：/payments に送る（作る・保存する）：1回まで'], contentHash: null, message: null }
+  const base = { ...(params.get('carried') === 'calc' ? { mine: CALC_MINE } : {}), title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shiharai.example.test', values: [], sentences: ['支払いを1件頼みます', 'サイトへ書くこと：送る（作る・保存する） 1回まで'], addresses: ['書く先：/payments に送る（作る・保存する）：1回まで'], contentHash: null, message: null }
   if (kind === 'running') return { ...base, phase: 'running', card: null, readAt: null, result: null }
   const receipts = kind === 'receipt' || kind === 'differ' ? [{ label: '受付番号', value: 'PY-0312' }] : []
   const unknown = kind === 'unknown'
@@ -132,6 +138,7 @@ const frameView = (): BrowserWriteView => ({
   ...(pressView() ? { press: pressView() } : {}),
   // `?ask=1`: a write outside the run's promise waits for ［書いてよい］.
   ...(params.get('ask') === '1' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { does: '送る（作る・保存する）', address: '/coupons/3001/publish', items: ['状態：公開'] } } : {}),
+  ...(params.get('carried') === 'calc' ? { mine: CALC_MINE } : {}),
   // `?carried=1`: values the app carried from another site, beside one the member gave.
   ...(params.get('carried') === '1' ? { mine: [
     { label: '合計', value: '1200000', from: { site: 'keihi.example.test', at: '2026-12-24T01:12:00.000Z', line: '合計 | 1,200,000円' } },

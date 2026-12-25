@@ -100,6 +100,8 @@ export const CARRIED_WORDS = {
   /** The same values once the run ended: nothing is left to check before sending. */
   cardHeadingAfter: 'ほかのサイトで読んだ値',
   cardCalcHeading: '計算の答え（送る前に、計算に入れた値が合っているか見てください）',
+  cardCalcHeadingAfter: '計算の答え',
+  cardCalcTimes: '計算した時刻',
   cardFrom: (from: CarriedFrom, when: string) => ('calc' in from
     ? `計算「${from.calc}」の答え（入れた値：${from.given}）`
     : `${from.site} で ${when} に読んだ値（元の文：「${from.line}」）`),
@@ -109,6 +111,10 @@ export const CARRIED_WORDS = {
   stoodBefore: '（送る前から画面にあった番号です）',
   answeredAsSent: '送った時に、サイトが答えた番号（送った値と同じ番号です）',
 } as const
+
+/** When each computed value was answered, a line each, for the card's ［くわしく］ (one read on a site says its time where it stands); '' for none. */
+export const computedTimes = (values: readonly WorkValue[], readAt: (iso: string) => string): string =>
+  values.flatMap(v => (v.from && 'calc' in v.from ? [`${v.label}：${readAt(v.from.at)}`] : [])).join('\n')
 
 /** What the consultation AI is told of the values just read, and of the asked headings (`missing`) no value was read for; '' for neither. */
 export function carriedWordsForAi(values: readonly CarriedValue[], missing: readonly string[] = []): string {
