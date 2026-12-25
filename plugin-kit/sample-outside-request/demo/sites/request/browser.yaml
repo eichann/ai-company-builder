@@ -1,0 +1,11 @@
+domain: request.acb-twin.test
+writes:
+  - method: POST
+    path: /requests
+    max: 1
+    fields: { kind: supply }
+    body: [item, price, place, reason]
+    bind: { item: 品名, price: 金額 }
+    show: { place: 受け取る場所, reason: 使う理由 }
+    money: [price]
+    confirm: person

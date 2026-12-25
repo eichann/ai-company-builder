@@ -183,3 +183,34 @@ export function businessDaysBetween(from: string, to: string, companyHolidays: I
 
 /** Working hours of a business day, company time: insights are added inside them, meetings proposed inside them (`scheduling.ts`). */
 export const WORKING_HOURS = Object.freeze({ from: '09:00', until: '18:00' })
+
+/** Company time `n` business days after `start` (same time of day). */
+export function businessDaysAfter(start: string, n: number, companyHolidays: Iterable<string> = []): string {
+  return `${addBusinessDays(start.slice(0, 10), n, companyHolidays)}T${start.slice(11, 16)}`
+}
+
+const minutesOf = (local: string) => Number(local.slice(11, 13)) * 60 + Number(local.slice(14, 16))
+
+/** Working minutes (09:00–18:00 of business days) from `from` to `to`, company time. */
+export function workingMinutesBetween(from: string, to: string, companyHolidays: Iterable<string> = []): number {
+  if (to <= from) return 0
+  const own = new Set(companyHolidays)
+  let total = 0
+  let day = from.slice(0, 10)
+  const last = to.slice(0, 10)
+  for (let i = 0; i < 400 && day <= last; i++, day = addDays(day, 1)) {
+    if (!isBusinessDay(day, own)) continue
+    const open = `${day}T${WORKING_HOURS.from}`
+    const close = `${day}T${WORKING_HOURS.until}`
+    const start = from > open ? from : open
+    const end = to < close ? to : close
+    if (end > start) total += minutesOf(end) - minutesOf(start)
+  }
+  return total
+}
+
+/** Within working hours of a business day, company time. */
+export function inWorkingHours(local: string, companyHolidays: Iterable<string> = []): boolean {
+  const t = local.slice(11, 16)
+  return isBusinessDay(local.slice(0, 10), companyHolidays) && t >= WORKING_HOURS.from && t < WORKING_HOURS.until
+}

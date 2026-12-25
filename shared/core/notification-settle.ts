@@ -22,6 +22,8 @@ export interface NoticeSubjectNow {
   recordFinal?: boolean | null
   /** `ai_started`: the AI's turn it told of is over (a later entry left that state). */
   aiTurnEnded?: boolean | null
+  /** `state_waiting`: the record left the state it waited in (a later entry moved it, also when it came back). */
+  waitOver?: boolean | null
 }
 
 /** A meeting someone already took up (minutes.md): every state but `arrived` and `failed`. */
@@ -46,6 +48,8 @@ export const NOTICE_SETTLE_RULES = {
   overdue: (now: NoticeSubjectNow) => now.recordFinal === true,
   // 「AI が…を始めました」: the AI's turn is over (what it changed, if anything, is told on its own).
   ai_started: (now: NoticeSubjectNow) => now.aiTurnEnded === true,
+  // 「申請中のままです」: it moved on; a new entry into the state is a wait of its own, told on its own.
+  state_waiting: (now: NoticeSubjectNow) => now.waitOver === true,
 } as const
 
 export type SettlingNoticeKind = keyof typeof NOTICE_SETTLE_RULES
