@@ -711,6 +711,9 @@ describe('a write the app stopped before it left (`held`, format 3)', () => {
     }
     const beside = drafted(held3(DESK, [send(1, 'POST', '/loans/{n}', { fields: [f('memo')] }), stop(2, 'POST', '/loans/last', { fields: null })]))
     expect([beside.declaration.writes.map(w => [w.path, w.confirm]), beside.heldOut]).toEqual([[['/loans/{n}', 'person']], [{ recording: 0, step: 2, reason: 'unread' }]])
+    // A stopped POST nobody could read may have been an update by its `_method`: a write of that kind there is asked too.
+    const hidden = drafted(held3(DESK, [send(1, 'POST', '/loans/{n}', { override: 'PUT', fields: [f('memo')] }), stop(2, 'POST', '/loans/{n}', { fields: null })]))
+    expect(hidden.declaration.writes.map(w => [w.fields._method, w.confirm])).toEqual([['PUT', 'person']])
     // A place the declaration cannot name (masked): left out with the reason every write has, its neighbour asked all the same.
     const masked = drafted(held3(DESK, [send(1, 'POST', '/loans/apply', { fields: [f('memo')] }), stop(2, 'POST', '/loans/{x}', { fields: [f('memo')] })]))
     expect([masked.declaration.writes.map(w => [w.path, w.confirm]), masked.leftOut]).toEqual([[['/loans/apply', 'person']], [{ recording: 0, step: 2, reason: 'any-segment' }]])

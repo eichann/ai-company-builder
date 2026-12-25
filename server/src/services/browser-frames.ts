@@ -672,7 +672,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       // field it carries is asked of the person, once each (`body: []` and no `bind`; review of #1652) — whatever `body` or
       // `bind` the draft wrote, since nothing recorded backs it. A person's own send (`confirm: person`) shows every field anyway. An entry missing
       // counts as unknown. A company Skill's and a one-off plan's writes are unchanged.
-      const writes = t.declaration.writes.map((w, i) => (stopped[i] && w.confirm !== 'person' ? { ...pressedWhole(w), ...(w.receipt ? { receipt: w.receipt } : {}) } : t.fieldsUnknown[i] !== false && w.confirm !== 'person' ? fieldsAsked(w) : w))
+      const writes = t.declaration.writes.map((w, i) => (stopped[i] !== null && w.confirm !== 'person' ? { ...pressedWhole(w), ...(w.receipt ? { receipt: w.receipt } : {}) } : t.fieldsUnknown[i] !== false && w.confirm !== 'person' ? fieldsAsked(w) : w))
       const unknownPress = pressRefusal(writes, body.press)
       if (unknownPress) return unknownPress
       return ok({

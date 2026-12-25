@@ -28,6 +28,8 @@ import { createBrowserRunService, type BrowserRunService } from '../../src/servi
 import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS, BROWSER_RUN_MIN_OPERATE_MS } from '../../../shared/core/browser-run-budget'
 import type { BrowserSkillContent, BrowserSkillSource } from '../../src/ports/browser-skills'
 import { browserTrialVerified } from '../../../shared/core/browser-trial'
+import { browserRecordingProblem } from '../../../shared/core/browser-recording'
+import { createBrowserSkillDraftService } from '../../src/services/browser-skill-drafts'
 import { parseBrowserSkillDeclaration, type BrowserSkillDeclaration } from '../../../shared/core/browser-skill'
 import { browserSkillDraftCoveredProblem, browserSkillDraftFrom } from '../../../shared/core/browser-skill-draft'
 import { browserSkillStepsText } from '../../../shared/core/browser-skill-steps'
@@ -2486,7 +2488,7 @@ describe('a run of the member\'s own draft, for real (owner decision 2026-12-23)
   let personSends: boolean[]
   /** The places the app stopped a write of while alice showed the work (the drafts' service's answer). */
   let stoppedPaths: string[]
-  const stoppedIn = (_m: Member, d: BrowserSkillDeclaration) => d.writes.map(w => stoppedPaths.includes(w.path))
+  const stoppedIn = (_m: Member, d: BrowserSkillDeclaration) => d.writes.map(w => (stoppedPaths.includes(w.path) ? 'stopped' as const : null))
   /** Per write: the recordings named none of its fields (the drafts' service's answer). */
   let fieldsUnknown: boolean[] | null
   const readDraft: NonNullable<Parameters<typeof createBrowserFrameService>[0]['drafts']>['forRun'] = (m, id, version) => {
@@ -2696,6 +2698,45 @@ describe('a run of the member\'s own draft, for real (owner decision 2026-12-23)
     value(frames.promise(alice, started.runId, { values: [], binds: [], decisions: [] }, PC))
     const run = value(await approve(alice, started))
     expect(code(await frames.permit(alice, run.runId, { frame: 1, request: FITS[1], check: { fields: {}, segments: [null, null, null] } }, PC) as never)).toBe('BROWSER_PRESS_REQUIRED')
+  })
+
+  it('through the real drafts\' service: a place stopped in the member\'s recording waits for their press in a one-off plan and in a draft made from another recording; a company Skill runs as its approved declaration says', async () => {
+    const data = sqliteCompanyData(conn)
+    const drafts = createBrowserSkillDraftService({
+      companyData: data, transactions: sqliteTransactions(conn), memberships: sqliteMembershipRepository(conn),
+      clock: { now: () => iso(now), nowMs: () => now }, ids: { newId: () => randomBytes(8).toString('hex'), newToken: () => randomBytes(32).toString('hex') },
+    })
+    frames = makeFrames({ drafts })
+    const keep = (id: string, held: boolean) => {
+      const content = { format: 3, domain: DOMAIN, hosts: [], steps: [{ id: 1, kind: 'send', method: 'POST', override: null, address: '/api/orders/register', fields: [{ name: 'title', value: '値1', from: null }], status: held ? null : 201, answerKeys: null, after: null, count: 1, bareQuery: false, held }] }
+      expect(browserRecordingProblem(content, DOMAIN)).toBeNull()
+      data.forCompany(CO).browserRecordings.insert({ id: `br_${id.repeat(32)}`, userId: alice.userId, domain: DOMAIN, lines: 1, content: JSON.stringify(content), createdAt: iso(now), deleteAt: iso(now + 30 * 86_400_000) })
+      return `br_${id.repeat(32)}`
+    }
+    const plan = { plan: { domain: DOMAIN, writes: [{ method: 'POST', path: '/api/orders/register', max: 1 }] } }
+    const made = value(drafts.create(alice, { recordingIds: [keep('1', false)] }))
+    const saved = value(drafts.save(alice, made.id, { expectedVersion: made.version, steps: '# 手順\n注文を登録する' }))
+    const draft = { draft: { id: saved.id, version: saved.version } }
+    for (const body of [plan, draft]) {
+      const run = value(await frames.start(alice, body, PC))
+      expect(run.frames[0].confirm).toBeUndefined()
+      value(frames.end(alice, run.runId, undefined, PC))
+    }
+    keep('2', true)
+    for (const [body, press, refusal] of [[plan, 1, 'BROWSER_SKILL_DRAFT_PERSON_SENDS'], [draft, 2, 'BROWSER_SKILL_PERSON_PRESS_WHOLE']] as const) {
+      expect(code(await frames.start(alice, body, PC))).toBe(refusal)
+      const waiting = value(await frames.start(alice, { ...body, press }, PC))
+      expect(waiting.frames[0]).toMatchObject({ confirm: 'person', showAll: true })
+      value(frames.promise(alice, waiting.runId, { values: [], binds: [], decisions: [] }, PC))
+      const run = value(await approve(alice, waiting))
+      expect(code(await frames.permit(alice, run.runId, { frame: 1, request: FITS[1], check: { fields: {}, segments: [null, null, null] } }, PC) as never)).toBe('BROWSER_PRESS_REQUIRED')
+      value(frames.end(alice, run.runId, undefined, PC))
+    }
+    // The approval is a person's decision that it may be left to the AI: no press is added to it.
+    put(yaml)
+    await approveSkill('pre_approved')
+    const skill = value(await frames.start(alice, { skill: SKILL }, PC))
+    expect([skill.state, skill.frames.map(f => f.confirm)]).toEqual(['open', [undefined, undefined]])
   })
 
   it('a write the person sends from ACB starts only from an app that knows the press', async () => {

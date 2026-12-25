@@ -235,9 +235,14 @@ const whereOf = (t: { method: string; override: string | null; path: string }): 
 /**
  * Where the writes a recording says the app stopped would have gone, whether a draft could hold them or not. The one reading
  * of "stopped" for the draft made from it and for a one-off plan of its author's: such a place is the person's to send.
+ * A POST whose body was never read may have carried a `_method` nobody saw: it counts for each of them too.
  */
 export const browserStoppedTargets = (r: BrowserRecordingContent): BrowserSkillTarget[] =>
-  r.steps.flatMap(s => (s.kind === 'send' && s.held === true ? [whereOf({ method: s.method, override: s.override, path: s.address.split('?')[0] })] : []))
+  r.steps.flatMap((s) => {
+    if (s.kind !== 'send' || s.held !== true) return []
+    const overrides = s.method === 'POST' && s.fields === null && s.override === null ? [null, 'PUT', 'PATCH', 'DELETE'] : [s.override]
+    return overrides.map(override => whereOf({ method: s.method, override, path: s.address.split('?')[0] }))
+  })
 
 /** The targets the person sends: any that may address what a stopped write does, or what another of these does. */
 function personTargets(list: readonly DraftTarget[], stopped: readonly BrowserSkillTarget[]): Set<DraftTarget> {
