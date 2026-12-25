@@ -21,9 +21,9 @@ export type LiveGit = 'yes' | 'no' | 'unknown'
 export interface Answer { code: number | string | null; stdout: string }
 export type AskComputer = (command: 'ps' | 'lsof', args: string[]) => Promise<Answer>
 
-const LSOF = process.platform === 'darwin' ? '/usr/sbin/lsof' : 'lsof'
+const COMMANDS = process.platform === 'darwin' ? { ps: '/bin/ps', lsof: '/usr/sbin/lsof' } : { ps: 'ps', lsof: 'lsof' }
 export const askComputer: AskComputer = (command, args) => new Promise(resolve => {
-  execFile(command === 'lsof' ? LSOF : command, args, { timeout: 3000, env: { ...process.env, LC_ALL: 'en_US.UTF-8' } }, (error, stdout) => {
+  execFile(COMMANDS[command], args, { timeout: 3000, env: { ...process.env, LC_ALL: 'en_US.UTF-8' } }, (error, stdout) => {
     resolve({ code: error ? error.killed ? null : error.code ?? null : 0, stdout: String(stdout) })
   })
 })
@@ -62,6 +62,7 @@ export async function gitRunningIn(repoPath: string, ask: AskComputer = askCompu
   /** The processes told to work in another folder. The rest is listed and asked again: one may just have ended, or begun. */
   const elsewhere = new Set<string>()
   for (let round = 0; round < 5; round++) {
+    // This account's own: lsof tells nobody else's folder without the administrator's rights.
     const listed = await ask('ps', ['-x', '-o', 'pid=,stat=,comm='])
     // A computer without the command cannot be asked, and that must not stop sync for good.
     if (listed.code === 'ENOENT') return 'no'
