@@ -1,12 +1,12 @@
 // The Electron side of tests/browser-second-window-electron.test.ts: a fictional site that opens windows of its own, worked
 // by the window's own actions with every write held. Writes `<BROWSER_TEST_DIR>/result.json`.
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, dialog } from 'electron'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import https from 'node:https'
 import path from 'node:path'
 import { createBrowserWindowShell } from '../../electron/browser-window'
-import type { BrowserWorkHooks } from '../../shared/browser-frame-writes'
+import type { BrowserWorkHooks, HeldPageWrite } from '../../shared/browser-frame-writes'
 import { browserPartition } from '../../electron/features/browser/controller'
 
 const dir = process.env.BROWSER_TEST_DIR!
@@ -36,10 +36,16 @@ const FORM = html(`<title>架空の注文</title><h1>注文</h1>
 <p><button onclick="setTimeout(()=>window.open('/pick'),6000)">あとで開く</button> <a href="/pick-reads">読むと変わる</a></p>
 <p><a href="/changes?x=1" target="_blank" rel="opener">読むと変わる窓</a> <a href="/detail/7" target="_blank">7番の詳細</a></p>
 <p><button onclick="const w=window.open('/pick?short');setTimeout(()=>w.close(),1500);setTimeout(()=>window.open('/pick?again'),2500)">閉じてまた開く</button>
-<button onclick="const w=window.open('','later');setTimeout(()=>{w.location='/pick'},7000)">あとで行き先を決める</button> <button onclick="const w=window.open('/pick','front');setTimeout(()=>w.focus(),500)">手前に出す窓</button></p>`)
+<button onclick="const w=window.open('','later');setTimeout(()=>{w.location='/pick'},7000)">あとで行き先を決める</button> <button onclick="const w=window.open('/pick','front');setTimeout(()=>w.focus(),500)">手前に出す窓</button></p>
+<p><button onclick="window.open('','into');into('post','/posted-into')">開けた窓へ送る</button> <button onclick="window.open('','read');into('get','/pick')">開けた窓で読む</button>
+<button onclick="const w=window.open('','box');w.alert('お知らせ');document.getElementById('said').textContent='答え '+w.confirm('よいですか')">空の窓で聞く</button> <span id="said"></span>
+<button onclick="window.open('/pick');setTimeout(()=>fetch('/from-first',{method:'POST',body:'1'}).catch(()=>{}),3000)">開いてから元で送る</button></p>
+<p><button onclick="window.addEventListener('afterprint',()=>{document.title='印刷の後'});print()">印刷する</button> <button onclick="document.execCommand('print')">命令で印刷する</button>
+<button onclick="const w=window.open('','slip');w.document.write('<h1>控え</h1>');w.print();w.close()">控えを印刷する</button></p>
+<script>function into(method,to){const f=document.createElement('form');f.method=method;f.action=to;f.target=method==='post'?'into':'read';f.innerHTML='<input name="a" value="1">';document.body.append(f);f.submit()}</script>`)
 const PICK = html(`<title>選ぶ</title><p><label>名前 <input id="q" onkeydown="if(event.key==='Enter')find()"></label> <button onclick="find()">さがす</button></p><ul id="list"></ul>
 <p><button onclick="fetch('/in-second',{method:'POST',body:'keep=1'}).then(r=>r.text(),()=>'x').then(t=>{document.getElementById('said').textContent='答え '+t})">よく使う先に入れる</button> <span id="said"></span></p>
-<p><button onclick="window.open('/pick?deeper')">さらに開く</button> <button onclick="navigator.sendBeacon('/closing-beacon','1');fetch('/closing-keepalive',{method:'POST',body:'1',keepalive:true}).catch(()=>{});window.close()">決めて閉じる</button> <button onclick="fetch('https://other.test/a').catch(()=>{})">よそを読む</button> <a href="/file.csv" download>保存する</a></p>
+<p><button onclick="print()">一覧を印刷する</button> <button onclick="window.open('/pick?deeper')">さらに開く</button> <button onclick="navigator.sendBeacon('/closing-beacon','1');fetch('/closing-keepalive',{method:'POST',body:'1',keepalive:true}).catch(()=>{});window.close()">決めて閉じる</button> <button onclick="fetch('https://other.test/a').catch(()=>{})">よそを読む</button> <a href="/file.csv" download>保存する</a></p>
 <script>fetch('/on-load',{method:'POST',body:'1'}).catch(()=>{});
 function find(){const q=document.getElementById('q').value;document.getElementById('list').innerHTML=['青葉紙業','青空文具','川辺印刷'].filter(n=>n.includes(q)).map(n=>'<li><button onclick="opener.document.getElementById(\\'who\\').value=\\''+n+'\\';window.close()">'+n+'</button></li>').join('')}</script>`)
 const got: string[] = []
@@ -93,8 +99,23 @@ async function front(work: BrowserWorkHooks) {
     win.focus()
     await wait(500)
     const asked = { behind: second()?.isAlwaysOnTop(), keyboard: BrowserWindow.getFocusedWindow() === second() }
+    // Printing: from the page, by a command, from a window just opened (its gate not on yet) and from the second window.
+    const prints: unknown[] = []
+    if (openedBy === 'ai') {
+      acb.focus()
+      await win.browse.act({ do: 'back' }, signal)
+      await wait(500)
+      left = 0
+      for (const name of ['印刷する', '命令で印刷する', '控えを印刷する', '取引先を探す', '一覧を印刷する']) {
+        const did = await press(name)
+        await wait(1000)
+        prints.push([name, did?.appStopped, did?.dialogs, left])
+        if (name === '印刷する') prints.push(win.webContents.getTitle())
+      }
+    }
     await win.browse.leave()
     win.close()
+    if (openedBy === 'ai') answer.prints = prints
     answer[openedBy] = { opened, asking, asked }
   }
   clearInterval(watch)
@@ -112,11 +133,16 @@ app.whenReady().then(async () => {
   let answer: 'fail' | 'fulfill' = 'fail'
   let answersAfter = 0
   const detached: boolean[] = []
+  // What each held write's own page answers: its fields' names, and whether the operator is shown another window.
+  const from: Record<string, unknown> = {}
   const work = {
     detached: (mayHaveGone: boolean) => { detached.push(mayHaveGone) },
-    async holdWrite(h: { method: string; url: string }) {
-      held.push(`${h.method} ${new URL(h.url).pathname}`)
+    async holdWrite(h: HeldPageWrite) {
+      const at = new URL(h.url).pathname
+      held.push(`${h.method} ${at}`)
       await wait(answersAfter)
+      const headings = await h.page?.headings()
+      from[at in from ? `${at} later` : at] = { fields: headings && [...headings.keys()], behind: h.page?.behind(), shows: (await h.page?.snapshot().catch(() => null))?.elements.some(e => e.name === '取引先を探す') }
       return answer === 'fail' ? { kind: 'fail' } : { kind: 'fulfill', status: 200, headers: [['content-type', 'text/plain']], body: new TextEncoder().encode('kept') }
     },
     neverRead: (at: string) => at.startsWith('/changes'),
@@ -225,6 +251,30 @@ app.whenReady().then(async () => {
   await does('click', '空の窓から送る'); await wait(1500)
   out.early = { windows: windows() }
 
+  // A form into a window opened empty, sent before its gate is on: one that sends is stopped and told, and is never asked again
+  // as a read; one that reads opens.
+  await win.browse.act({ do: 'go', path: '/order' }, signal)
+  const into = await does('click', '開けた窓へ送る')
+  await wait(1500)
+  out.formInto = { windows: windows(), told: [...(into.appStopped ?? []), ...((await win.browse.act({ do: 'wait', seconds: 1 }, signal)).appStopped ?? [])] }
+  await does('click', '開けた窓で読む')
+  await until(async () => (await see()).elements.some(e => e.name === 'さらに開く'))
+  out.readInto = (await see()).elements.some(e => e.name === 'さらに開く')
+  await win.browse.act({ do: 'back' }, signal)
+  // A box of a window whose gate is not on yet: never made, cancelled.
+  const made = dialog.showMessageBox
+  let boxes = 0
+  dialog.showMessageBox = (async () => { boxes++; return { response: 0, checkboxChecked: false } }) as typeof made
+  await does('click', '空の窓で聞く')
+  await until(async () => (await see()).text.includes('答え '))
+  out.box = { boxes, cancelled: (await see()).text.includes('答え false') }
+  dialog.showMessageBox = made
+  // The first page writes while the second is the one shown.
+  await win.browse.act({ do: 'go', path: '/order' }, signal)
+  await does('click', '開いてから元で送る')
+  await until(() => '/from-first' in from)
+  out.from = from
+
   // Let go of while a second window is open: it goes too. The person's own press opens none.
   await win.browse.act({ do: 'go', path: '/order' }, signal)
   await does('click', '取引先を探す')
@@ -239,6 +289,17 @@ app.whenReady().then(async () => {
   await win.webContents.executeJavaScript(`window.open('/pick'); 1`, true)
   await wait(500)
   out.human = windows()
+  // The person's own print of a page the AI only looked at: theirs again, the computer's panel and no other box.
+  await enter()
+  await win.browse.leave()
+  let printed = 0
+  boxes = 0
+  win.webContents.print = () => { printed++ }
+  dialog.showMessageBox = (async () => { boxes++; return { response: 0, checkboxChecked: false } }) as typeof made
+  await win.webContents.executeJavaScript('print(); 1', true)
+  await wait(500)
+  out.ownPrint = { printed, boxes }
+  dialog.showMessageBox = made
   // The window closed under a second one.
   await enter()
   await does('click', '取引先を探す')

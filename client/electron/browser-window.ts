@@ -52,13 +52,13 @@ import {
   type BrowserKey,
 } from '../shared/browser-browse'
 import {
-  BROWSE_CLICKED_SCRIPT, BROWSE_SCROLLED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, BROWSER_BROWSE_WORLD, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browseHasWordsScript, browsePointScript, browseScrollScript, browseSelectScript, browseStateScript, browsePutDateScript, BROWSE_DATE_KIND_SCRIPT,
+  BROWSE_CLICKED_SCRIPT, BROWSE_SCROLLED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, BROWSER_BROWSE_WORLD, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_NO_PRINT_SCRIPT, BROWSER_PRINT_SIGN, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browseHasWordsScript, browsePointScript, browseScrollScript, browseSelectScript, browseStateScript, browsePutDateScript, BROWSE_DATE_KIND_SCRIPT,
 } from '../shared/browser-browse-script'
 import { drawScreenMarks, screenMarks } from '../shared/browser-screen-marks'
 import { settlePage } from './features/browser/page-settle'
 import { BrowserNotSentError, createSessionLanes, exactRead, throughSession, writeThroughSession, type PagelessSession, type SessionAnswer, type SessionRequest } from './features/browser/read-session'
 import { BROWSER_POINT_SCRIPT, readBrowserPageWords } from '../shared/browser-point'
-import { workWindowSend, type BrowserWorkHooks, type HeldBody, type HeldPageWriteAnswer } from '../shared/browser-frame-writes'
+import { workWindowSend, type BrowserWorkHooks, type HeldBody, type HeldPageWriteAnswer, type HeldWritePage } from '../shared/browser-frame-writes'
 import { builtBodySendable, heldPartsOf, type HeldPart } from '../shared/browser-attach'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
 import { appLog } from './app-log'
@@ -93,9 +93,9 @@ export interface BrowserAiGate {
   /**
    * A write run (step ⑤b; agent-browser.md "Writes within frames, in the app"): every write the page makes is held — never
    * continued — and handed to `hooks.holdWrite` with `send`, the window's one way to send exactly that request once through
-   * its write session. The page then gets the site's answer (without `Set-Cookie`) or a failure.
+   * its write session. The page then gets the site's answer (without `Set-Cookie`) or a failure. `page`: the page that made it.
    */
-  hold?: { hooks: BrowserWorkHooks; send(request: SessionRequest, steps: BrowserWriteSteps): Promise<BrowserWriteOutcome> }
+  hold?: { hooks: BrowserWorkHooks; page?(contents: WebContents): HeldWritePage; send(request: SessionRequest, steps: BrowserWriteSteps): Promise<BrowserWriteOutcome> }
 }
 
 /** What a page loads to draw itself (DevTools' resource types): the only reads of the site that pass between an OK and its write. */
@@ -238,11 +238,18 @@ interface SessionState extends BrowserWindowState {
    * The site's own second window, open beside the one the AI operates (`openSecond`): judged by a state of its own, and
    * nothing of it leaves before its gate holds it. Null: none.
    */
-  second: SessionState | null
+  second: SecondWindowState | null
   /** The open window's `spec.onBlocked`, told at each flush (null: no window, or it asked for none). */
   onBlocked: ((found: BrowserBlockedLoad[]) => void) | null
   /** Told each refusal while the operator has the window (null: it has not), to tell it what the app stopped. */
   onRefused: ((reason: string, resourceType?: string) => void) | null
+}
+/** The state of a window the site opened (`openSecond`). */
+interface SecondWindowState extends SessionState {
+  /** A move of it began before its gate was on, and its request has not come yet. */
+  movedEarly: boolean
+  /** The request of such a move, stopped. */
+  moveStopped(method: string, url: string): void
 }
 
 const REFUSAL_LOG_MS = 10_000
@@ -415,8 +422,10 @@ export function createBrowserWindowShell(options: {
       const second = created.second
       if (!second || details.webContentsId === undefined || details.webContentsId !== second.contentsId) { decide(created, details, callback); return }
       // Nothing leaves it before its gate is on, a read neither: the gate would not see what set out earlier.
-      if (second.aiGateReady) { decide(second, details, callback); return }
-      refuse(created, hostForLog(details.url), 'ai-unchecked-window')
+      const move = details.resourceType === 'mainFrame'
+      if (second.aiGateReady && !(move && second.movedEarly)) { decide(second, details, callback); return }
+      refuse(created, hostForLog(details.url), isReadMethod(details.method) ? 'ai-unchecked-window' : 'ai-unchecked-write')
+      if (move) second.moveStopped(details.method, details.url)
       callback({ cancel: true })
     })
     // The one response header hook: no reporting endpoints, no DNS prefetch of a page's links.
@@ -644,7 +653,8 @@ export function createBrowserWindowShell(options: {
           // Dismissed (alert / confirm / prompt), except a beforeunload — the page is always let go (a page cannot keep its
           // document, and the timers in it, alive by asking to stay; independent review M) — and a confirm `onDialog` says OK to.
           let ok = false
-          try { ok = gate.onDialog?.(params.type, params.message) === true } catch { /* the listener's own failure: dismissed */ }
+          if (params.message === BROWSER_PRINT_SIGN) refuse(state, hostForLog(contents.getURL()), 'print')
+          else try { ok = gate.onDialog?.(params.type, params.message) === true } catch { /* the listener's own failure: dismissed */ }
           try { await contents.debugger.sendCommand('Page.handleJavaScriptDialog', { accept: params.type === 'beforeunload' || (params.type === 'confirm' && ok) }) } catch { /* gone */ }
           return
         }
@@ -773,7 +783,7 @@ export function createBrowserWindowShell(options: {
         }
         let answer: HeldPageWriteAnswer
         try {
-          answer = await hold.hooks.holdWrite({ method: request.method, url: request.url, contentType, body, send })
+          answer = await hold.hooks.holdWrite({ ...(hold.page ? { page: hold.page(contents) } : {}), method: request.method, url: request.url, contentType, body, send })
         } catch {
           answer = { kind: 'fail' }
         }
@@ -840,6 +850,13 @@ export function createBrowserWindowShell(options: {
     contents.removeAllListeners('-run-dialog' as never)
     contents.on('-run-dialog' as never, ((...args: unknown[]) => {
       if (state.aiGateReady && owner.holder() === 'ai' && gate?.dismissDialogs && contents.debugger.isAttached()) return
+      // A window the site opened beside the AI's work never has a box, its gate not on yet or gone: cancelled.
+      const answer = args[1] as (ok: boolean, text: string) => void
+      const prints = (args[0] as { messageText?: unknown }).messageText === BROWSER_PRINT_SIGN
+      if (prints && state.mode === 'ai') refuse(state, hostForLog(contents.getURL()), 'print')
+      if (alive || (prints && state.mode === 'ai')) { answer(false, ''); return }
+      // The page is the person's again, still with the print the AI's use gave it: theirs prints.
+      if (prints) { answer(true, ''); setImmediate(() => { if (!contents.isDestroyed()) contents.print() }); return }
       for (const box of boxes) box.apply(contents, args)
     }) as never)
     async function attach() {
@@ -851,6 +868,7 @@ export function createBrowserWindowShell(options: {
       if (gate?.dismissDialogs) {
         await dbg.sendCommand('Page.enable')
         await dbg.sendCommand('Page.setInterceptFileChooserDialog', { enabled: true })
+        await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: BROWSER_NO_PRINT_SCRIPT, runImmediately: true })
       }
       state.aiGateReady = state.mode === 'ai'
     }
@@ -1100,10 +1118,11 @@ export function createBrowserWindowShell(options: {
             const w = new BrowserWindow({ ...asked, show: false, title: `${BROWSER_WORDS.section} — ${spec.site.host}` })
             const c = w.webContents
             // Everything the first window's state says, but its own page and gate; without the first's gate it reaches nowhere.
-            const own: SessionState = Object.create(state, {
+            const own: SecondWindowState = Object.create(state, {
               site: { get: () => (state.mode === 'ai' && state.aiGateReady ? state.site : null) },
               mode: { value: 'ai', writable: true }, aiGateReady: { value: false, writable: true }, contentsId: { value: c.id },
-            }) as SessionState
+              movedEarly: { value: false, writable: true }, moveStopped: { value: moveStopped },
+            }) as SecondWindowState
             guardContents(c, own, { reached() {}, refused() {}, mainTarget: null, refusedTarget: null })
             // Its going (a picker that saves and closes) is not the run's: what it holds is still the run's to decide, and its
             // original cannot go. Only one that may have gone out ends the sending, as in the first window.
@@ -1113,13 +1132,36 @@ export function createBrowserWindowShell(options: {
             const page = { win: w, showing: windowShowing(w, { openedBy: 'ai', place: () => null }), contents: c, debugger: createPageDebugger(c, own, undefined, true), shown: false, settled: false }
             second = page
             state.second = own
-            // Its first page waits, unasked, until the gate is on (a gate put on under a page on its way never answers), then opens.
+            // A move that begins before the gate is on is stopped unasked, whenever its request comes (`guarded`), and opened
+            // again behind the gate: only a read, known by its method. One that sends cannot be: it closes the window, and the operator hears.
             let waiting: string | null = null
+            let gated = false
+            let opening = 0
+            const openWaiting = async () => {
+              const to = waiting
+              waiting = null
+              const mine = ++opening
+              try {
+                if (to !== null) await c.loadURL(to, { httpReferrer: details.referrer })
+              } catch {
+                // The end of the move broken off may be taken for this one's: known once the window stops loading.
+                if (!c.isDestroyed() && c.isLoading()) await new Promise<void>(resolve => { c.once('did-stop-loading', () => resolve()); c.once('destroyed', () => resolve()) })
+                // Its first page never came (refused, offline): no empty window is left in the operator's way.
+                if (second === page && !page.shown && mine === opening) closeSecond()
+              }
+              page.settled = !own.movedEarly
+            }
+            function moveStopped(method: string, url: string) {
+              own.movedEarly = false
+              // Broken off, not failed: an error page would come in the window's place, and the site's hold on it would be gone.
+              if (!c.isDestroyed()) c.stop()
+              if (!isReadMethod(method)) { setImmediate(() => { if (second === page) closeSecond() }); return }
+              waiting = url
+              if (gated) void openWaiting()
+            }
             c.on('did-navigate', (_event, url) => { if (url !== '' && url !== EMPTY_PAGE) page.shown = true })
             c.on('will-frame-navigate', event => {
-              if (own.aiGateReady || !event.isMainFrame || event.defaultPrevented) return
-              event.preventDefault()
-              waiting = event.url
+              if (!own.aiGateReady && event.isMainFrame && !event.defaultPrevented) own.movedEarly = true
             })
             const ready = Promise.race([
               page.debugger.setMode('ai', { ...gate, ...(hold ? { hold } : {}) }).then(() => own.aiGateReady, () => false),
@@ -1129,11 +1171,9 @@ export function createBrowserWindowShell(options: {
               if (second !== page) return
               // The operator's use may have ended between the site's asking and here.
               if (!ok || operatorGate !== gate) { closeSecond(); return }
-              if (waiting !== null) await c.loadURL(waiting, { httpReferrer: details.referrer })
-            }).catch(() => {
-              // Its first page never came (refused, offline): no empty window is left in the operator's way.
-              if (second === page && !page.shown) closeSecond()
-            }).finally(() => { page.settled = true })
+              gated = true
+              await openWaiting()
+            })
             c.on('will-prevent-unload', event => event.preventDefault())
             w.on('page-title-updated', event => event.preventDefault())
             w.on('closed', () => { if (second === page) { second = null; state.second = null } })
@@ -1294,6 +1334,14 @@ export function createBrowserWindowShell(options: {
           clearTimeout(timer)
         }
       }
+      const heldPage = (on: WebContents): HeldWritePage => ({
+        async headings() {
+          const text = await inWorld(BROWSER_FIELD_HEADINGS_SCRIPT, on)
+          return typeof text === 'string' ? readBrowserFieldHeadings(text) : null
+        },
+        behind: () => !on.isDestroyed() && operated().contents !== on,
+        snapshot: async () => { const text = await inWorld(BROWSER_SNAPSHOT_SCRIPT, on); return state.site ? readBrowserPageSnapshot(text, state.site.host) : null },
+      })
       /** The page the operator was last shown: its numbers and points mean nothing on another one. */
       let shownPage: WebContents | null = null
       const pageChanged = () => shownPage !== null && shownPage !== operated().contents
@@ -1505,7 +1553,7 @@ export function createBrowserWindowShell(options: {
             // A write run: the page's writes are held for the run, and a Skill's never-read addresses are refused.
             ...(work ? {
               // A run under test (事前テスト) is given no way to send: its held writes are failed, whatever decides them.
-              hold: { hooks: work, send: workWindowSend(work, sendHeld) },
+              hold: { hooks: work, page: heldPage, send: workWindowSend(work, sendHeld) },
               decideRead: read => { try { const u = new URL(read.url); return !work.neverRead(`${u.pathname}${u.search}`) } catch { return false } },
             } : {}),
           }
@@ -1572,10 +1620,6 @@ export function createBrowserWindowShell(options: {
         async accountMarker(meta: string) {
           const v = await inWorld(browserAccountMarkerScript(meta), contents)
           return typeof v === 'string' && v !== '' && v.length <= 512 ? createHash('sha256').update(v, 'utf8').digest('hex') : null
-        },
-        // What the page calls its fields, for the person's card only (no value is read).
-        async fieldHeadings() {
-          return readBrowserFieldHeadings(await inWorld(BROWSER_FIELD_HEADINGS_SCRIPT))
         },
         async snapshot() {
           const page = operated().contents

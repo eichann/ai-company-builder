@@ -288,20 +288,21 @@ export type BrowserTypedResult = typeof BROWSER_TYPED_RESULTS[number]
  * What the app itself stopped while the operator had the window, told with the next result (else a press looks done and the
  * operator does it again): the app's fixed words only, never an address, a host or a word of the page.
  */
-export type BrowserStoppedWord = 'new-window-not-opened' | 'download-not-saved' | 'move-to-other-site-stopped' | 'data-from-other-site-stopped' | 'file-dialog-not-opened' | 'page-send-stopped'
+export type BrowserStoppedWord = 'new-window-not-opened' | 'download-not-saved' | 'move-to-other-site-stopped' | 'data-from-other-site-stopped' | 'file-dialog-not-opened' | 'page-send-stopped' | 'print-stopped'
 
 /**
  * The word for one refusal of the window (`reason` as its log names it; `resourceType` of a refused request), or null when
  * there is nothing the operator could do otherwise: a picture, a style, a counter's program.
  */
 export function browserStoppedWord(reason: string, resourceType?: string): BrowserStoppedWord | null {
-  if (reason.startsWith('ai-write:')) return 'page-send-stopped'
+  if (reason.startsWith('ai-write:') || reason === 'ai-unchecked-write') return 'page-send-stopped'
   switch (reason) {
     case 'popup': return 'new-window-not-opened'
     case 'download': return 'download-not-saved'
     case 'navigation':
     case 'redirect': return 'move-to-other-site-stopped'
     case 'file-chooser': return 'file-dialog-not-opened'
+    case 'print': return 'print-stopped'
     case 'host':
     case 'asset-use':
     case 'port':
@@ -553,8 +554,6 @@ export interface BrowserBrowseSurface {
    * cannot tell, and a run whose Skill declares a marker then sends nothing.
    */
   accountMarker?(meta: string): Promise<string | null>
-  /** What the page calls its forms' fields now, for the person's card only; empty when it cannot be read. Optional: a surface without it leaves the site's own names. */
-  fieldHeadings?(): Promise<ReadonlyMap<string, BrowserFieldHeading>>
   /** No frame the write gate does not see (as a run's `pageClean`). */
   pageClean(): boolean
   /** On a company account screen or moving there (as a run's `signingIn`): `enter` then refuses. */

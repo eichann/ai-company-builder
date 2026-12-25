@@ -88,6 +88,31 @@ test('a write of the second window is held for the run and answered by it; none 
   assert.deepEqual(result.detached, [])
 })
 
+test('a form sent into a window the site opened empty is stopped, told and never asked again as a read; one that reads opens', { skip }, () => {
+  assert.deepEqual(result.formInto, { windows: 1, told: ['page-send-stopped'] })
+  assert.ok(!result.got.some(g => g.includes('/posted-into')))
+  assert.equal(result.readInto, true)
+})
+
+test('a held write\'s card and the look after it are read from the page that made it, whichever is shown; one that is gone says nothing', { skip }, () => {
+  const from = result.from as Record<string, unknown>
+  assert.deepEqual(from['/in-second'], { fields: ['q'], behind: false, shows: false })
+  assert.deepEqual(from['/from-first'], { fields: ['who'], behind: true, shows: true })
+  assert.deepEqual(from['/in-second later'], { fields: null, behind: false })
+})
+
+test('no box of a second window ever comes up: cancelled, its gate on or not', { skip }, () => {
+  assert.deepEqual(result.box, { boxes: 0, cancelled: true })
+})
+
+test('a print of the page never brings up the computer\'s print panel while the AI works, in either window, however it is asked: the keyboard stays with the person, the page goes on, and the operator hears it; the person\'s own print afterwards is theirs', { skip }, () => {
+  const told = (name: string) => [name, ['print-stopped'], null, 0]
+  assert.deepEqual((result.front as Record<string, unknown>).prints, [
+    told('印刷する'), '印刷の後', told('命令で印刷する'), told('控えを印刷する'), ['取引先を探す', null, null, 0], told('一覧を印刷する'),
+  ])
+  assert.deepEqual(result.ownPrint, { printed: 1, boxes: 0 })
+})
+
 test('no other window opens: from the second one, another site\'s, a second at once, one that sends, one no press asked for, one whose reading changes something', { skip }, () => {
   assert.deepEqual([result.deeper, result.otherSite, result.two, result.afterGo, result.posting, result.changing, result.again, result.late], [2, 1, 2, 1, 1, 1, 1, 1])
   assert.ok(!result.got.some(g => g.includes('/changes') || g.includes('deeper') || g.includes('again')))
@@ -108,5 +133,6 @@ test('while the AI works, the site\'s own window lies behind every app\'s window
   const each = {
     opened: { visible: true, behind, left: 0 }, asking: { visible: true, behind, left: 0 }, asked: { behind: false, keyboard: true },
   }
-  assert.deepEqual(result.front, { typing: true, ai: each, person: each })
+  const { typing, ai, person } = result.front as Record<string, unknown>
+  assert.deepEqual([typing, ai, person], [true, each, each])
 })

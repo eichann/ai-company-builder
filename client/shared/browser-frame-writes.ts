@@ -96,6 +96,16 @@ const L = BROWSER_WORK_LIMITS
  */
 export type HeldBody = { kind: 'none' } | { kind: 'text'; text: string } | { kind: 'unreadable' } | { kind: 'parts'; parts: HeldPart[] }
 
+/** The page a held write came from, asked while its window is there. */
+export interface HeldWritePage {
+  /** What it calls its forms' fields now, for the person's card only (no value is read); null when it cannot be asked: its window is gone, or it does not answer. */
+  headings(): Promise<ReadonlyMap<string, BrowserFieldHeading> | null>
+  /** Its window is open while the operator is shown another one: the page shown says nothing of this write. */
+  behind(): boolean
+  /** The page as it is now; null when it cannot be read. */
+  snapshot(): Promise<BrowserPageSnapshot | null>
+}
+
 /**
  * A write the page made, held by the window (DevTools Fetch, `ai` mode of a write run): what the core may read of it, and
  * `send` — the shell's one way to send **exactly that request** (its method, address, headers and bytes, with the window's
@@ -103,6 +113,8 @@ export type HeldBody = { kind: 'none' } | { kind: 'text'; text: string } | { kin
  * and `steps.beforeSend` synchronously right before it leaves. Its Cookie and CSRF values never pass through main's code.
  */
 export interface HeldPageWrite {
+  /** The page that made it (a site may have two windows open): what the card and the look after the send are read from. Absent: it cannot be asked. */
+  page?: HeldWritePage
   method: string
   url: string
   contentType: string
@@ -334,7 +346,7 @@ export const pressValueShowable = (value: string): boolean => !PRESS_VALUE_BAD_R
  * fields are left out; a field nobody can explain never gets here (the promise refused it first). Null when a value
  * cannot be shown as it is sent (`pressValueShowable`): such a write is refused, never pressed.
  */
-export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'showAll' | 'money'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }> = [], headings?: ReadonlyMap<string, BrowserFieldHeading>): PressCardItem[] | null {
+export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'showAll' | 'money'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }> = [], headings: ReadonlyMap<string, BrowserFieldHeading> | null = new Map()): PressCardItem[] | null {
   if (frame.showAll) return pressEveryField(frame, shape, known, headings)
   const own = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
   const money = new Set(frame.money ?? [])
@@ -383,10 +395,12 @@ function withoutSecrets(value: string): string {
  * and one field, so a number that happens to be the same is never named wrongly — and the site's own name of the field
  * stands beside it: the right value in the wrong field (two dates the other way round) must be seen here. When the field's
  * name is another thing the person asked for, the row says it may be the wrong field, before all others. Any other field has
- * the site's own name and is marked as not the person's; a password's or a session's value is not shown. Null when a name or
- * a value cannot be shown as it is sent: refused, never pressed.
+ * the site's own name and is marked as not the person's; a password's or a session's value is not shown. When the page could
+ * not be asked (`asked` null) which field is a password's is not known: only a value the person gave is shown. Null when a
+ * name or a value cannot be shown as it is sent: refused, never pressed.
  */
-function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }>, headings: ReadonlyMap<string, BrowserFieldHeading> = new Map()): PressCardItem[] | null {
+function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }>, asked: ReadonlyMap<string, BrowserFieldHeading> | null): PressCardItem[] | null {
+  const headings = asked ?? new Map<string, BrowserFieldHeading>()
   // Where it goes: a part the plan left open, and one it wrote out itself that holds a number (which record; not an address's `v2`).
   const open = frame.path.split('/').map(seg => (/\d/.test(seg) && !/^v\d+$/i.test(seg) ? '{x}' : seg)).join('/')
   const target = pressCardItems({ path: open }, { ...shape, fields: new Map() })
@@ -415,6 +429,7 @@ function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, 
     const field = fieldOf(r.name)
     if ([r.name, headingOf(r.name) ?? ''].some(isSecretFieldName) || headings.get(r.name)?.secret) return { rank: 2, label: field, value: BROWSER_WORK_CARD_WORDS.pressSecret, byAi: true }
     const label = named(r.value)
+    if (asked === null && label === null && r.value !== '') return { rank: 2, label: field, value: BROWSER_WORK_CARD_WORDS.pressUnread, byAi: true }
     const at = plain(headingOf(r.name) ?? r.name)
     const wrong = label !== null && at !== plain(label) && known.some(k => plain(k.label) === at)
     const whole = label === null ? field : BROWSER_WORK_CARD_WORDS.pressField(label, field, wrong)
@@ -1437,6 +1452,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   pressField: (label: string, field: string, wrong: boolean) => `${label}（サイトの欄：${field}${wrong ? '。欄が違うかもしれません' : ''}）`,
   /** In place of the value of a password, token or session field on that card. */
   pressSecret: '（パスワードなどの欄なので、表示しません）',
+  /** In place of a value the person did not give, when the page can no longer say which field is a password's. */
+  pressUnread: '（元の画面で確かめられない欄なので、表示しません）',
   pressCancel: 'やめる',
   pressGone: 'この申請は、もう押せません（中身が変わったか、作業が終わったか、時間が過ぎました）。',
   pressFailed: '押したことを ACB に記録できませんでした。サイトには送っていません。少し待ってから、もう一度押してください。',

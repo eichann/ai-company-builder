@@ -40,7 +40,7 @@ function held(sent: string[], body: string, onReady?: () => void): HeldPageWrite
   return h
 }
 
-function world(o: { press?: WriterPress | null; permit?: () => BrowserLinesAnswer; frames?: WorkFrame[]; noPromise?: boolean; headings?: () => Promise<ReadonlyMap<string, { heading: string | null; secret: boolean }>>; going?: () => boolean } = {}) {
+function world(o: { press?: WriterPress | null; permit?: () => BrowserLinesAnswer; frames?: WorkFrame[]; noPromise?: boolean; going?: () => boolean; known?: ReadonlyArray<{ label: string; value: string }> } = {}) {
   const permits: Array<{ press?: { seq: number; fingerprint: string } }> = []
   const api: FrameWritesApi = {
     async framePermit(_c, _r, body) {
@@ -50,7 +50,7 @@ function world(o: { press?: WriterPress | null; permit?: () => BrowserLinesAnswe
     async frameReport() { return { kind: 'ok', value: {} } },
   }
   const writer = createFrameWriter({
-    companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: HOST, frames: (o.frames ?? [ORDER]).map(f => ({ ...f })), api, going: o.going ?? (() => true), ...(o.headings ? { headings: o.headings } : {}), stepsSoFar: () => 0,
+    companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: HOST, frames: (o.frames ?? [ORDER]).map(f => ({ ...f })), api, going: o.going ?? (() => true), ...(o.known ? { known: o.known } : {}), stepsSoFar: () => 0,
     promise: () => (o.noPromise ? null : {
       state: () => browserPromiseState({ values: [{ digest: digest('コピー用紙'), source: 'person' }], binds: [{ frame: 1, field: 'item', digest: digest('コピー用紙') }], decisions: [] }, []),
       digest, ask: async () => 'denied',
@@ -400,18 +400,20 @@ test('the page\'s own heading of a field stands on the card: read off a label, a
   for (const bad of [null, '', '{}', '[1,["a"],["b",2]]']) assert.equal(readBrowserFieldHeadings(bad).size, 0)
 })
 
-test('the headings are read right before the card of such a write; unread, the site\'s own names stand; a run stopped meanwhile asks nothing and sends nothing', async () => {
+test('the headings are read right before the card of such a write, off the page that made it; a page that cannot be asked leaves the site\'s own names and only the values the person gave; a run stopped meanwhile asks nothing and sends nothing', async () => {
   const ALL: WorkFrame = { ...ORDER, body: undefined, bind: undefined, show: undefined, money: undefined, showAll: true }
-  const run = async (headings: () => Promise<ReadonlyMap<string, { heading: string | null; secret: boolean }>>, going = () => true) => {
-    const asked: string[][] = []
+  const run = async (headings: (() => Promise<ReadonlyMap<string, { heading: string | null; secret: boolean }> | null>) | null, going = () => true) => {
+    const asked: string[][][] = []
     const sent: string[] = []
-    const { writer } = world({ frames: [ALL], headings, going, press: { ask: async (a) => { asked.push(a.items.map(i => i.label)); return { kind: 'denied' as const } }, sha256Hex: digest } })
-    await writer.hold(held(sent, 'item=x1'))
+    const { writer } = world({ frames: [ALL], known: [{ label: '品名', value: 'x1' }], going, press: { ask: async (a) => { asked.push(a.items.map(i => [i.label, i.value])); return { kind: 'denied' as const } }, sha256Hex: digest } })
+    await writer.hold({ ...held(sent, 'item=x1&pin2=4412&memo='), ...(headings ? { page: { headings, behind: () => false, snapshot: async () => null } } : {}) })
     assert.deepEqual(sent, [])
     return { asked, record: writer.records()[0] }
   }
-  assert.deepEqual((await run(async () => new Map([['item', { heading: '品名', secret: false }]]))).asked, [['品名']])
-  assert.deepEqual((await run(async () => { throw new Error('gone') })).asked, [['item']])
+  assert.deepEqual((await run(async () => new Map([['item', { heading: '品名', secret: false }], ['pin2', { heading: null, secret: false }]]))).asked, [[['品名（サイトの欄：品名）', 'x1'], ['pin2', '4412'], ['memo', CW.pressEmpty]]])
+  for (const gone of [async () => { throw new Error('gone') }, async () => null, null]) {
+    assert.deepEqual((await run(gone)).asked, [[['品名（サイトの欄：item）', 'x1'], ['pin2', CW.pressUnread], ['memo', CW.pressEmpty]]])
+  }
   let on = true
   const cut = await run(async () => { on = false; return new Map() }, () => on)
   assert.deepEqual(cut.asked, [])
