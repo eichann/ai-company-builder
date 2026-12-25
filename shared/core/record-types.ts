@@ -24,6 +24,7 @@ import { parseSeenOnSite, seenOnSiteProblems, type SeenOnSite } from './seen-on-
 import { parseTypeRules, type TypeRule } from './type-rules'
 import { parseCreateWho, parseUniqueKeys, type UniqueKey } from './type-create'
 import { parseWhoList, sameWhoList, whoWordsAsSubjects, type WhoSubject } from './who-subjects'
+import { parseTypeWaits, type TypeWait } from './type-waits'
 import { isYamlMap, parseYamlLite, splitFrontmatter, type YamlValue } from './yaml-lite'
 
 /** Type, field, link, state, action and argument names: English, lower case. */
@@ -398,6 +399,12 @@ export interface TypeDefinition {
    * Dropping or changing it is breaking (`compareTypeDefinitions`): what was made would be read wider. Absent = none.
    */
   audience?: WhoSubject[]
+  /**
+   * YAML `waits`: how long a record may stay in a state before someone is told (type-waits.ts). Absent = none (left out
+   * of the definition then, so stored definitions compare equal). Adding, changing or dropping one is not breaking:
+   * nothing is stored for a wait.
+   */
+  waits?: Record<string, TypeWait>
 }
 
 /**
@@ -828,7 +835,7 @@ const RESERVED_FIELD_NAMES = new Set(['id', 'type', 'links', 'state', 'version',
  * type that has them (its company would believe them held), so without this the key is refused like any unknown one.
  */
 export interface TypeParseOptions { rules?: boolean }
-// `rules`, `create_who` and `unique` alike: a reader that does not hold them must not take a type that has them.
+// `rules`, `create_who`, `unique`, `audience` and `waits` alike: a reader that does not hold them must not take a type that has them.
 
 export type TypeParseResult = { ok: true; definition: TypeDefinition } | { ok: false; errors: string[] }
 
@@ -850,7 +857,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue, opts: TypeP
   const err = (m: string) => { if (errors.length < 50) errors.push(m) }
   if (!ONTOLOGY_NAME_RE.test(name)) err(`型の名前「${name}」は英小文字・数字・_ で書いてください`)
   if (!isYamlMap(raw)) return { ok: false, errors: ['定義は「項目名: 値」の形で書いてください'] }
-  const known = new Set(['label', 'version', 'implements', 'storage', 'fields', 'links', 'states', 'initial', 'final', 'create_states', 'proposal_states', 'place_follows', 'state_labels', 'auto_match', 'actions', 'description', ...(opts.rules ? ['rules', 'create_who', 'unique', 'audience'] : [])])
+  const known = new Set(['label', 'version', 'implements', 'storage', 'fields', 'links', 'states', 'initial', 'final', 'create_states', 'proposal_states', 'place_follows', 'state_labels', 'auto_match', 'actions', 'description', ...(opts.rules ? ['rules', 'create_who', 'unique', 'audience', 'waits'] : [])])
   for (const k of Object.keys(raw)) if (!known.has(k)) err(`知らない項目「${k}」があります`)
 
   if (!isStr(raw.label)) err('label（画面に出す名前）を書いてください')
@@ -1201,6 +1208,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue, opts: TypeP
     const f = s.type === 'field' && Object.prototype.hasOwnProperty.call(fields, s.id) ? fields[s.id] : undefined
     if (s.type === 'field' && (!f || f.kind !== 'person' || f.source !== 'server')) err(`audience の欄「${s.id}」は、この型の人の欄（kind: person, source: server）です`)
   }
+  const waits = opts.rules ? parseTypeWaits(raw.waits, { fields, states, final, stateLabels, proposalStates }, err) : undefined
   // Whoever may change a field that decides who reads may show the record to anyone: never `anyone` (said in the same words).
   const feeding = new Set((audience ?? []).filter(s => s.type === 'field').map(s => s.id))
   for (const [aname, a] of Object.entries(actions)) {
@@ -1234,6 +1242,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue, opts: TypeP
       ...(createWho ? { createWho } : {}),
       ...(unique ? { unique } : {}),
       ...(audience ? { audience } : {}),
+      ...(waits ? { waits } : {}),
     },
   }
 }

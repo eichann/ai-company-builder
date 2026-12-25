@@ -92,14 +92,15 @@ const stored = () => conn.prepare('SELECT id, kind, read_at, dedupe_key, action,
 
 describe('the table (shared/core/notification-settle.ts)', () => {
   it('only the clear kinds settle; every other kind of today never does, whatever is known', () => {
-    expect(Object.keys(NOTICE_SETTLE_RULES).sort()).toEqual(['ai_started', 'due_tomorrow', 'job_expired', 'job_failed', 'job_paused', 'minutes_arrived', 'overdue'])
-    const everything = { meetingState: 'read', occurrenceState: 'done', jobState: 'active', recordFinal: true, aiTurnEnded: true }
+    expect(Object.keys(NOTICE_SETTLE_RULES).sort()).toEqual(['ai_started', 'due_tomorrow', 'job_expired', 'job_failed', 'job_paused', 'minutes_arrived', 'overdue', 'state_waiting'])
+    const everything = { meetingState: 'read', occurrenceState: 'done', jobState: 'active', recordFinal: true, aiTurnEnded: true, waitOver: true }
     for (const kind of [...NOTIFICATION_KINDS, 'a_kind_of_a_later_build']) {
       expect(noticeSettled(kind, everything)).toBe(kind in NOTICE_SETTLE_RULES)
     }
   })
 
   it('each kind by its own condition, and an unknown state never settles', () => {
+    for (const over of [false, null, undefined]) expect(noticeSettled('state_waiting', { waitOver: over, recordFinal: true })).toBe(false)
     for (const ended of [false, null, undefined]) expect(noticeSettled('ai_started', { aiTurnEnded: ended })).toBe(false)
     expect(noticeSettled('minutes_arrived', { meetingState: 'arrived' })).toBe(false)
     for (const s of ['received', 'reading', 'read', 'skipped']) expect(noticeSettled('minutes_arrived', { meetingState: s })).toBe(true)

@@ -1,0 +1,14 @@
+{
+  "sample-goods-apply@0.1.0": [
+    {
+      "rule": "open-create",
+      "where": "types/supply_request.md: fields",
+      "reason": "担当は、申請を用意した本人が自分を入れる。後から変えられるのは、引き継げる人だけ"
+    },
+    {
+      "rule": "ui-app",
+      "where": "plugin.yaml: ui.app",
+      "reason": "AI に入れてもらうボタンに要る。使う人のアプリが 0.9.0 以上であることを、配る前に確かめる"
+    }
+  ]
+}

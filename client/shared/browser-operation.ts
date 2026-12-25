@@ -377,11 +377,11 @@ export function foreignFrameCount(site: BrowserSiteSetting, mainProcessId: numbe
  * asks the proxy. Hosts are the setting's (`normalizeBrowserHost`: [a-z0-9.-]) and are embedded as
  * JSON, so the script is data, never the setting's code.
  */
-export function browserProxyScript(site: BrowserSiteSetting, refusePort: number, helperHosts: readonly string[] = []): string {
+export function browserProxyScript(site: BrowserSiteSetting, refusePort: number, helperHosts: readonly string[] = [], sockets = true): string {
   if (!Number.isInteger(refusePort) || refusePort <= 0 || refusePort > 65535) throw new Error('bad refusing proxy port')
   const hosts = [site.host, ...site.assetHosts, ...helperHosts].map(h => normalizeBrowserHost(h)).filter((h): h is string => !!h)
   return `var DIRECT_HOSTS = ${JSON.stringify(hosts)};
-function FindProxyForURL(url, host) {
+function FindProxyForURL(url, host) {${!sockets ? "\n  if (/^wss?:/i.test(url)) return 'PROXY 127.0.0.1:" + refusePort + "';" : ''}
   host = String(host).toLowerCase();
   if (host.charAt(host.length - 1) === '.') host = host.slice(0, -1);
   for (var i = 0; i < DIRECT_HOSTS.length; i++) if (DIRECT_HOSTS[i] === host) return 'DIRECT';
