@@ -291,3 +291,11 @@ test('a table an AI made and the member gave: said on the first rows\' card and 
   await openPreview(page, 'browser-list-card', q({ table: 'payments' }))
   await expect(page.getByText('AI が作った表です')).toHaveCount(0)
 })
+
+test('a table the member gave, made by nobody knows whom: one quiet line beside the table, no word of an AI', async ({ page }) => {
+  for (const at of ['first', 'rest']) {
+    await openPreview(page, 'browser-list-card', q({ table: 'payments', at, foreign: 'none' }))
+    await expect(page.getByText('この表の値で送ります。中身を確かめてから押してください。')).toBeVisible()
+    await expect(page.getByText('AI が作った')).toHaveCount(0)
+  }
+})

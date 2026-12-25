@@ -89,6 +89,8 @@ const LATER_TABLES = [
   'browser_line_grants',
   'browser_site_grants',
   'browser_site_grant_history',
+  // Which writes of a pre-approved Skill, the person's own to send, may go from a list with one press (services/send-list-marks).
+  'browser_send_list_marks',
   'browser_shape_notices',
   'browser_shape_report_counts',
   // agent-browser.md "This PC's registration": PC registrations, their history, each plan's PC.

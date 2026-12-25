@@ -2,7 +2,7 @@
 // Preview page for the card of the rest of a list (src/features/browser-plans/components/BrowserListCard.tsx).
 // `?at=live` | `live-login`: the card with main stood in for (BrowserListWork.tsx); `rest` (default) | `running` | `unknown` | `login` | `refusals` | `finished`; `?table=training`: another subject;
 // `?seen=1`: the
-// first row's result was the member's own word; `many=1` | `foreign=all` | `foreign=changed` | `foreign=by-ai` (given by hand, made by an AI): rows that are not the member's own; `ended=1`: a newer list took over; `?theme=dark`. Every name is made up. What the member does lands in `window.__calls`.
+// first row's result was the member's own word; `many=1` | `foreign=all` | `foreign=changed` | `foreign=by-ai` (given by hand, made by an AI) | `foreign=none` (given by hand): rows that are not the member's own; `ended=1`: a newer list took over; `?theme=dark`. Every name is made up. What the member does lands in `window.__calls`.
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
@@ -68,7 +68,7 @@ if (demo) {
   else for (const i of at === 'finished' && params.get('ended') !== '1' ? table.rows.keys() : demo.firsts) states[i] = { state: 'done' }
 }
 const DEMO: Partial<Parameters<typeof BrowserListCard>[0]> = demo ? {
-  person: params.get('foreign') === 'by-ai' ? { ...demo.person, foreign: [], copied: true as const, byAi: true as const } : params.get('foreign') === 'all' ? { ...demo.person, foreign: [...table.rows.keys()] } : params.get('foreign') === 'changed' ? { ...demo.person, copied: true, foreign: [5], changed: { 5: { column: table.columns[2], from: '4,150円', to: table.rows[5][2] } } } : demo.person,
+  person: ['by-ai', 'none'].includes(params.get('foreign') ?? '') ? { ...demo.person, foreign: [], copied: true as const, ...(params.get('foreign') === 'by-ai' ? { byAi: true as const } : {}) } : params.get('foreign') === 'all' ? { ...demo.person, foreign: [...table.rows.keys()] } : params.get('foreign') === 'changed' ? { ...demo.person, copied: true, foreign: [5], changed: { 5: { column: table.columns[2], from: '4,150円', to: table.rows[5][2] } } } : demo.person,
   ...(params.get('ended') === '1' ? { ended: true as const } : {}), file: { path: demo.file, byAi: false }, onOpenFile: () => calls.push('open file'), beside: at === 'first' ? [] : [...demo.beside],
   ...(at === 'first' ? { first: { row: demo.firsts[0], nth: 1, places: [...table.columns.map((c, i) => ({ column: c, name: c === '貸出日' ? '利用開始日' : c, value: table.rows[demo.firsts[0]][i] })), ...demo.beside.map(b => ({ column: null, name: b.name, value: b.value }))] } } : {}),
 } : {}

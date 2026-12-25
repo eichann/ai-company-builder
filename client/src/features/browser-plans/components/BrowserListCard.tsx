@@ -289,7 +289,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
       {!choosing && !folds && <p className="mt-2 text-small text-text">{W.counts(view.rows, v)}</p>}
       {file && (
         <p data-list-file className="mt-3 break-words text-small text-text-muted">
-          {W.file}{onOpenFile ? <button type="button" onClick={onOpenFile} className="rounded-small underline hover:text-text focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring">{file.path}</button> : file.path}{file.byAi && W.fileByAi}
+          {W.file}{onOpenFile ? <button type="button" onClick={onOpenFile} className="rounded-small underline hover:text-text focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring">{file.path}</button> : file.path}{file.byAi && W.fileByAi}{person?.copied && !person.byAi && (choosing || ownCard) && <span className="ml-2">{W.lookFirst}</span>}
         </p>
       )}
       {folds && <Button size="sm" className="mt-2" aria-expanded={whole} onClick={() => setWholeIn(whole ? null : phase)}>{whole ? W.fold : W.whole(view.rows.length)}</Button>}

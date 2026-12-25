@@ -588,9 +588,16 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       const columns = input.columns.map(c => ({ at: headings.indexOf(flat(c.column)), label: c.label.trim() })).sort((a, b) => a.at - b.at)
       if (columns.length === 0 || columns.length > L.personValues || new Set(columns.map(c => c.label)).size !== columns.length || new Set(columns.map(c => c.at)).size !== columns.length
         || columns.some(c => c.label === '' || c.label.length > L.personLabel || !valueOk(c.label))) return no(T.badColumns)
-      if (mine(input.companyId).some(l => (l.driving || l.acting) && l.kept.task.site === input.site)) return no(T.otherList)
       const table: ListTable = { columns: columns.map(c => input.table.columns[c.at]), rows: input.table.rows.map(r => columns.map(c => r[c.at])) }
       const placed = columns.map(c => ({ column: input.table.columns[c.at], label: c.label }))
+      // Asked again with the table put in, as the waiting card said: that card, not pressed, stops as by the member's own stop.
+      const giveWay = mine(input.companyId).filter(l => input.given?.own && !l.kept.task.copied && l.kept.task.conversationId === input.conversationId && l.kept.task.site === input.site
+        && l.ask !== null && l.going !== null && !l.going.let && !l.acting && sharedWith(l, table, placed).all.length > 0)
+      if (mine(input.companyId).some(l => (l.driving || l.acting) && l.kept.task.site === input.site && !giveWay.includes(l))) return no(T.otherList)
+      for (const l of giveWay) {
+        set(l, stopped(putBack(l.kept.run, l.going!.row), { kind: 'person' }))
+        l.going!.cut.abort()
+      }
       // The same rows asked for again. A list that goes on by itself goes on from its own card, never as a second one; one that
       // does not (through, stopped by the member) ends here, and the rows it sent stay out until the member chooses them.
       const name = (skill: string) => skill.split('/').at(-1)
@@ -616,7 +623,9 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       if (olds.includes(false)) { deps.store.save(owner, { ...kept, run: moved(kept.run) }); return no(T.oneByOne) }
       const l = live(owner, kept, false)
       input.onCard(owner.cardId)
-      drive(l)
+      // The window of the one that gave way closes first.
+      if (giveWay.length > 0) void Promise.all(giveWay.map(g => g.driving)).then(() => drive(l))
+      else drive(l)
       return { words: T.started(table.rows.length) }
     },
 

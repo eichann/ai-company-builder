@@ -55,7 +55,7 @@ export interface ListPerson {
   /** …and an AI made it, in another consultation. */
   byAi?: true
   /** Why the app has no copy, where it can tell. */
-  noCopy?: 'by-ai' | 'saved-since'
+  noCopy?: 'by-ai' | 'saved-since' | 'not-put-in'
   /** The columns the Skill names as amounts. */
   money: readonly number[]
   /** The Skill's own word for the press (its `button`): the card says every row's coming and going in it. */
@@ -335,9 +335,11 @@ export const LIST_WORDS = Object.freeze({
   unproven: {
     'by-ai': 'AI が作った表なので、1件ずつになります。表を開いて中身を確かめてから、新しい相談で付けると、まとめて押せます。',
     'saved-since': '相談を始めた後に保存された表なので、1件ずつになります。表を開いて中身を確かめてから、新しい相談で付けると、まとめて押せます。',
+    'not-put-in': 'この表をここに付けて、もう一度頼むと、まとめて押せます。このままだと、1件ずつになります。',
     unknown: 'あなたが渡したままの表か確かめられないので、1件ずつになります。表を開いて中身を確かめてから、新しい相談で付けると、まとめて押せます。',
   },
-  /** Beside the press of a table the member gave and an AI made. */
+  /** Beside the table the member gave: who made it nobody here knows, or an AI did. */
+  lookFirst: 'この表の値で送ります。中身を確かめてから押してください。',
   madeByAi: 'AI が作った表です。中身を確かめてから押してください。',
   /** Most of what is left differs from what they gave: said once as well. */
   changedSince: '表が、相談を始めた後に変わっています。表を開いて中身を確かめてから、新しい相談で付けると、まとめて押せます。',

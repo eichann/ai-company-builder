@@ -1,7 +1,7 @@
 // Which rows of a table are the member's own (shared/own-rows.ts): one press may stand only for those.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { namesFile, rowsBesideCopy, rowsWrittenBy } from '../shared/own-rows'
+import { rowsBesideCopy, rowsWrittenBy } from '../shared/own-rows'
 
 const rowWrittenBy = (row: string[], texts: string[]) => rowsWrittenBy([row], texts).has(0)
 
@@ -60,14 +60,5 @@ describe('a table beside the copy of what the member gave', () => {
     // A column left out of the table: what stood there is not shown any more.
     assert.deepEqual(beside([copy.rows[0].slice(0, 2)], ['相手', '金額']).own, [])
     assert.deepEqual(beside([[...copy.rows[0], '急ぎ']], [...copy.columns, 'メモ']).own, [])
-  })
-})
-
-describe('a file named in the member\'s words', () => {
-  it('its whole name, and the folder where one is written; never the end of another\'s name, or a name that goes on before it', () => {
-    for (const said of ['支払.csv を入れて', '「支払.csv」です', '表/支払.csv で', '経理/表/支払.csv', 'これです。支払.csv', '一覧：\n 支払.csv']) assert.equal(namesFile(said, '経理/表/支払.csv'), true, said)
-    for (const said of ['11月支払.csv を', '11月の支払.csv を', '11月 支払.csv を', '(控え)支払.csv', '前の-支払.csv', '別/支払.csv', '11月 表/支払.csv', '支払.csvx', '支払']) assert.equal(namesFile(said, '経理/表/支払.csv'), false, said)
-    // Another table that is there: its longer name is that table's.
-    assert.equal(namesFile('控え、支払.csv を', '支払.csv', ['支払.csv', '控え、支払.csv']), false)
   })
 })

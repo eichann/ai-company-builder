@@ -93,26 +93,3 @@ export function rowsBesideCopy(copy: ListTable, now: ListTable): RowsBesideCopy 
   })
   return { own, changed }
 }
-
-/** Where a name may begin: the start of a line, or after a mark that ends what stood before. Never after a word: 「11月 支払.csv」 may be another file. */
-const BEGINS = /(?:^|[\r\n「『（([【<"'、。,:：!！?？@])[^\S\r\n]*$/
-
-/**
- * Does the member's text name this file: its whole name, where a name begins, and, where a folder stands before it, that
- * folder. Not a part of the longer name of another table (`others`). When unsure it does not.
- */
-export function namesFile(text: string, companyPath: string, others: readonly string[] = []): boolean {
-  const [said, whole] = [text.normalize('NFC'), companyPath.normalize('NFC')]
-  const nameOf = (p: string) => p.normalize('NFC').split('/').at(-1) ?? ''
-  const name = nameOf(whole)
-  const longer = others.map(nameOf).filter(o => o.length > name.length && o.endsWith(name))
-  for (let at = name === '' ? -1 : said.indexOf(name); at !== -1; at = said.indexOf(name, at + 1)) {
-    const before = said.slice(0, at)
-    if (/^[A-Za-z0-9]/.test(said.slice(at + name.length)) || longer.some(o => `${before}${name}`.endsWith(o))) continue
-    const from = before.endsWith('/') ? before.search(/[^\s「」『』（）()"'、。,]*$/) : at
-    if (!BEGINS.test(before.slice(0, from))) continue
-    const folder = before.slice(from).replace(/^\/+/, '')
-    if (folder === '' || `/${whole.slice(0, -name.length)}`.endsWith(`/${folder}`) || folder.endsWith(`/${whole.slice(0, -name.length)}`)) return true
-  }
-  return false
-}

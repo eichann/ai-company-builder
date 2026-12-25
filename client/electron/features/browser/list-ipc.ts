@@ -67,7 +67,7 @@ export function startListFromFile(deps: {
       const maker = deps.makerOf(input.companyId, at)
       return deps.lists.start({
         ...input, table: read.table, file: { path: at, byAi: maker !== null && maker === input.conversationId },
-        ...(deps.given ? { given: await deps.given.of(input.companyId, input.conversationId, { path: at, modified: got.prepared.file.modified, table: read.table }) } : {}),
+        ...(deps.given ? { given: await deps.given.of(input.companyId, input.conversationId, { path: at, modified: got.prepared.file.modified, changed: got.prepared.file.changed, table: read.table }) } : {}),
       })
     } finally {
       await files.dispose()
