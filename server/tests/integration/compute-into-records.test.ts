@@ -8,6 +8,7 @@
  * - the server puts the value in: the answer computed now, as the member, the one the AI was given — else nothing is written;
  *   what the function read changed since, too;
  * - the body never holds the value: a server that does not look at `computed` writes no such value;
+ * - a write without `computed` (an older app's) is as before and is never called a computation's answer;
  * - none for an empty input, a list, an empty or unknown value, or a field the AI wrote itself;
  * - a refusal is the same whether the plugin is missing, not the member's or not in the step, and never tells what the
  *   member cannot read;
@@ -235,6 +236,18 @@ describe('計算の答えは、サーバーが記録に入れる', () => {
     expect(made.ok, JSON.stringify(made)).toBe(true)
     expect(fieldsOf(made.value.record.id).approver ?? null).toBeNull()
     expect([fieldsOf(bill).difference, kept()]).toEqual([1, []])
+  })
+
+  it('`computed` を送らない古いアプリの書き込みは今までどおりで、計算の答えとは残らない', async () => {
+    const token = await tokenOf(member)
+    const made = await propose(token, undefined, { approver: '課長' })
+    expect([made.status, (await set(token, undefined, { difference: 3 })).status], JSON.stringify(made.body)).toEqual([201, 200])
+    const id = made.body.data.record.id
+    expect([fieldsOf(id).approver, fieldsOf(bill).difference, kept()]).toEqual(['課長', 3, []])
+    for (const r of [id, bill]) {
+      const h = await http({ user: member.userId, method: 'GET', path: `/api/companies/${CO}/records/item/${r}/history` })
+      expect(h.body.data.entries.filter((e: Json) => e.computed)).toEqual([])
+    }
   })
 
   it('空の値の計算・並び・空の答え・無い値・AI が自分でも値を書いた欄は断る', async () => {
