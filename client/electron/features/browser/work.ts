@@ -1266,8 +1266,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const answered = (onward: boolean) => [wordsFor(onward), carried].filter(Boolean).join('\n')
       if (!input.signal.aborted && workMayAskAgain(end)) return { ...said(answered(false)), again: answered(true) }
       const settled = !input.signal.aborted && workSettled(end, records.map(r => r.outcome))
-      // Nothing left for the person to do with it either: a look may close the window it opened (`leftOver`).
-      if (settled && !trial && e.next === null && e.inDoubt === null) win.finished?.()
+      // Nothing left for the person to do with it either: a look may close the window it opened (`leftOver`). A write whose
+      // number was not taken off the site stays on the screen: that page is all there is to say it was made.
+      const numbered = doneRecords.length === 0 || toCarry.some(c => c.read.value.kind === 'code')
+      if (settled && !trial && e.next === null && e.inDoubt === null && numbered) win.finished?.()
       return {
         ...said(answered(false)),
         ...(settled ? { onward: answered(true) } : {}),

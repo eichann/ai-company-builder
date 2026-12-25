@@ -55,6 +55,8 @@ const LOST: Answer = { kind: 'no-answer' }
 const refused = (code: string): Answer => ({ kind: 'refused', code } as Answer)
 
 interface World {
+  /** What the site answers to the write, with the number the approved frame names. */
+  number?: string
   /** The card the run meets (a run without one: `none`). */
   card: Kind | 'none'
   /** How long a stopped card waits (default: the app's half hour). */
@@ -105,7 +107,7 @@ function world(o: World) {
         if (!(await steps.ready())) return { sent: false, stage: 'ready' }
         if (!steps.beforeSend()) return { sent: false, stage: 'before-send' }
         sent.push(host)
-        return o.noSiteAnswer ? { sent: true, answer: null } : { sent: true, answer: { status: 201, body: '{}', headers: [], bytes: new Uint8Array([123, 125]) } }
+        return o.noSiteAnswer ? { sent: true, answer: null } : { sent: true, answer: { status: 201, body: o.number ?? '{}', headers: [], bytes: new TextEncoder().encode(o.number ?? '{}') } }
       },
     }
     return {
@@ -137,7 +139,7 @@ function world(o: World) {
       return ok({
         runId: idFor(skill, 'run'), state: plan ? 'waiting' : 'open', endReason: null, host: skill.host, source: 'skill', skill: body.skill, planHash: PLAN_HASH,
         needsApproval: plan, approval: plan ? null : 'pre_approved', createdAt: '', expiresAt: o.runExpiresAt ?? '', endedAt: null, writes: [], ...(o.earlier ? { doubts: [{ write: 9, runId: EARLIER_RUN, confirmableAt: new Date(T0).toISOString(), frame: { method: 'POST', path: '/items', query: null } }] } : {}), ...(body.trial ? { trial: true } : {}), approvalToken: plan ? 'f'.repeat(64) : null, afterRead: [], neverRead: [],
-        frames: [{ frame: 1, method: 'POST', path: '/items', fields: {}, max: 1, used: 0, left: 1, body: ['title'], ...(o.card === 'press' ? { confirm: 'person', show: {} } : {}), ...(o.card === 'ask' || o.card === 'press' ? { bind: { title: '名前' } } : {}) }],
+        frames: [{ frame: 1, method: 'POST', path: '/items', fields: {}, max: 1, used: 0, left: 1, body: ['title'], ...(o.number ? { receipt: { label: '受付番号', number: 'R-{n}' } } : {}), ...(o.card === 'press' ? { confirm: 'person', show: {} } : {}), ...(o.card === 'ask' || o.card === 'press' ? { bind: { title: '名前' } } : {}) }],
       })
     },
     async framePromise() { return ok({ made: true }) },
@@ -695,16 +697,20 @@ test('the newest hundred cards are kept: an older one is gone from every screen,
 
 test('a window is given up for a look only by a work that ended for certain: not in doubt, not a trial, not stopped, not waiting', async () => {
   const host = SKILLS.coupons.host
-  const whole = world({})
+  const number = '{"no":"R-2041"}'
+  const whole = world({ number })
   await request(whole).words
   assert.deepEqual([whole.sent, whole.sure], [[host], [host]])
-  const doubt = world({ noSiteAnswer: true })
+  const numberless = world({})
+  await request(numberless).words
+  assert.deepEqual([numberless.sent, numberless.sure], [[host], []], 'its number was not taken: the page stays')
+  const doubt = world({ number, noSiteAnswer: true })
   await request(doubt).words
   assert.deepEqual([doubt.sent, doubt.sure], [[host], []], 'nobody knows whether it was sent')
-  const trial = world({})
+  const trial = world({ number })
   await request(trial, { trial: true }).words
   assert.deepEqual(trial.sure, [], 'a trial\'s form stays to be looked at')
-  const waits = world({ card: 'press' })
+  const waits = world({ number, card: 'press' })
   const r = request(waits)
   await cardUp(waits, 'press')
   assert.deepEqual(waits.sure, [], 'it waits for the person')
