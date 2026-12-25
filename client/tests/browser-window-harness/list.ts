@@ -1,13 +1,18 @@
-// The same input for each row of a CSV (electron/features/browser/list-work.ts), carried through the real window: the tool's
+// The Electron side of tests/browser-list-electron.test.ts. The same input for each row of a CSV
+// (electron/features/browser/list-work.ts), carried through the app's real window: the tool's
 // request, the file, one run of the real write task a row (work.ts) with a scripted operator, the card's presses, to the last
 // row. Two pages that have nothing in common (./sites.ts `/rows/…`): a form the browser submits, and a page that saves by
 // itself and writes a day its own way. The server's applications and the OS keychain are stood in for.
+// Writes `<BROWSER_TEST_DIR>/result.json`: for each page what happened, or why it did not go through.
+import { app } from 'electron'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { BrowserShellWindow } from '../../electron/browser-window'
+import { createBrowserWindowShell } from '../../electron/browser-window'
 import { createBrowserWorkTool } from '../../electron/browser-request/inspect-tool'
 import { createRunAttachments } from '../../electron/features/browser/attach-files'
 import { createBrowserContext } from '../../electron/features/browser/context'
+import { browserPartition } from '../../electron/features/browser/controller'
 import { startListFromFile } from '../../electron/features/browser/list-ipc'
 import { createBrowserListStore } from '../../electron/features/browser/list-store'
 import { wireBrowserLists, type KeptList } from '../../electron/features/browser/list-work'
@@ -16,13 +21,26 @@ import type { PreviewOperator } from '../../electron/features/browser/preview'
 import { wireBrowserWork } from '../../electron/features/browser/work'
 import { readCsvTable } from '../../shared/browser-csv'
 import { createListServer } from '../browser-list-server'
-import type { Sites } from './sites'
+import { startSites, type Sites } from './sites'
 
-const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+const dir = process.env.BROWSER_TEST_DIR!
+const [port, evilPort, udpPort] = (process.env.BROWSER_TEST_PORTS ?? '').split(',').map(Number)
+// Never the app in front on the Mac it runs on.
+if (process.platform === 'darwin') app.setActivationPolicy('prohibited')
+app.commandLine.appendSwitch('host-rules', `MAP op.test 127.0.0.1:${port}`)
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
+app.setPath('userData', path.join(dir, 'userData'))
+// Only this harness trusts its own certificate, for the test host only (production code never sets a certificate check).
+const certificate = new crypto.X509Certificate(fs.readFileSync(path.join(dir, 'cert.pem')))
+const fingerprint = `sha256/${crypto.createHash('sha256').update(certificate.raw).digest('base64')}`
+app.on('session-created', s => s.setCertificateVerifyProc((r, cb) => cb(r.hostname === 'op.test' && r.certificate.fingerprint === fingerprint ? 0 : -3)))
+
+/** Nothing about the list moved for this long: it is stuck. Not a limit for the whole list, which ends when it says so. */
+const STUCK_MS = 90_000
 const COMPANY = 'company-1'
 
-export interface ListSubject { page: string; bind: Record<string, string>; csv: string; columns: Array<{ column: string; label: string }>; submit: string; done: string; more: string }
-export const LIST_SUBJECTS: Record<'goods' | 'seats', ListSubject> = {
+interface ListSubject { page: string; bind: Record<string, string>; csv: string; columns: Array<{ column: string; label: string }>; submit: string; done: string; more: string }
+const LIST_SUBJECTS: Record<'goods' | 'seats', ListSubject> = {
   goods: {
     page: '/rows/goods', bind: { nm: '品物の名前', plc: '置き場所', amt: '金額' }, submit: '登録', done: '登録しました', more: 'もう1件',
     csv: '品名,場所,取得額,メモ\r\n机 A,会議室,"12,000",窓側\r\n机 B,事務室,"13,500",\r\n棚,会議室,"9,800",\r\n台車,事務室,"21,000",\r\n',
@@ -35,9 +53,14 @@ export const LIST_SUBJECTS: Record<'goods' | 'seats', ListSubject> = {
   },
 }
 
-export async function listScenario(win: BrowserShellWindow, sites: Sites, dir: string, subject: ListSubject) {
+const shell = createBrowserWindowShell({ show: false, log: { warn: line => { console.log(String(line)) } } })
+
+async function listScenario(sites: Sites, name: keyof typeof LIST_SUBJECTS) {
+  const subject = LIST_SUBJECTS[name]
+  // A window of its own: what goes wrong with one page never reaches the other.
+  const win = shell.open({ partition: browserPartition(`user-${name}`, 'company-1', 'op.test'), site: { host: 'op.test', level: 'write', assetHosts: [] }, openedBy: 'ai', onClosed: () => {} })
+  await win.whenLoaded!(new AbortController().signal)
   await win.webContents.loadURL(`https://op.test${subject.page}`)
-  await wait(300)
   const before = sites.rows.length
   const root = path.join(dir, `lists${subject.page.replace(/\//g, '-')}`)
   fs.mkdirSync(path.join(root, 'company', '表'), { recursive: true })
@@ -99,7 +122,9 @@ export async function listScenario(win: BrowserShellWindow, sites: Sites, dir: s
     writeStartMs: 300,
   })
   const words: string[] = []
+  let moved = () => {}
   const lists = wireBrowserLists({
+    changed: () => moved(),
     server: () => 's', userId: () => 'u-1', api: api as never,
     work: async (input) => { const r = await works.work(input); words.push(r.words); return r },
     store: createBrowserListStore<KeptList>({ box: { available: () => true, encrypt: t => Buffer.from(t), decrypt: b => b.toString() }, dir: () => path.join(root, 'kept') }),
@@ -113,23 +138,47 @@ export async function listScenario(win: BrowserShellWindow, sites: Sites, dir: s
   const firsts: unknown[] = []
   let respelled: unknown = null
   let sitesAtFirstCard: number | null = null
-  for (let i = 0; i < 1200; i++) {
-    const v = view()
-    if (!v || v.phase === 'finished' || v.phase === 'stopped') break
-    if (!v.busy && v.first?.places) {
-      sitesAtFirstCard ??= sites.rows.length - before
-      respelled ??= v.respelled ?? null
-      firsts.push(v.first.places)
-      await lists.act(COMPANY, card, { do: 'first', row: v.first.row, pressed: true })
-    } else if (!v.busy && v.phase === 'rest') await lists.act(COMPANY, card, { do: 'press', edits: v.edits })
-    await wait(50)
+  const states = (v: ReturnType<typeof view>) => (v ? v.table.rows.map((_, i) => v.states[i]?.state ?? 'todo') : [])
+  // The list says each time it moved, and that it is through once the last row's run gave the window back.
+  let end = view()
+  for (;;) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const next = new Promise<void>((resolve, reject) => {
+      moved = resolve
+      timer = setTimeout(() => reject(new Error(`the list is stuck: ${JSON.stringify([end?.phase, states(end), end?.stop, answers.slice(-5)])}`)), STUCK_MS)
+    })
+    try {
+      const v = end = view()
+      if (!v || v.phase === 'finished' || v.phase === 'stopped') break
+      if (!v.busy && v.first?.places) {
+        sitesAtFirstCard ??= sites.rows.length - before
+        respelled ??= v.respelled ?? null
+        firsts.push(v.first.places)
+        await lists.act(COMPANY, card, { do: 'first', row: v.first.row, pressed: true })
+      } else if (!v.busy && v.phase === 'rest') await lists.act(COMPANY, card, { do: 'press', edits: v.edits })
+      await next
+    } finally {
+      clearTimeout(timer)
+    }
   }
-  const end = view()
-  lists.clear()
-  await win.webContents.loadURL('https://op.test/').catch(() => {})
-  await wait(300)
   return {
-    told, firsts, respelled, sitesAtFirstCard, runs, words, answers, log, phase: end?.phase ?? null, stop: end?.stop ?? null, states: end ? end.table.rows.map((_, i) => end.states[i]?.state ?? 'todo') : [],
+    told, firsts, respelled, sitesAtFirstCard, runs, words, answers, log, phase: end?.phase ?? null, stop: end?.stop ?? null, states: states(end),
     site: sites.rows.slice(before),
   }
 }
+
+app.on('window-all-closed', () => {})
+app.whenReady().then(async () => {
+  const sites = await startSites(dir, { site: port, evil: evilPort, udp: udpPort })
+  const result: Record<string, unknown> = {}
+  for (const name of ['goods', 'seats'] as const) {
+    const from = Date.now()
+    result[name] = await listScenario(sites, name).catch((error: unknown) => ({ error: error instanceof Error ? error.stack : String(error) }))
+    // Shown by the test when the harness does not finish.
+    console.log(name, Date.now() - from, 'ms')
+  }
+  const file = path.join(dir, 'result.json')
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(result))
+  fs.renameSync(`${file}.tmp`, file)
+  app.exit(0)
+}).catch(error => { console.error(error); app.exit(1) })

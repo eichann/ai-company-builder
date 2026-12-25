@@ -45,6 +45,8 @@ const MACOS = {
   // the test skips itself there and would pass without guarding anything.
   'tests/browser-window-electron.test.ts': 'launches the real Electron app, which needs a display',
   'tests/browser-second-window-electron.test.ts': 'launches the real Electron app, which needs a display',
+  // The same input for each row of a table, through the app's window to the last row: same reason.
+  'tests/browser-list-electron.test.ts': 'launches the real Electron app, which needs a display',
   // What a held window lets out (「送る前に止める」): the unit tests show the rules, only a real window shows that nothing gets past.
   'tests/browser-held-window-electron.test.ts': 'launches the real Electron app, which needs a display',
   'tests/pdf-pages-electron.test.ts': 'launches the real Electron app, which needs a display',
