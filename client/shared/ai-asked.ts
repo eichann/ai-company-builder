@@ -7,6 +7,7 @@
  * Pure: types, limits, the reader of a stored / streamed card, and the AI's words.
  */
 import { appCardKind } from './app-card'
+import { AGENTS, AGENT_IDS } from './agents/registry'
 import { AI_ASKED_PER_TURN, AI_ASKED_SETTING_WORDS } from '../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { pastTense } from './acb-tool-displays'
@@ -70,9 +71,17 @@ export function aiAskedUndoStaleText(stateNow: string | null): string {
   return `取り消せませんでした。もう取り消したか、このあと別の変更がありました。${stateNow ? `（いまは「${stateNow}」です）` : ''}`
 }
 
-/** 設定 → AI に任せること's description of 「AI に完了を頼めるようにする」 (`MySwitchesSection.tsx`): what it opens, from the one list. */
+/** The agents whose consultations change no record (`recordActions`): the setting opens nothing there. */
+const WITHOUT_RECORD_ACTIONS = AGENT_IDS.filter(id => !AGENTS[id].capabilities.recordActions).map(id => AGENTS[id].label)
+
+/**
+ * 設定 → AI に任せること's description of 「AI に完了を頼めるようにする」 (`MySwitchesSection.tsx`): what it opens, from the one
+ * list. The server checks that the turn is the member's own, not that they asked for this very action: that part is the
+ * AI's instructions, so the text says it is told so and what to do if it went wrong — never that it cannot happen.
+ */
 export const AI_COMPLETES_SWITCH_TEXT = `AI との相談で「この7件を完了にして」のように頼むと、あなたの記録について AI が次のことをします：${AI_ASKED_SETTING_WORDS.join('・')}（それぞれ、画面であなたができるものだけ）。` +
-  '頼んだときだけで、AI が自分の判断ですることはありません。したことは相談の中に一覧で出て、そこから取り消せます。オフにすると、頼まれても AI はしません（ご自身で押します）。この設定はあなただけのものです。'
+  `頼まれたときだけ使うように、AI に指示しています。したことは相談の中に一覧で出るので、違っていたら、そこから取り消せます。${WITHOUT_RECORD_ACTIONS.join('・')} との相談では、この操作はできません。` +
+  'オフにすると、頼まれても AI はしません（ご自身で押します）。この設定はあなただけのものです。'
 
 /** The card's heading: closes and corrections (task version 16: 件名・目的を直す) land on the same card. */
 export const aiAskedHeading = (n: number) => `AI が頼まれてしたこと（${n}件）`

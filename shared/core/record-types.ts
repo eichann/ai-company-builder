@@ -523,7 +523,7 @@ export const AI_UNDO_WINDOW_MS = 24 * 60 * 60_000
  */
 export const AI_ASKED_SETTING_WORDS: readonly string[] = [
   '完了にする', '終わりにする', 'もう返した', 'アーカイブ', '済んだ', '引き受ける', '確かめる人', '終わったら', 'プロジェクトの期限', '責任者',
-  '業務の画面で AI に頼める操作',
+  '業務の画面の操作のうち、AI に頼めるもの',
 ]
 
 /** The refusals of the AI at the member's request: fixed sentences the AI relays as they are. */

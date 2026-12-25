@@ -120,7 +120,7 @@ describe('the member\'s own setting', () => {
     const r = await complete(t, id, 1)
     expect(r).toMatchObject({ status: 403, body: { code: 'AI_ASK_OFF' } })
     expect(r.body.error).toContain('設定の「AI に任せること」でオンにすると')
-    expect(r.body.error).toContain('業務の画面で AI に頼める操作')
+    expect(r.body.error).toContain('業務の画面の操作のうち、AI に頼めるもの')
     expect(await record(id)).toMatchObject({ state: 'todo', version: 1 })
   })
 })
