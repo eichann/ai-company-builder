@@ -265,7 +265,7 @@ describe('ふつうの相談の AI は、本人が使っている業務の計算
     const r = await http({ token: await tokenOf(member), method: 'GET', path: '/api/records-ai/plugins' })
     const of = (id: string) => (r.body.data.plugins as Json[]).find(p => p.id === id)?.computes
     expect(of('sample-flow')[0]).toEqual({
-      name: 'discount_approval', label: '値引きの承認の要否', readsRecords: false,
+      name: 'discount_approval', label: '値引きの承認の要否', readsRecords: false, intoRecords: true,
       inputs: [{ name: 'discount_rate', kind: 'number', label: '値引き率（%）' }],
       outputs: [{ name: 'needs_approval', kind: 'boolean' }, { name: 'approver', kind: 'text' }],
     })
