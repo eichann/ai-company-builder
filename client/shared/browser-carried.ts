@@ -47,6 +47,12 @@ export function carriedTime(iso: string): string {
   return `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}`
 }
 
+/** 「2026-12-25 11:40」, on this PC's clock. */
+export function localMinute(iso: string): string {
+  const d = new Date(iso)
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
+}
+
 export const CARRIED_WORDS = {
   intro: '次の値だけは、アプリがサイトから読みました。別のサイトに入れるときは、browser_work の values の value に <<読んだ値N>> とだけ書いてください（アプリが元の値に置き換え、どこで読んだかを送る前のカードに出します）。会社の記録に残すときも、記録の操作の文字の欄に <<読んだ値N>> とだけ書けば、アプリが元の値を入れます。値を自分で書き写さないでください。',
   code: '番号（ここには書いていません）',
@@ -109,6 +115,7 @@ export function withCarriedValues(
 
 /** A value the app put into a record: the argument's own label, and what was read. */
 export interface RecordedCarried { label: string; value: CarriedValue }
+interface NotedCarried { label: string; value: { from: Pick<CarriedFrom, 'site' | 'at'> } }
 
 /**
  * Where a recorded value came from, in the entry's note: the one form the app writes and 経緯 reads (`splitCarriedNote`), a
@@ -117,10 +124,9 @@ export interface RecordedCarried { label: string; value: CarriedValue }
  */
 const NOTE_HEAD = 'アプリが入れた値'
 const NOTE_LINE_RE = /^【アプリが入れた値】(.+)：(\S+) で (\d{4}-\d\d-\d\d \d\d:\d\d) に読みました$/
-const noteLine = ({ label, value }: RecordedCarried): string => {
-  const d = new Date(value.from.at)
-  return `【${NOTE_HEAD}】${label.replace(/\s+/g, ' ')}：${value.from.site} で ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())} に読みました`
-}
+const noteLine = ({ label, value: { from } }: NotedCarried): string => `【${NOTE_HEAD}】${label.replace(/\s+/g, ' ')}：${from.site} で ${localMinute(from.at)} に読みました`
+/** The note of an entry that holds nothing but values the app read (features/browser/seen.ts). */
+export const carriedNote = (carried: readonly NotedCarried[]): string => carried.map(noteLine).join('\n')
 /** The app's words, however spaced, marked or wide they are written. */
 const claimsNote = (text: string) => text.normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, '').includes(NOTE_HEAD)
 
@@ -161,7 +167,7 @@ export function recordInputWithCarried(
   const misuse = carriedMisuse(out)
   if (misuse) return { refused: misuse }
   if (carried.length > 0) {
-    out.note = [...(typeof input.note === 'string' && input.note !== '' ? [input.note] : []), ...carried.map(noteLine)].join('\n')
+    out.note = [...(typeof input.note === 'string' && input.note !== '' ? [input.note] : []), carriedNote(carried)].join('\n')
     if ((out.note as string).length > NOTE_MAX) return { refused: CARRIED_WORDS.noteTooLong }
   }
   return { input: out, carried }

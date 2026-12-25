@@ -2,7 +2,7 @@
 // hits, the one read-only card a record opens in, and the records linked to a file.
 // Main builds these from the server's answers (the server already left out what the
 // member may not read); the renderer only draws them. Pure: types and wording.
-import { CARRIED_WORDS, carriedTime, splitCarriedNote } from './browser-carried'
+import { CARRIED_WORDS, carriedTime, localMinute, splitCarriedNote } from './browser-carried'
 import type { TypeRetirementReason } from '../../shared/core/type-retirement'
 import type { LinkedDriveFile } from './drive-links'
 import type { TypeDefinition } from '../../shared/core/record-types'
@@ -294,7 +294,9 @@ export function fieldText(def: TypeDefinition['fields'][string] | undefined, val
     case 'choice': return typeof value === 'string' ? (def.optionLabels?.[value] ?? value) : String(value)
     case 'boolean': return BOOL[String(value)] ?? String(value)
     case 'tags': { const tags = parseTagsValue(value); return tags.length > 0 ? tags.join('・') : null }
-    case 'date': case 'datetime': return String(value).replace('T', ' ').slice(0, 16)
+    // Kept in UTC by the server; shown on this PC's clock.
+    case 'datetime': return typeof value === 'string' && value.endsWith('Z') && !Number.isNaN(Date.parse(value)) ? localMinute(value) : String(value).replace('T', ' ').slice(0, 16)
+    case 'date': return String(value).replace('T', ' ').slice(0, 16)
     default: return String(value)
   }
 }
@@ -359,7 +361,7 @@ export function historyLines(entries: LedgerEntry[], def: TypeDefinition | undef
     const { own, carried } = e.actorKind === 'ai' ? splitCarriedNote(e.note) : { own: e.note, carried: [] }
     const put = carried.map(c => {
       const named = e.changes.filter(x => fieldLabel(def, x.field).replace(/\s+/g, ' ') === c.label)
-      return `。${CARRIED_WORDS.recorded(c.label, named.length === 1 && named[0].after !== null ? String(named[0].after) : null, c.site, carriedTime(c.at))}`
+      return `。${CARRIED_WORDS.recorded(c.label, named.length === 1 ? fieldText(def?.fields[named[0].field], named[0].after, people) : null, c.site, carriedTime(c.at))}`
     }).join('')
     const tail = [titleWords, own || null].filter(Boolean).map(x => `（${x}）`).join('') + put
     // The clock's note already says why (「返事の見込み（11/6）を過ぎました」): one line, not two.

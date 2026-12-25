@@ -65,8 +65,13 @@ function look(name: keyof typeof TYPES, drawn: string, at: number, opts: { trunc
   const page = pointPage({ lines: drawnFor(name, drawn).split('\n').map(l => ({ row: l.startsWith('#'), places: l.replace(/^#/, '').split('|') })), truncated: opts.truncated === true })
   const read = (numbered: boolean) => readSeen(JSON.stringify({ answers: [{ item: 1, line: at, words: opts.words ?? page.lines[at - 1].text }] }), seenOf(name, numbered).seenOnSite!, page, TYPES[name].key)
   if (opts.numbered !== undefined) return read(opts.numbered)
-  assert.deepEqual(read(true), read(false), drawn)
-  return read(true)
+  // The same answer; only with the heading is it said which one named the number.
+  const [told, untold] = [read(true), read(false)]
+  if (told?.kind === 'seen' && untold?.kind === 'seen') {
+    assert.equal(untold.read.headings.number, null, drawn)
+    assert.deepEqual({ ...untold, read: told.read }, told, drawn)
+  } else assert.deepEqual(told, untold, drawn)
+  return told
 }
 const brief = (s: Seen | null) => (s?.kind === 'seen' ? s.value : s?.why ?? null)
 /** The same page of both businesses: `A` its first state, `B` its last, `?` one that is not declared. */
