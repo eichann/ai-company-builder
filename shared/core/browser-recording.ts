@@ -17,10 +17,12 @@ import { normalizeBrowserHost } from './browser-operation'
 /**
  * The format the app writes. 2 (2026-11-27, agent-browser.md "A Skill's draft from a recording"): every send also says
  * whether its address's query was kept exactly (`bareQuery`). The server still takes format 1 (an app from before), and
- * already takes format 3, which no app writes yet: every send also says whether the app stopped it before it left
+ * takes format 3, written only for a window that holds every send: every send also says whether the app stopped it before it left
  * (`held`). The server learns to read a format before any app writes it, so an app is never refused what it recorded.
  */
 export const BROWSER_RECORDING_FORMAT = 2
+/** What the app writes for a window that holds every send (`held`); only to a server that said it reads it. */
+export const BROWSER_RECORDING_HELD_FORMAT = 3
 /**
  * Every format `browserRecordingProblem` takes, oldest first. The server says the newest one it takes
  * (`BROWSER_RECORDING_FORMAT_TAKEN`, on `GET /browser-readiness`): an app writes a newer format only to a server that said so.
@@ -125,7 +127,7 @@ const SENSITIVE_RE = /pass|pwd|secret|token|csrf|xsrf|session|sess_?id|auth|api[
 const PW_RE = /(^|[^a-z])pw([^a-z]|$)/i
 export const isSensitiveFieldName = (name: string): boolean => SENSITIVE_RE.test(name) || PW_RE.test(name)
 
-const SECRET_WORDS_RE = /password|passwd|passcode|passphrase|csrf|xsrf|captcha|パスワード|パスコード|パスフレーズ|暗証番号|(?:pwd|token|secret|credential)s?(?= |$)|(?:^| )(?:pw|otp|nonce)(?= |$)|(?<!s)sess(?:ion)? ?(?:id|key)(?= |$)|(?:api|access|private|auth) ?key(?= |$)|(?:^| )auth ?code(?= |$)/
+const SECRET_WORDS_RE = /password|passwd|passcode|passphrase|csrf|xsrf|captcha|パスワード|パスコード|パスフレーズ|暗証番号|トークン(?!数)|シークレット|秘密鍵|(?:api|アクセス) ?キー|(?:pwd|token|secret|credential)s?(?= |$)|(?:^| )(?:pw|otp|nonce)(?= |$)|(?<!s)sess(?:ion)? ?(?:id|key)(?= |$)|(?:api|access|private|auth) ?key(?= |$)|(?:^| )auth ?code(?= |$)/
 /**
  * Names whose value a card the person checks before a send leaves out: by whole words. Not `isSensitiveFieldName`: a record
  * drops too much on the safe side, but a card that hides `passenger_name` keeps from the person what they are there to check.
@@ -553,7 +555,9 @@ export const BROWSER_RECORDING_WORDS = Object.freeze({
   click: '押した',
   input: '入力した',
   send: '送った',
+  sendUnknown: '送信',
   held: '送る前に止めた',
+  unknown: '（送ったかどうか分かりません）',
   link: 'リンク',
   choice: '（選んだ）',
   noLabel: '（見出しなし）',
@@ -589,11 +593,13 @@ export function browserRecordingLine(step: BrowserRecordingStep): { kind: string
       const parts = [`${step.override ? `${step.method}(${step.override})` : step.method} ${step.address}`]
       if (step.fields === null || step.fields.length > 0) parts.push(`［${fields}］`)
       if (step.status !== null) parts.push(`→ ${step.status}`)
+      // A window that holds says of each send whether it was stopped: neither stopped nor answered is not known, never 「送った」.
+      else if (step.held === false) parts.push(W.unknown)
       if (step.count > 1) parts.push(W.times(step.count))
       if (step.answerKeys && step.answerKeys.length > 0) parts.push(`｜${W.answerKeys}：${step.answerKeys.join(', ')}`)
       const estimated = [step.after !== null ? W.after(step.after) : null, ...(step.fields ?? []).map(f => (f.from ? `${f.name}：${fromText(f.from)}` : null))]
         .filter((x): x is string => x !== null)
-      return { kind: step.held ? W.held : W.send, text: parts.join(' '), estimated: estimated.length > 0 ? estimated.join('／') : null }
+      return { kind: step.held ? W.held : step.held === false && step.status === null ? W.sendUnknown : W.send, text: parts.join(' '), estimated: estimated.length > 0 ? estimated.join('／') : null }
     }
   }
 }
