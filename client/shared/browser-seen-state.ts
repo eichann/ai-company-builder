@@ -8,6 +8,9 @@
  *   there), and the state is what stands beside the state's heading. Every such heading must say the same declared choice:
  *   one that says something unknown makes the whole unsure, whatever else the page says.
  *
+ * What one text says by itself (状態：承認済み) may be anyone's comment: it can speak against an answer, and is one only where
+ * the page writes the number's own heading the same way. So can the state of a table's only row, whose number is not said.
+ *
  * So a step of an approval route (課長 | 承認済み), a badge without a heading and another thing's state are never taken.
  * Anything else is `unsure`, never a guess, and nothing is recorded. `line` is the page's own text: for the person's screen
  * alone, never for a record or an AI. Who opens the page and when is the caller's, and so is a page whose words are not all
@@ -52,20 +55,27 @@ function likeKey(text: string, key: string): string[] {
 
 const cellsOf = (line: PointLine) => line.cells ?? line.text.split(CELLS)
 
+/** A heading and its value within one text (状態: 承認済み), or null. */
+function inText(text: string): [heading: string, value: string] | null {
+  const [, h, v] = /^([^:]{1,40}?) ?: ?(.+)$/.exec(text) ?? []
+  return h === undefined ? null : [headingSaid(h), v]
+}
+
+interface Pair { heading: string; value: string; inText: boolean }
 /**
  * The headings and values a line holds side by side (状態 | 承認済み | 申請日 | 12/20, 状態: 承認済み), or null when they do not
  * come out even: something stands there that is neither, and may take back what is beside it (承認済み | 取り消し). A link, a
  * date and the thing's number in a heading's place are passed over; an empty value is kept as one.
  */
-function pairsOf(line: PointLine, key: string): Array<[heading: string, value: string]> | null {
+function pairsOf(line: PointLine, key: string): Pair[] | null {
   const cells = cellsOf(line)
-  const pairs: Array<[string, string]> = []
+  const pairs: Pair[] = []
   for (let i = 0; i < cells.length; i++) {
     const c = cells[i]
     if (unlinked(c).trim() === '' || saysWhen(c) || bare(c) === key) continue
-    const [, h, v] = /^([^:]{1,40}?) ?: ?(.+)$/.exec(c) ?? []
-    if (h !== undefined) pairs.push([headingSaid(h), v])
-    else if (i + 1 < cells.length) pairs.push([headingSaid(c), cells[++i]])
+    const own = inText(c)
+    if (own) pairs.push({ heading: own[0], value: own[1], inText: true })
+    else if (i + 1 < cells.length) pairs.push({ heading: headingSaid(c), value: cells[++i], inText: false })
     else return null
   }
   return pairs
@@ -105,7 +115,7 @@ export function readSeen(answer: string, seen: Declared, page: PointPage, key: s
   for (const l of page.lines) {
     if (heading(l)) { head = l; continue }
     const cells = head?.cells
-    if (!cells || l.cells?.length !== cells.length || l.cells.some((c, i) => c !== '' && !isState(cells[i]) && headingSaid(c) === headingSaid(cells[i]))) { head = null; continue }
+    if (!cells || l.cells?.length !== cells.length || l.cells.some((c, i) => headingSaid(c) !== '' && !isState(cells[i]) && headingSaid(c) === headingSaid(cells[i]))) { head = null; continue }
     under.set(l, cells)
     // Only a state in that column tells the headings of a table from a line of headings and values.
     if (l.cells.some((c, i) => isState(cells[i]) && choice(c) !== null)) headings.add(head!)
@@ -120,19 +130,26 @@ export function readSeen(answer: string, seen: Declared, page: PointPage, key: s
   }
 
   const read = page.lines.filter(l => !headings.has(l)).map(l => ({ line: l, pairs: pairsOf(l, k) }))
+  let numberInText = false
   if (keyHeads) {
-    const numbers = read.flatMap(r => (r.pairs ?? []).filter(([h, v]) => keyHeads.has(h) && /\p{N}/u.test(v)).map(([, v]) => bare(v)))
-    if (numbers.length === 0 || numbers.some(n => n !== k)) return unsure('not-its-own')
+    const numbers = read.flatMap(r => (r.pairs ?? []).filter(p => keyHeads.has(p.heading) && /\p{N}/u.test(p.value)))
+    numberInText = numbers.every(p => p.inText)
+    if (numbers.length === 0 || numbers.some(p => bare(p.value) !== k)) return unsure('not-its-own')
   } else {
     // A link leads to other things; where the number itself is only a link, every one counts.
     const own = page.lines.some(l => names(unlinked(l.text), k))
     if (!/\d/.test(k) || page.lines.some(l => likeKey(own ? unlinked(l.text) : l.text, k).some(n => n !== k))) return unsure('not-its-own')
   }
-  const states = read.flatMap(r => (r.pairs ?? []).filter(([h]) => stateHeads.has(h)).map(([, v]) => ({ line: r.line, value: choice(v) })))
+  const states = read.flatMap(r => (r.pairs ?? []).filter(p => stateHeads.has(p.heading) && (!p.inText || numberInText)).map(p => ({ line: r.line, value: choice(p.value) })))
+  const texts = page.lines.flatMap(l => cellsOf(l).map(inText)).filter(p => p !== null && stateHeads.has(p[0])).map(p => choice(p![1]))
   // A heading of the state on a line that does not come out even says something nobody can read.
   const torn = read.some(r => r.pairs === null && cellsOf(r.line).some(isState))
-  if (torn || !states.some(s => s.line === at.line)) return unsure(states.some(s => s.value === null) ? 'other-words' : 'not-its-own')
+  if (torn || !states.some(s => s.line === at.line)) return unsure([...states.map(s => s.value), ...texts].includes(null) ? 'other-words' : 'not-its-own')
   // The same line, or one that names the thing, may say another state without a heading (a row of all the steps, a badge).
   const beside = page.lines.filter(l => names(l.text, k) || states.some(s => s.line === l)).flatMap(l => cellsOf(l).map(choice)).filter(v => v !== null)
-  return answered([...states.map(s => s.value), ...beside])
+  // A table's only row (not one of another number) may be this thing's own.
+  const rows = [...under].filter(([l, heads]) => [...under.values()].filter(h => h === heads).length === 1 && !likeKey(l.text, k).some(n => n !== k))
+  const only = rows.flatMap(([l, heads]) => l.cells!.filter((_, i) => isState(heads[i])).map(choice))
+  const seenAt = answered([...states.map(s => s.value), ...texts])
+  return seenAt.kind === 'seen' && [...beside, ...only].some(v => v !== seenAt.value) ? unsure('several') : seenAt
 }

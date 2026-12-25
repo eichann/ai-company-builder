@@ -85,12 +85,14 @@ test('each declared word is read beside its heading, however the site draws it; 
   for (const name of NAMES) {
     for (const [word, value] of TYPES[name].said) {
       for (const [drawn, at] of [
-        [`NO|KEY\nSTATE|${word}`, 2], [`NO: KEY\nSTATE：${word}`, 2], [`#NO|KEY\n#STATE|${word}`, 2], [`NO|KEY\n■ STATE|【${word}】 12/24 10:12`, 2],
+        [`NO|KEY\nSTATE|${word}`, 2], [`#NO|KEY\n#STATE|${word}`, 2], [`NO|KEY\n■ STATE|【${word}】 12/24 10:12`, 2],
         [`NO|KEY|今の様子|${word}`, 1], [`NO|KEY\nSTATE|${word}|2026/12/24|‹履歴›`, 2],
         // Two headings with their values on one row, as many business sites draw an application.
         [`#STATE|${word}|申請日|2026/12/20\n#NO|KEY|申請者|佐倉`, 1], [`NO|KEY|申請者|佐倉\n申請日|2026/12/20|STATE|${word}`, 2], [`#NO|KEY|備考|\n#申請者|佐倉|STATE|${word}`, 2],
       ] as const) assert.equal(brief(look(name, drawn, at)), value, `${name}: ${drawn}`)
+      assert.equal(brief(look(name, `NO: KEY\nSTATE：${word}`, 2, { numbered: true })), value, 'each heading and its value in one text')
       for (const [drawn, at] of [
+        [`#‹NO›|件名 ▲|‹STATE› ▼\n#1-1|机|${TYPES[name].said.at(-1)![0]}\n#KEY|いす|${word}`, 3], [`#●|NO ↑↓|STATE▽\n#●|KEY|${word}`, 2],
         [`#NO|件名|STATE\n#1-1|机|${TYPES[name].said.at(-1)![0]}\n#KEY|いす|${word}`, 3], [`#件名|NO|日|STATE\n#いす|‹KEY›|12/24|${word}`, 2],
       ] as const) assert.equal(brief(look(name, drawn, at, { words: word })), value, `${name}: ${drawn}`)
     }
@@ -121,8 +123,8 @@ test('one step\'s state is never the whole\'s: only what stands under the headin
   ['no heading of the state at all', 'NO|KEY\n課長|<B>', 2, 'not-its-own'],
   ['a badge without a heading', 'NO|KEY\n<B>', 2, 'not-its-own'],
   ['a badge beside the number', 'KEY|<B>', 1, 'not-its-own', false],
-  ['a table of the steps under the same heading', 'NO|KEY\nSTATE|<A>\n#段|担当|STATE|日\n#課長|佐倉|<B>|12/24', 2, 'A'],
-  ['a step in that table', 'NO|KEY\nSTATE|<A>\n#段|担当|STATE|日\n#課長|佐倉|<B>|12/24', 4, 'not-its-own'],
+  ['a table of the steps under the same heading', 'NO|KEY\nSTATE|<A>\n#段|担当|STATE|日\n#課長|佐倉|<B>|12/24\n#部長|木村|<A>|', 2, 'A'],
+  ['a step in that table', 'NO|KEY\nSTATE|<A>\n#段|担当|STATE|日\n#課長|佐倉|<B>|12/24\n#部長|木村|<A>|', 4, 'not-its-own'],
   ['the heading twice, saying two things', 'NO|KEY\nSTATE|<A>\nSTATE|<B>', 2, 'several'],
   ['all the steps drawn beside the heading', 'NO|KEY\nSTATE|<A>|確認|<B>', 2, 'several'],
   ['a badge on the number\'s line that says another', 'NO|KEY|件名|<B>\nSTATE|<A>', 2, 'several'],
@@ -132,7 +134,16 @@ test('one step\'s state is never the whole\'s: only what stands under the headin
   ['the number before the heading', 'KEY|STATE|<A>', 1, 'A', false],
   ['the whole unknown in a row over a step\'s', '#NO|KEY|件名|いす\n#申請日|2026/12/20|STATE|<?>\n#課長|2026/12/24|<B>|佐倉\n今の様子|<A>', 4, 'other-words'],
   ['another heading\'s state: a word before it', 'NO|KEY\n前回|STATE|<A>', 2, 'not-its-own'],
-  ['a comment that writes it like the heading', 'NO|KEY\nSTATE|<A>\nSTATE：<B>', 3, 'several'],
+  ['a comment that writes it like the heading, pointed at', 'NO|KEY\nSTATE|<A>\nSTATE：<A>', 3, 'not-its-own'],
+  ['such a comment alone, the page\'s own state not readable', 'NO|KEY\nSTATE：<A>', 2, 'not-its-own'],
+  ['such a comment alone on a page whose number has no heading declared', 'NO：KEY\nSTATE：<A>', 2, 'not-its-own', false],
+  ['a comment that writes the number\'s heading too', 'NO|KEY\nNO：KEY\nSTATE：<A>', 3, 'not-its-own'],
+  ['such a comment beside who wrote it', 'NO|KEY\nSTATE|<A>\n佐倉|STATE：<B>', 2, 'several'],
+  ['such a comment, and the state in a table without the number', 'NO|KEY\n#申請日|STATE\n#2026/12/20|<A>\nSTATE：<B>', 4, 'not-its-own'],
+  ['the only row of a table without the number says another', 'NO|KEY\nSTATE|<A>\n#申請日|STATE\n#2026/12/20|<B>', 2, 'several'],
+  ['the only row of a table without the number says something unknown', 'NO|KEY\nSTATE|<A>\n#申請日|STATE\n#2026/12/20|<?>', 2, 'several'],
+  ['the only row of a table without the number says the same', 'NO|KEY\nSTATE|<A>\n#申請日|STATE\n#2026/12/20|<A>', 2, 'A'],
+  ['a comment that writes it like the heading', 'NO|KEY\nSTATE|<A>\nSTATE：<B>', 2, 'several'],
   ['a list: a step\'s column', '#NO|課長|STATE\n#KEY|<B>|<A>', 2, 'A'],
   ['a list: a step\'s column, the whole unknown', '#NO|課長|STATE\n#KEY|<B>|<?>', 2, 'other-words'],
   ['a list without the state\'s heading', '#NO|件名|課長\n#KEY|いす|<B>', 2, 'not-its-own'],
@@ -165,6 +176,7 @@ test('another thing\'s state is never taken for this one\'s', () => {
       assert.equal(read(`NO|KEY\nSTATE|${word}\n前回の申請|‹${other}›`, 2), TYPES[name].said[0][1], 'its own page with a link to another')
       assert.equal(read(`#NO|前の番号|STATE\n#${other}|KEY|${word}`, 2), 'not-its-own', 'a list\'s row of another')
     }
+    assert.equal(brief(look(name, `NO|KEY\nSTATE|${word}\n#番号|STATE\n#‹${other}›|${TYPES[name].said.at(-1)![0]}`, 2)), TYPES[name].said[0][1], 'a table whose only row is another\'s')
     // Its own page, where another number like it is written out: only the number's heading can tell.
     assert.equal(brief(look(name, `NO|KEY\nSTATE|${word}\n前回の申請|${other}`, 2, { numbered: true })), TYPES[name].said[0][1])
     assert.equal(brief(look(name, `NO|KEY\nSTATE|${word}\n前回の申請|${other}`, 2, { numbered: false })), 'not-its-own')

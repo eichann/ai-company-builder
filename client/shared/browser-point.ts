@@ -47,7 +47,8 @@ export type PointValue =
  * table that only lays out the page (a row within a cell, a cell of many blocks) or a cell shared by several rows gives no
  * row. A link's words stand in ‹ ›: they may name the thing, never its state (a link drawn as a button). What could be
  * chosen is not what is: a select, radio, tick box or option gives only the chosen one's words, as a place of its own; a
- * button, tab, menu and text field give nothing.
+ * button, tab, menu and text field give nothing, but for a button in a table's heading (press to sort): its words head the
+ * column, and stand in ‹ › as a link's do.
  * `frames`: a frame of the same site is shown, whose words are not here.
  */
 export const BROWSER_POINT_SCRIPT = `(() => {
@@ -55,6 +56,7 @@ export const BROWSER_POINT_SCRIPT = `(() => {
   const SKIP = 'script,style,noscript,template,head,button,textarea,datalist,iframe,frame,object,embed,svg,canvas,nav,[role=navigation],[role=button],[role=tab],[role=menu],[role=menubar]'
   const PICK = '[role=radio],[role=option],[role=checkbox],[role=switch],[role=menuitemradio],[role=menuitemcheckbox]'
   const ROW = 'tr,[role=row]'
+  const HEAD = 'th,[role=columnheader]'
   const CELL = 'td,th,[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]'
   const BLOCKS = 4
   const places = []
@@ -100,7 +102,8 @@ export const BROWSER_POINT_SCRIPT = `(() => {
         if ((node.type === 'radio' || node.type === 'checkbox') && node.labels.length === 0) mixed = true
         continue
       }
-      if (node.matches(SKIP)) { flush(cell); continue }
+      const sorts = cell && node.matches('button,[role=button]') && node.closest(HEAD) !== null
+      if (!sorts && node.matches(SKIP)) { flush(cell); continue }
       const input = tag === 'LABEL' && node.control && (node.control.type === 'radio' || node.control.type === 'checkbox') ? node.control : null
       if (input || node.matches(PICK)) {
         const on = input ? input.checked : (node.getAttribute('aria-checked') || node.getAttribute('aria-selected')) === 'true'
@@ -108,7 +111,7 @@ export const BROWSER_POINT_SCRIPT = `(() => {
         else alone(on ? node.innerText : '', cell, node)
         continue
       }
-      const linked = link || node.matches('a[href],[role=link]')
+      const linked = link || sorts || node.matches('a[href],[role=link]')
       // Pieces drawn in one flow are one place, so 「承認」 beside 「未」 is never read alone.
       const isRow = node.matches(ROW), isCell = row && node.matches(CELL)
       if (!isRow && !isCell && (display === 'contents' || display.startsWith('inline'))) { walk(node, row, cell, linked); continue }
@@ -352,8 +355,10 @@ export const choiceSaid = (choices: Extract<PointItem, { kind: 'choice' }>['choi
 
 /** Only when something was (a date, a time): it says nothing of its own. */
 export const saysWhen = (text: string): boolean => WHEN_ONLY.test(text)
-/** A heading as it is compared: without the marks around it and the colon after it. */
-export const headingSaid = (text: string): string => said(text).replace(MARKS, ' ').replace(/\s+/g, ' ').trim().replace(/ ?:$/, '')
+/** What a list that can be sorted draws beside a heading. */
+const SORT_MARKS = /[▲▼△▽▴▾↑↓↕⇅]/g
+/** A heading as it is compared: without the marks around it (a link's and a sorted list's too) and the colon after it. */
+export const headingSaid = (text: string): string => said(text).replace(MARKS, ' ').replace(LINK_MARKS, ' ').replace(SORT_MARKS, ' ').replace(/\s+/g, ' ').trim().replace(/ ?:$/, '')
 
 const spanOf = (m: RegExpMatchArray): Span => ({ from: m.index as number, to: (m.index as number) + m[0].length })
 
