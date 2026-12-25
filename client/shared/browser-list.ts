@@ -7,6 +7,7 @@
  * Nothing here knows a subject: every rule looks at the values of a column among themselves. Removing the feature: this
  * file, the list card and what runs it.
  */
+import { sameSpelling } from './written-values'
 import { BROWSER_REQUEST_PRESSES } from '../../shared/core/browser-request'
 
 /** A table as its reader hands it over (a file of a site, one a member attached): the words as they stand, row by row. */
@@ -24,18 +25,41 @@ export type ListRowState = 'todo' | 'sending' | 'done' | 'refused' | 'not-sent' 
 
 /**
  * A row's state with its reason; `byPerson`: nobody saw its result, and the member said it was in after looking at the site;
- * `unseen`: a `done` row the site took, and nothing read afterwards showed it there (said so, never 「入りました」).
+ * `unseen`: a `done` row the site took, and nothing read afterwards showed it there (said so, never 「入りました」);
+ * `before`: a `todo` row an earlier list sent already.
  */
-export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true; unseen?: true }
+export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true; unseen?: true; before?: true }
 export type ListRowStates = Readonly<Record<number, ListRowNow>>
 
 /** Why a row looks unlike the others; `column` is the cell to look at. */
-export interface ListOdd { kind: 'empty' | 'formula' | 'same'; column: number; why: string }
+export interface ListOdd { kind: 'empty' | 'formula' | 'same' | 'digits' | 'amount'; column: number; why: string }
 
 /** What the member decided on the card: cells put right in place, and rows they chose to send or leave out. */
 export interface ListEdits {
   cells: Readonly<Record<number, Readonly<Record<number, string>>>>
   go: Readonly<Record<number, boolean>>
+}
+/**
+ * A list whose write is the person's own to send (`confirm: person`), marked by the company for a list: one press stands
+ * for a row only when nothing about it is out of the ordinary. The others leave the press and go on their own cards after it.
+ */
+export interface ListPerson {
+  /** Rows whose values do not all stand in one place of the member's own request. */
+  foreign: readonly number[]
+  /** Of those, the one cell that differs from the table the member gave. */
+  changed?: Readonly<Record<number, { column: string; from: string; to: string }>>
+  /** The rows pressed one by one first: a row that fills other columns than either is of another shape. */
+  firsts: readonly number[]
+  /** The member gave this table, and the app has its copy: a foreign row is one that changed since. */
+  copied?: true
+  /** …and an AI made it, in another consultation. */
+  byAi?: true
+  /** Why the app has no copy, where it can tell. */
+  noCopy?: 'by-ai' | 'saved-since' | 'not-put-in'
+  /** The columns the Skill names as amounts. */
+  money: readonly number[]
+  /** The Skill's own word for the press (its `button`): the card says every row's coming and going in it. */
+  verb?: string
 }
 export const NO_LIST_EDITS: ListEdits = Object.freeze({ cells: {}, go: {} })
 
@@ -51,6 +75,22 @@ function amount(value: string): { n: number; around: string } | null {
 /** Nearly every value once: the column names its rows. */
 const mostlyOnce = (cells: readonly string[]) => new Set(cells.map(flat)).size * 5 >= cells.length * 4
 
+/**
+ * A column the Skill names as amounts, cell by cell: what the most of them are written in is what it is counted in; a cell
+ * that is no amount, or in another unit, is `odd` (its row leaves the press) and never stops the others from being compared.
+ */
+function namedAmounts(cells: readonly string[]): { n: Array<number | null>; odd: Array<'unread' | 'unit' | null> } {
+  // 「8,000円」 and 「8,000」 are two ways of writing it, but which is meant is not for the app to say.
+  const read = cells.map(c => (flat(c) === '' ? null : amount(c)))
+  const kinds = new Map<string, number>()
+  for (const a of read) if (a) kinds.set(a.around, (kinds.get(a.around) ?? 0) + 1)
+  const usual = [...kinds].sort((a, b) => b[1] - a[1])[0]?.[0]
+  return {
+    n: read.map(a => (a && a.around === usual ? a.n : null)),
+    odd: read.map((a, i) => (flat(cells[i]) === '' || a?.around === usual ? null : a ? 'unit' : 'unread')),
+  }
+}
+
 /** The amounts of a column, by row (null: an empty cell), or null when the column does not hold amounts. */
 function amountsOf(cells: readonly string[]): Array<number | null> | null {
   const read = cells.map(c => (flat(c) === '' ? null : amount(c)))
@@ -61,6 +101,18 @@ function amountsOf(cells: readonly string[]): Array<number | null> | null {
   if (bare && new Set(cells.map(c => flat(c).length)).size === 1 && mostlyOnce(cells)) return null
   return read.map(a => a?.n ?? null)
 }
+
+/** A column nobody named, nearly all of it amounts of one kind: read as a named one, so that one odd cell does not hide the others. */
+function mostlyAmounts(cells: readonly string[]): ReturnType<typeof namedAmounts> | null {
+  const read = namedAmounts(cells)
+  const usual = cells.filter((_, i) => read.n[i] !== null)
+  const filled = cells.filter(c => flat(c) !== '').length
+  return usual.length * 5 >= filled * 4 && amountsOf(usual) !== null ? read : null
+}
+
+/** An amount this many digits longer or shorter than the column's usual one looks like a slip of the hand. */
+const DIGITS_APART = 2
+const digitsOf = (n: number) => String(Math.trunc(Math.abs(n))).length
 
 /** Few words used again and again (a kind, a term). */
 const CHOICE = { rowsPerWord: 5, rows: 10 }
@@ -86,7 +138,7 @@ export function listTableProblem(table: ListTable): string | null {
 }
 
 /** The rows that look unlike the others, each with its reasons in the member's words. Found by the app's rules, never by the AI. */
-export function listOdds(table: ListTable): Map<number, ListOdd[]> {
+export function listOdds(table: ListTable, money: readonly number[] = []): Map<number, ListOdd[]> {
   const found = new Map<number, ListOdd[]>()
   const add = (row: number, odd: ListOdd) => found.set(row, [...(found.get(row) ?? []), odd])
   let named = false
@@ -98,8 +150,17 @@ export function listOdds(table: ListTable): Map<number, ListOdd[]> {
 
     cells.forEach((c, row) => { if (flat(c).startsWith('=')) add(row, { kind: 'formula', column, why: `${label}が、計算した値でなく式のままです（${flat(c)}）` }) })
 
+    const said = money.includes(column) ? namedAmounts(cells) : mostlyAmounts(cells)
+    said?.odd.forEach((odd, row) => { if (odd) add(row, { kind: 'amount', column, why: `${label}${odd === 'unit' ? 'の単位が、ほかの行と違います' : 'が、金額として読めません'}（${flat(cells[row])}）` }) })
+    const amounts = said?.n ?? amountsOf(cells)
+    const digits = (amounts ?? []).flatMap(n => (n === null ? [] : [digitsOf(n)])).sort((a, b) => a - b)
+    if (digits.length > 2) {
+      const usual = digits[Math.floor((digits.length - 1) / 2)]
+      amounts?.forEach((n, row) => { if (n !== null && Math.abs(digitsOf(n) - usual) >= DIGITS_APART) add(row, { kind: 'digits', column, why: `${label}の桁が、ほかの行と大きく違います（${flat(cells[row])}）` }) })
+    }
+
     // The first column that names its row (nearly every value once): the same name twice.
-    if (named || !mostlyOnce(cells) || amountsOf(cells)) return
+    if (named || !mostlyOnce(cells) || amounts) return
     named = true
     const seen = new Map<string, number>()
     cells.forEach((c, row) => {
@@ -113,8 +174,42 @@ export function listOdds(table: ListTable): Map<number, ListOdd[]> {
   return found
 }
 
+/**
+ * One sentence for all the rows that are not the member's own, when a note on each would say little: not one can be shown to
+ * be theirs, or more than half of what is left changed since they gave the table. Null: each row says it itself.
+ */
+export function listForeignAtOnce(person: ListPerson | undefined, left: readonly number[]): string | null {
+  const foreign = left.filter(r => person?.foreign.includes(r)).length
+  if (!person || foreign === 0) return null
+  return person.copied ? (foreign * 2 > left.length ? LIST_WORDS.changedSince : null) : foreign === left.length ? LIST_WORDS.unproven[person.noCopy ?? 'unknown'] : null
+}
+
+/** Why a row of a person's own list goes on its own card, by row; `table` as the member put it right. */
+export function listAlone(table: ListTable, person: ListPerson, odds: ReadonlyMap<number, readonly ListOdd[]> = listOdds(table, person.money)): Map<number, string[]> {
+  const shape = (row: number) => table.rows[row]?.map(c => (flat(c) === '' ? '-' : 'x')).join('') ?? ''
+  const shapes = person.firsts.map(shape)
+  const found = new Map<number, string[]>()
+  const whole = new Map<string, number>()
+  table.rows.forEach((cells, row) => {
+    const key = JSON.stringify(cells.map(sameSpelling))
+    const twin = whole.get(key)
+    if (twin === undefined) whole.set(key, row)
+    const was = person.changed?.[row]
+    // As it stands now; put back to what they gave, the row is theirs again.
+    const to = was && cells[table.columns.indexOf(was.column)]
+    const other = was && { ...was, to: to ?? was.to }
+    const back = other !== undefined && sameSpelling(other.to) === sameSpelling(other.from)
+    const why = [
+      ...(person.foreign.includes(row) && !back ? [other ? LIST_WORDS.changed(other) : LIST_WORDS.foreign] : []), ...(twin === undefined ? [] : [LIST_WORDS.twin(twin)]), ...(odds.get(row) ?? []).map(o => o.why),
+      ...(shapes.length > 0 && !shapes.includes(shape(row)) ? [LIST_WORDS.otherShape] : []),
+    ]
+    if (why.length > 0) found.set(row, why)
+  })
+  return found
+}
+
 export interface ListCell { text: string; odd: boolean; /** Another value than the table gave: the member put it right here. */ edited: boolean }
-export interface ListRowView { row: number; cells: ListCell[]; state: ListRowState; unseen: boolean; why: string | null; odds: ListOdd[]; goes: boolean }
+export interface ListRowView { row: number; cells: ListCell[]; state: ListRowState; unseen: boolean; before: boolean; why: string | null; odds: ListOdd[]; goes: boolean; /** Goes on its own card, after the press, and why. */ alone: string[] | null }
 export interface ListTableView {
   columns: Array<{ label: string; amount: boolean; choices: string[] | null }>
   rows: ListRowView[]
@@ -122,9 +217,13 @@ export interface ListTableView {
   nameColumn: number
   /** Rows a press sends now. */
   going: number
+  /** Rows that go on their own cards after it. */
+  each: number
   /** Rows not sent and not chosen. */
   left: number
   sums: Array<{ label: string; text: string }>
+  /** Amounts are sent, and no column of them can be added up for sure: said, never guessed. */
+  noSum: boolean
 }
 
 /** The table with what the member put right. */
@@ -133,25 +232,29 @@ export const listEdited = (table: ListTable, edits: ListEdits): ListTable => ({
 })
 
 /** What the card shows of the table: `states` is each row's own (absent: nothing sent), with the site's or the app's reason. */
-export function listTableView(table: ListTable, edits: ListEdits, states: ListRowStates): ListTableView {
+export function listTableView(table: ListTable, edits: ListEdits, states: ListRowStates, person?: ListPerson): ListTableView {
   const now = listEdited(table, edits)
-  const odds = listOdds(now)
+  const odds = listOdds(now, person?.money)
+  const alone = person ? listAlone(now, person, odds) : null
   const columns = now.columns.map((label, c) => ({ label, cells: listColumn(now, c) }))
-    .map(({ label, cells }) => ({ label, amounts: amountsOf(cells), choices: listChoices(cells) }))
+    .map(({ label, cells }, i) => ({ label, amounts: person?.money.includes(i) ? namedAmounts(cells).n : amountsOf(cells), choices: listChoices(cells) }))
   const rows = now.rows.map((cells, row): ListRowView => {
     const mine = odds.get(row) ?? []
     const state = states[row]?.state ?? 'todo'
-    // An odd row waits for the member's word; one put right in place is odd no more, and goes by itself.
-    const goes = state === 'todo' && (edits.go[row] ?? mine.length === 0)
-    return { row, state, unseen: state === 'done' && states[row]?.unseen === true, why: states[row]?.why ?? null, odds: mine, goes, cells: cells.map((text, c) => ({ text, odd: mine.some(o => o.column === c), edited: text !== table.rows[row][c] })) }
+    // An odd row waits for the member's word (its own card, in a list of the person's own); one put right in place is odd no more, and goes by itself.
+    const goes = state === 'todo' && (edits.go[row] ?? (alone !== null || mine.length === 0))
+    return { row, state, alone: alone?.get(row) ?? null, before: state === 'todo' && states[row]?.before === true, unseen: state === 'done' && states[row]?.unseen === true, why: states[row]?.why ?? null, odds: mine, goes, cells: cells.map((text, c) => ({ text, odd: mine.some(o => o.column === c), edited: text !== table.rows[row][c] })) }
   })
-  const going = rows.filter(r => r.goes)
+  const going = rows.filter(r => r.goes && r.alone === null)
+  // Of the person's own list only what the Skill names an amount is added up, and only when every value is one.
+  const adds = (c: (typeof columns)[number], i: number) => c.amounts !== null && (!person || (person.money.includes(i) && going.every(r => c.amounts?.[r.row] != null)))
   return {
     columns: columns.map(c => ({ label: c.label, amount: c.amounts !== null, choices: c.choices })),
     nameColumn: Math.max(0, columns.findIndex(c => !c.amounts && !c.choices)),
-    rows, going: going.length, left: rows.filter(r => r.state === 'todo' && !r.goes).length,
+    rows, going: going.length, each: rows.filter(r => r.goes && r.alone !== null).length, left: rows.filter(r => r.state === 'todo' && !r.goes).length,
+    noSum: person !== undefined && going.length > 0 && (person.money.length > 0 ? !person.money.every(i => i >= 0 && adds(columns[i], i)) : columns.some(c => c.amounts !== null)),
     sums: columns.flatMap((c, i) => {
-      if (!c.amounts || going.length === 0) return []
+      if (!adds(c, i) || going.length === 0) return []
       const total = going.reduce((a, r) => a + (c.amounts?.[r.row] ?? 0), 0)
       const [before, after] = (amount(now.rows[going[0].row][i]) ?? amount(now.rows.find(r => amount(r[i]))?.[i] ?? '') ?? { around: '|' }).around.split('|')
       return [{ label: c.label, text: `${before}${total.toLocaleString('ja-JP')}${after}` }]
@@ -173,36 +276,93 @@ export const LIST_STATE_WORDS: Readonly<Record<ListRowState, string>> = Object.f
 })
 
 const LIST_UNSEEN = '送りました（入ったかは未確認）'
-export const listStateWords = (row: Pick<ListRowView, 'state' | 'unseen'>): string => (row.unseen ? LIST_UNSEEN : LIST_STATE_WORDS[row.state])
+
+/** What the press does to a row, in each form the card needs. */
+export interface ListVerb { go: string; goes: string; not: string; never: string; going: string; went: string; wentOf: (n: number) => string }
+
+/** The forms of the press's own word: of a 「…する」 made from it, of any other the card's plain 「入れる」. */
+export function listVerb(verb = ''): ListVerb {
+  const stem = /^(.+)する$/u.exec(verb.trim())?.[1]
+  return stem === undefined
+    ? { go: verb.trim() || '入れる', goes: '入れます', not: '入れない', never: '入れません', going: '入れています', went: '入りました', wentOf: n => `${n}件が入りました` }
+    : { go: `${stem}する`, goes: `${stem}します`, not: `${stem}しない`, never: `${stem}しません`, going: `${stem}しています`, went: `${stem}しました`, wentOf: n => `${n}件を${stem}しました` }
+}
+
+export const listStateWords = (row: Pick<ListRowView, 'state' | 'unseen'>, verb: ListVerb = listVerb()): string =>
+  (row.unseen ? LIST_UNSEEN : row.state === 'done' ? verb.went : row.state === 'sending' ? verb.going : LIST_STATE_WORDS[row.state])
 
 export const LIST_WORDS = Object.freeze({
-  rest: (n: number) => `残り ${n} 件を、まとめて任せます`,
+  /** What the press does with every row still to go: the numbers add up to them all. */
+  rest: ({ going, each, left }: { going: number; each: number; left: number }, v: ListVerb) => {
+    const others = [...(going > 0 && each > 0 ? [`${each}件は、あとで1件ずつ`] : []), ...(left > 0 ? [`${left}件は${v.never}`] : [])]
+    const all = going > 0 ? `${going}件をまとめて${v.goes}` : each > 0 ? `${each}件を、1件ずつ確かめます` : `${v.go}行がありません`
+    return `${all}${others.length > 0 ? `（${others.join('・')}）` : ''}`
+  },
+  oddMore: (n: number) => `ほか ${n} 件も見る`,
   oddHeadline: (n: number) => `いつもと違う行が ${n} つあります`,
-  oddNote: '選ばなければ入れません。あとで入れることもできます。',
+  oddNote: (v: ListVerb) => `選ばなければ${v.never}。`,
   rowName: (row: number, name = '') => `${row + 1}行目${name ? `\u3000${name}` : ''}`,
-  take: 'この行も入れる',
-  taken: '入れます（選びました）',
+  take: (v: ListVerb) => `この行も${v.go}`,
+  taken: (v: ListVerb) => `${v.goes}（選びました）`,
   choose: (label: string) => `${label}を選ぶ`,
   empty: '（空）',
-  goes: '入れます',
-  stays: '入れません',
+  goesAlone: 'あとで1件ずつ',
+  count: (v: ListVerb) => `${v.go}件数`,
+  countOf: (n: number) => `${n}件`,
+  sum: '合計',
+  sumOf: (label: string) => `${label}の合計`,
   edited: '直しました',
   editNote: '値は、表の中で押して直せます。元のファイルは変わりません。',
-  total: (n: number, sums: ReadonlyArray<{ label: string; text: string }>) => [`入れるのは ${n} 件`, ...sums.map(s => `${s.label}の合計 ${s.text}`)].join('・'),
-  leftNote: (n: number, minutes: number) => `${n > 0 ? `入れない行は ${n} 件です。` : ''}1件ずつ、この表と同じ値の時だけ送ります。${minutes} 分ほどかかる見込みです。`,
+  /** Beside the press: what it adds up to (large above too, but not always in sight) and how long it takes. */
+  pressNote: (total: { label: string; text: string } | undefined, minutes: number) => `${total ? `${total.label}の合計 ${total.text}。` : ''}${minutes} 分ほどかかる見込みです。`,
+  sameOnly: '1件ずつ、この表と同じ値の時だけ送ります。',
   press: (n: number, verb: string) => `${n}件を${verb}`,
   tooMany: `一度に任せられるのは ${BROWSER_REQUEST_PRESSES.list.max} 件までです。入れない行を選ぶと進めます。`,
   cancel: 'やめる',
-  unseenRest: 'まだ送っていません。表の続きを出しました。終わりと右端まで見てから、もう一度押してください。',
+  unseenRest: 'まだ送っていません。表を下まで（横に続く時は右端まで）動かして見てから、もう一度押してください。',
   file: '元の表：',
   fileByAi: '（AI がこの相談で作りました）',
-  sentBefore: '前の一覧で送った行と同じです',
+  sentBefore: '前の一覧で送った行と同じです。入れると二重になるかもしれません',
+  before: (n: number) => `前の一覧で送った行が ${n} 件あります。二重にならないように、入れません。`,
+  takeBefore: (v: ListVerb) => `前に送った行も${v.go}`,
+  moved: 'この一覧からは、もう送りません。新しい一覧に無い行は、相談で頼み直してください。',
+  notInMore: (n: number) => `ほか ${n} 件`,
+  foreign: 'あなたの頼みの中に、この行の値がそろって見つかりません',
+  changedMark: 'あなたが渡した表と違います',
+  changed: ({ column, from, to }: { column: string; from: string; to: string }) => `${column}が、あなたが渡した表と違います（${from || '（空）'} → ${to || '（空）'}）`,
+  twin: (row: number) => `${row + 1}行目と、全部の値が同じです`,
+  /** Not one row can be shown to be theirs: said once, with what helps, not row by row. */
+  unproven: {
+    'by-ai': 'AI が作った表なので、1件ずつになります。表を開いて中身を確かめてから、新しい相談で付けると、まとめて押せます。',
+    'saved-since': '相談を始めた後に保存された表なので、1件ずつになります。表を開いて中身を確かめてから、新しい相談で付けると、まとめて押せます。',
+    'not-put-in': 'この表をここに付けて、もう一度頼むと、まとめて押せます。このままだと、1件ずつになります。',
+    unknown: 'あなたが渡したままの表か確かめられないので、1件ずつになります。表を開いて中身を確かめてから、新しい相談で付けると、まとめて押せます。',
+  },
+  /** Beside the table the member gave: who made it nobody here knows, or an AI did. */
+  lookFirst: 'この表の値で送ります。中身を確かめてから押してください。',
+  madeByAi: 'AI が作った表です。中身を確かめてから押してください。',
+  /** Most of what is left differs from what they gave: said once as well. */
+  changedSince: '表が、相談を始めた後に変わっています。表を開いて中身を確かめてから、新しい相談で付けると、まとめて押せます。',
+  otherShape: '最初の2件と、値のある欄が違います',
+  alone: (n: number) => `次の ${n} 件は、あとで1件ずつ確かめます`,
+  aloneNote: 'まとめては送りません。1件ずつカードを出すので、中身を見て押してください。',
+  eachPress: (n: number) => `${n}件を1件ずつ確かめる`,
+  eachOne: (n: number, of: number) => `1件ずつ確かめる行です（${n}／${of} 件）`,
+  allOut: (v: ListVerb) => `いつもと違う行は、どれも${v.never}`,
+  skip: (v: ListVerb) => `この行は${v.not}`,
+  noSum: '合計は出せません（金額の列だと言い切れません）',
+  leftOutByYou: (v: ListVerb) => `${v.not}ことにした行です`,
+  wasIn: (name: string) => `${name}は、サイトに入った記録が残っていたので、入った行にしました。もう送りません。`,
+  wasTaken: (name: string) => `${name}は、サイトが受け取った記録が残っていたので、もう送りません。入ったかは確かめられていません。`,
+  wasNotIn: (name: string) => `${name}は、送られていない記録が残っていたので、入っていない行にしました。`,
   tooEarly: 'まだ送っていません。表を見てから、もう一度押してください。',
-  running: (done: number, all: number) => `入れています（${done}／${all} 件）`,
+  running: (done: number, all: number, v: ListVerb) => `${v.going}（${done}／${all} 件）`,
   runningNote: 'ほかの仕事をしていて大丈夫です。PC は開いたままにしてください。',
   pause: 'ここで止める',
-  finished: (all: number, done: number, unseen: number) =>
-    `${all} 行のうち ${[...(done > 0 || unseen === 0 ? [`${done} 件が入りました`] : []), ...(unseen > 0 ? [`${unseen} 件は${LIST_UNSEEN}`] : [])].join('・')}`,
+  finishedOf: (all: number) => `${all}件のうち`,
+  finishedUnseen: (n: number) => `${n} 件は${LIST_UNSEEN}`,
+  whole: (all: number) => `${all}件の表を見る`,
+  fold: '表をたたむ',
   notIn: (n: number) => `入っていない行が ${n} 件あります`,
   notInNote: '値を表の中で直して、入っていない行だけをもう一度任せられます。入った行は、もう送りません。',
   seenByYou: (names: readonly string[]) => `${names.join('と')}は、結果が画面から分からず、あなたがサイトで見て「入っていた」と答えた行です。`,
@@ -211,8 +371,8 @@ export const LIST_WORDS = Object.freeze({
   reopened: 'アプリが閉じました',
   retry: '入っていない行をもう一度確かめる',
   notChosen: 'いつもと違う行なので、選ばれるまで入れていません',
-  counts: (rows: readonly ListRowView[]) => (Object.keys(LIST_STATE_WORDS) as ListRowState[])
-    .flatMap(s => (s === 'done' ? [false, true] : [false]).map(unseen => [listStateWords({ state: s, unseen }), rows.filter(r => r.state === s && r.unseen === unseen).length] as const)).filter(([, n]) => n > 0).map(([w, n]) => `${w} ${n} 件`).join('・'),
+  counts: (rows: readonly ListRowView[], v?: ListVerb) => (Object.keys(LIST_STATE_WORDS) as ListRowState[])
+    .flatMap(s => (s === 'done' ? [false, true] : [false]).map(unseen => [listStateWords({ state: s, unseen }, v), rows.filter(r => r.state === s && r.unseen === unseen).length] as const)).filter(([, n]) => n > 0).map(([w, n]) => `${w} ${n} 件`).join('・'),
   was: '入っていた',
   wasNot: '入っていなかった',
   openSite: 'サイトを開く',
@@ -222,14 +382,14 @@ export const LIST_WORDS = Object.freeze({
   openPlace: (name: string) => `サイトに入る「${name}」の値が、表のどの列から来るか分かりません。`,
   heldOther: (name: string) => `「${name}」に、表と違う値が入っていました`,
   badValue: '送る前に見せられない文字か、長すぎる値があります',
-  first: (n: number, all: number) => `${n}件目を入れます（${all} 件のうち）`,
+  first: (n: number, all: number, v: ListVerb) => `${n}件目を${v.goes}（${all} 件のうち）`,
   firstWorking: 'AI がサイトに入れています。送る前に止めて、ここでお見せします。',
   firstNote: '最初の 2 件は、1件ずつ確かめます。そのあと、残りを1枚の表でまとめて任せられます。',
-  firstColumns: ['表の列', 'サイトの欄', '入れる値'],
-  firstNoColumn: '（表にない値）',
+  firstColumn: (column: string) => `元の列：${column}`,
+  firstNoColumn: '表にない値',
   firstPress: (verb: string) => `この1件を${verb}`,
-  beside: (places: ReadonlyArray<{ name: string } & ({ column: string } | { value: string })>) => `どの行にも、次も入ります：${places.map(p => ('column' in p ? `${p.name}（「${p.column}」と同じ値）` : `${p.name}「${p.value || '（空）'}」`)).join('・')}`,
-  respelled: (columns: ReadonlyArray<{ column: string; from: string; to: string }>) => `${columns.map(c => `${c.column}（${c.from} → ${c.to}）`).join('・')}を、サイトの書き方にそろえました。値は同じです。`,
+  beside: (places: ReadonlyArray<{ name: string } & ({ column: string } | { value: string })>, past: boolean) => `どの行にも、次も${past ? '入れました' : '入ります'}：${places.map(p => ('column' in p ? `${p.name}（「${p.column}」と同じ値）` : `${p.name}「${p.value || '（空）'}」`)).join('・')}`,
+  respelled: (columns: ReadonlyArray<{ column: string; from: string; to: string }>) => `${columns.map(c => `${c.column}（${c.from} → ${c.to}）`).join('・')}は、サイトの書き方で入れます。`,
   leftOut: (columns: readonly string[]) => `ファイルの${columns.map(c => `「${c}」`).join('・')}の列は、サイトに入れません。`,
   again: '残りをもう一度確かめる',
   fix: (row: number, label: string) => `${row + 1}行目の${label}を直す`,

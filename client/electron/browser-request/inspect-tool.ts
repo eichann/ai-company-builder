@@ -306,6 +306,8 @@ export interface BrowserWorkList { file: string; columns: Array<{ column: string
 /** The work wiring's side the tool needs (features/browser/work.ts). */
 export interface BrowserWorkPlans {
   available(): boolean
+  /** The member sent this message themselves: their words, and the files they put into it (features/browser/member-given.ts). */
+  said?(message: { companyId: string; conversationId: string | null; companyRoot: string | null; texts: readonly string[]; files: readonly string[]; began: number | null }): void
   /** The same input for every row of a table (features/browser/list-work.ts); it answers once its card is up. */
   list(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string; said: readonly string[]; onCard(cardId: string): void } & BrowserWorkList): Promise<WorkAnswered>
   work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; draft?: { id: string; version: string } | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; files?: readonly string[]; picked?: readonly string[]; decision?: string | null; trial?: boolean; remind?: ReminderAskInput | null; signal: AbortSignal; onCard(runId: string): void; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> }): Promise<WorkAnswered>
@@ -464,12 +466,13 @@ export function createBrowserWriteTool(
 /** The tool for one consultation turn, or undefined (no wiring, or the switch off: no tool at all). */
 export function browserInspectForTurn(
   plans: BrowserInspectPlans | undefined,
-  turn: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null; onAppCard?: AppCardSink; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> },
+  turn: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null; onAppCard?: AppCardSink; ownWords?: OwnWords | null; files?: readonly string[]; began?: number | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> },
   writes?: BrowserWritePlans,
   browses?: BrowserBrowsePlans,
   works?: BrowserWorkPlans,
   drafts?: BrowserSkillDraftPlans,
 ): BrowserInspectTools | undefined {
+  if (turn.ownWords) works?.said?.({ companyId: turn.companyId, conversationId: turn.conversationId, companyRoot: turn.companyRoot ?? null, texts: turn.ownWords.texts, files: turn.files ?? [], began: turn.began ?? null })
   if (!plans || !plans.inspectAvailable()) return undefined
   const inspect = createBrowserInspectTools(input => plans.inspect({
     companyId: turn.companyId, conversationId: turn.conversationId, signal: turn.signal, site: input.site, line: input.line, values: input.values,

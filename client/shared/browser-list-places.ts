@@ -9,10 +9,11 @@
 import { browserOpenSegments, browserPathSegments, browserPromiseImplicitField, browserValueText } from '../../shared/core/browser-run-promise'
 import type { BrowserRequestPart } from '../../shared/core/browser-request'
 import { isSecretFieldName } from '../../shared/core/browser-recording'
+import type { BrowserFieldHeading } from './browser-browse'
 import { BROWSER_WORK_CARD_WORDS, withoutSecrets, type HeldWriteShape, type WorkFrame } from './browser-frame-writes'
 
 /** One place of a write: `label` the Skill's heading for it (null: it binds none), `name` what the card calls it. */
-export interface ListPlace { label: string | null; name: string; values: readonly string[] }
+export interface ListPlace { label: string | null; name: string; values: readonly string[]; /** The page says a password is typed there: never shown. */ secret?: true }
 export type ListSent = Readonly<Record<string, ListPlace>>
 /** A first row as it went: what it held, and the row's values by heading at that moment. */
 export interface ListSeen { sent: ListSent; row: Readonly<Record<string, string>> }
@@ -22,8 +23,8 @@ const text = (v: string) => browserValueText(v).normalize('NFC')
 export const listSame = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => text(v) === text(b[i]))
 const own = <T>(o: Readonly<Record<string, T>> | undefined, k: string): T | undefined => (o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
 
-/** Every place of a held write but the page's own anti-forgery tokens. */
-export function listSent(frame: Pick<WorkFrame, 'path' | 'query' | 'bind'>, shape: Pick<HeldWriteShape, 'path' | 'query' | 'fields'>): ListSent {
+/** Every place of a held write but the page's own anti-forgery tokens; `headings`: the page's own names of its fields, for a write whose fields nobody declared. */
+export function listSent(frame: Pick<WorkFrame, 'path' | 'query' | 'bind' | 'show'>, shape: Pick<HeldWriteShape, 'path' | 'query' | 'fields'>, headings?: ReadonlyMap<string, BrowserFieldHeading> | null): ListSent {
   const sent: Record<string, ListPlace> = Object.create(null) as Record<string, ListPlace>
   const segments = browserPathSegments(shape.path)
   for (const i of browserOpenSegments(frame.path)) {
@@ -36,14 +37,15 @@ export function listSent(frame: Pick<WorkFrame, 'path' | 'query' | 'bind'>, shap
   for (const [field, values] of shape.fields) {
     if (browserPromiseImplicitField(field)) continue
     const label = own(frame.bind, field) ?? null
-    sent[`field:${field}`] = { label, name: label ?? field, values: [...values] }
+    const page = headings?.get(field)
+    sent[`field:${field}`] = { label, name: label ?? own(frame.show, field) ?? (page?.heading || field), values: [...values], ...(page?.secret ? { secret: true as const } : {}) }
   }
   return sent
 }
 
 /** A place's value for a card: a password's, a token's or a session's is not shown, as on the card of a single write. */
 export const listShown = (key: string, place: ListPlace): string =>
-  ([key.replace(/^field:/, ''), place.name].some(isSecretFieldName) ? BROWSER_WORK_CARD_WORDS.pressSecret : place.values.map(withoutSecrets).join('、'))
+  (place.secret || [key.replace(/^field:/, ''), place.name].some(isSecretFieldName) ? BROWSER_WORK_CARD_WORDS.pressSecret : place.values.map(withoutSecrets).join('、'))
 
 /** The part of the application's digest (shared/core/browser-request.ts `browserRequestPartText`). */
 export const listPart = (sent: ListSent): BrowserRequestPart => Object.fromEntries(Object.entries(sent).map(([k, p]) => [k, p.values.map(text)]))
@@ -95,3 +97,7 @@ export function listBeside(seen: readonly ListSeen[], expected: ListSent): ListB
     return { name: p.name, from: label === undefined ? { value: listShown(key, p) } : { label } }
   })
 }
+
+/** The first of the row's values that reached no place of the first rows' writes: the table would say it goes in. */
+export const listUnplaced = (seen: readonly ListSeen[], labels: readonly string[]): string | null =>
+  labels.find(label => !seen.every(s => Object.values(s.sent).some(p => p.label === label || listSame(p.values, [own(s.row, label) ?? '']))) ) ?? null

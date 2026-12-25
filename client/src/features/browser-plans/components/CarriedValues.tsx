@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Facts, type InfoValue } from '../../../shared/ui/InfoCard'
 import { CARRIED_WORDS as W, type CarriedFrom, type WorkValue } from '../../../../shared/browser-carried'
-import { absentFrom } from '../writtenValues'
+import { absentFrom } from '../../../../shared/written-values'
 
 /** What the member wrote in the consultation; null: not at hand, so nothing is said of it. */
 type Written = readonly string[] | null

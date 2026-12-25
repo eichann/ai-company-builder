@@ -141,7 +141,7 @@ export function createRunAttachments(deps: { companyRoot: string | null; tempRoo
         if (bytes.length > BROWSER_ATTACH_LIMITS.fileBytes || bytes.length !== stat.size) return 'moved' as const
         const name = rel.split('/').pop() as string
         const folder = rel.split('/').slice(0, -1).join('/')
-        return { name, type: attachContentType(name), bytes, sha256: createHash('sha256').update(bytes).digest('hex'), folder, modified: stat.mtime.toISOString() }
+        return { name, type: attachContentType(name), bytes, sha256: createHash('sha256').update(bytes).digest('hex'), folder, modified: stat.mtime.toISOString(), changed: stat.ctime.toISOString() }
       })
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code

@@ -8,7 +8,7 @@ import { BROWSER_WRITE_CARD_WORDS as W, type BrowserWriteView } from '../../../.
 import { BROWSER_WORK_CARD_WORDS as WW } from '../../../../shared/browser-frame-writes'
 import type { ReminderChoice, ReminderPorts } from '../../../../shared/reminder-views'
 import { carriedFrom, pressLayout } from '../model'
-import { writtenByMember } from '../writtenValues'
+import { writtenByMember } from '../../../../shared/written-values'
 import { useReminderChoice } from '../hooks/useReminderChoice'
 import { CarriedSource, CarriedValues } from './CarriedValues'
 import { ReminderAsk } from './ReminderAsk'

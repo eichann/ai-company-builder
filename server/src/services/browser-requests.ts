@@ -17,7 +17,7 @@ import {
 } from '../../shared/core/browser-request'
 import type { BrowserSkillApprovalMode } from '../../shared/types/browser-skills'
 import type { BrowserRequestPress, BrowserRequestPressRegistered, BrowserRequestView } from '../../shared/types/browser-requests'
-import type { BrowserFrameRepository, BrowserRequestRow, FrameRunRow } from '../ports/browser-frames'
+import type { BrowserFrameRepository, BrowserRequestRow, FrameRow, FrameRunRow } from '../ports/browser-frames'
 import type { Clock, IdGenerator, MonotonicClock } from '../ports/clock'
 import type { TokenDigest } from '../ports/key-broker'
 import type { Member } from './access'
@@ -78,6 +78,8 @@ export interface BrowserRequestDeps {
   /** This PC's registration only (an answer about the past is recorded whatever the levels or the stop say now). */
   pc: (member: Member, deviceKey: string | undefined) => Outcome<unknown>
   /** How this very approval of the Skill was given (`pre_approved`: 「前もって承認」), or null when it is no longer in force. */
+  /** The write goes only with its own press on its own card (browser-frames.ts, the one place that says it). */
+  ownPressOnly: (companyId: string, run: FrameRunRow, frame: FrameRow) => boolean
   approvalMode: (member: Member, skill: string, declarationHash: string, approval: number) => BrowserSkillApprovalMode | null
 }
 
@@ -166,7 +168,7 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
    * May these rows be pressed as one list, and for which Skill approval? Read from this server's own rows, never the app's
    * word: at least `firstDone` rows of the same list (origin, kind, site, pages) are done, each pressed on its own, by
    * runs of one approval that is still in force and approved ahead — and no write of that Skill is one the person sends
-   * one by one (`confirm: person`: something for a customer, money, a contract).
+   * one by one (`ownPressOnly`: a `confirm: person` write the company did not mark for a list).
    */
   function listApproval(member: Member, rows: BrowserRequestRow[]): Outcome<number> {
     const r = repo(member.companyId)
@@ -187,7 +189,7 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
     const { run, presses } = first.get(latest) ?? { run: null, presses: new Set<string>() }
     const mode = run ? deps.approvalMode(member, run.skill as string, run.declarationHash as string, latest) : null
     if (!run || mode === null || presses.size < BROWSER_REQUEST_LIST.firstDone) return refuse('conflict', W.listFirst, { code: 'BROWSER_REQUEST_LIST_FIRST' })
-    if (r.frames(run.id).some(f => f.confirm === 'person')) return refuse('conflict', W.listOneByOne, { code: 'BROWSER_REQUEST_LIST_ONE_BY_ONE' })
+    if (r.frames(run.id).some(f => deps.ownPressOnly(member.companyId, run, f))) return refuse('conflict', W.listOneByOne, { code: 'BROWSER_REQUEST_LIST_ONE_BY_ONE' })
     if (mode !== 'pre_approved') return refuse('conflict', W.listNotAhead, { code: 'BROWSER_REQUEST_LIST_NOT_AHEAD' })
     return ok(latest)
   }

@@ -40,7 +40,7 @@ function held(sent: string[], body: string, onReady?: () => void): HeldPageWrite
   return h
 }
 
-function world(o: { press?: WriterPress | null; permit?: () => BrowserLinesAnswer; frames?: WorkFrame[]; noPromise?: boolean; going?: () => boolean; asks?: string[][]; known?: ReadonlyArray<{ label: string; value: string }> } = {}) {
+function world(o: { list?: true; press?: WriterPress | null; permit?: () => BrowserLinesAnswer; frames?: WorkFrame[]; noPromise?: boolean; going?: () => boolean; asks?: string[][]; known?: ReadonlyArray<{ label: string; value: string }> } = {}) {
   const permits: Array<{ press?: { seq: number; fingerprint: string } }> = []
   const api: FrameWritesApi = {
     async framePermit(_c, _r, body) {
@@ -56,6 +56,7 @@ function world(o: { press?: WriterPress | null; permit?: () => BrowserLinesAnswe
       digest, ask: async (q) => { o.asks?.push(q.items); return 'denied' },
     }),
     ...(o.press !== undefined ? { press: () => o.press ?? null } : {}),
+    ...(o.list ? { application: () => ({ let: async () => ({ id: `bq_${'1'.repeat(32)}`, part: 'whole' as const }) }) as never } : {}),
   })
   return { writer, permits }
 }
@@ -515,4 +516,20 @@ test('a field left empty though a value of its name was given is marked, declare
   assert.deepEqual(marks(pressCardItems({ path: '/orders', show: { note: '備考', other: 'その他', blank: '空の値' } }, shapeOf('note=&other=&blank='), known)), [['備考', true], ['その他', false], ['空の値', false]])
   const headings = new Map([['f1', { heading: '備考' }]]) as never
   assert.deepEqual(marks(pressCardItems({ path: '/orders', showAll: true }, shapeOf('f1=&f2='), known, headings)), [['備考', true], ['f2', false]])
+})
+
+test('a list\'s press stands for the person\'s own only where the company marked the write, no file goes with it, and the page told which fields hide a password', async () => {
+  const page = (headings: () => Promise<Map<string, never> | null>) => ({ headings, fill: async () => false }) as never
+  const run = async (more: Partial<WorkFrame>, told: () => Promise<Map<string, never> | null> = async () => new Map()) => {
+    const asked: PressAsk[] = []
+    const sent: string[] = []
+    const { writer } = world({ list: true, known: [{ label: '品名', value: 'コピー用紙' }, { label: '単価', value: '12000' }], frames: [{ ...ORDER, ...more }], press: { sha256Hex: sha, ask: async (q) => { asked.push(q); return { kind: 'denied' } } } })
+    await writer.hold({ ...held(sent, BODY), page: page(told) } as HeldPageWrite)
+    return [asked.length, sent.length]
+  }
+  assert.deepEqual(await run({ listed: true }), [0, 1])
+  // Not marked: the person's own card is asked for, and without their press nothing goes.
+  assert.deepEqual(await run({}), [1, 0])
+  assert.deepEqual(await run({ listed: true, showAll: true, show: undefined }), [0, 1])
+  assert.deepEqual(await run({ listed: true, showAll: true, show: undefined }, async () => null), [0, 0])
 })

@@ -130,7 +130,7 @@ async function listScenario(sites: Sites, name: keyof typeof LIST_SUBJECTS) {
     store: createBrowserListStore<KeptList>({ box: { available: () => true, encrypt: t => Buffer.from(t), decrypt: b => b.toString() }, dir: () => path.join(root, 'kept') }),
   })
   let card = ''
-  const list = startListFromFile({ lists, readTable: readCsvTable, madeHere: () => false, files: (_c, companyRoot) => createRunAttachments({ companyRoot, tempRoot: path.join(root, 'temp'), readers: async () => [] }) })
+  const list = startListFromFile({ lists, readTable: readCsvTable, makerOf: () => null, files: (_c, companyRoot) => createRunAttachments({ companyRoot, tempRoot: path.join(root, 'temp'), readers: async () => [] }) })
   const tool = createBrowserWorkTool(async () => ({ words: 'not a list' }), ['op.test'], i => list({ ...i, companyId: COMPANY, conversationId: null, companyRoot: path.join(root, 'company'), onCard: (id) => { card = id } }))
   const told = await tool.execute({ site: 'op.test', task: '一覧を入れる', skill: 'rows', list: { file: '表/一覧.csv', columns: subject.columns } })
 

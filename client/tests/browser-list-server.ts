@@ -11,6 +11,8 @@ export function createListServer(over: {
   register?: () => BrowserLinesAnswer | null
   admit?: (n: number) => BrowserLinesAnswer | null
   confirm?: () => BrowserLinesAnswer
+  /** What the record says of every write, whatever this PC heard. */
+  recorded?: string
 }) {
   const { log } = over
   const requests = new Map<string, { id: string; version: number; part: string; state: string; item: string; origin: string }>()
@@ -74,7 +76,7 @@ export function createListServer(over: {
         r.state = 'sending'
         return ok({})
       },
-      async frameGet(_c: string, runId: string) { const w = writes.get(runId); return ok({ writes: w ? [{ write: 1, state: w.state, checked: false }] : [] }) },
+      async frameGet(_c: string, runId: string) { const w = writes.get(runId); return ok({ writes: w ? [{ write: 1, state: over.recorded ?? w.state, checked: false }] : [] }) },
       async frameConfirm(_c: string, _run: string, b: { write: number; answer: string }) { log.push(`confirm ${b.answer}`); return over.confirm?.() ?? ok({}) },
     },
   }

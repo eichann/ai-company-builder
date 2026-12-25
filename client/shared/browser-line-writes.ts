@@ -254,7 +254,7 @@ export const BROWSER_WRITE_CARD_WORDS = {
   address: '送る先のアドレス',
   planAddresses: '読み書きするアドレス',
   aiWords: 'AI の説明（確かめた事実ではありません）',
-  /** The card a person sends from: which rows to look at first (compared by machine with what they wrote; writtenValues.ts). */
+  /** The card a person sends from: which rows to look at first (compared by machine with what they wrote; written-values.ts). */
   pressNotWritten: (labels: readonly string[]) => `${pressMarked(labels)}は、相談に書いていない値です。合っているか見てください`,
   pressNotWrittenRow: '相談に書いていない値',
   /** The fields sent empty, in one row. */

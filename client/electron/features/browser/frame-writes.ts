@@ -87,7 +87,8 @@ export interface WriterPress {
  * and nothing of it is sent.
  */
 export interface WriterApplication {
-  let(q: { frame: WorkFrame; shape: HeldWriteShape; line: string }): Promise<{ id: string; part: string } | { why: WorkWriteWhy }>
+  /** `headings`: the page's names of its fields, for a write nobody declared the fields of (`showAll`). */
+  let(q: { frame: WorkFrame; shape: HeldWriteShape; line: string; headings?: ReadonlyMap<string, BrowserFieldHeading> }): Promise<{ id: string; part: string } | { why: WorkWriteWhy }>
   /** Told of a write already refused because it broke the run's promise; it changes nothing about the refusal. */
   broke?(q: { frame: WorkFrame; shape: HeldWriteShape }): void
 }
@@ -455,10 +456,13 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     // from the write held now. A press the card's wait counts as a question (the send's own wait does not run meanwhile).
     let pressRef: { seq: number; fingerprint: string } | undefined
     const pressPort = frame.confirm === 'person' ? (deps.press?.() ?? null) : null
+    const holder = deps.application?.() ?? null
+    // The company marked it for a list (the server asks again at the permit): the list's own card and press stand here.
+    const byList = holder !== null && frame.listed === true && frame.files === undefined
     let headings: ReadonlyMap<string, BrowserFieldHeading> | null = null
     let attached: PressCardItem[] = []
     if (frame.confirm === 'person') {
-      const fingerprint = pressPort ? heldFingerprint(held, d => pressPort.sha256Hex(d), built?.body) : null
+      const fingerprint = pressPort && !byList ? heldFingerprint(held, d => pressPort.sha256Hex(d), built?.body) : null
       if (frame.showAll && held.page) {
         // Part of the question: nothing may have been sent, whatever ends the run meanwhile.
         h.asking = true
@@ -486,10 +490,11 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       }
       // Without the run's promise nothing checked that every field is explained (the card would leave some out): refused,
       // as is a value the card cannot show as it is sent.
-      if (!pressPort || !promise || fingerprint === null || items === null) {
-        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: pressPort && promise ? 'unreadable' : 'no-permit' }, 'refused')
+      if (!promise || items === null || (!byList && (!pressPort || fingerprint === null)) || (byList && frame.showAll && headings === null)) {
+        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: (pressPort || byList) && promise ? 'unreadable' : 'no-permit' }, 'refused')
         return fail
       }
+      if (!byList && pressPort && fingerprint !== null) {
       h.asking = true
       asking++
       const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint, ...(held.page ? { page: held.page } : {}) })
@@ -507,15 +512,15 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       }
       pressRef = { seq: answer.seq, fingerprint }
       h.pressed = frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT
+      }
     }
     // A run for one application: only a write the application's holder lets go, named in the permit.
     let application: { id: string; page: number; part: string } | undefined
-    const holder = deps.application?.() ?? null
     if (holder) {
       h.asking = true
       asking++
       // Without the promise nothing checked what it holds; and it is the member's one press, never a second one here.
-      const answer = check && !pressRef ? await holder.let({ frame, shape, line }).catch(() => ({ why: 'no-permit' as const })) : { why: 'no-permit' as const }
+      const answer = check && !pressRef ? await holder.let({ frame, shape, line, ...(headings ? { headings } : {}) }).catch(() => ({ why: 'no-permit' as const })) : { why: 'no-permit' as const }
       asking--
       askEnded = performance.now()
       h.asking = false

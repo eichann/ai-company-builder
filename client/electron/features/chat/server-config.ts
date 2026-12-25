@@ -198,6 +198,7 @@ function hostOf(url: string): string | undefined {
 }
 
 export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerConfig {
+  const startedAt = Date.now()
   // 「Web で調べる」: calls per conversation, for the app's lifetime.
   const webResearchBudget = createWebResearchBudget()
   // The tools of a conversation's turn: a narrowed one's (client/shared/turn-tools.ts), else today's.
@@ -357,6 +358,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
         ...(deps.jobMinutesRead ? { onMinutesText: (recordId: string, text: string, docVersion: string | null) => deps.jobMinutesRead?.(conversationId, recordId, text, docVersion) } : {}) })
         .catch(error => ({ unavailable: missingReasonOf(error) }))
     },
+    beganEarlier: (companyId, conversationId) => { const saved = deps.history.get(companyId, conversationId); return saved !== null && !(Date.parse(saved.createdAt) >= startedAt) },
     ...(deps.madeFiles ? { fileCreated: (companyId: string, conversationId: string, companyPath: string) => deps.madeFiles?.note(companyId, conversationId, companyPath) } : {}),
     consultationTopic: (companyId, conversationId) => {
       const session = deps.history.get(companyId, conversationId)

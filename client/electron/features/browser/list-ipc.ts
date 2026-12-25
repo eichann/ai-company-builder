@@ -9,6 +9,7 @@ import type { BrowserActionResult } from '../../../shared/browser-operation'
 import type { IpcInvokeEvent, IpcMessageEvent, IpcRegistrar } from '../../ipc/registrar'
 import type { RunAttachments } from './attach-files'
 import type { BrowserLists, BrowserListStart } from './list-work'
+import type { MemberGiven } from './member-given'
 
 interface BrowserListIpcDeps<E> {
   lists: Pick<BrowserLists, 'view' | 'act' | 'placeOf'>
@@ -49,10 +50,12 @@ export function startListFromFile(deps: {
   lists: Pick<BrowserLists, 'start'>
   files: (companyId: string, companyRoot: string | null) => Pick<RunAttachments, 'prepare' | 'dispose'>
   readTable: ReadTable
-  /** Did the AI make this file in this consultation (a company path)? */
-  madeHere: (companyId: string, conversationId: string | null, companyPath: string) => boolean
+  /** The consultation whose AI made this file (a company path), as far as this app run knows. */
+  makerOf: (companyId: string, companyPath: string) => string | null
+  /** What the member gave in the consultation by their own hand. */
+  given?: Pick<MemberGiven, 'of'>
 }) {
-  return async ({ file, ...input }: Omit<BrowserListStart, 'table' | 'file'> & { file: string }): Promise<WorkAnswered> => {
+  return async ({ file, ...input }: Omit<BrowserListStart, 'table' | 'file' | 'given'> & { file: string }): Promise<WorkAnswered> => {
     const files = deps.files(input.companyId, input.companyRoot)
     try {
       const got = await files.prepare(file)
@@ -61,7 +64,11 @@ export function startListFromFile(deps: {
       if (!read.ok) return { words: WHY[read.why], notStarted: true }
       const { folder, name } = got.prepared.file
       const at = folder === '' ? name : `${folder}/${name}`
-      return deps.lists.start({ ...input, table: read.table, file: { path: at, byAi: deps.madeHere(input.companyId, input.conversationId, at) } })
+      const maker = deps.makerOf(input.companyId, at)
+      return deps.lists.start({
+        ...input, table: read.table, file: { path: at, byAi: maker !== null && maker === input.conversationId },
+        ...(deps.given ? { given: await deps.given.of(input.companyId, input.conversationId, { path: at, modified: got.prepared.file.modified, changed: got.prepared.file.changed, table: read.table }) } : {}),
+      })
     } finally {
       await files.dispose()
     }

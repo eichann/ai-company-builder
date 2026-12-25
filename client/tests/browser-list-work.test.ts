@@ -27,6 +27,7 @@ import type { BrowserFrameRunStart } from '../../shared/types/browser-frames'
 import { workFrameOf, type HeldPageWrite, type WorkEnd } from '../shared/browser-frame-writes'
 import { BROWSER_LIST_TOOL_WORDS as T, type BrowserListView } from '../shared/browser-list-card'
 import { LIST_WORDS as W, listStateWords, listStopWords, listTableView } from '../shared/browser-list'
+import { rowsBesideCopy } from '../shared/own-rows'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 
 const COMPANY = 'co-1'
@@ -72,9 +73,12 @@ interface Over {
   hand?: (fields: Record<string, string>, n: number) => Record<string, string>
   end?: (n: number) => WorkEnd | null
   run?: Partial<BrowserFrameRunStart>
+  /** The page's own names of its fields. */
+  headings?: () => Awaited<ReturnType<NonNullable<HeldPageWrite['page']>['headings']>>
   register?: () => BrowserLinesAnswer | null
   admit?: (n: number) => BrowserLinesAnswer | null
   confirm?: () => BrowserLinesAnswer
+  recorded?: string
 }
 
 /** The server's applications as far as a list needs them (its own rules are tested in the server). */
@@ -87,7 +91,7 @@ function world(subject: Subject, over: Over = {}) {
   const store: BrowserListStore<KeptList> = { ...real, save: (o, k) => (over.save && !over.save(k) ? false : real.save(o, k)) }
   const onDisk = () => real.all({ server: 's', userId: 'u-1', companyId: COMPANY })[0]?.kept
   const server = createListServer({
-    log, register: over.register, admit: over.admit, confirm: over.confirm,
+    log, register: over.register, admit: over.admit, confirm: over.confirm, recorded: over.recorded,
     // What the disk says at the very moment the row may leave.
     onAdmit: () => ` disk:${Object.values(onDisk()?.run.states ?? {}).filter(s => s.state === 'unknown').length}`,
   })
@@ -112,7 +116,7 @@ function world(subject: Subject, over: Over = {}) {
         promise: () => ({
           state: () => browserPromiseState({
             values: input.values.map(v => ({ digest: digest(v.value), source: 'person' as const })), decisions: [],
-            binds: Object.entries(subject.bind).map(([field, label]) => ({ frame: 1, field, digest: digest(values[label]) })),
+            binds: run.frames[0].showAll ? [] : Object.entries(subject.bind).map(([field, label]) => ({ frame: 1, field, digest: digest(values[label]) })),
           }, []),
           digest, ask: input.row!.ask,
         }),
@@ -120,6 +124,7 @@ function world(subject: Subject, over: Over = {}) {
       })
       const held: HeldPageWrite = {
         method: 'POST', url: `https://${subject.site}${subject.path}`, contentType: 'application/x-www-form-urlencoded', body: { kind: 'text', text: body },
+        ...(over.headings ? { page: { headings: async () => over.headings!(), behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null } as unknown as HeldPageWrite['page'] } : {}),
         async send(steps) {
           if (!(await steps.ready()) || !steps.beforeSend()) return { sent: false, stage: 'ready' }
           site.push(Object.fromEntries(new URLSearchParams(body)))
@@ -196,7 +201,7 @@ for (const [name, subject] of [['a register of furniture', FURNITURE], ['booking
     fs.writeFileSync(path.join(root, '表', '一覧.csv'), csvOf(subject.table))
     const w = world(subject)
     const list = startListFromFile({
-      lists: w.lists(), readTable: readCsvTable, madeHere: () => false,
+      lists: w.lists(), readTable: readCsvTable, makerOf: () => null,
       files: (_c, companyRoot) => createRunAttachments({ companyRoot, tempRoot: dir, readers: async () => [] }),
     })
     const tool = createBrowserWorkTool(async () => { throw new Error('not a run of its own') }, [subject.site], i => list({ ...i, companyId: COMPANY, conversationId: 'c-1', companyRoot: root, onCard: w.onCard }))
@@ -414,6 +419,18 @@ describe('what may leave', () => {
 })
 
 describe('what stops it', () => {
+  for (const [recorded, was, unseen] of [['done', false, true], ['done', true, undefined], ['verified', false, undefined]] as const) {
+    it(`a row in doubt, recorded as ${recorded}, the member saw it ${was ? 'in' : 'not in'}: 「入りました」 only when it was read there or they saw it`, async () => {
+      const w = world(FURNITURE, { site: n => (n === 3 ? null : 200), recorded })
+      await w.toRest()
+      await w.pressRest()
+      const v = await w.until(x => x.phase === 'stopped')
+      const row = (v.stop as { row: number }).row
+      await w.act({ do: 'answer', row, was })
+      const end = await w.until(x => x.phase === 'finished')
+      assert.deepEqual([end.states[row].state, end.states[row].unseen], ['done', unseen])
+    })
+  }
   it('a row in doubt: nothing more is sent, the server hears of that very write, and it goes on with the press still good', async () => {
     let early = true
     const w = world(FURNITURE, { site: n => (n === 3 ? null : 200), confirm: () => (early ? { kind: 'refused', code: 'BROWSER_TOO_EARLY', reason: null, retryAfterSec: 60 } : { kind: 'ok', value: {} }) })
@@ -531,45 +548,221 @@ describe('what stops it', () => {
 
 describe('the same rows asked for again', () => {
   for (const [name, subject] of [['a register of furniture', FURNITURE], ['bookings of a room', LECTURES]] as const) {
-    it(`${name}: a list standing still with a row sent goes on from its card, never as a second one, also after the app was opened again`, async () => {
+    /** Rows like the subject's own, and none of them. */
+    const others = (n: number) => subject.table.rows.slice(0, n).map(r => r.map(c => c.replace(/\d(?=\D*$)|郎$|子$/, d => (/\d/.test(d) ? String((Number(d) + 5) % 10) : '美'))))
+    const notChosen = (v: BrowserListView) => listTableView(v.table, v.edits, v.states).rows.filter(r => r.before).map(r => [r.goes, r.why])
+    it(`${name}: a list that still goes on is never begun a second time, also after the app was opened again`, async () => {
       const w = world(subject)
       w.start()
       await w.first()
       await w.until(v => !!v.first?.places)
-      await w.act({ do: 'pause' })
-      await w.until(v => v.phase === 'stopped')
-      await new Promise(r => setTimeout(r, 20))
       const card = w.card()
+      w.lists().clear()
+      w.reopen()
       // Another order, another spelling of the same Skill: the rows are what counts.
       const table = { ...subject.table, rows: [...subject.table.rows].reverse() }
       assert.equal(w.start({ table, skill: '.claude/skills/sample' }).words, T.unfinished)
-      w.lists().clear()
-      w.reopen()
-      assert.equal(w.start().words, T.unfinished)
       assert.deepEqual([w.card(), w.site.length], [card, 1])
-      // Other rows, or another work of the same site, are not it.
-      const others = { ...subject.table, rows: subject.table.rows.map(r => r.map(c => `${c}2`)) }
-      assert.equal(w.start({ table: others }).words, T.started(table.rows.length))
+      // Other rows are not it.
+      assert.equal(w.start({ table: { ...subject.table, rows: others(4) } }).words, T.started(4))
     })
-    it(`${name}: rows a finished list sent stay out of the next one until chosen, and its first rows are new ones`, async () => {
+    for (const added of [1, 2]) {
+      it(`${name}: ${added} row(s) added to a table that is through: only those go, and it is through again, day after day`, async () => {
+        const w = world(subject)
+        await w.toRest()
+        await w.pressRest()
+        await w.until(v => v.phase === 'finished')
+        const sent = w.site.length
+        const table = { ...subject.table, rows: [...subject.table.rows, ...others(added)] }
+        assert.equal(w.start({ table }).words, T.started(table.rows.length))
+        for (let i = 0; i < added; i++) assert.ok((await w.first()).row >= subject.table.rows.length)
+        const v = await w.until(x => x.phase === 'finished')
+        assert.equal(w.site.length, sent + added)
+        assert.deepEqual(notChosen(v), subject.table.rows.map(() => [false, W.sentBefore]))
+        // The next day, with nothing new: not refused, and through at once with nothing sent.
+        assert.equal(w.start({ table }).words, T.started(table.rows.length))
+        assert.equal((await w.until(x => x.phase !== 'first')).phase, 'finished')
+        assert.equal(w.site.length, sent + added)
+        // Wanted once more after all: one press, and they are rows like any other.
+        await w.act({ do: 'take-before' })
+        await w.first()
+        await w.first()
+        await w.until(x => x.phase === 'rest')
+        assert.deepEqual(notChosen(w.view()), [])
+      })
+    }
+    it(`${name}: stopped by the member and asked again with the table put right: the row sent stays out, and the first list can send nothing more`, async () => {
       const w = world(subject)
-      await w.toRest()
-      await w.pressRest()
-      await w.until(v => v.phase === 'finished')
-      const sent = w.site.length
-      const fresh = [1, 2, 3].map(n => subject.table.rows[0].map((c, i) => `${subject.table.rows[n][i] ?? c}`.replace(/\d(?=\D*$)/, d => String((Number(d) + 5) % 10))))
-      const table = { ...subject.table, rows: [...subject.table.rows.slice(0, 2), ...fresh] }
-      assert.equal(w.start({ table }).words, T.started(5))
-      const firsts = [await w.first(), await w.first()].map(f => f.row)
+      w.start()
+      const { row } = await w.first()
+      await w.until(v => !!v.first?.places)
+      await w.act({ do: 'pause' })
+      await w.until(v => v.phase === 'stopped')
+      await new Promise(r => setTimeout(r, 20))
+      const old = w.card()
+      const fixed = others(subject.table.rows.length)
+      const table = { ...subject.table, rows: subject.table.rows.map((r, i) => (i === row || i === subject.table.rows.length - 1 ? r : fixed[i])) }
+      assert.equal(w.start({ table }).words, T.started(table.rows.length))
+      const [a, b] = [await w.first(), await w.first()]
+      assert.ok(a.row !== row && b.row !== row)
       const v = await w.until(x => x.phase === 'rest')
-      assert.ok(firsts.every(r => r >= 2), String(firsts))
-      const rows = listTableView(v.table, v.edits, v.states).rows
-      assert.deepEqual(rows.slice(0, 2).map(r => [r.goes, r.why]), [[false, W.sentBefore], [false, W.sentBefore]])
-      await w.pressRest()
-      await w.until(x => x.phase === 'finished')
-      assert.equal(w.site.length, sent + 3)
+      assert.deepEqual(notChosen(v), [[false, W.sentBefore]])
+      // The first list: over, whatever is pressed on it, also after the app was opened again.
+      for (const again of [false, true]) {
+        if (again) { w.lists().clear(); w.reopen() }
+        for (const act of [{ do: 'go-on' }, { do: 'take-before' }, { do: 'edit', edits: { cells: {}, go: {} } }] as const) await w.lists().act(COMPANY, old, act)
+        const was = w.lists().view(COMPANY, old)
+        assert.ok(was.ok && was.view.phase === 'finished' && was.view.ended)
+      }
+      assert.equal(w.site.length, 3)
     })
   }
+  it('a heading more or less in the Skill since: the rows are known by the headings both have', async () => {
+    const w = world(FURNITURE)
+    await w.toRest()
+    await w.pressRest()
+    await w.until(v => v.phase === 'finished')
+    w.start({ columns: FURNITURE.columns.slice(0, 2) })
+    assert.equal(notSent(w.view()), 0)
+  })
+})
+
+/** Rows that wait to go. */
+const notSent = (v: BrowserListView) => listTableView(v.table, v.edits, v.states).rows.filter(r => r.goes).length
+
+/** The member pasted the whole table into their request. */
+const pasted = (t: Subject['table']) => ({ texts: [`この表を入れて\n${t.rows.map(r => r.join('\t')).join('\n')}`] })
+const frameOf = (subject: Subject, more: Record<string, unknown>) => ({ frames: [{ frame: 1, method: 'POST', path: subject.path, query: null, fields: subject.fields ?? {}, left: 1, max: 1, bind: subject.bind, confirm: 'person', button: '送る', ...more }] }) as never
+
+describe('a write that is the person\'s own to send', () => {
+  const show = { [FURNITURE.site]: { kind: '種類' }, [LECTURES.site]: { title: '題名', status: '様子' } }
+  for (const [name, subject, money] of [['a register of furniture, with an amount', FURNITURE, ['amt']], ['bookings of a room', LECTURES, undefined]] as const) {
+    const listed = (more: Record<string, unknown> = {}) => frameOf(subject, { listed: true, show: show[subject.site], ...(money ? { money } : {}), ...more })
+    it(`${name}: marked by the company, two on their own cards and the rest with one press`, async () => {
+      const w = world(subject, { run: listed() })
+      w.start({ given: pasted(subject.table) })
+      await w.first()
+      await w.first()
+      const v = await w.until(x => x.phase === 'rest')
+      const t = listTableView(v.table, v.edits, v.states, v.person)
+      assert.deepEqual([t.going, t.each, t.sums.map(s => s.label), t.noSum], [subject.table.rows.length - 2, 0, money ? ['取得額'] : [], false])
+      await w.pressRest()
+      await w.until(x => x.phase === 'finished')
+      assert.equal(w.site.length, subject.table.rows.length)
+      assert.equal(w.log.filter(l => l === 'press').length, 3)
+    })
+    it(`${name}: not marked, or with a file, nothing of it goes as a list`, async () => {
+      for (const [more, why] of [[{ listed: undefined }, T.personSends], [{ files: { doc: '書類' } }, T.sendsFile]] as const) {
+        const w = world(subject, { run: listed(more) })
+        w.start({ given: pasted(subject.table) })
+        const v = await w.until(x => x.phase === 'stopped')
+        assert.deepEqual([v.stop, w.site.length], [{ kind: 'each', why }, 0])
+      }
+    })
+    it(`${name}: a row the member did not give whole leaves the press and goes on its own card, or not at all`, async () => {
+      const w = world(subject, { run: listed() })
+      const last = subject.table.rows.length - 1
+      // The values of the last two rows stand in the request, but never together in one line.
+      const mixed = subject.table.rows.map((r, i) => (i < last - 1 ? r : [r[0], ...subject.table.rows[i === last ? last - 1 : last].slice(1)]))
+      w.start({ given: pasted({ ...subject.table, rows: mixed }) })
+      const seen = [(await w.first()).row, (await w.first()).row]
+      const v = await w.until(x => x.phase === 'rest')
+      const t = listTableView(v.table, v.edits, v.states, v.person)
+      const alone = [last - 1, last].filter(r => !seen.includes(r))
+      assert.deepEqual(t.rows.filter(r => r.goes && r.alone).map(r => [r.row, r.alone]), alone.map(r => [r, [W.foreign]]))
+      const presses = () => w.log.filter(l => l === 'press').length
+      const before = presses()
+      await w.pressRest()
+      const card = await w.until(x => x.phase === 'each' && !!x.first?.places)
+      // Its own card, with a press of its own; left out there, it stays out.
+      assert.ok(alone.includes(card.first!.row))
+      const onTheWay = w.site.length
+      assert.equal(presses() - before, t.going > 0 ? 1 : 0)
+      await w.act({ do: 'skip', row: card.first!.row })
+      for (let i = 1; i < alone.length; i++) await w.first()
+      await w.until(x => x.phase === 'finished')
+      assert.equal(w.site.length, onTheWay + alone.length - 1)
+    })
+    it(`${name}: nothing of the member's own words: every row on its own card`, async () => {
+      const w = world(subject, { run: listed() })
+      w.start()
+      await w.first()
+      await w.first()
+      const v = await w.until(x => x.phase === 'rest')
+      assert.equal(listTableView(v.table, v.edits, v.states, v.person).going, 0)
+      await w.pressRest()
+      for (let i = 2; i < subject.table.rows.length; i++) await w.first()
+      await w.until(x => x.phase === 'finished')
+      assert.deepEqual([w.site.length, w.log.filter(l => l === 'press').length], [subject.table.rows.length, subject.table.rows.length])
+    })
+  }
+  it('a file the member gave, one amount changed since by the AI: the others go with one press, that row on its own card with what it was', async () => {
+    const w = world(FURNITURE, { run: frameOf(FURNITURE, { listed: true, show: { kind: '種類' }, money: ['amt'] }) })
+    const rows = FURNITURE.table.rows.map((r, i) => (i === 4 ? [r[0], r[1], '29900', r[3]] : r))
+    w.start({ table: { ...FURNITURE.table, rows }, given: { texts: ['はい'], ...rowsBesideCopy(FURNITURE.table, { ...FURNITURE.table, rows }) } })
+    await w.first()
+    await w.first()
+    const v = await w.until(x => x.phase === 'rest')
+    const t = listTableView(v.table, v.edits, v.states, v.person)
+    assert.deepEqual([t.going, t.rows.filter(r => r.alone && r.goes).map(r => r.alone)], [3, [[W.changed({ column: '取得額', from: '20400', to: '29900' })]]])
+    assert.equal(v.person?.copied, true)
+  })
+  it('a table saved again by another program: no row goes twice', async () => {
+    const w = world(FURNITURE, { run: frameOf(FURNITURE, { listed: true, show: { kind: '種類' }, money: ['amt'] }) })
+    w.start({ given: pasted(FURNITURE.table) })
+    await w.first()
+    await w.first()
+    await w.until(x => x.phase === 'rest')
+    await w.pressRest()
+    await w.until(x => x.phase === 'finished')
+    const sent = w.site.length
+    const table = { ...FURNITURE.table, rows: FURNITURE.table.rows.map(r => [r[0], r[1], `${Number(r[2]).toLocaleString('en-US')}円`, r[3]]) }
+    w.start({ table, given: pasted(table) })
+    const v = await w.until(x => x.phase !== 'first')
+    assert.deepEqual([v.phase, w.site.length], ['finished', sent])
+  })
+  it('the mark taken off after the press: the rest stand still, and nothing goes by the press', async () => {
+    const over = { run: frameOf(FURNITURE, { listed: true, show: { kind: '種類' } }) as { frames: Array<{ listed?: true }> } }
+    const w = world(FURNITURE, over as never)
+    w.start({ given: pasted(FURNITURE.table) })
+    await w.first()
+    await w.first()
+    await w.until(x => x.phase === 'rest')
+    delete over.run.frames[0].listed
+    await w.pressRest()
+    const v = await w.until(x => x.phase === 'stopped')
+    assert.deepEqual([v.stop?.kind, w.site.length], ['each', 2])
+  })
+  for (const [name, subject] of [['a register of furniture', FURNITURE], ['bookings of a room', LECTURES]] as const) {
+    const all = () => { const { frames: [f] } = frameOf(subject, { listed: true, showAll: true }) as unknown as { frames: [Record<string, unknown>] }; delete f.bind; return { frames: [f] } as never }
+    it(`${name}: steps learned from the site's own page, whose fields nobody declared`, async () => {
+      const w = world(subject, { run: all(), headings: () => new Map(Object.entries(subject.bind).map(([f, heading]) => [f, { heading, secret: false }])) as never })
+      w.start({ given: pasted(subject.table) })
+      const one = await w.first()
+      for (const heading of Object.values(subject.bind)) assert.ok(one.places!.some(p => p.name === heading), heading)
+      await w.first()
+      await w.until(x => x.phase === 'rest')
+      await w.pressRest()
+      await w.until(x => x.phase === 'finished')
+      assert.equal(w.site.length, subject.table.rows.length)
+    })
+    it(`${name}: a page that cannot be asked which fields hide a password sends nothing`, async () => {
+      const w = world(subject, { run: all(), headings: () => null })
+      w.start({ given: pasted(subject.table) })
+      await w.until(x => x.phase === 'stopped')
+      assert.equal(w.site.length, 0)
+    })
+  }
+  it('a column that reached no place of the first writes is never pressed for', async () => {
+    const { frames: [f] } = frameOf(FURNITURE, { listed: true, showAll: true }) as unknown as { frames: [Record<string, unknown>] }
+    delete f.bind
+    const w = world(FURNITURE, { run: { frames: [f] } as never, headings: () => new Map() as never, hand: () => ({ amt: '' }) })
+    w.start({ given: pasted(FURNITURE.table) })
+    await w.first()
+    await w.first()
+    const v = await w.until(x => x.phase === 'stopped')
+    assert.deepEqual(v.stop, { kind: 'each', why: T.notBound('取得額') })
+  })
 })
 
 describe('what became of a row', () => {
@@ -581,7 +774,6 @@ describe('what became of a row', () => {
     const rows = listTableView(v.table, v.edits, v.states).rows
     assert.deepEqual(rows.map(r => listStateWords(r)).sort(), [...Array(3).fill('入りました'), ...Array(3).fill('送りました（入ったかは未確認）')])
     assert.equal(W.counts(rows), '入りました 3 件・送りました（入ったかは未確認） 3 件')
-    assert.equal(W.finished(6, 3, 3), '6 行のうち 3 件が入りました・3 件は送りました（入ったかは未確認）')
   })
 })
 
@@ -617,5 +809,54 @@ describe('what the AI may ask', () => {
     await w.pressRest()
     await w.until(v => v.phase === 'finished')
     assert.deepEqual(w.lists().waiting(COMPANY), [])
+  })
+})
+
+describe('a word from a card that had not heard', () => {
+  it('［続ける］ pressed again while the list goes: the row that waits is still pressed for', async () => {
+    const w = world(FURNITURE)
+    w.start()
+    await w.until(v => !!v.first?.places)
+    await w.act({ do: 'pause' })
+    await w.until(v => v.phase === 'stopped')
+    await new Promise(r => setTimeout(r, 20))
+    await w.act({ do: 'go-on' })
+    await w.until(v => !!v.first?.places)
+    void w.act({ do: 'go-on' })
+    await new Promise(r => setTimeout(r, 20))
+    await w.first()
+    assert.equal(w.site.length, 1)
+  })
+  it('a row that went with a value put right keeps it: edits that leave it out are not taken', async () => {
+    const w = world(FURNITURE)
+    await w.toRest()
+    const row = w.view().table.rows.findIndex((_, i) => w.view().states[i]?.state !== 'done')
+    const edits = { cells: { [row]: { 0: '机 直し' } }, go: {} }
+    await w.act({ do: 'edit', edits })
+    await w.act({ do: 'press', edits })
+    await w.until(v => v.phase === 'finished')
+    await w.act({ do: 'edit', edits: { cells: {}, go: {} } })
+    assert.equal(w.view().edits.cells[row][0], '机 直し')
+  })
+  it('the table named, then put in while the first card waits, and asked again: the new list has its one press, and nothing went twice', async () => {
+    const w = world(FURNITURE, { run: frameOf(FURNITURE, { listed: true, show: { kind: '種類' }, money: ['amt'] }) })
+    w.start({ given: { texts: ['机.csv を入れて'], why: 'not-put-in' } })
+    await w.until(v => !!v.first?.places)
+    assert.equal(w.view().person?.noCopy, 'not-put-in')
+    // Not put in yet: the card that waits stays.
+    assert.equal(w.start({ given: { texts: ['まだ？'], why: 'not-put-in' } }).words, T.otherList)
+    const got = w.start({ given: { texts: ['これです'], ...rowsBesideCopy(FURNITURE.table, FURNITURE.table) } })
+    assert.equal(got.notStarted, undefined, got.words)
+    await w.until(v => !!v.first?.places && v.person?.copied === true)
+    assert.equal(w.site.length, 0)
+    await w.first()
+    await w.until(v => Object.values(v.states).filter(s => s.state === 'done').length === 1 && !!v.first?.places)
+    await w.first()
+    await w.until(v => v.phase === 'rest')
+    assert.deepEqual([w.site.length, w.view().person?.foreign], [2, []])
+    // The one press takes the rest, each once.
+    await w.act({ do: 'press', edits: { cells: {}, go: {} } })
+    await w.until(v => v.phase === 'finished' || v.phase === 'each')
+    assert.equal(new Set(w.site.map(x => JSON.stringify(x))).size, w.site.length)
   })
 })

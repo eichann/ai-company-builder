@@ -232,6 +232,7 @@ import { createPrivateFoldersApi } from './private-folders-api'
 import { createPendingEnds } from './features/browser/pending-ends'
 import { createLoginWaits } from './features/browser/login-wait'
 import { registerBrowserListIpc, startListFromFile } from './features/browser/list-ipc'
+import { createMemberGiven } from './features/browser/member-given'
 import { createBrowserListStore } from './features/browser/list-store'
 import { wireBrowserLists, type KeptList } from './features/browser/list-work'
 import { skillStepsHereOrShared } from './features/browser/skill-steps'
@@ -1419,6 +1420,8 @@ const browserAttachments = (companyId: string, companyRoot: string | null) => {
     },
   })
 }
+// The tables a member gives by their own hand, beside what the AI says of them.
+const memberGiven = createMemberGiven({ files: browserAttachments, readTable: readCsvTable, makerOf: madeFiles.makerOf })
 const browserWorks = wireBrowserWork({
   reminders: reminderDesk,
   carried: browserCarried,
@@ -1598,6 +1601,7 @@ const auth = registerAuthIpc(ipc, {
     browserWorks.clear()
     reminderDesk.clear()
     browserLists.clear()
+    memberGiven.clear()
     browserPendingEnds.clear()
     browserLoginWaits.clear()
     browserWrites.clear()
@@ -1894,7 +1898,8 @@ app.whenReady().then(async () => {
       browserWorks: {
         available: browserWorks.available, work: workWithCarried(browserWorks.work, browserCarried, session.userId),
         carriedValue: (companyId, conversationId, n) => browserCarried.find({ userId: session.userId() ?? '', companyId, conversationId }, n),
-        list: startListFromFile({ lists: browserLists, files: browserAttachments, readTable: readCsvTable, madeHere: (companyId, conversationId, file) => conversationId !== null && madeFiles.makerOf(companyId, file) === conversationId }),
+        said: memberGiven.said,
+        list: startListFromFile({ lists: browserLists, files: browserAttachments, readTable: readCsvTable, makerOf: madeFiles.makerOf, given: memberGiven }),
         keepAnswers: (companyId, conversationId, answers) => browserCarried.keepAnswers({ userId: session.userId() ?? '', companyId, conversationId }, answers),
       },
       // The member's own Skill drafts from their own recordings (agent-browser.md "A Skill's draft from a recording"):

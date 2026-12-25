@@ -47,7 +47,7 @@ it('the AI names a CSV and headings, with nothing beside them; the table goes fr
   const list = startListFromFile({
     lists: { start: (i) => { started.push(i); return { words: T.started(i.table.rows.length) } } },
     files: () => ({ prepare: async (p) => (p === '表/机.csv' ? { ok: true, prepared: { file: { folder: '表', name: '机.csv', bytes: new TextEncoder().encode('品名\n窓の机') } } as never } : { ok: false, why: 'place' }), dispose: async () => { disposed++ } }),
-    madeHere: (...where) => { asked.push(where); return true },
+    makerOf: (...where) => { asked.push(where); return 'c-1' },
     readTable: (b) => { const [h, ...r] = new TextDecoder().decode(b).split('\n'); return why ? { ok: false, why } : { ok: true, table: { columns: [h], rows: r.map(x => [x]) } } },
   })
   const tool = createBrowserWorkTool(async () => ({ words: 'one' }), ['daicho.example.test'], i => list({ ...i, companyId: 'co-1', conversationId: 'c-1', companyRoot: '/x', onCard: () => {} }))
@@ -57,7 +57,7 @@ it('the AI names a CSV and headings, with nothing beside them; the table goes fr
   assert.ok(!words.includes('窓の机'))
   assert.deepEqual([started[0].table, started[0].columns, disposed], [{ columns: ['品名'], rows: [['窓の机']] }, ask.list.columns, 1])
   // The card names the file, and says so when the AI made it here.
-  assert.deepEqual([started[0].file, asked], [{ path: '表/机.csv', byAi: true }, [['co-1', 'c-1', '表/机.csv']]])
+  assert.deepEqual([started[0].file, asked], [{ path: '表/机.csv', byAi: true }, [['co-1', '表/机.csv']]])
   const other = createBrowserWorkTool(async () => ({ words: 'one' }), [], async () => ({ words: 'list' }))
   assert.equal(await other.execute({ ...ask, skill: undefined }), T.noSkill)
   for (const more of [{ values: [{ label: 'a', value: 'b' }] }, { trial: true }, { items: ['x'] }, { files: ['a.pdf'] }, { remind: { record: 'r1', title: '貸出', steps: [{ name: '承認', people: [{ name: '柏木 透' }] }] } }]) assert.equal(await other.execute({ ...ask, ...more }), T.alone, JSON.stringify(more))
