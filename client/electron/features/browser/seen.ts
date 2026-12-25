@@ -42,7 +42,9 @@ export interface PageLook {
   signal?: AbortSignal
 }
 /** `picture`: the page with the place marked (a data address), for the person's press alone; never kept. */
-export type PageLooked<Why extends string = string> = { kind: 'read'; value: Seen; picture: string | null } | { kind: 'not-read'; why: Why }
+export type PageLooked<Why extends string = string> = { kind: 'read'; value: Seen; picture: string | null }
+  /** `here`: only this page gave nothing, and another may (`absent`: it came whole and the thing is not on it; `unread`: it could not be read). Without it no page of the site would. */
+  | { kind: 'not-read'; why: Why; here?: 'absent' | 'unread' }
 
 export type SeenWhyNot =
   | SeenUnsure
@@ -52,8 +54,8 @@ export type SeenWhyNot =
   | 'no-picture'
 /** How the state was read: no number, no name and no text of the page. */
 export interface HowSeen { where: SeenRead['where']; headings: SeenRead['headings']; address: string }
-/** Whom it waits for, all of them, as the site writes them: for the person's screen and the server's match alone, never for a record, a log or an AI. */
-export type TurnSeen = { is: 'read'; now: Array<{ step: string | null; name: string }> } | { is: 'unread' }
+/** Whom it waits for, all of them, as the site writes them (`people: null`: the step is known, and the site shows nobody's name there): for the person's screen and the server's match alone, never for a record, a log or an AI. */
+export type TurnSeen = { is: 'read'; now: Array<{ number: number | null; step: string | null; people: string[] | null }> } | { is: 'unread' }
 export interface SeenShown {
   value: string
   valueLabel: string
@@ -120,6 +122,17 @@ export function addressForm(path: string, key: string, apart = false): string {
   const formed = parts.map(form)
   const asked = formed.slice(u.pathname.split('/').length)
   return formed.slice(0, u.pathname.split('/').length).join('/') + (asked.length > 0 ? `?${asked.flatMap((k, i) => (i % 2 === 0 ? [`${k}=${asked[i + 1]}`] : [])).sort().join('&')}` : '')
+}
+
+/** Where the thing is looked for, in order: the lists its type names, then its own page. All on one site, or null. */
+function pagesOf(lists: readonly string[], page: unknown): { host: string; pages: Array<{ path: string; listed: boolean }> } | null {
+  const own = pageOf(page)
+  const listed = lists.map(pageOf)
+  const host = own?.host ?? listed[0]?.host
+  // An address of the record that cannot be looked at is told, never passed over; so is one of another site.
+  if (!host || (page && !own) || listed.some(l => l?.host !== host)) return null
+  const pages = listed.map(l => ({ path: l!.path, listed: true }))
+  return { host, pages: own && !pages.some(p => p.path === own.path) ? [...pages, { path: own.path, listed: false }] : pages }
 }
 
 /** Whether what was last seen of this record was taken back: a person said it was wrong, so a person looks again. */
@@ -214,16 +227,16 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       const { from } = def.actions[seen.action]
       if (record.fromOldConnection || (from && (record.state === null || !from.includes(record.state)))) return { kind: 'not-looked', why: 'not-now' }
       const key = record.fields[seen.key]
-      const page = pageOf(record.fields[seen.page])
-      if (typeof key !== 'string' || key.trim() === '' || !page) return { kind: 'not-looked', why: 'no-page' }
+      const where = pagesOf(seen.lists ?? [], record.fields[seen.page])
+      if (typeof key !== 'string' || key.trim() === '' || !where) return { kind: 'not-looked', why: 'no-page' }
       const asksAgain = takenBack(entries, seen.action)
       if (asksAgain && !person) return { kind: 'unsure', why: 'not-confirmed', line: null }
 
       const whose = seen.keyHeading && seen.turn && !('onlyOne' in seen.turn)
         ? { ...seen.turn, keyHeading: seen.keyHeading, while: Object.keys(seen.means ?? {}).filter(option => seen.means?.[option] === 'waiting') } : null
       const theirTurn: { read: Turn | null } = { read: null }
-      const looked = await deps.look({
-        companyId, ...page, target: key, item: seenItem(fieldDef, seen),
+      const lookAt = (path: string) => deps.look({
+        companyId, host: where.host, path, target: key, item: seenItem(fieldDef, seen),
         // Both off one copy of the page: they cannot be of two moments.
         read: (answer, words) => {
           if (!whose) return readSeen(answer, seen, words, key)
@@ -232,15 +245,30 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
           return both.state
         }, ...(signal ? { signal } : {}),
       })
-      if (!same()) return { kind: 'not-kept', why: 'gone' }
-      if (looked.kind === 'not-read') return { kind: 'not-looked', why: looked.why }
-      if (looked.value.kind === 'unsure') return looked.value
-      const { value, number, line, read: { where, headings, layout } } = looked.value
+      // The first page that says it for certain. On none of them is never an end of it: what is told is why it could not be read.
+      let found: { value: Extract<Seen, { kind: 'seen' }>; picture: string | null; path: string; listed: boolean } | null = null
+      let absent: SeenOutcome<Why> | null = null, unread: SeenOutcome<Why> | null = null
+      for (const { path, listed } of where.pages) {
+        theirTurn.read = null
+        const looked = await lookAt(path)
+        if (!same()) return { kind: 'not-kept', why: 'gone' }
+        if (looked.kind === 'not-read') {
+          const told = { kind: 'not-looked' as const, why: looked.why }
+          if (!looked.here) return told
+          if (looked.here === 'absent') absent ??= told
+          else unread ??= told
+        } else if (looked.value.kind === 'unsure') unread ??= looked.value
+        else { found = { value: looked.value, picture: looked.picture, path, listed }; break }
+      }
+      if (!found) return (unread ?? absent)!
+      const { value: { value, number, line, read: { where: stands, headings, layout } }, path, listed, picture } = found
       const theirs = theirTurn.read
       const means = seen.means?.[value] ?? null
-      const how: HowSeen = { where, headings, address: addressForm(page.path, key) }
-      const placeOf = (what: unknown) => JSON.stringify([def.name, def.version, field, page.host, addressForm(page.path, key, true), what])
-      const place = placeOf([how, layout])
+      const how: HowSeen = { where: stands, headings, address: addressForm(path, key) }
+      // The type's own lists, made alike, are one place: a thing that went on to the next list asks for no other press.
+      const form = listed ? 'listed' : addressForm(path, key, true)
+      const placeOf = (what: unknown) => JSON.stringify([def.name, def.version, field, where.host, form, what])
+      const place = placeOf([stands, headings, layout])
       // The place of whose turn it is, apart: it goes when it is nobody's any more, and the state is still kept with nobody there.
       const turnPlace = theirs?.kind === 'turn' ? placeOf(theirs.read) : null
       // Where no heading says which number the page is of, a person looks every time.
@@ -252,13 +280,12 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       const turn: TurnSeen | null = means !== 'waiting' || !whose ? null
         : theirs?.kind === 'turn' && (turnConfirmed || toPress) ? { is: 'read', now: theirs.now } : { is: 'unread' }
       const at = new Date(now()).toISOString()
-      const shown: SeenShown = { value, valueLabel: fieldDef.optionLabels?.[value] ?? value, number, site: page.host, at, how, means, turn }
+      const shown: SeenShown = { value, valueLabel: fieldDef.optionLabels?.[value] ?? value, number, site: where.host, at, how, means, turn }
       const held: Held = {
         ...shown, same, places: [place, ...(turn?.is === 'read' ? [turnPlace!] : [])], companyId, recordId, action: seen.action, args: { [field]: value, [seen.at]: at }, version: record.version,
-        note: carriedNote([{ label: fieldDef.label, value: { from: { site: page.host, at } } }]),
+        note: carriedNote([{ label: fieldDef.label, value: { from: { site: where.host, at } } }]),
       }
       if (!toPress) return write(held, false)
-      const { picture } = looked
       if (!picture) return { kind: 'unsure', why: 'no-picture', line }
       for (const [id, w] of waiting) if (w.until <= now() || (w.companyId === companyId && w.recordId === recordId && w.action === seen.action)) waiting.delete(id)
       if (waiting.size >= SEEN_LIMITS.waiting) waiting.delete(waiting.keys().next().value!)

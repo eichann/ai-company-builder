@@ -76,8 +76,8 @@ export const EXAMPLE_TYPE: Doc = {
     seen_at: { label: '見た日時', kind: 'datetime', source: 'server', on_create: 'refuse' },
     site_state: {
       label: '申請の状態', kind: 'choice', source: 'server', on_create: 'refuse', options: ['waiting', 'approved'],
-      seen_on_site: { key: 'request_no', page: 'request_url', at: 'seen_at', action: 'seen', words: { waiting: ['承認待ち'], approved: ['承認済み'] }, state_heading: ['状態'], key_heading: ['申請番号'],
-        means: { waiting: 'waiting', approved: 'done' }, turn: { who: ['承認者'], step: ['段階'], steps: { state: ['状態'], words: { waiting: ['承認待ち'], done: ['承認済み'] }, together: 'all', order: 'down', all_wait: true, same_name: 'one_step' } } },
+      seen_on_site: { key: 'request_no', page: 'request_url', at: 'seen_at', action: 'seen', words: { waiting: ['承認待ち'], approved: ['承認済み'] }, state_heading: ['状態'], key_heading: ['申請番号'], lists: ['https://site.example/list/open', 'https://site.example/list/closed'],
+        means: { waiting: 'waiting', approved: 'done' }, turn: { step: ['いまの段階'], who: ['いまの承認者'] } },
     },
     handed_at: { label: '見た日時', kind: 'datetime', source: 'server', on_create: 'refuse' },
     handed: {
@@ -169,7 +169,6 @@ export const PLACES: readonly Place[] = [
   { id: 'field', file: 'type', title: 'fields.<欄>', at: [['fields', 'counterpart_kind'], ['fields', 'customer_id'], ['fields', 'amount'], ['fields', 'ok_note'], ['fields', 'site_state']] },
   { id: 'field_seen_on_site', file: 'type', title: 'fields.<欄>.seen_on_site', at: [['fields', 'site_state', 'seen_on_site']] },
   { id: 'field_seen_turn', file: 'type', title: 'fields.<欄>.seen_on_site.turn', at: [['fields', 'site_state', 'seen_on_site', 'turn'], ['fields', 'handed', 'seen_on_site', 'turn'], ['fields', 'settled', 'seen_on_site', 'turn']] },
-  { id: 'field_seen_steps', file: 'type', title: 'fields.<欄>.seen_on_site.turn.steps', at: [['fields', 'site_state', 'seen_on_site', 'turn', 'steps']] },
   { id: 'link', file: 'type', title: 'links.<つながり>', at: [['links', 'customer'], ['links', 'bundle']] },
   { id: 'type_rule', file: 'type', title: 'rules.<決まり>', at: [['rules', 'checked']] },
   { id: 'type_wait', file: 'type', title: 'waits.<名前>', at: [['waits', 'no_answer']] },
