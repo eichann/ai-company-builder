@@ -96,6 +96,14 @@ export const STALE_CODES: ReadonlySet<string> = new Set(['CHANGED_OUTSIDE', 'APP
 const LIST_MAX = 50
 const PRECEDENTS_SHOWN = 5
 const SCAN_MAX = 2000
+/**
+ * A create from a source that was settled: made (or tried), sent back, or ended (「同じもの」, withdrawn). A run nobody asked
+ * for never asks it again; the person asks in a consultation, from the screen, or by 「直す」. `stale` is no one's decision.
+ */
+const SETTLED_STATES: readonly ApprovalState[] = ['approved', 'failed', 'sent_back', 'withdrawn']
+const SOURCE_SETTLED = {
+  error: '同じ会議からの案は、もう決まっています。自動では出し直しません。何も作っていません。出し直すのは、本人に頼まれた時だけです', code: 'SOURCE_SETTLED',
+} as const
 /** Rows per page of the lookup by a Skill's destination (read to the end). */
 const DESTINATION_PAGE = 200
 
@@ -291,6 +299,8 @@ export function createApprovalService(deps: ApprovalDeps) {
   const corrections = createRunCorrections({ companyData, reads: (m, row) => readsRecordNow(companyData.forCompany(m.companyId), m, row.id, deps.roleOf, concerned) })
   /** Bound once by composition (`useMeetings`); without it neither 「同じ」 nor an approved create links the meeting. */
   let meetings: MeetingJoinPort | null = null
+  /** Bound once by composition (`useNobodyAsked`, plugin-steps.ts `nobodyAsked`); without it, a call in a run is one nobody asked for. */
+  let nobodyAsked: (member: Member, actor: ActorInput) => boolean = (_m, actor) => actor.kind === 'ai' && !!actor.runId
   const locks = new Map<string, Promise<unknown>>()
 
   /** One approve / send back / withdraw of a request at a time inside this server. */
@@ -368,14 +378,14 @@ export function createApprovalService(deps: ApprovalDeps) {
   }
 
   /**
-   * Pending requests of the same operation creating a record from the same source, made by
+   * Requests in one of `states` of the same operation creating a record from the same source, made by
    * anyone, that `member` may read — the place of the request and the source (`slots.heldBy`) —
    * oldest first; never one of `except` (what a correction's request takes the place of). Synchronous: run in the same stretch as the insert it decides.
    */
-  function pendingOnSource(member: Member, operation: string, source: Source, except: readonly string[]) {
+  function requestsOnSource(member: Member, operation: string, source: Source, states: readonly ApprovalState[], except: readonly string[]) {
     const handle = companyData.forCompany(member.companyId)
     const key = sourceKey(source)
-    const rows = handle.records.candidates({ types: [TYPE], states: ['pending'], fields: [{ name: 'operation', values: [operation] }] }, SCAN_MAX)
+    const rows = handle.records.candidates({ types: [TYPE], states: [...states], fields: [{ name: 'operation', values: [operation] }] }, SCAN_MAX)
     const claims = handle.records.byIds(rows.map(r => r.id).filter(id => !except.includes(id))).flatMap(r => {
       const fp = pluginPayloadOf(member.companyId, r.id)
       const s = fp ? createSourceOf(fp.payload) : null
@@ -928,7 +938,7 @@ export function createApprovalService(deps: ApprovalDeps) {
   async function fileRequest(member: Member, actor: ActorInput, r: {
     canonical: string; rule: ApproverSpec; place: RecordAccessRow; audienceNow: () => RecordAudience | null
     work: { pluginId: string; bundle: string | null }; opName: string; title: string; proposed: string | null
-    links: Record<string, string[]>; gone: () => boolean; shared: ((except: readonly string[]) => { recordId: string; by: string } | null) | null
+    links: Record<string, string[]>; gone: () => boolean; shared: ((except: readonly string[]) => { recordId: string; by: string } | null) | null; settled?: (() => boolean) | null
   }, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>> {
     const handle = companyData.forCompany(member.companyId)
     const hashNow = fixedHash(r.canonical)
@@ -965,6 +975,9 @@ export function createApprovalService(deps: ApprovalDeps) {
           // Held for this content only.
           if (payloadOf(member.companyId, shared.recordId)?.hash === hashNow) held?.keep(shared.recordId)
           existing = { id: shared.recordId, by: shared.by }; return
+        }
+        if (r.settled && nobodyAsked(member, actor) && r.settled()) {
+          failure = refuse('conflict', SOURCE_SETTLED.error, { code: SOURCE_SETTLED.code }); throw new Error('settled')
         }
         // The core types are stored by every index run; a company whose map was never indexed gets them here.
         ensureCoreTypes(handle.records, deps.clock.now())
@@ -1026,6 +1039,8 @@ export function createApprovalService(deps: ApprovalDeps) {
     useRoles(r: ApprovalRoleHolders): void { access.useRoles(r) },
     /** Bound once by composition: a meeting's まとまり, as a member may choose it (minutes.ts). */
     useMeetings(p: MeetingJoinPort): void { meetings = p },
+    /** Bound once by composition: whether an AI's call is of a run nobody asked for (plugin-steps.ts). */
+    useNobodyAsked(f: (member: Member, actor: ActorInput) => boolean): void { nobodyAsked = f },
 
     /**
      * A plugin operation through the person's or AI's route: run it; when its
@@ -1098,7 +1113,9 @@ export function createApprovalService(deps: ApprovalDeps) {
         // A create from the same source asked by anyone and still pending, that the requester may read
         // (one pending create per source): that request is the answer. One they cannot read is never
         // met nor mentioned — they get their own.
-        shared: source ? except => pendingOnSource(member, opName, source, except)[0] ?? null : null,
+        shared: source ? except => requestsOnSource(member, opName, source, ['pending'], except)[0] ?? null : null,
+        // …and one already decided, for a run nobody asked for (`nobodyAsked`).
+        settled: source ? () => requestsOnSource(member, opName, source, SETTLED_STATES, []).length > 0 : null,
       }, held)
     },
 

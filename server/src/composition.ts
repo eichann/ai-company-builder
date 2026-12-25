@@ -1319,6 +1319,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     membersOf: companyId => repos.memberships.listByCompany(companyId).flatMap(m => access.memberOf(companyId, m.user_id) ?? []),
   })
   // lanes ▲
+  approvals.useNobodyAsked((member, actor) => pluginsLane.pluginSteps.nobodyAsked(member, actor))
   plugins.useComputeGate((member, actor, pluginId) => pluginsLane.pluginRunGate.mayCompute(member, actor, pluginId))
   // 「見込みの金額はまとめて承認」: the company's setting per money field (plugins area) read by the batch cards (approvals area).
   // A business plugin's step started by `when:` (schema 7): its one job, its responsible person chosen by an owner / admin.
