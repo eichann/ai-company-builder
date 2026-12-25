@@ -55,6 +55,7 @@ let oauth: MemberOAuth
 let client: SlackClient
 let connector: SlackConnector
 let signals: SlackSignal[]
+let wrote: Array<{ companyId: string; channelId: string; senderSlackUserId: string }>
 let operatorStop: boolean
 let warnings: string[]
 /** `<company>/<user>` whose own 受信を読む is off. */
@@ -75,6 +76,7 @@ beforeEach(async () => {
   }
   fake = createFakeSlack()
   signals = []
+  wrote = []
   warnings = []
   readingOff = new Set()
   operatorStop = false
@@ -106,7 +108,7 @@ beforeEach(async () => {
   const events = createSlackEvents({
     companyData, slackData, slack: client, clock: systemClock, isMember, operatorStopped,
     vaultEnabled: () => brokerVault.status().enabled, readsIncoming: (co, userId) => !readingOff.has(`${co}/${userId}`),
-    onSignal: s => signals.push(s), log: { warn: collectLines(warnings) }, names,
+    onSignal: s => signals.push(s), onWrote: w => wrote.push(w), log: { warn: collectLines(warnings) }, names,
   })
   route = createSlackRoute(events)
   await registerApp('c1', 'a1', 0)
@@ -455,6 +457,18 @@ describe('the event receiver: Slack\'s signature', () => {
     }])
   })
 
+  it('a direct message says which conversation and who wrote, to onWrote alone, whichever side Slack lists and 受信を読む off; a channel says nothing', async () => {
+    readingOff.add('c1/u1')
+    const wroteInD0 = { companyId: 'c1', channelId: 'D0ONE', senderSlackUserId: 'U0TWO' }
+    await postEvent('c1', message('T0DIV', { channel_type: 'im', channel: 'D0ONE', text: 'secret plans for Q4' }))
+    // Slack lists one of those who allowed ACB: here the writer's own side, and once more sent from ACB itself.
+    await postEvent('c1', { ...message('T0DIV', { channel_type: 'im', channel: 'D0ONE', bot_id: 'B0ACB' }), authorizations: [{ user_id: 'U0TWO', team_id: 'T0DIV', is_bot: false }] })
+    expect(wrote).toEqual([wroteInD0, wroteInD0])
+    await postEvent('c1', message('T0DIV', { text: '<@U0ONE> hello' }))
+    await postEvent('c1', message('T0DIV', { channel_type: 'im', channel: 'D0ONE', subtype: 'message_changed' }))
+    expect([wrote.length, signals]).toEqual([2, []])
+  })
+
   it('refuses no signature, a wrong secret, an old timestamp, a changed body and an unknown company — all the same 401', async () => {
     const body = message('T0DIV', { channel_type: 'im', channel: 'D0ONE' })
     const unsigned = await route.request('/events/c1', { method: 'POST', body: JSON.stringify(body) })
@@ -799,6 +813,14 @@ describe('a first message to one colleague (社内の1人への最初の1通)', 
     const r = await chat().reply('c1', 'u1', approvedStart('U0TWO', '<!channel> @二宮 二郎 さん、確認をお願いします。'), { beforeSend: () => true })
     expect(r).toMatchObject({ ok: true, channelId: 'D0TWO', ts: expect.any(String) })
     expect(fake.posted).toEqual([{ teamId: 'T0DIV', by: 'U0ONE', channel: 'U0TWO', text: '&lt;!channel&gt; @二宮 二郎 さん、確認をお願いします。' }])
+  })
+
+  it('posted, but the answer names no one-to-one conversation: not known, never told as sent', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE', ['reply'])).granted).toBe(true)
+    const answering = (channel: unknown) => createSlackChat({ slack: { userCall: async () => ({ ok: true, json: { ok: true, ts: '1793500009.000100', channel } }) }, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names })
+    const go = (channel: unknown) => answering(channel).reply('c1', 'u1', approvedStart('U0TWO', 'x'), { beforeSend: () => true })
+    for (const channel of ['C0GENERAL', 'G0GROUP', 'U0TWO', undefined]) expect(await go(channel), String(channel)).toEqual({ ok: false, kind: 'unknown', reason: 'not-one-to-one' })
+    expect(await go('D0TWO')).toMatchObject({ ok: true, channelId: 'D0TWO' })
   })
 
   it('an address of another workspace, a bot, a deleted person or nobody is not found; without the permission nothing is asked', async () => {

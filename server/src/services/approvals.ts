@@ -43,7 +43,7 @@ import { externalToAcb, writeViews } from '../../shared/core/plugins'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import type { FieldDef, TypeDefinition } from '../../shared/core/record-types'
 import { newRecordId, RECORD_ID_RE } from '../../shared/core/records'
-import { approvalNext, parseApprovalState } from '../../shared/core/approval-machine'
+import { approvalNext, mayWithdraw, parseApprovalState } from '../../shared/core/approval-machine'
 import { sourceKey, type Source } from '../../shared/core/source-slots'
 import type {
   ApprovalFieldView, ApprovalJoin, ApprovalListItem, ApprovalMaterial, ApprovalPrecedent, ApprovalRequested, ApprovalState, ApprovalView, MySkillAsk, SameAsResult, SimilarRecords, SimilarRequest,
@@ -79,6 +79,7 @@ import { canonicalJson } from '../../shared/core/fixed-content'
 import { RULE_NOT_MET, okNeededBy } from '../../shared/core/type-rules'
 import { approvalGlance, isLinkChange, isStateChange } from '../../shared/core/approval-glance'
 import { RECORD_TITLE_CHANGE } from '../../shared/core/record-ledger'
+import { createRunCorrections } from './prepared-press'
 
 const TYPE = 'approval'
 /** 「決めたこと」's reason when the approver left the request's draft as it was and the record is read by fewer people. */
@@ -95,6 +96,18 @@ export const STALE_CODES: ReadonlySet<string> = new Set(['CHANGED_OUTSIDE', 'APP
 const LIST_MAX = 50
 const PRECEDENTS_SHOWN = 5
 const SCAN_MAX = 2000
+/**
+ * A create from a source that was settled: made (or tried), sent back, or ended (「同じもの」, withdrawn). A run nobody asked
+ * for never asks it again; the person asks in a consultation, from the screen, or by 「直す」. `stale` is no one's decision.
+ */
+const SETTLED_STATES: readonly ApprovalState[] = ['approved', 'failed', 'sent_back', 'withdrawn']
+const SOURCE_SETTLED = {
+  error: '同じ会議からの案は、もう決まっています。自動では出し直しません。何も作っていません。出し直すのは、本人に頼まれた時だけです。別の話なら、その題を結果に書いて本人に知らせてください', code: 'SOURCE_SETTLED',
+} as const
+/** A step that began by itself, whose request someone else would have to approve: never shown to them before its person has seen it. */
+const NOT_THEIRS_TO_CONFIRM = {
+  error: 'この案を確かめて決めるのが本人ではないため、自動では頼みません。何も作っていません。案の中身を結果に書いて、本人に知らせてください', code: 'NOT_THEIRS_TO_CONFIRM',
+} as const
 /** Rows per page of the lookup by a Skill's destination (read to the end). */
 const DESTINATION_PAGE = 200
 
@@ -225,6 +238,7 @@ const ruleHash = (def: TypeDefinition, rule: string): string => fixedHash(canoni
 const byRule = (x: { rule: string }, y: { rule: string }): number => (x.rule < y.rule ? -1 : x.rule > y.rule ? 1 : 0)
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const notFound = () => refuse('not-found', APPROVAL_NOT_FOUND.error, { code: APPROVAL_NOT_FOUND.code })
+const notRequester = () => refuse('forbidden', '取り下げられるのは、お願いした人だけです', { code: 'NOT_REQUESTER' })
 const str = (v: LedgerValue | undefined): string | null => (typeof v === 'string' ? v : null)
 
 /** Who a person field names when no name can be told (not, or no longer, a member): never their id (records-table.ts too). */
@@ -275,7 +289,15 @@ export interface ApprovalGlance {
   operation: string
   hash: string
   viewerMayApprove: boolean
+  approver: string | null
   outcome: { by: string; resultOperationId: string | null } | null
+}
+
+/** The plugins' steps, as a request asks them (`useSteps`). */
+export interface ApprovalSteps {
+  callOf(member: Member, actor: ActorInput): { asked: boolean; inRun: boolean; unpressed: boolean }
+  /** Inside the press's transaction. */
+  pressed(member: Member, by: { runId: string | null; pluginId: string; recordId: string | null }): void
 }
 
 export function createApprovalService(deps: ApprovalDeps) {
@@ -284,8 +306,15 @@ export function createApprovalService(deps: ApprovalDeps) {
   const access = deps.access ?? createApprovalAccess({ companyData, fixed, managedFolders: deps.managedFolders, actsFor: deps.actsFor })
   /** Every reader of other records here also reads approval requests by the one rule (precedents, similar requests). */
   const concerned = deps.concerned ?? concernedReadingOf(companyData, access)
+  // 「直す」: nothing of a set being corrected is approved, and a correction's request takes the place of the set's.
+  const corrections = createRunCorrections({ companyData, reads: (m, row) => readsRecordNow(companyData.forCompany(m.companyId), m, row.id, deps.roleOf, concerned), nowMs: () => deps.clock.nowMs() })
   /** Bound once by composition (`useMeetings`); without it neither 「同じ」 nor an approved create links the meeting. */
   let meetings: MeetingJoinPort | null = null
+  /**
+   * What the plugins' steps tell (bound once by composition, `useSteps`, plugin-steps.ts): whether an AI's call was
+   * asked for by a person, is made by a run and is on work nobody pressed for yet, and that a person pressed what a run brought. Without it, a call in a run is one nobody asked for.
+   */
+  let steps: ApprovalSteps = { callOf: (_m, actor) => (actor.kind === 'ai' && !!actor.runId ? { asked: false, inRun: true, unpressed: true } : { asked: true, inRun: false, unpressed: false }), pressed: () => {} }
   const locks = new Map<string, Promise<unknown>>()
 
   /** One approve / send back / withdraw of a request at a time inside this server. */
@@ -363,15 +392,15 @@ export function createApprovalService(deps: ApprovalDeps) {
   }
 
   /**
-   * Pending requests of the same operation creating a record from the same source, made by
+   * Requests in one of `states` of the same operation creating a record from the same source, made by
    * anyone, that `member` may read — the place of the request and the source (`slots.heldBy`) —
-   * oldest first. Synchronous: run in the same stretch as the insert it decides.
+   * oldest first; never one of `except` (what a correction's request takes the place of). Synchronous: run in the same stretch as the insert it decides.
    */
-  function pendingOnSource(member: Member, operation: string, source: Source) {
+  function requestsOnSource(member: Member, operation: string, source: Source, states: readonly ApprovalState[], except: readonly string[]) {
     const handle = companyData.forCompany(member.companyId)
     const key = sourceKey(source)
-    const rows = handle.records.candidates({ types: [TYPE], states: ['pending'], fields: [{ name: 'operation', values: [operation] }] }, SCAN_MAX)
-    const claims = handle.records.byIds(rows.map(r => r.id)).flatMap(r => {
+    const rows = handle.records.candidates({ types: [TYPE], states: [...states], fields: [{ name: 'operation', values: [operation] }] }, SCAN_MAX)
+    const claims = handle.records.byIds(rows.map(r => r.id).filter(id => !except.includes(id))).flatMap(r => {
       const fp = pluginPayloadOf(member.companyId, r.id)
       const s = fp ? createSourceOf(fp.payload) : null
       if (!s || sourceKey(s) !== key) return []
@@ -923,7 +952,7 @@ export function createApprovalService(deps: ApprovalDeps) {
   async function fileRequest(member: Member, actor: ActorInput, r: {
     canonical: string; rule: ApproverSpec; place: RecordAccessRow; audienceNow: () => RecordAudience | null
     work: { pluginId: string; bundle: string | null }; opName: string; title: string; proposed: string | null
-    links: Record<string, string[]>; gone: () => boolean; shared: (() => { recordId: string; by: string } | null) | null
+    links: Record<string, string[]>; gone: () => boolean; shared: ((except: readonly string[]) => { recordId: string; by: string } | null) | null; unasked?: (approver: string) => Refusal | null
   }, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>> {
     const handle = companyData.forCompany(member.companyId)
     const hashNow = fixedHash(r.canonical)
@@ -946,6 +975,8 @@ export function createApprovalService(deps: ApprovalDeps) {
         }
         failure = held?.check() ?? null
         if (failure) throw new Error('refused-by-caller')
+        const replaced = actor.kind === 'ai' ? corrections.replacing(member.companyId, actor.runId, r.opName) : []
+        if (!Array.isArray(replaced)) { failure = replaced; throw new Error('too-late-to-correct') }
         // The same content asked by the same person and still pending: that request is the answer
         // (what the caller holds is kept with it).
         const same = handle.records.candidates({
@@ -953,18 +984,20 @@ export function createApprovalService(deps: ApprovalDeps) {
           fields: [{ name: 'payload_hash', values: [hashNow] }, { name: 'requested_by', values: [member.userId] }],
         }, 5)[0]
         if (same && load(member, same.id)) { held?.keep(same.id); existing = { id: same.id, by: member.userId }; return }
-        const shared = r.shared?.()
+        const shared = r.shared?.(replaced.map(x => x.id))
         if (shared) {
           // Held for this content only.
           if (payloadOf(member.companyId, shared.recordId)?.hash === hashNow) held?.keep(shared.recordId)
           existing = { id: shared.recordId, by: shared.by }; return
         }
+        failure = r.unasked?.(approver) ?? null
+        if (failure) throw new Error('unasked')
         // The core types are stored by every index run; a company whose map was never indexed gets them here.
         ensureCoreTypes(handle.records, deps.clock.now())
         const fixedNow = fixed.fix(member.companyId, 'approval', id, r.canonical)
         if (!fixedNow) throw new Error('fixed-content-exists')
         const made = writer.create(member.companyId, {
-          type: TYPE, id, title: r.title, folder: r.place.folder || null,
+          type: TYPE, id, title: r.title, ...standsAt(member, actor, r.place, approver),
           // Read again in this transaction (the plugin was awaited since): the audience as it is now.
           audience: r.audienceNow(),
           fields: {
@@ -977,6 +1010,19 @@ export function createApprovalService(deps: ApprovalDeps) {
           note: '承認をお願いしました',
         })
         if (!made.ok) { failure = writeFailure(made); throw new Error('not-created') }
+        // The set's request it takes the place of is withdrawn in this same write: never two to press for one thing. Its
+        // approver is told by the new one.
+        for (const old of replaced) {
+          // Asked again here, on the request as it is: `replacing` named only the person's own.
+          const now = handle.records.byIds([old.id])[0]
+          if (!now || !mayWithdraw(member.userId, parse(member.companyId, handle, now)?.fields.requested_by)) { failure = notRequester(); throw new Error('not-theirs-to-replace') }
+          const next = approvalNext(old.state, 'withdraw')
+          const t = next.ok ? writer.transition(member.companyId, {
+            recordId: old.id, action: 'withdraw', expectedVersion: old.version, to: next.to, fields: { next_actor: null }, quiet: true,
+            actor: { id: member.userId, kind: actor.kind, source: actor.source ?? null, conversationId: actor.conversationId ?? null, runId: actor.runId ?? null }, note: '直した内容で頼み直したため、前のお願いは取り下げました',
+          }) : null
+          if (!t?.ok) { failure = t ? writeFailure(t) : refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING' }); throw new Error('not-replaced') }
+        }
         held?.keep(id)
       })
     } catch (err) {
@@ -1000,10 +1046,14 @@ export function createApprovalService(deps: ApprovalDeps) {
   }
 
   const service = {
+    /** 「直す」's rules (prepared-press.ts), for the other doors of a prepared set: the outgoing mail and the one press. */
+    corrections,
     /** Bound once by the plugins lane (composition/plugins.ts): who holds a business role (plan C3). */
     useRoles(r: ApprovalRoleHolders): void { access.useRoles(r) },
     /** Bound once by composition: a meeting's まとまり, as a member may choose it (minutes.ts). */
     useMeetings(p: MeetingJoinPort): void { meetings = p },
+    /** Bound once by composition: the plugins' steps (plugin-steps.ts). */
+    useSteps(p: ApprovalSteps): void { steps = p },
 
     /**
      * A plugin operation through the person's or AI's route: run it; when its
@@ -1076,7 +1126,14 @@ export function createApprovalService(deps: ApprovalDeps) {
         // A create from the same source asked by anyone and still pending, that the requester may read
         // (one pending create per source): that request is the answer. One they cannot read is never
         // met nor mentioned — they get their own.
-        shared: source ? () => pendingOnSource(member, opName, source)[0] ?? null : null,
+        shared: source ? except => requestsOnSource(member, opName, source, ['pending'], except)[0] ?? null : null,
+        // What is never filed: what someone else would have to approve, of a step that began by itself (they would see it
+        // before its person did; a 「直す」 of it too), and, by a run nobody asked for, a source already decided.
+        unasked: approver => {
+          const call = steps.callOf(member, actor)
+          if (call.unpressed && approver !== member.userId) return refuse('conflict', NOT_THEIRS_TO_CONFIRM.error, { code: NOT_THEIRS_TO_CONFIRM.code })
+          return !call.asked && source && requestsOnSource(member, opName, source, SETTLED_STATES, []).length > 0 ? refuse('conflict', SOURCE_SETTLED.error, { code: SOURCE_SETTLED.code }) : null
+        },
       }, held)
     },
 
@@ -1360,7 +1417,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       const { last } = requestOrigin(handle, a.row.id)
       return {
         id: a.row.id, state: a.state, pluginId: plugin.pluginId, operation: plugin.operation, hash: any.hash,
-        viewerMayApprove: pending && qualifies(member, a),
+        viewerMayApprove: pending && qualifies(member, a), approver: str(a.fields.assignee),
         outcome: pending || !last || last.version === 1 ? null : { by: last.actorId, resultOperationId: plugin.op },
       }
     },
@@ -1428,6 +1485,9 @@ export function createApprovalService(deps: ApprovalDeps) {
         const b = isObj(body) ? body : {}
         const stand = standing(member, a)
         if (!stand.ok) return refuse('forbidden', 'この承認のお願いを承認できるのは、決められた人だけです', { code: 'NOT_APPROVER' })
+        const correcting = () => corrections.sendRefusal(member.companyId, 'approval', a.row.id)
+        const held = correcting()
+        if (held) return held
         const reasonProblem = approvalReasonProblem(b.reason)
         if (reasonProblem) return refuse('bad-request', reasonProblem, { code: 'REASON_REQUIRED' })
         const reason = (b.reason as string).normalize('NFC')
@@ -1486,7 +1546,8 @@ export function createApprovalService(deps: ApprovalDeps) {
         // review follow-up round 3): still a member, still the one who may approve it, still reading its record.
         const approverNow = (): boolean => {
           const role = deps.roleOf(member.companyId, member.userId)
-          if (role === null) return false
+          // A correction of its set that began while something was awaited: nothing leaves.
+          if (role === null || correcting()) return false
           const asNow = { ...member, role }
           const again = load(asNow, a.row.id)
           if (!again || !approvalNext(again.state, 'approve').ok || !standing(asNow, again).ok) return false
@@ -1532,9 +1593,18 @@ export function createApprovalService(deps: ApprovalDeps) {
         const settle = (action: 'approve' | 'mark_stale' | 'mark_failed', fields: Record<string, LedgerValue>, note: string, decision: boolean) => {
           const next = approvalNext(a.state, action)
           if (!next.ok) return { ok: false as const, reason: 'stale' as const }
-          return writer.transition(member.companyId, {
+          // Stale: nothing left, so nobody pressed anything — it stays its person's alone.
+          const sent = action !== 'mark_stale'
+          const move = () => writer.transition(member.companyId, {
             recordId: a.row.id, action, expectedVersion: a.version, to: next.to,
-            fields: { next_actor: null, ...fields }, actor, note, ...(decision ? { decisionReason: note } : {}), notify: [a.requestedBy],
+            fields: { next_actor: null, ...fields }, actor, note, showIn: sent ? shownWhenPressed(handle, payload, pluginNow) : undefined, ...(decision ? { decisionReason: note } : {}), notify: [a.requestedBy],
+          })
+          // Sent (also when refused there): the request is shown and, with it, the record that began by itself whose run made
+          // it or that it names — when that one cannot be placed it stays its person's alone, the request is shown all the same.
+          return deps.transactions.run(() => {
+            const moved = move()
+            if (moved.ok && sent) steps.pressed(member, { runId: first?.runId ?? null, pluginId: payload.plugin.id, recordId: payload.record?.id ?? null })
+            return moved
           })
         }
         // The card after the send: built for the approver as they are now (the role read again), never the role of before.
@@ -1578,7 +1648,7 @@ export function createApprovalService(deps: ApprovalDeps) {
           const t = settle('approve', { result_operation_id: operation.id }, reason, true)
           if (!t.ok) logError('approvals', 'Marking an approval approved failed', undefined, { company: logId(member.companyId), reason: logCode(t.reason) })
           else {
-            await recordDecision(member, a, reason)
+            await recordDecision(member, load(member, a.row.id) ?? a, reason)
             // The record is made and stays approved whatever becomes of this: the card then says the meeting is not linked.
             const made = operation.recordId ? handle.records.byIds([operation.recordId]).find(r => r.removedAt === null) : undefined
             const asNow = memberAsNow(member.companyId, member.userId)
@@ -1687,7 +1757,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       return serialised(`${member.companyId}|${id}`, async () => {
         const a = load(member, id)
         if (!a) return notFound()
-        if (a.requestedBy !== member.userId) return refuse('forbidden', '取り下げられるのは、お願いした人だけです', { code: 'NOT_REQUESTER' })
+        if (!mayWithdraw(member.userId, a.requestedBy)) return notRequester()
         const withdrawing = approvalNext(a.state, 'withdraw')
         if (!withdrawing.ok) return refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING', state: a.state })
         const t = writer.transition(member.companyId, {
@@ -1754,6 +1824,8 @@ export function createApprovalService(deps: ApprovalDeps) {
     let kept = false
     const held: HeldInWrite<Refusal> = {
       check: () => {
+        const correcting = corrections.sendRefusal(member.companyId, 'approval', a.row.id)
+        if (correcting) return correcting
         if (!asAsked()) return refuse('conflict', OK_REQUEST_STALE.error, { code: 'APPROVAL_STALE' })
         if (!approverNow()) return refuse('forbidden', 'この承認のお願いを承認できるのは、決められた人だけです', { code: 'NOT_APPROVER' })
         return null
@@ -1789,6 +1861,24 @@ export function createApprovalService(deps: ApprovalDeps) {
     await recordDecision(member, a, reason)
     const v = await view(member, load(member, a.row.id) ?? a)
     return v ? ok({ approval: v }) : notFound()
+  }
+
+  /**
+   * Where a new request stands. Asking shows its place what a meeting's people said, which is the asker's own act: one a run
+   * made is its person's alone until they press it (`shownWhenPressed`), however the run began — by itself, by a button of
+   * the business's screen, by a 「直す」: they have not seen what is in it yet. One another person approves stands where they
+   * read it, as before.
+   */
+  function standsAt(member: Member, actor: ActorInput, place: RecordAccessRow, approver: string): { personalOwner: string } | { folder: string | null } {
+    return approver === member.userId && steps.callOf(member, actor).inRun ? { personalOwner: member.userId } : { folder: place.folder || null }
+  }
+
+  /** Where a request its person alone saw stands once they pressed it: where it would have been, asked by a person (`request`'s place). */
+  function shownWhenPressed(handle: CompanyData, payload: PluginApprovalPayload, plugin: ActivePlugin | null): { folder: string | null } | undefined {
+    if (payload.record === null) return plugin ? { folder: plugin.mapping.objects[payload.object]?.visibleToFolder ?? null } : undefined
+    const row = handle.records.byIds([payload.record.id])[0]
+    // About one person's own record: it has no place to stand in yet.
+    return row && row.personalOwner === null ? { folder: (row.path ?? row.folder) || null } : undefined
   }
 
   async function recordDecision(approver: Member, a: Loaded, reason: string): Promise<void> {

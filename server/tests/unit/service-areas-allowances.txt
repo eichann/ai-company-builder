@@ -19,6 +19,11 @@ entrance browser +1  # 理由: 同じ機能で、入口の名前が上の1つ増
 entry approvals prepared-press#createPreparedPress  # 理由: 「確かめて1回押す」：AI の回が人のいない間に準備したもの（承認のお願い・メールの下書き）を、手順が宣言した順に、その人の1押しで今の承認と今の送信に通す本体を composition が作る（新しい承認・送信の仕組みは作らない） 期限: 2027-03-31 承認: オーナー承認 2026-12-24
 entrance approvals +1  # 理由: 同じ機能で、入口の名前が上の1つ増える 期限: 2027-03-31 承認: オーナー承認 2026-12-24
 edge approvals→foundation +2  # 理由: 同じ機能で、押す人（Member）と答えの形（outcome）を共通の土台からそのまま使う（承認の本体と同じ） 期限: 2027-03-31 承認: オーナー承認 2026-12-24
+entry mail createEntrustedReminders  # 理由: 新しい本体の機能「任せた催促」：メンバーが1度の押しで任せた催促を、外の用事がまだ待っている間だけ、決めた時間に本人の名前で会社の人へ送る。その本体を composition が作る 期限: 2027-03-31 承認: オーナー 2026-12-25
+entrance mail +1  # 理由: 同じ機能で、入口の名前が上の1つ増える 期限: 2027-03-31 承認: オーナー 2026-12-25
+entry approvals approved-content#reminderToSend  # 理由: 同じ「任せた催促」で、送る1通を、任せた文・相手のままかを確かめてから作る入口。送る物を作る場所を承認の1か所（approved-content）に保つ 期限: 2027-03-31 承認: オーナー 2026-12-25
+entrance approvals +1  # 理由: 同じ機能で、承認の区画の入口の名前が上の1つ増える（17→18） 期限: 2027-03-31 承認: オーナー 2026-12-25
+edge mail→approvals +1  # 理由: 同じ機能で、上の入口を任せた催促の本体から呼ぶ（区画をまたぐ import が1つ増える） 期限: 2027-03-31 承認: オーナー 2026-12-25
 entry browser browser-access-requests#createBrowserAccessRequestService  # 理由: 新しい本体の機能「サイトを使えるようにする」：メンバーが要るサイト・本人の段階・PC を、管理者が1枚のカードの1押しで決める（許しの決まりは今の3つのサービスのまま、写さない）。その本体を composition が作る 期限: 2027-03-31 承認: 未
 entrance browser +1  # 理由: 同じ機能で、入口の名前が上の1つ増える 期限: 2027-03-31 承認: 未
 edge browser→foundation +2  # 理由: 同じ機能で、押す人（Member・hasFullAccess）と答えの形（outcome）を共通の土台からそのまま使う 期限: 2027-03-31 承認: 未

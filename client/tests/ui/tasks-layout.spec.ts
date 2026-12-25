@@ -264,7 +264,7 @@ test('a set the member\'s AI prepared on a record that is not a やること: it
     'editor:demo': JSON.stringify({ openFiles: [PROJECT], activeFilePath: PROJECT, leftTab: 'tasks', records: { 'project-aaaaaa1': { title: '新人研修の見直し', type: 'project' } } }),
   }) })
   const set = page.locator('[data-prepared-set]')
-  await expect(set).toContainText('AI が用意したものを、まとめて送ります')
+  await expect(set).toContainText('この1件を送ります')
   await expect(set).toContainText('1,500,000')
   await expect(set.getByRole('button', { name: '確かめて送る' })).toBeVisible()
   expectNoPageErrors(state)

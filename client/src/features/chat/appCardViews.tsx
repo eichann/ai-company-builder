@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ComponentType, type ReactNode } from 'react'
+import { useContext, useLayoutEffect, type ComponentType, type ReactNode } from 'react'
 import type { AppCard, AppCardKind } from '../../../shared/app-card'
 import { appCardKindOf } from '../../../shared/app-card-kinds'
 import { PLUGIN_OPERATION_CARD } from '../../../shared/plugin-operations'
@@ -21,6 +21,13 @@ import { PARAGRAPH_PROPOSAL_CARD, type ParagraphProposalCardRef } from '../../..
 import { WORK_PROPOSAL_CARD, type WorkProposalCardRef } from '../../../shared/work-proposals'
 import { COMPANY_SKILL_CARD, type CompanySkillCardRef } from '../../../shared/browser-show/company-skill-card'
 import { SHOW_EXAMPLE_CARD, type ShowExampleCardRef } from '../../../shared/browser-show/example-card'
+import { CARRIED_RECORDED_CARD, type CarriedRecordedCard } from '../../../shared/carried-recorded-card'
+import { BROWSER_PC_CARD } from '../../../shared/browser-pc-card'
+import type { BrowserInspectionRef } from '../../../shared/browser-inspection'
+import type { BrowserPcCardRef } from '../../../shared/browser-pc-card'
+import type { BrowserPlanCardRef } from '../../../shared/browser-plans'
+import { lazyPart } from '../../shared/ui/lazyPart'
+import { ChatFollowContext } from './chatFollow'
 import { PluginOperationCard } from './components/PluginOperationCard'
 import { ShareProposalCard } from './components/ShareProposalCard'
 import { RelayCard } from './components/RelayCard'
@@ -28,7 +35,7 @@ import { AiAskedCardView } from './components/AiAskedCard'
 import { MailDraftCard } from './components/MailDraftCard'
 import { MirroredMailDraftCard } from './components/PreparedMailCard'
 import { DriveOverwriteCard } from './components/DriveOverwriteCard'
-import { ApprovalCardView, BrowserInspectionCardView, BrowserPlanCardView, JobProposalCardView } from './components/ScreenAwareCards'
+import { ApprovalCardView, JobProposalCardView } from './components/ScreenAwareCards'
 
 // How the chat panel draws each of the app's cards (client/shared/app-card-kinds.ts): one entry per kind, so the panel
 // (`MessageParts.tsx`) never names one. A card that waits for the person's answer (`awaitsAnswer`) tells
@@ -41,15 +48,16 @@ import { ApprovalCardView, BrowserInspectionCardView, BrowserPlanCardView, JobPr
 interface AppCardView { kind: AppCardKind; View: ComponentType<{ card: AppCard }>; Mirrored?: ComponentType<{ card: AppCard }> }
 
 /**
- * A card not needed at start (「頼む案」, 「ひとこと」, 「知らせる案」, 「渡す案」, 「まとめて片づける案」 and the minutes' bundle choice: drawn only by the turns that make them) loads with its first card, keeping
- * the renderer's start-up JavaScript within its budget (scripts/check-bundle-size.mjs).
+ * A card not needed at start (「頼む案」, 「ひとこと」, 「知らせる案」, 「渡す案」, 「まとめて片づける案」 the minutes' bundle choice and the browser operation's cards: drawn only by the turns that make them) loads with its first card, keeping
+ * the renderer's start-up JavaScript within its budget (scripts/check-bundle-size.mjs). The first one takes its height only
+ * after its message was drawn, so it tells the conversation then (`ChatFollowContext`): its button is not left below the view.
  */
 function lazyCard<Card extends AppCard>(load: () => Promise<ComponentType<{ card: Card }>>): ComponentType<{ card: Card }> {
-  const Lazy = lazy(() => load().then(C => ({ default: C })))
-  function LazyCard({ card }: { card: Card }) {
-    return <Suspense fallback={null}><Lazy card={card} /></Suspense>
-  }
-  return LazyCard
+  return lazyPart(() => load().then(C => function LoadedCard({ card }: { card: Card }) {
+    const follow = useContext(ChatFollowContext)
+    useLayoutEffect(() => { follow() }, [follow])
+    return <C card={card} />
+  }))
 }
 const AskProposalCard = lazyCard<AskProposalCardRef>(() => import('./components/AskProposalCard').then(m => m.AskProposalCard))
 const NudgeTextCard = lazyCard<NudgeTextCardRef>(() => import('./components/NudgeTextCard').then(m => m.NudgeTextCard))
@@ -61,6 +69,10 @@ const SettleProposalCard = lazyCard<SettleProposalCardRef>(() => import('./compo
 const ShowExampleCard = lazyCard<ShowExampleCardRef>(() => import('../browser-show/ShowExampleCard').then(m => m.ShowExampleCard))
 const CompanySkillCard = lazyCard<CompanySkillCardRef>(() => import('../browser-show/CompanySkillCard').then(m => m.CompanySkillCard))
 const MinutesBundleChoiceCard = lazyCard<MinutesBundleChoiceCardRef>(() => import('./components/MinutesBundleChoiceCard').then(m => m.MinutesBundleChoiceCard))
+const CarriedRecordedCardView = lazyCard<CarriedRecordedCard>(() => import('./components/CarriedRecordedCard').then(m => m.CarriedRecordedCardView))
+const BrowserPlanCardView = lazyCard<BrowserPlanCardRef>(() => import('./components/BrowserCardViews').then(m => m.BrowserPlanCardView))
+const BrowserInspectionCardView = lazyCard<BrowserInspectionRef>(() => import('./components/BrowserCardViews').then(m => m.BrowserInspectionCardView))
+const BrowserPcCardView = lazyCard<BrowserPcCardRef>(() => import('./components/BrowserCardViews').then(m => m.BrowserPcCardView))
 
 function view<Card extends AppCard>(kind: AppCardKind<Card>, View: ComponentType<{ card: Card }>, Mirrored?: ComponentType<{ card: Card }>): AppCardView {
   return {
@@ -90,6 +102,8 @@ export const APP_CARD_VIEWS: readonly AppCardView[] = [
   view(PARAGRAPH_PROPOSAL_CARD, ParagraphProposalCard),
   view(COMPANY_SKILL_CARD, CompanySkillCard),
   view(SHOW_EXAMPLE_CARD, ShowExampleCard),
+  view(CARRIED_RECORDED_CARD, CarriedRecordedCardView),
+  view(BROWSER_PC_CARD, BrowserPcCardView),
 ]
 
 const byPartType: ReadonlyMap<string, AppCardView> = new Map(APP_CARD_VIEWS.map(v => [v.kind.partType, v]))

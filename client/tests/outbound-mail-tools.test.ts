@@ -17,7 +17,7 @@ import assert from 'node:assert/strict'
 import { createRecordsApi } from '../electron/records/api'
 import { createRecordTools, MAIL_ACTION_TOOLS } from '../electron/records/tools'
 import { createOutboundMailApi } from '../electron/features/outbound-mail/ipc'
-import { aiMailSummary, MAIL_DRAFT_PART_TYPE, MAIL_WORDS, readMailDraft, readMailDraftCard, type MailDraftCard } from '../shared/outbound-mail'
+import { aiMailSummary, MAIL_DRAFT_PART_TYPE, MAIL_WORDS, readMailDraft, readMailDraftCard, whomTitled, type MailDraftCard } from '../shared/outbound-mail'
 import { sessionMessageToUIMessage, uiMessageToSessionMessage } from '../src/features/chat/chatSessionMessages'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import type { TypeDefinition } from '../../shared/core/record-types'
@@ -72,6 +72,21 @@ test('the AI drafts and looks up recipients; no tool sends; Codex only looks up'
   assert.deepEqual(codex.sort(), ['mail_draft_show', 'mail_recipients'])
   const all = (await turn('act')).tools.specs.map(s => s.name)
   assert.equal(all.some(n => /send|resolve|discard/.test(n)), false)
+})
+
+test('社内の1人への下書き：相手の番号・件・文だけを渡し、カードになる。名前やアドレス、送る・任せる指定は受け取らない', async () => {
+  const { tools, cards, seen } = await turn('act')
+  const input = { toMember: 'm-tanaka', taskId: 'task-0123456789abcdef', body: '確認をお願いできますか。' }
+  for (const more of [{ toRefs: [REF] }, { email: 'a@b.example' }, { name: '田中' }, { send: true }, { at: '2026-12-25T10:00' }]) {
+    assert.equal(JSON.parse(await tools.execute('colleague_message_draft', { ...input, ...more })).error, '入力が正しくありません。')
+  }
+  assert.equal(seen.some(s => s.url.endsWith('/outbound')), false)
+  const told = JSON.parse(await tools.execute('colleague_message_draft', input))
+  const calls = seen.filter(s => s.method !== 'GET' && s.url.includes('/outbound'))
+  assert.deepEqual(calls.map(s => [s.method, new URL(s.url).pathname, JSON.parse(s.body!)]), [['POST', '/api/records-ai/outbound', input]])
+  assert.equal(cards.length, 1)
+  assert.match(told.instruction, /It is NOT sent/)
+  assert.equal((await turn('read')).tools.specs.some(s => s.name === 'colleague_message_draft'), false)
 })
 
 test('a draft carries refs only (an address is refused), goes with the record token, and becomes the card', async () => {
@@ -295,4 +310,12 @@ test('the AI is told who wrote the words as they are: a person\'s words stay the
   assert.equal(aiMailSummary(read).lastChangedBy, 'human')
   // An older server says no more than the latest version's author.
   assert.equal(aiMailSummary(readMailDraft(draft({ lastChangedBy: 'ai' }))!).lastChangedBy, 'ai')
+})
+
+test('a card\'s title names the first of 宛先 as a person is spoken of, and counts everyone else it goes to', () => {
+  const r = (email: string, name: string | null = null) => ({ ref: email, email, name, source: 'typed', firstTime: false }) as OutboundMailView['to'][number]
+  assert.equal(whomTitled({ to: [r('suzuki@a-corp.example', '鈴木 一郎')], cc: [] }), '鈴木 一郎さん')
+  assert.equal(whomTitled({ to: [r('suzuki@a-corp.example', '鈴木 様'), r('b@a-corp.example')], cc: [r('c@a-corp.example')] }), '鈴木 様 ほか2人')
+  assert.equal(whomTitled({ to: [r('x@a-corp.example')], cc: [] }), 'x@a-corp.example')
+  assert.equal(whomTitled({ to: [], cc: [r('c@a-corp.example')] }), null)
 })

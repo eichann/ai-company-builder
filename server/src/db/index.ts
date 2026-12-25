@@ -17,7 +17,7 @@ import { connectorSchema, migrateConnectorProviders, migrateGooglePicker } from 
 import { contentStoreSchema } from './schema/content-store'
 import { fixedPayloadSchema, migrateFixedPayloads } from './schema/fixed-payloads'
 import { migrateNotificationsForUser, notificationSchema } from './schema/notifications'
-import { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundBasis, migrateOutboundSendSources, outboundMailSchema } from './schema/outbound-mail'
+import { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundBasis, migrateOutboundSendSources, migrateOutboundToMember, outboundMailSchema } from './schema/outbound-mail'
 import { migrateDepartmentRuleSubject, migrateGroupRuleSubject, migrateRuleAndManagerCompanies, permissionSchema } from './schema/permissions'
 import { migratePluginInstallKeyReference, migratePluginOperationCreates, migratePluginTables, pluginSchema } from './schema/plugins'
 import { migrateMeetingAutoRead, migrateMeetingAutoSeries, migrateMeetingFindings } from './schema/meetings'
@@ -36,6 +36,7 @@ import { holdingSchema, migrateHoldingErased } from './schema/holding'
 // lane A ▼
 import { slackSchema } from './schema/slack'
 import { migrateSheetCopies, sheetCopySchema } from './schema/sheet-copies'
+import { entrustedReminderSchema, migrateEntrustedReminders } from './schema/entrusted-reminders'
 import { migrateOkWaivers, okWaiverSchema } from './schema/ok-waivers'
 import { webhookSchema } from './schema/webhooks'
 import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDrivePutDocFingerprints, migrateDrivePutPrivateSource, migrateDrivePutUpdates, migrateGoogleCompanyFeatures, migrateGoogleRelay } from './schema/connectors'
@@ -43,7 +44,7 @@ import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDri
 // lane B ▼
 import { identitySchema, migrateIdentityMemberMarked, migrateIdentityProposalMembersSeen } from './schema/identities'
 import { inboxSchema, migrateInboxArchiveColumns, migrateInboxMessageSender, migrateInboxMessageSourceRef } from './schema/inbox'
-import { computeConfirmationSchema, migrateRecordLedgerVia } from './schema/plugin-bridge'
+import { computeConfirmationSchema, migrateComputeConfirmationFields, migrateRecordLedgerVia } from './schema/plugin-bridge'
 // lane B ▲
 // lane C ▼
 import { migratePluginStepRequestCloser, pluginStepSchema } from './schema/plugin-steps'
@@ -55,7 +56,7 @@ import { browserBlockedHostSchema } from './schema/browser-blocked-hosts'
 import { browserRecordingSchema } from './schema/browser-recordings'
 import { browserSkillDraftRecordingsSchema, browserSkillDraftSchema, migrateBrowserSkillDraftRecordings } from './schema/browser-skill-drafts'
 import { browserAccessRequestSchema } from './schema/browser-access-requests'
-import { browserSkillRequestSchema } from './schema/browser-skill-requests'
+import { browserSkillRequestSchema, migrateBrowserSkillRequestStopped } from './schema/browser-skill-requests'
 import { browserSkillSchema, migrateBrowserSkillTextVersions } from './schema/browser-skills'
 import { browserRunSchema, migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
 import { browserFrameSchema, migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserFrameDraftRuns, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
@@ -69,7 +70,7 @@ export { migrateMeetingAutoRead, migrateMeetingAutoSeries } from './schema/meeti
 export { migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeAudience, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers } from './schema/records'
 export { migrateConnectorProviders } from './schema/connectors'
 export { migrateFixedPayloads } from './schema/fixed-payloads'
-export { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundBasis, migrateOutboundSendSources } from './schema/outbound-mail'
+export { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundBasis, migrateOutboundSendSources, migrateOutboundToMember } from './schema/outbound-mail'
 export { migrateAiRunColumns, migrateAiRunSubjects } from './schema/ai-runs'
 export { migrateJobAcceptedPlace, migrateJobEvents, migrateJobOccurrenceCheckedUntil, migrateJobOccurrenceRetries, migrateJobSetWatch, migrateJobWatchGenerations } from './schema/jobs'
 export { migrateMemberAbsenceHistory, migrateMemberWorkSwitches } from './schema/tasks'
@@ -146,6 +147,8 @@ const SCHEMA = [
   sheetCopySchema,
   // 「OK を省く」 (services/ok-waivers.ts): new tables only.
   okWaiverSchema,
+  // 「任せた催促」 (services/mail/entrusted-reminders.ts): new tables only.
+  entrustedReminderSchema,
   // The Slack connection (slack-connector.md).
   slackSchema,
   // Webhooks (webhooks.md).
@@ -198,6 +201,7 @@ export function initDatabase(conn: Database.Database = sqlite) {
 
   // Single-use invitation links (services/invitations.ts signUp).
   migrateInvitationClaims(conn)
+  migrateBrowserSkillRequestStopped(conn)
   migrateCompanyFolderKind(conn)
   migrateRecordLedgerProvenance(conn)
   // The ledger's delivery numbers and origin marks (records.md "Delivery order"); before any migration writes a ledger row.
@@ -245,6 +249,7 @@ export function initDatabase(conn: Database.Database = sqlite) {
   // PDFs attached to outbound mail, per version (outbound-mail.md "Attachments").
   migrateOutboundAttachments(conn)
   migrateOutboundSendSources(conn)
+  migrateOutboundToMember(conn)
   // What the AI looked up for a draft (「返事の下調べ」), per version; never sent.
   migrateOutboundBasis(conn)
   // Who reads a sent mail: the company's setting and each mail's 「やりとり」 (outbound-mail.md "Who reads a sent mail").
@@ -325,6 +330,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateSheetCopies(conn)
   // 「OK を省く」: a waiver is only ended, a use stays with its waiver.
   migrateOkWaivers(conn)
+  // 「任せた催促」: never rewritten, each round sent at most once.
+  migrateEntrustedReminders(conn)
   // lane A ▲
   // lane B ▼
   // The groups as proposed, so an approval after they changed is reviewed again (identity.md "Approving").
@@ -335,6 +342,7 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateInboxMessageSender(conn)
   // The plugin screen a ledger entry came through (plugin-frame.md, B6).
   migrateRecordLedgerVia(conn)
+  migrateComputeConfirmationFields(conn)
   // lane B ▲
   // lane C ▼
   // Groups and departments on members-only lists (records.md "Members-only records"); after the

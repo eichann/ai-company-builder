@@ -12,16 +12,18 @@
 import test, { before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronPath, skip } from './real-electron'
 import { BROWSER_OPERATOR_TOOLSETS } from '../shared/browser-operator-toolset-choice'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
+
+/** `behind`: below every app's windows (a Mac's level under the ordinary ones). */
+interface Shown { visible: boolean; behind: boolean; appKeepsKeyboard: boolean }
 
 interface Hit { host: string; method: string; path: string; body: string }
 interface Result {
@@ -68,7 +70,7 @@ interface Result {
   whenLoadedCut: boolean
   whenLoaded: boolean
   whenLoadedUrl: string
-  focus: { appFocusedFirst: boolean; inactive: { visible: boolean; appKeepsKeyboard: boolean }; active: { visible: boolean; appKeepsKeyboard: boolean } }
+  focus: { appFocusedFirst: boolean; ai: Shown & { asked: { during: Shown & { page: string }; pressed: Shown } }; person: Shown }
 }
 
 function freePort(): Promise<number> {
@@ -95,12 +97,12 @@ function makeCertificate(dir: string) {
 let result: Result
 
 before(async () => {
-  if (!canRun) return
+  if (skip) return
   const dir = makeTempDir('acb-browser-window-')
   makeCertificate(dir)
   const ports = [await freePort(), await freePort(), await freePort()]
   // The `electron` package names its binary (downloaded on first use since Electron 42).
-  const electron = createRequire(import.meta.url)('electron') as string
+  const electron = electronPath()
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(electron, [path.join(clientDir, 'tests/browser-window-harness/main.ts')], {
       cwd: clientDir,
@@ -127,7 +129,6 @@ before(async () => {
   assert.equal(result.error, undefined, result.error)
 })
 
-const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
 const hitsTo = (host: string) => result.hits.filter(h => h.host === host)
 
 test('nothing a page or a click does reaches a host the site does not list', { skip }, () => {
@@ -152,10 +153,14 @@ test('a run that opened the window waits until its first page has loaded (not pa
   assert.equal(result.whenLoadedUrl, 'https://op.test/', 'the site\'s page is there when it answers')
 })
 
-test('a window a run opens again is shown without taking the keyboard from the app; 「開いてログインする」 takes it', { skip }, () => {
+test('a window the AI opened never takes the keyboard or the front, also when its page asks something; the person\'s press does', { skip }, () => {
+  const behind = process.platform === 'darwin'
   assert.equal(result.focus.appFocusedFirst, true, JSON.stringify(result.focus))
-  assert.deepEqual(result.focus.inactive, { visible: true, appKeepsKeyboard: true })
-  assert.deepEqual(result.focus.active, { visible: true, appKeepsKeyboard: false })
+  const { asked, ...opened } = result.focus.ai
+  assert.deepEqual(opened, { visible: true, behind, appKeepsKeyboard: true })
+  assert.deepEqual(asked.during, { page: 'dismissed', visible: false, behind, appKeepsKeyboard: true }, 'no box of the page brings the window up')
+  assert.deepEqual(asked.pressed, { visible: true, behind: false, appKeepsKeyboard: false }, '「開いてログインする」 on the window that is there')
+  assert.deepEqual(result.focus.person, { visible: true, behind: false, appKeepsKeyboard: false })
 })
 
 test('the login lives in memory only: no session folder on disk', { skip }, () => {
@@ -217,8 +222,8 @@ test('in ai mode no write reaches the operated host without an approving step; r
   assert.equal(w.read, 200)
   // (The runner's own writes, to /line/…, are the next tests'.)
   // (The recording's page saves through its own fetch, as a person does: the recording tests' own; a write run's, /work/…, the last test's;
-  // the completion regression's, /flow/…, its own; a write carrying a file's, /attach/…, its own.)
-  const writes = hitsTo('op.test').filter(h => h.method !== 'GET' && !h.path.startsWith('/line/') && !h.path.startsWith('/rec-') && !h.path.startsWith('/work/') && !h.path.startsWith('/flow/') && !h.path.startsWith('/attach/'))
+  // the completion regression's, /flow/…, its own; a write carrying a file's, /attach/…, its own; a list's rows, /rows/…, their own.)
+  const writes = hitsTo('op.test').filter(h => h.method !== 'GET' && !h.path.startsWith('/line/') && !h.path.startsWith('/rec-') && !h.path.startsWith('/work/') && !h.path.startsWith('/flow/') && !h.path.startsWith('/attach/') && !h.path.startsWith('/rows/'))
   // Only the member's own (human mode) writes and the one approved write arrived: no beacon, form, XHR, WebSocket.
   assert.deepEqual(writes.map(h => `${h.method} ${h.path} ${h.body}`), ['POST /human-save h', 'POST /ai-ok approved', 'POST /human-again h'])
   assert.equal(hitsTo('op.test').some(h => h.method === 'UPGRADE'), false)
@@ -448,13 +453,13 @@ test('recording and the AI never hold the window together; the preview reads not
   assert.deepEqual(r.endedOnClose, ['closed'])
 })
 
-test('the page\'s words row by row (what a value is read off): a table\'s row keeps every cell, an empty one too; what only stands side by side, a table laying out the page and a cell shared by rows give no row; an unchosen option, a typed field, what is hidden and a button give nothing', { skip }, () => {
+test('the page\'s words row by row (what a value is read off): a table\'s row keeps every cell, an empty one too; what only stands side by side, a table laying out the page and a cell shared by rows give no row; an unchosen option, a typed field, what is hidden and a button give nothing, but for a button that heads a column', { skip }, () => {
   const { lines } = result.browse.rows as { lines: Array<{ row: boolean; places: string[] }> }
-  assert.deepEqual(lines.filter(l => l.row).map(l => l.places), [['合計', '1,200,000円'], ['R-1', '', '申請中', '‹教材›'], ['内 1', '内 2'], ['未']])
+  assert.deepEqual(lines.filter(l => l.row).map(l => l.places), [['合計', '1,200,000円'], ['R-1', '', '申請中', '‹教材›'], ['内 1', '内 2'], ['未'], ['‹番号›', '‹状態› ▼'], ['R-3', '審査中']])
   assert.ok(lines.some(l => !l.row && l.places.join() === '品番,KB-20-A7'))
   const rows = JSON.stringify(lines)
   assert.match(rows, /発注 222/)
-  assert.doesNotMatch(rows, /111|333|444|555/)
+  assert.doesNotMatch(rows, /111|333|444|555|666/)
 })
 
 test('the operator\'s window tools read only: a submit, a fetch button, a confirmed button and a write scheduled for after the run send nothing; another site is never reached; a stopped navigation ends', { skip }, () => {
@@ -478,6 +483,8 @@ test('the operator\'s window tools read only: a submit, a fetch button, a confir
   assert.equal(r.dateUnclearValue, '')
   assert.deepEqual((r.date as { result: { typed?: unknown } }).result.typed, { result: 'value-same' })
   assert.deepEqual(r.dateValue, ['2027-01-20', '2027-01-20'])
+  // What the page calls its fields, for the person's card.
+  assert.deepEqual(r.fieldHeadings, [['day', '希望日'], ['y', '年'], ['m', '月'], ['d', '日'], ['body', '本文'], ['subject', '件名']])
   assert.deepEqual(r.dateParts, ['value-same', 'value-same', 'value-same'])
   // Long text with line breaks: whole in a text area; a one-line field says the line breaks were dropped.
   assert.deepEqual(r.longArea, { typed: 'value-same', same: true })
@@ -717,7 +724,7 @@ test('what a press did (the real-window probe of 2026-11-27): a ref whose row wa
   assert.deepEqual(r.down, { outcome: 'ok', pressed: { role: 'button', name: '更新', row: 'changed' } })
   assert.deepEqual(r.downClicks, ['down-丁'])
   // The page stopped the click before the window's listener: unknown (never "nothing pressed"), and the page wrote.
-  assert.deepEqual(r.stopper, { outcome: 'ok', pressed: 'none', pageWrite: true })
+  assert.deepEqual(r.stopper, { outcome: 'ok', pressed: 'none', pageWrite: true, appStopped: ['page-send-stopped'] })
   // 2. A banner over the button after the snapshot: refused as covered — neither the button nor the banner pressed.
   assert.deepEqual(r.covered, { outcome: 'refused', why: 'covered' })
   assert.deepEqual(r.coveredClicks, [])

@@ -27,6 +27,7 @@ import type { AgentBrowserView } from '../../../shared/types/agent-browser'
 import type { BrowserDeviceView, BrowserDevicesList } from '../../../shared/types/browser-devices'
 import type { BrowserSiteGrantsView } from '../../../shared/types/browser-site-grants'
 import type { BrowserRecordingDetail, BrowserRecordingsList } from '../../../shared/types/browser-recordings'
+import type { BrowserRunsList } from '../../../shared/types/browser-runs'
 import type { BrowserSkillStepsView, BrowserSkillView, BrowserSkillsView } from '../../../shared/types/browser-skills'
 import type { BrowserSkillRequestView, BrowserSkillRequestsView } from '../../../shared/types/browser-skill-requests'
 import type { BrowserBlockedHostsView } from '../../../shared/types/browser-blocked-hosts'
@@ -51,7 +52,6 @@ import type {
   PluginAudiencePreview,
   PluginAudienceView,
   PluginMappingCheck,
-  PluginMoneyBatchesView,
   PluginSheetsView,
   SheetAudienceVerdict,
   SheetOpenersView,
@@ -392,6 +392,8 @@ export const agentBrowserSchema = topLevel<AgentBrowserView>({
 })
 // 「ブラウザ操作に使う PC」 (shared/types/browser-devices.ts) and 「使える人」 (shared/types/browser-lines.ts)
 export const browserDevicesSchema = topLevel<BrowserDevicesList>({ items: list, more: bool, history: list })
+// 「だれがどのサイトを使ったか」 (shared/types/browser-runs.ts)
+export const browserRunsSchema = topLevel<BrowserRunsList>({ runs: list, more: bool, unanswered: list, people: list, hosts: list })
 // 「ブラウザ操作の記録」 (shared/types/browser-recordings.ts)
 export const browserRecordingsSchema = topLevel<BrowserRecordingsList>({ items: list, more: bool })
 export const browserRecordingSchema = topLevel<BrowserRecordingDetail>({
@@ -406,7 +408,7 @@ export const browserSkillSchema = topLevel<BrowserSkillView>({
   name: str, path: str, department: nullableStr, declarationHash: str, files: str,
   status: z.enum(['waiting', 'approved', 'pre_approved', 'text_changed', 'revoked', 'invalid']),
   problem: nullableStr, domain: nullableStr, writes: list, neverRead: list, afterRead: list, accountMarker: nullableStr,
-  approval: z.nullable(obj),
+  approval: z.nullable(obj), sends: z.optional(list),
 })
 /** GET /browser-skill-approvals?steps=: a Skill's steps now, who changed them when, and the steps its approval saw. */
 export const browserSkillStepsSchema = topLevel<BrowserSkillStepsView>({
@@ -415,9 +417,9 @@ export const browserSkillStepsSchema = topLevel<BrowserSkillStepsView>({
 export const browserSkillRevokedSchema = topLevel<{ revoked: true }>({ revoked: z.literal(true) })
 export const browserSkillRequestsSchema = topLevel<BrowserSkillRequestsView>({ requests: list })
 export const browserSkillRequestSchema = topLevel<BrowserSkillRequestView>({
-  id: str, draftId: str, name: str, domain: str, skillPath: str, state: z.enum(['pending', 'writing', 'approved', 'declined', 'replaced']),
+  id: str, draftId: str, version: z.optional(str), name: str, domain: str, skillPath: str, state: z.enum(['pending', 'writing', 'approved', 'declined', 'replaced']),
   requestedBy: obj, requestedAt: str, writes: list, neverRead: list, afterRead: list, accountMarker: nullableStr, declaration: str, steps: str, domainRegistered: bool,
-  decidedBy: z.nullable(obj), decidedAt: nullableStr, mode: z.nullable(z.enum(['per_run', 'pre_approved'])), mine: bool,
+  decidedBy: z.nullable(obj), decidedAt: nullableStr, mode: z.nullable(z.enum(['per_run', 'pre_approved'])), mine: bool, replaces: z.optional(z.literal(true)),
 })
 /** POST /browser-devices-enable: every PC made usable with one press. */
 export const browserDevicesEnabledSchema = topLevel<{ devices: BrowserDeviceView[] }>({ devices: list })
@@ -530,7 +532,6 @@ export const pluginMappingCheckSchema = topLevel<PluginMappingCheck>({ reachable
 export const importReportSchema = topLevel<ImportReport>({ status: str, reason: nullableStr, objects: obj, startedAt: str, finishedAt: str })
 export const connectionRenewSchema = topLevel<{ connectionId: string }>({ connectionId: str })
 export const pluginRolesSchema = topLevel<PluginRolesView>({ pluginId: str, label: str, roles: list, overrides: list, history: list })
-export const pluginMoneyBatchesSchema = topLevel<PluginMoneyBatchesView>({ pluginId: str, fields: list })
 /** A business's sheets copied into company spreadsheets (server services/sheet-copies.ts). */
 export const pluginSheetsSchema = topLevel<PluginSheetsView>({ pluginId: str, sheets: list })
 /** Who can open a file, before choosing it (nothing written). */

@@ -41,7 +41,6 @@ import { drivePreselectIds } from '../../../../shared/core/google-drive'
 import { driveLinkTarget, fileLinkPath, RECORD_ID_RE } from '../../../../shared/core/records'
 import { implementsInterface, isDateValue, normalizeTagsValue } from '../../../../shared/core/record-types'
 import type { BundleKindsResult, RecordDetail, RecordQueryResult, RecordSummary, RecordTypeView } from '../../../../shared/types/records'
-import type { LedgerEntry } from '../../../../shared/core/record-ledger'
 import type { TypeDefinition } from '../../../../shared/core/record-types'
 import type { AiRunView } from '../../../../shared/types/ai-runs'
 import type { MyWorkSwitches } from '../../../../shared/types/work-switches'
@@ -53,9 +52,9 @@ import { dropLinkPlan, type DroppedThing, type DropLinkResult } from '../../../s
 import { OPERATION_KEY_RE } from '../../../../shared/core/ai-runs'
 import { MAX_STEP_SENDS } from '../../../../shared/core/plugin-flow-declaration'
 import type { PreparedSetView, PressAnswer } from '../../../../shared/types/prepared-press'
-import { isAwaitReply, isContentHash, isShownAttachments } from '../../../shared/outbound-mail'
+import { isAwaitReply, isContentHash, isShownAttachments, isShownEarlier, isShownRecipients } from '../../../shared/outbound-mail'
 import {
-  type TaskDriveChoice, type TaskDriveLinkResult, type TypedFileTarget, ARCHIVE_PAGE, TASK_DRIVE_CHOICES_MAX, ARCHIVE_SHOWN_DAYS, archivedTasks, archivePage, classifyTasks, isArchiveCursor, OPEN_TASK_STATES, proposalMay, similarOf, TASKS_OFFLINE_TEXT,
+  type TaskDriveChoice, type TaskDriveLinkResult, type TypedFileTarget, ARCHIVE_PAGE, MAX_ADOPT, TASK_DRIVE_CHOICES_MAX, ARCHIVE_SHOWN_DAYS, archivedTasks, archivePage, classifyTasks, isArchiveCursor, OPEN_TASK_STATES, proposalMay, similarOf, TASKS_OFFLINE_TEXT,
   type ArchivedTasksResult, type PreparedPressInput, type PreparedPressResult, type PreparedSetResult, type SimilarItem, type BundleChoicesResult, type BundleCreateInput, type BundleKindsAnswer, type TaskActInput, type TaskCreateInput, type TaskListResult, type TaskProposalsResult, type TaskWriteResult,
 } from '../../../shared/tasks'
 import type { IpcRegistrar } from '../../ipc/registrar'
@@ -135,6 +134,7 @@ const MEMBER = /^[A-Za-z0-9_-]{1,100}$/
 const RUN_ID = /^[A-Za-z0-9_-]{1,100}$/
 const opKey = (key: unknown): key is string => typeof key === 'string' && OPERATION_KEY_RE.test(key) && !/^\.+$/.test(key)
 const BAD_INPUT = { success: false as const, offline: false, code: 'BAD_REQUEST', error: '入力が正しくありません。' }
+const isAdopt = (v: unknown): boolean => typeof v === 'object' && v !== null && typeof (v as { id?: unknown }).id === 'string' && RECORD_ID_RE.test((v as { id: string }).id) && Number.isSafeInteger((v as { version?: unknown }).version)
 /** A press as the card draws it: the set's hash, at most `MAX_STEP_SENDS` slots each with its own hash (or null), and the files' sha256. */
 function isPressInput(v: unknown): v is PreparedPressInput {
   if (typeof v !== 'object' || v === null) return false
@@ -143,7 +143,11 @@ function isPressInput(v: unknown): v is PreparedPressInput {
     && o.slots.every(x => typeof x === 'object' && x !== null && typeof (x as { slot?: unknown }).slot === 'string' && ((x as { slot: string }).slot.length <= 64)
       && ((x as { hash?: unknown }).hash === null || isContentHash((x as { hash?: unknown }).hash)))
     && (o.attachmentsShown === undefined || isShownAttachments(o.attachmentsShown))
+    && (o.recipientsShown === undefined || isShownRecipients(o.recipientsShown))
+    && (o.earlierShown === undefined || isShownEarlier(o.earlierShown))
     && (o.awaitReply === undefined || isAwaitReply(o.awaitReply))
+    && (o.correctionShown === undefined || o.correctionShown === true)
+    && (o.adopt === undefined || (Array.isArray(o.adopt) && o.adopt.length <= MAX_ADOPT && o.adopt.every(isAdopt)))
 }
 /** At most this many records get their まとまり looked up per read (the rest show without it). */
 const BUNDLE_LOOKUPS = 150
@@ -342,7 +346,7 @@ export function createTasksApi(deps: TasksDeps) {
       // Not awaited: the card never waits for it (records.md "Whose turn it was").
       void call(companyId, 'POST', `/records/item/${id}/opened`, {})
       const detail = item.json?.data as RecordDetail
-      const entries = history?.status === 200 ? (history.json?.data as { entries?: LedgerEntry[] }).entries ?? [] : []
+      const entries = history?.status === 200 ? (history.json?.data as { entries?: Parameters<typeof taskCardOf>[0]['entries'] }).entries ?? [] : []
       const runList = runs?.status === 200 ? (runs.json?.data as { runs?: AiRunView[] }).runs ?? [] : []
       // チームの進め方 is the company's (off by default, also when it cannot be read): how the card looks, not who may.
       const teamMode = switches?.status === 200 && (switches.json?.data as MyWorkSwitches | undefined)?.teamMode?.on === true
@@ -683,7 +687,8 @@ export function createTasksApi(deps: TasksDeps) {
       if (a?.status === 404 || a?.status === 403) return { success: true, prepared: null }
       const prepared = a?.status === 200 ? (a.json?.data as { prepared?: PreparedSetView } | undefined)?.prepared : undefined
       if (!prepared) { const f = failure('prepared set', a); return { success: false, offline: f.offline, error: f.error } }
-      return { success: true, prepared }
+      const names = prepared.proposals?.some(p => p.assignee !== null) ? await people(companyId) : null
+      return { success: true, prepared, ...(names ? { names } : {}) }
     },
 
     async pressPreparedSet(companyId: string, runId: string, input: PreparedPressInput): Promise<PreparedPressResult> {
@@ -694,7 +699,11 @@ export function createTasksApi(deps: TasksDeps) {
       const a = await call(companyId, 'POST', `/ai-runs/${encodeURIComponent(runId)}/prepared/press`, {
         hash: input.hash, slots: input.slots.map(x => ({ slot: x.slot, hash: x.hash })),
         ...(input.attachmentsShown && input.attachmentsShown.length > 0 ? { attachmentsShown: [...input.attachmentsShown] } : {}),
+        ...(input.recipientsShown ? { recipientsShown: [...input.recipientsShown] } : {}),
+        ...(input.earlierShown !== undefined ? { earlierShown: input.earlierShown } : {}),
         ...(input.awaitReply ? { awaitReply: { until: input.awaitReply.until } } : {}),
+        ...(input.correctionShown ? { correctionShown: true } : {}),
+        ...(input.adopt && input.adopt.length > 0 ? { adopt: input.adopt.map(p => ({ id: p.id, version: p.version })) } : {}),
       })
       const press = a?.status === 200 ? (a.json?.data as { press?: PressAnswer } | undefined)?.press : undefined
       return press ? { success: true, press } : failure('press prepared set', a)

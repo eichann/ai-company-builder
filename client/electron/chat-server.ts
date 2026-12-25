@@ -16,6 +16,7 @@ import { BROWSER_PLAN_CARD, type BrowserPlanCardRef } from '../shared/browser-pl
 import { appCardPart, type AppCardSink } from '../shared/app-card'
 import type { BrowserRequestTools } from './browser-request/tools'
 import type { BrowserInspectTools } from './browser-request/inspect-tool'
+import type { BrowserPcTurn, BrowserStandInTool } from './browser-request/pc-first'
 import { BROWSER_INSPECTION_CARD, type BrowserInspectionRef } from '../shared/browser-inspection'
 import type { WebResearchTools } from './web-research/tools'
 import { createSecondOpinionBudget, createSecondOpinionTools, secondOpinionTurn } from './agents/second-opinion'
@@ -179,6 +180,8 @@ export interface ChatServerConfig extends AgentHost {
    * consultation-task.ts `newFilesOfCall`); never for an unattended step. Must not throw or block.
    */
   fileCreated?: (companyId: string, conversationId: string, companyPath: string) => void
+  /** Was this consultation saved before this app run began? Its AI may have worked then, unseen here. */
+  beganEarlier?: (companyId: string, conversationId: string) => boolean
   /** This PC's consultations about a record (their titles, newest first), but `exceptConversationId`: in a dropped record's summary. */
   consultationsAbout?: (companyId: string, recordId: string, exceptConversationId?: string) => string[]
   /**
@@ -212,15 +215,19 @@ export interface ChatServerConfig extends AgentHost {
   ownToolsOf?: (conversationId: string) => OwnTools
   /**
    * 「ブラウザ操作」's request (browser-request/tools.ts; agent-browser.md "The card, the IPC and the request
-   * tool"): undefined while the switch is off (this PC not registered and enabled) — then the tool does not exist. `onPlan` puts the
+   * tool"): undefined where the company set no site and this PC is not usable — then the tool does not exist; with sites it is offered and a call that
+   * cannot run yet stops with `pc`'s card (browser-request/pc-first.ts). `onPlan` puts the
    * plan's card into the reply (a reference; the card reads the server).
    */
-  createBrowserRequest?: (input: { companyId: string; conversationId: string | null; signal: AbortSignal; onPlan: (planId: string) => void }) => BrowserRequestTools | undefined
+  createBrowserRequest?: (input: { companyId: string; conversationId: string | null; signal: AbortSignal; onPlan: (planId: string) => void; pc: BrowserPcTurn }) => BrowserRequestTools | undefined
   /**
    * 「ブラウザ操作」's read-only inspection (browser-request/inspect-tool.ts; agent-browser.md "The inspection in the chat"):
-   * undefined while the switch is off. `onCard` puts the inspection's card into the reply (a reference; main holds the card).
+   * offered as the request tool above. `onCard` puts the inspection's card into the reply (a reference; main holds the card).
    */
-  createBrowserInspect?: (input: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null; onAppCard?: AppCardSink; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> }) => BrowserInspectTools | undefined
+  /** `files`: what the member put into this message; `began`: when this app run first saw the consultation, at its first message (null: it began before). */
+  createBrowserInspect?: (input: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null; onAppCard?: AppCardSink; files?: readonly string[]; began?: number | null; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult>; pc: BrowserPcTurn }) => BrowserInspectTools | undefined
+  /** The one browser tool of an agent without the operator, where the company set sites (browser-request/pc-first.ts). */
+  createBrowserStandIn?: (input: { companyId: string; conversationId: string | null; agent: AuthMode; pc: BrowserPcTurn }) => BrowserStandInTool | undefined
   prepareRecovery?: (company: string, id: string, messages: UIMessage[]) => { context: string; usedMemo: boolean }
   onRecovery?: (company: string, id: string, recovery: HandoffRecovery) => void
   persistAgentSession?: (company: string, id: string, session: AgentSession) => void
@@ -283,6 +290,8 @@ export interface ChatServerConfig extends AgentHost {
    * is asked live before each tool call. Unknown → nothing is stopped.
    */
   prepareAgentStop?: (companyId: string) => Promise<{ refused?: string; toolStopped: ToolStopCheck }>
+  /** Whether the site is one the company set and ACB's browser opens here for this member, as this app knows it now (shared/company-site-tools.ts). */
+  isCompanySite?: (companyId: string, host: string) => boolean
   /** False while an administrator has stopped the AI: titles are not generated (the renderer keeps its own). */
   oneShotAiAllowed?: () => boolean
   /**
@@ -475,6 +484,8 @@ export async function startChatServer(config: ChatServerConfig) {
 
   // Current native session for each ACB conversation (provider-tagged).
   const agentSessionMap = new Map<string, AgentSession>()
+  /** When each consultation began, for those whose first message this app run saw. */
+  const beganAt = new Map<string, number>()
   // Running turns: steering (extra instructions), next-prompt suggestions, abort handles.
   const chatTurns = createChatTurns(undefined, { cancelInteractions: config.cancelInteractions, responseEnded: config.turnEnded })
   // 「もう一方の AI に聞く」: calls per conversation, for the app's lifetime.
@@ -545,6 +556,10 @@ export async function startChatServer(config: ChatServerConfig) {
     const redeemed = ownWordsMarks !== undefined && config.redeemOwnWords
       ? config.redeemOwnWords(ownWordsMarks, { companyId: companyId ?? '', conversationId: appSessionId ?? '', text: ownText }) : null
     const ownWords = requestedStep === undefined && !requestedPluginStep && ownText.trim() !== '' ? redeemed : null
+    if (appSessionId && Array.isArray(messages) && !messages.some(m => m.role === 'assistant') && !beganAt.has(appSessionId)
+      // One of an earlier app run, opened again with its first message sent anew: when it began is not known here.
+      && !(companyId && config.beganEarlier?.(companyId, appSessionId))) beganAt.set(appSessionId, Date.now())
+    const began = (appSessionId && beganAt.get(appSessionId)) || null
     // A line the app inserted (shared/own-words.ts `appLineOf`) never starts the AI's turn.
     const lastMessage = Array.isArray(messages) ? messages.at(-1) : undefined
     if (lastMessage && appLineOf(lastMessage)) return c.json({ error: 'アプリが入れた行では AI は動きません。', code: 'APP_LINE_NO_TURN' }, 400)
@@ -713,9 +728,11 @@ export async function startChatServer(config: ChatServerConfig) {
     const browserRequestAbort = new AbortController()
     const stopBrowserRequest = () => browserRequestAbort.abort()
     if (c.req.raw.signal.aborted) stopBrowserRequest(); else c.req.raw.signal.addEventListener('abort', stopBrowserRequest, { once: true })
+    // Where a call that cannot run yet puts its one card (browser-request/pc-first.ts): the same id for the whole turn.
+    const browserPc: BrowserPcTurn = { cardId: crypto.randomUUID(), onAppCard: part => injector.push(part) }
     const browserRequest = !aiTurnStep && connection.ownsConversation && can.browserOperator && companyId
       ? config.createBrowserRequest?.({
-        companyId, conversationId: appSessionId || null, signal: browserRequestAbort.signal,
+        companyId, conversationId: appSessionId || null, signal: browserRequestAbort.signal, pc: browserPc,
         onPlan: planId => {
           const ref: BrowserPlanCardRef = { id: planId, companyId, conversationId: appSessionId || null, planId, at: new Date().toISOString() }
           injector.push(appCardPart(BROWSER_PLAN_CARD, ref))
@@ -728,7 +745,7 @@ export async function startChatServer(config: ChatServerConfig) {
     // Its inspection (inspect-tool.ts): the same gates and the same signal — it reads only while this turn runs.
     const browserInspect = !aiTurnStep && connection.ownsConversation && can.browserOperator && companyId
       ? config.createBrowserInspect?.({
-        companyId, conversationId: appSessionId || null, signal: browserRequestAbort.signal, companyRoot: companyRootPath || null,
+        companyId, conversationId: appSessionId || null, signal: browserRequestAbort.signal, companyRoot: companyRootPath || null, pc: browserPc,
         onCard: planId => {
           const ref: BrowserInspectionRef = { id: planId, companyId, conversationId: appSessionId || null, planId, at: new Date().toISOString() }
           injector.push(appCardPart(BROWSER_INSPECTION_CARD, ref))
@@ -736,10 +753,15 @@ export async function startChatServer(config: ChatServerConfig) {
         // The app's other cards a browser tool draws (「手順ができました」: features/browser/show/company-skill.ts).
         onAppCard: part => injector.push(part),
         // A write's value naming a private folder: this turn's own words, or the person's press on the choice card.
-        ownWords,
+        ownWords, files: ownWords ? referenceFiles ?? [] : [], began,
         ...(browserValueAsk ? { askPerson: (questions: ChoiceQuestion[], signal: AbortSignal) => browserValueAsk(questions, undefined, signal) } : {}),
       })
       : undefined
+    const browserStandIn = !aiTurnStep && connection.ownsConversation && !can.browserOperator && companyId
+      ? config.createBrowserStandIn?.({ companyId, conversationId: appSessionId || null, agent: authMode, pc: browserPc })
+      : undefined
+    // The company's sites are kept to ACB's browser only in a turn that has it: a refusal always leaves a way on.
+    const companySite = companyId && config.isCompanySite && (browserInspect || browserStandIn) ? (host: string) => config.isCompanySite!(companyId, host) : undefined
     // 「確認をお願いする」 (review/tools.ts): the AI hands its work to the member and
     // stops; the accepted request becomes a part of the reply (the card, stored with it).
     const review = !aiTurnStep && connection.ownsConversation && workingDirectory
@@ -802,7 +824,7 @@ export async function startChatServer(config: ChatServerConfig) {
     // all, and the AI is told which (trial 12/23, hole 18). An unattended step is held tighter already. A lookup that
     // failed counts as a step's (fails closed, as for the job proposal tools below).
     const stepConsultation = !aiTurnStep && (!!requestedPluginStep || !('area' in stepLookup) || stepLookup.area !== null)
-    if (stepConsultation) turnPrompt += pluginStepSiteInstruction(!!browserInspect?.work)
+    if (stepConsultation) turnPrompt += pluginStepSiteInstruction(!!browserInspect?.work || !!browserStandIn)
     if (writeGuard && stepArea) {
       writeGuard = typeof stepArea === 'string' ? { ...writeGuard, writeArea: { folder: stepArea } }
         // A scheduled job's run: its grant's write area and, for its file reads, its read places (jobs.md).
@@ -1017,7 +1039,7 @@ export async function startChatServer(config: ChatServerConfig) {
     // settings off) and the API key keep everything in the system message as before.
     const standingSlot = connection.ownsConversation && !aiTurnStep
     const turnSystem = standingSlot ? turnPrompt.trim() : `${finalSystemPrompt || ''}${turnPrompt}`
-    const modelRequest = { ...(standingSlot && finalSystemPrompt ? { standingInstructions: finalSystemPrompt } : {}), workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references, companyFiles: companyFiles?.tools, review, appCommands, records: turnRecords, webResearch: webResearch?.tools, browserRequest, browserInspect, secondOpinion, writeGuard, privateReads, askUser, onEvent, steering: turn?.steering, onPromptSuggestion: turn?.onPromptSuggestion, toolEventContext, sandbox, turnEnv, toolStop: turnStop?.toolStopped, ...(skillFolders?.length ? { skillFolders } : {}), ...(stepConsultation ? { appMcpOnly: true } : {}), ...(shelf?.rootMarker ? { projectRootMarker: shelf.rootMarker } : {}), ...(aiTurnStep ? { unattended: { builtinTools: aiTurnStep.builtinTools, ...(stepArea && typeof stepArea === 'object' && stepArea.readOutside ? { readDirs: [stepArea.readOutside] } : {}) } } : {}) }
+    const modelRequest = { ...(standingSlot && finalSystemPrompt ? { standingInstructions: finalSystemPrompt } : {}), workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references, companyFiles: companyFiles?.tools, review, appCommands, records: turnRecords, webResearch: webResearch?.tools, browserRequest, browserInspect, browserStandIn, secondOpinion, writeGuard, privateReads, askUser, onEvent, steering: turn?.steering, onPromptSuggestion: turn?.onPromptSuggestion, toolEventContext, sandbox, turnEnv, toolStop: turnStop?.toolStopped, companySite, ...(skillFolders?.length ? { skillFolders } : {}), ...(stepConsultation ? { appMcpOnly: true } : {}), ...(shelf?.rootMarker ? { projectRootMarker: shelf.rootMarker } : {}), ...(aiTurnStep ? { unattended: { builtinTools: aiTurnStep.builtinTools, ...(stepArea && typeof stepArea === 'object' && stepArea.readOutside ? { readDirs: [stepArea.readOutside] } : {}) } } : {}) }
     let usedMemo = false
     const recoveryEvent = (status: HandoffRecovery['status']) => {
       if (companyId && appSessionId) config.onRecovery?.(companyId, appSessionId, { status, usedMemo, at: new Date().toISOString() })
@@ -1141,8 +1163,9 @@ export async function startChatServer(config: ChatServerConfig) {
     // A stop that arrived while this turn was being prepared stops it now (every turn of the company is stopped).
     if (turnStop?.toolStopped('other') === 'all') chatTurns.abort(info => info.companyId === companyId, 'stopped-by-admin')
     // A job's run lost while this turn was being prepared (stage 4b-2, jobs.md "Fail closed": a renew refused, the watch's
-    // window, a refused call): main's stop found no turn to stop then, so the run's ceiling is asked again now it is tracked.
-    if ((requestedStep === JOB_PC_STEP || requestedStep === OUTSIDE_WORK_RUN_STEP) && (!appSessionId || !config.pluginStepTools?.(appSessionId, requestedStep))) {
+    // window, a refused call; a correction the member stopped): main's stop found no turn to stop then, so the ceiling of
+    // a run main holds is asked again now it is tracked.
+    if (requestedStep !== undefined && !isAiTurnStep(requestedStep) && (!appSessionId || !config.pluginStepTools?.(appSessionId, requestedStep))) {
       chatTurns.abort(info => info.appSessionId === appSessionId, 'job-ended')
     }
     // The provider's safety system refused the turn: plain words instead of its English, and a conversation that can start

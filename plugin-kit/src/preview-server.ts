@@ -8,13 +8,14 @@ import { createHash } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { buildSync } from 'esbuild'
-import { bridgeHello, pluginFrameCsp, type BridgeFrameContext } from './contract'
+import { pluginFrameCsp } from './contract'
 import { packageFunctions } from './compute-engine'
 import { createFakeBridge } from './fake-bridge'
 import { createRunPlayer, type RunScript } from './run-player'
 import { createConsultChannel, type ConsultChannel } from './demo-consult'
 import type { Loaded } from './load'
 import { clockScript } from './sample-clock'
+import { slotsOf, type Slot } from './slots'
 
 const TYPES: Record<string, string> = {
   html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8',
@@ -22,22 +23,7 @@ const TYPES: Record<string, string> = {
   woff: 'font/woff', woff2: 'font/woff2',
 }
 
-/** One place a screen is shown, as the app would show it. */
-export interface Slot { id: string; label: string; entry: string; hello: ReturnType<typeof bridgeHello> }
-
-export function slotsOf(loaded: Loaded): Slot[] {
-  const { manifest } = loaded.world
-  const ui = manifest.ui
-  if (!ui) return []
-  const out: Slot[] = []
-  const add = (label: string, entry: string, context: BridgeFrameContext) => out.push({ id: `s${out.length}`, label, entry, hello: bridgeHello(context) })
-  if (ui.tab) add(`タブ「${ui.tab.label}」`, ui.tab.entry, { slot: 'tab' })
-  for (const s of ui.recordSections) {
-    for (const r of loaded.data.records.filter(x => x.type === s.type)) add(`「${s.label}」— ${r.title}`, s.entry, { slot: 'record_section', recordId: r.id })
-  }
-  for (const f of ui.fileActions) add(`ファイルの「${f.label}」`, f.entry, { slot: 'file_action', path: '見本/提案書.pdf', isFolder: false })
-  return out
-}
+export { slotsOf, type Slot }
 
 /**
  * The narrowest the screen's frame gets in the preview: about the app's tab area on a laptop. A narrower frame
@@ -131,7 +117,8 @@ export interface PreviewServer {
   world: Loaded['world']
 }
 
-export async function startPreviewServer(loaded: Loaded, opts: { port?: number; runs?: RunScript[] } = {}): Promise<PreviewServer> {
+/** `stillAt`: the screens' clock stands at that day's morning (pictures). */
+export async function startPreviewServer(loaded: Loaded, opts: { port?: number; runs?: RunScript[]; stillAt?: string } = {}): Promise<PreviewServer> {
   const { manifest } = loaded.world
   const world = loaded.world
   // The demo script's AI runs, played to the screen as in the demo (no sheet here: a run that waits to send stays waiting).
@@ -151,9 +138,9 @@ export async function startPreviewServer(loaded: Loaded, opts: { port?: number; 
   const slots = slotsOf(loaded)
   const files = new Map(loaded.check.pkg.files.filter(f => f.path.startsWith('ui/')).map(f => [f.path, f.bytes]))
   /** The sample's 「きょう」, before a screen's own scripts: a file under its folder, the only place its policy lets a script be. */
-  const { today } = loaded.data
+  const today = opts.stillAt ?? loaded.data.today
   const CLOCK = 'ui/__acb-kit-today.js'
-  if (today) files.set(CLOCK, Buffer.from(clockScript(today)))
+  if (today) files.set(CLOCK, Buffer.from(clockScript(today, opts.stillAt !== undefined)))
   const withClock = (html: string) => {
     const tag = `<script src="${prefix}${CLOCK.slice('ui/'.length)}"></script>`
     // First in the page, after its doctype (before it, the browser would lay the screen out by its old rules).

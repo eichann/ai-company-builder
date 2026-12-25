@@ -159,6 +159,10 @@ const NEWS_WORDS: Partial<Record<NotificationKind, { tone: InboxTone; word: stri
   browser_pc_ready: { tone: 'neutral', word: 'PC を使えるようにしました' },
   // A browser run stopped at a site's sign-in: gone on from its card in the consultation, which this row cannot open.
   browser_login_waiting: { tone: 'neutral', word: 'ログインを待っています' },
+  // A reminder the member entrusted ended, or one of its rounds did not go out: the line says why.
+  entrusted_reminder: { tone: 'neutral', word: '催促のお知らせ' },
+  // A business record that did not move on in its type's time (`waits`): the line says what it waits for.
+  state_waiting: { tone: 'neutral', word: '待っています' },
 }
 const NEWS_DEFAULT = { tone: 'neutral' as const, word: 'お知らせ' }
 
@@ -267,7 +271,7 @@ function noticeAction(n: NotificationItem): InboxAction {
   if (n.recordId === '') {
     if (n.kind === 'job_accept_needed') return { kind: 'openJobAccept' }
     if (n.kind === 'ok_waiver') return { kind: 'openOkWaivers' }
-    if (n.kind === 'browser_pc_ready' || n.kind === 'browser_login_waiting') return { kind: 'none' }
+    if (n.kind === 'browser_pc_ready' || n.kind === 'browser_login_waiting' || n.kind === 'entrusted_reminder') return { kind: 'none' }
     const job = jobNoticeTarget(n.kind)
     if (job === 'jobs') return { kind: 'openJobs' }
     if (job === 'none') return { kind: 'none' }

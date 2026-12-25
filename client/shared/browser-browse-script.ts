@@ -34,7 +34,7 @@ export const BROWSER_BROWSE_WORLD = 1207
 export const BROWSER_ONE_TIME_CODE_WORDS = /認証コード|確認コード|検証コード|ワンタイム|one[-_ ]?time[-_ ]?(?:code|pass)|(?<![a-z])otp(?![a-z])|verification[-_ ]?code|(?<![a-z0-9])(?:2fa|mfa|totp)(?![a-z0-9])/i
 
 export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
-  const MAX_TEXT = ${L.pageText + 1}, MAX_EL = ${L.elements}, MAX_NAME = ${L.name}, MAX_OPTIONS = ${L.options}
+  const MAX_TEXT = ${L.pageText}, MAX_EL = ${L.elements}, MAX_NAME = ${L.name}, MAX_OPTIONS = ${L.options}
   const MAX_CLICKABLE = ${L.clickables}, MAX_SCAN = ${L.clickableScan}, MAX_POOL = ${L.elementPool}, SCAN_TAIL = ${L.scanTail}
   const vw = window.innerWidth, vh = window.innerHeight
   const refs = []
@@ -184,10 +184,10 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   // (what the write carries it under). It is never pressed or typed into (no file chooser of this computer ever opens): a
   // write run puts the person's file into it (browseFileFieldScript and the window's \`attach\`).
   const fileInput = el => el.tagName.toLowerCase() === 'input' && (el.getAttribute('type') || '').toLowerCase() === 'file'
+  const isOff = el => el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true'
   const takeControl = el => {
     if (listed.has(el) || controls.length >= MAX_POOL) return
-    if (el.disabled) return
-    if (fileInput(el) ? !el.getAttribute('name') : !visible(el)) return
+    if (fileInput(el) ? !el.getAttribute('name') || el.disabled : !visible(el)) return
     // Never a hidden input.
     if (el.tagName.toLowerCase() === 'input' && (el.getAttribute('type') || '').toLowerCase() === 'hidden') return
     listed.add(el)
@@ -280,6 +280,8 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   }
   const pool = controls.map(el => ({ el, item: null, tier: tierOf(el) })).concat(items.map(it => ({ el: it.el, item: it, tier: tierOf(it.el) })))
   pool.sort((a, b) => a.tier - b.tier || before(a.el, b.el))
+  // What cannot be used now comes last, so it never takes the place of something that can.
+  pool.sort((a, b) => Number(isOff(a.el)) - Number(isOff(b.el)))
   const chosen = []
   let clickables = 0
   for (const c of pool) {
@@ -299,6 +301,9 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     }
     return box
   }
+  // What has the focus (inside open shadow roots too): where a key goes.
+  const focusedOf = () => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a === document.body || a === document.documentElement ? null : a }
+  const focusNow = focusedOf()
   const elements = []
   for (const c of chosen) {
     const el = c.el
@@ -318,6 +323,8 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
       if (role === 'checkbox' || role === 'radio') { const on = stateOf(el); if (on !== undefined) item.checked = on }
       if (role === 'option') { const on = stateOf(el); if (on !== undefined) item.selected = on }
     }
+    if (isOff(el)) item.disabled = true
+    if (el === focusNow) item.focused = true
     const box = shownBox(c)
     if (box) item.box = box
     elements.push(item)
@@ -363,6 +370,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const twins = new Map()
   for (let i = 0; i < chosen.length; i++) {
     seen.set(chosen[i].el, { role: elements[i].role, name: elements[i].name, ctx: ctxKey(chosen[i].el) })
+    if (elements[i].disabled) continue
     const k = elements[i].role + '\u0000' + elements[i].name
     twins.set(k, (twins.get(k) || 0) + 1)
   }
@@ -456,6 +464,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     for (let p = top; p && !target; p = p.parentElement) if (listed.has(p) || itemSet.has(p)) target = p
     if (!target) target = top.closest(sel) || top
     if (fileField(target)) return no('file')
+    if (target.matches(':disabled')) return no('disabled')
     if (seen.has(target)) {
       // A listed element: still what the snapshot showed (its role, its name, its row's words) — 保存 that became 削除 is
       // refused —, and when the page moved, it held this point in the snapshot too.
@@ -482,6 +491,22 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     if (role === 'password') return no('password')
     if (role !== 'textbox' || a.disabled || a.readOnly) return no('not-editable')
     typing = a
+    return { ok: true, role, logLabel: logLabelOf(a, role) }
+  }
+  // A key goes to what the snapshot showed as having the focus, still what it was — never to what the page moved the focus to
+  // since (a button that sends), nor where it would open something of this computer's or cannot be seen into.
+  const aimKey = key => {
+    const a = focusedOf()
+    if (a !== focusNow) return no('moved')
+    if (key === 'Enter') arm()
+    if (!a) return { ok: true, role: 'other', logLabel: '' }
+    if (a.matches(FRAME)) return no('frame')
+    if (fileField(a)) return no('file')
+    const role = roleOf(a)
+    if (role === 'password') return no('password')
+    if (role === 'select') return no('use-select')
+    if (a.matches('input[type=color i]')) return no('not-editable')
+    if (seen.has(a) ? !sameAsSeen(a) : changedNear(a)) return no('moved')
     return { ok: true, role, logLabel: logLabelOf(a, role) }
   }
   // ── A press by ref (browsePointScript): the element is still what the snapshot showed, and at the point pressed the
@@ -521,6 +546,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     const el = refs[ref]
     if (!el || !sameAsSeen(el)) return no('moved')
     if (fileField(el)) return no('file')
+    if (el.matches(':disabled')) return no('disabled')
     for (const [x, y] of pointsOf(el)) if (takesPress(el, x, y)) { arm(); return { ok: true, x, y } }
     return no('covered')
   }
@@ -572,8 +598,114 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     el.dispatchEvent(new Event('change', { bubbles: true }))
     return true
   }
-  window.__acbAim = { at: aimAt, focus: aimFocus, same: ref => !!refs[ref] && sameAsSeen(refs[ref]), press: pressRef, clicked, typing: typingRef, typedValue, stateNow, dateKind, putDate }
+  // ── The page's words in order, white space left out, one width and case (what a reader takes as the same words): where
+  // words are (a scroll to them), and which part of a cut text the screen is at.
+  const letter = c => { const n = c.normalize('NFKC').toLowerCase(); return n.length === c.length ? n : c }
+  const letters = s => Array.from(s.replace(/\\s+/g, ''), letter).join('')
+  const wordsNow = () => {
+    const shownParents = new Map()
+    const shownParent = p => {
+      if (!shownParents.has(p)) shownParents.set(p, !p.closest('script, style, noscript, template, textarea, select, title') && visible(p))
+      return shownParents.get(p)
+    }
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    const parts = [], nodes = [], starts = []
+    let length = 0
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const t = letters(n.nodeValue)
+      if (!t || !n.parentElement || !shownParent(n.parentElement)) continue
+      nodes.push(n); starts.push(length); parts.push(t); length += t.length
+    }
+    return { text: parts.join(''), nodes, starts }
+  }
+  // Where in a text its Nth letter is (white space not counted), and how many letters come before a place in it.
+  const offsetOf = (s, letters) => { let i = 0; for (; i < s.length; i++) if (!/\\s/.test(s[i]) && letters-- <= 0) break; return i }
+  // The last of the nodes that starts at or before a place.
+  const nodeAt = (w, at) => { let lo = 0, hi = w.nodes.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (w.starts[mid] <= at) lo = mid; else hi = mid - 1 } return lo }
+  // ── Scrolling: what scrolls at an element, a point or the middle of the screen — the nearest that can still go that way,
+  // then the page itself, then the largest on the screen.
+  const pageBox = document.scrollingElement || document.documentElement
+  const room = (el, down) => (down ? el.scrollHeight - el.clientHeight - el.scrollTop : el.scrollTop)
+  const scrolls = el => el === pageBox || (el.scrollHeight > el.clientHeight + 4 && /auto|scroll|overlay/.test(getComputedStyle(el).overflowY))
+  const goes = (el, down) => scrolls(el) && room(el, down) > 2
+  const fromHere = (el, down) => { for (let p = el; p; p = parentOf(p)) if (p !== document.body && goes(p, down)) return p; return null }
+  let lastScroll = null
+  const scrollBy = (to, ref, x, y) => {
+    const down = to === 'down'
+    let box
+    if (ref !== null) {
+      const el = refs[ref]
+      if (!el || !el.isConnected) return no('moved')
+      box = fromHere(el, down)
+    } else if (x !== null) box = fromHere(deepAt(x, y), down)
+    else {
+      box = fromHere(deepAt(window.innerWidth / 2, window.innerHeight / 2), down) || (goes(pageBox, down) ? pageBox : null)
+      if (!box) {
+        let most = 0
+        for (const el of bounded(document.body.getElementsByTagName('*'))) {
+          const b = goes(el, down) && visible(el) && boxOf(el)
+          if (b && b[2] * b[3] > most) { most = b[2] * b[3]; box = el }
+        }
+      }
+    }
+    lastScroll = box ? { box, down } : { box: null }
+    if (box) box.scrollBy({ top: (down ? 0.85 : -0.85) * box.clientHeight, behavior: 'instant' })
+    return { ok: true }
+  }
+  // To the next place of the words after the one last gone to (the first again after the last one).
+  const scrollToWords = said => {
+    const want = letters(said)
+    const w = wordsNow()
+    const places = []
+    for (let i = w.text.indexOf(want); want && i >= 0 && places.length < 1000; i = w.text.indexOf(want, i + want.length)) places.push(i)
+    if (places.length === 0) return no('no-such-text')
+    const was = window.__acbFound
+    let k = was && was.want === want ? places.findIndex(i => i > was.at) : 0
+    if (k < 0) k = 0
+    window.__acbFound = { want, at: places[k] }
+    // To the very words: their element may be far taller than the screen (a whole text in one).
+    const i = nodeAt(w, places[k]), node = w.nodes[i]
+    node.parentElement.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' })
+    const range = document.createRange()
+    range.setStart(node, Math.min(offsetOf(node.nodeValue, places[k] - w.starts[i]), node.nodeValue.length - 1))
+    range.setEnd(node, range.startOffset + 1)
+    for (let p = node.parentElement; p; p = p === pageBox ? null : parentOf(p) || pageBox) {
+      if (p === document.body || !scrolls(p)) continue
+      const top = p === pageBox ? 0 : p.getBoundingClientRect().top
+      p.scrollBy({ top: range.getBoundingClientRect().top - top - p.clientHeight / 2, behavior: 'instant' })
+    }
+    lastScroll = { words: true, at: k + 1, of: places.length }
+    return { ok: true }
+  }
+  const scrolled = () => {
+    if (!lastScroll) return null
+    if (lastScroll.words) return { result: 'moved', at: lastScroll.at, of: lastScroll.of }
+    return { result: !lastScroll.box ? 'already-at-end' : room(lastScroll.box, lastScroll.down) > 2 ? 'moved' : 'moved-to-end' }
+  }
+  const hasWords = said => { const want = letters(said); return want !== '' && letters(document.body ? document.body.innerText || '' : '').includes(want) }
+  window.__acbAim = { scrollBy, scrollToWords, scrolled, hasWords, at: aimAt, key: aimKey, focus: aimFocus, same: ref => !!refs[ref] && sameAsSeen(refs[ref]), press: pressRef, clicked, typing: typingRef, typedValue, stateNow, dateKind, putDate }
   const text = document.body ? String(document.body.innerText || '') : ''
+  // A text too long to give whole: the part around the middle of the screen (what a scroll moves), a third of it before.
+  const cutFrom = (() => {
+    if (text.length <= MAX_TEXT) return 0
+    const w = wordsNow()
+    const order = new Map(w.nodes.map((n, i) => [n, i]))
+    for (const [fx, fy] of [[0.5, 0.5], [0.5, 0.35], [0.5, 0.65], [0.7, 0.5], [0.3, 0.5]]) {
+      const caret = document.caretRangeFromPoint ? document.caretRangeFromPoint(vw * fx, vh * fy) : null
+      const i = caret ? order.get(caret.startContainer) : undefined
+      if (i === undefined) continue
+      // The page's text also holds what the words leave out (a select's options, a text area's): the same words, the same
+      // time they come, are the place in it.
+      const here = w.starts[i] + letters(caret.startContainer.nodeValue.slice(0, caret.startOffset)).length
+      const words = w.text.slice(here, here + 40), whole = letters(text)
+      let nth = 0, place = -1
+      for (let k = w.text.indexOf(words); k >= 0 && k < here; k = w.text.indexOf(words, k + 1)) nth++
+      for (let k = whole.indexOf(words); words && k >= 0; k = whole.indexOf(words, k + 1)) { place = k; if (nth-- === 0) break }
+      const at = offsetOf(text, place < 0 ? here : place)
+      return Math.max(0, Math.min(at - Math.floor(MAX_TEXT / 3), text.length - MAX_TEXT))
+    }
+    return 0
+  })()
   // A sign-in page: any password field at all — uncapped, hidden or not, in an open shadow root or a same-origin frame (the
   // operator is stopped before the screen is taken: browserPageAsksSignIn). Bounded walk; a frame that cannot be read is skipped.
   // A one-time-code field (a sign-in's second step): marked as one, or a short numeric field named or labelled as a code.
@@ -614,7 +746,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     }
     return false
   })()
-  return JSON.stringify({ address: location.href, title: document.title, text: text.slice(0, MAX_TEXT), truncated: text.length >= MAX_TEXT, elements, omitted: pool.length - chosen.length, viewport: [vw, vh], signIn })
+  return JSON.stringify({ address: location.href, title: document.title, text: text.slice(cutFrom, cutFrom + MAX_TEXT), truncated: text.length > MAX_TEXT, textBefore: cutFrom, textAfter: Math.max(0, text.length - cutFrom - MAX_TEXT), elements, omitted: pool.length - chosen.length, viewport: [vw, vh], signIn })
 })()`
 
 /**
@@ -622,10 +754,11 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
  * element), run in the isolated world against the last snapshot (`window.__acbAim`, made by `BROWSER_SNAPSHOT_SCRIPT`);
  * answers `{ ok, role, logLabel }` or `{ ok: false, why }` as JSON. Null for an action that is neither.
  */
-export function browseAimScript(action: { do: string; x?: number; y?: number; ref?: number }): string | null {
+export function browseAimScript(action: { do: string; x?: number; y?: number; ref?: number; key?: string }): string | null {
   let call: string
   if (action.do === 'click' && action.ref === undefined && Number.isFinite(action.x) && Number.isFinite(action.y)) call = `a.at(${JSON.stringify(action.x)}, ${JSON.stringify(action.y)})`
   else if (action.do === 'type' && action.ref === undefined) call = 'a.focus()'
+  else if (action.do === 'key') call = `a.key(${JSON.stringify(action.key)})`
   else return null
   return `(() => {
   const a = window.__acbAim
@@ -663,6 +796,7 @@ export function browseFocusScript(ref: number): string {
   return `(() => {
   const el = ${element(ref)}
   ${stillSeen(ref)}
+  if (el.matches(':disabled')) return 'disabled'
   if (!a.typing(${JSON.stringify(ref)})) return 'moved'
   el.scrollIntoView({ block: 'center', inline: 'center' })
   el.focus()
@@ -682,6 +816,7 @@ export function browseSelectScript(ref: number, option: string): string {
   const el = ${element(ref)}
   ${stillSeen(ref)}
   if (el.tagName.toLowerCase() !== 'select') return null
+  if (el.matches(':disabled')) return 'disabled'
   const want = ${JSON.stringify(option)}
   const found = Array.from(el.options).filter(o => String(o.text).replace(/\\s+/g, ' ').trim() === want)
   if (found.length === 0) return 'no-such-option'
@@ -749,9 +884,104 @@ export function browseStateScript(ref: number): string {
 })()`
 }
 
+/**
+ * One screenful down or up, or to the next place of some words, in the isolated world (`BROWSER_SNAPSHOT_SCRIPT`'s
+ * `scrollBy` / `scrollToWords`): `{ ok }` or `{ ok: false, why }` as JSON, after two frames (what a scroll starts has begun).
+ */
+export function browseScrollScript(action: { to: 'down' | 'up'; ref?: number; x?: number; y?: number } | { text: string }): string {
+  const arg = (v: unknown) => JSON.stringify(v ?? null)
+  const call = 'text' in action ? `a.scrollToWords(${arg(action.text)})` : `a.scrollBy(${arg(action.to)}, ${arg(action.ref)}, ${arg(action.x)}, ${arg(action.y)})`
+  return `(async () => {
+  const a = window.__acbAim
+  if (!a) return null
+  const done = ${call}
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  return JSON.stringify(done)
+})()`
+}
+
+/** How far the last scroll went, asked once the page settled (more may have loaded): `readBrowserScrolled` reads it. */
+export const BROWSE_SCROLLED_SCRIPT = `(() => {
+  const a = window.__acbAim
+  return a ? JSON.stringify(a.scrolled()) : null
+})()`
+
+/** Whether these words are on the page now (white space, width and case aside). */
+export const browseHasWordsScript = (text: string): string => `(() => {
+  const a = window.__acbAim
+  return !!a && a.hasWords(${JSON.stringify(text)})
+})()`
+
 /** The value of the field just typed into (`{ value }` as JSON); null when it is gone (or a password field: never read). */
 export const BROWSE_TYPED_VALUE_SCRIPT = `(() => {
   const a = window.__acbAim
   const v = a ? a.typedValue() : null
   return v ? JSON.stringify(v) : null
+})()`
+
+/** The text of the box a page's print becomes (`BROWSER_NO_PRINT_SCRIPT`): the shell's sign, never shown. */
+export const BROWSER_PRINT_SIGN = 'acb:print'
+/**
+ * In the page's own world, before its scripts: printing asks the shell with a box of its own (`BROWSER_PRINT_SIGN`), never
+ * the computer's print panel, which comes over the person's work and takes their keyboard. A window the page opens is made
+ * so at once (its own gate comes a moment later). The page sees a print that was called off.
+ */
+export const BROWSER_NO_PRINT_SCRIPT = `(() => {
+  const quiet = w => {
+    const box = w.alert.bind(w), exec = w.Document.prototype.execCommand, open = w.open
+    const print = () => {
+      w.dispatchEvent(new w.Event('beforeprint'))
+      box(${JSON.stringify(BROWSER_PRINT_SIGN)})
+      w.dispatchEvent(new w.Event('afterprint'))
+    }
+    w.print = print
+    w.Document.prototype.execCommand = function (command, ...rest) {
+      if (String(command).toLowerCase() !== 'print') return exec.call(this, command, ...rest)
+      print()
+      return true
+    }
+    w.open = function (...args) {
+      const made = open.apply(this === undefined ? w : this, args)
+      try { if (made && made !== w) quiet(made) } catch (e) { /* another site's */ }
+      return made
+    }
+  }
+  quiet(window)
+})()`
+
+/**
+ * What the page calls each named field of its forms, for the person's card alone (never the operator or a log): JSON of
+ * `[name, heading, secret]`, no value read. A field's own aria-label or label, else the cell or term it stands beside (a form
+ * laid out as a table), else its placeholder or title; a tick box or radio by its group's heading, never by a choice's words.
+ */
+export const BROWSER_FIELD_HEADINGS_SCRIPT = `(() => {
+  const clean = s => String(s == null ? '' : s).replace(/\\s+/g, ' ').trim()
+  const words = el => {
+    if (!el) return ''
+    const c = el.cloneNode(true)
+    c.querySelectorAll('input, select, textarea, button, option, datalist, script, style').forEach(n => n.remove())
+    return clean(c.textContent)
+  }
+  const named = el => clean(el.getAttribute('aria-label')) || clean((el.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean).map(id => words(document.getElementById(id))).join(' '))
+  const beside = el => {
+    const dd = el.closest('dd')
+    if (dd) { let t = dd.previousElementSibling; while (t && t.tagName === 'DD') t = t.previousElementSibling; return t && t.tagName === 'DT' ? words(t) : '' }
+    const cell = el.closest('td')
+    let t = cell ? cell.previousElementSibling : null
+    while (t && t.tagName !== 'TH') t = t.previousElementSibling
+    return words(t)
+  }
+  const out = []
+  for (const el of Array.from(document.querySelectorAll('input, select, textarea')).slice(0, 500)) {
+    const type = (el.getAttribute('type') || '').toLowerCase()
+    const name = el.getAttribute('name') || el.id
+    if (!name || ['hidden', 'submit', 'button', 'reset', 'image'].includes(type)) continue
+    const choice = type === 'radio' || type === 'checkbox'
+    const group = choice ? el.closest('[role=radiogroup], [role=group], fieldset') : null
+    const heading = choice
+      ? (group && (named(group) || words(group.querySelector('legend')))) || beside(el)
+      : named(el) || (el.labels && words(el.labels[0])) || beside(el) || clean(el.getAttribute('placeholder')) || clean(el.getAttribute('title'))
+    if (heading || type === 'password') out.push([name, heading || '', type === 'password'])
+  }
+  return JSON.stringify(out)
 })()`

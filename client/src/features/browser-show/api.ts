@@ -10,8 +10,8 @@ export function makeCompanySkill(companyId: string, draftId: string, version: st
   return port.makeCompanySkill(companyId, draftId, version, conversationId)
 }
 
-export function companySkillState(companyId: string, draftId: string, conversationId: string | null, port: CompanySkillPort = window.electronAPI) {
-  return port.companySkillState(companyId, draftId, conversationId)
+export function companySkillState(companyId: string, draftId: string, version: string, conversationId: string | null, port: CompanySkillPort = window.electronAPI) {
+  return port.companySkillState(companyId, draftId, version, conversationId)
 }
 
 /** 「やって見せてください」's access: the member's recording in this company, from this consultation's window. */
@@ -23,4 +23,9 @@ export function showExample(companyId: string, conversationId: string | null, ca
 
 export function openBrowserSite(companyId: string, host: string, site: ElectronPort<'openBrowserSite'> = window.electronAPI) {
   return site.openBrowserSite(companyId, host)
+}
+
+/** Main says when a recording changed by itself (its window closed, the connection was lost). */
+export function onRecordingChanged(listener: (change: { companyId: string }) => void, port: ElectronPort<'onBrowserChanged'> = window.electronAPI) {
+  return port.onBrowserChanged(listener)
 }

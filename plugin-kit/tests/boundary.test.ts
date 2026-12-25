@@ -50,6 +50,10 @@ const CORE_ALLOWED = [
   'client/shared/ai-turn-steps/plugin.ts',
   // The demo's consultation shows only what the app passes to a screen (the marks): one rule, read here.
   'client/shared/screen-events.ts',
+  // A demo is tried under the rules of the app's HTML viewer, which it is opened in: the viewer's own, never a copy.
+  'client/shared/doc-frame.ts',
+  // An AI that only answers has no tool: the app's own list of what is switched off in Codex, never a copy that falls behind.
+  'client/electron/agents/codex-overrides.ts',
   // A made document's paragraphs and version (`documents.read`): the practice company answers in the app's own split.
   'client/shared/document-paragraphs.ts',
 ]

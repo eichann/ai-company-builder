@@ -578,6 +578,34 @@ test('a プロジェクト of the member alone: 「あなただけ」 offers 全
   expectNoPageErrors(shared)
 })
 
+// A plugin's record that began by itself and was not pressed for stays its person's alone: shown from its own card, to a
+// department only, in words that do not promise everyone there sees it.
+test('a plugin’s record of the member alone: shown to a department from its card', async ({ page }) => {
+  const state = await openPreview(page, 'record-card', { record: 'looked' })
+  await page.getByRole('button', { name: 'あなただけ（部署に出す）' }).click()
+  const form = page.getByRole('dialog', { name: '部署に出す' })
+  await expect(form.getByLabel('出す先').locator('option')).toHaveText(['選んでください', '営業部', '経理部'])
+  await form.getByLabel('出す先').selectOption({ label: '営業部' })
+  await expect(form).toContainText('「営業部」に出します。そこで、この種類の記録を見られる人に見えるようになります。')
+  await form.getByRole('button', { name: 'この部署に出す' }).click()
+  await expect(page.locator('#opened')).toHaveText('share sample_look-0000k1 営業部@3')
+  await expect(page.getByTestId('record-card').getByRole('status')).toHaveText(/に出しました/)
+  await expect(page.getByText('AI が一緒に作った物は')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^あなただけ（/ })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('…with something the AI made still theirs alone: it says that one is shown from its own card', async ({ page }) => {
+  const state = await openPreview(page, 'record-card', { record: 'looked', made: '1' })
+  await page.getByRole('button', { name: 'あなただけ（部署に出す）' }).click()
+  const form = page.getByRole('dialog', { name: '部署に出す' })
+  await form.getByLabel('出す先').selectOption({ label: '営業部' })
+  await form.getByRole('button', { name: 'この部署に出す' }).click()
+  await expect(page.getByTestId('record-card').getByRole('status')).toContainText('「営業部」に出しました。AI が一緒に作った物は、それぞれのカードから出せます')
+  await expect(page.locator('#opened')).toHaveText('share sample_look-0000k1 営業部@3')
+  expectNoPageErrors(state)
+})
+
 // Usability memo 70: the badge was not seen as something to press, so the same chooser is also a plain ［部署・全社に出す］
 // beside the title — linked ones still off until chosen; gone once shown, and never on a record others already see.
 test('a プロジェクト of the member alone: ［部署・全社に出す］ beside the title opens the same chooser', async ({ page }) => {
@@ -613,4 +641,33 @@ test('a プロジェクト of the member alone: ［部署・全社に出す］ b
   await page.keyboard.press('Shift+Tab')
   await expect(page.getByRole('dialog', { name: '部署・全社に出す' })).toHaveCount(0)
   expectNoPageErrors(narrow)
+})
+
+test('［状況を見る］: the place is shown and nothing is kept before the press; pressed, it is kept and the card says it', async ({ page }) => {
+  const state = await openPreview(page, 'record-card', { sites: 'confirm' })
+  const site = page.getByRole('region', { name: 'サイトの状況' })
+  await expect(site).toContainText('まだ見ていません')
+  await site.getByRole('button', { name: '状況を見る' }).click()
+  const asked = page.getByRole('dialog', { name: 'AI が見た場所は、合っていますか？' })
+  await expect(asked).toContainText('番号「R-2041」の「申請の状態」として「承認済み」と読みました')
+  await expect(asked).toContainText('いまの番：2次承認 森下 葵')
+  await expect(asked.getByRole('img')).toHaveCount(2)
+  await asked.getByRole('button', { name: '違います' }).click()
+  await expect(site.getByRole('status')).toContainText('記録には残していません')
+  await expect(page.locator('body')).not.toContainText('keep held-1')
+  await site.getByRole('button', { name: '状況を見る' }).click()
+  await asked.getByRole('button', { name: '合っています' }).click()
+  await expect(site).toContainText('に見た時は「承認済み」')
+  expectNoPageErrors(state)
+})
+
+test('［状況を見る］ that cannot say it: what was seen before stays, and a login that ran out has its button', async ({ page }) => {
+  await openPreview(page, 'record-card', { sites: 'unsure' })
+  const site = page.getByRole('region', { name: 'サイトの状況' })
+  await site.getByRole('button', { name: '状況を見る' }).click()
+  await expect(site.getByRole('status')).toContainText('いまは確かめられませんでした')
+  await openPreview(page, 'record-card', { sites: 'login' })
+  await site.getByRole('button', { name: '状況を見る' }).click()
+  await site.getByRole('button', { name: '開いてログインする' }).click()
+  await expect(page.locator('body')).toContainText('open request.example')
 })

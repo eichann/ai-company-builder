@@ -81,6 +81,14 @@ export function stepRunMayWrite(step: Pick<PluginStep, 'for' | 'tools' | 'action
   }
 }
 
+/**
+ * May the AI of this step ask the plugin's 業務の関数 `name`: only one the step names in `computes`, with the `records`
+ * tool (a function reads records). One rule for the server, which decides, and the app and the kit, which offer the tools.
+ */
+export function stepMayCompute(step: Pick<PluginStep, 'tools' | 'computes'>, name: string): boolean {
+  return step.tools.includes('records') && (step.computes ?? []).includes(name)
+}
+
 /** Why a deliverable folder's name cannot be used (Japanese), or null. One folder name: no `/`, never hidden. */
 export function deliverableFolderProblem(name: unknown): string | null {
   if (typeof name !== 'string' || name.length === 0) return '置き場所のフォルダ名を入れてください'

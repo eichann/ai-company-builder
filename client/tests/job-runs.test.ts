@@ -730,7 +730,7 @@ test('the time limit\'s clock difference never counts the answer\'s travel as th
   await claims.settle(COMPANY, OCC)
 })
 
-test('a job\'s run lost while its turn was being prepared never runs: the turn, once tracked, is stopped as job-ended', async () => {
+for (const step of ['job-procedure', 'sample-sales__prepare']) test(`a run lost while its turn was being prepared never runs (${step}): the turn, once tracked, is stopped as job-ended`, async () => {
   // Review of 4b-2 (M1): the run was lost (a renew refused, the watch's window) during the awaits between the ceiling and
   // the turn's registration — main's stop found no turn then. The chat server asks the ceiling again once it tracks it.
   const { startChatServer } = await import('../electron/chat-server')
@@ -748,7 +748,7 @@ test('a job\'s run lost while its turn was being prepared never runs: the turn, 
     const res = await fetch(`http://127.0.0.1:${server.port}/api/chat`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${server.authToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: [{ id: 'm', role: 'user', parts: [{ type: 'text', text: 'hi' }] }], companyId: 'co', companyRootPath: os.tmpdir(), appSessionId: 'conv-job-00020', aiTurnStep: 'job-procedure' }),
+      body: JSON.stringify({ messages: [{ id: 'm', role: 'user', parts: [{ type: 'text', text: 'hi' }] }], companyId: 'co', companyRootPath: os.tmpdir(), appSessionId: 'conv-job-00020', aiTurnStep: step }),
     })
     const text = await res.text()
     assert.ok(asked >= 2, `the ceiling is asked again after tracking (${asked})`)

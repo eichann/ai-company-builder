@@ -12,7 +12,7 @@ import { World, type Member, type SyncOutcome } from '../sync-harness/world'
 import { settleAndCheck } from '../sync-harness/invariants'
 import { privateBackupsDir } from '../../electron/sync/private-folders'
 import { INDEX_LOCK_STALE_MS, REPOSITORY_BUSY_MESSAGE, REPOSITORY_RECORD_MESSAGE, RECOVERY_FAILED_MESSAGE, RECOVERY_UNREADABLE_MESSAGE, lockFailureMessage, nestedRepoInTheWayMessage, recoveryBackupFailedMessage } from '../../electron/sync/interrupted'
-import { readLsofAnswer } from '../../electron/sync/live-git'
+import { gitRunningIn, type Answer } from '../../electron/sync/live-git'
 import { spawn } from 'node:child_process'
 import { makeTempDir } from '../../../shared/testing/temp-dirs'
 
@@ -85,6 +85,18 @@ function leaveLock(m: Member, name: string, ageMs: number, dir = m.dir) {
 }
 
 const OLD = INDEX_LOCK_STALE_MS + 60_000
+
+/** One git runs, somewhere. */
+const PS: Answer = { code: 0, stdout: '    7 S    /usr/sbin/distnoted\n   42 S+   /usr/local/bin/git\n' }
+/** The ways ps and lsof fail to say where it works. lsof ends with 1 on any error of its own, as when it finds nothing. */
+const UNSURE: Record<string, Record<'ps' | 'lsof', Answer>> = {
+  'lsof cut off': { ps: PS, lsof: { code: null, stdout: '' } },
+  'lsof failed': { ps: PS, lsof: { code: 1, stdout: '' } },
+  'lsof failed otherwise': { ps: PS, lsof: { code: 2, stdout: '' } },
+  'no place told': { ps: PS, lsof: { code: 0, stdout: 'p42\nfcwd\nncwd info error: Operation not permitted\n' } },
+  'ps cut off': { ps: { code: null, stdout: '' }, lsof: { code: 0, stdout: '' } },
+  'ps failed': { ps: { code: 1, stdout: '' }, lsof: { code: 0, stdout: '' } },
+}
 
 describe('a sync that never finished', { concurrency: CONCURRENCY }, () => {
   scenario('files edited while a rebase was stopped are in .backups after the next sync, and the member is told', async t => {
@@ -811,15 +823,50 @@ describe('a leftover index.lock', { concurrency: CONCURRENCY }, () => {
     await settleAndCheck(world)
   })
 
-  scenario('lsof that fails is no answer: the lock stays; a computer without lsof is not stopped for good', () => {
-    const root = '/c/会社'
-    assert.equal(readLsofAnswer(null, 'p1\nn/c/会社/部署\n', root), 'yes')
-    assert.equal(readLsofAnswer(Object.assign(new Error('x'), { code: 1 }), '', root), 'no')
-    assert.equal(readLsofAnswer(null, 'p1\nn/c/会社2\n', root), 'no')
-    assert.equal(readLsofAnswer(Object.assign(new Error('timeout'), { killed: true, code: null }), '', root), 'unknown')
-    assert.equal(readLsofAnswer(Object.assign(new Error('x'), { code: 2 }), '', root), 'unknown')
-    assert.equal(readLsofAnswer(Object.assign(new Error('x'), { code: 'ENOENT' }), '', root), 'no')
-    return Promise.resolve()
+  scenario('a stopped rebase and an old lock stay when the computer could not tell what runs: cut off, failed, no place told', async t => {
+    const { a, b } = create(t)
+    await stoppedRebase(a, b)
+    a.write('x.md', '止まっている間に直した内容\n')
+    a.mayLeaveOperation = true
+    const lock = path.join(a.dir, '.git', 'index.lock')
+    for (const [what, answers] of Object.entries(UNSURE)) {
+      a.askComputer = async command => answers[command]
+      for (const locked of [false, true]) {
+        if (locked) leaveIndexLock(a, OLD)
+        const out = await a.sync()
+        assert.equal(out.result.error, REPOSITORY_BUSY_MESSAGE, what)
+        assert.ok(stopped(a), what)
+        assert.equal(fs.existsSync(lock), locked, what)
+      }
+      fs.rmSync(lock)
+    }
+    assert.deepEqual(a.backups(), [])
+    assert.equal(a.readText('x.md'), '止まっている間に直した内容\n')
+  })
+
+  scenario('no git runs here only when each one was told to work elsewhere; a computer without the commands is not stopped for good', async () => {
+    const root = fs.realpathSync(makeTempDir('acb-live-git-'))
+    const lsof = (stdout: string, code: Answer['code'] = 0) => gitRunningIn(root, async command => (command === 'ps' ? PS : { code, stdout }))
+    assert.equal(await lsof(`p42\nfcwd\nn${root}/部署\n`), 'yes')
+    assert.equal(await lsof(`p42\nfcwd\nn${root}2\n`), 'no')
+    // Seen here before it was cut off.
+    assert.equal(await lsof(`p42\nfcwd\nn${root}\n`, null), 'yes')
+    for (const [what, answers] of Object.entries(UNSURE)) assert.equal(await gitRunningIn(root, async command => answers[command]), 'unknown', what)
+    assert.equal(await lsof('', 'ENOENT'), 'no')
+    assert.equal(await gitRunningIn(root, async () => ({ code: 'ENOENT', stdout: '' })), 'no')
+    // One that ended meanwhile, or whose end nobody has collected yet, is none.
+    for (const after of ['', '   42 Z    git\n']) {
+      let asked = 0
+      assert.equal(await gitRunningIn(root, async command => (command === 'lsof' ? { code: 1, stdout: '' } : asked++ === 0 ? PS : { code: 0, stdout: after })), 'no')
+    }
+    // … but another that began in the meantime is asked about, too.
+    const next = { code: 0, stdout: '   43 S    git\n' }
+    let listed = 0
+    assert.equal(await gitRunningIn(root, async (command, args) => {
+      if (command === 'ps') return listed++ === 0 ? PS : next
+      return args.includes('43') ? { code: 0, stdout: `p43\nfcwd\nn${root}\n` } : { code: 1, stdout: '' }
+    }), 'yes')
+    fs.rmSync(root, { recursive: true })
   })
 
   scenario('a leftover lock on the remote branch is cleared as well', async t => {
@@ -832,14 +879,23 @@ describe('a leftover index.lock', { concurrency: CONCURRENCY }, () => {
     await settleAndCheck(world)
   })
 
-  scenario('a git inside a nested repository works on that repository: it does not hold this one back', () => {
-    const root = makeTempDir('acb-live-git-')
+  scenario('a git is seen in a folder registered in other capitals than on disk', async t => {
+    const dir = makeTempDir('acb-live-git-')
+    const root = path.join(fs.realpathSync.native(dir), 'Company')
+    fs.mkdirSync(root)
+    const other = path.join(dir, 'company')
+    if (!fs.existsSync(other)) return t.skip('this disk tells capitals apart')
+    assert.equal(await gitRunningIn(other, async command => (command === 'ps' ? PS : { code: 0, stdout: `p42\nfcwd\nn${root}\n` })), 'yes')
+  })
+
+  scenario('a git inside a nested repository works on that repository: it does not hold this one back', async () => {
+    const root = fs.realpathSync(makeTempDir('acb-live-git-'))
     fs.mkdirSync(path.join(root, 'clone', '.git'), { recursive: true })
     fs.mkdirSync(path.join(root, 'clone', 'in'))
-    assert.equal(readLsofAnswer(null, `n${root}/clone/in\n`, root), 'no')
-    assert.equal(readLsofAnswer(null, `n${root}/plain\n`, root), 'yes')
+    const at = (cwd: string) => gitRunningIn(root, async command => (command === 'ps' ? PS : { code: 0, stdout: `p42\nfcwd\nn${cwd}\n` }))
+    assert.equal(await at(`${root}/clone/in`), 'no')
+    assert.equal(await at(`${root}/plain`), 'yes')
     fs.rmSync(root, { recursive: true })
-    return Promise.resolve()
   })
 
   scenario('a download-choice change does not read as busy to the private folders it applies', async t => {

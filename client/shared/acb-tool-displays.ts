@@ -79,6 +79,11 @@ export function pluginOperationDisplay(system: string, opLabel: string, kind: 'r
   return { label: done, running: `${system}で${progressive(opLabel)}`, many: `${done}（{n} 件）` }
 }
 
+/** A business plugin's 業務の関数 (`sample-flow__calc-discount_approval`): whose, and its label. */
+export function pluginComputeDisplay(system: string, label: string): ToolDisplay {
+  return { label: `${system}の「${label}」を計算しました`, running: `${system}の「${label}」を計算しています`, many: `${system}の「${label}」を {n} 件計算しました` }
+}
+
 /** 「宛先 2 人」: the count only, never an address or the subject. */
 function mailDetail(input: Record<string, unknown>): string | undefined {
   const n = countOf(input.toRefs)
@@ -159,6 +164,7 @@ export const ACB_TOOL_DISPLAYS: Readonly<Record<string, ToolDisplay>> = {
   [records('mail_draft_show')]: say('メールの下書きを出しました', 'メールの下書きを出しています', 'メールの下書きを {n} 件出しました'),
   [records('mail_draft_create')]: say('メールの下書きを作りました', 'メールの下書きを作っています', 'メールの下書きを {n} 件作りました', mailDetail),
   [records('mail_draft_update')]: say('メールの下書きを直しました', 'メールの下書きを直しています', 'メールの下書きを {n} 回直しました', mailDetail),
+  [records('colleague_message_draft')]: say('社内の人に送る文の下書きを作りました', '社内の人に送る文の下書きを作っています', '社内の人に送る文の下書きを {n} 件作りました'),
   [records('approvals_list')]: say('承認のお願いを見ました', '承認のお願いを見ています', '承認のお願いを {n} 回見ました'),
   [records('approvals_show')]: say('承認のお願いを出しました', '承認のお願いを出しています', '承認のお願いを {n} 件出しました'),
   [records('job_proposal_places')]: say('自動の仕事に使えるフォルダを調べました', '自動の仕事に使えるフォルダを調べています', '自動の仕事に使えるフォルダを {n} 回調べました'),
@@ -178,6 +184,7 @@ export const ACB_TOOL_DISPLAYS: Readonly<Record<string, ToolDisplay>> = {
   [records('inbox_judge')]: say('来た連絡の判断を残しました', '来た連絡の判断を残しています', '来た連絡の判断を {n} 件残しました', input => JUDGEMENT_WORDS[String(input.outcome)]),
   // Counts only: the notes may quote the member's reply.
   // A scheduled job's run hands back its one やること's title (job-report-tool.ts).
+  [records('correction_report')]: say('直しを終えました', '直しを終えています', '直しを {n} 回終えました'),
   [records('job_report')]: say('自動の仕事の結果を渡しました', '自動の仕事の結果を渡しています', '自動の仕事の結果を {n} 回渡しました'),
   [records('job_step')]: say('会議のまとめを残しました', '会議のまとめを残しています', '会議のまとめを {n} 件残しました'),
   // A set watch's run folder (set-watch-tools.ts): no detail (the folder's name holds a customer's).
@@ -201,6 +208,9 @@ export const ACB_TOOL_DISPLAYS: Readonly<Record<string, ToolDisplay>> = {
   // Its inspection: reads only; the card shows what was read.
   mcp__acb_browser__browser_inspect: say('サイトを点検しました', 'サイトを読んで点検しています', 'サイトを {n} 回点検しました'),
   mcp__acb_browser__browser_write: say('書き込みのカードを出しました', '書き込みのカードを作っています', '書き込みのカードを {n} 回出しました'),
+  // Its generic reading and work: the site is the detail; what it was asked shows only while it runs (siteAtWork).
+  mcp__acb_browser__browser_browse: say('サイトを見ました', 'サイトを見ています', 'サイトを {n} 回見ました', input => shortText(input.site)),
+  mcp__acb_browser__browser_work: say('サイトで作業しました', 'サイトを操作しています', 'サイトで {n} 回作業しました', input => shortText(input.site)),
   // The member's own Skill draft from their own recordings (agent-browser.md "A Skill's draft from a recording").
   mcp__acb_browser__browser_skill_draft: say('Skill の下書きを読み書きしました', 'Skill の下書きを読み書きしています', 'Skill の下書きを {n} 回読み書きしました'),
   mcp__acb_ask__ask_user: say('質問しました', '質問しています', '{n} 回質問しました'),

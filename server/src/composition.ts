@@ -58,6 +58,7 @@ import { statfsDiskSpace } from './adapters/disk-space'
 import { createPushLimits } from './services/push-limits'
 import type { BrokerCipherState } from './ports/key-broker'
 import type { UpstreamClient } from './ports/upstream'
+import type { NotificationRow } from './ports/notifications'
 import { createAccessPolicy, type Member } from './services/access'
 import { createCompanyService } from './services/companies'
 import { parseCompanyCreationPolicy, type CompanyCreationPolicy } from './services/company-creation-policy'
@@ -93,7 +94,7 @@ import type { BrowserOpenedListSource } from './ports/browser-lines'
 import { createTaskSettingsService } from './services/task-settings'
 import { createFeatureService } from './services/features'
 import { noticeTurnedOff } from '../shared/core/features'
-import { replyTarget } from '../shared/core/task-settings'
+import { replyTarget, workSwitchPoliciesOf } from '../shared/core/task-settings'
 import { FULL_ACCESS_ROLES, resolveAccess } from '../shared/core/permissions'
 import { createWorkSwitches } from './services/work-switches'
 import { createRecordSwitches } from './services/record-switches'
@@ -191,6 +192,7 @@ import { replyAsIncoming, wireConnectorsLane, wireCoreConnectors } from './compo
 import { wireInboxLane } from './composition/inbox'
 import { wirePluginsLane } from './composition/plugins'
 import { wireGoogle } from './composition/google'
+import { wireEntrustedReminders } from './composition/entrusted-reminders'
 import { wireMeetings } from './composition/meetings'
 import { wireOutboundMail } from './composition/outbound-mail'
 import { parsePluginRunStep } from './services/plugins'
@@ -483,6 +485,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared, browserPolicy: member => agentBrowser.policyFor(member), aiStops: member => agentStops.policyFor(member),
     devices: browserDevices.gate, siteGrants: browserSiteGrants,
     frameRunOn: (companyId, host) => browserFrames.holderOn(companyId, host),
+    sends: browserFrames, readsSkill: (member, skill) => browserSkills.readsSkill(member, skill),
     // A run waiting for its member's sign-in: they are told, outside ACB too (the way out is built below, called only then).
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
     outside: (companyId, rows) => connectorsLane.noticesOutside(companyId, rows),
@@ -689,6 +692,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // 「OK を省く」's digest and stop (services/ok-waivers.ts); bound late: built below.
     okWaiverNoticeOf: (member, dedupeKey) => okWaivers.noticeText(member, dedupeKey),
     browserPcReadyNoticeOf: (member, dedupeKey) => browserDevices.readyNoticeText(member, dedupeKey),
+    reminderNoticeOf: (member, dedupeKey) => entrustedReminders.noticeText(member, dedupeKey),
     browserLoginWaitNoticeOf: (member, dedupeKey) => browserRuns.loginWaits.noticeText(member, dedupeKey),
     // The admin-only browser notices: a Skill's approval (`browser_skill:`), else a refused 「外部の読み込み先」, a PC or a
     // site's shape.
@@ -741,13 +745,25 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // After a ledger entry: a copy into a company spreadsheet as the entry's actor (services/sheet-copies.ts `follow`),
   // reached once that service is built below (called only after construction).
   let followSheets: ((companyId: string, entry: RecordChange['entry']) => void) | null = null
-  const recordWritten = (companyId: string, change: RecordChange) => followSheets?.(companyId, change.entry)
+  // What a sent mail finishes may have waited for this entry (mail/outbound-mail.ts `recordWritten`; built below too).
+  let followSentMails: ((companyId: string, change: RecordChange) => void) | null = null
+  const recordWritten = (companyId: string, change: RecordChange) => {
+    followSheets?.(companyId, change.entry)
+    followSentMails?.(companyId, change)
+  }
   // Acceptance (引き受け, records.md "Acceptance"): the company's setting decides when a request waits.
   const taskAcceptance = createTaskAcceptance({ ...shared, settingsOf: companyId => taskSettings.settingsOf(companyId) })
   // Which app builds members run (built here: the record engine's 全社 gate asks it; records.md "全社 is a choice").
   const clientActivity = createClientActivityService({ ...repos, ...shared })
+  // 業務の関数's confirmed answers: kept by the door's writes, named by a record's 経緯.
+  const computeConfirmations = sqliteComputeConfirmations(conn)
   const recordEngine = createRecordEngine({
     ...shared,
+    // The function's name only to who uses its plugin: a reader of the record may be somebody else.
+    computedFields: (member, recordId) => computeConfirmations.fieldsOf(member.companyId, recordId).flatMap(r => {
+      const label = (pluginUse.uses(member, r.pluginId) ? pluginShelf.find(member.companyId, r.pluginId, r.pluginVersion)?.pkg.manifest.compute?.[r.name]?.label : null) ?? '計算'
+      return Object.keys(r.fields).map(field => ({ version: r.targetVersion, field, label }))
+    }),
     concerned,
     files: gitRecordFileWriter(),
     // The OK of 「見てもらう」 against the versions handed over (record-engine/reviewed-files.ts): git for company files, the
@@ -1050,6 +1066,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   // Outbound mail (milestone 4 G8, outbound-mail.md; composition/outbound-mail.ts).
   const { outboundMail } = wireOutboundMail({
+    corrections: approvals.corrections,
+    openBefore: (member, messageId) => preparedPress.openBefore(member, messageId),
     shared, companies: repos.companies, memberships: repos.memberships, memberOf: access.memberOf,
     sourceSlots, serviceRecords, fixedPayloads, minutes, pluginImport, taskSettings,
     roleProviders: coreConnectors.roleProviders,
@@ -1081,6 +1099,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       return sendsOneMail(Object.prototype.hasOwnProperty.call(steps, bound.step) ? steps[bound.step].sends : undefined)
     },
     reviewDoneAwaited: (companyId, userId) => jobs.awaitsReviewDone(companyId, userId),
+    sentOfRun: (member, runId) => pluginsLane.pluginSteps.pressed(member, { runId }),
   })
 
   const records = createRecordService({
@@ -1162,13 +1181,20 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // under composition/ (.claude/rules/server.md "Lane markers"); each lane edits
   // only its own call, and the marker lines keep the three calls apart for git.
   // lane A ▼
+  // 任せた催促's notice outside ACB: the same words, after ACB's name.
+  const reminderOutsideText = (companyId: string, row: NotificationRow) => {
+    const text = row.kind === 'entrusted_reminder' ? entrustedReminders.noticeText({ companyId, userId: row.userId }, row.dedupeKey) : null
+    return text === null ? null : `ACB：${text}`
+  }
   const connectorsLane = wireConnectorsLane({
-    concerned, recordlessNoticeText: (companyId, row) => browserRuns.loginWaits.outsideText(companyId, row),
+    concerned, recordlessNoticeText: (companyId, row) => browserRuns.loginWaits.outsideText(companyId, row) ?? reminderOutsideText(companyId, row),
     conn, core: coreConnectors, ...shared, brokerVault, upstream, practiceList, memberOAuth,
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     operatorStopped: connectorId => pluginShelf.isStopped(connectorId, ''),
     shelf: pluginShelf,
     readsIncoming: readIncoming.on,
+    // Whoever answers a member is not reminded on their behalf any more; of a message from anybody else nothing is done or kept.
+    wroteInChat: (companyId, conversation, from) => entrustedReminders.heard(companyId, conversation, from),
     takesIncoming: (companyId, userId) => readIncoming.on(companyId, userId) && recordRuns(companyId, userId, 'messages'),
     // The inbox (lane B) is built below: called only after construction.
     internalDomains: companyId => inboxLane.inbox.internalDomains(companyId),
@@ -1193,6 +1219,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // built below; called only after construction) moves the 返事のお願い as for any reply of ours.
   // A reply that settled a meeting time its AI chose from her free time carries it (inbox.md "A meeting time the AI chose
   // for a reply"): the inbox decides whether it counts.
+  followSentMails = outboundMail.recordWritten
   outboundMail.onReplySent(reply => { inboxLane.inbox.receiveOwnReply(reply.companyId, reply.userId, replyAsIncoming(reply), reply.schedule) })
   // A new mail sent with 「返事を待つ」 (outbound-mail.md "Waiting for their answer"): the inbox waits for their answer.
   outboundMail.onAwaitingReply(a => { inboxLane.inbox.awaitOwnMessage({ ...a, channel: 'email' }) })
@@ -1249,6 +1276,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       memberNow: (companyId, userId) => access.memberOf(companyId, userId),
       // Lane C's step gate (built below; called only after construction): the C4 gate of a plugin step's run.
       runRoleRefusal: (member, runId, role, conversationId) => pluginsLane.pluginRunGate.connectorRoleRefusal(member, runId, role, conversationId),
+      computeRefusal: (member, actor, pluginId, name) => pluginsLane.pluginRunGate.computeRefusal(member, actor, pluginId, name),
+      nobodyThere: (member, actor) => pluginsLane.pluginRunGate.nobodyThere(member, actor),
       // メールを読む for the member's AI (services/operations/mail-tools.ts): a record's counterparts as outbound mail reads them.
       mail: {
         reader: coreConnectors.roleProviders.mailReader,
@@ -1280,7 +1309,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       approvalsOn: (m, pluginId, operations, recordId) => approvals.onRecord(m, pluginId, operations, recordId),
       // 業務の関数: the sandbox its function files run in, and where confirmed answers are kept.
       compute: quickJsSandbox,
-      confirmations: sqliteComputeConfirmations(conn),
+      confirmations: computeConfirmations,
       now: () => shared.clock.now(),
       // A plugin's person steps as runs its screen starts (lane C's steps, built below; called only after construction).
       steps: {
@@ -1301,6 +1330,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // lane C ▼
   const pluginsLane = wirePluginsLane({
     conn, companyData: shared.companyData, clock: shared.clock, pluginShelf, agentPolicy, recordEngine, approvals, pluginOperations, runSubjects, actsFor,
+    usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
     hasCompanyFolder: companyFolders.has,
@@ -1308,8 +1338,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,
     stepJobWrites: { saveStepJob: (...a) => jobs.saveStepJob(...a), retireStepJob: (...a) => jobs.retireStepJob(...a) },
     membersOf: companyId => repos.memberships.listByCompany(companyId).flatMap(m => access.memberOf(companyId, m.user_id) ?? []),
+    foldersOf: (companyId, pluginId) => { const p = plugins.businessPlugin(companyId, pluginId); return p.ok ? p.value.folders : [] },
   })
   // lanes ▲
+  approvals.useSteps({ callOf: (member, actor) => pluginsLane.pluginSteps.callOf(member, actor), pressed: (member, by) => pluginsLane.pluginSteps.pressed(member, by) })
+  plugins.useComputeGate((member, actor, pluginId) => pluginsLane.pluginRunGate.mayCompute(member, actor, pluginId))
   // 「見込みの金額はまとめて承認」: the company's setting per money field (plugins area) read by the batch cards (approvals area).
   // A business plugin's step started by `when:` (schema 7): its one job, its responsible person chosen by an owner / admin.
   const stepJobs = pluginsLane.pluginSteps.stepJobs
@@ -1320,9 +1353,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // 「確かめて1回押す」: what an AI run prepared (its own keyed operations), sent by its person's one press — through the
   // one approve and the one mail send, the mail only after the person's own requests were taken.
   const preparedPress = createPreparedPress({
-    companyData: shared.companyData, runs: aiRuns, approvals, mail: outboundMail, newClaim: () => shared.ids.newToken().slice(0, 32),
+    companyData: shared.companyData, corrections: approvals.corrections, runs: aiRuns,
+    approvals, mail: outboundMail, newClaim: () => shared.ids.newToken().slice(0, 32),
     // The 案 offered beside a set are added by the type's own action, as the presser (every rule of adding one by hand).
     records: { whoMay: (m, id, actions) => recordEngine.whoMay(m, id, actions), act: (m, actor, id, action, b) => recordEngine.act(m, actor, id, action, b) },
+    stepToCorrect: (m, recordId, runStep) => pluginsLane.pluginSteps.stepToCorrect(m, recordId, runStep),
     // The step's `sends:` as the plugin is installed now (its version and fingerprint are part of the set's hash).
     plugin: async (companyId, pluginId) => {
       const a = await plugins.active(companyId, pluginId).catch(() => null)
@@ -1410,11 +1445,30 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     log: safeLog,
   })
 
+  // 任せた催促: a member's reminders to colleagues, sent by itself while an outside matter waits (services/mail/entrusted-reminders.ts).
+  const entrustedReminders = wireEntrustedReminders({
+    shared, memberships: repos.memberships,
+    memberOf: access.memberOf,
+    recordOf(member, recordId) {
+      const read = records.detailNow(member, recordId)
+      return read.ok && !read.value.record.reduced ? read.value.record : null
+    },
+    chat: connectorsLane.chatSender,
+    chatHeard: connectorsLane.chatHeard,
+    receivingAllowed: companyId => workSwitchPoliciesOf(settingsWithFeatures(companyId)).readIncoming.allowed,
+    holidaysOf: companyId => taskSettings.settingsOf(companyId).companyHolidays.map(h => h.date),
+    noticesWritten: (companyId, rows) => {
+      push.notify(companyId, rows.map(r => r.userId), { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) })
+      connectorsLane.noticesOutside(companyId, rows)
+    },
+  })
+
   // After a restore (deployment.md "After a restore"): jobs and the AI stopped, owners / admins told. The operator's
   // CLI only (cli/company-archive.ts); no route calls it.
   const restorePause = createRestorePause({
     ...repos, ...shared,
     holdDue: companyId => jobOccurrences.holdDue(companyId, null, 'COMPANY_STOPPED'),
+    stopReminders: companyId => entrustedReminders.stopAfterRestore(companyId),
     stopsChanged: companyId => agentPolicy.announce(companyId),
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
     connectorNamesOf: companyId => plugins.connectorNames(companyId),
@@ -1451,6 +1505,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     access,
     outboundMail,
     restorePause,
+    entrustedReminders,
     pushLimits: pushLimitsService,
     googleClient,
     googleConnector,
@@ -1497,6 +1552,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
         browserFrames.memberLeft(companyId, userId)
         // …and every PC registration of theirs is stopped; invited back, nothing returns.
         browserDevices.memberLeft(companyId, userId, actorId)
+        // …and nothing they entrusted to be sent in their name goes on.
+        entrustedReminders.ownerLeft(companyId, userId)
       },
       onRoleChanged: (companyId, userId, actorId) => jobs.roleChanged(companyId, userId, actorId),
     }),
@@ -1533,6 +1590,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
         if (told.length > 0) push.notify(companyId, told, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) })
         return told.length
       },
+      reminderSweep: companyId => entrustedReminders.sweep(companyId),
       ...shared,
       companyIds: () => repos.companies.allIds(),
       writer: serviceRecords,
@@ -1659,6 +1717,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     absences,
     aiRuns,
     recordEngine,
+    // A 業務の関数's answer on its way into a record the member's AI writes (routes/record-ai-computed.ts): the door's entrance for it.
+    computedInto: inboxLane.operationsDoor.aiRecords,
     // Which company Skill a consultation used (records.md "Which Skill").
     skillUses: createSkillUseService(shared),
     // 気づき, the watch (notifications.md "気づき"): read only toward records; the member's own switch.

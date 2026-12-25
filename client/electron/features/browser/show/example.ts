@@ -14,6 +14,7 @@
 import type { BrowserReadinessView } from '../../../../../shared/types/browser-readiness'
 import type { IpcInvokeEvent, IpcMessageEvent, IpcRegistrar } from '../../../ipc/registrar'
 import { appCardPart, type AppCardSink } from '../../../../shared/app-card'
+import { BROWSER_RECORDING_HELD_FORMAT } from '../../../../../shared/core/browser-recording'
 import type { BrowserRecordingResult, BrowserRecordingView } from '../../../../shared/browser-recorder'
 import {
   SHOW_EXAMPLE_CARD, SHOW_EXAMPLE_WORDS as W, readShowExampleCall, type ShowExampleCardRef, type ShowExampleLine, type ShowExampleTest,
@@ -24,7 +25,7 @@ import type { BrowserRecordings, BrowserRecordingSettled } from '../recording'
 export const SHOW_EXAMPLE_AI_WORDS = Object.freeze({
   notASite: (host: string) => `「${host}」は、このユーザーが使えるブラウザ操作のサイトにありません。サイトの名前を確かめるか、管理者にサイトを足してもらうよう伝えてください。`,
   busy: 'このユーザーは、いま別の見本を見せている途中です。終わってから、もう一度頼んでください。',
-  sent: (draftId: string) => `見本が届き、下書き ${draftId} ができました。show で読み、ユーザーに2〜4問だけ聞いてから SKILL.md を書いて save し、offer してください。`,
+  sent: (draftId: string) => `見本が届き、下書き ${draftId} ができました。show で読み、まだ見せてもらうサイトがあれば次の ask_example を出してください。無ければ、分からないことをまとめて聞き、SKILL.md を書いて save し、offer してください。`,
   sentNoDraft: '見本は届きましたが、下書きはできませんでした（記録が短すぎるなど）。list で確かめ、必要ならもう一度見せてもらってください。',
   /** Dropped after showing: what the member did on the site stands, and only that something was sent is known. */
   dropped: (writes: number) => `ユーザーは見本を捨てました。記録はあなたに渡っていません。${writes > 0
@@ -45,7 +46,7 @@ export interface ShowExampleDeps {
   askAdmins?: (companyId: string, host: string) => Promise<{ ok: boolean; message: string }>
   /** The member's current sites (hosts) in the company. */
   sites: (companyId: string) => string[]
-  recordings: Pick<BrowserRecordings, 'view' | 'startedBy' | 'start' | 'stop' | 'edit' | 'send' | 'discard'>
+  recordings: Pick<BrowserRecordings, 'view' | 'startedBy' | 'start' | 'startHeld' | 'begin' | 'front' | 'stop' | 'edit' | 'send' | 'discard'>
   newId: () => string
   now: () => string
   /** How long the AI's call waits for the member (default 10 minutes, as a login the work waits for). */
@@ -54,6 +55,9 @@ export interface ShowExampleDeps {
 
 /** How the AI's waiting call ends: the recording's own end, or ［やめる］ before one began. */
 type ShowExampleEnd = BrowserRecordingSettled | { kind: 'declined' }
+
+/** The server reads a recording that says which sends were stopped: it says the newest format it takes with its 準備の1枚 (an older server says nothing). */
+const readsHeld = (r: BrowserReadinessView | null): boolean => (r?.recordingFormat ?? 0) >= BROWSER_RECORDING_HELD_FORMAT
 
 export function createShowExample(deps: ShowExampleDeps) {
   const waitMs = deps.waitMs ?? 10 * 60_000
@@ -95,7 +99,7 @@ export function createShowExample(deps: ShowExampleDeps) {
         ? await deps.askAdmins(input.companyId, host).catch(() => null) : null
       const card: ShowExampleCardRef = {
         id: cardId, companyId: input.companyId, conversationId: input.conversationId, host, test: input.test, lines,
-        ...(ask?.ok && ask.message ? { asked: ask.message.slice(0, 300) } : {}), at: deps.now(),
+        ...(ask?.ok && ask.message ? { asked: ask.message.slice(0, 300) } : {}), ...(readsHeld(r) ? { hold: true as const } : {}), at: deps.now(),
       }
       input.onAppCard(appCardPart(SHOW_EXAMPLE_CARD, card))
       const o = await settled
@@ -125,7 +129,13 @@ export function createShowExample(deps: ShowExampleDeps) {
       const view = (): BrowserRecordingView => (elsewhere ? { state: 'none', message: W.elsewhere, notes: [] } : rec.view(companyId))
       switch (c.kind) {
         case 'get': return { ok: true, view: view() }
-        case 'start': return rec.start(companyId, c.host, c.cardId)
+        case 'start': {
+          if (!c.hold) return rec.start(companyId, c.host, c.cardId)
+          // Asked again now: the card may be old, and a window is never opened to send what the card said is stopped.
+          return readsHeld(await deps.readiness(companyId, c.host).catch(() => null)) ? rec.startHeld(companyId, c.host, c.cardId) : { ok: false, message: W.holdNotNow }
+        }
+        case 'begin': return rec.begin(companyId)
+        case 'front': return rec.front(companyId)
         case 'stop': return rec.stop(companyId)
         case 'edit': return rec.edit(companyId, c.change)
         case 'send': {
@@ -156,9 +166,20 @@ export function registerShowExampleIpc<E extends IpcInvokeEvent>(ipc: IpcRegistr
   showExample: Pick<ShowExample, 'press'>
   /** The event comes from the window showing that consultation of that company, or the main window (chat-windows' one rule). */
   showsConsultation: (event: E, companyId: string, conversationId: string | null) => boolean
-}): void {
-  ipc.handle('browserShow:example', async (event, companyId, conversationId, call): Promise<BrowserRecordingResult> =>
-    (id(companyId) && (conversationId === null || id(conversationId)) && deps.showsConsultation(event, companyId, conversationId)
-      ? deps.showExample.press(companyId, call)
-      : { ok: false, message: W.failed }))
+}): { changed(companyId: string): void } {
+  /** The windows showing a card, by company: told when the recording changed by itself (a consultation may have a window of its own). */
+  const showing = new Map<IpcInvokeEvent['sender'], string>()
+  ipc.handle('browserShow:example', async (event, companyId, conversationId, call): Promise<BrowserRecordingResult> => {
+    if (!id(companyId) || !(conversationId === null || id(conversationId)) || !deps.showsConsultation(event, companyId, conversationId)) return { ok: false, message: W.failed }
+    showing.set(event.sender, companyId)
+    return deps.showExample.press(companyId, call)
+  })
+  return {
+    changed(companyId) {
+      for (const [sender, company] of [...showing]) {
+        if (sender.isDestroyed()) showing.delete(sender)
+        else if (company === companyId) sender.send('browser:changed', { companyId })
+      }
+    },
+  }
 }

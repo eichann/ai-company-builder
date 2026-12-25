@@ -68,13 +68,17 @@ test('after a restart or in another window: one plain sentence, no value', async
 test('a write run\'s card: the plan shows the key values read and ［任せる］／［やめる］; after ［任せる］ it moves on by itself to the after-read card with who checked each item', async ({ page }) => {
   const state = await openPreview(page, 'browser-inspection-card', q({ frame: '1' }))
   const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業' })
-  await expect(card).toContainText('下見で読んだ大事な値（ブラウザ操作の係の AI がページから読んだ値です。相談の AI には渡していません。機械で確かめた値ではありません）')
+  await expect(card).toContainText('AI がサイトで読んだ値（機械では確かめていません）')
   await expect(card).toContainText('秋のクーポン（番号 3001）')
   await expect(card.getByRole('button', { name: 'やめる' })).toBeVisible()
   await card.getByRole('button', { name: '任せる' }).click()
   // Nothing else is pressed: the card reads main again until the run settled.
   const after = page.getByRole('group', { name: 'AI がサイトで書いたこと' })
-  await expect(after).toBeVisible({ timeout: 10_000 })
+  // What came out otherwise is in sight with who checked it; the whole reading back is one press away.
+  await expect(card.getByRole('note').filter({ hasText: '「前の回」と違う項目があります。意図した変更か確かめてください。' })).toBeVisible({ timeout: 10_000 })
+  await expect(after).toBeHidden()
+  await card.getByText('くわしく', { exact: true }).click()
+  await expect(after).toBeVisible()
   await expect(after.locator('[data-checked-by="machine"]')).toContainText('機械で確かめた')
   await expect(after.locator('[data-checked-by="ai"]')).toContainText('AI が確かめた')
   await expect(after.locator('[data-checked-by="none"]')).toContainText('確かめていない')
@@ -98,13 +102,15 @@ for (const stop of ['decide', 'work'] as const) {
     const state = await openPreview(page, 'browser-inspection-card', q({ stop }))
     const card = page.getByRole('group', { name: stop === 'work' ? 'ブラウザ操作：AI が書く作業' : 'ブラウザ操作：AI が書く作業の下見', exact: true })
     const ask = card.locator('[data-stop-ask]')
-    await expect(ask).toContainText(`決めてほしいこと：${QUESTION}`)
+    await expect(card.getByText('決めてほしいこと', { exact: true })).toBeVisible()
+    await expect(ask).toContainText(QUESTION)
     // The first thing after the title row: nothing sits between them.
     expect(await card.evaluate(el => el.firstElementChild?.nextElementSibling?.hasAttribute('data-stop-ask') ?? false)).toBe(true)
     // The screen the operator stopped on, beside the question (agent-browser.md "The stopped card shows the screen").
     await expect(ask.getByRole('img', { name: '止まったときの画面（ブラウザ操作の係の AI が見ていたもの）' })).toHaveCount(1)
     // The reason once (the memo's line with the very same words is not repeated either).
     await expect(card.getByText('本人に決めてほしいことがある', { exact: false })).toHaveCount(1)
+    await card.getByText('くわしく', { exact: true }).click()
     await card.getByText('係の AI のメモを見る').click()
     await expect(card.locator('[data-trail-stop]')).toHaveCount(0)
     await expect(card).not.toContainText('サイトから読み取った情報')
@@ -135,11 +141,12 @@ for (const stop of ['decide', 'work'] as const) {
 test('a write run that already sent a write: the question still first, but no answer buttons (a new run would start over); the sent write is listed', async ({ page }) => {
   const state = await openPreview(page, 'browser-inspection-card', q({ stop: 'wrote' }))
   const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業', exact: true })
-  await expect(card.locator('[data-stop-ask]')).toContainText(`決めてほしいこと：${QUESTION}`)
+  await expect(card.getByText('決めてほしいこと', { exact: true })).toBeVisible()
+  await expect(card.locator('[data-stop-ask]')).toContainText(QUESTION)
   await expect(card.locator('[data-stop-ask]')).toContainText('もうサイトに送った書き込みがあります')
   await expect(card.getByRole('button', { name: /そのまま進める|やめる/ })).toHaveCount(0)
   await expect(card).toContainText('済んだこと')
-  await expect(card).toContainText('POST /tags')
+  await expect(card.getByText('POST /tags').first()).toBeVisible()
   expect(await said(page)).toEqual([])
   if (SCREENSHOTS) await card.screenshot({ path: `${SCREENSHOTS}/stopped-wrote.png` })
   expectNoPageErrors(state)
@@ -150,7 +157,7 @@ for (const stop of ['decide', 'work', 'wrote', 'login', 'look', 'resume', 'block
     await openPreview(page, 'browser-inspection-card', q({ stop }))
     await expect(page.locator('[role="status"]').first()).toBeVisible()
     const told = await page.evaluate(() => (window as unknown as { __buttons: string[] }).__buttons)
-    expect(told.length).toBe({ blocked: 0, 'doubt-later': 0, decide: 3, work: 3, doubt: 2 }[stop] ?? 1)
+    expect(told.length).toBe({ decide: 3, work: 3, fix: 2, doubt: 3 }[stop] ?? 1)
     await expect(page.getByRole('group').getByRole('button')).toHaveText(told)
   })
 }
@@ -180,6 +187,9 @@ test('a stop without a question: its fixed words first, only the next step\'s bu
   card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })
   await expect(card.locator('[role="status"]')).toContainText('画面が先に進めませんでした')
   await expect(card.getByRole('button', { name: /そのまま進める|やめる|開いてログインする/ })).toHaveCount(0)
+  // Nothing to answer, but the site it stopped in is one press away.
+  await card.getByRole('button', { name: '見る', exact: true }).click()
+  expect(await calls(page)).toEqual(['openBrowserSite shop.example.test'])
   expectNoPageErrors(state)
 })
 
@@ -238,4 +248,81 @@ test('a login stop of a run that wrote nothing: ［開いてログインする�
   expect(await said(page)).toHaveLength(1)
   expect(await calls(page)).toEqual([`decideBrowserStop ${id} login`, 'openBrowserSite shop.example.test', `decideBrowserStop ${id} returned`])
   expectNoPageErrors(state)
+})
+
+test('the plan before ［任せる］: what the write carries is in sight, its address one press away', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', { frame: '1' })
+  await expect(page.getByText('書く先の決まった項目：status=公開')).toBeVisible()
+  const address = page.getByText('書く先：/coupons に送る')
+  await expect(address).toBeHidden()
+  await page.getByText('くわしく', { exact: true }).click()
+  await expect(address).toBeVisible()
+})
+
+// How a write run ended (`?frame=1&result=…`): what the member must know stands in sight, what they may look up is folded.
+const ended = (page: import('@playwright/test').Page) => page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業', exact: true })
+
+test('sent, with a number from the site: the number stands large, said to be the site\'s; how it was done is one press away', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', q({ frame: '1', result: 'receipt' }))
+  const card = ended(page)
+  await expect(card.getByText('PY-0312')).toBeVisible()
+  await expect(card.getByText('サイトが答えた番号')).toBeVisible()
+  await expect(card.getByText('23,100 円')).toBeVisible()
+  await expect(card.getByRole('note')).toHaveCount(0)
+  await expect(card.getByText('読み書きするアドレス')).toBeHidden()
+  await card.getByText('くわしく', { exact: true }).click()
+  await expect(card.getByText('読み書きするアドレス')).toBeVisible()
+  expectNoPageErrors(state)
+})
+
+test('never quietly done: a value that differs, one nobody read back and a write in doubt each say so before anything is opened', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', result: 'differ' }))
+  await expect(ended(page).getByRole('note')).toContainText('違う項目があります')
+  await expect(ended(page).getByText('231,000円').first()).toBeVisible()
+  await expect(ended(page).getByText('比べた値：23,100円')).toBeVisible()
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', result: 'unread' }))
+  await expect(ended(page).getByRole('note')).toContainText('確かめられませんでした')
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', result: 'unknown' }))
+  await expect(ended(page).getByText('届いたか分かりません', { exact: true })).toBeVisible()
+  await expect(ended(page).getByRole('note')).toContainText('二重になるおそれがあります')
+  // Which write ［済んでいた］ is about.
+  await expect(ended(page).getByText('送る：/payments', { exact: true })).toBeVisible()
+})
+
+test('two more writes in doubt: ［済んでいた］ names the one it answers, and the others stand apart, in sight', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', result: 'unknown', two: '1' }))
+  const list = (heading: string) => ended(page).locator('div', { has: page.getByText(heading, { exact: true }) }).last().getByRole('listitem')
+  await expect(list('確かめる書き込み')).toHaveText(['送る：/payments'])
+  await expect(list('ほかの、届いたか分からない書き込み')).toHaveText(['送る：/receipts', '送る：/payments'])
+  await expect(list('ほかの、届いたか分からない書き込み').first()).toBeVisible()
+})
+
+test('one of two writes in doubt answered: that the other is still not known stands in sight', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', result: 'answered' }))
+  await expect(ended(page).getByRole('note')).toContainText('届いたか分からない書き込みが 1 件あります')
+})
+
+test('an amount read on another site and sent as an amount is written as one after the run too', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', result: 'receipt', carried: 'money' }))
+  await expect(ended(page).locator('[data-carried-values]').getByText('88,000 円', { exact: true })).toBeVisible()
+  await expect(ended(page).locator('[data-carried-values]').getByText('RG-2043', { exact: true })).toBeVisible()
+})
+
+test('a write outside the promise: where it goes and what is written are in sight before ［書いてよい］; ［書かない］ says no', async ({ page }) => {
+  for (const [name, call] of [['書いてよい', 'allowBrowserWrite true'], ['書かない', 'allowBrowserWrite false']] as const) {
+    await openPreview(page, 'browser-inspection-card', q({ frame: '1', ask: '1' }))
+    const card = page.locator('[data-promise-ask]')
+    await expect(card.getByText('この書き込みをしてよいですか？')).toBeVisible()
+    await expect(card.getByRole('note').getByText('状態：公開')).toBeVisible()
+    await expect(card.getByText('shop.example.test', { exact: true })).toBeVisible()
+    await expect(card.getByText('この作業の約束にない書き込みです。')).toBeVisible()
+    await card.getByRole('button', { name }).click()
+    await expect.poll(() => calls(page)).toEqual([call])
+  }
+})
+
+test('a write that ended otherwise and asks to mend the draft has one main button', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', result: 'differ', fix: '1' }))
+  await expect(ended(page).locator('[data-fix-draft]')).toBeVisible()
+  await expect(ended(page).locator('button.bg-primary')).toHaveCount(1)
 })

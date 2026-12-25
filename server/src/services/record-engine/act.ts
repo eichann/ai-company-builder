@@ -1,7 +1,7 @@
 /** Running an action of a record's type: the engine's five duties (records.md "The state engine"). */
 import { FULL_ACCESS_ROLES, findPrivateScope } from '../../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../../shared/core/paths'
-import { actionWho, asGiven, AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, aiAskedNeedsSetting, aiOnRequestField, implementsInterface, givesNothing, interfaceDef, isCorrection, isSystemOnly, linkPersonWho, linkWhoName, mayLeaveOut, normalizeRecordTitle, NOTHING_GIVEN, OK_FIELDS, RECORD_TITLE_ARG, setsRecordTitle, callOf, reaches, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
+import { actionWho, asGiven, AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, AI_ONLY_OWNER_FIELDS, aiAskedNeedsSetting, aiOnRequestField, implementsInterface, givesNothing, interfaceDef, isCorrection, isSystemOnly, linkPersonWho, linkWhoName, mayLeaveOut, normalizeRecordTitle, NOTHING_GIVEN, OK_FIELDS, RECORD_TITLE_ARG, setsRecordTitle, callOf, reaches, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
 import { ROLE_WHO_PREFIX } from '../../../shared/core/plugin-roles'
 import { RECORD_TITLE_CHANGE, type LedgerAttachment, type LedgerChange, type LedgerDecision, type LedgerEntry, type LedgerValue } from '../../../shared/core/record-ledger'
 import { driveLinkTarget, fileLinkPath, isOwnOnlyLinkTarget, RECORD_ID_RE } from '../../../shared/core/records'
@@ -18,6 +18,7 @@ import { acceptanceOf, argDefaultOf, argDefaultValue, isActorArg, startsAiTurn }
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../shared/core/calendar'
 import { actionRefusedByHistory } from '../../../shared/core/interaction-closure'
 import { WriteEffect } from '../../../shared/core/send-outcome'
+import { seenOfAnother } from '../../../shared/core/seen-on-site'
 import { withFieldValues } from '../../../shared/core/who-subjects'
 import { applyAcceptance } from './acceptance'
 import { followLinkName, followWords, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
@@ -33,14 +34,6 @@ import { okByLabel, okNeededBy } from '../../../shared/core/type-rules'
 import { actorGone, credentialGone, type ActorInput } from './types'
 import { checkValue, NOTE_MAX } from '../../../shared/core/record-values'
 import { OK_REQUIRED, parseMaterials, parseOkStatement, provenance, REF_RE } from './values'
-
-/**
- * The person fields that make a record the member's for an AI-only action (`who: [ai]`): the one it
- * waits for (`assignee`, `next_actor` — the same rule as 「AI の番」, services/records.ts `aiTurnOf`)
- * or the one who asked for it (`requested_by`: a task the member's consultation made in 準備中 for a
- * colleague). Audit B-M4: never another member's or another department's record.
- */
-export const AI_ONLY_OWNER_FIELDS = ['assignee', 'next_actor', 'requested_by'] as const
 
 /**
  * May `member` (acting as `actor`) do an action whose `who` is this, on a record with these values?
@@ -686,7 +679,15 @@ export function acting(ctx: EngineContext) {
 
       // The new values: the target state, the arguments copied into their fields, hand_to into next_actor.
       const nextFields: Record<string, LedgerValue> = { ...current.fields, ...args }
-      if (action.handTo && implementsInterface(def, 'work')) nextFields.next_actor = nextFields[action.handTo] ?? null
+      if (action.handTo && implementsInterface(def, 'work')) {
+        nextFields.next_actor = nextFields[action.handTo] ?? null
+        // The other way a record reaches another member, with no person argument to see above: `hand_to` a field that holds
+        // someone else. At the member's request too, it is their own press (`ai_on_request` says who may ask, not whose turn
+        // comes next). An action whose `who` lists `ai` stays the type's own decision (用意ができた → its 担当).
+        if (askedTurn && nextFields.next_actor !== null && nextFields.next_actor !== member.userId) {
+          return refuse('forbidden', AI_HANDS_BY_CARD.error, { code: AI_HANDS_BY_CARD.code })
+        }
+      }
       let nextState = action.to ?? current.state
       // Acceptance (records.md "Acceptance"): a new assignee — or the AI handing work over — may
       // leave it 引き受け待ち; the assignee acting (「引き受ける」) accepts. A correction of words (件名・目的を直す,
@@ -715,6 +716,8 @@ export function acting(ctx: EngineContext) {
       } else if (nextState !== current.state && Object.values(def.actions).some(a => a.okFrom)) {
         for (const f of Object.values(OK_FIELDS)) if ((nextFields[f] ?? null) !== null) nextFields[f] = null
       }
+      // What a site showed was of the number and the page the record had.
+      for (const f of seenOfAnother(def.fields, current.fields, nextFields)) if ((nextFields[f] ?? null) !== null) nextFields[f] = null
       const changes: LedgerChange[] = []
       if (nextState !== current.state) changes.push({ field: 'state', before: current.state, after: nextState })
       const retitled = nextTitle !== null && nextTitle !== row.title

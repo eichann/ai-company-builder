@@ -3,11 +3,11 @@
 import { AgentInteractions } from './agent-interactions'
 import { getCodexStatus } from './agents/codex'
 import { registerVoiceInput } from './voice-input'
-import { app, BrowserWindow, ipcMain, powerSaveBlocker, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import path from 'path'
 import os from 'node:os'
 import fs, { existsSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'url'
 
 import { startChatServer } from './chat-server'
@@ -65,6 +65,7 @@ import { createPageSaver, registerReplyPagesIpc } from './features/reply-pages/i
 import { wireSync, PRIVATE_HELD_DIR } from './features/sync/wire'
 import { isolateCheckoutFor } from './sync/private-sync'
 import { createAccountFolders } from './services/account-folders'
+import { createBrowserPcFirst } from './browser-request/pc-first'
 import { createChatServerConfig } from './features/chat/server-config'
 import { companyCloneAmong, companyRootRefusal, type CompanyRootCheckDeps } from './features/fs/company-roots'
 import { createOwnWordsMarks } from './features/chat/own-words'
@@ -115,6 +116,11 @@ import { createSetWatchFs } from './features/ai-turns/set-watch-run'
 import { createRunRegistry } from './records/runs'
 import { registerAiTurnsIpc } from './features/ai-turns/ipc'
 import { createNotificationsWatcher } from './features/notifications/watcher'
+import { createBrowserLook } from './features/browser/look'
+import { createSeenOnSite } from './features/browser/seen'
+import { createConfirmedPlaces } from './features/browser/seen-confirmed'
+import { registerSeenOnSiteIpc } from './features/browser/seen-ipc'
+import { createReminderLooks, entrustedReminderOf, reminderLooksHttp } from './features/browser/reminder-looks'
 import { createToldOnce } from './features/notifications/told-once'
 import { createDecideWatch } from './features/inbox/decide-watch'
 import { SET_READY_NOTICE } from '../shared/decide-inbox'
@@ -137,6 +143,9 @@ import type { ChatTurns } from './chat-turns'
 // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
 import { registerSlackIpc } from './features/slack/ipc'
+import { createRemindersHttp } from './features/reminders/api'
+import { createReminderDesk } from './features/reminders/desk'
+import { registerRemindersIpc } from './features/reminders/ipc'
 import { registerCloudRunnerIpc } from './features/cloud-runner/ipc'
 import { registerThreadsIpc } from './features/threads/ipc'
 import { createPluginBridgeApi, registerPluginBridgeIpc } from './features/plugins/bridge-ipc'
@@ -207,6 +216,7 @@ import { createBrowserSkillDraftsHttp } from './features/browser/skill-drafts'
 import { registerBrowserRecordingIpc } from './features/browser/recording-ipc'
 import { createCompanySkill, registerCompanySkillIpc } from './features/browser/show/company-skill'
 import { createShowExample, registerShowExampleIpc } from './features/browser/show/example'
+import { HELD_SEND_WORDS } from '../shared/browser-show/example-card'
 import { lstepConnector } from '../connectors/lstep'
 import { lstepReadLines } from '../connector-maps/lstep'
 import { LINES as LSTEP_LINES } from '../browser-lines/lstep'
@@ -214,13 +224,18 @@ import { wireBrowserInspections } from './features/browser/inspect'
 import { wireBrowserWriteLines } from './features/browser/write-lines'
 import { wireBrowserBrowse } from './features/browser/browse'
 import { browserOperatorToolset } from '../shared/browser-operator-toolsets'
+import { readCsvTable } from '../shared/browser-csv'
 import { wireBrowserWork } from './features/browser/work'
 import { createCarriedValues, workWithCarried } from './features/browser/carried-values'
 import { createRunAttachments } from './features/browser/attach-files'
 import { createPrivateFoldersApi } from './private-folders-api'
 import { createPendingEnds } from './features/browser/pending-ends'
 import { createLoginWaits } from './features/browser/login-wait'
-import { readBrowserSkillSteps } from './features/browser/skill-steps'
+import { registerBrowserListIpc, startListFromFile } from './features/browser/list-ipc'
+import { createMemberGiven } from './features/browser/member-given'
+import { createBrowserListStore } from './features/browser/list-store'
+import { wireBrowserLists, type KeptList } from './features/browser/list-work'
+import { skillStepsHereOrShared } from './features/browser/skill-steps'
 import { createBrowserLinesHttp } from './features/browser/lines-api'
 import { createBrowserBlockedHttp } from './features/browser/blocked-api'
 import { createBrowserRunRecords } from './features/browser/run-records'
@@ -864,7 +879,7 @@ registerAiTurnsIpc(ipc, {
 // Lanes (ipc-and-main-process.md "Lane markers"): one line per feature, `register<Feature>Ipc(ipc, { … })`
 // or `wire<Feature>(ipc, { … })` from features/<feature>/, right under your lane's ▼.
 // lane A ▼
-registerSlackIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell })
+const slackApi = registerSlackIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell })
 registerCloudRunnerIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell })
 registerThreadsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // A plugin's screen (plugin-frame.md): acb-plugin:// from the verified packages only, and its bridge.
@@ -1195,7 +1210,15 @@ const lstep = lstepConnector()
 // leaves none behind); the window puts nothing but a stand-in from here into a page.
 const browserStandInRoot = () => path.join(userDataDir(), 'browser-attach')
 try { fs.rmSync(browserStandInRoot(), { recursive: true, force: true }) } catch { /* emptied at the next start */ }
-const browserShell = createBrowserWindowShell({ standInRoot: browserStandInRoot })
+const browserShell = createBrowserWindowShell({
+  standInRoot: browserStandInRoot, appWindow: mainWindowHost.window,
+  notify: (title, words) => desktopShell.notify(title, words, () => mainWindowHost.focus()),
+  // Over the held window itself, where the person just pressed; Return and Esc are the one that sends nothing.
+  askSend: (win, about, signal) => dialog.showMessageBox(win, {
+    type: 'question', message: HELD_SEND_WORDS.message(about.pressed), detail: HELD_SEND_WORDS.detail(about), buttons: [HELD_SEND_WORDS.stop, HELD_SEND_WORDS.once],
+    defaultId: 0, cancelId: 0, noLink: true, signal,
+  }).then(r => r.response === 1),
+})
 const browserPartitionsDir = () => path.join(userDataDir(), 'Partitions')
 const keptLogins = createKeptLogins({
   partitionsDir: browserPartitionsDir,
@@ -1244,12 +1267,13 @@ const browserAiSwitch = createRegisteredPcSwitch({ registered: () => browserDevi
 // goes only on the send.
 // Where a recording's end goes: the consultation's waiting 「やって見せてください」, bound once it is built (just below).
 let recordingSettled: (companyId: string, outcome: BrowserRecordingSettled, startedBy: string | null) => void = () => {}
+let cardsChanged: (companyId: string) => void = () => {}
 const browserRecordings = createBrowserRecordings({
   windows: browser,
   userId: session.userId,
   mayRecord: browserAiSwitch,
   api: createBrowserRecordingsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header }),
-  changed: companyId => appWindow.send('browser:changed', { companyId }),
+  changed: companyId => { appWindow.send('browser:changed', { companyId }); cardsChanged(companyId) },
   settled: (companyId, outcome, startedBy) => recordingSettled(companyId, outcome, startedBy),
 })
 registerBrowserRecordingIpc(ipc, { recordings: browserRecordings, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
@@ -1270,7 +1294,7 @@ const showExample = createShowExample({
   newId: () => randomUUID(), now: () => new Date().toISOString(),
 })
 recordingSettled = (companyId, outcome, startedBy) => showExample.settled(companyId, outcome, startedBy)
-registerShowExampleIpc(ipc, { showExample, showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId) })
+cardsChanged = registerShowExampleIpc(ipc, { showExample, showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId) }).changed
 const browserPlans = wireBrowserPlans(ipc, {
   aiSwitch: browserAiSwitch,
   fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
@@ -1319,11 +1343,88 @@ const browserBrowses = wireBrowserBrowse({
   // This PC's tool set for the operator (Settings → ブラウザ操作; agent-browser.md "The operator's tool sets").
   toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
 })
+// What a site shows of a record's thing (features/browser/seen.ts): ［状況を見る］ on its card, and the looks at the times of a
+// 催促 the member entrusted. One page, in a hidden window that can write nothing, never beside the site's own window.
+const seenOnSite = createSeenOnSite({
+  records: recordsApi,
+  agent: () => config.authMode(),
+  capture: scope => browserPlans.context.capture(scope),
+  confirmed: createConfirmedPlaces(() => path.join(userDataDir(), 'seen-places'), () => {
+    const userId = session.userId()
+    return userId ? { folder: createHash('sha256').update(JSON.stringify([getServerApiUrl(), userId])).digest('hex').slice(0, 32), userId } : null
+  }),
+  look: createBrowserLook({
+    aiSwitch: browserAiSwitch,
+    userId: session.userId,
+    context: browserPlans.context,
+    stopped: companyId => browserAiStopped(agentControl.policy.stop(companyId)),
+    registered: (companyId, host) => browser.siteNow(companyId, host) !== null,
+    openPage: (companyId, host, at, signal) => browser.lookWindow(companyId, host, at, signal),
+    windowOpen: (companyId, host) => browser.windowOpen(companyId, host),
+    api: browserRunsHttp,
+    operator: () => browserOperatorOf(config.authMode()),
+    cliPath: () => claudeCli.path(),
+    parentEnv: () => shellEnv.env(),
+    busyWindows: browserPlans.busyWindows,
+    pendingEnds: browserPendingEnds,
+  }),
+})
+registerSeenOnSiteIpc(ipc, {
+  seen: seenOnSite,
+  fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
+  refresh: companyId => agentControl.policy.refresh(companyId),
+})
+// 任せた催促 (features/reminders/desk.ts): offered beside a request's one press, followed on its record. The server sends them, as
+// the member, through the one chat service there is; the permission is asked for in its own page.
+let remindersChanged: (companyId: string) => void = () => {}
+const reminderDesk = createReminderDesk({
+  http: createRemindersHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
+  userId: session.userId,
+  service: {
+    name: 'Slack',
+    offered: async companyId => { const s = await slackApi.status(companyId); return s.success && s.data.available },
+    // Both at once where nothing is allowed yet: one trip to the browser, as the row says.
+    allow: async (companyId, needs) => { const r = await slackApi.connect(companyId, needs === 'send' ? ['reply', 'read'] : ['read']); return r.success ? null : r.error },
+  },
+  changed: companyId => remindersChanged(companyId),
+})
+registerRemindersIpc(ipc, { desk: reminderDesk, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
+const reminderLooks = createReminderLooks({
+  api: {
+    ...reminderLooksHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
+    // Through the desk: one entrusted before its thing had a number is given it there, and is looked at from then on.
+    list: async companyId => (await reminderDesk.list(companyId))?.flatMap(r => entrustedReminderOf(r) ?? []) ?? null,
+  },
+  look: ask => seenOnSite.look(ask),
+  mayRun: async companyId => agentControl.stop.oneShotAiAllowed() && await agentControl.stop.stopPolicyConfirmed(companyId),
+  userId: session.userId,
+  tell: (companyId, reminder, words) => notifyAndOpen('催促のための確かめ', words, { companyId, target: { recordId: reminder.recordId } }),
+})
+remindersChanged = companyId => reminderLooks.changed(companyId)
+agentControl.policy.onPolicy(companyId => reminderLooks.know(companyId))
+lifecycle.beforeQuit(() => reminderLooks.stop())
 // Its write task on a registered domain (agent-browser.md "Writes within frames, in the app", step ⑤b): the chat's
 // `browser_work`, the server's frames run (a company Skill's approved declaration, or the plan the member approves on the
 // card), the operator in the member's window with every page write held and sent once. The card through the write card's IPC.
 const browserPrivateFolders = createPrivateFoldersApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
+// The files a write run sends: read from the company folder, how many may read a private folder's file from the server.
+const browserAttachments = (companyId: string, companyRoot: string | null) => {
+  fs.mkdirSync(browserStandInRoot(), { recursive: true, mode: 0o700 })
+  return createRunAttachments({
+    companyRoot, tempRoot: browserStandInRoot(),
+    // A file the member picked in a connected service: the server copies it with their own permission.
+    picked: (id, signal) => drivePicking.attachCopy(companyId, id, signal),
+    readers: async () => {
+      const mine = await browserPrivateFolders.mine(companyId)
+      return mine.success ? mine.folders.map(f => ({ path: f.path, viewerCount: f.viewerCount })) : null
+    },
+  })
+}
+// The tables a member gives by their own hand, beside what the AI says of them.
+const memberGiven = createMemberGiven({ files: browserAttachments, readTable: readCsvTable, makerOf: madeFiles.makerOf })
 const browserWorks = wireBrowserWork({
+  reminders: reminderDesk,
+  carried: browserCarried,
   aiSwitch: browserAiSwitch,
   userId: session.userId,
   context: browserPlans.context,
@@ -1336,8 +1437,8 @@ const browserWorks = wireBrowserWork({
   operator: () => browserOperatorOf(config.authMode()),
   cliPath: () => claudeCli.path(),
   parentEnv: () => shellEnv.env(),
-  // A Skill's steps from the member's own company folder (the name is a valid Skill name; every path through the allowed roots).
-  skillSteps: (companyRoot, skill) => readBrowserSkillSteps(companyRoot, skill, p => allowedRoots.validate(p)),
+  // A Skill's steps from the member's own company folder, or the server's when this PC has none yet (the name is a valid Skill name; every path through the allowed roots).
+  skillSteps: (companyId, companyRoot, skill) => skillStepsHereOrShared({ validate: p => allowedRoots.validate(p), files: companyFilesApi }, companyId, companyRoot, skill),
   // The member's own draft's steps as the server holds them (checked against the start's seal, as a Skill's).
   draftRead: async (companyId, draftId) => {
     const a = await browserSkillDraftsHttp.get(companyId, draftId)
@@ -1348,19 +1449,23 @@ const browserWorks = wireBrowserWork({
   toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
   // A card began or stopped waiting for the member: 受け箱 and a business plugin's screen read the list again.
   onWaiting: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
-  // The files a write run sends: read from the company folder, how many may read a private folder's file from the server.
-  attachments: (companyId, companyRoot) => {
-    fs.mkdirSync(browserStandInRoot(), { recursive: true, mode: 0o700 })
-    return createRunAttachments({
-      companyRoot, tempRoot: browserStandInRoot(),
-      // A file the member picked in a connected service: the server copies it with their own permission.
-      picked: (id, signal) => drivePicking.attachCopy(companyId, id, signal),
-      readers: async () => {
-        const mine = await browserPrivateFolders.mine(companyId)
-        return mine.success ? mine.folders.map(f => ({ path: f.path, viewerCount: f.viewerCount })) : null
-      },
-    })
-  },
+  attachments: browserAttachments,
+})
+// The same input for each row of a table (list-work.ts): each row one run of the write task above; its card's IPC beside it.
+// How far a list went is kept on this PC only, sealed by the OS keychain.
+const browserListStore = createBrowserListStore<KeptList>({ box: secretBox, dir: () => path.join(userDataDir(), 'browser-lists') })
+const browserLists = wireBrowserLists({
+  server: getServerApiUrl,
+  userId: session.userId,
+  work: input => browserWorks.work(input),
+  api: browserRunsHttp,
+  store: browserListStore,
+  changed: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
+})
+registerBrowserListIpc(ipc, {
+  lists: browserLists,
+  showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId),
+  openSite: (companyId, host) => browser.open(companyId, host),
 })
 // Its read-only inspection (agent-browser.md "The inspection in the chat"): the chat's `browser_inspect`, the read runner
 // over the member's own window and the card's IPC — the same switch and context as the plans; the site's map and lines are
@@ -1411,9 +1516,10 @@ const browserWrites = wireBrowserWriteLines(ipc, {
     cancel: (companyId, runId) => browserWorks.cancel(companyId, runId),
     confirm: (companyId, runId, answer) => browserWorks.confirm(companyId, runId, answer),
     allow: (companyId, runId, allow) => browserWorks.allow(companyId, runId, allow),
-    press: (companyId, runId, seq, pressed) => browserWorks.press(companyId, runId, seq, pressed),
+    press: (companyId, runId, seq, pressed, choice) => browserWorks.press(companyId, runId, seq, pressed, choice),
+    reminder: (companyId, runId, act) => browserWorks.reminder(companyId, runId, act),
     placeOf: (companyId, runId) => browserWorks.placeOf(companyId, runId),
-    waiting: companyId => browserWorks.waiting(companyId),
+    waiting: companyId => [...browserWorks.waiting(companyId), ...browserLists.waiting(companyId)],
   },
   // A stopped card's ［そのまま進める］／［やめる］ (a `bo_` or `bf_` card) is the work wiring's too.
   stopCards: {
@@ -1493,6 +1599,9 @@ const auth = registerAuthIpc(ipc, {
     browserBrowses.clear()
     browserCarried.clear()
     browserWorks.clear()
+    reminderDesk.clear()
+    browserLists.clear()
+    memberGiven.clear()
     browserPendingEnds.clear()
     browserLoginWaits.clear()
     browserWrites.clear()
@@ -1786,7 +1895,13 @@ app.whenReady().then(async () => {
         domains: companyId => browser.sites(companyId).sites.map(s => s.host),
         browse: input => browserBrowses.browse(input),
       },
-      browserWorks: { available: browserWorks.available, work: workWithCarried(browserWorks.work, browserCarried, session.userId) },
+      browserWorks: {
+        available: browserWorks.available, work: workWithCarried(browserWorks.work, browserCarried, session.userId),
+        carriedValue: (companyId, conversationId, n) => browserCarried.find({ userId: session.userId() ?? '', companyId, conversationId }, n),
+        said: memberGiven.said,
+        list: startListFromFile({ lists: browserLists, files: browserAttachments, readTable: readCsvTable, makerOf: madeFiles.makerOf, given: memberGiven }),
+        keepAnswers: (companyId, conversationId, answers) => browserCarried.keepAnswers({ userId: session.userId() ?? '', companyId, conversationId }, answers),
+      },
       // The member's own Skill drafts from their own recordings (agent-browser.md "A Skill's draft from a recording"):
       // the session only, beside `browser_work`.
       browserSkillDrafts: { available: browserWorks.available, ...browserSkillDraftsHttp, offer: input => companySkill.offer(input), askExample: input => showExample.offer(input) },
@@ -1794,6 +1909,11 @@ app.whenReady().then(async () => {
       agentStop: agentControl.stop,
       // This PC made usable while the app was open: the next turn has the browser tools (gap 22 of 12/23).
       browserFreshBeforeTurn: createFreshBeforeTurn({ on: browserAiSwitch, hasKey: () => browserDeviceKey.header() !== null, ask: companyId => browserDevice.view(companyId) }),
+      // Not usable yet: the tools are offered all the same, and a call stops with the one next thing for the person.
+      browserPc: createBrowserPcFirst({
+        sites: browser.usableHosts, enabledFor: browserDevice.enabledFor,
+        state: async companyId => (await browserDevice.view(companyId)).state, now: () => new Date().toISOString(),
+      }),
       serverUrl: getServerApiUrl,
       brokerTokens,
       drivePicking,
@@ -1809,6 +1929,7 @@ app.whenReady().then(async () => {
       // A scheduled job's run reports its one やること here (jobs.md).
       jobReport: conversationId => aiTurnClaims.jobReporter(conversationId),
       jobStep: conversationId => aiTurnClaims.jobStepper(conversationId),
+      correctionTools: conversationId => aiTurnClaims.correctionTools(conversationId),
       // An outside work's run: the work its two tools reach (outside-works.md).
       outsideWork: conversationId => aiTurnClaims.outsideWorkOf(conversationId),
       // …and the only place its drive_put may read a file from (its deliverable area).

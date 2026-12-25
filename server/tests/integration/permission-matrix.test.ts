@@ -154,6 +154,7 @@ interface World {
     browserAccessRequest: string
     /** An operator run of the other company's member, running (agent-browser.md "The operator's window tools"). */
     browserRun: string
+    reminder: string
     /** A holding ticket and item of the other company's member (private-folders.md "Holding: the member's upload"). */
     holdingTicket: string
     holdingItem: string
@@ -220,8 +221,10 @@ const NO_SUCH_SKILL_REQUEST = `bq_${'0'.repeat(32)}`
 const OTHER_SKILL_REQUEST = `bq_${'e'.repeat(32)}`
 const NO_SUCH_ACCESS_REQUEST = `bar_${'0'.repeat(32)}`
 const OTHER_ACCESS_REQUEST = `bar_${'e'.repeat(32)}`
+const NO_SUCH_REMINDER = 'reminder-nosuch'
 const NO_SUCH_RUN = `bo_${'0'.repeat(32)}`
 const OTHER_RUN = `bo_${'e'.repeat(32)}`
+const OTHER_REMINDER = 'reminder-other-1'
 const NO_SUCH_HOLDING = '00000000-0000-4000-8000-0000000401d0'
 
 const MATRIX: Row[] = [
@@ -490,6 +493,9 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/ai-runs/:runId/prepared', w => ({ path: `${C(w)}/ai-runs/no-such-run/prepared` }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/prepared-sets', w => ({ path: `${C(w)}/prepared-sets?record=task-nosuch1` }), MEMBERS),
   r('POST /api/companies/:companyId/ai-runs/:runId/prepared/press', w => ({ path: `${C(w)}/ai-runs/no-such-run/prepared/press`, body: { hash: 'sha256:x', slots: [] } }), [404, 404, 404, 404, 404, 401]),
+  // 「直す」 and its 「やめる」: the run's own person alone
+  r('POST /api/companies/:companyId/ai-runs/:runId/correct', w => ({ path: `${C(w)}/ai-runs/no-such-run/correct`, body: { deviceId: 'device-aaaa' } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/ai-runs/:runId/stop-correcting', w => ({ path: `${C(w)}/ai-runs/no-such-run/stop-correcting`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/me/agent-policy', w => ({ path: `${C(w)}/me/agent-policy` }), MEMBERS),
   r('GET /api/companies/:companyId/agent-stops', w => ({ path: `${C(w)}/agent-stops` }), [200, 200, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/agent-stops', w => ({ path: `${C(w)}/agent-stops`, body: { tool: 'no-such-tool' } }), [400, 400, 403, 403, 404, 401]),
@@ -681,6 +687,7 @@ const MATRIX: Row[] = [
     'any member: the plugin (not running here) and the call\'s who decide'),
   r('GET /api/companies/:companyId/plugins/:pluginId/access-log', w => ({ path: `${C(w)}/plugins/no-such-plugin/access-log` }), [404, 404, 403, 403, 404, 401]),
   r('POST /api/records-ai/plugins/:pluginId/calls/:call', () => ({ path: '/api/records-ai/plugins/no-such-plugin/calls/diagnose', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
+  r('POST /api/records-ai/plugins/:pluginId/ops/:op', () => ({ path: '/api/records-ai/plugins/no-such-plugin/ops/compute.run', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/plugins/:pluginId/create/:operation', () => ({ path: '/api/records-ai/plugins/no-such-plugin/create/create_deal', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/plugins/:pluginId/records/:recordId/operations/:operation', () => ({ path: '/api/records-ai/plugins/no-such-plugin/records/deal-nosuch01/operations/update_deal', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('GET /api/records-ai/plugins/:pluginId/operations/:operationId', () => ({ path: '/api/records-ai/plugins/no-such-plugin/operations/no-such-op' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
@@ -998,8 +1005,17 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/browser-skill-approvals', w => ({ path: `${C(w)}/browser-skill-approvals` }), [200, 200, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/browser-skill-approvals', w => ({ path: `${C(w)}/browser-skill-approvals`, body: { x: 1 } }), [400, 400, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/browser-skill-approvals/revoke', w => ({ path: `${C(w)}/browser-skill-approvals/revoke`, body: { x: 1 } }), [400, 400, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/browser-skill-approvals/marks', w => ({ path: `${C(w)}/browser-skill-approvals/marks`, body: { x: 1 } }), [400, 400, 403, 403, 404, 401]),
   // The operator's runs (agent-browser.md "The operator's window tools"): any member starts, continues and finishes their own
   // (a bad body → 400; no such run → 404) and lists them (owners / admins everyone's).
+  // 任せた催促: a member's own alone, whatever their role.
+  r('POST /api/companies/:companyId/entrusted-reminders-preview', w => ({ path: `${C(w)}/entrusted-reminders-preview`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/entrusted-reminders', w => ({ path: `${C(w)}/entrusted-reminders`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('GET /api/companies/:companyId/entrusted-reminders', w => ({ path: `${C(w)}/entrusted-reminders` }), MEMBERS),
+  r('POST /api/companies/:companyId/entrusted-reminders/:id/subject', w => ({ path: `${C(w)}/entrusted-reminders/${NO_SUCH_REMINDER}/subject`, body: { subject: 'R-1' } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/entrusted-reminders/:id/stop', w => ({ path: `${C(w)}/entrusted-reminders/${NO_SUCH_REMINDER}/stop` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/entrusted-reminders/:id/looks', w => ({ path: `${C(w)}/entrusted-reminders/${NO_SUCH_REMINDER}/looks` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/entrusted-reminders/:id/looks/:lookId/answer', w => ({ path: `${C(w)}/entrusted-reminders/${NO_SUCH_REMINDER}/looks/look-nosuch/answer`, body: { subject: 'R-1', standing: { is: 'unsure' } } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-runs', w => ({ path: `${C(w)}/browser-runs`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
   r('POST /api/companies/:companyId/browser-runs/:runId/continue', w => ({ path: `${C(w)}/browser-runs/${NO_SUCH_RUN}/continue` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-runs/:runId/finish', w => ({ path: `${C(w)}/browser-runs/${NO_SUCH_RUN}/finish`, body: { outcome: 'done', steps: [] } }), [404, 404, 404, 404, 404, 401]),
@@ -1127,6 +1143,8 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/ai-runs/:runId/retry', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/retry` }), w => w.other.aiRun),
   x('POST /api/companies/:companyId/ai-runs/:runId/operations/:key/reconcile', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/operations/k1/reconcile`, body: { done: true } }), w => w.other.aiRun),
   x('GET /api/companies/:companyId/ai-runs/:runId/prepared', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/prepared` }), w => w.other.aiRun),
+  x('POST /api/companies/:companyId/ai-runs/:runId/correct', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/correct`, body: { deviceId: 'device-aaaa', conversationId: 'conv-1' } }), w => w.other.aiRun),
+  x('POST /api/companies/:companyId/ai-runs/:runId/stop-correcting', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/stop-correcting`, body: {} }), w => w.other.aiRun),
   x('POST /api/companies/:companyId/ai-runs/:runId/prepared/press', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/prepared/press`, body: { hash: 'sha256:x', slots: [] } }), w => w.other.aiRun),
 
   x('DELETE /api/companies/:companyId/me/record-tokens/:tokenId', (w, id) => ({ path: `${C(w)}/me/record-tokens/${id}` }), w => w.other.recordToken),
@@ -1342,6 +1360,10 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/browser-access-requests/:requestId/approve', (w, id) => ({ path: `${C(w)}/browser-access-requests/${id}/approve`, body: { seen: 'x' } }), w => w.other.browserAccessRequest, NO_SUCH_ACCESS_REQUEST),
   x('POST /api/companies/:companyId/browser-access-requests/:requestId/decline', (w, id) => ({ path: `${C(w)}/browser-access-requests/${id}/decline` }), w => w.other.browserAccessRequest, NO_SUCH_ACCESS_REQUEST),
   x('POST /api/companies/:companyId/browser-access-requests/:requestId/withdraw', (w, id) => ({ path: `${C(w)}/browser-access-requests/${id}/withdraw` }), w => w.other.browserAccessRequest, NO_SUCH_ACCESS_REQUEST),
+  x('POST /api/companies/:companyId/entrusted-reminders/:id/subject', (w, id) => ({ path: `${C(w)}/entrusted-reminders/${id}/subject`, body: { subject: 'R-1' } }), w => w.other.reminder, NO_SUCH_REMINDER),
+  x('POST /api/companies/:companyId/entrusted-reminders/:id/stop', (w, id) => ({ path: `${C(w)}/entrusted-reminders/${id}/stop` }), w => w.other.reminder, NO_SUCH_REMINDER),
+  x('POST /api/companies/:companyId/entrusted-reminders/:id/looks', (w, id) => ({ path: `${C(w)}/entrusted-reminders/${id}/looks` }), w => w.other.reminder, NO_SUCH_REMINDER),
+  x('POST /api/companies/:companyId/entrusted-reminders/:id/looks/:lookId/answer', (w, id) => ({ path: `${C(w)}/entrusted-reminders/${id}/looks/look-other/answer`, body: { subject: 'R-1', standing: { is: 'unsure' } } }), w => w.other.reminder, NO_SUCH_REMINDER),
   x('POST /api/companies/:companyId/browser-runs/:runId/continue', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/continue` }), w => w.other.browserRun, NO_SUCH_RUN),
   x('POST /api/companies/:companyId/browser-runs/:runId/finish', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/finish`, body: { outcome: 'done', steps: [] } }), w => w.other.browserRun, NO_SUCH_RUN),
   x('POST /api/companies/:companyId/browser-runs/:runId/login-wait', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/login-wait` }), w => w.other.browserRun, NO_SUCH_RUN),
@@ -1397,6 +1419,7 @@ const NOT_OBJECT_IDS: Record<string, string> = {
   'POST /api/records-ai/item/:recordId/file-links/remove': 'the AI\'s routes: the company comes from the record token, never from the URL',
   'POST /api/records-ai/plugins/:pluginId/records/:recordId/operations/:operation': 'the AI\'s routes: the company comes from the record token, never from the URL (plugin-operations.test.ts)',
   'POST /api/records-ai/plugins/:pluginId/calls/:call': 'the AI\'s routes: the company comes from the record token, never from the URL (plugin-calls.test.ts)',
+  'POST /api/records-ai/plugins/:pluginId/ops/:op': 'the AI\'s routes: the company comes from the record token, never from the URL (operations-compute-ai.test.ts)',
   'POST /api/records-ai/plugins/:pluginId/create/:operation': 'the AI\'s routes: the company comes from the record token, never from the URL (plugin-operations.test.ts)',
   'GET /api/records-ai/plugins/:pluginId/operations/:operationId': 'the AI\'s routes: the company comes from the record token, never from the URL',
   'GET /api/records-ai/approvals/:approvalId': 'the AI\'s routes: the company comes from the record token, never from the URL (approvals.test.ts)',
@@ -1698,6 +1721,9 @@ async function seed(): Promise<World> {
   // 「サイトを使えるようにする」, waiting (rows as adapters/sqlite/browser-access-requests.ts writes them).
   db.prepare(`INSERT INTO browser_access_requests (company_id, id, user_id, sites, device_id, content, state, requested_at)
     VALUES (?, ?, ?, '[{"host":"shop.example.test","level":"read","purpose":"x"}]', ?, 'c', 'pending', ?)`).run(other, OTHER_ACCESS_REQUEST, otherMember, OTHER_DEVICE, expires)
+  // A reminder the other company's member entrusted, in force (rows as adapters/sqlite/entrusted-reminders.ts writes them).
+  db.prepare(`INSERT INTO entrusted_reminders (id, company_id, user_id, press_id, record_id, content, content_hash, round_count, text_count, entrusted_at, look_id, look_started_at)
+    VALUES (?, ?, ?, 'press-other', 'record-other', '{}', ?, 1, 1, ?, 'look-other', ?)`).run(OTHER_REMINDER, other, otherMember, `sha256:${'1'.repeat(64)}`, expires, expires)
   // An operator run of the other company's member, running (rows as adapters/sqlite/browser-runs.ts writes them).
   db.prepare(`INSERT INTO browser_runs (company_id, id, user_id, host, state, started_at, lease_until) VALUES (?, ?, ?, 'shop.example.com', 'running', ?, '2100-01-01T00:00:00.000Z')`)
     .run(other, OTHER_RUN, otherMember, expires)
@@ -1804,6 +1830,7 @@ async function seed(): Promise<World> {
       browserSkillRequest: OTHER_SKILL_REQUEST,
       browserAccessRequest: OTHER_ACCESS_REQUEST,
       browserRun: OTHER_RUN,
+      reminder: OTHER_REMINDER,
       webhookEndpoint: 'wh_otherCompanyEndpoint00000000000000000000001',
       outsideWork: 'outside-work-other-1',
     },

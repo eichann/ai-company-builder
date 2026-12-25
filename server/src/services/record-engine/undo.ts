@@ -8,6 +8,7 @@ import { RECORD_TITLE_CHANGE, replayRecordState, type LedgerEntry, type LedgerVa
 import { ERASED_PREFIX } from '../../../shared/core/record-contents'
 import { writeTitle } from './act'
 import { RECORD_ID_RE } from '../../../shared/core/records'
+import { seenByAction, seenOfAnother } from '../../../shared/core/seen-on-site'
 import type { RecordSummary } from '../../../shared/types/records'
 import type { RecordLinkRow } from '../../ports/records'
 import type { Member } from '../access'
@@ -176,10 +177,24 @@ export function undoing(ctx: EngineContext) {
         const l = linkOf(field)
         return l ? linkLedgerValue(l.target, currentLinks.filter(x => x.name === l.name)) : undefined
       }
-      if (target.changes.some(c => valueOf(c.field) !== c.after)) {
+      const back = { ...now.fields, ...Object.fromEntries(target.changes.map(c => [c.field, c.before])) }
+      // Seen of the number or page this undo takes away: emptied below whatever it is now, so a look since is no change in its way.
+      const ofAnother = def ? seenOfAnother(def.fields, now.fields, back) : []
+      if (target.changes.some(c => valueOf(c.field) !== c.after && !ofAnother.includes(c.field))) {
         return conflict('そのあとにも変更があるため、この変更だけを取り消せません', 'CHANGED_SINCE')
       }
       const changes = target.changes.map(c => ({ field: c.field, before: c.after, after: c.before }))
+      // A look taken back says it was not so: what it kept is not known any more, not what an earlier look saw (which a second
+      // look at the same state did not write again). Nor is what was seen brought back with a number or a page: the other of
+      // the two may have changed since.
+      if (def) {
+        for (const field of new Set([...seenByAction(def.fields, target.action), ...ofAnother])) {
+          const before = now.fields[field] ?? null
+          const at = changes.findIndex(c => c.field === field)
+          if (at >= 0) changes.splice(at, 1)
+          if (before !== null) changes.push({ field, before, after: null })
+        }
+      }
       const nextFields = Object.fromEntries(Object.entries(now.fields).filter(([k]) => !isPlaceOrLinkChange(k)))
       let nextState = now.state
       let nextLinks: RecordLinkRow[] | null = null

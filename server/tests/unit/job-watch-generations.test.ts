@@ -71,7 +71,8 @@ describe('watch generations are additive', () => {
     // (records.md "The AI at the member's request": a token's turn mark and count, the ledger's `asked_by`.)
     const LATER_COLUMNS: Record<string, string[]> = {
       // 「確かめて1回押す」: the person's one press of what a run prepared (services/prepared-press.ts).
-      ai_runs: [', press_state TEXT', ', press_hash TEXT', ', press_claim TEXT', ', press_lease_until TEXT', ', pressed_by TEXT', ', pressed_at TEXT'],
+      // 「直す」: the run whose set this one corrects, and what it could not correct (the same service).
+      ai_runs: [', press_state TEXT', ', press_hash TEXT', ', press_claim TEXT', ', press_lease_until TEXT', ', pressed_by TEXT', ', pressed_at TEXT', ', revises TEXT', ', revise_left TEXT'],
       plugin_step_requests: [', done_by_job TEXT'],
       record_ai_tokens: [', member_turn INTEGER', ', asked_closes INTEGER NOT NULL DEFAULT 0'],
       record_ledger: [', asked_by TEXT'],
@@ -84,7 +85,7 @@ describe('watch generations are additive', () => {
       // identity.md "The mark": whether a member joined carrying the mark.
       identity_members: [', marked INTEGER CHECK (marked IS NULL OR marked IN (0, 1))'],
       // outbound-mail.md "Who reads a sent mail": a sent mail's 「やりとり」.
-      outbound_mails: [', receipt_id TEXT'],
+      outbound_mails: [', receipt_id TEXT', ', to_member TEXT'],
       // 「返事の下調べ」: what the AI looked up for a draft, per version.
       outbound_mail_versions: [', basis_json TEXT'],
       // The outside object an update is still open on (services/plugins/plugin-operation-sending.ts); the approval that

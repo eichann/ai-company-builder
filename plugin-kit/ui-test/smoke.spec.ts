@@ -2,7 +2,7 @@
  * Every screen of the plugin, in every place the app shows it (tab, each record section on the sample's
  * records, file actions): it loads in the app's frame, gets its bridge, and runs without a console error,
  * a CSP refusal, a request leaving the machine or a call the bridge refuses as not this screen's, and never shows
- * 「null」 or 「undefined」 to a member (a field with no value, put on screen as it came).
+ * 「null」 or 「undefined」 to a member (a field with no value, put on screen as it came), nor an error and nothing else.
  * Then the screens a company sees on the day it starts, with no record at all: the same, and not a blank page.
  * `acb-kit test-ui` runs it for every plugin; the plugin repository's CI requires it to pass before merge.
  */
@@ -10,10 +10,13 @@ import { expect, pluginUnderTest, test, watch } from './fixtures'
 import { loadPlugin, onTheFirstDay } from '../src/load'
 import { FRAME_MIN_WIDTH, slotsOf, startPreviewServer } from '../src/preview-server'
 import type { Page } from '@playwright/test'
+import { ERROR_PLACES, lookNotes, onlyAnError, readSaid, readScreen } from '../src/screen-look'
 import { strayEmptyValues } from '../src/screen-text'
 
 const { dir, data } = pluginUnderTest()
-const slots = slotsOf(loadPlugin(dir, data))
+const loaded = loadPlugin(dir, data)
+const slots = slotsOf(loaded)
+const stateNames = [...new Set(Object.values(loaded.world.types).flatMap(t => t.states))]
 
 test('the plugin has a screen to test', () => {
   expect(slots.length, 'plugin.yaml の ui に画面がありません').toBeGreaterThan(0)
@@ -27,6 +30,12 @@ for (const slot of slots) {
     expect(kit.problems(), '画面でエラーが出ました').toEqual([])
     expect(kit.calls().length, '画面が橋を一度も呼びませんでした（acb-bridge.js を読み込んでいますか）').toBeGreaterThan(0)
     expect(strayEmptyValues(await frame.locator('body').innerText())).toEqual([])
+    // An error the screen caught and showed is on no console: with the sample's records, it is all the person would see.
+    const refusals = kit.calls().flatMap(c => (c.message ? [c.message] : []))
+    const error = () => frame.locator('body').evaluate(readSaid, ERROR_PLACES).then(said => onlyAnError(said, refusals))
+    await expect.poll(error, { message: '画面にエラーの文しか出ていません', timeout: 3000 }).toBeNull()
+    // Told, never failed: the look of a screen in use is its plugin's to change.
+    for (const note of lookNotes(await frame.locator('body').evaluate(readScreen), stateNames)) console.log(`見た目の注意: ${slot.label}: ${note}`)
   })
 }
 

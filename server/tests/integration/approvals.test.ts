@@ -259,7 +259,7 @@ describe('making a request', () => {
       check: () => null,
       keep: (target: string) => confirmations.keep({
         companyId: CO, pluginId: 'sample-sales', pluginVersion: '0.1.0', name: 'discount_approval', input: `{"discount_rate":${discount}}`, answer: '{"needs_approval":true}',
-        userId: 'ap-member', op: 'approval', target, targetVersion: null, at: new Date().toISOString(),
+        userId: 'ap-member', op: 'approval', target, targetVersion: null, fields: null, at: new Date().toISOString(),
       }),
     })
     const ask = async (held?: Json) => {

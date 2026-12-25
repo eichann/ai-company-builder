@@ -56,6 +56,7 @@ import type { InsightTuning } from '../../shared/core/insights'
 // lane B ▲
 // lane C ▼
 import type { BrowserConfirmResult } from '../shared/browser-plans'
+import type { ReminderCardAct, ReminderChoice } from '../shared/reminder-views'
 import type { BrowserRecordingEdit } from '../shared/browser-recorder'
 import type { ShowExampleCall } from '../shared/browser-show/example-card'
 // lane C ▲
@@ -332,7 +333,8 @@ const api: ElectronAPI = {
   onMinutesChanged: callback => subscribe('minutes:changed', callback),
   getAutoTurnSettings: (companyId: string) => invoke('aiTurns:settings', companyId),
   getAiTurnStopConfirmed: (companyId: string) => invoke('aiTurns:stopConfirmed', companyId),
-  claimAiTurn: (companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string) => invoke('aiTurns:claim', companyId, recordId, expectedVersion, conversationId, companyRoot),
+  claimAiTurn: (companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string, correction?: { words: string; run: string | null }) => invoke('aiTurns:claim', companyId, recordId, expectedVersion, conversationId, companyRoot, correction),
+  stopCorrection: (companyId: string, key: string, runId: string | null) => invoke('aiTurns:stopCorrection', companyId, key, runId),
   settleAiTurn: (companyId: string, recordId: string) => invoke('aiTurns:settle', companyId, recordId),
   retryAiTurn: (companyId: string, recordId: string) => invoke('aiTurns:retry', companyId, recordId),
   watchNotifications: (companyId: string | null) => invoke('notifications:watch', companyId),
@@ -350,6 +352,8 @@ const api: ElectronAPI = {
   findRecordsHome: (companyId: string, today: string, from: string, to: string) => invoke('recordViews:findHome', companyId, today, from, to),
   getRecordCard: (companyId: string, recordId: string) => invoke('recordViews:card', companyId, recordId),
   getConsultationTopics: (companyId: string, recordIds: string[]) => invoke('recordViews:topics', companyId, recordIds),
+  lookOnSite: (companyId: string, recordId: string, field: string) => invoke('seenOnSite:look', companyId, recordId, field),
+  keepSeenOnSite: (companyId: string, id: string) => invoke('seenOnSite:keep', companyId, id),
   getRecordLineage: (companyId: string, recordId: string) => invoke('recordViews:lineage', companyId, recordId),
   getRecordsTablePage: (companyId: string, query: RecordsTableQuery) => invoke('recordsTable:page', companyId, query),
   readAfterMeeting: (companyId: string, rootPath: string, occurrenceId: string) => invoke('afterMeeting:read', companyId, rootPath, occurrenceId),
@@ -359,7 +363,7 @@ const api: ElectronAPI = {
   getOutboundMailRecipients: (companyId: string, messageId: string) => invoke('outboundMail:recipients', companyId, messageId),
   updateOutboundMail: (companyId: string, messageId: string, edit: MailDraftEdit, conversationId?: string) => invoke('outboundMail:update', companyId, messageId, edit, conversationId),
   addOutboundMailRecipient: (companyId: string, messageId: string, email: string, name?: string) => invoke('outboundMail:addRecipient', companyId, messageId, email, name),
-  sendOutboundMail: (companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean, asOfShown?: string[] | null) => invoke('outboundMail:send', companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown),
+  sendOutboundMail: (companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean, asOfShown?: string[] | null, recipientsShown?: string[] | null, earlierShown?: string | null) => invoke('outboundMail:send', companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown, recipientsShown, earlierShown),
 
   resolveOutboundMail: (companyId: string, messageId: string, sent: boolean) => invoke('outboundMail:resolve', companyId, messageId, sent),
   discardOutboundMail: (companyId: string, messageId: string) => invoke('outboundMail:discard', companyId, messageId),
@@ -663,10 +667,15 @@ const api: ElectronAPI = {
   confirmBrowserWrite: (companyId: string, cardId: string, result: 'done' | 'not_done') => invoke('browserLines:confirmWrite', companyId, cardId, result),
   cancelBrowserWrite: (companyId: string, cardId: string) => invoke('browserLines:cancelWrite', companyId, cardId),
   allowBrowserWrite: (companyId: string, cardId: string, allow: boolean) => invoke('browserLines:allowWrite', companyId, cardId, allow),
-  pressBrowserWrite: (companyId: string, cardId: string, seq: number, pressed: boolean) => invoke('browserLines:pressWrite', companyId, cardId, seq, pressed),
+  pressBrowserWrite: (companyId: string, cardId: string, seq: number, pressed: boolean, choice?: ReminderChoice) => invoke('browserLines:pressWrite', companyId, cardId, seq, pressed, choice),
+  actOnCardReminder: (companyId: string, cardId: string, act: ReminderCardAct) => invoke('browserLines:reminder', companyId, cardId, act),
+  getRecordReminders: (companyId: string, recordId: string) => invoke('reminders:onRecord', companyId, recordId),
+  actOnRecordReminder: (companyId: string, recordId: string, act: ReminderCardAct) => invoke('reminders:act', companyId, recordId, act),
   listWaitingBrowserCards: (companyId: string) => invoke('browserLines:waiting', companyId),
   onWaitingBrowserCardsChanged: callback => subscribe('browserLines:waitingChanged', callback),
   decideBrowserStop: (companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned' | 'signedIn') => invoke('browserLines:decide', companyId, cardId, choice),
+  getBrowserList: (companyId: string, cardId: string) => invoke('browserLists:card', companyId, cardId),
+  actBrowserList: (companyId: string, cardId: string, action) => invoke('browserLists:act', companyId, cardId, action),
   getBrowserPc: (companyId: string) => invoke('browserDevice:get', companyId),
   registerBrowserPc: (companyId: string, label: string) => invoke('browserDevice:register', companyId, label),
   withdrawBrowserPc: (companyId: string) => invoke('browserDevice:withdraw', companyId),
@@ -679,7 +688,7 @@ const api: ElectronAPI = {
   sendBrowserRecording: (companyId: string) => invoke('browserRecording:send', companyId),
   discardBrowserRecording: (companyId: string) => invoke('browserRecording:discard', companyId),
   makeCompanySkill: (companyId: string, draftId: string, version: string, conversationId?: string | null) => invoke('browserShow:makeCompanySkill', companyId, draftId, version, conversationId ?? null),
-  companySkillState: (companyId: string, draftId: string, conversationId?: string | null) => invoke('browserShow:companySkillState', companyId, draftId, conversationId ?? null),
+  companySkillState: (companyId: string, draftId: string, version: string, conversationId?: string | null) => invoke('browserShow:companySkillState', companyId, draftId, version, conversationId ?? null),
   showExample: (companyId: string, conversationId: string | null, call: ShowExampleCall) => invoke('browserShow:example', companyId, conversationId, call),
   listPluginStepTurns: (companyId: string) => invoke('aiTurns:pluginTurns', companyId),
   listPersonSteps: (companyId: string, recordId: string) => invoke('pluginSteps:onRecord', companyId, recordId),

@@ -399,6 +399,19 @@ describe('「確かめて送る」: the items of a set still to press are one jo
     expect(JSON.stringify(hid)).not.toContain(hidden)
   })
 
+  it('a set being corrected: left halfway, a mail alone is a row; at work it waits for nobody; the record\'s own 「止まりました」 of that run is the same job', () => {
+    const deal = put('project', 'active', {}, { title: '架空商事 研修導入' })
+    const mail = (correcting: 'working' | 'stopped') => [{ runId: 'run-fix', recordId: deal, itemIds: ['outbound_message-0000aa'], at: TS, correcting }]
+    const rows = (correcting: 'working' | 'stopped') => service.list(m('u-alice'), { sets: mail(correcting), setRows: true }).items.filter(i => i.recordId === deal)
+    expect(rows('stopped').map(i => i.set?.correcting)).toEqual(['stopped'])
+    expect(rows('working')).toEqual([])
+    // The record on the AI's turn whose correction stopped: its own row, now of the same job.
+    const work = put('task', 'preparing', { assignee: 'u-alice' })
+    run('run-fix', work, 'waiting_person')
+    const own = service.list(m('u-alice'), { sets: mail('stopped').map(s => ({ ...s, recordId: work })), setRows: true }).items.filter(i => i.recordId === work)
+    expect(own.map(i => [i.back, i.set?.key])).toEqual([['stopped', 'set:run-fix']])
+  })
+
   it('a set whose record the member does not read names nothing: its items stay rows of their own', () => {
     const hidden = put('project', 'active', {}, { place: { owner: 'u-bob' }, title: '見えない案件' })
     const stage = put('approval', 'pending', { assignee: 'u-alice', next_actor: 'u-alice', requested_by: 'u-alice' })

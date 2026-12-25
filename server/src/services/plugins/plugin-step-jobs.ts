@@ -39,6 +39,9 @@ export interface StepJobDeps {
 export type { StepJobView } from '../../../shared/types/plugins'
 import type { StepJobView } from '../../../shared/types/plugins'
 
+/** A plugin's step, and whose it is. */
+export interface PluginStepOf { pluginId: string; step: PluginStep }
+
 const FORBIDDEN = () => refuse('forbidden', '業務の手順を動かす人は、管理者が決めます。', { code: 'STEP_JOB_FORBIDDEN' })
 const NO_STEP = () => refuse('not-found', 'その手順は、自動の仕事として入っていません。', { code: 'STEP_JOB_NOT_FOUND' })
 const SKILL_NOT_YET = () => refuse('conflict', '会社の Skill に置き換えた手順は、まだ時刻で動かせません。置き換えを外すと動かせます。', { code: 'STEP_JOB_COMPANY_SKILL' })
@@ -178,9 +181,9 @@ export function createStepJobs(deps: StepJobDeps) {
 
     /**
      * The C4 gate's step for an AI run (services/plugins/plugin-ai-tools.ts): a run of a schema-7 job's occurrence → its
-     * step now, or false (it may not run: nothing passes); null → not such a run (the gate decides as before).
+     * step now with its plugin, or false (it may not run: nothing passes); null → not such a run (the gate decides as before).
      */
-    stepOfRun(companyId: string, runId: string): PluginStep | false | null {
+    stepOfRun(companyId: string, runId: string): PluginStepOf | false | null {
       const handle = companyData.forCompany(companyId)
       const run = handle.aiRuns.byId(runId)
       if (!run || run.subject.kind !== 'occurrence') return null
@@ -191,11 +194,12 @@ export function createStepJobs(deps: StepJobDeps) {
       const definition = storedJobDefinition(version)
       if (definition === null) return false
       if (definition.run.kind !== 'plugin_step') return null
-      return stepNow(companyId, definition) ?? false
+      const step = stepNow(companyId, definition)
+      return step ? { pluginId: definition.run.plugin, step } : false
     },
 
     /** `stepOfRun` with the operator's stops read this moment, not within their allowed age: the C4 gate's (every write). */
-    async stepOfRunNow(companyId: string, runId: string): Promise<PluginStep | false | null> {
+    async stepOfRunNow(companyId: string, runId: string): Promise<PluginStepOf | false | null> {
       await shelf.refreshStops()
       return this.stepOfRun(companyId, runId)
     },

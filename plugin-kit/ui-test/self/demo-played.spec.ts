@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, watch } from '../fixtures'
+import { playDemo } from '../../src/demo/play'
 import { loadPlugin } from '../../src/load'
 import { startPreviewServer } from '../../src/preview-server'
 
@@ -28,7 +29,7 @@ function copied() {
   }
   const out = join(root, 'out.html')
   const exportDemo = (args: string[] = [], env: Record<string, string> = {}) => {
-    const r = spawnSync(process.execPath, [join(KIT, 'bin', 'acb-kit.mjs'), 'export-demo', join(root, 'sample-time-sheet@0.1.0'), '--out', out, ...args], { encoding: 'utf8', env: { ...process.env, ...env } })
+    const r = spawnSync(process.execPath, [join(KIT, 'bin', 'acb-kit.mjs'), 'export-demo', join(root, 'sample-time-sheet@0.1.0'), '--out', out, '--no-look', ...args], { encoding: 'utf8', env: { ...process.env, ...env } })
     return { status: r.status, said: r.stdout + r.stderr, written: existsSync(out) }
   }
   return { root, change, exportDemo }
@@ -63,6 +64,54 @@ test('ブラウザが無ければ、通したことにせず、入れ方を言�
   expect(r.said).toContain('npx playwright install chromium')
   expect(r.said).not.toContain('一度通しました')
   expect(r).toMatchObject({ status: 1, written: false })
+})
+
+/** A page with the demo's guide and nothing else: `draw` runs before the guide says it is ready. */
+const guideOnly = (draw: string) => `<!doctype html><meta charset="utf-8"><p id="step-count"></p><p id="step-title"></p><p id="check"></p><button id="next">次へ</button><script>
+  ${draw}
+  const say = (id, text) => { document.getElementById(id).textContent = text }
+  say('step-title', 'はじめ'); say('step-count', '1 / 1'); document.getElementById('check').dataset.state = 'ok'
+  document.getElementById('next').onclick = () => say('check', 'デモはここまでです')
+</script>`
+
+test('ブラウザでは開いても、アプリの HTML の表示では真っ白になる・画面の枠が出ないデモは、通したことにしない', async () => {
+  test.setTimeout(60_000)
+  // Nothing wrong with the page itself: tried both ways, it is let through.
+  expect(await playDemo(guideOnly(''))).toEqual([])
+  // What demos were before 2026-12-25: the storage read as they load, and the screens in frames at blob: addresses.
+  expect((await playDemo(guideOnly("localStorage.getItem('x')"), 3000)).join()).toMatch(/アプリの HTML の表示で開くと、何も出ません（.*localStorage/)
+  const frame = "const f = document.createElement('iframe'); f.src = URL.createObjectURL(new Blob(['x'], { type: 'text/html' })); document.body.append(f)"
+  expect((await playDemo(guideOnly(frame))).join()).toMatch(/アプリの HTML の表示で開くと、.*画面が出ません/)
+  // The other way round is told too: a page that needs what only the viewer's answer brings.
+  expect((await playDemo(guideOnly("if (location.protocol === 'file:') throw new Error('こわれた')"), 3000)).join()).toMatch(/ブラウザでファイルを開くと、何も出ません（こわれた）/)
+})
+
+test('途中の確かめ（try）は、見本のとおりなら台本まで通してデモを書き、直すところがあればそこで止まる', () => {
+  test.setTimeout(90_000)
+  const d = copied()
+  const at = join(d.root, 'sample-time-sheet@0.1.0')
+  const tried = () => { const r = spawnSync(process.execPath, [join(KIT, 'bin', 'acb-kit.mjs'), 'try', at], { encoding: 'utf8', cwd: d.root }); return { status: r.status, said: r.stdout + r.stderr } }
+  const good = tried()
+  expect(good.said).toMatch(/直すところ 0[\s\S]*一度通しました/)
+  expect(good.status).toBe(0)
+  const demo = join(d.root, 'sample-time-sheet.demo.html')
+  expect(existsSync(demo)).toBe(true)
+  // A script that no longer fits.
+  d.change('demo/script.yaml', t => t.replace('作業 9.5 時間', '作業 99 時間'))
+  const bad = tried()
+  expect(bad.said).toContain('「作業 99 時間」')
+  expect(bad.status).toBe(1)
+  // A declaration to correct stops it before the browser is opened.
+  d.change('sample-time-sheet@0.1.0/plugin.yaml', t => `${t}\nno_such_key: 1\n`)
+  const unread = tried()
+  expect(unread.status).toBe(1)
+  expect(unread.said).not.toContain('「作業 99 時間」')
+  // Without a script the screens were not tried, and it says so.
+  rmSync(join(d.root, 'demo'), { recursive: true, force: true })
+  d.change('sample-time-sheet@0.1.0/plugin.yaml', t => t.replace('\nno_such_key: 1\n', ''))
+  const none = tried()
+  expect(none).toMatchObject({ status: 0 })
+  expect(none.said).toContain('画面は確かめていません')
 })
 
 test('見本の会社の「きょう」が、下見の画面にもデモの画面にも渡る', async ({ page }) => {

@@ -96,14 +96,14 @@ test('a refusal is logged by host only, never with its path or query', () => {
 
 
 test('every connection of the window not to the site\'s hosts goes to the refusing proxy', () => {
-  const find = new Function(`${browserProxyScript(site, 4321)}; return FindProxyForURL`)() as (url: string, host: string) => string
+  const find = new Function(`${browserProxyScript(site, 4321, [], true)}; return FindProxyForURL`)() as (url: string, host: string) => string
   assert.equal(find('https://manager.example.net/x', 'manager.example.net'), 'DIRECT')
   assert.equal(find('https://manager.example.net./x', 'MANAGER.example.net.'), 'DIRECT')
   assert.equal(find('https://cdn.example.net/a.js', 'cdn.example.net'), 'DIRECT')
   for (const host of ['evil.example.org', 'example.net', 'x.manager.example.net', 'manager.example.net.evil.org', '127.0.0.1', '']) {
     assert.equal(find(`https://${host}/`, host), 'PROXY 127.0.0.1:4321', host)
   }
-  assert.throws(() => browserProxyScript(site, 0))
+  assert.throws(() => browserProxyScript(site, 0, [], true))
 })
 
 test('a response never registers a reporting endpoint, and a page turns off DNS prefetching', () => {
@@ -148,9 +148,10 @@ const policy = (browser: unknown): AgentPolicy =>
   ({ version: 'v', sandbox: { mode: 'enforce', allowedDomains: [], deniedReadPaths: [], onUnavailable: 'record-only', source: 'company' }, ...(browser ? { browser } : {}) }) as AgentPolicy
 const on = (sites: BrowserSiteSetting[] = [site]) => ({ mode: 'on', sites, source: 'company' })
 
-function world(options: { clearFails?: boolean; slow?: boolean; developerAssetHosts?: boolean } = {}) {
+function world(options: { clearFails?: boolean; slow?: boolean; developerAssetHosts?: boolean; record?: NonNullable<ReturnType<BrowserShell['open']>['record']>; look?: () => Promise<'need-login' | null>; leftOver?: () => boolean } = {}) {
   const opened: Array<BrowserWindowSpec & { closed: boolean; site: BrowserSiteSetting; close: () => void }> = []
   const loaded: string[] = []
+  const fronted: string[] = []
   const cleared: string[] = []
   let releaseClear: () => void = () => {}
   const shell: BrowserShell = {
@@ -158,11 +159,14 @@ function world(options: { clearFails?: boolean; slow?: boolean; developerAssetHo
       const entry = { ...spec, closed: false, close() { entry.closed = true; spec.onClosed() } }
       opened.push(entry)
       return {
-        focus() {},
+        focus() { fronted.push(spec.partition) },
         close: () => entry.close(),
         updateSite(next) { entry.site = next },
         run: { enterAi: async () => true, leaveAi: async () => {}, pageClean: () => true, request: async () => ({ status: 200, body: '' }), closed: () => entry.closed },
         async whenLoaded() { loaded.push(spec.partition); return true },
+        ...(options.record ? { record: options.record } : {}),
+        ...(options.leftOver ? { leftOver: options.leftOver } : {}),
+        ...(spec.look ? { look: options.look ?? (async () => lookPage(entry)) } : {}),
       }
     },
     clearPartition(partition) {
@@ -174,7 +178,7 @@ function world(options: { clearFails?: boolean; slow?: boolean; developerAssetHo
   }
   let user: string | null = 'user-1'
   const browser = createBrowserController({ shell, userId: () => user, developerAssetHosts: options.developerAssetHosts, log: { warn() {} } })
-  return { browser, opened, cleared, loaded, setUser: (u: string | null) => { user = u }, release: () => releaseClear() }
+  return { browser, opened, fronted, cleared, loaded, setUser: (u: string | null) => { user = u }, release: () => releaseClear() }
 }
 
 test('a run finds only the signed-in member\'s open window of a site their current valid policy lists', () => {
@@ -193,6 +197,107 @@ test('a run finds only the signed-in member\'s open window of a site their curre
   w.browser.policyFailed('c1')
   assert.equal(w.browser.runWindow('c1', site.host), null, 'no valid answer')
   assert.equal(w.browser.siteNow('c1', site.host), null)
+})
+
+test('a held window is its own: a session of one use, found by no run or look, gone with the policy, the login or the account', async () => {
+  const surface = { start: async () => true, stop: async () => {}, active: () => false }
+  const ends: Array<[string, (w: ReturnType<typeof world>) => void, boolean]> = [
+    ['the same answer again', w => w.browser.policyAnswered('c1', policy(on())), false],
+    ['another company\'s answer', w => w.browser.policyAnswered('c2', policy(on([]))), false],
+    ['the site is off the list', w => w.browser.policyAnswered('c1', policy(on([]))), true],
+    ['the site\'s setting changed', w => w.browser.policyAnswered('c1', policy(on([{ ...site, level: site.level === 'write' ? 'read' : 'write' }]))), true],
+    ['refused', w => w.browser.policyFailed('c1', { refused: true }), true],
+    ['signed out', w => w.browser.signedOut(), true],
+    ['another account', w => w.browser.signedIn('user-2'), true],
+    ['the login removed', w => { void w.browser.clearLogin('c1', site.host) }, true],
+  ]
+  for (const [what, end, closes] of ends) {
+    const w = world({ record: surface })
+    w.browser.policyAnswered('c1', policy(on()))
+    let closed = 0
+    assert.ok(w.browser.openHeld('c1', site.host, () => { closed++ }).ok)
+    const held = w.opened[0]
+    assert.equal(held.loginFrom, browserPartition('user-1', 'c1', site.host))
+    assert.notEqual(held.partition, held.loginFrom)
+    assert.doesNotMatch(held.partition, /^persist:/)
+    assert.equal(w.browser.runWindow('c1', site.host), null)
+    assert.equal(w.browser.recordWindow('c1', site.host), null)
+    end(w)
+    assert.equal(closed, closes ? 1 : 0, what)
+    if (closes) assert.ok(w.cleared.includes(held.partition), what)
+  }
+  const w = world({ record: surface })
+  assert.equal(w.browser.openHeld('c1', site.host, () => {}).ok, false, 'no valid answer')
+  w.browser.policyAnswered('c1', policy(on()))
+  w.browser.openHeld('c1', site.host, () => {})
+  w.browser.openHeld('c1', site.host, () => {})
+  assert.notEqual(w.opened[0].partition, w.opened[1].partition)
+})
+
+const lookPage = (entry: { closed: boolean; close: () => void }) => ({
+  snapshot: async () => null, words: async () => null, pictures: async () => null, writesRefused: () => 0, signIn: () => false, pageClean: () => true,
+  closed: () => entry.closed, close: async () => { entry.close() },
+})
+const LOOK = '/items/1?tab=2'
+
+test('a look opens only while the site\'s own window is not there, with the login this PC holds, and is found by no run', async () => {
+  const w = world()
+  const signal = new AbortController().signal
+  const look = () => w.browser.lookWindow('c1', site.host, LOOK, signal)
+  assert.equal(await look(), null, 'no valid answer')
+  w.browser.policyAnswered('c1', policy(on()))
+  assert.equal(await look(), 'need-login')
+  w.browser.open('c1', site.host)
+  assert.equal(await look(), 'window-open', 'the member may be at work in it, in front or not')
+  assert.equal(w.browser.windowOpen('c1', site.host), true)
+  assert.equal(w.opened.length, 1)
+  w.opened[0].close()
+  const page = await look()
+  assert.ok(page && typeof page === 'object')
+  assert.deepEqual([w.opened[1].look, w.opened[1].partition, w.opened[1].openedBy], [{ path: LOOK }, w.opened[0].partition, 'ai'])
+  assert.deepEqual([w.browser.windowOpen('c1', site.host), w.browser.browseWindow('c1', site.host), w.browser.runWindow('c1', site.host)], [false, null, null])
+  assert.equal(await look(), null, 'one at a time')
+  await page.close()
+  assert.ok(await look(), 'gone with its end; the login stays')
+})
+
+test('a window of the site opened during a look, whoever opens it, ends the look first; so do the ends of a login', async () => {
+  const signal = new AbortController().signal
+  const ends: Array<[string, (w: ReturnType<typeof world>) => unknown, boolean]> = [
+    ['the member opens it', w => w.browser.open('c1', site.host), true], ['a run opens it', w => w.browser.windowForRun('c1', site.host, signal), true],
+    ['the same answer again', w => w.browser.policyAnswered('c1', policy(on())), false], ['the site is off the list', w => w.browser.policyAnswered('c1', policy(on([]))), true],
+    ['signed out', w => w.browser.signedOut(), true], ['the login removed', w => { void w.browser.clearLogin('c1', site.host) }, true],
+  ]
+  for (const [what, end, closes] of ends) {
+    const w = world()
+    w.browser.policyAnswered('c1', policy(on()))
+    w.browser.open('c1', site.host)
+    w.opened[0].close()
+    const page = await w.browser.lookWindow('c1', site.host, LOOK, signal)
+    assert.ok(page && typeof page === 'object', what)
+    await end(w)
+    assert.equal(page.closed(), closes, what)
+  }
+})
+
+test('a window left over from the AI\'s finished work gives way to a look; any other stays', async () => {
+  let over = false
+  const w = world({ leftOver: () => over })
+  w.browser.policyAnswered('c1', policy(on()))
+  w.browser.open('c1', site.host)
+  const look = () => w.browser.lookWindow('c1', site.host, LOOK, new AbortController().signal)
+  assert.equal(await look(), 'window-open')
+  assert.equal(w.opened[0].closed, false)
+  over = true
+  assert.equal(w.browser.windowOpen('c1', site.host), false)
+  assert.ok(await look())
+  assert.equal(w.opened[0].closed, true)
+  const failed = world({ look: async () => null })
+  failed.browser.policyAnswered('c1', policy(on()))
+  failed.browser.open('c1', site.host)
+  failed.opened[0].close()
+  assert.equal(await failed.browser.lookWindow('c1', site.host, LOOK, new AbortController().signal), null)
+  assert.equal(failed.opened[1].closed, true, 'a page that did not open leaves no window')
 })
 
 test('nothing opens before a valid answer, for an older server without `browser`, or when it is off', () => {
@@ -225,6 +330,7 @@ test('the host the renderer names opens only when the current policy lists it ex
   assert.equal(w.opened.length, 1)
   assert.doesNotMatch(w.opened[0].partition, /^persist:/, 'the login lives in memory only')
   assert.equal(w.browser.open('c1', site.host).ok, true, 'a second press focuses the same window')
+  assert.equal(w.fronted.length, 1)
   assert.equal(w.opened.length, 1)
 })
 
@@ -271,8 +377,9 @@ test('a run reopens the window of a site whose login this app run holds, through
   assert.deepEqual(await w.browser.windowForRun('c1', site.host, signal), { kind: 'opened' })
   assert.equal(w.opened.length, 2)
   assert.equal(w.opened[1].partition, browserPartition('user-1', 'c1', site.host), 'the same login, in memory')
-  assert.equal(w.opened[0].inactive, undefined, '「開いてログインする」 takes the keyboard')
-  assert.equal(w.opened[1].inactive, true, 'a window a run opened leaves the member\'s typing where it was')
+  assert.equal(w.opened[0].openedBy, 'person', '「開いてログインする」 takes the keyboard')
+  assert.equal(w.opened[1].openedBy, 'ai', 'a window a run opened leaves the member\'s typing where it was')
+  assert.deepEqual(w.fronted, [], 'a run never brings a window forward, open already or not')
   assert.ok(w.browser.runWindow('c1', site.host))
   assert.equal(w.loaded.length, 2, 'waits for the page each time a run asks')
 })

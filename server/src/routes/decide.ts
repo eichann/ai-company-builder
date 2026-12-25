@@ -6,7 +6,8 @@
  *   GET /me/decide         → DecideListAnswer (the member's own, built now; writes nothing);
  *                            `?include=handed` adds the member's other tasks (頼まれごと); another type's work that
  *                            first came to the member is listed to every app (decide-list.md); `?sets=rows`: the app
- *                            draws a set's row, so a set of only a mail draft comes as a row of its own
+ *                            draws a set's row, so a set of only a mail draft comes as a row of its own;
+ *                            `?corrections=rows`: and the row of a set being corrected
  *   GET /me/decide/ai-done → AiDoneAnswer (「AI が済ませたもの」: the member's own messages the AI closed; writes nothing)
  */
 import { Hono } from 'hono'
@@ -22,8 +23,9 @@ decideRoute.get('/me/decide', companyMember, async (c) => {
   // Read before the sets: a run closing in between then has its set, whose items are never held back. A failed read hides nothing.
   const preparing = await preparedPress.preparing(c.var.member).catch(() => new Set<string>())
   // The member's own sets still to press, so one set is one row (「確かめて送る（N件）」); a failed read leaves the rows as they were.
-  const sets = await preparedPress.pendingSets(c.var.member).catch(() => [])
-  for (const id of sets.flatMap(s => s.itemIds)) preparing.delete(id)
+  const pending = await preparedPress.pendingSets(c.var.member).catch(() => [])
+  const sets = c.req.query('corrections') === 'rows' ? pending : pending.filter(s => !s.correcting)
+  for (const s of sets) if (!s.correcting) for (const id of s.itemIds) preparing.delete(id)
   return c.json({ success: true, data: decideList.list(c.var.member, {
     sets, preparing,
     handed: c.req.query('include') === 'handed',

@@ -20,13 +20,15 @@ import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
 const LOSE_SIGHT_CODE = 'WOULD_LOSE_SIGHT'
 import { actOnRecord, shareRecord, undoRecordChange, unlinkRecord } from '../api'
 import { ShareWider } from '../../../shared/ui/ShareWider'
-import { ownOnlyLinked, shareWithLinked, type ShareFolder, type ShareTarget } from '../../../../shared/share-wider'
+import { lazyPart } from '../../../shared/ui/lazyPart'
+import { ownOnlyLinked, shareWithLinked, widensOnCard, type ShareFolder, type ShareTarget } from '../../../../shared/share-wider'
 import { useRecordCard } from '../hooks/useRecordCard'
 import { AiBand, BundleBody, type BundleTileEdit, type BundleWork } from './BundleBody'
 import { BundleActions, type BundleActInput } from './BundleActions'
 import { linkRows, meetingOpenRows, type NotDownloadedFolderOf } from './linkRows'
 import { IncomingActions, IncomingBody, IncomingLine, MeetingLine, MeetingOutputs, MeetingSummary, OpenButton, ReplyRequestActions } from './RecordDetails'
 import { RecordMarks } from './RecordRows'
+import { SiteStates } from './SiteStates'
 import { commandArea } from '../../../shared/commands/commands'
 import { useWorkThrough } from '../../../shared/hooks/useWorkThrough'
 import { orderOf, placeOf } from '../../../shared/lib/workThrough'
@@ -39,6 +41,8 @@ import { droppedText, driveFilesNote, mayCarryLink } from '../../../../shared/dr
 import type { TaskDriveLinkOptions } from '../../../../shared/tasks'
 import type { LinkedGroupExtra, LinkedRow } from '../../../shared/ui/LinkedColumn'
 
+// Only on the records that have a request to follow.
+const RecordReminders = lazyPart(() => import('./RecordReminders').then(m => m.RecordReminders))
 // Read when 「非公開にする」 is pressed.
 const MakePrivateDialog = lazy(() => import('./MakePrivateDialog').then(m => ({ default: m.MakePrivateDialog })))
 
@@ -311,9 +315,10 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
         return failure
       }} /></Suspense>
     : null
-  // 「部署・全社に出す」 from the 「あなただけ」 badge (records.md "Owner-only records"): a まとまり or a 決めたこと the AI made for
-  // the member alone. Its linked records of the member's alone follow only when chosen (off at first); each is its own share.
+  // 「部署・全社に出す」 from the 「あなただけ」 badge (records.md "Owner-only records"): a まとまり, a 決めたこと or a plugin's record
+  // the AI made for the member alone (`widensOnCard`). Its linked records of the member's alone follow only when chosen (off at first); each is its own share.
   const linkedOwn = ownOnlyLinked(card.links, card.record.id)
+  const widens = !viewOnly && card.version !== undefined ? widensOnCard(card.record) : null
   const widen = async (target: ShareTarget, alsoLinked: boolean): Promise<string | null> => {
     if (card.version === undefined) return null
     setBusy(true)
@@ -326,16 +331,18 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
     const where = 'company' in target ? '全社' : `「${target.name}」`
     const more = r.shown > 0 ? `（つながっている${r.shown}件も）` : ''
     const refused = r.refused > 0 ? `。つながっている${r.refused}件は出せませんでした：${r.firstRefusal ?? ''}` : ''
-    changed(`${where}に出しました${more}${refused}`, null)
+    // A plugin's record: what the AI made with it and still is the member's alone does not follow by itself.
+    const rest = widens === 'department' && linkedOwn.length > r.shown + r.refused ? '。AI が一緒に作った物は、それぞれのカードから出せます' : ''
+    changed(`${where}に出しました${more}${refused}${rest}`, null)
     return null
   }
-  const widenable = !viewOnly && card.record.personal === true && card.version !== undefined && (card.record.kind === 'bundle' || card.record.kind === 'decision')
-  const seenBy = widenable ? <ShareWider folders={shareFolders} company busy={busy} linked={linkedOwn.length} onShare={widen} /> : null
+  const widenTo = { folders: shareFolders, company: widens === 'company', byType: widens === 'department', busy, linked: linkedOwn.length, onShare: widen }
+  const seenBy = widens ? <ShareWider {...widenTo} /> : null
   // …and the same chooser as a plain button beside the title (usability memo 70): the badge alone was not seen as one.
-  const shareButton = widenable ? <ShareWider as="button" folders={shareFolders} company busy={busy} linked={linkedOwn.length} onShare={widen} /> : null
+  const shareButton = widens ? <ShareWider as="button" {...widenTo} /> : null
   const detail = card.detail
   const workable = detail?.kind === 'bundle' && renderPeek
-  const cardBody = <CardBody seenByOwn={seenBy} shareOwn={shareButton} bundleEdit={bundleEdit} {...(renderPeek && detail?.kind === 'bundle' ? { bundleWork: { listKey: workKey, shown: peek, onOpen: work.show } } : {})} participants={participants} card={card} rootPath={rootPath} incoming={incoming} renderMeeting={viewOnly ? undefined : renderMeeting} onReload={reload} sections={renderSections?.(card.record)} source={renderSource?.(card.record)} renderApproval={renderApproval}
+  const cardBody = <CardBody companyId={companyId} seenByOwn={seenBy} shareOwn={shareButton} bundleEdit={bundleEdit} {...(renderPeek && detail?.kind === 'bundle' ? { bundleWork: { listKey: workKey, shown: peek, onOpen: work.show } } : {})} participants={participants} card={card} rootPath={rootPath} incoming={incoming} renderMeeting={viewOnly ? undefined : renderMeeting} onReload={reload} sections={renderSections?.(card.record)} source={renderSource?.(card.record)} renderApproval={renderApproval}
     field={field} fieldFirst={toPress === card.record.id} notes={notes} notDownloadedFolderOf={notDownloadedFolderOf} driveRows={driveRows} driveExtra={driveExtra}
     drop={{ label: `ファイル・フォルダ・${driveExtra ? 'Drive のリンク・' : ''}やること・相談`,
       // A Drive link dragged from the browser is linked too, where the card offers Drive.
@@ -377,7 +384,8 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   )
 }
 
-function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections, source, renderApproval, consult, field, fieldFirst, notes, drop, notDownloadedFolderOf, onUnlink, participants, driveRows, driveExtra, bundleEdit, bundleWork, seenByOwn, shareOwn }: {
+function CardBody({ companyId, card, rootPath, incoming, renderMeeting, onReload, sections, source, renderApproval, consult, field, fieldFirst, notes, drop, notDownloadedFolderOf, onUnlink, participants, driveRows, driveExtra, bundleEdit, bundleWork, seenByOwn, shareOwn }: {
+  companyId: string
   /** The 「あなただけ」 badge that shows it to more people (`ShareWider`), in place of the plain one. */
   seenByOwn: ReactNode
   /** ［部署・全社に出す］ beside the title (`ShareWider as="button"`), for the same record as `seenByOwn`. */
@@ -449,6 +457,8 @@ function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections,
       links={<LinkedColumn rows={rows} notice={notes} drop={drop} extras={[...(driveExtra ? [driveExtra] : []), ...(consult.extra ? [consult.extra] : [])]} first={record.thing === 'bundle' ? 'task' : undefined} />}>
       {detail?.kind !== 'meeting' && field}
       {body}
+      {card.sites && !card.featureOff && <SiteStates companyId={companyId} recordId={record.id} rows={card.sites} onKept={onReload} />}
+      {card.reminders && !card.featureOff && <RecordReminders key={record.id} companyId={companyId} recordId={record.id} />}
       {source}
       {sections}
     </RecordPage>

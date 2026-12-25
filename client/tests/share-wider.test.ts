@@ -7,7 +7,7 @@
 // - the words name where it goes and say it cannot be made 「あなただけ」 again.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ownOnlyLinked, shareWithLinked, shareWords } from '../shared/share-wider'
+import { ownOnlyLinked, shareWithLinked, shareWords, widensOnCard } from '../shared/share-wider'
 
 const BUNDLE = 'project-0123456789abcdef'
 
@@ -25,6 +25,15 @@ test('only the member’s own linked やること and 決めたこと are offere
     { path: '営業/見積.md' } as never,
   ]
   assert.deepEqual(ownOnlyLinked(links, BUNDLE), [{ id: 'task-aaaaaaaaaaaaaaaa', version: 2 }, { id: 'decision-0000000000000099', version: 4 }])
+})
+
+test('offered on the card: a まとまり and a 決めたこと anywhere, a plugin’s own record in a department only; a やること, a mail or a meeting not here, nor one others see', () => {
+  const at = (['bundle', 'decision', 'other', 'task', 'interaction'] as const).map(kind => widensOnCard({ kind, personal: true }))
+  assert.deepEqual(at, ['company', 'company', 'department', null, null])
+  assert.equal(widensOnCard({ kind: 'other' }), null)
+  // Its type may let fewer than the department see it: the words never say everyone there does.
+  assert.doesNotMatch(shareWords({ folder: '営業部', name: '営業部' }, true), /みんな/)
+  assert.match(shareWords({ folder: '営業部', name: '営業部' }, true), /「営業部」に出します。.*「あなただけ」には戻せません/)
 })
 
 test('the record first; refused, nothing linked is shared', async () => {

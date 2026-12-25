@@ -6,8 +6,8 @@
  * The AI gets back the plan's number and fixed words: never a fact, a hash, the page's text, and never
  * the result of a run (it cannot approve, claim, permit, report or confirm: no such tool exists).
  *
- * Given only while the switch is on (off unless this PC's enabled registration: the tool does not exist) and only to an agent
- * with `capabilities.browserOperator` (Claude Code, in process; agents/claude.ts).
+ * Given while the switch is on (this PC's enabled registration) or, before that, where the company set sites (pc-first.ts: a
+ * call then stops and says why), and only to an agent with `capabilities.browserOperator` (Claude Code, in process; agents/claude.ts).
  */
 import { z } from 'zod'
 import { BROWSER_REQUEST_SERVER, BROWSER_REQUEST_TOOL, BROWSER_REQUEST_WORDS as W } from '../../shared/browser-plans'

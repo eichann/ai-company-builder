@@ -71,7 +71,7 @@ import type { ArchiveCursor, ArchivedTasksResult, BundleChoicesResult, PreparedP
 import type { DroppedThing, DropLinkResult } from './link-drop'
 import type { TagSuggestions } from './tag-suggest'
 import type { TaskCardResult } from './task-card'
-import type { AiTurnClaimResult, AiTurnSettleResult, AutoTurnSettings } from './ai-turns'
+import type { AiTurnClaimResult, AiTurnSettleResult, StopCorrectionResult, AutoTurnSettings } from './ai-turns'
 import type { MailAttachmentOpenResult, MailAttachmentPagesResult, MailAwaitReply, MailDraftEdit, MailReplyInput, OutboundMailResult } from './outbound-mail'
 import type { AppCommandAnswer, AppCommandRequest } from './app-commands'
 import type { CompanyFolderKind } from './company-folder'
@@ -105,11 +105,14 @@ import type { TomariReviewResult, TomariReviewTarget } from './tomari-review'
 import type { AiDoneState, DecideState, NeedsReplyAnswer } from './decide-inbox'
 // lane B ▲
 // lane C ▼
+import type { ReminderCardAct, ReminderChoice, ReminderOnRecord } from './reminder-views'
+import type { SeenOutcome } from './seen-on-site'
 import type { BrowserActionResult, BrowserSitesResult } from './browser-operation'
 import type { BrowserConfirmResult, BrowserPlanActAnswer, BrowserPlanGetResult, BrowserPlanListResult, BrowserPlanRunAnswer } from './browser-plans'
 import type { BrowserInspectionGetResult } from './browser-inspection'
 import type { BrowserWriteGetResult } from './browser-line-writes'
 import type { BrowserWaitingListResult } from './browser-waiting-cards'
+import type { BrowserListAction, BrowserListResult } from './browser-list-card'
 import type { BrowserAskResult, BrowserPcResult, BrowserSiteReadinessView } from './browser-device'
 import type { BrowserRecordingEdit, BrowserRecordingResult } from './browser-recorder'
 import type { CompanySkillPressResult, CompanySkillState } from './browser-show/company-skill-card'
@@ -833,7 +836,9 @@ export interface IpcInvokeChannels {
   /** The company's stop policy is confirmed by the server recently: without it no AI turn starts by itself (agent-stop.md). */
   'aiTurns:stopConfirmed': { args: [companyId: string]; result: boolean }
   /** Take the record's AI turn for this hidden consultation (its first AI action at this version; one PC wins). */
-  'aiTurns:claim': { args: [companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string]; result: AiTurnClaimResult }
+  'aiTurns:claim': { args: [companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string, correction?: { words: string; run: string | null }]; result: AiTurnClaimResult }
+  /** ［直すのをやめる］: `key` is the ask's `fix:<run id>`, `runId` the open correction as the card read it (null: none yet). */
+  'aiTurns:stopCorrection': { args: [companyId: string, key: string, runId: string | null]; result: StopCorrectionResult }
   /** After the automatic turn: done / failed / still in progress → put back to 「AI の番」. */
   'aiTurns:settle': { args: [companyId: string, recordId: string]; result: AiTurnSettleResult }
   /** 「もう一度」: give the record's execution run the server holds for a person back to the AI (S10b). */
@@ -858,6 +863,10 @@ export interface IpcInvokeChannels {
   'recordViews:forFile': { args: [companyId: string, companyPath: string]; result: RecordListResult }
   /** The やること / 案件 of the member's AI consultations (topic record ids); unreadable → null. */
   'recordViews:topics': { args: [companyId: string, recordIds: string[]]; result: ConsultationTopicsResult }
+  /** ［状況を見る］: the record's one page on its site looked at in a hidden window, read only (main window only). */
+  'seenOnSite:look': { args: [companyId: string, recordId: string, field: string]; result: SeenOutcome }
+  /** The member saw the place and pressed: kept once, as shown. */
+  'seenOnSite:keep': { args: [companyId: string, id: string]; result: SeenOutcome }
   'recordViews:lineage': { args: [companyId: string, recordId: string]; result: RecordLineage }
   /** 「記録の一覧」: one page of one kind (records-table.ts; the server answers only what the member reads). */
   'recordsTable:page': { args: [companyId: string, query: RecordsTableQuery]; result: RecordsTablePage }
@@ -869,7 +878,7 @@ export interface IpcInvokeChannels {
   'outboundMail:recipients': { args: [companyId: string, messageId: string]; result: OutboundMailResult }
   'outboundMail:update': { args: [companyId: string, messageId: string, edit: MailDraftEdit, conversationId?: string]; result: OutboundMailResult }
   'outboundMail:addRecipient': { args: [companyId: string, messageId: string, email: string, name?: string]; result: OutboundMailResult }
-  'outboundMail:send': { args: [companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean, asOfShown?: string[] | null]; result: OutboundMailResult }
+  'outboundMail:send': { args: [companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean, asOfShown?: string[] | null, recipientsShown?: string[] | null, earlierShown?: string | null]; result: OutboundMailResult }
 
   'outboundMail:openAttachment': { args: [companyId: string, messageId: string, sha256: string]; result: MailAttachmentOpenResult }
   'outboundMail:attachmentPages': { args: [companyId: string, messageId: string, sha256: string]; result: MailAttachmentPagesResult }
@@ -1173,9 +1182,18 @@ export interface IpcInvokeChannels {
   'browserLines:cancelWrite': { args: [companyId: string, cardId: string]; result: BrowserWriteGetResult }
   /** ［書いてよい］／［書かない］ about a write outside the run's promise (agent-browser.md "The run's promise"; a window showing its consultation). */
   'browserLines:allowWrite': { args: [companyId: string, cardId: string, allow: boolean]; result: BrowserWriteGetResult }
-  'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean]; result: BrowserWriteGetResult }
+  'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean, choice?: ReminderChoice]; result: BrowserWriteGetResult }
+  /** 催促 beside the request on its card: changed, allowed, entrusted afterwards or stopped (a window showing its consultation). */
+  'browserLines:reminder': { args: [companyId: string, cardId: string, act: ReminderCardAct]; result: BrowserWriteGetResult }
+  /** 「任せた催促」 of a record: the member's own alone; [] also from a server that has none. */
+  'reminders:onRecord': { args: [companyId: string, recordId: string]; result: ReminderOnRecord[] }
+  /** ［催促を止める］／［続ける］ and a correction before it (main window only): null when done, else why not, in words. */
+  'reminders:act': { args: [companyId: string, recordId: string, act: ReminderCardAct]; result: string | null }
   /** The member's 「ブラウザ操作」 cards that wait for them now (受け箱, a business plugin's screen); the main window only. */
   'browserLines:waiting': { args: [companyId: string]; result: BrowserWaitingListResult }
+  /** A list's card (the same input for many rows), and what the member does on it: a window showing its consultation only. */
+  'browserLists:card': { args: [companyId: string, cardId: string]; result: BrowserListResult }
+  'browserLists:act': { args: [companyId: string, cardId: string, action: BrowserListAction]; result: BrowserListResult }
   /** ［そのまま進める］／［やめる］ on a stopped card that asks to decide: its fixed answer, kept in main (agent-browser.md "The stopped card's answer"). */
   'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned' | 'signedIn']; result: { ok: true } | { ok: false; message: string; waiting?: true } }
   /** Settings › 「この PC」: this PC's registration state and the member's usable combinations — never the PC's key (main window only; agent-browser.md "This PC's registration"). */
@@ -1201,7 +1219,7 @@ export interface IpcInvokeChannels {
   /** 「手順ができました」's ［会社で使えるようにする］: the person's press on their own draft at that version (features/browser/show). */
   'browserShow:makeCompanySkill': { args: [companyId: string, draftId: string, version: string, conversationId?: string | null]; result: CompanySkillPressResult }
   /** The card drawn again: its request's state (the member's own requests only). */
-  'browserShow:companySkillState': { args: [companyId: string, draftId: string, conversationId?: string | null]; result: CompanySkillState }
+  'browserShow:companySkillState': { args: [companyId: string, draftId: string, version: string, conversationId?: string | null]; result: CompanySkillState }
   /** 「やって見せてください」's presses: the member's recording in this company, from the window showing that consultation. */
   'browserShow:example': { args: [companyId: string, conversationId: string | null, call: ShowExampleCall]; result: BrowserRecordingResult }
   /** The member's records at a business plugin's ai_turn step (C5, plugin-steps.md); main remembers them for the claim. */
@@ -1215,7 +1233,7 @@ export interface IpcInvokeChannels {
   /** 「続きをする」 pressed: the person's consultation of that step, with what the automatic run left. */
   'pluginSteps:continue': { args: [companyId: string, recordId: string, companyRoot?: string]; result: PluginStepContinueResult }
   /** What a step made for a record (its やること's 確かめる点, files, mail draft) for the record's card. */
-  'pluginSteps:deliverables': { args: [companyId: string, recordId: string]; result: StepDeliverablesView | null }
+  'pluginSteps:deliverables': { args: [companyId: string, recordId: string]; result: StepDeliverablesView | 'unread' | null }
   /** 「段落の書き換え案」's ［この段落を書き換える］ / ［元に戻す］: the card's id only (main holds what it stands for). */
   'documents:rewriteParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
   'documents:undoParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
@@ -1613,6 +1631,7 @@ export interface ElectronAPI {
   getAiTurnStopConfirmed: Invoke<'aiTurns:stopConfirmed'>
   claimAiTurn: Invoke<'aiTurns:claim'>
   settleAiTurn: Invoke<'aiTurns:settle'>
+  stopCorrection: Invoke<'aiTurns:stopCorrection'>
   retryAiTurn: Invoke<'aiTurns:retry'>
   watchNotifications: Invoke<'notifications:watch'>
   getNotificationsState: Invoke<'notifications:state'>
@@ -1630,6 +1649,8 @@ export interface ElectronAPI {
   getRecordCard: Invoke<'recordViews:card'>
   getRecordsForFile: Invoke<'recordViews:forFile'>
   getConsultationTopics: Invoke<'recordViews:topics'>
+  lookOnSite: Invoke<'seenOnSite:look'>
+  keepSeenOnSite: Invoke<'seenOnSite:keep'>
   getRecordLineage: Invoke<'recordViews:lineage'>
   getRecordsTablePage: Invoke<'recordsTable:page'>
   readAfterMeeting: Invoke<'afterMeeting:read'>
@@ -1817,9 +1838,14 @@ export interface ElectronAPI {
   cancelBrowserWrite: Invoke<'browserLines:cancelWrite'>
   allowBrowserWrite: Invoke<'browserLines:allowWrite'>
   pressBrowserWrite: Invoke<'browserLines:pressWrite'>
+  actOnCardReminder: Invoke<'browserLines:reminder'>
+  getRecordReminders: Invoke<'reminders:onRecord'>
+  actOnRecordReminder: Invoke<'reminders:act'>
   listWaitingBrowserCards: Invoke<'browserLines:waiting'>
   onWaitingBrowserCardsChanged: Subscribe<'browserLines:waitingChanged'>
   decideBrowserStop: Invoke<'browserLines:decide'>
+  getBrowserList: Invoke<'browserLists:card'>
+  actBrowserList: Invoke<'browserLists:act'>
   getBrowserPc: Invoke<'browserDevice:get'>
   registerBrowserPc: Invoke<'browserDevice:register'>
   withdrawBrowserPc: Invoke<'browserDevice:withdraw'>

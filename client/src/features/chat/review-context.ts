@@ -1,4 +1,5 @@
 import { createContext } from 'react'
+import type { BrowserActionResult } from '../../../shared/browser-operation'
 
 /**
  * The conversation's answers to its pending 「確認をお願いします」 request
@@ -17,6 +18,13 @@ export interface ReviewActions {
    * conversation: such a card then shows no answer button.
    */
   say?: (text: string) => void
+  /** The one 「ブラウザ操作を使う準備」 card still to press here (browserPcOpen.ts); the others say the work went on. */
+  openBrowserPcCard?: string
+  /**
+   * While a turn runs here: what the member can press on a row whose AI works in a site. `stop` is the conversation's own
+   * stop, nothing else; `openSite` brings that site's window to the front.
+   */
+  live?: { stop: () => void; openSite: (host: string) => Promise<BrowserActionResult> }
 }
 
 export const ReviewActionsContext = createContext<ReviewActions>({ confirm: () => {}, requestChanges: () => {} })

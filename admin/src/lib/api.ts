@@ -35,6 +35,7 @@ import {
   browserBlockedHostsSchema,
   browserRecordingSchema,
   browserRecordingsSchema,
+  browserRunsSchema,
   agentStopSchema,
   recordSettingsSchema,
   secondOpinionSchema,
@@ -80,7 +81,6 @@ import {
   pluginAudiencePreviewSchema,
   pluginAudienceSchema,
   pluginMappingCheckSchema,
-  pluginMoneyBatchesSchema,
   pluginSheetsSchema,
   sheetCheckSchema,
   sheetEmptySchema,
@@ -1012,6 +1012,16 @@ export const browserPcsApi = {
     getData(`/api/companies/${enc(companyId)}/browser-devices/${enc(deviceId)}/revoke`, browserDeviceSchema, { method: 'POST' }),
 }
 
+export type { BrowserRunSend, BrowserRunsList, BrowserRunView } from '../../../shared/types/browser-runs'
+
+/** 「だれがどのサイトを使ったか」: the AI's runs in the members' browsers (owner/admin see everyone's; read only). */
+export const browserRunsApi = {
+  list: (companyId: string, query: { user?: string; host?: string; from?: string; to?: string } = {}) => {
+    const search = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined)).toString()
+    return getData(`/api/companies/${enc(companyId)}/browser-runs${search ? `?${search}` : ''}`, browserRunsSchema)
+  },
+}
+
 export type { BrowserRecordingDetail, BrowserRecordingSummary, BrowserRecordingsList } from '../../../shared/types/browser-recordings'
 
 /** 「ブラウザ操作の記録」: what members recorded and sent (owner/admin see every one; never given to the AI). */
@@ -1024,7 +1034,8 @@ export const browserRecordingsApi = {
     getData(`/api/companies/${enc(companyId)}/browser-recordings/${enc(recordingId)}`, browserRecordingDeletedSchema, { method: 'DELETE' }),
 }
 
-export type { BrowserSkillApprovalMode, BrowserSkillStatus, BrowserSkillStepsView, BrowserSkillView, BrowserSkillsView } from '../../../shared/types/browser-skills'
+import type { BrowserSkillMarkBody } from '../../../shared/types/browser-skills'
+export type { BrowserSkillApprovalMode, BrowserSkillMarkBody, BrowserSkillStatus, BrowserSkillStepsView, BrowserSkillView, BrowserSkillsView } from '../../../shared/types/browser-skills'
 
 /**
  * 「Skill の承認」: the company's and departments' Skills with a browser declaration; approve exactly the version seen, or
@@ -1036,6 +1047,9 @@ export const browserSkillsApi = {
     getData(`/api/companies/${enc(companyId)}/browser-skill-approvals`, browserSkillSchema, { method: 'POST', body }),
   revoke: (companyId: string, skill: string) =>
     getData(`/api/companies/${enc(companyId)}/browser-skill-approvals/revoke`, browserSkillRevokedSchema, { method: 'POST', body: { skill } }),
+  /** 「表で見て、まとめて押してよい」 for one write a person sends; `undoWords` null takes it off. */
+  mark: (companyId: string, body: BrowserSkillMarkBody) =>
+    getData(`/api/companies/${enc(companyId)}/browser-skill-approvals/marks`, browserSkillSchema, { method: 'POST', body: { ...body } }),
   /** Its steps now, who changed them when, and the steps its approval saw. */
   steps: (companyId: string, skill: string) =>
     getData(`/api/companies/${enc(companyId)}/browser-skill-approvals?steps=${encodeURIComponent(skill)}`, browserSkillStepsSchema),
@@ -1654,7 +1668,6 @@ export type {
   PluginPackageView,
   PluginProblem,
   PluginReadScopeView,
-  PluginMoneyBatchesView,
   PluginSheetsView,
   SheetAudienceVerdict,
   SheetOpenersView,
@@ -1707,11 +1720,6 @@ export const pluginsApi = {
   /** The company's holders of one role (empty = nobody; an approval then goes to an owner / admin). */
   assignRole: (companyId: string, pluginId: string, role: string, userIds: string[]) =>
     getData(`${pluginPath(companyId, pluginId)}/roles/${enc(role)}`, pluginRolesSchema, { method: 'PUT', body: { userIds } }),
-  /** 「見込みの金額はまとめて承認」: each money field and its batch setting (null = approved one by one). */
-  moneyBatches: (companyId: string, pluginId: string) => getData(`${pluginPath(companyId, pluginId)}/money-batches`, pluginMoneyBatchesSchema),
-  /** One money field's threshold (whole yen) and window, or null to approve its changes one by one again. */
-  setMoneyBatch: (companyId: string, pluginId: string, field: string, setting: { thresholdYen: number; window: 'day' | 'week' } | null) =>
-    getData(`${pluginPath(companyId, pluginId)}/money-batches/${enc(field)}`, pluginMoneyBatchesSchema, { method: 'PUT', body: setting ?? { setting: null } }),
   /** The business's sheets copied into company spreadsheets: where each is copied, and places with rows left to empty. */
   sheets: (companyId: string, pluginId: string) => getData(`${pluginPath(companyId, pluginId)}/sheets`, pluginSheetsSchema),
   /** Who can open the file at `link`, read with the admin's own Google account (nothing is written). */

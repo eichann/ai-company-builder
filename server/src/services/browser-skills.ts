@@ -92,6 +92,8 @@ export const BROWSER_SKILL_WORDS = Object.freeze({
   badBody: '頼み方の形が正しくありません。',
   notApproved: 'この Skill のいまの宣言は、まだ承認されていません。',
   changed: 'この Skill の宣言が、見ている間に変わりました。読み込み直してから、もう一度確かめてください。',
+  notMarkable: 'この送信は、まとめて押す形にできません（人が押して送る、添付のない、消す物でない送信だけです）。',
+  markMoved: 'まとめて押してよいかの設定が、見ている間に変わりました。読み込み直してから、もう一度確かめてください。',
   notRevocable: 'この Skill には、取り消せる承認がありません。',
   ambiguous: 'その名前の Skill が、全社と部署（または複数の部署）にあります。どれを使うか決められないので、動かしていません。Skill のパス（全社のものは .claude/skills/<名前>、部署のものは <部署のフォルダ>/.claude/skills/<名前>）で頼み直してください。',
 })
@@ -107,6 +109,8 @@ export function browserSkillPlaceOf(skill: unknown): BrowserSkillPlace | null {
   if (typeof skill !== 'string' || skill.length > BROWSER_SKILL_REF_MAX) return null
   return isValidSkillName(skill) ? parseBrowserSkillPath(browserSkillPathOf(null, skill)) : parseBrowserSkillPath(skill.normalize('NFC'))
 }
+// eslint-disable-next-line no-control-regex
+const HIDDEN_RE = /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const exactKeys = (o: Record<string, unknown>, keys: readonly string[]) =>
   Object.keys(o).length === keys.length && keys.every(k => Object.prototype.hasOwnProperty.call(o, k))
@@ -207,11 +211,21 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
     return latest.mode === 'pre_approved' ? 'pre_approved' : 'approved'
   }
 
+  /** The writes a list's press could ever stand for: a person's own send, never one with a file nor one that deletes (nothing takes it back). */
+  const markable = (d: BrowserSkillDeclaration, write: number): boolean => {
+    const w = d.writes[write - 1]
+    return w !== undefined && w.confirm === 'person' && w.files === undefined
+      && w.method !== 'DELETE' && !Object.entries(w.fields).some(([k, v]) => k.toLowerCase() === '_method' && v.toLowerCase() === 'delete')
+  }
+
   function viewOf(companyId: string, j: Judged): BrowserSkillView {
-    const latest = repo(companyId).latest(j.place.path)
+    const r = repo(companyId)
+    const latest = r.latest(j.place.path)
     const approval = latest && latest.declarationHash === j.hash ? latest : null
-    const names = approval ? deps.accounts.byIds([approval.approvedBy]) : new Map()
     const d = j.declaration
+    const now = d && !j.problem ? inForce(latest, j.hash) : null
+    const sends = d && now ? d.writes.flatMap((w, i) => (markable(d, i + 1) ? [{ write: i + 1, line: browserSkillWriteLine(w), mark: r.sendMark(now.seq, i + 1) }] : [])) : []
+    const names = deps.accounts.byIds([...new Set([...(approval ? [approval.approvedBy] : []), ...sends.flatMap(s => (s.mark ? [s.mark.markedBy] : []))])])
     return {
       name: j.place.name,
       path: j.place.path,
@@ -231,6 +245,7 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
             approvedByName: names.get(approval.approvedBy)?.name ?? null, approvedAt: approval.approvedAt,
           }
         : null,
+      sends: sends.map(({ mark, ...s }) => ({ ...s, mark: mark ? { undoWords: mark.undoWords, byName: names.get(mark.markedBy)?.name ?? null, at: mark.markedAt } : null })),
     }
   }
 
@@ -437,6 +452,39 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
         return refuse('conflict', W.notRevocable, { code: 'BROWSER_SKILL_NOT_APPROVED' })
       }
       return ok({ revoked: true })
+    },
+
+    /**
+     * POST /browser-skill-approvals/marks { skill, declarationHash, write, undoWords, inHouse } (owner/admin): 「表で見て、まとめて押して
+     * よい」 for one write a person sends, under the approval in force; `undoWords` null takes it off, at once for the lists
+     * going now (their next permit asks). Whether it reaches someone outside or is a contract is the admin's to
+     * judge, and a mark needs their word that it is neither (`inHouse`), kept with it.
+     */
+    async markSend(member: Member, body: unknown): Promise<Outcome<BrowserSkillView>> {
+      if (!hasFullAccess(member.role)) return forbidden()
+      if (!isMap(body) || !exactKeys(body, ['skill', 'declarationHash', 'write', 'undoWords', ...(body.undoWords === null ? [] : ['inHouse'])])) return bad()
+      const { declarationHash, write, undoWords } = body
+      if (undoWords !== null && body.inHouse !== true) return bad()
+      const place = browserSkillPlaceOf(body.skill)
+      const words = typeof undoWords === 'string' ? undoWords.normalize('NFC').trim() : null
+      if (!place || !Number.isSafeInteger(write) || (undoWords !== null && (!words || words.length > 200 || HIDDEN_RE.test(words)))) return bad()
+      const j = await readJudged(member.companyId, place)
+      if (!j) return notFound()
+      if (j.hash !== declarationHash) return refuse('conflict', W.changed, { code: 'BROWSER_SKILL_CHANGED' })
+      const r = repo(member.companyId)
+      const approval = inForce(r.latest(j.place.path), j.hash)
+      if (!approval || !j.declaration || j.problem) return refuse('conflict', W.notApproved, { code: 'BROWSER_SKILL_NOT_APPROVED' })
+      if (!markable(j.declaration, write as number)) return refuse('conflict', W.notMarkable, { code: 'BROWSER_SKILL_NOT_MARKABLE' })
+      const at = deps.clock.now()
+      const moved = words === null
+        ? r.endSendMark(approval.seq, write as number, at, member.userId)
+        : r.insertSendMark({ approvalSeq: approval.seq, frameIdx: write as number, undoWords: words, markedBy: member.userId, markedAt: at })
+      return moved ? ok(viewOf(member.companyId, j)) : refuse('conflict', W.markMoved, { code: 'BROWSER_SKILL_MARK_MOVED' })
+    },
+
+    /** Is this write of this approval marked now? (Whether the approval is still in force is asked beside it: `stillApproved`.) */
+    sendMarked(companyId: string, approval: number, write: number): boolean {
+      return repo(companyId).sendMark(approval, write) !== null
     },
 
     /**

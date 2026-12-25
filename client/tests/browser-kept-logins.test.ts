@@ -251,6 +251,19 @@ test('two companies and two members never share a kept login; signing out remove
   assert.deepEqual(w.onDisk(), [])
 })
 
+test('the sites offered to this member leave out 使わない ones; a server that says no level leaves none out', () => {
+  const w = world()
+  const other = { ...SITE, host: 'other.example.net' }
+  const hosts = (levels: BrowserSiteLevel[] | null) => { w.browser.policyAnswered('c1', policy('observe', [SITE, other], levels)); return w.browser.usableHosts('c1') }
+  assert.deepEqual(hosts(null), [SITE.host, other.host])
+  assert.deepEqual(hosts([{ host: SITE.host, level: 'none' }, { host: other.host, level: 'read' }]), [other.host])
+  assert.deepEqual(hosts([{ host: SITE.host, level: 'none' }, { host: other.host, level: 'none' }]), [])
+  assert.deepEqual(hosts([{ host: SITE.host, level: 'write' }]), [SITE.host, other.host])
+  assert.deepEqual(w.browser.sites('c1').sites.length, 2, 'Settings still lists them')
+  w.setUser('user-2')
+  assert.deepEqual(w.browser.usableHosts('c1'), [])
+})
+
 test('「ログインを消す」 removes the kept login too', async () => {
   const w = world()
   w.browser.policyAnswered('c1', policy('enforce'))

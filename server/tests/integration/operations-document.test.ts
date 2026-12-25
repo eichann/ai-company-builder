@@ -170,6 +170,7 @@ describe('記録から作った資料をメールに付ける（添付の ask �
     const companyData = sqliteCompanyData(db)
     const base = { companyData, transactions: sqliteTransactions(db), clock: systemClock, ids: randomIds, roleOf: () => 'member' as const }
     mail = createOutboundMailService({
+      corrections: { sendRefusal: () => null, standsFor: (_co, id) => id, chainOf: (_co, runId) => [runId] },
       ...base, dailySendLimit: 300, writer: createServiceRecordWriter({ ...base, isMember: () => true, notify: () => {} }), payloads: createFixedPayloads({ companyData, clock: systemClock }),
       digest: text => sha256TokenDigest.digest(text), digestBytes: sha256Bytes, companyIds: () => [CO], meetingAttendees: async () => null,
       members: () => [member, colleague].map(m => ({ userId: m.userId, email: `${m.userId}@example.com`, name: m.userId })), bundleContacts: async () => ({ ok: false, reason: 'x' }),
@@ -227,11 +228,14 @@ describe('記録から作った資料をメールに付ける（添付の ask �
     change(id, { seats: 1230 })
     const before = sent.length
     expect(await send(d)).toMatchObject({ ok: false, body: { code: 'DOCUMENT_CHANGED', error: expect.stringContaining('ファイルを外すと') } })
+    // The press of a set asks this first.
+    expect(await mail.filesRefusal(member, d.id)).toMatchObject({ ok: false, body: { code: 'DOCUMENT_CHANGED' } })
     expect(sent.length).toBe(before)
     const now = (await page(id)).value
     expect(now.html).toContain('<b>1,230,000</b>')
     const renewed = attach(d, now, d.attachments[0].sha256).value.draft
     expect(renewed).toMatchObject({ lastChangedBy: 'ai', attachments: [{ record: { digest: now.record.digest, changed: true } }] })
+    expect(await mail.filesRefusal(member, d.id)).toBeNull()
     const after = await send(renewed)
     expect(after).toMatchObject({ ok: true })
     expect(after.value.draft.attachments[0].record.changed).toBeUndefined()

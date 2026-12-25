@@ -56,6 +56,8 @@ export const BROWSER_SIGN_IN_PLACE = 'ID とパスワードは、相談に書か
 
 export const BROWSER_WORDS = {
   section: 'ブラウザ操作',
+  /** After the title of a window the site opened beside its page. */
+  siteWindowTitle: '（サイトが開いた小窓）',
   intro: '会社が許可したサイトを、アプリの中の窓で開けます。ログインはご自分でしてください。AI に頼んだときに窓が閉じていれば、ログインが残っている間は自動で開きます。',
   loginNotKept: 'ログインはアプリを閉じるまで覚えています。アプリを開き直すと、もう一度ログインが必要です。',
   /** Not kept because the member's 「AI の囲い」 is not 囲う (agent-browser.md "Keeping a login on disk"). */
@@ -69,6 +71,11 @@ export const BROWSER_WORDS = {
   open: '開いてログインする',
   /** The site's window again (it may be behind ACB's): brought to the front, or opened when it was closed. */
   showWindow: 'サイトの窓を開く',
+  /** On a row or card that already names the site. */
+  see: '見る',
+  stop: '止める',
+  /** Instead of the button in a consultation's own window: only the main window opens a site's. */
+  showFromMain: 'サイトの窓は、ACB のメインの画面から開けます。',
   showFailed: '窓を開けませんでした。少し待ってから、もう一度押してください。',
   clearLogin: 'ログインを消す',
   cleared: 'このサイトのログインを消しました。',
@@ -285,6 +292,14 @@ export function proxyHelperHosts(state: Pick<BrowserWindowState, 'mode' | 'helpe
   return state.mode === 'human' ? [...state.helpers.map(h => h.host), ...(state.signIns ?? []).map(p => p.host)] : []
 }
 
+/**
+ * Whether the window's proxy lets a new WebSocket (ws / wss) through: in `human` mode of an ordinary window only. The AI's
+ * page is refused one by `decideWindowRequest` too; this is the rule of the session's proxy.
+ */
+export function proxyLetsSockets(state: Pick<BrowserWindowState, 'mode'> & { sockets: boolean }): boolean {
+  return state.sockets && state.mode === 'human'
+}
+
 // ---------------------------------------------------------------------------
 // Sign-in providers (「ログインの時に移る先」, shared/core/browser-sign-ins.ts)
 // ---------------------------------------------------------------------------
@@ -370,13 +385,13 @@ export function foreignFrameCount(site: BrowserSiteSetting, mainProcessId: numbe
  * shell's own refusing proxy on 127.0.0.1 (`refusePort`). It reaches what the request hook cannot
  * see — preconnect, the Reporting API / NEL, WebRTC's TCP — since every connection of the session
  * asks the proxy. Hosts are the setting's (`normalizeBrowserHost`: [a-z0-9.-]) and are embedded as
- * JSON, so the script is data, never the setting's code.
+ * JSON, so the script is data, never the setting's code. `sockets`: whether a new WebSocket (ws / wss) may go to them.
  */
-export function browserProxyScript(site: BrowserSiteSetting, refusePort: number, helperHosts: readonly string[] = []): string {
+export function browserProxyScript(site: BrowserSiteSetting, refusePort: number, helperHosts: readonly string[], sockets: boolean): string {
   if (!Number.isInteger(refusePort) || refusePort <= 0 || refusePort > 65535) throw new Error('bad refusing proxy port')
   const hosts = [site.host, ...site.assetHosts, ...helperHosts].map(h => normalizeBrowserHost(h)).filter((h): h is string => !!h)
   return `var DIRECT_HOSTS = ${JSON.stringify(hosts)};
-function FindProxyForURL(url, host) {
+function FindProxyForURL(url, host) {${!sockets ? "\n  if (/^wss?:/i.test(url)) return 'PROXY 127.0.0.1:" + refusePort + "';" : ''}
   host = String(host).toLowerCase();
   if (host.charAt(host.length - 1) === '.') host = host.slice(0, -1);
   for (var i = 0; i < DIRECT_HOSTS.length; i++) if (DIRECT_HOSTS[i] === host) return 'DIRECT';

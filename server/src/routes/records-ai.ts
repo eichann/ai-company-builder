@@ -60,6 +60,7 @@ import type { Outcome, Refusal } from '../services/outcome'
 import { RECORD_NOT_FOUND } from '../services/records'
 import type { Member } from '../services/access'
 import { aiActor, holderAgain, keyedWrite, noteEffect, stepRunCreateRefusal } from './record-ai-auth'
+import { withComputed } from './record-ai-computed'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { answer, refusal } from './respond'
 import { attachmentBodyLimit, documentAsk, linkedAsk } from './mail-attachments'
@@ -68,7 +69,7 @@ import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/appro
 import { storedWriteOutcome, WriteEffect } from '../../shared/core/send-outcome'
 
 export const recordsAiRoute = new Hono()
-const { records, recordEngine, pluginOperations, decisions, approvals, minutes, outboundMail, peopleNames, aiRuns, pluginImport } = services
+const { records, recordEngine, pluginOperations, decisions, approvals, minutes, outboundMail, peopleNames, aiRuns, pluginImport, pluginSteps } = services
 
 /** A look-up's answer with `people` (id → name) for the company members it names (services/people-names.ts). */
 function named<T>(c: Context, member: Member, result: Outcome<T>) {
@@ -176,14 +177,24 @@ recordsAiRoute.post('/item', aiActs, serviceBody, async (c) => {
     // The place check awaited the repository: the holder is read again before the create (Codex follow-up round 1).
     const after = holderAgain(c, now)
     if (after instanceof Response) return after
-    const result = recordEngine.createByAi(after.member, aiActor(c, after), body)
+    const filled = await withComputed(c, after, body, 'create')
+    if (!filled.ok) return answer(c, filled)
+    // The answer was computed after that: the holder once more, with no await before the create.
+    const last = holderAgain(c, after)
+    if (last instanceof Response) return last
+    const actor = aiActor(c, last)
+    const result = recordEngine.createByAi(last.member, actor, filled.value.body, filled.value.held, pluginSteps.callOf(last.member, actor).unpressed)
     return answer(c, result, result.ok && result.value.reused ? 200 : 201)
   })
 })
 
 recordsAiRoute.post('/item/:recordId/actions/:action', aiActs, serviceBody, async (c) => {
   const h = c.var.holder
-  return answer(c, await recordEngine.act(h.member, aiActor(c, h), c.req.param('recordId'), c.req.param('action'), c.var.body))
+  const filled = await withComputed(c, h, c.var.body, 'act')
+  if (!filled.ok) return answer(c, filled)
+  const now = holderAgain(c, h)
+  if (now instanceof Response) return now
+  return answer(c, await recordEngine.act(now.member, aiActor(c, now), c.req.param('recordId'), c.req.param('action'), filled.value.body, filled.value.held))
 })
 
 // The member's own recent change taken back at their request (the engine decides: a member's turn, their own entry, recent).

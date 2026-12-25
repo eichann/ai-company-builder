@@ -15,6 +15,7 @@ import type { AppCardPart, AppCardSink } from '../../../shared/app-card'
 import type { CompanyFilesApi } from '../../company-files/api'
 import { missingReasonOf, type RecordsApi } from '../../records/api'
 import { createRecordTools, type ExtraRecordTools } from '../../records/tools'
+import type { CarriedValue, KeepAnswers } from '../../../shared/browser-carried'
 import { mailAttachmentReader, type MadeFrom, type PdfOfDocument, type PdfOfPage } from '../../records/mail-attachments'
 import { originOfFile } from '../../private-origin'
 import { recordToolProviders, type RecordToolProviderDeps } from '../../records/tool-providers'
@@ -51,9 +52,10 @@ import { buildSystemPrompt } from './system-prompt'
 import type { WorkingFolders } from '../../services/working-folders'
 import type { SkillShelfStore } from '../skill-shelf/store'
 import { taskTopicOf, topicAfterTaskMade } from '../../../shared/consultation-task'
-import { browserRequestForTurn, type BrowserRequestPlans } from '../../browser-request/tools'
-import { browserInspectForTurn, type BrowserBrowsePlans, type BrowserInspectPlans, type BrowserWorkPlans, type BrowserWritePlans } from '../../browser-request/inspect-tool'
+import type { BrowserRequestPlans } from '../../browser-request/tools'
+import type { BrowserBrowsePlans, BrowserInspectPlans, BrowserWorkPlans, BrowserWritePlans } from '../../browser-request/inspect-tool'
 import type { BrowserSkillDraftPlans } from '../../browser-request/skill-draft-tool'
+import type { BrowserPcFirst } from '../../browser-request/pc-first'
 import type { HeldOutsideWork } from '../../../shared/ai-turn-steps/outside-work'
 import { narrowedConnection, narrowedReadOnly, turnToolsOf, type TurnNarrowing } from './narrowed-turn'
 import { logId, logWarn } from '../../app-log'
@@ -82,16 +84,23 @@ export interface ChatServerConfigDeps {
   requestInteraction: ChatServerConfig['requestInteraction']
   /** One of the app's AI commands, run in the main window (features/app-commands/ipc.ts). */
   runAppCommand?: ChatServerConfig['runAppCommand']
-  /** 「ブラウザ操作」's plans (features/browser/wire.ts): the request tool exists only while its switch is on. */
+  /** 「ブラウザ操作」 before it can run on this PC (browser-request/pc-first.ts): every browser tool of a turn is made through it. */
+  browserPc: BrowserPcFirst
+  /** 「ブラウザ操作」's plans (features/browser/wire.ts): its request tool. */
   browserPlans?: BrowserRequestPlans
-  /** Its read-only inspection (features/browser/inspect.ts): the tool exists only while the same switch is on. */
+  /** Its read-only inspection (features/browser/inspect.ts): its tool. */
   browserInspections?: BrowserInspectPlans
-  /** Its writes on the new path (features/browser/write-lines.ts): `browser_write` exists only while the same switch is on. */
+  /** Its writes on the new path (features/browser/write-lines.ts): `browser_write`. */
   browserWrites?: BrowserWritePlans
-  /** Its read task on a registered domain (features/browser/browse.ts): `browser_browse` exists only while the same switch is on. */
+  /** Its read task on a registered domain (features/browser/browse.ts): `browser_browse`. */
   browserBrowses?: BrowserBrowsePlans
-  /** Its write task on a registered domain (features/browser/work.ts, step ⑤b): `browser_work` exists only while the same switch is on. */
-  browserWorks?: BrowserWorkPlans
+  /** Its write task on a registered domain (features/browser/work.ts, step ⑤b): `browser_work`. */
+  browserWorks?: BrowserWorkPlans & {
+    /** A value a consultation's browser task read, by its number: its record tools take it as the task's own values do. */
+    carriedValue: (companyId: string, conversationId: string, n: number) => CarriedValue | null
+    /** Keeps what a 業務の関数 answered in it, for the task's own values and its records. */
+    keepAnswers: (companyId: string, conversationId: string, ...answers: Parameters<KeepAnswers>) => ReturnType<KeepAnswers>
+  }
   /** The member's own Skill drafts (features/browser/skill-drafts.ts): `browser_skill_draft` exists only beside `browser_work`. */
   browserSkillDrafts?: BrowserSkillDraftPlans
   /** Cancel a conversation's pending choice cards (agent-interactions.ts). */
@@ -119,6 +128,8 @@ export interface ChatServerConfigDeps {
   jobReport?: (conversationId: string) => ((result: unknown) => Promise<string | null>) | null
   /** An `auto` job's run held for this consultation (クラウド実行 Level 2–3): its `job_step`; null otherwise. */
   jobStep?: (conversationId: string) => ((input: { meetingId: string; note: string }) => Promise<string | null>) | null
+  /** A correction (［AI に直してもらう］) held for a consultation: its `correction_report` (features/ai-turns/correction-runs.ts); null otherwise. */
+  correctionTools?: (conversationId: string) => ExtraRecordTools | null
   /** An outside work's run held for a consultation (outside-work-runs.ts): the work its two tools reach; null otherwise. */
   outsideWork?: (conversationId: string) => HeldOutsideWork | null
   /** A scheduled job's run held for a consultation: where it may write (its deliverable area); null otherwise. */
@@ -189,6 +200,7 @@ function hostOf(url: string): string | undefined {
 }
 
 export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerConfig {
+  const startedAt = Date.now()
   // 「Web で調べる」: calls per conversation, for the app's lifetime.
   const webResearchBudget = createWebResearchBudget()
   // The tools of a conversation's turn: a narrowed one's (client/shared/turn-tools.ts), else today's.
@@ -343,9 +355,12 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
         return { ...attached, ...(origin ? { origin } : {}), ...(madeFrom?.unfilled ? { unfilled: madeFrom.unfilled } : {}) }
       } : undefined
       return createRecordTools(access, signal, { tools, companyId, conversationId, department, largeContext, onRecordChanged, onRecordCreated, onAppCard, jobProposals: jobProposals && !readOnly, memberId: deps.memberId?.() ?? null, toolProviders, readMailAttachment: readAttachment, pagePdf: deps.pagePdf,
+        carriedValue: n => deps.browserWorks?.carriedValue(companyId, conversationId, n) ?? null,
+        ...(deps.browserWorks ? { keepAnswers: answers => deps.browserWorks!.keepAnswers(companyId, conversationId, answers), answersToSites: deps.browserWorks.available() } : {}),
         ...(deps.jobMinutesRead ? { onMinutesText: (recordId: string, text: string, docVersion: string | null) => deps.jobMinutesRead?.(conversationId, recordId, text, docVersion) } : {}) })
         .catch(error => ({ unavailable: missingReasonOf(error) }))
     },
+    beganEarlier: (companyId, conversationId) => { const saved = deps.history.get(companyId, conversationId); return saved !== null && !(Date.parse(saved.createdAt) >= startedAt) },
     ...(deps.madeFiles ? { fileCreated: (companyId: string, conversationId: string, companyPath: string) => deps.madeFiles?.note(companyId, conversationId, companyPath) } : {}),
     consultationTopic: (companyId, conversationId) => {
       const session = deps.history.get(companyId, conversationId)
@@ -379,8 +394,11 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
     requestInteraction: deps.requestInteraction,
     runAppCommand: deps.runAppCommand,
     // A narrowed turn: no 「ブラウザ操作」 (it goes to an ordinary consultation).
-    createBrowserRequest: turn => (toolsOf(turn.conversationId).browser ? browserRequestForTurn(deps.browserPlans, turn) : undefined),
-    createBrowserInspect: turn => (!toolsOf(turn.conversationId).browser ? undefined : browserInspectForTurn(deps.browserInspections, turn, deps.browserWrites, deps.browserBrowses, deps.browserWorks, deps.browserSkillDrafts)),
+    createBrowserRequest: turn => (toolsOf(turn.conversationId).browser ? deps.browserPc.request(deps.browserPlans, turn) : undefined),
+    createBrowserInspect: turn => (!toolsOf(turn.conversationId).browser ? undefined : deps.browserPc.inspect({
+      inspections: deps.browserInspections, writes: deps.browserWrites, browses: deps.browserBrowses, works: deps.browserWorks, drafts: deps.browserSkillDrafts,
+    }, turn)),
+    createBrowserStandIn: turn => (toolsOf(turn.conversationId).browser ? deps.browserPc.standIn(turn) : undefined),
     requestToolApproval: (toolName, toolInput, toolUseId, appSessionId, reason) => deps.toolApprovals.request(toolName, toolInput, toolUseId, appSessionId, reason),
     // The API key's file tools open only what the app lets this member open (chat-tools.ts `ToolPlaces`).
     localPaths: deps.paths,
@@ -393,6 +411,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       const [stop] = await Promise.all([deps.agentStop?.prepareTurn(companyId), deps.browserFreshBeforeTurn?.(companyId).catch(() => undefined)])
       return stop ?? { toolStopped: () => null }
     } : undefined,
+    isCompanySite: (companyId, host) => deps.browserPc.opensHere(companyId, host),
     oneShotAiAllowed: deps.agentStop ? () => deps.agentStop!.oneShotAiAllowed() : undefined,
     onToolEvent: event => deps.agentEvents.record(event),
     toolEventPaths: () => deps.agentEvents.paths(),

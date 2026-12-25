@@ -82,6 +82,7 @@ import { identitiesRoute } from './routes/identities'
 import { recordsAiIdentitiesRoute } from './routes/records-ai-identities'
 import { inboxRoute } from './routes/inbox'
 import { recordsAiInboxRoute } from './routes/records-ai-inbox'
+import { recordsAiOpsRoute } from './routes/records-ai-ops'
 import { pluginBridgeRoute } from './routes/plugin-bridge'
 // lane B ▲
 // lane C ▼
@@ -90,6 +91,7 @@ import { browserPlansRoute, browserReportRoute } from './routes/browser-plans'
 import { browserLineReportRoute, browserLinesRoute } from './routes/browser-lines'
 import { browserRunsRoute } from './routes/browser-runs'
 import { browserDevicesRoute } from './routes/browser-devices'
+import { entrustedRemindersRoute } from './routes/entrusted-reminders'
 import { browserRecordingsRoute } from './routes/browser-recordings'
 import { browserSkillDraftsRoute } from './routes/browser-skill-drafts'
 import { browserAccessRequestsRoute } from './routes/browser-access-requests'
@@ -345,6 +347,8 @@ app.route('/api/companies/:companyId', inboxRoute)
 app.route('/api/records-ai/inbox', recordsAiInboxRoute)
 // A plugin screen's bridge (plugin-frame.md): the member's session, the overlap of their rights, the company's grant and the op's scope.
 app.route('/api/companies/:companyId', pluginBridgeRoute)
+// The member's AI at the same door: a plugin's 業務の関数, by the record token and the step gate.
+app.route('/api/records-ai/plugins', recordsAiOpsRoute)
 // lane B ▲
 // lane C ▼
 app.route('/api/companies/:companyId', pluginStepsRoute)
@@ -361,6 +365,8 @@ app.route('/api', browserLineReportRoute)
 app.route('/api/companies/:companyId', browserRunsRoute)
 app.route('/api/companies/:companyId', browserFramesRoute)
 app.route('/api/companies/:companyId', browserReadinessRoute)
+// 任せた催促: a member entrusts, sees and stops their own.
+app.route('/api/companies/:companyId', entrustedRemindersRoute)
 // Outside works (outside-works.md): a read and one draft pinned to one outside subject.
 app.route('/api/companies/:companyId', outsideWorksRoute)
 app.route('/api/records-ai/outside-works', recordsAiOutsideWorksRoute)

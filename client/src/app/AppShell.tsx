@@ -89,7 +89,6 @@ import { AfterMeetingPart } from '../features/after-meeting/entry'
 import { OCCURRENCE_TASK_ID_RE } from '../../shared/jobs'
 import { ContinueStepButton } from '../features/plugin-steps/components/ContinueStepButton'
 import { PersonStepButtons } from '../features/plugin-steps/components/PersonStepButtons'
-import { StepDeliverables } from '../features/plugin-steps/components/StepDeliverables'
 import { TASK_LIST_WORK_KEY, TaskListPanel } from '../features/tasks/components/TaskListPanel'
 import { useWorkThrough } from '../shared/hooks/useWorkThrough'
 import { WorkThroughBar } from '../shared/ui/WorkThrough'
@@ -98,23 +97,25 @@ import { CorePressPanel } from '../features/tasks/components/CorePressPanel'
 import { featuresFrom } from '../../../shared/core/features'
 import { renderRecordBundleField } from './recordBundleField'
 import { renderRecordSource, type RenderContactReply } from './recordSource'
+import { useWaitingCorrections } from '../features/chat/hooks/useCorrection'
 import { aiTurnQueue } from '../../shared/ai-turn-steps/registry'
 import { askPlaceOf, bundleKindWord, bundlePlacesOf, companyPathOf, departmentBundleKind, tagCounts, taskTabShown } from '../features/tasks/model'
 import { LinkToTaskDialog } from '../features/tasks/components/LinkToTaskDialog'
 import { linkFileToTask, makeExistingBundlePrivate } from '../features/tasks/api'
 import { TaskCard } from '../features/tasks/components/TaskCard'
 import { PreparedMailCard } from '../features/chat/components/PreparedMailCard'
+import { RecordPrepared } from './RecordPrepared'
 import { PreparedSetCard } from '../features/chat/components/PreparedSetCard'
 import { ContactReply } from '../features/chat/components/ContactReply'
 import { ContactMessage } from '../features/threads/components/ContactMessage'
 import { VoiceInputControl } from '../features/chat/components/VoiceInputControl'
 import { ApprovalCard } from '../features/chat/components/ApprovalCard'
 import { OkWaiversDialog } from '../features/chat/components/OkWaiversDialog'
-import { BrowserPlanCard } from '../features/browser-plans/components/BrowserPlanCard'
-import { BrowserInspectionCard } from '../features/browser-plans/components/BrowserInspectionCard'
+import { BrowserInspectionCard, BrowserPlanCard } from '../features/browser-plans/components/LazyBrowserCards'
 import { BrowserWaitingStrip } from '../features/browser-plans/components/BrowserWaitingStrip'
 import { useWaitingBrowserCards } from '../features/browser-plans/hooks/useWaitingBrowserCards'
 import { BROWSER_FRAME_RUN_REF_RE } from '../../shared/browser-inspection'
+import { BROWSER_LIST_REF_RE } from '../../shared/browser-list-card'
 import { listBrowserPlans } from '../features/browser-plans/api'
 import { planStatesVersion, subscribePlanStates } from '../features/browser-plans/planStore'
 import { FileLinkRow, RecordRow } from '../features/records/components/RecordRows'
@@ -208,6 +209,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   // 自動の仕事 that run on this PC (jobs.md "The app's runner"): the server lists the member's occurrences to claim.
   const jobTurns = useJobTurns(currentCompany?.id)
   const outsideWorkTurns = useOutsideWorkTurns(currentCompany?.id)
+  const corrections = useWaitingCorrections(currentCompany?.id)
   const { isReadOnly } = useWriteAccess()
   // 「やることにつなぐ…」 from the file tree: the file chosen (as the company names it), while its chooser is open.
   const [linkingFile, setLinkingFile] = useState<string | null>(null)
@@ -272,7 +274,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   const [showFileSearch, setShowFileSearch] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   // Settings opened on 「自分の鍵」 for one service (the chat's "no key" card); null = the usual first page.
-  const [settingsFocus, setSettingsFocus] = useState<{ service?: string; tab?: 'ownkeys' | 'jobs' | 'google'; at: number } | null>(null)
+  const [settingsFocus, setSettingsFocus] = useState<{ service?: string; tab?: 'ownkeys' | 'jobs' | 'google' | 'slack'; at: number } | null>(null)
   const [showBackupHistory, setShowBackupHistory] = useState(false)
 
   // ← → over the files and records the middle showed (design §7-4): both are tabs.
@@ -358,12 +360,14 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     setSettingsFocus({ service, at: Date.now() })
     setShowSettings(true)
   })
-  useCommandHandler('settings.openGoogle', () => {
+  const openServiceSettings = (tab: 'google' | 'slack') => {
     // Already open: stay where the member is, as 「自分の鍵」.
     if (showSettings) return
-    setSettingsFocus({ tab: 'google', at: Date.now() })
+    setSettingsFocus({ tab, at: Date.now() })
     setShowSettings(true)
-  })
+  }
+  useCommandHandler('settings.openGoogle', () => openServiceSettings('google'))
+  useCommandHandler('settings.openSlack', () => openServiceSettings('slack'))
 
   // 今日のフォルダ (client/shared/today-folder.ts): which department holds it, opening it, a task's new file in it.
   const today = useTodayFolder(currentCompany?.id, rootPath, departments, isDownloaded)
@@ -551,8 +555,8 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   }
   // What the chat's runner starts by itself: every waiting kind that has a step (ai-turn-steps/registry.ts).
   const aiTurns = useMemo(
-    () => aiTurnQueue({ minutes: meetings.aiTurnMinutes, tasks: taskList.data?.items ?? [], plugins: pluginTurns, jobs: jobTurns, outsideWorks: outsideWorkTurns, asked: meetings.askedMeetings }),
-    [meetings.aiTurnMinutes, taskList.data, pluginTurns, jobTurns, outsideWorkTurns, meetings.askedMeetings],
+    () => aiTurnQueue({ minutes: meetings.aiTurnMinutes, tasks: taskList.data?.items ?? [], plugins: pluginTurns, jobs: jobTurns, outsideWorks: outsideWorkTurns, corrections, asked: meetings.askedMeetings }),
+    [meetings.aiTurnMinutes, taskList.data, pluginTurns, jobTurns, outsideWorkTurns, corrections, meetings.askedMeetings],
   )
   // A linked folder left out on this computer is marked on the cards (download-choices.md).
   const notDownloadedFolderOf = sparseCheckout.enabled ? sparseCheckout.notDownloadedFolderOf : undefined
@@ -604,8 +608,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     // A business plugin's `start: person` steps at the record's state (plugin-steps.md) sit above its card.
     // A まとまり chosen from the list or the title bar: a meeting's open card reads again (its key).
     // 「確かめて送る」 sits above any record the member's own AI run prepared a set on (the server answers whether there is one).
-    const set = <PreparedSetCard companyId={currentCompany.id} recordId={recordId} />
-    const readOnly = <div key={meetings.cardKey(recordId)}><PersonStepButtons companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><StepDeliverables companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} renderPrepared={renderPrepared} renderFile={f => <FileLinkRow rootPath={rootPath} path={f.path} broken={f.broken} />} /><RecordCard companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} shareFolders={shareFolders} renderSections={plugins.renderSections} renderSource={record => renderRecordSource(currentCompany.id, record, renderContactReply)} renderApproval={id => approvalCard(id, '')} consultations={recordConsultations.get(recordId)} onConsult={consultAbout} onEnded={ended} notDownloadedFolderOf={notDownloadedFolderOf}
+    const readOnly = (made: ReactNode) => <div key={meetings.cardKey(recordId)}><PersonStepButtons companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} />{made}<RecordCard companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} shareFolders={shareFolders} renderSections={plugins.renderSections} renderSource={record => renderRecordSource(currentCompany.id, record, renderContactReply)} renderApproval={id => approvalCard(id, '')} consultations={recordConsultations.get(recordId)} onConsult={consultAbout} onEnded={ended} notDownloadedFolderOf={notDownloadedFolderOf}
       // A 案件's やること worked through beside it: its own card, and finishing it there closes its automatic consultations too.
       renderPeek={(taskId, peekEnded) => recordCard(taskId, (id, undo) => {
         peekEnded(id, undo)
@@ -620,10 +623,12 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
       }}
       renderMeeting={(r, parts) => renderMeetingPanel(currentCompany.id, r.id, { parts, members: (taskList.data?.members ?? []).filter(p => p.id !== taskList.data?.me), onConsult: m => consultAbout(m), onChanged: meetings.changed })} onLoaded={r => noteRecordLook(recordId, { title: r.title, type: r.type, typeLabel: r.typeLabel, ...(r.kind === 'bundle' ? { implements: ['bundle'] } : {}) })} /></div>
     // An approval request also gets its own card on top: approving or sending back is the person's press.
-    if (recordId.startsWith('approval-')) {
-      return <div key={recordId}>{set}<div className="px-5 pt-5">{approvalCard(recordId, '')}</div>{readOnly}</div>
-    }
-    return <div key={recordId}>{set}{readOnly}</div>
+    const approval = recordId.startsWith('approval-') && <div className="px-5 pt-5">{approvalCard(recordId, '')}</div>
+    return <div key={recordId}>
+      <RecordPrepared companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} look={recordLooks[recordId]} renderPrepared={renderPrepared} renderFile={f => <FileLinkRow rootPath={rootPath} path={f.path} broken={f.broken} />}>
+        {({ set, made }) => <>{set}{approval}{readOnly(made)}</>}
+      </RecordPrepared>
+    </div>
   }
   // A record's card in the middle; one of the task list's, while the list is beside it, under 「3 / 11」 and its keys.
   const middleCard = (recordId: string) => {
@@ -869,10 +874,10 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     renderContactReply,
     // 「ブラウザ操作」's plans: main decides (the switch is per PC, agent-browser.md "This PC's registration"); switched off,
     // `browserPlans:list` answers empty and asks the server nothing, so there is no row.
-    // A write run's card waiting for a press (`bf_…`) is the consultation's own card, opened here as it is there.
+    // A write run's card waiting for a press (`bf_…`), or a list's (`bq_…`), is the consultation's own card, opened here as it is there.
     browserPlans: currentCompany ? {
       list: listBrowserPlans, planStates: PLAN_STATES, waiting: waitingBrowserCards,
-      renderCard: (id, onDone) => (BROWSER_FRAME_RUN_REF_RE.test(id)
+      renderCard: (id, onDone) => (BROWSER_FRAME_RUN_REF_RE.test(id) || BROWSER_LIST_REF_RE.test(id)
         ? <BrowserInspectionCard key={id} companyId={currentCompany.id} planId={id} />
         : <BrowserPlanCard key={id} companyId={currentCompany.id} planId={id} onDone={onDone} />),
     } : undefined,

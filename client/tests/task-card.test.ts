@@ -119,13 +119,17 @@ test('「確かめて送る」: a press reaches the server only as the card drew
     { hash: H, slots: Array.from({ length: 11 }, (_, i) => ({ slot: `s${i}`, hash: H })) },
     { hash: H, slots: [], attachmentsShown: ['../etc'] },
     { hash: H, slots: [], awaitReply: { until: 'tomorrow' } },
+    { hash: H, slots: [], recipientsShown: [] },
+    { hash: H, slots: [], correctionShown: false },
+    { hash: H, slots: [], adopt: [{ id: '../x', version: 1 }] },
+    { hash: H, slots: [], adopt: [{ id: 'task-abcdef12', version: '1' }] },
   ]
   for (const input of bad) assert.equal((await api.pressPreparedSet('co1', 'run-1', input as never)).success, false)
   assert.equal((await api.pressPreparedSet('co1', '../x', { hash: H, slots: [] })).success, false)
   assert.equal(sent.length, 0)
-  const r = await api.pressPreparedSet('co1', 'run-1', { hash: H, slots: [{ slot: 'thanks', hash: H }, { slot: 'note', hash: null }], awaitReply: { until: '2099-01-07' }, extra: 1 } as never)
+  const r = await api.pressPreparedSet('co1', 'run-1', { hash: H, slots: [{ slot: 'thanks', hash: H }, { slot: 'note', hash: null }], awaitReply: { until: '2099-01-07' }, recipientsShown: ['moriya@div.example'], adopt: [{ id: 'task-abcdef12', version: 3, title: 'x' }], correctionShown: true, extra: 1 } as never)
   assert.equal(r.success, true)
-  assert.deepEqual(sent, [{ url: 'https://acb.test/api/companies/co1/ai-runs/run-1/prepared/press', body: { hash: H, slots: [{ slot: 'thanks', hash: H }, { slot: 'note', hash: null }], awaitReply: { until: '2099-01-07' } } }])
+  assert.deepEqual(sent, [{ url: 'https://acb.test/api/companies/co1/ai-runs/run-1/prepared/press', body: { hash: H, slots: [{ slot: 'thanks', hash: H }, { slot: 'note', hash: null }], recipientsShown: ['moriya@div.example'], awaitReply: { until: '2099-01-07' }, correctionShown: true, adopt: [{ id: 'task-abcdef12', version: 3 }] } }])
 })
 
 test('one press for all is refused here while an attached document may not go (changed since, or still marked 「要確認」): nothing reaches the server', async () => {

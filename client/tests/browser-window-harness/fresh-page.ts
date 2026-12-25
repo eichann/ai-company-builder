@@ -15,6 +15,8 @@ import type { BrowserWorkHooks } from '../../shared/browser-frame-writes'
 
 const dir = process.env.BROWSER_TEST_DIR!
 const port = Number(process.env.BROWSER_TEST_PORT)
+// Never the app in front on the Mac it runs on.
+if (process.platform === 'darwin') app.setActivationPolicy('prohibited')
 app.commandLine.appendSwitch('host-rules', `MAP op.test 127.0.0.1:${port}, MAP evil.test 127.0.0.1:${port}, MAP idp.test 127.0.0.1:${port}`)
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 app.setPath('userData', path.join(dir, 'userData'))
@@ -29,8 +31,26 @@ const writeResult = (value: unknown) => {
   fs.renameSync(`${file}.tmp`, file)
 }
 /** The case under way (told when the time is up). */
-let running = ''
-setTimeout(() => { writeResult({ error: `the harness timed out at ${running}` }); app.exit(1) }, 280_000)
+let running = 'the start'
+const took: string[] = []
+let since = performance.now()
+const seconds = () => `${Math.round((performance.now() - since) / 1000)} s`
+/** The last things asked of the page or its window in the case under way, and whether each has answered (told when the time is up). */
+let asked: Array<{ what: string; at: number; answered: string }> = []
+function told<T>(what: string, answer: Promise<T>): Promise<T> {
+  const one = { what: what.slice(0, 100), at: performance.now(), answered: 'no answer' }
+  asked = [...asked.slice(-3), one]
+  const done = () => { one.answered = `answered in ${Math.round(performance.now() - one.at)} ms` }
+  answer.then(done, done)
+  return answer
+}
+/** What the page last opened is doing, as far as it can be told. */
+let state: () => Promise<string> = async () => 'none opened'
+setTimeout(async () => {
+  const page = await Promise.race([state().catch(String), wait(3000).then(() => 'it does not answer')])
+  writeResult({ error: `the harness timed out at ${running} (${seconds()} into it; before it: ${took.join(', ') || 'nothing'}); last asked: ${asked.map(a => `${a.what} — ${a.answered}`).join(' | ')}; the page: ${page}` })
+  app.exit(1)
+}, 280_000)
 // The person's notices, told here instead of shown.
 const notices: string[] = []
 dialog.showMessageBox = (async (...args: unknown[]) => { notices.push((args.at(-1) as { message: string }).message); return { response: 0, checkboxChecked: false } }) as typeof dialog.showMessageBox
@@ -55,6 +75,11 @@ window.save = name => fetch('/save', { method: 'POST', headers: { 'content-type'
 window.later = (name, ms) => setTimeout(() => save(name), ms)
 window.untilSaved = async name => { while ((await save(name)) !== 201) await new Promise(r => setTimeout(r, 600)) }
 window.form = (name, to) => { const f = document.createElement('form'); f.method = 'POST'; f.action = to; const i = document.createElement('input'); i.name = 'name'; i.value = name; f.append(i); document.body.append(f); f.submit() }
+// A connection kept open, from the page or a background program of it: it says the name on it, and tells the page when refused.
+window.refused = []
+window.pageSocket = name => { const w = new WebSocket('wss://op.test/s'); w.onopen = () => w.send(name); w.onerror = () => refused.push(name) }
+window.sharedSocket = name => { const s = new SharedWorker('/p/shared.js'); s.port.onmessage = e => refused.push(e.data); s.port.postMessage(name) }
+window.serviceSocket = async name => { navigator.serviceWorker.onmessage = e => refused.push(e.data); if (!await navigator.serviceWorker.register('/w/worker.js').then(() => true, () => false)) { refused.push(name + ', not started'); return } (await navigator.serviceWorker.ready).active.postMessage({ socket: name }) }
 window.emptyLink = () => { const a = document.createElement('a'); a.href = '#'; document.body.append(a); a.click() }
 </script>`
 /** A page of the site's with a service worker (under /w/) that answers for its pages, and what the site keeps in the browser. */
@@ -74,7 +99,9 @@ const WORKER = `
 self.oninstall = () => self.skipWaiting()
 self.onactivate = e => e.waitUntil(clients.claim())
 self.onfetch = e => e.respondWith(fetch(e.request))
-self.onmessage = e => e.waitUntil(new Promise(r => setTimeout(r, e.data.ms)).then(() => fetch('/save', { method: 'POST', body: JSON.stringify({ name: e.data.name }) })).catch(() => {}))`
+self.onmessage = e => e.data.socket ? e.waitUntil(new Promise(r => { const w = new WebSocket('wss://op.test/s'); w.onopen = () => { w.send(e.data.socket); r() }; w.onerror = () => { e.source.postMessage(e.data.socket); r() } })) : e.waitUntil(new Promise(r => setTimeout(r, e.data.ms)).then(() => fetch('/save', { method: 'POST', body: JSON.stringify({ name: e.data.name }) })).catch(() => {}))`
+
+const SHARED = `onconnect = c => { const p = c.ports[0]; p.onmessage = e => { const w = new WebSocket('wss://op.test/s'); w.onopen = () => w.send(e.data); w.onerror = () => p.postMessage(e.data) } }`
 
 function startSite() {
   const server = https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')) }, (req, res) => {
@@ -88,6 +115,7 @@ function startSite() {
         hits.push({ name, by: req.headers['sec-fetch-mode'] === 'no-cors' ? 'copy' : 'page' })
         if (req.url === '/save') { res.writeHead(201, { 'content-type': 'application/json' }); res.end('{}'); return }
       } else {
+        if (req.url === '/p/shared.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(SHARED); return }
         if (req.url === '/w/worker.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(WORKER); return }
         pages.push({ path: String(req.url), loggedIn: String(req.headers.cookie).includes('login=yes') })
         if (req.url === '/never') return
@@ -114,16 +142,18 @@ function startSite() {
 }
 
 const site: BrowserSiteSetting & { signIns: BrowserSignInProvider[] } = { host: 'op.test', level: 'write', assetHosts: [], signIns: [{ host: 'idp.test', pathPrefixes: ['/login/'] }] }
-const shell = createBrowserWindowShell({ show: false, log: { warn: () => {} } })
+const shell = createBrowserWindowShell({ show: false, log: { warn: () => {} }, notify: (_title, words) => { notices.push(words) } })
 let opened = 0
 async function open(at: string, move = '') {
   const id = `w${opened++}`
-  const win = shell.open({ partition: browserPartition(id, 'company-1', 'op.test'), site, onClosed: () => {} })
+  const win = shell.open({ partition: browserPartition(id, 'company-1', 'op.test'), site, openedBy: 'ai', onClosed: () => {} })
   const page = win.webContents
   await new Promise<void>(resolve => { if (!page.isLoading() && page.getURL()) resolve(); else page.once('did-stop-loading', () => resolve()) })
   await page.loadURL(`https://op.test${at}`)
   // Asked of the frame: `webContents` would wait for the page's load to end first.
-  const js = (code: string): Promise<unknown> => (page.isDestroyed() ? Promise.resolve('closed') : page.mainFrame.executeJavaScript(code, true).catch(() => 'gone'))
+  const js = (code: string): Promise<unknown> => (page.isDestroyed() ? Promise.resolve('closed') : told(code, page.mainFrame.executeJavaScript(code, true).catch(() => 'gone')))
+  state = async () => (page.isDestroyed() ? 'closed' : `${page.getURL()}${page.isLoading() ? ', loading' : ''}, ${await page.mainFrame.executeJavaScript(
+    `(async () => { const r = await navigator.serviceWorker.getRegistration(); return document.readyState + ', worker ' + (r ? [r.installing, r.waiting, r.active].map(w => w && w.state).join('/') : 'not registered') })()`, true)}`)
   if (move) { await js(`${move}; 0`); await wait(200) }
   await js(`sessionStorage.setItem('kept', 'yes')`)
   const press = async (code: string) => {
@@ -185,6 +215,25 @@ async function leaving(at: string, move: string | undefined, act: (id: string) =
   const personSaves = await o.js(`save('${o.id}-person')`)
   o.win.close()
   return { ...out, personSaves, after: o.got().slice(during.length) }
+}
+
+/** A page's own question: the person gets its box (here told, not shown) whenever the window is theirs; the AI's is answered without one. */
+async function pageBoxes() {
+  const o = await open('/p/a')
+  const ask = async (words: string) => {
+    const told = notices.length
+    const answer = await Promise.race([o.js(`confirm('${words}') ? 'ok' : 'dismissed'`), wait(5000).then(() => 'no answer')])
+    return { answer, box: notices.slice(told) }
+  }
+  const before = await ask('続けますか')
+  // Left unanswered, the page would hold up every later case.
+  if (before.answer === 'no answer') { o.win.close(); return { before, ai: before, after: before } }
+  await o.win.browse.enter(() => false)
+  const ai = await ask('消しますか')
+  await o.win.browse.leave()
+  const after = await ask('戻りますか')
+  o.win.close()
+  return { before, ai, after }
 }
 
 /** The page the window shows is a form's answer: opened again as a page, the form never sent again. */
@@ -290,8 +339,8 @@ async function withWorker(at: string) {
   const o = await open(at)
   await o.js('registered.then(() => navigator.serviceWorker.ready).then(() => keep())')
   // The next page of the person's is answered through the worker.
-  await o.page.loadURL('https://op.test/p/a')
-  await o.page.loadURL(`https://op.test${at}`)
+  await told('load /p/a', o.page.loadURL('https://op.test/p/a'))
+  await told('load the page again', o.page.loadURL(`https://op.test${at}`))
   const controlled = await o.js('!!navigator.serviceWorker.controller')
   const cleared: unknown[] = []
   const clear = o.page.session.clearStorageData.bind(o.page.session)
@@ -299,18 +348,18 @@ async function withWorker(at: string) {
   const before = entries(o)
   const kept = await o.js('kept()')
   await o.js(`navigator.serviceWorker.controller.postMessage({ name: '${o.id}-waiting', ms: 1500 }); 0`)
-  const entered = await o.win.browse.enter(() => false)
+  const entered = await told('enter', o.win.browse.enter(() => false))
   // The site's own try to register is answered first (refused while the AI has the window).
   const ai = { registered: await o.js('registered'), workers: await o.js('workers()'), kept: await o.js('kept()'), loggedIn: pages.at(-1)?.loggedIn }
   const pressed = await o.press('0')
   await wait(1700)
   const began = Date.now()
-  await o.win.browse.leave()
+  await told('leave', o.win.browse.leave())
   const ms = Date.now() - began
   const loggedIn = pages.at(-1)?.loggedIn
   const person = { registered: await o.js('registered'), kept: await o.js('kept()'), loggedIn, sameBack: JSON.stringify(entries(o)) === JSON.stringify(before) }
   await o.js('navigator.serviceWorker.ready.then(() => 0)')
-  await o.page.loadURL('https://op.test/w/next')
+  await told('load /w/next', o.page.loadURL('https://op.test/w/next'))
   const next = { workers: await o.js('workers()'), controlled: await o.js('!!navigator.serviceWorker.controller'), saves: await o.js(`save('${o.id}-person')`) }
   o.win.close()
   return { at, controlled, kept, entered, ai, pressed, ms, person, next, cleared, reached: o.got() }
@@ -328,6 +377,27 @@ async function notOffered() {
   const again = await has()
   o.win.close()
   return { person, ai, again }
+}
+
+/** A connection kept open, from the page and from its background programs: the person's, the AI's (the site's setting read again meanwhile), the person's again. */
+async function sockets() {
+  const o = await open('/w/a')
+  const made = async (who: string) => {
+    const from = o.got().length
+    for (const kind of ['page', 'shared', 'service']) await Promise.race([o.js(`${kind}Socket('${o.id}-${who} ${kind}')`), wait(5000)])
+    await wait(3000)
+    return { open: o.got().slice(from).sort(), refused: (await o.js('refused.splice(0)') as string[]).map(n => n.slice(o.id.length + 1)).sort() }
+  }
+  const person = await made('person')
+  const entered = await o.win.browse.enter(() => false)
+  const ai = await made('ai')
+  o.win.updateSite({ ...site, assetHosts: ['parts.test'] })
+  await wait(500)
+  const changed = await made('changed')
+  await o.win.browse.leave()
+  const again = await made('again')
+  o.win.close()
+  return { person, entered, ai, changed, again }
 }
 
 app.on('window-all-closed', () => {})
@@ -353,6 +423,8 @@ app.whenReady().then(async () => {
     between: async () => [await between('enter'), await between('leave')],
     withWorker: async () => [await withWorker('/w/a'), await withWorker('/w/a#sec')],
     notOffered,
+    pageBoxes,
+    sockets,
   }
   const notOpened = {
     openedAtSecondTry: async () => ({ enter: await notOpening('enter', { refused: 1 }), leave: await notOpening('leave', { refused: 1 }) }),
@@ -377,7 +449,9 @@ app.whenReady().then(async () => {
   const out: Record<string, unknown> = {}
   for (const [name, run] of Object.entries(process.env.BROWSER_TEST_PART === 'page' ? page : notOpened)) {
     running = name
+    since = performance.now()
     out[name] = await run()
+    took.push(`${name} ${seconds()}`)
   }
   writeResult(out)
   app.exit(0)

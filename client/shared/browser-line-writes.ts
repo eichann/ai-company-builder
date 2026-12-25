@@ -23,7 +23,8 @@ import type { BrowserMap } from '../../shared/core/browser-map'
 import type { BrowserOpenedLine } from '../../shared/core/browser-opened'
 import type { BrowserLineWrite } from '../../shared/core/browser-write-line'
 import type { BrowserGateDecision, BrowserRunGateHooks } from './browser-runner'
-import type { WorkValue } from './browser-carried'
+import { readCarriedFrom, type WorkValue } from './browser-carried'
+import { readReminderCard, type ReminderCard } from './reminder-views'
 import { readBrowserOperatorTrail, readBrowserStopNext, readBrowserStopScreen, readFixDraft, type BrowserOperatorTrail, type BrowserStopNext, type BrowserStopScreen } from './browser-operator-trail'
 
 /** A form write's value source: the written object's id, its parent's id, or the value the line adds. */
@@ -227,29 +228,54 @@ export function browserStoppedLists(sentences: readonly string[], states: readon
   return { done, notDone, unknown, byHand }
 }
 
+/** The rows to look at, by name while they are few. */
+const pressMarked = (labels: readonly string[]) => (labels.length <= 3 ? labels.map(l => `「${l}」`).join('') : `色の付いた ${labels.length} 件`)
+
 export const BROWSER_WRITE_CARD_WORDS = {
   title: (label: string) => `ブラウザ操作：${label}`,
-  confirmHeading: '書く値を、1つずつ確かめてください（AI が提案した値です）',
-  aiProposed: 'AI が提案した値',
+  confirmHeading: '書く値を確かめてください',
+  aiProposed: 'AI が提案した値です。1つずつ確かめてください',
   confirm: '確かめた',
   confirmed: '確かめました',
   targetsHeading: 'サイトから読む対象（番号）',
   willDo: 'これからすること',
+  /** The same sentences once the run ended. */
+  wasToDo: '頼んだこと',
   readHeading: 'アプリがサイトから読み取った情報（相談の AI には渡していません）',
   /** A write run's card: values the operator AI read on the page during its preview — read by an AI, never machine-checked. */
-  previewValues: '下見で読んだ大事な値（ブラウザ操作の係の AI がページから読んだ値です。相談の AI には渡していません。機械で確かめた値ではありません）',
+  previewValues: 'AI がサイトで読んだ値（機械では確かめていません）',
   /** A write run's card: the member's own values the work may type (as they gave them, whole). */
   ownValues: 'あなたが渡した値',
   /** A preview value the operator gave as one of the member's own values (by its number): which one, never the number. */
   ownValueRef: (label: string) => `あなたが渡した値「${label}」`,
   ownValueLength: (chars: number) => `${chars.toLocaleString('ja-JP')} 字・押すと全文`,
-  /** Where a waiting write goes: the site, then main's line (the address and what is done there). */
-  sendsTo: (site: string, line: string) => `送り先：${site}${line}`,
-  /** The card a person sends from: which rows to look at first (compared by machine with what they wrote; writtenValues.ts). */
-  pressNotWritten: (n: number) => `色の付いた ${n} 件は、あなたがこの相談に書いていない値です。先に確かめてください。`,
+  /** Where a waiting write goes: the site and what is done there; the whole address is one press away. */
+  sendsTo: '送り先',
+  address: '送る先のアドレス',
+  planAddresses: '読み書きするアドレス',
+  aiWords: 'AI の説明（確かめた事実ではありません）',
+  /** The card a person sends from: which rows to look at first (compared by machine with what they wrote; written-values.ts). */
+  pressNotWritten: (labels: readonly string[]) => `${pressMarked(labels)}は、相談に書いていない値です。合っているか見てください`,
   pressNotWrittenRow: '相談に書いていない値',
+  /** The fields sent empty, in one row. */
+  /** A field of a value that was given, sent empty. */
+  pressLeftOut: (labels: readonly string[]) => `${pressMarked(labels)}は、入るはずの値が入っていません（空のまま送ります）`,
+  pressWrongField: '欄が違うかもしれない値があります。色の付いた行を見てください',
+  pressEmptyRow: '空のまま',
+  /** In ［くわしく］: the characters that go, where the card shows a value in an easier form. */
+  pressSent: 'サイトに入れる文字そのまま',
+  /** The state lines of a card (its title). */
+  readyTitle: 'この作業を AI に任せますか？',
+  runningTitle: 'AI がサイトで作業しています',
+  unread: '読み取れませんでした',
+  /** Read back otherwise than sent, or than what it was compared to. */
+  differs: '違っていた項目',
+  comparedTo: (value: string) => `比べた値：${value}`,
+  receiptFrom: 'サイトが答えた番号',
+  receiptAsSent: 'サイトの答え（送った値と同じ番号です）',
+  unknownCount: (n: number) => `届いたか分からない書き込みが ${n} 件あります。サイトの画面で確かめてください`,
   /** The same where the consultation's text is not at hand (the inbox): only what main knows is said. */
-  pressNotGiven: (n: number) => `色の付いた ${n} 件は、あなたが入れた値ではありません。先に確かめてください。`,
+  pressNotGiven: (labels: readonly string[]) => `${pressMarked(labels)}は、あなたが入れた値ではありません。合っているか見てください`,
   pressTooEarly: 'まだ送っていません。中身を確かめてから、もう一度押してください。',
   pressUnseen: 'まだ送っていません。まだ表示していない値があるので、そこへ動かしました。確かめてから、もう一度押してください。',
   /** The other waits of a write card: ［任せる］ and ［書いてよい］. */
@@ -265,12 +291,15 @@ export const BROWSER_WRITE_CARD_WORDS = {
   doneList: '済んだこと',
   notDoneList: 'していないこと（送っていません）',
   unknownList: '分からないこと',
+  /** Beside ［済んでいた］: the one write it is about, then the others nobody knows of either. */
+  confirmList: '確かめる書き込み',
+  otherUnknownList: 'ほかの、届いたか分からない書き込み',
   byHandList: '手でやること',
   confirmUnknown: '［済んでいた］［されていなかった］は、サイトで確かめてから押してください。',
   confirmDone: '済んでいた',
   confirmNotDone: 'されていなかった',
   confirmAt: (hhmm: string) => `${hhmm} から確かめられます（まだ送られるかもしれないため）。`,
-  noResend: 'もう一度は送りません。続きをやるときは、相談で頼み直してください（そのときは、今のサイトの状態から読み直します）。',
+  noResend: 'もう一度は送りません。続きは、相談で頼み直してください（今のサイトの状態から読み直します）。',
   gone: 'このカードは、このアプリを開き直したので消えました（サイトから読んだ値は、パソコンに残しません）。もう一度やるときは、相談で頼み直してください。',
 } as const
 
@@ -313,16 +342,31 @@ export interface BrowserWriteResultView {
   notDone: string[]
   unknown: string[]
   byHand: string[]
-  /** The unknown write's confirm: from when (ISO, the server's estimate), and whether it can be pressed now. */
-  confirm: { from: string | null; canNow: boolean } | null
+  /** The unknown write's confirm: from when (ISO, the server's estimate), whether it can be pressed now, and which write the answer is of (`line`). */
+  confirm: { from: string | null; canNow: boolean; line?: string } | null
+  /** The numbers the site answered to the writes (`asSent`: the write itself carried it), shown large. Absent: none. */
+  receipts?: Array<{ label: string; value: string; asSent?: true }>
+}
+
+/** A row of the person's press: `money` stands large; `sent` is the characters sent where `value` shows them otherwise. */
+export interface PressRow {
+  label: string; value: string; byAi: boolean; money?: true; sent?: string
+  /** Sent empty though a value of this name was given or seen. */
+  leftOut?: true
+  /** The value stands in a field of another name than the one it was given for. */
+  wrongField?: true
 }
 
 export interface BrowserWriteView {
   title: string
   siteLabel: string
+  /** The site's domain where `siteLabel` is a name (an opened line's card): what ［見る］ opens. */
+  siteHost?: string
   phase: BrowserWriteCardPhase
   values: BrowserWriteCardValue[]
   sentences: string[]
+  /** Where it writes and reads, address by address (folded on the card). Absent: none. */
+  addresses?: string[]
   /** What main read from the site (the generic card), once read. */
   card: BrowserCard | null
   readAt: string | null
@@ -350,19 +394,23 @@ export interface BrowserWriteView {
    * A write outside the run's promise waiting for the person's ［書いてよい］／［書かない］ (agent-browser.md "The run's promise"):
    * its line and what is outside the promise, in plain words (the person's card only); absent: none waiting.
    */
-  ask?: { line: string; items: string[] }
+  ask?: { does: string; address: string; items: string[] }
   /**
    * A write the person sends from ACB (`confirm: person`) waiting for their ［申請する］ (or the target's own words, `verb`):
    * its registration's number (what the press names: a card replaced meanwhile is never pressed), the write's line and each
    * row as sent, the AI-entered ones marked (the person's card only; never the one-time value). Absent: none waiting.
    */
-  press?: { seq: number; line: string; verb: string; items: Array<{ label: string; value: string; byAi: boolean }> }
+  press?: { seq: number; does: string; address: string; verb: string; items: PressRow[] }
+  /** 催促 that go with this card's request (reminder-views.ts). Absent: none, and no row about them. */
+  reminders?: ReminderCard
 }
 
 export type BrowserWriteGetResult = { ok: true; view: BrowserWriteView } | { ok: false; message: string }
 
 const isStrMax = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max
-const strList = (v: unknown, n = 20): v is string[] => Array.isArray(v) && v.length <= n && v.every(x => isStrMax(x, 1000))
+const strList = (v: unknown, n = 20, chars = 1000): v is string[] => Array.isArray(v) && v.length <= n && v.every(x => isStrMax(x, chars))
+/** The plan's sentences and addresses: room for all a declaration may hold (16 writes, 8 fixed and 8 bound fields each), so a full one never drops the card. */
+const planList = (v: unknown): v is string[] => strList(v, 40, 4000)
 const PHASES: readonly BrowserWriteCardPhase[] = ['confirming', 'preparing', 'ready', 'running', 'finished', 'failed']
 const OUTCOMES = ['succeeded', 'stopped', 'failed', 'partial', 'unknown']
 
@@ -371,7 +419,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   if (!v || typeof v !== 'object') return null
   const x = v as Record<string, unknown>
   if (!isStrMax(x.title, 200) || !isStrMax(x.siteLabel, 200) || !PHASES.includes(x.phase as BrowserWriteCardPhase)) return null
-  if (!Array.isArray(x.values) || x.values.length > 20 || !strList(x.sentences)) return null
+  if (!Array.isArray(x.values) || x.values.length > 20 || !planList(x.sentences) || (x.addresses !== undefined && !planList(x.addresses))) return null
   const values: BrowserWriteCardValue[] = []
   for (const raw of x.values) {
     const e = raw as Record<string, unknown>
@@ -389,10 +437,10 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
     let confirm: BrowserWriteResultView['confirm'] = null
     if (r.confirm !== null) {
       const c = r.confirm as Record<string, unknown>
-      if (!c || !(c.from === null || isStrMax(c.from, 40)) || typeof c.canNow !== 'boolean') return null
-      confirm = { from: c.from as string | null, canNow: c.canNow }
+      if (!c || !(c.from === null || isStrMax(c.from, 40)) || typeof c.canNow !== 'boolean' || !(c.line === undefined || isStrMax(c.line, 1000))) return null
+      confirm = { from: c.from as string | null, canNow: c.canNow, ...(c.line !== undefined ? { line: c.line as string } : {}) }
     }
-    result = { outcome: r.outcome as BrowserWriteResultView['outcome'], headline: r.headline, done: [...r.done], notDone: [...r.notDone], unknown: [...r.unknown], byHand: [...r.byHand], confirm }
+    result = { outcome: r.outcome as BrowserWriteResultView['outcome'], headline: r.headline, done: [...r.done], notDone: [...r.notDone], unknown: [...r.unknown], byHand: [...r.byHand], confirm, ...readReceipts(r.receipts) }
   }
   if (x.cancellable !== undefined && typeof x.cancellable !== 'boolean') return null
   // A trail not in its shape or past its caps is left off (the card itself still shows).
@@ -405,7 +453,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   const a = x.ask as Record<string, unknown> | undefined
   // Each item may hold a value as long as the held body allows (a text area's long text): never cut, never dropped for its length.
   const askItems = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 50 && v.every(i => isStrMax(i, 1024 * 1024))
-  const ask = a && typeof a === 'object' && Object.keys(a).length === 2 && isStrMax(a.line, 300) && askItems(a.items) ? { line: a.line, items: [...a.items] } : null
+  const ask = a && typeof a === 'object' && Object.keys(a).length === 3 && isStrMax(a.does, 40) && isStrMax(a.address, 300) && askItems(a.items) ? { does: a.does, address: a.address, items: [...a.items] } : null
   // The member's own values only in their exact shape (else left off; the card still shows).
   const mine = readMine(x.mine)
   // One carried from a site is never shown without where it came from: such a view out of shape is no card to press.
@@ -414,11 +462,13 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   // waits until the card's time and is not sent). Without this the card never shows its ［申請する］.
   const press = readPress(x.press)
   const fixDraft = readFixDraft(x.fixDraft)
+  // 催促 out of shape are left off whole: no row, and the request goes as it always did.
+  const reminders = readReminderCard(x.reminders)
   return {
-    title: x.title, siteLabel: x.siteLabel, phase: x.phase as BrowserWriteCardPhase, values, sentences: [...x.sentences], card,
+    title: x.title, siteLabel: x.siteLabel, ...(isStrMax(x.siteHost, 253) ? { siteHost: x.siteHost } : {}), phase: x.phase as BrowserWriteCardPhase, values, sentences: [...x.sentences], ...(planList(x.addresses) && x.addresses.length > 0 ? { addresses: [...x.addresses] } : {}), card,
     readAt: x.readAt as string | null, contentHash: x.contentHash as string | null, message: x.message as string | null, result,
     ...(x.cancellable === true ? { cancellable: true } : {}), ...(trail ? { trail } : {}), ...(next ? { next } : {}), ...(screen ? { screen } : {}),
-    ...(ask ? { ask } : {}), ...(press ? { press } : {}), ...(fixDraft ? { fixDraft } : {}), ...(mine ? { mine } : {}),
+    ...(ask ? { ask } : {}), ...(press ? { press } : {}), ...(fixDraft ? { fixDraft } : {}), ...(mine ? { mine } : {}), ...(reminders ? { reminders } : {}),
   }
 }
 
@@ -430,25 +480,41 @@ function readMine(v: unknown): NonNullable<BrowserWriteView['mine']> | null {
     const i = raw as Record<string, unknown>
     if (!i || typeof i !== 'object' || !isStrMax(i.label, 200) || !isStrMax(i.value, 10_000)) return null
     const f = i.from as Record<string, unknown> | undefined
-    if (f !== undefined && (!f || !isStrMax(f.site, 300) || !isStrMax(f.at, 40) || !isStrMax(f.line, 400))) return null
-    out.push({ label: i.label, value: i.value, ...(f ? { from: { site: f.site as string, at: f.at as string, line: f.line as string } } : {}) })
+    const from = f === undefined ? null : readCarriedFrom(f)
+    if (f !== undefined && !from) return null
+    out.push({ label: i.label, value: i.value, ...(from ? { from } : {}), ...(i.money === true ? { money: true as const } : {}) })
   }
   return out
+}
+
+/** The site's numbers only in their exact shape (else left off: the headline still names them). */
+function readReceipts(v: unknown): Pick<BrowserWriteResultView, 'receipts'> {
+  if (!Array.isArray(v) || v.length === 0 || v.length > 4) return {}
+  const out: NonNullable<BrowserWriteResultView['receipts']> = []
+  for (const raw of v) {
+    const i = raw as Record<string, unknown> | null
+    if (!i || !isStrMax(i.label, 200) || !isStrMax(i.value, 200) || (i.asSent !== undefined && i.asSent !== true)) return {}
+    out.push({ label: i.label, value: i.value, ...(i.asSent === true ? { asSent: true as const } : {}) })
+  }
+  return { receipts: out }
 }
 
 /** A write card's press as main sends it: its registration's number, the write's line, the verb and the rows as sent. */
 function readPress(v: unknown): NonNullable<BrowserWriteView['press']> | null {
   if (!v || typeof v !== 'object') return null
   const p = v as Record<string, unknown>
-  if (!Number.isSafeInteger(p.seq) || (p.seq as number) < 1 || !isStrMax(p.line, 400) || !isStrMax(p.verb, 40) || p.verb === '') return null
+  if (!Number.isSafeInteger(p.seq) || (p.seq as number) < 1 || !isStrMax(p.does, 40) || !isStrMax(p.address, 400) || !isStrMax(p.verb, 40) || p.verb === '') return null
   // As many rows as main can make (the target's open address parts plus the checked fields; none for a write whose every
   // part is fixed), each value as long as the held body allows: the card shows the write whole, never cut.
   if (!Array.isArray(p.items) || p.items.length > BROWSER_PROMISE_LIMITS.checkFields + 16) return null
-  const items: Array<{ label: string; value: string; byAi: boolean }> = []
+  const items: PressRow[] = []
   for (const raw of p.items) {
     const i = raw as Record<string, unknown>
     if (!i || typeof i !== 'object' || !isStrMax(i.label, 200) || !isStrMax(i.value, 1024 * 1024) || typeof i.byAi !== 'boolean') return null
-    items.push({ label: i.label, value: i.value, byAi: i.byAi })
+    // Out of shape, the characters sent are not left off: the card would hide that it shows them otherwise.
+    if ((i.money !== undefined && i.money !== true) || (i.sent !== undefined && !isStrMax(i.sent, 1024 * 1024))
+      || (i.leftOut !== undefined && i.leftOut !== true) || (i.wrongField !== undefined && i.wrongField !== true)) return null
+    items.push({ label: i.label, value: i.value, byAi: i.byAi, ...(i.money === true ? { money: true as const } : {}), ...(typeof i.sent === 'string' ? { sent: i.sent } : {}), ...(i.leftOut === true ? { leftOut: true as const } : {}), ...(i.wrongField === true ? { wrongField: true as const } : {}) })
   }
-  return { seq: p.seq as number, line: p.line, verb: p.verb, items }
+  return { seq: p.seq as number, does: p.does, address: p.address, verb: p.verb, items }
 }

@@ -248,8 +248,6 @@ export function alreadyRequestedText(name: string | null): string {
 
 /** The words the card shows when the fixed content changed before approving (409 CONTENT_CHANGED). */
 export const CONTENT_CHANGED_TEXT = '内容が変わりました。もう一度確かめてください'
-/** The card's line under the buttons. */
-export const APPROVE_HASH_NOTE = '中身が変わっていないことを確かめて承認します'
 
 /** The Skill a 「管理する人に頼む」 request fixes, as the card shows it (approvals.md "Skills asked to be shared"). */
 export interface SkillShareView {

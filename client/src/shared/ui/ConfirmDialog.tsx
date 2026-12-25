@@ -13,6 +13,8 @@ interface ConfirmDialogProps {
   cancelText?: string
   /** Deleting or removing something: the red button, read out as an alert, focus starts on cancel. */
   danger?: boolean
+  /** Stopping or cutting something, nothing deleted: asked as carefully as `danger` (an alert, focus on cancel), without its red. */
+  stops?: boolean
   /**
    * Focus starts on a button, so Enter presses it (default: the main action, or 「やめる」 when
    * `danger`). Off when the dialog can open while the member is typing elsewhere: focus then starts
@@ -44,6 +46,7 @@ function OpenConfirmDialog({
   confirmText = '確認',
   cancelText = 'キャンセル',
   danger = false,
+  stops = false,
   confirmOnEnter = true,
   onConfirm,
   onCancel,
@@ -52,17 +55,18 @@ function OpenConfirmDialog({
   const confirmRef = useRef<HTMLButtonElement>(null)
   const titleId = useId()
   const messageId = useId()
+  const careful = danger || stops
 
   return (
     <Dialog
       onClose={onCancel}
-      role={danger ? 'alertdialog' : 'dialog'}
+      role={careful ? 'alertdialog' : 'dialog'}
       labelledBy={titleId}
       describedBy={messageId}
       // The scrim closes no confirm: an answer is always a button press (or Esc).
       closeOnScrim={false}
       // A dialog that may open while the member types starts on itself, so no stray key answers it.
-      initialFocus={!confirmOnEnter ? undefined : danger ? cancelRef : confirmRef}
+      initialFocus={!confirmOnEnter ? undefined : careful ? cancelRef : confirmRef}
     >
       <div className="flex items-start gap-3">
         {danger && (
@@ -81,7 +85,7 @@ function OpenConfirmDialog({
       </div>
       <DialogFooter>
         <Button ref={cancelRef} onClick={onCancel}>{cancelText}</Button>
-        <Button ref={confirmRef} variant={danger ? 'danger' : 'primary'} onClick={onConfirm} data-variant={danger ? 'danger' : 'primary'}>
+        <Button ref={confirmRef} variant={danger ? 'danger' : stops ? 'secondary' : 'primary'} onClick={onConfirm} data-variant={danger ? 'danger' : stops ? 'secondary' : 'primary'}>
           {confirmText}
         </Button>
       </DialogFooter>

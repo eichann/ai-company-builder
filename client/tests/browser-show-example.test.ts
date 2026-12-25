@@ -26,6 +26,7 @@ const DRAFT = `bd_${'a'.repeat(32)}`
 
 function world(opts: { readiness?: unknown; waitMs?: number; sendAnswer?: BrowserRecordingSendAnswer; sendGate?: Promise<void>; askAnswer?: { ok: boolean; message: string } | 'throws' } = {}) {
   let observer: BrowserRecordingObserver | null = null
+  const opened: string[] = []
   const surface: BrowserRecordSurface = {
     async start(o) { observer = o; return true },
     async stop() { observer = null },
@@ -33,7 +34,7 @@ function world(opts: { readiness?: unknown; waitMs?: number; sendAnswer?: Browse
   }
   let show: ReturnType<typeof createShowExample> | null = null
   const recordings = createBrowserRecordings({
-    windows: { open: () => ({ ok: true }), recordWindow: (_c, host) => (host === HOST ? surface : null) },
+    windows: { open: () => { opened.push('ordinary'); return { ok: true } }, recordWindow: (_c, host) => (host === HOST ? surface : null), openHeld: () => { opened.push('held'); return { ok: true, surface: { ...surface, needsLogin: async () => false } } } },
     userId: () => 'u-1',
     mayRecord: () => true,
     api: { send: async () => (await opts.sendGate, opts.sendAnswer ?? { kind: 'ok', draft: { made: true, note: null, draftId: DRAFT } }) },
@@ -56,7 +57,7 @@ function world(opts: { readiness?: unknown; waitMs?: number; sendAnswer?: Browse
   const ask = (host = HOST, test: 'yes' | 'none' = 'none', signal?: AbortSignal) => show!.offer({ companyId: CO, conversationId: 'conv-1', host, test, onAppCard: p => cards.push(p as never), ...(signal ? { signal } : {}) })
   const typed = () => observer?.observe({ kind: 'action', payload: JSON.stringify({ type: 'change', inputType: 'text', label: '件名', name: 'title', value: '試験' }) })
   const sent = (id: string, method = 'POST') => observer?.observe({ kind: 'request', id, method, url: `https://${HOST}/requests`, resourceType: 'Fetch', hasBody: false })
-  return { show, recordings, ask, cards, seen, asks, typed, sent, close: () => observer?.ended('closed') }
+  return { show, recordings, opened, ask, cards, seen, asks, typed, sent, close: () => observer?.ended('closed') }
 }
 
 const tick = () => new Promise(res => setTimeout(res, 5))
@@ -344,4 +345,48 @@ test('a stored card is read back only when well-formed', () => {
   assert.equal(readShowExampleCard({ ...good, asked: '管理者にお願いしました。' })?.asked, '管理者にお願いしました。')
   assert.equal(readShowExampleCard({ ...good, asked: 'x'.repeat(301) })?.asked, undefined)
   assert.equal(readShowExampleCard({ ...good, asked: 3 })?.asked, undefined)
+})
+
+test('the card offers to stop every send only when the server says it reads such a recording, and that is asked again at the press', async () => {
+  const older = world()
+  void older.ask()
+  await tick()
+  assert.equal(readShowExampleCard(older.cards[0].data)?.hold, undefined)
+  const readiness: { ready: boolean; checkedAt: string; recordingFormat?: number } = { ready: true, checkedAt: 'x', recordingFormat: 3 }
+  const w = world({ readiness })
+  void w.ask()
+  await tick()
+  assert.equal(readShowExampleCard(w.cards[0].data)?.hold, true)
+  // A server put back since the card was drawn: refused, and no window at all — the ordinary one would really send.
+  readiness.recordingFormat = undefined
+  assert.deepEqual(await w.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-1', hold: true }), { ok: false, message: W.holdNotNow })
+  assert.deepEqual(w.opened, [])
+  readiness.recordingFormat = 2
+  assert.equal((await w.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-1', hold: true })).ok, false)
+  assert.deepEqual(w.opened, [])
+  // The newest one it takes: a later server takes this one too.
+  readiness.recordingFormat = 4
+  const r = await w.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-1', hold: true })
+  assert.ok(r.ok && r.view.state === 'recording' && r.view.held === true)
+  assert.deepEqual(w.opened, ['held'])
+  for (const kind of ['begin', 'front']) assert.deepEqual(await w.show.press(CO, { kind, cardId: 'card-2' }), { ok: false, message: W.elsewhere })
+  assert.equal(await w.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-1', hold: 'yes' }).then(x => x.ok), false)
+})
+
+test('a window that showed the card is told when the recording changes by itself: its own company\'s only, and none that is gone', async () => {
+  const handlers: Array<(event: IpcInvokeEvent, ...args: unknown[]) => Promise<unknown>> = []
+  const ipc = { handle: (_c: string, h: (event: IpcInvokeEvent, ...args: unknown[]) => Promise<unknown>) => { handlers.push(h) }, on() {} } as unknown as IpcRegistrar
+  const told: string[] = []
+  const sender = (name: string, gone = false) => ({ sender: { id: 1, isDestroyed: () => gone, send: (channel: string, change: { companyId: string }) => told.push(`${name} ${channel} ${change.companyId}`) } }) as unknown as IpcInvokeEvent
+  const cards = registerShowExampleIpc(ipc, {
+    showExample: { press: async () => ({ ok: true, view: { state: 'none', message: null, notes: [] } }) },
+    showsConsultation: (_e, _c, conversationId) => conversationId !== 'conv-x',
+  })
+  const get = { kind: 'get', cardId: 'card-1' }
+  await handlers[0](sender('own'), CO, 'conv-1', get)
+  await handlers[0](sender('closed', true), CO, 'conv-2', get)
+  await handlers[0](sender('elsewhere'), 'co-2', 'conv-3', get)
+  await handlers[0](sender('refused'), CO, 'conv-x', get)
+  cards.changed(CO)
+  assert.deepEqual(told, [`own browser:changed ${CO}`])
 })

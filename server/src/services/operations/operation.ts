@@ -19,6 +19,7 @@ import { ok, refuse, type Outcome } from '../outcome'
 import type { CountAnswer, SumAnswer } from '../../../shared/core/record-aggregates'
 import type { HandedDetail, HandedQueryResult, HandedRecord } from './handed'
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
+import type { HeldInWrite } from '../../ports/transactions'
 import type { WorkInput } from '../../../shared/core/works'
 import type { ApprovalRequested, ApprovalView } from '../../../shared/types/approvals'
 import type { WorkListAnswer, WorkView } from '../../../shared/types/works'
@@ -33,7 +34,7 @@ import type { ApprovalStatusLine, ChangesAnswer, FilledDocument, LinkedHeading, 
  * The entrances that call the door. An operation names the ones it is open to (`surfaces`) and nothing else of them:
  * which entrance a call came through is the door's, never the operation's (tests/unit/door-paths.test.ts).
  */
-export const SURFACES = ['bridge', 'phone', 'ai', 'outboundMail'] as const
+export const SURFACES = ['bridge', 'phone', 'ai', 'outboundMail', 'aiRecords'] as const
 export type Surface = typeof SURFACES[number]
 /**
  * The entrances where a call is a person's own press on ACB's own screen, with their session: the phone page. Not a
@@ -149,7 +150,14 @@ export interface ComputeTools {
   run(body: { name: string; input?: Record<string, unknown> }): Promise<Outcome<{ answer: Record<string, unknown> }>>
   /** One of the plugin's `documents` filled from a record of the scope, as it is now: the page, its name and what it was made from. */
   document(body: { recordId: string; document: string }): Promise<Outcome<FilledDocument>>
+  /**
+   * The values of an answer for `fields` (a field → the name of a value of the answer), computed again now and the same as
+   * `answer`, with what the write holds in its own transaction. None on an empty input, for a list or for an empty value.
+   */
+  into(body: { name: string; input?: Record<string, unknown>; answer: Record<string, unknown>; fields: Record<string, string>; op: 'act' | 'create' }): Promise<Outcome<ComputedInto>>
 }
+/** What a write takes of an answer: each field's value, and the hold its transaction checks and keeps. */
+export interface ComputedInto { values: Record<string, string | number | boolean>; held: HeldInWrite<ReturnType<typeof refuse>> }
 
 // 任せた仕事 (services/works, through its own rules: who sees what, the moves at the version shown): the caller's own
 // and those they check. Never a run, an approval or a send.
@@ -230,16 +238,19 @@ export type KindsWithoutTools = OnlyNever<Exclude<OperationKind, KindsWithTools>
 /**
  * `role`: the connector role an operation reads with (`mail.read`…, shared/core/connector-roles.ts). The door asks it of
  * the member's AI: inside a run of a business plugin's step only when the step declares the role (the C4 gate). An
- * operation open to the AI (`ai`) must name one, and be a read: the door refuses any other there (design 「共通の口」 12/22 §3).
+ * operation open to the AI (`ai`) must name one, and be a read — or be a plugin's own computation (`aiGate`): the door
+ * refuses any other there (design 「共通の口」 12/22 §3).
  *
  * The entrances that may call an operation. One that counts as the person's own press says so (`press: 'person'`) and is
  * open to the press entrances alone (PRESS_SURFACES); any other may be open to any entrance.
  */
 export type OperationSurfaces =
-  | { press?: undefined; surfaces: readonly Exclude<Surface, 'ai'>[]; role?: `${ConnectorRole}.read` }
+  | { press?: undefined; aiGate?: undefined; surfaces: readonly Exclude<Surface, 'ai'>[]; role?: `${ConnectorRole}.read` }
   /** Open to the member's AI: it names the connector role it reads with (the door also refuses any kind but a read there). */
-  | { press?: undefined; surfaces: readonly Surface[]; role: `${ConnectorRole}.read` }
-  | { press: 'person'; surfaces: readonly PressSurface[]; role?: never }
+  | { press?: undefined; aiGate?: undefined; surfaces: readonly Surface[]; role: `${ConnectorRole}.read` }
+  /** Open to the member's AI by a plugin's 業務の関数: the step gate decides by its name (`mayCompute`); the door refuses another kind. */
+  | { press?: undefined; aiGate: 'compute'; surfaces: readonly Surface[]; role?: never }
+  | { press: 'person'; aiGate?: undefined; surfaces: readonly PressSurface[]; role?: never }
 
 export type Operation<S extends OperationSource, K extends KindOf<S>, I extends z.ZodType, A = unknown> = OperationSurfaces & {
   /** The contract's name: once released, never removed and never given another meaning. */

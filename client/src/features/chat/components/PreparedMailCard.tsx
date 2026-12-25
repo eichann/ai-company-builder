@@ -17,6 +17,20 @@ export function PreparedMailCard({ companyId, messageId, onDone, replyBox }: { c
 }
 
 /**
+ * On a message's own page (from its やること, a search, anywhere): the card that sends it, while it waits for its author —
+ * a draft, or a send nobody knows arrived. The way to an unsent one once its consultation is closed, whatever it is sent
+ * by. Whether it waits is read once: one sent here keeps saying so. One that waits for nobody here is the page's alone.
+ */
+export function RecordMailCard({ companyId, messageId }: { companyId: string; messageId: string }) {
+  const result = useOutboundMail(companyId, messageId)
+  if (result === null) return null
+  if (!result.success) return result.offline ? <p role="alert" className="px-5 pt-5 text-caption font-normal text-text-muted">{result.error}</p> : null
+  const { draft } = result
+  if (draft.byMe === false || (draft.state !== 'draft' && draft.state !== 'unknown')) return null
+  return <div className="px-5 pt-5"><MailDraftCard card={{ id: `record-${draft.id}`, companyId, conversationId: null, draft, byAi: draft.wordsBy !== 'human', at: draft.updatedAt }} justRead /></div>
+}
+
+/**
  * A consultation's mail draft card drawn outside it (とまり's 「頼んだこと」, stage 2c): the draft as the server holds it now
  * — never the copy the consultation's history kept (sent, thrown away or changed since) —, with the card's own id and
  * consultation, so the press and what it records are the consultation's as before. The list is of what is not over yet: a

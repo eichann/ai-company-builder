@@ -16,6 +16,7 @@ import { test as base, expect, type FrameLocator, type Page } from '@playwright/
 import { loadPlugin } from '../src/load'
 import { startPreviewServer, type PreviewServer, type Slot } from '../src/preview-server'
 import { demoRunsFor } from '../src/demo/runs-for'
+import { sampleNow } from '../src/sample-clock'
 import type { BridgeLogEntry } from '../src/fake-bridge'
 import { MARKS_SHAPE, readMarkInput, type ScreenMark } from '../src/contract'
 export { strayEmptyValues } from '../src/screen-text'
@@ -113,10 +114,12 @@ export async function watch(page: Page, server: PreviewServer): Promise<Kit> {
 
 // A fresh sample company per test: a test that acts on a record never changes what the next one sees.
 export const test = base.extend<{ kit: Kit; server: PreviewServer }>({
-  server: async ({}, use) => {
+  server: async ({}, use, info) => {
     const { dir, data } = pluginUnderTest()
-    const loaded = loadPlugin(dir, data)
-    const server = await startPreviewServer(loaded, { runs: demoRunsFor(dir, loaded, process.env.ACB_KIT_DEMO ?? undefined) })
+    // Pictures: the sample's day, else today, and the clock stands still. The same screen is then the same picture (src/look).
+    const stillAt = info.project.name === 'shots' ? loadPlugin(dir, data).data.today ?? new Date().toLocaleDateString('sv-SE') : undefined
+    const loaded = loadPlugin(dir, data, stillAt ? () => sampleNow(stillAt) : undefined)
+    const server = await startPreviewServer(loaded, { runs: demoRunsFor(dir, loaded, process.env.ACB_KIT_DEMO ?? undefined), stillAt })
     await use(server)
     await server.close()
   },

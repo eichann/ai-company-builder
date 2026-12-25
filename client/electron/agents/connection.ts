@@ -6,6 +6,7 @@ import type { RecordTools } from '../records/tools'
 import type { WebResearchTools } from '../web-research/tools'
 import type { BrowserRequestTools } from '../browser-request/tools'
 import type { BrowserInspectTools } from '../browser-request/inspect-tool'
+import type { BrowserStandInTool } from '../browser-request/pc-first'
 import type { SecondOpinionTools } from './second-opinion'
 import type { AgentInteraction, AgentInteractionResponse } from '../../shared/agent-interaction'
 import type { LanguageModel, UIMessage } from 'ai'
@@ -18,6 +19,7 @@ import type { AgentToolEvent } from '../../shared/agent-events'
 import type { ResolvedSandbox } from '../../shared/agents/sandbox-policy'
 import type { AgentSandboxUnavailable } from '../../../shared/core/agent-sandbox'
 import type { ToolStopCheck } from '../../shared/agent-stop'
+import type { CompanySiteCheck } from '../../shared/company-site-tools'
 import type { TurnContextCompaction } from '../../shared/agents/context-compaction'
 import type { OwnTools } from '../../shared/agents/registry'
 
@@ -126,8 +128,8 @@ export interface AgentConnection {
      */
     webResearch?: WebResearchTools
     /**
-     * 「ブラウザ操作」's request (browser-request/tools.ts): given only while the switch is on (this PC's enabled registration) and
-     * the agent has `capabilities.browserOperator`. Given → offered as `acb_browser` / `browser_request`.
+     * 「ブラウザ操作」's request (browser-request/tools.ts): given where the company set sites (a call that cannot run yet
+     * says why: browser-request/pc-first.ts) or the switch is on, and the agent has `capabilities.browserOperator`. Given → offered as `acb_browser` / `browser_request`.
      */
     browserRequest?: BrowserRequestTools
     /**
@@ -135,6 +137,11 @@ export interface AgentConnection {
      * `browserRequest`. Given → offered as `acb_browser` / `browser_inspect`; it answers marks, never a site's value.
      */
     browserInspect?: BrowserInspectTools
+    /**
+     * The one browser tool of an agent without `capabilities.browserOperator` (browser-request/pc-first.ts): it opens nothing
+     * and tells the AI and the person which AI can. Given → offered as `acb_browser` / `browser_browse`.
+     */
+    browserStandIn?: BrowserStandInTool
     /**
      * 「もう一方の AI に聞く」 (second-opinion.ts): only in a turn whose member message names the
      * other agent. Given → the agent offers its tools on `acb_second_opinion`.
@@ -188,6 +195,8 @@ export interface AgentConnection {
      * `stopped`. Absent = nothing is stopped.
      */
     toolStop?: ToolStopCheck
+    /** The sites the company registered, asked live: another tool's call that opens one is refused (shared/company-site-tools.ts). */
+    companySite?: CompanySiteCheck
     /**
      * Variables added to this turn's AI process (the key broker's token and
      * relay URLs, client/shared/broker-env.ts); agent-env.ts still filters them.

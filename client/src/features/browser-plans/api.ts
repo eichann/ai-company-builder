@@ -2,6 +2,13 @@
 // tool"), as small ports by what they can do. Every function takes its port last (default window.electronAPI).
 import type { ElectronPort } from '../../shared/ipc/electron-api'
 import type { BrowserConfirmResult } from '../../../shared/browser-plans'
+import type { BrowserWriteGetResult } from '../../../shared/browser-line-writes'
+import type { ReminderCardAct, ReminderChoice, ReminderPorts } from '../../../shared/reminder-views'
+import type { BrowserListAction } from '../../../shared/browser-list-card'
+
+/** The calls of a card's 催促, each answered with the card as it then is. */
+export type ReminderCalls = { press: (seq: number, choice: ReminderChoice) => Promise<BrowserWriteGetResult> }
+  & { [K in keyof ReminderPorts]: (...args: Parameters<ReminderPorts[K]>) => Promise<BrowserWriteGetResult> }
 
 /** Reading the member's own plans from the company server (and whether ［任せる］ can be pressed here). */
 export type BrowserPlanReads = ElectronPort<'getBrowserPlan' | 'listBrowserPlans'>
@@ -70,6 +77,17 @@ export function allowBrowserWrite(companyId: string, cardId: string, allow: bool
   return answers.allowBrowserWrite(companyId, cardId, allow)
 }
 
+/** The card's 催促 row: entrusted with the request's one press, or changed, allowed, entrusted afterwards and stopped. */
+export type BrowserReminderCalls = ElectronPort<'pressBrowserWrite' | 'actOnCardReminder'>
+export const cardReminderCalls = (companyId: string, cardId: string, calls: BrowserReminderCalls = window.electronAPI): ReminderCalls => {
+  const act = (a: ReminderCardAct) => calls.actOnCardReminder(companyId, cardId, a)
+  return {
+    press: (seq, choice) => calls.pressBrowserWrite(companyId, cardId, seq, true, choice),
+    revise: (hash, change) => act({ do: 'revise', hash, change }), permit: needs => act({ do: 'permit', needs }),
+    entrust: hash => act({ do: 'entrust', hash }), stop: id => act({ do: 'stop', id }),
+  }
+}
+
 /** ［申請する］ (true) or ［やめる］ (false) for a write the person sends from ACB, naming the registration the card showed. */
 export function pressBrowserWrite(companyId: string, cardId: string, seq: number, pressed: boolean, answers: BrowserWriteAnswers = window.electronAPI) {
   return answers.pressBrowserWrite(companyId, cardId, seq, pressed)
@@ -85,6 +103,18 @@ export function runBrowserWrite(companyId: string, cardId: string, contentHash: 
 
 export function cancelBrowserWrite(companyId: string, cardId: string, outbound: BrowserWriteOutbound = window.electronAPI) {
   return outbound.cancelBrowserWrite(companyId, cardId)
+}
+
+/** A list's card (the same input for many rows; `browserLists:card`) and what the member does on it. */
+export type BrowserListReads = ElectronPort<'getBrowserList'>
+export type BrowserListOutbound = ElectronPort<'actBrowserList'>
+
+export function getBrowserList(companyId: string, cardId: string, reads: BrowserListReads = window.electronAPI) {
+  return reads.getBrowserList(companyId, cardId)
+}
+
+export function actBrowserList(companyId: string, cardId: string, action: BrowserListAction, outbound: BrowserListOutbound = window.electronAPI) {
+  return outbound.actBrowserList(companyId, cardId, action)
 }
 
 /** The member's write run cards that wait for them now (`browserLines:waiting`) and the signal that the list moved. */

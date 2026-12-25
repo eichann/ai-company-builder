@@ -1,0 +1,34 @@
+# 見本の備品の購入のデモの台本: 社内の OK のあと、AI が申請のサイトに入れ、あとで状態を読む。サイトは想像で作った見本の画面。
+title: 見本の備品の購入 — 社内の OK から、サイトの申請まで
+plugin: sample-buying
+sites:
+  request: sites/request
+steps:
+  - title: 高い買い物は OK をもらう
+    say: 坂井さんが、58,000 円の椅子を買いたいと登録しました。3 万円を超えるので、承認者の OK が要ります。
+    as: u-sakai
+    at: 2026-12-21T10:00
+    screen: タブ「備品の購入」
+    press: { button: OK をお願いする, in: 会議室の椅子 2脚 }
+    then: [{ text: OK を待つ, in: 会議室の椅子 2脚 }]
+  - title: 承認者が OK を出す
+    say: 原さんに順番が回りました。金額を見て OK を押します。
+    as: u-hara
+    at: 2026-12-21T10:20
+    press: { button: "58,000円で OK", in: 会議室の椅子 2脚 }
+    then: [{ text: 注文の文を用意する, in: 会議室の椅子 2脚 }]
+  - title: AI が申請のサイトに入れる
+    say: 坂井さんが AI に頼むと、AI が申請のサイトを開いて入れます。送る前に ACB が止めるので、坂井さんは中身を確かめて押すだけです。
+    as: u-sakai
+    at: 2026-12-21T10:30
+    browser:
+      site: request
+      pages: [/requests/new]
+      values: { 品名: 会議室の椅子 2脚, 金額: 58000, 受け取る場所: 本社の受付, 使う理由: 会議室の席が足りないため }
+  - title: 次の日、状態を読む
+    say: 坂井さんが「あの申請はどうなった？」と聞くと、AI がサイトの詳細のページを開き、番号と状態を読みます。
+    at: 2026-12-22T09:00
+    browser:
+      site: request
+      pages: [/requests/detail]
+      values: { 受付番号: R-0001, 状態: 承認済み }

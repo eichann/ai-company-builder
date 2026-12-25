@@ -10,7 +10,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createBrowserRecorder, createPageDebuggerOwner, type BrowserRecordingObservation } from '../shared/browser-recorder'
 import {
-  browserAddressPattern, browserJsonShape, browserKeyPattern, browserLabel, browserRecordingHide, browserRecordingHideable, browserRecordingProblem,
+  browserAddressPattern, browserJsonShape, browserKeyPattern, browserLabel, browserRecordingLine, browserRecordingHide, browserRecordingHideable, browserRecordingProblem,
   browserRecordingWithout, browserRecordingWithoutHost, BROWSER_RECORDING_LIMITS, type BrowserRecordedSend,
 } from '../../shared/core/browser-recording'
 import { newRecordingDigest } from '../electron/features/browser/recording'
@@ -267,4 +267,55 @@ test('what was sent is counted past the line limit, once per request (a redirect
   for (const id of ['late', 'late']) recorder.observe({ kind: 'request', id, method: 'POST', url: `https://${DOMAIN}/orders`, resourceType: 'Document', hasBody: false })
   assert.equal(recorder.full(), true)
   assert.equal(recorder.writes(), 1)
+})
+
+// ── A held window's recording (「送る前に止める」, electron/browser-send-hold.ts) ──
+
+const heldRecorder = () => createBrowserRecorder({ domain: DOMAIN, digest: newRecordingDigest(), now: () => 0, holds: true })
+const post = (id: string, path = '/requests'): BrowserRecordingObservation => ({ kind: 'request', id, method: 'POST', url: `https://${DOMAIN}${path}`, resourceType: 'Fetch', contentType: 'application/json', hasBody: true, body: '{"title":"x"}' })
+let nth = 0
+const answered = (stopped: boolean, path = '/requests', order = ++nth): BrowserRecordingObservation => ({ kind: 'held', method: 'POST', url: `https://${DOMAIN}${path}`, nth: order, stopped })
+const heldOf = (r: ReturnType<typeof createBrowserRecorder>) => r.content().steps.flatMap(s => (s.kind === 'send' ? [s.held] : []))
+
+test('a held window says of every send whether it was stopped, in its own format; an ordinary one says nothing new', () => {
+  const r = heldRecorder()
+  // Told before or after the page's own account of it: the same line either way.
+  for (const o of [post('a', '/confirm'), answered(false, '/confirm'), { kind: 'response', id: 'a', status: 200 } as const, answered(true), post('b')]) r.observe(o)
+  assert.deepEqual(heldOf(r), [false, true])
+  assert.equal(r.writes(), 1, 'one left this computer')
+  assert.equal(r.content().format, 3)
+  assert.equal(browserRecordingProblem(r.content(), DOMAIN), null)
+  const plain = createBrowserRecorder({ domain: DOMAIN, digest: newRecordingDigest(), now: () => 0 })
+  plain.observe(post('a'))
+  assert.equal(plain.content().format, 2)
+  assert.deepEqual(heldOf(plain), [undefined])
+})
+
+test('called stopped only when it is sure: the counts agree, in order, and the site did not answer', () => {
+  const unsure = heldRecorder()
+  for (const o of [post('a'), post('b'), answered(true)]) unsure.observe(o)
+  assert.deepEqual(heldOf(unsure), [false, false], 'one of two, and which is not known')
+  for (const step of unsure.content().steps) assert.deepEqual([browserRecordingLine(step).kind, /分かりません/.test(browserRecordingLine(step).text)], ['送信', true], 'never 「送った」')
+  const inOrder = heldRecorder()
+  for (const o of [post('a'), answered(false), post('b'), answered(true)]) inOrder.observe(o)
+  assert.deepEqual(heldOf(inOrder), [false, true])
+  // The first waited for the person while the page's next one to the same address was stopped at once.
+  const crossed = heldRecorder()
+  for (const o of [post('a'), post('b'), answered(true, '/requests', 902), answered(false, '/requests', 901)]) crossed.observe(o)
+  assert.deepEqual(heldOf(crossed), [false, true])
+  const answeredBySite = heldRecorder()
+  for (const o of [post('a'), answered(true), { kind: 'response', id: 'a', status: 200 } as const]) answeredBySite.observe(o)
+  assert.deepEqual(heldOf(answeredBySite), [false])
+})
+
+test('a send with a file: the page\'s own account has no names, so the hold\'s are used, a secret field and every value left out', () => {
+  const body = ['--b1', 'Content-Disposition: form-data; name="title"', '', SECRETS.customer, '--b1', 'Content-Disposition: form-data; name="login_password"', '', SECRETS.password,
+    '--b1', `Content-Disposition: form-data; name="quote"; filename="${SECRETS.answerValue}.pdf"`, 'Content-Type: application/pdf', '', '', '--b1--', ''].join('\r\n')
+  const r = heldRecorder()
+  r.observe({ kind: 'request', id: 'a', method: 'POST', url: `https://${DOMAIN}/requests`, resourceType: 'Document', contentType: 'multipart/form-data; boundary=b1', hasBody: true })
+  r.observe({ kind: 'held', method: 'POST', url: `https://${DOMAIN}/requests`, nth: 1, stopped: true, body })
+  const send = r.content().steps[0] as BrowserRecordedSend
+  assert.deepEqual([send.held, send.fields?.map(f => f.name).sort()], [true, ['quote', 'title']])
+  assert.equal(browserRecordingProblem(r.content(), DOMAIN), null)
+  for (const secret of [SECRETS.customer, SECRETS.password, SECRETS.answerValue]) assert.equal(JSON.stringify(r.content()).includes(secret), false)
 })

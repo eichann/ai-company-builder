@@ -5,6 +5,7 @@
  * No answer ever holds a key value: an install names the key by id.
  */
 import type { JobState } from './jobs'
+import type { ComputeItemKind, ComputeValueKind } from '../core/plugin-compute-declaration'
 import type { PluginWriteState, SendFailureKind } from '../core/send-outcome'
 import type { FieldPolicy, OperationKind, OperationReach, PluginKind, PluginRole, PluginStepProcedurePin, PluginStepStart, UndoKind } from '../core/plugins'
 
@@ -296,10 +297,23 @@ export interface PluginAiCall {
   cursor: boolean
 }
 
+/** A 業務の関数 the member's AI may ask (one tool each): its label, the values it takes and what it answers. */
+export interface PluginAiCompute {
+  name: string
+  label: string
+  inputs: Array<{ name: string; kind: ComputeValueKind; label: string | null }>
+  /** `of`: what each value of a list's items is. `label`: what a person calls it (absent: not declared, or an older server). */
+  outputs: Array<{ name: string; kind: ComputeValueKind | 'list'; of?: Record<string, ComputeItemKind>; label?: string }>
+  /** It reads records, so a text in its answer may be outside text. */
+  readsRecords: boolean
+  /** This server puts its answer into a record's fields itself (`computed` on the AI's writes); absent: an older server, which would not look at it. */
+  intoRecords?: true
+}
+
 /** The company's running connector plugins, as the member's AI may use them (GET /api/records-ai/plugins). */
 export interface PluginAiTools {
-  /** `calls`: absent from an older server, ignored by an older app. */
-  plugins: Array<{ id: string; label: string; operations: PluginAiOperation[]; calls?: PluginAiCall[] }>
+  /** `calls`, `computes`: absent from an older server, ignored by an older app. */
+  plugins: Array<{ id: string; label: string; operations: PluginAiOperation[]; calls?: PluginAiCall[]; computes?: PluginAiCompute[] }>
 }
 
 /** What came back from one read of a contract-3 call. Only what the declaration's `returns` names. */
@@ -398,6 +412,8 @@ export interface PluginStepView {
   /** What a run with no person there may do to records (`<type>.<action>`; types it may make). Absent: the step does not say, or an older server. */
   actions?: string[]
   creates?: string[]
+  /** The plugin's 業務の関数 the step's AI may ask. Absent: none, or an older server. */
+  computes?: string[]
   /**
    * The step's deliverable folder (plugin-steps.md "The deliverable folder"): whatever runs the
    * step writes files only under `<department>/.personal/<this>/`. Absent from an older server.

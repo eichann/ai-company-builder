@@ -107,6 +107,15 @@ export const CONCEPTS: readonly Concept[] = [
     id: 'outbound-mail', label: '送るメール', area: 'mail', definition: '下書きから承認を経て送るメールと、その見え方。',
     tables: ['outbound_mails', 'outbound_mail_versions', 'outbound_mail_attachments', 'outbound_sends', 'outbound_typed_recipients', 'mail_visibility_settings'],
   },
+  {
+    id: 'entrusted-reminders', label: '任せた催促', area: 'mail', tables: ['entrusted_reminders', 'entrusted_reminder_rounds', 'entrusted_reminder_people', 'entrusted_reminder_sends'],
+    definition: '本人が一度に見て任せた催促（文・相手・順番・時間）と、回と相手ごとの結果。外で済むまで、時間が来るたびに会社のメンバーへ1通。',
+    differsFrom: {
+      'outbound-mail': '送るメールは、1通ごとに本人が見て押す。任せた催促は、先に全部の回を見て1回押し、送る直前に外の様子を確かめる。',
+      notifications: '知らせは ACB が本人に伝える。任せた催促は、本人の名前で相手に送る。',
+      works: '「任せた仕事」は AI への頼みごと。任せた催促は、決まった文をサーバーが送るだけで、AI は動かない。',
+    },
+  },
   // ── 知らせ ──
   { id: 'notifications', label: '知らせ', area: 'notices', definition: 'メンバーへの知らせと、その受け取り方。', tables: ['notifications', 'notification_settings'] },
   // ── 自動の仕事と AI の実行 ──
@@ -226,7 +235,7 @@ export const CONCEPTS: readonly Concept[] = [
       'browser_line_locks', 'browser_line_reports', 'browser_site_grants', 'browser_site_grant_history', 'browser_shape_notices', 'browser_shape_report_counts', 'browser_frames',
       'browser_frame_runs', 'browser_frame_promises', 'browser_frame_promise_adds', 'browser_frame_made', 'browser_frame_writes',
       'browser_frame_write_confirms', 'browser_frame_refusal_checks', 'browser_frame_presses', 'browser_frame_trials', 'browser_frame_trial_results', 'browser_frame_run_drafts', 'browser_draft_trial_results', 'browser_frame_draft_runs', 'browser_requests', 'browser_request_writes', 'browser_request_cards', 'browser_write_ledger', 'browser_runs', 'browser_run_log', 'browser_run_writes',
-      'browser_recordings', 'browser_skill_drafts', 'browser_skill_draft_recordings', 'browser_skill_requests', 'browser_access_requests', 'browser_skill_approvals', 'browser_skill_text_editors', 'browser_skill_text_seen', 'browser_skill_approval_steps', 'agent_browser_settings', 'agent_browser_overrides',
+      'browser_recordings', 'browser_skill_drafts', 'browser_skill_draft_recordings', 'browser_skill_requests', 'browser_access_requests', 'browser_skill_approvals', 'browser_skill_text_editors', 'browser_skill_text_seen', 'browser_skill_approval_steps', 'browser_send_list_marks', 'agent_browser_settings', 'agent_browser_overrides',
       'agent_browser_history', 'agent_browser_site_parts', 'browser_blocked_hosts', 'agent_browser_sign_ins'],
     differsFrom: { 'ai-runs': '単発・線・枠の3系列が、許可の期限と「結果が分からない」の確認を別々に持つ（棚卸し 2-6）。' },
   },

@@ -117,10 +117,10 @@ export function OkWaiversDialog({ companyId, outbound, onClose }: Props) {
           {ended.map(w => <div key={w.id} className="mt-1 text-small text-text">{w.typeLabel}：{w.say}<span className="ml-1 text-text-muted">{w.endedText}</span>{usesOf(w)}</div>)}
         </div>}
         {list?.mayStopAll && live.length > 0 && <div className="mt-3 border-t border-[color:var(--color-border)] pt-2">
-          <Button size="sm" variant="danger" disabled={busy} onClick={() => setStopAsk(true)}>OK を省くのを全部やめる</Button>
+          <Button size="sm" disabled={busy} onClick={() => setStopAsk(true)}>OK を省くのを全部やめる</Button>
         </div>}
       </div>
-      <ConfirmDialog isOpen={stopAsk} danger title="OK を省くのを全部やめますか？" message="会社のすべての決まりが、次から毎回 OK を待つようになります。"
+      <ConfirmDialog isOpen={stopAsk} stops title="OK を省くのを全部やめますか？" message="会社のすべての決まりが、次から毎回 OK を待つようになります。"
         confirmText="全部やめる" cancelText="やめる"
         onConfirm={() => { setStopAsk(false); void run(() => stopAllOkWaivers(companyId, outbound)) }} onCancel={() => setStopAsk(false)} />
     </Dialog>

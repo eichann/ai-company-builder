@@ -9,7 +9,10 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Page } from '@playwright/test'
 import { buildDemo } from '../src/demo/export'
+import { guideNow } from '../src/demo/guide-now'
 import { loadPlugin } from '../src/load'
+import { SCREENS_FILE, type PicturedScreen } from '../src/look/command'
+import { lookNotes, readScreen } from '../src/screen-look'
 import { expect, pluginUnderTest, test } from './fixtures'
 
 const WIDTHS = [1280, 390]
@@ -49,6 +52,8 @@ test('画面の写真を残す', async ({ kit, page }) => {
   const out = process.env.ACB_KIT_SHOTS!
   mkdirSync(out, { recursive: true })
   const rows: Row[] = []
+  /** For the look (src/look/command.ts): each place once, as the app's window shows it, with what a machine sees on it. */
+  const screens: PicturedScreen[] = []
   const add = async (row: Row, width: number, name: string, caption: string) => {
     const file = `${name}.png`
     row.shots.push({ file, caption, cut: await shoot(page, width, join(out, file)) })
@@ -57,7 +62,9 @@ test('画面の写真を残す', async ({ kit, page }) => {
   try {
     // One record is enough of a record section: the others are the same page with other values.
     const { dir, data } = pluginUnderTest()
-    const typeOf = new Map(loadPlugin(dir, data).data.records.map(r => [r.id, r.type]))
+    const loaded = loadPlugin(dir, data)
+    const typeOf = new Map(loaded.data.records.map(r => [r.id, r.type]))
+    const stateNames = [...new Set(Object.values(loaded.world.types).flatMap(t => t.states))]
     const seen = new Set<string>()
     for (const slot of kit.slots) {
       const { context } = slot.hello
@@ -75,10 +82,17 @@ test('画面の写真を残す', async ({ kit, page }) => {
         await page.locator('button.slot[aria-current=true]').evaluate(b => (b as HTMLButtonElement).click())
         await kit.settle()
         await add(row, width, `screen-${seen.size}-${width}`, `幅 ${width}`)
+        if (width === WIDTHS[0]) {
+          const body = page.frameLocator('#frame').locator('body')
+          const typed = await body.evaluate(b => Array.from(b.querySelectorAll('input, textarea')).flatMap(f => { const i = f as HTMLInputElement; return [i.value, i.placeholder] }).join('\n'))
+          screens.push({ file: row.shots.at(-1)!.file, title: slot.label, text: `${await body.innerText()}\n${typed}`, notes: lookNotes(await body.evaluate(readScreen), stateNames) })
+        }
       }
     }
+    writeFileSync(join(out, SCREENS_FILE), JSON.stringify(screens))
     const script = process.env.ACB_KIT_DEMO
-    if (script) {
+    // `acb-kit look` asks for the screens alone; the demo's runs are still what they show.
+    if (script && !process.env.ACB_KIT_SHOTS_SCREENS) {
       const file = join(home, 'demo.html')
       writeFileSync(file, await buildDemo({ dir, data, script }))
       // The demo's file is opened from this machine; the test of the screens lets out only the preview's address.
@@ -100,6 +114,8 @@ test('画面の写真を残す', async ({ kit, page }) => {
       for (let i = 1; i <= steps; i++) {
         await expect(page.locator('#step-count')).toHaveText(`${i} / ${steps}`, { timeout: 30_000 })
         await said(/./)
+        // A step that plays a site sample is pictured once its window is done, or waits for the person's press.
+        await expect.poll(async () => (await guideNow(page)).state, { timeout: 30_000 }).toBe('ok')
         const row: Row = { title: `台本 ${i} / ${steps}「${await page.locator('#step-title').textContent()}」`, note: await page.locator('#step-say').textContent() ?? '', shots: [] }
         rows.push(row)
         // The step's button on the plugin's screen (a question to the consult or the core's sheet is pressed by ［次へ］).
@@ -115,6 +131,13 @@ test('画面の写真を残す', async ({ kit, page }) => {
           }).toPass({ timeout: 30_000 })
           await said(/台本どおりです|見えません/)
           await snap(row, `demo-${i}-after`, `［${press}］を押したあと`)
+        }
+        const sitePress = page.locator('#site-press')
+        if (await sitePress.count()) {
+          const button = await sitePress.textContent()
+          await sitePress.click()
+          await expect(page.locator('html')).toHaveAttribute('data-acb-demo-site', 'done', { timeout: 30_000 })
+          await snap(row, `demo-${i}-after`, `［${button}］を押したあと`)
         }
         await page.locator('#next').click()
       }

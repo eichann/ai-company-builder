@@ -28,7 +28,7 @@ import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { OLD_CONNECTION_LABEL, RECORD_ACTION_AGENTS } from '../../shared/types/records'
 import { AGENT_IDS } from '../shared/agents/registry'
 import { keepHeadAndTail, MINUTES_PART_CHARS, MINUTES_READ_CHARS_LARGE, MINUTES_READ_CHARS_STANDARD, MINUTES_TEXT_FOOTER, MINUTES_TEXT_HEADER, MINUTES_TEXT_PAGED_MAX, minutesParts } from '../../shared/core/minutes'
-import { MINUTES_BUNDLE_CHOICE_PART_TYPE, minutesFirstMessage } from '../shared/minutes-app'
+import { MINUTES_BUNDLE_CHOICE_PART_TYPE, THANKS_WHEN, THANKS_WHEN_EN, minutesFirstMessage } from '../shared/minutes-app'
 import { autoMinutesFirstMessage } from '../shared/ai-turn-steps/minutes-reading'
 import { aiTurnStepAllowsRecordCall } from '../shared/ai-turn-steps/registry'
 
@@ -88,6 +88,12 @@ test('tools come from the type definitions; a read token gets no state-changing 
   assert.equal(AGENTS['claude-code'].capabilities.recordActions, true)
   // The server's own list (it downgrades any other agent to a read token) agrees with the registry.
   assert.deepEqual(AGENT_IDS.filter(id => AGENTS[id].capabilities.recordActions).sort(), [...RECORD_ACTION_AGENTS].sort())
+})
+
+test('minutes_read says when a thank-you draft is due in the first message\'s own words', async () => {
+  const act = await createRecordTools((await fakeServer('act').api.openTurn('co', { conversationId: 'c', agent: 'claude-code', scope: 'act' }))!)
+  const { description } = act!.specs.find(s => s.name === 'minutes_read')!
+  assert.ok(description.includes(`お礼メールは${THANKS_WHEN}`) && description.includes(THANKS_WHEN_EN))
 })
 
 test('service-owned types: records_create never offers them, approvals / messages get no action tool, decisions go through decisions_record', async () => {

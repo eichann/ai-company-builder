@@ -1,6 +1,6 @@
 /** A version folder and its sample company, ready for the preview, the screens and the screen tests. */
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { checkFolder, type CheckResult } from './checker'
 import { combineUse, type PluginManifest } from './contract'
 import { loadSampleData, typesWithCore, type SampleData } from './sample-data'
@@ -53,4 +53,13 @@ function withConnector(check: CheckResult, samplePath: string): { manifest: Plug
   // As the core: a use that does not fit its connector is not put in at all (said, not run without its operations).
   if (!used.ok) throw new Error([`見本のつなぎ先（${at}）と、このプラグインの使い方が合いません:`, ...used.errors.map(e => `- ${e}`)].join('\n'))
   return { manifest: { ...manifest, objects: used.value.manifest.objects, operations: used.value.manifest.operations }, label: connector.label }
+}
+
+/**
+ * The sample beside a version folder: the version's own (`<id>@<version>.sample.json`, kept with a released version so it
+ * keeps passing after the current sample moves on), else the current one (`<id>.sample.json`); null when there is neither.
+ */
+export function sampleBeside(dir: string): string | null {
+  const folder = basename(resolve(dir))
+  return [folder, folder.split('@')[0]].map(name => join(dirname(resolve(dir)), `${name}.sample.json`)).find(p => existsSync(p)) ?? null
 }

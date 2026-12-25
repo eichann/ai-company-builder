@@ -146,7 +146,8 @@ const time = (iso: string | null | undefined): number => {
  * first; then by id (stable).
  */
 export function orderAiTurns(queue: readonly AiTurnCandidate[]): AiTurnCandidate[] {
-  return [...queue].sort((a, b) => (a.job ? 1 : 0) - (b.job ? 1 : 0) ||
+  // A correction first: its member is waiting for it.
+  return [...queue].sort((a, b) => (a.correction ? 0 : 1) - (b.correction ? 0 : 1) || (a.job ? 1 : 0) - (b.job ? 1 : 0) ||
     time(a.dueAt) - time(b.dueAt) || time(a.meetingAt) - time(b.meetingAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
 

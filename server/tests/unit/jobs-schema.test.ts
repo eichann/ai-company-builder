@@ -89,6 +89,8 @@ const LATER_TABLES = [
   'browser_line_grants',
   'browser_site_grants',
   'browser_site_grant_history',
+  // Which writes of a pre-approved Skill, the person's own to send, may go from a list with one press (services/send-list-marks).
+  'browser_send_list_marks',
   'browser_shape_notices',
   'browser_shape_report_counts',
   // agent-browser.md "This PC's registration": PC registrations, their history, each plan's PC.
@@ -203,6 +205,11 @@ const LATER_TABLES = [
   'ok_waivers',
   'ok_waiver_uses',
   'ok_waiver_declines',
+  // 「任せた催促」 (services/mail/entrusted-reminders.ts): what was entrusted, and its rounds.
+  'entrusted_reminders',
+  'entrusted_reminder_rounds',
+  'entrusted_reminder_people',
+  'entrusted_reminder_sends',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [
@@ -235,6 +242,10 @@ const LATER_INDEXES = [
   'idx_plugin_operations_open',
   // One outside operation per approval (services/plugins/plugin-operation-approvals.ts).
   'idx_plugin_operations_approval',
+  // 「直す」 (services/prepared-press.ts): one correction per run, the runs that hold a prepared thing, what a run wrote.
+  'idx_ai_runs_revises',
+  'idx_ai_run_operations_ref',
+  'idx_record_ledger_run',
 ]
 /**
  * Columns later builds add to a table that was there before (each an idempotent `ALTER TABLE … ADD COLUMN`, so
@@ -242,7 +253,8 @@ const LATER_INDEXES = [
  */
 const LATER_COLUMNS: Record<string, string[]> = {
   // 「確かめて1回押す」: the person's one press of what a run prepared (services/prepared-press.ts).
-  ai_runs: ['press_state TEXT', 'press_hash TEXT', 'press_claim TEXT', 'press_lease_until TEXT', 'pressed_by TEXT', 'pressed_at TEXT'],
+  // 「直す」: the run whose set this one corrects, and what it could not correct (the same service).
+  ai_runs: ['press_state TEXT', 'press_hash TEXT', 'press_claim TEXT', 'press_lease_until TEXT', 'pressed_by TEXT', 'pressed_at TEXT', 'revises TEXT', 'revise_left TEXT'],
   // records.md "Audiences".
   records: ['audience_id TEXT'],
   // records.md "Audiences": a type's own audience and the plugin that stored it.
@@ -261,7 +273,8 @@ const LATER_COLUMNS: Record<string, string[]> = {
   // identity.md "The mark": whether a member joined carrying the mark (NULL: from before, reads as marked).
   identity_members: ['marked INTEGER CHECK (marked IS NULL OR marked IN (0, 1))'],
   // outbound-mail.md "Who reads a sent mail": a sent mail's 「やりとり」.
-  outbound_mails: ['receipt_id TEXT'],
+  // A first chat message to a colleague: whom it is to (services/mail/outbound-mail.ts, `earlierToSame`).
+  outbound_mails: ['receipt_id TEXT', 'to_member TEXT'],
   // 「返事の下調べ」: what the AI looked up for a draft, per version (never sent).
   outbound_mail_versions: ['basis_json TEXT'],
   // inbox.md "A meeting time settled by her reply": who wrote each mail that came in.

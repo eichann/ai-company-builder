@@ -75,7 +75,7 @@ export const AREAS = {
   },
   notices: {
     label: '知らせ',
-    files: ['notifications', 'slack-notices'],
+    files: ['notifications', 'slack-notices', 'type-waits'],
   },
   jobs: {
     label: '自動の仕事とAIの実行',

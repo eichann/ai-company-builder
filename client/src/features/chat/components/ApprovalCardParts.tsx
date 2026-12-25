@@ -1,72 +1,57 @@
 // The approval card's parts that only draw (props in, JSX out): what changes, the folded rows and the duplicate check.
 // The presses, the reason and the hash sent stay in ApprovalCard.tsx, so what is shown and what is sent come from one view.
 import type { ReactNode } from 'react'
-import { ArrowRight, CaretRight, CheckCircle } from '@phosphor-icons/react'
+import { CaretRight, CheckCircle } from '@phosphor-icons/react'
 import { Button, StatusBadge } from '../../../shared/ui/primitives'
+import { Change, Facts, KeyValues, type InfoValue } from '../../../shared/ui/InfoCard'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
-import { nameOf, percentText } from '../../../../shared/approvals'
+import { nameOf } from '../../../../shared/approvals'
 import type { ApprovalFieldView, ApprovalJoin, ApprovalView, SimilarRecord } from '../../../../../shared/types/approvals'
 import { runCommand, useCommandAvailable } from '../../../shared/commands/commands'
-import { basisSummary, changeShown, dayText, foldsRest, glanceSplit, hiddenText, joinText, rulesChangedText } from '../approvalCard'
+import { basisSummary, changeAlerts, changeShown, dayText, foldsRest, glanceSplit, joinText, mainChange, quotePeek } from '../approvalCard'
 
-/** One change: the value before struck through, the value after, the change in percent and, for money, the difference. */
-function ChangeRow({ c, small }: { c: ApprovalFieldView; small?: boolean }) {
-  const shown = changeShown(c)
+/** One change: before → after with, for money, the difference. No percentage: beside a rate (10 → 18) it reads as the value. */
+const changeFact = (c: ApprovalFieldView, large = false): InfoValue => ({ label: c.label, value: <Change {...changeShown(c)} note={c.diffShown} large={large} /> })
+
+/**
+ * ① What changes: the one change that matters most large (`mainChange`), then what the approver must look at (承認疲れを
+ * 減らす, owner 2026-12-23): what the rules asking for the OK speak of, money, the state and the links; the others stand in
+ * one line of what they become (every name, a long value cut), and `ApprovalDetails` has each whole. Nothing the request
+ * changes is left unnamed. `unfolded`: every change in full, with what the card says on top (`changeAlerts`) — a set one
+ * press sends shows all of what goes, and has no ［くわしく］ of its own.
+ */
+export function ChangeSection({ view, unfolded = false }: { view: ApprovalView; unfolded?: boolean }) {
+  const { top, rest } = glanceSplit(view.changes, !unfolded && foldsRest(view))
+  const alerts = unfolded ? changeAlerts(view) : []
+  const main = mainChange(top)
+  const others = top.filter(c => c !== main)
+  // What a rule speaks of and this request leaves as it is (the amount of an order that needs an OK for its size): the
+  // approver decides on it, so it stands in sight like a change.
+  const steady = view.glance?.steady ?? []
   return (
-    <li className="mt-1">
-      <p className="text-small text-text-muted">{c.label}</p>
-      <p className={`flex flex-wrap items-center gap-2 text-text ${small ? 'text-body' : 'text-heading'}`}>
-        <span className="text-text-muted line-through">{shown.before}</span>
-        <ArrowRight size={small ? 12 : 16} aria-hidden className="text-text-subtle" /><span className="sr-only">から</span>
-        <span className="font-strong">{shown.after}</span>
-        {c.diffShown && <StatusBadge variant="neutral" icon={null}>{c.diffShown}</StatusBadge>}
-        {!c.diffShown && percentText(c.changePercent) && <StatusBadge variant="neutral" icon={null}>{percentText(c.changePercent)}</StatusBadge>}
-      </p>
-    </li>
+    <section aria-label="何がどう変わるか">
+      {alerts.length > 0 && <div role="note" className="mt-3 space-y-1 rounded-control bg-warning-bg px-3 py-2 text-body font-medium text-warning-text">{alerts.map(a => <p key={a}>{a}</p>)}</div>}
+      {main && <KeyValues values={[changeFact(main, true)]} />}
+      {others.length > 0 && <Facts label="変える項目" values={others.map(c => changeFact(c))} />}
+      {steady.length > 0 && <Facts label="変わらない項目" values={steady.map(x => ({ label: x.label, value: <>{x.shown}<span className="text-text-muted">（変わりません）</span></> }))} />}
+      {rest.length > 0 && <p data-other-changes className="mt-3 break-words text-body text-text">
+        <span className="text-text-muted">ほかに変わる {rest.length} 件：</span>{rest.map(c => `${c.label} → ${quotePeek(changeShown(c).after)}`).join('、')}
+      </p>}
+      {view.create && <>
+        <KeyValues values={[{ label: `新しく作る${view.similar?.typeLabel ?? 'もの'}`, value: view.create.title }]} />
+        {view.create.fields.length > 0 && <Facts label="作るものの中身" values={view.create.fields.map(f => ({ label: f.label, value: f.shown }))} />}
+      </>}
+    </section>
   )
 }
 
-/**
- * ① What changes, large. What the approver must look at is on top (承認疲れを減らす, owner 2026-12-23): what the rules
- * asking for the OK speak of, money, the state and the links, with the rules' own words; the other changes fold below.
- * Nothing on top is left out of what the request changes, and nothing it changes is hidden: the fold opens to all.
- */
-/** `unfolded`: every change in the open (a set one press sends shows all of what goes, nothing behind a fold). */
-export function ChangeSection({ view, unfolded = false }: { view: ApprovalView; unfolded?: boolean }) {
-  const { top, rest } = glanceSplit(view.changes, !unfolded && foldsRest(view))
-  const glance = view.glance
-  const hidden = hiddenText(view)
-  return (
-    <section aria-label="何がどう変わるか" className="mt-2">
-      {hidden && <p role="note" className={`rounded-control border px-2 py-1.5 text-small ${STATE_BOX.info}`}>{hidden}</p>}
-      {view.recordTitle && <p className="text-small text-text-muted">{view.recordTitle}</p>}
-      {top.length > 0 && <ul aria-label="変える項目" className="space-y-1">{top.map(c => <ChangeRow key={c.field} c={c} />)}</ul>}
-      {glance && glance.steady.length > 0 && <ul aria-label="変わらない項目" className="mt-1 text-small text-text-muted">
-        {glance.steady.map(x => <li key={x.field}>{x.label}：{x.shown}（変わりません）</li>)}
-      </ul>}
-      {glance && glance.reasons.length > 0 && <div className={`mt-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX.awaiting}`}>
-        <p className="font-strong text-text">OK が要る理由</p>
-        <ul aria-label="OK が要る理由" className="mt-0.5 list-disc pl-4 text-text">{glance.reasons.map(r => <li key={r}>{r}</li>)}</ul>
-      </div>}
-      {glance?.rulesChanged && view.state === 'pending' && <p role="note" className={`mt-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX.warn}`}>
-        {rulesChangedText(view.viewerIsRequester)}
-      </p>}
-      {rest.length > 0 && <details className="group mt-2">
-        <summary className="flex cursor-pointer list-none items-center gap-1 rounded-small py-1 text-small text-text-muted hover:text-text [&::-webkit-details-marker]:hidden">
-          <CaretRight size={12} aria-hidden className="flex-shrink-0 transition-transform group-open:rotate-90" />
-          ほかに変わる項目（{rest.length} 件）
-        </summary>
-        <ul aria-label="ほかに変わる項目" className="ml-4 space-y-1">{rest.map(c => <ChangeRow key={c.field} c={c} small />)}</ul>
-      </details>}
-      {view.create && <div className="mt-1">
-        <p className="text-small text-text-muted">新しく作る{view.similar?.typeLabel ?? 'もの'}</p>
-        <p className="text-heading font-strong text-text">{view.create.title}</p>
-        {view.create.fields.length > 0 && <ul aria-label="作るものの中身" className="mt-0.5 text-body text-text">
-          {view.create.fields.map(f => <li key={f.label}><span className="text-text-muted">{f.label}：</span>{f.shown}</li>)}
-        </ul>}
-      </div>}
-    </section>
-  )
+/** Behind ［くわしく］: the other changes from their values before, then the basis, precedents and similar requests. */
+export function ApprovalDetails({ view, names }: { view: ApprovalView; names: Record<string, string> }) {
+  const { rest } = glanceSplit(view.changes, foldsRest(view))
+  return <>
+    {rest.length > 0 && <div><p className="font-strong text-text">ほかに変わる項目</p><Facts label="ほかに変わる項目" values={rest.map(c => changeFact(c))} /></div>}
+    <BasisFolds view={view} names={names} />
+  </>
 }
 
 /**
@@ -86,13 +71,13 @@ export function JoinSection({ join, pending }: { join: ApprovalJoin; pending: bo
 }
 
 /** One folded row: its summary says what is inside, so an empty one is a single quiet line, never a block. */
-function Fold({ summary, empty, children }: { summary: ReactNode; empty?: boolean; children?: ReactNode }) {
+function Fold({ summary, empty, open, children }: { summary: ReactNode; empty?: boolean; open?: boolean; children?: ReactNode }) {
   if (empty) return <p className="flex items-center gap-1 py-1 text-small text-text-subtle"><span className="inline-block w-3" aria-hidden />{summary}</p>
   return (
-    <details className="group">
+    <details className="group" open={open}>
       <summary className="flex cursor-pointer list-none items-center gap-1 rounded-small py-1 text-small text-text-muted hover:text-text [&::-webkit-details-marker]:hidden">
         <CaretRight size={12} aria-hidden className="flex-shrink-0 transition-transform group-open:rotate-90" />
-        <span className="min-w-0 truncate">{summary}</span>
+        <span className="min-w-0 break-words">{summary}</span>
       </summary>
       <div className="mb-1 ml-4 text-small text-text">{children}</div>
     </details>
@@ -100,19 +85,27 @@ function Fold({ summary, empty, children }: { summary: ReactNode; empty?: boolea
 }
 
 /** The basis (the minutes' quote, the materials), precedents and similar requests: one line each, unfolded on demand. */
-export function BasisFolds({ view, names }: { view: ApprovalView; names: Record<string, string> }) {
-  const basis = basisSummary(view)
+export function BasisFolds({ view, names, openShort = false, corrected = false }: {
+  view: ApprovalView
+  names: Record<string, string>
+  /** Beside a press that sends: what the change rests on is in sight — its line, or opened when the line cuts a short quote. That there is no precedent changes no press: it is told inside. */
+  openShort?: boolean
+  /** The viewer's own correction asked for it: its values rest on that, and the quote is of before it. */
+  corrected?: boolean
+}) {
+  const basis = basisSummary(view, corrected)
   const requests = view.similarRequests ?? []
   return (
-    <div className="mt-2 border-t border-[color:var(--color-border)] pt-1">
-      {basis ? <Fold summary={basis}>
+    <div>
+      {basis ? <Fold summary={basis} open={openShort && !corrected && view.basis.quote !== null && quotePeek(view.basis.quote) !== view.basis.quote && view.basis.quote.length <= 160 && view.materials.length <= 3}>
         {view.basis.quote && <>
-          <p className="text-caption text-text-muted">{view.basis.meetingTitle ? `会議「${view.basis.meetingTitle}」の議事録から` : '議事録から'}</p>
+          <p className="text-caption text-text-muted">{view.basis.meetingTitle ? `会議「${view.basis.meetingTitle}」の議事録から` : '議事録から'}{corrected && '（直す前の根拠）'}</p>
           <blockquote className="mt-0.5 whitespace-pre-wrap border-l-2 border-border-control pl-2">{view.basis.quote}</blockquote>
         </>}
         {view.materials.length > 0 && <ul aria-label="材料" className="mt-1 space-y-0.5 text-text-muted">
           {view.materials.map(m => <li key={m.recordId}>{m.kind === 'meeting' ? '会議' : '記録'}「{m.title}」{m.version !== null ? `（お願いしたときの版 ${m.version}）` : ''}</li>)}
         </ul>}
+        {openShort && view.precedents.total === 0 && <p className="mt-1 text-text-muted">前例：なし</p>}
       </Fold> : !view.contentHidden && <Fold summary="根拠：なし" empty />}
       {view.precedents.total > 0 ? <Fold summary={`前例（同じ部署・同じ欄の承認）：${view.precedents.total} 件`}>
         {view.precedents.items.length === 0 ? <p className="text-text-muted">見られる前例はありません</p> : <ul aria-label="前例" className="space-y-1">
@@ -124,7 +117,7 @@ export function BasisFolds({ view, names }: { view: ApprovalView; names: Record<
             {p.nowShown && p.nowShown.length > 0 && <span className="block text-text-subtle">（その後：{p.nowShown.map(n => `${n.label} ${n.shown}`).join('、')}）</span>}
           </li>)}
         </ul>}
-      </Fold> : <Fold summary="前例：なし" empty />}
+      </Fold> : !(openShort && basis) && <Fold summary="前例：なし" empty />}
       {requests.length > 0 && <Fold summary={`似ているお願い（まだ承認待ちのもの）：${requests.length} 件`}>
         <ul aria-label="似ているお願い" className="space-y-0.5">{requests.map(x => <li key={x.approvalId}>
           <span className="font-strong">{x.title || '（名前なし）'}</span>
@@ -168,7 +161,7 @@ export function DuplicateCheck({ view, names, chosen, actable, locked, linkMeeti
   // Always said, whatever was found: records the person cannot read are left out of this list (and of its count).
   const outsideNote = <>
     {similar.outside === 'unavailable' && <p className="mt-1 text-caption text-text-muted">{view.systemLabel} にはいま聞けませんでした（ACB にあるものだけを出しています）</p>}
-    <p className="mt-1 text-caption text-text-muted">{SIMILAR_UNREADABLE_LEFT_OUT}</p>
+    <p className="mt-1 text-caption text-text-subtle">{SIMILAR_UNREADABLE_LEFT_OUT}</p>
   </>
   if (items.length === 0) return <div className="mt-2 text-small text-text-muted"><p>似ているもの（すでにある{similar.typeLabel}）：見つかりませんでした</p>{outsideNote}</div>
   const list = (
@@ -192,7 +185,7 @@ export function DuplicateCheck({ view, names, chosen, actable, locked, linkMeeti
           <button type="button" disabled={locked} onClick={onChooseAgain} className="ml-auto text-small text-link hover:underline disabled:opacity-disabled">選び直す</button>
         </p>
       ) : <>
-        <p className="text-small font-strong text-text">まず確かめてください：すでにある{similar.typeLabel}と同じではありませんか？</p>
+        <p className="text-small font-strong text-text">同じ{similar.typeLabel}ではありませんか？</p>
         {list}
         <div className="mt-1.5 flex flex-wrap items-center gap-3">
           <Button size="sm" variant="secondary" disabled={locked} onClick={onDistinct}>別の{similar.typeLabel}として作る</Button>

@@ -9,28 +9,31 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { aiMailSummary, readMailDraft } from '../shared/outbound-mail'
-import { bodyGoneText, OUTBOUND_CHANNEL_WORDS, OUTBOUND_CHANNELS, OUTBOUND_STATES } from '../../shared/core/outbound-words'
+import { bodyGoneText, outboundWords, OUTBOUND_CHANNEL_WORDS, OUTBOUND_CHANNELS, OUTBOUND_STATES } from '../../shared/core/outbound-words'
 
 const HASH = `sha256:${'b'.repeat(64)}`
 
-const view = (o: { channel: string; state: string; byMe?: boolean; body?: string | null }) => readMailDraft({
+/** What it answers: a mail and a Slack reply have one; without it a Slack message is a first one to a colleague. */
+const REPLY = 'interaction-0123456789abcdef'
+const view = (o: { channel: string; interactionId?: string | null; state: string; byMe?: boolean; body?: string | null }) => readMailDraft({
   id: 'outbound_message-0123456789abcdef', state: o.state, version: 2, hash: HASH, channel: o.channel, from: 'sato@div.example',
   to: [], cc: [], subject: '', body: o.body === undefined ? '本文' : o.body, linkCount: 0, meetingId: null, bundleId: null,
-  sentAt: null, providerMessageId: null, lastChangedBy: 'human', updatedAt: 't', interactionId: null,
+  sentAt: null, providerMessageId: null, lastChangedBy: 'human', updatedAt: 't', interactionId: o.interactionId === undefined ? REPLY : o.interactionId,
   ...(o.byMe === undefined ? {} : { byMe: o.byMe }),
 })!
 
 test('every channel × state has its own words; only mail ever names Gmail', () => {
-  for (const channel of OUTBOUND_CHANNELS) {
-    const w = OUTBOUND_CHANNEL_WORDS[channel]
+  for (const [channel, interactionId] of [...OUTBOUND_CHANNELS.map(c => [c, REPLY] as const), ['slack', null] as const]) {
+    const w = outboundWords({ channel, interactionId })
     for (const text of Object.values(w)) assert.ok(text.length > 0, `${channel}: a word left empty`)
     for (const state of OUTBOUND_STATES) {
       for (const byMe of [true, false]) {
-        const d = view({ channel, state, byMe, body: null })
+        const d = view({ channel, interactionId, state, byMe, body: null })
         assert.equal(d.channel, channel)
-        const said = [bodyGoneText(channel, state), String(aiMailSummary(d, true).instruction), w.unknown, w.sent].join('\n')
+        const said = [bodyGoneText(d, state), String(aiMailSummary(d, true).instruction), w.unknown, w.sent].join('\n')
         if (channel !== 'email') assert.doesNotMatch(said, /Gmail/, `${channel} × ${state}: names Gmail`)
-        if (state !== 'sent') assert.doesNotMatch(bodyGoneText(channel, state), /送ってから/, `${channel} × ${state}: says it was sent`)
+        if (channel === 'slack' && interactionId === null) assert.doesNotMatch([said, w.what, w.confirm, w.bodyGoneAfterSent].join('\n'), /返事|スレッド|thread|reply/, `${state}: a first message is no reply`)
+        if (state !== 'sent') assert.doesNotMatch(bodyGoneText(d, state), /送ってから/, `${channel} × ${state}: says it was sent`)
       }
     }
   }
@@ -43,9 +46,9 @@ test('a Slack reply whose result is unknown: the card and the AI both point at t
 })
 
 test('a mail body gone after a discard or a send says which, for its channel', () => {
-  assert.match(bodyGoneText('email', 'sent'), /Gmail の送信済み/)
-  assert.match(bodyGoneText('slack', 'sent'), /Slack のスレッド/)
-  assert.match(bodyGoneText('email', 'discarded'), /捨てて/)
+  assert.match(bodyGoneText({ channel: 'email', interactionId: null }, 'sent'), /Gmail の送信済み/)
+  assert.match(bodyGoneText({ channel: 'slack', interactionId: REPLY }, 'sent'), /Slack のスレッド/)
+  assert.match(bodyGoneText({ channel: 'email', interactionId: null }, 'discarded'), /捨てて/)
 })
 
 test('a colleague\'s sent mail the member opens is not told to the AI as sent by the member', () => {

@@ -26,7 +26,7 @@ import { createRecordTools } from '../electron/records/tools'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { sessionMessageToUIMessage, uiMessageToSessionMessage } from '../src/features/chat/chatSessionMessages'
 import { PLUGIN_OPERATION_PART_TYPE } from '../shared/plugin-operations'
-import { MEETING_BUNDLE_NOT_CHOOSABLE_TEXT, MINUTES_BUNDLE_CHOICE_PART_TYPE, readMinutesBundleChoiceCard, OPEN_BUNDLES_SHOWN, bundleChoiceFor, bundleChoiceKind, bundleChoiceToldToAi, openBundlesForCard, minutesConsultationTitle, minutesFirstMessage, minutesNoticeText, type MinutesBundleChoiceCard } from '../shared/minutes-app'
+import { THANKS_WHEN, MEETING_BUNDLE_NOT_CHOOSABLE_TEXT, MINUTES_BUNDLE_CHOICE_PART_TYPE, readMinutesBundleChoiceCard, OPEN_BUNDLES_SHOWN, bundleChoiceFor, bundleChoiceKind, bundleChoiceToldToAi, openBundlesForCard, minutesConsultationTitle, minutesFirstMessage, minutesNoticeText, type MinutesBundleChoiceCard } from '../shared/minutes-app'
 
 const SESSION = 'better-auth.session_token=SECRET.sig'
 const MINUTES_ID = 'meeting-0a1b2c3d4e5f60718293a4b5'
@@ -188,6 +188,15 @@ test('the first message names the minutes by id and carries no minutes text; the
   assert.equal(minutesConsultationTitle(held), `A社 商談 のあと（${day}）`)
   assert.equal(minutesNoticeText(held), `議事録が届きました：A社 商談 ${day}`)
   assert.throws(() => minutesFirstMessage({ ...held, id: 'task-0a1b2c3d' }))
+})
+
+test('a thank-you draft is asked for by the scene, not for every meeting: none made is said, never asked', () => {
+  const thanks = minutesFirstMessage({ id: MINUTES_ID, title: '打ち合わせ', meetingAt: null }).split('\n').find(l => l.includes('お礼メール：'))!
+  assert.ok(thanks.startsWith(`   - お礼メール：${THANKS_WHEN}。`))
+  // None made: said in one line, never asked; and the member asking for one is always enough.
+  assert.match(thanks, /私には聞かない/)
+  assert.match(thanks, /「お礼は用意していません」とだけ/)
+  for (const words of ['社内だけの会議', '業者', '採用の面談', 'メンバーが相談で別に頼んだとき']) assert.ok(THANKS_WHEN.includes(words), words)
 })
 
 test('the まとまり choice card: only with no linked まとまり; exactly one candidate is a proposal the member answers, never linked', () => {

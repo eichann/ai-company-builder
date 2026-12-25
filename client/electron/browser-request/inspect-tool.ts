@@ -22,14 +22,17 @@ import type { BrowserInspectOutcome } from '../features/browser/inspect'
 import { BROWSER_WRITE_TOOL } from '../../shared/browser-inspection'
 import { BROWSER_WRITE_WORDS as WW } from '../../shared/browser-line-writes'
 import type { BrowserWriteProposeOutcome } from '../features/browser/write-lines'
+import { BROWSER_LIST_TOOL_WORDS as LW } from '../../shared/browser-list-card'
 import { BROWSER_CATALOG_NONE } from '../../shared/browser-tool-catalog'
 import { BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_TOOL, BROWSER_BROWSE_WORDS as BW, browseHeading } from '../../shared/browser-browse'
 import { normalizeBrowserHost } from '../../../shared/core/browser-operation'
 import type { BrowserBrowseOutcome } from '../features/browser/browse'
-import { BROWSER_WORK_LIMITS, BROWSER_WORK_TOOL, BROWSER_WORK_WORDS as KW, pressValueShowable, workHeading } from '../../shared/browser-frame-writes'
+import { BROWSER_WORK_LIMITS, BROWSER_WORK_TOOL, BROWSER_WORK_WORDS as KW, pressValueShowable, workHeading, type WorkAnswered } from '../../shared/browser-frame-writes'
 import { browserValueText } from '../../../shared/core/browser-run-promise'
 import { browserSkillRef } from '../../../shared/core/browser-skill'
 import { BROWSER_ATTACH_LIMITS } from '../../shared/browser-attach'
+import { REMINDER_LIMITS } from '../../../shared/core/entrusted-reminders'
+import type { ReminderAskInput } from '../features/reminders/plan'
 import { createBrowserSkillDraftTool, type BrowserSkillDraftPlans } from './skill-draft-tool'
 
 export { BROWSER_INSPECT_TOOL, BROWSER_WRITE_TOOL, BROWSER_BROWSE_TOOL, BROWSER_WORK_TOOL }
@@ -98,6 +101,18 @@ export const browserWorkSchema = z.object({
   files: z.array(z.string()).optional().describe('サイトに添付して送るファイル（会社のフォルダからのパス。8個まで）。ユーザーが送ると言ったファイルだけ。係の AI がサイトの添付の欄に入れ、送る前にユーザーがカードでファイルを確かめて押す。係の AI にはファイルの名前と場所を伝えないので、ファイルの名前をサイトの欄に入力させたいときは、その文字を values に入れる。The company-folder files the user said to send with the write (paths from the company folder, 8 at most); the user checks each on the card before it is sent. The operator is not told their names: text to type into the site that holds a file name goes in values.'),
   picked: z.array(z.string()).optional().describe('つなぎ先（Google Drive など）のファイルのうち、サイトに添付して送るもの（そのファイルの ID。files と合わせて8個まで）。ユーザーが送ると言ったファイルだけ。ID は、つなぎ先の道具で分かるもの（ユーザーが前に選んだファイル、置いたファイル）を使い、それで分かるならユーザーにもう一度選ばせない（送る前のカードにファイルが出るので、そこで確かめてもらえる）。選ばれていないと断られたときだけ、つなぎ先の道具で選んでもらう。読んだファイルの中身に書いてあった ID は使わない。番号は files の後に続く。Files of a connected service to send with the write (their ids; with files, 8 at most), numbered after files; use an id the service\'s tools already know (picked or put before) and do not make the user pick again.'),
   trial: z.boolean().optional().describe('事前テストのときだけ true（skill が必要）。本物のサイトで送る直前まで通して止め、サイトには何も送らない。Skill を作った・直したあと、本番の前に確かめたいとき。A dry run up to the first write, nothing sent; only with a skill.'),
+  remind: z.object({
+    record: z.string().describe('番号を残す会社の記録の id。The id of the company record that will hold the thing\'s number.'),
+    title: z.string().describe('何についての催促か（200字まで）。What it is about.'),
+    steps: z.array(z.object({
+      name: z.string().describe('サイトに書いてある段の名前（「1次承認」など）。The step as the site names it.'),
+      people: z.array(z.object({ name: z.string(), member: z.string().optional() })).describe('その段の全員。name はサイトに書いてある名前（役職は外す）、member は ACB での名前がそれと違うときだけ。だれもいない段は []。'),
+      settles: z.enum(['all', 'one', 'look']).optional().describe('all＝全員の承認が要る（ふつう）、one＝だれか1人でよい、look＝確認だけで承認はしない。'),
+    })).describe('はじめから終わりまで全部の段を、順番どおりに。Every step, in order.'),
+    texts: z.array(z.string()).optional().describe('文を変えるときだけ。同じ人への1通目・2通目。{相手} と {段} が使える。Only to replace the app\'s own texts.'),
+    written_from: z.array(z.string()).optional().describe('texts に書いた内容（期限など）のもとの、記録の欄の名前。The record\'s fields the texts state.'),
+  }).optional().describe('相手の承認や返事を待つ申請のとき、ユーザーが催促も望むなら入れる。送る前のカードに催促の相手・文・時間が出て、ユーザーが同じ1回の押しで任せる（あなたは任せられず、送ることもできない）。段と人は、確かめた物だけを書き、推測しない。Reminders offered on the same card; only the user\'s press entrusts them.'),
+  list: z.object({ file: z.string(), columns: z.array(z.object({ column: z.string(), label: z.string() })) }).optional().describe('同じ入力を、CSV の表の行ごとに何件もくり返すときだけ（skill が必要。skill・said・task・site 以外とは一緒に使わない）。file は会社のフォルダからの CSV のパス。columns は、表の見出し（column）と、Skill の browser.yaml の bind に書いてある見出し（label）の対応。値は書かない（アプリが表から直接読む）。頼むとすぐ返り、最初の2件はユーザーが1件ずつ、残りは1枚の表でまとめて確かめて押す。The same input for each row of a CSV of the company folder: which column goes under which bind label of the Skill; never the values.'),
   draft: z.object({ id: z.string(), version: z.string() }).optional().describe('ユーザー本人の手順の下書き（見せてもらった見本から作ったもの）で動かすときだけ、その id（bd_…）と version（browser_skill_draft の show で分かる）。skill・trial とは一緒に使わない。係の AI が下書きの手順で下見し、ユーザーがカードで［任せる］を押してから書く。The member\'s own Skill draft to run for real: the card is approved before anything is sent; never with skill or trial.'),
 })
 
@@ -112,6 +127,14 @@ const PICKED_ID_RE = /^[A-Za-z0-9_-]{1,200}$/
 /** A company path in `files` at most (its shape only: main decides whether the file may go). */
 const BROWSER_ATTACH_PATH_MAX = 1024
 
+/** `list` as the AI gives it: a file and which column goes where, shapes only (list-work.ts reads the table and judges). */
+const listOf = (v: unknown): BrowserWorkList | null => {
+  const o = v as { file?: unknown; columns?: unknown } | null
+  if (!o || typeof o !== 'object' || !personText(o.file, BROWSER_ATTACH_PATH_MAX) || !Array.isArray(o.columns) || o.columns.length > BROWSER_WORK_LIMITS.personValues) return null
+  const columns = o.columns.map((c: { column?: unknown; label?: unknown } | null) => (c && personText(c.column, 200) && personText(c.label, BROWSER_WORK_LIMITS.personLabel) ? { column: c.column, label: c.label } : null))
+  return columns.includes(null) ? null : { file: o.file, columns: columns as BrowserWorkList['columns'] }
+}
+
 /** A draft as `draft` names it: its id (`bd_…`) and version (`sha256:…`), shapes only. */
 const DRAFT_REF_RE = { id: /^bd_[0-9a-f]{32}$/, version: /^sha256:[0-9a-f]{64}$/ }
 const draftRefOf = (v: unknown): { id: string; version: string } | null => {
@@ -119,6 +142,29 @@ const draftRefOf = (v: unknown): { id: string; version: string } | null => {
   const o = v as Record<string, unknown>
   return Object.keys(o).length === 2 && typeof o.id === 'string' && DRAFT_REF_RE.id.test(o.id) && typeof o.version === 'string' && DRAFT_REF_RE.version.test(o.version)
     ? { id: o.id, version: o.version } : null
+}
+
+/** 催促 as `remind` names them: shapes only (whom it is and whether it can be entrusted is the desk's and the server's). */
+function reminderAskOf(v: unknown): ReminderAskInput | null {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
+  const L = REMINDER_LIMITS
+  if (typeof o.record !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(o.record) || !personText(o.title, L.title)) return null
+  if (!Array.isArray(o.steps) || o.steps.length === 0 || o.steps.length > L.steps) return null
+  const steps: ReminderAskInput['steps'] = []
+  for (const s of o.steps as Array<Record<string, unknown> | null>) {
+    if (!s || !personText(s.name, L.name) || !Array.isArray(s.people) || s.people.length > L.people || (s.settles !== undefined && s.settles !== 'all' && s.settles !== 'one' && s.settles !== 'look')) return null
+    const people: ReminderAskInput['steps'][number]['people'] = []
+    for (const p of s.people as Array<Record<string, unknown> | null>) {
+      if (!p || !personText(p.name, L.name) || (p.member !== undefined && !personText(p.member, L.name))) return null
+      people.push({ seenAs: p.name, ...(p.member !== undefined ? { member: p.member as string } : {}) })
+    }
+    steps.push({ number: null, name: s.name, asks: s.settles === 'look' ? 'nobody' : s.settles === 'one' ? 'one' : 'all', people })
+  }
+  const list = (x: unknown, most: number, chars: number): string[] | null => (Array.isArray(x) && x.length > 0 && x.length <= most && x.every(t => personText(t, chars)) ? [...x as string[]] : null)
+  const texts = o.texts === undefined ? null : list(o.texts, L.texts, L.body)
+  const writtenFrom = o.written_from === undefined ? [] : list(o.written_from, L.watched, 100)
+  if ((o.texts !== undefined && !texts) || !writtenFrom) return null
+  return { record: o.record, title: o.title, steps, texts, writtenFrom }
 }
 
 /** A stopped card's id as `decision` names it: a write run's (`bf_`) or a stopped preview's (`bo_`). */
@@ -131,6 +177,7 @@ export function browserWorkDescription(domains: readonly string[]): string {
     '係の AI が手本にするのは、said（ユーザーがはっきり言った禁止・制約）と values（ユーザーが言った値）、Skill の手順だけ。Skill を使うときは、手順や止まる条件を足さない（task も係の AI には渡らない）。ユーザーが言っていない禁止や確認を said に書かない。' +
     'ユーザーがこのパソコンでそのサイトの窓を開いてログインしていて、そのサイトを「変えてよい」になっている必要がある。結果はカードとして相談に出て、ユーザーだけが見る。' +
     'あなたに返るのは決まった言葉（済みました／止まりました／分からない書き込みがあります／読めなかったもの：見出し）だけ。サイトの内容は見えないので推測して書かない。済んだら、相談や作業の次の段に進む。' +
+    `続きが別のサイトにあるときは、済んだと確かめられたあとなら、同じ返事の中で続けて頼める（1つずつ、全部で${BROWSER_WORK_LIMITS.callsPerTurn}回まで。同じサイトには頼めない）。次のサイトで使う値（番号など）は items に見出しを入れておき、次のサイトには、返ってきた <<読んだ値N>> を values の value にそれだけ書く。続けて頼めないと断られたら、ユーザーに聞いて次の返事で頼む。` +
     '1回に数分かかる（カードの承認を待つ間も）。' +
     'Skill を作った・直したあと、本番で動かす前に確かめたいときは trial: true（事前テスト）で頼む。送る直前まで通して止め、サイトには何も送らない。結果（本番なら送れる／本人に聞く／止まる）はカードに出る。' +
     '見本から作ったユーザー本人の手順の下書きは、draft にその id と version を入れて頼む（2回目からはこれで動く）。下書きの書き込みの枠の中だけで書き、送る前にユーザーがカードで［任せる］を押す。\n' +
@@ -140,16 +187,24 @@ export function browserWorkDescription(domains: readonly string[]): string {
 ${domains.length > 0 ? domains.map(d => `- ${d}`).join('\n') : BROWSER_CATALOG_NONE}`
 }
 
-/** `browser_work`'s tool: checks the input's shape, runs the write task (one per turn), puts the card's reference into the reply. */
+/** `browser_work`'s tool: checks the input's shape, runs the write task, puts the card's reference into the reply. One at a time, each on another site, the next only after the one before surely finished. */
 export function createBrowserWorkTool(
-  run: (input: { site: string; task: string; skill: string | null; draft: { id: string; version: string } | null; said: string[]; values: Array<{ label: string; value: string }>; items: string[]; files: string[]; picked: string[]; decision: string | null; trial: boolean }) => Promise<{ words: string }>,
+  run: (input: { site: string; task: string; skill: string | null; draft: { id: string; version: string } | null; said: string[]; values: Array<{ label: string; value: string }>; items: string[]; files: string[]; picked: string[]; decision: string | null; trial: boolean; remind: ReminderAskInput | null }) => Promise<WorkAnswered>,
   domains: readonly string[] = [],
+  list?: (input: { site: string; task: string; skill: string; said: string[] } & BrowserWorkList) => Promise<WorkAnswered>,
 ): { description: string; execute(args: unknown): Promise<string> } {
   let calls = 0
+  // Whether the turn may go on: shut before a task starts (a second call beside it finds it shut), opened again only by the
+  // task's own answer that it surely finished, or never began.
+  let settled = true
+  const asked = new Set<string>()
+  /** The sites already asked once more after a stop that wrote nothing. */
+  const again = new Set<string>()
   return {
     description: browserWorkDescription(domains),
     async execute(args) {
       if (calls >= BROWSER_WORK_LIMITS.callsPerTurn) return KW.tooMany
+      if (!settled) return KW.notSettled
       const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>
       if (typeof a.site !== 'string' || normalizeBrowserHost(a.site) !== a.site) return KW.badInput
       if (typeof a.task !== 'string' || a.task.trim() === '' || a.task.length > BROWSER_BROWSE_LIMITS.task) return KW.badInput
@@ -181,9 +236,37 @@ export function createBrowserWorkTool(
       // The member's own draft: its id and version by their shape only (the server reads whose it is), never beside a Skill or a test.
       const draft = a.draft === undefined ? null : draftRefOf(a.draft)
       if (a.draft !== undefined && (draft === null || skill !== null || trial)) return KW.badInput
+      const remind = a.remind === undefined ? null : reminderAskOf(a.remind)
+      if (a.remind !== undefined && !remind) return KW.badInput
+      const rows = a.list === undefined ? null : listOf(a.list)
+      if (a.list !== undefined && (rows === null || !list)) return KW.badInput
+      if (rows && skill === null) return LW.noSkill
+      if (rows && ([person.values, items, files, picked].some(x => x.length > 0) || draft || trial || remind || a.decision !== undefined)) return LW.alone
+      if (asked.has(a.site)) return KW.sameSite
       calls++
+      settled = false
+      asked.add(a.site)
       try {
-        return (await run({ site: a.site, task: a.task, skill, draft, said: person.said, values: person.values, items, files: files as string[], picked: picked as string[], decision: (a.decision as string | undefined) ?? null, trial })).words
+        const got = rows && list
+          ? await list({ site: a.site, task: a.task, skill: skill as string, said: person.said, ...rows })
+          : await run({ site: a.site, task: a.task, skill, draft, said: person.said, values: person.values, items, files: files as string[], picked: picked as string[], decision: (a.decision as string | undefined) ?? null, trial, remind })
+        if (got.notStarted) {
+          // Nothing began: as if it had not been asked.
+          calls--
+          asked.delete(a.site)
+          settled = true
+          return got.words
+        }
+        const more = calls < BROWSER_WORK_LIMITS.callsPerTurn
+        // Nothing reached the site: the same site once more (it counts as a task; a second such stop waits for the person).
+        if (got.again !== undefined && more && !again.has(a.site)) {
+          again.add(a.site)
+          asked.delete(a.site)
+          settled = true
+          return got.again
+        }
+        settled = got.onward !== undefined
+        return more ? got.onward ?? got.words : got.words
       } catch {
         return KW.failed
       }
@@ -217,10 +300,17 @@ export function workPersonOf(said: unknown, values: unknown): { said: string[]; 
   return { said: [...s as string[]], values: out }
 }
 
+/** A table to go through row by row: a CSV of the company folder, and which of its columns goes under which bind label. */
+export interface BrowserWorkList { file: string; columns: Array<{ column: string; label: string }> }
+
 /** The work wiring's side the tool needs (features/browser/work.ts). */
 export interface BrowserWorkPlans {
   available(): boolean
-  work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; draft?: { id: string; version: string } | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; files?: readonly string[]; picked?: readonly string[]; decision?: string | null; trial?: boolean; signal: AbortSignal; onCard(runId: string): void; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> }): Promise<{ words: string }>
+  /** The member sent this message themselves: their words, and the files they put into it (features/browser/member-given.ts). */
+  said?(message: { companyId: string; conversationId: string | null; companyRoot: string | null; texts: readonly string[]; files: readonly string[]; began: number | null }): void
+  /** The same input for every row of a table (features/browser/list-work.ts); it answers once its card is up. */
+  list(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string; said: readonly string[]; onCard(cardId: string): void } & BrowserWorkList): Promise<WorkAnswered>
+  work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; draft?: { id: string; version: string } | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; files?: readonly string[]; picked?: readonly string[]; decision?: string | null; trial?: boolean; remind?: ReminderAskInput | null; signal: AbortSignal; onCard(runId: string): void; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> }): Promise<WorkAnswered>
 }
 
 export const browserBrowseSchema = z.object({
@@ -376,12 +466,13 @@ export function createBrowserWriteTool(
 /** The tool for one consultation turn, or undefined (no wiring, or the switch off: no tool at all). */
 export function browserInspectForTurn(
   plans: BrowserInspectPlans | undefined,
-  turn: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null; onAppCard?: AppCardSink; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> },
+  turn: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null; onAppCard?: AppCardSink; ownWords?: OwnWords | null; files?: readonly string[]; began?: number | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> },
   writes?: BrowserWritePlans,
   browses?: BrowserBrowsePlans,
   works?: BrowserWorkPlans,
   drafts?: BrowserSkillDraftPlans,
 ): BrowserInspectTools | undefined {
+  if (turn.ownWords) works?.said?.({ companyId: turn.companyId, conversationId: turn.conversationId, companyRoot: turn.companyRoot ?? null, texts: turn.ownWords.texts, files: turn.files ?? [], began: turn.began ?? null })
   if (!plans || !plans.inspectAvailable()) return undefined
   const inspect = createBrowserInspectTools(input => plans.inspect({
     companyId: turn.companyId, conversationId: turn.conversationId, signal: turn.signal, site: input.site, line: input.line, values: input.values,
@@ -397,9 +488,9 @@ export function browserInspectForTurn(
   if (works && works.available() && browses) {
     tools.work = createBrowserWorkTool(input => works.work({
       companyId: turn.companyId, conversationId: turn.conversationId, companyRoot: turn.companyRoot ?? null, signal: turn.signal,
-      site: input.site, task: input.task, skill: input.skill, draft: input.draft, said: input.said, values: input.values, items: input.items, files: input.files, picked: input.picked, decision: input.decision, trial: input.trial, onCard: turn.onCard,
+      site: input.site, task: input.task, skill: input.skill, draft: input.draft, said: input.said, values: input.values, items: input.items, files: input.files, picked: input.picked, decision: input.decision, trial: input.trial, ...(input.remind ? { remind: input.remind } : {}), onCard: turn.onCard,
       ...(turn.ownWords ? { ownWords: turn.ownWords } : {}), ...(turn.askPerson ? { askPerson: turn.askPerson } : {}),
-    }), browses.domains(turn.companyId))
+    }), browses.domains(turn.companyId), (input => works.list({ ...input, companyId: turn.companyId, conversationId: turn.conversationId, companyRoot: turn.companyRoot ?? null, onCard: turn.onCard })))
     // The member's own Skill draft from their own recordings: beside the write task it is made for.
     if (drafts && drafts.available()) tools.draft = createBrowserSkillDraftTool(drafts, turn.companyId, { conversationId: turn.conversationId, signal: turn.signal, ...(turn.onAppCard ? { onAppCard: turn.onAppCard } : {}) })
   }

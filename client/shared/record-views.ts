@@ -2,18 +2,20 @@
 // hits, the one read-only card a record opens in, and the records linked to a file.
 // Main builds these from the server's answers (the server already left out what the
 // member may not read); the renderer only draws them. Pure: types and wording.
+import type { SiteStateRow } from './seen-on-site'
+import { CARRIED_WORDS, carriedTime, localMinute, splitCarriedNote } from './browser-carried'
 import type { TypeRetirementReason } from '../../shared/core/type-retirement'
 import type { LinkedDriveFile } from './drive-links'
 import type { TypeDefinition } from '../../shared/core/record-types'
 import { fieldLabel, implementsInterface, parseTagsValue } from '../../shared/core/record-types'
 import { BUNDLE_PART_ENDED_ACTION, CORE_STATE_ACTION, OUTSIDE_TIME_ACTION, WAIT_OVER_ACTION } from '../../shared/core/core-types'
-import { RECORD_TITLE_CHANGE, type LedgerEntry } from '../../shared/core/record-ledger'
+import { RECORD_TITLE_CHANGE, type ComputedField, type LedgerEntry } from '../../shared/core/record-ledger'
 import { fileLinkPath } from '../../shared/core/records'
 import type { RecordFieldValue, RecordFindHit, RecordFindHub, RecordSummary } from '../../shared/types/records'
 import type { RecordDetailView } from './record-details'
 import type { ViewersLabel } from '../../shared/types/viewers'
 import type { MyPrivateFolder, PrivateFolderMember } from '../../shared/types/private-folders'
-import { stateWord, thingKindOf, thingName, type ThingKind } from './thing-words'
+import { channelLabelOf, stateWord, thingKindOf, thingName, type ThingKind } from './thing-words'
 import { aiAskedHistoryText } from './ai-asked'
 
 /** The four kinds people see (design §7-2), plus anything else a company defined. */
@@ -201,6 +203,10 @@ export interface RecordCardView {
    * make private (the server's `GET …/make-private` answered); absent everywhere else.
    */
   makePrivate?: MakePrivateOffer
+  /** What its site shows of it (`seen_on_site`), each with ［状況を見る］; absent: its type asks no site, or not now. */
+  sites?: SiteStateRow[]
+  /** Its type says when a site still waits: 「任せた催促」 may stand on it. */
+  reminders?: true
   fields: RecordCardField[]
   history: RecordCardHistoryLine[]
   links: RecordCardLink[]
@@ -271,7 +277,7 @@ const HIDDEN_FIELDS = new Set([...MACHINERY_FIELDS, 'next_actor', 'attendees', '
 
 export function summaryView(r: RecordSummary, def: TypeDefinition | undefined): RecordViewSummary {
   return {
-    id: r.id, type: r.type, typeLabel: thingName({ type: r.type, typeLabel: def?.label, implements: def?.implements, state: r.state }), kind: recordKindOf(r.type, def),
+    id: r.id, type: r.type, typeLabel: thingName({ type: r.type, typeLabel: def?.label, implements: def?.implements, state: r.state, channelLabel: channelLabelOf(r.fields, def) }), kind: recordKindOf(r.type, def),
     title: r.title || '（名前なし）', summary: r.summary, stateLabel: stateLabel(r.state, r.type, def), updatedAt: r.updatedAt,
     ...(r.personal ? { personal: true as const } : {}),
     ...(r.membersOnly ? { membersOnly: true as const } : {}),
@@ -293,7 +299,9 @@ export function fieldText(def: TypeDefinition['fields'][string] | undefined, val
     case 'choice': return typeof value === 'string' ? (def.optionLabels?.[value] ?? value) : String(value)
     case 'boolean': return BOOL[String(value)] ?? String(value)
     case 'tags': { const tags = parseTagsValue(value); return tags.length > 0 ? tags.join('・') : null }
-    case 'date': case 'datetime': return String(value).replace('T', ' ').slice(0, 16)
+    // Kept in UTC by the server; shown on this PC's clock.
+    case 'datetime': return typeof value === 'string' && value.endsWith('Z') && !Number.isNaN(Date.parse(value)) ? localMinute(value) : String(value).replace('T', ' ').slice(0, 16)
+    case 'date': return String(value).replace('T', ' ').slice(0, 16)
     default: return String(value)
   }
 }
@@ -339,7 +347,7 @@ export function labelOnlyEntry(e: LedgerEntry, def: TypeDefinition | undefined):
 }
 
 /** The entries 経緯 shows, newest first (`labelOnlyEntry` left out). */
-export function historyEntries(entries: readonly LedgerEntry[], def: TypeDefinition | undefined): LedgerEntry[] {
+export function historyEntries<E extends LedgerEntry>(entries: readonly E[], def: TypeDefinition | undefined): E[] {
   return entries.filter(e => !labelOnlyEntry(e, def)).sort((a, b) => b.version - a.version)
 }
 
@@ -347,14 +355,25 @@ export function historyEntries(entries: readonly LedgerEntry[], def: TypeDefinit
 export const RETITLED_WORDS = '件名を直しました'
 
 /** One line of 経緯 per ledger entry shown (`historyEntries`), newest first. */
-export function historyLines(entries: LedgerEntry[], def: TypeDefinition | undefined, people: Record<string, string>): RecordCardHistoryLine[] {
+export function historyLines(entries: Array<LedgerEntry & { computed?: ComputedField[] }>, def: TypeDefinition | undefined, people: Record<string, string>): RecordCardHistoryLine[] {
   return historyEntries(entries, def).map(e => {
     const who = e.actorKind === 'ai' ? 'AI' : e.actorKind === 'external' ? (e.actorSource ?? '外のサービス') : (people[e.actorId] ?? 'メンバー')
     // 「件名を直しました（「前」→「後」）」 (task version 16): the record's own title, before and after.
     const retitled = e.changes.find(c => c.field === RECORD_TITLE_CHANGE)
     const titleWords = retitled ? `${e.action === 'undo' ? '件名：' : ''}「${String(retitled.before ?? '')}」→「${String(retitled.after ?? '')}」` : null
     const what = titleWords && e.action !== 'undo' ? RETITLED_WORDS : def?.actions[e.action]?.label ?? ENGINE_ACTIONS[e.action] ?? e.action
-    const tail = [titleWords, e.note || null].filter(Boolean).map(x => `（${x}）`).join('')
+    // Where a value the app put in came from: said as the app's, apart from the AI's own words (a person's note is all theirs).
+    const { own, carried } = e.actorKind === 'ai' ? splitCarriedNote(e.note) : { own: e.note, carried: [] }
+    const put = carried.map(c => {
+      const named = e.changes.filter(x => fieldLabel(def, x.field).replace(/\s+/g, ' ') === c.label)
+      return `。${CARRIED_WORDS.recorded(c.label, named.length === 1 ? fieldText(def?.fields[named[0].field], named[0].after, people) : null, c.site, carriedTime(c.at))}`
+    }).join('')
+    // A 業務の関数's answer the server put in (its `computed`): 「計算」 alone for a reader who does not use its plugin.
+    const answered = (e.computed ?? []).map(c => {
+      const at = e.changes.find(x => x.field === c.field)
+      return `。${CARRIED_WORDS.recordedCalc(fieldLabel(def, c.field), at ? fieldText(def?.fields[c.field], at.after, people) : null, c.label === '計算' ? null : c.label)}`
+    }).join('')
+    const tail = [titleWords, own || null].filter(Boolean).map(x => `（${x}）`).join('') + put + answered
     // The clock's note already says why (「返事の見込み（11/6）を過ぎました」): one line, not two.
     if (e.action === WAIT_OVER_ACTION && e.note) return { at: e.at, text: `${who}：${e.note}`, ai: false, version: e.version, who }
     // The AI at the member's request (records.md "The AI at the member's request"): said as such.

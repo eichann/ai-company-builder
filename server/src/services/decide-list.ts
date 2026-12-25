@@ -267,7 +267,7 @@ export function createDecideListService(deps: DecideListDeps) {
         ...askOf(s),
       }))
       // 「確かめて送る」 (one job, one row): the items of a set still to press, named only while the member reads its record.
-      const sets = setsOf(records, reads, items.map(i => i.recordId), ask.sets ?? [], ask.setRows === true)
+      const sets = setsOf(records, reads, items, ask.sets ?? [], ask.setRows === true)
       for (const i of items) { const ref = sets.refs.get(i.recordId); if (ref) Object.assign(i, { set: ref }) }
       const all = sets.alone.length === 0 ? items : [...items, ...sets.alone].sort(compareItems)
       return { available: true, items: all, total: verdicts.length + sets.alone.length, coverage: verdicts.length > DECIDE_MAX ? ['items_cap'] : [], checkedAt, ...(ask.handed === true ? { handed: { total: handed.length } } : {}) }
@@ -368,7 +368,7 @@ function openProposalsOf(records: RecordRepository, reads: (r: RecordAccessRow) 
 
 /** Each reply request's contact (its `interaction` origin link) when live, allowed and read by the member. */
 /** A set the member's own run prepared, still to press (`prepared-press.ts` `pendingSets`); `at` = when its run closed. */
-export interface SetToPress { runId: string; recordId: string; itemIds: readonly string[]; at: string }
+export interface SetToPress { runId: string; recordId: string; itemIds: readonly string[]; at: string; correcting?: DecideSetRef['correcting'] }
 
 /**
  * Each answered item that is in a set to press → the set's ref. A set whose record is gone or not read by the member names
@@ -378,20 +378,23 @@ export interface SetToPress { runId: string; recordId: string; itemIds: readonly
  * row 「案ができました」 on its record — unless that record is already a row, which opens the same card — and only for an app
  * that draws a set's row (`ownRows`, `?sets=rows`: an older one would take the row for its record and hide its notices).
  */
-function setsOf(records: RecordRepository, reads: (r: RecordAccessRow) => boolean, answered: readonly string[], sets: readonly SetToPress[], ownRows: boolean):
+function setsOf(records: RecordRepository, reads: (r: RecordAccessRow) => boolean, answered: readonly DecideItemView[], sets: readonly SetToPress[], ownRows: boolean):
   { refs: Map<string, DecideSetRef>; alone: DecideItemView[] } {
   const refs = new Map<string, DecideSetRef>()
   const alone: DecideItemView[] = []
   if (sets.length === 0) return { refs, alone }
-  const here = new Set(answered)
+  const here = new Map(answered.map(i => [i.recordId, i]))
   const rows = new Map(records.byIds([...new Set(sets.map(s => s.recordId))]).map(r => [r.id, r]))
   for (const s of sets) {
     const mine = s.itemIds.filter(id => here.has(id) && !refs.has(id))
     const row = rows.get(s.recordId)
     if (!row || row.removedAt !== null || !reads(row)) continue
-    const ref: DecideSetRef = { key: `set:${s.runId}`, recordId: s.recordId, title: row.title, count: s.itemIds.length }
+    const ref: DecideSetRef = { key: `set:${s.runId}`, recordId: s.recordId, title: row.title, count: s.itemIds.length, ...(s.correcting ? { correcting: s.correcting } : {}) }
     for (const id of mine) refs.set(id, ref)
-    if (!ownRows || mine.length > 0 || s.itemIds.some(id => here.has(id)) || here.has(s.recordId) || alone.some(a => a.recordId === s.recordId)) continue
+    // A correction left halfway: the record's own row 「止まりました」, of that same run, is the same job.
+    if (s.correcting && here.get(s.recordId)?.returnKey?.startsWith(`run:${s.runId}:`)) refs.set(s.recordId, ref)
+    // At work by itself, a set with no row waits for nobody.
+    if (!ownRows || s.correcting === 'working' || mine.length > 0 || s.itemIds.some(id => here.has(id)) || here.has(s.recordId) || alone.some(a => a.recordId === s.recordId)) continue
     alone.push({ key: `record:${s.recordId}`, ...SET_ROW_VERDICT, recordId: s.recordId, recordType: row.type, title: row.title, at: s.at, due: null, set: ref })
   }
   return { refs, alone }

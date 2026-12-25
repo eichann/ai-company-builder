@@ -29,7 +29,7 @@ export const LINK_AND_SEND_WORDS = {
  * fill, choose or attach again. Anything else keeps today's form (the question, then the mail's own card).
  */
 export function sendableAsIs(d: OutboundMailView, meetingId: string, today: string): boolean {
-  if (d.state !== 'draft' || d.byMe === false || d.channel !== 'email' || d.meetingId !== meetingId || d.body === null) return false
+  if (d.state !== 'draft' || d.byMe === false || d.channel !== 'email' || d.meetingId !== meetingId || d.body === null || d.first || d.sending) return false
   if ([...marksLeft(d.subject), ...marksLeft(d.body)].length > 0) return false
   if ((d.attachments ?? []).some(f => f.bytesDeleted || !!f.made?.unfilled)) return false
   const wait = awaitReplyDefault(d.awaitReply ?? null, today)

@@ -3,13 +3,16 @@
  * Generated once from the routes and kept by hand: the list only shrinks. Each entry is `<route file> <export>`.
  */
 
-export type EntranceKind = 'door' | 'session' | 'ai' | 'machine' | 'public'
+export type EntranceKind = 'door' | 'doorAi' | 'session' | 'ai' | 'machine' | 'public'
 export interface KnownEntrance { why?: string; endpoints: readonly string[] }
 
 export const KNOWN_ENTRANCES: { readonly [K in EntranceKind]: Readonly<Record<string, KnownEntrance>> } = {
   door: {
     'phone.ts phoneOpsRoute': { why: "the phone page's operations: the door's `phone` entrance", endpoints: ['POST /phone/ops/:name'] },
     'plugin-bridge.ts pluginBridgeRoute': { why: "a plugin screen's bridge: the door's `bridge` entrance", endpoints: ['POST /plugin-bridge'] },
+  },
+  doorAi: {
+    'records-ai-ops.ts recordsAiOpsRoute': { why: "the member's AI (a record token): the door's `ai` entrance, a plugin's 業務の関数", endpoints: ['POST /:pluginId/ops/:op'] },
   },
   session: {
     'absences.ts absencesRoute': { endpoints: ['DELETE /absences/:absenceId', 'GET /absences', 'POST /absences'] },
@@ -18,7 +21,7 @@ export const KNOWN_ENTRANCES: { readonly [K in EntranceKind]: Readonly<Record<st
     'agent-events.ts agentEventsRoute': { endpoints: ['GET /agent-events', 'GET /agent-events/sandbox', 'GET /agent-events/settings', 'GET /agent-events/settings/retention-preview', 'GET /agent-events/summary', 'GET /agent-events/viewers', 'POST /agent-events', 'PUT /agent-events/settings'] },
     'agent-sandbox.ts agentSandboxRoute': { endpoints: ['GET /agent-sandbox', 'GET /me/agent-policy', 'PUT /agent-sandbox', 'PUT /agent-sandbox/overrides/:userId'] },
     'agent-stops.ts agentStopsRoute': { endpoints: ['DELETE /agent-stops/:stopId', 'GET /agent-stops', 'GET /me/events', 'POST /agent-stops'] },
-    'ai-runs.ts aiRunsRoute': { endpoints: ['GET /ai-runs', 'GET /ai-runs/:runId', 'POST /ai-run-claims', 'POST /ai-runs/:runId/finish', 'POST /ai-runs/:runId/operations/:key/reconcile', 'POST /ai-runs/:runId/renew', 'POST /ai-runs/:runId/retry', 'GET /ai-runs/:runId/prepared', 'POST /ai-runs/:runId/prepared/press', 'GET /prepared-sets'] },
+    'ai-runs.ts aiRunsRoute': { endpoints: ['GET /ai-runs', 'GET /ai-runs/:runId', 'POST /ai-run-claims', 'POST /ai-runs/:runId/finish', 'POST /ai-runs/:runId/operations/:key/reconcile', 'POST /ai-runs/:runId/renew', 'POST /ai-runs/:runId/retry', 'GET /ai-runs/:runId/prepared', 'POST /ai-runs/:runId/prepared/press', 'POST /ai-runs/:runId/correct', 'POST /ai-runs/:runId/stop-correcting', 'GET /prepared-sets'] },
     'approvals.ts approvalsRoute': { endpoints: ['GET /approval-batches', 'GET /approvals', 'GET /approvals/:approvalId', 'POST /approval-batches/:key/approve', 'POST /approval-batches/:key/send-back', 'POST /approvals/:approvalId/approve', 'POST /approvals/:approvalId/same-as', 'POST /approvals/:approvalId/send-back', 'POST /approvals/:approvalId/withdraw', 'GET /ok-waivers', 'POST /ok-waivers', 'POST /ok-waiver-ends/:waiverId', 'POST /ok-waivers/decline', 'POST /ok-waivers/stop-all'] },
     'browser-access-requests.ts browserAccessRequestsRoute': { why: "「サイトを使えるようにする」: a person's own press, never the AI's", endpoints: ['GET /browser-access-requests', 'GET /browser-access-requests/:requestId', 'POST /browser-access-requests', 'POST /browser-access-requests/:requestId/approve', 'POST /browser-access-requests/:requestId/decline', 'POST /browser-access-requests/:requestId/withdraw', 'POST /browser-access-preview'] },
     'browser-blocked-hosts.ts browserBlockedHostsRoute': { endpoints: ['GET /agent-browser/blocked-hosts', 'POST /agent-browser/blocked-hosts', 'POST /agent-browser/blocked-hosts/decide'] },
@@ -31,13 +34,14 @@ export const KNOWN_ENTRANCES: { readonly [K in EntranceKind]: Readonly<Record<st
     'browser-runs.ts browserRunsRoute': { endpoints: ['GET /browser-runs', 'POST /browser-runs', 'POST /browser-runs/:runId/continue', 'POST /browser-runs/:runId/finish', 'POST /browser-runs/:runId/login-wait'] },
     'browser-skill-drafts.ts browserSkillDraftsRoute': { endpoints: ['DELETE /browser-skill-drafts/:draftId', 'GET /browser-skill-drafts', 'GET /browser-skill-drafts/:draftId', 'POST /browser-skill-drafts', 'PUT /browser-skill-drafts/:draftId'] },
     'browser-skill-requests.ts browserSkillRequestsRoute': { why: "「会社で使えるようにする」: a person's own press (the app's card, the admin console), never the AI's", endpoints: ['GET /browser-skill-requests', 'GET /browser-skill-requests/:requestId', 'POST /browser-skill-drafts/:draftId/company', 'POST /browser-skill-requests/:requestId/approve', 'POST /browser-skill-requests/:requestId/decline'] },
-    'browser-skills.ts browserSkillsRoute': { endpoints: ['GET /browser-skill-approvals', 'POST /browser-skill-approvals', 'POST /browser-skill-approvals/revoke'] },
+    'browser-skills.ts browserSkillsRoute': { why: "「Skill の承認」 and 「まとめて押せるようにする」: an owner's / admin's own press on the admin console, never the AI's", endpoints: ['GET /browser-skill-approvals', 'POST /browser-skill-approvals', 'POST /browser-skill-approvals/marks', 'POST /browser-skill-approvals/revoke'] },
     'calendar.ts calendarRoute': { endpoints: ['GET /me/calendar/today', 'GET /me/calendar/upcoming'] },
     'companies.ts companiesRoute': { why: "the company and its members; GET /:companyId/shape is an owner's / admin's export of the company's shape for an FDE (services/plugins/company-shape.ts), not a business operation, so not the door's", endpoints: ['DELETE /:companyId/members/:userId', 'GET /', 'GET /:companyId', 'GET /:companyId/client-activity', 'GET /:companyId/members', 'GET /:companyId/shape', 'PATCH /:companyId', 'POST /', 'POST /:companyId/members', 'PUT /:companyId/members/:userId/role'] },
     'company-files.ts companyFilesRoute': { endpoints: ['GET /content', 'GET /search', 'GET /tree'] },
     'core-connectors.ts coreConnectorsRoute': { endpoints: ['GET /connectors', 'PUT /connector-roles/:role', 'PUT /connectors/:connectorId/enabled'] },
     'decide.ts decideRoute': { endpoints: ['GET /me/decide', 'GET /me/decide/ai-done'] },
     'departments.ts departmentsRoute': { endpoints: ['DELETE /:id', 'GET /', 'GET /:id', 'GET /:id/managers', 'GET /:id/members', 'GET /:id/stats', 'POST /', 'POST /reorder', 'POST /sync', 'PUT /:id', 'PUT /:id/managers', 'PUT /:id/members'] },
+    'entrusted-reminders.ts entrustedRemindersRoute': { why: "任せた催促: a person's own press entrusts it and ends it, and their own app says what it saw; never an AI's call (an AI writes the texts)", endpoints: ['GET /entrusted-reminders', 'POST /entrusted-reminders', 'POST /entrusted-reminders-preview', 'POST /entrusted-reminders/:id/stop', 'POST /entrusted-reminders/:id/subject', 'POST /entrusted-reminders/:id/looks', 'POST /entrusted-reminders/:id/looks/:lookId/answer'] },
     'folder-sizes.ts folderSizesRoute': { endpoints: ['GET /'] },
     'git.ts gitRoute': { endpoints: ['GET /repos/:companyId'] },
     'google-drive.ts googleDriveRoute': { endpoints: ['DELETE /me/google/drive/pick-tickets/:ticketId', 'DELETE /me/google/drive/trusted-folders/:folderId', 'GET /me/google/drive/files', 'GET /me/google/drive/pick-tickets/:ticketId', 'GET /me/google/drive/trusted-folders', 'GET /me/google/drive/view/:fileId', 'POST /me/google/drive/attach-copy', 'POST /me/google/drive/overwrite-confirmations/:confirmationId', 'POST /me/google/drive/pick-tickets', 'POST /me/google/drive/picker', 'POST /me/google/drive/picks'] },

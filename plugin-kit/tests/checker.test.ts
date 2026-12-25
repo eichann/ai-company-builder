@@ -7,9 +7,11 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { checkFolder, uiCalls, type Finding, type RuleId } from '../src/checker'
+import { checkFolder, seenNumberFindings, uiCalls, type Finding, type RuleId } from '../src/checker'
+import { askedAiFindings } from '../src/asked-ai'
 import { APP_UI_VERSION } from '../src/contract'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
+import { parseTypeFile } from '../../shared/core/record-types'
 
 const roots: string[] = []
 after(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }) })
@@ -334,6 +336,49 @@ test('procedure-tool and waiting-states: a version folder is checked for them to
   assert.equal(warnings(r.findings, 'prior-on-action').length, 1, JSON.stringify(r.findings))
 })
 
+test('asked-ai-judges: ai_on_request on a judgement, a hand-over or news to others is a warning; on the member\'s own step it is not', () => {
+  const type = (action: string) => `---
+label: 申請
+version: 1
+implements: [work]
+storage: server
+fields:
+  requested_by: { label: 頼んだ人, kind: person, source: server }
+  assignee: { label: 担当, kind: person, source: server }
+  next_actor: { label: 次の番, kind: person, source: server }
+  waiting_on: { label: 待っているもの, kind: text, source: server }
+  due: { label: 期限, kind: date, source: server }
+  amount: { label: 数, kind: number, source: server }
+states: [open, closed]
+initial: open
+final: [closed]
+actions:
+  finish: { label: 済ませる, from: [open], to: closed, who: [assignee, requested_by], ${action} }
+---
+`
+  const said = (action: string) => {
+    const t = parseTypeFile('ask', type(action))
+    if (!t.ok) throw new Error(t.errors.join('\n'))
+    return askedAiFindings({ ask: t.definition })
+  }
+  const asks = 'ai_on_request: [assignee]'
+  // The member's own step: their own turn next, themself told, a plain number.
+  assert.deepEqual(said(`${asks}, hand_to: assignee, notify: assignee, args: { amount: number }`), [])
+  for (const [more, word] of [['decision: true', 'decision'], ['approval: prior', 'prior'], ['hand_to: requested_by', '「頼んだ人」'], ['notify: requested_by', '「頼んだ人」']]) {
+    const found = said(`${asks}, ${more}`)
+    assert.deepEqual(found.map(f => [f.rule, f.severity, f.where]), [['asked-ai-judges', 'warning', 'types/ask.md: finish']], more)
+    assert.ok(found[0].message.includes(word), found[0].message)
+    // Without `ai_on_request` the AI never runs it: nothing to say.
+    assert.deepEqual(said(more), [], more)
+  }
+  // Two who may ask: the other one is someone else.
+  assert.equal(said('ai_on_request: [assignee, requested_by], hand_to: assignee').length, 1)
+  assert.equal(said('ai_on_request: [assignee, requested_by], notify: assignee').length, 1)
+  // And the check itself says it.
+  const r = variant({ 'types/deal.md': [[/^(  [a-z_]+: +\{ label: [^\n]*?)who: \[assignee\],/m, '$1who: [assignee], ai_on_request: [assignee], decision: true,']] })
+  assert.equal(warnings(r.findings, 'asked-ai-judges').length, 1, JSON.stringify(r.findings))
+})
+
 test('sheet-words: a choice copied into a company spreadsheet that two options show as the same word', () => {
   const sheet: [RegExp, string] = [/$/, '\nsheets:\n  forecast: { label: 係数表, type: deal, fields: [confidence] }\n']
   const of = (labels: string, withSheet = true) => variant({ ...(withSheet ? { 'plugin.yaml': [sheet] } : {}), 'types/deal.md': [[/(confidence: \{[^\n]*option_labels: \{)[^}]*/, `$1 ${labels} `]] })
@@ -383,4 +428,28 @@ test('type-rule: 決まりの書き間違いは本体の検査が断り、正し
   const right = variant({ 'types/deal.md': [HIGH_NEEDS('{ close_date: { filled: true } }')] })
   assert.deepEqual(right.findings.filter(f => f.severity === 'error'), [])
   assert.deepEqual(warnings(right.findings, 'type-rule'), [])
+})
+
+test('seen-number: seen_on_site without the number\'s heading is only told, never stopped', () => {
+  const of = (keyHeading: string) => {
+    const r = parseTypeFile('request', `---
+label: 申請
+version: 1
+storage: server
+fields:
+  title: { label: 件名, kind: text, source: file }
+  no: { label: 番号, kind: text, source: server }
+  url: { label: ページ, kind: text, source: server }
+  looked_at: { label: 見た日時, kind: datetime, source: server, on_create: refuse }
+  seen: { label: 申請の状態, kind: choice, source: server, on_create: refuse, options: [done], seen_on_site: { key: no, page: url, at: looked_at, action: looked, words: { done: [承認済み] }, state_heading: [状態]${keyHeading} } }
+states: [open]
+actions:
+  looked: { label: 見た, who: [anyone, ai], args: { seen: choice, looked_at: datetime } }
+---
+`)
+    assert.ok(r.ok, JSON.stringify(r))
+    return seenNumberFindings({ request: r.definition })
+  }
+  assert.deepEqual(of(', key_heading: [申請番号]'), [])
+  assert.deepEqual(of('').map(f => [f.severity, f.where]), [['info', 'types/request.md: fields.seen']])
 })

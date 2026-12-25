@@ -6,16 +6,14 @@
 import test, { before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
-const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
 
 interface Entered { run: string; url: string; entered: boolean; another: boolean; sameAddress: boolean; sameBack: boolean; storage: unknown; loggedIn: boolean; pressed: string; reached: string[] }
 interface Left { run: string; url: string; pressed: string; during: string[]; another: boolean; sameAddress: boolean; sameBack: boolean; loggedIn: boolean; personSaves: unknown; after: string[] }
@@ -44,6 +42,8 @@ interface Result {
     next: { workers: number; controlled: boolean; saves: unknown }
   }>
   notOffered: Record<'person' | 'ai' | 'again', string[]>
+  sockets: { entered: boolean } & Record<'person' | 'ai' | 'changed' | 'again', { open: string[]; refused: string[] }>
+  pageBoxes: Record<'before' | 'ai' | 'after', { answer: string; box: string[] }>
   between: Array<{ at: string; tried: unknown; url: string; reached: string[]; evil: number }>
 }
 let result: Result
@@ -65,7 +65,7 @@ async function harness(part: 'page' | 'not-opened'): Promise<Partial<Result>> {
   fs.writeFileSync(path.join(dir, 'cert.cnf'), ['[req]', 'distinguished_name = dn', 'x509_extensions = ext', 'prompt = no', '[dn]', 'CN = op.test', '[ext]', 'subjectAltName = DNS:op.test, DNS:evil.test, DNS:idp.test'].join('\n'))
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'cert.pem'), '-config', path.join(dir, 'cert.cnf')], { stdio: 'ignore' })
   const port = await freePort()
-  const electron = createRequire(import.meta.url)('electron') as string
+  const electron = electronPath()
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(electron, [path.join(clientDir, 'tests/browser-window-harness/fresh-page.ts')], {
       cwd: clientDir,
@@ -90,7 +90,7 @@ async function harness(part: 'page' | 'not-opened'): Promise<Partial<Result>> {
 }
 
 before(async () => {
-  if (!canRun) return
+  if (skip) return
   result = { ...await harness('page'), ...await harness('not-opened') } as Result
 })
 
@@ -244,4 +244,23 @@ test('a 「戻る」 that cannot be tidied does not stop the handover: the page 
   for (const [when, c] of Object.entries(result.historyThrows)) {
     assert.deepEqual([c.url, c.another, c.told, c.reached], ['https://op.test/p/a#sec', true, [], []], when)
   }
+})
+
+test('a page\'s own question comes up as a box while the window is the person\'s, and never while the AI has it', { skip }, () => {
+  assert.deepEqual(result.pageBoxes.before, { answer: 'ok', box: ['続けますか'] })
+  assert.deepEqual(result.pageBoxes.ai, { answer: 'dismissed', box: [] })
+  assert.deepEqual(result.pageBoxes.after, { answer: 'ok', box: ['戻りますか'] })
+})
+
+test('while the AI has the window, a new WebSocket is refused to the page and to its shared worker; the person has them before and after', { skip }, () => {
+  const { person, entered, ai, changed, again } = result.sockets
+  const all = (who: string) => ['page', 'service', 'shared'].map(kind => `${who} ${kind}`)
+  const opened = (who: string) => ({ open: all(who).map(n => `${n} by socket`), refused: [] })
+  assert.equal(entered, true)
+  assert.deepEqual(person, opened('person'))
+  // Tried and refused, each of them, not merely never made; a service worker is not even started for the AI.
+  const refusedAll = (who: string) => ({ open: [], refused: [`${who} page`, `${who} service, not started`, `${who} shared`] })
+  assert.deepEqual(ai, refusedAll('ai'))
+  assert.deepEqual(changed, refusedAll('changed'), 'the site\'s setting read again meanwhile')
+  assert.deepEqual(again, opened('again'))
 })

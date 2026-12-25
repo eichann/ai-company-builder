@@ -5,14 +5,14 @@ import { implementsInterface, normalizeRecordTitle, titleOnOneLine, type TypeDef
 import { SYSTEM_ACTOR_PREFIX, type LedgerChange, type LedgerEntry, type LedgerValue, type LedgerVia } from '../../../shared/core/record-ledger'
 import { newRecordId, RECORD_ID_RE } from '../../../shared/core/records'
 import type { RecordSummary } from '../../../shared/types/records'
-import type { RecordAccessRow, RecordAudience, RecordLinkRow, RecordMemberSet, RecordRepository } from '../../ports/records'
+import type { RecordAccessRow, RecordAudience, RecordLinkRow, RecordMemberSet, RecordRepository, RecordRow } from '../../ports/records'
 import { BY_PLACE, listedUserIds, recordReader } from '../record-access'
 import { currentTypes } from '../record-index'
 import { recordSummaries } from '../records'
 import { combinedRules, inheritedAudience, linksNeedAudience } from './audience'
 import { followLinkName, linkedParents, placeWithin } from './bundle-place'
 import { interfaceLinkMisses } from './links'
-import { MEMBERS_MAX, meetingMembers, withNamedPeople } from './members'
+import { listLedgerValue, MEMBERS_MAX, meetingMembers, withNamedPeople } from './members'
 import { ASSIGNEE_CANNOT_READ } from './refusals'
 import type { RecordChange, RecordEngineDeps } from './types'
 import { checkValue } from '../../../shared/core/record-values'
@@ -120,6 +120,17 @@ export interface ServiceTransitionInput {
    * after; refused (`bad-place`) on a record that is not members-only or with a non-member.
    */
   addMembers?: readonly string[]
+  /**
+   * After this, nobody reads the record who would not read one standing at this place. Already so: it stays. Else it moves
+   * to that folder when all its readers read the record now, or to the actor alone — never to anyone new. Kept in the
+   * ledger as `place.*` before / after; another person's own, or one the actor does not read where it stands: `bad-place`.
+   */
+  noWiderThan?: ServicePlace
+  /**
+   * With this move the owner of an owner-only record shows it: it stands in this folder from now on (null: the company),
+   * its audience as it was. Only by its owner; on any other record, by anyone else, or into a private folder it stays as it is.
+   */
+  showIn?: { folder: string | null }
 }
 
 export type ServiceWriteFailure =
@@ -239,13 +250,17 @@ export function listReadsSources(
 export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'recordWritten' | 'featureOff'>) {
   const { companyData } = deps
 
+  /** Does this member of the company read a record standing at `place`, asked by its place? */
+  function readsAt(companyId: string, scopes: ScopeWithRules[], userId: string, place: RecordAccessRow): boolean {
+    const role = deps.roleOf(companyId, userId)
+    return role !== null && recordReader({ companyId, userId, role }, scopes, BY_PLACE).record(place)
+  }
+
   /** Every person value can read a record at `place` (a private folder's name is never said). */
   function readersOk(companyId: string, place: RecordAccessRow, values: Record<string, LedgerValue>, def: TypeDefinition): boolean {
     const scopes = companyData.forCompany(companyId).scopes.listWithRules()
     return Object.entries(values).every(([name, v]) => {
-      if (def.fields[name]?.kind !== 'person' || typeof v !== 'string') return true
-      const role = deps.roleOf(companyId, v)
-      return role !== null && recordReader({ companyId, userId: v, role }, scopes, BY_PLACE).record(place)
+      return def.fields[name]?.kind !== 'person' || typeof v !== 'string' || readsAt(companyId, scopes, v, place)
     })
   }
 
@@ -255,6 +270,23 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
     if (parents.length === 0) return true
     const scopes = companyData.forCompany(companyId).scopes.listWithRules()
     return parents.every(p => placeWithin(companyId, scopes, id => deps.roleOf(companyId, id), place, p))
+  }
+
+  /** Where `row` moves so that nobody reads it who would not read `place` (`noWiderThan`); null: it is so already. */
+  function narrowerPlace(companyId: string, row: RecordRow, place: ServicePlace, actorId: string): { folder: string | null; personalOwner: string | null } | 'refused' | null {
+    const scopes = companyData.forCompany(companyId).scopes.listWithRules()
+    const alone = { folder: null, personalOwner: actorId }
+    if (!readsAt(companyId, scopes, actorId, row)) return 'refused'
+    if (row.personalOwner !== null) return null
+    const within = (a: RecordAccessRow, b: RecordAccessRow) => placeWithin(companyId, scopes, id => deps.roleOf(companyId, id), a, b)
+    const list = 'members' in place ? place.members : null
+    const target = {
+      ...row, folder: ('folder' in place && place.folder) || null, personalOwner: 'personalOwner' in place ? place.personalOwner : null,
+      members: list, memberSets: 'members' in place ? place.memberSets ?? [] : [], audience: place.audience ?? null,
+    }
+    if (within(row, target)) return null
+    const moved = { ...target, audience: row.audience }
+    return target.folder !== null && list === null && within(moved, target) && within(moved, row) ? { folder: target.folder, personalOwner: null } : alone
   }
 
   function checkFields(companyId: string, def: TypeDefinition, raw:Record<string, LedgerValue> | undefined): { values: Record<string, LedgerValue> } | ServiceWriteFailed {
@@ -490,6 +522,17 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
           : kept.filter(x => x.name === follow && !currentLinks.some(c => c.name === follow && c.targetId === x.targetId))
         if (!withinParents(companyId, records, def, after, asked)) return fail('bad-place')
       }
+      const narrowed = input.noWiderThan ? narrowerPlace(companyId, row, input.noWiderThan, input.actor.id) : null
+      if (narrowed === 'refused') return fail('bad-place')
+      const showing = input.showIn && row.personalOwner !== null && row.personalOwner === input.actor.id
+        && !(input.showIn.folder && findPrivateScope(companyData.forCompany(companyId).scopes.listWithRules(), input.showIn.folder))
+        ? { folder: input.showIn.folder || null, personalOwner: null } : null
+      const moved = narrowed ?? showing
+      if (moved) {
+        if (row.members !== null) changes.push({ field: 'place.members', before: listLedgerValue(row.members, (row.memberSets ?? []).map(s => ({ type: s.type, id: s.id }))), after: null })
+        if (row.personalOwner !== moved.personalOwner) changes.push({ field: 'place.personal_owner', before: row.personalOwner, after: moved.personalOwner })
+        if (row.folder !== moved.folder) changes.push({ field: 'place.folder', before: row.folder, after: moved.folder })
+      }
       const at = deps.clock.now()
       const isDecision = input.decisionReason !== undefined
       const entry: LedgerEntry = {
@@ -507,6 +550,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
         if (!records.writeState({ recordId: row.id, state: nextState, fields: JSON.stringify(next), version: entry.version, updatedAt: at }, version)) return false
         if (replacedLinks) records.replaceLinks(row.id, replacedLinks)
         if (joined.length > 0) records.addMembers(row.id, joined, input.actor.id, at)
+        if (moved) records.setPlace(row.id, moved, at)
         records.appendLedger(entry)
         return true
       })

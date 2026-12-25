@@ -115,6 +115,8 @@ export interface ServerClockDeps {
   sweepHolding?: (companyId: string) => Promise<number>
   /** 「OK を省く」 (services/ok-waivers.ts `sweep`): lapsed waivers end, their givers and the day's digests are told. Every company. */
   okWaiverSweep?: (companyId: string) => number
+  /** 任せた催促 (services/mail/entrusted-reminders.ts `sweep`): sends nothing; rounds whose time went by are told, old texts cleared. Every company. */
+  reminderSweep?: (companyId: string) => void
   /** Start the jobs' runner (services/job-occurrences.ts `createJobRunner`): never awaited by the clock. */
   startJobRunner?: () => void
   /** Let the event loop serve requests between companies. */
@@ -211,6 +213,7 @@ export function createServerClock(deps: ServerClockDeps) {
     deps.driveSweep?.(companyId)
     deps.sheetSweep?.(companyId)
     deps.okWaiverSweep?.(companyId)
+    deps.reminderSweep?.(companyId)
     const handle = deps.companyData.forCompany(companyId)
     if (!handle.records.settings().enabled) return
     if (deps.interruptedSends) run.interrupted += deps.interruptedSends(companyId)

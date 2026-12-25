@@ -6,7 +6,10 @@ import type { BrowserFact } from '../../../../shared/core/browser-plans'
 import type { BrowserPlanView } from '../../../../shared/types/browser-plans'
 import type { BrowserPlanCardData, BrowserPlanNotReady } from '../../../shared/browser-plans'
 import { BROWSER_RUN_WORDS, type BrowserRunReason, type BrowserRunResult } from '../../../shared/browser-runner'
-import type { BrowserWriteView } from '../../../shared/browser-line-writes'
+import { BROWSER_WRITE_CARD_WORDS, type BrowserWriteView, type PressRow } from '../../../shared/browser-line-writes'
+import { BROWSER_WORK_CARD_WORDS } from '../../../shared/browser-frame-writes'
+import { BROWSER_CARD_CHECKED_BY_WORDS, type BrowserCard, type BrowserCardValue } from '../../../../shared/core/browser-card'
+import type { WorkValue } from '../../../shared/browser-carried'
 
 /** A write card is read again this often while its run goes on (a `bf_` card moves on in main by itself). */
 export const WRITE_CARD_LIVE_REFRESH_MS = 2_000
@@ -28,6 +31,50 @@ export function writeCardRefreshMs(cardId: string, view: BrowserWriteView | null
   if (!view?.result?.confirm || pressing) return null
   const r = WRITE_CARD_UNSETTLED_REFRESH
   return reads < r.firstReads ? r.firstMs : reads < r.firstReads + r.laterReads ? r.laterMs : null
+}
+
+/** A card's headline as its title and the rest: 「止まりました：…」 at its colon, else at its first 「。」. Nothing is left out. */
+export function splitHeadline(headline: string): { title: string; rest: string } {
+  const at = /^(?:[^：。]{1,12}：|[^。]*。)/.exec(headline)?.[0]
+  return at === undefined ? { title: headline, rest: '' } : { title: at.slice(0, -1), rest: headline.slice(at.length) }
+}
+
+const shownValue = (v: BrowserCardValue) => (v.status === 'read' ? v.text : BROWSER_WRITE_CARD_WORDS.unread)
+
+/** What reading back found otherwise or could not read: the check's words for the top, and each row that differs with both values. */
+export function cardChecks(card: BrowserCard): { alerts: string[]; differs: Array<{ label: string; value: string; from: string; look: true }> } {
+  return {
+    alerts: card.checks.filter(c => c.mark === 'ng' || c.mark === 'unreadable').map(c => (c.fields.length > 0 ? `${c.label}（${c.fields.join('、')}）` : c.label)),
+    differs: card.sections.flatMap(s => s.rows).flatMap(r => (!('before' in r) || r.mark !== 'ng' ? [] : [{
+      label: r.label, value: shownValue(r.after), look: true as const,
+      from: [r.compared ? BROWSER_WRITE_CARD_WORDS.comparedTo(shownValue(r.compared)) : null, r.by ? BROWSER_CARD_CHECKED_BY_WORDS[r.by] : null].filter(Boolean).join('・'),
+    }])),
+  }
+}
+
+export interface PressLayout {
+  /** At most two short ones: the amount, then a value carried from another site. */
+  large: number[]
+  /** The others, in main's order. */
+  rows: number[]
+  /** Sent empty, and nothing was given for them: named together in one row. */
+  empty: number[]
+}
+/** A longer value reads as a sentence: never large. */
+const LARGE_MAX = 24
+/** Where each row of the press stands, by the kind of its value alone; every row is in exactly one of the three. */
+export function pressLayout(items: readonly PressRow[], mine: readonly WorkValue[]): PressLayout {
+  const all = items.map((_, i) => i)
+  const empty = all.filter(i => items[i].value === BROWSER_WORK_CARD_WORDS.pressEmpty && !items[i].leftOut)
+  const short = (i: number) => !empty.includes(i) && !items[i].leftOut && [...items[i].value].length <= LARGE_MAX && !items[i].value.includes('\n')
+  const money = all.filter(i => items[i].money && short(i))
+  const carried = all.filter(i => !items[i].money && short(i) && carriedFrom(items[i], mine) !== null)
+  const large = [...money.slice(0, 1), ...carried, ...money.slice(1)].slice(0, 2)
+  return { large, empty, rows: all.filter(i => !large.includes(i) && !empty.includes(i)) }
+}
+/** Where a row's value was read, only when it is that very value under that very name. */
+export function carriedFrom(item: PressRow, mine: readonly WorkValue[]): NonNullable<WorkValue['from']> | null {
+  return mine.find(v => v.from && v.label === item.label && v.value === (item.sent ?? item.value))?.from ?? null
 }
 
 export const PLAN_WORDS = {

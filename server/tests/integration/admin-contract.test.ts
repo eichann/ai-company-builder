@@ -83,6 +83,7 @@ const TYPES: Record<string, string> = {
   BrowserPc: 'BrowserDeviceView',
   BrowserPeople: 'BrowserSiteGrantsView',
   BrowserRecordings: 'BrowserRecordingsList',
+  BrowserRuns: 'BrowserRunsList',
   BrowserRecording: 'BrowserRecordingDetail',
   BrowserRecordingDeleted: '{ deleted: true }',
   BrowserSkills: 'BrowserSkillsView',
@@ -320,6 +321,7 @@ beforeAll(async () => {
   app.route('/api/companies/:companyId', agentBrowserRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/browser-devices')).browserDevicesRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/browser-recordings')).browserRecordingsRoute)
+  app.route('/api/companies/:companyId', (await import('../../src/routes/browser-runs')).browserRunsRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/browser-skills')).browserSkillsRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/browser-lines')).browserLinesRoute)
   app.route('/api/companies/:companyId', secondOpinionRoute)
@@ -555,6 +557,12 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
     expect(list.items).toHaveLength(1)
     await expectShape('BrowserRecording', USERS.admin, 'GET', `${base}/browser-recordings/${id}`)
     await expectShape('BrowserRecordingDeleted', USERS.owner, 'DELETE', `${base}/browser-recordings/${id}`)
+    currentUser.id = USERS.owner
+    const started = await app.request(`${base}/browser-runs`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-ACB-Browser-Device': ownerPc }, body: JSON.stringify({ host: 'shop.example.test' }),
+    })
+    expect(started.status).toBe(201)
+    expect((await expectShape('BrowserRuns', USERS.admin, 'GET', `${base}/browser-runs?host=shop.example.test`)).runs).toHaveLength(1)
   })
 
   it('「Skill の承認」 (a shelf Skill with a browser declaration)', async () => {

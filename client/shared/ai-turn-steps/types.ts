@@ -31,6 +31,11 @@ export interface AiTurnCandidate {
    */
   outsideWork?: true
   /**
+   * ［AI に直してもらう］ (`correction.ts`): `id` is `fix:<run id>`, `pluginStep` the step it corrects, its first message made
+   * by main's claim. Counted like a job, but started before everything else: the member waits for it.
+   */
+  correction?: { words: string; run: string | null }
+  /**
    * What today's attempts are counted under (`aiTurns.ts`), when not `id`: a job's occurrence sent back by an owner /
    * admin's 「もう一度」 is a new try (`<occurrence id>#<retries>`), not one more of the attempts it already used up.
    */

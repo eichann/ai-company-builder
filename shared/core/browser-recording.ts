@@ -16,10 +16,20 @@ import { normalizeBrowserHost } from './browser-operation'
 
 /**
  * The format the app writes. 2 (2026-11-27, agent-browser.md "A Skill's draft from a recording"): every send also says
- * whether its address's query was kept exactly (`bareQuery`). The server still takes format 1 (an app from before).
+ * whether its address's query was kept exactly (`bareQuery`). The server still takes format 1 (an app from before), and
+ * takes format 3, written only for a window that holds every send: every send also says whether the app stopped it before it left
+ * (`held`). The server learns to read a format before any app writes it, so an app is never refused what it recorded.
  */
 export const BROWSER_RECORDING_FORMAT = 2
-export type BrowserRecordingFormat = 1 | 2
+/** What the app writes for a window that holds every send (`held`); only to a server that said it reads it. */
+export const BROWSER_RECORDING_HELD_FORMAT = 3
+/**
+ * Every format `browserRecordingProblem` takes, oldest first. The server says the newest one it takes
+ * (`BROWSER_RECORDING_FORMAT_TAKEN`, on `GET /browser-readiness`): an app writes a newer format only to a server that said so.
+ */
+export const BROWSER_RECORDING_FORMATS = [1, 2, 3] as const
+export type BrowserRecordingFormat = typeof BROWSER_RECORDING_FORMATS[number]
+export const BROWSER_RECORDING_FORMAT_TAKEN: BrowserRecordingFormat = BROWSER_RECORDING_FORMATS[BROWSER_RECORDING_FORMATS.length - 1]
 /** A stored recording is deleted this many days after it was sent (owner decision D2). */
 export const BROWSER_RECORDING_DAYS = 30
 
@@ -93,6 +103,11 @@ export interface BrowserRecordedSend {
    * is the first one's (a draft reads writes only). The app's word, as the whole recording is.
    */
   bareQuery?: boolean
+  /**
+   * Format 3: the app stopped this write before it left the PC, so the site never saw it: no status, no answer, only ever a
+   * write. Apart from `status: null` alone (sent, no answer seen: it may have been taken). Absent in formats 1 and 2.
+   */
+  held?: boolean
 }
 export type BrowserRecordingStep = BrowserRecordedPage | BrowserRecordedClick | BrowserRecordedInput | BrowserRecordedSend
 
@@ -111,6 +126,14 @@ export interface BrowserRecordingContent {
 const SENSITIVE_RE = /pass|pwd|secret|token|csrf|xsrf|session|sess_?id|auth|api[-_]?key|otp|cookie|credential|signature|nonce|captcha/i
 const PW_RE = /(^|[^a-z])pw([^a-z]|$)/i
 export const isSensitiveFieldName = (name: string): boolean => SENSITIVE_RE.test(name) || PW_RE.test(name)
+
+const SECRET_WORDS_RE = /password|passwd|passcode|passphrase|csrf|xsrf|captcha|パスワード|パスコード|パスフレーズ|暗証番号|トークン(?!数)|シークレット|秘密鍵|(?:api|アクセス) ?キー|(?:pwd|token|secret|credential)s?(?= |$)|(?:^| )(?:pw|otp|nonce)(?= |$)|(?<!s)sess(?:ion)? ?(?:id|key)(?= |$)|(?:api|access|private|auth) ?key(?= |$)|(?:^| )auth ?code(?= |$)/
+/**
+ * Names whose value a card the person checks before a send leaves out: by whole words. Not `isSensitiveFieldName`: a record
+ * drops too much on the safe side, but a card that hides `passenger_name` keeps from the person what they are there to check.
+ */
+export const isSecretFieldName = (name: string): boolean =>
+  SECRET_WORDS_RE.test(name.normalize('NFKC').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2').replace(/[^\p{L}]+/gu, ' ').toLowerCase())
 
 /**
  * A word a recording keeps as written (a path segment, a query key, one part of a key): lowercase ASCII letters joined by
@@ -302,6 +325,8 @@ export function browserBodyFields(contentType: string | undefined, body: string)
 
 const SEND_KEYS = ['id', 'kind', 'method', 'override', 'address', 'fields', 'status', 'answerKeys', 'after', 'count'] as const
 const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'OTHER'] as const
+/** Every method but a read: the only sends the app ever stops (`held`). An unknown one counts as a write. */
+const WRITES = ['POST', 'PUT', 'PATCH', 'DELETE', 'OTHER'] as const
 const OVERRIDES = ['PUT', 'PATCH', 'DELETE'] as const
 
 /** A word as `wordPattern` writes it (or a placeholder). */
@@ -353,8 +378,8 @@ const posInt = (v: unknown, max = Number.MAX_SAFE_INTEGER): v is number => typeo
 export function browserRecordingProblem(content: unknown, domain: string): string | null {
   if (normalizeBrowserHost(domain) !== domain) return 'domain'
   if (!isObj(content) || !exactKeys(content, ['format', 'domain', 'steps', 'hosts'])) return 'shape'
-  if (content.format !== 1 && content.format !== 2) return 'format'
-  const sendKeys = content.format === 1 ? SEND_KEYS : [...SEND_KEYS, 'bareQuery']
+  if (!(BROWSER_RECORDING_FORMATS as readonly unknown[]).includes(content.format)) return 'format'
+  const sendKeys = content.format === 1 ? SEND_KEYS : content.format === 2 ? [...SEND_KEYS, 'bareQuery'] : [...SEND_KEYS, 'bareQuery', 'held']
   if (content.domain !== domain) return 'domain'
   const { steps, hosts } = content
   if (!Array.isArray(steps) || steps.length === 0 || steps.length > BROWSER_RECORDING_LIMITS.steps) return 'steps'
@@ -398,11 +423,16 @@ export function browserRecordingProblem(content: unknown, domain: string): strin
         if (!exactKeys(s, sendKeys)) return 'send'
         if (!(METHODS as readonly unknown[]).includes(s.method) || !(s.override === null || (OVERRIDES as readonly unknown[]).includes(s.override))) return 'send'
         if (!isBrowserAddressPattern(s.address)) return 'send'
-        // Format 2 says for every send whether its query was kept exactly; "exactly" needs a query (the address is a string
+        // Format 2 on says for every send whether its query was kept exactly; "exactly" needs a query (the address is a string
         // by now: Codex review).
-        if (content.format === 2 && (typeof s.bareQuery !== 'boolean' || (s.bareQuery && !s.address.includes('?')))) return 'send'
+        if (content.format !== 1 && (typeof s.bareQuery !== 'boolean' || (s.bareQuery && !s.address.includes('?')))) return 'send'
         if (!(s.status === null || (typeof s.status === 'number' && Number.isInteger(s.status) && s.status >= 100 && s.status <= 599))) return 'send'
         if (!posInt(s.count, BROWSER_RECORDING_LIMITS.count)) return 'send'
+        // Format 3: a stopped write never left, so nothing can have answered it; a read is never stopped.
+        if (content.format === 3) {
+          if (typeof s.held !== 'boolean') return 'send'
+          if (s.held && (!(WRITES as readonly unknown[]).includes(s.method) || s.status !== null || s.answerKeys !== null)) return 'send'
+        }
         if (s.after !== null) {
           const a = posInt(s.after) && s.after < s.id ? kinds.get(s.after) : undefined
           if (!a || (a.kind !== 'click' && a.kind !== 'input')) return 'send'
@@ -525,6 +555,9 @@ export const BROWSER_RECORDING_WORDS = Object.freeze({
   click: '押した',
   input: '入力した',
   send: '送った',
+  sendUnknown: '送信',
+  held: '送る前に止めた',
+  unknown: '（送ったかどうか分かりません）',
   link: 'リンク',
   choice: '（選んだ）',
   noLabel: '（見出しなし）',
@@ -560,11 +593,13 @@ export function browserRecordingLine(step: BrowserRecordingStep): { kind: string
       const parts = [`${step.override ? `${step.method}(${step.override})` : step.method} ${step.address}`]
       if (step.fields === null || step.fields.length > 0) parts.push(`［${fields}］`)
       if (step.status !== null) parts.push(`→ ${step.status}`)
+      // A window that holds says of each send whether it was stopped: neither stopped nor answered is not known, never 「送った」.
+      else if (step.held === false) parts.push(W.unknown)
       if (step.count > 1) parts.push(W.times(step.count))
       if (step.answerKeys && step.answerKeys.length > 0) parts.push(`｜${W.answerKeys}：${step.answerKeys.join(', ')}`)
       const estimated = [step.after !== null ? W.after(step.after) : null, ...(step.fields ?? []).map(f => (f.from ? `${f.name}：${fromText(f.from)}` : null))]
         .filter((x): x is string => x !== null)
-      return { kind: W.send, text: parts.join(' '), estimated: estimated.length > 0 ? estimated.join('／') : null }
+      return { kind: step.held ? W.held : step.held === false && step.status === null ? W.sendUnknown : W.send, text: parts.join(' '), estimated: estimated.length > 0 ? estimated.join('／') : null }
     }
   }
 }

@@ -157,7 +157,7 @@ jobs:
           exit 1
 
   ui-client:
-    name: Renderer UI tests (Linux)
+    name: Renderer UI tests ${{ matrix.shard }}/${{ strategy.job-total }} (Linux)
     # Playwright drives the renderer's preview pages (client/tests/*-ui.html:
     # real components, preload API and chat server faked) in headless
     # Chromium: what the member sees and can do in the chat, the main screen,
@@ -168,8 +168,15 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.ui != 'false' }}
     runs-on: ubuntu-latest
-    # A normal run takes 11–15 minutes (2026-12), so 15 cut runs off with no failing test.
+    # Over three runners (playwright --shard splits the tests): one took 13-17 minutes, 11-16 of them the
+    # tests, and decided how long a pull request waits (2026-12-25). Merge gate (Linux) needs every shard: a matrix
+    # job counts as passed only when all of them did. The limit leaves room for a runner whose network is slow: the
+    # fonts of `playwright install --with-deps` once took 14 minutes to arrive.
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup
@@ -187,18 +194,20 @@ jobs:
         working-directory: client
         run: npx playwright install --with-deps --only-shell chromium
       - name: Type-check the UI tests and preview pages
+        if: matrix.shard == 1
         working-directory: client
         run: npx tsc -p tests/ui
       - name: Run the UI tests
         working-directory: client
-        run: npx playwright test
+        run: npx playwright test --shard="$SHARD"
         env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           UI_TEST_WORKERS: '3'
       - name: Upload the report (traces, screenshots) on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: |
             client/playwright-report
             client/test-results
@@ -329,13 +338,19 @@ jobs:
         working-directory: admin
 
   plugin-kit:
-    name: Plugin kit
+    name: Plugin kit (${{ matrix.part }})
     # The FDE's plugin kit (plugin-kit/): checker rules, the fake bridge against the server's gate, and the
     # sample plugin's screens in the app's frame (Chromium). Its typecheck is part of "Typecheck".
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.kit != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Over three runners (one took 12-17 minutes, 2026-12-25): the node tests and acceptance cases, the kit's own
+    # screens, the samples' screens and demos. A step without an `if` runs on all three. Merge gate (Linux) needs all.
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [checks, kit screens, sample screens]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup
@@ -343,19 +358,27 @@ jobs:
       - run: npx playwright install --with-deps chromium
         working-directory: plugin-kit
       - run: pnpm test
+        if: matrix.part == 'checks'
         working-directory: plugin-kit
-      - run: pnpm test:ui
+      - run: pnpm test:ui:kit
+        if: matrix.part == 'kit screens'
+        working-directory: plugin-kit
+      - run: pnpm test:ui:samples
+        if: matrix.part == 'sample screens'
         working-directory: plugin-kit
       # The samples' one-file demos (their scripts were played in test:ui): the 法人営業 (connector) and the
       # 作業時間 (ACB only, sample-acb-only/) form. Exported, sample data only, for anyone to open.
       - run: pnpm test:demo
+        if: matrix.part == 'sample screens'
         working-directory: plugin-kit
       # The ACB-only form as a plugin repository runs it: its approved acceptance cases on a test company (no connector).
       # (The private FDE cost plugin is not cloned here: this public repository's token cannot read it.)
       - run: node bin/acb-kit.mjs test sample-acb-only/sample-time-sheet@0.1.0
+        if: matrix.part == 'checks'
         working-directory: plugin-kit
       # One work from end to end (the AI proposes, a person says OK once): its cases on a test company.
       - run: node bin/acb-kit.mjs test sample-flow/sample-voices@0.1.0
+        if: matrix.part == 'checks'
         working-directory: plugin-kit
       # 業務の関数: the samples' compute steps as function tests (no server), then the function sample's cases on a test
       # company (the server's sandbox computes the same answers).
@@ -363,8 +386,10 @@ jobs:
           node bin/acb-kit.mjs compute sample/sample-corporate-sales@0.1.0 --data sample/sample-corporate-sales.sample.json
           node bin/acb-kit.mjs compute sample-mentor/sample-mentor-match@0.1.0
           node bin/acb-kit.mjs test sample-mentor/sample-mentor-match@0.1.0
+        if: matrix.part == 'checks'
         working-directory: plugin-kit
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: matrix.part == 'sample screens'
         with:
           name: plugin-kit-sample-demo
           path: |

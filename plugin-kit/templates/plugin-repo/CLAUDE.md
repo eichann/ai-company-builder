@@ -25,6 +25,7 @@ demo/script.yaml           optional: the one-file demo's script; test-ui plays i
 tests/ui/*.spec.ts         screen tests (Playwright, on the kit's fixtures, imported as ../../../core/plugin-kit/ui-test/fixtures)
 package.json               only `"type": "module"`, so tests/ui load as ES modules like the fixtures (keep it)
 acceptance/*.yaml          acceptance cases: examples and counter-examples a person approved (acb-kit test)
+look-rules.json            optional: what people's corrections of the screens taught (acb-kit decided writes it, rules lists it); never edited by hand
 acb-kit.waivers.json       optional: warnings let through, each with its rule, location and reason
 .acb-core-ref              the core commit (40-character id) the kit is taken from
 ```

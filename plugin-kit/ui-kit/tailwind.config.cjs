@@ -18,6 +18,8 @@ module.exports = {
       },
       borderRadius: { lg: 'var(--radius-card)', md: 'var(--radius-control)', sm: 'var(--radius-small)', pill: 'var(--radius-pill)' },
       maxHeight: { post: '70vh' },
+      // One width for the labels of label-and-value lines (the app's own `w-24`), so they stand in one column.
+      width: { 24: '6rem' },
     },
   },
 }

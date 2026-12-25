@@ -11,6 +11,7 @@
 import type Database from 'better-sqlite3'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
+import { sha256TokenDigest } from '../adapters/system'
 import { companySkillTree } from '../lib/skill-trees'
 import type { AgentPolicyService } from '../services/agent-policy'
 import type { PluginStepRuns } from '../services/run-subjects'
@@ -45,6 +46,8 @@ export interface PluginsLaneDeps {
   recordEngine: {
     useRoles(r: RoleHolders): void
     useAfterAction(f: AfterActionListener): void
+    create(member: Member, actor: ActorInput, body: unknown, chosen?: { id: string; alone?: true }): Outcome<unknown>
+    share(member: Member, actor: ActorInput, recordId: string, body: unknown): Outcome<unknown>
     act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown): Promise<Outcome<unknown>>
   }
   approvals: { useRoles(r: ApprovalRoleHolders): void }
@@ -54,6 +57,8 @@ export interface PluginsLaneDeps {
   /** Absentees a member stands in for today (services/absences.ts, the one resolution). */
   actsFor: (companyId: string, userId: string) => string[]
   isMember: (companyId: string, userId: string) => boolean
+  /** The member uses the plugin (services/plugins/plugin-users.ts): what an ordinary consultation's AI may ask of it. */
+  usesPlugin: (member: Member, pluginId: string) => boolean
   managedFolders: (companyId: string, userId: string) => string[]
   /** The company has its shared folder (services/company-folder.ts): only then has it company Skills. */
   hasCompanyFolder: (companyId: string) => boolean
@@ -61,6 +66,8 @@ export interface PluginsLaneDeps {
   switchStops?: (companyId: string, userId: string, stepKey: string) => boolean
   /** The jobs' writes of a plugin step started by `when:` (services/jobs.ts `saveStepJob` / `retireStepJob`). */
   stepJobWrites: { saveStepJob: JobService['saveStepJob']; retireStepJob: JobService['retireStepJob'] }
+  /** The folders a business plugin's records are put in now (its mapping's; none without one). */
+  foldersOf: (companyId: string, pluginId: string) => string[]
   /** The company's members now (whom a timed step may run as: the 動かす人 list, its `runs_as` suggestion). */
   membersOf: (companyId: string) => Member[]
 }
@@ -70,6 +77,11 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
   const pluginSteps = createPluginStepService({
     companyData: deps.companyData, stepJobWrites: deps.stepJobWrites, membersOf: deps.membersOf, clock: deps.clock, shelf: deps.pluginShelf, skillTree: (companyId, name) => (deps.hasCompanyFolder(companyId) ? companySkillTree(companyId, name) : Promise.resolve(null)), actsFor: deps.actsFor,
     act: (member, actor, recordId, action, body) => deps.recordEngine.act(member, actor, recordId, action, body),
+    opening: {
+      create: (member, actor, body, chosen) => deps.recordEngine.create(member, actor, body, chosen),
+      share: (member, actor, recordId, body) => deps.recordEngine.share(member, actor, recordId, body),
+      sha256: text => sha256TokenDigest.digest(text), foldersOf: deps.foldersOf,
+    },
     // 4b-4 §3 ④: the Skills a set watch takes over (job-set-watch.ts, the one copy of which they are).
     skillsTakenOver: companyId => skillsTakenBySetWatches(deps.companyData.forCompany(companyId)),
     switchStops: deps.switchStops,
@@ -111,6 +123,6 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
     [userId, ...(direct === true ? [] : deps.actsFor(companyId, userId))].some(u => pluginRoles.holdsForPlugin(companyId, pluginId, recordId, role, u)))
   // C4 「業務×操作の関所」: a step's run uses only the connector roles its step declares
   // (its operations are gated in plugin-operation-checks.ts, through the plugins service).
-  const pluginRunGate = createPluginRunGate({ companyData: deps.companyData, shelf: deps.pluginShelf, runStepOf, occurrenceStepOf: (companyId, runId) => pluginSteps.stepJobs.stepOfRunNow(companyId, runId), clock: deps.clock })
+  const pluginRunGate = createPluginRunGate({ companyData: deps.companyData, shelf: deps.pluginShelf, runStepOf, occurrenceStepOf: (companyId, runId) => pluginSteps.stepJobs.stepOfRunNow(companyId, runId), clock: deps.clock, usesPlugin: deps.usesPlugin })
   return { pluginDistribution, pluginRoles, pluginRunGate, pluginSteps, pluginTrust }
 }

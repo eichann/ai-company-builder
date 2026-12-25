@@ -88,7 +88,8 @@ function setOf(raw: unknown): DecideSetRef | null {
   const title = text(x.title, 200)
   const count = typeof x.count === 'number' && Number.isInteger(x.count) && x.count > 0 ? Math.min(x.count, 99) : null
   if (typeof x.key !== 'string' || !SET_KEY.test(x.key) || !recordId || !title || count === null) return null
-  return { key: x.key, recordId, title, count }
+  const correcting = oneOf(['working', 'stopped'] as const, x.correcting)
+  return { key: x.key, recordId, title, count, ...(correcting ? { correcting } : {}) }
 }
 
 /**
@@ -163,7 +164,8 @@ export function decideRecordIds(state: DecideState): ReadonlySet<string> | undef
   const ids = new Set<string>()
   for (const i of state.answer.items) {
     // A set's own row (a mail draft only, on its 案件) shows the set, not the 案件: the 案件's notices stay in お知らせ.
-    if (i.set && i.set.recordId === i.recordId) continue
+    // (The 案件's own 「止まりました」, of the same correction, is the 案件's row as before.)
+    if (i.set && i.set.recordId === i.recordId && i.back !== 'stopped') continue
     ids.add(i.recordId)
     if (i.contactId) ids.add(i.contactId)
   }
@@ -187,13 +189,14 @@ export function rowMarksOf(state: DecideState): Map<string, RowMark> {
   if (state.status !== 'ready') return out
   for (const i of state.answer.items) {
     if (i.kind !== 'came_back' || !i.back) continue
-    out.set(i.recordId, { tone: i.back === 'stopped' ? 'stopped' : 'back', words: COME_BACK_WORDS[i.back] })
+    out.set(i.recordId, { tone: i.back === 'stopped' ? 'stopped' : 'back', words: i.set?.correcting ? decideLine(i) : COME_BACK_WORDS[i.back] })
   }
   return out
 }
 
 /** The 決めること line of a row: what to decide, in the member's words. */
 export function decideLine(i: DecideItemView): string {
+  if (i.set?.correcting) return i.set.correcting === 'working' ? 'AI が直しています' : '直しが途中で止まっています'
   if (i.set) return `確かめて送る（${i.set.count}件）`
   const base = (() => {
     switch (i.kind) {
@@ -317,7 +320,8 @@ export function noticeOpenOf(state: DecideState, recordId: string): DecideOpen {
 export function setsToPress(state: DecideState): ReadonlyMap<string, { recordId: string; itemIds: string[] }> {
   const sets = new Map<string, { recordId: string; itemIds: string[] }>()
   for (const i of state.status === 'ready' ? state.answer.items : []) {
-    if (!i.set) continue
+    // One being corrected is nothing to press yet: it is news when the correction ends.
+    if (!i.set || i.set.correcting) continue
     const set = sets.get(i.set.key) ?? { recordId: i.set.recordId, itemIds: [] }
     set.itemIds.push(i.recordId)
     sets.set(i.set.key, set)

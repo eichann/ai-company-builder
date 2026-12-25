@@ -85,6 +85,13 @@ export interface SlackEventsDeps {
   readsIncoming(companyId: string, userId: string): boolean
   /** Where signals go (B2's 来た連絡). Must return quickly: Slack waits at most 3 s. */
   onSignal(signal: SlackSignal): void
+  /**
+   * Somebody wrote in a one-to-one conversation: which one and who, and nothing else of it (no text, no time). For whom is not
+   * said, because it is not known: Slack sends an event once and lists one of those who allowed ACB, at times the writer's own
+   * side (https://docs.slack.dev/apis/events-api/). Whoever listens knows the conversations it wrote into itself, uses it
+   * only to stop what an answer there is to stop, for a member whose permission to read stands, and keeps nothing.
+   */
+  onWrote?(wrote: { companyId: string; channelId: string; senderSlackUserId: string }): void
   /** The sender's name (slack-names.ts); absent: no names. */
   names?: Pick<SlackNames, 'nameOf'>
   /** Warnings (reason codes and ids only); default console. */
@@ -113,6 +120,15 @@ export function createSlackEvents(deps: SlackEventsDeps) {
     if (!slackFeaturesOf(grant.scopes).includes('read') || grant.featuresOff.includes('read')) return null
     if (!deps.readsIncoming(companyId, grant.userId)) return null
     return deps.isMember(companyId, grant.userId) ? grant.userId : null
+  }
+
+  /** Told to `onWrote` alone. One sent through an app (`bot_id`) counts: the member may answer from ACB. */
+  function tellWrote(companyId: string, envelope: Record<string, unknown>): void {
+    const event = isObj(envelope.event) ? envelope.event : null
+    if (!deps.onWrote || event?.type !== 'message' || event.channel_type !== 'im' || !NEW_MESSAGE_SUBTYPES.has(event.subtype as string | undefined)) return
+    const senderSlackUserId = str(event.user)
+    const channelId = str(event.channel)
+    if (senderSlackUserId && channelId) deps.onWrote({ companyId, channelId, senderSlackUserId })
   }
 
   function signalsOf(companyId: string, teamId: string, envelope: Record<string, unknown>): Array<Omit<SlackSignal, 'senderName'>> {
@@ -210,6 +226,11 @@ export function createSlackEvents(deps: SlackEventsDeps) {
       if (!store.firstSeen(eventId, now)) return { status: 200 }
       store.pruneSeen(new Date(deps.clock.nowMs() - SEEN_KEEP_MS).toISOString())
 
+      try {
+        tellWrote(companyId, envelope)
+      } catch {
+        log.warn('slack', 'who wrote could not be handed on', { company: logId(companyId) })
+      }
       const found = signalsOf(companyId, app.teamId, envelope)
       const incoming = found.find(s => s.kind !== 'own')
       const senderName = incoming && incoming.senderSlackUserId ? await senderNameOf(companyId, incoming.senderSlackUserId, incoming.userId) : null

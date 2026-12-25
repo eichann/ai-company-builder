@@ -27,7 +27,7 @@ import os from 'os'
 import path from 'path'
 import { MAIL_LIMITS, looksLikePdf, sanitizeAttachmentName } from '../../../../shared/core/mail'
 import {
-  ATTACHMENT_NOT_THE_SAME, INTERACTION_ID_RE, MESSAGE_ID_RE, OUTBOUND_MAIL_OFFLINE_TEXT, isAttachmentId, isAwaitReply, isContentHash, isResendReason, isShownAttachments, readAlreadySent,
+  ATTACHMENT_NOT_THE_SAME, INTERACTION_ID_RE, MESSAGE_ID_RE, OUTBOUND_MAIL_OFFLINE_TEXT, SEND_RESULT_LOST, SEND_RESULT_LOST_TEXT, isAttachmentId, isAwaitReply, isContentHash, isResendReason, isShownAttachments, isShownEarlier, isShownRecipients, readAlreadySent,
   type MailAttachmentOpenResult, type MailAttachmentPagesResult, type MailAwaitReply, type MailDraftEdit, type MailReplyInput, type OutboundMailResult,
 } from '../../../shared/outbound-mail'
 import type { MailRecipientsView, MailRecipientView, OutboundMailView } from '../../../../shared/types/outbound-mail'
@@ -67,6 +67,17 @@ const OPENED_FILE_TTL_MS = 24 * 60 * 60 * 1000
 
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
 const REF = /^r[0-9a-f]{24}$/
+/** The connection was never made, so nothing reached the server: the only failures of a send that surely sent nothing. */
+const NAME_NOT_FOUND = new Set(['ENOTFOUND', 'EAI_AGAIN'])
+const NOT_CONNECTED = new Set(['ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH'])
+const neverReached = (e: unknown): boolean => {
+  const cause = (e as { cause?: { code?: unknown; syscall?: unknown } } | null)?.cause
+  // The same codes come from a connection already made (a route lost while the answer was awaited): only the connecting's own.
+  return typeof cause?.code === 'string' && (NAME_NOT_FOUND.has(cause.code) || (NOT_CONNECTED.has(cause.code) && cause.syscall === 'connect'))
+}
+/** The one call that sends. */
+const SEND_ROUTE = '/send'
+const LOST: OutboundMailResult = { success: false, offline: true, code: SEND_RESULT_LOST, error: SEND_RESULT_LOST_TEXT }
 /** 503s whose sentence is the server's own (a connector stopped), not an outage. */
 const SAID_BY_SERVER = new Set(['GOOGLE_UNAVAILABLE', 'SLACK_UNAVAILABLE'])
 const BAD: OutboundMailResult = { success: false, offline: false, code: 'BAD_REQUEST', error: '入力が正しくありません。' }
@@ -170,6 +181,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
     const base = deps.baseUrl().replace(/\/+$/, '')
     const cookies = deps.cookies()
     if (!base || cookies.length === 0) return { success: false, offline: true, code: null, error: OUTBOUND_MAIL_OFFLINE_TEXT }
+    const sends = label === SEND_ROUTE
     let res: Response
     try {
       res = await doFetch(`${base}/api/companies/${encodeURIComponent(companyId)}${path}`, {
@@ -177,10 +189,10 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
         headers: { Cookie: cookies.join('; '), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       })
-    } catch {
-      // A send whose answer is lost is not known to have failed: the card says so and asks the server again.
+    } catch (e) {
       log.warn('[outbound-mail] the server could not be reached', { method: logCode(method), op: logCode(label.replace(/^\//, '').replace(/\s+/g, '_')) })
-      return { success: false, offline: true, code: null, error: OUTBOUND_MAIL_OFFLINE_TEXT }
+      // A send whose answer is lost is not known to have failed: the card says so and asks the server again.
+      return sends && !neverReached(e) ? LOST : { success: false, offline: true, code: null, error: OUTBOUND_MAIL_OFFLINE_TEXT }
     }
     const json = (await res.json().catch(() => null)) as { data?: Data; error?: unknown; code?: unknown; needsGoogleConsent?: unknown; draft?: OutboundMailView; alreadySent?: unknown } | null
     const data = json?.data
@@ -195,6 +207,8 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
     }
     const code = typeof json?.code === 'string' ? json.code : null
     log.warn('[outbound-mail] answered', { method: logCode(method), op: logCode(label.replace(/^\//, '').replace(/\s+/g, '_')), status: res.status, code: logAnswerCode(code) })
+    // Taken but not answered: an error of the server or of what stands before it, or an answer cut off on the way.
+    if (sends && (res.ok || (res.status >= 500 && !SAID_BY_SERVER.has(code ?? '')))) return LOST
     return {
       success: false, offline: res.status >= 500 && !SAID_BY_SERVER.has(code ?? ''), code,
       error: typeof json?.error === 'string' && (res.status < 500 || SAID_BY_SERVER.has(code ?? '')) ? json.error : `サーバーでエラーが起きました（HTTP ${res.status}）。`,
@@ -241,7 +255,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
       if (typeof email !== 'string' || email.length > 254 || (name !== undefined && (typeof name !== 'string' || name.length > 100))) return Promise.resolve(BAD)
       return request(companyId, messageId, 'POST', '/recipients', { email, ...(name ? { name } : {}) })
     },
-    async send(companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean, asOfShown?: string[] | null): Promise<OutboundMailResult> {
+    async send(companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean, asOfShown?: string[] | null, recipientsShown?: string[] | null, earlierShown?: string | null): Promise<OutboundMailResult> {
       if (!isContentHash(hash)) return Promise.resolve(BAD)
       // 「返事を待つ」: a day only (the server checks it is today … 180 days ahead); anything else never leaves.
       if (awaitReply !== undefined && awaitReply !== null && !isAwaitReply(awaitReply)) return Promise.resolve(BAD)
@@ -249,15 +263,20 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
       if (attachmentsShown !== undefined && attachmentsShown !== null && !isShownAttachments(attachmentsShown)) return Promise.resolve(BAD)
       // 「それでも送る」: one line of the person's own words (the server checks it again).
       if (resendReason !== undefined && resendReason !== null && !isResendReason(resendReason)) return Promise.resolve(BAD)
+      if (recipientsShown !== undefined && recipientsShown !== null && !isShownRecipients(recipientsShown)) return BAD
+      if (earlierShown !== undefined && !isShownEarlier(earlierShown)) return BAD
       // Nothing is made here: the card reads the draft again (`get`), which makes the new PDF, and shows it before another press.
       // `asOfShown`: the files this very card says are as of their time (another card may not have said so).
       if (asOfShown !== undefined && asOfShown !== null && !isShownAttachments(asOfShown)) return BAD
       // A document changed since, or still marked 「要確認」 (the text's own marks are the server's to refuse).
       const held = attachmentsShown ? await deps.madePdfs?.refusal(companyId, attachmentsShown, { asOfShown: asOfShown ?? [], leaveUnfilled: leaveUnfilled === true }) : null
       if (held) return { success: false, offline: false, ...held }
-      return request(companyId, messageId, 'POST', '/send', {
+      return request(companyId, messageId, 'POST', SEND_ROUTE, {
         hash, ...(awaitReply ? { awaitReply: { until: awaitReply.until } } : {}), ...(attachmentsShown && attachmentsShown.length > 0 ? { attachmentsShown: [...attachmentsShown] } : {}),
         ...(resendReason ? { resendReason } : {}),
+        ...(recipientsShown ? { recipientsShown: [...recipientsShown] } : {}),
+        // null says 「none was shown」: only an app that knows no earlier message leaves it out.
+        ...(earlierShown !== undefined ? { earlierShown } : {}),
         // The second yes for a place left unfilled: exactly `true`, or it is not said.
         ...(leaveUnfilled === true ? { leaveUnfilled } : {}),
       })
@@ -308,7 +327,7 @@ export function registerOutboundMailIpc(ipc: IpcRegistrar, deps: OutboundMailDep
   ipc.handle('outboundMail:recipients', (_event, companyId, messageId) => api.recipients(companyId, messageId))
   ipc.handle('outboundMail:update', (_event, companyId, messageId, edit, conversationId) => api.update(companyId, messageId, edit, conversationId))
   ipc.handle('outboundMail:addRecipient', (_event, companyId, messageId, email, name) => api.addRecipient(companyId, messageId, email, name))
-  ipc.handle('outboundMail:send', (_event, companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown) => api.send(companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown))
+  ipc.handle('outboundMail:send', (_event, companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown, recipientsShown, earlierShown) => api.send(companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown, recipientsShown, earlierShown))
 
   ipc.handle('outboundMail:openAttachment', (_event, companyId, messageId, sha256) => api.openAttachment(companyId, messageId, sha256))
   ipc.handle('outboundMail:attachmentPages', (_event, companyId, messageId, sha256) => api.attachmentPages(companyId, messageId, sha256))

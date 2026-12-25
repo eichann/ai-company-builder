@@ -197,6 +197,8 @@ export interface RecordArrivalRow {
   via: { plugin: string; version: string } | null
   /** An AI's row the member asked for (`LedgerEntry.askedBy`), else null. */
   askedBy: string | null
+  /** When it was written (the server's clock). */
+  at: string
 }
 
 /** The columns read access is decided from. */
@@ -432,6 +434,8 @@ export interface RecordRepository {
 
   /** The record's ledger, oldest first. */
   ledger(recordId: string): LedgerEntry[]
+  /** The records with a ledger entry made in this AI run, in the order it first wrote them. */
+  writtenByRun(runId: string): string[]
   appendLedger(entry: LedgerEntry): void
 
   /**

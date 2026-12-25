@@ -4,8 +4,10 @@
  *
  *   GET  /prepared-sets?record=<id>       → { runId: string | null } (the member's own latest run there that prepares a set)
  *   GET  /ai-runs/:runId/prepared         → { prepared: PreparedSetView }
- *   POST /ai-runs/:runId/prepared/press   { hash, slots: [{ slot, hash }], attachmentsShown?, awaitReply?, adopt?: [{ id, version }] }
+ *   POST /ai-runs/:runId/prepared/press   { hash, slots: [{ slot, hash }], attachmentsShown?, awaitReply?, correctionShown?, adopt?: [{ id, version }] }
  *                                         → { press: PressAnswer }
+ *   POST /ai-runs/:runId/correct          { deviceId, conversationId } → { run, step } 「直す」: starts the run that corrects the set, or goes on with it; `step`: what it runs (its procedure and tools)
+ *   POST /ai-runs/:runId/stop-correcting  → { run } ［やめる］: the correction ends where it is; its set is what there is to press
  *
  * `hash` is the whole set's (its step's declaration, each slot's kind, what fills it and that thing's own content hash,
  * in the declared order): any slot added or changed after it was shown starts nothing (`changed`). Fields are only ever
@@ -22,10 +24,19 @@ export interface PreparedSlotView {
   hash: string | null
   /** What it is now: `sent` / `not-sent` / `unknown` once decided, `waiting` for someone else's OK, `ready` to go, `absent`. */
   state: SlotState | 'ready'
+  /** A request the member's own correction asked for: what it was first based on (its quote) may no longer say its values. */
+  corrected?: true
+  /**
+   * A slot `ready` in the order, whose own files stop it: a press now is refused before anything of the set starts, with
+   * these words (a file's copy is gone, its record gives another document). Added later: an older app shows the refusal.
+   */
+  blocked?: { code: string; error: string }
 }
 
 export interface PreparedSetView {
   runId: string
+  /** The run's step (`<plugin>__<step>`): what a correction of this set runs. Absent from a server without 「直す」 for the app. */
+  step?: string
   /**
    * `ready` — the run finished and every slot is filled as declared and readable: it may be pressed.
    * `preparing` — the run is still working. `stopped` — the run stopped before it finished (a person looks first).
@@ -41,10 +52,39 @@ export interface PreparedSetView {
    */
   pressing?: { pressAgainAt: string } | null
   /**
+   * This set corrects an earlier one (「直す」): everything that changed, compared by the server (never the AI's own word),
+   * and what is said not to be corrected. Its press must say these were shown (`correctionShown: true`). Absent otherwise.
+   */
+  correction?: PreparedCorrection
+  /** The run that corrects this set, when there is one: this set is never pressed again. */
+  correctedBy?: string
+  /**
    * The 案 (proposals) still to add of the meeting the run's record came from, that the member may add now (added later;
    * absent from an older server). Not part of `hash`: an 案 changed meanwhile never stops the set's sends.
    */
   proposals?: PreparedProposalView[]
+}
+
+/** One thing that changed. `before` null: it was not there; `after` null: it is no longer there. */
+export interface PreparedChange {
+  slot: string
+  kind: 'mail' | 'operation'
+  /** What it is, in the member's words (「金額」「件名」「添付」). */
+  label: string
+  before: string | null
+  after: string | null
+}
+
+export interface PreparedCorrection {
+  /** The run whose set it corrects. */
+  of: string
+  /** Whether an AI is at work on it now, on any PC: false once it ended, and when it was left halfway. Absent from an older server. */
+  working?: boolean
+  changes: PreparedChange[]
+  /** The other records the correction wrote (title; null: one the member does not read now). */
+  others: Array<{ title: string | null }>
+  /** 「直っていない所」, in the order to show; a correction stopped before its end always says so first. */
+  left: string[]
 }
 
 /** An 案 offered beside a set: what it would become, as the member would add it on its own card. */

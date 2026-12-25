@@ -221,7 +221,8 @@ Checks that already enforce part of this: `client/tests/sync-notice-text.test.ts
   - Everyday picks: 「PC」 not 「デバイス」; 「探す」 not 「検索」; 「準備ができました」 not 「セットアップ」.
 - **Buttons say what happens when pressed**, as a short verb phrase: ［ブラウザで開く］ ［AI に直してもらう］
   ［続きから再生］ ［もう一度］. Cancel is ［やめる］. In code comments, specs and the manual, write a button as ［名前］.
-  A button that deletes or sends is the red danger button behind `ConfirmDialog` (focus on ［やめる］).
+  A button that sends is the card's one blue main button; red is only for deleting what cannot be taken back, behind
+  `ConfirmDialog` (focus on ［やめる］).
 - **An error or refusal says what happened and what the member can do next**, in one or two sentences — never a
   code, a stack, an HTTP status or blame. Temporary: 「Google が混み合っています。少し待ってからもう一度…」.
   Someone else's to fix: say who (「管理者に相談してください」). Never a private folder's name.

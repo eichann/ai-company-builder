@@ -2,6 +2,8 @@
  * The line a 業務の関数 that reads records waits in (lib/compute-line.ts, compute-tools.ts):
  * - one company's runs go one at a time while another company's go meanwhile; a free turn goes to the first waiting
  *   run that may go, past one whose company is at its limit;
+ * - a person is never told busy, nor kept behind, for what a member's AI asks: the AI has a line of its own, never the last
+ *   free turn, and a freed turn goes to a waiting person first;
  * - a run waits its turn at most so long and so many (in all, and of one company); past it, busy, nothing read or run;
  *   a wait that is over is never given a turn afterwards;
  * - a turn is always given back: when the run ends, fails or throws, and when its holder never comes back — and a run
@@ -42,6 +44,35 @@ describe('the line: one company at a time, others meanwhile, never kept waiting 
     a1!.giveBack()
     await flush()
     expect(isTurn(a2)).toBe(true)
+  })
+
+  it('however much an AI asks, a person of the company goes at once, waits as before and is never busy for it', async () => {
+    const line = createComputeLine(LIMITS)
+    const asked = await Promise.all([line.enter('a', 'ai'), ...[1, 2].map(() => Promise.race([line.enter('a', 'ai'), flush().then(() => 'waiting')]))])
+    expect([isTurn(asked[0]), asked[1], asked[2]]).toEqual([true, 'waiting', 'waiting'])
+    expect(await line.enter('a', 'ai')).toBeNull()
+    expect(isTurn(await line.enter('a'))).toBe(true)
+    const next = () => Promise.race([line.enter('a'), flush().then(() => 'waiting')])
+    expect([await next(), await next()]).toEqual(['waiting', 'waiting'])
+  })
+
+  it('AIs of many companies leave a turn free for a person; a freed turn goes to a waiting person before an AI that came first', async () => {
+    const line = createComputeLine(LIMITS)
+    const ai = await line.enter('a', 'ai')
+    let second: unknown
+    void line.enter('b', 'ai').then(t => { second = t })
+    await flush()
+    expect(second).toBeUndefined()
+    const c = await line.enter('c')
+    expect(isTurn(c)).toBe(true)
+    let person: unknown
+    void line.enter('d').then(t => { person = t })
+    ai!.giveBack()
+    await flush()
+    expect([isTurn(person), second]).toEqual([true, undefined])
+    c!.giveBack(); (person as ComputeTurn).giveBack()
+    await flush()
+    expect(isTurn(second)).toBe(true)
   })
 
   it('busy at once past the waiting of one company or of all', async () => {
@@ -120,6 +151,8 @@ function tools(run: ComputeSandbox['run'], o: { sizes?: Record<string, number>; 
   const reads: string[] = []
   const t = createComputeTools({ compute: { run }, confirmations: { keep: () => {} }, line, now: () => '2026-12-22T00:00:00.000Z' }, {
     member,
+    asker: 'person',
+    unattended: false,
     plugin: { id: 'p', version: '1.0.0', compute: { f: FN }, functions: { 'functions/f.js': 'function compute(input, rows) { return { n: rows.deal.length } }' } },
     rowsOf: (type, as) => {
       reads.push(`${type}:${as.userId}`)

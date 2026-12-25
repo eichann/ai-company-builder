@@ -30,16 +30,20 @@
  *                       screen would stay blank, without a word.
  * - `ui-network`        what the frame's CSP and sandbox refuse at run time: network calls, outside URLs,
  *                       inline scripts and handlers, eval, storage.
+ * - `ui-look`           a red button whose words delete nothing (info; screen-look.ts, with what the screen test sees).
  * - `ui-silent`         what the frame's sandbox ignores without a word to the person: printing, saving a file, the
  *                       browser's own dialogs. In a library the plugin carries, only mentioned (info).
  * - `procedure-tool`    a step's procedure naming a tool, action or function its AI does not have (procedure-tools.ts).
  * - `waits-unannounced` an action into a state another role must move on, handing the turn to nobody (warning);
  * - `prior-on-action`   `approval: prior` on a type's action: no approval request comes of it (warning; waiting-states.ts).
+ * - `asked-ai-judges`   `ai_on_request` on an action a person should press: a decision, `approval: prior`, or one that
+ *                       hands or tells another person (warning; asked-ai.ts).
  * - `open-create`       a field only a role (or a manager) may set by an action, which anyone may give when making the
  *                       record, and a state only they may move it to, in `create_states`: `who` guards changes, not
  *                       creates (warning).
  * - `sheet-words`       a choice copied into a company spreadsheet whose word on screen is another option's word or code:
  *                       the sheet's formulas cannot tell the two apart (warning).
+ * - `seen-number`       `seen_on_site` without `key_heading`: a person looks at every one of them (info).
  * - `type-rule`         a rule of a type asking for a field no action sets (warning).
  * - `left-out-choice`   an option or state added since the version beside it, which a 業務の関数 or a table names the
  *                       others of but not this one (left-out-choices.ts): a table certain to send it to `otherwise`
@@ -51,17 +55,19 @@ import {
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { basename, posix } from 'node:path'
+import { askedAiFindings } from './asked-ai'
 import { leftOutChoices, versionBefore } from './left-out-choices'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
 import { procedureFindings } from './procedure-tools'
+import { redPresses } from './screen-look'
 import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } from './sample-data'
 import { unreachableNeeds } from './type-rules'
 import { waitingFindings } from './waiting-states'
 import { writtenBackFindings } from './written-back'
 
 export type Severity = 'error' | 'warning' | 'info'
-export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'sample-data' | 'open-create'
-  | 'sheet-words' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
+export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'ui-look' | 'sample-data' | 'open-create'
+  | 'sheet-words' | 'seen-number' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'asked-ai-judges' | 'type-rule' | 'unique' | 'left-out-choice'
   | 'outside-no-approvals'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
@@ -131,10 +137,12 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
 
   findings.push(...flowFindings(manifest, types))
   findings.push(...waitingFindings(manifest, types))
+  findings.push(...askedAiFindings(types))
   findings.push(...procedureFindings(manifest, types, pkg.steps))
   findings.push(...writtenBackFindings(manifest, types, pkg.mapping))
   findings.push(...createFindings(types))
   findings.push(...sheetWordFindings(manifest, types))
+  findings.push(...seenNumberFindings(types))
   findings.push(...ruleFindings(manifest, types))
   findings.push(...roleFindings(manifest, types, data))
   findings.push(...settingFindings(manifest, pkg))
@@ -292,6 +300,13 @@ export function sheetWordFindings(manifest: PluginManifest, types: Record<string
     if (alike.length > 0) out.push({ rule: 'sheet-words', severity: 'warning', where: `types/${type}.md: fields.${name}`, message: `欄「${field.label}」の選択肢 ${alike.join('・')} は、画面での言葉（option_labels。無ければ値そのもの）が同じです。会社の表にはこの言葉が写るので、表の式で見分けられません。違う言葉にしてください` })
   }
   return out
+}
+
+/** Without the number's heading the app cannot say by itself whose page it read, so nothing is kept without a press. */
+export function seenNumberFindings(types: Record<string, TypeDefinition>): Finding[] {
+  return Object.entries(types).flatMap(([type, t]) => Object.entries(t.fields).flatMap(([name, f]): Finding[] => (f.seenOnSite && !f.seenOnSite.keyHeading
+    ? [{ rule: 'seen-number', severity: 'info', where: `types/${type}.md: fields.${name}`, message: `欄「${f.label}」は、サイトで見るたびに人が確かめます。seen_on_site に key_heading（サイトで番号の横や上に書いてある見出し）を書くと、2件目から押さずに済みます` }]
+    : [])))
 }
 
 /** What only chosen people may set or reach by an action, but anyone who makes a record may give at once. */
@@ -584,6 +599,9 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
     if (isScript || isHtml) out.push(...silentFindings(f.path, text, isScript, ownNames))
     if (!isScript) continue
     const code = withoutComments(text)
+    if (!f.path.startsWith('ui/acb/')) for (const r of redPresses(code)) {
+      out.push({ rule: 'ui-look', severity: 'info', where: `${f.path}:${lineOf(r.at)}`, message: `消す以外のボタンが赤です（［${r.words}］）。赤は消す時だけ、送る・申請する・承認するは青にします` })
+    }
     for (const p of NETWORK_PATTERNS) {
       const m = p.re.exec(code)
       if (m) out.push({ rule: 'ui-network', severity: 'error', where: `${f.path}:${lineOf(m.index)}`, message: p.what })
