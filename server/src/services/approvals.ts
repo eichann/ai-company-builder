@@ -938,7 +938,7 @@ export function createApprovalService(deps: ApprovalDeps) {
   async function fileRequest(member: Member, actor: ActorInput, r: {
     canonical: string; rule: ApproverSpec; place: RecordAccessRow; audienceNow: () => RecordAudience | null
     work: { pluginId: string; bundle: string | null }; opName: string; title: string; proposed: string | null
-    links: Record<string, string[]>; gone: () => boolean; shared: ((except: readonly string[]) => { recordId: string; by: string } | null) | null; settled?: (() => boolean) | null
+    links: Record<string, string[]>; gone: () => boolean; shared: ((except: readonly string[]) => { recordId: string; by: string } | null) | null; settled?: (() => Refusal | null) | null
   }, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>> {
     const handle = companyData.forCompany(member.companyId)
     const hashNow = fixedHash(r.canonical)
@@ -976,9 +976,8 @@ export function createApprovalService(deps: ApprovalDeps) {
           if (payloadOf(member.companyId, shared.recordId)?.hash === hashNow) held?.keep(shared.recordId)
           existing = { id: shared.recordId, by: shared.by }; return
         }
-        if (r.settled && nobodyAsked(member, actor) && r.settled()) {
-          failure = refuse('conflict', SOURCE_SETTLED.error, { code: SOURCE_SETTLED.code }); throw new Error('settled')
-        }
+        failure = r.settled?.() ?? null
+        if (failure) throw new Error('settled')
         // The core types are stored by every index run; a company whose map was never indexed gets them here.
         ensureCoreTypes(handle.records, deps.clock.now())
         const fixedNow = fixed.fix(member.companyId, 'approval', id, r.canonical)
@@ -1115,7 +1114,8 @@ export function createApprovalService(deps: ApprovalDeps) {
         // met nor mentioned — they get their own.
         shared: source ? except => requestsOnSource(member, opName, source, ['pending'], except)[0] ?? null : null,
         // …and one already decided, for a run nobody asked for (`nobodyAsked`).
-        settled: source ? () => requestsOnSource(member, opName, source, SETTLED_STATES, []).length > 0 : null,
+        settled: source ? () => (nobodyAsked(member, actor) && requestsOnSource(member, opName, source, SETTLED_STATES, []).length > 0
+          ? refuse('conflict', SOURCE_SETTLED.error, { code: SOURCE_SETTLED.code }) : null) : null,
       }, held)
     },
 
