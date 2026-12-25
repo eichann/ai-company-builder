@@ -21,6 +21,8 @@ const card: ShowExampleCardRef = {
   lines: [{ who: 'admin', words: 'このサイトを AI に変えてもらう許可（変えてよい）が、まだありません。管理者に付けてもらってください。' }],
   asked: '管理者にお願いしました。使えるようになったら、もう一度頼んでください。',
   at: '2026-12-23T01:00:00.000Z',
+  // `?hold=1`: the window stops every send; `?hold=login`: its site asks for a login first.
+  ...(new URLSearchParams(location.search).get('hold') ? { hold: true as const } : {}),
 }
 const review = (ids: number[]): BrowserRecordingView => ({
   state: 'review', host: HOST, message: null,
@@ -40,7 +42,9 @@ installElectronAPI({
     report(`${companyId} ${conversationId} ${JSON.stringify(call)}`)
     // `?elsewhere=1`: another card's recording is under way, as main tells this one.
     if (call.kind === 'get' && new URLSearchParams(location.search).get('elsewhere')) return { ok: true, view: { state: 'none', message: SHOW_EXAMPLE_WORDS.elsewhere, notes: [] } }
-    if (call.kind === 'start') view = { state: 'recording', host: HOST, lines: 0, notes: [] }
+    if (call.kind === 'start') view = new URLSearchParams(location.search).get('hold') === 'login'
+      ? { state: 'opened', host: HOST, notes: ['まだ止めていません。ログインだけしてください。'] } : { state: 'recording', host: HOST, lines: 0, notes: [], ...(call.hold ? { held: true } : {}) }
+    if (call.kind === 'begin') view = { state: 'recording', host: HOST, lines: 0, notes: [], held: true }
     if (call.kind === 'stop') view = review([1, 2])
     if (call.kind === 'edit') view = review([1])
     if (call.kind === 'send') view = { state: 'none', message: null, notes: [] }

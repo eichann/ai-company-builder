@@ -221,6 +221,8 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
     }
   }
   const answer = (companyId: string): BrowserRecordingResult => ({ ok: true, view: view(companyId) })
+  /** Why there is no recording any more (the person closed its window…). */
+  const gone = (companyId: string): string => { const v = view(companyId); return (v.state === 'none' && v.message) || W.closed }
 
   /** Observes the session's window; anything that fails discards the recording. */
   async function observe(s: Session): Promise<BrowserRecordingResult> {
@@ -309,13 +311,14 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
     /** ［見せ始める］: from here on every send is stopped, until the window is gone. */
     async begin(companyId: string): Promise<BrowserRecordingResult> {
       const s = current(companyId)
-      return s?.phase === 'opened' ? observe(s) : answer(companyId)
+      return s?.phase === 'opened' ? observe(s) : s ? answer(companyId) : { ok: false, message: gone(companyId) }
     },
 
     /** The held window to the front. */
     front(companyId: string): BrowserRecordingResult {
-      current(companyId)?.surface?.front?.()
-      return answer(companyId)
+      const s = current(companyId)
+      s?.surface?.front?.()
+      return s ? answer(companyId) : { ok: false, message: gone(companyId) }
     },
 
     /** Who started the recording under way: a card's id, null for Settings; undefined when there is none. */

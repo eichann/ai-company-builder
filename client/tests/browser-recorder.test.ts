@@ -268,3 +268,36 @@ test('what was sent is counted past the line limit, once per request (a redirect
   assert.equal(recorder.full(), true)
   assert.equal(recorder.writes(), 1)
 })
+
+// ── A held window's recording (「送る前に止める」, electron/browser-send-hold.ts) ──
+
+const heldRecorder = () => createBrowserRecorder({ domain: DOMAIN, digest: newRecordingDigest(), now: () => 0, holds: true })
+const post = (id: string, path = '/requests'): BrowserRecordingObservation => ({ kind: 'request', id, method: 'POST', url: `https://${DOMAIN}${path}`, resourceType: 'Fetch', contentType: 'application/json', hasBody: true, body: '{"title":"x"}' })
+const answered = (stopped: boolean, path = '/requests'): BrowserRecordingObservation => ({ kind: 'held', method: 'POST', url: `https://${DOMAIN}${path}`, stopped })
+const heldOf = (r: ReturnType<typeof createBrowserRecorder>) => r.content().steps.flatMap(s => (s.kind === 'send' ? [s.held] : []))
+
+test('a held window says of every send whether it was stopped, in its own format; an ordinary one says nothing new', () => {
+  const r = heldRecorder()
+  // Told before or after the page's own account of it: the same line either way.
+  for (const o of [post('a', '/confirm'), answered(false, '/confirm'), { kind: 'response', id: 'a', status: 200 } as const, answered(true), post('b')]) r.observe(o)
+  assert.deepEqual(heldOf(r), [false, true])
+  assert.equal(r.writes(), 1, 'one left this computer')
+  assert.equal(r.content().format, 3)
+  assert.equal(browserRecordingProblem(r.content(), DOMAIN), null)
+  const plain = createBrowserRecorder({ domain: DOMAIN, digest: newRecordingDigest(), now: () => 0 })
+  plain.observe(post('a'))
+  assert.equal(plain.content().format, 2)
+  assert.deepEqual(heldOf(plain), [undefined])
+})
+
+test('called stopped only when it is sure: the counts agree, in order, and the site did not answer', () => {
+  const unsure = heldRecorder()
+  for (const o of [post('a'), post('b'), answered(true)]) unsure.observe(o)
+  assert.deepEqual(heldOf(unsure), [false, false], 'one of two, and which is not known')
+  const inOrder = heldRecorder()
+  for (const o of [post('a'), answered(false), post('b'), answered(true)]) inOrder.observe(o)
+  assert.deepEqual(heldOf(inOrder), [false, true])
+  const answeredBySite = heldRecorder()
+  for (const o of [post('a'), answered(true), { kind: 'response', id: 'a', status: 200 } as const]) answeredBySite.observe(o)
+  assert.deepEqual(heldOf(answeredBySite), [false])
+})
