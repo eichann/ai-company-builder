@@ -318,7 +318,7 @@ label: 訪問の控え
 version: ${version}
 storage: server
 ${work}fields:
-  requested_by: { label: 書いた人, kind: person, source: server }
+  requested_by: { label: 書いた人, kind: person, source: server, on_create: refuse }
   assignee: { label: 担当, kind: person, source: server }
   next_actor: { label: 次に動く人, kind: person, source: server }
   waiting_on: { label: 待っているもの, kind: text, source: server }
@@ -378,8 +378,9 @@ ${extra}
     expect(readers(id)).toEqual(['u-rep1'])
   })
 
-  it('an admin\'s own draft is theirs, not the owner\'s', () => {
+  it('an admin\'s own draft is theirs, not the owner\'s; nobody makes one in another\'s name', () => {
     expect(readers(note('u-admin'))).toEqual(['u-admin'])
+    expect(engine.create(m('u-rep1'), HUMAN, { type: 'visit_note', title: '控え', folder: '営業部', fields: { requested_by: 'u-rep2' } }).ok).toBe(false)
   })
 
   it('the declaration: states of the type, a work, person fields with its writer among them; a parser without the key refuses it', () => {
@@ -388,6 +389,7 @@ ${extra}
     for (const bad of ['drafts: [gone]', 'drafts: []', 'drafts: [writing, writing]']) expect(says(NOTE(1, `audience: [{ field: requested_by }]\n${bad}`)), bad).toMatch(/drafts は、この型の states にある状態/)
     for (const extra of ['drafts: [writing]', 'audience: [{ field: assignee }]\ndrafts: [writing]', 'audience: [{ field: requested_by }, { role: legal }]\ndrafts: [writing]']) expect(says(NOTE(1, extra)), extra).toMatch(/作った人（- field: requested_by）/)
     expect(says(NOTE(1, undefined, ''))).toMatch(/implements: \[work\]/)
+    expect(says(NOTE(1).replace(', on_create: refuse', ''))).toMatch(/「requested_by」には on_create: refuse/)
   })
 
   it('leaving a state out later is breaking (drafts already written would be shown); adding one is not', () => {

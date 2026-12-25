@@ -403,7 +403,7 @@ export interface TypeDefinition {
    * YAML `drafts`: the states in which a record is still its writer's draft. In them `audience` holds for owners and
    * admins too, so nobody but the people it names knows of the record; in any other state it is read as ever. Read with
    * the record's state in the one read gate (record-access.ts), nothing is stored for it. Needs `audience` with
-   * `- field: requested_by` (the server fills it, so a draft is always somebody's) and person fields alone. Leaving a
+   * `- field: requested_by` (`on_create: refuse`: the server fills it, so a draft is always its writer's) and person fields alone. Leaving a
    * state out later is breaking (`compareTypeDefinitions`): drafts already written would be shown. Absent = none.
    */
   drafts?: string[]
@@ -1237,8 +1237,10 @@ export function validateTypeDefinition(name: string, raw: YamlValue, opts: TypeP
   const drafts = opts.rules && raw.drafts !== undefined ? list(raw.drafts) as string[] | null : undefined
   if (drafts !== undefined) {
     if (!drafts?.length || new Set(drafts).size !== drafts.length || !drafts.every(s => states.includes(s))) err('drafts は、この型の states にある状態の並びで書いてください（同じ物は1回）')
-    // Without its writer among them, a draft could be nobody's: no owner or admin reads it to help. The server fills `requested_by` of a work alone.
+    // Without its writer among them, a draft could be nobody's: no owner or admin reads it to help. The server fills
+    // `requested_by` of a work alone, and with `on_create: refuse` nobody names another as they make one.
     if (!implementsList.includes('work') || !audience?.some(s => s.type === 'field' && s.id === 'requested_by') || audience.some(s => s.type !== 'field')) err('drafts を書く型は、implements: [work] で、audience（見られる人）に人の欄だけを書き、作った人（- field: requested_by）を入れてください')
+    if (fields.requested_by?.onCreate !== 'refuse') err('drafts を書く型の欄「requested_by」には on_create: refuse を書いてください（作った人のほかの名前で作ると、だれも見られない下書きになるため）')
   }
   const waits = opts.rules ? parseTypeWaits(raw.waits, { fields, states, final, stateLabels, proposalStates }, err) : undefined
   // Whoever may change a field that decides who reads may show the record to anyone: never `anyone` (said in the same words).

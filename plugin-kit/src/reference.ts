@@ -60,7 +60,7 @@ export const EXAMPLE_TYPE: Doc = {
   label: '注文', version: 1, implements: ['work', 'actor'], storage: 'server', description: '見本',
   fields: {
     assignee: { label: '担当', kind: 'person', source: 'server' },
-    requested_by: { label: '始めた人', kind: 'person', source: 'server' },
+    requested_by: { label: '始めた人', kind: 'person', source: 'server', on_create: 'refuse' },
     next_actor: { label: '次の人', kind: 'person', source: 'server' },
     waiting_on: { label: '待っている相手', kind: 'text', source: 'server' },
     due: { label: '期限', kind: 'date', source: 'server' },
