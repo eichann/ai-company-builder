@@ -61,7 +61,7 @@ function inText(text: string): [heading: string, value: string] | null {
   return h === undefined ? null : [headingSaid(h), v]
 }
 
-export interface Pair { heading: string; value: string; inText: boolean }
+interface Pair { heading: string; value: string; inText: boolean }
 /**
  * The headings and values a line holds side by side (状態 | 承認済み | 申請日 | 12/20, 状態: 承認済み), or null when they do not
  * come out even: something stands there that is neither, and may take back what is beside it (承認済み | 取り消し). A link, a

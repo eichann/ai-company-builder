@@ -19,7 +19,7 @@
  *
  * The headings and the site's words are the declaration's; none is written here. Pure.
  */
-import { bare, cellsOf, likeKey, names as standsOn, pairsOf, type Pair, type SeenUnsure } from './browser-seen-state'
+import { bare, cellsOf, likeKey, names as standsOn, pairsOf, type SeenUnsure } from './browser-seen-state'
 import { choiceSaid, headingSaid, said, type PointLine, type PointPage } from './browser-point'
 
 /** What a step's row says: it waits; it is done; its turn has not come; it was passed over; it sent the thing back. */
@@ -102,7 +102,7 @@ function rowsBelow(lines: readonly PointLine[], head: number): string[][] {
 }
 
 /** The page is the thing's own: every number under the number's heading is its. `at`: the lines they stand on. */
-function ownPage(turn: TurnOnSite, page: PointPage, k: string): { at: number[]; heading: string; inText: boolean; pairs: Array<Pair[] | null> } | null {
+function ownPage(turn: TurnOnSite, page: PointPage, k: string): { at: number[]; heading: string; inText: boolean; pairs: Array<ReturnType<typeof pairsOf>> } | null {
   const isNumber = under(turn.keyHeading)
   const pairs = page.lines.map(l => pairsOf(l, k))
   const numbers = pairs.flatMap((ps, at) => (ps ?? []).filter(p => isNumber(p.heading) && /\p{N}/u.test(p.value)).map(p => ({ at, p })))
