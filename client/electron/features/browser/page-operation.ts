@@ -112,7 +112,7 @@ export interface PageOperationGoing {
 
 export interface PageOperation {
   /** The page's window: looked at and acted in, never entered, left or given a way to send here. */
-  win: Pick<BrowserBrowseSurface, 'pageClean' | 'snapshot' | 'screenshot' | 'aim' | 'act'>
+  win: Pick<BrowserBrowseSurface, 'pageClean' | 'snapshot' | 'screenshot' | 'aim' | 'act' | 'inSiteWindow'>
   operator: PageOperator
   task: PageTask
   writes: PageWrites
@@ -155,6 +155,8 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
   /** The plan carried a label once already (`plan-label`): a second one ends the run. */
   let planLabelAsked = false
   const stopped = (why: WorkStopReason) => ({ kind: 'stopped' as const, why })
+  // In a window the site opened: it goes with this use, so logging in and coming back would meet it again without end.
+  const siteWindowLogin = () => ({ kind: 'end' as const, reason: 'blocked' as const, end: stopped('site-window-login') })
   // Whether the last thing done was an action that may make the page write (a press, typing, a choice, back).
   let acted = false
   // The last such action actually done: the writes held so far then, and when (a later press waits for its write).
@@ -180,6 +182,7 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     // A sign-in page (a password field): stopped before its screen is taken — the person signs in in the window.
     if (browserPageAsksSignIn(shown)) {
       o.record.trail.end('stop', null)
+      if (o.win.inSiteWindow?.()) return siteWindowLogin()
       return { kind: 'answer', answer: { do: 'stop', why: 'need-login', unread: browserAllUnread(o.task.items), question: null }, screen: null, signInAt: signInPlace(shown.address, o.task.host) }
     }
     // The screen beside the text, its elements marked by number: for this step's operator only, then dropped. Its size
@@ -228,6 +231,7 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     }
     if (answer.do === 'plan' || answer.do === 'done' || answer.do === 'stop') {
       o.record.trail.end(answer.do, parsed.reason)
+      if (answer.do === 'stop' && answer.why === 'need-login' && o.win.inSiteWindow?.()) return siteWindowLogin()
       // The screen this answer was given on: what a stopped card shows the member (memory only); a login stop, where.
       return { kind: 'answer', answer, screen: image, signInAt: answer.do === 'stop' && answer.why === 'need-login' ? signInPlace(page.address, o.task.host) : null }
     }

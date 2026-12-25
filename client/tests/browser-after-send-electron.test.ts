@@ -19,7 +19,7 @@ const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
 const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
 
-interface Case { kind: string; steps: string[]; words: string; expected: string; value: string | null; line: string | null }
+interface Case { kind: string; steps: string[]; words: string; expected: string | null; value: string | null; line: string | null }
 interface Result { error?: string; cases: Case[]; sent: string[] }
 let result: Result
 
@@ -54,7 +54,7 @@ before(async () => {
     // On a timeout the child is killed and its end awaited before failing, so the folder it writes in can be
     // removed after it (`shared/testing/temp-dirs.ts`).
     let timedOut = false
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, 180_000)
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, 300_000)
     child.on('close', () => { clearTimeout(timer); if (timedOut) reject(new Error(`the Electron harness did not finish:\n${out.slice(-4000)}`)); else resolve(out.slice(-4000)) })
   })
   const file = path.join(dir, 'result.json')
@@ -70,7 +70,21 @@ for (const [i, kind] of ['form', 'redirect', 'fetch'].entries()) {
     const c = result.cases[i]
     assert.equal(c.kind, kind)
     assert.equal(c.value, c.expected, JSON.stringify(c))
-    assert.ok(c.line?.includes(c.expected) && !c.words.includes(c.expected), JSON.stringify(c))
+    assert.ok(c.expected && c.line?.includes(c.expected) && !c.words.includes(c.expected), JSON.stringify(c))
     assert.deepEqual(result.sent.filter(s => s === `/send/${kind}`).length, 1)
+  })
+}
+
+for (const [kind, says] of [
+  ['opened', 'the window the site opened sent: its own page gives the number'],
+  ['closing', 'the window the site opened sent and closed: the number on the page left is not taken for the one just given'],
+  ['behind', 'the first page sent while the opened window is in front: its own number is read, never the one in front'],
+  ['late', 'the first page sent after the operator was shown the opened window: neither page\'s number is taken'],
+] as const) {
+  test(says, { skip }, () => {
+    const c = result.cases.find(x => x.kind === kind)!
+    assert.equal(result.sent.filter(s => s === `/send/${kind}`).length, 1, JSON.stringify(c))
+    assert.ok(c.steps.includes('done'), JSON.stringify(c))
+    assert.equal(c.value, c.expected, JSON.stringify(c))
   })
 }
