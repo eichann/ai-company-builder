@@ -1,89 +1,138 @@
 /**
  * What a site's page shows of one thing (its state), for the record that thing belongs to (`seen_on_site`,
- * shared/core/seen-on-site.ts). An AI points at the place; the app decides, from its own copy of the page, which of the
- * declared choices it says and that it is said of **this** thing:
+ * shared/core/seen-on-site.ts). An AI points at the place; the app decides, from its own copy of the page, whether it is the
+ * thing's own state and which of the declared choices it says:
  *
- * - the thing's number is on the page as itself;
- * - a table row that holds the number answers from that row alone (the only one, saying one choice);
- * - else the page is the thing's own: the place is a line of its own, a heading and its value, or a line that names the
- *   number, and no other such place on the page says another choice. A line with more on it (a step of an approval route with
- *   who and when, another row of a list) is no such place.
+ * - in a list, the row with the thing's number answers with the cell under the state's heading, and with no other cell;
+ * - else the page must be the thing's own (its number stands under the number's heading, or no other number like it is
+ *   there), and the state is what stands beside the state's heading. Every such heading must say the same declared choice:
+ *   one that says something unknown makes the whole unsure, whatever else the page says.
  *
+ * So a step of an approval route (課長 | 承認済み), a badge without a heading and another thing's state are never taken.
  * Anything else is `unsure`, never a guess, and nothing is recorded. `line` is the page's own text: for the person's screen
- * alone, never for a record or an AI. Who opens the page and when is the caller's.
+ * alone, never for a record or an AI. Who opens the page and when is the caller's, and so is a page whose words are not all
+ * here (`BrowserPageWords.frames`): it must be told as unsure too.
  *
- * No site word and no business word. Pure.
+ * The headings and the site's words are the declaration's; none is written here. Pure.
  */
 import type { FieldDef } from '../../shared/core/record-types'
 import type { SeenOnSite } from '../../shared/core/seen-on-site'
-import { CELLS, choiceSaid, evidence, pointedPlaces, readRowValue, rowNamed, said, spansOf, type PointItem, type PointLine, type PointPage } from './browser-point'
+import { CELLS, choiceSaid, evidence, headingSaid, pointedPlaces, said, saysWhen, spansOf, type PointItem, type PointLine, type PointPage } from './browser-point'
 
-/** Why nothing is recorded: the number is not on the page; nothing (or two places) pointed at; the page was too long to see whole; the place is not this thing's own; its words are none of the declared ones; the page says two things. */
+/** Why nothing is recorded: the number is not on the page; nothing (or two places) pointed at; the page was too long to see whole; the place is not this thing's own state; its words are none of the declared ones; the page says two things. */
 export type SeenUnsure = 'not-there' | 'not-pointed' | 'cut-short' | 'not-its-own' | 'other-words' | 'several'
 export type Seen =
   | { kind: 'seen'; value: string; line: string }
   | { kind: 'unsure'; why: SeenUnsure; line: string | null }
 
-type Choices = Extract<PointItem, { kind: 'choice' }>['choices']
+type Declared = Pick<SeenOnSite, 'words' | 'stateHeading' | 'keyHeading'>
+const choicesOf = (seen: Pick<Declared, 'words'>) => Object.entries(seen.words).map(([value, words]) => ({ value, words }))
+
+/** What the AI is asked to point at: what stands under the state's headings, with the site's words for each choice. */
+export const seenItem = (field: Pick<FieldDef, 'label'>, seen: Declared): Extract<PointItem, { kind: 'choice' }> =>
+  ({ label: `${field.label}（見出し「${seen.stateHeading.join('」「')}」の値。途中の1人・1段の状態は答えにしない）`, kind: 'choice', choices: choicesOf(seen) })
+
+/** Without the marks of a link and the letters nobody sees (R-1042, a zero-width space, 7 is R-10427). */
+const bare = (s: string) => s.replace(/[‹›]|\p{Cf}/gu, '').trim()
+const unlinked = (s: string) => s.replace(/‹[^›]*›/g, ' ')
+/** Right beside a number these make it a part of a longer one: R-10421, XR-1042, R-1042/2, R-1042.1. */
+const LONGER_BEFORE = /(?:[\p{N}\p{M}\p{Script=Latin}_-]|[\p{N}\p{Script=Latin}][/.])$/u
+const LONGER_AFTER = /^(?:[\p{N}\p{M}\p{Script=Latin}_-]|\/[\p{N}\p{Script=Latin}]|\.\p{N})/u
+const alone = (l: string, from: number, to: number) => !LONGER_BEFORE.test(l.slice(Math.max(0, from - 2), from)) && !LONGER_AFTER.test(l.slice(to, to + 2))
+/** Whether the number is on the line as itself. */
+const names = (line: string, key: string) => { const l = bare(line); return spansOf(l, key).some(s => alone(l, s.from, s.to)) }
+
+/** Every number on `text` written the way `key` is (R-1050 beside R-1042); one of digits alone also needs as many of them. */
+function likeKey(text: string, key: string): string[] {
+  const letters = /\p{L}/u.test(key)
+  const form = key.replace(/\d+|[A-Za-z]+|[^\dA-Za-z]/g, r => (/\d/.test(r) ? (letters ? String.raw`\d+` : String.raw`\d{${r.length}}`) : /[A-Za-z]/.test(r) ? `[A-Za-z]{${r.length}}` : `\\u{${r.codePointAt(0)!.toString(16)}}`))
+  const l = bare(text)
+  return [...l.matchAll(new RegExp(form, 'gu'))].filter(m => alone(l, m.index, m.index + m[0].length)).map(m => m[0])
+}
+
+const cellsOf = (line: PointLine) => line.cells ?? line.text.split(CELLS)
 
 /**
- * What the AI is asked to point at: the field, with the site's words for each choice. That a heading beside a state is of
- * the thing and not of one step (課長 | 承認済み) only the AI can tell: it is asked for the whole's, and the person is shown the line.
+ * The headings and values a line holds side by side (状態 | 承認済み | 申請日 | 12/20, 状態: 承認済み), or null when they do not
+ * come out even: something stands there that is neither, and may take back what is beside it (承認済み | 取り消し). A link, a
+ * date and the thing's number in a heading's place are passed over; an empty value is kept as one.
  */
-export const seenItem = (field: Pick<FieldDef, 'label'>, seen: Pick<SeenOnSite, 'words'>): Extract<PointItem, { kind: 'choice' }> =>
-  ({ label: `${field.label}（全体の状態。途中の1人・1段の状態は答えにしない）`, kind: 'choice', choices: Object.entries(seen.words).map(([value, words]) => ({ value, words })) })
-
-const bare = (s: string) => s.replace(/[‹›]/g, '')
-const PART = /[\p{N}A-Za-z_-]/u
-/** Whether the number is on the line as itself (R-1042, never within R-10421 or XR-1042). */
-function names(line: string, key: string): boolean {
-  const l = bare(line)
-  return spansOf(l, key).some(s => !PART.test(l[s.from - 1] ?? '') && !PART.test(l[s.to] ?? ''))
-}
-
-/** Words that can head a value: some letters, no digit (another thing's number, a date), and not a choice themselves. */
-const heads = (choices: Choices, s: string) => /\p{L}.*\p{L}/u.test(s) && !/\p{N}/u.test(s) && choiceSaid(choices, s) === null
-
-/** The choice a line says of the page's one thing, or null: it says none, or of something else. */
-function ownState(choices: Choices, line: PointLine, key: string): string | null {
-  const whole = choiceSaid(choices, line.text)
-  if (whole !== null) return whole
-  const [first, ...rest] = line.text.split(CELLS)
-  if (rest.length > 0 && heads(choices, first)) {
-    const value = choiceSaid(choices, rest.join(CELLS))
-    if (value !== null) return value
+function pairsOf(line: PointLine, key: string): Array<[heading: string, value: string]> | null {
+  const cells = cellsOf(line)
+  const pairs: Array<[string, string]> = []
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i]
+    if (unlinked(c).trim() === '' || saysWhen(c) || bare(c) === key) continue
+    const [, h, v] = /^([^:]{1,40}?) ?: ?(.+)$/.exec(c) ?? []
+    if (h !== undefined) pairs.push([headingSaid(h), v])
+    else if (i + 1 < cells.length) pairs.push([headingSaid(c), cells[++i]])
+    else return null
   }
-  const [, heading, value] = /^([^:]{2,40}): ?(.+)$/.exec(line.text) ?? []
-  if (heading !== undefined && heads(choices, heading)) return choiceSaid(choices, value)
-  if (line.cells || !names(line.text, key)) return null
-  const found = new Set([first, ...rest].map(p => choiceSaid(choices, p)).filter(v => v !== null))
-  return found.size === 1 ? [...found][0] : null
+  return pairs
 }
-
-/** The thing's own page may hold its number in a table of headings and values (番号 | R-1042). More cells may be a list's row, so they count as one. */
-const pairOf = (cells: readonly string[], key: string) => cells.length === 2 && bare(cells[1]) === key
 
 /** What the page says of the thing numbered `key`, where the AI's `answer` (the point prompt's form) points; null when the answer is not in its form at all. */
-export function readSeen(answer: string, item: Extract<PointItem, { kind: 'choice' }>, page: PointPage, key: string): Seen | null {
+export function readSeen(answer: string, seen: Declared, page: PointPage, key: string): Seen | null {
   const places = pointedPlaces(answer, 1, page)
   if (!places) return null
   const [at] = places
-  const k = said(key)
+  const k = bare(said(key))
   const line = at ? evidence(at.line.text, at.words) : null
   const unsure = (why: SeenUnsure): Seen => ({ kind: 'unsure', why, line })
   if (k === '' || !page.lines.some(l => names(l.text, k))) return unsure(page.truncated ? 'cut-short' : 'not-there')
   if (!at || said(at.words) === '' || spansOf(at.line.text, said(at.words)).length === 0) return unsure('not-pointed')
   // What would make the place doubtful may be in what is missing.
   if (page.truncated) return unsure('cut-short')
-  const rows = page.lines.filter(l => l.cells?.some(c => bare(c) === k))
-  if (rows.includes(at.line)) {
-    if (rowNamed(page, key) !== at.line) return unsure('several')
-    const value = readRowValue(item, at.line.cells!, at.words)
-    return value.kind === 'choice' ? { kind: 'seen', value: value.value, line: line! } : unsure('other-words')
+
+  const choices = choicesOf(seen)
+  const choice = (s: string) => choiceSaid(choices, s)
+  const stateHeads = new Set(seen.stateHeading.map(headingSaid))
+  const keyHeads = seen.keyHeading ? new Set(seen.keyHeading.map(headingSaid)) : null
+  const isState = (s: string) => stateHeads.has(headingSaid(s))
+  const answered = (values: ReadonlyArray<string | null>): Seen => {
+    const [value] = values
+    if (value === undefined) return unsure('not-its-own')
+    if (values.includes(null)) return unsure('other-words')
+    return new Set(values).size === 1 ? { kind: 'seen', value: value!, line: line! } : unsure('several')
   }
-  // Its row in a list is there, and the AI pointed elsewhere.
-  if (rows.some(r => !pairOf(r.cells!, k))) return unsure('not-its-own')
-  const value = ownState(item.choices, at.line, k)
-  if (value === null) return unsure(at.line.text.split(CELLS).some(p => choiceSaid(item.choices, p) !== null) ? 'not-its-own' : 'other-words')
-  return page.lines.every(l => (ownState(item.choices, l, k) ?? value) === value) ? { kind: 'seen', value, line: line! } : unsure('several')
+
+  // A table's headings: a row with the state's heading and no state or date on it.
+  const heading = (l: PointLine) => l.cells !== null && l.cells.some(isState) && !l.cells.some(c => choice(c) !== null || (c !== '' && saysWhen(c)))
+  /** The rows under each such row, down to one of another width or one that begins another table's headings. */
+  const under = new Map<PointLine, string[]>()
+  const headings = new Set<PointLine>()
+  let head: PointLine | null = null
+  for (const l of page.lines) {
+    if (heading(l)) { head = l; continue }
+    const cells = head?.cells
+    if (!cells || l.cells?.length !== cells.length || l.cells.some((c, i) => c !== '' && !isState(cells[i]) && headingSaid(c) === headingSaid(cells[i]))) { head = null; continue }
+    under.set(l, cells)
+    // Only a state in that column tells the headings of a table from a line of headings and values.
+    if (l.cells.some((c, i) => isState(cells[i]) && choice(c) !== null)) headings.add(head!)
+  }
+  const listed = [...under].filter(([l, heads]) => l.cells!.some((c, i) => bare(c) === k && !isState(heads[i]) && (!keyHeads || keyHeads.has(headingSaid(heads[i])))))
+  if (listed.length > 0) {
+    if (listed.length > 1) return unsure('several')
+    const [[row, heads]] = listed
+    // Which of its numbers the row is of, nobody said.
+    if (at.line !== row || (!keyHeads && likeKey(row.text, k).some(n => n !== k))) return unsure('not-its-own')
+    return answered(row.cells!.filter((_, i) => isState(heads[i])).map(choice))
+  }
+
+  const read = page.lines.filter(l => !headings.has(l)).map(l => ({ line: l, pairs: pairsOf(l, k) }))
+  if (keyHeads) {
+    const numbers = read.flatMap(r => (r.pairs ?? []).filter(([h, v]) => keyHeads.has(h) && /\p{N}/u.test(v)).map(([, v]) => bare(v)))
+    if (numbers.length === 0 || numbers.some(n => n !== k)) return unsure('not-its-own')
+  } else {
+    // A link leads to other things; where the number itself is only a link, every one counts.
+    const own = page.lines.some(l => names(unlinked(l.text), k))
+    if (!/\d/.test(k) || page.lines.some(l => likeKey(own ? unlinked(l.text) : l.text, k).some(n => n !== k))) return unsure('not-its-own')
+  }
+  const states = read.flatMap(r => (r.pairs ?? []).filter(([h]) => stateHeads.has(h)).map(([, v]) => ({ line: r.line, value: choice(v) })))
+  // A heading of the state on a line that does not come out even says something nobody can read.
+  const torn = read.some(r => r.pairs === null && cellsOf(r.line).some(isState))
+  if (torn || !states.some(s => s.line === at.line)) return unsure(states.some(s => s.value === null) ? 'other-words' : 'not-its-own')
+  // The same line, or one that names the thing, may say another state without a heading (a row of all the steps, a badge).
+  const beside = page.lines.filter(l => names(l.text, k) || states.some(s => s.line === l)).flatMap(l => cellsOf(l).map(choice)).filter(v => v !== null)
+  return answered([...states.map(s => s.value), ...beside])
 }

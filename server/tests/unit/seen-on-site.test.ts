@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { compareTypeDefinitions, parseTypeFile } from '../../../shared/core/record-types'
 
-const SEEN = '{ key: no, page: url, at: looked_at, action: looked, words: { waiting: [承認待ち, 審査中], done: [承認済み] } }'
+const SEEN = '{ key: no, page: url, at: looked_at, action: looked, words: { waiting: [承認待ち, 審査中], done: [承認済み] }, state_heading: [状態], key_heading: [申請番号] }'
 const LOOKED = '{ label: 見た, who: [ai], args: { state_there: choice, looked_at: datetime } }'
 const parse = ({ seen = SEEN, looked = LOOKED, field = 'kind: choice, source: server, on_create: refuse, options: [waiting, done, lost]', at = 'kind: datetime, source: server, on_create: refuse', more = '', version = 1 } = {}) => parseTypeFile('visit', `---
 label: 見本
@@ -24,16 +24,23 @@ const errors = (o: Parameters<typeof parse>[0]) => { const r = parse(o); return 
 
 describe('what a site shows of a record (`seen_on_site`)', () => {
   it('is kept as written, and left out where it is not', () => {
-    expect(def().fields.state_there.seenOnSite).toEqual({ key: 'no', page: 'url', at: 'looked_at', action: 'looked', words: { waiting: ['承認待ち', '審査中'], done: ['承認済み'] } })
+    expect(def().fields.state_there.seenOnSite).toEqual({ key: 'no', page: 'url', at: 'looked_at', action: 'looked', words: { waiting: ['承認待ち', '審査中'], done: ['承認済み'] }, stateHeading: ['状態'], keyHeading: ['申請番号'] })
     expect('seenOnSite' in def({ seen: '' }).fields.state_there).toBe(false)
   })
 
   it('names the site\'s words once each, for the field\'s own choices', () => {
     for (const words of ['{}', '{ waiting: [] }', '{ gone: [無し] }', '{ waiting: 承認待ち }', '{ waiting: [承認], done: [承認] }', '{ waiting: [ＯＫ], done: [OK] }', '{ waiting: [" "] }']) {
-      expect(errors({ seen: SEEN.replace(/words: .*\} \}$/, `words: ${words} }`) }), words).toContain('words')
+      expect(errors({ seen: SEEN.replace(/words: \{.*?\}/, `words: ${words}`) }), words).toContain('words')
     }
     expect(errors({ seen: SEEN.replace('key: no, ', '') })).toContain('全部')
     expect(errors({ seen: SEEN.replace('{ key', '{ line: 3, key') })).toContain('全部')
+  })
+
+  it('names the heading of the state, and may name the number\'s', () => {
+    expect(def({ seen: SEEN.replace(', key_heading: [申請番号]', '') }).fields.state_there.seenOnSite).not.toHaveProperty('keyHeading')
+    expect(errors({ seen: SEEN.replace(', state_heading: [状態]', '') })).toContain('state_heading')
+    for (const heading of ['状態', '[]', '[" "]', '[承認済み]', '[申請番号]', '[状態, 状態]']) expect(errors({ seen: SEEN.replace('state_heading: [状態]', `state_heading: ${heading}`) }), heading).toContain('state_heading')
+    expect(errors({ seen: SEEN.replace('[申請番号]', '申請番号') })).toContain('key_heading')
   })
 
   it('names fields and an action that can keep what was seen', () => {
@@ -45,6 +52,10 @@ describe('what a site shows of a record (`seen_on_site`)', () => {
     expect(errors({ looked: '{ label: 見た, who: [ai], args: { state_there: choice } }' })).toContain('2つだけ')
     expect(errors({ looked: LOOKED.replace(' }', ', no: text }') })).toContain('2つだけ')
     expect(errors({ looked: LOOKED.replace(/ \}$/, ', optional: [looked_at] }') })).toContain('2つだけ')
+  })
+
+  it('is kept by the AI: an action it may not run would never keep anything', () => {
+    expect(errors({ looked: LOOKED.replace('[ai]', '[dept_manager]') })).toContain('who に ai')
   })
 
   it('only keeps: looking again moves nothing on and tells nobody', () => {

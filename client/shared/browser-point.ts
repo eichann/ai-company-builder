@@ -350,6 +350,11 @@ function choiceOf(item: Extract<PointItem, { kind: 'choice' }>, line: string): s
 /** The choice whose words `text` says as the whole of it, but for when it was and marks around them; null: none, or something else is there too. */
 export const choiceSaid = (choices: Extract<PointItem, { kind: 'choice' }>['choices'], text: string): string | null => choiceOf({ label: '', kind: 'choice', choices }, text)
 
+/** Only when something was (a date, a time): it says nothing of its own. */
+export const saysWhen = (text: string): boolean => WHEN_ONLY.test(text)
+/** A heading as it is compared: without the marks around it and the colon after it. */
+export const headingSaid = (text: string): string => said(text).replace(MARKS, ' ').replace(/\s+/g, ' ').trim().replace(/ ?:$/, '')
+
 const spanOf = (m: RegExpMatchArray): Span => ({ from: m.index as number, to: (m.index as number) + m[0].length })
 
 const datesOf = (line: string, label: string): Reading[] => [...line.matchAll(DATE_RE)].flatMap(m => {
@@ -400,7 +405,7 @@ const readAt = (all: readonly Reading[], named: readonly Span[]) => all.filter(r
 const oneValue = (found: PointValue[]): PointValue => (new Set(found.map(v => JSON.stringify(v))).size === 1 ? found[0] : { kind: 'unsure' })
 
 /** The one table row with a cell that is exactly `key` (never one that only names it among other words), or null: none or several. */
-export function rowNamed(page: PointPage, key: string): PointLine | null {
+function rowNamed(page: PointPage, key: string): PointLine | null {
   const k = said(key)
   const rows = k === '' ? [] : page.lines.filter(l => l.cells?.some(c => c.replace(LINK_MARKS, '') === k))
   return rows.length === 1 ? rows[0] : null
@@ -411,7 +416,7 @@ export function rowNamed(page: PointPage, key: string): PointLine | null {
  * 2027/2/3), read on the row as it stands: what its neighbour cells say of it (千円, ▲, a range) counts. A choice is a cell's
  * own, and only when no other cell of the row says another one.
  */
-export function readRowValue(item: PointItem, cells: readonly string[], words: string): PointValue {
+function readRowValue(item: PointItem, cells: readonly string[], words: string): PointValue {
   const w = said(words)
   if (item.kind === 'choice') {
     const value = oneValue(cells.flatMap(c => touching(item, c, words)))

@@ -1,6 +1,7 @@
 /**
  * What a site shows of a record's thing (shared/browser-seen-state.ts, shared/core/seen-on-site.ts): a declared choice read by
- * the app where the AI pointed, only when it is said of the thing with the record's number; else nothing to record.
+ * the app where the AI pointed, only when it stands under the declared heading and is of the thing with the record's number;
+ * else nothing to record.
  * Two unlike businesses go through by their declarations alone.
  */
 import { test } from 'node:test'
@@ -14,16 +15,19 @@ const TYPES = {
   request: {
     field: 'site_state', key: 'R-2041', options: '[waiting, approved, returned]',
     words: '{ waiting: [承認待ち, 審査中], approved: [承認済み], returned: [差し戻し] }',
+    state: '状態', number: '申請番号',
     said: [['承認待ち', 'waiting'], ['審査中', 'waiting'], ['承認済み', 'approved'], ['差し戻し', 'returned']], unknown: '保留',
   },
   parcel: {
     field: 'whereabouts', key: '4417-0093', options: '[moving, arrived]',
     words: '{ moving: [配送中, In transit], arrived: [お届け済み] }',
+    state: '配達状況', number: 'お問い合わせ番号',
     said: [['配送中', 'moving'], ['Ｉｎ　ｔｒａｎｓｉｔ', 'moving'], ['お届け済み', 'arrived']], unknown: '持ち出し中',
   },
 } as const
 
-function itemOf(name: keyof typeof TYPES) {
+/** `numbered`: the declaration names the number's heading too. */
+function seenOf(name: keyof typeof TYPES, numbered: boolean) {
   const t = TYPES[name]
   const r = parseTypeFile(name, `---
 label: 見本
@@ -40,88 +44,141 @@ fields:
     source: server
     on_create: refuse
     options: ${t.options}
-    seen_on_site: { key: no, page: url, at: looked_at, action: looked, words: ${t.words} }
+    seen_on_site: { key: no, page: url, at: looked_at, action: looked, words: ${t.words}, state_heading: [${t.state}, 今の様子]${numbered ? `, key_heading: [${t.number}]` : ''} }
 states: [open]
 actions:
   looked: { label: 見た, who: [ai], args: { ${t.field}: choice, looked_at: datetime } }
 ---
 `)
   assert.ok(r.ok, JSON.stringify(r))
-  const f = r.definition.fields[t.field]
-  return seenItem(f, f.seenOnSite!)
+  return r.definition.fields[t.field]
 }
 
-/** `|` between places; a line beginning with `#` is a table's row. The AI points at line `at` (from 1) and all its words. */
-function look(name: keyof typeof TYPES, drawn: string, at: number, opts: { truncated?: boolean; words?: string } = {}): Seen | null {
-  const page = pointPage({ lines: drawn.split('\n').map(l => ({ row: l.startsWith('#'), places: l.replace(/^#/, '').split('|') })), truncated: opts.truncated === true })
-  return readSeen(JSON.stringify({ answers: [{ item: 1, line: at, words: opts.words ?? page.lines[at - 1].text }] }), itemOf(name), page, TYPES[name].key)
+/**
+ * `|` between places; a line beginning with `#` is a table's row. STATE, NO and KEY are the type's own headings and number.
+ * The AI points at line `at` (from 1) and all its words. Read with and without the number's heading declared: both must agree
+ * unless `numbered` says which.
+ */
+const NAMES = Object.keys(TYPES) as Array<keyof typeof TYPES>
+const drawnFor = (name: keyof typeof TYPES, drawn: string) => drawn.replaceAll('STATE', TYPES[name].state).replaceAll('NO', TYPES[name].number).replaceAll('KEY', TYPES[name].key)
+function look(name: keyof typeof TYPES, drawn: string, at: number, opts: { truncated?: boolean; words?: string; numbered?: boolean } = {}): Seen | null {
+  const page = pointPage({ lines: drawnFor(name, drawn).split('\n').map(l => ({ row: l.startsWith('#'), places: l.replace(/^#/, '').split('|') })), truncated: opts.truncated === true })
+  const read = (numbered: boolean) => readSeen(JSON.stringify({ answers: [{ item: 1, line: at, words: opts.words ?? page.lines[at - 1].text }] }), seenOf(name, numbered).seenOnSite!, page, TYPES[name].key)
+  if (opts.numbered !== undefined) return read(opts.numbered)
+  assert.deepEqual(read(true), read(false), drawn)
+  return read(true)
 }
 const brief = (s: Seen | null) => (s?.kind === 'seen' ? s.value : s?.why ?? null)
-const NAMES = Object.keys(TYPES) as Array<keyof typeof TYPES>
-
-test('each declared word is read as its choice on the thing\'s own page, however the site draws it; the line is for the person', () => {
+/** The same page of both businesses: `A` its first state, `B` its last, `?` one that is not declared. */
+function each(cases: ReadonlyArray<readonly [what: string, drawn: string, at: number, expected: string, numbered?: boolean]>) {
   for (const name of NAMES) {
-    const { key, said } = TYPES[name]
-    for (const [word, value] of said) {
-      for (const [drawn, at] of [
-        [`番号|${key}\n今の様子|${word}`, 2], [`番号: ${key}\n今の様子：${word}`, 2], [`#番号|${key}\n#今の様子|${word}`, 2], [`${key} の詳細\n【${word}】 12/24 10:12`, 2],
-        [`いすの購入 ${key}|${word}`, 1], [`‹${key}›\n● ${word}`, 2],
-      ] as const) assert.equal(brief(look(name, drawn, at)), value, `${name}: ${drawn}`)
-      assert.equal(brief(look(name, `#番号|件名|様子\n#1-1|机|${said.at(-1)![0]}\n#${key}|いす|${word}`, 3, { words: word })), value, `${name}: a list`)
-      assert.equal(brief(look(name, `#件名|番号|日|様子\n#いす|${key}|12/24|${word}`, 2, { words: word })), value, `${name}: a list whose number is not first`)
+    const { said, unknown } = TYPES[name]
+    const [a, b] = [said[0], said.at(-1)!]
+    for (const [what, drawn, at, expected, numbered] of cases) {
+      const filled = drawn.replaceAll('<A>', a[0]).replaceAll('<B>', b[0]).replaceAll('<?>', unknown)
+      assert.equal(brief(look(name, filled, at, { numbered })), expected === 'A' ? a[1] : expected === 'B' ? b[1] : expected, `${name}: ${what}`)
     }
-    const seen = look(name, `番号|${key}\n今の様子|${said[0][0]}`, 2)
-    assert.ok(seen?.kind === 'seen' && seen.line.startsWith('今の様子'))
+  }
+}
+
+test('each declared word is read beside its heading, however the site draws it; the line is for the person', () => {
+  for (const name of NAMES) {
+    for (const [word, value] of TYPES[name].said) {
+      for (const [drawn, at] of [
+        [`NO|KEY\nSTATE|${word}`, 2], [`NO: KEY\nSTATE：${word}`, 2], [`#NO|KEY\n#STATE|${word}`, 2], [`NO|KEY\n■ STATE|【${word}】 12/24 10:12`, 2],
+        [`NO|KEY|今の様子|${word}`, 1], [`NO|KEY\nSTATE|${word}|2026/12/24|‹履歴›`, 2],
+        // Two headings with their values on one row, as many business sites draw an application.
+        [`#STATE|${word}|申請日|2026/12/20\n#NO|KEY|申請者|佐倉`, 1], [`NO|KEY|申請者|佐倉\n申請日|2026/12/20|STATE|${word}`, 2], [`#NO|KEY|備考|\n#申請者|佐倉|STATE|${word}`, 2],
+      ] as const) assert.equal(brief(look(name, drawn, at)), value, `${name}: ${drawn}`)
+      for (const [drawn, at] of [
+        [`#NO|件名|STATE\n#1-1|机|${TYPES[name].said.at(-1)![0]}\n#KEY|いす|${word}`, 3], [`#件名|NO|日|STATE\n#いす|‹KEY›|12/24|${word}`, 2],
+      ] as const) assert.equal(brief(look(name, drawn, at, { words: word })), value, `${name}: ${drawn}`)
+    }
+    const seen = look(name, `NO|KEY\nSTATE|${TYPES[name].said[0][0]}`, 2)
+    assert.ok(seen?.kind === 'seen' && seen.line.startsWith(TYPES[name].state))
+    assert.ok(seenItem(seenOf(name, false), seenOf(name, false).seenOnSite!).label.includes(TYPES[name].state))
   }
 })
 
 test('words that are no declared choice are never the nearest one: nothing to record, and the person is shown the line', () => {
   for (const name of NAMES) {
-    const { key, said, unknown } = TYPES[name]
+    const { said, unknown, state } = TYPES[name]
     const word = said[0][0]
-    for (const state of [unknown, `未${word}`, `${word}ではありません`, `${word}（取り消し）`, `‹${word}›`]) {
-      const got = look(name, `番号|${key}\n今の様子|${state}`, 2)
-      assert.equal(brief(got), 'other-words', state)
-      assert.ok(got?.kind === 'unsure' && got.line?.includes('今の様子'), state)
-      assert.equal(brief(look(name, `#番号|件名|様子\n#${key}|いす|${state}`, 2)), 'other-words', `${state} (a list)`)
+    for (const now of [unknown, `未${word}`, `${word}ではありません`, `${word}（取り消し）`, `‹${word}›`]) {
+      const got = look(name, `NO|KEY\nSTATE|${now}`, 2)
+      assert.equal(brief(got), 'other-words', now)
+      assert.ok(got?.kind === 'unsure' && got.line?.includes(state), now)
+      assert.equal(brief(look(name, `#NO|件名|STATE\n#KEY|いす|${now}`, 2)), 'other-words', `${now} (a list)`)
     }
   }
 })
 
+test('one step\'s state is never the whole\'s: only what stands under the heading of the state counts', () => each([
+  ['a step pointed at', 'NO|KEY\nSTATE|<A>|申請日|2026/12/20\n課長|<B>|2026/12/24 10:12', 3, 'not-its-own'],
+  ['the whole pointed at, with the steps beside it', 'NO|KEY\nSTATE|<A>|申請日|2026/12/20\n課長|<B>|2026/12/24 10:12', 2, 'A'],
+  ['a step pointed at while the whole says something unknown', 'NO|KEY\nSTATE|<?>\n課長|<B>', 3, 'other-words'],
+  ['the whole says something unknown and another heading of it a declared one', 'NO|KEY\nSTATE|<?>\n今の様子|<B>', 3, 'other-words'],
+  ['no heading of the state at all', 'NO|KEY\n課長|<B>', 2, 'not-its-own'],
+  ['a badge without a heading', 'NO|KEY\n<B>', 2, 'not-its-own'],
+  ['a badge beside the number', 'KEY|<B>', 1, 'not-its-own', false],
+  ['a table of the steps under the same heading', 'NO|KEY\nSTATE|<A>\n#段|担当|STATE|日\n#課長|佐倉|<B>|12/24', 2, 'A'],
+  ['a step in that table', 'NO|KEY\nSTATE|<A>\n#段|担当|STATE|日\n#課長|佐倉|<B>|12/24', 4, 'not-its-own'],
+  ['the heading twice, saying two things', 'NO|KEY\nSTATE|<A>\nSTATE|<B>', 2, 'several'],
+  ['all the steps drawn beside the heading', 'NO|KEY\nSTATE|<A>|確認|<B>', 2, 'several'],
+  ['a badge on the number\'s line that says another', 'NO|KEY|件名|<B>\nSTATE|<A>', 2, 'several'],
+  ['taken back right beside it', 'NO|KEY\nSTATE|<A>|取り消し', 2, 'not-its-own'],
+  ['taken back where the heading stands again', 'NO|KEY\nSTATE|<A>\nSTATE|<A>|取り消し', 2, 'not-its-own'],
+  ['when it was, beside it', 'NO|KEY\nSTATE|<A>|2026/12/24', 2, 'A'],
+  ['the number before the heading', 'KEY|STATE|<A>', 1, 'A', false],
+  ['the whole unknown in a row over a step\'s', '#NO|KEY|件名|いす\n#申請日|2026/12/20|STATE|<?>\n#課長|2026/12/24|<B>|佐倉\n今の様子|<A>', 4, 'other-words'],
+  ['another heading\'s state: a word before it', 'NO|KEY\n前回|STATE|<A>', 2, 'not-its-own'],
+  ['a comment that writes it like the heading', 'NO|KEY\nSTATE|<A>\nSTATE：<B>', 3, 'several'],
+  ['a list: a step\'s column', '#NO|課長|STATE\n#KEY|<B>|<A>', 2, 'A'],
+  ['a list: a step\'s column, the whole unknown', '#NO|課長|STATE\n#KEY|<B>|<?>', 2, 'other-words'],
+  ['a list without the state\'s heading', '#NO|件名|課長\n#KEY|いす|<B>', 2, 'not-its-own'],
+  ['a list whose heading stands twice', '#NO|STATE|今の様子\n#KEY|<A>|<B>', 2, 'several'],
+]))
+
 test('another thing\'s state is never taken for this one\'s', () => {
+  each([
+    ['the number is not on the page', 'NO|X-1\nSTATE|<A>', 2, 'not-there'],
+    ['only a part of a longer one', 'NO|KEY7\nSTATE|<A>', 2, 'not-there'],
+    ['only a part of a longer one, before', 'NO|9KEY\nSTATE|<A>', 2, 'not-there'],
+    ['a branch of it', 'NO|KEY/2\nSTATE|<A>', 2, 'not-there'],
+    ['a branch of it with a dot', 'NO|KEY.1\nSTATE|<A>', 2, 'not-there'],
+    ['a longer one behind a letter nobody sees', 'NO|KEY\u200b7\nSTATE|<A>', 2, 'not-there'],
+    ['the sentence ends after it', 'NO|KEY\n件名|KEY. いす/机\nSTATE|<A>', 3, 'A'],
+    ['another row of the list', '#NO|件名|STATE\n#1-1|机|<A>\n#KEY|いす|<B>', 2, 'not-its-own'],
+    ['two rows with the number', '#NO|件名|STATE\n#KEY|いす|<A>\n#KEY|机|<B>', 2, 'several'],
+    ['a filter above the list', 'STATE|<A>\n#NO|件名|STATE\n#KEY|いす|<B>', 1, 'not-its-own'],
+    ['a table after the list', '#NO|件名|STATE\n#1-1|机|<A>\n#NO|件名|確認\n#KEY|いす|<B>', 4, 'not-its-own'],
+    ['a list whose number has another heading', '#NO|前の番号|STATE\n#1-1|KEY|<A>', 2, 'not-its-own', true],
+  ])
   for (const name of NAMES) {
-    const { key, said } = TYPES[name]
-    const [[a], ] = said
-    const b = said.at(-1)![0]
-    const cases: Array<[string, string, number, string, string?]> = [
-      ['the number is not on the page', `番号|X-1\n今の様子|${a}`, 2, 'not-there'],
-      ['the number is only a part of a longer one', `番号|${key}7\n今の様子|${a}`, 2, 'not-there'],
-      ['the number is only within another', `番号|9${key}\n今の様子|${a}`, 2, 'not-there'],
-      ['another row of the list', `#番号|件名|様子\n#1-1|机|${a}\n#${key}|いす|${b}`, 2, 'not-its-own', a],
-      ['another row of a list of two columns', `#番号|様子\n#1-1|${a}\n#${key}|${b}`, 2, 'not-its-own', a],
-      ['another number\'s line on a page that names this one', `関連 ${key}\n1-1|${a}`, 2, 'not-its-own'],
-      ['another thing named with letters beside its state', `関連 ${key}\nXB-1机|${a}`, 2, 'not-its-own'],
-      ['a state elsewhere, while the number\'s own row says something unknown', `#番号|件名|様子\n#${key}|いす|？\n今の様子|${a}`, 3, 'not-its-own'],
-      ['a state elsewhere, while the number\'s row of four cells says something unknown', `#いす|${key}|12/24|？\n今の様子|${a}`, 2, 'not-its-own'],
-      ['two choices side by side', `番号|${key}\n${b}|${a}`, 2, 'not-its-own'],
-      ['two rows with the number', `#${key}|いす|${a}\n#${key}|いす|${b}`, 1, 'several', a],
-      ['one row that says two things', `#${key}|${a}|${b}`, 1, 'other-words', a],
-      ['one step of a route, with who and when', `番号|${key}\n課長|佐倉|${a}|12/24`, 2, 'not-its-own'],
-      ['the page says two things', `番号|${key}\n今の様子|${a}\n課長|${b}`, 2, 'several'],
-    ]
-    for (const [what, drawn, at, why, words] of cases) assert.equal(brief(look(name, drawn, at, { words })), why, `${name}: ${what}`)
-    // The steps beside it, each with who did it, take nothing from the thing's own.
-    assert.equal(brief(look(name, `番号|${key}\n今の様子|${a}\n課長|佐倉|${b}|12/24`, 2)), said[0][1])
+    const word = TYPES[name].said[0][0]
+    const other = TYPES[name].key.replace(/\d(?=\D*$)/, d => String((Number(d) + 1) % 10))
+    for (const numbered of [true, false]) {
+      const read = (drawn: string, at: number) => brief(look(name, drawn, at, { numbered }))
+      assert.equal(read(`NO|${other}\nSTATE|${word}\n前回の申請|KEY`, 2), 'not-its-own', 'another\'s page that names this one')
+      assert.equal(read(`NO|${other}\nSTATE|${word}\n前回の申請|‹KEY›`, 2), 'not-its-own', 'the same with a link')
+      assert.equal(read(`NO|‹${other}›\nSTATE|${word}\n前回の申請|‹KEY›`, 2), 'not-its-own', 'both numbers with links')
+      assert.equal(read(`NO|KEY\nSTATE|${word}\n前回の申請|‹${other}›`, 2), TYPES[name].said[0][1], 'its own page with a link to another')
+      assert.equal(read(`#NO|前の番号|STATE\n#${other}|KEY|${word}`, 2), 'not-its-own', 'a list\'s row of another')
+    }
+    // Its own page, where another number like it is written out: only the number's heading can tell.
+    assert.equal(brief(look(name, `NO|KEY\nSTATE|${word}\n前回の申請|${other}`, 2, { numbered: true })), TYPES[name].said[0][1])
+    assert.equal(brief(look(name, `NO|KEY\nSTATE|${word}\n前回の申請|${other}`, 2, { numbered: false })), 'not-its-own')
+    assert.equal(brief(look(name, `題名 KEY\nSTATE|${word}`, 2, { numbered: true })), 'not-its-own', 'the declared heading is not there')
   }
 })
 
 test('a page cut short, a place not on the page and an answer off its form give nothing', () => {
   for (const name of NAMES) {
-    const drawn = `番号|${TYPES[name].key}\n今の様子|${TYPES[name].said[0][0]}`
+    const drawn = `NO|KEY\nSTATE|${TYPES[name].said[0][0]}`
     assert.equal(brief(look(name, drawn, 2, { truncated: true })), 'cut-short')
     assert.equal(brief(look(name, drawn, 2, { words: TYPES[name].said.at(-1)![0] })), 'not-pointed')
-    const page = pointPage({ lines: drawn.split('\n').map(l => ({ row: false, places: l.split('|') })), truncated: false })
-    const read = (answer: string) => brief(readSeen(answer, itemOf(name), page, TYPES[name].key))
+    const page = pointPage({ lines: drawnFor(name, drawn).split('\n').map(l => ({ row: false, places: l.split('|') })), truncated: false })
+    const read = (answer: string) => brief(readSeen(answer, seenOf(name, true).seenOnSite!, page, TYPES[name].key))
     assert.equal(read('{"answers":[{"item":1,"line":null}]}'), 'not-pointed')
     assert.equal(read('{"answers":[{"item":1,"line":2,"words":"x"},{"item":1,"line":1,"words":"x"}]}'), 'not-pointed')
     assert.equal(read(`{"state":"${TYPES[name].said[0][1]}"}`), null)
