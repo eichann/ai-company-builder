@@ -17,6 +17,7 @@ import { TopicSwitchAsk } from './TopicSwitchAsk'
 import { REVIEW_CONFIRM_MESSAGE } from '../../../../shared/review-request'
 import { MINUTES_NEEDS_CLAUDE_TEXT } from '../../../../shared/minutes-app'
 import { pendingReviewOf } from '../reviewRequest'
+import { openBrowserPcCardOf } from '../browserPcOpen'
 import { ReviewActionsContext, type ReviewActions } from '../review-context'
 import { ChatFollowContext } from '../chatFollow'
 import { ReplyPagesContext, type ReplyPages } from '../replyPages'
@@ -683,8 +684,10 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     },
     stillThere: filePath => replyPageStillThere(filePath).catch(() => false),
   } : null), [todayFolder, companyIdRef, companyRootRef, todayFolderRef, appSessionIdRef])
+  const openBrowserPcCard = openBrowserPcCardOf(messages)
   const reviewActions = useMemo<ReviewActions>(() => ({
     pendingId: pendingReviewId,
+    openBrowserPcCard,
     // The app's fixed words (「この内容で進めて」, a card's answer): the person pressed, but these are not their own words.
     confirm: () => { void sendTurn(REVIEW_CONFIRM_MESSAGE) },
     requestChanges: () => chatInputApiRef.current?.focus(),
@@ -692,7 +695,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     ...(status === 'submitted' || status === 'streaming' ? {
       live: { stop: () => { void stop() }, openSite: (host: string) => openBrowserSite(companyIdRef.current ?? '', host) },
     } : {}),
-  }), [pendingReviewId, sendTurn, chatInputApiRef, status, stop, companyIdRef])
+  }), [pendingReviewId, openBrowserPcCard, sendTurn, chatInputApiRef, status, stop, companyIdRef])
 
   // chat.insertText: the text goes into the composer. chat.newConsultation (e.g. a skill's 実行):
   // a new conversation, then its message is sent; waits for the history.

@@ -168,6 +168,8 @@ export interface BrowserDevice {
   refresh(companyId: string): void
   /** Synchronous: this PC is `enabled` for the signed-in member on this server, in some company. */
   enabledHere(): boolean
+  /** Synchronous: the same for one company (what the server last said; it decides again at every gated step). */
+  enabledFor(companyId: string): boolean
   /** Signed out: forget every remembered state. */
   clear(): void
 }
@@ -348,6 +350,10 @@ export function createBrowserDevice(deps: BrowserDeviceDeps): BrowserDevice {
       const prefix = `${server}\n${user}\n`
       for (const [k, state] of remembered) if (state === 'enabled' && k.startsWith(prefix)) return true
       return false
+    },
+    enabledFor(companyId) {
+      const k = scope(companyId)
+      return k !== null && remembered.get(k) === 'enabled'
     },
     clear() {
       generation++

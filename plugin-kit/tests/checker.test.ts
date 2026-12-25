@@ -8,8 +8,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { checkFolder, uiCalls, type Finding, type RuleId } from '../src/checker'
+import { askedAiFindings } from '../src/asked-ai'
 import { APP_UI_VERSION } from '../src/contract'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
+import { parseTypeFile } from '../../shared/core/record-types'
 
 const roots: string[] = []
 after(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }) })
@@ -332,6 +334,49 @@ test('procedure-tool and waiting-states: a version folder is checked for them to
   })
   assert.equal(errors(r.findings, 'procedure-tool').length, 1, JSON.stringify(r.findings))
   assert.equal(warnings(r.findings, 'prior-on-action').length, 1, JSON.stringify(r.findings))
+})
+
+test('asked-ai-judges: ai_on_request on a judgement, a hand-over or news to others is a warning; on the member\'s own step it is not', () => {
+  const type = (action: string) => `---
+label: 申請
+version: 1
+implements: [work]
+storage: server
+fields:
+  requested_by: { label: 頼んだ人, kind: person, source: server }
+  assignee: { label: 担当, kind: person, source: server }
+  next_actor: { label: 次の番, kind: person, source: server }
+  waiting_on: { label: 待っているもの, kind: text, source: server }
+  due: { label: 期限, kind: date, source: server }
+  amount: { label: 数, kind: number, source: server }
+states: [open, closed]
+initial: open
+final: [closed]
+actions:
+  finish: { label: 済ませる, from: [open], to: closed, who: [assignee, requested_by], ${action} }
+---
+`
+  const said = (action: string) => {
+    const t = parseTypeFile('ask', type(action))
+    if (!t.ok) throw new Error(t.errors.join('\n'))
+    return askedAiFindings({ ask: t.definition })
+  }
+  const asks = 'ai_on_request: [assignee]'
+  // The member's own step: their own turn next, themself told, a plain number.
+  assert.deepEqual(said(`${asks}, hand_to: assignee, notify: assignee, args: { amount: number }`), [])
+  for (const [more, word] of [['decision: true', 'decision'], ['approval: prior', 'prior'], ['hand_to: requested_by', '「頼んだ人」'], ['notify: requested_by', '「頼んだ人」']]) {
+    const found = said(`${asks}, ${more}`)
+    assert.deepEqual(found.map(f => [f.rule, f.severity, f.where]), [['asked-ai-judges', 'warning', 'types/ask.md: finish']], more)
+    assert.ok(found[0].message.includes(word), found[0].message)
+    // Without `ai_on_request` the AI never runs it: nothing to say.
+    assert.deepEqual(said(more), [], more)
+  }
+  // Two who may ask: the other one is someone else.
+  assert.equal(said('ai_on_request: [assignee, requested_by], hand_to: assignee').length, 1)
+  assert.equal(said('ai_on_request: [assignee, requested_by], notify: assignee').length, 1)
+  // And the check itself says it.
+  const r = variant({ 'types/deal.md': [[/^(  [a-z_]+: +\{ label: [^\n]*?)who: \[assignee\],/m, '$1who: [assignee], ai_on_request: [assignee], decision: true,']] })
+  assert.equal(warnings(r.findings, 'asked-ai-judges').length, 1, JSON.stringify(r.findings))
 })
 
 test('sheet-words: a choice copied into a company spreadsheet that two options show as the same word', () => {

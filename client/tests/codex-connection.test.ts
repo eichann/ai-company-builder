@@ -317,6 +317,28 @@ test('web research: the app tool is served, Codex web search is off, and its cal
   plain.rpc.complete(); await response
 })
 
+test('the browser tool that says which AI can: served as acb_browser, its call reported under the app name', async () => {
+  const { rpc, connection } = setup()
+  const parts: Array<{ type?: string; toolName?: string }> = []
+  const model = connection.createChatModel({ workingDirectory: '/company', browserStandIn: { description: 'd', execute: async () => 'r' } }) as Model
+  const { stream } = await model.doStream({ prompt })
+  const reader = stream.getReader()
+  const pump = (async () => { for (;;) { const next = await reader.read(); if (next.done) break; parts.push(next.value) } })()
+  for (let i = 0; i < 50 && !rpc.calls.some(c => c.method === 'turn/start'); i++) await tick()
+  const config = rpc.calls.find(c => c.method === 'thread/start')!.params.config as { mcp_servers?: Record<string, { url: string; http_headers: Record<string, string> }> }
+  const served = config.mcp_servers!.acb_browser
+  assert.match(served.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/)
+  const called = await fetch(served.url, {
+    method: 'POST', headers: { ...served.http_headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'browser_browse', arguments: { site: 'shop.example.test', task: '読む' } } }),
+  }).then(r => r.json()) as { result: { content: Array<{ text: string }> } }
+  assert.equal(called.result.content[0].text, 'r')
+  rpc.onMessage({ method: 'item/started', params: { threadId: 'thread-a', item: { id: 'b', type: 'mcpToolCall', server: 'acb_browser', tool: 'browser_browse', arguments: {} } } })
+  rpc.complete()
+  await pump
+  assert.ok(parts.some(p => p.type === 'tool-call' && p.toolName === 'mcp__acb_browser__browser_browse'))
+})
+
 // 「とまりが覚え直すまでの長さ」 (とまり design §4-4, T3; chat-and-agents.md "How long とまり remembers"). Measured on Codex
 // 0.167.0: the thread config's limit takes effect on thread/start and thread/resume alike.
 test('とまり\'s thread gets the compaction limit on resume, counted over the whole context; an ordinary one gets none', async () => {
