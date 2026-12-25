@@ -79,6 +79,11 @@ export function pluginOperationDisplay(system: string, opLabel: string, kind: 'r
   return { label: done, running: `${system}で${progressive(opLabel)}`, many: `${done}（{n} 件）` }
 }
 
+/** A business plugin's 業務の関数 (`sample-flow__calc-discount_approval`): whose, and its label. */
+export function pluginComputeDisplay(system: string, label: string): ToolDisplay {
+  return { label: `${system}の「${label}」を計算しました`, running: `${system}の「${label}」を計算しています`, many: `${system}の「${label}」を {n} 件計算しました` }
+}
+
 /** 「宛先 2 人」: the count only, never an address or the subject. */
 function mailDetail(input: Record<string, unknown>): string | undefined {
   const n = countOf(input.toRefs)

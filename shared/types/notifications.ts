@@ -143,6 +143,11 @@ export const NOTIFICATION_KINDS = [
   // record; built when read, shown only while the run still waits for them. The one recordless kind also told outside ACB.
   // An app built before it drops a recordless kind it does not know.
   'browser_login_waiting',
+  // A record stayed in a state longer than its type's `waits` allow (shared/core/type-waits.ts): written by the server
+  // clock in working hours, to the person fields the wait names who can read the record now, once per entry into the
+  // state × wait × person (key `state_waiting:<record>:<entry version>:<wait>`). Settled once the record left that state.
+  // An app released before it keeps it (it has a record) and shows the server's text.
+  'state_waiting',
   'others',
 ] as const
 export type NotificationKind = typeof NOTIFICATION_KINDS[number]
@@ -200,6 +205,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   ok_waiver: 'OK を省いて決まったもの（1日1回）と、OK を省くのをやめたとき',
   browser_pc_ready: '登録した PC を、管理者がブラウザ操作に使えるようにした',
   browser_login_waiting: 'ブラウザの仕事が、サイトのログインで止まっている',
+  state_waiting: '業務の記録が、決めた時間がたっても次へ進んでいない',
   others: 'そのほかの動き（担当になった・差し戻された・中止されたなど）',
 }
 
@@ -253,6 +259,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
   ok_waiver: true,
   browser_pc_ready: true,
   browser_login_waiting: true,
+  state_waiting: true,
   others: false,
 }
 

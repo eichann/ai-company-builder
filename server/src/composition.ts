@@ -1045,6 +1045,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // Outbound mail (milestone 4 G8, outbound-mail.md; composition/outbound-mail.ts).
   const { outboundMail } = wireOutboundMail({
     corrections: approvals.corrections,
+    openBefore: (member, messageId) => preparedPress.openBefore(member, messageId),
     shared, companies: repos.companies, memberships: repos.memberships, memberOf: access.memberOf,
     sourceSlots, serviceRecords, fixedPayloads, minutes, pluginImport, taskSettings,
     roleProviders: coreConnectors.roleProviders,
@@ -1244,6 +1245,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       memberNow: (companyId, userId) => access.memberOf(companyId, userId),
       // Lane C's step gate (built below; called only after construction): the C4 gate of a plugin step's run.
       runRoleRefusal: (member, runId, role, conversationId) => pluginsLane.pluginRunGate.connectorRoleRefusal(member, runId, role, conversationId),
+      computeRefusal: (member, actor, pluginId, name) => pluginsLane.pluginRunGate.computeRefusal(member, actor, pluginId, name),
+      nobodyThere: (member, actor) => pluginsLane.pluginRunGate.nobodyThere(member, actor),
       // メールを読む for the member's AI (services/operations/mail-tools.ts): a record's counterparts as outbound mail reads them.
       mail: {
         reader: coreConnectors.roleProviders.mailReader,
@@ -1296,6 +1299,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // lane C ▼
   const pluginsLane = wirePluginsLane({
     conn, companyData: shared.companyData, clock: shared.clock, pluginShelf, agentPolicy, recordEngine, approvals, pluginOperations, runSubjects, actsFor,
+    usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
     hasCompanyFolder: companyFolders.has,
@@ -1305,6 +1309,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     membersOf: companyId => repos.memberships.listByCompany(companyId).flatMap(m => access.memberOf(companyId, m.user_id) ?? []),
   })
   // lanes ▲
+  plugins.useComputeGate((member, actor, pluginId) => pluginsLane.pluginRunGate.mayCompute(member, actor, pluginId))
   // 「見込みの金額はまとめて承認」: the company's setting per money field (plugins area) read by the batch cards (approvals area).
   // A business plugin's step started by `when:` (schema 7): its one job, its responsible person chosen by an owner / admin.
   const stepJobs = pluginsLane.pluginSteps.stepJobs

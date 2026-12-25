@@ -17,7 +17,8 @@ import {
 import { STEP_FILE_RE } from '../../../shared/core/plugin-flow-declaration'
 import { PLUGIN_VERSION_RE } from '../../../shared/core/plugin-declaration'
 import { SERVICE_OWNED_TYPES } from '../../../shared/core/core-types'
-import { stepRunMayWrite } from '../../../shared/core/plugin-step-runs'
+import { stepMayCompute, stepRunMayWrite } from '../../../shared/core/plugin-step-runs'
+import { computeToolName } from '../../../shared/core/plugin-compute-tools'
 import { OUTSIDE_TITLE_NOTE, outsideTitle } from '../../../shared/core/outside-text'
 import { jobOperationKindText } from '../../../shared/core/job-words'
 import type { AiTurnCandidate } from './types'
@@ -316,10 +317,10 @@ const JOB_STEP_RECORD_TOOLS: ReadonlyArray<{ name: string; route: string }> = [
 /**
  * A timed plugin step's ceiling (schema 7): the routes the server lets its run reach (`jobStepRouteAllowed`, at every call),
  * and of the writes only what the step declares (`stepRunMayWrite`, the server's gate): creates of its `creates`, its
- * `actions` (`<type>__<action>`), a decision when it creates one. No plugin operation, no file or web tool (no place to
+ * `actions` (`<type>__<action>`), a decision when it creates one; and the 業務の関数 it names. No plugin operation, no file or web tool (no place to
  * write, nothing outside), and `job_report` to end it.
  */
-export function jobStepToolAccess(step: Pick<JobStepRun, 'tools' | 'actions' | 'creates'>, source?: QueuedJobTurn['source']): JobToolAccess {
+export function jobStepToolAccess(step: Pick<JobStepRun, 'tools' | 'actions' | 'creates'> & Partial<Pick<JobStepRun, 'plugin' | 'computes'>>, source?: QueuedJobTurn['source']): JobToolAccess {
   const routed = new Set(JOB_STEP_RECORD_TOOLS.filter(t => jobStepRouteAllowed(step, t.route)).map(t => t.name))
   // A step started by a meeting's minutes: that one meeting's minutes too (the server lets only that meeting through, §15-5).
   if (source?.meetingId) routed.add('minutes_read')
@@ -331,6 +332,13 @@ export function jobStepToolAccess(step: Pick<JobStepRun, 'tools' | 'actions' | '
     for (const a of step.actions) {
       const [type, action] = a.split('.')
       if (type && action) routed.add(`${type}__${action}`)
+    }
+  }
+  // Its plugin's 業務の関数 it names (and the person accepted).
+  if (step.plugin !== undefined && jobStepRouteAllowed(step, 'POST /plugins/:pluginId/ops/:op')) {
+    for (const c of step.computes ?? []) {
+      const tool = stepMayCompute(step, c) ? computeToolName(step.plugin, c) : null
+      if (tool !== null) routed.add(tool)
     }
   }
   routed.add(JOB_REPORT_TOOL)

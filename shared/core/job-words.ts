@@ -184,10 +184,11 @@ const STEP_TOOL_WORDS: Record<string, string> = {
  * (its grant is empty: what it may do is the step's, `run`): its tools, how many kinds of records it may make and of steps it
  * may take (kinds by count: their names are the plugin's), what leaves, and its limit — one run a day, never sent back.
  */
-export function jobStepLines(run: Pick<JobStepRun, 'tools' | 'creates' | 'actions'>, limits: JobGrant['limits']): string[] {
+export function jobStepLines(run: Pick<JobStepRun, 'tools' | 'creates' | 'actions' | 'computes'>, limits: JobGrant['limits']): string[] {
   const lines = run.tools.filter(t => STEP_TOOL_WORDS[t]).map(t => `道具：${STEP_TOOL_WORDS[t]}`)
   lines.push(run.creates.length > 0 ? `作れる記録：${run.creates.length}種類（手順が決めたものだけ）` : '作れる記録：なし')
   if (run.actions.length > 0) lines.push(`進められる操作：${run.actions.length}種類（手順が決めたものだけ）`)
+  if (run.computes?.length) lines.push(`使える計算：${run.computes.length}種類（手順が決めたものだけ）`)
   lines.push(run.tools.includes('outbound_draft') ? '外に送るもの：下書きまで（送るのは人）' : '外に送るもの：なし')
   lines.push(`上限：1つの仕事は ${jobMinutesText(limits.minutes)}まで（途中で止まった仕事はやり直せません。次の時刻の仕事で動きます）`)
   return lines

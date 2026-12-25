@@ -828,7 +828,7 @@ test('the values the app read: the AI hears a number and a date, of an identifie
   assert.ok(!JSON.stringify(w.finished).includes('1042'))
 })
 
-test('no value is read without headings, a consultation, or for a heading the operator could not read; a reader that fails costs only the values', async () => {
+test('no value is read without headings, a consultation, or for a heading the operator could not read; a reader that fails costs only the values, and is said', async () => {
   for (const [over, input] of [
     [{ answers: [done('x')] }, { items: [] }],
     [{ answers: [done('x')] }, { items: HEADINGS, conversationId: null }],
@@ -840,7 +840,7 @@ test('no value is read without headings, a consultation, or for a heading the op
   }
   const failed = world({ words: ROWS, carried: createCarriedValues(), answers: [done('x'), '読めません'] })
   const r = await failed.run({ items: ['合計'] })
-  assert.equal(r.kind === 'card' && r.words, W.done)
+  assert.equal(r.kind === 'card' && r.words, `${W.done}\n${CARRIED_WORDS.missing(['合計'])}`)
   // The server's no before the reader: the page is not shown to it.
   const no = world({ words: ROWS, carried: createCarriedValues(), answers: [done('x')], continue: n => (n < 2 ? { kind: 'ok', value: {} } : { kind: 'refused', code: 'BROWSER_NOT_ALLOWED' }) })
   assert.equal((await no.run({ items: ['合計'] })).kind, 'card')
@@ -851,7 +851,7 @@ test('stopped while the values are read: the card of what was read stays, with n
   const stop = new AbortController()
   const { run, prompts, w } = world({ words: ROWS, carried: createCarriedValues({ first: 1 }), answers: [done('読みました'), pointed], continue: n => { if (n === 2) stop.abort(); return { kind: 'ok', value: {} } } })
   const r = await run({ items: HEADINGS, signal: stop.signal })
-  assert.equal(r.kind === 'card' && r.words, W.done)
+  assert.equal(r.kind === 'card' && r.words, `${W.done}\n${CARRIED_WORDS.missing(HEADINGS)}`)
   assert.deepEqual(prompts, ['browse'])
   assert.ok(w.calls.includes(`finish ${RUN}`))
 })

@@ -23,7 +23,7 @@
  * - One press of a run at a time: `claimPress`, one conditional UPDATE of the run's `press_state`. Its lease only frees
  *   a claim a crash left behind; what was sent before the crash is read back from each slot's own record.
  */
-import { pressOutcome, PRESSED_REASON, slotGate, type SlotState } from '../../shared/core/prepared-press'
+import { pressOutcome, PRESSED_REASON, restsOnOf, slotGate, type SlotState } from '../../shared/core/prepared-press'
 import { canonicalJson } from '../../shared/core/fixed-content'
 import { mayWithdraw } from '../../shared/core/approval-machine'
 import { changedLines, CORRECTION_NOTHING_LINE, correctionLeftLines, OTHERS_REQUEST_LINE, SET_CORRECTED, type PressLine } from '../../shared/core/run-correction'
@@ -684,6 +684,31 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     },
 
     /**
+     * The record whose set has something to be looked at before this message (null: nothing): while that set — the one the
+     * record's card shows — can be pressed and something the message rests on there is still open, pressable now or waiting
+     * for someone's OK (`restsOnOf`, the press's own order). One decided the other way, or not known to have gone, holds
+     * nothing here: the set never sends what rests on it, so the message's own card is the person's way on. The set's own
+     * press comes through here too, with what is before the message recorded as gone.
+     */
+    async openBefore(member: Member, messageId: string): Promise<{ recordId: string } | null> {
+      const r = deps.companyData.forCompany(member.companyId).aiRuns
+      const about = r.runsThatMade('outbound', messageId).map(id => r.byId(id))
+        .flatMap(run => (run?.userId === member.userId && run.subject.kind === 'record' ? [run.subject.id] : []))
+      for (const recordId of new Set(about)) {
+        const newest = await service.ofRecord(member, recordId)
+        if (!newest.ok || newest.value.runId === null) continue
+        const set = await readSet(member, newest.value.runId, true)
+        if (!set.ok || set.value.readiness !== 'ready') continue
+        const { filled } = set.value
+        const at = filled.findIndex(f => f.draft?.id === messageId)
+        if (at < 0) continue
+        const views = slotViews(member, filled)
+        if (restsOnOf(filled.map(f => f.slot), at).some(j => views[j].state === 'ready' || views[j].state === 'waiting')) return { recordId }
+      }
+      return null
+    },
+
+    /**
      * The requests of 決めること that will be part of a set in a moment (one job, one row): pressed now, each would be decided
      * apart from the rest of its set. Only what the member's own run made itself (a request it was only given back — asked by
      * the person, or by another run — is not its own) for a slot its step declares, and only while that run is really at
@@ -785,8 +810,10 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       // A mail still marked 「要確認」 would be refused at its own send, maybe after a write went: the whole set is refused
       // before anything starts (the content is the one hashed above, so the marks read here are the ones that would go).
       // So is a first Slack message the press does not name the colleague of: a card that does not show them.
-      for (const f of first.value.filled) {
-        if (!f.draft || readBack(member, f) !== null) continue
+      // Only a message this press would send: one that waits its turn asks for nothing yet (its own send asks it then).
+      const views = slotViews(member, first.value.filled)
+      for (const [i, f] of first.value.filled.entries()) {
+        if (!f.draft || views[i].state !== 'ready') continue
         const left = unfilledLeftText(f.draft.subject, f.draft.body ?? '')
         if (left !== null) return refuse('conflict', left, { code: 'UNFILLED_LEFT' })
         const whom = whomShown(f.draft)

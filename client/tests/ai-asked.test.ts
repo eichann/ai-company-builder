@@ -239,11 +239,15 @@ test('a business plugin step\'s run opens its record tools only with the run mai
 })
 
 test('what the setting opens is said the same in its three places: the off sentence, the AI\'s instructions and 設定\'s description (review of #894)', () => {
-  for (const words of ['確かめる人', '終わったら', '期限', '責任者', 'アーカイブ', '引き受ける', '済んだ', '完了にする']) {
+  for (const words of ['確かめる人', '終わったら', '期限', '責任者', 'アーカイブ', '引き受ける', '済んだ', '完了にする', '業務の画面']) {
     for (const [where, text] of [['off', AI_ASKED_REFUSALS.off.error], ['instructions', AI_ASKED_INSTRUCTIONS], ['設定', AI_COMPLETES_SWITCH_TEXT]] as const) {
       assert.ok(text.includes(words), `${where}: ${words}`)
     }
   }
+  // The server cannot tell what the member asked for in words, so 設定 never promises that the AI does nothing else; and
+  // the agents that change no record are named.
+  assert.ok(!/ことはありません|必ず/.test(AI_COMPLETES_SWITCH_TEXT))
+  assert.ok(AI_COMPLETES_SWITCH_TEXT.includes('取り消せます') && AI_COMPLETES_SWITCH_TEXT.includes('Codex'))
   // Every core action that needs the setting is named by the list (its label's words).
   const named = (label: string) => AI_ASKED_SETTING_WORDS.some(w => label.includes(w) || w.includes(label.replace(/(を決める|を替える|を変える|にする|する)$/, '')))
   for (const def of coreTypeDefinitions()) {

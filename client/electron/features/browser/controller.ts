@@ -21,7 +21,7 @@
 //   company set nothing for falls back to the reviewed bundled declaration (`assetHostsOf` / `loginHelpersOf`,
 //   until step ⑦), logged. Never the company's free-text list on the site, which only a development build that
 //   asks for it adds (`developerAssetHosts`; "Asset hosts").
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { browserLoginStorage, type BrowserSiteSetting } from '../../../../shared/core/browser-operation'
 import type { AiTurnFacts, KeptLogins } from './kept-logins'
 import type { AgentPolicy } from '../../../../shared/types/agent-sandbox'
@@ -52,6 +52,11 @@ export interface BrowserWindowSpec {
    * per 10 s with up to `BROWSER_BLOCKED_LIMITS.perReport` hosts; absent = not collected.
    */
   onBlocked?: (found: BrowserBlockedLoad[]) => void
+  /**
+   * Set: a held window (browser-send-hold.ts), for showing work without sending it. Its session is its own; the login is
+   * copied from this one, the member's ordinary window's.
+   */
+  loginFrom?: string
 }
 
 export interface BrowserWindowHandle {
@@ -141,10 +146,17 @@ export function createBrowserController(deps: BrowserControllerDeps) {
   const log = deps.log ?? safeLog
   /** `${user}\0${company}` → the sites from the last valid answer; absent = unknown = off. */
   const known = new Map<string, BrowserSiteSetting[]>()
+  /** The hosts the last valid answer says are 使わない for this member (read only through `known`: with no answer there is no site). */
+  const notForMember = new Map<string, Set<string>>()
   const windows = new Map<string, OpenWindow>()
   /** Partitions used this run (their login lives until the app quits or they are cleared). */
   const partitions = new Map<string, { userId: string; companyId: string; host: string }>()
   const keyOf = (userId: string, companyId: string) => `${userId}\0${companyId}`
+  /** The held windows open now (`openHeld`): never among `windows`, so no run, look or preview can find one. */
+  const heldWindows = new Set<{ userId: string; companyId: string; site: BrowserSiteSetting; handle: BrowserWindowHandle | null }>()
+  const closeHeld = (where: (w: { userId: string; companyId: string; site: BrowserSiteSetting }) => boolean) => {
+    for (const w of [...heldWindows]) if (where(w)) { heldWindows.delete(w); try { w.handle?.close() } catch { /* already gone */ } }
+  }
   /** Where each domain's parts came from at the last answer, so the fallback is logged once per change. */
   const sourceSaid = new Map<string, 'company' | 'bundled' | 'none'>()
   /** `${user}\0${company}\0${host}\0${found host}`: told the server this app run (each once; the server keeps the count). */
@@ -269,6 +281,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       known.set(keyOf(user, companyId), sites)
       // Where each site's login may live (agent-browser.md "Keeping a login on disk"): the company's half of the rule.
       const levels = policy.browserLevels ?? []
+      notForMember.set(keyOf(user, companyId), new Set(levels.filter(l => l.level === 'none').map(l => l.host)))
       const disk = new Set(listed
         .filter(s => browserLoginStorage(policy.sandbox.mode, levels.find(l => l.host === s.host)?.level) === 'disk')
         .map(s => s.host))
@@ -281,6 +294,8 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       // login goes — found on the disk, so one an earlier run left goes too; its window closes.
       void removeKept({ userId: user, companyId, exceptHosts: [...disk] }, win => win.userId === user && win.companyId === companyId && !disk.has(win.host))
       const site = (host: string) => sites.find(s => s.host === host)
+      // A held window keeps no rule older than the company's: it closes when its site's setting changed.
+      closeHeld(w => w.userId === user && w.companyId === companyId && JSON.stringify(site(w.site.host)) !== JSON.stringify(w.site))
       for (const win of [...windows.values()]) {
         if (win.userId !== user || win.companyId !== companyId) continue
         const now = site(win.host)
@@ -309,12 +324,20 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       // that takes keeping away still tells a run why (`loginRemoved`).
       if (detail?.refused) keptHosts.delete(keyOf(user, companyId))
       if (detail?.refused) {
+        closeHeld(w => w.userId === user && w.companyId === companyId)
         for (const win of [...windows.values()]) {
           if (win.userId === user && win.companyId === companyId) closeWindow(win)
         }
         void removeKept({ userId: user, companyId }, win => win.userId === user && win.companyId === companyId)
       }
       if (had) deps.onChanged?.(companyId)
+    },
+
+    /** The sites this member may use: 使わない ones left out; a server that says no level leaves none out. */
+    usableHosts(companyId: string): string[] {
+      const user = deps.userId()
+      const not = user ? notForMember.get(keyOf(user, companyId)) : undefined
+      return (sitesOf(companyId) ?? []).map(s => s.host).filter(host => !not?.has(host))
     },
 
     sites(companyId: string): BrowserSitesResult {
@@ -360,6 +383,27 @@ export function createBrowserController(deps: BrowserControllerDeps) {
     },
 
     /**
+     * A window for showing work without sending it: a session of its own in memory, gone with the window (what the site kept
+     * there to send later goes too, and the member's ordinary window is left alone), with the login copied in.
+     */
+    openHeld(companyId: string, host: string, onClosed: () => void): { ok: true; surface: BrowserRecordSurface } | { ok: false; message: string } {
+      const user = deps.userId()
+      const site = sitesOf(companyId)?.find(s => s.host === host)
+      if (!user || !site) return { ok: false, message: BROWSER_WORDS.notAllowed }
+      const partition = `${browserPartition(user, companyId, host)}-show-${randomUUID()}`
+      const entry: Parameters<typeof heldWindows.add>[0] = { userId: user, companyId, site, handle: null }
+      heldWindows.add(entry)
+      entry.handle = deps.shell.open({
+        partition, site, openedBy: 'person',
+        loginFrom: keepsNow(user, companyId, host) ? deps.kept!.partition(user, companyId, host) ?? browserPartition(user, companyId, host) : browserPartition(user, companyId, host),
+        onClosed: () => { heldWindows.delete(entry); void clear(partition); onClosed() },
+      })
+      if (entry.handle.record) return { ok: true, surface: entry.handle.record }
+      entry.handle.close()
+      return { ok: false, message: BROWSER_WORDS.notAllowed }
+    },
+
+    /**
      * A run needs the site's window (agent-browser.md "The window a run needs"; asked before the run looks for it): the
      * open one; else — only while this app run holds the member's login for a site their current valid policy lists (its
      * memory session used this run and not cleared, or a kept login on this PC) — one opened now through `open`'s own path,
@@ -391,6 +435,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       const user = deps.userId()
       if (!user || !sitesOf(companyId)?.some(s => s.host === host)) return { ok: false, message: BROWSER_WORDS.notAllowed }
       loginRemoved.delete(siteKey(user, companyId, host))
+      closeHeld(w => w.userId === user && w.companyId === companyId && w.site.host === host)
       for (const win of [...windows.values()]) {
         if (win.userId === user && win.companyId === companyId && win.host === host) closeWindow(win)
       }
@@ -443,6 +488,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
 
     /** Sign-out: every window closes and every login is cleared, every kept one on this PC included. */
     signedOut() {
+      closeHeld(() => true)
       for (const win of [...windows.values()]) closeWindow(win)
       known.clear()
       keptHosts.clear()
@@ -455,6 +501,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
      * ones on this PC too, found on the disk (an earlier run's included).
      */
     signedIn(userId: string) {
+      closeHeld(w => w.userId !== userId)
       for (const win of [...windows.values()]) if (win.userId !== userId) closeWindow(win)
       for (const [partition, owner] of [...partitions]) if (owner.userId !== userId) void clear(partition)
       void removeKept({ otherThan: userId }, win => win.userId !== userId)

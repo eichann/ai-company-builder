@@ -21,7 +21,7 @@ export const THING_NAMES: Readonly<Record<Exclude<ThingKind, 'bundle' | 'other'>
   meeting: '会議の記録',
   decision: '決めたこと',
   incoming: '来た連絡',
-  outbound: '送るメールの下書き',
+  outbound: '送る文の下書き',
   sent: '送ったもの',
   approval: '承認のお願い',
   reply_request: '返事のお願い',
@@ -58,8 +58,8 @@ export interface ThingRecord {
   typeLabel?: string | null
   implements?: readonly string[]
   state?: string | null
-  /** An outbound message's channel (`slack` → 「送る Slack の下書き」). */
-  channel?: string | null
+  /** An outbound message's way of sending, in its type's own words (`channelLabelOf`); not known: the name says none. */
+  channelLabel?: string | null
   /** A task that is a meeting's 「議事録を確認する」. */
   minutesCheck?: boolean
 }
@@ -85,13 +85,27 @@ export function thingKindOf(r: ThingRecord): ThingKind {
 /** The plain name of a record's kind: the core's own words, a company's or plugin's type by its label. */
 export function thingName(r: ThingRecord): string {
   const kind = thingKindOf(r)
-  if (kind === 'outbound' && r.channel === 'slack') return '送る Slack の下書き'
+  if (kind === 'outbound') return outboundDraftName(label(r.channelLabel))
   if (kind === 'counterpart' || kind === 'bundle' || kind === 'other') return label(r.typeLabel) ?? (kind === 'counterpart' ? THING_NAMES.counterpart : '記録')
   if (kind === 'decision' && r.state === 'unconfirmed') return DECISION_PROPOSAL_NAME
   return THING_NAMES[kind]
 }
 
 const label = (s: string | null | undefined): string | null => (s && s.trim() ? s.trim() : null)
+
+/** 「送る〇〇の下書き」 by the way it is sent; a name in Latin letters stands between spaces. */
+const outboundDraftName = (way: string | null): string =>
+  way === null ? THING_NAMES.outbound : `送る${/^[\x21-\x7e]/.test(way) ? ' ' : ''}${way}${/[\x21-\x7e]$/.test(way) ? ' ' : ''}の下書き`
+
+/** The way a record is sent, as its type's definition names it (its `channel` field's option label): never a name written here. */
+export function channelLabelOf(
+  fields: Readonly<Record<string, unknown>> | undefined,
+  def: { fields?: Readonly<Record<string, { optionLabels?: Readonly<Record<string, string>> }>> } | undefined,
+): string | null {
+  const channel = fields?.channel
+  const labels = def?.fields?.channel?.optionLabels
+  return typeof channel === 'string' && labels && Object.prototype.hasOwnProperty.call(labels, channel) ? label(labels[channel]) : null
+}
 
 /** Which picture a bundle type gets: its own label decides (the core never names a plugin's type). */
 export function bundleLook(typeLabel: string | null | undefined): 'deal' | 'program' | 'project' {

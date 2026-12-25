@@ -102,7 +102,7 @@ export function narrowedConnection(connection: AgentConnection, agent: AgentId, 
       if (refused) throw new Error(refused)
       const { tools } = turn
       // A narrowed conversation (とまり) never lists department Skills: it does not run them (plugins.md "Department Skills in a consultation").
-      const { webResearch, browserRequest, browserInspect, secondOpinion, skillFolders: _skillFolders, ...rest } = request
+      const { webResearch, browserRequest, browserInspect, browserStandIn, secondOpinion, skillFolders: _skillFolders, ...rest } = request
       void _skillFolders
       const narrowed = {
         ...rest,
@@ -110,6 +110,7 @@ export function narrowedConnection(connection: AgentConnection, agent: AgentId, 
         ...(tools.webResearch && webResearch ? { webResearch } : {}),
         ...(tools.browser && browserRequest ? { browserRequest } : {}),
         ...(tools.browser && browserInspect ? { browserInspect } : {}),
+        ...(tools.browser && browserStandIn ? { browserStandIn } : {}),
         ...(tools.ownTools !== 'all' ? { ownTools: tools.ownTools } : {}),
       }
       if (!turn.prepare) return connection.createChatModel(narrowed)

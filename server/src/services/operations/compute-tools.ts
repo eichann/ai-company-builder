@@ -6,10 +6,11 @@
  */
 import { COMPUTE_TOO_MANY_TEXT, computeInputOf, computeInputProblem, rowsWithinLimits, runTable, type ComputeInput, type ComputeRows, type PluginCompute } from '../../../shared/core/plugin-compute-declaration'
 import { runCompute } from '../../../shared/core/plugin-compute-run'
+import { emptyComputeInputs } from '../../../shared/core/plugin-compute-tools'
 import { canonicalJson } from '../../../shared/core/fixed-content'
 import type { ComputeConfirmation, ComputeConfirmations, ComputeSandbox } from '../../ports/compute'
 import type { HeldInWrite } from '../../ports/transactions'
-import type { ComputeLine } from '../../lib/compute-line'
+import type { ComputeAsker, ComputeLine } from '../../lib/compute-line'
 import type { HandedRecord } from './handed'
 import { ok, refuse, refused, type ComputeTools, type Outcome } from './operation'
 
@@ -30,6 +31,10 @@ export interface ComputeDeps {
 /** What the call's grant gives a 業務の関数. All but `stillNow` answer with no await. */
 export interface ComputeScope<Member extends Person> {
   member: Member
+  /** Whose line it waits in (compute-line.ts). */
+  asker: ComputeAsker
+  /** Nobody is there to be asked for a value or to doubt the answer: one left empty is refused, never computed. */
+  unattended: boolean
   /** The package the call came with. */
   plugin: { id: string; version: string; compute: Record<string, PluginCompute>; functions: Record<string, string> }
   /** Every record of a type `as` reads now, as handed to this entrance; `complete` false when not all could be read. */
@@ -83,8 +88,10 @@ export function createComputeTools<Member extends Person>(deps: ComputeDeps, sco
     if (problem !== null) return refuse('bad-request', problem, { code: 'COMPUTE_INPUT' })
     const values = input as Record<string, unknown> | undefined
     const given = computeInputOf(c, values)
+    const empty = scope.unattended ? emptyComputeInputs(Object.entries(c.input).map(([n, i]) => ({ name: n, label: i.label })), given) : []
+    if (empty.length > 0) return refuse('bad-request', `値が足りないので、計算しませんでした（空の値：${empty.join('・')}）`, { code: 'COMPUTE_INPUT_EMPTY' })
     if (c.rule.kind === 'table') return ok({ name: name as string, c, input: given, answer: runTable(c.rule, given), rows: null })
-    const turn = await deps.line.enter(member.companyId)
+    const turn = await deps.line.enter(member.companyId, scope.asker)
     if (!turn) return refuse('conflict', BUSY_TEXT, { code: 'COMPUTE_BUSY' })
     try {
       // After the wait: the membership as it is now, before anything is read.

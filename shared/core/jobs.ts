@@ -251,6 +251,8 @@ export interface JobStepRun {
   tools: string[]
   actions: string[]
   creates: string[]
+  /** The 業務の関数 the run may ask. Written only when there is one: every other definition stays byte for byte what it was (absent = none). */
+  computes?: string[]
 }
 export type JobStepProcedure = { source: 'plugin'; fingerprint: string } | { source: 'company_skill'; skill: string; fingerprint: string }
 
@@ -575,7 +577,8 @@ const STEP_RUN_LIST_MAX = 50
 
 /** Schema 7's run (`JobStepRun`): every key, every word from its own list. */
 function parseStepRun(v: Obj, problems: string[]): JobStepRun | null {
-  if (!keysExactly(v, ['kind', 'plugin', 'step', 'procedure', 'tools', 'actions', 'creates'], 'run', problems)) return null
+  const asks = Object.prototype.hasOwnProperty.call(v, 'computes')
+  if (!keysExactly(v, ['kind', 'plugin', 'step', 'procedure', 'tools', 'actions', 'creates', ...(asks ? ['computes'] : [])], 'run', problems)) return null
   const start = problems.length
   if (typeof v.plugin !== 'string' || !PLUGIN_ID_RE.test(v.plugin) || v.plugin.length > 40) problems.push('run.plugin.BAD')
   if (typeof v.step !== 'string' || !ONTOLOGY_NAME_RE.test(v.step)) problems.push('run.step.BAD')
@@ -599,10 +602,12 @@ function parseStepRun(v: Obj, problems: string[]): JobStepRun | null {
   if (!actions) problems.push('run.actions.BAD')
   const creates = uniqueStrings(v.creates, c => ONTOLOGY_NAME_RE.test(c), STEP_RUN_LIST_MAX)
   if (!creates) problems.push('run.creates.BAD')
-  // What it changes and makes goes through its record tools.
-  if (tools && !tools.includes('records') && ((actions?.length ?? 0) > 0 || (creates?.length ?? 0) > 0)) problems.push('run.NEEDS_RECORDS')
+  const computes = asks ? uniqueStrings(v.computes, c => ONTOLOGY_NAME_RE.test(c), STEP_RUN_LIST_MAX) : null
+  if (asks && !computes?.length) problems.push('run.computes.BAD')
+  // What it changes, makes and computes goes through its record tools.
+  if (tools && !tools.includes('records') && ((actions?.length ?? 0) > 0 || (creates?.length ?? 0) > 0 || asks)) problems.push('run.NEEDS_RECORDS')
   if (problems.length > start || !procedure || !tools || !actions || !creates) return null
-  return { kind: 'plugin_step', plugin: v.plugin as string, step: v.step as string, procedure, tools, actions, creates }
+  return { kind: 'plugin_step', plugin: v.plugin as string, step: v.step as string, procedure, tools, actions, creates, ...(computes ? { computes } : {}) }
 }
 
 /** The empty grant: a triggered step's job grants nothing in a job's words (its ceiling is its run's, `JobStepRun`). */
@@ -1291,13 +1296,15 @@ export function jobRunRouteAllowed(grant: JobGrant, route: string, meetingFound?
 /**
  * The AI routes a business plugin's step started by `when:` may use (schema 7), by the tools its job's run accepted: the turn
  * start's reads, and each tool's own routes — a write among them is decided again by the step's gate (C4, the installed step
- * narrowed by the run: `jobStepCeiling`). Never a plugin's operation or call, a key's route, a connector's read or Drive
+ * narrowed by the run: `jobStepCeiling`). A 業務の関数 is asked only by the names the
+ * run accepted (the same gate). Never a plugin's operation or call, a key's route, a connector's read or Drive
  * (`JOB_STEP_RUN_TOOLS` leaves those out: no person is there), never a minutes text (a minutes trigger opens its own).
  */
 const JOB_STEP_TOOL_ROUTES: Readonly<Record<string, readonly string[]>> = {
   records: [
     'GET /my-turn', 'POST /query', 'GET /item/:recordId', 'GET /item/:recordId/history',
     'POST /item', 'POST /item/:recordId/actions/:action', 'POST /item/:recordId/file-links', 'POST /item/:recordId/file-links/remove', 'POST /decisions',
+    'POST /plugins/:pluginId/ops/:op',
   ],
   approvals: ['GET /approvals', 'GET /approvals/:approvalId'],
   outbound_draft: JOB_OUTBOUND_ROUTES,

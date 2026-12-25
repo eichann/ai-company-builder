@@ -6,7 +6,7 @@
  */
 import { MAX_RECORD_TOPIC_IDS, recordTopicOf, type RecordDetail, type RecordTopic } from '../../shared/types/records'
 import type { TypeDefinition } from '../../shared/core/record-types'
-import { stateWord, thingKindOf, thingName, type ThingKind } from './thing-words'
+import { channelLabelOf, stateWord, thingKindOf, thingName, type ThingKind } from './thing-words'
 
 /** A record as a consultation's row shows it: its title and the icon of its kind. */
 export interface TopicRecordLook {
@@ -45,11 +45,11 @@ export type ConsultationTopicsResult =
 /** At most this many records are asked for in one call (one `POST /records/topics`). */
 export const MAX_TOPIC_IDS = MAX_RECORD_TOPIC_IDS
 
-type Defs = ReadonlyMap<string, Pick<TypeDefinition, 'label' | 'implements'> & Partial<Pick<TypeDefinition, 'stateLabels' | 'final'>>>
+type Defs = ReadonlyMap<string, Pick<TypeDefinition, 'label' | 'implements'> & Partial<Pick<TypeDefinition, 'stateLabels' | 'final' | 'fields'>>>
 
 function lookOf(r: RecordDetail['record'], defs: Defs): TopicRecordLook {
   const def = defs.get(r.type)
-  const thing = { type: r.type, typeLabel: def?.label ?? null, implements: def?.implements, state: r.state }
+  const thing = { type: r.type, typeLabel: def?.label ?? null, implements: def?.implements, state: r.state, channelLabel: channelLabelOf(r.fields, def) }
   return { id: r.id, title: r.title || '（名前なし）', thing: thingKindOf(thing), typeLabel: def?.label ?? null, kindName: thingName(thing), stateLabel: stateWord(r.state, r.type, def?.stateLabels), version: r.version, ...(def?.final ? { final: r.state !== null && def.final.includes(r.state) } : {}) }
 }
 

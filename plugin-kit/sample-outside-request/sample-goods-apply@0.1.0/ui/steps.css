@@ -1,0 +1,31 @@
+/* 次にすること（一番上に1つ）・段の並び・申請の中身・一覧の行。 */
+.next { display: grid; gap: var(--space-3); padding: var(--space-4); border-radius: var(--radius-card); background: var(--color-surface); border: 2px solid var(--color-primary); }
+/* 待っている間は急がせない: 地と同じ落ち着いた面。 */
+.next[data-wait] { background: var(--color-surface-sunken); border-color: var(--color-border); }
+.next-what { margin: 0; font-size: var(--font-size-page); font-weight: 600; }
+.next p { margin: 0; }
+.next-reason { padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--color-surface-sunken); font-size: var(--font-size-title); white-space: pre-wrap; overflow-wrap: anywhere; }
+.more { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.more summary { padding: var(--space-1) var(--space-2); color: var(--color-text-muted); cursor: pointer; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; }
+.steps li { display: grid; grid-template-columns: 1.75rem 1fr; gap: 0 var(--space-2); padding-bottom: var(--space-3); color: var(--color-text-muted); }
+.steps b { display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--color-surface-sunken); font-size: var(--font-size-small); }
+.steps li[data-at="done"] b { background: var(--color-success-bg); color: var(--color-success-text); }
+.steps li[data-at="now"] { color: var(--color-text); }
+.steps li[data-at="now"] b { background: var(--color-primary); color: var(--color-on-primary); }
+.steps li[data-at="now"] .step-label { font-weight: 600; }
+.steps p { margin: 0; grid-column: 2; font-size: var(--font-size-small); }
+.group { margin: var(--space-2) 0 0; font-size: var(--font-size-title); }
+/* 行のどこを押しても開く（押す物は名前のボタン1つ）。 */
+.line { position: relative; }
+.line:hover { background: var(--color-surface-sunken); }
+.line button { all: unset; cursor: pointer; font-weight: 600; }
+.line button::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius-card); }
+.line button:focus-visible::after { outline: 2px solid var(--color-focus-ring); }
+/* 直せる時も、見るだけの時も、名前と値は同じ並び。 */
+.contents { grid-template-columns: max-content 1fr; }
+.contents > * { grid-column: 1 / -1; }
+.content { display: grid; grid-template-columns: subgrid; align-items: baseline; }
+.content-words { padding: 0 var(--space-1); border: var(--border-width) solid transparent; white-space: pre-wrap; overflow-wrap: anywhere; }
+.field { font: inherit; box-sizing: border-box; flex: 0 1 20rem; min-width: 0; padding: var(--space-1) var(--space-2); border: var(--border-width) solid var(--color-border-control); border-radius: var(--radius-control); background: var(--color-surface); color: inherit; }
+.field:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus-ring); }

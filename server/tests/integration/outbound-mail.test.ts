@@ -653,6 +653,26 @@ describe('a send left half-done (outbound-mail.md "A send left half-done")', () 
   let token: string
   beforeAll(async () => { token = await tokenFor('m-sato') })
 
+  it('something in its set comes before it: its card says so, and a send on its own is refused until that is settled', async () => {
+    const made = await person('m-sato', 'POST', '/outbound', {
+      bundleId, toRefs: [(await ai(token, 'POST', '/outbound-recipients', { bundleId })).body.data.recipients.find((x: Json) => x.source === 'hubspot').ref],
+      subject: '金額の後に送る', body: '本文です',
+    })
+    const d = made.body.data.draft
+    const sent = sentCount()
+    const before = vi.spyOn(services.preparedPress, 'openBefore').mockResolvedValue({ recordId: bundleId })
+    try {
+      expect((await person('m-sato', 'GET', `/outbound/${d.id}`)).body.data.draft.first).toEqual({ recordId: bundleId })
+      const r = await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash })
+      expect(r).toMatchObject({ status: 409, body: { code: 'SET_FIRST', draft: { id: d.id, state: 'draft', first: { recordId: bundleId } } } })
+      expect(before.mock.calls[0]).toEqual([expect.objectContaining({ userId: 'm-sato' }), d.id])
+    } finally { before.mockRestore() }
+    expect(sentCount()).toBe(sent)
+    expect(db.prepare('SELECT COUNT(*) AS n FROM outbound_sends WHERE message_id = ?').get(d.id)).toEqual({ n: 0 })
+    expect((await person('m-sato', 'GET', `/outbound/${d.id}`)).body.data.draft.first).toBeUndefined()
+    expect((await person('m-sato', 'POST', `/outbound/${d.id}/discard`, {})).status).toBe(200)
+  })
+
   it('a send left `sending` by a stopped process: the clock makes it `unknown` after 15 minutes, never re-sent; the person settles it', async () => {
     const made = await person('m-sato', 'POST', '/outbound', {
       bundleId, toRefs: [(await ai(token, 'POST', '/outbound-recipients', { bundleId })).body.data.recipients.find((x: Json) => x.source === 'hubspot').ref],
@@ -678,6 +698,8 @@ describe('a send left half-done (outbound-mail.md "A send left half-done")', () 
     })).body.data.draft
     expect((await person('m-sato', 'POST', `/outbound/${gone.id}/discard`, {})).body.data.draft.state).toBe('discarded')
     insert.run(CO, 'send-orphaned', gone.id, gone.hash, new Date(Date.now() - 20 * 60_000).toISOString())
+    // Its author's card says it is on its way, so it offers no press.
+    expect((await person('m-sato', 'GET', `/outbound/${f.id}`)).body.data.draft).toMatchObject({ state: 'draft', sending: true })
     // Before: no way out — sending again is refused, and the person's answer wants `unknown`.
     expect((await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash })).body.code).toBe('SEND_IN_PROGRESS')
     expect((await person('m-sato', 'POST', `/outbound/${d.id}/resolve`, { sent: true })).body.code).toBe('NOT_UNKNOWN')

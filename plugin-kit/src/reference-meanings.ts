@@ -27,7 +27,7 @@ export const REFERENCE_MEANINGS = {
     ui: '画面。タブと、記録の中の欄',
     upgrade: '途中の仕事を、この版に移してよい状態',
     hands: '画面に渡す型と欄、画面から作れる記録',
-    compute: '業務の関数。決まったルールで答えを出す（画面から compute.run で呼ぶ）',
+    compute: '業務の関数。決まったルールで答えを出す（画面は compute.run で呼ぶ。AI は道具として呼ぶ。手順の AI は、その手順の computes に書いた物だけ）',
     sheets: '会社の表に写す型と欄。管理者が認めた表の ACB 専用タブに、記録の今の値を写す。kind: choice の欄は画面での言葉（option_labels の「高」など）で写るので、表の式もその言葉で書く',
     documents: '記録から作る資料（見積書など）。金額は業務の関数が計算する（画面から documents.make で作る）',
   },
@@ -67,6 +67,7 @@ export const REFERENCE_MEANINGS = {
     connector_roles: '使うつなぎ先の役目',
     actions: '自動で進む時に、AI が使える操作（<型>.<操作>）。省くと、手順の型の操作。画面（ui）のある版には、まだ書かない（今のアプリが画面を出さない）',
     creates: '自動で進む時に、AI が作ってよい型。省くと、どの型でも。画面（ui）のある版には、まだ書かない',
+    computes: 'この手順の AI が呼んでよい業務の関数（compute）の名前。書かなければ1つも呼べない。tools に records が要る',
     sends: '人がいない回に AI が準備し、人が確かめて1回押すと送るもの（送る順）。{ slot, kind: mail } か { slot, kind: operation, operation }。rests_on で前の slot が送れた時だけ（書かないと前の slot 全部を待つ。メールも、ほかの人の OK を待つ。待たないものは rests_on: []）、optional で無くてもよい',
     browser_skills: 'この手順が使うブラウザの手順（browser.yaml のある会社の Skill）の名前。start: person の手順だけ。サイトと書き込み先は Skill の browser.yaml に書く',
     runs_as: 'この手順を動かす・使う人（[{ type: role, id: 役割の名前 }] か { type: user, id: … }。役割は roles に書いたもの）。会社の管理者が選ぶ時に、その人たちが先に選ばれた形で出る（決めるのは管理者）。when の手順には書いておく',
@@ -131,11 +132,18 @@ export const REFERENCE_MEANINGS = {
     create_who: 'この型の記録を作れる人。anyone・admin・dept_manager（置く部署の）・role:<このプラグインの役割>・ai（書いた時だけ AI も作れる）。省くと今まで通り',
     unique: '同じ物は1つだけ、にする欄の組み合わせ（例: 案件×月）。どの道から作っても・直しても、サーバーが2つ目を断る',
     audience: 'この型の記録を見られる人をしぼる。- field: <この型の人の欄>（今その欄の人）・- role: <このプラグインの役割>（今その役割の人）。ほかの決まりに重ねてしぼるだけ。管理者は通る。名前を挙げた欄は who に anyone の操作で変えられない。あとからやめる・変えるのは断られる。省くとしぼらない',
+    waits: '待ち。この状態のまま、決めた時間がたったら知らせる。知らせるだけで、状態は変えず、待っている相手には何も送らない',
     description: 'この型の説明',
   },
   type_unique: {
     fields: '組み合わせる欄（1〜4個）。この型の server の欄で、choice・text・number・date・boolean・person・record。どれかが空の記録は数えない',
     say: '2つ目を断られた人が読む文。省くと「同じ物がもうあります」',
+  },
+  type_wait: {
+    state: '待つ状態。state_labels に名前が要る（知らせの文に出る）。入った時から数え、状態が変われば消える。入って60日を過ぎた記録は知らせない',
+    after: '待つ長さ。{ working_hours: 1〜90 } か { business_days: 1〜20 } のどちらか。働く時間（営業日の9〜18時）だけを数え、知らせもその間だけ',
+    notify: '知らせる人。この型の人の欄の並び。今その記録を見られる人にだけ、1回の待ちに1度届く',
+    say: '何を待っているか（100文字まで）。「…のままです。」のあとに出る。急がせる言葉は書かない',
   },
   type_rule: {
     when: 'どんな値の時の決まりか（欄: 値、{ in: [...] }、{ gte: 100 }）。並べた全部に当てはまる時',
@@ -153,6 +161,16 @@ export const REFERENCE_MEANINGS = {
     target: 'kind: record の、相手の型',
     money: 'お金の欄。つなぎ先への承認のお願いを通してだけ書ける。ACB の中だけの型では、だれも書けない欄になる',
     on_create: '作る時に入れさせない印。refuse だけ。どの入口から作っても、渡すと断られ、入れるのは作った後の型の操作だけ。後から外せない',
+    seen_on_site: 'サイトに出ている状態（承認待ち・承認済みなど）を残す欄の印。kind: choice の欄に書く。中身は下の「seen_on_site」',
+  },
+  field_seen_on_site: {
+    key: '番号の欄。この番号の物の状態だけを使う',
+    page: 'その物のページのアドレスを入れる欄',
+    at: '見た日時を入れる欄（kind: datetime）。状態の欄と同じく on_create: refuse が要る',
+    action: '状態と見た日時を残すだけの操作の名前。who に ai を入れる',
+    words: '選択肢ごとの、サイトに出る言葉。実演で見たとおりに写す。書いていない言葉の時は「分からない」になり、何も残らない',
+    state_heading: 'サイトで、全体の状態に付いている見出し。実演で見たとおりに写す。1人分や1段分の見出しは書かない',
+    key_heading: 'サイトで、番号に付いている見出し。番号が数字だけなら必ず書く。省くと、似た番号がほかにも出ているページは「分からない」になり、見るたびに人が確かめる',
   },
   link: {
     label: '画面に出す名前',
@@ -181,7 +199,7 @@ export const REFERENCE_MEANINGS = {
     ok_from: '「だれの OK か」を書けば、代わりに押せる人の欄',
     links: '押すときに付け替える、記録へのつながり',
     via: 'どこから押せるか。省くと screen と run。自分の画面のボタンにするなら plugin を入れる',
-    ai_on_request: '本人が自分の AI に頼めば、AI が代わりに押せる人の欄（会社の設定がオンのとき）',
+    ai_on_request: '本人が自分の AI に頼めば、AI が代わりに押せる人の欄（本人の設定がオンのとき）',
   },
   case: {
     name: '何を確かめるか、一文で',
@@ -243,7 +261,7 @@ export const VIA_MEANINGS: Record<ActionVia, string> = {
 /** A step's tools: what the step's AI really gets for each name (compared with the app in tests/reference.test.ts). */
 export const STEP_TOOL_MEANINGS: Record<string, { means: string; tools: readonly string[] }> = {
   records: {
-    means: '記録を読む・作る・ファイルとつなぐ。操作は、手順の型（for の type）で who に ai があるものだけを <型>__<操作> で押せる。ほかの型の操作は、自動で進む時だけ actions に書いた物を押せる。業務の関数は呼べない',
+    means: '記録を読む・作る・ファイルとつなぐ。操作は、手順の型（for の type）で who に ai があるものだけを <型>__<操作> で押せる。ほかの型の操作は、自動で進む時だけ actions に書いた物を押せる。業務の関数は、手順の computes に書いた物だけを <プラグインの id>__calc-<関数> で呼べる',
     tools: ['records_get', 'records_query', 'records_history', 'records_types', 'records_create', 'records_link_file', 'records_unlink_file', 'decisions_record'],
   },
   plugin_operations: { means: 'plugin.yaml の operations を <プラグインの id>__<操作> で頼む。承認が要る物はお願いまで', tools: [] },

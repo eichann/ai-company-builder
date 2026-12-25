@@ -46,7 +46,9 @@ export function createWorkSwitches(deps: WorkSwitchesDeps) {
   function choicesOf(companyId: string, userId: string): WorkSwitchChoices {
     const raw = repo(companyId).workSwitches(userId)
     if (raw === null) return {}
-    try { return parseWorkSwitchChoices(JSON.parse(raw)) } catch { return {} }
+    let stored: unknown = null
+    try { stored = JSON.parse(raw) } catch { /* unreadable: the parser says what that counts as */ }
+    return parseWorkSwitchChoices(stored)
   }
 
   async function channelsOf(companyId: string): Promise<MyWorkSwitches['channels']> {

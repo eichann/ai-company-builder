@@ -48,6 +48,8 @@ export interface OutboundMailWiringDeps {
   documents: OutboundMailDeps['documents']
   /** 「直す」: what a set being corrected holds is not sent (prepared-press.ts). */
   corrections: OutboundMailDeps['corrections']
+  /** What a message's set has before it (prepared-press.ts, built later: called only after construction). */
+  openBefore: NonNullable<OutboundMailDeps['openBefore']>
   /** Files linked to a mail's case and kept outside, read with the member's own permission. */
   linked: Omit<NonNullable<OutboundMailDeps['linked']>, 'memberOf'>
   /** The one rule of concerned records (approval-access.ts): who reads an earlier send (outbound-mail.md "Who reads a sent mail"). */
@@ -113,6 +115,7 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
     scheduleOnCalendar: deps.scheduleOnCalendar,
     documents: deps.documents,
     corrections: deps.corrections,
+    openBefore: deps.openBefore,
     oneMailOfRun: deps.oneMailOfRun,
     linked: { ...deps.linked, memberOf: deps.memberOf },
   })

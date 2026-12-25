@@ -105,6 +105,13 @@ export interface OutboundMailView {
   /** The member wrote it on the screen, or their AI (the latest version's author). */
   lastChangedBy: 'human' | 'ai'
   /**
+   * Its author's draft in a set (prepared-press.ts) with something to be looked at before it: the record whose card has them
+   * all. The server refuses its send meanwhile (`SET_FIRST`). Absent: nothing before it, or an older server.
+   */
+  first?: { recordId: string }
+  /** Its author's draft with a send under way now: never pressable until that send is settled. Absent: none, or an older server. */
+  sending?: true
+  /**
    * Who wrote its words as they are now — subject, body, recipients: the author of the latest version that changed them (a
    * version that only attached files or kept a basis changes none). Absent from an older server.
    */

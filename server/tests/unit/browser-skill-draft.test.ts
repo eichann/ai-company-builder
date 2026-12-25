@@ -18,7 +18,7 @@ import { browserKeyPattern, browserQueryKeptExactly, browserRecordingProblem, is
 import { browserConfirmUnexplained, BROWSER_SKILL_LIMITS, parseBrowserSkillDeclaration, type BrowserSkillDeclaration } from '../../../shared/core/browser-skill'
 import { browserFrameMismatch } from '../../../shared/core/browser-frame-match'
 import {
-  BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftConfirmDropped, browserSkillDraftCoveredProblem, browserSkillDraftFieldsUnknown, browserSkillDraftFrom, browserSkillDraftWriteBodyNotes, browserSkillDraftWriteMarks, type BrowserSkillDraft,
+  BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftConfirmDropped, browserSkillDraftCoveredProblem, browserSkillDraftFieldsUnknown, browserSkillDraftFrom, browserSkillDraftWriteBodyNotes, browserSkillDraftWriteHeld, browserSkillDraftWriteMarks, type BrowserSkillDraft,
 } from '../../../shared/core/browser-skill-draft'
 
 const LSTEP = 'manager.linestep.net'
@@ -535,6 +535,12 @@ writes:
     const base = parsed('domain: shop.example.test\nwrites:\n  - { method: PUT, path: "/api/notes/{x}", max: 1 }\n  - { method: POST, path: "/api/items", query: "action={x}", max: 1 }\n')
     const draft = parsed('domain: shop.example.test\nwrites:\n  - { method: PUT, path: "/api/notes/bulk-delete", max: 1 }\n  - { method: POST, path: "/api/items", query: "action=remove", max: 1 }\n  - { method: PUT, path: "/api/notes/today", max: 1 }\n')
     expect(browserSkillDraftWriteMarks(draft, base, [{ write: 1, marks: ['updates-existing'] }])).toEqual([['updates-existing', 'may-delete'], ['may-delete'], ['updates-existing']])
+  })
+
+  it('a write narrowed from one shown stopped before it was sent keeps saying so; its neighbour, sent for real, does not', () => {
+    const base = parsed('domain: shop.example.test\nwrites:\n  - { method: PUT, path: "/api/notes/{x}", max: 1 }\n  - { method: POST, path: "/api/items", max: 1 }\n')
+    const draft = parsed('domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/items", max: 1 }\n  - { method: PUT, path: "/api/notes/today", max: 1 }\n')
+    expect(browserSkillDraftWriteHeld(draft, base, [{ write: 1, held: true }, { write: 2 }])).toEqual([false, true])
   })
 
   it('refused: another domain, a delete, a path that could be any path', () => {
