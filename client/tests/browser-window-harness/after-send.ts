@@ -31,20 +31,36 @@ const writeResult = (value: unknown) => {
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(value))
   fs.renameSync(`${file}.tmp`, file)
 }
-setTimeout(() => { writeResult({ error: 'the harness timed out' }); app.exit(1) }, 150_000)
+setTimeout(() => { writeResult({ error: 'the harness timed out' }); app.exit(1) }, 270_000)
 
 /** How the site shows its number: the form's own answer, the page the form moves on to, or drawn by the page's script. */
 const KINDS = {
   form: { label: '申請番号', number: 'R-2041', shown: '<h1>申請しました</h1><p>申請番号は R-2041 です</p>' },
   redirect: { label: '控え番号', number: '00417-A', shown: '<h1>申請しました</h1><table><tr><th>控え番号</th><td>00417-A</td></tr></table>' },
   fetch: { label: '受付番号', number: 'K-77', shown: '<h1>申請しました</h1><p>受付番号 K-77</p>' },
+  // Two windows of the site: the one it opens sends and shows its number; it sends and closes, the first page showing another
+  // number then; the first page sends while the opened one, with another number, is in front; the same, the opened one looked
+  // at before that send. Only the page that sent, known as it was right before, gives a number.
+  opened: { label: '受付番号', number: 'W-310', shown: '<h1>申請しました</h1><p>受付番号 W-310</p>' },
+  closing: { label: '受付番号', number: null, shown: '<h1>申請しました</h1><p>前回の受付番号 OLD-5</p>' },
+  behind: { label: '受付番号', number: 'F-12', shown: '<h1>申請しました</h1><p>受付番号 F-12</p>' },
+  late: { label: '受付番号', number: null, shown: '<h1>申請しました</h1><p>受付番号 L-4</p>' },
 } as const
 type Kind = keyof typeof KINDS
 const html = (body: string) => `<!doctype html><meta charset="utf-8"><title>s</title>${body}`
+const send = (kind: string) => `fetch('/send/${kind}', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'title=x' }).then(r => r.text())`
 const PAGES: Record<string, string> = {
   '/form': '<h1>新しい申請</h1><form method="post" action="/send/form"><input name="title" aria-label="件名" value="備品"><button>申請する</button></form>',
   '/redirect': '<h1>新しい申請</h1><form method="post" action="/send/redirect"><input name="title" aria-label="件名" value="備品"><button>申請する</button></form>',
   '/fetch': `<main><h1>新しい申請</h1><button onclick="fetch('/send/fetch', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'title=x' }).then(r => r.text()).then(t => { document.querySelector('main').innerHTML = t })">申請する</button></main>`,
+  '/opened': `<h1>注文</h1><button onclick="window.open('/opened-window')">窓を開く</button>`,
+  '/opened-window': `<main><button onclick="${send('opened')}.then(t => { document.querySelector('main').innerHTML = t })">申請する</button></main>`,
+  '/closing': `<main><h1>注文</h1><button onclick="window.open('/closing-window')">窓を開く</button></main>`,
+  '/closing-window': `<button onclick="${send('closing')}.then(t => { opener.document.querySelector('main').innerHTML = t; window.close() })">申請する</button>`,
+  '/behind': `<main><h1>注文</h1><button onclick="window.open('/other'); ${send('behind')}.then(t => { document.querySelector('main').innerHTML = t })">窓を開く</button></main>`,
+  '/late': `<main><h1>注文</h1><button onclick="window.open('/other-later'); setTimeout(() => ${send('late')}.then(t => { document.querySelector('main').innerHTML = t }), 4000)">窓を開く</button></main>`,
+  '/other': '<h1>別の件</h1><p>受付番号 B-9</p>',
+  '/other-later': '<h1>別の件</h1><p id="no"></p><script>setTimeout(() => { document.getElementById("no").textContent = "受付番号 B-9" }, 4000)</script>',
   '/done': KINDS.redirect.shown,
   '/list': '<h1>申請の一覧</h1><p>まだありません</p>',
 }
@@ -56,7 +72,8 @@ https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.r
     if (req.method === 'GET') { res.end(html(PAGES[req.url ?? ''] ?? '')); return }
     sent.push(req.url ?? '')
     if (req.url === '/send/redirect') { res.writeHead(303, { location: '/done' }); res.end(); return }
-    res.end(req.url === '/send/fetch' ? KINDS.fetch.shown : html(KINDS.form.shown))
+    const kind = (req.url ?? '').slice('/send/'.length) as Kind
+    res.end(kind === 'form' ? html(KINDS.form.shown) : KINDS[kind]?.shown ?? '')
   })
 }).listen(port, '127.0.0.1')
 
@@ -101,10 +118,13 @@ async function one(kind: Kind, i: number) {
         return { ok: true, text: JSON.stringify({ answers: [{ item: 1, line: words ? at + 1 : null, words: words ?? '', altered: false }] }) }
       }
       const { page: seen } = job.material as { page: { text: { outside: string }; elements: Array<{ ref: number; name: { outside: string } }> } }
-      const button = seen.elements.find(e => e.name.outside === '申請する')
+      const button = seen.elements.find(e => ['申請する', '窓を開く'].includes(e.name.outside))
+      const beside = seen.text.outside.includes('別の件')
       const answer = seen.text.outside.includes('申請しました') ? { do: 'go', path: '/list' }
         : seen.text.outside.includes('申請の一覧') ? { do: 'done', result: '申請しました', unread: [1] }
-          : button ? { do: 'click', ref: button.ref } : { do: 'wait', seconds: 1 }
+          : beside && kind === 'late' && !steps.includes('wait') ? { do: 'wait', seconds: 5 }
+            : beside ? { do: 'go', path: '/list' }
+              : button ? { do: 'click', ref: button.ref } : { do: 'wait', seconds: 1 }
       steps.push(answer.do)
       return { ok: true, text: JSON.stringify(answer) }
     },
