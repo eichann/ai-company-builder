@@ -28,7 +28,7 @@ export function correctionStage(set: Pick<PreparedSetView, 'runId' | 'step' | 'r
   const ask = asks.find(a => a.of === of)
   const words = ask?.words ?? ''
   if (set.step === undefined) return { name: open ? 'working' : 'none', of: null, run, words: '', said: null }
-  if (ask?.state === 'waiting') return { name: 'waiting', of, run, words, said: waits }
+  if (ask?.state === 'waiting') return { name: 'waiting', of, run, words, said: waits ?? ask.said ?? null }
   // `started` here is the word of this very app, newer than a set read a moment ago.
   if (ask?.state === 'started' || (open && set.correction!.working === true)) return { name: 'working', of, run, words, said: ask?.state === 'started' ? doing : null }
   return { name: open ? 'halted' : 'none', of, run, words, said: ask?.said ?? null }
@@ -50,9 +50,14 @@ export const CORRECTION_WORDS = {
   working: 'AI が直しています',
   halted: '直しが途中で止まっています。前の内容は送れません',
   done: '直しました。変わった所を確かめてください',
+  lacking: '直しましたが、送る形にそろいませんでした。このままでは送れません',
   over: '直しが終わりました。内容を確かめてください',
   stopped: '途中で止めた内容です。確かめてください',
 } as const
+
+/** A finished correction whose result does not fit what its step sends (two drafts for one slot, one missing), with something still to go: it cannot be sent, and is there to correct again. */
+export const correctedButLacking = (set: Pick<PreparedSetView, 'readiness' | 'correction' | 'slots'>): boolean =>
+  set.correction !== undefined && set.readiness === 'incomplete' && set.slots.some(s => s.state === 'ready' || s.state === 'waiting') && !set.slots.some(s => s.state === 'sent' || s.state === 'unknown')
 
 /** The card's one line while a correction stands there or has just ended; null: the card's own. */
 export function correctionLine(set: PreparedSetView, stage: CorrectionStage): string | null {
@@ -61,6 +66,7 @@ export function correctionLine(set: PreparedSetView, stage: CorrectionStage): st
   if (stage.name === 'halted') return CORRECTION_WORDS.halted
   const c = set.correction
   if (!c) return null
+  if (correctedButLacking(set)) return CORRECTION_WORDS.lacking
   return c.left.includes(CORRECTION_STOPPED_LINE) ? CORRECTION_WORDS.stopped : c.changes.length + c.others.length > 0 ? CORRECTION_WORDS.done : CORRECTION_WORDS.over
 }
 

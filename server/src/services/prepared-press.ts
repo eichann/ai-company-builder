@@ -320,15 +320,17 @@ export function createPreparedPress(deps: PreparedPressDeps) {
   const { runs, approvals, mail } = deps
   const now = () => (deps.now ? deps.now() : new Date())
 
-  type Filled = { slot: PluginStepSend; approval?: PressRequest; draft?: OutboundMailView }
+  type Filled = { slot: PluginStepSend; approval?: PressRequest; draft?: OutboundMailView; corrected?: true }
   type Step = { pluginId: string; slots: PluginStepSend[] }
-  /** What fills each slot of a run, and whether something of it fits no slot or has no known result. */
-  type Fill = { filled: Filled[]; incomplete: boolean }
+  /** What fills each slot of a run, whether something the run itself made fits no slot, and whether anything has no known result (its own or an earlier run's). */
+  type Fill = { filled: Filled[]; incomplete: boolean; unknown: boolean }
   type SetRead = { step: string; readiness: PreparedSetView['readiness']; hash: string; filled: Filled[] }
 
   /**
    * What fills each slot of the run's step: what the run made itself, then — a correction (`revises`) — what the set it
-   * corrects holds where it made nothing. A slot filled twice, or a thing no slot takes, makes it `incomplete`. `asOf`: the
+   * corrects holds where it made nothing. A slot filled twice, or a thing no slot takes, makes it `incomplete` — of the run
+   * that made it: a correction of that set leaves the odd one out (it stays its person's draft or request, on its own card),
+   * or no correction could ever put the set right. What has no known result stays with every later one. `asOf`: the
    * set as it stood then (a correction's 「前」): a request the correction has taken the place of since still fills it.
    */
   async function fillOf(member: Member, run: AiRunRow, step: Step, glance: boolean, asOf: string | null = null): Promise<Outcome<Fill>> {
@@ -336,7 +338,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     const { slots, pluginId } = step
     const own = setOfOperations(handle.aiRuns.operations(run.id))
     const filled: Filled[] = slots.map(slot => ({ slot }))
-    let incomplete = own.incomplete
+    let incomplete = false
     for (const item of own.items) {
       let at: number
       if (item.kind === 'approval') {
@@ -358,10 +360,18 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       incomplete = true
     }
     const corrected = run.revises ? handle.aiRuns.byId(run.revises) : null
-    if (!corrected) return ok({ filled, incomplete: incomplete || !!run.revises })
+    if (!corrected) return ok({ filled, incomplete, unknown: own.incomplete || !!run.revises })
     const before = await fillOf(member, corrected, step, glance, asOf)
     if (!before.ok) return before
-    return ok({ filled: filled.map((f, i) => (f.approval || f.draft ? f : before.value.filled[i])), incomplete: incomplete || before.value.incomplete })
+    return ok({
+      filled: filled.map((f, i) => {
+        const was = before.value.filled[i]
+        if (!f.approval && !f.draft) return was
+        // Asked anew by this correction for its person; the same request answered again, or another member's, is as it was.
+        return f.approval && f.approval.id !== was.approval?.id && (f.approval as ApprovalView).viewerIsRequester ? { ...f, corrected: true as const } : { ...f, ...(was.corrected ? { corrected: true as const } : {}) }
+      }),
+      incomplete, unknown: own.incomplete || before.value.unknown,
+    })
   }
 
   /** The run, if it is the member's, with its step's slots as the plugin is installed now. */
@@ -390,7 +400,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     const empty = filled.some(f => !f.slot.optional && !f.approval && !f.draft)
     const readiness: PreparedSetView['readiness'] = STILL_WORKING.has(run.state) ? 'preparing'
       : run.state !== 'done' ? 'stopped'
-      : fill.value.incomplete || empty ? 'incomplete' : 'ready'
+      : fill.value.incomplete || fill.value.unknown || empty ? 'incomplete' : 'ready'
     const hash = hashCanonical(canonicalJson({
       plugin: { id: pluginId, version: plugin.version, fingerprint: plugin.fingerprint }, step: run.step,
       slots: filled.map(f => ({ ...f.slot, id: idOf(f), hash: f.approval?.hash ?? f.draft?.hash ?? null })),
@@ -543,7 +553,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       const gate = back === null ? slotGate(slots, i, before) : null
       const state: SlotState | 'ready' = back ?? (gate === 'hold' ? 'held' : gate === 'wait' ? 'waiting' : 'ready')
       before.push(state === 'ready' ? 'sent' : state)
-      return { slot: f.slot.slot, kind: f.slot.kind, id: idOf(f), hash: itemHash(f), state }
+      return { slot: f.slot.slot, kind: f.slot.kind, id: idOf(f), hash: itemHash(f), state, ...(f.corrected ? { corrected: true as const } : {}) }
     })
   }
 

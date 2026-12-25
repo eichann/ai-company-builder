@@ -24,6 +24,8 @@ export interface PreparedSlotView {
   hash: string | null
   /** What it is now: `sent` / `not-sent` / `unknown` once decided, `waiting` for someone else's OK, `ready` to go, `absent`. */
   state: SlotState | 'ready'
+  /** A request the member's own correction asked for: what it was first based on (its quote) may no longer say its values. */
+  corrected?: true
 }
 
 export interface PreparedSetView {

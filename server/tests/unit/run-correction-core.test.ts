@@ -21,7 +21,7 @@ describe('変えた所（前→後）', () => {
   it('a file changed under the same name is a change; the same file in another place is not', () => {
     const [x, y] = [line('添付', '見積.pdf', 'x'), line('添付', '案内.pdf', 'y')]
     expect(changedLines([x, y], [y, x])).toEqual([])
-    expect(changedLines([x, y], [y, line('添付', '見積.pdf', 'z')])).toEqual([{ label: '添付', before: '見積.pdf', after: '見積.pdf（見た目は同じですが、前と違います）' }])
+    expect(changedLines([x, y], [y, line('添付', '見積.pdf', 'z')])).toEqual([{ label: '添付', before: '見積.pdf', after: '見積.pdf（名前は同じですが、中身が変わりました）' }])
   })
 })
 

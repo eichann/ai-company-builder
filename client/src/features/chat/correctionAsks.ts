@@ -7,8 +7,10 @@ import { useAuthStore } from '../../stores/authStore'
 import type { AiTurnClaimResult, AiTurnSettleResult } from '../../../shared/ai-turns'
 
 export interface KeptAsk extends CorrectionAsk {
-  /** `waiting`: the runner starts it; `started`: the server's correction began here; `refused`: it did not (`said`). */
-  state: 'waiting' | 'started' | 'refused'
+  /** `waiting`: the runner starts it (`said`: why the last try did not); `started`: the server's correction began here; `refused`: it did not (`said`); `over`: only what was unticked is kept, no words. */
+  state: 'waiting' | 'started' | 'refused' | 'over'
+  /** The 案 the member had unticked (ids): still unticked on the corrected set, wherever its card is drawn again. */
+  left?: string[]
   said?: string
   /** The consultation it started in (the card says what its AI is doing). */
   conversationId?: string
@@ -18,6 +20,8 @@ export interface KeptAsk extends CorrectionAsk {
 const WAITS_MS = 12 * 60 * 60_000
 /** Words nobody came back to are forgotten. */
 const KEPT_MS = 14 * 24 * 60 * 60_000
+const UNREACHED = 'サーバーにつながらないため、まだ始めていません。つながったら、AI が直し始めます'
+const NOT_NOW = 'いまは AI を使えないため、まだ始めていません。使えるようになったら、AI が直し始めます'
 const REFUSED = 'いまは直しを始められませんでした。少し待ってから、もう一度頼んでください。'
 
 /** Per member: another account on this PC reads none of them. */
@@ -31,7 +35,8 @@ let waitReason: string | null = null
 const isAsk = (v: unknown): v is KeptAsk => {
   const a = typeof v === 'object' && v !== null ? v as Partial<KeptAsk> : {}
   return typeof a.of === 'string' && (a.correction === null || typeof a.correction === 'string') && typeof a.step === 'string' && typeof a.title === 'string'
-    && typeof a.words === 'string' && typeof a.at === 'number' && (a.state === 'waiting' || a.state === 'started' || a.state === 'refused')
+    && typeof a.words === 'string' && typeof a.at === 'number' && (a.state === 'waiting' || a.state === 'started' || a.state === 'refused' || a.state === 'over')
+    && (a.left === undefined || (Array.isArray(a.left) && a.left.every(x => typeof x === 'string')))
 }
 
 export function correctionAsks(companyId: string, now = Date.now()): readonly KeptAsk[] {
@@ -62,23 +67,29 @@ const change = (companyId: string, of: string, at: number, to: (a: KeptAsk) => K
 }
 
 /** ［頼む］. */
-export function askCorrection(companyId: string, ask: Omit<CorrectionAsk, 'at'>, now = Date.now()): void {
+export function askCorrection(companyId: string, ask: Omit<CorrectionAsk, 'at'> & { left?: string[] }, now = Date.now()): void {
   save(companyId, [...others(companyId, ask.of), { ...ask, at: now, state: 'waiting' }])
 }
 
-/** The words go: the correction ended, or the member stopped it. */
+/** The words go: the correction ended, or the member stopped it. What they unticked stays. */
 export function forgetCorrection(companyId: string, of: string): void {
-  if (correctionAsks(companyId).some(a => a.of === of)) save(companyId, others(companyId, of))
+  const mine = correctionAsks(companyId).find(a => a.of === of)
+  if (mine) save(companyId, [...others(companyId, of), ...(mine.left?.length ? [{ of, correction: null, step: mine.step, title: '', words: '', at: mine.at, state: 'over' as const, left: mine.left }] : [])])
 }
 
 /** Whether this very press still waits (not stopped, nor asked again with other words, since the runner chose it). */
 export const correctionWaits = (companyId: string, key: string, at: number): boolean =>
   correctionAsks(companyId).some(a => a.of === correctedRunOf(key) && a.at === at && a.state === 'waiting')
 
-/** The runner's claim was answered (one that only could not be asked now keeps waiting). */
+/** The runner's claim was answered. One that only could not be asked now keeps waiting, and says why. */
 export function correctionClaimed(companyId: string, key: string, at: number, result: AiTurnClaimResult, conversationId?: string): void {
   const of = correctedRunOf(key)
-  if (!of || (!result.claimed && result.reason !== 'taken')) return
+  if (!of) return
+  if (!result.claimed && result.reason !== 'taken') {
+    const said = result.said ?? (result.reason === 'unavailable' ? UNREACHED : NOT_NOW)
+    change(companyId, of, at, a => ({ ...a, said }))
+    return
+  }
   change(companyId, of, at, a => (result.claimed ? { ...a, state: 'started', said: undefined, conversationId } : { ...a, state: 'refused', said: result.said ?? REFUSED }))
 }
 
@@ -95,7 +106,7 @@ export function correctionEnded(companyId: string, key: string, at: number, done
  * it, so the next one has main give the run back — else the set would say an AI is at it, with nobody there. Asked at a runner's first look.
  */
 export async function giveBackCorrections(companyId: string, settle: (key: string) => Promise<AiTurnSettleResult>): Promise<void> {
-  await Promise.all(correctionAsks(companyId).filter(a => a.state !== 'waiting').map(async a => {
+  await Promise.all(correctionAsks(companyId).filter(a => a.state === 'started' || a.state === 'refused').map(async a => {
     const key = correctionKey(a.of)
     const r = await settle(key).catch((): AiTurnSettleResult => ({ outcome: 'unknown' }))
     if (r.outcome !== 'unknown' || a.state === 'started') correctionEnded(companyId, key, a.at, r.outcome === 'done')

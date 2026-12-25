@@ -26,12 +26,12 @@ export function CorrectionButtons({ correction, open, onOpen }: { correction: Co
 }
 
 /** Where the member writes what to correct, in place of the card's main button (［頼む］ is the one blue button then); what they wrote before is still there when it did not end. */
-export function CorrectionField({ correction, onClose, onAsked }: { correction: Correction; onClose: () => void; onAsked?: () => void }) {
+export function CorrectionField({ correction, left, onClose, onAsked }: { correction: Correction; left: ReadonlySet<string>; onClose: () => void; onAsked?: () => void }) {
   const { stage, ask } = correction
   const [words, setWords] = useState(stage.words)
   const id = useId()
   const ready = words.trim() !== ''
-  const send = () => { if (ready) { ask(words); onAsked?.(); onClose() } }
+  const send = () => { if (ready) { ask(words, [...left]); onAsked?.(); onClose() } }
   return (
     <div className="mt-3">
       <label htmlFor={id} className="text-body font-medium text-text">{CORRECTION_WORDS.field}</label>

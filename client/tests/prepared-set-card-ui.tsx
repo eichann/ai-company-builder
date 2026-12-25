@@ -67,7 +67,7 @@ const POINTS = params.get('points')
 /** `?page=draft|unknown|sent|others|first`: the message's own page part instead, the message in that state (`others`: someone else's; `first`: something in its set comes before it). */
 const PAGE = params.get('page')
 let pointsRead = 0
-const HOMEWORK = CASE === 'homework'
+const HOMEWORK = CASE === 'homework' || params.has('homework')
 const FILE = ['homework', 'file', 'nofile', 'otherfile'].includes(CASE)
 const PROPOSAL = 'e'.repeat(64)
 /** A page as main draws it (a picture; here a made-up one). */
@@ -119,6 +119,8 @@ let corrected: Partial<PreparedSetView> | null = CASE === 'correct' ? {} : CASE 
 function halfway(working: boolean): Partial<PreparedSetView> {
   return { runId: 'run-preview02', readiness: 'preparing', correction: { of: 'run-preview01', working, changes: [], others: [], left: [] } }
 }
+/** What the next correction makes does not fit the set's slots. */
+let lacking = false
 const stops: unknown[] = []
 const pressedAt = () => correctionAsks('co-preview')[0]?.at ?? 0
 const FIX = 'fix:run-preview01'
@@ -128,12 +130,14 @@ Object.assign(window, { server: {
     const before = draft.body ?? ''
     Object.assign(draft, { hash: H('e'), version: 2, subject: '本日のお礼と費用のご案内', body: before.replace('1,500,000 円', '1,300,000 円') })
     Object.assign(approval, { hash: H('f'), changes: [{ ...approval.changes![0], after: 1300000, before: 1200000, beforeShown: '1,200,000円', afterShown: '1,300,000円', changePercent: 8, diffShown: '+100,000円' }] })
-    corrected = { runId: 'run-preview02', hash: H('6'), correction: { of: 'run-preview01', working: false, left, others: [{ title: '架空商事の議事録' }, { title: null }], changes: [
+    corrected = { runId: 'run-preview02', hash: H('6'), ...(lacking ? { readiness: 'incomplete' } : {}), correction: { of: 'run-preview01', working: false, left, others: [{ title: '架空商事の議事録' }, { title: null }], changes: [
       { slot: 'thanks', kind: 'mail', label: '件名', before: '本日はありがとうございました', after: draft.subject }, { slot: 'thanks', kind: 'mail', label: '本文', before, after: draft.body },
       { slot: 'amount', kind: 'operation', label: '金額', before: '1,500,000円', after: '1,300,000円' },
     ] } }
     correctionEnded('co-preview', FIX, pressedAt(), true)
   },
+  lack: () => { lacking = true },
+  unreached: () => correctionClaimed('co-preview', FIX, pressedAt(), { claimed: false, reason: 'unavailable' }),
   break: () => { corrected = halfway(false); correctionEnded('co-preview', FIX, pressedAt(), false) },
   givenBack: () => { corrected = halfway(false); correctionClaimed('co-preview', FIX, pressedAt(), { claimed: false, reason: 'taken', said: 'まだ届いていません' }) },
   refuse: (said: string) => correctionClaimed('co-preview', FIX, pressedAt(), { claimed: false, reason: 'taken', said }),
@@ -147,7 +151,7 @@ const set = (): PreparedSetView => ({
   ...(HOMEWORK ? { proposals: homework } : {}),
   ...(corrected ? { step: 'sample-crm__prepare' } : {}),
   slots: [
-    { slot: 'amount', kind: 'operation', id: approval.id, hash: approval.hash, state: states.amount },
+    { slot: 'amount', kind: 'operation', id: approval.id, hash: approval.hash, state: states.amount, ...(corrected?.correction?.changes.length ? { corrected: true as const } : {}) },
     noMail ? { slot: 'thanks', kind: 'mail', id: null, hash: null, state: 'absent' }
       : { slot: 'thanks', kind: 'mail', id: draft.id, hash: draft.hash, state: states.thanks },
   ],

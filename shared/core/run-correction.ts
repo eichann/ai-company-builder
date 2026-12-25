@@ -34,7 +34,7 @@ export function changedLines(before: readonly PressLine[], after: readonly Press
     const at = rest.findIndex(x => x.label === line.label)
     const old = at >= 0 ? rest.splice(at, 1)[0] : null
     // The same words, another thing (a file made again under its name): said, or the two would read as nothing changed.
-    out.push({ label: line.label, before: old?.text ?? null, after: old?.text === line.text ? `${line.text}（見た目は同じですが、前と違います）` : line.text })
+    out.push({ label: line.label, before: old?.text ?? null, after: old?.text === line.text ? `${line.text}（名前は同じですが、中身が変わりました）` : line.text })
   }
   return [...out, ...rest.map(x => ({ label: x.label, before: x.text, after: null }))]
 }

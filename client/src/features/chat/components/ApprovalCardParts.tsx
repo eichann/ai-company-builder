@@ -85,19 +85,21 @@ function Fold({ summary, empty, open, children }: { summary: ReactNode; empty?: 
 }
 
 /** The basis (the minutes' quote, the materials), precedents and similar requests: one line each, unfolded on demand. */
-export function BasisFolds({ view, names, openShort = false }: {
+export function BasisFolds({ view, names, openShort = false, corrected = false }: {
   view: ApprovalView
   names: Record<string, string>
   /** Beside a press that sends: what the change rests on is in sight — its line, or opened when the line cuts a short quote. That there is no precedent changes no press: it is told inside. */
   openShort?: boolean
+  /** The viewer's own correction asked for it: its values rest on that, and the quote is of before it. */
+  corrected?: boolean
 }) {
-  const basis = basisSummary(view)
+  const basis = basisSummary(view, corrected)
   const requests = view.similarRequests ?? []
   return (
     <div>
-      {basis ? <Fold summary={basis} open={openShort && view.basis.quote !== null && quotePeek(view.basis.quote) !== view.basis.quote && view.basis.quote.length <= 160 && view.materials.length <= 3}>
+      {basis ? <Fold summary={basis} open={openShort && !corrected && view.basis.quote !== null && quotePeek(view.basis.quote) !== view.basis.quote && view.basis.quote.length <= 160 && view.materials.length <= 3}>
         {view.basis.quote && <>
-          <p className="text-caption text-text-muted">{view.basis.meetingTitle ? `会議「${view.basis.meetingTitle}」の議事録から` : '議事録から'}</p>
+          <p className="text-caption text-text-muted">{view.basis.meetingTitle ? `会議「${view.basis.meetingTitle}」の議事録から` : '議事録から'}{corrected && '（直す前の根拠）'}</p>
           <blockquote className="mt-0.5 whitespace-pre-wrap border-l-2 border-border-control pl-2">{view.basis.quote}</blockquote>
         </>}
         {view.materials.length > 0 && <ul aria-label="材料" className="mt-1 space-y-0.5 text-text-muted">

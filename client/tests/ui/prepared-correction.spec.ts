@@ -8,7 +8,7 @@ const card = (page: Page) => page.getByRole('group', { name: 'AI が用意した
 const button = (page: Page, name: string) => card(page).getByRole('button', { name, exact: true })
 /** The card's one line under its title. */
 const line = (page: Page) => card(page).getByRole('status').first()
-type Server = { start: () => void; end: (left: string[]) => void; break: () => void; givenBack: () => void; refuse: (said: string) => void; asked: () => unknown; stops: () => unknown }
+type Server = { start: () => void; end: (left: string[]) => void; lack: () => void; unreached: () => void; break: () => void; givenBack: () => void; refuse: (said: string) => void; asked: () => unknown; stops: () => unknown }
 const server = (page: Page, call: keyof Server, arg?: unknown) => page.evaluate(([c, a]) => ((window as unknown as { server: Record<string, (x: unknown) => unknown> }).server)[c as string](a), [call, arg] as const)
 const shot = async (page: Page, name: string) => { if (process.env.CORRECTION_SCREENSHOTS) await card(page).screenshot({ path: `${process.env.CORRECTION_SCREENSHOTS}-${name}.png` }) }
 
@@ -42,6 +42,9 @@ test('asked, corrected and shown: before → after with whom and the amount firs
   await expect(rows.nth(2)).toContainText('1,300,000 円')
   await expect(card(page)).toContainText('ほかに変えた記録：架空商事の議事録、（あなたには見えない記録）')
   await expect(card(page).getByRole('note').filter({ hasText: '直っていない所' })).toHaveCount(0)
+  // The quote of before is not what the corrected amount rests on.
+  await expect(card(page)).toContainText('根拠：あなたの直し')
+  await expect(card(page).getByText('根拠：『')).toHaveCount(0)
   await expect(button(page, '確かめて送る')).toBeVisible()
   await shot(page, '4-corrected')
   expect(await server(page, 'asked')).toEqual([])
@@ -105,4 +108,29 @@ test('left halfway elsewhere: said, with an empty field', async ({ page }) => {
   await openPreview(page, 'prepared-set-card', { case: 'halted' })
   await button(page, '続きを直してもらう').click()
   await expect(card(page).getByLabel('どこを直しますか')).toHaveValue('')
+})
+
+test('the result does not fit what is sent: said, nothing to send, and it can be corrected again', async ({ page }) => {
+  await openPreview(page, 'prepared-set-card', { case: 'correct' })
+  await ask(page, 'Slack でも知らせて')
+  await server(page, 'start')
+  await server(page, 'lack')
+  await server(page, 'end', [])
+  await expect(line(page)).toHaveText('直しましたが、送る形にそろいませんでした。このままでは送れません')
+  await expect(button(page, '確かめて送る')).toHaveCount(0)
+  await shot(page, '7-lacking')
+  await ask(page, 'メールだけにして')
+  expect(await server(page, 'asked')).toEqual([{ of: 'run-preview02', correction: null, words: 'メールだけにして', state: 'waiting' }])
+})
+
+test('not reached: the reason is said, and what was unticked stays unticked when the screen is opened again', async ({ page }) => {
+  await openPreview(page, 'prepared-set-card', { case: 'correct', homework: '1' })
+  const box = card(page).getByRole('checkbox', { name: /1\/8 までに見積を送る/ })
+  await box.uncheck()
+  await ask(page, '120万円にして')
+  await server(page, 'unreached')
+  await expect(line(page)).toContainText('サーバーにつながらないため')
+  await page.reload()
+  await expect(box).not.toBeChecked()
+  await expect(card(page).getByRole('checkbox', { name: /名簿をもらう/ })).toBeChecked()
 })

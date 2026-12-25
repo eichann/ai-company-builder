@@ -6,7 +6,9 @@ import type { PreparedChange, PreparedSetView } from '../../../../shared/types/p
 import { CORRECTION_NOTHING_LINE, CORRECTION_STOPPED_LINE } from '../../../../shared/core/run-correction'
 import { useAuthStore } from '../../stores/authStore'
 import { changedTextLines, changeRows } from './correctionChanges'
-import { correctionAlerts, correctionLine, correctionStage, maySendCorrected } from './correctionStage'
+import { correctedButLacking, correctionAlerts, correctionLine, correctionStage, maySendCorrected } from './correctionStage'
+import { basisSummary } from './approvalCard'
+import { correctionFirstMessage } from '../../../shared/ai-turn-steps/correction'
 import { askCorrection, correctionAsks, correctionClaimed, correctionEnded, correctionWaits, giveBackCorrections, type KeptAsk } from './correctionAsks'
 
 const set = (over: Partial<PreparedSetView> = {}): PreparedSetView => ({ runId: 'run-b', step: 'p__s', readiness: 'ready', hash: 'h', slots: [], ...over })
@@ -73,7 +75,13 @@ void test('the words are kept until the correction ended; only a claim that was 
   const now = () => correctionAsks(co)[0]
   askCorrection(co, { of: 'run-a', correction: null, step: 'p__s', title: 't', words: 'w' }, 1)
   correctionClaimed(co, 'fix:run-a', 1, { claimed: false, reason: 'unavailable' })
+  // Why the try did not start is said (unless the runner has a reason of its own), never 「ほかの作業が終わったら」.
   assert.equal(now().state, 'waiting')
+  const waiting = (runner: string | null = null) => correctionLine(set({ runId: 'run-a' }), correctionStage(set({ runId: 'run-a' }), [now()], runner)) ?? ''
+  assert.match(waiting(), /^サーバーにつながらない/)
+  assert.equal(waiting('Claude を選んでください'), 'Claude を選んでください')
+  correctionClaimed(co, 'fix:run-a', 1, { claimed: false, reason: 'not-allowed' })
+  assert.match(waiting(), /^いまは AI を使えない/)
   correctionClaimed(co, 'fix:run-a', 1, { claimed: false, reason: 'taken', said: 'だめでした' })
   assert.deepEqual([now().state, now().said, now().words], ['refused', 'だめでした', 'w'])
   askCorrection(co, { of: 'run-a', correction: 'run-b', step: 'p__s', title: 't', words: 'w2' }, 2)
@@ -131,4 +139,37 @@ void test('another member signed in on this PC reads none of the words', () => {
   useAuthStore.setState({ user: { id: 'u-1' } as never })
   assert.equal(correctionAsks(co).length, 1)
   useAuthStore.setState({ user: null })
+})
+
+void test('what the member unticked outlives the words: kept when the correction ended or was stopped, and never read as an ask', () => {
+  const co = 'co-left'
+  askCorrection(co, { of: 'run-a', correction: null, step: 'p__s', title: 't', words: 'w', left: ['task-1'] }, 1)
+  correctionClaimed(co, 'fix:run-a', 1, { claimed: true, version: 1, message: 'm' })
+  correctionEnded(co, 'fix:run-a', 1, true)
+  const [kept] = correctionAsks(co)
+  assert.deepEqual([kept.left, kept.words, kept.title], [['task-1'], '', ''])
+  assert.equal(maySendCorrected(correctionStage(set({ runId: 'run-a' }), [kept])), true)
+  assert.equal(correctionStage(correcting(false), [kept]).name, 'halted')
+})
+
+void test('a result that does not fit what is sent is said and corrected again; one partly sent, or never corrected, is not', () => {
+  const slot = (state: PreparedSetView['slots'][number]['state']) => ({ slot: 's', kind: 'mail' as const, id: 'm', hash: 'h', state })
+  const c = { of: 'run-a', working: false, changes: [], others: [], left: [] }
+  const lacking = set({ readiness: 'incomplete', correction: c, slots: [slot('ready')] })
+  assert.equal(correctionLine(lacking, correctionStage(lacking, [])), '直しましたが、送る形にそろいませんでした。このままでは送れません')
+  assert.deepEqual([
+    lacking, set({ readiness: 'incomplete', slots: [slot('ready')] }), set({ readiness: 'incomplete', correction: c, slots: [slot('sent'), slot('ready')] }), set({ correction: c, slots: [slot('ready')] }),
+  ].map(correctedButLacking), [true, false, false, false])
+})
+
+void test('a corrected request rests on the member\'s correction, never on the words of before it', () => {
+  const view = { basis: { meetingId: 'm', meetingTitle: null, quote: '150万円で進めます' }, materials: [] }
+  assert.equal(basisSummary(view), '根拠：『150万円で進めます』')
+  assert.equal(basisSummary(view, true), '根拠：あなたの直し（直す前の議事録の言葉もあります）')
+  assert.equal(basisSummary({ ...view, basis: { ...view.basis, quote: null } }, true), '根拠：あなたの直し')
+})
+
+void test('the AI is told not to copy the member\'s words where others read them', () => {
+  const said = correctionFirstMessage({ label: 'l', words: 'w', recordId: 'r', version: 1, items: [], procedure: 'p', step: 'p__s', deliverableFolder: 'f' })
+  assert.match(said, /理由（note）・メール・記録に書き写さないで/)
 })

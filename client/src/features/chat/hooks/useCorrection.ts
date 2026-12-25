@@ -7,6 +7,7 @@ import { askCorrection, correctionAsks, correctionWaitReason, forgetCorrection, 
 import { consultationStatusOfConversation, subscribeConsultationStatuses } from '../consultationStatusStore'
 import { correctionStage, type CorrectionStage } from '../correctionStage'
 
+const NONE_LEFT: readonly string[] = []
 const NO_ASKS: readonly KeptAsk[] = []
 const NO_STAGE: CorrectionStage = { name: 'none', of: null, run: null, words: '', said: null }
 
@@ -26,7 +27,9 @@ const REREAD_MS = 5_000
 export interface Correction {
   stage: CorrectionStage
   /** ［頼む］ with what the member wrote. */
-  ask: (words: string) => void
+  ask: (words: string, left: readonly string[]) => void
+  /** The 案 unticked before the set was corrected, as kept with what was asked. */
+  left: readonly string[]
   /** ［直すのをやめる］. */
   stop: () => void
   stopping: boolean
@@ -50,10 +53,10 @@ export function useCorrection(companyId: string, set: PreparedSetView | null, ti
   const [stopping, setStopping] = useState(false)
   const [stopError, setStopError] = useState<string | null>(null)
   useInterval(reread, stage.name === 'working' || stage.name === 'waiting' ? REREAD_MS : null)
-  const ask = useCallback((words: string) => {
+  const ask = useCallback((words: string, left: readonly string[]) => {
     if (!set?.step || !stage.of) return
     setStopError(null)
-    askCorrection(companyId, { of: stage.of, correction: stage.run, step: set.step, title, words: words.trim() })
+    askCorrection(companyId, { of: stage.of, correction: stage.run, step: set.step, title, words: words.trim(), left: [...left] })
   }, [companyId, set?.step, stage.of, stage.run, title])
   const stop = useCallback(() => {
     const { of, run } = stage
@@ -67,5 +70,6 @@ export function useCorrection(companyId: string, set: PreparedSetView | null, ti
       reread()
     })
   }, [companyId, stage, reread])
-  return { stage, ask, stop, stopping, stopError }
+  const left = asks.find(a => a.of === set?.runId)?.left ?? asks.find(a => a.of === set?.correction?.of)?.left ?? NONE_LEFT
+  return { stage, ask, left, stop, stopping, stopError }
 }

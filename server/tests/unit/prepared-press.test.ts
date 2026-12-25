@@ -738,7 +738,7 @@ describe('what a correction changed in a request (「前→後」)', () => {
   it('is told by the values: another person of the same name is a change', () => {
     const change = (after: string) => requestLines({ create: null, proposedReason: null, changes: [{ field: 'assignee', label: '担当', before: null, after, beforeShown: '（なし）', afterShown: '架空 太郎', changePercent: null }] })
     expect(changedLines(change('u-1'), change('u-1'))).toEqual([])
-    expect(changedLines(change('u-1'), change('u-2'))).toEqual([{ label: '担当', before: '架空 太郎', after: '架空 太郎（見た目は同じですが、前と違います）' }])
+    expect(changedLines(change('u-1'), change('u-2'))).toEqual([{ label: '担当', before: '架空 太郎', after: '架空 太郎（名前は同じですが、中身が変わりました）' }])
   })
 })
 
