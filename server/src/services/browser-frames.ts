@@ -61,6 +61,7 @@
 import { browserAiStopped, levelAllows, normalizeBrowserHost, type BrowserOperationSettings } from '../../shared/core/browser-operation'
 import { isValidFolderName } from '../../shared/core/names'
 import { BROWSER_READINESS_CONDITIONS, browserWriteReadiness, type BrowserReadinessCondition, type BrowserReadinessFacts } from '../../shared/core/browser-readiness'
+import { BROWSER_RECORDING_FORMAT_TAKEN } from '../../shared/core/browser-recording'
 import type { BrowserReadinessView } from '../../shared/types/browser-readiness'
 import { BROWSER_PRESS_FINGERPRINT_RE, BROWSER_PRESS_HOLD_MS } from '../../shared/core/browser-press'
 import { BROWSER_PLAN_TIMES, BROWSER_REPORT_REASONS } from '../../shared/core/browser-plans'
@@ -771,7 +772,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
      */
     async readiness(member: Member, query: { host?: string; skill?: string }, deviceKey?: string): Promise<Outcome<BrowserReadinessView>> {
       const r = await readinessRead(member, query, deviceKey)
-      return r.ok ? ok(r.value.view) : r
+      return r.ok ? ok({ ...r.value.view, recordingFormat: BROWSER_RECORDING_FORMAT_TAKEN }) : r
     },
 
     /**

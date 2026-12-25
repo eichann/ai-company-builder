@@ -379,8 +379,10 @@ test('a site\'s next thing: this app\'s own words for what the server named; ［
   const { dir } = tempFile()
   try {
     let next: unknown = { condition: 'person-read-only', who: 'admin', words: '<b>server text</b>' }
+    /** What a newer server says besides (its newest recording format): never in the way of the next thing. */
+    let more: Record<string, unknown> = {}
     const server = fakeServer(req => {
-      if (req.path.endsWith('/browser-readiness')) return { json: { success: true, data: next === null ? { ready: true, checkedAt: 'x' } : { ready: false, next, checkedAt: 'x' } } }
+      if (req.path.endsWith('/browser-readiness')) return { json: { success: true, data: { ...(next === null ? { ready: true, checkedAt: 'x' } : { ready: false, next, checkedAt: 'x' }), ...more } } }
       if (req.path.endsWith('/browser-readiness/ask')) return { json: { success: true, data: { asked: true, words: '管理者にお願いしました。' } } }
       return { status: 500, json: {} }
     })
@@ -405,6 +407,11 @@ test('a site\'s next thing: this app\'s own words for what the server named; ［
     next = null
     assert.deepEqual(await device.readiness(CO, 'forms.example.test'), { kind: 'ready' })
     assert.deepEqual(await device.readinessAnswer(CO, 'forms.example.test'), { ready: true, checkedAt: 'x' })
+    more = { recordingFormat: 3 }
+    assert.deepEqual(await device.readiness(CO, 'forms.example.test'), { kind: 'ready' })
+    assert.equal((await device.readinessAnswer(CO, 'forms.example.test'))?.recordingFormat, 3)
+    more = {}
+    assert.equal((await device.readinessAnswer(CO, 'forms.example.test'))?.recordingFormat, undefined, 'a server from before says nothing')
     // A name that is not a site's is never put in an address.
     const before = server.seen.length
     assert.deepEqual(await device.readiness(CO, 'a/b?c'), { kind: 'quiet' })
