@@ -52,16 +52,16 @@ async function main() {
   const page = () => BrowserWindow.getAllWindows()[0].webContents
   const js = (code: string) => page().executeJavaScript(code, true) as Promise<unknown>
   const press = async (id: string) => {
-    // Read again when the page was just being replaced (a busy machine).
-    const place = () => js(`(() => { const b = document.getElementById('${id}').getBoundingClientRect(); return [Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)] })()`) as Promise<[number, number]>
-    const [x, y] = await place().catch(() => wait(1000).then(place))
+    const [x, y] = await js(`(() => { const b = document.getElementById('${id}').getBoundingClientRect(); return [Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)] })()`) as [number, number]
     page().sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
     page().sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
     await wait(300)
   }
+  // Electron's insertText now and then says the frame is gone though the page did not move: the same typing from inside the page.
+  const type = (text: string) => page().insertText(text).catch(() => js(`document.execCommand('insertText', false, ${JSON.stringify(text)})`))
   if (scenario.kind === 'login') {
     await press('pw')
-    await page().insertText('x')
+    await type('x')
     await press('in')
     await wait(1500)
     const before = state()
@@ -75,7 +75,7 @@ async function main() {
     for (const way of ['fetch', 'xhr', 'keepalive', 'beacon', 'frame', 'worker', 'socket', 'form']) { js(`go('${way}', '${way}')`).catch(() => {}); await wait(500) }
     // One more, asked about and still waiting as the window goes.
     await page().loadURL(`https://${site.host}/`)
-    for (const f of site.fields) { await press(f.id); await page().insertText(f.value) }
+    for (const f of site.fields) { await press(f.id); await type(f.value) }
     await press(site.presses[0].id)
     const waiting = await until(() => asked > 0)
     BrowserWindow.getAllWindows()[0].destroy()
@@ -87,7 +87,7 @@ async function main() {
     await page().loadURL(`https://${site.host}/attach`)
     await wait(500)
     await press('title')
-    await page().insertText('見積')
+    await type('見積')
     // A file on disk, as a person picks one.
     fs.writeFileSync(path.join(dir, 'quote.pdf'), '%PDF-1.4 made up')
     const { root } = await page().debugger.sendCommand('DOM.getDocument') as { root: { nodeId: number } }
@@ -103,7 +103,7 @@ async function main() {
   const held = page().session
   await page().loadURL(`https://${site.host}${site.start}`)
   await wait(500)
-  for (const f of site.fields) { await press(f.id); await page().insertText(f.value); await wait(200) }
+  for (const f of site.fields) { await press(f.id); await type(f.value); await wait(200) }
   if (site.automatic.length > 0) await wait(6000)
   for (const p of site.presses) { const before = asked; await press(p.id); await until(() => asked > before); await wait(1500) }
   await recordings.stop('company-1')
