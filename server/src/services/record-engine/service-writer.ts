@@ -5,7 +5,7 @@ import { implementsInterface, normalizeRecordTitle, titleOnOneLine, type TypeDef
 import { SYSTEM_ACTOR_PREFIX, type LedgerChange, type LedgerEntry, type LedgerValue, type LedgerVia } from '../../../shared/core/record-ledger'
 import { newRecordId, RECORD_ID_RE } from '../../../shared/core/records'
 import type { RecordSummary } from '../../../shared/types/records'
-import type { RecordAccessRow, RecordAudience, RecordLinkRow, RecordMemberSet, RecordRepository } from '../../ports/records'
+import type { RecordAccessRow, RecordAudience, RecordLinkRow, RecordMemberSet, RecordRepository, RecordRow } from '../../ports/records'
 import { BY_PLACE, listedUserIds, recordReader } from '../record-access'
 import { currentTypes } from '../record-index'
 import { recordSummaries } from '../records'
@@ -121,10 +121,11 @@ export interface ServiceTransitionInput {
    */
   addMembers?: readonly string[]
   /**
-   * Move the record to fewer readers: a folder all of whose readers read it now, or the actor alone. Kept in the ledger
-   * as `place.*` before / after; anything wider, and another person's own, is refused (`bad-place`).
+   * After this, nobody reads the record who would not read one standing at this place. Already so: it stays. Else it moves
+   * to that folder when all its readers read the record now, or to the actor alone — never to anyone new. Kept in the
+   * ledger as `place.*` before / after; another person's own, or one the actor does not read where it stands: `bad-place`.
    */
-  narrowTo?: { folder: string } | { personalOwner: string }
+  noWiderThan?: ServicePlace
 }
 
 export type ServiceWriteFailure =
@@ -260,6 +261,23 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
     if (parents.length === 0) return true
     const scopes = companyData.forCompany(companyId).scopes.listWithRules()
     return parents.every(p => placeWithin(companyId, scopes, id => deps.roleOf(companyId, id), place, p))
+  }
+
+  /** Where `row` moves so that nobody reads it who would not read `place` (`noWiderThan`); null: it is so already. */
+  function narrowerPlace(companyId: string, row: RecordRow, place: ServicePlace, actorId: string): { folder: string | null; personalOwner: string | null } | 'refused' | null {
+    const scopes = companyData.forCompany(companyId).scopes.listWithRules()
+    const role = deps.roleOf(companyId, actorId)
+    if (role === null || !recordReader({ companyId, userId: actorId, role }, scopes, BY_PLACE).record(row)) return 'refused'
+    if (row.personalOwner !== null) return null
+    const within = (a: RecordAccessRow, b: RecordAccessRow) => placeWithin(companyId, scopes, id => deps.roleOf(companyId, id), a, b)
+    const list = 'members' in place ? place.members : null
+    const target = {
+      ...row, folder: ('folder' in place && place.folder) || null, personalOwner: 'personalOwner' in place ? place.personalOwner : null,
+      members: list, memberSets: 'members' in place ? place.memberSets ?? [] : [], audience: place.audience ?? null,
+    }
+    if (within(row, target)) return null
+    const moved = { ...target, audience: row.audience }
+    return target.folder !== null && list === null && within(moved, target) && within(moved, row) ? { folder: target.folder, personalOwner: null } : { folder: null, personalOwner: actorId }
   }
 
   function checkFields(companyId: string, def: TypeDefinition, raw:Record<string, LedgerValue> | undefined): { values: Record<string, LedgerValue> } | ServiceWriteFailed {
@@ -495,13 +513,9 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
           : kept.filter(x => x.name === follow && !currentLinks.some(c => c.name === follow && c.targetId === x.targetId))
         if (!withinParents(companyId, records, def, after, asked)) return fail('bad-place')
       }
-      let narrowed: { folder: string | null; personalOwner: string | null } | null = null
-      if (input.narrowTo) {
-        narrowed = 'folder' in input.narrowTo ? { folder: input.narrowTo.folder, personalOwner: null } : { folder: null, personalOwner: input.narrowTo.personalOwner }
-        const within = narrowed.personalOwner !== null
-          ? narrowed.personalOwner === input.actor.id
-          : row.personalOwner === null && placeWithin(companyId, companyData.forCompany(companyId).scopes.listWithRules(), id => deps.roleOf(companyId, id), { ...row, ...narrowed, members: null, memberSets: [] }, row)
-        if (!within) return fail('bad-place')
+      const narrowed = input.noWiderThan ? narrowerPlace(companyId, row, input.noWiderThan, input.actor.id) : null
+      if (narrowed === 'refused') return fail('bad-place')
+      if (narrowed) {
         if (row.members !== null) changes.push({ field: 'place.members', before: listLedgerValue(row.members, (row.memberSets ?? []).map(s => ({ type: s.type, id: s.id }))), after: null })
         if (row.personalOwner !== narrowed.personalOwner) changes.push({ field: 'place.personal_owner', before: row.personalOwner, after: narrowed.personalOwner })
         if (row.folder !== narrowed.folder) changes.push({ field: 'place.folder', before: row.folder, after: narrowed.folder })

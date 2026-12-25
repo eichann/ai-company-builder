@@ -66,8 +66,8 @@ import type { Member } from '../access'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { VAULT_UNAVAILABLE } from '../../ports/secret-cipher'
 import { NOT_SENT_VAULT_TEXT } from '../../../shared/core/vault-words'
-import { primed, recordReader, type ConcernedReading } from '../record-access'
-import { actorGone, credentialGone, listReadsSources, placeOfRow, placeWithin, restrictedPlaceOf, type ActorInput, type ServicePlace, type ServiceRecordWriter, type ServiceWriteFailed } from '../record-engine'
+import { BY_PLACE, primed, recordReader, type ConcernedReading } from '../record-access'
+import { actorGone, credentialGone, listReadsSources, placeOfRow, restrictedPlaceOf, type ActorInput, type ServicePlace, type ServiceRecordWriter, type ServiceWriteFailed } from '../record-engine'
 import { currentTypes } from '../record-index'
 import { RECORDS_DISABLED } from '../records'
 import { findMeetingOutput } from '../meeting-outputs'
@@ -1739,28 +1739,21 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   }
 
   /**
-   * Where a draft moves when its words are written again: null while everyone who reads it would read one made now from the
-   * same sources. Else that one's folder when it only narrows, or its author alone (a list, a place it cannot take, a
-   * source the author no longer reads). Never wider.
+   * Whom a draft written again may at most be read by: who would read one made now from the same sources; its author alone
+   * where none could be made (a list wider than a source, a source the author no longer reads). Undefined: it stands where
+   * its author does not read by place, and stays there.
    */
-  function narrowerPlace(member: Member, messageId: string): { folder: string } | { personalOwner: string } | null {
+  function noWiderNow(member: Member, messageId: string): ServicePlace | undefined {
     const { records, scopes } = companyData.forCompany(member.companyId)
     const row = records.byIds([messageId])[0]
-    if (!row || row.personalOwner !== null) return null
+    if (!row || !recordReader(member, scopes.listWithRules(), BY_PLACE).record(row)) return undefined
     const links = records.linksFrom([messageId])
     const live = new Map(records.byIds(links.flatMap(l => (l.targetId ? [l.targetId] : []))).filter(r => r.removedAt === null).map(r => [r.id, r]))
     const source = (name: string) => links.flatMap(l => (l.name === name && l.targetId ? [live.get(l.targetId) ?? null] : []))[0] ?? null
     const ctx = { meeting: source('meeting'), bundle: source('bundle'), interaction: source('interaction'), task: source('task') }
     const reader = recordReader(member, scopes.listWithRules(), deps.concerned)
-    const alone = { personalOwner: member.userId }
-    if (Object.values(ctx).some(r => r !== null && !reader.record(r))) return alone
-    const place = draftPlace(member, ctx)
-    if ('ok' in place || 'personalOwner' in place) return alone
-    const within = (a: Parameters<typeof placeWithin>[3], b: Parameters<typeof placeWithin>[3]) => placeWithin(member.companyId, scopes.listWithRules(), u => deps.roleOf(member.companyId, u), a, b)
-    const now = { ...row, folder: place.folder ?? null, personalOwner: null, members: 'members' in place ? place.members : null, memberSets: 'members' in place ? place.memberSets ?? [] : [], audience: place.audience ?? null }
-    if (within(row, now)) return null
-    const kept = { ...now, audience: row.audience }
-    return !('members' in place) && place.folder && within(kept, now) && within(kept, row) ? { folder: place.folder } : alone
+    const place = Object.values(ctx).some(r => r !== null && !reader.record(r)) ? null : draftPlace(member, ctx)
+    return place === null || 'ok' in place ? { personalOwner: member.userId } : place
   }
 
   const linksOf = (ctx: { meetingId: string | null; bundleId: string | null; interactionId: string | null; taskId?: string | null }) => ({
@@ -1976,9 +1969,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (accepted) throw new WriteFailed({ ok: false, reason: 'stale' })
       const fixed = deps.payloads.fix(member.companyId, KIND, d.mail.messageId, canonical)
       if (!fixed || fixed.version !== next) throw new WriteFailed({ ok: false, reason: 'stale' })
-      const narrowTo = narrowerPlace(member, d.mail.messageId)
+      const noWiderThan = noWiderNow(member, d.mail.messageId)
       const r = writer.transition(member.companyId, {
-        recordId: d.mail.messageId, action: 'edit', expectedVersion: d.recordVersion, to: null, ...(narrowTo ? { narrowTo } : {}),
+        recordId: d.mail.messageId, action: 'edit', expectedVersion: d.recordVersion, to: null, ...(noWiderThan ? { noWiderThan } : {}),
         fields: { subject, payload_hash: fixed.hash, payload_version: next, ...extra }, actor: { id: member.userId, ...actor, source: actor.source ?? null },
       })
       if (!r.ok) throw new WriteFailed(r)

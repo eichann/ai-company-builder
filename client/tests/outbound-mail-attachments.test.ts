@@ -25,6 +25,7 @@ import { createRecordsApi } from '../electron/records/api'
 import { createRecordTools } from '../electron/records/tools'
 import { createOutboundMailApi } from '../electron/features/outbound-mail/ipc'
 import { MAIL_DRAFT_PART_TYPE, readMailDraft } from '../shared/outbound-mail'
+import { earlierShown } from '../../shared/core/outbound-words'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import type { TypeDefinition } from '../../shared/core/record-types'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
@@ -382,6 +383,19 @@ test('the send says which earlier message the card showed (null: none); anything
   assert.deepEqual(bodies, [{ hash: HASH, earlierShown: 'send-1' }, { hash: HASH, earlierShown: null }, { hash: HASH }])
   for (const bad of ['', 'x'.repeat(81), 1, ['send-1']]) assert.equal((await send(bad)).success, false)
   assert.equal(bodies.length, 3)
+})
+
+test('an earlier message is read whatever record it is opened by (a 任せた催促: its やること), so the next press says it was shown', () => {
+  const chat = (messageId: string) => readMailDraft(draft({
+    channel: 'slack', subject: '', to: [{ ref: REF, email: 'moriya@div.example', name: null, source: 'member', firstTime: false }],
+    earlierToSame: { sendId: 'reminder-1:1', messageId, message: '11/04 10:05 に、この件で同じ相手へ送っています' },
+  }))
+  for (const id of ['task-0ea1ea1ea1ea1ea1', 'outbound_message-0ea1ea1ea1ea1ea1']) {
+    const read = chat(id)
+    assert.equal(read?.earlierToSame?.messageId, id)
+    assert.equal(earlierShown(read!), 'reminder-1:1')
+  }
+  assert.equal(chat('../x')?.earlierToSame, undefined)
 })
 
 test('the send names whom the card showed (one address, last argument); anything else never leaves main', async () => {

@@ -2,6 +2,7 @@ import { appCardKind } from './app-card'
 import { DRAFT_BASIS_LIMITS, REPLY_CONTEXT_KINDS, type DraftBasisView } from '../../shared/core/reply-context'
 import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
 import { ATTACHMENT_LIMITS, attachmentRecordOf, isAttachmentOrigin, RECIPIENT_SOURCE_LABELS, RECIPIENT_SOURCES, RESEND_REASON_MAX, replySubject, resendReasonOf, sanitizeAttachmentName, SHA256_HEX_RE, type RecipientSource } from '../../shared/core/mail'
+import { RECORD_ID_RE } from '../../shared/core/records'
 import { SOURCE_KINDS }
  from '../../shared/core/source-slots'
 import { mailToAiText, sendNamesWhomShown } from '../../shared/core/outbound-words'
@@ -273,11 +274,11 @@ export function readMailDraft(data: unknown): OutboundMailView | undefined {
   }
 }
 
-/** An earlier message to the same colleague on the same やること (absent or malformed: none shown, and the server refuses a send that did not show one). */
+/** An earlier message to the same colleague on the same やること; `messageId`: the record ［開く］ opens — that message, or the やること for a 任せた催促 (absent or malformed: none shown, and the server refuses a send that did not show one). */
 function readEarlierToSame(v: unknown): Pick<OutboundMailView, 'earlierToSame'> {
   if (!v || typeof v !== 'object') return {}
   const e = v as Record<string, unknown>
-  if (!str(e.sendId, 80) || e.sendId === '' || !str(e.messageId, 80) || !RECORD_ID.test(e.messageId) || !str(e.message, 300)) return {}
+  if (!str(e.sendId, 80) || e.sendId === '' || !str(e.messageId, 80) || !RECORD_ID_RE.test(e.messageId) || !str(e.message, 300)) return {}
   return { earlierToSame: { sendId: e.sendId, messageId: e.messageId, message: e.message } }
 }
 

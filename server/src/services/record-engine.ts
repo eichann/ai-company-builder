@@ -62,7 +62,6 @@ export {
   createMigrationRecordWriter, MIGRATION_CREATE_ACTION, type MigrationMakeInput, type MigrationRecordWriter, type MigrationStartInput,
 } from './record-engine/migration-writer'
 export { audienceOfSources, recordsMadeFrom } from './record-engine/audience'
-export { placeWithin } from './record-engine/bundle-place'
 export {
   createServiceRecordWriter, listReadsSources, placeOfRow, restrictedPlaceOf, type ServiceActor, type ServicePlace, type ServiceCreateInput, type ServiceRecordWriter, type ServiceTransitionInput,
   type ServiceWriteFailed, type ServiceWriteFailure, type ServiceWriteResult,

@@ -2987,12 +2987,23 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
           move(taskId, '催促の少人数')
           expect((await aiDraft(null, { taskId }, 'AI が直した文')).value.draft.id).toBe(d.id)
           expect(placeOf(d.id).folder).toBe('催促の少人数')
-          // The writer itself moves a record to fewer readers only, and to nobody's own but the actor's.
-          for (const narrowTo of [{ folder: '営業部' }, { folder: '催促のよその部屋' }, { personalOwner: 'm-tanaka' }]) {
-            const asked = { recordId: d.id, action: 'edit', expectedVersion: stateOf(d.id).version, to: null, narrowTo, actor: { id: 'm-sato', kind: 'human' as const, source: null } }
-            expect(store.writer.transition(CO, asked)).toMatchObject({ ok: false, reason: 'bad-place' })
-          }
+          // The writer itself moves a record to fewer readers only, and never to anyone new.
+          const asked = (noWiderThan: Json) => store.writer.transition(CO, { recordId: d.id, action: 'edit', expectedVersion: stateOf(d.id).version, to: null, noWiderThan, actor: { id: 'm-sato', kind: 'human', source: null } })
+          expect(asked({ folder: '営業部' }).ok).toBe(true)
           expect(placeOf(d.id)).toEqual({ folder: '催促の少人数', personal_owner: null })
+          for (const other of [{ folder: '催促のよその部屋' }, { personalOwner: 'm-tanaka' }, { members: ['m-sato', 'm-tanaka'] }]) {
+            move(d.id, '催促の少人数')
+            expect(asked(other).ok).toBe(true)
+            expect(placeOf(d.id), JSON.stringify(other)).toEqual({ folder: null, personal_owner: 'm-sato' })
+          }
+          // Another's own, and one the actor does not read where it stands: refused.
+          for (const [folder, by] of [[null, 'm-tanaka'], ['催促のよその部屋', null]] as const) {
+            move(d.id, folder, by)
+            expect(asked({ personalOwner: 'm-sato' }), String(folder)).toMatchObject({ ok: false, reason: 'bad-place' })
+          }
+          // The author still corrects a draft standing there: it stays.
+          expect((await service.update(sato, human, d.id, { expectedVersion: 2, body: '本人が直した文' })).ok).toBe(true)
+          expect(placeOf(d.id)).toEqual({ folder: '催促のよその部屋', personal_owner: null })
         } finally {
           for (const id of ['om-s-narrow', 'om-s-away']) { db.prepare('DELETE FROM scope_rules WHERE company_id = ? AND scope_id = ?').run(CO, id); db.prepare('DELETE FROM scopes WHERE company_id = ? AND id = ?').run(CO, id) }
         }
