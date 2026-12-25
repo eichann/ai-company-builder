@@ -876,6 +876,27 @@ export function workValueNamed(text: string, values: ReadonlyArray<{ value: stri
   if (!WORK_VALUE_MARK_ANYWHERE_RE.test(plain)) return { text }
   return values.some(v => browserValueText(v.value) === browserValueText(text)) ? { text } : { refused: 'value-mixed' }
 }
+/** A value's number as an AI writes it among its own words, however wide or spaced: the member's (`<<値N>>`) or one read (`<<読んだ値N>>`). */
+const VALUE_MARK_IN_WORDS_RE = /[<＜]{2}\s*(読んだ)?\s*値\s*([0-9０-９]*)\s*[>＞]{2}/g
+const VALUE_IN_WORDS_MAX = 40
+const VALUE_UNKNOWN = '（値）'
+/**
+ * An AI's words as a card shows them: the number of a value in them (`<<値N>>`) replaced by the value itself in 「」, one
+ * line and short, one under a password's name left out; a number the app does not know, or a value that cannot be shown as
+ * it is, 「（値）」. For the card alone: the words kept, sent, promised or handed to an AI stay as written. The one place.
+ */
+export function workWordsShown(text: string, values: ReadonlyArray<{ label: string; value: string }>): string {
+  const shown = text.replace(VALUE_MARK_IN_WORDS_RE, (_, read: string | undefined, n: string) => {
+    // A value read off a site is renumbered as one of the member's before the work starts: no number of its own is known here.
+    const v = read ? undefined : values[Number(n.normalize('NFKC') || '0') - 1]
+    if (!v || !pressValueShowable(v.value)) return VALUE_UNKNOWN
+    if (isSecretFieldName(v.label)) return BROWSER_WORK_CARD_WORDS.pressSecret
+    const line = [...v.value.replace(/\s+/g, ' ').trim()]
+    return `「${line.length > VALUE_IN_WORDS_MAX ? `${line.slice(0, VALUE_IN_WORDS_MAX).join('')}…` : line.join('')}」`
+  })
+  // The renderer refuses a card with a longer sentence (`readBrowserWriteView`): the values are left out, never the card.
+  return shown.length <= L.summary - 50 ? shown : text.replace(VALUE_MARK_IN_WORDS_RE, VALUE_UNKNOWN)
+}
 /** What the operator reads in its history for a refused value (`WorkValueRefusal`): what happened, what to do instead. */
 export const WORK_VALUE_NOT_TYPED: Readonly<Record<WorkValueRefusal, string>> = Object.freeze({
   'no-value': '入力しませんでした：その番号の値は person.values にありません。person.values の number を確かめて、"<<値N>>" だけを書いてください。',
@@ -1390,7 +1411,9 @@ export const BROWSER_WORK_CARD_WORDS = {
   title: 'ブラウザ操作：AI が書く作業',
   plan: 'これからすること（AI が下見して書いたものです）',
   affects: (s: string) => `ほかに影響する人・もの：${s}`,
-  frame: (f: WorkFrame) => `書く先：${browserSkillWriteLine(frameWrite(f))}`,
+  does: (times: ReadonlyArray<readonly [string, number]>) => `サイトへ書くこと：${times.map(([what, n]) => `${what} ${n}回まで`).join('、')}`,
+  /** One of a run's writes by its place among them: the same name where it is spoken of without its address. */
+  frameAt: (i: number, all: number) => (all > 1 ? `${i + 1}つ目の書く先` : '書く先'),
   /** Where the run reads after it writes, to check what it wrote (the declaration's after_read), in one line. */
   afterRead: (addresses: readonly string[]) => `書いたあと確かめに読むところ：${addresses.join('、')}`,
   resultTitle: 'AI がサイトで書いたこと',
@@ -1552,10 +1575,15 @@ export function workCardButtons(view: Partial<Pick<BrowserWriteView, 'next' | 'f
   }
 }
 
-/** The plan card's sentences: what will be done, who else is affected, each frame with its count. */
+/** The plan card's sentences: what will be done, who else is affected, what is done at the site and how many times at most. */
 export function workPlanSentences(input: { summary: string; affects: string; frames: readonly WorkFrame[] }): string[] {
-  return [input.summary, ...(input.affects.trim() ? [CW.affects(input.affects)] : []), ...input.frames.map(CW.frame)]
+  const times = new Map<string, number>()
+  for (const f of input.frames) times.set(browserSkillWriteDoes(f), (times.get(browserSkillWriteDoes(f)) ?? 0) + f.max)
+  return [input.summary, ...(input.affects.trim() ? [CW.affects(input.affects)] : []), ...(times.size > 0 ? [CW.does([...times])] : [])]
 }
+/** Each frame whole — its address, its fixed fields, its count — and where the run reads after it: what the plan's check needs, folded. */
+export const workPlanAddresses = (frames: readonly WorkFrame[], afterRead: readonly string[] = []): string[] =>
+  [...frames.map((f, i) => `${CW.frameAt(i, frames.length)}：${browserSkillWriteLine(frameWrite(f))}`), ...(afterRead.length > 0 ? [CW.afterRead(afterRead)] : [])]
 
 /** One after-read address on the card: what it was before (null: not read; 'created': new), what it is now (null: not read), what was sent. */
 export interface AfterReadResult {
@@ -1717,11 +1745,11 @@ export const workWriteLine = (method: string, framePath: string | null, frameQue
   `${method} ${framePath === null ? '（枠の外）' : frameQuery === null ? framePath : `${framePath}?${browserSkillQueryWords(frameQuery)}`}`
 
 /**
- * Where a write that waits for the person goes and what it does there, for the card's top line: the frame's whole address and
- * the kind in the words the plan's line uses (`browserSkillWriteDoes`), never the method's name.
+ * Where a write that waits for the person goes and what it does there: the kind, for the card's top line, in the words the
+ * plan's line uses (`browserSkillWriteDoes`, never the method's name), and the frame's whole address, one press away.
  */
-export const workWaitingLine = (f: Pick<WorkFrame, 'method' | 'path' | 'query' | 'fields'>): string =>
-  `（${f.path}${f.query === null ? '' : `?${browserSkillQueryWords(f.query)}`}）・すること：${browserSkillWriteDoes(f)}`
+export const workWaitingLine = (f: Pick<WorkFrame, 'method' | 'path' | 'query' | 'fields'>): { does: string; address: string } =>
+  ({ does: browserSkillWriteDoes(f), address: `${f.path}${f.query === null ? '' : `?${browserSkillQueryWords(f.query)}`}` })
 
 /**
  * The card's line of a held write refused as outside every frame (incident 2026-11-27: 「POST（枠の外）」 told nobody what
