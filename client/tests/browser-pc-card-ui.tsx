@@ -10,6 +10,7 @@ import '../src/index.css'
 import { AssistantMessageParts } from '../src/features/chat/components/MessageParts'
 import { ReviewActionsContext } from '../src/features/chat/review-context'
 import { BROWSER_PC_WORDS, type BrowserPcView } from '../shared/browser-device'
+import { BROWSER_NOT_READY_AI_WORDS } from '../shared/browser-not-ready'
 import { BROWSER_PC_CARD, type BrowserPcCardRef } from '../shared/browser-pc-card'
 import { installElectronAPI } from './ui/fixtures/electron-api'
 
@@ -30,17 +31,20 @@ installElectronAPI({
 })
 
 const agent = query.get('agent')
-const card: BrowserPcCardRef = { id: '1', companyId: 'co-preview', conversationId: 'conv-preview', ...(agent ? { agent } : {}), at: '2026-12-25T01:00:00.000Z' }
+const why = (query.get('why') ?? 'register') as 'register' | 'waiting' | 'again' | 'cannot'
+const card: BrowserPcCardRef = { id: '1', companyId: 'co-preview', conversationId: 'conv-preview', ...(agent ? { why: 'agent' as const, agent } : { why }), at: '2026-12-25T01:00:00.000Z' }
 const message: UIMessage = {
   id: 'm', role: 'assistant',
-  parts: [{ type: 'text', text: 'サイトは開けていません。下のカードを見てください。' }, { type: BROWSER_PC_CARD.partType, id: 'browser-pc-1', data: card }] as UIMessage['parts'],
+  parts: [
+    { type: 'dynamic-tool', toolCallId: 't', toolName: 'mcp__acb_browser__browser_browse', state: 'output-available', input: { site: 'shop.example.test' }, output: BROWSER_NOT_READY_AI_WORDS[agent ? 'agent' : why] },
+    { type: 'text', text: 'サイトは開けていません。下のカードを見てください。' }, { type: BROWSER_PC_CARD.partType, id: 'browser-pc-1', data: card }] as UIMessage['parts'],
 }
 if (query.get('theme') === 'dark') document.documentElement.classList.add('dark')
 
 function Preview() {
   const [lines, setLines] = useState<string[]>([])
   report = line => setLines(p => [...p, line])
-  const actions = useMemo(() => ({ confirm: () => {}, requestChanges: () => {}, say: (text: string) => report(`送信 ${text}`) }), [])
+  const actions = useMemo(() => ({ confirm: () => {}, requestChanges: () => {}, say: (text: string) => report(`送信 ${text}`), openBrowserPcCard: query.get('went') ? 'later' : '1' }), [])
   return (
     <main className="min-h-screen bg-bg p-8 text-text">
       <ReviewActionsContext.Provider value={actions}>

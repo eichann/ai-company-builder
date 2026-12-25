@@ -40,6 +40,6 @@ export function BrowserInspectionCardView({ card }: { card: BrowserInspectionRef
 
 /** 「ブラウザ操作を使う準備」: once this PC is usable, the asked work goes on through the conversation's ordinary send. */
 export function BrowserPcCardView({ card }: { card: BrowserPcCardRef }) {
-  const { say } = useContext(ReviewActionsContext)
-  return <BrowserPcCard card={card} say={say} />
+  const { say, openBrowserPcCard } = useContext(ReviewActionsContext)
+  return <BrowserPcCard card={card} say={say} wentOn={!!say && openBrowserPcCard !== card.id} />
 }

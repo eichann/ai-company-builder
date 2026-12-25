@@ -12,34 +12,39 @@ import { useBrowserPc } from '../hooks/useBrowserPc'
  * and could not: the one next thing, and then the asked work goes on. ［この PC を登録する］ is Settings' own press (same
  * hook, same main-window check, the server decides). Usable at once (an owner / admin's PC): the consultation goes on by
  * itself. Waiting for an administrator: the card says so, looks again when the member comes back to ACB, and then offers
- * ［続きを頼む］.
+ * ［続きを頼む］. `wentOn`: the consultation is past this card, so it only says so (browserPcOpen.ts).
  */
-export const BrowserPcCard = memo(function BrowserPcCard({ card, say }: { card: BrowserPcCardRef; say?: (text: string) => void }) {
+export const BrowserPcCard = memo(function BrowserPcCard({ card, say, wentOn }: { card: BrowserPcCardRef; say?: (text: string) => void; wentOn: boolean }) {
   return (
     <div role="group" aria-label={W.heading} data-browser-pc-card className={`my-2 rounded-card border p-3 ${STATE_BOX.plain}`}>
       <div className="flex items-center gap-1.5 text-body font-strong text-text">
         <PlugsConnected size={15} weight="bold" aria-hidden className="text-text-muted" />
         {W.heading}
       </div>
-      <p className="mt-2 text-small text-text-muted">{W.stopped}</p>
-      {card.agent ? <OtherAgent agent={card.agent} say={say} /> : <ThisPc companyId={card.companyId} say={say} />}
+      {wentOn ? <p className="mt-2 text-small text-text-muted">{W.wentOn}</p>
+        : card.why === 'cannot' ? <p className="mt-2 text-small text-text">{BROWSER_PC_WORDS.unavailable}</p>
+          : card.why === 'agent' ? <OtherAgent agent={card.agent} say={say} />
+            : <ThisPc companyId={card.companyId} why={card.why} say={say} />}
     </div>
   )
 })
 
+const Stopped = () => <p className="mt-2 text-small text-text-muted">{W.stopped}</p>
 const Said = () => <p role="status" className="mt-2 text-small text-text-muted">{W.resumed}</p>
 
 function OtherAgent({ agent, say }: { agent: string; say?: (text: string) => void }) {
   const [said, setSaid] = useState(false)
+  if (said) return <Said />
   return (
     <>
+      <Stopped />
       <p className="mt-1 text-small text-text">{W.agent(agent)}</p>
-      {said ? <Said /> : say && <Button size="sm" className="mt-2" onClick={() => { setSaid(true); say(W.resume) }}>{W.agentGoOn}</Button>}
+      {say && <Button size="sm" className="mt-2" onClick={() => { setSaid(true); say(W.resume) }}>{W.agentGoOn}</Button>}
     </>
   )
 }
 
-function ThisPc({ companyId, say }: { companyId: string; say?: (text: string) => void }) {
+function ThisPc({ companyId, why, say }: { companyId: string; why: 'register' | 'waiting' | 'again'; say?: (text: string) => void }) {
   const [said, setSaid] = useState(false)
   /** The member pressed ［この PC を登録する］ here and its answer has not come: only that press goes on by itself. */
   const pressed = useRef(false)
@@ -64,8 +69,9 @@ function ThisPc({ companyId, say }: { companyId: string; say?: (text: string) =>
   const boxRef = useCallback((el: HTMLDivElement | null) => { shown.current = el; loadRef(el) }, [loadRef])
   return (
     <div ref={boxRef} className="mt-1 text-small text-text">
-      {!pc.view && <p>{pc.busy ? W.loading : W.mainWindow}</p>}
-      {state && <p>{state === 'none' ? BROWSER_PC_WORDS.none : BROWSER_PC_WORDS[state]}</p>}
+      {(state === 'none' || state === 'revoked' || (!pc.view && !pc.busy && why !== 'waiting')) && <Stopped />}
+      {!pc.view && <p>{pc.busy ? W.loading : why === 'waiting' ? W.waiting : W.mainWindow}</p>}
+      {state && <p>{state === 'pending' ? W.waiting : BROWSER_PC_WORDS[state]}</p>}
       {(state === 'none' || state === 'revoked') && pc.view && (
         <>
           <p className="mt-1 text-text-muted">{W.label(pc.view.suggestedLabel)}</p>
@@ -73,7 +79,7 @@ function ThisPc({ companyId, say }: { companyId: string; say?: (text: string) =>
         </>
       )}
       {pc.view && pc.message && <p role="alert" className={`mt-2 rounded-control border px-2 py-1.5 ${STATE_BOX.error}`}>{pc.message}</p>}
-      {said ? <Said /> : say && (state === 'enabled' || (!pc.view && !pc.busy)) && (
+      {said ? <Said /> : say && (state === 'enabled' || (!pc.view && !pc.busy && why !== 'waiting')) && (
         <Button size="sm" variant={state === 'enabled' ? 'primary' : 'secondary'} className="mt-2" onClick={goOn}>{state === 'enabled' ? W.goOn : W.registeredGoOn}</Button>
       )}
     </div>

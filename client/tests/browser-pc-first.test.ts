@@ -12,7 +12,8 @@ import { MockLanguageModelV3 } from 'ai/test'
 import { simulateReadableStream } from 'ai'
 import { trustingChatPlace } from './chat-place-trusting.ts'
 import { createBrowserPcFirst } from '../electron/browser-request/pc-first'
-import { BROWSER_NOT_READY_AI_WORDS as AI, BROWSER_PC_CARD, browserNotReady, readBrowserPcCard, type BrowserPcCardRef } from '../shared/browser-pc-card'
+import { BROWSER_NOT_READY_AI_WORDS as AI, browserNotReady } from '../shared/browser-not-ready'
+import { BROWSER_PC_CARD, readBrowserPcCard, type BrowserPcCardRef } from '../shared/browser-pc-card'
 import type { BrowserPcView } from '../shared/browser-device'
 import type { AppCardPart } from '../shared/app-card'
 
@@ -54,6 +55,7 @@ test('why the tools cannot run: the AI first, then this PC\'s registration; only
   assert.deepEqual((['none', 'pending', 'revoked', 'unavailable', 'unknown', 'enabled'] as const).map(s => why(s)), ['register', 'waiting', 'again', 'cannot', 'unknown', null])
   assert.equal(why('enabled', false), 'agent')
   assert.equal(why('none', false), 'agent', 'registering would not help this AI')
+  assert.equal(why('unavailable', false), 'cannot', 'another AI would not help on this PC')
   // Every stop says nothing was opened and that it ends here.
   for (const words of Object.values(AI)) assert.match(words, /サイトは開いていません。.*ここで止まってください/)
 })
@@ -80,7 +82,7 @@ test('not registered: every tool is there, none of them runs, and the reply gets
   assert.deepEqual(s.ran, [])
   assert.deepEqual([...new Set(s.cards.map(c => c.id))], ['browser-pc-turn-1'], 'one id: the later copies are the same card')
   const card = BROWSER_PC_CARD.read(s.cards[0].data) as BrowserPcCardRef
-  assert.deepEqual(card, { id: 'turn-1', companyId: CO, conversationId: 'conv-1', at: '2026-12-25T00:00:00.000Z' })
+  assert.deepEqual(card, { id: 'turn-1', companyId: CO, conversationId: 'conv-1', why: 'register', at: '2026-12-25T00:00:00.000Z' })
 })
 
 test('usable for another company only: this company\'s sites still ask for this PC here', async () => {
@@ -112,13 +114,23 @@ test('an AI that cannot operate a site: its one tool names the company\'s sites,
   assert.match(tool.description, new RegExp(HOST))
   assert.equal(await tool.execute(CALLS.browse), AI.agent)
   assert.match(AI.agent, /Claude Code/)
-  assert.equal(readBrowserPcCard(s.cards[0].data)?.agent, 'Codex')
+  const card = readBrowserPcCard(s.cards[0].data)
+  assert.deepEqual(card?.why === 'agent' && card.agent, 'Codex')
+  // A PC that can never do it: not told to change the AI.
+  const never = setup({ state: 'unavailable' })
+  assert.equal(await never.first.standIn({ ...never.turn, agent: 'codex' })!.execute(CALLS.browse), AI.cannot)
+  assert.equal(readBrowserPcCard(never.cards[0].data)?.why, 'cannot')
+  // The server did not answer: the AI is still the first thing to change.
+  const quiet = setup({ state: 'unknown' })
+  assert.equal(await quiet.first.standIn({ ...quiet.turn, agent: 'codex' })!.execute(CALLS.browse), AI.agent)
 })
 
 test('a card that is not one is neither drawn nor kept', () => {
-  const card = { id: 'a', companyId: CO, conversationId: null, at: '2026-12-25T00:00:00.000Z' }
+  const card = { id: 'a', companyId: CO, conversationId: null, why: 'waiting', at: '2026-12-25T00:00:00.000Z' }
+  const agent = { ...card, why: 'agent', agent: 'Codex' }
+  assert.deepEqual(readBrowserPcCard(agent), agent)
   assert.deepEqual(readBrowserPcCard({ ...card, extra: 1 }), card)
-  for (const bad of [null, {}, { ...card, id: '' }, { ...card, agent: 3 }, { ...card, agent: 'x'.repeat(61) }]) assert.equal(readBrowserPcCard(bad), undefined)
+  for (const bad of [null, {}, { ...card, id: '' }, { ...card, why: undefined }, { ...card, why: 'unknown' }, { ...card, why: 'toString' }, { ...agent, agent: undefined }, { ...agent, agent: 'x'.repeat(61) }]) assert.equal(readBrowserPcCard(bad), undefined)
 })
 
 const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } }

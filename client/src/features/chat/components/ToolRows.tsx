@@ -9,6 +9,7 @@ import {
   File,
   FolderOpen,
   ListChecks,
+  Minus,
   PencilSimple,
   Robot,
   Sparkle,
@@ -65,7 +66,8 @@ const TOOL_ICONS: Record<string, React.ComponentType<any>> = {
   [REVIEW_TOOL_ID]: Eye,
 }
 
-function StatusIcon({ state }: { state: string }) {
+function StatusIcon({ state, stopped }: { state: string; stopped?: boolean }) {
+  if (stopped) return <Minus size={14} weight="bold" className="text-text-subtle flex-shrink-0" />
   if (isRunningState(state)) return <CircleNotch size={14} className="animate-spin text-primary flex-shrink-0" />
   if (state === 'output-available') return <Check size={14} weight="bold" className="text-success-icon flex-shrink-0" />
   if (state === 'output-error') return <WarningCircle size={14} weight="fill" className="text-danger-icon flex-shrink-0" />
@@ -121,7 +123,7 @@ const ToolInvocationPartView = memo(function ToolInvocationPartView({ row }: { r
         title={row.line.label}
         className="flex items-center gap-2 text-small hover:bg-surface-sunken px-2 py-1.5 rounded-control transition-colors flex-1 min-w-0 text-left"
       >
-        <StatusIcon state={row.failure ? 'output-error' : row.state} />
+        <StatusIcon state={row.failure ? 'output-error' : row.state} stopped={row.line.stopped} />
         <IconComponent size={14} className="text-text-muted flex-shrink-0" />
         <span className={`min-w-0 truncate ${row.failure ? 'font-medium text-danger-text' : muted ? 'text-text-muted' : 'font-medium text-text'}`}>
           {rowText(row, t('chat.toolFailed'))}
@@ -252,7 +254,7 @@ const SameToolGroup = memo(function SameToolGroup({ item }: { item: SameItem }) 
         aria-expanded={isExpanded}
         className="flex items-center gap-2 text-small hover:bg-surface-sunken px-2 py-1.5 rounded-control transition-colors w-full text-left"
       >
-        <StatusIcon state={row.state} />
+        <StatusIcon state={row.state} stopped={row.line.stopped} />
         <IconComponent size={14} className="text-text-muted flex-shrink-0" />
         <span className={`min-w-0 truncate ${row.line.muted ? 'text-text-muted' : 'font-medium text-text'}`}>
           {manyLine(row.line, item.rows.length)}

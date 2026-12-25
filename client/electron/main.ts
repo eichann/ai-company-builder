@@ -1811,7 +1811,7 @@ app.whenReady().then(async () => {
       browserFreshBeforeTurn: createFreshBeforeTurn({ on: browserAiSwitch, hasKey: () => browserDeviceKey.header() !== null, ask: companyId => browserDevice.view(companyId) }),
       // Not usable yet: the tools are offered all the same, and a call stops with the one next thing for the person.
       browserPc: createBrowserPcFirst({
-        sites: companyId => browser.sites(companyId).sites.map(s => s.host), enabledFor: browserDevice.enabledFor,
+        sites: browser.usableHosts, enabledFor: browserDevice.enabledFor,
         state: async companyId => (await browserDevice.view(companyId)).state, now: () => new Date().toISOString(),
       }),
       serverUrl: getServerApiUrl,
