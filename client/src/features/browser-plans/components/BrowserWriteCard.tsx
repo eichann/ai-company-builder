@@ -17,7 +17,7 @@ import { writeCardRefreshMs } from '../model'
 import { OperatorTrail } from './OperatorTrail'
 import { OpenSiteWindow } from '../../../shared/ui/OpenSiteWindow'
 import { BROWSER_WORDS } from '../../../../shared/browser-operation'
-import { PressAsk, SettledButton } from './PressAsk'
+import { Folded, PressAsk, SendsTo, SettledButton } from './PressAsk'
 import { StopAsk } from './StopAsk'
 import { FixDraftAsk } from './FixDraftAsk'
 
@@ -121,7 +121,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
         <div ref={waitRef} data-promise-ask className="mt-2">
           <Callout tone="warning">
             <p className="text-body font-strong text-text">{WW.askHeadline}</p>
-            <p className="mt-1 break-words text-small text-text-muted">{W.sendsTo(view.siteLabel, view.ask.line)}</p>
+            <SendsTo site={view.siteLabel} does={view.ask.does} address={view.ask.address} />
             <ul className="mt-1 list-disc pl-5 text-body text-text">{view.ask.items.map((s, i) => <li key={i} className="whitespace-pre-wrap break-words">{s}</li>)}</ul>
           </Callout>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -226,6 +226,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
           ))}
         </ul>
       </div>}
+      {view.addresses && <Folded label={W.planAddresses}>{view.addresses.join('\n')}</Folded>}
 
       {view.phase === 'preparing' && <p role="status" className="mt-2 text-body text-text-muted">{W.preparing}</p>}
       {/* What was read; a card left with nothing to say once its headline is this card's (a stop before any write) is not drawn. */}

@@ -87,9 +87,9 @@ type PressRow = NonNullable<BrowserWriteView['press']>['items'][number]
 function pressRows(kind: string): PressRow[] {
   const six: PressRow[] = [
     { label: '金額（税込・円）', value: '88,000 円', byAi: true }, { label: '申請の種類', value: '契約・発注', byAi: true }, { label: '件名', value: '社内報の印刷 500部', byAi: true },
-    { label: '取引先', value: '株式会社みほん食品', byAi: true }, { label: 'level（画面で見た覚えのない項目）', value: '（空）', byAi: true }, { label: '希望日', value: '2027-01-29', byAi: true },
+    { label: '取引先', value: '株式会社みほん食品', byAi: true }, { label: 'level（画面で見た覚えのない項目）', value: 'standard', byAi: true }, { label: '備考', value: '（空）', byAi: true }, { label: '希望日', value: '2027-01-29', byAi: true },
   ]
-  if (kind === '30') return [...six, ...Array.from({ length: 24 }, (_, i): PressRow => ({ label: `明細 ${i + 1}`, value: `品目 ${i + 1}・見本`, byAi: i === 11 }))]
+  if (kind === '30') return [...six, ...Array.from({ length: 23 }, (_, i): PressRow => ({ label: `明細 ${i + 1}`, value: `品目 ${i + 1}・見本`, byAi: i === 10 }))]
   if (kind === 'long') return [...six, { label: '申請の理由', value: Array.from({ length: 45 }, (_, i) => `${i + 1}行目：取引先から依頼が来たため、社内報の印刷をお願いします。`).join('\n'), byAi: true }]
   if (kind === 'file') return [...six, { label: '付けるファイル', value: '見積書_みほん食品.pdf\n1.2 MB・営業部/見積・12/20 更新', byAi: false }]
   return six
@@ -97,14 +97,16 @@ function pressRows(kind: string): PressRow[] {
 const PRESS = FRAME && params.get('press') === '1'
 let pressed: boolean | null = null
 const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? {
-  seq: 7, line: '（/api/orders/register）・すること：送る（作る・保存する）', verb: '申請する',
+  seq: 7, does: '送る（作る・保存する）', address: '/api/orders/register', verb: '申請する',
   items: ROWS ? pressRows(ROWS) : [{ label: '金額', value: '12,000 円', byAi: false }, { label: '件名', value: '冬の研修の申し込み', byAi: false }, { label: '承認経路', value: '部長', byAi: true }],
 } : undefined)
 const frameView = (): BrowserWriteView => ({
   title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shop.example.test',
   phase: frameStep === 'ready' ? 'ready' : frameStep === 'running' ? 'running' : frameStep === 'cancelled' ? 'failed' : 'finished',
   values: [{ name: 'v1', label: '複製元', value: '秋のクーポン（番号 3001）', needsConfirm: false, confirmed: false }],
-  sentences: ['秋のクーポンを複製して、冬のクーポンを作ります', '書く先：/coupons に作成：1回まで'],
+  // `?summary=long`: what the AI wrote of the work, as main hands it to the card (its value numbers already put as the values).
+  sentences: [params.get('summary') === 'long' ? '新しい申請の画面で、『件名』に「社内報の印刷 500部」、『取引先』に「株式会社みほん食品」、『金額』に「88000」を入れて、［確認へ］、［申請する］の順に押します' : '秋のクーポンを複製して、冬のクーポンを作ります', 'サイトへ書くこと：送る（作る・保存する） 1回まで', '書く先の決まった項目：status=公開'],
+  addresses: ['書く先：/coupons に送る（作る・保存する）：1回まで'],
   card: frameStep === 'finished' ? afterCard : null, readAt: frameStep === 'finished' ? new Date().toISOString() : null,
   contentHash: frameStep === 'ready' ? HASH : null, message: null, result: null, ...(frameStep === 'ready' ? { cancellable: true } : {}),
   ...(pressView() ? { press: pressView() } : {}),

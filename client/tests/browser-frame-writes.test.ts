@@ -24,7 +24,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
-  BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
+  workPlanAddresses, workPlanSentences, workWordsShown, BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
   WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, workPersonPressed, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workEndAfterRefusals, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, workBusinessOf,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
@@ -417,8 +417,8 @@ test('a frame with an exact query: the held write fits only with exactly that ra
   for (const q of ['?return=', '?return&x', '?x&return', '?Return', '?return%20', '?return;x', '?return+']) {
     assert.deepEqual([q, pickFrame(frames, shape('POST', `https://${HOST}/labels${q}`, FORM, text('name=a')))], [q, { mismatch: 'query' }])
   }
-  assert.match(CW.frame(frames[0]), /\/labels\?return（アドレスの \? のあとが「return」とまったく同じときだけ）/)
-  assert.doesNotMatch(CW.frame(frames[1]), /\?/)
+  assert.match(workPlanAddresses([frames[0]])[0], /\/labels\?return（アドレスの \? のあとが「return」とまったく同じときだけ）/)
+  assert.doesNotMatch(workPlanAddresses([frames[1]])[0], /\?/)
 
   const site: Site = { requests: [], answer: ok201 }
   const { writer, calls } = writerWorld(frames)
@@ -439,7 +439,7 @@ test('a frame with an exact query: the held write fits only with exactly that ra
 
 test('a frame whose query value is not fixed (`return={x}`): any one plain value fits, the permit carries it as sent, the card says （何かの値）', async () => {
   const frames = [workFrameOf({ frame: 1, method: 'POST', path: '/labels', query: 'return={x}', fields: {}, max: 2, used: 0, left: 2 })]
-  assert.match(CW.frame(frames[0]), /\/labels\?return=（何かの値）（アドレスの \? のあとが「return=（何かの値）」の形のときだけ/)
+  assert.match(workPlanAddresses([frames[0]])[0], /\/labels\?return=（何かの値）（アドレスの \? のあとが「return=（何かの値）」の形のときだけ/)
   for (const q of ['?return', '?return=', '?return=a%20b', '?return=1&x=2', '?x=2&return=1']) {
     assert.deepEqual([q, pickFrame(frames, shape('POST', `https://${HOST}/labels${q}`, FORM, text('name=a')))], [q, { mismatch: 'query' }])
   }
@@ -1799,15 +1799,18 @@ test('a draft run\'s card says which writes may delete or change what exists (th
   })
   const words = t.tool.execute({ site: HOST, task: 'いつものクーポン', draft: DRAFT })
   for (let i = 0; i < 200 && t.wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
-  const sentences = (t.wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: BrowserWriteView }).view.sentences
+  const { sentences, addresses } = (t.wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: BrowserWriteView }).view
   const marked = sentences.filter(x => x.includes(BROWSER_SKILL_DRAFT_WORDS.marks['may-delete']))
   assert.equal(marked.length, 1)
   assert.ok(marked[0].includes(BROWSER_SKILL_DRAFT_WORDS.marks['updates-existing']))
   // A write whose fields the recording did not name says so, and that each is asked (review of #1652).
   assert.ok(marked[0].includes(BROWSER_SKILL_DRAFT_WORDS.body.none))
   assert.equal(sentences.some(x => x.includes(BROWSER_SKILL_DRAFT_WORDS.marks['id-in-body'])), false)
-  // Where it reads after writing, in one line.
-  assert.deepEqual(sentences.filter(x => x.startsWith('書いたあと確かめに読むところ')), [CW.afterRead(['/coupons/{n}', '/coupons'])])
+  // Where it writes and reads, address by address, stays on the card apart from what is said first (no address there).
+  assert.equal(addresses?.length, 2)
+  assert.match(addresses![0], /^書く先：\/coupons に送る（作る・保存する）：1回まで/)
+  assert.equal(addresses![1], CW.afterRead(['/coupons/{n}', '/coupons']))
+  assert.equal(sentences.some(x => x.includes('/coupons')), false, JSON.stringify(sentences))
   t.wiring.cancel(COMPANY, FRAME_RUN)
   await words
 })
@@ -2597,7 +2600,7 @@ test('a write the person sends from ACB: the start says it knows the press only 
   const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON })
   let view: BrowserWriteView | undefined
   for (let i = 0; i < 400 && !view?.press; i++) { view = viewOf(wiring); await new Promise(resolve => setTimeout(resolve, 5)) }
-  assert.deepEqual(view?.press, { seq: 3, line: '（/coupons）・すること：送る（作る・保存する）', verb: '申請する', items: [{ label: '名前', value: '冬のクーポン', byAi: false }] })
+  assert.deepEqual(view?.press, { seq: 3, does: '送る（作る・保存する）', address: '/coupons', verb: '申請する', items: [{ label: '名前', value: '冬のクーポン', byAi: false }] })
   assert.deepEqual(w.calls.filter(c => c.startsWith('frameStart')).map(c => c.includes('"press":1')), [false, true])
   assert.equal(w.calls.some(c => c.startsWith('framePermit')), false, 'no permit before the press')
   // Another registration's press (a card replaced meanwhile) is refused; the card's own is taken.
@@ -3230,6 +3233,53 @@ test('a preview plan whose values carry a label is asked again once, then the ru
   assert.equal(w.calls.some(c => c.startsWith('frameApprove') || c.startsWith('framePermit')), false)
 })
 
+test('a value\'s number in an AI\'s words is the value on the person\'s card; the AI gets the words as written', async () => {
+  const summary = '『名前』に<<値1>>、『割引』に<<値2>>、『暗証番号』に<<値9>>を入れます'
+  const { w, wiring, tool, cards } = workWorld({
+    answers: [JSON.stringify({ do: 'plan', summary, affects: '<<値1>>を見る人', values: [], unread: [] }), DONE],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }), abortAfterMs: 3000,
+  })
+  const words = tool.execute({ site: HOST, task: 'x', skill: 'coupons', values: [{ label: '名前', value: '冬のクーポン' }, { label: '割引', value: '10%' }] })
+  for (let i = 0; i < 200 && cards.length === 0; i++) await new Promise(r => setTimeout(r, 5))
+  const { sentences } = (wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: BrowserWriteView }).view
+  assert.equal(sentences[0], '『名前』に「冬のクーポン」、『割引』に「10%」、『暗証番号』に（値）を入れます')
+  assert.equal(sentences[1], CW.affects('「冬のクーポン」を見る人'))
+  await wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  await words.catch(() => undefined)
+  assert.ok(w.materials.slice(1).some(m => JSON.stringify(m).includes(summary)), 'the work is told the plan as it was written')
+})
+
+test('several writes: how many times in all is said without an address, each address folded by its place', () => {
+  const f = (path: string, method: 'POST' | 'DELETE' = 'POST'): WorkFrame => ({ frame: 1, method, path, query: null, fields: {}, max: 1, left: 1 })
+  const frames = [f('/ringi/new'), f('/ringi'), f('/ringi/{n}', 'DELETE')]
+  assert.deepEqual(workPlanSentences({ summary: 's', affects: '', frames }), ['s', 'サイトへ書くこと：送る（作る・保存する） 2回まで、消す 1回まで'])
+  assert.deepEqual(workPlanAddresses(frames).map(x => x.split(' ')[0]), ['1つ目の書く先：/ringi/new', '2つ目の書く先：/ringi', '3つ目の書く先：/ringi/{n}'])
+})
+
+test('a write sent on ［任せる］ alone says in sight what it carries; one the person sends from its own card does not', () => {
+  const f = (o: Partial<WorkFrame> = {}): WorkFrame => ({ frame: 1, method: 'POST', path: '/posts', query: null, fields: { _method: 'PUT', status: '公開' }, bind: { title: '件名' }, max: 1, left: 1, ...o })
+  const own = (frames: WorkFrame[]) => workPlanSentences({ summary: 's', affects: '', frames }).slice(2)
+  assert.deepEqual(own([f()]), ['書く先の決まった項目：status=公開。約束した値を入れる項目：title＝「件名」'])
+  assert.deepEqual(own([f({ confirm: 'person' }), f({ bind: undefined }), f({ fields: {}, bind: undefined })]), ['2つ目の書く先の決まった項目：status=公開'])
+  // The fullest declaration is still a card the renderer takes.
+  const names = (c: string) => Array.from({ length: 8 }, (_, i) => `${i}${c.repeat(63)}`)
+  const full = Array.from({ length: 16 }, () => f({ path: `/${'p'.repeat(199)}`, fields: Object.fromEntries(names('f').map(k => [k, 'v'.repeat(100)])), bind: Object.fromEntries(names('b').map(k => [k, 'l'.repeat(40)])) }))
+  const view = { title: 't', siteLabel: 's', phase: 'ready', values: [], sentences: workPlanSentences({ summary: 's', affects: 'a', frames: full }), addresses: workPlanAddresses(full), card: null, readAt: null, contentHash: null, message: null, result: null }
+  assert.equal(readBrowserWriteView(view, () => null)?.sentences.length, 19)
+})
+
+test('a value in an AI\'s words: one line, short, a password left out, a number nobody knows said as such, never too long for the card', () => {
+  const values = [{ label: '件名', value: '一行目\n二行目' }, { label: 'パスワード', value: 'himitsu-0' }, { label: '本文', value: 'あ'.repeat(50) }, { label: '注', value: '<<値1>>' }, { label: '字', value: 'a\u202eb' }]
+  assert.equal(workWordsShown('<<値1>>', values), '「一行目 二行目」')
+  assert.equal(workWordsShown('＜＜値 １＞＞', values), '「一行目 二行目」')
+  assert.equal(workWordsShown('<<値2>>', values).includes('himitsu'), false)
+  assert.equal(workWordsShown('<<値3>>', values), `「${'あ'.repeat(40)}…」`)
+  assert.equal(workWordsShown('<<値4>>', values), '「<<値1>>」')
+  assert.equal(workWordsShown('<<値5>><<値0>><<値>><<値99>><<読んだ値1>>', values), '（値）'.repeat(5))
+  assert.equal(workWordsShown('<<値3>>'.repeat(100), values), '（値）'.repeat(100))
+  assert.equal(workWordsShown('値1 を入れます', values), '値1 を入れます')
+})
+
 test('a plan\'s own words name the files on the person\'s card, not the operator\'s numbers', async () => {
   const files = runFiles()
   const plan = JSON.stringify({ do: 'plan', summary: 'ファイル1（.pdf・1 バイト）を添付して送ります', affects: '', values: [], unread: [] })
@@ -3495,7 +3545,7 @@ test('a draft run meets the long-text road: "<<値N>>" types the person\'s text 
   assert.deepEqual(t.w.typed, [value])
   // The draft's write promises no field (`body: []`): the field is asked by name on ［書いてよい］, nothing sent yet.
   assert.deepEqual(asked?.ask?.items, [CW.askField('title')])
-  assert.equal(asked?.ask?.line, '（/coupons）・すること：送る（作る・保存する）')
+  assert.deepEqual([asked?.ask?.does, asked?.ask?.address], ['送る（作る・保存する）', '/coupons'])
   assert.deepEqual(t.w.site.requests, [])
   t.wiring.allow(COMPANY, FRAME_RUN, true)
   await running

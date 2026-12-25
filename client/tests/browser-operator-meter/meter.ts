@@ -360,7 +360,7 @@ async function main() {
             await works.press('company-1', RUN, p.seq, true)
           }
           if (c?.ok && c.view.ask) {
-            asks.push(c.view.ask.line)
+            asks.push(`${c.view.ask.address} ${c.view.ask.does}`)
             works.allow('company-1', RUN, true)
           }
           await wait(50)
