@@ -136,7 +136,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   const read = view.card && (view.card.headline !== result?.headline || view.card.sections.length > 0 || view.card.checks.length > 0 || view.card.notes.length > 0 || view.card.account)
     ? readCard({ card: view.card, readAt: view.readAt ?? '', siteLabel: view.siteLabel }) : null
   const values = <>
-    <CarriedValues values={mine} readAt={dayTime} after={!!result} />
+    <CarriedValues values={mine} readAt={dayTime} written={wait?.written() ?? null} after={!!result} />
     <Headed heading={W.ownValues} values={given} data={{ 'data-own-values': '' }} />
   </>
   const trail = view.trail ? <OperatorTrail trail={view.trail} asked={next && next.kind !== 'login' ? next.question : null} /> : null

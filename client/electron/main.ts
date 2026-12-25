@@ -1895,7 +1895,7 @@ app.whenReady().then(async () => {
         available: browserWorks.available, work: workWithCarried(browserWorks.work, browserCarried, session.userId),
         carriedValue: (companyId, conversationId, n) => browserCarried.find({ userId: session.userId() ?? '', companyId, conversationId }, n),
         list: startListFromFile({ lists: browserLists, files: browserAttachments, readTable: readCsvTable, madeHere: (companyId, conversationId, file) => conversationId !== null && madeFiles.makerOf(companyId, file) === conversationId }),
-        keepAnswers: (companyId, conversationId, { from, answers }) => browserCarried.keepAnswers({ userId: session.userId() ?? '', companyId, conversationId }, from, answers),
+        keepAnswers: (companyId, conversationId, answers) => browserCarried.keepAnswers({ userId: session.userId() ?? '', companyId, conversationId }, answers),
       },
       // The member's own Skill drafts from their own recordings (agent-browser.md "A Skill's draft from a recording"):
       // the session only, beside `browser_work`.

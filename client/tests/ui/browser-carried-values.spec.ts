@@ -39,8 +39,10 @@ for (const [name, params, heads] of [
     await expect(computed).toContainText(heads[1])
     await expect(computed).toContainText('1080000')
     // As it was given: the function may tell two spaces from one.
-    const source = computed.getByText('計算「値引きの計算」の答え')
+    const source = computed.getByText('計算「値引きの計算」の「税抜」')
     expect(await source.evaluate((el: HTMLElement) => el.innerText)).toContain('区分 特別  会員\n継続')
+    // Worked out from the company's records: of that moment, said in sight.
+    await expect(computed.getByText(/^会社の記録を読んで 12\/24 \d\d:\d\d に計算。計算「枠の計算」の答え/)).toBeVisible()
     if ('result' in params) await expect(computed).not.toContainText('送る前に')
     await expect(page.getByText('計算した時刻')).toBeHidden()
     await page.getByText('くわしく', { exact: true }).first().click()

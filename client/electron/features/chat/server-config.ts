@@ -99,7 +99,7 @@ export interface ChatServerConfigDeps {
     /** A value a consultation's browser task read, by its number: its record tools take it as the task's own values do. */
     carriedValue: (companyId: string, conversationId: string, n: number) => CarriedValue | null
     /** Keeps what a 業務の関数 answered in it, for the task's own values. */
-    keepAnswers: (companyId: string, conversationId: string, ...kept: Parameters<KeepAnswers>) => ReturnType<KeepAnswers>
+    keepAnswers: (companyId: string, conversationId: string, ...answers: Parameters<KeepAnswers>) => ReturnType<KeepAnswers>
   }
   /** The member's own Skill drafts (features/browser/skill-drafts.ts): `browser_skill_draft` exists only beside `browser_work`. */
   browserSkillDrafts?: BrowserSkillDraftPlans
@@ -353,7 +353,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       } : undefined
       return createRecordTools(access, signal, { tools, companyId, conversationId, department, largeContext, onRecordChanged, onRecordCreated, onAppCard, jobProposals: jobProposals && !readOnly, memberId: deps.memberId?.() ?? null, toolProviders, readMailAttachment: readAttachment, pagePdf: deps.pagePdf,
         carriedValue: n => deps.browserWorks?.carriedValue(companyId, conversationId, n) ?? null,
-        ...(deps.browserWorks?.available() ? { keepAnswers: kept => deps.browserWorks!.keepAnswers(companyId, conversationId, kept) } : {}),
+        ...(deps.browserWorks?.available() ? { keepAnswers: answers => deps.browserWorks!.keepAnswers(companyId, conversationId, answers) } : {}),
         ...(deps.jobMinutesRead ? { onMinutesText: (recordId: string, text: string, docVersion: string | null) => deps.jobMinutesRead?.(conversationId, recordId, text, docVersion) } : {}) })
         .catch(error => ({ unavailable: missingReasonOf(error) }))
     },

@@ -1,7 +1,7 @@
 // The values read off sites, held for the consultation that read them until it uses them (shared/browser-carried.ts): main's
 // memory only, by member × company × consultation, for two hours — then deleted, not only refused. Numbers start at the app's start in milliseconds (far more than are ever read) and go up for every
 // consultation alike, so one still written in an old chat never names another value, a restart or a sign-out included; without a consultation nothing is held or found.
-import { carriedText, withCarriedValues, type CalcFrom, type CarriedValue, type SiteFrom } from '../../../shared/browser-carried'
+import { carriedText, withCarriedValues, type CalcAnswer, type CalcFrom, type CarriedValue, type SiteFrom } from '../../../shared/browser-carried'
 import type { WorkAnswered } from '../../../shared/browser-frame-writes'
 import type { Pointed } from '../../../shared/browser-point'
 import type { BrowserWorkInput } from './work'
@@ -78,11 +78,11 @@ export function createCarriedValues({ now = Date.now, first = now(), every = (fn
       return added
     },
     /** Keeps what a 業務の関数 answered (`answers`: the server's own, never the AI's words); each with its number. */
-    keepAnswers(scope: CarriedScope, from: Omit<CalcFrom, 'at'>, answers: ReadonlyArray<Pick<CarriedValue, 'label' | 'kind' | 'text'>>): Array<CarriedValue<CalcFrom>> {
+    keepAnswers(scope: CarriedScope, answers: readonly CalcAnswer[]): Array<CarriedValue<CalcFrom>> {
       const k = key(scope)
       if (k === null) return []
       const at = new Date(now()).toISOString()
-      const added = answers.filter(a => !namesSecret(a.label) && secretIn(a.text) === null).map(a => ({ number: next++, ...a, from: { ...from, at } }))
+      const added = answers.filter(a => !namesSecret(a.label) && !namesSecret(a.from.answer ?? '') && secretIn(a.text) === null).map(a => ({ number: next++, ...a, from: { ...a.from, at } }))
       add(k, added)
       return added
     },

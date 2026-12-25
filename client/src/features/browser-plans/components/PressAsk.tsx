@@ -109,7 +109,7 @@ export function PressAsk({ label, press, site, mine, readAt, written, until, pro
     return {
       label: items[i].label, look: marked[i], long: shown[i].length > LONG || shown[i].includes('\n'),
       value: <>{unwritten[i] && <span className="sr-only">{written ? W.pressNotWrittenRow : WW.pressByAi}：</span>}{inPieces(shown[i])}</>,
-      from: from ? <CarriedSource from={from} readAt={readAt} /> : undefined,
+      from: from ? <CarriedSource from={from} readAt={readAt} written={written} /> : undefined,
       data: { 'data-press-item': '', 'data-not-written': unwritten[i] ? 'true' : undefined },
     }
   }
@@ -134,7 +134,7 @@ export function PressAsk({ label, press, site, mine, readAt, written, until, pro
           ...(empty.length > 0 ? [{ label: W.pressEmptyRow, value: inPieces(empty.map(i => items[i].label).join('・')), data: { 'data-press-empty': '' } }] : []),
         ]} />
         {/* A carried value that is on no row above under its own name: still told with where it was read. */}
-        <CarriedValues values={carried} readAt={readAt} draw={inPieces} />
+        <CarriedValues values={carried} readAt={readAt} written={written} draw={inPieces} />
       </div>
       {reminders && reminders.card.is !== 'on' && <ReminderAsk card={reminders.card} on={choice.on} onTurn={choice.setTurned} box={choice.box} busy={busy} ports={reminders.ports} />}
     </InfoCard>

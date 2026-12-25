@@ -11,7 +11,7 @@
  *       discount_rate: { kind: number, label: 値引き率（%） }
  *     output:
  *       needs_approval: { kind: boolean }
- *       approver: { kind: text }
+ *       approver: { kind: text, label: 承認する人 }   # what a person calls it; needed where the answer has several values
  *     table:
  *       rows:                                   # the first row whose every condition holds answers
  *         - when: { discount_rate: { gt: 15 } }
@@ -65,7 +65,8 @@ export interface ComputeRow { id: string; title: string; state: string | null; f
 export type ComputeRows = Record<string, ComputeRow[]>
 
 export interface ComputeInputSpec { kind: ComputeValueKind; label: string | null }
-export type ComputeOutputSpec = { kind: ComputeValueKind } | { kind: 'list'; of: Record<string, ComputeItemKind> }
+/** `label`: what a person calls this value of the answer (a send's card names it so); not needed where the answer has one value. */
+export type ComputeOutputSpec = ({ kind: ComputeValueKind } | { kind: 'list'; of: Record<string, ComputeItemKind> }) & { label?: string }
 export interface ComputeCondition extends Comparison { input: string }
 export interface ComputeTableRow { when: ComputeCondition[]; then: Record<string, ComputeScalar> }
 export type ComputeRule =
@@ -163,6 +164,8 @@ function parseOutputs(where: string, v: YamlValue | undefined, err: (m: string) 
     if (!ONTOLOGY_NAME_RE.test(name)) { err(`${where}の output の名前「${name}」は英小文字・数字・_ で書いてください`); continue }
     if (!isYamlMap(spec)) { err(`${where}の output「${name}」は { kind: … } の形で書いてください`); continue }
     unknownKeys(`${where}の output「${name}」: `, spec, ['kind', 'of', 'label'], err)
+    if (spec.label !== undefined && !isStr(spec.label)) err(`${where}の output「${name}」の label は文字で書いてください`)
+    const label = isStr(spec.label) ? { label: spec.label } : {}
     if (spec.kind === 'list') {
       if (!isYamlMap(spec.of) || Object.keys(spec.of).length === 0) { err(`${where}の output「${name}」は並びです。of に1つ分の中身（名前: 種類）を書いてください。例: { mentor: record, score: number }`); continue }
       const of: Record<string, ComputeItemKind> = {}
@@ -171,7 +174,7 @@ function parseOutputs(where: string, v: YamlValue | undefined, err: (m: string) 
         else if (typeof kind !== 'string' || !(COMPUTE_ITEM_KINDS as readonly string[]).includes(kind)) err(`${where}の output「${name}」の of の「${k}」は ${COMPUTE_ITEM_KINDS.join(' / ')} のどれかです`)
         else of[k] = kind as ComputeItemKind
       }
-      out[name] = { kind: 'list', of }
+      out[name] = { kind: 'list', of, ...label }
       continue
     }
     if (typeof spec.kind !== 'string' || !(COMPUTE_VALUE_KINDS as readonly string[]).includes(spec.kind)) {
@@ -179,7 +182,7 @@ function parseOutputs(where: string, v: YamlValue | undefined, err: (m: string) 
       continue
     }
     if (spec.of !== undefined) err(`${where}の output「${name}」: of は kind: list の時だけ書けます`)
-    out[name] = { kind: spec.kind as ComputeValueKind }
+    out[name] = { kind: spec.kind as ComputeValueKind, ...label }
   }
   return out
 }

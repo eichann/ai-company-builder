@@ -99,7 +99,8 @@ const PRESS = FRAME && params.get('press') === '1'
 // `?carried=calc`: a value a site said beside one a 業務の関数 answered (the text it was asked on holds two spaces and a line break).
 const CALC_MINE: NonNullable<BrowserWriteView['mine']> = [
   { label: '合計', value: '1200000', from: { site: 'keihi.example.test', at: '2026-12-24T01:12:00.000Z', line: '合計 | 1,200,000円' } },
-  { label: '値引き後', value: '1080000', from: { calc: '値引きの計算', at: '2026-12-24T01:13:00.000Z', given: '合計 1200000、区分 特別  会員\n継続' } },
+  { label: '値引き後', value: '1080000', from: { calc: '値引きの計算', answer: '税抜', at: '2026-12-24T01:13:00.000Z', given: [{ label: '合計', value: '1200000' }, { label: '区分', value: '特別  会員\n継続' }], reads: false } },
+  { label: '残りの枠', value: '320000', from: { calc: '枠の計算', answer: null, at: '2026-12-24T01:14:00.000Z', given: [], reads: true } },
   { label: '件名', value: '冬の研修の申し込み' },
 ]
 let pressed: boolean | null = null

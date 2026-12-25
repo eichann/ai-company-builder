@@ -1470,7 +1470,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         try {
           const served = await asked
           const kept = options.keepAnswers ? answersToCarry(served, c, parsed.data) : null
-          return JSON.stringify({ ...(computeAnswerForAi(served, c, parsed.data) as object), ...(kept ? calcWordsForAi(options.keepAnswers!(kept)) : {}) })
+          return JSON.stringify({ ...(computeAnswerForAi(served, c, parsed.data) as object), ...(kept ? calcWordsForAi(options.keepAnswers!(kept.answers), kept.unnamed) : {}) })
         } catch (error) {
           if (error instanceof RecordsApiError) return JSON.stringify(computeRefusalForAi(error.code, error.message, c.readsRecords))
           throw error
