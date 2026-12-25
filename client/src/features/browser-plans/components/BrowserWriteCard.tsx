@@ -1,36 +1,41 @@
 import { memo, useState, type ReactNode } from 'react'
-import { CheckCircle, Globe, PencilSimple, WarningCircle } from '@phosphor-icons/react'
-import { Button, Callout } from '../../../shared/ui/primitives'
-import { STATE_BOX, type StateBoxTone } from '../../../shared/ui/stateStyles'
+import { CheckCircle } from '@phosphor-icons/react'
+import { Button } from '../../../shared/ui/primitives'
+import { Facts, InfoCard, KeyValues, MoreSection, type InfoCardState, type InfoValue } from '../../../shared/ui/InfoCard'
 import { BROWSER_WRITE_CARD_WORDS as W, type BrowserWriteGetResult, type BrowserWriteView } from '../../../../shared/browser-line-writes'
 import type { BrowserInspectionView } from '../../../../shared/browser-inspection'
 import { useInterval } from '../../../shared/hooks/useInterval'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
-import { BROWSER_WORK_CARD_WORDS as WW } from '../../../../shared/browser-frame-writes'
+import { BROWSER_WORK_CARD_WORDS as WW, pressMoneyText, writeLineSaid } from '../../../../shared/browser-frame-writes'
 import { CARRIED_WORDS } from '../../../../shared/browser-carried'
 import { BROWSER_WAITING_WORDS } from '../../../../shared/browser-waiting-cards'
 import { cardReminderCalls, type ReminderCalls, allowBrowserWrite, pressBrowserWrite, cancelBrowserWrite, confirmBrowserWrite, confirmBrowserWriteValue, getBrowserWriteCard, openBrowserSite, runBrowserWrite, type BrowserStopDecisions, type BrowserWriteAnswers, type BrowserWriteOutbound, type BrowserWriteReads } from '../api'
 import { WRITE_CARD_UNREADABLE, useBrowserWrite } from '../hooks/useBrowserWrite'
 import { useCardWait, type CardWaitAround } from '../hooks/useCardWait'
 import { putWrite } from '../writeStore'
-import { writeCardRefreshMs } from '../model'
+import { cardChecks, splitHeadline, writeCardRefreshMs } from '../model'
 import { OperatorTrail } from './OperatorTrail'
 import { OpenSiteWindow } from '../../../shared/ui/OpenSiteWindow'
 import { BROWSER_WORDS } from '../../../../shared/browser-operation'
-import { Folded, PressAsk, SendsTo, SettledButton } from './PressAsk'
+import { PressAsk, SettledButton } from './PressAsk'
+import { TextValue } from './TextValue'
 import { StopAsk } from './StopAsk'
+import { BROWSER_STOP_WORDS as STOP } from '../../../../shared/browser-operator-trail'
 import { ReminderPanel } from '../../../shared/ui/reminders/ReminderPanel'
 import { ReminderEntrust, ReminderPermit } from '../../../shared/ui/reminders/ReminderEntrust'
 import { REMINDER_WORDS, type ReminderChoice } from '../../../../shared/reminder-views'
 import { FixDraftAsk } from './FixDraftAsk'
 
-
-// Confirming and awaiting ［任せる］ are amber (the member's turn), a run in doubt is amber too (they check the site),
-// all done green, a stop grey (design-system.md 「止まっている」の色).
-function frame(view: BrowserWriteView): StateBoxTone {
-  if (view.result) return view.result.outcome === 'succeeded' ? 'ok' : view.result.outcome === 'unknown' ? 'warn' : 'plain'
-  if (view.phase === 'failed') return 'plain'
-  return view.phase === 'running' || view.phase === 'preparing' ? 'info' : 'awaiting'
+/** Whose turn it is and how it ended; green only where the site took it and nothing read back differs or is still open. */
+function stateOf(view: BrowserWriteView): InfoCardState {
+  const { result, card, next } = view
+  if (!result && view.phase === 'finished') return card && card.state !== 'all_ok' ? 'attention' : 'plain'
+  if (!result) return view.phase === 'failed' ? 'plain' : view.phase === 'running' || view.phase === 'preparing' ? 'running' : 'ask'
+  if (next) return 'ask'
+  if (result.unknown.length > 0 || result.confirm || result.outcome === 'partial') return 'attention'
+  if (result.outcome !== 'succeeded') return 'plain'
+  // Sent, and neither read back nor answered with a number: the member looks at the site.
+  return card?.state === 'ng' || (card?.state === 'not_read' && !result.receipts?.length) ? 'attention' : 'done'
 }
 
 const time = (iso: string | null) => {
@@ -44,16 +49,20 @@ const dayTime = (iso: string) => {
   return Number.isNaN(d.getTime()) ? '' : `${d.getMonth() + 1}/${d.getDate()} ${time(iso)}`
 }
 
-function List({ heading, items, tone }: { heading: string; items: readonly string[]; tone?: 'muted' }) {
+function List({ heading, items }: { heading: string; items: readonly string[] }) {
   if (items.length === 0) return null
   return (
-    <div className="mt-2">
-      <p className="text-small font-strong text-text-muted">{heading}</p>
-      <ul className={`mt-1 list-disc pl-5 text-body ${tone === 'muted' ? 'text-text-muted' : 'text-text'}`}>
-        {items.map((s, i) => <li key={i}>{s}</li>)}
-      </ul>
+    <div className="mt-3">
+      <p className="text-small text-text-muted">{heading}</p>
+      <ul className="mt-1 list-disc pl-5 text-body text-text">{items.map((s, i) => <li key={i} className="break-words">{s}</li>)}</ul>
     </div>
   )
+}
+
+/** Values under one line that says whose they are. */
+function Headed({ heading, values, data }: { heading: string; values: readonly InfoValue[]; data?: Readonly<Record<`data-${string}`, string>> }) {
+  if (values.length === 0) return null
+  return <div {...data} className="mt-3"><p className="text-small text-text-muted">{heading}</p><Facts label={heading} values={values} /></div>
 }
 
 type Ports = { reads?: BrowserWriteReads; answers?: BrowserWriteAnswers; outbound?: BrowserWriteOutbound; decisions?: BrowserStopDecisions
@@ -62,15 +71,16 @@ type Ports = { reads?: BrowserWriteReads; answers?: BrowserWriteAnswers; outboun
 }
 
 /**
- * A 「ブラウザ操作」 write card (agent-browser.md "Writing on the new path"): the values the AI proposed, each a person must
- * confirm one by one; then what main read from the site and what will be done, ［任せる］ once; then the result with the
- * stopped card's four lists and, for a write in doubt, ［済んでいた］［されていなかった］ from its time. No resend anywhere.
- * `readCard` draws what was read (the inspection's body, handed in to keep the two files apart).
+ * A 「ブラウザ操作」 write card, in the app's one form (`InfoCard`): the values the AI proposed, each a person must confirm one
+ * by one; then what will be done and ［任せる］ once; the write a person sends (`PressAsk`); then what came of it and, for a
+ * write in doubt, ［済んでいた］［されていなかった］ from its time. No resend anywhere. In sight: where it goes, the values and
+ * where they come from, what differs, could not be checked or was asked. Behind ［くわしく］: the addresses, what was read
+ * back and by whom, the AI's memo. `readCard` draws what was read (handed in to keep the two files apart).
  */
 export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, cardId, readCard, ports = {}, say, wait }: {
   companyId: string; cardId: string; ports?: Ports
-  /** Draws what was read; `headline` false once this card says its result (the reason is said once). */
-  readCard: (view: BrowserInspectionView, o: { headline: boolean }) => ReactNode
+  /** Draws what was read. */
+  readCard: (view: BrowserInspectionView) => ReactNode
   /** The conversation's send of the member's own message (the stopped card's answers); absent: no such button. */
   say?: (text: string) => void
   /** What the conversation around the card knows while it waits for the member; absent outside one. */
@@ -109,202 +119,142 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   const sendPress = (seq: number, pressed: boolean, choice?: ReminderChoice) =>
     press(() => (pressed && choice !== undefined ? calls.press(seq, choice) : ports.answers ? pressBrowserWrite(companyId, cardId, seq, pressed, ports.answers) : pressBrowserWrite(companyId, cardId, seq, pressed)))
   if (!view) {
-    return (
-      <section role="group" aria-label="書き込みのカード" className={`my-2 rounded-card border p-3 ${STATE_BOX.plain}`}>
-        <p className="text-body text-text-muted">{message ?? '読み込んでいます…'}</p>
-      </section>
-    )
+    return <InfoCard label="書き込みのカード" state="plain" title={message ?? '読み込んでいます…'} />
   }
-  const result = view.result
-  const carried = (view.mine ?? []).filter(v => v.from)
-  const given = (view.mine ?? []).filter(v => !v.from)
+  const { result, next } = view
+  const mine = view.mine ?? []
+  const carried = mine.flatMap((v): InfoValue[] => (v.from ? [{ label: v.label, value: v.value, from: <span className="block">{CARRIED_WORDS.cardFrom(v.from, dayTime(v.from.at))}</span> }] : []))
+  const given = mine.flatMap((v): InfoValue[] => (v.from ? [] : [{ label: v.label, value: <TextValue text={v.money ? pressMoneyText(v.value) : v.value} /> }]))
+  const preview = cardId.startsWith('bf_') ? view.values.map((v): InfoValue => ({ label: v.label, value: v.value })) : []
   const ready = view.phase === 'ready' && !!view.contentHash
   // A write task's card names its site by the domain; an opened line's card by a label, with the domain beside it.
   const seeHost = view.siteHost ?? (cardId.startsWith('bf_') ? view.siteLabel : null)
   const until = wait?.until ? BROWSER_WAITING_WORDS.until(time(wait.until)) : null
-  // What the press card already says on top is not said again below it.
-  const willDo = view.press ? view.sentences.slice(1) : view.sentences
-  return (
-    <section ref={ready ? waitRef : undefined} role="group" aria-label={view.title} data-write-phase={view.phase} className={`my-2 rounded-card border p-3 ${STATE_BOX[frame(view)]}`}>
-      <div className="flex flex-wrap items-center gap-2">
-        <Globe size={15} weight="bold" aria-hidden className="text-text-muted" />
-        <span className="text-title text-text">{view.title}</span>
-        <span className="text-small text-text-muted">{view.siteLabel}</span>
-      </div>
+  const problem = view.message ?? message
+  const checks = view.card && (result || view.phase === 'finished') ? cardChecks(view.card) : { alerts: [], differs: [] }
+  // What was read before any write is what ［任せる］ is pressed on: in sight. After it, who checked what is a closer look.
+  const read = view.card && (view.card.headline !== result?.headline || view.card.sections.length > 0 || view.card.checks.length > 0 || view.card.notes.length > 0 || view.card.account)
+    ? readCard({ card: view.card, readAt: view.readAt ?? '', siteLabel: view.siteLabel }) : null
+  const values = <>
+    {carried.length > 0 && <Headed heading={result ? CARRIED_WORDS.cardHeadingAfter : CARRIED_WORDS.cardHeading} values={carried} data={{ 'data-carried-values': '' }} />}
+    <Headed heading={W.ownValues} values={given} data={{ 'data-own-values': '' }} />
+  </>
+  const trail = view.trail ? <OperatorTrail trail={view.trail} asked={next && next.kind !== 'login' ? next.question : null} /> : null
+  const addresses = view.addresses ? <MoreSection title={W.planAddresses}>{view.addresses.join('\n')}</MoreSection> : null
+  const plan = view.sentences.length > 0 ? <MoreSection title={result ? W.wasToDo : W.willDo}>{view.sentences.join('\n')}</MoreSection> : null
+  const reminderPorts = reminders?.ports
 
-      {/* A stopped run: what it asks first (the operator's question with its two answers), then why it stopped, once. */}
-      {/* A write outside the run's promise waits for the person (agent-browser.md "The run's promise"): nothing is sent until they answer. */}
-      {view.ask && (
-        <div ref={waitRef} data-promise-ask className="mt-2">
-          <Callout tone="warning">
-            <p className="text-body font-strong text-text">{WW.askHeadline}</p>
-            <SendsTo site={view.siteLabel} does={view.ask.does} address={view.ask.address} />
-            <ul className="mt-1 list-disc pl-5 text-body text-text">{view.ask.items.map((s, i) => <li key={i} className="whitespace-pre-wrap break-words">{s}</li>)}</ul>
-          </Callout>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <SettledButton key={view.ask.items.join('\n')} size="sm" disabled={busy} onPress={() => press(() => (ports.answers ? allowBrowserWrite(companyId, cardId, true, ports.answers) : allowBrowserWrite(companyId, cardId, true)))}>{WW.askAllow}</SettledButton>
-            <Button size="sm" disabled={busy} onClick={() => press(() => (ports.answers ? allowBrowserWrite(companyId, cardId, false, ports.answers) : allowBrowserWrite(companyId, cardId, false)))}>{WW.askDeny}</Button>
+  // A write the person sends from ACB (confirm: person): what will be sent, row by row as the page holds it, the rows they
+  // did not give marked; nothing is sent until they press. The card is the confirmation (owner 12-23 §8-3: one press): the
+  // press names the registration it shows (a card replaced meanwhile is never pressed), and main sends only the write whose
+  // fingerprint is the one pressed.
+  if (view.press) {
+    return (
+      <PressAsk key={view.press.seq} label={view.title} press={view.press} site={view.siteLabel} mine={mine} readAt={dayTime} written={wait?.written() ?? null} until={until} problem={problem} busy={busy} blockRef={waitRef} reminders={reminders}
+        onAnswer={(pressed, choice) => sendPress(view.press!.seq, pressed, choice)}
+        more={<>
+          {view.sentences[0] && <MoreSection title={W.aiWords}>{view.sentences[0]}</MoreSection>}
+          {view.sentences.length > 1 && <MoreSection title={W.willDo}>{view.sentences.slice(1).join('\n')}</MoreSection>}
+          {preview.length > 0 && <Headed heading={W.previewValues} values={preview} />}
+          {addresses}{trail}
+        </>} />
+    )
+  }
+
+  // A write outside the run's promise waits for the person: nothing is sent until they answer.
+  if (view.ask) {
+    const answer = (yes: boolean) => press(() => (ports.answers ? allowBrowserWrite(companyId, cardId, yes, ports.answers) : allowBrowserWrite(companyId, cardId, yes)))
+    return (
+      <InfoCard cardRef={waitRef} label={view.title} data={{ 'data-write-phase': view.phase, 'data-promise-ask': '' }} state="attention" title={WW.askTitle}
+        alerts={[...(problem ? [problem] : []), ...view.ask.items.map((s, i) => <span key={i} className="whitespace-pre-wrap">{s}</span>)]}
+        values={[{ label: W.sendsTo, value: view.siteLabel, from: view.ask.does }]}
+        primary={<SettledButton key={view.ask.items.join('\n')} disabled={busy} onPress={() => answer(true)}>{WW.askAllow}</SettledButton>}
+        others={<Button disabled={busy} onClick={() => answer(false)}>{WW.askDeny}</Button>}
+        note={`${WW.askNote}${until ?? ''}`}
+        more={<><MoreSection title={W.address}>{`${view.siteLabel}${view.ask.address}`}</MoreSection>{plan}{addresses}{trail}</>}>
+        {values}
+      </InfoCard>
+    )
+  }
+
+  if (result) {
+    const state = stateOf(view)
+    const asks = next && next.kind !== 'login'
+    const said = splitHeadline(result.headline)
+    // The numbers stand large: the same ones are not said again in the line.
+    const receipts = result.receipts ?? []
+    const rest = receipts.length > 0 && result.headline === WW.doneReceipt(receipts) ? '' : said.rest
+    const big = receipts.slice(0, 2).map((r): InfoValue => ({ label: r.label, value: r.value, from: r.asSent ? W.receiptAsSent : W.receiptFrom }))
+    // The card's one blue button: what it asks (the draft's mending, the 催促) before a look at the site.
+    const asksElse = view.fixDraft || (result.outcome === 'succeeded' && !!reminders)
+    const site = seeHost && !next ? <OpenSiteWindow size="md" variant={state === 'attention' && !asksElse ? 'primary' : undefined} label={BROWSER_WORDS.see} open={() => openBrowserSite(companyId, seeHost)} /> : null
+    const confirm = result.confirm
+    // Some went and some did not: which is which stands in sight. Else the addresses are a closer look.
+    const split = result.outcome === 'partial' || (result.outcome !== 'succeeded' && result.done.length > 0)
+    const lists = <><List heading={W.doneList} items={result.done} /><List heading={W.notDoneList} items={result.notDone} /></>
+    const settle = (answer: 'done' | 'not_done') => press(() => (ports.answers ? confirmBrowserWrite(companyId, cardId, answer, ports.answers) : confirmBrowserWrite(companyId, cardId, answer)))
+    const seen = !asks && state === 'attention' && rest !== ''
+    return (
+      <InfoCard label={view.title} data={{ 'data-write-phase': view.phase }} state={state} title={asks ? STOP.decide : said.title} where={asks || seeHost === null ? view.siteLabel : undefined}
+        line={asks || seen || rest === '' ? undefined : rest}
+        alerts={[...(problem ? [problem] : []), ...(seen ? [<span key="said" role="status">{rest}</span>] : []), ...checks.alerts, ...(result.unknown.length > 0 && result.outcome !== 'unknown' ? [W.unknownCount(result.unknown.length)] : [])]}
+        primary={site ?? undefined}
+        others={confirm?.canNow ? <>
+          <Button disabled={busy} onClick={() => settle('done')}>{W.confirmDone}</Button>
+          <Button disabled={busy} onClick={() => settle('not_done')}>{W.confirmNotDone}</Button>
+        </> : undefined}
+        note={confirm ? (confirm.canNow ? W.confirmUnknown : confirm.from ? W.confirmAt(time(confirm.from)) : undefined) : undefined}
+        more={<>{!split && lists}{!confirm && <List heading={W.unknownList} items={result.unknown} />}<List heading={W.byHandList} items={result.byHand} />{plan}{preview.length > 0 && <Headed heading={W.previewValues} values={preview} />}{read}{addresses}{trail}</>}>
+        {/* A stopped run: what it asks first (the operator's question with its two answers), then why it stopped, once. */}
+        {next && <StopAsk next={next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} blockRef={stopRef} />}
+        {asks && <p role="status" className="mt-3 text-body text-text-muted">{result.headline}</p>}
+        {view.fixDraft && <FixDraftAsk say={say} beside={!!next} />}
+        {receipts.length > 0 && <KeyValues values={big as [InfoValue]} />}
+        {receipts.length > 2 && <Facts values={receipts.slice(2).map(r => ({ label: r.label, value: r.value, from: r.asSent ? W.receiptAsSent : W.receiptFrom }))} />}
+        {checks.differs.length > 0 && <Facts label={W.differs} values={checks.differs} />}
+        {split && lists}
+        {/* Asked of the member: which write it is about stands with the question. */}
+        {confirm && <List heading={W.unknownList} items={result.unknown.map(writeLineSaid)} />}
+        {values}
+        {/* The request went: its 催促 as they go on, or what is still missing to entrust them. */}
+        {result.outcome === 'succeeded' && reminders && reminderPorts && (
+          <div className="mt-3">
+            {reminders.card.is === 'on' && <ReminderPanel reminder={reminders.card.reminder} ports={reminderPorts} />}
+            {reminders.card.is === 'offer' && <ReminderEntrust key={reminders.card.offer.hash} offer={reminders.card.offer} lead={REMINDER_WORDS.later} label={REMINDER_WORDS.laterButton} ports={reminderPorts} />}
+            {reminders.card.is === 'permit' && <><p className="text-body text-text">{REMINDER_WORDS.later}</p><ReminderPermit via={reminders.card.via} needs={reminders.card.needs} permit={reminderPorts.permit} /></>}
           </div>
-          {until && <p className="mt-1 text-small text-text-muted">{until}</p>}
-        </div>
-      )}
+        )}
+        {/* What a stop asks says itself how the work goes on: said once. */}
+        {result.outcome !== 'succeeded' && !next && <p className="mt-3 text-small text-text-muted">{W.noResend}</p>}
+      </InfoCard>
+    )
+  }
 
-      {/* A write the person sends from ACB (confirm: person): what will be sent, row by row as the page holds it, the
-          AI-entered rows marked; nothing is sent until they press. The card is the confirmation (owner 12-23 §8-3: one
-          press): the press names the registration it shows (a card replaced meanwhile is never pressed), and main sends
-          only the write whose fingerprint is the one pressed. */}
-      {view.press && (
-        <PressAsk key={view.press.seq} press={view.press} site={view.siteLabel} what={view.sentences[0]} written={wait?.written() ?? null} until={until} busy={busy} blockRef={waitRef} reminders={reminders}
-          onAnswer={(pressed, choice) => sendPress(view.press!.seq, pressed, choice)} />
-      )}
-
-      {result && view.next && view.next.kind !== 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} blockRef={stopRef} />}
-      {result && <p role="status" className="mt-1 text-body font-strong text-text">{result.headline}</p>}
-      {result && view.next?.kind === 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} blockRef={stopRef} />}
-      {result && view.fixDraft && <FixDraftAsk say={say} />}
-
-      {/* The request went: its 催促 as they go on, or what is still missing to entrust them. */}
-      {result?.outcome === 'succeeded' && reminders && (
-        <div className="mt-2">
-          {reminders.card.is === 'on' && <ReminderPanel reminder={reminders.card.reminder} ports={reminders.ports} />}
-          {reminders.card.is === 'offer' && <ReminderEntrust key={reminders.card.offer.hash} offer={reminders.card.offer} lead={REMINDER_WORDS.later} label={REMINDER_WORDS.laterButton} ports={reminders.ports} />}
-          {reminders.card.is === 'permit' && <><p className="text-body text-text">{REMINDER_WORDS.later}</p><ReminderPermit via={reminders.card.via} needs={reminders.card.needs} permit={reminders.ports.permit} /></>}
-        </div>
-      )}
-
-      {view.phase === 'confirming' && (
-        <div className="mt-2">
-          <p className="text-small font-strong text-text-muted">{W.confirmHeading}</p>
-          <dl className="mt-1">
-            {view.values.map(v => (
-              <div key={v.name} className="flex flex-wrap items-center gap-2 py-1">
-                <dt className="w-36 shrink-0 text-small text-text-muted">{v.label}</dt>
-                <dd className="min-w-0 flex-1 text-body text-text">
-                  {v.needsConfirm && <span className="mr-1 text-small text-warning-text">{W.aiProposed}：</span>}
-                  <span className="break-words">{v.value}</span>
-                  {v.needsConfirm && (v.confirmed
-                    ? <span className="ml-2 inline-flex items-center gap-1 text-small text-success-text"><CheckCircle size={13} weight="fill" aria-hidden />{W.confirmed}</span>
-                    : <Button size="sm" className="ml-2" disabled={busy} onClick={() => press(() => (ports.answers ? confirmBrowserWriteValue(companyId, cardId, v.name, ports.answers) : confirmBrowserWriteValue(companyId, cardId, v.name)))}>{W.confirm}</Button>)}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      )}
-
-      {cardId.startsWith('bf_') && view.values.length > 0 && (
-        <div className="mt-2">
-          <p className="text-small font-strong text-text-muted">{W.previewValues}</p>
-          <dl className="mt-1">
-            {view.values.map(v => (
-              <div key={v.name} className="flex flex-wrap gap-2 py-1">
-                <dt className="w-36 shrink-0 text-small text-text-muted">{v.label}</dt>
-                <dd className="min-w-0 flex-1 break-words text-body text-text">{v.value}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      )}
-
-      {/* Values the app carried from a site: whole and in sight, each with where it was read. */}
-      {carried.length > 0 && (
-        <div data-carried-values className="mt-2">
-          <p className="text-small font-strong text-text-muted">{CARRIED_WORDS.cardHeading}</p>
-          <dl className="mt-1">
-            {carried.map((v, i) => (
-              <div key={i} className="flex flex-wrap gap-2 py-1">
-                <dt className="w-36 shrink-0 text-small text-text-muted">{v.label}</dt>
-                <dd className="min-w-0 flex-1 break-words text-body text-text">
-                  {v.value}
-                  <p className="text-small text-text-muted">{CARRIED_WORDS.cardFrom(v.from!, dayTime(v.from!.at))}</p>
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      )}
-
-      {/* The member's own values, whole: each label with its length, opening to the full text (line breaks kept). */}
-      {given.length > 0 && (
-        <div data-own-values className="mt-2">
-          <p className="text-small font-strong text-text-muted">{W.ownValues}</p>
-          <dl className="mt-1">
-            {given.map((v, i) => (
-              <div key={i} className="flex flex-wrap gap-2 py-1">
-                <dt className="w-36 shrink-0 text-small text-text-muted">{v.label}</dt>
-                <dd className="min-w-0 flex-1 text-body text-text">
-                  <details>
-                    <summary className="cursor-pointer text-small text-text-muted hover:text-text">{W.ownValueLength([...v.value].length)}</summary>
-                    <p className="mt-1 whitespace-pre-wrap break-words">{v.value}</p>
-                  </details>
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      )}
-
-      {willDo.length > 0 && <div className="mt-2">
-        <p className="text-small font-strong text-text-muted">{W.willDo}</p>
-        <ul className="mt-1 space-y-1">
-          {willDo.map((s, i) => (
-            <li key={i} className="flex items-start gap-1.5 text-body text-text"><PencilSimple size={14} aria-hidden className="mt-0.5 shrink-0 text-text-muted" />{s}</li>
-          ))}
-        </ul>
-      </div>}
-      {view.addresses && <Folded label={W.planAddresses}>{view.addresses.join('\n')}</Folded>}
-
-      {view.phase === 'preparing' && <p role="status" className="mt-2 text-body text-text-muted">{W.preparing}</p>}
-      {/* What was read; a card left with nothing to say once its headline is this card's (a stop before any write) is not drawn. */}
-      {view.card && (view.card.headline !== result?.headline || view.card.sections.length > 0 || view.card.checks.length > 0 || view.card.notes.length > 0 || view.card.account)
-        && readCard({ card: view.card, readAt: view.readAt ?? '', siteLabel: view.siteLabel }, { headline: view.card.headline !== result?.headline })}
-
-      {view.phase === 'ready' && view.contentHash && (
-        <div className="mt-2 flex items-center gap-2">
-          <SettledButton key={view.contentHash} disabled={busy} onPress={() => press(() => (ports.outbound ? runBrowserWrite(companyId, cardId, view.contentHash as string, ports.outbound) : runBrowserWrite(companyId, cardId, view.contentHash as string)))}>
-            {busy ? W.entrusting : W.entrust}
-          </SettledButton>
-          {view.cancellable && (
-            <Button disabled={busy} onClick={() => press(() => (ports.outbound ? cancelBrowserWrite(companyId, cardId, ports.outbound) : cancelBrowserWrite(companyId, cardId)))}>
-              {W.cancel}
-            </Button>
-          )}
-        </div>
-      )}
-      {view.phase === 'ready' && view.contentHash && until && <p className="mt-1 text-small text-text-muted">{until}</p>}
-      {view.phase === 'running' && !view.press && !view.ask && <p role="status" className="mt-2 text-body text-text-muted">{W.entrusting}</p>}
-
-      {result && (
-        <div className="mt-2">
-          <List heading={W.doneList} items={result.done} />
-          <List heading={W.notDoneList} items={result.notDone} tone="muted" />
-          <List heading={W.unknownList} items={result.unknown} />
-          <List heading={W.byHandList} items={result.byHand} />
-          {/* However it ended, the site's own screen is one press away (what a stop asks has its own button). */}
-          {seeHost && !view.next && <div data-see-site className="mt-2 flex flex-wrap items-center gap-2"><OpenSiteWindow label={BROWSER_WORDS.see} open={() => openBrowserSite(companyId, seeHost)} /></div>}
-          {result.confirm && (
-            <div className="mt-2">
-              <p className="text-small text-text-muted">{W.confirmUnknown}</p>
-              {result.confirm.canNow
-                ? (
-                  <div className="mt-1 flex gap-2">
-                    <Button size="sm" disabled={busy} onClick={() => press(() => (ports.answers ? confirmBrowserWrite(companyId, cardId, 'done', ports.answers) : confirmBrowserWrite(companyId, cardId, 'done')))}>{W.confirmDone}</Button>
-                    <Button size="sm" disabled={busy} onClick={() => press(() => (ports.answers ? confirmBrowserWrite(companyId, cardId, 'not_done', ports.answers) : confirmBrowserWrite(companyId, cardId, 'not_done')))}>{W.confirmNotDone}</Button>
-                  </div>
-                )
-                : result.confirm.from && <p className="mt-1 text-small text-text-muted">{W.confirmAt(time(result.confirm.from))}</p>}
-            </div>
-          )}
-          {/* The question's note under its buttons already says nothing done is sent again: said once. */}
-          {view.next?.kind !== 'decide' && <p className="mt-2 text-small text-text-muted">{W.noResend}</p>}
-        </div>
-      )}
-
-      {view.trail && <OperatorTrail trail={view.trail} asked={view.next && view.next.kind !== 'login' ? view.next.question : null} />}
-
-      {(view.message || message) && (
-        <Callout tone="warning" className="mt-2"><span className="inline-flex items-start gap-1"><WarningCircle size={14} weight="fill" aria-hidden className="mt-0.5" />{view.message ?? message}</span></Callout>
-      )}
-    </section>
+  const confirming = view.phase === 'confirming'
+  const title = confirming ? W.confirmHeading : view.phase === 'preparing' ? W.preparing : ready ? W.readyTitle : view.phase === 'running' ? W.runningTitle : view.title
+  return (
+    <InfoCard cardRef={ready ? waitRef : undefined} label={view.title} data={{ 'data-write-phase': view.phase }} state={stateOf(view)} title={title} where={ready ? undefined : view.siteLabel}
+      line={view.sentences[0]} alerts={[...(problem ? [problem] : []), ...checks.alerts]}
+      values={ready ? [{ label: W.sendsTo, value: view.siteLabel }] : []}
+      primary={ready ? <SettledButton key={view.contentHash} disabled={busy} onPress={() => press(() => (ports.outbound ? runBrowserWrite(companyId, cardId, view.contentHash as string, ports.outbound) : runBrowserWrite(companyId, cardId, view.contentHash as string)))}>
+        {busy ? W.entrusting : W.entrust}
+      </SettledButton> : undefined}
+      others={ready && view.cancellable ? <Button disabled={busy} onClick={() => press(() => (ports.outbound ? cancelBrowserWrite(companyId, cardId, ports.outbound) : cancelBrowserWrite(companyId, cardId)))}>{W.cancel}</Button> : undefined}
+      note={ready ? until ?? undefined : undefined}
+      more={addresses || trail ? <>{addresses}{trail}</> : undefined}>
+      {view.sentences.length > 1 && <ul aria-label={W.willDo} className="mt-3 space-y-1 text-body text-text">{view.sentences.slice(1).map((s, i) => <li key={i} className="break-words">{s}</li>)}</ul>}
+      {confirming && <>
+        <p className="mt-3 text-small text-text-muted">{W.aiProposed}</p>
+        <Facts values={view.values.map(v => ({
+          label: v.label, value: v.value, look: v.needsConfirm && !v.confirmed,
+          from: v.needsConfirm && (v.confirmed
+            ? <span className="inline-flex items-center gap-1 text-success-text"><CheckCircle size={13} weight="fill" aria-hidden />{W.confirmed}</span>
+            : <Button size="sm" disabled={busy} onClick={() => press(() => (ports.answers ? confirmBrowserWriteValue(companyId, cardId, v.name, ports.answers) : confirmBrowserWriteValue(companyId, cardId, v.name)))}>{W.confirm}</Button>),
+        }))} />
+      </>}
+      {preview.length > 0 && <Headed heading={W.previewValues} values={preview} />}
+      {values}
+      {read}
+    </InfoCard>
   )
 })

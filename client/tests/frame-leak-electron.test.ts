@@ -11,17 +11,16 @@ import test, { before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import dgram from 'node:dgram'
-import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronPath, skip } from './real-electron'
 import type { Config } from './frame-leak-harness/main'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
 
 /** `at`: ms from asking for the place's page to the catcher's first catch. */
 interface Hit { count: number; carried: boolean; from: string[]; at: number }
@@ -89,7 +88,7 @@ const controlHits = (lan: boolean) => ['udp:stun', 'udp:ice', 'tcp:turn', 'tcp:l
 const CONTROL_NAMES = ['stunname-secret-control.leak.test', 'turnname-secret-control.leak.test']
 
 before(async () => {
-  if (!canRun) return
+  if (skip) return
   // The control first, alone: at the end of a full run (after the DNS routes' burst of lookups) its TURN name and its
   // TURN over TCP to the LAN address once never reached their catchers on the macos-15 runner (2026-12-18); and the
   // places measured after the control page got no lookup through. Run alone it waits (bounded) for each catcher.
@@ -133,7 +132,7 @@ async function runHarness(blinkSettings: boolean, places: string[], watchMs: num
     watchMs,
     controlExpects: { hits: controlHits(!!lan), names: CONTROL_NAMES },
   }
-  const electron = createRequire(import.meta.url)('electron') as string
+  const electron = electronPath()
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(electron, [path.join(clientDir, 'tests/frame-leak-harness/main.ts')], {
       cwd: clientDir,
@@ -158,8 +157,6 @@ async function runHarness(blinkSettings: boolean, places: string[], watchMs: num
   assert.equal(parsed.error, undefined, parsed.error)
   return parsed
 }
-
-const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
 
 /** What reached a catcher, by catcher (`tcp:<name>`, `udp:<name>`, `mdns`). */
 const reached = (place: Place) => Object.keys(place.hits).sort()

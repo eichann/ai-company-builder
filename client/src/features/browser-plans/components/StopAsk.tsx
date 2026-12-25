@@ -1,6 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
-import { Question } from '@phosphor-icons/react'
 import { Button } from '../../../shared/ui/primitives'
 import { BROWSER_STOP_WORDS as W, loginResumeMessage, stopAnswerMessage, type BrowserStopNext, type BrowserStopScreen } from '../../../../shared/browser-operator-trail'
 import { BROWSER_SIGN_IN_PLACE } from '../../../../shared/browser-operation'
@@ -39,11 +38,8 @@ export function StopAsk({ next, companyId, cardId, host, say, screen, decisions,
       })
   }
   return (
-    <div ref={blockRef} data-stop-ask className="mt-2">
-      <p className="flex items-start gap-1.5 text-body text-text">
-        <Question size={15} weight="bold" aria-hidden className="mt-0.5 shrink-0 text-warning-icon" />
-        <span className="min-w-0 break-words"><span className="font-strong">{W.decide}：</span>{next.question}</span>
-      </p>
+    <div ref={blockRef} data-stop-ask className="mt-3">
+      <p className="break-words text-body font-medium text-text">{next.question}</p>
       {/* The run already wrote something: no answer button (it would start the work over as a new run). */}
       {next.kind === 'question' && <p className="mt-1 text-small text-text-muted">{W.askAgain}</p>}
       {next.kind === 'decide' && say && cardId && (sent === 'sent'
@@ -52,9 +48,9 @@ export function StopAsk({ next, companyId, cardId, host, say, screen, decisions,
           ? <p role="status" className="mt-1 text-small text-text-muted">{W.notKept}</p>
           : (
             <>
-              <div className="mt-2 flex flex-wrap gap-2">
-                <Button variant="primary" size="sm" disabled={sent === 'pending'} onClick={() => answer('proceed')}>{W.proceed}</Button>
-                <Button size="sm" disabled={sent === 'pending'} onClick={() => answer('cancel')}>{W.cancel}</Button>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button variant="primary" disabled={sent === 'pending'} onClick={() => answer('proceed')}>{W.proceed}</Button>
+                <Button disabled={sent === 'pending'} onClick={() => answer('cancel')}>{W.cancel}</Button>
               </div>
               <p className="mt-1 text-small text-text-muted">{W.sendsNote}</p>
             </>
@@ -124,13 +120,13 @@ function LoginAsk({ resume, look, companyId, cardId, host, say, decisions, shot,
   return (
     <div ref={blockRef} data-login-ask className="mt-2">
       {state !== 'sent' && <p className="mb-2 text-small text-text">{BROWSER_SIGN_IN_PLACE}</p>}
-      {state !== 'sent' && <Button size="sm" onClick={open}>{W.openSite}</Button>}
+      {state !== 'sent' && <Button variant={waiting && notYet ? undefined : 'primary'} onClick={open}>{W.openSite}</Button>}
       {state === 'sent'
         ? <p role="status" className="mt-1 text-small text-text-muted">{W.loginResuming}</p>
         : state === 'gone'
           ? <p role="status" className="mt-1 text-small text-text-muted">{gone ?? W.loginGone}</p>
           : <p className="mt-1 text-small text-text-muted">{gone ?? (look ? W.loginLook : goesOn ? W.loginNote : W.loginAskAgain)}</p>}
-      {waiting && notYet && <Button size="sm" variant="primary" className="mt-1" onClick={goOn}>{W.loginDoneGoOn}</Button>}
+      {waiting && notYet && <Button variant="primary" className="mt-2" onClick={goOn}>{W.loginDoneGoOn}</Button>}
       {shot}
     </div>
   )

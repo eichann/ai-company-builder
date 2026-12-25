@@ -9,27 +9,26 @@
 import test, { before } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
 
 interface Run { navigations: Array<{ url: string; refused: boolean }>; frameAfterPress: string | null; newReplyLoaded: boolean; frameAfterNewReply: string | null; pageStayed: boolean }
 let result: { guarded: Run; unguarded: Run }
 const reached: string[] = []
 
 before(async () => {
-  if (!canRun) return
+  if (skip) return
   const server = http.createServer((req, res) => { reached.push(req.url ?? ''); res.end('<p>外のページ</p>') })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
   const port = (server.address() as { port: number }).port
   const dir = fs.realpathSync(makeTempDir('acb-reply-frame-electron-'))
-  const electron = createRequire(import.meta.url)('electron') as string
+  const electron = electronPath()
   try {
     const output = await new Promise<string>((resolve, reject) => {
       const child = spawn(electron, [path.join(clientDir, 'tests/reply-frame-electron-harness/main.ts')], {
@@ -58,8 +57,6 @@ before(async () => {
     server.close()
   }
 })
-
-const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
 
 test('a link in a reply\'s frame that would move the frame is refused by main: the frame stays on its reply, nothing reached', { skip }, () => {
   // The press reached this window's frame and main refused it (not a press that never landed: independent review).
