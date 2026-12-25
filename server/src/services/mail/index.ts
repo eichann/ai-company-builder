@@ -6,6 +6,7 @@
  */
 export { ACB_SEND_WINDOW_AFTER_MS, ACB_SEND_WINDOW_BEFORE_MS, createAcbSends, sentByAcb } from './acb-sends'
 export { createContactThreads } from './contact-threads'
+export { createEntrustedReminders } from './entrusted-reminders'
 export { createInboxService, type InboxDeps } from './inbox'
 export { mailReadingOf, NARROWEST_MAIL_READING, type MailReadingDeps } from './mail-reading'
 export { createMailVisibilityService } from './mail-visibility'

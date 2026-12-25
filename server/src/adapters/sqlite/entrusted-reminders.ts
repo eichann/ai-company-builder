@@ -44,6 +44,10 @@ export function sqliteEntrustedReminderRepository(conn: Database.Database, compa
       return (conn.prepare(`SELECT ${COLUMNS} FROM entrusted_reminders WHERE company_id = ? AND ended_at IS NULL AND id > ? ORDER BY id LIMIT ?`)
         .all(companyId, after, limit) as RRow[]).map(toReminder)
     },
+    recentOf(userId, endedSince) {
+      return (conn.prepare(`SELECT ${COLUMNS} FROM entrusted_reminders WHERE company_id = ? AND user_id = ? AND (ended_at IS NULL OR ended_at >= ?) ORDER BY entrusted_at DESC, id`)
+        .all(companyId, userId, endedSince) as RRow[]).map(toReminder)
+    },
     liveOf(userId) {
       return (conn.prepare(`SELECT ${COLUMNS} FROM entrusted_reminders WHERE company_id = ? AND user_id = ? AND ended_at IS NULL ORDER BY entrusted_at, id`)
         .all(companyId, userId) as RRow[]).map(toReminder)
@@ -90,9 +94,9 @@ export function sqliteEntrustedReminderRepository(conn: Database.Database, compa
     turnsUnread(id) {
       conn.prepare("UPDATE entrusted_reminder_people SET turn = 'unread' WHERE company_id = ? AND reminder_id = ? AND turn = 'on'").run(companyId, id)
     },
-    quiet(id, member, why, at) {
-      return conn.prepare('UPDATE entrusted_reminder_people SET quiet_at = ?, quiet_why = ? WHERE company_id = ? AND reminder_id = ? AND member = ? AND quiet_at IS NULL')
-        .run(at, why, companyId, id, member).changes > 0
+    quiet(id, person, why, at) {
+      return conn.prepare('UPDATE entrusted_reminder_people SET quiet_at = ?, quiet_why = ? WHERE company_id = ? AND reminder_id = ? AND step = ? AND member = ? AND quiet_at IS NULL')
+        .run(at, why, companyId, id, person.step, person.member).changes > 0
     },
     claimSend(id, send) {
       return conn.prepare(`INSERT INTO entrusted_reminder_sends (company_id, reminder_id, round, to_user, step, turn_no, nth, look_id, claimed_at)

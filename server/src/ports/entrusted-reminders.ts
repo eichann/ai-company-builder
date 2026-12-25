@@ -3,6 +3,7 @@
  * and never rewritten, and what became of each round. Bound to one company (the company handle).
  */
 import type { SendFailureKind } from '../../shared/core/send-outcome'
+import type { ChatReplyToSend } from './approved-content'
 
 export interface EntrustedReminderRow {
   id: string
@@ -76,6 +77,8 @@ export interface EntrustedReminderRepository {
   byPress(userId: string, pressId: string): EntrustedReminderRow | null
   /** In force, by id after `after` (paging). */
   live(after: string, limit: number): EntrustedReminderRow[]
+  /** A member's own, newest first: every one in force, and those ended at or after `endedSince`. */
+  recentOf(userId: string, endedSince: string): EntrustedReminderRow[]
   /** A member's own in force. */
   liveOf(userId: string): EntrustedReminderRow[]
   rounds(id: string): ReminderRoundRow[]
@@ -91,7 +94,7 @@ export interface EntrustedReminderRepository {
   /** The last look could not tell. */
   turnsUnread(id: string): void
   /** Nothing more to this person, in any step; false when it was so already. */
-  quiet(id: string, member: string, why: string, at: string): boolean
+  quiet(id: string, person: { step: number; member: string }, why: string, at: string): boolean
   people(id: string): ReminderPersonRow[]
   sends(id: string): ReminderSendRow[]
   /** The one right to send to this person in this round, while it is in force and the round is waiting; false: taken, or not. */
@@ -116,6 +119,6 @@ export interface ReminderSender {
   ready(companyId: string, userId: string): Promise<'ready' | 'not-allowed' | 'unavailable'>
   /** Where it would reach this member, in its own terms: the same words as long as it is the same place. `none`: nowhere. */
   destination(companyId: string, from: string, to: string): Promise<{ is: 'found'; destination: string } | { is: 'none' } | { is: 'unsure' }>
-  /** To that very destination and nowhere else, once, never retried. `beforeSend`: asked right before it leaves, no await in between; false → nothing leaves (`not-sent`). */
-  send(message: { companyId: string; from: string; to: string; destination: string; body: string }, options: { beforeSend: () => boolean }): Promise<{ ok: true; ref: string | null } | { ok: false; kind: SendFailureKind; reason: string }>
+  /** As the member, once, never retried. `message`: made by the gate from what was entrusted (its place and text). `beforeSend`: asked right before it leaves, no await in between; false → nothing leaves (`not-sent`). */
+  send(companyId: string, from: string, message: ChatReplyToSend, options: { beforeSend: () => boolean }): Promise<{ ok: true; ref: string | null } | { ok: false; kind: SendFailureKind; reason: string }>
 }

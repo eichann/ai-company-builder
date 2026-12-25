@@ -153,6 +153,7 @@ interface World {
     browserSkillRequest: string
     /** An operator run of the other company's member, running (agent-browser.md "The operator's window tools"). */
     browserRun: string
+    reminder: string
     /** A holding ticket and item of the other company's member (private-folders.md "Holding: the member's upload"). */
     holdingTicket: string
     holdingItem: string
@@ -217,8 +218,10 @@ const NO_SUCH_DRAFT = `bd_${'0'.repeat(32)}`
 const OTHER_DRAFT = `bd_${'e'.repeat(32)}`
 const NO_SUCH_SKILL_REQUEST = `bq_${'0'.repeat(32)}`
 const OTHER_SKILL_REQUEST = `bq_${'e'.repeat(32)}`
+const NO_SUCH_REMINDER = 'reminder-nosuch'
 const NO_SUCH_RUN = `bo_${'0'.repeat(32)}`
 const OTHER_RUN = `bo_${'e'.repeat(32)}`
+const OTHER_REMINDER = 'reminder-other-1'
 const NO_SUCH_HOLDING = '00000000-0000-4000-8000-0000000401d0'
 
 const MATRIX: Row[] = [
@@ -993,6 +996,14 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/browser-skill-approvals/revoke', w => ({ path: `${C(w)}/browser-skill-approvals/revoke`, body: { x: 1 } }), [400, 400, 403, 403, 404, 401]),
   // The operator's runs (agent-browser.md "The operator's window tools"): any member starts, continues and finishes their own
   // (a bad body → 400; no such run → 404) and lists them (owners / admins everyone's).
+  // 任せた催促: a member's own alone, whatever their role.
+  r('POST /api/companies/:companyId/entrusted-reminders-preview', w => ({ path: `${C(w)}/entrusted-reminders-preview`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/entrusted-reminders', w => ({ path: `${C(w)}/entrusted-reminders`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('GET /api/companies/:companyId/entrusted-reminders', w => ({ path: `${C(w)}/entrusted-reminders` }), MEMBERS),
+  r('POST /api/companies/:companyId/entrusted-reminders/:id/subject', w => ({ path: `${C(w)}/entrusted-reminders/${NO_SUCH_REMINDER}/subject`, body: { subject: 'R-1' } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/entrusted-reminders/:id/stop', w => ({ path: `${C(w)}/entrusted-reminders/${NO_SUCH_REMINDER}/stop` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/entrusted-reminders/:id/looks', w => ({ path: `${C(w)}/entrusted-reminders/${NO_SUCH_REMINDER}/looks` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/entrusted-reminders/:id/looks/:lookId/answer', w => ({ path: `${C(w)}/entrusted-reminders/${NO_SUCH_REMINDER}/looks/look-nosuch/answer`, body: { subject: 'R-1', standing: { is: 'unsure' } } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-runs', w => ({ path: `${C(w)}/browser-runs`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
   r('POST /api/companies/:companyId/browser-runs/:runId/continue', w => ({ path: `${C(w)}/browser-runs/${NO_SUCH_RUN}/continue` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-runs/:runId/finish', w => ({ path: `${C(w)}/browser-runs/${NO_SUCH_RUN}/finish`, body: { outcome: 'done', steps: [] } }), [404, 404, 404, 404, 404, 401]),
@@ -1333,6 +1344,10 @@ const CROSS: CrossRow[] = [
   x('GET /api/companies/:companyId/browser-skill-requests/:requestId', (w, id) => ({ path: `${C(w)}/browser-skill-requests/${id}` }), w => w.other.browserSkillRequest, NO_SUCH_SKILL_REQUEST),
   x('POST /api/companies/:companyId/browser-skill-requests/:requestId/approve', (w, id) => ({ path: `${C(w)}/browser-skill-requests/${id}/approve`, body: { mode: 'per_run' } }), w => w.other.browserSkillRequest, NO_SUCH_SKILL_REQUEST),
   x('POST /api/companies/:companyId/browser-skill-requests/:requestId/decline', (w, id) => ({ path: `${C(w)}/browser-skill-requests/${id}/decline` }), w => w.other.browserSkillRequest, NO_SUCH_SKILL_REQUEST),
+  x('POST /api/companies/:companyId/entrusted-reminders/:id/subject', (w, id) => ({ path: `${C(w)}/entrusted-reminders/${id}/subject`, body: { subject: 'R-1' } }), w => w.other.reminder, NO_SUCH_REMINDER),
+  x('POST /api/companies/:companyId/entrusted-reminders/:id/stop', (w, id) => ({ path: `${C(w)}/entrusted-reminders/${id}/stop` }), w => w.other.reminder, NO_SUCH_REMINDER),
+  x('POST /api/companies/:companyId/entrusted-reminders/:id/looks', (w, id) => ({ path: `${C(w)}/entrusted-reminders/${id}/looks` }), w => w.other.reminder, NO_SUCH_REMINDER),
+  x('POST /api/companies/:companyId/entrusted-reminders/:id/looks/:lookId/answer', (w, id) => ({ path: `${C(w)}/entrusted-reminders/${id}/looks/look-other/answer`, body: { subject: 'R-1', standing: { is: 'unsure' } } }), w => w.other.reminder, NO_SUCH_REMINDER),
   x('POST /api/companies/:companyId/browser-runs/:runId/continue', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/continue` }), w => w.other.browserRun, NO_SUCH_RUN),
   x('POST /api/companies/:companyId/browser-runs/:runId/finish', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/finish`, body: { outcome: 'done', steps: [] } }), w => w.other.browserRun, NO_SUCH_RUN),
   x('POST /api/companies/:companyId/browser-runs/:runId/login-wait', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/login-wait` }), w => w.other.browserRun, NO_SUCH_RUN),
@@ -1687,6 +1702,9 @@ async function seed(): Promise<World> {
   // A request to make it a company Skill, waiting (rows as adapters/sqlite/browser-skill-requests.ts writes them).
   db.prepare(`INSERT INTO browser_skill_requests (company_id, id, user_id, draft_id, name, domain, declaration, steps, version, state, requested_at)
     VALUES (?, ?, ?, ?, 'draft-other', 'shop.example.test', 'x', 'x', ?, 'pending', ?)`).run(other, OTHER_SKILL_REQUEST, otherMember, OTHER_DRAFT, `sha256:${'1'.repeat(64)}`, expires)
+  // A reminder the other company's member entrusted, in force (rows as adapters/sqlite/entrusted-reminders.ts writes them).
+  db.prepare(`INSERT INTO entrusted_reminders (id, company_id, user_id, press_id, record_id, content, content_hash, round_count, text_count, entrusted_at, look_id, look_started_at)
+    VALUES (?, ?, ?, 'press-other', 'record-other', '{}', ?, 1, 1, ?, 'look-other', ?)`).run(OTHER_REMINDER, other, otherMember, `sha256:${'1'.repeat(64)}`, expires, expires)
   // An operator run of the other company's member, running (rows as adapters/sqlite/browser-runs.ts writes them).
   db.prepare(`INSERT INTO browser_runs (company_id, id, user_id, host, state, started_at, lease_until) VALUES (?, ?, ?, 'shop.example.com', 'running', ?, '2100-01-01T00:00:00.000Z')`)
     .run(other, OTHER_RUN, otherMember, expires)
@@ -1792,6 +1810,7 @@ async function seed(): Promise<World> {
       browserSkillDraft: OTHER_DRAFT,
       browserSkillRequest: OTHER_SKILL_REQUEST,
       browserRun: OTHER_RUN,
+      reminder: OTHER_REMINDER,
       webhookEndpoint: 'wh_otherCompanyEndpoint00000000000000000000001',
       outsideWork: 'outside-work-other-1',
     },
