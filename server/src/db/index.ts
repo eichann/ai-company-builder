@@ -36,6 +36,7 @@ import { holdingSchema, migrateHoldingErased } from './schema/holding'
 // lane A ▼
 import { slackSchema } from './schema/slack'
 import { migrateSheetCopies, sheetCopySchema } from './schema/sheet-copies'
+import { entrustedReminderSchema, migrateEntrustedReminders } from './schema/entrusted-reminders'
 import { migrateOkWaivers, okWaiverSchema } from './schema/ok-waivers'
 import { webhookSchema } from './schema/webhooks'
 import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDrivePutDocFingerprints, migrateDrivePutPrivateSource, migrateDrivePutUpdates, migrateGoogleCompanyFeatures, migrateGoogleRelay } from './schema/connectors'
@@ -145,6 +146,8 @@ const SCHEMA = [
   sheetCopySchema,
   // 「OK を省く」 (services/ok-waivers.ts): new tables only.
   okWaiverSchema,
+  // 「任せた催促」 (services/mail/entrusted-reminders.ts): new tables only.
+  entrustedReminderSchema,
   // The Slack connection (slack-connector.md).
   slackSchema,
   // Webhooks (webhooks.md).
@@ -323,6 +326,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateSheetCopies(conn)
   // 「OK を省く」: a waiver is only ended, a use stays with its waiver.
   migrateOkWaivers(conn)
+  // 「任せた催促」: never rewritten, each round sent at most once.
+  migrateEntrustedReminders(conn)
   // lane A ▲
   // lane B ▼
   // The groups as proposed, so an approval after they changed is reviewed again (identity.md "Approving").

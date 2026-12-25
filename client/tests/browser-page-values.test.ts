@@ -227,6 +227,29 @@ test('the page after a send counts only when the page the send was made on is kn
   }
 })
 
+test('with two windows of the site, the page after a send is the one of the window that sent, known as it was right before; never the other one\'s', async () => {
+  const [first, opened] = [{ name: 'first' }, { name: 'opened' }]
+  const page = (line: string) => pageOf([[line]])
+  for (const [is, o] of Object.entries({
+    'sent and still shown': { looked: opened, shown: opened, from: opened, gone: false, reads: '番号 S-1' },
+    'sent and gone': { looked: opened, shown: first, from: opened, gone: true, reads: null },
+    'sent behind the one shown': { looked: first, shown: opened, from: first, gone: false, reads: '番号 S-1' },
+    'sent behind, another one looked at last': { looked: opened, shown: opened, from: first, gone: false, reads: null },
+  })) {
+    let at = { window: o.looked, words: page('申請する') }
+    const sent = createSentPages({ words: async () => at.words, shownWindow: () => at.window } as unknown as BrowserBrowseSurface)
+    await sent.looked(false)
+    at = { window: o.shown, words: page(o.shown === o.from ? '番号 S-1' : '番号 OTHER-9') }
+    await sent.looked(true, { window: o.from, gone: () => o.gone, words: async () => page('番号 S-1') })
+    assert.equal(sent.last().page?.lines[0].text ?? null, o.reads, is)
+    // Both are pages of before for the next send.
+    at = { window: first, words: page('番号 S-1') }
+    await sent.looked(false)
+    await sent.looked(true)
+    assert.ok(sent.last().earlier.some(p => p.lines[0].text === (o.shown === o.from ? '番号 S-1' : '番号 OTHER-9')), is)
+  }
+})
+
 test('the site\'s answer and its page under one heading: the same value goes on once, two that differ not at all (two unlike subjects)', () => {
   const none = { value: { kind: 'unsure' }, line: null }
   for (const [label, value, other] of [['申請番号', 'R-2041', 'R-2040'], ['伝票', '00417', '00416']]) {

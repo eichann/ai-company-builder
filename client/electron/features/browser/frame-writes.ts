@@ -27,8 +27,8 @@
 // page's own retry is a new hold that needs a new unit. A write held when the run stops or the window goes is failed,
 // never sent. No Electron; the HTTP client and the clocks are injected.
 import {
-  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, pressCardItems, pressValueShowable, pressWithEarlier, type PressCardItem, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workBrokenWriteLine, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
-  type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type HeldWriteShape, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
+  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, pressCardItems, pressHidesValue, pressValueShowable, pressWithEarlier, type PressCardItem, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workBrokenWriteLine, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
+  type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type HeldWritePage, type HeldWriteShape, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
 } from '../../../shared/browser-frame-writes'
 import type { BrowserFieldHeading } from '../../../shared/browser-browse'
 import { browserPathSegments, browserPromiseVerdict, browserValueText, type BrowserPermitCheck, type BrowserPromiseState, type BrowserRunPromiseAddition } from '../../../../shared/core/browser-run-promise'
@@ -173,8 +173,6 @@ export interface FrameWriterDeps {
   press?: () => WriterPress | null
   /** The values the person gave or saw in the preview, by name: what names a field nobody declared on their card (`showAll`). */
   known?: ReadonlyArray<{ label: string; value: string }>
-  /** What the page calls its fields now (the person's card only); without it, or when it fails, the site's own names stand. */
-  headings?: () => Promise<ReadonlyMap<string, BrowserFieldHeading>>
   /**
    * The files this run put into the page, by the field each went into (attach-files.ts `approved`): a held write carrying
    * a file element is built from these copies (browser-attach.ts), and only for a `confirm: person` frame that declares the
@@ -185,10 +183,10 @@ export interface FrameWriterDeps {
    * The caller looks at the page after a send and says what it showed (`look`). A success the site answered is then told
    * to the server, the card and the operator only after that look: a login that ran out at the send answers with a
    * success of its own (its sign-in page, or a redirect to an address that shows it), and that is `unknown`, never done.
-   * Called when the page makes its next write before that look: the page as it is now.
+   * Called when the page makes its next write before that look: the page that made the send, as it is now.
    * Absent: the answer's number alone decides.
    */
-  lookedAfter?: () => Promise<AfterSendLook>
+  lookedAfter?: (page: HeldWritePage | undefined) => Promise<AfterSendLook>
   /**
    * A run under test (事前テスト): the first held write that fits a frame is handed here — its frame, its shape and the
    * promise's check (digests) — for the server's judgment, and is **never sent** (no permit, no press, no card question);
@@ -206,6 +204,8 @@ const sentCarries = (shape: HeldWriteShape, value: string): boolean =>
   shape.path.split('/').includes(value) || (shape.query !== null && shape.query.split(/[&=]/).includes(value))
   || [...shape.fields.values()].some(values => values.includes(value))
 const REPORT_TRIES = 3
+/** An answer that is a page with a password field. */
+const ASKS_PASSWORD_RE = /<input\b[^>]*\btype\s*=\s*["']?password\b/i
 const isPermit = (v: unknown): v is BrowserFramePermit => {
   const p = v as Record<string, unknown> | null
   return !!p && Number.isSafeInteger(p.write) && (p.write as number) > 0 && Number.isSafeInteger(p.frame) && typeof p.validMs === 'number' && Number.isFinite(p.validMs)
@@ -247,19 +247,22 @@ export function createFrameWriter(deps: FrameWriterDeps) {
 
   /** One held write from the moment it is held until its outcome is kept (once: `abandon` may keep it first). */
   /** `write` / `permittedAt`: its permit once given, so a write given up as unknown can still be answered about on the card. */
-  interface Held { method: string; path: string; line: string; frame: number | null; recorded: boolean; write: number | null; permittedAt: string | null; afterAction: number; asking: boolean; nth: number; pressed?: string }
+  interface Held { method: string; path: string; line: string; frame: number | null; recorded: boolean; write: number | null; permittedAt: string | null; afterAction: number; asking: boolean; nth: number; pressed?: string; page?: HeldWritePage }
   type Kept = Omit<FrameWriteRecord, 'frame' | 'afterAction' | 'why' | 'pressed'> & { why?: WorkWriteWhy }
   const pending = new Set<Held>()
   /** A write the site answered with success, not told yet: the page after it was not looked at (`lookedAfter`). */
   let unseen: ((shown: AfterSendLook) => Promise<void>) | null = null
   let unseenHeld: Held | null = null
-  /** A look at the page begins: what it shows is said of the send answered before it, once (one answered meanwhile waits for the next). */
-  function look(): (shown: AfterSendLook) => Promise<void> {
+  /** A look at the page begins: what it shows is said of the send answered before it, once (one answered meanwhile waits for the next). Asked of the page that made the send. */
+  function look(): (shown: AfterSendLook | ((page: HeldWritePage | undefined) => Promise<AfterSendLook>)) => Promise<void> {
     const mine = unseen
+    const page = unseenHeld?.page
     return async (shown) => {
       if (!mine || unseen !== mine) return
+      const seen = typeof shown === 'function' ? await shown(page).catch((): AfterSendLook => 'unread') : shown
+      if (unseen !== mine) return
       unseen = null
-      await mine(shown)
+      await mine(seen)
     }
   }
   /** The place (`Held.nth`) of each kept write, beside `records`. */
@@ -324,9 +327,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     // takes one write at a time. A sign-in page: this one is not sent. Unreadable (the page is moving on): told as the
     // site answered. A write no frame fits is refused below and says nothing of the last send, which waits for its look.
     if (unseen && deps.lookedAfter && (!('mismatch' in picked) || picked.mismatch === 'made')) {
-      const told = look()
-      const shown = await deps.lookedAfter().catch((): AfterSendLook => 'unread')
-      await told(shown === 'unread' ? 'page' : shown)
+      const lookedAfter = deps.lookedAfter
+      await look()(async page => { const shown = await lookedAfter(page).catch((): AfterSendLook => 'unread'); return shown === 'unread' ? 'page' : shown })
       if (closed || locked || over || !deps.going()) {
         keep({ line: h.line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'run-over' }, 'not-sent')
         return fail
@@ -403,6 +405,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
           return fail
         }
         const items = [
+          ...(held.page?.siteWindow ? [CW.askFromSiteWindow] : []),
           // The person's card only: names and values of the page's own write (never the consultation AI, a log or the server).
           ...verdict.fields.map(CW.askField),
           ...verdict.targets.map(i => CW.askTarget(segments[i] ?? '')),
@@ -437,15 +440,15 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     // from the write held now. A press the card's wait counts as a question (the send's own wait does not run meanwhile).
     let pressRef: { seq: number; fingerprint: string } | undefined
     const pressPort = frame.confirm === 'person' ? (deps.press?.() ?? null) : null
-    let headings: ReadonlyMap<string, BrowserFieldHeading> | undefined
+    let headings: ReadonlyMap<string, BrowserFieldHeading> | null = null
     let attached: PressCardItem[] = []
     if (frame.confirm === 'person') {
       const fingerprint = pressPort ? heldFingerprint(held, d => pressPort.sha256Hex(d), built?.body) : null
-      if (frame.showAll && deps.headings) {
+      if (frame.showAll && held.page) {
         // Part of the question: nothing may have been sent, whatever ends the run meanwhile.
         h.asking = true
         asking++
-        headings = await deps.headings().catch(() => undefined)
+        headings = await held.page.headings().catch(() => null)
         asking--
         askEnded = performance.now()
         h.asking = false
@@ -461,8 +464,9 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       const rows = fields === null || fileRows.some(r => r === null) ? null : [...fields, ...(fileRows as PressCardItem[])]
       attached = fileRows.flatMap(x => (x === null ? [] : [x]))
       const items = rows !== null && frame.showAll ? pressWithEarlier(rows, lastSent) : rows
-      if (rows !== null && items === null) {
-        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'nothing-to-show' }, 'refused')
+      // Nothing to show, or a value the person would not see: never pressed.
+      if (rows !== null && (items === null || pressHidesValue(items))) {
+        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: items === null ? 'nothing-to-show' : 'not-all-shown' }, 'refused')
         return fail
       }
       // Without the run's promise nothing checked that every field is explained (the card would leave some out): refused,
@@ -473,7 +477,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       }
       h.asking = true
       asking++
-      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint })
+      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint })
         .catch(() => ({ kind: 'failed' as const }))
       asking--
       askEnded = performance.now()
@@ -494,7 +498,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     // Read off the page that sends it, for a later card that may have only this to show.
     let told: PressCardItem[] | null = null
     if (deps.frames.some(f => f.showAll && f.left > (f === frame ? 1 : 0))) {
-      headings ??= await deps.headings?.().catch(() => undefined)
+      headings ??= (await held.page?.headings().catch(() => null)) ?? null
       const rows = pressCardItems({ path: frame.path, showAll: true }, shape, deps.known, headings)
       told = rows && [...rows, ...attached]
     }
@@ -603,9 +607,11 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       pending.delete(h)
       unseenHeld = h
       unseen = shown => {
-        if (shown === 'page' || shown === 'none') return tell('done')
+        // Its window went with the send: the page looked at is another one, so a login asked for shows in the site's answer only.
+        const signIn = shown === 'sign-in' || (shown === 'page' && held.page?.gone() === true && ASKS_PASSWORD_RE.test(answer.body))
+        if (!signIn && shown !== 'unread') return tell('done')
         locked = true
-        return tell('unknown', shown === 'sign-in')
+        return tell('unknown', signIn)
       }
     } else await tell(kind)
     // The page gets the site's answer (its Set-Cookie never: the window drops it too), so its flow goes on.
@@ -617,7 +623,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     hold(held: HeldPageWrite): Promise<HeldPageWriteAnswer> {
       let path = '/'
       try { path = new URL(held.url).pathname } catch { /* kept as / */ }
-      const h: Held = { method: held.method.toUpperCase(), path, line: workWriteLine(held.method.toUpperCase(), null), frame: null, recorded: false, write: null, permittedAt: null, afterAction: deps.actionsSoFar?.() ?? 0, asking: false, nth: heldSoFar }
+      const h: Held = { method: held.method.toUpperCase(), path, line: workWriteLine(held.method.toUpperCase(), null), frame: null, recorded: false, write: null, permittedAt: null, afterAction: deps.actionsSoFar?.() ?? 0, asking: false, nth: heldSoFar, ...(held.page ? { page: held.page } : {}) }
       pending.add(h)
       heldSoFar++
       const next = chain.then(() => decide(held, h), () => decide(held, h))

@@ -26,6 +26,9 @@
  * Seeing is not acting: the action changes no state, tells nobody and asks nobody, so looking again does nothing twice.
  * What follows from a state is another action, under its own `who`.
  *
+ * What stands there is always what was seen of the number and the page the record has now: either one changed, or a look
+ * taken back, and it is not known any more (`seenOfAnother`, `seenByAction`: the engine empties it in the same entry).
+ *
  * No site word and no business word. Pure.
  */
 import type { ActionDef, FieldDef } from './record-types'
@@ -79,6 +82,17 @@ export function parseSeenOnSite(name: string, raw: YamlValue | undefined, field:
   const text = (v: YamlValue | undefined) => (typeof v === 'string' ? v : '')
   return { key: text(raw.key), page: text(raw.page), at: text(raw.at), action: text(raw.action), words, stateHeading, ...(keyHeading ? { keyHeading } : {}) }
 }
+
+type Fields = Readonly<Record<string, Pick<FieldDef, 'seenOnSite'>>>
+type Values = Readonly<Record<string, unknown>>
+const looks = (fields: Fields) => Object.entries(fields).flatMap(([name, f]) => (f.seenOnSite ? [{ kept: [name, f.seenOnSite.at], seen: f.seenOnSite }] : []))
+
+/** The fields a look keeps, for the action that kept them (none: `action` is no look). */
+export const seenByAction = (fields: Fields, action: string): string[] => looks(fields).flatMap(l => (l.seen.action === action ? l.kept : []))
+
+/** The fields holding what was seen of another number or page than the record has after this change. */
+export const seenOfAnother = (fields: Fields, before: Values, after: Values): string[] =>
+  looks(fields).flatMap(l => ([l.seen.key, l.seen.page].some(f => (before[f] ?? null) !== (after[f] ?? null)) ? l.kept : []))
 
 /** What stops a declaration from being carried out on its type's own fields and actions. */
 export function seenOnSiteProblems(name: string, seen: SeenOnSite, fields: Readonly<Record<string, FieldDef>>, actions: Readonly<Record<string, ActionDef>>): string[] {
