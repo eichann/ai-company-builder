@@ -4,11 +4,11 @@
 import { lazy, Suspense, type ComponentType } from 'react'
 
 export function lazyPart<Props extends object>(load: () => Promise<ComponentType<Props>>): ComponentType<Props> {
-  const Loaded = lazy<ComponentType<Props>>(() => load()
+  const Loaded = lazy(() => load()
+    .then(Part => ({ default: ({ given }: { given: Props }) => <Part {...given} /> }))
     // Asked for once an app run: a part that did not come stays away until the app is opened again, and the screen around it stands.
-    .catch(() => function NotLoaded() { return <p role="alert" className="text-small text-text-muted">表示できませんでした。ACB を開き直してください。</p> })
-    .then(part => ({ default: part })))
+    .catch(() => ({ default: () => <p role="alert" className="text-small text-text-muted">表示できませんでした。ACB を開き直してください。</p> })))
   return function LazyPart(props: Props) {
-    return <Suspense fallback={null}><Loaded {...props} /></Suspense>
+    return <Suspense fallback={null}><Loaded given={props} /></Suspense>
   }
 }
