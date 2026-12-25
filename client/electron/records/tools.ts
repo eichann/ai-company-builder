@@ -838,7 +838,7 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
           in: 'fields',
           field: f => {
             const t = types.find(x => x.name === input.type)
-            return t && Object.prototype.hasOwnProperty.call(t.fields, f) && COMPUTED_KINDS.has(t.fields[f].kind) ? { field: f, label: fieldLabel(t, f) } : null
+            return t && Object.prototype.hasOwnProperty.call(t.fields, f) && COMPUTED_KINDS.has(t.fields[f].kind) ? { field: f, label: fieldLabel(t, f), number: t.fields[f].kind === 'number' } : null
           },
         },
       }),
@@ -918,7 +918,7 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
           const args = Object.entries(a.args).filter(([arg]) => !(arg === RECORD_TITLE_ARG && setsRecordTitle(t, a)) && !isActorArg(t.name, name, arg))
           return {
             site: Object.fromEntries(args.filter(([, kind]) => kind === 'text').map(([arg]) => [argKey(arg), fieldLabel(t, arg)])),
-            computed: { field: key => { const at = args.find(([arg, kind]) => argKey(arg) === key && COMPUTED_KINDS.has(kind)); return at ? { field: at[0], label: fieldLabel(t, at[0]) } : null } },
+            computed: { field: key => { const at = args.find(([arg, kind]) => argKey(arg) === key && COMPUTED_KINDS.has(kind)); return at ? { field: at[0], label: fieldLabel(t, at[0]), number: at[1] === 'number' } : null } },
           }
         },
         ...(ALWAYS_LOADED_ACTION_TYPES.includes(t.name) ? {} : { onDemand: true }),
@@ -1545,8 +1545,11 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         if (!spec.readOnly) changed()
         // Said in the consultation by the app, once the server took it: which value, from where. `entry: null`: the server
         // wrote nothing (the same thing was made before, or nothing changed).
-        const wrote = (answer as { entry?: unknown } | undefined)?.entry !== null
-        if (wrote && recorded.length > 0 && options.companyId) options.onAppCard?.(appCardPart(CARRIED_RECORDED_CARD, { id: newId(), companyId: options.companyId, ...recordedItems(recorded) }))
+        const entry = (answer as { entry?: { changes?: unknown } | null } | undefined)?.entry
+        const changes = Array.isArray(entry?.changes) ? entry.changes as Array<{ field?: unknown }> : []
+        // A computed one only where the entry has its field: a server gone back to an older version leaves `computed` unread.
+        const kept = entry === null ? [] : recorded.filter(r => r.field === undefined || changes.some(c => c.field === r.field))
+        if (kept.length > 0 && options.companyId) options.onAppCard?.(appCardPart(CARRIED_RECORDED_CARD, { id: newId(), companyId: options.companyId, ...recordedItems(kept) }))
         if (spec.askedCard) return askedDone(spec.askedCard.label, answer)
         if (spec.name === 'records_create') {
           const made = (answer as { record?: { id?: unknown; type?: unknown } } | undefined)?.record

@@ -6,7 +6,7 @@
  * Guards:
  * - the app sends which value goes into which field (`computed`) and never the value itself; the server puts it in;
  * - a server that does not say it does so (`intoRecords`) is never sent one, and the AI is told to write the answer;
- * - never into a title, a note, a person or another record, mixed with words, two computations at once, from another
+ * - never into a title, a note, a person, another record or a field of another kind, mixed with words, two computations at once, from another
  *   consultation or once it is old: nothing is sent;
  * - a refusal of the server's tells the AI nothing was kept and never to write the answer itself;
  * - whoever is asked before the write sees the field, the value, the function and what it was asked on;
@@ -42,8 +42,8 @@ ${actions}---
   assert.ok('definition' in parsed && parsed.definition, JSON.stringify(parsed))
   return parsed.definition
 }
-const BILL = typeOf('bill', '請求', '  difference: { label: 差額, kind: number, source: server }\n  due: { label: 期日, kind: date, source: server }\n',
-  '  set_difference: { label: 差額を入れる, from: [open], who: [ai], args: { difference: number, due: date }, optional: [due] }\n')
+const BILL = typeOf('bill', '請求', '  difference: { label: 差額, kind: number, source: server }\n  due: { label: 期日, kind: date, source: server }\n  receipt: { label: 受付番号, kind: text, source: server }\n',
+  '  set_difference: { label: 差額を入れる, from: [open], who: [ai], args: { difference: number, due: date, receipt: text }, optional: [due, receipt] }\n')
 const DISCOUNT = typeOf('discount', '値引き', '  approver: { label: 承認する人, kind: text, source: server }\n  owner: { label: 担当, kind: person, source: server }\n',
   '  close: { label: 終える, from: [open], to: closed, who: [ai] }\n')
 
@@ -58,8 +58,8 @@ const DIFFERENCE = {
 const ANSWERS: Record<string, unknown> = { approver_of: { needed: true, approver: '部長' }, difference: { difference: 500, last: '2026-12-25', bills: [{ bill: 'bill-abcdef12' }] } }
 const SCOPE = { userId: 'u1', companyId: 'co', conversationId: 'conv-1' }
 
-interface World { computes?: unknown[]; refuse?: { status: number; code: string; error: string }; wrote?: boolean; sites?: boolean; scope?: 'act' | 'read' }
-async function world({ computes = [APPROVER, DIFFERENCE], refuse, wrote = true, sites = false, scope = 'act' }: World = {}) {
+interface World { computes?: unknown[]; refuse?: { status: number; code: string; error: string }; wrote?: boolean; putsIn?: boolean; sites?: boolean; scope?: 'act' | 'read' }
+async function world({ computes = [APPROVER, DIFFERENCE], refuse, wrote = true, putsIn = true, sites = false, scope = 'act' }: World = {}) {
   let t = Date.parse('2026-12-25T01:00:00Z')
   const carried = createCarriedValues({ now: () => t, first: 1 })
   const writes: Array<{ path: string; body: Record<string, unknown> }> = []
@@ -74,7 +74,7 @@ async function world({ computes = [APPROVER, DIFFERENCE], refuse, wrote = true, 
     if (path.endsWith('/ops/compute.run')) return json(200, { answer: ANSWERS[body.name] })
     if (path.startsWith('/api/records-ai/item')) {
       writes.push({ path, body })
-      return refuse ? new Response(JSON.stringify({ success: false, error: refuse.error, code: refuse.code }), { status: refuse.status }) : json(200, { record: { id: 'bill-abcdef12' }, entry: wrote ? { version: 2 } : null })
+      return refuse ? new Response(JSON.stringify({ success: false, error: refuse.error, code: refuse.code }), { status: refuse.status }) : json(200, { record: { id: 'bill-abcdef12' }, entry: wrote ? { version: 2, changes: putsIn ? Object.keys(body.computed?.fields ?? {}).map(field => ({ field })) : [] } : null })
     }
     return json(200, {})
   }) as unknown as typeof globalThis.fetch
@@ -87,7 +87,7 @@ async function world({ computes = [APPROVER, DIFFERENCE], refuse, wrote = true, 
   const tools = await open('conv-1')
   const call = async (name: string, input: unknown, by = tools) => JSON.parse(await by.execute(name, input))
   return {
-    tools, writes, cards, call, open, later: (ms: number) => { t += ms },
+    tools, carried, writes, cards, call, open, later: (ms: number) => { t += ms },
     approver: () => call('sample-flow__calc-approver_of', { rate: 16 }), difference: () => call('sample-flow__calc-difference', { number: 'P-1' }),
     act: (args: Record<string, unknown>) => call('bill__set_difference', { id: 'bill-abcdef12', expectedVersion: 1, ...args }),
     create: (fields: Record<string, unknown>, rest = {}) => call('records_create', { type: 'discount', title: '値引き', fields, ...rest }),
@@ -121,6 +121,15 @@ test('when the server wrote nothing (made before, or nothing to change), no valu
   await w.create({ approver: '<<計算の答え1>>' })
   await w.act({ difference: '<<計算の答え2>>' })
   assert.deepEqual([w.writes.length, w.cards], [2, []])
+  // Nor one read off a site.
+  const [read] = w.carried.keep(SCOPE, 'a.example.test', ['受付番号'], [{ value: { kind: 'code', value: 'R-1' }, line: 'R-1' }])
+  await w.act({ difference: 1, receipt: `<<読んだ値${read.number}>>` })
+  assert.deepEqual([w.writes.length, (w.writes[2].body.args as { receipt: unknown }).receipt, w.cards], [3, 'R-1', []])
+  // A server gone back to a version that leaves `computed` unread made the record with the field empty.
+  const older = await world({ putsIn: false })
+  await older.approver()
+  await older.create({ approver: '<<計算の答え1>>' })
+  assert.deepEqual([older.writes.length, older.cards], [1, []])
 })
 
 test('a server that does not put an answer in itself is sent none: the AI is told to write the answer, and the field takes no number', async () => {
@@ -148,13 +157,25 @@ test('only a whole number in a field that takes a value: anything else sends not
     [() => w.create({}, { title: '<<計算の答え1>>' }), CARRIED_WORDS.recordMisplaced],
     [() => w.act({ difference: 1, note: '<<計算の答え2>>' }), CARRIED_WORDS.recordMisplaced],
     [() => w.act({ difference: '<<計算の答え9>>' }), CARRIED_WORDS.calcRecordGone(9)],
-    [() => w.act({ difference: '<<計算の答え1>>', due: '<<計算の答え3>>' }), CARRIED_WORDS.calcRecordTwo],
+    [() => w.act({ difference: '<<計算の答え2>>', due: '<<計算の答え1>>' }), CARRIED_WORDS.calcRecordTwo],
+    // An answer of another kind than the field's, which the server would refuse.
+    [() => w.create({ approver: '<<計算の答え2>>' }), CARRIED_WORDS.calcRecordKind('承認する人')],
+    [() => w.act({ difference: '<<計算の答え3>>' }), CARRIED_WORDS.calcRecordKind('差額')],
   ] as const) assert.deepEqual(await asked(), { error: words })
   const other = await w.open('conv-2')
   assert.deepEqual(await w.call('records_create', { type: 'discount', title: '値引き', fields: { approver: '<<計算の答え1>>' } }, other), { error: CARRIED_WORDS.calcRecordGone(1) })
   w.later(3 * 60 * 60_000)
   assert.deepEqual(await w.create({ approver: '<<計算の答え1>>' }), { error: CARRIED_WORDS.calcRecordGone(1) })
   assert.deepEqual([w.writes, w.cards], [[], []])
+})
+
+test('of two computations in one write, one goes by its number and the other as it was answered', async () => {
+  const w = await world()
+  await w.approver()
+  await w.difference()
+  await w.act({ difference: '<<計算の答え2>>', due: '2026-12-28' })
+  assert.deepEqual(w.writes.map(x => [x.body.args, (x.body.computed as { fields: unknown }).fields]), [[{ due: '2026-12-28' }, { difference: 'difference' }]])
+  assert.deepEqual(w.cards.map(c => readCarriedRecordedCard(c.data)?.computed), [[{ label: '差額', value: '500', calc: '発注との差' }]])
 })
 
 test('refused by the server, nothing is said to be kept, and the AI never writes the answer itself instead', async () => {

@@ -111,7 +111,9 @@ export const CARRIED_WORDS = {
   calcInRecord: '<<計算の答えN>> は、サイトに入れるときだけ使えます。会社の記録には、計算の答えをそのまま書いてください。何も残していません。',
   calcRecordIntro: 'この答えを会社の記録に入れるときは、記録の操作の欄か、records_create の fields に、次の <<計算の答えN>> とだけ書いてください（文字・数・日付・選ぶ欄。サーバーが計算し直し、同じ答えのときだけ入れて、どの計算の答えかを経緯に残します）。答えを自分で書き写さないでください。',
   /** Two computations in one write: the server holds one to its answer. */
-  calcRecordTwo: '1回の操作で記録に入れられるのは、1つの計算の答えだけです。計算ごとに操作を分けて、もう一度呼んでください。分けられないときは、ユーザーに伝えてください。何も残していません。',
+  calcRecordTwo: '1回の操作で番号にできるのは、1つの計算の答えだけです。金額など、間違えると困る方だけを <<計算の答えN>> にし、もう1つの計算の答えはそのまま（変えずに）書いて、もう一度呼んでください。何も残していません。',
+  /** An answer of one kind for a field of another: the server would refuse it. */
+  calcRecordKind: (label: string) => `「${label}」の欄は、答えと種類（数・文字・日付）が違うので、<<計算の答えN>> では入れられません。この欄には、答えをそのまま書いてください（欄が違っていないかも確かめてください）。何も残していません。`,
   calcRecordGone: (n: number) => `計算の答え${n} は、もう使えません（この相談の計算の答えではないか、計算してから時間がたっています）。何も残していません。もう一度計算してから、新しい番号で呼び直してください。`,
   /** The same two for a tool of the company's records: nothing was recorded. */
   recordMisplaced: '<<読んだ値N>> は記録の操作の「文字」の欄に、<<計算の答えN>> は記録の操作か新しく作る記録の、文字・数・日付・選ぶ欄に、それだけを書いてください（ほかの文字と混ぜない・メモや件名、ほかの道具には書かない）。何も残していません。直して、もう一度呼んでください。',
@@ -248,7 +250,7 @@ export function withCarriedValues(
 }
 
 /** A value the app put into a record, or the server for it: the field's own label, and what was read or answered. */
-export interface RecordedCarried { label: string; value: CarriedValue }
+export interface RecordedCarried { label: string; value: CarriedValue; /** Of a computed one: the field the server was asked to put it into. */ field?: string }
 interface NotedCarried { label: string; value: { from: Pick<SiteFrom, 'site' | 'at'> } }
 
 /**
@@ -283,8 +285,8 @@ export const carriedMisuse = (input: unknown): string | null =>
 export interface CarriedPlaces {
   /** The input's keys that take a value read off a site (the record type's own text arguments), with their labels. */
   site: Readonly<Record<string, string>>
-  /** The fields a computed answer may go into: the input's own (an action's arguments) or those under `in` (a create's `fields`). */
-  computed?: { in?: string; field: (key: string) => { field: string; label: string } | null }
+  /** The fields a computed answer may go into (`number`: it holds a number): the input's own (an action's arguments) or those under `in` (a create's `fields`). */
+  computed?: { in?: string; field: (key: string) => { field: string; label: string; number: boolean } | null }
 }
 /** What a write asks the server to put in itself: the computation again, and which value of it goes into which field. */
 export type ComputedWrite = ComputedCall & { fields: Record<string, string> }
@@ -322,11 +324,12 @@ export function recordInputWithCarried(
       const value = named(m, find)
       if (!value) return { refused: CARRIED_WORDS.calcRecordGone(Number(m[2])) }
       if (!value.record) return { refused: CARRIED_WORDS.calcInRecord }
+      if ((value.kind === 'number') !== at.number) return { refused: CARRIED_WORDS.calcRecordKind(at.label) }
       const { call, output } = value.record
       if (computed && JSON.stringify([computed.plugin, computed.name, computed.input, computed.answer]) !== JSON.stringify([call.plugin, call.name, call.input, call.answer])) return { refused: CARRIED_WORDS.calcRecordTwo }
       computed = { ...call, fields: { ...computed?.fields, [at.field]: output } }
       delete left[key]
-      carried.push({ label: at.label, value })
+      carried.push({ label: at.label, value, field: at.field })
     }
     if (nest === undefined) for (const key of Object.keys(out)) { if (!(key in left)) delete out[key] }
     else out[nest] = left
