@@ -19,6 +19,7 @@ import type { AgentToolEvent } from '../../shared/agent-events'
 import type { ResolvedSandbox } from '../../shared/agents/sandbox-policy'
 import type { AgentSandboxUnavailable } from '../../../shared/core/agent-sandbox'
 import type { ToolStopCheck } from '../../shared/agent-stop'
+import type { CompanySiteCheck } from '../../shared/company-site-tools'
 import type { TurnContextCompaction } from '../../shared/agents/context-compaction'
 import type { OwnTools } from '../../shared/agents/registry'
 
@@ -194,6 +195,8 @@ export interface AgentConnection {
      * `stopped`. Absent = nothing is stopped.
      */
     toolStop?: ToolStopCheck
+    /** The sites the company registered, asked live: another tool's call that opens one is refused (shared/company-site-tools.ts). */
+    companySite?: CompanySiteCheck
     /**
      * Variables added to this turn's AI process (the key broker's token and
      * relay URLs, client/shared/broker-env.ts); agent-env.ts still filters them.
