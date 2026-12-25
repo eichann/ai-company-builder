@@ -203,6 +203,15 @@ test('an older server says nothing of it: the card is as it was', async ({ page 
   await expect.poll(() => calls(page)).toEqual(['pressBrowserWrite 7 true'])
 })
 
+test('a time nobody got one is not said outside once a later 催促 went; it stays in what went', async ({ page }) => {
+  await open(page, { at: 'record', resumed: '1' })
+  const panel = page.locator('[data-reminder]')
+  await expect(panel).toBeVisible()
+  await expect(panel.locator('[data-reminder-quiet]')).toHaveCount(0)
+  await panel.getByText('承認する順・送った分・これからの文を見る').click()
+  await expect(panel).toContainText('送っていません（PC で様子を確かめられなかったため）')
+})
+
 test('the record says whose turn it is, when the next goes and what went; ［催促を止める］ stops it', async ({ page }) => {
   await open(page, { at: 'record' })
   const panel = page.locator('[data-reminder]')

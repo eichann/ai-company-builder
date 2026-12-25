@@ -107,7 +107,7 @@ function Card() {
 
 function Record() {
   const rest = offer({ ...START, times: TIMES.slice(2) })
-  const went = TIMES.map((t, i) => ({ ...t, over: i < 2, why: i === 1 ? 'PC で様子を確かめられなかったため' : null, sends: i === 0 ? [{ to: '柏木', state: 'sent' as const, why: null }] : [] }))
+  const went = TIMES.map((t, i) => ({ ...t, over: i < 2, why: i === (has('resumed') ? 0 : 1) ? 'PC で様子を確かめられなかったため' : null, sends: i === (has('resumed') ? 1 : 0) ? [{ to: '柏木', state: 'sent' as const, why: null }] : [] }))
   const start = onRecord(rest, { rounds: went, looked: '2026-12-17T14:05', turn: has('one') ? { step: 0, people: ['柏木'] } : { step: 1, people: ['森下', '野々村'] }, answered: has('one') ? [] : ['柏木'], ...(has('used') ? { notes: ['森下さんへの催促は、用意した2通を送り終えました。これ以上は送りません。', '高梨さんには、まだ1通も送っていません。'] } : {}) })
   const [reminder, setReminder] = useState(has('ended') ? { ...start, ended: '期限が変わったので、催促を止めました。続けるときは、新しい文で任せてください。', again: rest } : start)
   const done = (name: string, next: ReminderOnRecord) => { calls.push(name); setReminder(next); return Promise.resolve(null) }
