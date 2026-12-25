@@ -68,7 +68,7 @@ export interface SeenTurn {
   who: string[]
   step?: string[]
   none?: string[]
-  /** Headings that may stand right after the people or the table: anything else there may be more of them. */
+  /** Other headings that stand on one row with the people, where the site marks none of them as a heading. */
   after?: string[]
   steps?: {
     state: string[]
@@ -76,8 +76,10 @@ export interface SeenTurn {
     together?: 'all' | 'any'
     /** Which end is the first step; not said: `down`. */
     order?: 'down' | 'up'
-    /** Steps to come say that they wait, too. */
+    /** Steps to come say that they wait, too: only where they go one after another. */
     allWait?: true
+    /** Rows that follow each other with one step's name: people of that one step, or a step each. Not said: not known. */
+    sameName?: 'one_step' | 'new_step'
   }
 }
 
@@ -108,10 +110,10 @@ function parseTurn(raw: YamlValue, headings: readonly string[]): SeenOnSite['tur
   const read: SeenTurn = { who, ...(step ? { step } : {}), ...(none ? { none } : {}), ...(after ? { after } : {}) }
   if (steps === undefined) return read
   if (none) return 'の none は、段の表（steps）と一緒には書けません（だれの番でもない時は、段の状態で分かります）'
-  if (!isYamlMap(steps)) return 'の steps は { state, words, together, order, all_wait } の形で書いてください'
-  const other = strange(steps, ['state', 'words', 'together', 'order', 'all_wait'])
-  if (other !== undefined) return `の steps に知らない項目「${other}」があります（書けるのは state・words・together・order・all_wait）`
-  const { state, words, together, order, all_wait: allWait } = steps
+  if (!isYamlMap(steps)) return 'の steps は { state, words, together, order, all_wait, same_name } の形で書いてください'
+  const other = strange(steps, ['state', 'words', 'together', 'order', 'all_wait', 'same_name'])
+  if (other !== undefined) return `の steps に知らない項目「${other}」があります（書けるのは state・words・together・order・all_wait・same_name）`
+  const { state, words, together, order, all_wait: allWait, same_name: sameName } = steps
   if (!listed(state) || !once([...who, ...(step ?? []), ...state])) return `の steps.state（段の状態の見出し）を、who・step と違う言葉で書いてください。${lists}`
   if (!isYamlMap(words) || !SEEN_STEP_SAYS.every(k => (own(words, k) ? listed(words[k]) : k !== 'waiting' && k !== 'done')) || strange(words, SEEN_STEP_SAYS) !== undefined) {
     return `の steps.words は「${SEEN_STEP_SAYS.join('・')}: [サイトの言葉]」の形で、waiting と done は必ず書いてください。${lists}`
@@ -121,7 +123,9 @@ function parseTurn(raw: YamlValue, headings: readonly string[]): SeenOnSite['tur
   if (together !== undefined && together !== 'all' && together !== 'any') return 'の steps.together は、同じ段の全員が要るなら all、だれか1人でよいなら any です'
   if (order !== undefined && order !== 'down' && order !== 'up') return 'の steps.order は、上が1つ目の段なら down、下が1つ目なら up です'
   if (allWait !== undefined && allWait !== true) return 'の steps.all_wait は true だけです'
-  return { ...read, steps: { state, words: said, ...(together ? { together } : {}), ...(order ? { order } : {}), ...(allWait ? { allWait } : {}) } }
+  if ((allWait !== undefined || sameName !== undefined) && step === undefined) return 'の steps.all_wait と steps.same_name には、step（段の見出し）が要ります'
+  if (sameName !== undefined && sameName !== 'one_step' && sameName !== 'new_step') return 'の steps.same_name は、同じ段の人が続くなら one_step、1行が1段なら new_step です'
+  return { ...read, steps: { state, words: said, ...(together ? { together } : {}), ...(order ? { order } : {}), ...(allWait ? { allWait } : {}), ...(sameName ? { sameName } : {}) } }
 }
 
 /** `seen_on_site` as written on the choice field `name`, or undefined with its problem told; `seenOnSiteProblems` is the other half. */
