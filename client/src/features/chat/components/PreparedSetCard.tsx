@@ -31,6 +31,7 @@ const SET_WORDS = {
   /** Neither all of it to go nor all gone: each row says its own. */
   partly: 'まとめて送るもの',
   byAi: 'AI が用意',
+  fromMeeting: (day: string) => `${day} の会議をもとに AI が用意しました`,
   inOrder: '上から順に送ります。',
   to: (whom: string, chat: boolean) => `${whom}への${chat ? ' Slack の文' : 'メール'}`,
   proposals: '会議で出た宿題も、やることに足します',
@@ -80,7 +81,9 @@ type Item = { kind: 'mail'; draft: OutboundMailView } | { kind: 'operation'; app
 interface Drawn { set: PreparedSetView; items: Record<string, Item>; names: Record<string, string> }
 const nameOf = (d: OutboundMailView) => (d.channel === 'slack' ? 'Slack' : 'メール')
 /** What the card shows now, for the page around it: what the set holds, whether it can still be pressed, and whether its mail says itself what it could not confirm. */
-export interface SetDrawn { ids: readonly string[]; open: boolean; unconfirmed: boolean }
+export interface SetDrawn { ids: readonly string[]; open: boolean; unconfirmed: boolean; /** The one meeting its things name as theirs; null: none, or more than one. */ meetingId: string | null }
+/** The record the set was prepared on, in the company's own words, and its meeting's day (「12/22」) when known: read by the page around it. */
+export interface SetAbout { typeLabel: string; title: string; meetingDay: string | null }
 /** The AI's 確かめる点 of what this set sends (`text`; null: none), read by the page around it. */
 export interface SetPoints { state: 'reading' | 'read' | 'unread'; text: string | null; reread: () => void }
 type Note = { tone: 'info' | 'warn'; text: string } | null
@@ -126,12 +129,13 @@ async function readItems(companyId: string, set: PreparedSetView, outbound: Prep
  * - Nothing is sent while ［AI に直してもらう］ is being written, waits, runs or was left halfway; a corrected set is pressed
  *   from the card that shows what changed and what did not (`correctionShown`).
  */
-export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOutbound(), onDrawn, points }: {
+export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOutbound(), onDrawn, points, about }: {
   companyId: string
   recordId: string
   outbound?: PreparedSetOutbound
   onDrawn?: (drawn: SetDrawn | null) => void
   points?: SetPoints
+  about?: SetAbout
 }) {
   const [drawn, keepDrawn] = useState<Drawn | null>(null)
   const setDrawn = useCallback((now: Drawn | null) => {
@@ -140,6 +144,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
       ids: now.set.slots.flatMap(s => (s.id === null ? [] : [s.id])),
       open: now.set.readiness === 'ready' && now.set.slots.some(s => s.state === 'ready'),
       unconfirmed: Object.values(now.items).some(x => unconfirmedOf(x).length > 0),
+      meetingId: meetingOf(now),
     })
   }, [onDrawn])
   const [reading, setReading] = useState(true)
@@ -197,9 +202,15 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   const correction = useCorrection(companyId, drawn?.set ?? null, drawn ? titleOf(drawn) : '', targets, read)
   const left = unticked ?? new Set(correction.left)
 
+  const of = about && <>
+    <p className="font-medium">{about.typeLabel}：{about.title}</p>
+    {drawn && about.meetingDay && <p className="text-small text-text-muted">{SET_WORDS.fromMeeting(about.meetingDay)}</p>}
+  </>
+  // Said once: with the meeting above, 「AI が用意」 is in that line.
+  const byAi = about?.meetingDay ? undefined : SET_WORDS.byAi
   if (!drawn) {
     // Not read (offline, or changed twice while reading): said, with the way to read again — never a button to press.
-    if (note) return <InfoCard label={SET_WORDS.title} data={{ 'data-prepared-set': '' }} className="mx-5 mt-5" state="attention" title={SET_WORDS.partly} others={<RereadButton busy={reading} onRead={() => { setNote(null); void read() }} />}><Said warn>{note.text}</Said></InfoCard>
+    if (note) return <InfoCard label={SET_WORDS.title} data={{ 'data-prepared-set': '' }} className="mx-5 mt-5" state="attention" about={of} title={SET_WORDS.partly} others={<RereadButton busy={reading} onRead={() => { setNote(null); void read() }} />}><Said warn>{note.text}</Said></InfoCard>
     return null
   }
   const { set, items, names } = drawn
@@ -209,7 +220,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   const field = asking && (stage.name === 'none' || stage.name === 'halted') && <CorrectionField correction={correction} left={left} onClose={() => setAsking(false)} onAsked={() => { setLast({}); setStopped(false); setNote(null) }} />
   if (correcting(set)) return (
     <InfoCard label={SET_WORDS.title} data={{ 'data-prepared-set': '' }} className="mx-5 mt-5" state={stage.name === 'halted' ? 'attention' : 'running'}
-      title={SET_WORDS.partly} where={SET_WORDS.byAi} line={correctionLine(set, stage)} alerts={correctionAlerts(set, correction)} others={correctable}>{field}</InfoCard>
+      about={of} title={SET_WORDS.partly} where={byAi} line={correctionLine(set, stage)} alerts={correctionAlerts(set, correction)} others={correctable}>{field}</InfoCard>
   )
   if (set.readiness === 'preparing' || set.readiness === 'stopped') return null
   // Only a set with something still to go, to wait for or not known: one that is over (sent, or broken by a request taken
@@ -289,8 +300,8 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   /** What its correction says, and ［AI に直してもらう］: there too when the result cannot be sent. */
   const mendable = offered || lacking || !settled
   return (
-    <InfoCard label={SET_WORDS.title} data={{ 'data-prepared-set': '' }} className="mx-5 mt-5" state={state}
-      title={sent ? SET_WORDS.allSent(filled.length) : offered && toGo.length === filled.length ? SET_WORDS.willSend(toGo.length) : SET_WORDS.partly} where={SET_WORDS.byAi}
+    <InfoCard label={SET_WORDS.title} data={{ 'data-prepared-set': '' }} className="mx-5 mt-5" state={state} about={of}
+      title={sent ? SET_WORDS.allSent(filled.length) : offered && toGo.length === filled.length ? SET_WORDS.willSend(toGo.length) : SET_WORDS.partly} where={byAi}
       line={mendable ? correctionLine(set, stage) : undefined} alerts={mendable ? correctionAlerts(set, correction) : undefined}
       // The mail's own card, where the member mends it by hand: always beside the press, so nothing above says it again.
       others={(mail && settled) || mendable ? <>{mail && settled && <OpenCardButton item={mail} />}{mendable && !busy && !pressing && correctable}</> : undefined}
@@ -408,6 +419,12 @@ function shortName(set: PreparedSetView, items: Record<string, Item>, slot: stri
   const word = (s: string) => { const x = items[s]; return !x ? '' : x.kind === 'operation' ? x.approval.systemLabel : x.draft.channel === 'slack' ? 'Slack' : 'メール' }
   const slots = set.slots.map(s => s.slot)
   return slots.filter(s => word(s) === word(slot)).length > 1 ? `${slots.indexOf(slot) + 1}. ${word(slot)}` : word(slot)
+}
+
+/** The meeting its requests rest on and its mails are about: only when they name one and the same. */
+function meetingOf({ items }: Drawn): string | null {
+  const ids = new Set(Object.values(items).map(x => (x.kind === 'mail' ? x.draft.meetingId : x.approval.basis?.meetingId)).filter((id): id is string => !!id))
+  return ids.size === 1 ? [...ids][0] : null
 }
 
 /** What the correction's consultation is called after. */

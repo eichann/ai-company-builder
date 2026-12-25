@@ -328,6 +328,22 @@ test('the AI\'s 確かめる点 of what this set sends stand just above its pres
   expectNoPageErrors(state)
 })
 
+test('the card says first which record it is of, and the day of the meeting it was made from only when that is known', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { points: 'none', about: '1' })
+  const about = card(page).locator('[data-card-about]')
+  await expect(about).toHaveText('案件：かくう運輸 業務の自動化12/22 の会議をもとに AI が用意しました')
+  await expect(card(page).getByText('AI が用意', { exact: true })).toHaveCount(0)
+  if (process.env.SET_ABOUT_SCREENSHOT) await page.screenshot({ path: process.env.SET_ABOUT_SCREENSHOT, fullPage: true })
+  // Its meeting cannot be read, or its things name two: the record alone, no day made up.
+  for (const unknown of ['nomeeting', 'two']) {
+    await openPreview(page, 'prepared-set-card', { points: 'none', about: '1', [unknown]: '1' })
+    await expect(card(page).getByRole('button', { name: '確かめて送る' })).toBeEnabled()
+    await expect(about).toHaveText('案件：かくう運輸 業務の自動化')
+    await expect(card(page).getByText('AI が用意', { exact: true })).toBeVisible()
+  }
+  expectNoPageErrors(state)
+})
+
 test('another preparation\'s 確かめる点 stay below, never beside this press; 「ありません」 is no box', async ({ page }) => {
   const state = await openPreview(page, 'prepared-set-card', { points: 'other' })
   await expect(page.getByRole('region', { name: 'AI が用意したもの', exact: true })).toContainText('人数は30名としました')
