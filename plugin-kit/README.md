@@ -581,7 +581,7 @@ ACB の中だけのプラグイン（つなぎ先なし）でも使えます（`
 | state-order | 守る | `from` にない状態からは押せない | |
 | stale-version | 守る | 見たあとに変わった記録には押せない（409） | 画面は読み直して、もう一度見せる |
 | outside-audience | 守る | 「見られる人」の外のメンバーには、記録も件数も見えない | |
-| ai-presses-only-ai-actions | 守る | `who` に `ai` のない操作を AI は押せず、`ai` だけの操作を人は押せない | AI は下書きまで。送った・OK は人の操作にする |
+| ai-presses-only-ai-actions | 守る | `who` に `ai` のない操作を AI は押せず、`ai` だけの操作を人は押せない | AI は下書きまで。送った・OK は人の操作にする。`ai_on_request` を付けた操作は、欄の本人が相談で頼んだ時だけ、その人の AI が押せる |
 | screen-create-fields | 守る | 自分の画面からは、`hands` の `create` にない欄を入れて作れない | |
 | computed-answer | 守る | 画面が見せた計算の答え（`computed`）が今と違えば止まる（409） | 答えに従って書くときは必ず添える |
 | on-create-refuse | 守る | `on_create: refuse` の欄は、作る時に渡すと、作成ごと断られる | 決められた人だけが入れる欄（承認した額など）に付ける |

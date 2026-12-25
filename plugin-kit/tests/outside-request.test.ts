@@ -41,6 +41,8 @@ for (const [name, work] of WORKS) {
     assert.deepEqual(from('confirming'), ['arrived', 'not_arrived'])
     // The AI's own word never opens the way to a second send.
     assert.deepEqual(Object.entries(t.actions).filter(([, a]) => a.who.includes('ai')).map(([n]) => n).sort(), ['arrived', 'start_sending'])
+    // Whatever the assignee presses, they can ask their AI for: only a role's own press is left out.
+    assert.deepEqual(Object.entries(t.actions).filter(([, a]) => !a.who.includes('ai') && a.aiOnRequest?.join() !== 'assignee').map(([n]) => n), ['take_over'])
     // An end pressed by mistake goes back to waiting, never to where it can be sent.
     for (const end of ['approved', 'withdrawn']) assert.deepEqual(Object.entries(t.actions).filter(([, a]) => a.from?.includes(end)).map(([, a]) => a.to), ['applied'])
     // The AI's step starts where nothing is on its way.

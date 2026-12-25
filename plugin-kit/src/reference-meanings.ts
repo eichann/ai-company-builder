@@ -181,7 +181,7 @@ export const REFERENCE_MEANINGS = {
     ok_from: '「だれの OK か」を書けば、代わりに押せる人の欄',
     links: '押すときに付け替える、記録へのつながり',
     via: 'どこから押せるか。省くと screen と run。自分の画面のボタンにするなら plugin を入れる',
-    ai_on_request: '本人が自分の AI に頼めば、AI が代わりに押せる人の欄（会社の設定がオンのとき）',
+    ai_on_request: '本人が自分の AI に頼めば、AI が代わりに押せる人の欄（本人の設定がオンのとき）',
   },
   case: {
     name: '何を確かめるか、一文で',

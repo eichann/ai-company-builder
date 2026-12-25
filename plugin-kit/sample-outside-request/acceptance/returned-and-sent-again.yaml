@@ -7,6 +7,6 @@ steps:
   - { as: u-sakai, act: start_sending, record: supply_request-000001, args: { applied_on: "2026-12-24" }, expect: { status: 200, state: confirming } }
   - { as: u-sakai, act: arrived, record: supply_request-000001, args: { number: R-0002, seen_at: "2026-12-24T01:00:00.000Z" }, expect: { status: 200, state: applied } }
   - { as: u-sakai, act: approved, record: supply_request-000001, args: { seen_at: "2026-12-25T01:00:00.000Z" }, expect: { status: 200, state: approved } }
-  - { as: u-sakai, act: mistaken, record: supply_request-000001, expect: { status: 200, state: applied } }
+  - { as: u-sakai, act: mistaken, record: supply_request-000001, args: { number: R-0002, applied_on: "2026-12-24" }, expect: { status: 200, state: applied } }
   - { as: u-sakai, act: withdraw, record: supply_request-000001, expect: { status: 200, state: withdrawn } }
   - { as: u-sakai, act: mistaken, record: supply_request-000001, args: { number: R-0002, applied_on: "2026-12-24" }, expect: { status: 200, state: applied } }
