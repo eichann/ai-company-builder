@@ -686,7 +686,15 @@ export function acting(ctx: EngineContext) {
 
       // The new values: the target state, the arguments copied into their fields, hand_to into next_actor.
       const nextFields: Record<string, LedgerValue> = { ...current.fields, ...args }
-      if (action.handTo && implementsInterface(def, 'work')) nextFields.next_actor = nextFields[action.handTo] ?? null
+      if (action.handTo && implementsInterface(def, 'work')) {
+        nextFields.next_actor = nextFields[action.handTo] ?? null
+        // The other way a record reaches another member, with no person argument to see above: `hand_to` a field that holds
+        // someone else. At the member's request too, it is their own press (`ai_on_request` says who may ask, not whose turn
+        // comes next). An action whose `who` lists `ai` stays the type's own decision (用意ができた → its 担当).
+        if (askedTurn && nextFields.next_actor !== null && nextFields.next_actor !== member.userId) {
+          return refuse('forbidden', AI_HANDS_BY_CARD.error, { code: AI_HANDS_BY_CARD.code })
+        }
+      }
       let nextState = action.to ?? current.state
       // Acceptance (records.md "Acceptance"): a new assignee — or the AI handing work over — may
       // leave it 引き受け待ち; the assignee acting (「引き受ける」) accepts. A correction of words (件名・目的を直す,
