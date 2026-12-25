@@ -111,7 +111,7 @@ const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? 
 // site, nothing read back, an amount read back otherwise, nobody knows — or one still going on. `fix=1`: with the ask to mend the draft.
 const RESULT = params.get('result')
 function endedView(kind: string): BrowserWriteView {
-  const base = { ...(params.get('carried') === 'calc' ? { mine: CALC_MINE } : {}), title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shiharai.example.test', values: [], sentences: ['支払いを1件頼みます', 'サイトへ書くこと：送る（作る・保存する） 1回まで'], addresses: ['書く先：/payments に送る（作る・保存する）：1回まで'], contentHash: null, message: null }
+  const base = { title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shiharai.example.test', values: [], sentences: ['支払いを1件頼みます', 'サイトへ書くこと：送る（作る・保存する） 1回まで'], addresses: ['書く先：/payments に送る（作る・保存する）：1回まで'], contentHash: null, message: null }
   if (kind === 'running') return { ...base, phase: 'running', card: null, readAt: null, result: null }
   const receipts = kind === 'receipt' || kind === 'differ' ? [{ label: '受付番号', value: 'PY-0312' }] : []
   const unknown = kind === 'unknown'
@@ -121,7 +121,7 @@ function endedView(kind: string): BrowserWriteView {
   return {
     ...base, phase: 'finished', card, ...(params.get('fix') === '1' ? { fixDraft: true as const } : {}), readAt: new Date().toISOString(),
     result: { outcome: unknown ? 'unknown' : 'succeeded', headline: card.headline, done: unknown ? [] : ['POST /payments'], notDone: [], unknown: unknown ? ['POST /payments'] : [], byHand: unknown ? card.notes.slice() : [], confirm: unknown ? { from: null, canNow: true } : null, ...(receipts.length > 0 ? { receipts } : {}) },
-    mine: [{ label: '稟議の番号', value: 'RG-2043', from: { site: 'ringi.example.test', at: '2026-12-25T01:13:00.000Z', line: '番号 | RG-2043' } }, { label: '支払い先', value: '株式会社みほん電器' }, { label: '金額', value: '23100', money: true }],
+    mine: params.get('carried') === 'calc' ? CALC_MINE : [{ label: '稟議の番号', value: 'RG-2043', from: { site: 'ringi.example.test', at: '2026-12-25T01:13:00.000Z', line: '番号 | RG-2043' } }, { label: '支払い先', value: '株式会社みほん電器' }, { label: '金額', value: '23100', money: true }],
   }
 }
 const frameView = (): BrowserWriteView => ({
