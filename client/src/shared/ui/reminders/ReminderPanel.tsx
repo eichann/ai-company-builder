@@ -13,8 +13,9 @@ export function ReminderPanel({ reminder, ports }: { reminder: ReminderOnRecord;
   const { busy, failure, press } = useReminderCall()
   const { ended, again, steps, turn, letters } = reminder
   const past = reminder.rounds.filter(r => r.over || r.sends.length > 0)
-  // One that failed, or nobody knows of, is not left for the member to open; a time nobody got one is said quietly.
-  const quiet = past.filter(r => r.sends.length === 0).at(-1)
+  // One that failed, or nobody knows of, is not left for the member to open; the latest time, when nobody got one, is said
+  // quietly: an older one, with 催促 sent since, would read as the state now.
+  const quiet = past.at(-1)?.sends.length === 0 ? past.at(-1) : undefined
   const missed = past.filter(r => r.sends.some(s => s.state === 'unknown' || s.state === 'not_sent'))
   const coming = reminder.rounds.filter(r => !r.over && r.sends.length === 0)
   const title = ended ? W.endedTitle : turn ? W.turn(turn, steps) : W.turnUnseen

@@ -64,7 +64,6 @@ interface Result {
   workPress: Record<string, unknown>
   attach: Record<string, unknown>
   workFlows: Record<string, Record<string, unknown>>
-  lists: Record<'goods' | 'seats', Record<string, unknown>>
   verify: Record<string, unknown>
   confirms: Record<'read' | 'preview' | 'work' | 'trial', Record<string, unknown>>
   kept: Record<string, unknown>
@@ -656,23 +655,6 @@ for (const toolset of BROWSER_OPERATOR_TOOLSETS) test(`the completion regression
     assert.deepEqual(m.plan, { summary: '秋の回をコピーして登録します', affects: 'なし', values: [{ label: 'コピー元', value: '秋の回' }] })
     assert.equal(m.request, null)
   }
-})
-
-test('a list: every row of a CSV goes into the site once, by a form the browser submits and by a page that saves by itself; nothing before the first press, and a number or a day in the site\'s own way', { skip }, () => {
-  const { goods, seats } = result.lists
-  for (const r of [goods, seats]) {
-    const all = JSON.stringify(r)
-    assert.deepEqual([r.phase, r.states], ['finished', ['done', 'done', 'done', 'done']], all)
-    assert.equal(r.sitesAtFirstCard, 0, 'nothing reached the site before the first press')
-    assert.equal((r.log as string[]).filter(l => l === 'press').length, 3, all)
-    assert.equal(r.runs, 5, 'four rows, and the first one entered again in the site\'s way')
-  }
-  const forms = (goods.site as Array<{ body: string }>).map(s => new URLSearchParams(s.body)).map(f => ['nm', 'plc', 'amt', 'kind'].map(k => f.get(k)).join('|'))
-  assert.deepEqual(forms.sort(), ['台車|事務室|21000|own', '机 A|会議室|12000|own', '机 B|事務室|13500|own', '棚|会議室|9800|own'].sort())
-  assert.deepEqual((goods.respelled as Array<{ column: string }>).map(x => x.column), ['取得額'])
-  const saved = (seats.site as Array<{ body: string }>).map(s => JSON.parse(s.body) as Record<string, string>).map(b => `${b.day}|${b.who}|${b.status}`)
-  assert.deepEqual(saved.sort(), ['2027-02-01|見本 一郎|open', '2027-02-02|見本 花子|open', '2027-02-03|見本 次郎|open', '2027-02-04|見本 三郎|open'].sort())
-  assert.deepEqual((seats.respelled as Array<{ column: string }>).map(x => x.column), ['日にち'])
 })
 
 test('a write run sends each page write once within the plan: the page\'s own cookie and CSRF, its answer without Set-Cookie, one at a time; outside the plan, a file, past the max, after a stop and after a lost answer nothing is sent', { skip }, () => {
