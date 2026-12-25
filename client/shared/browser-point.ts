@@ -11,7 +11,7 @@
  * No site word and no business word. Pure.
  */
 import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
-import { OPERATOR_OUTSIDE_LINE, dateFieldValue, type BrowserPageWords } from './browser-browse'
+import { OPERATOR_OUTSIDE_LINE, dateFieldValue, type BrowserPageWords, type MarkedItem, type PageMarks, type MarkedRow } from './browser-browse'
 
 export const BROWSER_POINT_LIMITS = Object.freeze({ code: 32, digits: 15, evidence: 200 })
 const L = BROWSER_POINT_LIMITS
@@ -49,17 +49,31 @@ export type PointValue =
  * chosen is not what is: a select, radio, tick box or option gives only the chosen one's words, as a place of its own; a
  * button, tab, menu and text field give nothing, but for a button in a table's heading (press to sort): its words head the
  * column, and stand in ‹ › as a link's do.
+ * `marks`: which words are one table's rows and columns, and one `dl`'s headings and what is said of them, off the elements
+ * themselves and never off where they are drawn. A table is laid out among the rows the page draws, with merged cells in every
+ * place they reach over; none of its rows is given when one is not whole: a cell that reaches past its last row, columns that do
+ * not come out even, two cells in one place, a cell the page's style draws elsewhere, rows it says it does not draw, a table
+ * within it, or more than is held. So a row is never made up.
  * `frames`: a frame of the same site is shown, whose words are not here.
  */
 export const BROWSER_POINT_SCRIPT = `(() => {
   const MAX = 30000
   const SKIP = 'script,style,noscript,template,head,button,textarea,datalist,iframe,frame,object,embed,svg,canvas,nav,[role=navigation],[role=button],[role=tab],[role=menu],[role=menubar]'
+  const SILENT = 'script,style,noscript,template,head,svg,canvas,datalist'
+  const FRAMES = 'iframe,frame,object,embed'
   const PICK = '[role=radio],[role=option],[role=checkbox],[role=switch],[role=menuitemradio],[role=menuitemcheckbox]'
   const ROW = 'tr,[role=row]'
   const HEAD = 'th,[role=columnheader]'
   const CELL = 'td,th,[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]'
   const BLOCKS = 4
+  const PIECES = 20
+  const COLUMNS = 60
   const places = []
+  const tables = new Map()
+  const lists = new Map()
+  let part = null
+  // What the lines leave out without a word is told to the cell and the item it is in.
+  const lose = cell => { if (cell) cell.more = true; if (part) part.more = true }
   let run = '', mixed = false, size = 0, top = Infinity, bottom = -Infinity
   const drawn = box => { const r = box.getBoundingClientRect(); if (r.height > 0) { top = Math.min(top, r.top); bottom = Math.max(bottom, r.bottom) } }
   const flush = cell => {
@@ -68,8 +82,9 @@ export const BROWSER_POINT_SCRIPT = `(() => {
       const place = { text, cell, top, bottom, line: 0 }
       places.push(place)
       if (cell) cell.places.push(place)
+      if (part) part.places.push(place)
       size += text.length + 1
-    }
+    } else if (text) lose(cell)
     run = ''
     mixed = false
     top = Infinity
@@ -94,16 +109,22 @@ export const BROWSER_POINT_SCRIPT = `(() => {
       if (tag === 'BR') { flush(cell); continue }
       if (tag === 'SELECT') {
         const chosen = Array.from(node.selectedOptions)
+        if (chosen.length > 1) lose(cell)
         alone(chosen.length === 1 ? chosen[0].text : '', cell, node)
         continue
       }
       if (tag === 'INPUT') {
         // A tick box or radio with no label of its own: the words around it are its choices, so none of them is taken.
         if ((node.type === 'radio' || node.type === 'checkbox') && node.labels.length === 0) mixed = true
+        else if (node.type !== 'hidden') lose(cell)
         continue
       }
       const sorts = cell && node.matches('button,[role=button]') && node.closest(HEAD) !== null
-      if (!sorts && node.matches(SKIP)) { flush(cell); continue }
+      if (!sorts && node.matches(SKIP)) {
+        flush(cell)
+        if (!node.matches(SILENT) && (node.matches(FRAMES) || (node.value || node.textContent).trim())) lose(cell)
+        continue
+      }
       const input = tag === 'LABEL' && node.control && (node.control.type === 'radio' || node.control.type === 'checkbox') ? node.control : null
       if (input || node.matches(PICK)) {
         const on = input ? input.checked : (node.getAttribute('aria-checked') || node.getAttribute('aria-selected')) === 'true'
@@ -114,19 +135,34 @@ export const BROWSER_POINT_SCRIPT = `(() => {
       const linked = link || sorts || node.matches('a[href],[role=link]')
       // Pieces drawn in one flow are one place, so 「承認」 beside 「未」 is never read alone.
       const isRow = node.matches(ROW), isCell = row && node.matches(CELL)
+      const list = tag === 'DT' || tag === 'DD' ? node.closest('dl') : null
+      if (list && !lists.has(list)) lists.set(list, { parts: [], whole: true })
+      if (list && display.startsWith('inline')) lists.get(list).whole = false
       if (!isRow && !isCell && (display === 'contents' || display.startsWith('inline'))) { walk(node, row, cell, linked); continue }
       flush(cell)
+      const around = part
+      if (list) {
+        part = { term: tag === 'DT', places: [], more: false }
+        lists.get(list).parts.push(part)
+      }
       if (isRow) {
-        for (let outer = cell; outer; outer = outer.row.cell) outer.row.data = false
-        walk(node, { cell, cells: [], data: true }, cell, linked)
+        for (let outer = cell; outer; outer = outer.row.cell) { outer.row.data = false; outer.row.lays = true }
+        const own = { cell, cells: [], data: true, lays: false, el: node }
+        const table = node.closest('table,[role=table],[role=grid],[role=treegrid]')
+        if (table) {
+          if (!tables.has(table)) tables.set(table, [])
+          tables.get(table).push(own)
+        }
+        walk(node, own, cell, linked)
       } else if (isCell) {
-        const own = { row, places: [] }
+        const own = { row, places: [], el: node, more: false }
         row.cells.push(own)
         if (node.rowSpan > 1) row.data = false
         walk(node, null, own, linked)
         flush(own)
       } else walk(node, row, cell, linked)
       flush(cell)
+      part = around
     }
   }
   if (document.body) { walk(document.body, null, null, false); flush(null) }
@@ -151,12 +187,66 @@ export const BROWSER_POINT_SCRIPT = `(() => {
     if (lines.has(first)) lines.get(first).places.push(p.text)
     else lines.set(first, { row: false, places: [p.text] })
   }
+  // What belongs together.
+  const lineAt = new Map(Array.from(lines.keys()).map((key, i) => [key, i]))
+  const linesOf = ps => Array.from(new Set(ps.map(p => lineAt.get(rowOf(p) || lineOf(p))))).sort((a, b) => a - b)
+  let laid = 0
+  const layOut = (table, rows) => {
+    const said = Number(table.getAttribute('aria-rowcount') || rows.length)
+    if (said !== rows.length) return null
+    const grid = rows.map(() => [])
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r], native = row.el.tagName === 'TR'
+      if (row.lays || (native && getComputedStyle(row.el).display !== 'table-row')) return null
+      let end = r + 1
+      while (end < rows.length && rows[end].el.parentNode === row.el.parentNode) end++
+      let at = 0
+      for (const c of row.cells) {
+        if (c.places.length > PIECES || (native && getComputedStyle(c.el).display !== 'table-cell')) return null
+        const over = (own, aria) => (native ? c.el[own] : Number(c.el.getAttribute(aria) || 1))
+        while (grid[r][at]) at++
+        const rowSpan = over('rowSpan', 'aria-rowspan'), across = over('colSpan', 'aria-colspan')
+        const down = rowSpan === 0 ? end - r : rowSpan
+        if (!(down >= 1 && across >= 1) || r + down > end || at + across > COLUMNS) return null
+        const pieces = c.places.map(p => p.text)
+        laid += (pieces.join(' ').length + 1) * down * across
+        if (laid > MAX) return null
+        for (let y = r; y < r + down; y++) for (let x = at; x < at + across; x++) {
+          if (grid[y][x]) return null
+          grid[y][x] = { pieces, from: y > r ? 'above' : x > at ? 'left' : 'own', head: c.el.matches(HEAD), more: c.more }
+        }
+      }
+    }
+    if (!grid.every(cells => cells.length === grid[0].length && !Array.from(cells).includes(undefined))) return null
+    return grid.map((cells, r) => ({ at: linesOf(rows[r].cells.flatMap(c => c.places)), cells: cells.map(c => c.pieces), from: cells.map(c => c.from), head: cells.map(c => c.head), more: cells.map(c => c.more) }))
+  }
+  const itemsOf = parts => {
+    const items = []
+    let last = null
+    for (const p of parts) {
+      const pieces = p.places.map(x => x.text)
+      laid += pieces.join(' ').length + 1
+      if (laid > MAX || pieces.length > PIECES) return null
+      if (p.term) {
+        if (!last || last.said) items.push(last = { from: [], names: [], values: [], more: false })
+        last.names.push(pieces.join(' '))
+      } else if (last) { last.said = true; last.values.push(...pieces) }
+      else return null
+      last.from.push(...p.places)
+      last.more = last.more || p.more
+    }
+    return items.map(i => ({ at: linesOf(i.from), names: i.names, values: i.values, more: i.more }))
+  }
+  const marks = {
+    tables: Array.from(tables, ([table, rows]) => ({ at: linesOf(rows.flatMap(row => row.cells.flatMap(c => c.places))), rows: layOut(table, rows) })),
+    lists: Array.from(lists.values(), l => ({ at: linesOf(l.parts.flatMap(p => p.places)), items: l.whole ? itemsOf(l.parts) : null })),
+  }
   const frames = Array.from(document.querySelectorAll('iframe, frame')).some(f => {
     const r = f.getBoundingClientRect()
     if (r.width <= 1 || r.height <= 1) return false
     try { return new URL(f.src || 'about:blank', location.href).protocol === 'about:' || new URL(f.src, location.href).host === location.host } catch (e) { return true }
   })
-  return JSON.stringify({ lines: Array.from(lines.values()), truncated: size > MAX, frames })
+  return JSON.stringify({ lines: Array.from(lines.values()), truncated: size > MAX, frames, marks })
 })()`
 
 export function readBrowserPageWords(answer: unknown): BrowserPageWords | null {
@@ -164,8 +254,25 @@ export function readBrowserPageWords(answer: unknown): BrowserPageWords | null {
     const v = JSON.parse(String(answer)) as Partial<BrowserPageWords> | null
     const ok = Array.isArray(v?.lines) && v.lines.every(l => Array.isArray(l?.places) && l.places.every(p => typeof p === 'string'))
     if (!ok || v.lines!.reduce((n, l) => n + l.places.join('').length, 0) > 60_000) return null
-    return { lines: v.lines!.map(l => ({ row: l.row === true, places: [...l.places] })), truncated: v.truncated !== false, frames: v.frames !== false }
+    const marks = v.marks === undefined ? undefined : readMarks(v.marks, v.lines!.length)
+    if (marks === null) return null
+    return { lines: v.lines!.map(l => ({ row: l.row === true, places: [...l.places] })), truncated: v.truncated !== false, frames: v.frames !== false, ...(marks ? { marks } : {}) }
   } catch { return null }
+}
+
+const FROM: ReadonlySet<unknown> = new Set(['own', 'left', 'above'])
+/** The marks as the script gives them, or null when anything of them is in another shape. */
+function readMarks(v: unknown, lines: number): PageMarks | null {
+  const list = <T>(x: unknown, is: (t: T) => boolean): x is T[] => Array.isArray(x) && x.every(is)
+  const text = (x: unknown) => typeof x === 'string'
+  const at = (x: unknown) => list(x, (i: number) => Number.isSafeInteger(i) && i >= 0 && i < lines)
+  const row = (r: MarkedRow | null, width: number) => at(r?.at) && list(r!.cells, c => list(c, text)) && r!.cells.length === width
+    && list(r!.from, f => FROM.has(f)) && r!.from.length === width && list(r!.head, h => typeof h === 'boolean') && r!.head.length === width
+    && list(r!.more, h => typeof h === 'boolean') && r!.more.length === width
+  const m = v as PageMarks | null
+  const ok = list(m?.tables, (t: PageMarks['tables'][number] | null) => at(t?.at) && (t!.rows === null || list(t!.rows, (r: MarkedRow | null) => row(r, t!.rows![0]?.cells?.length))))
+    && list(m!.lists, (l: PageMarks['lists'][number] | null) => at(l?.at) && (l!.items === null || list(l!.items, (i: MarkedItem | null) => at(i?.at) && list(i!.names, text) && list(i!.values, text) && typeof i!.more === 'boolean')))
+  return ok && JSON.stringify(m).length <= 400_000 ? m : null
 }
 
 // ── Reading a value where the AI pointed ────────────────────────────────────────────────────────────────────────────
@@ -180,14 +287,21 @@ export const CELLS = ' | '
 const LINK_MARKS = /[‹›]/g
 /** A line as the AI is shown it and as its answer is checked; `cells`: a table row's, else null. */
 export interface PointLine { text: string; cells: string[] | null }
-/** `truncated`: more was there than is held. */
-export interface PointPage { lines: PointLine[]; truncated: boolean }
-export function pointPage(words: Pick<BrowserPageWords, 'lines' | 'truncated'>): PointPage {
+/** `truncated`: more was there than is held. `marks`: `BrowserPageWords.marks`, with these lines' own places; never the AI's. */
+export interface PointPage { lines: PointLine[]; truncated: boolean; marks?: PageMarks }
+export function pointPage(words: Pick<BrowserPageWords, 'lines' | 'truncated' | 'marks'>): PointPage {
   const lines = words.lines.map(l => {
     const places = l.places.map(said)
     return { text: (l.row ? places : places.filter(p => p !== '')).join(CELLS).trim(), cells: l.row ? places : null }
   })
-  return { lines: lines.filter(l => l.text.replace(/[ |]/g, '') !== ''), truncated: words.truncated }
+  const kept = lines.flatMap((l, i) => (l.text.replace(/[ |]/g, '') !== '' ? [i] : []))
+  const place = new Map(kept.map((line, i) => [line, i]))
+  const at = (was: readonly number[]) => was.flatMap(i => place.get(i) ?? [])
+  const marks = words.marks && {
+    tables: words.marks.tables.map(t => ({ at: at(t.at), rows: t.rows && t.rows.map(r => ({ ...r, at: at(r.at), cells: r.cells.map(c => c.map(said)) })) })),
+    lists: words.marks.lists.map(l => ({ at: at(l.at), items: l.items && l.items.map(i => ({ ...i, at: at(i.at), names: i.names.map(said), values: i.values.map(said) })) })),
+  }
+  return { lines: kept.map(i => lines[i]), truncated: words.truncated, ...(marks ? { marks } : {}) }
 }
 
 export interface Span { from: number; to: number }

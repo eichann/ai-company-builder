@@ -43,10 +43,10 @@ const LONGER_BEFORE = /(?:[\p{N}\p{M}\p{Script=Latin}_-]|[\p{N}\p{Script=Latin}]
 const LONGER_AFTER = /^(?:[\p{N}\p{M}\p{Script=Latin}_-]|\/[\p{N}\p{Script=Latin}]|\.\p{N})/u
 const alone = (l: string, from: number, to: number) => !LONGER_BEFORE.test(l.slice(Math.max(0, from - 2), from)) && !LONGER_AFTER.test(l.slice(to, to + 2))
 /** Whether the number is on the line as itself. */
-export const names = (line: string, key: string) => { const l = bare(line); return spansOf(l, key).some(s => alone(l, s.from, s.to)) }
+const names = (line: string, key: string) => { const l = bare(line); return spansOf(l, key).some(s => alone(l, s.from, s.to)) }
 
 /** Every number on `text` written the way `key` is (R-1050 beside R-1042); one of digits alone also needs as many of them. */
-export function likeKey(text: string, key: string): string[] {
+function likeKey(text: string, key: string): string[] {
   const letters = /\p{L}/u.test(key)
   const form = key.replace(/\d+|[A-Za-z]+|[^\dA-Za-z]/g, r => (/\d/.test(r) ? (letters ? String.raw`\d+` : String.raw`\d{${r.length}}`) : /[A-Za-z]/.test(r) ? `[A-Za-z]{${r.length}}` : `\\u{${r.codePointAt(0)!.toString(16)}}`))
   const l = bare(text)
@@ -56,7 +56,7 @@ export function likeKey(text: string, key: string): string[] {
 export const cellsOf = (line: PointLine) => line.cells ?? line.text.split(CELLS)
 
 /** A heading and its value within one text (状態: 承認済み), or null. */
-export function inText(text: string): [heading: string, value: string] | null {
+function inText(text: string): [heading: string, value: string] | null {
   const [, h, v] = /^([^:]{1,40}?) ?: ?(.+)$/.exec(text) ?? []
   return h === undefined ? null : [headingSaid(h), v]
 }
