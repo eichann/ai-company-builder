@@ -5,6 +5,7 @@
 //   node .github/scripts/client-tests.mjs linux          # every test not in MACOS
 //   node .github/scripts/client-tests.mjs macos          # only the MACOS list
 //   node .github/scripts/client-tests.mjs <os> --list    # print the files
+//   node .github/scripts/client-tests.mjs macos --part 1/2   # one of two parts, together all of them
 //
 // Most client tests are plain Node and run on Linux (cheap, plentiful
 // runners). The files in MACOS guard behaviour that only a Mac shows, so a
@@ -74,6 +75,17 @@ const MACOS = {
   'tests/frame-leak-electron.test.ts': 'launches the real Electron app, which needs a display',
 }
 
+// The window tests run one at a time, so they decide how long a part takes: the slow ones, in seconds (GitHub's Intel
+// Mac, 2026-12-25). Only for an even split; a file not here counts as 35.
+const SECONDS = {
+  'tests/browser-fresh-page-electron.test.ts': 300,
+  'tests/browser-window-electron.test.ts': 200,
+  'tests/browser-second-window-electron.test.ts': 160,
+  'tests/frame-leak-electron.test.ts': 130,
+  'tests/doc-frame-electron.test.ts': 115,
+  'tests/doc-player-electron.test.ts': 100,
+}
+
 const os = process.argv[2]
 if (os !== 'linux' && os !== 'macos') {
   console.error('usage: client-tests.mjs <linux|macos> [--list]')
@@ -106,7 +118,27 @@ if (unlisted.length > 0) {
   process.exit(1)
 }
 
-const files = os === 'macos' ? Object.keys(MACOS).sort() : all.filter(f => !(f in MACOS))
+const isWindowed = f => f.endsWith('-electron.test.ts')
+/** The files of part `n` of `of`: each window test goes to the part with the least time so far, the others to part 1. */
+function partOf(files, n, of) {
+  const parts = Array.from({ length: of }, () => ({ seconds: 0, files: [] }))
+  const seconds = f => SECONDS[f] ?? 35
+  parts[0].files.push(...files.filter(f => !isWindowed(f)))
+  for (const f of files.filter(isWindowed).sort((a, b) => seconds(b) - seconds(a))) {
+    const least = parts.reduce((a, b) => (b.seconds < a.seconds ? b : a))
+    least.seconds += seconds(f)
+    least.files.push(f)
+  }
+  return parts[n - 1].files.sort()
+}
+const wanted = os === 'macos' ? Object.keys(MACOS).sort() : all.filter(f => !(f in MACOS))
+const partArg = process.argv.indexOf('--part')
+const [, n, of] = partArg < 0 ? [null, 1, 1] : /^([1-9])\/([1-9])$/.exec(process.argv[partArg + 1] ?? '') ?? []
+if (!n || Number(n) > Number(of)) {
+  console.error('client-tests.mjs: --part takes <n>/<of>, such as 1/2')
+  process.exit(2)
+}
+const files = partOf(wanted, Number(n), Number(of))
 console.log(`Client node tests (${os}): ${files.length} files`)
 if (process.argv.includes('--list')) {
   console.log(files.join('\n'))
@@ -116,7 +148,7 @@ if (process.argv.includes('--list')) {
 // others: run side by side, their windows take the system's focus from each other, and the keyboard and
 // focus checks (doc-frame-electron, doc-player-electron) failed in turns on the shared macOS runners once
 // the player test (#881) added its windows (2026-11-27). The rest keep node's parallel run.
-const windowed = files.filter(f => f.endsWith('-electron.test.ts'))
+const windowed = files.filter(isWindowed)
 const rest = files.filter(f => !windowed.includes(f))
 const starts = path.join(fs.mkdtempSync(path.join(tmpdir(), 'acb-client-tests-')), 'starts')
 const env = { ...process.env, REAL_ELECTRON_STARTS: starts }

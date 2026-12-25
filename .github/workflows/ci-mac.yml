@@ -35,7 +35,7 @@ permissions:
 
 jobs:
   test-client-macos:
-    name: Client tests 2/2 (macOS)
+    name: Client tests 2/2 (macOS, part ${{ matrix.part }}/${{ strategy.job-total }})
     # The client tests that guard what only a Mac shows (client-tests.mjs, list MACOS, with the reason
     # for each file): the POSIX spawn wrappers (electron/voice-process.ts, electron/agents/process.ts)
     # run `exec N>&-` through /bin/sh, which is bash on macOS and dash on Ubuntu (dash fails on
@@ -43,8 +43,14 @@ jobs:
     # FSEvents; the file-system guards assert the case- and normalization-insensitive volume; the
     # 「ブラウザ操作」 window runs in a real Electron (a window needs a display). Plus the AVFoundation
     # Swift tests. The Linux half is ci.yml's "Client tests 1/2 (Linux)".
+    # Two runners: one of GitHub's Intel Macs (macos-15-intel) took 21 to 25 minutes, nearly all of it the window
+    # tests, which run one at a time (measured 2026-12-25). Mac gate needs every part.
     runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
-    timeout-minutes: 20
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup
@@ -54,14 +60,18 @@ jobs:
         working-directory: client
         run: npx --no install-electron
       - name: Node tests (the macOS list)
-        run: node .github/scripts/client-tests.mjs macos
+        env:
+          PART: ${{ matrix.part }}/${{ strategy.job-total }}
+        run: node .github/scripts/client-tests.mjs macos --part "$PART"
       # Built without -O so Swift's assert() stays active.
       - name: Swift audio level test
+        if: matrix.part == 1
         working-directory: client
         run: |
           xcrun swiftc -parse-as-library native/AudioLevel.swift tests/audio-level.test.swift -o "$RUNNER_TEMP/audio-level-test"
           "$RUNNER_TEMP/audio-level-test"
       - name: Swift input route test
+        if: matrix.part == 1
         working-directory: client
         run: |
           xcrun swiftc -parse-as-library native/InputRoute.swift tests/input-route.test.swift -o "$RUNNER_TEMP/input-route-test"
@@ -98,31 +108,22 @@ jobs:
     # The mac app ships dugite's git as a universal binary merged from the arm64 and x64 dugite-native
     # archives (client/scripts/universal-git.mjs, run as electron-builder's beforePack). An arm64-only
     # git made Intel Macs fall back to Apple Git 2.39, whose push is broken.
+    # An Intel runner cannot run the arm64 slice: the job then checks the rest and the Mac gate warns "NOT run".
+    # Before a release, run both slices on an Apple Silicon Mac (from the repository's root, on the release's commit):
+    #   D="$(mktemp -d)/git" && node client/scripts/universal-git.mjs --out "$D" && .github/scripts/check-universal-git.sh "$D"
     runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 15
+    outputs:
+      arm64: ${{ steps.check.outputs.arm64 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup
       - name: Merge the arm64 and x64 dugite-native archives
         working-directory: client
         run: node scripts/universal-git.mjs --out "$RUNNER_TEMP/git-universal"
-      - name: Every Mach-O is universal; both slices run
-        env:
-          DIR: ${{ runner.temp }}/git-universal
-        run: |
-          node client/scripts/universal-git.mjs --verify "$DIR"
-          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
-            sudo softwareupdate --install-rosetta --agree-to-license
-          fi
-          export GIT_EXEC_PATH="$DIR/libexec/git-core" GIT_CONFIG_NOSYSTEM=1
-          for a in x86_64 arm64; do
-            echo "== $a"
-            arch -"$a" "$DIR/bin/git" --version
-            arch -"$a" "$DIR/bin/git" lfs version
-            # git-remote-https is a child of git: it must run in the same slice.
-            arch -"$a" "$DIR/bin/git" -c protocol.version=2 ls-remote https://github.com/git/git HEAD
-          done
-          arch -x86_64 "$DIR/bin/git" lfs version | grep -q 'darwin amd64'
+      - name: Every Mach-O is universal; each slice this Mac can run runs
+        id: check
+        run: .github/scripts/check-universal-git.sh "$RUNNER_TEMP/git-universal"
 
   mac-gate:
     name: Mac gate (macOS)
@@ -138,9 +139,16 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           node - <<'JS'
+          const fs = require('node:fs')
           const needs = JSON.parse(process.env.NEEDS)
           for (const [job, { result }] of Object.entries(needs)) {
             console.log(`${job}: ${result}`)
             if (result !== 'success') { console.log(`::error::${job} did not pass (${result})`); process.exitCode = 1 }
+          }
+          // Not a failure (an Intel runner cannot run it), but never silent: only "ran" says it was run.
+          if (needs['universal-git'].outputs.arm64 !== 'ran') {
+            const text = 'The arm64 half of the bundled git was NOT run. Before a release, run it on an Apple Silicon Mac (the command is in ci-mac.yml, universal-git).'
+            console.log(`::warning::${text}`)
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `**${text}**\n`)
           }
           JS
