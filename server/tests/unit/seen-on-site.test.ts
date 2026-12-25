@@ -105,6 +105,17 @@ describe('what a site shows of a record (`seen_on_site`)', () => {
     for (const seen of [more(one), more(`means: { done: done }, ${one}`), more(`${MEANS}, ${one}`).replace(', key_heading: [申請番号]', '')]) expect(errors({ seen }), seen).toContain('key_heading と')
   })
 
+  it('may say how the steps and their people stand on the page it is sent from', () => {
+    const read = (r: string) => def({ seen: more(`route: ${r}`) }).fields.state_there.seenOnSite?.route
+    expect(read('{ step: [段階], who: [承認者] }')).toEqual({ step: ['段階'], who: ['承認者'] })
+    expect(read('{ step: [段階], who: [承認者], number: [順番], none: [未選択], how: [決まり方], all: [全員], look: [確認] }'))
+      .toEqual({ step: ['段階'], who: ['承認者'], number: ['順番'], none: ['未選択'], how: { heading: ['決まり方'], words: { all: ['全員'], look: ['確認'] } } })
+    for (const [r, says] of [
+      ['yes', 'の形で'], ['{ step: [段階] }', 'who'], ['{ step: [段階], who: [段階] }', '2度'], ['{ step: [段階], who: [承認者], turn: [x] }', '知らない項目「turn」'],
+      ['{ step: [段階], who: [承認者], how: [決まり方] }', 'all'], ['{ step: [段階], who: [承認者], all: [全員], any: [全員] }', '2度'],
+    ]) expect(errors({ seen: more(`route: ${r}`) }), r).toContain(says)
+  })
+
   it('only keeps: looking again moves nothing on and tells nobody', () => {
     for (const more of ['to: closed', 'note: required', 'approval: prior', 'decision: true']) expect(errors({ looked: LOOKED.replace(/ \}$/, `, ${more} }`) }), more).toContain('残すだけの操作')
   })

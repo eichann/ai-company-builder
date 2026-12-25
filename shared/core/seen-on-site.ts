@@ -21,6 +21,7 @@
  *     turn:                    # whose turn it is while it waits; may be left out
  *       step: [いまの段階]        # the step it is at,
  *       who: [いまの承認者]       # the people it waits for now, or both
+ *     route: { step: [段階], who: [承認者] }  # the table of all its steps, shown before it is sent; may be left out
  * ```
  *
  * `lists` is for a site that keeps things in lists by their state, or whose things have no address of their own. Being on none of
@@ -28,6 +29,10 @@
  *
  * `means` says what a choice is to somebody waiting for it: one without a meaning tells them nothing (never 「まだ待っている」).
  * `turn: { only_one: true }` is for a thing one person settles, never handed on: nobody's name is read then.
+ *
+ * `route` is read once, off the page the thing is sent from: every step and its people, for the person to check before they
+ * send. `how` is the heading of how a step is settled, `all` / `any` / `look` the site's words for it (everyone, one of them,
+ * only to look), which may as well stand beside the step's name.
  *
  * An AI points at the place on the page; the app reads it from its own copy: only what stands under one of the state's
  * headings, compared with these words. What matches none is not recorded, never guessed. The headings are required because
@@ -62,6 +67,8 @@ export interface SeenOnSite {
   means?: Record<string, SeenMeaning>
   /** Whose turn it is while it waits: read by these headings and words, or not at all where one person settles it. */
   turn?: { onlyOne: true } | SeenTurn
+  /** The table of its steps and their people on the page it is sent from. */
+  route?: SeenRouteTable
 }
 
 export const SEEN_MEANINGS = ['waiting', 'done', 'cannot_go_on'] as const
@@ -74,10 +81,19 @@ export type SeenTurn = {
   after?: string[]
 } & ({ who: string[]; step?: string[] } | { who?: undefined; step: string[] })
 
+/** Read by client/shared/browser-seen-route.ts, which says what each part does. */
+export interface SeenRouteTable {
+  step: string[]
+  who: string[]
+  number?: string[]
+  none?: string[]
+  how?: { heading?: string[]; words: Partial<Record<'all' | 'any' | 'look', string[]>> }
+}
+
 export const SEEN_ON_SITE_LIMITS = Object.freeze({ words: 10, chars: 40, lists: 5, address: 500 })
 const L = SEEN_ON_SITE_LIMITS
 const KEYS = ['key', 'page', 'at', 'action', 'words', 'state_heading'] as const
-const ALLOWED: readonly string[] = [...KEYS, 'key_heading', 'lists', 'means', 'turn']
+const ALLOWED: readonly string[] = [...KEYS, 'key_heading', 'lists', 'means', 'turn', 'route']
 
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 /** Two spellings a page's reader takes for one (width, spaces). */
@@ -106,6 +122,21 @@ function parseTurn(raw: YamlValue, headings: readonly string[]): SeenOnSite['tur
   return once([...headings, ...(read.who ?? []), ...(read.step ?? [])]) ? read : 'の who・step には、state_heading・key_heading と同じ見出しも、同じ言葉の繰り返しも書けません'
 }
 
+const ROUTE = ['step', 'who', 'number', 'none', 'how', 'all', 'any', 'look'] as const
+/** `route` as written, or the problem with it. */
+function parseRoute(raw: YamlValue): SeenRouteTable | string {
+  if (!isYamlMap(raw)) return 'は { step, who } の形で書いてください'
+  const unknown = strange(raw, ROUTE)
+  if (unknown !== undefined) return `に知らない項目「${unknown}」があります（書けるのは ${ROUTE.join('・')}）`
+  const given = Object.fromEntries(ROUTE.flatMap(k => (raw[k] === undefined ? [] : [[k, raw[k]]]))) as Partial<Record<typeof ROUTE[number], YamlValue>>
+  if (!given.step || !given.who || !Object.values(given).every(listed)) return `には、step（段の見出し）と who（人の見出し）を書いてください。見出しと言葉は、サイトに書いてある物の一覧です（それぞれ ${L.words} 個・${L.chars} 文字まで）`
+  const { step, who, number, none, how, all, any, look } = given as Partial<Record<typeof ROUTE[number], string[]>> & { step: string[]; who: string[] }
+  const words = { ...(all ? { all } : {}), ...(any ? { any } : {}), ...(look ? { look } : {}) }
+  if (how && Object.keys(words).length === 0) return 'の how（決まり方の見出し）を書く時は、all（全員）・any（だれか1人）・look（確認だけ）のうち、サイトに出る言葉も要ります'
+  if (!once([...step, ...who, ...(number ?? []), ...(how ?? [])]) || !once([...(none ?? []), ...Object.values(words).flat()])) return 'には、同じ見出しや言葉を2度書けません'
+  return { step, who, ...(number ? { number } : {}), ...(none ? { none } : {}), ...(Object.keys(words).length > 0 ? { how: { ...(how ? { heading: how } : {}), words } } : {}) }
+}
+
 /** `seen_on_site` as written on the choice field `name`, or undefined with its problem told; `seenOnSiteProblems` is the other half. */
 export function parseSeenOnSite(name: string, raw: YamlValue | undefined, field: Pick<FieldDef, 'kind' | 'source' | 'options'>, err: (m: string) => void): SeenOnSite | undefined {
   if (raw === undefined || raw === null) return undefined
@@ -128,7 +159,7 @@ export function parseSeenOnSite(name: string, raw: YamlValue | undefined, field:
   if (!listed(stateHeading) || (keyHeading !== undefined && !listed(keyHeading))) return no(`の state_heading（状態の見出し）と key_heading（番号の見出し）は、サイトに書いてある見出しの一覧です（それぞれ ${L.words} 個・${L.chars} 文字まで）`)
   const headings = [...stateHeading, ...(keyHeading ?? [])].map(same)
   if (new Set([...headings, ...all]).size !== headings.length + all.length) return no('の state_heading・key_heading・words には、同じ言葉を2度書けません')
-  const { lists, means, turn } = raw
+  const { lists, means, turn, route } = raw
   if (lists !== undefined) {
     if (!Array.isArray(lists) || lists.length === 0 || lists.length > L.lists || lists.some(l => siteOf(l) === null) || new Set(lists.map(siteOf)).size > 1 || new Set(lists).size !== lists.length) {
       return no(`の lists は、番号が並ぶ一覧のページのアドレス（https://…、1つのサイトの物だけ、${L.lists} 個まで）を、見る順に書いてください`)
@@ -143,8 +174,10 @@ export function parseSeenOnSite(name: string, raw: YamlValue | undefined, field:
   if (typeof whose === 'string') return no(`の turn ${whose}`)
   // Whose table it is only its number says, and nobody's turn is read of a thing that does not wait.
   if (whose && (!keyHeading || !Object.values(means ?? {}).includes('waiting'))) return no('の turn を書く時は、key_heading と、waiting になる選択肢のある means も要ります')
+  const steps = route === undefined ? undefined : parseRoute(route)
+  if (typeof steps === 'string') return no(`の route ${steps}`)
   const text = (v: YamlValue | undefined) => (typeof v === 'string' ? v : '')
-  return { key: text(raw.key), page: text(raw.page), at: text(raw.at), action: text(raw.action), words, stateHeading, ...(keyHeading ? { keyHeading } : {}), ...(lists ? { lists: lists as string[] } : {}), ...(means ? { means: means as Record<string, SeenMeaning> } : {}), ...(whose ? { turn: whose } : {}) }
+  return { key: text(raw.key), page: text(raw.page), at: text(raw.at), action: text(raw.action), words, stateHeading, ...(keyHeading ? { keyHeading } : {}), ...(lists ? { lists: lists as string[] } : {}), ...(means ? { means: means as Record<string, SeenMeaning> } : {}), ...(whose ? { turn: whose } : {}), ...(steps ? { route: steps } : {}) }
 }
 
 type Fields = Readonly<Record<string, Pick<FieldDef, 'seenOnSite'>>>
