@@ -400,6 +400,14 @@ export interface TypeDefinition {
    */
   audience?: WhoSubject[]
   /**
+   * YAML `drafts`: the states in which a record is still its writer's draft. In them `audience` holds for owners and
+   * admins too, so nobody but the people it names knows of the record; in any other state it is read as ever. Read with
+   * the record's state in the one read gate (record-access.ts), nothing is stored for it. Needs `audience` with
+   * `- field: requested_by` (`on_create: refuse`: the server fills it, so a draft is always its writer's) and person fields alone. Leaving a
+   * state out later is breaking (`compareTypeDefinitions`): drafts already written would be shown. Absent = none.
+   */
+  drafts?: string[]
+  /**
    * YAML `waits`: how long a record may stay in a state before someone is told (type-waits.ts). Absent = none (left out
    * of the definition then, so stored definitions compare equal). Adding, changing or dropping one is not breaking:
    * nothing is stored for a wait.
@@ -845,7 +853,7 @@ const RESERVED_FIELD_NAMES = new Set(['id', 'type', 'links', 'state', 'version',
  * type that has them (its company would believe them held), so without this the key is refused like any unknown one.
  */
 export interface TypeParseOptions { rules?: boolean }
-// `rules`, `create_who`, `unique`, `audience` and `waits` alike: a reader that does not hold them must not take a type that has them.
+// `rules`, `create_who`, `unique`, `audience`, `drafts` and `waits` alike: a reader that does not hold them must not take a type that has them.
 
 export type TypeParseResult = { ok: true; definition: TypeDefinition } | { ok: false; errors: string[] }
 
@@ -867,7 +875,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue, opts: TypeP
   const err = (m: string) => { if (errors.length < 50) errors.push(m) }
   if (!ONTOLOGY_NAME_RE.test(name)) err(`型の名前「${name}」は英小文字・数字・_ で書いてください`)
   if (!isYamlMap(raw)) return { ok: false, errors: ['定義は「項目名: 値」の形で書いてください'] }
-  const known = new Set(['label', 'version', 'implements', 'storage', 'fields', 'links', 'states', 'initial', 'final', 'create_states', 'proposal_states', 'place_follows', 'state_labels', 'auto_match', 'actions', 'description', ...(opts.rules ? ['rules', 'create_who', 'unique', 'audience', 'waits'] : [])])
+  const known = new Set(['label', 'version', 'implements', 'storage', 'fields', 'links', 'states', 'initial', 'final', 'create_states', 'proposal_states', 'place_follows', 'state_labels', 'auto_match', 'actions', 'description', ...(opts.rules ? ['rules', 'create_who', 'unique', 'audience', 'drafts', 'waits'] : [])])
   for (const k of Object.keys(raw)) if (!known.has(k)) err(`知らない項目「${k}」があります`)
 
   if (!isStr(raw.label)) err('label（画面に出す名前）を書いてください')
@@ -1226,6 +1234,14 @@ export function validateTypeDefinition(name: string, raw: YamlValue, opts: TypeP
     const f = s.type === 'field' && Object.prototype.hasOwnProperty.call(fields, s.id) ? fields[s.id] : undefined
     if (s.type === 'field' && (!f || f.kind !== 'person' || f.source !== 'server')) err(`audience の欄「${s.id}」は、この型の人の欄（kind: person, source: server）です`)
   }
+  const drafts = opts.rules && raw.drafts !== undefined ? list(raw.drafts) as string[] | null : undefined
+  if (drafts !== undefined) {
+    if (!drafts?.length || new Set(drafts).size !== drafts.length || !drafts.every(s => states.includes(s))) err('drafts は、この型の states にある状態の並びで書いてください（同じ物は1回）')
+    // Without its writer among them, a draft could be nobody's: no owner or admin reads it to help. The server fills
+    // `requested_by` of a work alone, and with `on_create: refuse` nobody names another as they make one.
+    if (!implementsList.includes('work') || !audience?.some(s => s.type === 'field' && s.id === 'requested_by') || audience.some(s => s.type !== 'field')) err('drafts を書く型は、implements: [work] で、audience（見られる人）に人の欄だけを書き、作った人（- field: requested_by）を入れてください')
+    if (fields.requested_by?.onCreate !== 'refuse') err('drafts を書く型の欄「requested_by」には on_create: refuse を書いてください（作った人のほかの名前で作ると、だれも見られない下書きになるため）')
+  }
   const waits = opts.rules ? parseTypeWaits(raw.waits, { fields, states, final, stateLabels, proposalStates }, err) : undefined
   // Whoever may change a field that decides who reads may show the record to anyone: never `anyone` (said in the same words).
   const feeding = new Set((audience ?? []).filter(s => s.type === 'field').map(s => s.id))
@@ -1260,6 +1276,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue, opts: TypeP
       ...(createWho ? { createWho } : {}),
       ...(unique ? { unique } : {}),
       ...(audience ? { audience } : {}),
+      ...(drafts?.length ? { drafts } : {}),
       ...(waits ? { waits } : {}),
     },
   }
@@ -1319,6 +1336,8 @@ export function compareTypeDefinitions(prev: TypeDefinition, next: TypeDefinitio
   if (prev.audience && !(next.audience && sameWhoList(prev.audience, next.audience))) {
     breaking.push(next.audience ? '見られる人（audience）を変える' : '見られる人（audience）をやめる')
   }
+  // Adding one only narrows; without it the drafts already written would be read by owners and admins.
+  for (const s of prev.drafts ?? []) if (!next.drafts?.includes(s)) breaking.push(`下書きの状態（drafts）から「${s}」を外す`)
 
   const strip = (d: TypeDefinition) => canonicalTypeJson({ ...d, version: 0 })
   const changed = strip(prev) !== strip(next)

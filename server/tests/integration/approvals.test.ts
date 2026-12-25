@@ -419,6 +419,17 @@ describe('approving', () => {
       // Those inside read it: the requester (the 担当) and the one asked.
       expect((await person('ap-member', 'GET', `/${approval.id}`)).status).toBe(200)
       expect((await person(approval.approver, 'GET', `/${approval.id}`)).status).toBe(200)
+      // The deal a draft of its 担当 (its type's `drafts`): its request is read no wider, by an owner either.
+      const owner = { companyId: CO, userId: 'ap-owner', role: 'owner' }
+      expect((await services.records.get(owner, approval.id)).ok).toBe(true)
+      const kept = (db.prepare("SELECT version, definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO) as Json)
+      const draft = (json: string) => db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(json, CO, kept.version)
+      draft(JSON.stringify({ ...JSON.parse(kept.definition), drafts: [(db.prepare('SELECT state FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, deal) as Json).state] }))
+      try {
+        expect((await services.records.get(owner, approval.id)).ok).toBe(false)
+        expect((await services.records.get(owner, deal)).ok).toBe(false)
+        expect((await person('ap-member', 'GET', `/${approval.id}`)).status).toBe(200)
+      } finally { draft(kept.definition) }
       db.prepare("UPDATE record_state SET state = 'withdrawn' WHERE company_id = ? AND record_id = ?").run(CO, approval.id)
     } finally {
       setAudience(null)

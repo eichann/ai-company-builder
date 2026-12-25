@@ -10,10 +10,9 @@ import type Database from 'better-sqlite3'
 import { parseAiRunProcedure } from '../../../shared/core/ai-runs'
 import { ledgerOriginOf, type ExternalReceipt, type LedgerEntry, type LedgerVia } from '../../../shared/core/record-ledger'
 import { parseSkillUses } from '../../../shared/core/skill-uses'
-import type { ResolvedWhoSubject } from '../../../shared/core/who-subjects'
 import type {
   AudienceSubjectRef, DriveLinkMeta, RecordAccessRow, RecordAudience, RecordAudienceSubject, RecordCandidateFilter, RecordLinkRow, RecordMemberSet, RecordProblemRow, RecordRepoKey, RecordRepository,
-  RecordRow, RecordStateRow, RecordTypeRow,
+  RecordRow, TypeAudience, RecordStateRow, RecordTypeRow,
   MeetingEventRow,
 } from '../../ports/records'
 import { BUNDLE_PART_ENDED_ACTION, CORE_STATE_ACTION, coreTypeDefinitions, DECISION_VERSION, INTERACTION_VERSION, PROJECT_VERSION, MIGRATION_ACTOR, OUTSIDE_TIME_ACTION, REPLY_REQUEST_VERSION, TASK_VERSION } from '../../../shared/core/core-types'
@@ -77,27 +76,29 @@ const audienceColumn = (alias: string) => `CASE WHEN ${alias}.audience_id IS NOT
 /**
  * A record's type's own audience (records.md "Audiences"), read from the newest version of its type: each subject with
  * who it names now — a `field` the member its record's field holds, a `role` the holders its plugin gave it (none when
- * no plugin stored the type). NULL when the type declares none. Read with the row, so the 担当 changed in a write
- * changes who reads in that same write.
+ * no plugin stored the type) — and whether the record's state is one of the type's `drafts`. NULL when the type declares
+ * none. Read with the row, so the 担当 or the state changed in a write changes who reads in that same write.
  */
-const typeAudienceColumn = (alias: string) => `(SELECT CASE WHEN t.audience IS NOT NULL THEN (
+const typeAudienceColumn = (alias: string) => `(SELECT CASE WHEN t.audience IS NOT NULL THEN json_object('draft', EXISTS (
+  SELECT 1 FROM json_each(t.definition, '$.drafts') d JOIN record_state ds ON ds.company_id = ${alias}.company_id AND ds.record_id = ${alias}.id
+  WHERE d.value = ds.state), 'subjects', json((
   SELECT json_group_array(json_object('type', json_extract(a.value, '$.type'), 'id', json_extract(a.value, '$.id'), 'memberIds', json(CASE json_extract(a.value, '$.type')
       WHEN 'field' THEN (SELECT json_group_array(v) FROM (SELECT json_extract(st.fields, '$.' || json_extract(a.value, '$.id')) AS v FROM record_state st
         WHERE st.company_id = ${alias}.company_id AND st.record_id = ${alias}.id) WHERE typeof(v) = 'text')
       WHEN 'role' THEN coalesce((SELECT ra.user_ids FROM plugin_role_assignments ra
         WHERE ra.company_id = ${alias}.company_id AND ra.plugin_id = t.plugin_id AND ra.role = json_extract(a.value, '$.id')), '[]')
       ELSE '[]' END)))
-  FROM json_each(t.audience) a) END
-  FROM (SELECT audience, plugin_id FROM record_types WHERE company_id = ${alias}.company_id AND name = ${alias}.type ORDER BY version DESC LIMIT 1) t) AS type_audience_json`
+  FROM json_each(t.audience) a))) END
+  FROM (SELECT audience, definition, plugin_id FROM record_types WHERE company_id = ${alias}.company_id AND name = ${alias}.type ORDER BY version DESC LIMIT 1) t) AS type_audience_json`
 /** Anything unreadable names nobody (owners and admins alone), never none. */
-const typeAudienceOf = (json: string | null): ResolvedWhoSubject[] | null => {
+const typeAudienceOf = (json: string | null): TypeAudience | null => {
   if (json === null) return null
   try {
-    const v = JSON.parse(json) as Array<{ type: unknown; id: unknown; memberIds: unknown }>
-    return v.flatMap(s => ((s.type === 'field' || s.type === 'role') && typeof s.id === 'string'
+    const v = JSON.parse(json) as { draft: unknown; subjects: Array<{ type: unknown; id: unknown; memberIds: unknown }> }
+    return { draft: v.draft !== 0, subjects: v.subjects.flatMap(s => ((s.type === 'field' || s.type === 'role') && typeof s.id === 'string'
       ? [{ type: s.type, id: s.id, memberIds: Array.isArray(s.memberIds) ? s.memberIds.filter((u): u is string => typeof u === 'string') : [] }]
-      : []))
-  } catch { return [] }
+      : [])) }
+  } catch { return { draft: false, subjects: [] } }
 }
 const AUDIENCE_SUBJECTS: readonly string[] = ['everyone', 'department', 'group', 'user'] satisfies RecordAudienceSubject['type'][]
 /** Anything unreadable is an audience of nobody (owners and admins alone), never none. */

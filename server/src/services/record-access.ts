@@ -65,24 +65,22 @@ import type { Role } from '../../shared/core/roles'
 import { subjectsInclude, subjectUserIds, type ResolvedWhoSubject } from '../../shared/core/who-subjects'
 
 /**
- * Is the member in this audience (null = no audience: everyone is)? Owners and admins always. An audience
+ * Is the member in this audience (null = no audience: everyone is)? Owners and admins always — but not in a
+ * draft (`TypeAudience.draft`: the type's `drafts`, by the record's state now), which is its people's alone. An audience
  * with no subject left is nobody's but theirs. The one rule for both narrowings of a record: the audience a company
- * chose (`RecordAudience`) and its type's own (`RecordAccessRow.typeAudience`, asked as `{ subjects: typeAudience }`:
- * the people its person fields hold and its plugin's role holders, owner decision 2026-12-23 案B; a department manager
+ * chose (`RecordAudience`) and its type's own (`RecordAccessRow.typeAudience`, the people its
+ * person fields hold and its plugin's role holders, owner decision 2026-12-23 案B; a department manager
  * only when named). Owners and admins pass both, but 「持ち主だけ」「この人たちだけ」 still decide for them in `byPlace`.
  */
-export function inAudience(audience: { readonly subjects: readonly ResolvedWhoSubject[] } | null | undefined, member: { userId: string; role: string }): boolean {
+export function inAudience(audience: { readonly subjects: readonly ResolvedWhoSubject[]; readonly draft?: boolean } | null | undefined, member: { userId: string; role: string }): boolean {
   // `== null`: a row built without the field has none (as with `members`); the type makes it required.
-  if (audience == null || FULL_ACCESS_ROLES.has(member.role)) return true
+  if (audience == null || (!audience.draft && FULL_ACCESS_ROLES.has(member.role))) return true
   // The one matching rule of the "who" vocabulary (shared/core/who-subjects.ts).
   return subjectsInclude(audience.subjects, member.userId)
 }
 
-/** A record's type's own audience as an audience `inAudience` asks (null: the type declares none). */
-const typeAudienceOf = (r: Pick<RecordAccessRow, 'typeAudience'>) => (r.typeAudience == null ? null : { subjects: r.typeAudience })
-
 /** Both narrowings of a record: the company-chosen audience and its type's own. */
-const withinAudiences = (r: RecordAccessRow, member: { userId: string; role: string }) => inAudience(r.audience, member) && inAudience(typeAudienceOf(r), member)
+const withinAudiences = (r: RecordAccessRow, member: { userId: string; role: string }) => inAudience(r.audience, member) && inAudience(r.typeAudience, member)
 
 /** Everyone an audience names now (its people, its groups' and departments'), owners and admins not added. */
 export function audienceUserIds(audience: RecordAudience | null | undefined): string[] {
