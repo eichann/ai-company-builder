@@ -109,9 +109,12 @@ describe.each([['request', 'waiting', 'approved'], ['parcel', 'moving', 'arrived
       expect(known(id)[0]).toBe(first)
       await act(id, 'correct', change)
       expect(known(id)).toEqual([null, null])
-      // The change taken back: the number it was seen of is back, and so is what was seen.
-      expect((await undo(id, now(id).version)).ok).toBe(true)
-      expect(known(id)).toEqual([first, '2026-12-25T01:00:00.000Z'])
+      // Taken back, the number is back and what was seen is not: the page may be another one by now.
+      const corrected = now(id).version
+      await act(id, 'correct', 'no' in change ? { url: URL_OF(3) } : { no: 'N-3' })
+      expect((await undo(id, corrected)).ok).toBe(true)
+      expect(known(id)).toEqual([null, null])
+      expect(source.forCompany(CO).records.ledger(id).at(-1)!.changes.filter(c => c.before === c.after)).toEqual([])
     }
   })
 

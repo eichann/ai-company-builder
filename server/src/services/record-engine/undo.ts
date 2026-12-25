@@ -182,16 +182,17 @@ export function undoing(ctx: EngineContext) {
       }
       const changes = target.changes.map(c => ({ field: c.field, before: c.after, after: c.before }))
       // A look taken back says it was not so: what it kept is not known any more, not what an earlier look saw (which a second
-      // look at the same state did not write again). The same when the number or the page goes back to another one.
-      const forget = (fields: string[]) => {
-        for (const field of fields) {
-          const change = changes.find(c => c.field === field)
-          if (change) change.after = null
-          else if ((now.fields[field] ?? null) !== null) changes.push({ field, before: now.fields[field], after: null })
+      // look at the same state did not write again). Nor is what was seen brought back with a number or a page: the other of
+      // the two may have changed since.
+      if (def) {
+        const after = { ...now.fields, ...Object.fromEntries(changes.map(c => [c.field, c.after])) }
+        for (const field of new Set([...seenByAction(def.fields, target.action), ...seenOfAnother(def.fields, now.fields, after)])) {
+          const before = now.fields[field] ?? null
+          const at = changes.findIndex(c => c.field === field)
+          if (at >= 0) changes.splice(at, 1)
+          if (before !== null) changes.push({ field, before, after: null })
         }
       }
-      if (def) forget(seenByAction(def.fields, target.action))
-      if (def) forget(seenOfAnother(def.fields, now.fields, { ...now.fields, ...Object.fromEntries(changes.map(c => [c.field, c.after])) }).filter(f => !changes.some(c => c.field === f)))
       const nextFields = Object.fromEntries(Object.entries(now.fields).filter(([k]) => !isPlaceOrLinkChange(k)))
       let nextState = now.state
       let nextLinks: RecordLinkRow[] | null = null
