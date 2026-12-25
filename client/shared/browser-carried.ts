@@ -7,6 +7,7 @@
  * (`carriedWordsForAi` is the one place that writes them). Pure.
  */
 import type { PointValue } from './browser-point'
+import { NOTE_MAX } from '../../shared/core/record-values'
 
 /** Where a carried value came from: the person's card only (`line` is outside text). */
 export interface CarriedFrom {
@@ -33,7 +34,18 @@ export function carriedText(v: PointValue): Pick<CarriedValue, 'kind' | 'text'> 
 const refOf = (n: number) => `<<読んだ値${n}>>`
 const REF_RE = /^<<読んだ値(\d{1,15})>>$/
 /** Anything that looks like a reference, wherever it stands and however its width and spaces are. */
-const looksLikeRef = (text: string) => /<<読んだ値/.test(text.normalize('NFKC').replace(/\s+/g, ''))
+const looksLikeRef = (text: string) => /<<読んだ値/.test(text.normalize('NFKC').replace(/[\s\p{Cf}]+/gu, ''))
+/** `test` holds for one of the texts in a tool's input, each looked at by itself (its keys too), at any depth. */
+const anyText = (v: unknown, test: (text: string) => boolean): boolean =>
+  typeof v === 'string' ? test(v) : Array.isArray(v) ? v.some(x => anyText(x, test))
+    : typeof v === 'object' && v !== null && Object.entries(v).some(([k, x]) => test(k) || anyText(x, test))
+
+const two = (n: number) => String(n).padStart(2, '0')
+/** 「12/25 11:40」, on this PC's clock. */
+export function carriedTime(iso: string): string {
+  const d = new Date(iso)
+  return `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}`
+}
 
 export const CARRIED_WORDS = {
   intro: '次の値だけは、アプリがサイトから読みました。別のサイトに入れるときは、browser_work の values の value に <<読んだ値N>> とだけ書いてください（アプリが元の値に置き換え、どこで読んだかを送る前のカードに出します）。会社の記録に残すときも、記録の操作の文字の欄に <<読んだ値N>> とだけ書けば、アプリが元の値を入れます。値を自分で書き写さないでください。',
@@ -45,6 +57,11 @@ export const CARRIED_WORDS = {
   /** The same two for a tool of the company's records: nothing was recorded. */
   recordMisplaced: '<<読んだ値N>> は、記録の操作の「文字」の欄に、それだけを書いてください（ほかの文字と混ぜない・メモや件名、新しく作る記録、ほかの道具には書かない）。何も残していません。直して、もう一度呼んでください。',
   recordGone: (n: number) => `読んだ値${n} は、もう使えません（この相談で読んだ値ではないか、読んでから時間がたっています）。何も残していません。元のサイトを読むだけでもう一度読み、新しい番号で呼び直してください。その欄を省ける操作なら、省いて先に進めてもかまいません。値を推測して書かないでください。`,
+  /** The app's own words of where a value came from, claimed by the AI: nothing was recorded. */
+  recordClaimed: '「アプリが入れた値」という言葉は、アプリだけが記録に付けます。その言葉を使わずに書き直して、もう一度呼んでください。何も残していません。',
+  noteTooLong: 'note が長すぎます。短くして、もう一度呼んでください（どこで読んだ値かを、アプリが note に書き足します）。何も残していません。',
+  /** 経緯's and the consultation's line of a value the app put into a record. */
+  recorded: (label: string, value: string | null, site: string, when: string) => `「${label}」${value === null ? '' : `の「${value}」`}は、アプリが ${site} で ${when} に読んで、記録に入れた値です`,
   /** A Skill that writes with no card to look at first, given a carried value: what the person can do next. */
   noCard: 'この手順は、送る前のカードを出さずに書く設定なので、サイトで読んだ値を入れる前に止めました。サイトには何も書いていません。続けるには、skill を入れずに同じ作業を頼み直してください。係の AI が下見をして、ユーザーがカードで値を確かめて［任せる］を押すと書きます。そうしてよいか、ユーザーに聞いてください。',
   /** The write card. */
@@ -66,12 +83,18 @@ export function carriedWordsForAi(values: readonly CarriedValue[], missing: read
 export function withCarriedValues(
   input: { task: string; said?: readonly string[]; items: readonly string[]; values?: readonly WorkValue[] },
   find: (n: number) => CarriedValue | null,
+  /** The value read in this consultation that reads just so, for one written out instead of named; null: none (or the person's own words). */
+  same: (text: string) => CarriedValue | null = () => null,
 ): { values: WorkValue[] } | { refused: string } {
   const given = input.values ?? []
   if ([input.task, ...(input.said ?? []), ...input.items, ...given.map(v => v.label)].some(looksLikeRef)) return { refused: CARRIED_WORDS.misplaced }
   const values: WorkValue[] = []
   for (const v of given) {
-    if (!looksLikeRef(v.value)) { values.push(v); continue }
+    if (!looksLikeRef(v.value)) {
+      const from = same(v.value)?.from
+      values.push(from ? { ...v, from: { ...from } } : v)
+      continue
+    }
     const m = REF_RE.exec(v.value.trim())
     if (!m) return { refused: CARRIED_WORDS.misplaced }
     const carried = find(Number(m[1]))
@@ -81,23 +104,64 @@ export function withCarriedValues(
   return { values }
 }
 
+/** A value the app put into a record: the argument's own label, and what was read. */
+export interface RecordedCarried { label: string; value: CarriedValue }
+
 /**
- * A record tool's input with each reference in one of its `fields` (the record type's own text arguments) replaced by the
- * value it names, or why nothing is recorded. A reference anywhere else is refused, so none is ever kept as if it were a value.
+ * Where a recorded value came from, in the entry's note: the one form the app writes and 経緯 reads (`splitCarriedNote`), a
+ * line each after the AI's own words. The site and the time only: the value is the entry's change, and the page's line is
+ * outside text. Older apps show the note as it is.
+ */
+const NOTE_HEAD = 'アプリが入れた値'
+const NOTE_LINE_RE = /^【アプリが入れた値】(.+)：(\S+) で (\d{4}-\d\d-\d\d \d\d:\d\d) に読みました$/
+const noteLine = ({ label, value }: RecordedCarried): string => {
+  const d = new Date(value.from.at)
+  return `【${NOTE_HEAD}】${label.replace(/\s+/g, ' ')}：${value.from.site} で ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())} に読みました`
+}
+/** The app's words, however spaced, marked or wide they are written. */
+const claimsNote = (text: string) => text.normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, '').includes(NOTE_HEAD)
+
+/** An AI entry's note as its own words and the app's lines of where a value came from. Only for an entry of an AI: a person's note is theirs whole. */
+export function splitCarriedNote(note: string): { own: string; carried: Array<{ label: string; site: string; at: string }> } {
+  const carried: Array<{ label: string; site: string; at: string }> = []
+  const own = note.split('\n').filter(line => {
+    const m = NOTE_LINE_RE.exec(line)
+    if (m) carried.push({ label: m[1], site: m[2], at: m[3].replace(' ', 'T') })
+    return !m
+  })
+  return { own: own.join('\n'), carried }
+}
+
+/** Why a tool that keeps or sends something is not run: its input names a read value where none is put in, or says in the app's words where one came from. */
+export const carriedMisuse = (input: unknown): string | null =>
+  anyText(input, looksLikeRef) ? CARRIED_WORDS.recordMisplaced : anyText(input, claimsNote) ? CARRIED_WORDS.recordClaimed : null
+
+/**
+ * A record tool's input with each reference in one of its `fields` (the record type's own text arguments, with their
+ * labels) replaced by the value it names and its source written into the note, or why nothing is recorded. A reference
+ * anywhere else is refused, so none is ever kept as if it were a value.
  */
 export function recordInputWithCarried(
-  input: Record<string, unknown>, fields: readonly string[], find: (n: number) => CarriedValue | null,
-): { input: Record<string, unknown> } | { refused: string } {
+  input: Record<string, unknown>, fields: Readonly<Record<string, string>>, find: (n: number) => CarriedValue | null,
+): { input: Record<string, unknown>; carried: RecordedCarried[] } | { refused: string } {
   const out = { ...input }
-  for (const f of fields) {
+  const carried: RecordedCarried[] = []
+  for (const [f, label] of Object.entries(fields)) {
     const v = input[f]
     const m = typeof v === 'string' ? REF_RE.exec(v.trim()) : null
     if (!m) continue
-    const carried = find(Number(m[1]))
-    if (!carried) return { refused: CARRIED_WORDS.recordGone(Number(m[1])) }
-    out[f] = carried.text
+    const value = find(Number(m[1]))
+    if (!value) return { refused: CARRIED_WORDS.recordGone(Number(m[1])) }
+    out[f] = value.text
+    carried.push({ label, value })
   }
-  return looksLikeRef(JSON.stringify(out)) ? { refused: CARRIED_WORDS.recordMisplaced } : { input: out }
+  const misuse = carriedMisuse(out)
+  if (misuse) return { refused: misuse }
+  if (carried.length > 0) {
+    out.note = [...(typeof input.note === 'string' && input.note !== '' ? [input.note] : []), ...carried.map(noteLine)].join('\n')
+    if ((out.note as string).length > NOTE_MAX) return { refused: CARRIED_WORDS.noteTooLong }
+  }
+  return { input: out, carried }
 }
 
 /** A run that would send a carried value with no card for the person to see first (a pre-approved Skill none of whose writes waits for a press). */

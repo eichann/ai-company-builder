@@ -5,10 +5,20 @@ import { carriedText, withCarriedValues, type CarriedValue } from '../../../shar
 import type { WorkAnswered } from '../../../shared/browser-frame-writes'
 import type { Pointed } from '../../../shared/browser-point'
 import type { BrowserWorkInput } from './work'
+import { BROWSER_ONE_TIME_CODE_WORDS } from '../../../shared/browser-browse-script'
+import { isOwnWordsFragment } from '../../../shared/own-words'
+import { isSecretFieldName } from '../../../../shared/core/browser-recording'
+import { secretIn } from '../../../../shared/core/secret-patterns'
 
 export const CARRIED_LIMITS = Object.freeze({ ms: 2 * 60 * 60_000, perConversation: 200, conversations: 100 })
 /** How often what is over is looked for: by the clock, so a PC that slept through it deletes on waking. */
 const SWEEP_MS = 60_000
+
+/** Named a secret by its heading or its line, or shaped like a key: never carried, to a record or to a site. */
+const isSecret = (label: string, line: string, text: string) =>
+  [label, line].some(w => isSecretFieldName(w) || BROWSER_ONE_TIME_CODE_WORDS.test(w)) || secretIn(text) !== null
+/** One value written in two ways (width, spaces, a number's commas) reads as one. */
+const sameText = (text: string) => text.normalize('NFKC').replace(/[\s,]+/g, '')
 
 export interface CarriedScope { userId: string; companyId: string; conversationId: string | null }
 
@@ -44,7 +54,7 @@ export function createCarriedValues({ now = Date.now, first = now(), every = (fn
       const at = new Date(now()).toISOString()
       const added = read.flatMap((r, i): CarriedValue[] => {
         const v = carriedText(r.value)
-        return v && r.line !== null ? [{ number: next++, label: labels[i], ...v, from: { site, at, line: r.line } }] : []
+        return v && r.line !== null && !isSecret(labels[i], r.line, v.text) ? [{ number: next++, label: labels[i], ...v, from: { site, at, line: r.line } }] : []
       })
       const mine = [...(held.get(k) ?? []), ...added].slice(-CARRIED_LIMITS.perConversation)
       held.delete(k)
@@ -63,16 +73,21 @@ export function createCarriedValues({ now = Date.now, first = now(), every = (fn
       const v = k === null ? undefined : held.get(k)?.find(x => x.number === n)
       return v && !over(Date.parse(v.from.at)) ? v : null
     },
+    /** The latest value read in this consultation that reads as `text`, for one written out instead of named by its number. */
+    findText(scope: CarriedScope, text: string): CarriedValue | null {
+      const k = key(scope)
+      return (k === null ? undefined : held.get(k)?.filter(x => sameText(x.text) === sameText(text) && !over(Date.parse(x.from.at))).at(-1)) ?? null
+    },
     /** Sign-out: nothing of the previous account stays. */
     clear(): void { held.clear(); gone.clear(); stop?.(); stop = null },
   }
 }
 export type CarriedValues = ReturnType<typeof createCarriedValues>
 
-/** The write task with its references to read values replaced before anything of it starts. */
+/** The write task with its references to read values replaced before anything of it starts; one written out in the AI's words, not the person's, keeps its source too. */
 export const workWithCarried = (work: (input: BrowserWorkInput) => Promise<WorkAnswered>, carried: CarriedValues, userId: () => string | null) =>
   async (input: BrowserWorkInput): Promise<WorkAnswered> => {
     const scope = { userId: userId() ?? '', companyId: input.companyId, conversationId: input.conversationId }
-    const r = withCarriedValues(input, n => carried.find(scope, n))
+    const r = withCarriedValues(input, n => carried.find(scope, n), text => (isOwnWordsFragment(text, input.ownWords) ? null : carried.findText(scope, text)))
     return 'refused' in r ? { words: r.refused, notStarted: true } : work({ ...input, values: r.values })
   }

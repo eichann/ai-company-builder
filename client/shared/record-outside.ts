@@ -3,7 +3,8 @@
  * `ai-turns.md` "Outside text"): a record's title, summary and text fields may be a mail's subject,
  * a Slack message, a calendar invite or text an AI copied from them, so each becomes
  * `{ outside: … }` (`shared/core/outside-text.ts`, the one standard); ids, types, states, dates,
- * numbers, choices, people, links and tags stay plain. The answer then says once what `outside`
+ * numbers, choices, people, links and tags stay plain. A ledger entry (records_history, an action's own answer) the same:
+ * its changes' text values and its note. The answer then says once what `outside`
  * means and flags instruction-like text. Pure.
  */
 import { OUTSIDE_VALUE_NOTE, outsideTextFlags, outsideValue } from '../../shared/core/outside-text'
@@ -20,14 +21,23 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const isRecord = (v: Record<string, unknown>): boolean =>
   typeof v.id === 'string' && RECORD_ID_RE.test(v.id) && typeof v.type === 'string' && typeof v.title === 'string'
 
+const isEntry = (v: Record<string, unknown>): boolean => typeof v.recordId === 'string' && typeof v.action === 'string' && Array.isArray(v.changes)
+
 export function markRecordOutside(answer: unknown, kindOf: FieldKindOf): unknown {
   const texts: string[] = []
   const mark = (text: string) => { texts.push(text); return outsideValue(text) }
+  const change = (recordId: string, c: unknown): unknown => {
+    if (!isObject(c) || typeof c.field !== 'string' || c.field.startsWith('links.')) return c
+    const kind = kindOf(recordId.slice(0, recordId.lastIndexOf('-')), c.field)
+    const side = (x: unknown) => (typeof x === 'string' && x !== '' && (kind === undefined || !PLAIN_KINDS.has(kind)) ? mark(x) : x)
+    return { ...c, before: side(c.before), after: side(c.after) }
+  }
   const walk = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(walk)
     if (!isObject(v)) return v
     const out: Record<string, unknown> = {}
     for (const [k, x] of Object.entries(v)) out[k] = walk(x)
+    if (isEntry(v)) return { ...out, ...(typeof v.note === 'string' && v.note !== '' ? { note: mark(v.note) } : {}), changes: (v.changes as unknown[]).map(c => change(v.recordId as string, c)) }
     if (!isRecord(v)) return out
     const type = v.type as string
     out.title = mark(v.title as string)

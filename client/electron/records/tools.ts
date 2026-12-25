@@ -46,7 +46,8 @@ import { BUNDLE_PROPOSAL_DESCRIPTOR, BUNDLE_PROPOSAL_INSTRUCTIONS, BUNDLE_PROPOS
 import { MAIL_DRAFT_CARD, aiMailSummary, readAlreadySent, readMailDraft } from '../../shared/outbound-mail'
 import { MEETING_OUTPUT_REUSED_NOTE } from '../../../shared/core/meeting-outputs'
 import { startLoopbackMcp } from '../agents/loopback-mcp'
-import { recordInputWithCarried, type CarriedValue } from '../../shared/browser-carried'
+import { carriedMisuse, recordInputWithCarried, type CarriedValue, type RecordedCarried } from '../../shared/browser-carried'
+import { CARRIED_RECORDED_CARD } from '../../shared/carried-recorded-card'
 import { shortText, type ToolDisplay } from '../../shared/tool-display'
 import { actionToolDisplay, pluginOperationDisplay, recordToolDisplay } from '../../shared/acb-tool-displays'
 import { AI_ASKED_CARD, AI_ASKED_INSTRUCTIONS, aiAskedDoneWords, type AiAskedItem } from '../../shared/ai-asked'
@@ -68,8 +69,6 @@ export const RECORDS_SERVER = 'acb_records'
 export const recordToolId = (name: string) => `mcp__${RECORDS_SERVER}__${name}`
 
 const TOOL_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/
-/** The look-ups whose records' titles, summaries and text fields are marked as outside text (record-outside.ts). */
-const RECORD_READS: ReadonlySet<string> = new Set(['records_get', 'records_query', 'records_my_turn', 'records_ai_turn'])
 const MAX_OUTPUT = 60_000
 
 /** What an agent registers for a tool (name, words, input schema). */
@@ -125,8 +124,8 @@ export interface RecordToolSpec extends RecordToolDescriptor {
   card?: { pluginId: string; systemLabel: string; labels: Record<string, string>; valueLabels: Record<string, Record<string, string>>; kind?: 'update' | 'create' }
   /** The server call for a validated input. */
   request(input: Record<string, unknown>): { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; path: string; body?: unknown }
-  /** The input's keys that may name a value read off a site (`<<読んだ値N>>`): an action's `text` arguments, no other. */
-  carriedFields?: readonly string[]
+  /** The input's keys that may name a value read off a site (`<<読んだ値N>>`): an action's `text` arguments, no other; each with its label. */
+  carriedFields?: Readonly<Record<string, string>>
   /** Its call's own limit, where the server asks a service outside first (default: the API's). */
   timeoutMs?: number
   /** The tool's text from the server's answer and the tool's input (default: the answer as JSON, cut at MAX_OUTPUT). */
@@ -871,7 +870,7 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
         : ''
       specs.push({
         name: tool, readOnly: false, schema: z.object(shape).strict(),
-        carriedFields: Object.entries(a.args).filter(([arg, kind]) => kind === 'text' && !(arg === RECORD_TITLE_ARG && setsRecordTitle(t, a))).map(([arg]) => argKey(arg)),
+        carriedFields: Object.fromEntries(Object.entries(a.args).filter(([arg, kind]) => kind === 'text' && !(arg === RECORD_TITLE_ARG && setsRecordTitle(t, a))).map(([arg]) => [argKey(arg), fieldLabel(t, arg)])),
         ...(ALWAYS_LOADED_ACTION_TYPES.includes(t.name) ? {} : { onDemand: true }),
         // The card's words: a task's 中止 is 「アーカイブ」 in the app.
         ...(asked ? { askedCard: { label: t.name === 'task' && name === 'cancel' ? 'アーカイブする' : a.label } } : {}),
@@ -1377,16 +1376,21 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     readScreenRecord,
     async execute(name, input) {
       const extra = owner.get(name)
-      if (extra) return extra.execute(name, input)
+      if (extra) {
+        const misuse = carriedMisuse(input)
+        return misuse ? JSON.stringify({ error: misuse }) : extra.execute(name, input)
+      }
       const spec = byName.get(name)
       if (!spec) return JSON.stringify({ error: 'この道具はありません。' })
       const parsed = spec.schema.safeParse(input ?? {})
       if (!parsed.success) return JSON.stringify({ error: '入力が正しくありません。', issues: parsed.error.issues.slice(0, 5).map(i => `${i.path.join('.')}: ${i.message}`) })
       // A value the AI only names (`<<読んだ値N>>`): the app puts the value in, before every check and call below.
+      let recorded: RecordedCarried[] = []
       if (!spec.readOnly) {
-        const taken = recordInputWithCarried(parsed.data, spec.carriedFields ?? [], options.carriedValue ?? (() => null))
+        const taken = recordInputWithCarried(parsed.data, spec.carriedFields ?? {}, options.carriedValue ?? (() => null))
         if ('refused' in taken) return JSON.stringify({ error: taken.refused })
         parsed.data = taken.input
+        recorded = taken.carried
       }
       if (spec.mailCard === 'changed' && parsed.data.attachments !== undefined) return mailWithFiles(spec, parsed.data)
       // A meeting output's basis quote, checked against the minutes this turn read (the source's slot:
@@ -1438,6 +1442,8 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
           if (minutesKept.size > MINUTES_KEPT) minutesKept.delete(minutesKept.keys().next().value as string)
         }
         if (!spec.readOnly) changed()
+        // Said in the consultation by the app, once the server took it: which value, from where.
+        if (recorded.length > 0 && options.companyId) options.onAppCard?.(appCardPart(CARRIED_RECORDED_CARD, { id: newId(), companyId: options.companyId, items: recorded.map(({ label, value }) => ({ label, value: value.text, site: value.from.site, at: value.from.at })) }))
         if (spec.askedCard) return askedDone(spec.askedCard.label, answer)
         if (spec.name === 'records_create') {
           const made = (answer as { record?: { id?: unknown; type?: unknown } } | undefined)?.record
@@ -1460,8 +1466,8 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         if (choice) options.onAppCard?.(appCardPart(MINUTES_BUNDLE_CHOICE_CARD, choice))
         const told = choice ? `\n\n${bundleChoiceToldToAi(choice, { canPropose: byName.has(BUNDLE_PROPOSAL_TOOL.name) })}` : spec.bundleChoice && !laterPart && asksNoBundle(answer) ? `\n\n${INTERNAL_MEETING_TOLD_TO_AI}` : ''
         if (spec.format) return spec.format(answer, parsed.data, { minutesChars: options.largeContext ? MINUTES_READ_CHARS_LARGE : MINUTES_READ_CHARS_STANDARD }) + told
-        // A record's title, summary and text fields may be outside text (record-outside.ts).
-        const shown = RECORD_READS.has(spec.name) ? markRecordOutside(answer, fieldKindOf) : answer
+        // A record's title, summary and text fields may be outside text, in a look-up's answer and in an action's own alike (record-outside.ts).
+        const shown = markRecordOutside(answer, fieldKindOf)
         const out = JSON.stringify(shown)
         return out.length > MAX_OUTPUT ? `${out.slice(0, MAX_OUTPUT)}…（長いため切り詰めました / truncated）` : out
       } catch (error) {
