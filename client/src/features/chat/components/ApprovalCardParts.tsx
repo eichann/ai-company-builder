@@ -8,7 +8,7 @@ import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import { nameOf } from '../../../../shared/approvals'
 import type { ApprovalFieldView, ApprovalJoin, ApprovalView, SimilarRecord } from '../../../../../shared/types/approvals'
 import { runCommand, useCommandAvailable } from '../../../shared/commands/commands'
-import { basisSummary, changeAlerts, changeShown, dayText, foldsRest, glanceSplit, joinText, mainChange } from '../approvalCard'
+import { basisSummary, changeAlerts, changeShown, dayText, foldsRest, glanceSplit, joinText, mainChange, quotePeek } from '../approvalCard'
 
 /** One change: before → after with, for money, the difference. No percentage: beside a rate (10 → 18) it reads as the value. */
 const changeFact = (c: ApprovalFieldView, large = false): InfoValue => ({ label: c.label, value: <Change {...changeShown(c)} note={c.diffShown} large={large} /> })
@@ -16,7 +16,7 @@ const changeFact = (c: ApprovalFieldView, large = false): InfoValue => ({ label:
 /**
  * ① What changes: the one change that matters most large (`mainChange`), then what the approver must look at (承認疲れを
  * 減らす, owner 2026-12-23): what the rules asking for the OK speak of, money, the state and the links; the others stand in
- * one line of what they become, and `RestChanges` behind ［くわしく］ has each from its value before. Nothing the request
+ * one line of what they become (every name, a long value cut), and `ApprovalDetails` has each whole. Nothing the request
  * changes is left unnamed. `unfolded`: every change in full, with what the card says on top (`changeAlerts`) — a set one
  * press sends shows all of what goes, and has no ［くわしく］ of its own.
  */
@@ -25,15 +25,18 @@ export function ChangeSection({ view, unfolded = false }: { view: ApprovalView; 
   const alerts = unfolded ? changeAlerts(view) : []
   const main = mainChange(top)
   const others = top.filter(c => c !== main)
+  // What a rule speaks of and this request leaves as it is (the amount of an order that needs an OK for its size): the
+  // approver decides on it, so it stands in sight like a change.
+  const steady = view.glance?.steady ?? []
   return (
     <section aria-label="何がどう変わるか">
       {alerts.length > 0 && <div role="note" className={`mt-2 space-y-1 rounded-control border px-2 py-1.5 text-small text-text ${STATE_BOX.warn}`}>{alerts.map(a => <p key={a}>{a}</p>)}</div>}
       {unfolded && view.recordTitle && <p className="mt-2 text-body text-text">{view.recordTitle}</p>}
       {main && <KeyValues values={[changeFact(main, true)]} />}
       {others.length > 0 && <Facts label="変える項目" values={others.map(c => changeFact(c))} />}
-      {unfolded && <SteadyFields view={view} />}
-      {rest.length > 0 && <p data-other-changes className="mt-3 line-clamp-3 break-words text-body text-text">
-        <span className="text-text-muted">ほかに変わる {rest.length} 件：</span>{rest.map(c => `${c.label} → ${changeShown(c).after}`).join('、')}
+      {steady.length > 0 && <Facts label="変わらない項目" values={steady.map(x => ({ label: x.label, value: <>{x.shown}<span className="text-text-muted">（変わりません）</span></> }))} />}
+      {rest.length > 0 && <p data-other-changes className="mt-3 break-words text-body text-text">
+        <span className="text-text-muted">ほかに変わる {rest.length} 件：</span>{rest.map(c => `${c.label} → ${quotePeek(changeShown(c).after)}`).join('、')}
       </p>}
       {view.create && <>
         <KeyValues values={[{ label: `新しく作る${view.similar?.typeLabel ?? 'もの'}`, value: view.create.title }]} />
@@ -43,18 +46,12 @@ export function ChangeSection({ view, unfolded = false }: { view: ApprovalView; 
   )
 }
 
-/** The fields a rule speaks of that this request does not change. */
-function SteadyFields({ view }: { view: ApprovalView }) {
-  if (!view.glance || view.glance.steady.length === 0) return null
-  return <ul aria-label="変わらない項目" className="mt-1 text-small text-text-muted">{view.glance.steady.map(x => <li key={x.field}>{x.label}：{x.shown}（変わりません）</li>)}</ul>
-}
-
-/** Behind ［くわしく］: the other changes from their values before, and the fields a rule speaks of that do not change. */
-export function RestChanges({ view }: { view: ApprovalView }) {
+/** Behind ［くわしく］: the other changes from their values before, then the basis, precedents and similar requests. */
+export function ApprovalDetails({ view, names }: { view: ApprovalView; names: Record<string, string> }) {
   const { rest } = glanceSplit(view.changes, foldsRest(view))
   return <>
     {rest.length > 0 && <div><p className="font-strong text-text">ほかに変わる項目</p><Facts label="ほかに変わる項目" values={rest.map(c => changeFact(c))} /></div>}
-    <SteadyFields view={view} />
+    <BasisFolds view={view} names={names} />
   </>
 }
 

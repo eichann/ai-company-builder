@@ -78,6 +78,8 @@ const skillView: ApprovalView = {
 const okView: ApprovalView = {
   ...updateView, pluginId: 'sales-flow', operation: 'win', operationLabel: '受注にする', systemLabel: '法人営業', recordTitle: '研修導入（見本商事）',
   changes: [
+    // `&long=1`: a long text first; the names after it still stand on the card.
+    ...(params.get('long') === '1' ? [{ field: 'note', label: '経緯', before: '', after: '長い経緯。'.repeat(60), beforeShown: '（空）', afterShown: '長い経緯。'.repeat(60), changePercent: null, mark: null }] : []),
     { field: 'next_step', label: '次のアクション', before: '見積を送る', after: '契約書を送る', beforeShown: '見積を送る', afterShown: '契約書を送る', changePercent: null, mark: null },
     { field: 'state', label: '状態', before: 'open', after: 'won', beforeShown: '（名前のない状態）', afterShown: '受注', changePercent: null, mark: 'state' },
     { field: 'discount', label: '割引', before: 10, after: 18, beforeShown: '10', afterShown: '18', changePercent: 80, mark: 'rule' },

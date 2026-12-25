@@ -10,11 +10,11 @@ import { approveApproval, getApproval, placeAskedSkill, sameAsApproval, sendBack
 import { useAppStore } from '../../../stores/appStore'
 import { SKILL_PLACED } from '../../../../shared/skill-asks'
 import { putApproval } from '../approvalStore'
-import { answerHint, approvable, changeAlerts, dayText, pressFinished, type ApprovalPress } from '../approvalCard'
+import { answerHint, approvable, changeAlerts, dayText, endedAstray, hasDetails, pressFinished, type ApprovalPress } from '../approvalCard'
 import { useApproval } from '../hooks/useApproval'
 import { useUnknownResult } from '../hooks/useUnknownResult'
 import { unknownMessage, type PressOutcome, type UnknownWords } from '../unknownResult'
-import { BasisFolds, ChangeSection, DuplicateCheck, JoinSection, RestChanges } from './ApprovalCardParts'
+import { ApprovalDetails, ChangeSection, DuplicateCheck, JoinSection } from './ApprovalCardParts'
 import { SkillShareContent } from './ApprovalSkillParts'
 import { OkWaiverAsk } from './OkWaiverParts'
 import { OkWaiversDialog } from './OkWaiversDialog'
@@ -175,6 +175,7 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
   }
 
   const pending = view.state === 'pending'
+  const astray = endedAstray(view.state)
   const canAnswer = pending && view.viewerMayApprove
   const canWithdraw = view.viewerIsRequester && (pending || view.state === 'sent_back')
   const similarItems = view.similar?.items ?? []
@@ -198,18 +199,15 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
           <ArrowsOut size={12} aria-hidden />大きく開く（タブ）
         </Button>}
       </span>}
-      line={<>{view.recordTitle && <span className="mr-2 text-text">{view.recordTitle}</span>}{stateLine(view, names)}{!pending && view.state !== 'sent_back' && view.outcome && <span className="ml-2 text-small text-text-subtle">{outcomeByText(view.outcome, names)}・{dayText(view.outcome.at)}</span>}</>}
-      alerts={changeAlerts(view)}
+      line={<>{view.recordTitle && <span className="mr-2 text-text">{view.recordTitle}</span>}{!astray && stateLine(view, names)}{!pending && view.state !== 'sent_back' && view.outcome && <span className="ml-2 text-small text-text-subtle">{outcomeByText(view.outcome, names)}・{dayText(view.outcome.at)}</span>}</>}
+      alerts={astray ? [stateLine(view, names), ...changeAlerts(view)] : changeAlerts(view)}
       primary={answering ? press : placeAgain ? <Button variant="primary" disabled={locked} onClick={() => void placeSkill(view)}>もう一度置く</Button> : undefined}
       others={answering
         ? <Button aria-describedby={hint ? hintId : undefined} disabled={busy || reasonEmpty} onClick={() => void act('send-back', view)}>{skillView ? '断る' : '差し戻す'}</Button>
         : canWithdraw && !canAnswer ? <Button disabled={locked} onClick={() => void act('withdraw', view)}>取り下げる</Button> : undefined}
       note={hint ? <span id={hintId}>{hint}</span> : undefined}
       actionsStay={answering}
-      more={skillView ? undefined : <>
-        <RestChanges view={view} />
-        <BasisFolds view={view} names={names} />
-      </>}>
+      more={skillView || !hasDetails(view) ? undefined : <ApprovalDetails view={view} names={names} />}>
       {skillView ? <SkillShareContent view={skillView} /> : <>
         <ChangeSection view={view} />
         {view.join && <JoinSection join={view.join} pending={pending} />}

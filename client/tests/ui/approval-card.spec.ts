@@ -111,6 +111,14 @@ test('the approver sees the change, basis, precedents and materials; 「承認�
 // 承認疲れを減らす (owner 2026-12-23): what the approver must look at is on top — what the rule asking the OK speaks of,
 // money with its difference, the state in words — with the rule's own words; a field the rule speaks of that does not
 // change shows its value; the other changes fold under one line and open to all of them. Approving sends the same hash.
+test('a long value among the other changes is cut where it stands: every name is on the card, the whole text behind ［くわしく］', async ({ page }) => {
+  await openPreview(page, 'approval-card', { kind: 'ok', long: '1' })
+  const card = page.getByRole('group', { name: '承認のお願い' })
+  await expect(card.locator('[data-other-changes]')).toHaveText(/^ほかに変わる 3 件：経緯 → .{24}…、次のアクション → 契約書を送る、メモ → 先方の稟議は来週$/)
+  await card.getByText('くわしく', { exact: true }).click()
+  await expect(card.locator('[aria-label="ほかに変わる項目"]')).toContainText('長い経緯。'.repeat(60))
+})
+
 test('an OK for an action: money large, the rule\'s field and the state under it with the rule\'s words; the rest named in sight, their values before one press away', async ({ page }) => {
   const state = await openPreview(page, 'approval-card', { kind: 'ok' })
   const card = page.getByRole('group', { name: '承認のお願い' })
@@ -131,8 +139,10 @@ test('an OK for an action: money large, the rule\'s field and the state under it
   await expect(card.locator('[data-other-changes]')).toHaveText('ほかに変わる 2 件：次のアクション → 契約書を送る、メモ → 先方の稟議は来週')
   const rest = card.locator('[aria-label="ほかに変わる項目"]')
   await expect(rest).toBeHidden()
+  // What the rule speaks of and this leaves as it is stands in sight: the approver decides on it.
+  await expect(card.locator('[aria-label="変わらない項目"]')).toHaveText('区分大企業（変わりません）')
+  await expect(card.locator('[aria-label="変わらない項目"]')).toBeVisible()
   await card.getByText('くわしく', { exact: true }).click()
-  await expect(card.getByRole('list', { name: '変わらない項目' })).toHaveText('区分：大企業（変わりません）')
   await expect(rest.locator('[data-fact]')).toHaveCount(2)
   await expect(rest).toContainText('見積を送る')
   await expect(rest).toContainText('契約書を送る')
@@ -159,6 +169,8 @@ test('a request whose record the viewer does not read now says so instead of an 
     const card = page.getByRole('group', { name: '承認のお願い' })
     await expect(card.getByRole('note')).toHaveText(`対象の記録を今は読めないため、中身を出していません。${words}`)
     await expect(card).not.toContainText('根拠：なし')
+    // Nothing to open to: no ［くわしく］ that opens to nothing.
+    await expect(card.getByText('くわしく', { exact: true })).toHaveCount(0)
     expectNoPageErrors(state)
   }
 })

@@ -69,7 +69,7 @@ test('［つながりを切る］ says what happens first, does nothing on ［�
   const section = settings(page)
   const pressed = () => page.evaluate(() => (window as unknown as { cloudDisconnectPressed?: number }).cloudDisconnectPressed ?? 0)
   await section.getByRole('button', { name: 'つながりを切る' }).click()
-  const dialog = page.getByRole('alertdialog')
+  const dialog = page.getByRole('alertdialog', { name: 'クラウドのつながりを切りますか？' })
   await expect(dialog).toContainText('ログインを消します')
   await expect(dialog).toContainText('進んでいる仕事は止まり')
   await expect(dialog).toContainText('できたものは残ります')

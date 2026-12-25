@@ -49,6 +49,10 @@ export function hiddenText(view: Pick<ApprovalView, 'contentHidden' | 'recordGon
   return pending && view.viewerMayApprove ? `${why}差し戻しはできます。` : why
 }
 
+/** Whether ［くわしく］ has anything to open to. */
+export const hasDetails = (view: ApprovalView): boolean => glanceSplit(view.changes, foldsRest(view)).rest.length > 0
+  || basisSummary(view) !== null || view.precedents.total > 0 || (view.similarRequests?.length ?? 0) > 0
+
 /** What becomes of the meeting a new record was prepared from: before the press what it will do, after it how it stands. */
 export function joinText(join: Pick<ApprovalJoin, 'meeting' | 'typeLabel' | 'viewers'>, pending: boolean): string {
   if (join.meeting === 'linked') return `会議も、作った${join.typeLabel}につながっています。`
@@ -104,6 +108,9 @@ export function changeShown(c: ApprovalFieldView): { before: string; after: stri
   const word = (shown: string, raw: unknown) => (shown === STATE_UNNAMED && typeof raw === 'string' ? stateWord(raw) ?? STATE_UNNAMED : shown)
   return { before: word(c.beforeShown, c.before), after: word(c.afterShown, c.after) }
 }
+
+/** The press did not end as meant, and the member looks into it: the state is said on top, not in the muted line. */
+export const endedAstray = (state: ApprovalState): boolean => state === 'failed' || state === 'stale'
 
 /**
  * What the card says on top, before the change itself: why it shows no content, the rules' own words for why the OK is
