@@ -41,14 +41,14 @@ import { keepHeadAndTail, MINUTES_QUOTE_MAX, MINUTES_QUOTE_MIN, MINUTES_READ_CHA
 import { INSTRUCTION_LIKE_WORDS } from '../../../shared/core/instruction-like'
 import { outsideBracketsNote, outsideTextFlags, wrapOutsideText } from '../../../shared/core/outside-text'
 import { markRecordOutside } from '../../shared/record-outside'
-import { computeAnswerForAi, computeInputNote, computeRefusalForAi, computeRequest, computeToolDescription, computeToolName } from '../../../shared/core/plugin-compute-tools'
+import { computeAnswerForAi, computeInputNote, computeIntoRefusalForAi, computeRefusalForAi, computeRequest, computeToolDescription, computeToolName } from '../../../shared/core/plugin-compute-tools'
 import { MINUTES_BUNDLE_CHOICE_CARD, INTERNAL_MEETING_TOLD_TO_AI, asksNoBundle, bundleChoiceFor, bundleChoiceToldToAi } from '../../shared/minutes-app'
 import { BUNDLE_PROPOSAL_DESCRIPTOR, BUNDLE_PROPOSAL_INSTRUCTIONS, BUNDLE_PROPOSAL_SCHEMA, offersBundleProposal, proposeBundleLink } from './bundle-proposal-tool'
 import { MAIL_DRAFT_CARD, aiMailSummary, readAlreadySent, readMailDraft } from '../../shared/outbound-mail'
 import { MEETING_OUTPUT_REUSED_NOTE } from '../../../shared/core/meeting-outputs'
 import { startLoopbackMcp } from '../agents/loopback-mcp'
-import { answersToCarry, calcWordsForAi, carriedMisuse, recordInputWithCarried, type CarriedValue, type KeepAnswers, type RecordedCarried } from '../../shared/browser-carried'
-import { CARRIED_RECORDED_CARD } from '../../shared/carried-recorded-card'
+import { answersToCarry, calcWordsForAi, CARRIED_REF_RE, carriedMisuse, carriedToRecord, recordInputWithCarried, type CarriedPlaces, type CarriedValue, type ComputedWrite, type KeepAnswers, type RecordedCarried } from '../../shared/browser-carried'
+import { CARRIED_RECORDED_CARD, type CarriedRecordedCard } from '../../shared/carried-recorded-card'
 import { shortText, type ToolDisplay } from '../../shared/tool-display'
 import { actionToolDisplay, pluginComputeDisplay, pluginOperationDisplay, recordToolDisplay } from '../../shared/acb-tool-displays'
 import { AI_ASKED_CARD, AI_ASKED_INSTRUCTIONS, aiAskedDoneWords, type AiAskedItem } from '../../shared/ai-asked'
@@ -125,14 +125,14 @@ export interface RecordToolSpec extends RecordToolDescriptor {
   card?: { pluginId: string; systemLabel: string; labels: Record<string, string>; valueLabels: Record<string, Record<string, string>>; kind?: 'update' | 'create' }
   /** The server call for a validated input. */
   request(input: Record<string, unknown>): { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; path: string; body?: unknown }
-  /** The input's keys that may name a value read off a site (`<<読んだ値N>>`): an action's `text` arguments, no other; each with its label. */
-  carriedFields?: Readonly<Record<string, string>>
+  /** Where its input may name a value read off a site (an action's `text` arguments, no other) or a computed answer (`<<計算の答えN>>`). */
+  carriedPlaces?(input: Record<string, unknown>): CarriedPlaces
   /** Its call's own limit, where the server asks a service outside first (default: the API's). */
   timeoutMs?: number
   /** The tool's text from the server's answer and the tool's input (default: the answer as JSON, cut at MAX_OUTPUT). */
   format?(answer: unknown, input: Record<string, unknown>, turn: { minutesChars: number }): string
   /** A business plugin's 業務の関数, by which its answer is read (`computeAnswerForAi`); asked one at a time in a turn. */
-  compute?: PluginAiCompute
+  compute?: PluginAiCompute & { plugin: string }
   /** Reading minutes: when no まとまり is linked and not exactly one candidate, the app's 「どのまとまりの会議ですか？」 card. */
   bundleChoice?: boolean
   /** An action the AI runs at the member's request (`ai_on_request`): what it did joins the turn's card with ［取り消す］. */
@@ -206,6 +206,15 @@ async function notOwnRecord(access: RecordTurnAccess, recordId: string, expected
     code: 'OTHERS_NOT_HERE',
     error: 'ほかの人が関わる記録なので（その人に知らせが届くため）、ここではできません。メンバーに、その記録の画面から行うか、ふつうの相談で頼むよう伝えてください。 / Someone else is involved and would be told: the member does it on the record\'s screen or in an ordinary consultation.',
   }
+}
+
+/** The kinds of field a computed answer goes into: never whom a record names or is handed to, nor another record. */
+const COMPUTED_KINDS: ReadonlySet<FieldKind> = new Set(['text', 'long_text', 'number', 'date', 'datetime', 'choice'])
+/** `schema`, or the number of a computed answer (`<<計算の答えN>>`) in its place. */
+const orComputed = (kind: FieldKind, schema: ZodTypeAny): ZodTypeAny => {
+  if (!COMPUTED_KINDS.has(kind)) return schema
+  const either = z.union([schema, z.string().regex(CARRIED_REF_RE)])
+  return schema.description ? either.describe(schema.description) : either
 }
 
 const id = z.string().regex(/^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/)
@@ -768,8 +777,9 @@ const argKey = (arg: string): string => (ACTION_TOOL_KEYS.has(arg) ? `${arg}_val
  * (the server refuses them anyway) — and a feature's own tools (decisions_record,
  * minutes_propose_bundle) are offered only while it is on, whatever types exist.
  */
-export function actionToolSpecs(types: TypeDefinition[], place: { department?: string | null; askedTurn?: boolean; tools?: RecordTurnTools; meetingFindings?: boolean } = {}, features: CompanyFeatures = DEFAULT_FEATURES, retired: TypeRetirements = {}): RecordToolSpec[] {
+export function actionToolSpecs(types: TypeDefinition[], place: { department?: string | null; askedTurn?: boolean; tools?: RecordTurnTools; meetingFindings?: boolean; /** The server puts a 業務の関数's answer into a record itself. */ computed?: boolean } = {}, features: CompanyFeatures = DEFAULT_FEATURES, retired: TypeRetirements = {}): RecordToolSpec[] {
   const specs: RecordToolSpec[] = []
+  const valueSchema = (kind: FieldKind, options?: string[]) => (place.computed ? orComputed(kind, kindSchema(kind, options)) : kindSchema(kind, options))
   const othersInRecords = place.tools?.othersInRecords !== false
   const actionsAtRequest = place.tools?.actionsAtRequest !== false
   // 「見るだけ」: a feature that is off, or a type a migration keeps so (records.md "Retired types").
@@ -822,6 +832,16 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
           : place.department ? { ...input, defaultFolder: place.department } : input,
       }),
       format: createdAnswer,
+      carriedPlaces: input => ({
+        site: {},
+        computed: {
+          in: 'fields',
+          field: f => {
+            const t = types.find(x => x.name === input.type)
+            return t && Object.prototype.hasOwnProperty.call(t.fields, f) && COMPUTED_KINDS.has(t.fields[f].kind) ? { field: f, label: fieldLabel(t, f), number: t.fields[f].kind === 'number' } : null
+          },
+        },
+      }),
     })
   }
   for (const t of live) {
@@ -853,11 +873,11 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
         // A core default (task version 12: 返事待ち's 見込み): the AI should say it; left out, the server fills it.
         const byDefault = argDefaultOf(t.name, name, arg)
         shape[argKey(arg)] = byDefault
-          ? kindSchema(kind, t.fields[arg]?.options).optional().describe(`${fieldLabel(t, arg)}：いつごろ来そうか。相手の言葉（「金曜までに」「来週」）や中身から考えて必ず入れる。省くと ${byDefault.businessDays} 営業日後になる。日付（YYYY-MM-DD）か日時（YYYY-MM-DDTHH:MM） / when it is expected: always give it (from what they said or the matter); left out = ${byDefault.businessDays} business days later`)
+          ? valueSchema(kind, t.fields[arg]?.options).optional().describe(`${fieldLabel(t, arg)}：いつごろ来そうか。相手の言葉（「金曜までに」「来週」）や中身から考えて必ず入れる。省くと ${byDefault.businessDays} 営業日後になる。日付（YYYY-MM-DD）か日時（YYYY-MM-DDTHH:MM） / when it is expected: always give it (from what they said or the matter); left out = ${byDefault.businessDays} business days later`)
           // The record's own title (task version 16 「件名を直す」): the one title rule, one line.
           : arg === RECORD_TITLE_ARG && setsRecordTitle(t, a)
             ? z.string().min(1).max(RECORD_TITLE_MAX).describe(`新しい件名（1行・${RECORD_TITLE_MAX}文字まで。改行は入れない） / the new title: one line, up to ${RECORD_TITLE_MAX} characters`)
-            : kindSchema(kind, t.fields[arg]?.options)
+            : valueSchema(kind, t.fields[arg]?.options)
         // `optional`: left out, the field stays as it is.
         if (mayLeaveOut(a, arg)) shape[argKey(arg)] = shape[argKey(arg)].optional().describe(`${fieldLabel(t, arg)}：直すときだけ入れる。省くと今のまま / left out = unchanged${shape[argKey(arg)].description ? `。${shape[argKey(arg)].description}` : ''}`)
       }
@@ -894,7 +914,13 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
         : ''
       specs.push({
         name: tool, readOnly: false, schema: z.object(shape).strict(),
-        carriedFields: Object.fromEntries(Object.entries(a.args).filter(([arg, kind]) => kind === 'text' && !(arg === RECORD_TITLE_ARG && setsRecordTitle(t, a))).map(([arg]) => [argKey(arg), fieldLabel(t, arg)])),
+        carriedPlaces: () => {
+          const args = Object.entries(a.args).filter(([arg]) => !(arg === RECORD_TITLE_ARG && setsRecordTitle(t, a)) && !isActorArg(t.name, name, arg))
+          return {
+            site: Object.fromEntries(args.filter(([, kind]) => kind === 'text').map(([arg]) => [argKey(arg), fieldLabel(t, arg)])),
+            computed: { field: key => { const at = args.find(([arg, kind]) => argKey(arg) === key && COMPUTED_KINDS.has(kind)); return at ? { field: at[0], label: fieldLabel(t, at[0]), number: at[1] === 'number' } : null } },
+          }
+        },
         ...(ALWAYS_LOADED_ACTION_TYPES.includes(t.name) ? {} : { onDemand: true }),
         // The card's words: a task's 中止 is 「アーカイブ」 in the app.
         ...(asked ? { askedCard: { label: t.name === 'task' && name === 'cancel' ? 'アーカイブする' : a.label } } : {}),
@@ -1013,7 +1039,7 @@ export function pluginComputeToolSpecs(tools: PluginAiTools): RecordToolSpec[] {
     // A kind of value this app does not know (a newer server): no tool rather than one that asks wrongly.
     if (name === null || !TOOL_NAME_RE.test(name) || c.inputs.some(i => !(i.kind in CALL_INPUT_SCHEMA))) return []
     return [{
-      name, readOnly: true, pureRead: true, compute: c,
+      name, readOnly: true, pureRead: true, compute: { ...c, plugin: p.id },
       schema: z.object(Object.fromEntries(c.inputs.map(i => [i.name, CALL_INPUT_SCHEMA[i.kind]().nullable().describe(computeInputNote(i))]))).strict(),
       display: pluginComputeDisplay(p.label, c.label),
       description: computeToolDescription(p.label, c),
@@ -1226,6 +1252,8 @@ export function onlyWhenAskedInstructions(kinds: unknown): string {
 export interface RecordTools {
   specs: RecordToolDescriptor[]
   execute(name: string, input: unknown): Promise<string>
+  /** What a person asked before this call is told of the values its input only names (`<<…N>>`): the field, the value and where it came from; '' for none. */
+  beforeWrite(name: string, input: unknown): string
   close(): Promise<void>
   instructions: string
   /**
@@ -1302,8 +1330,10 @@ export interface RecordToolsOptions {
   pagePdf?: PdfOfPage
   /** A value the app read off a site in this consultation, by its number (shared/browser-carried.ts); absent = none. */
   carriedValue?: (n: number) => CarriedValue | null
-  /** Keeps a 業務の関数's answer for this consultation's write on a site, each value with its number; absent = none is carried. */
+  /** Keeps a 業務の関数's answer for this consultation's writes, each value with its number; absent = none is carried. */
   keepAnswers?: KeepAnswers
+  /** This turn can write on a site, so an answer may go there too. */
+  answersToSites?: boolean
   /** Card ids (default: random). */
   newId?: () => string
   now?: () => Date
@@ -1358,7 +1388,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   // A feature's tools follow the feature, not whether its type exists (the types stay installed).
   const specs: RecordToolSpec[] = [
     ...LOOKUPS, ...(types.some(t => t.name === 'meeting') ? [minutesReadTool(features)] : []), ...(types.some(t => t.name === 'approval') ? APPROVAL_LOOKUPS : []),
-    ...(access.scope === 'act' ? actionToolSpecs(types, { department: options.department, askedTurn, tools: options.tools, meetingFindings }, features, retired) : []), ...pluginToolSpecs(plugins, access.scope === 'act'), ...pluginCallToolSpecs(plugins), ...pluginComputeToolSpecs(plugins), ...mail,
+    ...(access.scope === 'act' ? actionToolSpecs(types, { department: options.department, askedTurn, tools: options.tools, meetingFindings, computed: plugins.plugins.some(p => p.computes?.some(c => c.intoRecords === true)) }, features, retired) : []), ...pluginToolSpecs(plugins, access.scope === 'act'), ...pluginCallToolSpecs(plugins), ...pluginComputeToolSpecs(plugins), ...mail,
     ...(offersJobProposals ? jobProposalToolSpecs() : []),
     // 「部署に出す」 widens who sees it and is never taken back: the AI only proposes it, in a turn the member started.
     ...(askedTurn && options.onAppCard && options.companyId ? [SHARE_PROPOSAL_TOOL] : []),
@@ -1421,6 +1451,12 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     linkNewFile,
     readDroppedRecord,
     readScreenRecord,
+    beforeWrite(name, input) {
+      const spec = byName.get(name)
+      if (!spec?.carriedPlaces || typeof input !== 'object' || input === null) return ''
+      const taken = recordInputWithCarried(input as Record<string, unknown>, spec.carriedPlaces(input as Record<string, unknown>), options.carriedValue ?? (() => null))
+      return 'refused' in taken ? '' : carriedToRecord(taken.carried)
+    },
     async execute(name, input) {
       const extra = owner.get(name)
       if (extra) {
@@ -1433,18 +1469,22 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       if (!parsed.success) return JSON.stringify({ error: '入力が正しくありません。', issues: parsed.error.issues.slice(0, 5).map(i => `${i.path.join('.')}: ${i.message}`) })
       // A value the AI only names (`<<読んだ値N>>`): the app puts the value in, before every check and call below.
       let recorded: RecordedCarried[] = []
+      let computed: ComputedWrite | undefined
       if (!spec.readOnly) {
-        const taken = recordInputWithCarried(parsed.data, spec.carriedFields ?? {}, options.carriedValue ?? (() => null))
+        const taken = recordInputWithCarried(parsed.data, spec.carriedPlaces?.(parsed.data) ?? { site: {} }, options.carriedValue ?? (() => null))
         if ('refused' in taken) return JSON.stringify({ error: taken.refused })
         parsed.data = taken.input
         recorded = taken.carried
+        computed = taken.computed
       }
       if (spec.mailCard === 'changed' && parsed.data.attachments !== undefined) return mailWithFiles(spec, parsed.data)
       // A meeting output's basis quote, checked against the minutes this turn read (the source's slot:
       // the quote is the candidate's identity). The server cannot read the minutes at create time.
       const missed = quoteMissing(spec.name, parsed.data) ?? spec.check?.(parsed.data) ?? null
       if (missed) return JSON.stringify(missed)
-      const req = spec.request(parsed.data)
+      const asked = spec.request(parsed.data)
+      // The server computes it again and puts it in; the body itself holds no such value.
+      const req = computed ? { ...asked, body: { ...(asked.body as object), computed } } : asked
       if (spec.card) return runUpdate(spec.card, parsed.data, req)
       if (spec.approvalCard) return showApproval(req)
       // The turn's token was issued again (past its life): the member's-turn mark is gone, say so in fixed words.
@@ -1469,8 +1509,9 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         computing = asked.catch(() => undefined)
         try {
           const served = await asked
-          const kept = options.keepAnswers ? answersToCarry(served, c, parsed.data) : null
-          return JSON.stringify({ ...(computeAnswerForAi(served, c, parsed.data) as object), ...(kept ? calcWordsForAi(options.keepAnswers!(kept.answers), kept.unnamed) : {}) })
+          const to = { sites: options.answersToSites === true, records: c.intoRecords === true && specs.some(s => s.carriedPlaces) }
+          const kept = options.keepAnswers && (to.sites || to.records) ? answersToCarry(served, c, parsed.data, to.records ? { plugin: c.plugin, name: c.name } : null) : null
+          return JSON.stringify({ ...(computeAnswerForAi(served, c, parsed.data) as object), ...(kept ? calcWordsForAi(options.keepAnswers!(kept.answers), kept.unnamed, to) : {}) })
         } catch (error) {
           if (error instanceof RecordsApiError) return JSON.stringify(computeRefusalForAi(error.code, error.message, c.readsRecords))
           throw error
@@ -1502,8 +1543,13 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
           if (minutesKept.size > MINUTES_KEPT) minutesKept.delete(minutesKept.keys().next().value as string)
         }
         if (!spec.readOnly) changed()
-        // Said in the consultation by the app, once the server took it: which value, from where.
-        if (recorded.length > 0 && options.companyId) options.onAppCard?.(appCardPart(CARRIED_RECORDED_CARD, { id: newId(), companyId: options.companyId, items: recorded.map(({ label, value }) => ({ label, value: value.text, site: value.from.site, at: value.from.at })) }))
+        // Said in the consultation by the app, once the server took it: which value, from where. `entry: null`: the server
+        // wrote nothing (the same thing was made before, or nothing changed).
+        const entry = (answer as { entry?: { changes?: unknown } | null } | undefined)?.entry
+        const changes = Array.isArray(entry?.changes) ? entry.changes as Array<{ field?: unknown }> : []
+        // A computed one only where the entry has its field: a server gone back to an older version leaves `computed` unread.
+        const kept = entry === null ? [] : recorded.filter(r => r.field === undefined || changes.some(c => c.field === r.field))
+        if (kept.length > 0 && options.companyId) options.onAppCard?.(appCardPart(CARRIED_RECORDED_CARD, { id: newId(), companyId: options.companyId, ...recordedItems(kept) }))
         if (spec.askedCard) return askedDone(spec.askedCard.label, answer)
         if (spec.name === 'records_create') {
           const made = (answer as { record?: { id?: unknown; type?: unknown } } | undefined)?.record
@@ -1532,6 +1578,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         return out.length > MAX_OUTPUT ? `${out.slice(0, MAX_OUTPUT)}…（長いため切り詰めました / truncated）` : out
       } catch (error) {
         if (error instanceof RecordsApiError && spec.name === JOB_PROPOSAL_PLACES_TOOL) return JSON.stringify(jobProposalRefusalForAi(error.code, error.message))
+        if (error instanceof RecordsApiError && computed && error.code.startsWith('COMPUTE_')) return JSON.stringify(computeIntoRefusalForAi(error.code, error.message))
         if (error instanceof RecordsApiError) return JSON.stringify(refusalForAi(error))
         throw error
       }
@@ -1862,6 +1909,15 @@ function refusalForAi(error: RecordsApiError): { error: string; code: string; ve
   return { error: error.message, code: error.code, ...(error.code === 'VERSION_CONFLICT' && typeof version === 'number' ? { version } : {}),
     // Which findings, by place, and why: no words of the minutes are in it.
     ...(error.code === 'FINDINGS_PROBLEMS' ? { problems: error.details.problems } : {}) }
+}
+
+/** 「記録に入れた値」's lines (carried-recorded-card.ts): those read off a site, and those the server computed. */
+function recordedItems(recorded: readonly RecordedCarried[]): Pick<CarriedRecordedCard, 'items' | 'computed'> {
+  const computed = recorded.flatMap(({ label, value: { text, from } }) => ('calc' in from ? [{ label, value: text.length > 200 ? `${text.slice(0, 199)}…` : text, calc: from.calc }] : []))
+  return {
+    items: recorded.flatMap(({ label, value: { text, from } }) => ('calc' in from ? [] : [{ label, value: text, site: from.site, at: from.at }])),
+    ...(computed.length > 0 ? { computed } : {}),
+  }
 }
 
 /** Codex: the same tools behind a request-scoped loopback MCP endpoint. */

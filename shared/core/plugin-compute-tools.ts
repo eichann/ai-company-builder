@@ -94,6 +94,15 @@ const NEXT: ReadonlyMap<string, string> = new Map([
   ['COMPUTE_INPUT_EMPTY', '推測で埋めないでください。記録から値が分かれば、入れてもう一度呼んでください。分からなければ、何が足りないかを書き残し、この答えが要る所は進めないでください。'],
 ])
 
+/** The same when the answer was on its way into a record (`computed`): nothing was written, and the AI never writes the answer itself instead. */
+export function computeIntoRefusalForAi(code: string, message: string): { error: string; code: string; next: string } {
+  const again = code === 'COMPUTE_CHANGED' || code === 'COMPUTE_BUSY'
+  return {
+    error: code === 'COMPUTE_CHANGED' ? '計算の答えが、前に計算した時と変わっていました。' : code === 'COMPUTE_FAILED' ? 'この計算は途中で止まり、答えが出ませんでした。' : message, code,
+    next: `記録には何も残していません。${again ? '少し待ってからもう一度計算し、新しい番号で呼び直してください（やり直しは2回まで）。それでも断られたら、' : ''}答えを自分で書かずに、入れられなかったことをメンバーに伝えてください。`,
+  }
+}
+
 /** A refusal as the AI reads it, with what to do `next`: what broke inside a function may quote what it read. */
 export function computeRefusalForAi(code: string, message: string, readsRecords: unknown): { error: string; code: string; next: string; detail?: unknown } {
   const next = NEXT.get(code) ?? NO_ANSWER
