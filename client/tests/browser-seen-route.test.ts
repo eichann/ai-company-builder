@@ -45,6 +45,7 @@ test('every step in its order with all of its people, and nothing of the other c
       ['another\'s name in the remarks', table(HEAD, '1|課長承認|佐倉 花|済|原　望：木村　直 さんから担当を変えました 2026/12/24 10:15'), '1 課長承認: 佐倉 花'],
       ['how it is decided, in the step\'s cell with a button', table(HEAD, '1|<div>課長承認</div><div>ANY</div><button>変更</button>|佐倉 花<br>木村 直||', '2|<div>総務</div><div>LOOK</div>|森下 葵||'), '1 課長承認: 佐倉 花 + 木村 直 any approve / 2 総務: 森下 葵 look'],
       ['on the step\'s own line', table(HEAD, '1|課長承認 ANY|佐倉 花<br>木村 直||', '2|総務（LOOK）|森下 葵||'), '1 課長承認: 佐倉 花 + 木村 直 any approve / 2 総務: 森下 葵 look'],
+      ['a name that ends in such a word', table(HEAD, '1|経理 LOOK|森下 葵||'), `1 経理 ${TYPES[name].LOOK}: 森下 葵`],
       ['a number that skips', table(HEAD, '1|課長承認|佐倉 花||', '3|部長承認|木村 直||'), 'unread'],
       ['a number that is none', table(HEAD, '－|課長承認|佐倉 花||'), 'unread'],
       ['others that are not written', table(HEAD, '1|課長承認|佐倉 花 ほか2名||'), 'unread'],

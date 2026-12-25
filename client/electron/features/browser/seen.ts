@@ -248,8 +248,9 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       // The type's own lists, made alike, are one place: a thing that went on to the next list asks for no other press.
       const form = listed ? 'listed' : addressForm(path, key, true)
       let turnForm = form, { pictures } = found
-      // A list has no such table (its page is never the thing's own): its own page is opened for it.
+      // Its own page is opened for the table, and what else the list's page shows is not taken for it.
       if (whose && inStepsTable(whose) && listed && own && means === 'waiting') {
+        theirTurn.read = null
         const looked = await deps.look({
           companyId, host: where.host, path: own.path, target: key, item: null, pictures: person, ...(signal ? { signal } : {}),
           read: (_answer, words) => {

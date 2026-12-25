@@ -53,9 +53,9 @@ export function stepsIn(route: RouteOnSite, [head, ...rows]: readonly MarkedRow[
 
   const none = new Set((route.none ?? []).map(plain))
   const words = new Map(Object.entries(route.how?.words ?? {}).flatMap(([is, said]) => said.map(w => [plain(w), is as How] as const)))
-  /** 部長 全員, 部長(全員): the name, and how it is decided, written on one line. */
+  /** 部長 全員, 部長(全員): the name, and how it is decided, written on one line. 経理 確認 may be all name: only in brackets. */
   const apart = (piece: string) => {
-    const tail = [...words.keys()].flatMap(w => [` ${w}`, `(${w})`]).find(t => piece.endsWith(t) && piece.length > t.length)
+    const tail = [...words].flatMap(([w, is]) => (is === 'look' ? [`(${w})`] : [` ${w}`, `(${w})`])).find(t => piece.endsWith(t) && piece.length > t.length)
     return tail ? [piece.slice(0, -tail.length).trim(), tail.replace(/^[ (]|\)$/g, '')] : [piece]
   }
   const steps: StepInTable[] = []

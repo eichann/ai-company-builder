@@ -19,8 +19,8 @@ export const columnOf = (heads: readonly string[], is: (cell: string) => boolean
 
 export const plain = (s: string) => bare(said(s)).replace(/\s+/g, ' ')
 export const NAME = { chars: 60, people: 20 }
-/** 佐倉 ほか2名: there are more of them than are written. */
-const AND_OTHERS = /(?:ほか|他|外) ?(?:\d+ ?)?[名人]/u
+/** 佐倉 ほか2名, 佐倉（+2）, 佐倉（他2）: there are more of them than are written. */
+export const AND_OTHERS = /(?:ほか|他|外) ?(?:\d|[名人])|[+＋] ?\d/u
 /** Without the titles in brackets after a name: 佐倉 花（部長,購買担当）. */
 const untitled = (s: string) => s.replace(/[（(][^（()）]*[)）]/g, ' ')
 /** The names in the pieces, without their titles, or null when they are not all there (none, a dash, 「ほか2名」, +2). */

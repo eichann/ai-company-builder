@@ -23,7 +23,7 @@
  */
 import type { SeenOnSite, StepSays } from '../../shared/core/seen-on-site'
 import type { MarkedRow } from './browser-browse'
-import { columnOf, isBlank, isEmpty, NAME, namesIn, piecesOf, plain, textOf, under } from './browser-marked'
+import { AND_OTHERS, columnOf, isBlank, isEmpty, NAME, namesIn, piecesOf, plain, textOf, under } from './browser-marked'
 import { bare, cellsOf, pairsOf, readSeen, type Seen, type SeenUnsure } from './browser-seen-state'
 import { choiceSaid, headingSaid, said, type PointPage } from './browser-point'
 import { stepsIn, stepTables, type RouteOnSite, type RowOfStep } from './browser-seen-route'
@@ -145,6 +145,20 @@ function ownNumber(turn: Whose, page: PointPage, key: string): string | null {
   return numbers.length > 0 && numbers.every(p => bare(p.value) === key) ? numbers[0].heading : null
 }
 
+/**
+ * Whether every place that writes the number's heading, in a sentence too, says this thing's number right after it: a page that
+ * shows another one's steps as well (the application before it) names that one somewhere. `but`: the lines of the table's own headings.
+ */
+function allItsNumber(turn: Whose, page: PointPage, key: string, but: readonly number[]): boolean {
+  const text = page.lines.filter((_, i) => !but.includes(i)).map(l => plain(l.text)).join(' | ')
+  const inWord = /[\p{L}\p{N}]/u
+  return turn.keyHeading.map(plain).every(heading => text.split(heading).every((after, i, parts) => {
+    if (i === 0 || inWord.test(parts[i - 1].at(-1) ?? '')) return true
+    const said = after.replace(/^[\s|:()]*/, '')
+    return said.startsWith(key) && !/^[\p{L}\p{N}-]/u.test(said.slice(key.length))
+  }))
+}
+
 function ofSteps(turn: StepsTurnOnSite, page: PointPage, key: string): Turn {
   const unsure = (why: TurnUnsure): Turn => ({ kind: 'unsure', why })
   const own = ownNumber(turn, page, key)
@@ -157,12 +171,11 @@ function ofSteps(turn: StepsTurnOnSite, page: PointPage, key: string): Turn {
   const heads = rows[0].cells.map((_, i) => textOf(rows[0], i))
   const [step, who, state] = [turn.step, turn.who, turn.state].map(h => columnOf(heads, under(h)) ?? -1)
   if (step < 0 || who < 0 || state < 0) return unsure('torn')
-  // Rows that say nothing of a step: a remark over all the row (what goes on from above aside), and one that only goes on under
-  // other headings.
-  const remark = (row: MarkedRow) => {
-    const [, ...rest] = row.from.filter(f => f !== 'above')
-    return rest.every(f => f === 'left') && (row.from[who] === 'left' || row.from[state] === 'left')
-  }
+  if (!allItsNumber(turn, page, key, rows[0].at)) return unsure('not-its-own')
+  // Rows that say nothing of a step: a remark from side to side, and one that only goes on under other headings. 「ほか1名を表示」
+  // and one with something not given may be people.
+  const remark = (row: MarkedRow) => row.from.slice(1).every(f => f === 'left')
+  if (rows.some(row => remark(row) && (row.more[0] || AND_OTHERS.test(plain(textOf(row, 0)))))) return unsure('torn')
   const goesOn = (row: MarkedRow, i: number) => row.from[i] === 'above' || isEmpty(row, i)
   const number = heads.findIndex(under(turn.number))
   const ofStep = (row: MarkedRow) => !remark(row) && ![step, who, state, ...(number < 0 ? [] : [number])].every(i => goesOn(row, i))
@@ -177,12 +190,12 @@ function ofSteps(turn: StepsTurnOnSite, page: PointPage, key: string): Turn {
     const pieces = piecesOf(row.cells[state], row.more[state])
     if (pieces === 'torn') return null
     const [only, ...others] = pieces.length === 0 ? row.pictures[state] : [pieces.join(' ')]
-    return others.length > 0 ? null : choiceSaid(choices, only) as StepSays | null
+    return only === undefined || others.length > 0 ? null : choiceSaid(choices, only) as StepSays | null
   }
   const read = steps.map(s => ({ ...s, rows: s.rows.map(r => ({ ...r, says: says(r) })) }))
   if (read.some(s => s.rows.some(r => r.says === null))) return unsure('other-words')
 
-  const how: TurnRead = { where: 'steps', headings: { who: headingSaid(heads[who]), step: headingSaid(heads[step]), number: own }, layout: heads.map(headingSaid) }
+  const how: TurnRead = { where: 'steps', headings: { who: headingSaid(heads[who]), step: headingSaid(heads[step]), number: own }, layout: [...heads.map(headingSaid), ...(tables.length > 1 ? [`${turn.latest} of several`] : [])] }
   // Anyone of them was enough, and the others' states may stay as they were.
   const settled = (s: typeof read[number]) => s.how === 'any' && s.rows.some(r => r.says === 'done')
   const which = (said: StepSays) => read.filter(s => !settled(s) && s.rows.some(r => r.says === said))
@@ -190,7 +203,7 @@ function ofSteps(turn: StepsTurnOnSite, page: PointPage, key: string): Turn {
   // Nobody was there: such a step is over with its state left empty.
   const over = (s: typeof read[number]) => settled(s) || s.rows.every(r => r.says === 'done' || r.says === 'skipped' || (r.says === 'empty' && r.people?.length === 0))
   if (waiting.length === 0) {
-    return which('returned').length > 0 ? { kind: 'nobody', why: 'returned', read: how } : read.every(over) ? { kind: 'nobody', why: 'finished', read: how } : unsure('no-turn')
+    return which('returned').length > 0 ? { kind: 'nobody', why: 'returned', read: how } : read.every(s => over(s) && !s.rows.every(r => r.says === 'empty')) ? { kind: 'nobody', why: 'finished', read: how } : unsure('no-turn')
   }
   if (waiting.length > 1) return unsure('several')
   const [now] = waiting

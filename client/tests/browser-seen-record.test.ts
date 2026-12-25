@@ -768,6 +768,13 @@ test('the table not read: the state is kept, and what the list says of the step 
   const all = await look()
   assert.ok(all.kind === 'to-confirm')
   assert.deepEqual(all.turn, unread, 'a list with everything in it is no table of steps')
+  // Its details drawn beside the list, and its own page not to be read.
+  w.pages['/list'] = String(listed) + tableOf('!番号 | R-2041') + tableOf('!進み | !担当 | !印', '二番目 | 森口 | まだ')
+  w.record.fields.url = `https://${SITE}${own}`
+  w.pages[own] = UNREAD
+  const beside = await look(false)
+  assert.ok(beside.kind === 'kept')
+  assert.deepEqual(beside.turn, unread)
   w.pages['/list'] = listed
   // Signed out in between: what stops every page is told, as from any page.
   w.record.fields.url = `https://${SITE}${own}`

@@ -67,10 +67,12 @@ test('of two people in one step, only those who still wait, by the name that sta
   ['one of them has two', TWO('WAITS DONE', 'WAITS'), 'unsure: other-words'],
   ['something beside the state that is not given', TWO('DONE', 'WAITS<button>開く</button>'), 'unsure: other-words'],
   ['one of them has no name', TWO('WAITS', 'WAITS').replace('P3', ''), 'unsure: no-name'],
+  ['only when it was, and no state', TWO('2026/12/24 10:15', 'WAITS'), 'unsure: other-words'],
   ['when it was, below the state', TWO('DONE<div>2026/12/24 10:15</div>', 'WAITS'), `2 S2: P3 ${ALL_STEPS}`],
   ['both in one cell with one state: who is done is not told', table(HEAD, '1|S1|P1|DONE|', '2|S2|<div>P2</div><div>P3</div>|WAITS|', '3|S3|P4||'), 'unsure: several'],
   ['one state over the two of them', table(HEAD, '1~2|S1~2|P1|WAITS~2|', 'P2|'), 'unsure: several'],
   ['the same person twice, done and not', table(HEAD, '1~2|S1~2|P1|DONE|', 'P1|WAITS|'), 'unsure: several'],
+  ['more people, in brackets', TWO('DONE', 'WAITS').replace('P3', 'P3（+2）'), 'unsure: no-name'],
   ['more people than are written', TWO('DONE', 'WAITS').replace('P3', 'P3 ほか2名'), 'unsure: no-name'],
   ['anyone was enough, and one is done: the next step waits', table(HEAD, '1~2|S1 ANY~2|P1|DONE|', 'P2|WAITS|', '2|S2|P3|WAITS|'), '2 S2: P3 of 1 S1 2 S2'],
 ]))
@@ -79,7 +81,9 @@ test('names, times and changes in the remarks are never read, and a remark hides
   ['many lines of another', TWO('DONE', 'WAITS', '<div>P4 2026/12/24 10:15</div><div>WHO: P1 → P2</div>'), `2 S2: P3 ${ALL_STEPS}`],
   ['a remark goes on in rows of its own', table(HEAD, '1|S1|P1|DONE|P4', '||||P3 WAITS', '2|S2|P2|WAITS|'), '2 S2: P2 of 1 S1 2 S2'],
   ['from side to side between two steps', table(HEAD, '1|S1|P1|DONE|', 'P4 2026/12/24 WAITS>5', '2|S2|P2|WAITS|'), '2 S2: P2 of 1 S1 2 S2'],
-  ['from side to side within a step', table(HEAD, '1~3|S1~3|P1|DONE|', 'P4>3', 'P2|WAITS|'), '1 S1: P2 of 1 S1'],
+  ['a merged cell within a step may be another person', table('!NO|!STEP|!WHO|!STATE', '1~2|S1~2|P1|WAITS', 'P2 WAITS>2'), 'unsure: other-words'],
+  ['more people behind a row', table(HEAD, '1|S1|P1|WAITS|', 'ほか1名を表示>5'), 'unsure: torn'],
+  ['a row with something not given', table(HEAD, '1|S1|P1|WAITS|', '<button>表示</button>>5'), 'unsure: torn'],
   ['the remark has a button', TWO('DONE', 'WAITS', '<button>開く</button>'), `2 S2: P3 ${ALL_STEPS}`],
   ['a button to change who it is, beside the step', TWO('DONE', 'WAITS').replace('ALL', 'ALL <button>担当の変更</button>'), `2 S2: P3 ${ALL_STEPS}`],
   ['a way back to the list right below', `${TWO('DONE', 'WAITS')}<a href="/list">一覧へ戻る</a>`, `2 S2: P3 ${ALL_STEPS}`],
@@ -119,6 +123,7 @@ test('sent back and sent again: only the table of now', () => {
 
 test('states that do not add up are never a turn, and nobody\'s turn is said only when every step is over', () => each([
   ['all are done', table(HEAD, '1|S1|P1|DONE|', '2|S2|P2|DONE|'), 'nobody: finished'],
+  ['nobody is chosen for the last yet', table(HEAD, '1|S1|P1|DONE|', '2|S2|||'), 'unsure: no-turn'],
   ['done, and the next has not begun', table(HEAD, '1|S1|P1|DONE|', '2|S2|P2||'), 'unsure: no-turn'],
   ['two steps wait', table(HEAD, '1|S1|P1|WAITS|', '2|S2|P2|WAITS|'), 'unsure: several'],
   ['one before it is not done', table(HEAD, '1|S1|P1||', '2|S2|P2|WAITS|'), 'unsure: out-of-order'],
@@ -135,4 +140,23 @@ test('states that do not add up are never a turn, and nobody\'s turn is said onl
 
 test('only the thing\'s own page tells it', () => {
   for (const site of NAMES) assert.equal(brief(read(site, `<table><tr><th>NUMBER</th><td>X-1</td></tr></table>${TWO('DONE', 'WAITS')}`)), 'unsure: not-its-own')
+})
+
+test('another thing\'s table on the page, named by its number anywhere: unsure', () => {
+  const other = table(HEAD, '1|S1|P1|DONE|', '2|S2|P4|WAITS|')
+  each([
+    ['a heading above it', `${TWO('DONE', 'WAITS')}<h3>前回 NUMBER R-1050</h3>${other}`, 'unsure: not-its-own'],
+    ['in brackets', `${TWO('DONE', 'WAITS')}<h3>前回（NUMBER: R-1050）</h3>${other}`, 'unsure: not-its-own'],
+    ['a dl', `${TWO('DONE', 'WAITS')}<dl><dt>NUMBER</dt><dd>R-1050</dd></dl>${other}`, 'unsure: not-its-own'],
+    ['a list of others', `${TWO('DONE', 'WAITS')}${table('!NUMBER|!件名', 'R-1050|前回')}${other}`, 'unsure: not-its-own'],
+    ['a longer number that begins alike', `${TWO('DONE', 'WAITS')}<h3>NUMBER KEY-2</h3>${other}`, 'unsure: not-its-own'],
+    ['its own number again', `${other}<h3>今回（NUMBER: KEY）</h3>${TWO('DONE', 'WAITS')}`, `2 S2: P3 ${ALL_STEPS}`],
+    ['another kind of number', `<p>購買NUMBER PUR-1</p>${TWO('DONE', 'WAITS')}`, `2 S2: P3 ${ALL_STEPS}`],
+  ])
+})
+
+test('one of several tables is another place than the only one', () => {
+  const now = TWO('DONE', 'WAITS'), of = (html: string) => { const t = read('goods', OWN + html); assert.ok(t.kind === 'turn'); return t.read }
+  assert.deepEqual(of(now), of(TWO('WAITS', 'WAITS')))
+  assert.notDeepEqual(of(now), of(now + now))
 })
