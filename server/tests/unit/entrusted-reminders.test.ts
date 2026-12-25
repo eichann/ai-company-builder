@@ -27,13 +27,13 @@ const hayashi = { companyId: CO, userId: 'u-hayashi' }
 const SUBJECTS: Array<[string, ReminderPlan]> = [
   ['順番に承認を待つ申請', {
     title: '北浜精機さまの契約の申請', recordId: 'request-aaaaaa', subject: 'R-1042', subjectIn: null, watched: ['due'], onlyOne: false, waitHours: 2,
-    steps: [{ name: '課長の承認', people: [{ member: 'u-kashiwagi', seenAs: '柏木 みのり' }] }, { name: '部長の承認', people: [{ member: 'u-morishita', seenAs: '森下 太一' }] }],
+    steps: [{ number: 1, unnamed: null, name: '課長の承認', people: [{ member: 'u-kashiwagi', seenAs: '柏木 みのり' }] }, { number: 2, unnamed: null, name: '部長の承認', people: [{ member: 'u-morishita', seenAs: '森下 太一' }] }],
     times: [{ from: at(T0 + H), until: at(T0 + 3 * H) }, { from: at(T0 + 5 * H), until: at(T0 + 7 * H) }],
     texts: ['契約の申請の件です。ご確認をお願いできますか。', '契約の申請の件です。明日の夕方までにお願いします。'],
   }],
   ['返してもらう備品', {
     title: '貸し出したプロジェクター', recordId: 'lending-bbbbbb', subject: '貸出 77', subjectIn: null, watched: ['back_by', 'place'], onlyOne: true, waitHours: 24,
-    steps: [{ name: '借りた人', people: [{ member: 'u-kashiwagi', seenAs: '柏木 みのり' }] }],
+    steps: [{ number: null, unnamed: null, name: '借りた人', people: [{ member: 'u-kashiwagi', seenAs: '柏木 みのり' }] }],
     times: [{ from: at(T0 + H), until: at(T0 + 3 * H) }, { from: at(T0 + 26 * H), until: at(T0 + 28 * H) }],
     texts: ['プロジェクターの返却をお願いします。', '明日使うので、プロジェクターを今日中に戻してもらえますか。'],
   }],
@@ -128,7 +128,14 @@ const code = (o: ReminderAnswer<unknown>) => (o.ok ? 'ok' : o.refused)
 const entrust = async (plan = PLAN, who = sakura, pressId = 'press-0001') => svc.entrust(who, plan, { shownHash: value(await svc.show(who, plan)).hash, pressId })
 const made = async (plan = PLAN) => value(await entrust(plan)).id
 /** Seen at the site: these people's turn, by the names it writes. */
-const turn = (...now: Array<[string | null, string]>): Standing => ({ is: 'waiting', turn: { is: 'read', now: now.map(([step, name]) => ({ step, name })) } })
+/** `2次` is the second step of the page; `[place, its name there]` says both. No name: the page tells the step only. */
+type SeenAt = string | null | [number | null, string | null]
+const turn = (...now: Array<[SeenAt, string?]>): Standing => ({
+  is: 'waiting', turn: { is: 'read', now: now.map(([at, name]) => {
+    const [number, step] = Array.isArray(at) ? at : [/^\d/.test(at?.normalize('NFKC') ?? '') ? Number(at!.normalize('NFKC')[0]) : null, at]
+    return { number, step, people: name === undefined ? null : [name] }
+  }) },
+})
 const unread: Standing = { is: 'waiting', turn: { is: 'unread' } }
 const waitingOn = (member: string): Standing => turn([null, SEEN_AS[member]])
 const went = (...states: Array<'sent' | 'not_sent' | 'unknown'>) => ({ is: 'sends', sends: states.map((state, i) => ({ to: ['u-kashiwagi', 'u-morishita'][i], state })), held: [] })
@@ -177,7 +184,7 @@ describe('任せる', () => {
   })
 
   it('会社のほかのメンバーでなければ、相手にできない（社外のアドレス・知らない人・本人）', async () => {
-    for (const who of ['suzuki@a-corp.example', 'u-nobody', 'u-sakura']) expect(code(await svc.show(sakura, { ...PLAN, steps: [{ name: '承認', people: [{ member: who, seenAs: 'だれか' }] }] }))).toBe('not_colleague')
+    for (const who of ['suzuki@a-corp.example', 'u-nobody', 'u-sakura']) expect(code(await svc.show(sakura, { ...PLAN, steps: [{ number: 1, unnamed: null, name: '承認', people: [{ member: who, seenAs: 'だれか' }] }] }))).toBe('not_colleague')
   })
 
   it('読めない記録についてと、送る許可や返事を受け取る許可の無い人からは任されない。足りない物は、送る許可から順に1つずつ言う', async () => {
@@ -445,7 +452,7 @@ describe('1回の権利は1度だけ', () => {
     const sql = (q: string) => () => conn.prepare(q).run()
     const repo = data.forCompany(CO).entrustedReminders
     const add = (company: string, round: number, step: number, to: string, nth: number) =>
-      sql(`INSERT INTO entrusted_reminder_sends (company_id, reminder_id, round, to_user, step, nth, look_id, claimed_at) VALUES ('${company}', '${id}', ${round}, '${to}', ${step}, ${nth}, 'x', 'y')`)
+      sql(`INSERT INTO entrusted_reminder_sends (company_id, reminder_id, round, to_user, step, turn_no, nth, look_id, claimed_at) VALUES ('${company}', '${id}', ${round}, '${to}', ${step}, 1, ${nth}, 'x', 'y')`)
     // Around the code's own check: again in the round, the same text again in another round, a round, a text or a person never shown, another company's.
     for (const wrong of [add(CO, 1, 0, 'u-kashiwagi', 2), add(CO, 2, 0, 'u-kashiwagi', 1), add(CO, 3, 0, 'u-kashiwagi', 2), add(CO, 2, 0, 'u-kashiwagi', 3), add(CO, 2, 0, 'u-hayashi', 1), add('co-2', 2, 0, 'u-kashiwagi', 2)]) expect(wrong).toThrow()
     expect(sql("UPDATE entrusted_reminder_sends SET state = 'sending'")).toThrow()
@@ -456,7 +463,9 @@ describe('1回の権利は1度だけ', () => {
     expect(sql("UPDATE entrusted_reminder_people SET member = 'u-hayashi'")).toThrow()
     expect(sql("UPDATE entrusted_reminders SET content = '{}'")).toThrow()
     expect(sql('UPDATE entrusted_reminders SET content = NULL, content_cleared_at = \'x\'')).toThrow()
-    const claim = { round: 2, to: 'u-kashiwagi', step: 0, nth: 2, lookId: 'x', at: iso(now) }
+    const claim = { round: 2, to: 'u-kashiwagi', step: 0, turnNo: 1, nth: 2, lookId: 'x', at: iso(now) }
+    // An earlier turn of theirs: it went on and came back since.
+    expect(repo.claimSend(id, { ...claim, turnNo: 0 })).toBe(false)
     repo.quiet(id, 'u-kashiwagi', 'replied', iso(now))
     expect(repo.claimSend(id, claim)).toBe(false)
     expect(sql('UPDATE entrusted_reminder_people SET quiet_at = NULL, quiet_why = NULL')).toThrow()
@@ -705,15 +714,15 @@ describe('順番に何人も通る物', () => {
   const APPROVAL: ReminderPlan = {
     ...PLAN, waitHours: 20, texts: ['{相手}さん、{段}をお願いします。', '{相手}さん、{段}がまだのようです。お願いします。'],
     steps: [
-      { name: '1次', people: [{ member: 'u-kashiwagi', seenAs: '柏木 みのり' }] },
-      { name: '2次', people: [{ member: 'u-morishita', seenAs: '森下 太一' }] },
-      { name: '3次', people: [{ member: 'u-kashiwagi', seenAs: '柏木 みのり' }] },
+      { number: 1, unnamed: null, name: '1次', people: [{ member: 'u-kashiwagi', seenAs: '柏木 みのり' }] },
+      { number: 2, unnamed: null, name: '2次', people: [{ member: 'u-morishita', seenAs: '森下 太一' }] },
+      { number: 3, unnamed: null, name: '3次', people: [{ member: 'u-kashiwagi', seenAs: '柏木 みのり' }] },
     ],
     times: [day(0, 1), day(1, 1), day(2, 1), day(5, 1), day(7, 1), day(8, 1)],
   }
   const CHECK: ReminderPlan = {
     ...SUBJECTS[1][1], onlyOne: false, texts: ['{相手}さん、{段}をお願いします。'],
-    steps: [{ name: '返す前の点検', people: [{ member: 'u-kashiwagi', seenAs: '柏木' }, { member: 'u-morishita', seenAs: '森下' }] }],
+    steps: [{ number: null, unnamed: null, name: '返す前の点検', people: [{ member: 'u-kashiwagi', seenAs: '柏木' }, { member: 'u-morishita', seenAs: '森下' }] }],
   }
   const round = (i: number, plan = APPROVAL) => { now = ms(plan.times[i].from) }
   const bodies = () => posted.map(p => [p.to, p.body])
@@ -806,13 +815,13 @@ describe('順番に何人も通る物', () => {
     expect(told).toContainEqual({ of: 'round', round: 1, what: 'partly', why: expect.any(String), last: false })
   })
 
-  it('見せていない人が番に混ざっていたら、その人には送らず知らせる。見せた人には届く', async () => {
+  it('見せていない人が番に混ざっていたら、だれにも送らずに知らせる（一部だけ正しく読めたのかもしれない）', async () => {
     const id = await made(CHECK)
     round(0, CHECK)
-    expect(await look(id, turn([null, '柏木'], [null, '代理 花']), CHECK.subject!)).toEqual({ ...went('sent'), held: [{ to: null, why: 'not_shown' }] })
+    expect(await look(id, turn([null, '柏木'], [null, '代理 花']), CHECK.subject!)).toEqual({ is: 'held', why: 'not_shown' })
     now = ms(CHECK.times[0].until)
     svc.sweep(CO)
-    expect(told).toEqual([{ of: 'round', round: 1, what: 'partly', why: 'not_shown', last: false }])
+    expect(told).toEqual([{ of: 'round', round: 1, what: 'skipped', why: 'not_shown', last: false }])
   })
 
   it.each<[string, Array<[string | null, string]>, string]>([
@@ -822,10 +831,66 @@ describe('順番に何人も通る物', () => {
     ['見せていない段', [['4次', K]], 'not_shown'],
     ['2つの段にいる人で、どちらの段か分からない', [[null, K]], 'who_unknown'],
     ['だれもいない', [], 'who_unknown'],
-  ])('%s時は、だれにも送らない', async (_, seen, why) => {
+    ['段が増えて場所がずれた（同じ人だが、段の名前が違う）', [[[3, '2次'], K]], 'not_shown'],
+    ['段が減って場所がずれた（段の名前は同じだが、人が違う）', [[[1, '1次'], M]], 'not_shown'],
+    ['段の名前だけが出て、見せていない段', [[[null, '4次']]], 'not_shown'],
+    ['段も人も分からない', [[null]], 'who_unknown'],
+  ] satisfies Array<[string, Array<[SeenAt, string?]>, string]>)('%s時は、だれにも送らない', async (_, seen, why) => {
     const id = await made(APPROVAL)
     round(0)
     expect(await look(id, turn(...seen))).toEqual({ is: 'held', why })
+    expect(posted).toEqual([])
+  })
+
+  it('段の名前が全部同じでも、別の段の2人が同じ表示名でも、段の場所で見分けて届く。場所が分からなければ送らない', async () => {
+    const steps = [['u-kashiwagi', '佐藤'], ['u-morishita', '佐藤'], ['u-kashiwagi', '佐藤']].map(([member, seenAs], i) => ({ number: [1, 3, 4][i], unnamed: null, name: '承認', people: [{ member, seenAs }] }))
+    const id = await made({ ...APPROVAL, steps })
+    round(0)
+    expect(await look(id, turn([[2, '承認'], '佐藤']))).toEqual({ is: 'held', why: 'not_shown' })
+    for (const at of [[null, null], [null, '承認']] satisfies SeenAt[]) expect(await look(id, turn([at, '佐藤']))).toEqual({ is: 'held', why: 'who_unknown' })
+    expect(await look(id, turn([[null, '承認']]))).toEqual({ is: 'held', why: 'who_unknown' })
+    expect((await look(id, turn([[1, '承認'], '佐藤']))).is).toBe('sends')
+    round(1)
+    await look(id, turn([[3, '承認'], '佐藤']))
+    round(2)
+    expect((await look(id, turn([[3, null], '佐藤']))).is).toBe('sends')
+    round(3)
+    await look(id, turn([[4, '承認']]))
+    round(4)
+    expect((await look(id, turn([[4, '承認']]))).is).toBe('sends')
+    expect(posted.map(p => p.to)).toEqual(['u-kashiwagi', 'u-morishita', 'u-kashiwagi'])
+  })
+
+  it('段の名前だけが出る所：押した時に見せた、その段の人へ届く', async () => {
+    const id = await made(APPROVAL)
+    round(0)
+    await look(id, turn([[null, '2次']]))
+    round(1)
+    expect((await look(id, turn([[null, ' ２次']]))).is).toBe('sends')
+    expect(bodies()).toEqual([['u-morishita', 'morishitaさん、2次をお願いします。']])
+  })
+
+  it('段の名前だけが出て、その段に2人いる時：全員要る段ではだれにも送らず知らせ、1人でよい段では押した時に選んだ人だけへ', async () => {
+    const two = (unnamed: string | null) => ({ ...CHECK, steps: [{ ...CHECK.steps[0], unnamed }] })
+    const all = await made(two(null))
+    round(0, CHECK)
+    expect(await look(all, turn([[null, '返す前の点検']]), CHECK.subject!)).toEqual({ is: 'held', why: 'who_unknown' })
+    now = ms(CHECK.times[0].until)
+    svc.sweep(CO)
+    expect(told).toMatchObject([{ of: 'round', why: 'who_unknown' }])
+    svc.stop(sakura, all)
+    now = T0
+    const id = value(await entrust(two('u-morishita'), sakura, 'press-0002')).id
+    round(0, CHECK)
+    expect((await look(id, turn([[null, '返す前の点検']]), CHECK.subject!)).is).toBe('sends')
+    expect(posted.map(p => p.to)).toEqual(['u-morishita'])
+  })
+
+  it('人の欄があるのにだれもいない時は、「人が分からない」とは別の答えで、だれにも送らない', async () => {
+    const id = await made(APPROVAL)
+    round(0)
+    const now2 = [{ number: 1, step: '1次', people: [K] }, { number: 2, step: '2次', people: [] }]
+    for (const now of [now2.slice(1), now2]) expect(await look(id, { is: 'waiting', turn: { is: 'read', now } })).toEqual({ is: 'held', why: 'who_unknown' })
     expect(posted).toEqual([])
   })
 
@@ -866,6 +931,45 @@ describe('順番に何人も通る物', () => {
     expect(await look(id, unread, plan.subject!)).toEqual(went('sent'))
   })
 
+  it('送る直前に番が移って戻っていたら（差し戻し）、前の番の文は送らない', async () => {
+    const id = await made(APPROVAL)
+    round(0)
+    const repo = data.forCompany(CO).entrustedReminders
+    onTheWay = () => {
+      expect(() => conn.exec("UPDATE entrusted_reminder_sends SET state = 'sent', turn_no = 2")).toThrow()
+      for (const p of [{ step: 1, member: 'u-morishita' }, { step: 0, member: 'u-kashiwagi' }]) repo.seeTurns(id, [{ ...p, since: iso(now) }])
+    }
+    expect(await look(id, turn(['1次', K]))).toEqual(went('not_sent'))
+    expect(posted).toEqual([])
+  })
+
+  it('差し戻されて番が戻った人には、また1通目の文から送る', async () => {
+    const id = await made(APPROVAL)
+    for (const i of [0, 1]) { round(i); await look(id, turn(['1次', K])) }
+    round(2)
+    await look(id, turn(['2次', M]))
+    round(3)
+    expect(await look(id, turn(['1次', K]))).toEqual({ is: 'held', why: 'just_began' })
+    round(4)
+    expect((await look(id, turn(['1次', K]))).is).toBe('sends')
+    const first = 'kashiwagiさん、1次をお願いします。'
+    expect(posted.map(p => p.body)).toEqual([first, 'kashiwagiさん、1次がまだのようです。お願いします。', first])
+  })
+
+  it('照らせない名前が混ざった時や番が読めない時をはさんでも、番の人の待ち時間も、文の数も、最初からにならない', async () => {
+    const id = await made(APPROVAL)
+    round(0)
+    await look(id, turn(['1次', K]))
+    now += H / 2
+    await look(id, turn(['1次', '代理 花']))
+    await look(id, unread)
+    round(1)
+    expect((await look(id, turn(['1次', K]))).is).toBe('sends')
+    expect(posted[1].body).toBe('kashiwagiさん、1次がまだのようです。お願いします。')
+    round(2)
+    expect(await look(id, turn(['1次', K]))).toEqual({ is: 'held', why: 'enough' })
+  })
+
   it.each<[string, () => void]>([
     ['その人から連絡が来た', () => { svc.heard(CO, 'u-sakura', 'u-kashiwagi') }],
     ['その人が会社から外れた', () => { members = members.filter(m => m !== 'u-kashiwagi') }],
@@ -898,14 +1002,19 @@ describe('順番に何人も通る物', () => {
     expect(code(await svc.show(hayashi, { ...APPROVAL, recordId: 'request-cccccc', subjectIn: 'no_such' }))).toBe('no_such_field')
   })
 
-  const S = (n: number, member = (i: number) => `u-p${i}`) => Array.from({ length: n }, (_, i) => ({ name: `${i}次`, people: [{ member: member(i), seenAs: member(i) }] }))
+  const S = (n: number, member = (i: number) => `u-p${i}`) => Array.from({ length: n }, (_, i) => ({ number: i + 1, unnamed: null, name: `${i}次`, people: [{ member: member(i), seenAs: member(i) }] }))
   it.each<[string, Partial<ReminderPlan>]>([
-    ['相手が11人', { steps: [{ name: '全員', people: S(11).map(x => x.people[0]) }] }],
+    ['相手が11人', { steps: [{ number: 1, unnamed: null, name: '全員', people: S(11).map(x => x.people[0]) }] }],
     ['11段', { steps: S(11, () => 'u-kashiwagi') }],
-    ['だれもいない段', { steps: [...APPROVAL.steps, { name: '4次', people: [] }] }],
-    ['同じ名前の段', { steps: [APPROVAL.steps[0], { ...APPROVAL.steps[1], name: '１次' }] }],
-    ['同じ段に同じ人が2回', { steps: [{ name: '1次', people: [APPROVAL.steps[0].people[0], { member: 'u-kashiwagi', seenAs: '別名' }] }] }],
-    ['1つの名前が2人の相手に付く', { steps: [APPROVAL.steps[0], { name: '2次', people: [{ member: 'u-morishita', seenAs: K }] }] }],
+    ['だれもいない段', { steps: [...APPROVAL.steps, { number: 4, unnamed: null, name: '4次', people: [] }] }],
+    ['段の場所が逆', { steps: [APPROVAL.steps[1], APPROVAL.steps[0]] }],
+    ['段の場所が同じ', { steps: [APPROVAL.steps[0], { ...APPROVAL.steps[1], number: 1 }] }],
+    ['段の場所が一部だけ無い', { steps: [APPROVAL.steps[0], { ...APPROVAL.steps[1], number: null }] }],
+    ['段の場所が0', { steps: [{ ...APPROVAL.steps[0], number: 0 }] }],
+    ['段だけが分かった時の相手が、その段の人でない', { steps: [{ ...APPROVAL.steps[0], unnamed: 'u-morishita' }, APPROVAL.steps[1]] }],
+    ['同じ段に同じ人が2回', { steps: [{ number: 1, unnamed: null, name: '1次', people: [APPROVAL.steps[0].people[0], { member: 'u-kashiwagi', seenAs: '別名' }] }] }],
+    ['段の場所が分からない所で、1つの名前が2人の相手に付く', { steps: [{ ...APPROVAL.steps[0], number: null }, { ...APPROVAL.steps[1], number: null, people: [{ member: 'u-morishita', seenAs: K }] }] }],
+    ['同じ段で、1つの名前が2人の相手に付く', { steps: [{ ...APPROVAL.steps[0], people: [...APPROVAL.steps[0].people, { member: 'u-morishita', seenAs: '柏木　みのり' }] }] }],
     ['1人だけの物に2人', { onlyOne: true }],
     ['文が4通', { texts: ['1', '2', '3', '4'] }],
     ['文が無い', { texts: [] }],

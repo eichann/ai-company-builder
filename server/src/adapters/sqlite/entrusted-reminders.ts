@@ -53,11 +53,11 @@ export function sqliteEntrustedReminderRepository(conn: Database.Database, compa
           FROM entrusted_reminder_rounds WHERE company_id = ? AND reminder_id = ? ORDER BY round`).all(companyId, id) as ReminderRoundRow[]
     },
     people(id) {
-      return conn.prepare(`SELECT step, member, turn, since_at AS since, quiet_at AS quietAt, quiet_why AS quietWhy
+      return conn.prepare(`SELECT step, member, turn, since_at AS since, turn_no AS turnNo, quiet_at AS quietAt, quiet_why AS quietWhy
           FROM entrusted_reminder_people WHERE company_id = ? AND reminder_id = ? ORDER BY step, member`).all(companyId, id) as ReminderPersonRow[]
     },
     sends(id) {
-      return conn.prepare(`SELECT round, to_user AS "to", step, nth, state, reason, look_id AS lookId, claimed_at AS claimedAt, settled_at AS settledAt, sent_ref AS sentRef
+      return conn.prepare(`SELECT round, to_user AS "to", step, turn_no AS turnNo, nth, state, reason, look_id AS lookId, claimed_at AS claimedAt, settled_at AS settledAt, sent_ref AS sentRef
           FROM entrusted_reminder_sends WHERE company_id = ? AND reminder_id = ? ORDER BY round, step, to_user`).all(companyId, id) as ReminderSendRow[]
     },
     setSubject(id, subject) {
@@ -81,7 +81,8 @@ export function sqliteEntrustedReminderRepository(conn: Database.Database, compa
         const on = new Set(now.map(p => JSON.stringify([p.step, p.member])))
         const off = conn.prepare("UPDATE entrusted_reminder_people SET turn = 'off' WHERE company_id = ? AND reminder_id = ? AND step = ? AND member = ?")
         for (const p of this.people(id)) if (p.turn !== 'off' && !on.has(JSON.stringify([p.step, p.member]))) off.run(companyId, id, p.step, p.member)
-        const put = conn.prepare(`UPDATE entrusted_reminder_people SET since_at = CASE WHEN turn = 'off' THEN ? ELSE since_at END, turn = 'on'
+        const put = conn.prepare(`UPDATE entrusted_reminder_people SET since_at = CASE WHEN turn = 'off' THEN ? ELSE since_at END,
+              turn_no = CASE WHEN turn = 'off' THEN turn_no + 1 ELSE turn_no END, turn = 'on'
             WHERE company_id = ? AND reminder_id = ? AND step = ? AND member = ?`)
         for (const p of now) put.run(p.since, companyId, id, p.step, p.member)
       })()
@@ -94,14 +95,14 @@ export function sqliteEntrustedReminderRepository(conn: Database.Database, compa
         .run(at, why, companyId, id, member).changes > 0
     },
     claimSend(id, send) {
-      return conn.prepare(`INSERT INTO entrusted_reminder_sends (company_id, reminder_id, round, to_user, step, nth, look_id, claimed_at)
-          SELECT ?, ?, ?, ?, ?, ?, ?, ?
+      return conn.prepare(`INSERT INTO entrusted_reminder_sends (company_id, reminder_id, round, to_user, step, turn_no, nth, look_id, claimed_at)
+          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
           WHERE EXISTS (SELECT 1 FROM entrusted_reminders WHERE company_id = ? AND id = ? AND ended_at IS NULL)
             AND EXISTS (SELECT 1 FROM entrusted_reminder_rounds WHERE company_id = ? AND reminder_id = ? AND round = ? AND state = 'waiting')
-            AND EXISTS (SELECT 1 FROM entrusted_reminder_people WHERE company_id = ? AND reminder_id = ? AND step = ? AND member = ? AND turn = 'on' AND quiet_at IS NULL)
+            AND EXISTS (SELECT 1 FROM entrusted_reminder_people WHERE company_id = ? AND reminder_id = ? AND step = ? AND member = ? AND turn = 'on' AND turn_no = ? AND quiet_at IS NULL)
           ON CONFLICT DO NOTHING`)
-        .run(companyId, id, send.round, send.to, send.step, send.nth, send.lookId, send.at,
-          companyId, id, companyId, id, send.round, companyId, id, send.step, send.to).changes === 1
+        .run(companyId, id, send.round, send.to, send.step, send.turnNo, send.nth, send.lookId, send.at,
+          companyId, id, companyId, id, send.round, companyId, id, send.step, send.to, send.turnNo).changes === 1
     },
     settleSend(id, round, to, end) {
       return conn.prepare(`UPDATE entrusted_reminder_sends SET state = ?, reason = ?, sent_ref = ?, settled_at = ?

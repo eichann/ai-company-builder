@@ -44,6 +44,8 @@ export interface ReminderPersonRow {
   /** As last seen; `unread`: it was their turn, and the last look could not tell. */
   turn: 'on' | 'unread' | 'off'
   since: string | null
+  /** How many times it came to them: sent back, it is their turn anew. */
+  turnNo: number
   quietAt: string | null
   quietWhy: string | null
 }
@@ -52,7 +54,9 @@ export interface ReminderSendRow {
   round: number
   to: string
   step: number
-  /** Which of the texts it was to them in this step (1…). */
+  /** Which of their turns in this step it was in (`ReminderPersonRow.turnNo`). */
+  turnNo: number
+  /** Which of the texts it was to them in that turn (1…). */
   nth: number
   /** `sending` (the one right to send it, taken by being made) → its end, once. */
   state: 'sending' | 'sent' | 'not_sent' | 'unknown'
@@ -91,7 +95,7 @@ export interface EntrustedReminderRepository {
   people(id: string): ReminderPersonRow[]
   sends(id: string): ReminderSendRow[]
   /** The one right to send to this person in this round, while it is in force and the round is waiting; false: taken, or not. */
-  claimSend(id: string, send: { round: number; to: string; step: number; nth: number; lookId: string; at: string }): boolean
+  claimSend(id: string, send: { round: number; to: string; step: number; turnNo: number; nth: number; lookId: string; at: string }): boolean
   /** `sending` → its end; false when it no longer is (a late answer changes nothing). */
   settleSend(id: string, round: number, to: string, end: { state: 'sent' | 'not_sent' | 'unknown'; reason: string | null; sentRef: string | null; at: string }): boolean
   /** The round is over, once. `reason` null: nothing to say of it. */
