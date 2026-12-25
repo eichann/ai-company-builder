@@ -100,6 +100,29 @@ describe('what a site shows of a record (`seen_on_site`)', () => {
     ]) expect(turn(t), t).toContain(says)
   })
 
+  it('may say that whose turn it is stands in the table of the steps, with the state of each person', () => {
+    const read = (t: string) => def({ seen: more(`${MEANS}, turn: ${t}`) }).fields.state_there.seenOnSite?.turn
+    const least = 'step: [段階], who: [承認者], state: [結果], waiting: [承認待ち], done: [承認済み]'
+    expect(read(`{ ${least} }`)).toEqual({ step: ['段階'], who: ['承認者'], state: ['結果'], says: { waiting: ['承認待ち'], done: ['承認済み'] } })
+    expect(read(`{ ${least}, later: [未到達], skipped: [省略], returned: [差し戻し], empty: later, latest: bottom, number: [順番], same_name: one_step, all: [全員], any: [1人] }`)).toEqual({
+      step: ['段階'], who: ['承認者'], number: ['順番'], sameName: 'one_step', how: { words: { all: ['全員'], any: ['1人'] } }, state: ['結果'], empty: 'later', latest: 'bottom',
+      says: { waiting: ['承認待ち'], done: ['承認済み'], later: ['未到達'], skipped: ['省略'], returned: ['差し戻し'] },
+    })
+    // The thing's own state may stand under the same word elsewhere on the page.
+    expect(read(`{ ${least.replace('[結果]', '[状態]')} }`)).toMatchObject({ state: ['状態'] })
+    for (const [t, says] of [
+      [least.replace(', done: [承認済み]', ''), 'done'], [least.replace(', waiting: [承認待ち]', ''), 'waiting'], [least.replace('[承認者]', '[段階]'), '2度'], [least.replace('[結果]', '[承認者]'), '同じ見出し'],
+      [least.replace('[承認者]', '[申請番号]'), '同じ見出し'], [least.replace('[承認済み]', '[承認待ち]'), '同じ言葉'], [`${least}, later: 未到達`, '見出しと言葉'], [`${least}, empty: done`, 'empty'], [`${least}, latest: first`, 'latest'],
+      [`${least}, same_name: yes`, 'same_name'], [`${least}, after: [申請日]`, '知らない項目「after」'], [`${least}, only_one: true`, 'only_one'],
+    ]) expect(turn(`{ ${t} }`), t).toContain(says)
+  })
+
+  it('reads the steps by one rule before it is sent and while it waits', () => {
+    const steps = 'step: [段階], who: [承認者]', both = (a: string, b: string) => errors({ seen: more(`${MEANS}, turn: { ${steps}, state: [結果], waiting: [承認待ち], done: [承認済み]${a} }, route: { ${steps}${b} }`) })
+    for (const how of ['', ', same_name: one_step', ', all: [全員], any: [1人]']) expect(both(how, how), how).toBe('')
+    for (const [a, b] of [[', same_name: one_step', ''], ['', ', same_name: one_step'], [', all: [全員]', ''], [', all: [全員]', ', all: [みんな]']]) expect(both(a, b), a + b).toContain('同じように')
+  })
+
   it('needs the number\'s heading and a choice that waits to read whose turn it is', () => {
     const one = 'turn: { only_one: true }'
     for (const seen of [more(one), more(`means: { done: done }, ${one}`), more(`${MEANS}, ${one}`).replace(', key_heading: [申請番号]', '')]) expect(errors({ seen }), seen).toContain('key_heading と')

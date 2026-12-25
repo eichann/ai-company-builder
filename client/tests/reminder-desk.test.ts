@@ -87,7 +87,7 @@ const drawn = (...rows: Array<[string, ...string[]]>): BrowserPageWords => {
   const cells = [[['段'], ['人']], ...rows.map(([step, ...people]) => [step.split('／'), people])]
   return {
     lines: cells.map(([a, b]) => ({ row: true, places: [a.join(' '), b.join(' ')] })), truncated: false, frames: false,
-    marks: { tables: [{ at: cells.map((_, i) => i), rows: cells.map((c, i) => ({ at: [i], cells: c, heads: c.map(() => i === 0), from: c.map(() => 'own' as const), more: c.map(() => false) })) }], lists: [] },
+    marks: { tables: [{ at: cells.map((_, i) => i), rows: cells.map((c, i) => ({ at: [i], cells: c, heads: c.map(() => i === 0), from: c.map(() => 'own' as const), more: c.map(() => false), pictures: c.map(() => []) })) }], lists: [] },
   }
 }
 

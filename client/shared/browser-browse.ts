@@ -496,9 +496,9 @@ export type BrowserBrowseAnswer =
  * A row of a table as the browser lays it out: every column filled, a cell that reaches in from the left or from above written
  * again and marked so. A cell's words are its pieces, one per block or line in it; `head`: it is a heading (`th`). `at`: the
  * lines (`BrowserPageWords.lines`) the row's own words are on. `more`: something with words is in it that is not given (a button,
- * a typed field).
+ * a typed field). `pictures`: the pictures in it, each as the words the page keeps for it ('' for none).
  */
-export interface MarkedRow { at: number[]; cells: string[][]; from: Array<'own' | 'left' | 'above'>; head: boolean[]; more: boolean[] }
+export interface MarkedRow { at: number[]; cells: string[][]; from: Array<'own' | 'left' | 'above'>; head: boolean[]; more: boolean[]; pictures: string[][] }
 export interface MarkedItem { at: number[]; names: string[]; values: string[]; more: boolean }
 /** `tables`, `lists` (a `dl`: headings and all that is said of each, in pieces) in the page's order; null: cannot be laid out whole. `at`: all of their lines. */
 export interface PageMarks {

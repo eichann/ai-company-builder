@@ -10,7 +10,7 @@ import type { SeenOutcome } from '../shared/seen-on-site'
 const T0 = Date.parse('2026-12-28T00:00:00Z'), MIN = 60_000, HOUR = 60 * MIN
 const shown = { value: 'waiting', valueLabel: '待ち', number: 'R-7', site: 'site.example', at: '', how: { where: 'list' as const, headings: { state: '状態', number: '番号' }, address: '/list' } }
 const now1 = [{ number: null, step: '2次', people: null }]
-const WAITS: SeenOutcome = { kind: 'kept', ...shown, means: 'waiting', turn: { is: 'read', now: now1 } }
+const WAITS: SeenOutcome = { kind: 'kept', ...shown, means: 'waiting', turn: { is: 'read', now: now1, route: null } }
 const UNCONFIRMED: SeenOutcome = { kind: 'unsure', why: 'not-confirmed', line: null }
 const OPEN: SeenOutcome = { kind: 'not-looked', why: 'window-open' }
 
@@ -50,6 +50,8 @@ test('nothing certain is never told as waiting', () => {
   const of = (r: SeenOutcome) => standingOf(r).standing
   assert.deepEqual(of({ kind: 'kept', ...shown, means: 'done', turn: null }), { is: 'done' })
   assert.deepEqual(of({ kind: 'kept', ...shown, means: 'waiting', turn: null }), { is: 'waiting', turn: { is: 'unread' } })
+  const route = [{ number: 1, step: '1次' }, { number: 2, step: '2次' }]
+  assert.deepEqual(of({ ...WAITS, turn: { is: 'read', now: now1, route } } as SeenOutcome), { is: 'waiting', turn: { is: 'read', now: now1, route } }, 'the steps of its table go with it')
   assert.deepEqual(of({ kind: 'not-looked', why: 'not-found' }), { is: 'not_found' })
   for (const r of [
     { kind: 'kept', ...shown, means: null, turn: null }, { kind: 'to-confirm', id: 'x', line: '', pictures: [], ...shown, means: 'waiting', turn: null }, { kind: 'unsure', why: 'several', line: null },
@@ -72,6 +74,17 @@ test('what could not be read is tried again within the round, every ten minutes'
   for (const m of [0, 5, 10, 19, 20]) await at(HOUR + m * MIN)
   assert.equal(w.looks.length, 3)
   assert.ok(w.answers.every(a => a.standing.is === 'unsure'))
+})
+
+test('it waits, but whose turn it is could not be read: looked at again within the round, until it is read', async t => {
+  const { w, at, stop } = world()
+  t.after(stop)
+  w.seen = { ...WAITS, turn: { is: 'unread' } }
+  for (const m of [0, 5, 10]) await at(HOUR + m * MIN)
+  assert.equal(w.looks.length, 2)
+  w.seen = WAITS
+  for (const m of [20, 30, 40]) await at(HOUR + m * MIN)
+  assert.equal(w.looks.length, 3)
 })
 
 test('while the site\'s window is open nothing is answered; closed, it looks; open to the end, the member is told once', async t => {
