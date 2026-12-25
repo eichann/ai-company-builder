@@ -57,6 +57,8 @@ const SET_HASH = H('5')
 const many = CASE === 'many'
 /** The record's page part (RecordPrepared) with the AI's preparation: of this set (`own`, `slow`, `none`), of another (`other`), or not read (`unread` once). */
 const POINTS = params.get('points')
+/** `?page=draft|unknown|sent|others`: the message's own page part instead, the message in that state (`others`: someone else's). */
+const PAGE = params.get('page')
 let pointsRead = 0
 const FILE = ['file', 'nofile', 'otherfile'].includes(CASE)
 const PROPOSAL = 'e'.repeat(64)
@@ -129,6 +131,7 @@ installElectronAPI({
     return { success: true, prepared: set() }
   },
   readStepDeliverables: async () => {
+    if (PAGE) return null
     pointsRead++
     if (POINTS === 'unread' && pointsRead === 1) return 'unread'
     if (POINTS === 'slow') await given
@@ -138,7 +141,11 @@ installElectronAPI({
     } as unknown as StepDeliverablesView
   },
   getApproval: async () => { const el = document.getElementById('approval-reads')!; el.textContent = String(Number(el.textContent) + 1); return { success: true, approval, names: {} } },
-  getOutboundMail: async () => { mailReads++; document.getElementById('mail-reads')!.textContent = String(mailReads); return { success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : { ...draft, state: states.thanks === 'unknown' ? 'unknown' : states.thanks === 'sent' ? 'sent' : 'draft' } as OutboundMailView } },
+  sendOutboundMail: async (_c: string, id: string, hash: string, ...rest: unknown[]) => {
+    document.getElementById('pressed')!.textContent += `${JSON.stringify({ id, hash, recipientsShown: rest[5] })}\n`
+    return { success: true, outcome: 'sent', draft: { ...draft, state: 'sent' } as OutboundMailView }
+  },
+  getOutboundMail: async () => { if (PAGE) return { success: true, draft: { ...draft, ...(PAGE === 'others' ? { byMe: false } : { state: PAGE }) } as OutboundMailView }; mailReads++; document.getElementById('mail-reads')!.textContent = String(mailReads); return { success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : { ...draft, state: states.thanks === 'unknown' ? 'unknown' : states.thanks === 'sent' ? 'sent' : 'draft' } as OutboundMailView } },
   readOutboundMailAttachmentPages: async (_c: string, _id: string, sha256: string) => {
     if (sha256 !== PROPOSAL) throw new Error('another file')
     pagesRead++
@@ -190,7 +197,8 @@ installElectronAPI({
 
 createRoot(document.getElementById('root')!).render(
   <div className="mx-auto max-w-2xl bg-bg pb-5 text-text">
-    {POINTS === null ? <PreparedSetCard companyId="co-preview" recordId="task-preview01" />
+    {PAGE ? <RecordPrepared companyId="co-preview" rootPath="/preview" recordId={draft.id} renderPrepared={() => null} renderFile={() => null}>{({ set, made }) => <>{set}<p>ページの中身</p>{made}</>}</RecordPrepared>
+      : POINTS === null ? <PreparedSetCard companyId="co-preview" recordId="task-preview01" />
       : <RecordPrepared companyId="co-preview" rootPath="/preview" recordId="deal-preview01" renderPrepared={p => <p>{p.title}</p>} renderFile={() => null}>{({ set, made }) => <>{set}{made}</>}</RecordPrepared>}
     <pre id="pressed" aria-label="押した中身" className="hidden" />
     <pre id="approval-reads" aria-label="承認を読んだ回数" className="hidden">0</pre>
