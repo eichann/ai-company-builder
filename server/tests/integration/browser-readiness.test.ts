@@ -26,6 +26,7 @@ import { browserLinesRoute } from '../../src/routes/browser-lines'
 import { browserFramesRoute } from '../../src/routes/browser-frames'
 import { browserReadinessRoute } from '../../src/routes/browser-readiness'
 import { BROWSER_READINESS_WORDS } from '../../../shared/core/browser-readiness'
+import { browserRecordingProblem } from '../../../shared/core/browser-recording'
 
 const app = new Hono()
 app.route('/api/companies', companiesRoute)
@@ -131,6 +132,17 @@ describe('「ブラウザ操作」 準備の1枚 and the write gate agree', () =
     expect((await call('br-owner', 'POST', `${BASE}/browser-devices/${asked.json.data.id}/revoke`)).status).toBe(200)
     r = await both(`host=${HOST}`, ALICE_PC, adhoc())
     expect([r.ready.next?.condition, r.gate.code]).toEqual(['pc-stopped', 'BROWSER_DEVICE_REVOKED'])
+  })
+
+  it('says the newest recording format this server takes, ready or not: the very one its own check takes', async () => {
+    const of = (format: number) => browserRecordingProblem({ format, domain: HOST, hosts: [], steps: [{ id: 1, kind: 'page', address: '/orders' }] }, HOST)
+    const seen = new Set<unknown>()
+    for (const key of [ALICE_PC, undefined, newKey()]) {
+      const r = await call('br-alice', 'GET', `${BASE}/browser-readiness?host=${HOST}`, undefined, key)
+      seen.add(r.json.data.recordingFormat)
+    }
+    expect([...seen]).toEqual([3])
+    expect([of(3), of(4)]).toEqual([null, 'format'])
   })
 
   it('asks for a site or a Skill, spelled as registered', async () => {

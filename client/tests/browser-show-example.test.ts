@@ -352,7 +352,7 @@ test('the card offers to stop every send only when the server says it reads such
   void older.ask()
   await tick()
   assert.equal(readShowExampleCard(older.cards[0].data)?.hold, undefined)
-  const readiness: { ready: boolean; checkedAt: string; recordingFormat?: unknown } = { ready: true, checkedAt: 'x', recordingFormat: 3 }
+  const readiness: { ready: boolean; checkedAt: string; recordingFormat?: number } = { ready: true, checkedAt: 'x', recordingFormat: 3 }
   const w = world({ readiness })
   void w.ask()
   await tick()
@@ -361,7 +361,11 @@ test('the card offers to stop every send only when the server says it reads such
   readiness.recordingFormat = undefined
   assert.deepEqual(await w.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-1', hold: true }), { ok: false, message: W.holdNotNow })
   assert.deepEqual(w.opened, [])
-  readiness.recordingFormat = 3
+  readiness.recordingFormat = 2
+  assert.equal((await w.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-1', hold: true })).ok, false)
+  assert.deepEqual(w.opened, [])
+  // The newest one it takes: a later server takes this one too.
+  readiness.recordingFormat = 4
   const r = await w.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-1', hold: true })
   assert.ok(r.ok && r.view.state === 'recording' && r.view.held === true)
   assert.deepEqual(w.opened, ['held'])

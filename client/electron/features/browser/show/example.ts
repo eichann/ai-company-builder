@@ -56,8 +56,8 @@ export interface ShowExampleDeps {
 /** How the AI's waiting call ends: the recording's own end, or ［やめる］ before one began. */
 type ShowExampleEnd = BrowserRecordingSettled | { kind: 'declined' }
 
-/** The server reads a recording that says which sends were stopped: it says so with its 準備の1枚 (an older one says nothing). */
-const readsHeld = (r: BrowserReadinessView | null): boolean => (r as { recordingFormat?: unknown } | null)?.recordingFormat === BROWSER_RECORDING_HELD_FORMAT
+/** The server reads a recording that says which sends were stopped: it says the newest format it takes with its 準備の1枚 (an older server says nothing). */
+const readsHeld = (r: BrowserReadinessView | null): boolean => (r?.recordingFormat ?? 0) >= BROWSER_RECORDING_HELD_FORMAT
 
 export function createShowExample(deps: ShowExampleDeps) {
   const waitMs = deps.waitMs ?? 10 * 60_000
