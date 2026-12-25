@@ -53,6 +53,11 @@ export const browserSkillSchema = `
  * - `browser_skill_approval_steps`: the step files as the approval saw them (JSON, the step files' shapes), for the admin
  *   page to set beside today's text. Kept from now on; never changed.
  *
+ * - `browser_send_marks`: an owner / admin's 「表で見て、まとめて押してよい」 for one write a person sends (`confirm: person`)
+ *   of one approval (`frame_idx`: its place among the declaration's writes, from 1), with where such a send is taken back.
+ *   It says only that; sending without a press is another permission, never a column here. In force while `ended_at` is
+ *   null and that approval is; another approval starts with none. One in force per write; ending is written once.
+ *
  * No delete trigger on the new tables: the company's own delete cascades through them. Idempotent.
  */
 export function migrateBrowserSkillTextVersions(conn: Database.Database): void {
@@ -99,6 +104,25 @@ export function migrateBrowserSkillTextVersions(conn: Database.Database): void {
     CREATE TRIGGER IF NOT EXISTS browser_skill_approval_steps_fixed BEFORE UPDATE ON browser_skill_approval_steps
     BEGIN
       SELECT RAISE(ABORT, 'the steps an approval saw never change');
+    END;
+    CREATE TABLE IF NOT EXISTS browser_send_marks (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      approval_seq INTEGER NOT NULL,
+      frame_idx INTEGER NOT NULL CHECK (frame_idx >= 1),
+      undo_words TEXT NOT NULL CHECK (length(undo_words) BETWEEN 1 AND 200),
+      marked_by TEXT NOT NULL,
+      marked_at TEXT NOT NULL,
+      ended_by TEXT,
+      ended_at TEXT,
+      PRIMARY KEY (company_id, approval_seq, frame_idx, marked_at),
+      CHECK ((ended_at IS NULL) = (ended_by IS NULL))
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_browser_send_marks_one ON browser_send_marks(company_id, approval_seq, frame_idx) WHERE ended_at IS NULL;
+    CREATE TRIGGER IF NOT EXISTS browser_send_marks_fixed BEFORE UPDATE ON browser_send_marks
+      WHEN NEW.company_id IS NOT OLD.company_id OR NEW.approval_seq IS NOT OLD.approval_seq OR NEW.frame_idx IS NOT OLD.frame_idx
+        OR NEW.undo_words IS NOT OLD.undo_words OR NEW.marked_by IS NOT OLD.marked_by OR NEW.marked_at IS NOT OLD.marked_at OR OLD.ended_at IS NOT NULL
+    BEGIN
+      SELECT RAISE(ABORT, 'a mark is fixed once written, and ends once');
     END;
   `)
 }

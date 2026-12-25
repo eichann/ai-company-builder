@@ -1,5 +1,6 @@
 // Which values of a write the member wrote in the consultation themselves: compared by machine, never the AI's word for it.
-// A display aid only (which rows to look at first): every row is shown either way, and it changes nothing that is sent.
+// On a single write's card a display aid only (which rows to look at first). For a list whose write is the person's to send,
+// which rows one press may stand for (own-rows.ts): a yes said wrongly would let a row by without its own card.
 // When unsure the answer is no, so a row is marked rather than left unmarked.
 
 const KIND: ReadonlyArray<RegExp> = [/[0-9]/, /[A-Za-z]/, /[\p{sc=Han}々]/u, /[\p{sc=Katakana}ー]/u]

@@ -249,7 +249,7 @@ export const BROWSER_WRITE_CARD_WORDS = {
   address: 'くわしい送り先（アドレス）',
   planAddresses: 'くわしい書き込み先（アドレス）',
   aiWords: 'AI の説明',
-  /** The card a person sends from: which rows to look at first (compared by machine with what they wrote; writtenValues.ts). */
+  /** The card a person sends from: which rows to look at first (compared by machine with what they wrote; written-values.ts). */
   pressNotWritten: (n: number) => `色の付いた ${n} 件は、あなたがこの相談に書いていない値です。先に確かめてください。`,
   pressNotWrittenRow: '相談に書いていない値',
   /** The same where the consultation's text is not at hand (the inbox): only what main knows is said. */

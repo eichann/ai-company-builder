@@ -84,7 +84,7 @@ import type { TokenDigest } from '../ports/key-broker'
 import { BROWSER_REQUEST_MAX_PAGES } from '../../shared/core/browser-request'
 import { createBrowserRequests } from './browser-requests'
 import type { BrowserRequestPress, BrowserRequestPressRegistered, BrowserRequestView } from '../../shared/types/browser-requests'
-import type { BrowserFrameRepository, FramePressRow, FrameRunRow, FrameWriteRow } from '../ports/browser-frames'
+import type { BrowserFrameRepository, FramePressRow, FrameRow, FrameRunRow, FrameWriteRow } from '../ports/browser-frames'
 import { BROWSER_TRIAL_STOPS, browserTrialStopOutcome, type BrowserDraftTrialResult, type BrowserTrialResult, type BrowserTrialStop } from '../../shared/core/browser-trial'
 import type { Clock, IdGenerator, MonotonicClock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -116,7 +116,7 @@ export interface BrowserFrameDeps {
   /** The person's own level on the registered site (agent-browser.md "Who may use a site"). */
   siteGrants: Pick<BrowserSiteGrants, 'allows'>
   /** 「Skill の承認」 (services/browser-skills.ts): the frames of an approved declaration, read by the server. */
-  skills: Pick<BrowserSkillService, 'resolve' | 'readsSkill' | 'approvedFrames' | 'stillApproved' | 'approvalMode' | 'runCardShown' | 'stepsSeal'>
+  skills: Pick<BrowserSkillService, 'resolve' | 'readsSkill' | 'approvedFrames' | 'stillApproved' | 'approvalMode' | 'sendMarked' | 'runCardShown' | 'stepsSeal'>
   /**
    * Whether an operator run (services/browser-runs.ts, step ④) holds the domain now: step ⑤b joins the two locks, so a
    * frames run never starts while another run operates the domain. Absent: no operator runs (tests of ⑤a).
@@ -397,7 +397,18 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     gate: (member, host, deviceKey) => gate(member, host, deviceKey, null),
     pc: (member, deviceKey) => deps.devices.check(member, deviceKey, null),
     approvalMode: (member, skill, hash, approval) => deps.skills.approvalMode(member, skill, hash, approval),
+    ownPressOnly: (companyId, run, frame) => ownPressOnly(companyId, run, frame),
   })
+
+  /**
+   * May this write go only with its own press on its own card? The one place that says when a list's press may stand for a
+   * person's own (the run's view, the list's press and every permit ask here): a write the company marked for this very
+   * approval, with no file. To take the feature away, answer `frame.confirm === 'person'`.
+   */
+  function ownPressOnly(companyId: string, run: Pick<FrameRunRow, 'approvalSeq'>, frame: FrameRow): boolean {
+    return frame.confirm === 'person'
+      && !(run.approvalSeq !== null && promiseFrameOf(frame).files === undefined && deps.skills.sendMarked(companyId, run.approvalSeq, frame.idx))
+  }
 
   /** Permit + 5 s + 30 s on both clocks, from this write's permit (a restart counts from the start). */
   function pastWindow(w: FrameWriteRow, now: number): boolean {
@@ -522,6 +533,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           left: usable ? f.max - f.used : 0,
           ...(p.body ? { body: [...p.body] } : {}), ...(p.bind ? { bind: { ...p.bind } } : {}),
           ...(f.confirm === 'person' ? { confirm: 'person' as const, ...(p.show ? { show: { ...p.show } } : {}), ...(p.showAll ? { showAll: true as const } : {}), ...(p.button !== undefined ? { button: p.button } : {}), ...(p.money ? { money: [...p.money] } : {}), ...(p.files ? { files: { ...p.files } } : {}) } : {}),
+          ...(f.confirm === 'person' && !ownPressOnly(companyId, run, f) ? { listed: true as const } : {}),
           ...(p.receipt ? { receipt: { ...p.receipt } } : {}),
         }
       }),
@@ -998,11 +1010,15 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         // A write the person sends from ACB (`MayPermit`, PressLife.tla): only with their press of the run's latest
         // confirmation, within its time, for a write with the very fingerprint they saw. Nothing is taken when refused.
         if (frame.confirm === 'person') {
-          if (!press) return refuse('conflict', W.pressRequired, { code: 'BROWSER_PRESS_REQUIRED' })
+          // An application's page instead: the member pressed that application (`pagePermitRefusal` below asks for it).
+          if (!press && (!application || ownPressOnly(member.companyId, run, frame))) return refuse('conflict', W.pressRequired, { code: 'BROWSER_PRESS_REQUIRED' })
+        }
+        if (press) {
+          if (frame.confirm !== 'person') return bad()
           const pressed = pressCheck(member.companyId, run.id, press.seq, press.fingerprint, 'permit')
           if (!pressed.ok) return pressed
           if (pressed.value.frameIdx !== frameIdx) return refuse('conflict', W.pressMismatch, { code: 'BROWSER_PRESS_MISMATCH' })
-        } else if (press) return bad()
+        }
         // The write ledger (`LedgerGuard`, LedgerLife.tla): an earlier write to this very target of this member's account,
         // in any run however old, whose result nobody knows → no permit until the person answers or the site's answer
         // comes. Nothing is taken and the run goes on (another target is not held up).

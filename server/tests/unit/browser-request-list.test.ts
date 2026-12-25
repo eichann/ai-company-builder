@@ -41,6 +41,17 @@ const TRAINING: Subject = {
   writes: '  - { method: PUT, path: "/api/sessions/{n}/seat", max: 1, body: [attendee], bind: { attendee: 参加者 } }\n',
   row: n => ({ method: 'PUT', path: `/api/sessions/${100 + n}/seat`, bound: { attendee: `参加者 ${n}` }, segments: [null, null, D(String(100 + n)), null], values: [`参加者 ${n}`, String(100 + n)] }),
 }
+/** Two unlike subjects a person sends (`confirm: person`), one of them with an amount: only a mark lets a list's press stand for theirs. */
+const EXPENSES: Subject = {
+  name: 'expenses paid out by a form the person sends', host: 'keihi.example.test',
+  writes: '  - { method: POST, path: /claims, max: 1, body: [who, yen], bind: { who: 受け取る人, yen: 金額 }, confirm: person, money: [yen] }\n',
+  row: n => ({ method: 'POST', path: '/claims', bound: { who: `見本 ${n}`, yen: String(1000 * n) }, segments: [null], values: [`見本 ${n}`, String(1000 * n)] }),
+}
+const LOANS: Subject = {
+  name: 'a loan extended on a numbered address the person sends', host: 'kashidashi.example.test',
+  writes: '  - { method: PUT, path: "/loans/{n}/until", max: 1, body: [day], bind: { day: 返す日 }, confirm: person }\n',
+  row: n => ({ method: 'PUT', path: `/loans/${300 + n}/until`, bound: { day: `2027-02-${String(n).padStart(2, '0')}` }, segments: [null, D(String(300 + n)), null], values: [`2027-02-${String(n).padStart(2, '0')}`, String(300 + n)] }),
+}
 const PERSON = '  - { method: POST, path: /contracts, max: 1, body: [title], bind: { title: 件名 }, confirm: person }\n'
 
 const me: Member = { companyId: 'co-1', userId: 'u-1', role: 'owner' }
@@ -136,7 +147,13 @@ async function world(subject: Subject, over: { writes?: string; mode?: 'per_run'
     return said
   }
   const one = async (n: number, report?: Parameters<typeof send>[1]) => { value(press([n], false)); return send(n, report) }
-  return { conn, frames, draft, register, press, send, sendLetInTogether, one, approve, state: (n: number) => draft(n).state }
+  /** The admin's 「表で見て、まとめて押してよい」 for the declaration's write `write`; null takes it off. */
+  const mark = async (undoWords: unknown = '一覧の［取り下げる］', write: unknown = 1, by: Member = me) => {
+    const [item] = value(await skills.list(me)).items
+    return skills.markSend(by, { skill: path, declarationHash: item.declarationHash, write, undoWords })
+  }
+  const listed = async () => { const run = value(await frames.start(me, { skill: path, press: 1 }, PC)); frames.end(me, run.runId, {}); return run.frames.map(f => f.listed) }
+  return { mark, listed, conn, frames, draft, register, press, send, sendLetInTogether, one, approve, state: (n: number) => draft(n).state }
 }
 const REFUSED = { result: 'refused', checked: 'unchanged' }
 const rest = Array.from({ length: 50 }, (_, i) => i + 3)
@@ -270,5 +287,75 @@ describe('when a list stops', () => {
     expect(await w.send(3)).toBe('BROWSER_REQUEST_NOT_PRESSED')
     value(w.press([3, 4]))
     expect(await w.send(3)).toBe('sent')
+  })
+})
+
+describe.each([EXPENSES, LOANS])('a write the person sends, marked by the company: $name', (subject) => {
+  it('two rows one by one, then the rest with one press; without the mark nothing but its own press will do', async () => {
+    const w = await world(subject)
+    expect(await w.listed()).toEqual([undefined])
+    // Not marked: not even one row's own press on a list's card stands for the person's own.
+    expect(await w.one(1)).toBe('BROWSER_PRESS_REQUIRED')
+    value(await w.mark())
+    expect(await w.listed()).toEqual([true])
+    expect([await w.one(2), await w.one(3)]).toEqual(['sent', 'sent'])
+    value(w.press([4, 5, 6]))
+    for (const n of [4, 5, 6]) expect(await w.send(n)).toBe('sent')
+    // Once each: a row sent is not sent again.
+    expect(await w.send(4)).not.toBe('sent')
+  })
+  it('the mark taken off after the press: the next row does not go, and no list is pressed', async () => {
+    const w = await world(subject)
+    value(await w.mark())
+    await w.one(1)
+    await w.one(2)
+    value(w.press([3, 4]))
+    expect(await w.send(3)).toBe('sent')
+    value(await w.mark(null))
+    expect(await w.send(4)).toBe('BROWSER_PRESS_REQUIRED')
+    expect(code(w.register([5]))).toBe('BROWSER_REQUEST_LIST_ONE_BY_ONE')
+  })
+  it('another approval starts without the mark', async () => {
+    const w = await world(subject)
+    value(await w.mark())
+    await w.approve('pre_approved')
+    expect(await w.listed()).toEqual([undefined])
+    expect(await w.one(1)).toBe('BROWSER_PRESS_REQUIRED')
+  })
+  it('another row than the one pressed is refused, marked or not', async () => {
+    const w = await world(subject)
+    value(await w.mark())
+    await w.one(1)
+    await w.one(2)
+    value(w.press([3, 4]))
+    expect(await w.send(3, undefined, 4)).not.toBe('sent')
+  })
+})
+
+describe('who may mark which write', () => {
+  it('owners and admins only, a write a person sends without a file only, with where it is taken back; once', async () => {
+    const w = await world(EXPENSES)
+    expect(code(await w.mark('x', 1, other))).toBe('BROWSER_SKILL_FORBIDDEN')
+    for (const bad of ['', '  ', 'あ'.repeat(201), 'a\u202eb', 3, undefined]) expect(code(await w.mark(bad === undefined ? {} : bad))).toBe('BROWSER_SKILL_BAD_REQUEST')
+    for (const n of [0, 2, 99]) expect(code(await w.mark('一覧', n))).toBe('BROWSER_SKILL_NOT_MARKABLE')
+    const v = value(await w.mark(' 一覧の［取り下げる］ '))
+    expect(v.sends?.map(s => [s.write, s.mark?.undoWords, s.mark?.byName])).toEqual([[1, '一覧の［取り下げる］', me.userId]])
+    expect(code(await w.mark('べつ'))).toBe('BROWSER_SKILL_MARK_MOVED')
+    value(await w.mark(null))
+    expect(code(await w.mark(null))).toBe('BROWSER_SKILL_MARK_MOVED')
+    // Off and on again: another row, the ended one kept as it was.
+    now += 1000
+    value(await w.mark('また'))
+    expect(w.conn.prepare('SELECT count(*) n, count(ended_at) ended FROM browser_send_marks').get()).toEqual({ n: 2, ended: 1 })
+    expect(() => w.conn.prepare("UPDATE browser_send_marks SET ended_at = 'x', ended_by = 'x' WHERE ended_at IS NOT NULL").run()).toThrow(/ends once/)
+    expect(() => w.conn.prepare("UPDATE browser_send_marks SET undo_words = 'x'").run()).toThrow(/fixed once written/)
+  })
+  it('never one with a file, nor one no person sends', async () => {
+    const file = await world(EXPENSES, { writes: '  - { method: POST, path: /claims, max: 1, body: [who], bind: { who: 受け取る人 }, confirm: person, files: { doc: 領収書 } }\n' })
+    expect(code(await file.mark())).toBe('BROWSER_SKILL_NOT_MARKABLE')
+    expect(code(await (await world(EQUIPMENT)).mark())).toBe('BROWSER_SKILL_NOT_MARKABLE')
+    // A row put there by hand is not enough either: a file is never sent by a list's press.
+    file.conn.prepare("INSERT INTO browser_send_marks (company_id, approval_seq, frame_idx, undo_words, marked_by, marked_at) SELECT company_id, seq, 1, 'x', 'u', 't' FROM browser_skill_approvals").run()
+    expect(await file.listed()).toEqual([undefined])
   })
 })

@@ -1,6 +1,7 @@
 // The list's card in the window (list-work.ts holds the list): read and pressed only from a window that shows the
 // consultation it was asked in, as a write run's card. And the table the AI names: read here from the company folder, so
 // that no value goes through the AI.
+import { fileGivenBy, type MemberRequest } from '../../../shared/own-rows'
 import type { WorkAnswered } from '../../../shared/browser-frame-writes'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import { BROWSER_LIST_REF_RE, BROWSER_LIST_TOOL_WORDS as T, readBrowserListAction, type BrowserListResult } from '../../../shared/browser-list-card'
@@ -49,10 +50,10 @@ export function startListFromFile(deps: {
   lists: Pick<BrowserLists, 'start'>
   files: (companyId: string, companyRoot: string | null) => Pick<RunAttachments, 'prepare' | 'dispose'>
   readTable: ReadTable
-  /** Did the AI make this file in this consultation (a company path)? */
-  madeHere: (companyId: string, conversationId: string | null, companyPath: string) => boolean
+  /** The consultation whose AI made this file (a company path), as far as this app run knows. */
+  makerOf: (companyId: string, companyPath: string) => string | null
 }) {
-  return async ({ file, ...input }: Omit<BrowserListStart, 'table' | 'file'> & { file: string }): Promise<WorkAnswered> => {
+  return async ({ file, asked = null, ...input }: Omit<BrowserListStart, 'table' | 'file' | 'own'> & { file: string; asked?: MemberRequest | null }): Promise<WorkAnswered> => {
     const files = deps.files(input.companyId, input.companyRoot)
     try {
       const got = await files.prepare(file)
@@ -61,7 +62,11 @@ export function startListFromFile(deps: {
       if (!read.ok) return { words: WHY[read.why], notStarted: true }
       const { folder, name } = got.prepared.file
       const at = folder === '' ? name : `${folder}/${name}`
-      return deps.lists.start({ ...input, table: read.table, file: { path: at, byAi: deps.madeHere(input.companyId, input.conversationId, at) } })
+      const maker = deps.makerOf(input.companyId, at)
+      return deps.lists.start({
+        ...input, table: read.table, file: { path: at, byAi: maker !== null && maker === input.conversationId },
+        own: { texts: asked?.texts ?? [], file: fileGivenBy(asked, { path: at, modified: got.prepared.file.modified }, maker !== null, input.companyRoot) },
+      })
     } finally {
       await files.dispose()
     }

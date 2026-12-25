@@ -66,6 +66,11 @@ export interface BrowserFrameView {
   /** A `confirm: person` frame nobody declared the fields of: the card shows every field (absent from an older server). */
   showAll?: true
   button?: string
+  /**
+   * A `confirm: person` frame the company marked 「表で見て、まとめて押してよい」 for the approval this run started on: a list's
+   * press may stand for its own (the server asks again at the permit). Absent: each send its own press (an older server too).
+   */
+  listed?: true
   /** The `bind` / `show` fields the card shows as an amount in yen (absent: none). */
   money?: string[]
   /**

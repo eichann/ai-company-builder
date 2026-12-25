@@ -53,6 +53,28 @@ export interface BrowserSkillView {
   accountMarker: string | null
   /** The approval in force for this declaration (null: none). */
   approval: BrowserSkillApprovalInfo | null
+  /**
+   * The writes a person sends that may be marked 「表で見て、まとめて押してよい」 under the approval in force (those with a file
+   * never may). Empty without one; absent from an older server.
+   */
+  sends?: BrowserSkillSendView[]
+}
+
+export interface BrowserSkillSendView {
+  /** The write's place in the declaration, from 1. */
+  write: number
+  /** The write in plain words, as in `writes`. */
+  line: string
+  /** The mark in force, or null. */
+  mark: { undoWords: string; byName: string | null; at: string } | null
+}
+
+/** POST /browser-skill-approvals/marks (owner/admin): `undoWords` marks the write (1 to 200 characters), null takes the mark off. */
+export interface BrowserSkillMarkBody {
+  skill: string
+  declarationHash: string
+  write: number
+  undoWords: string | null
 }
 
 /** GET /browser-skill-approvals (owner/admin). */

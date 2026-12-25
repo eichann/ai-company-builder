@@ -4,7 +4,7 @@ import { useSettledPress } from '../../../shared/hooks/useSettledPress'
 import { BROWSER_WRITE_CARD_WORDS as W, type BrowserWriteView } from '../../../../shared/browser-line-writes'
 import { BROWSER_WORK_CARD_WORDS as WW } from '../../../../shared/browser-frame-writes'
 import type { ReminderChoice, ReminderPorts } from '../../../../shared/reminder-views'
-import { writtenByMember } from '../writtenValues'
+import { writtenByMember } from '../../../../shared/written-values'
 import { useReminderChoice } from '../hooks/useReminderChoice'
 import { ReminderAsk } from './ReminderAsk'
 

@@ -2,7 +2,7 @@
  * A list's card as main hands it to the window, what the member may do on it, and the fixed words the consultation AI hears
  * (owner decision 2026-12-24, 案2; electron/features/browser/list-work.ts drives it). Pure.
  */
-import type { ListEdits, ListRowStates, ListStop, ListTable } from './browser-list'
+import type { ListEdits, ListPerson, ListRowStates, ListStop, ListTable } from './browser-list'
 
 /** A list's card in a reply and in 受け箱 (main's own id). */
 export const BROWSER_LIST_REF_RE = /^bq_[0-9a-f]{32}$/
@@ -20,7 +20,11 @@ export interface BrowserListView {
   table: ListTable
   edits: ListEdits
   states: ListRowStates
-  phase: 'first' | 'rest' | 'running' | 'stopped' | 'finished'
+  phase: 'first' | 'rest' | 'running' | 'each' | 'stopped' | 'finished'
+  /** The write is the person's own to send: what one press may not stand for goes on its own card. */
+  person?: ListPerson
+  /** Another list took its rows over: nothing more can be done here. */
+  ended?: true
   stop?: ListStop
   busy: boolean
   /** Columns rewritten the way the site writes a number or a day: one cell before and after. */
@@ -31,8 +35,8 @@ export interface BrowserListView {
   file?: { path: string; byAi: boolean }
   /** Columns of the file that go nowhere. */
   leftOut: string[]
-  /** A first row being entered; `places`: its write as it is held, waiting for the member's press (null: not yet). */
-  first?: { row: number; nth: number; /** Why it was left for last. */ why?: string; places: Array<{ column: string | null; name: string; value: string }> | null }
+  /** A row on its own card being entered (`of`: how many go so after the press, `nth` among them); `places`: its write as it is held, waiting for the member's press (null: not yet). */
+  first?: { row: number; nth: number; of?: number; /** Why it was left for last. */ why?: string; places: Array<{ column: string | null; name: string; value: string }> | null }
   /** Why the last act did not go through. */
   message?: string
   /** Past its days: it goes from this PC once it was looked at. */
@@ -42,6 +46,10 @@ export type BrowserListResult = { ok: true; view: BrowserListView } | { ok: fals
 
 export type BrowserListAction =
   | { do: 'first'; row: number; pressed: boolean }
+  /** The row whose own card is up is left out, and the list goes on. */
+  | { do: 'skip'; row: number }
+  /** The rows an earlier list sent, once more. */
+  | { do: 'take-before' }
   | { do: 'edit'; edits: ListEdits }
   /** The rest, with exactly the edits the card showed. */
   | { do: 'press'; edits: ListEdits }
@@ -61,9 +69,11 @@ export function readBrowserListAction(v: unknown): BrowserListAction | null {
   const a = v
   switch (a.do) {
     case 'first': return isRow(a.row) && typeof a.pressed === 'boolean' ? { do: 'first', row: a.row, pressed: a.pressed } : null
+    case 'skip': return isRow(a.row) ? { do: 'skip', row: a.row } : null
     case 'edit':
     case 'press': return isEdits(a.edits) ? { do: a.do, edits: { cells: a.edits.cells, go: a.edits.go } } : null
     case 'answer': return isRow(a.row) && typeof a.was === 'boolean' ? { do: 'answer', row: a.row, was: a.was } : null
+    case 'take-before':
     case 'pause':
     case 'cancel':
     case 'open-site':

@@ -11,7 +11,7 @@
  * - A row in doubt stands everything still until the member answers.
  */
 import { BROWSER_REQUEST_LIST } from '../../shared/core/browser-request'
-import { LIST_WORDS, NO_LIST_EDITS, listEdited, listOdds, listTableView, type ListEdits, type ListRowNow, type ListRowStates, type ListStop, type ListTable } from './browser-list'
+import { LIST_WORDS, NO_LIST_EDITS, listEdited, listOdds, listTableView, type ListEdits, type ListPerson, type ListRowNow, type ListRowStates, type ListStop, type ListTable } from './browser-list'
 
 export interface ListRun {
   origin: string
@@ -20,10 +20,19 @@ export interface ListRun {
   states: ListRowStates
   /** How many times each row was put back: part of its name. */
   tries: Readonly<Record<number, number>>
-  /** `first`: rows on their own cards; `rest`: the table before the press; then sending, standing still, or through. */
-  phase: 'first' | 'rest' | 'running' | 'stopped' | 'finished'
+  /**
+   * `first`: rows on their own cards; `rest`: the table before the press; `running`: the press's rows; `each`: the rows one
+   * press may not stand for, on their own cards after it; then standing still, or through.
+   */
+  phase: 'first' | 'rest' | 'running' | 'each' | 'stopped' | 'finished'
   /** The rows of the list's press, in order. */
   pressed: readonly number[]
+  /** Chosen at the same press, each on its own card after it (absent: none, or a list kept before this). */
+  each?: readonly number[]
+  /** The write is the person's own to send (browser-list.ts `ListPerson`). */
+  person?: ListPerson
+  /** Another list took its rows over: nothing of this one is ever sent again. */
+  ended?: true
   /** Rows done one by one since the list (or the Skill's approval) began. */
   firstDone: number
   stop: ListStop | null
@@ -36,41 +45,57 @@ export const startList = (table: ListTable, newId: () => string): ListRun => ({
   origin: `list:${newId()}`, table, edits: NO_LIST_EDITS, states: {}, tries: {}, phase: 'first', pressed: [], firstDone: 0, stop: null, missed: 0,
 })
 
-/** Rows an earlier list already sent: left out until the member chooses them. */
-export const leftOutBefore = (run: ListRun, rows: readonly number[]): ListRun => ({
-  ...run, states: Object.fromEntries(rows.map(row => [row, { state: 'todo', why: LIST_WORDS.sentBefore }])),
+/** Rows an earlier list already sent: left out until the member chooses them. All of them: the list is through at once. */
+export const leftOutBefore = (run: ListRun, rows: readonly number[]): ListRun => onward({
+  ...run, states: Object.fromEntries(rows.map(row => [row, { state: 'todo', why: LIST_WORDS.sentBefore, before: true }])),
   edits: { ...run.edits, go: Object.fromEntries(rows.map(row => [row, false])) },
 })
+
+/** The member wants the rows an earlier list sent once more: they are rows like any other. */
+export function takeBefore(run: ListRun): ListRun {
+  if (run.ended || (run.phase !== 'rest' && run.phase !== 'finished')) return run
+  const rows = Object.keys(run.states).map(Number).filter(row => run.states[row].before)
+  const states = Object.fromEntries(Object.entries(run.states).filter(([k]) => !rows.includes(Number(k))))
+  const go = Object.fromEntries(Object.entries(run.edits.go).filter(([k]) => !rows.includes(Number(k))))
+  const next = { ...run, states, edits: { ...run.edits, go } }
+  return run.phase === 'finished' ? again(next) : next
+}
+
+/** Its rows go on in another list: this one can no longer send any of them. */
+export const moved = (run: ListRun): ListRun => ({ ...run, phase: 'finished', stop: null, pressed: [], each: [], ended: true })
 
 /** The row's name to the server: another one each time it is put back. */
 export const itemOf = (run: ListRun, row: number): string => `row-${row + 1}.${run.tries[row] ?? 0}`
 
 const stateOf = (run: ListRun, row: number) => run.states[row]?.state ?? 'todo'
 
+/** Not sent, and not left out by the member or for a list before it. */
+export const waits = (run: ListRun, row: number): boolean => stateOf(run, row) === 'todo' && run.edits.go[row] !== false
+
 /** The row to send now, or null: one at a time, never while one is on its way. */
 export function nextRow(run: ListRun): number | null {
   if (Object.values(run.states).some(s => s.state === 'sending' || s.state === 'unknown')) return null
   if (run.phase === 'running') return run.pressed.find(row => stateOf(run, row) === 'todo') ?? null
+  if (run.phase === 'each') return run.each?.find(row => waits(run, row)) ?? null
   if (run.phase !== 'first') return null
   const table = listEdited(run.table, run.edits)
-  const open = (row: number) => stateOf(run, row) === 'todo'
   const odds = listOdds(table)
-  const waiting = table.rows.map((_, row) => row).filter(open)
-  // One left out already (a row an earlier list sent) comes after every other, and its card says why.
-  const fresh = waiting.filter(row => run.edits.go[row] !== false)
-  const plain = fresh.filter(row => !odds.has(row))
+  const waiting = table.rows.map((_, row) => row).filter(row => waits(run, row))
+  const plain = waiting.filter(row => !odds.has(row))
   // The one least like a row already in: two rows alike leave open which column a value of the site comes from
   // (`listExpected`). No plain row left: an odd one, which its own card shows whole.
   const seen = table.rows.find((_, row) => stateOf(run, row) === 'done')
   const unlike = (row: number) => (seen ? table.rows[row].filter((c, i) => c !== seen[i]).length : 0)
-  return ([plain, fresh, waiting].find(rows => rows.length > 0) ?? []).reduce<number | null>((best, row) => (best === null || unlike(row) > unlike(best) ? row : best), null)
+  return (plain.length > 0 ? plain : waiting).reduce<number | null>((best, row) => (best === null || unlike(row) > unlike(best) ? row : best), null)
 }
 
 /** The press for every row that goes; only in front of the table. */
 export function pressRest(run: ListRun): ListRun {
   if (run.phase !== 'rest') return run
-  const pressed = listTableView(run.table, run.edits, run.states).rows.filter(r => r.goes).map(r => r.row)
-  return pressed.length === 0 ? run : { ...run, pressed, phase: 'running', stop: null, missed: 0 }
+  const going = listTableView(run.table, run.edits, run.states, run.person).rows.filter(r => r.goes)
+  const pressed = going.filter(r => r.alone === null).map(r => r.row)
+  const each = going.filter(r => r.alone !== null).map(r => r.row)
+  return going.length === 0 ? run : { ...run, pressed, each, phase: pressed.length > 0 ? 'running' : 'each', stop: null, missed: 0 }
 }
 
 const put = (run: ListRun, row: number, now: ListRowNow): ListRowStates => ({ ...run.states, [row]: now })
@@ -78,21 +103,33 @@ const put = (run: ListRun, row: number, now: ListRowNow): ListRowStates => ({ ..
 export const sending = (run: ListRun, row: number): ListRun => (nextRow(run) === row ? { ...run, states: put(run, row, { state: 'sending', ...(run.states[row]?.why ? { why: run.states[row].why } : {}) }) } : run)
 
 /** Where a list that stood still goes on: with its press if it still has one, else before the next one. */
-const phaseOf = (run: ListRun): ListRun['phase'] => (run.pressed.length > 0 ? 'running' : run.firstDone >= BROWSER_REQUEST_LIST.firstDone ? 'rest' : 'first')
+const phaseOf = (run: ListRun): ListRun['phase'] => (run.pressed.some(row => stateOf(run, row) === 'todo') ? 'running'
+  : run.pressed.length > 0 || (run.each?.length ?? 0) > 0 ? 'each' : run.firstDone >= BROWSER_REQUEST_LIST.firstDone ? 'rest' : 'first')
 
 /** Where the list goes on once a row has its answer. */
 function onward(run: ListRun): ListRun {
   if (run.phase === 'first' && run.firstDone >= BROWSER_REQUEST_LIST.firstDone) run = { ...run, phase: 'rest' }
-  const open = run.table.rows.some((_, row) => stateOf(run, row) === 'todo')
-  if (run.phase === 'running' ? !run.pressed.some(row => stateOf(run, row) === 'todo') : !open) return { ...run, phase: 'finished', stop: null }
-  return run
+  if (run.phase === 'running' && !run.pressed.some(row => stateOf(run, row) === 'todo')) run = { ...run, phase: 'each' }
+  const at = run.phase === 'stopped' ? phaseOf(run) : run.phase
+  const open = at === 'running' || (at === 'each' ? run.each ?? [] : [...run.table.rows.keys()]).some(row => waits(run, row))
+  return open ? run : { ...run, phase: 'finished', stop: null }
+}
+
+/** One of the first rows is in: counted, and its shape is one the rest may have. */
+const firstIn = (run: ListRun, row: number): Partial<ListRun> =>
+  ((run.phase === 'stopped' ? phaseOf(run) : run.phase) === 'first' ? { firstDone: run.firstDone + 1, ...(run.person ? { person: { ...run.person, firsts: [...run.person.firsts, row] } } : {}) } : {})
+
+/** The member leaves out the row whose own card is up; the list goes on without it. */
+export function skipped(run: ListRun, row: number): ListRun {
+  const back = putBack(run, row)
+  return onward({ ...back, edits: { ...back.edits, go: { ...back.edits.go, [row]: false } } })
 }
 
 /** What became of the row on its way. */
 export function rowEnded(run: ListRun, row: number, now: ListRowNow & { state: 'done' | 'refused' | 'not-sent' | 'unknown' }): ListRun {
   if (stateOf(run, row) !== 'sending') return run
   const next: ListRun = {
-    ...run, states: put(run, row, now), firstDone: run.firstDone + (run.pressed.length === 0 && now.state === 'done' ? 1 : 0),
+    ...run, states: put(run, row, now), ...(now.state === 'done' ? firstIn(run, row) : {}),
     missed: now.state === 'done' ? 0 : run.missed + 1,
   }
   if (now.state === 'unknown') return stopped(next, { kind: 'unknown', row })
@@ -117,7 +154,7 @@ export const stopped = (run: ListRun, stop: ListStop): ListRun => ({ ...run, pha
 export function answered(run: ListRun, row: number, was: boolean): ListRun {
   if (stateOf(run, row) !== 'unknown') return run
   const states = put(run, row, was ? { state: 'done', byPerson: true } : { state: 'not-sent' })
-  const next = { ...run, states, stop: null, firstDone: run.firstDone + (run.pressed.length === 0 && was ? 1 : 0), missed: 0 }
+  const next = { ...run, states, stop: null, ...(was ? firstIn(run, row) : {}), missed: 0 }
   return onward({ ...next, phase: phaseOf(next) })
 }
 
@@ -127,25 +164,31 @@ export const goOn = (run: ListRun): ListRun =>
 
 /** Back to the table before a new press: rows not in get a new name; one the site refused waits for another value or the member's word. */
 export function again(run: ListRun): ListRun {
-  if ((run.phase !== 'stopped' && run.phase !== 'finished') || Object.values(run.states).some(s => s.state === 'sending' || s.state === 'unknown')) return run
+  if (run.ended || (run.phase !== 'stopped' && run.phase !== 'finished') || Object.values(run.states).some(s => s.state === 'sending' || s.state === 'unknown')) return run
   const states: Record<number, ListRowNow> = { ...run.states }
   const tries: Record<number, number> = { ...run.tries }
   const go: Record<number, boolean> = { ...run.edits.go }
+  // Another approval of the Skill: its first rows are looked at anew.
+  const anew = run.stop?.kind === 'could-not' && run.stop.firsts === true
+  const firstDone = anew ? 0 : run.firstDone
+  const phase = phaseOf({ ...run, pressed: [], each: [], firstDone })
   for (const [key, now] of Object.entries(run.states)) {
     const row = Number(key)
     if (now.state !== 'refused' && now.state !== 'not-sent') continue
     tries[row] = (tries[row] ?? 0) + 1
-    if (now.state === 'refused') { states[row] = { state: 'todo', why: LIST_WORDS.refusedBefore }; go[row] = false } else { delete states[row] }
+    if (now.state === 'refused') { states[row] = { state: 'todo', why: LIST_WORDS.refusedBefore }; if (phase === 'rest') go[row] = false } else { delete states[row] }
   }
-  // Another approval of the Skill: its first rows are looked at anew.
-  const firstDone = run.stop?.kind === 'could-not' && run.stop.firsts ? 0 : run.firstDone
-  return onward({ ...run, states, tries, edits: { ...run.edits, go }, pressed: [], stop: null, missed: 0, firstDone, phase: phaseOf({ ...run, pressed: [], firstDone }) })
+  const next: ListRun = { ...run, states, tries, edits: { ...run.edits, go }, pressed: [], each: [], stop: null, missed: 0, firstDone, phase, ...(run.person && anew ? { person: { ...run.person, firsts: [] } } : {}) }
+  // In front of the table the member may still choose a row left out.
+  return phase === 'rest' && run.table.rows.some((_, row) => stateOf(next, row) === 'todo') ? next : onward(next)
 }
 
 /** The app was closed and opened again: what was on its way is in doubt, and the rest waits for a new press. */
 export function reopened(run: ListRun): ListRun {
   if (run.phase === 'finished' || run.phase === 'rest') return run
-  run = { ...run, pressed: [] }
+  run = { ...run, pressed: [], each: [] }
   const row = run.table.rows.findIndex((_, i) => ['sending', 'unknown'].includes(stateOf(run, i)))
+  // Why it stood still already is still so.
+  if (row < 0 && run.stop && run.stop.kind !== 'login') return run
   return row >= 0 ? stopped({ ...run, states: put(run, row, { state: 'unknown' }) }, { kind: 'unknown', row }) : stopped(run, { kind: 'could-not', why: LIST_WORDS.reopened })
 }

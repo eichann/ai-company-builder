@@ -222,7 +222,8 @@ export interface ChatServerConfig extends AgentHost {
    * 「ブラウザ操作」's read-only inspection (browser-request/inspect-tool.ts; agent-browser.md "The inspection in the chat"):
    * offered as the request tool above. `onCard` puts the inspection's card into the reply (a reference; main holds the card).
    */
-  createBrowserInspect?: (input: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null; onAppCard?: AppCardSink; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult>; pc: BrowserPcTurn }) => BrowserInspectTools | undefined
+  /** `files`: what the member put into this message; `began`: when this app run first saw the consultation, at its first message (null: it began before). */
+  createBrowserInspect?: (input: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null; onAppCard?: AppCardSink; files?: readonly string[]; began?: number | null; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult>; pc: BrowserPcTurn }) => BrowserInspectTools | undefined
   /** The one browser tool of an agent without the operator, where the company set sites (browser-request/pc-first.ts). */
   createBrowserStandIn?: (input: { companyId: string; conversationId: string | null; agent: AuthMode; pc: BrowserPcTurn }) => BrowserStandInTool | undefined
   prepareRecovery?: (company: string, id: string, messages: UIMessage[]) => { context: string; usedMemo: boolean }
@@ -481,6 +482,8 @@ export async function startChatServer(config: ChatServerConfig) {
 
   // Current native session for each ACB conversation (provider-tagged).
   const agentSessionMap = new Map<string, AgentSession>()
+  /** When each consultation began, for those whose first message this app run saw. */
+  const beganAt = new Map<string, number>()
   // Running turns: steering (extra instructions), next-prompt suggestions, abort handles.
   const chatTurns = createChatTurns(undefined, { cancelInteractions: config.cancelInteractions, responseEnded: config.turnEnded })
   // 「もう一方の AI に聞く」: calls per conversation, for the app's lifetime.
@@ -551,6 +554,8 @@ export async function startChatServer(config: ChatServerConfig) {
     const redeemed = ownWordsMarks !== undefined && config.redeemOwnWords
       ? config.redeemOwnWords(ownWordsMarks, { companyId: companyId ?? '', conversationId: appSessionId ?? '', text: ownText }) : null
     const ownWords = requestedStep === undefined && !requestedPluginStep && ownText.trim() !== '' ? redeemed : null
+    if (appSessionId && Array.isArray(messages) && !messages.some(m => m.role === 'assistant') && !beganAt.has(appSessionId)) beganAt.set(appSessionId, Date.now())
+    const began = (appSessionId && beganAt.get(appSessionId)) || null
     // A line the app inserted (shared/own-words.ts `appLineOf`) never starts the AI's turn.
     const lastMessage = Array.isArray(messages) ? messages.at(-1) : undefined
     if (lastMessage && appLineOf(lastMessage)) return c.json({ error: 'アプリが入れた行では AI は動きません。', code: 'APP_LINE_NO_TURN' }, 400)
@@ -744,7 +749,7 @@ export async function startChatServer(config: ChatServerConfig) {
         // The app's other cards a browser tool draws (「手順ができました」: features/browser/show/company-skill.ts).
         onAppCard: part => injector.push(part),
         // A write's value naming a private folder: this turn's own words, or the person's press on the choice card.
-        ownWords,
+        ownWords, files: ownWords ? referenceFiles ?? [] : [], began,
         ...(browserValueAsk ? { askPerson: (questions: ChoiceQuestion[], signal: AbortSignal) => browserValueAsk(questions, undefined, signal) } : {}),
       })
       : undefined

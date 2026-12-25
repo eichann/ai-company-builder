@@ -1,8 +1,8 @@
-// Which rows of a write the member did not write in the consultation (writtenValues.ts): compared by machine, and when
+// Which rows of a write the member did not write in the consultation (written-values.ts): compared by machine, and when
 // unsure the row is marked. Fictional values.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { writtenByMember } from './writtenValues'
+import { writtenByMember } from '../shared/written-values'
 
 const asked = ['株式会社みほん食品に、社内報の印刷　５００部を 88,000円で頼みたい。2027年1月9日までに。承認は営業部長へ。3000番の見積です。']
 

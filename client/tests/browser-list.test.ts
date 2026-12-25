@@ -72,3 +72,32 @@ describe('words', () => {
     assert.match(w.note, /残りも止めています/)
   })
 })
+
+describe('a list of the person\'s own to send', () => {
+  const table = { columns: ['宛先', '金額', '控え'], rows: [['見本A', '1,000円', ''], ['見本B', '1,200円', ''], ['見本C', '980円', ''], ['見本D', '120,000円', ''], ['見本E', '1,100円', '至急'], ['見本F', '1,300円', '']] }
+  const person = { foreign: [5], firsts: [0, 1], money: [1] }
+  it('an amount two digits apart, another shape than the first two, or values the member did not give together: each on its own card, with why', () => {
+    const v = listTableView(table, NO_LIST_EDITS, { 0: { state: 'done' }, 1: { state: 'done' } }, person)
+    assert.deepEqual(v.rows.map(r => r.alone?.length ?? 0), [0, 0, 0, 1, 1, 1])
+    assert.match(v.rows[3].alone![0], /金額の桁が、ほかの行と大きく違います（120,000円）/)
+    assert.deepEqual([v.rows[4].alone, v.rows[5].alone], [[LIST_WORDS.otherShape], [LIST_WORDS.foreign]])
+    assert.deepEqual([v.going, v.each, v.sums], [1, 3, [{ label: '金額', text: '980円' }]])
+    // Put right in place, it is a row like the others.
+    const fixed = listTableView(table, { cells: { 3: { 1: '1,250円' } }, go: {} }, {}, person)
+    assert.equal(fixed.rows[3].alone, null)
+  })
+  it('a total only of what the Skill names an amount and every row has; else it is said that there is none', () => {
+    const sum = (rows: string[][], money: number[]) => { const v = listTableView({ ...table, rows }, NO_LIST_EDITS, {}, { foreign: [], firsts: [], money }); return [v.sums.length, v.noSum] }
+    const plain = table.rows.slice(0, 3)
+    assert.deepEqual(sum(plain, [1]), [1, false])
+    assert.deepEqual(sum(plain, []), [0, true])
+    assert.deepEqual(sum(plain, [-1]), [0, true])
+    assert.deepEqual(sum(plain.map(r => [r[0], '応相談', '']), [1]), [0, true])
+    // Nothing that looks like an amount, and none named: nothing to say.
+    assert.deepEqual(sum(plain.map(r => [r[0], '会議室', '']), []), [0, false])
+  })
+  it('in any list, a slip of two digits is a row unlike the others; one digit is not', () => {
+    const odd = (last: string) => listOdds({ columns: ['品', '額'], rows: ['1,000円', '1,200円', '1,100円', last].map((v, i) => [`品${i}`, v]) }).size
+    assert.deepEqual([odd('110,000円'), odd('11,000円'), odd('10円')], [1, 0, 1])
+  })
+})

@@ -16,15 +16,16 @@ import crypto from 'node:crypto'
 import { BROWSER_REQUEST_LIST, BROWSER_REQUEST_PRESSES, browserRequestPartText } from '../../../../shared/core/browser-request'
 import type { BrowserFrameRunStart, BrowserFrameWriteView } from '../../../../shared/types/browser-frames'
 import type { BrowserRequestView } from '../../../../shared/types/browser-requests'
-import { LIST_WORDS as W, listEdited, listTableProblem, type ListEdits, type ListRowNow, type ListStop, type ListTable } from '../../../shared/browser-list'
-import { again, answered, goOn, itemOf, leftOutBefore, nextRow, pressRest, putBack, rowEnded, sending, startList, stopped, type ListRun } from '../../../shared/browser-list-run'
-import { listBeside, listDiffers, listExpected, listPart, listSame, listSent, listShown, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
+import { LIST_WORDS as W, listAlone, listEdited, listTableProblem, type ListEdits, type ListPerson, type ListRowNow, type ListStop, type ListTable } from '../../../shared/browser-list'
+import { again, answered, goOn, itemOf, leftOutBefore, moved, nextRow, pressRest, putBack, rowEnded, sending, skipped, startList, stopped, takeBefore, waits, type ListRun } from '../../../shared/browser-list-run'
+import { listBeside, listDiffers, listExpected, listPart, listUnplaced, listSame, listSent, listShown, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
 import { listRespelled } from '../../../shared/browser-list-spelling'
 import { BROWSER_LIST_TOOL_WORDS as T, LIST_VERB, type BrowserListAction, type BrowserListResult, type BrowserListView, type ListColumn } from '../../../shared/browser-list-card'
 import { BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS, WORK_WRITE_WHY_WORDS, pressValueShowable, type WorkAnswered, type WorkEnd, type WorkStopReason } from '../../../shared/browser-frame-writes'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
 import { logErrorKind, safeLog, type SafeLog } from '../../app-log'
 import type { FrameWriteRecord, WriterApplication } from './frame-writes'
+import { rowWrittenBy } from '../../../shared/own-rows'
 import type { BrowserListStore, ListKept, ListOwner } from './list-store'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRequestsApi } from './lines-api'
 import type { BrowserWorkInput } from './work'
@@ -40,6 +41,8 @@ interface ListTask {
   columns: readonly ListColumn[]
   leftOut: readonly string[]
   file?: BrowserListView['file']
+  /** Rows whose values were not found together in the member's own request (own-rows.ts). */
+  foreign?: readonly number[]
 }
 export interface KeptList extends ListKept {
   task: ListTask
@@ -76,6 +79,8 @@ export interface BrowserListStart {
   columns: readonly ListColumn[]
   /** The file the table was read from, for the card. */
   file?: BrowserListView['file']
+  /** What the member themselves said in this turn (none: nothing of the table is taken for theirs), and whether the file is one they gave. */
+  own?: { texts: readonly string[]; file: boolean }
   onCard(cardId: string): void
 }
 
@@ -98,7 +103,7 @@ interface Live {
   key: Buffer
   pressed: Map<number, { id: string; sent: ListSent }>
   /** A first row's write, held until the member presses. */
-  ask: { row: number; sent: ListSent; answer(pressed: boolean): void } | null
+  ask: { row: number; sent: ListSent; answer(pressed: boolean | 'skip'): void } | null
   message: string | null
   acting: boolean
 }
@@ -135,12 +140,14 @@ function stopOf(a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>): ListStop {
 
 /** Why this Skill cannot be used for a list, in words, or null. */
 function unfitOf(task: ListTask, run: BrowserFrameRunStart): string | null {
-  if (run.frames.some(f => f.confirm === 'person')) return T.personSends
+  if (run.frames.some(f => f.confirm === 'person' && (f.listed !== true || f.files !== undefined))) return T.personSends
   if (run.needsApproval) return T.notAhead
   if (run.frames.length !== 1 || run.frames[0].max !== 1) return T.manyWrites
-  const [{ method, fields, bind = {} }] = run.frames
+  const [{ method, fields, bind = {}, showAll }] = run.frames
   // The card's words are of entering: a list that takes things away is another thing, with its own words and care.
   if ([method, ...Object.entries(fields).flatMap(([k, v]) => (k.toLowerCase() === '_method' ? [v] : []))].some(m => m.toUpperCase() === 'DELETE')) return T.deletes
+  // Its fields have no headings of the Skill's: the first rows' writes say where each value went (`listUnplaced`).
+  if (showAll) return null
   const labels = Object.values(bind)
   const missing = labels.find(label => !task.columns.some(c => c.label === label))
   if (missing !== undefined) return T.noPlace(missing)
@@ -149,11 +156,21 @@ function unfitOf(task: ListTask, run: BrowserFrameRunStart): string | null {
   return unbound === undefined ? null : T.notBound(unbound.column)
 }
 
+/** What the list keeps of a write that is the person's own to send; undefined: it is not. */
+function personOf(task: ListTask, run: BrowserFrameRunStart, before: ListPerson | undefined): ListPerson | undefined {
+  const [frame] = run.frames
+  if (frame.confirm !== 'person') return undefined
+  const money = (frame.money ?? []).map(field => task.columns.findIndex(c => c.label === frame.bind?.[field]))
+  return { foreign: task.foreign ?? [...Array(LIST_ROWS_MAX).keys()], firsts: before?.firsts ?? [], money }
+}
+
 /** How far a row's run got. */
 interface RowRun {
   row: number
   /** It was let go: it may have left. */
   let: boolean
+  /** The member left this row out on its own card. */
+  skip?: true
   /** The member stopped the list meanwhile. */
   halted: boolean
   stop: ListStop | null
@@ -232,13 +249,21 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     return Object.fromEntries(l.kept.task.columns.map((c, i) => [c.label, table.rows[row][i]]))
   }
 
-  /** Rows of `table` this list sent, or may have: by every value the site got, as the file or the member's fix has it. */
-  function sentIn(l: Live, table: ListTable, columns: readonly ListColumn[]): number[] {
+  /**
+   * Rows of `table` this list has too (`all`), and those it sent or may have sent: by every value the site got, as the file
+   * or the member's fix has it. Headings only one of the two has (the Skill changed between them) are not compared.
+   */
+  function sharedWith(l: Live, table: ListTable, columns: readonly ListColumn[]): { all: number[]; sent: number[] } {
     const { run, task } = l.kept
-    const key = (row: readonly string[], cols: readonly ListColumn[]) => JSON.stringify(cols.map((c, i) => [c.label, flat(row[i] ?? '')]).sort(([a], [b]) => (a < b ? -1 : 1)))
-    const sent = new Set([run.table, listEdited(run.table, run.edits)].flatMap(t => t.rows.filter((_, i) => ['done', 'unknown', 'sending'].includes(run.states[i]?.state ?? 'todo')).map(r => key(r, task.columns))))
-    return table.rows.flatMap((r, i) => (sent.has(key(r, columns)) ? [i] : []))
+    const both = columns.map(c => c.label).filter(label => task.columns.some(c => c.label === label)).sort()
+    const key = (row: readonly string[], cols: readonly ListColumn[]) => JSON.stringify(both.map(label => flat(row[cols.findIndex(c => c.label === label)] ?? '')))
+    const rows = [run.table, listEdited(run.table, run.edits)].flatMap(t => t.rows.map((r, i) => ({ key: key(r, task.columns), sent: ['done', 'unknown', 'sending'].includes(run.states[i]?.state ?? 'todo') })))
+    const among = (keys: Set<string>) => table.rows.flatMap((r, i) => (keys.has(key(r, columns)) ? [i] : []))
+    return both.length === 0 ? { all: [], sent: [] } : { all: among(new Set(rows.map(r => r.key))), sent: among(new Set(rows.filter(r => r.sent).map(r => r.key))) }
   }
+  /** May it still send a row without the member asking for another list? One they stopped themselves may not. */
+  const goesOn = ({ kept: { run } }: Live) => run.phase !== 'finished' && run.stop?.kind !== 'each' && run.stop?.kind !== 'person'
+    && run.table.rows.some((_, row) => waits(run, row) || run.states[row]?.state === 'unknown' || run.states[row]?.state === 'sending')
 
   async function draft(l: Live, row: number, sent: ListSent): Promise<{ ref: Ref } | { stop: ListStop }> {
     const part = digest(l, sent)
@@ -262,22 +287,23 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   }
 
   /** A first row's write on the card, held until the member presses for it. */
-  async function askFirst(l: Live, row: number, sent: ListSent, signal: AbortSignal): Promise<{ id: string } | { stop: ListStop }> {
+  async function askFirst(l: Live, row: number, sent: ListSent, signal: AbortSignal): Promise<{ id: string } | { stop: ListStop } | { skip: true }> {
     if (!Object.values(sent).every(p => pressValueShowable(p.name) && p.values.every(pressValueShowable))) return { stop: { kind: 'each', why: `${W.badValue}。` } }
     const drafted = await draft(l, row, sent)
     if ('stop' in drafted) return drafted
     const card = await register(l, [drafted.ref], false)
     if ('stop' in card) return card
     let late = false
-    const pressed = await new Promise<boolean>((resolve) => {
+    const pressed = await new Promise<boolean | 'skip'>((resolve) => {
       const timer = setTimeout(() => { late = true; resolve(false) }, Math.max(0, card.until - now()))
-      const done = (yes: boolean) => { clearTimeout(timer); resolve(yes) }
+      const done = (yes: boolean | 'skip') => { clearTimeout(timer); resolve(yes) }
       signal.addEventListener('abort', () => done(false), { once: true })
       l.ask = { row, sent, answer: done }
       if (signal.aborted) done(false)
       else tell(l)
     })
     l.ask = null
+    if (pressed === 'skip') return { skip: true }
     if (!pressed) return { stop: late ? { kind: 'could-not', why: T.cardLate } : { kind: 'person' } }
     const refused = await press(l, card.token, [drafted.ref])
     return refused ? { stop: refused } : { id: drafted.ref.id }
@@ -306,13 +332,15 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   }
 
   /** One row, as one run of the Skill. */
-  async function sendRow(l: Live, row: number): Promise<ReturnType<typeof outcomeOf> & { respell?: ReturnType<typeof respell> }> {
+  async function sendRow(l: Live, row: number): Promise<ReturnType<typeof outcomeOf> & { respell?: ReturnType<typeof respell>; skip?: true }> {
     const { task } = l.kept
     const values = rowOf(l, row)
     if (!rowOk(values)) return { now: { state: 'not-sent', why: W.badValue }, stop: null }
     const going = { row, let: false, cut: new AbortController() }
     l.going = going
-    const first = l.kept.run.phase === 'first'
+    const { phase } = l.kept.run
+    const first = phase === 'first' || phase === 'each'
+    let skip = false
     if (first) l.key = crypto.randomBytes(32)
     let runId = ''
     const got: Pick<RowRun, 'stop' | 'differs' | 'ended'> = { stop: null, differs: null, ended: null }
@@ -320,16 +348,18 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const halted = () => l.kept.run.phase === 'stopped' || going.cut.signal.aborted
     let respelling: ReturnType<typeof respell> = null
 
-    const letGo: WriterApplication['let'] = async ({ frame, shape }) => {
-      if (going.let || got.stop || halted()) return { why: 'run-over' }
-      const sent = listSent(frame, shape)
+    const letGo: WriterApplication['let'] = async ({ frame, shape, headings }) => {
+      if (going.let || got.stop || skip || halted()) return { why: 'run-over' }
+      const sent = listSent(frame, shape, headings)
       let id: string
       let { seen } = l.kept
       if (first) {
         const held = await askFirst(l, row, sent, going.cut.signal)
+        if ('skip' in held) { skip = true; going.cut.abort(); return { why: 'not-pressed' } }
         if ('stop' in held) { got.stop = held.stop; return { why: 'not-pressed' } }
         id = held.id
-        seen = { ...seen, [row]: { sent, row: values } }
+        // A row out of the ordinary says nothing of where the others' values come from.
+        if (phase === 'first') seen = { ...seen, [row]: { sent, row: values } }
       } else {
         const ours = l.pressed.get(row)
         if (!ours) { got.stop = { kind: 'could-not', why: T.refused }; return { why: 'no-permit' } }
@@ -362,7 +392,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
         row: {
           let: letGo,
           broke: ({ frame, shape }) => {
-            if (!first || going.let || got.stop || halted()) return
+            if (phase !== 'first' || going.let || got.stop || halted()) return
             respelling = respell(l, row, listSent(frame, shape))
             // Nothing left: the row starts again with the values the card will show.
             if (respelling) going.cut.abort()
@@ -373,6 +403,15 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
             runId = run.runId
             const why = unfitOf(task, run)
             if (why !== null) got.stop = { kind: 'each', why }
+            else {
+              const { person, ...rest } = l.kept.run
+              const now = personOf(task, run, person)
+              // Marked or unmarked since the press: the rows of the press are looked at again before any goes.
+              if (JSON.stringify(now) !== JSON.stringify(person)) {
+                if (phase !== 'first') { got.stop = { kind: 'could-not', why: T.skillChanged, firsts: true }; return T.skillChanged }
+                set(l, { ...rest, ...(now ? { person: now } : {}) })
+              }
+            }
             return why
           },
           ended: (e) => { got.ended = e },
@@ -381,15 +420,21 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     } catch (e) {
       ;(deps.log ?? safeLog).warn('[browser] a row of a list ended without its end', { error: logErrorKind(e) })
     }
+    if (skip) return { now: null, stop: null, skip: true }
     return { ...outcomeOf({ row, let: going.let, halted: halted(), ...got, words }), respell: respelling }
   }
 
-  /** A place of the write the first rows do not explain for some row left, or null. */
+  /** Why one press cannot stand for the rows left, as the first rows' writes show it, or null. */
   function openPlace(l: Live): string | null {
-    for (const row of l.kept.run.table.rows.keys()) {
-      if (l.kept.run.states[row] !== undefined) continue
-      const e = listExpected(Object.values(l.kept.seen), rowOf(l, row))
-      if ('open' in e) return e.open
+    const { run } = l.kept
+    const seen = Object.values(l.kept.seen)
+    const nowhere = listUnplaced(seen, l.kept.task.columns.map(c => c.label))
+    if (nowhere !== null) return T.notBound(l.kept.task.columns.find(c => c.label === nowhere)?.column ?? nowhere)
+    const alone = run.person ? listAlone(listEdited(run.table, run.edits), run.person) : null
+    for (const row of run.table.rows.keys()) {
+      if (run.states[row] !== undefined || alone?.has(row)) continue
+      const e = listExpected(seen, rowOf(l, row))
+      if ('open' in e) return W.openPlace(e.open)
     }
     return null
   }
@@ -397,7 +442,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   /** What the one press sends beside the table's own cells, for the card. */
   function besideOf(l: Live): NonNullable<BrowserListView['beside']> {
     const { run, task } = l.kept
-    const row = run.phase === 'first' ? -1 : run.table.rows.findIndex((_, i) => run.states[i]?.state !== 'done')
+    const alone = run.person ? listAlone(listEdited(run.table, run.edits), run.person) : null
+    const row = run.phase === 'first' ? -1 : run.table.rows.findIndex((_, i) => run.states[i]?.state !== 'done' && !alone?.has(i))
     const seen = Object.values(l.kept.seen)
     const e = row < 0 || seen.length === 0 ? null : listExpected(seen, rowOf(l, row))
     if (!e || 'open' in e) return []
@@ -414,7 +460,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
         const got = await sendRow(l, row)
         l.going = null
         l.ask = null
-        let run = got.now === null ? putBack(l.kept.run, row) : rowEnded(l.kept.run, row, got.now as Parameters<typeof rowEnded>[2])
+        let run = got.skip ? skipped(l.kept.run, row) : got.now === null ? putBack(l.kept.run, row) : rowEnded(l.kept.run, row, got.now as Parameters<typeof rowEnded>[2])
         // A row in doubt is asked about first, whatever else stopped it; the member's own stop stays theirs.
         if (got.stop && got.now?.state !== 'unknown' && run.phase !== 'finished' && run.phase !== 'stopped') run = stopped(run, got.stop)
         // Written another way only before anything of this row left.
@@ -422,7 +468,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
         if (site) run = { ...run, edits: site.edits }
         set(l, run, { ...(got.now?.state === 'unknown' ? {} : { doubt: null }), ...(site ? { respelled: site.respelled } : {}) })
         const open = run.phase === 'rest' ? openPlace(l) : null
-        if (open !== null) set(l, stopped(run, { kind: 'each', why: W.openPlace(open) }))
+        if (open !== null) set(l, stopped(run, { kind: 'each', why: open }))
       }
     })().finally(() => { l.driving = null; tell(l) })
   }
@@ -433,6 +479,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const next = pressRest(before)
     if (next === before || next.pressed.length > BROWSER_REQUEST_PRESSES.list.max) return T.notNow
     if (!next.pressed.every(row => rowOk(rowOf(l, row)))) return `${W.badValue}。`
+    if (next.phase === 'each') { set(l, next); drive(l); return null }
     // A PC that cannot keep the list now would send none of it: said before the server hears of the press.
     if (!save(l)) { set(l, stopped(before, { kind: 'could-not', why: T.notKept })); return null }
     const told = async (): Promise<ListStop | null> => {
@@ -477,13 +524,14 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     }
     set(l, answered(l.kept.run, row, is), { doubt: null })
     drive(l)
-    return null
+    // What is on the record goes before what was seen by eye: said, never quietly put otherwise.
+    return is === was ? null : (is ? W.wasIn : W.wasNotIn)(W.rowName(row))
   }
 
   /** Cells and choices put right on the card, before a press. */
   function edit(l: Live, edits: ListEdits): string | null {
     const { run } = l.kept
-    if (run.phase !== 'rest' && run.phase !== 'finished') return T.notNow
+    if (run.ended || (run.phase !== 'rest' && run.phase !== 'finished')) return T.notNow
     for (const [r, cells] of Object.entries(edits.cells)) {
       const at = Number(r)
       for (const [c, v] of Object.entries(cells)) {
@@ -499,16 +547,16 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
 
   function viewOf(l: Live): BrowserListView {
     const { task, run } = l.kept
-    const row = run.phase === 'first' ? Object.keys(run.states).map(Number).find(r => run.states[r].state === 'sending') : undefined
+    const row = run.phase === 'first' || run.phase === 'each' ? Object.keys(run.states).map(Number).find(r => run.states[r].state === 'sending') : undefined
     const places = l.ask && l.ask.row === row
       ? Object.entries(l.ask.sent).map(([key, p]) => ({ column: task.columns.find(c => c.label === p.label)?.column ?? null, name: p.name, value: listShown(key, p) })) : null
     const beside = besideOf(l)
     return {
       ...(beside.length > 0 ? { beside } : {}), ...(task.file ? { file: task.file } : {}),
-      title: task.task, siteLabel: task.site, verb: LIST_VERB, table: run.table, edits: run.edits, states: run.states, phase: run.phase, busy: l.acting, leftOut: [...task.leftOut],
+      title: task.task, siteLabel: task.site, verb: LIST_VERB, table: run.table, edits: run.edits, states: run.states, phase: run.phase, ...(run.person ? { person: run.person } : {}), ...(run.ended ? { ended: true as const } : {}), busy: l.acting, leftOut: [...task.leftOut],
       ...(run.stop ? { stop: run.stop } : {}), ...(l.message ? { message: l.message } : {}), ...(l.leaving ? { leaving: true as const } : {}),
       ...(l.kept.respelled ? { respelled: Object.entries(l.kept.respelled).map(([c, r]) => ({ column: run.table.columns[Number(c)], ...r })) } : {}),
-      ...(row === undefined ? {} : { first: { row, nth: run.firstDone + 1, places, ...(run.states[row].why ? { why: run.states[row].why } : {}) } }),
+      ...(row === undefined ? {} : { first: { row, ...(run.phase === 'each' ? { nth: (run.each ?? []).filter(r => !waits(run, r)).length, of: run.each?.length ?? 0 } : { nth: run.firstDone + 1 }), places, ...(run.states[row].why ? { why: run.states[row].why } : {}) } }),
     }
   }
 
@@ -528,25 +576,30 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       const columns = input.columns.map(c => ({ at: headings.indexOf(flat(c.column)), label: c.label.trim() })).sort((a, b) => a.at - b.at)
       if (columns.length === 0 || columns.length > L.personValues || new Set(columns.map(c => c.label)).size !== columns.length || new Set(columns.map(c => c.at)).size !== columns.length
         || columns.some(c => c.label === '' || c.label.length > L.personLabel || !valueOk(c.label))) return no(T.badColumns)
-      if (mine(input.companyId).some(l => l.driving && l.kept.task.site === input.site)) return no(T.otherList)
+      if (mine(input.companyId).some(l => (l.driving || l.acting) && l.kept.task.site === input.site)) return no(T.otherList)
       const table: ListTable = { columns: columns.map(c => input.table.columns[c.at]), rows: input.table.rows.map(r => columns.map(c => r[c.at])) }
       const placed = columns.map(c => ({ column: input.table.columns[c.at], label: c.label }))
-      // The same rows asked for again: a list that can still go on goes on from its own card, never as a second one; of one
-      // that is through, the rows it sent stay out until the member chooses them.
+      // The same rows asked for again. A list that goes on by itself goes on from its own card, never as a second one; one that
+      // does not (through, stopped by the member) ends here, and the rows it sent stay out until the member chooses them.
       const name = (skill: string) => skill.split('/').at(-1)
       const earlier = mine(input.companyId).filter(l => l.kept.task.site === input.site && name(l.kept.task.skill) === name(input.skill))
-        .map(l => ({ open: l.kept.run.phase !== 'finished' && l.kept.run.stop?.kind !== 'each', rows: sentIn(l, table, placed) })).filter(e => e.rows.length > 0)
-      if (earlier.some(e => e.open)) return no(T.unfinished)
+        .map(l => ({ l, ...sharedWith(l, table, placed) })).filter(e => e.all.length > 0)
+      if (earlier.some(e => e.sent.length > 0 && goesOn(e.l))) return no(T.unfinished)
+      const before = [...new Set(earlier.flatMap(e => e.sent))]
+      const foreign = input.own?.file ? [] : table.rows.flatMap((r, i) => (rowWrittenBy(r, input.own?.texts ?? []) ? [] : [i]))
       const owner = { server: deps.server(), userId, companyId: input.companyId, cardId: `bq_${crypto.randomBytes(16).toString('hex')}` }
       const kept: KeptList = {
         task: {
           conversationId: input.conversationId, companyRoot: input.companyRoot, site: input.site, skill: input.skill, task: input.task, said: [...input.said],
-          columns: placed, ...(input.file ? { file: input.file } : {}), leftOut: input.table.columns.filter((_, i) => !columns.some(c => c.at === i)),
+          columns: placed, foreign, ...(input.file ? { file: input.file } : {}), leftOut: input.table.columns.filter((_, i) => !columns.some(c => c.at === i)),
         },
-        run: leftOutBefore(startList(table, () => crypto.randomUUID()), [...new Set(earlier.flatMap(e => e.rows))]), seen: {}, doubt: null, since: new Date(now()).toISOString(),
+        run: leftOutBefore(startList(table, () => crypto.randomUUID()), before), seen: {}, doubt: null, since: new Date(now()).toISOString(),
       }
       // What cannot be kept (no OS keychain) is not begun: one by one, the member presses for each and nothing is to be remembered.
       if (!deps.store.save(owner, kept)) return no(T.oneByOne)
+      // Only one of them may send a row; not kept so on this PC, the new one is not begun.
+      const olds = earlier.filter(e => !e.l.kept.run.ended).map(e => set(e.l, moved(e.l.kept.run)))
+      if (olds.includes(false)) { deps.store.save(owner, { ...kept, run: moved(kept.run) }); return no(T.oneByOne) }
       const l = live(owner, kept, false)
       input.onCard(owner.cardId)
       drive(l)
@@ -570,7 +623,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       const l = find(companyId, cardId)
       if (!l) return { ok: false, message: T.gone }
       if (action.do === 'pause') {
-        if (l.kept.run.phase === 'running' || l.kept.run.phase === 'first') {
+        if (['running', 'first', 'each'].includes(l.kept.run.phase)) {
           set(l, stopped(l.kept.run, { kind: 'person' }))
           // What was let go is waited for; a row still being entered is put back.
           if (l.going && !l.going.let) l.going.cut.abort()
@@ -587,6 +640,14 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
             // The write the card showed, never another one that took its place.
             if (l.ask?.row === action.row) l.ask.answer(action.pressed)
             else l.message = T.notNow
+            break
+          case 'skip':
+            if (l.ask?.row === action.row) l.ask.answer('skip')
+            else l.message = T.notNow
+            break
+          case 'take-before':
+            set(l, takeBefore(run))
+            drive(l)
             break
           case 'edit': l.message = edit(l, action.edits); break
           case 'press': l.message = JSON.stringify(run.edits) === JSON.stringify(action.edits) ? await pressAll(l) : T.changed; break
