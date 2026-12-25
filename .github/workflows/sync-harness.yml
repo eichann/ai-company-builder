@@ -36,7 +36,7 @@ jobs:
   shard:
     name: Shard ${{ matrix.shard }}/4 (macOS)
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

@@ -43,8 +43,8 @@ jobs:
     # FSEvents; the file-system guards assert the case- and normalization-insensitive volume; the
     # 「ブラウザ操作」 window runs in a real Electron (a window needs a display). Plus the AVFoundation
     # Swift tests. The Linux half is ci.yml's "Client tests 1/2 (Linux)".
-    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
-    timeout-minutes: 20
+    runs-on: macos-15-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup
@@ -72,7 +72,7 @@ jobs:
     # The full soak (sync-harness.yml). A pull request that touches sync runs the light soak in ci.yml.
     uses: ./.github/workflows/sync-harness.yml
     with:
-      runner: ${{ vars.MAC_RUNNER || 'macos-latest' }}
+      runner: macos-15-intel
       full-soak: true
 
   perf-baselines:
@@ -84,8 +84,8 @@ jobs:
     # in this job's log. Stays on macOS: recursive fs.watch is FSEvents there, as on members' Macs (one
     # handle for 15k files), and the budgets are Mac numbers. The renderer bundle size is ci.yml's
     # Linux job bundle-size.
-    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
-    timeout-minutes: 20
+    runs-on: macos-15-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup
@@ -98,8 +98,8 @@ jobs:
     # The mac app ships dugite's git as a universal binary merged from the arm64 and x64 dugite-native
     # archives (client/scripts/universal-git.mjs, run as electron-builder's beforePack). An arm64-only
     # git made Intel Macs fall back to Apple Git 2.39, whose push is broken.
-    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
-    timeout-minutes: 15
+    runs-on: macos-15-intel
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup
