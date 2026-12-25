@@ -5,7 +5,9 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
 import { decidedCommand } from '../../src/lessons/command'
-import { idOf, inUse, readRules, rulesFile } from '../../src/lessons/rules'
+import { answerOf, pageHtml } from '../../src/lessons/page'
+import { servePressPage } from '../../src/press-page'
+import { idOf, readRules, rulesFile } from '../../src/lessons/rules'
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 let root = ''
@@ -29,7 +31,7 @@ async function asked(page: Page, proposals: object[], press: () => Promise<void>
       return true
     }, 1)).toBe(0)
   } finally { if (ci !== undefined) process.env.CI = ci }
-  return inUse(readRules(rulesFile(dir))).map(r => r.text)
+  return readRules(rulesFile(dir)).rules.map(r => r.text)
 }
 const press = (page: Page, name: string) => () => page.getByRole('button', { name, exact: true }).click()
 
@@ -47,4 +49,24 @@ test('案が2つでも押すのは1回。印を外した物は今回だけにな
 
 test('［今回だけ］なら、何も足されない', async ({ page }) => {
   expect(await asked(page, [ONE], press(page, '今回だけ'), 'once')).toEqual([])
+})
+
+test('押さずにページを閉じると、待たずに終わる。読み込み直しても、まだ押せる', async ({ page }) => {
+  const shown = await servePressPage(n => pageHtml([{ text: ONE.text, kind: 'large' }], [], n), b => answerOf(b, 1), 1, 1000)
+  try {
+    await page.goto(shown.url)
+    await page.reload()
+    await page.waitForTimeout(1500)
+    expect(await Promise.race([shown.opened, 'open'])).toBe('open')
+    await page.goto('about:blank')
+    expect(await shown.opened).toEqual({ stopped: 'closed' })
+  } finally { shown.close() }
+})
+
+test('届かない時は、足していない事と、次にする事を言う', async ({ page }) => {
+  const shown = await servePressPage(n => pageHtml([{ text: ONE.text, kind: 'large' }], [], n), b => answerOf(b, 1), 1)
+  await page.goto(shown.url)
+  shown.close()
+  await press(page, '次からも守る')()
+  await expect(page.getByRole('status')).toHaveText('決まりは足していません。相談で、もう一度聞くように頼んでください')
 })

@@ -9,7 +9,7 @@ import { join, relative, sep } from 'node:path'
 import { PRESS_PAGE_MINUTES, openBrowser, servePressPage } from '../press-page'
 import { loadSampleData } from '../sample-data'
 import { answerOf, pageHtml } from './page'
-import { added, counted, fitProblems, forget, inUse, listed, proposalProblems, readRules, rulesFile, stopped, writeRules, type Proposal } from './rules'
+import { added, counted, fitProblems, forget, listed, proposalProblems, readRules, rulesFile, stopped, writeRules, type Proposal } from './rules'
 
 const todayInJapan = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10)
 const filesIn = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => join(e.parentPath, e.name)).sort() : [])
@@ -31,7 +31,7 @@ export async function decidedCommand(versionDir: string, data: string | null, in
   const file = rulesFile(versionDir)
   const rules = readRules(file)
   const again = (input.again ?? '').split(',').map(s => s.trim()).filter(Boolean)
-  const unknown = again.filter(id => !inUse(rules).some(r => r.id === id))
+  const unknown = again.filter(id => !rules.rules.some(r => r.id === id))
   if (unknown.length) return no(`いま守っている決まりに「${unknown.join('、')}」がありません`)
   let proposals: Proposal[] = []
   if (input.propose !== undefined) {
@@ -51,11 +51,11 @@ export async function decidedCommand(versionDir: string, data: string | null, in
   if (proposals.length === 0) return 0
   if (!now && rules.screens[screen].asked) { console.log('この画面では、もう答えをもらっています。何も聞きません'); return 0 }
 
-  const page = await servePressPage(nonce => pageHtml(proposals, inUse(rules), nonce), body => answerOf(body, proposals.length), minutes)
+  const page = await servePressPage(nonce => pageHtml(proposals, rules.rules, nonce), body => answerOf(body, proposals.length), minutes)
   if (!(await open(page.url))) { page.close(); return no('ブラウザを開けませんでした。決まりは足していません') }
   console.log(`ブラウザで、次からも守るかを聞いています（${PRESS_PAGE_MINUTES} 分で閉じます）。押すのは人です`)
   const got = await page.opened
-  if ('stopped' in got) { console.log('答えがなかったので閉じました。決まりは足していません'); return 0 }
+  if ('stopped' in got) { console.log(`${got.stopped === 'closed' ? '押さずにページが閉じられたので、終わりました' : '答えがなかったので閉じました'}。決まりは足していません`); return 0 }
   // Read again: another decision may have been written while the page was open. What was shown must still hold.
   const latest = readRules(file)
   const mine = latest.screens[screen]
@@ -68,10 +68,11 @@ export async function decidedCommand(versionDir: string, data: string | null, in
   return 0
 }
 
-/** The rules in use, for whoever makes a screen (`acb-kit try` ends with it). Nothing when there are none. */
+/** The rules in use, for whoever makes a screen (`acb-kit try` ends with it). Nothing when there are none; a file that cannot be read is said, and is no failure of the screen. */
 export function rulesNotes(versionDir: string): string[] {
-  const list = listed(readRules(rulesFile(versionDir)))
-  return list.length ? ['・ このプラグインの画面で守る決まり（人の直しから）:', ...list] : []
+  let list: string[]
+  try { list = listed(readRules(rulesFile(versionDir))) } catch (e) { return [`・ 注意: ${(e as Error).message}`] }
+  return list.length ? ['・ このプラグインの画面で守る決まり（人の直しから）。人の今の言葉が先です。ぶつかったら今の言葉どおりに作り、続きそうなら代わりの案（replaces）にします:', ...list] : []
 }
 
 export function rulesCommand(versionDir: string, opts: { stop?: string; forget?: boolean }): number {
@@ -79,11 +80,12 @@ export function rulesCommand(versionDir: string, opts: { stop?: string; forget?:
   if (opts.forget) { forget(file); console.log('覚えた決まりと数を、全部消しました'); return 0 }
   const rules = readRules(file)
   if (opts.stop !== undefined) {
-    if (!inUse(rules).some(r => r.id === opts.stop)) { console.error(`✗ いま守っている決まりに「${opts.stop}」がありません`); return 1 }
-    writeRules(file, stopped(rules, opts.stop, todayInJapan()))
-    console.log(`やめました: ${rules.rules.find(r => r.id === opts.stop)!.text}`)
+    const rule = rules.rules.find(r => r.id === opts.stop)
+    if (!rule) { console.error(`✗ いま守っている決まりに「${opts.stop}」がありません`); return 1 }
+    writeRules(file, stopped(rules, rule.id))
+    console.log(`やめて、文も消しました: ${rule.text}`)
     return 0
   }
-  for (const l of inUse(rules).length ? [...rulesNotes(versionDir), '  数は元の回数です。決まりのおかげで減ったとは言えません'] : ['覚えた決まりはありません']) console.log(l)
+  for (const l of rules.rules.length ? [...rulesNotes(versionDir), '  数は元の回数です。決まりのおかげで減ったとは言えません'] : ['覚えた決まりはありません']) console.log(l)
   return 0
 }

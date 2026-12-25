@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, beforeEach, test } from 'node:test'
 import { decidedCommand, rulesCommand, rulesNotes, type DecidedInput } from '../src/lessons/command'
-import { MOST_RULES, idOf, inUse, proposalProblems, readRules, rulesFile, writeRules, type Rules } from '../src/lessons/rules'
+import { MOST_RULES, idOf, proposalProblems, readRules, rulesFile, writeRules, type Rules } from '../src/lessons/rules'
+import { servePressPage } from '../src/press-page'
 import { loadSampleData } from '../src/sample-data'
 
 const KIT = join(import.meta.dirname, '..')
@@ -43,13 +44,13 @@ test('決まりになるのは、人が［次からも守る］を押した物�
     assert.equal(await p.decide({ propose: propose(RIGHT) }), 0)
     assert.deepEqual(readRules(p.file).rules, [], 'left alone')
     assert.equal(await p.decide({ propose: propose(RIGHT, SHORT) }, [1]), 0)
-    assert.deepEqual(inUse(readRules(p.file)).map(r => r.text), [SHORT])
+    assert.deepEqual(readRules(p.file).rules.map(r => r.text), [SHORT])
     assert.ok(p.pages[1].includes(RIGHT) && p.pages[1].includes(SHORT), 'both shown whole before the press')
     await p.decide({ propose: propose(RIGHT) }, [0])
     assert.equal(p.pages.length, 2, 'answered for this screen already')
     p.redraw(1)
     await p.decide({ propose: propose(RIGHT) }, [])
-    assert.deepEqual(inUse(readRules(p.file)).map(r => r.text), [SHORT])
+    assert.deepEqual(readRules(p.file).rules.map(r => r.text), [SHORT])
     assert.match(rulesNotes(p.dir).join('\n'), new RegExp(SHORT))
   }
 })
@@ -95,7 +96,7 @@ test('見本の記録・人の名前・宛先・番号の入った案は、人�
   }
 })
 
-const full = (n: number): Rules => ({ form: 1, screens: {}, rules: Array.from({ length: n }, (_, i) => `決まり その${i}`).map(text => ({ id: idOf(text), text, kind: 'words' as const, since: '2026-12-25', again: 0, kept: [] })) })
+const full = (n: number): Rules => ({ form: 1, stopped: [], screens: {}, rules: Array.from({ length: n }, (_, i) => `決まり その${i}`).map(text => ({ id: idOf(text), text, kind: 'words' as const, since: '2026-12-25', again: 0, kept: [] })) })
 
 test('守る決まりは10個まで。いっぱいなら、今ある決まりの代わりだけを出せて、押すと入れ替わる', async () => {
   const p = copied()
@@ -105,8 +106,8 @@ test('守る決まりは10個まで。いっぱいなら、今ある決まりの
   await p.decide({ propose: JSON.stringify([{ text: RIGHT, kind: 'lines', replaces: old.id }]) }, [0])
   assert.ok(p.pages[0].includes(old.text))
   const now = readRules(p.file)
-  assert.equal(inUse(now).length, MOST_RULES)
-  assert.ok(now.rules.find(r => r.id === old.id)!.stopped && inUse(now).some(r => r.text === RIGHT))
+  assert.equal(now.rules.length, MOST_RULES)
+  assert.ok(now.stopped.includes(old.id) && !readFileSync(p.file, 'utf8').includes(old.text) && now.rules.some(r => r.text === RIGHT))
   assert.match(proposalProblems([{ text: old.text, kind: 'words' }], full(4), loadSampleData(p.data), '')[0] ?? '', /同じ文/)
 })
 
@@ -118,7 +119,7 @@ test('聞いている間に決まりが増えても、10個を超えない', asy
     await fetch(`${url}/answer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"keep":[0]}' })
     return true
   }, 1)
-  assert.deepEqual([r, inUse(readRules(p.file)).length], [1, MOST_RULES])
+  assert.deepEqual([r, readRules(p.file).rules.length], [1, MOST_RULES])
 })
 
 test('同じ画面のページが2つ開いても、答えは先の1つだけ。日本語の名前の画面も覚えられる', async () => {
@@ -132,7 +133,7 @@ test('同じ画面のページが2つ開いても、答えは先の1つだけ。
     return true
   }, 1)
   assert.equal(late, 1)
-  assert.deepEqual(inUse(readRules(p.file)).map(r => r.text), [SHORT])
+  assert.deepEqual(readRules(p.file).rules.map(r => r.text), [SHORT])
   assert.equal(readRules(p.file).screens[screen].asked, true)
 })
 
@@ -156,6 +157,7 @@ test('ファイルに置けるのは決めた欄だけ。知らない欄や、�
     writeFileSync(p.file, JSON.stringify(v))
     await assert.rejects(p.decide({}), /読めません/)
     assert.equal(readFileSync(p.file, 'utf8'), JSON.stringify(v))
+    assert.match(rulesNotes(p.dir).join('\n'), /注意.*git で前の形に戻して/, 'said at the end of `try`, which goes on')
   }
 })
 
@@ -163,9 +165,27 @@ test('1つやめる・全部捨てるは、命令1つ', async () => {
   const p = copied()
   await p.decide({ propose: propose(RIGHT, SHORT) }, [0, 1])
   rulesCommand(p.dir, { stop: idOf(RIGHT) })
-  assert.deepEqual(inUse(readRules(p.file)).map(r => r.text), [SHORT])
+  assert.ok(!readFileSync(p.file, 'utf8').includes(RIGHT), 'its words are gone')
+  p.redraw(1)
+  assert.equal(await p.decide({ propose: propose(RIGHT) }, [0]), 1, 'not proposed again')
+  assert.deepEqual(readRules(p.file).rules.map(r => r.text), [SHORT])
   rulesCommand(p.dir, { forget: true })
   assert.equal(existsSync(p.file), false)
+})
+
+test('押さずに閉じたら答えなしで終える。再読み込みや、もう1枚が開いている間は終えない', async () => {
+  const p = await servePressPage(() => 'page', () => ({ ok: true }), 1, 150)
+  try {
+    const closed = () => fetch(`${p.url}/closed`, { method: 'POST' })
+    const ended = () => Promise.race([p.opened, new Promise<'open'>(r => setTimeout(() => r('open'), 400))])
+    await fetch(p.url)
+    await closed(); await fetch(p.url)
+    assert.equal(await ended(), 'open', 'a reload')
+    await fetch(p.url); await closed()
+    assert.equal(await ended(), 'open', 'one more is open')
+    await closed()
+    assert.deepEqual(await ended(), { stopped: 'closed' })
+  } finally { p.close() }
 })
 
 test('見る AI（src/look）は、覚えた決まりを読まない', () => {
