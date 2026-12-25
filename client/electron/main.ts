@@ -1391,7 +1391,7 @@ const reminderLooks = createReminderLooks({
     list: async companyId => (await reminderDesk.list(companyId))?.flatMap(r => entrustedReminderOf(r) ?? []) ?? null,
   },
   look: ask => seenOnSite.look(ask),
-  mayRun: companyId => agentControl.stop.oneShotAiAllowed() && agentControl.stop.stopPolicyConfirmed(companyId),
+  mayRun: async companyId => agentControl.stop.oneShotAiAllowed() && await agentControl.stop.stopPolicyConfirmed(companyId),
   userId: session.userId,
   tell: (companyId, reminder, words) => notifyAndOpen('催促のための確かめ', words, { companyId, target: { recordId: reminder.recordId } }),
 })

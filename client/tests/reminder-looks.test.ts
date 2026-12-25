@@ -26,7 +26,7 @@ function world(over: Partial<EntrustedReminder> = {}) {
       answer: async (_c, _id, _look, body) => { w.answers.push(body); return w.noAnswer ? null : w.ends ? 'ended' : 'taken' },
     },
     look: async ask => { w.looks.push(`${ask.recordId} ${ask.waitsBy} ${ask.person}`); w.during(); return w.seen },
-    mayRun: () => w.may, userId: () => w.user, tell: (_c, _r, words) => { w.told.push(words) }, now: () => w.clock,
+    mayRun: async () => w.may, userId: () => w.user, tell: (_c, _r, words) => { w.told.push(words) }, now: () => w.clock,
   }
   const looks = createReminderLooks(deps)
   looks.know('co')

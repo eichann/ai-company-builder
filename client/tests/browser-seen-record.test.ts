@@ -10,7 +10,8 @@ import path from 'node:path'
 import { addressForm, createSeenOnSite, SEEN_LIMITS, type PageLook, type PageLooked } from '../electron/features/browser/seen'
 import { createConfirmedPlaces, KEPT_PER_PRESS } from '../electron/features/browser/seen-confirmed'
 import { actionToolSpecs } from '../electron/records/tools'
-import { pointPage } from '../shared/browser-point'
+import { JSDOM } from 'jsdom'
+import { BROWSER_POINT_SCRIPT, pointPage, readBrowserPageWords } from '../shared/browser-point'
 import { siteStateRows } from '../shared/seen-on-site'
 import { fieldText, historyLines } from '../shared/record-views'
 import type { LedgerEntry } from '../../shared/core/record-ledger'
@@ -53,6 +54,14 @@ actions:
   assert.ok(r.ok, JSON.stringify(r))
   return r.definition
 }
+
+/** A page as its own reader gives it (jsdom draws nothing: each cell stands in its row all the same). */
+function drawn(html: string) {
+  const { window } = new JSDOM(`<!doctype html><body>${html}`, { runScripts: 'outside-only' })
+  window.Range.prototype.getBoundingClientRect = () => ({ top: 0, bottom: 0, height: 0 }) as DOMRect
+  return pointPage(readBrowserPageWords(window.eval(BROWSER_POINT_SCRIPT))!)
+}
+const tableOf = (...rows: string[]) => `<table>${rows.map(r => `<tr>${r.split(' | ').map(c => (c.startsWith('!') ? `<th>${c.slice(1)}</th>` : `<td>${c}</td>`)).join('')}</tr>`).join('')}</table>`
 
 /** One person's PC and the company's records on the server: worlds that share it are records of one business. */
 function office() {
@@ -116,7 +125,7 @@ function world(name: Name, places = office(), numbered = true, lists: readonly s
       if (w.lookAnswer) return w.lookAnswer
       const shown = w.pages[ask.path] ?? w.page
       if (typeof shown !== 'string') return shown
-      const page = pointPage({ lines: shown.split('\n').map(l => ({ row: l.startsWith('#'), places: l.replace(/^#/, '').split(' | ') })), truncated: false })
+      const page = shown.startsWith('<') ? drawn(shown) : pointPage({ lines: shown.split('\n').map(l => ({ row: l.startsWith('#'), places: l.replace(/^#/, '').split(' | ') })), truncated: false })
       return { kind: 'read', ...ask.read(JSON.stringify({ answers: [{ item: 1, line: w.points, words: page.lines[w.points - 1].text }] }), page)!, pictures: w.pictures }
     },
   })
@@ -512,7 +521,7 @@ function waits(name: Name, places = office(), no: string = CASES[name].key, url 
   const it = next(name, places, no, url)
   const { word, value, who, people } = WAITS[name]
   Object.assign(it.w.def.fields[it.w.c.field].seenOnSite!, { means: { [value]: 'waiting', [it.w.c.value]: 'done' }, turn: { who: [who] } })
-  const page = (person: string | null, state: string = word, heading: string = who) => { it.w.page = `番号 | ${no}\n${it.w.c.state} | ${state}${person === null ? '' : `\n${heading} | ${person}`}` }
+  const page = (person: string | null, state: string = word, heading: string = who) => { it.w.page = tableOf(`!番号 | ${no}`, `!${it.w.c.state} | ${state}`, ...(person === null ? [] : [`!${heading} | ${person}`])) }
   page(people)
   return { ...it, page }
 }
@@ -669,4 +678,25 @@ test('looked for by its number\'s field: the one state that says it waits, and n
   assert.deepEqual(await by('url'), { kind: 'not-looked', why: 'no-record' })
   w.def.fields.twin = { ...w.def.fields.site_state }
   assert.deepEqual(await by('no'), { kind: 'not-looked', why: 'no-record' })
+})
+
+test('a list that says the step alone: its name is told and that nobody is named; over, the step\'s cell is empty and the state is kept', async () => {
+  for (const name of NAMES) {
+    const c = CASES[name], { word, value } = WAITS[name]
+    const { w, look, confirmed } = world(name, office(), true, [`https://${SITE}/list`])
+    Object.assign(w.def.fields[c.field].seenOnSite!, { means: { [value]: 'waiting', [c.value]: 'done' }, turn: { step: ['進み'] } })
+    const list = (state: string, step: string) => { w.pages['/list'] = tableOf(`!番号 | !件名 | !${c.state} | !進み`, `${c.key} | 見本 | ${state} | ${step}`, `Z-9 | 別 | ${word} | 社長確認`) }
+    list(word, '課長確認')
+    const kept = await confirmed()
+    assert.ok(kept.kind === 'kept')
+    assert.deepEqual(kept.turn, { is: 'read', now: [{ number: null, step: '課長確認', people: null }] })
+    list(word, '部長確認')
+    const next = await look(false)
+    assert.ok(next.kind === 'kept' && next.turn?.is === 'read')
+    assert.equal(next.turn.now[0].step, '部長確認')
+    list(c.shown, '')
+    const over = await look(false)
+    assert.ok(over.kind === 'kept')
+    assert.deepEqual([over.means, over.turn], ['done', null])
+  }
 })

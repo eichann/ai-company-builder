@@ -30,7 +30,7 @@ export interface ReminderLooksDeps {
   }
   look(ask: { companyId: string; recordId: string; waitsBy: string; person: false; signal: AbortSignal }): Promise<SeenOutcome>
   /** Nobody is there: the company's switches were confirmed a moment ago, and AI may run. */
-  mayRun(companyId: string): boolean
+  mayRun(companyId: string): Promise<boolean>
   userId(): string | null
   tell(companyId: string, reminder: Pick<EntrustedReminder, 'title' | 'recordId'>, words: string): void
   now?: () => number
@@ -124,7 +124,9 @@ export function createReminderLooks(deps: ReminderLooksDeps) {
           if (deps.userId() !== person) return
           known.set(companyId, { reminders: read ?? k.reminders, readAt: now() })
         }
-        if (!deps.mayRun(companyId)) continue
+        const may = await deps.mayRun(companyId)
+        if (deps.userId() !== person) return
+        if (!may) continue
         for (const reminder of known.get(companyId)!.reminders) {
           if (reminder.ended || !reminder.subject || !reminder.subjectIn) continue
           const round = reminder.rounds.find(x => !x.over && x.from <= now() && now() < x.until)
