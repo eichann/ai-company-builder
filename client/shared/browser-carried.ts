@@ -120,11 +120,12 @@ export function carriedWordsForAi(values: readonly CarriedValue[], missing: read
 
 /** The longest 「入れた値」 a card shows whole. */
 const GIVEN_MAX = 300
-/** The values a 業務の関数 was given, in the words a person knows them by; null: too long for the card to show whole. */
+/** The values a 業務の関数 was given, in the words a person knows them by; null: too long for the card to show whole. Its spaces and
+ * line breaks stay as they are (the card keeps them): the function may tell them apart. */
 function givenWords(c: Pick<AiCompute, 'inputs'>, input: Readonly<Record<string, unknown>>): string | null {
   const words = c.inputs.map(i => {
     const v = input[i.name]
-    return `${i.label ?? i.name} ${v === true ? 'はい' : v === false ? 'いいえ' : String(v).replace(/\s+/g, ' ')}`
+    return `${i.label ?? i.name} ${v === true ? 'はい' : v === false ? 'いいえ' : String(v)}`
   }).join('、') || 'なし'
   return words.length <= GIVEN_MAX ? words : null
 }

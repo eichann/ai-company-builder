@@ -223,6 +223,14 @@ test('a computed value reaches the card with its function and what it was asked 
   for (const broken of [{ ...from, given: undefined }, { ...from, calc: '' }, { at: from.at }]) assert.equal(readBrowserWriteView(view(broken), () => null), null)
 })
 
+test('what it was asked on is shown as it was given, spaces and line breaks too', async () => {
+  const carried = createCarriedValues({ first: 1 })
+  const scope = { userId: 'u1', companyId: 'co', conversationId: 'conv-1' }
+  const { tools, names } = await turn([{ ...DISCOUNT, inputs: [{ name: 'code', kind: 'text', label: '型番' }] }], () => answered({ needs_approval: true, approver: '部長' }), 'act', ({ from, answers }) => carried.keepAnswers(scope, from, answers))
+  await tools.execute(names[0], { code: 'A  B\nC' })
+  assert.equal((carried.find(scope, 1)?.from as { given: string }).given, '型番 A  B\nC')
+})
+
 test('a record takes no computed answer by its number yet: nothing is kept, and the AI is told to write the answer', () => {
   const [kept] = createCarriedValues({ first: 1 }).keepAnswers({ userId: 'u1', companyId: 'co', conversationId: 'c' }, { calc: '値引きの承認の要否', given: '' }, [{ label: 'approver', kind: 'text', text: '部長' }])
   for (const [text, words] of [['<<計算の答え1>>', CARRIED_WORDS.calcInRecord], ['<<読んだ値1>>', CARRIED_WORDS.recordGone(1)], ['<<計算の答え1>>です', CARRIED_WORDS.recordMisplaced]]) {
