@@ -2829,6 +2829,17 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
         expect(asked.value.draft.basis).toBeUndefined()
       })
 
+      it('相談や別の手順が作った下書きを直した手順も、それが送られた後に2通目を作らない', async () => {
+        for (const by of [null, 'run-n7']) {
+          const taskId = await newTask(`引き継いだ下書き ${by}`)
+          const first = (await aiDraft(by, { taskId }, '前の文')).value.draft
+          const d = (await aiDraft('run-n8', { taskId }, '引き継いで直した文')).value.draft
+          expect(d.id).toBe(first.id)
+          expect((await press(d)).value.outcome).toBe('sent')
+          expect((await aiDraft('run-n8', { taskId }, 'もう一度')).body?.code).toBe('RUN_MESSAGE_SENT')
+        }
+      })
+
       it('前の1通を見せていない押しでは送らない：2つ開いて順に押すと、後の1つは1回止まり、見せた後は1押しで行く', async () => {
         const taskId = await newTask('順に押す')
         const [a, b, c] = [await start('甲の文', { bundleId: undefined, taskId }), await start('乙の文', { bundleId: undefined, taskId }), await start('丙の文', { bundleId: undefined, taskId })].map(r => r.value.draft)

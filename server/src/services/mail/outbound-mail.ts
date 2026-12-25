@@ -1784,7 +1784,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (actor.kind !== 'ai') return null
     const { records } = companyData.forCompany(member.companyId)
     const chain = actor.runId ? deps.corrections.chainOf(member.companyId, actor.runId) : []
-    const ofRun = (id: string) => chain.includes(records.ledger(id)[0]?.runId ?? '')
+    // Written by this run, made or revised: a draft taken over from a consultation or another run is its one message too.
+    const ofRun = (id: string) => records.ledger(id).some(e => chain.includes(e.runId ?? ''))
     const mine = chatStartsLike(member.companyId, now, toMember)
       .filter(m => now.taskId !== null || ofRun(m.messageId))
       .flatMap(m => { const d = ownDraft(member, m.messageId); return d && d.state !== 'discarded' ? [d] : [] })
