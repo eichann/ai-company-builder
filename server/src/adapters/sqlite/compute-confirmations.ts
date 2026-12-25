@@ -6,6 +6,11 @@
 import type Database from 'better-sqlite3'
 import type { ComputeConfirmations, ComputedFields } from '../../ports/compute'
 
+/** A row's `fields`; null for one that cannot be read: it is left out, the record's 経緯 still opens. */
+function fieldsIn(stored: string): Record<string, string> | null {
+  try { return JSON.parse(stored) as Record<string, string> | null } catch { return null }
+}
+
 export function sqliteComputeConfirmations(conn: Database.Database): ComputeConfirmations {
   // Prepared on first use: the composition is built before (and in some tests without) the schema run.
   let insert: Database.Statement | null = null
@@ -21,7 +26,10 @@ export function sqliteComputeConfirmations(conn: Database.Database): ComputeConf
     fieldsOf: (companyId, target) => {
       filled ??= conn.prepare(`SELECT plugin_id AS pluginId, plugin_version AS pluginVersion, name, target_version AS targetVersion, fields
         FROM compute_confirmations WHERE company_id = ? AND target = ? AND fields IS NOT NULL ORDER BY seq`)
-      return (filled.all(companyId, target) as Array<Omit<ComputedFields, 'fields'> & { fields: string }>).map(r => ({ ...r, fields: JSON.parse(r.fields) as Record<string, string> }))
+      return (filled.all(companyId, target) as Array<Omit<ComputedFields, 'fields'> & { fields: string }>).flatMap(r => {
+        const fields = fieldsIn(r.fields)
+        return fields ? [{ ...r, fields }] : []
+      })
     },
   }
 }

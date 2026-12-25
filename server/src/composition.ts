@@ -747,8 +747,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const computeConfirmations = sqliteComputeConfirmations(conn)
   const recordEngine = createRecordEngine({
     ...shared,
-    computedFields: (companyId, recordId) => computeConfirmations.fieldsOf(companyId, recordId).flatMap(r => {
-      const label = pluginShelf.find(companyId, r.pluginId, r.pluginVersion)?.pkg.manifest.compute?.[r.name]?.label ?? '計算'
+    // The function's name only to who uses its plugin: a reader of the record may be somebody else.
+    computedFields: (member, recordId) => computeConfirmations.fieldsOf(member.companyId, recordId).flatMap(r => {
+      const label = (pluginUse.uses(member, r.pluginId) ? pluginShelf.find(member.companyId, r.pluginId, r.pluginVersion)?.pkg.manifest.compute?.[r.name]?.label : null) ?? '計算'
       return Object.keys(r.fields).map(field => ({ version: r.targetVersion, field, label }))
     }),
     concerned,

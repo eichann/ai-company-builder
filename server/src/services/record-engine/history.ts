@@ -76,7 +76,7 @@ export function ledgerReading(ctx: EngineContext) {
     const sources = sourceFieldsView(opened.records, opened.reader)
     // How many changes each version made, before anything was left out for this reader.
     const made = new Map(ledger.map(e => [e.version, e.changes.length]))
-    const computed = ctx.deps.computedFields?.(member.companyId, row.id) ?? []
+    const computed = ctx.deps.computedFields?.(member, row.id) ?? []
     return ok({ entries: scrubEvidence(scrubLedger(ledger, shown), member.userId, check).map(e => {
       const seen = sources.entry(row, e)
       // The fields a 業務の関数's answer was put into, only those this reader is shown the change of.

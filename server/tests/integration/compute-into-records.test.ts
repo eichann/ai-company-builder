@@ -12,7 +12,8 @@
  * - none for an empty input, a list, an empty or unknown value, or a field the AI wrote itself;
  * - a refusal is the same whether the plugin is missing, not the member's or not in the step, and never tells what the
  *   member cannot read;
- * - 経緯 names the field and the function, for a field the reader is shown; a row from before stays as it was.
+ * - 経緯 names the field and the function, for a field the reader is shown (the function only to who uses its plugin), and
+ *   opens past a row that cannot be read; a row from before stays as it was.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
@@ -286,6 +287,31 @@ describe('計算の答えは、サーバーが記録に入れる', () => {
     try { refusals.push(await propose(token, APPROVER)) } finally { db.prepare('DELETE FROM plugin_users WHERE company_id = ?').run(CO) }
     for (const r of refusals) expect(r).toEqual(refusals[0])
     expect(refusals[0]).toMatchObject({ status: 403, body: { code: 'COMPUTE_NOT_USABLE' } })
+  })
+
+  const historyOf = async (who: Json, id: string) => {
+    const r = await http({ user: who.userId, method: 'GET', path: `/api/companies/${CO}/records/item/${id}/history` })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    return r.body.data.entries.flatMap((e: Json) => e.computed ?? [])
+  }
+
+  it('その業務を使わない人には、記録を見られても「計算」とだけ出す', async () => {
+    const id = (await propose(await tokenOf(member), APPROVER)).body.data.record.id
+    const companyData = (await import('../../src/adapters/sqlite/company-data')).sqliteCompanyData(db)
+    companyData.forCompany(CO).plugins.saveUsers('sample-discount', { subjects: [{ type: 'user', id: member.userId }], revision: 1 }, ts(), owner.userId)
+    try {
+      expect(await historyOf(member, id)).toEqual([{ field: 'approver', label: '値引きの承認' }])
+      expect(await historyOf(colleague, id)).toEqual([{ field: 'approver', label: '計算' }])
+    } finally { db.prepare('DELETE FROM plugin_users WHERE company_id = ?').run(CO) }
+  })
+
+  it('読めない控えの行は飛ばし、経緯はほかの行と一緒に開く', async () => {
+    const id = (await propose(await tokenOf(member), APPROVER)).body.data.record.id
+    for (const broken of ['{"approver":', 'null', '["approver"]']) {
+      db.prepare(`INSERT INTO compute_confirmations (company_id, plugin_id, plugin_version, name, input, answer, user_id, op, target, target_version, created_at, fields)
+        SELECT company_id, plugin_id, plugin_version, name, input, answer, user_id, op, target, target_version, created_at, ? FROM compute_confirmations WHERE target = ? LIMIT 1`).run(broken, id)
+    }
+    expect(await historyOf(member, id)).toEqual([{ field: 'approver', label: '値引きの承認' }])
   })
 
   it('前からある表に欄を足しても、前の行はそのまま残る', async () => {
