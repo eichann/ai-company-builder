@@ -291,6 +291,14 @@ describe('送らない', () => {
     expect(told).toEqual([{ of: 'end', why: 'not_allowed' }])
   })
 
+  it('記録を見られなくなったら、任せた中身も見えない（同じ押しが届き直しても）', () => {
+    const press = { shownHash: value(svc.show(sakura, PLAN)).hash, pressId: 'press-0001' }
+    value(svc.entrust(sakura, PLAN, press))
+    expect(svc.listOwn(sakura)[0].content?.title).toBe(PLAN.title)
+    reads = false
+    for (const v of [svc.listOwn(sakura)[0], value(svc.entrust(sakura, PLAN, press))]) expect([v.content, v.subject]).toEqual([null, null])
+  })
+
   it('ほかの人は、任せた催促に触れない', async () => {
     const id = made()
     expect(code(svc.stop(hayashi, id))).toBe('not_found')
@@ -322,6 +330,19 @@ describe('1回の権利は1度だけ', () => {
     now = at1
     await look(id, waitingOn('u-kashiwagi'))
     expect([posted.length, lastCheck()]).toEqual([1, false])
+  })
+
+  it('送る準備のあいだに別の確かめが始まったら、古い方では送らない。送っている途中なら、新しい確かめを待たせる', async () => {
+    const id = made()
+    now = at1
+    let newer = ''
+    duringReady = () => { duringReady = () => {}; newer = value(svc.startLook(sakura, id)).lookId }
+    expect(await look(id, waitingOn('u-kashiwagi'))).toEqual({ is: 'held', why: 'stale' })
+    expect(value(await svc.answer(sakura, id, newer, { ...seen, standing: waitingOn('u-hayashi') }))).toEqual({ is: 'held', why: 'not_shown' })
+    let during = ''
+    onTheWay = () => { during = code(svc.startLook(sakura, id)) }
+    expect(await look(id, waitingOn('u-kashiwagi'))).toEqual({ is: 'sent', round: 1 })
+    expect([during, posted.length]).toEqual(['sending', 1])
   })
 
   it('2台の PC の答えが重なっても1通だけ', async () => {

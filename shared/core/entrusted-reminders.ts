@@ -116,6 +116,7 @@ export const REMINDER_REFUSALS = {
   // Of whom is not said: it may be a member this one knows nothing of.
   in_force: 'この件の催促は、もう任されています。',
   subject_fixed: '催促する物は、任せたあとで別の物に変えられません。',
+  sending: 'いま催促を送っているところです。少し待ってから、もう一度確かめてください。',
   look_over: 'この確かめは、もう新しいものに替わっています。',
 } as const
 

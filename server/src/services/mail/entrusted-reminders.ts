@@ -64,7 +64,7 @@ export interface ReminderView {
   id: string
   recordId: string
   subject: string | null
-  /** Null once the texts were cleared. */
+  /** Null once the texts were cleared, or while its record is not the owner's to read. */
   content: ReminderContent | null
   rounds: ReminderRoundRow[]
   endedAt: string | null
@@ -89,8 +89,9 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     const r = repo(who.companyId).byId(id)
     return r && r.userId === who.userId ? r : null
   }
-  const viewOf = (companyId: string, r: EntrustedReminderRow): ReminderView => ({
-    id: r.id, recordId: r.recordId, subject: r.subject, content: reminderContentOf(r.content), rounds: repo(companyId).rounds(r.id), endedAt: r.endedAt, endReason: r.endReason,
+  /** What it says goes with its record: not shown to an owner who no longer reads that. */
+  const viewOf = (companyId: string, r: EntrustedReminderRow, reads = deps.readsRecord(companyId, r.userId, r.recordId)): ReminderView => ({
+    id: r.id, recordId: r.recordId, subject: reads ? r.subject : null, content: reads ? reminderContentOf(r.content) : null, rounds: repo(companyId).rounds(r.id), endedAt: r.endedAt, endReason: r.endReason,
   })
 
   /** Ends it once and, unless they did it or are gone, tells them. In the caller's transaction. */
@@ -144,6 +145,8 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
   function decide(companyId: string, id: string, look: Look): Step {
     const r = repo(companyId).byId(id)
     if (!r || r.endedAt !== null) return { result: { is: 'ended', why: r?.endReason ?? null } }
+    // Another look began while this one was being carried out: what it sees counts.
+    if (r.lookId !== look.id) return { result: { is: 'held', why: 'stale' } }
     const round = openRound(companyId, id)
     const v = judge(companyId, r, look, round)
     if (v.is === 'stop') {
@@ -235,6 +238,8 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     /** A look at the thing begins now, by the server's clock. The newest look is the one whose answer counts. */
     startLook(who: ReminderOwner, id: string): ReminderAnswer<{ lookId: string }> {
       if (!own(who, id)) return no('not_found')
+      // Nothing newer is seen while a round is on its way: that round goes by the look that let it.
+      if (repo(who.companyId).rounds(id).some(t => t.state === 'sending')) return no('sending')
       const lookId = deps.ids.newId()
       return repo(who.companyId).startLook(id, lookId, deps.clock.now()) ? ok({ lookId }) : no('not_found')
     },
