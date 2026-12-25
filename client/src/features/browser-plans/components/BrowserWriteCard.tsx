@@ -7,13 +7,14 @@ import type { BrowserInspectionView } from '../../../../shared/browser-inspectio
 import { useInterval } from '../../../shared/hooks/useInterval'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
 import { BROWSER_WORK_CARD_WORDS as WW, pressMoneyText, writeLineSaid } from '../../../../shared/browser-frame-writes'
-import { CARRIED_WORDS } from '../../../../shared/browser-carried'
+import { CARRIED_WORDS, computedTimes } from '../../../../shared/browser-carried'
 import { BROWSER_WAITING_WORDS } from '../../../../shared/browser-waiting-cards'
 import { cardReminderCalls, type ReminderCalls, allowBrowserWrite, pressBrowserWrite, cancelBrowserWrite, confirmBrowserWrite, confirmBrowserWriteValue, getBrowserWriteCard, openBrowserSite, runBrowserWrite, type BrowserStopDecisions, type BrowserWriteAnswers, type BrowserWriteOutbound, type BrowserWriteReads } from '../api'
 import { WRITE_CARD_UNREADABLE, useBrowserWrite } from '../hooks/useBrowserWrite'
 import { useCardWait, type CardWaitAround } from '../hooks/useCardWait'
 import { putWrite } from '../writeStore'
 import { cardChecks, splitHeadline, writeCardRefreshMs } from '../model'
+import { CarriedValues } from './CarriedValues'
 import { OperatorTrail } from './OperatorTrail'
 import { OpenSiteWindow } from '../../../shared/ui/OpenSiteWindow'
 import { BROWSER_WORDS } from '../../../../shared/browser-operation'
@@ -123,7 +124,6 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   }
   const { result, next } = view
   const mine = view.mine ?? []
-  const carried = mine.flatMap((v): InfoValue[] => (v.from ? [{ label: v.label, value: v.value, from: <span className="block">{CARRIED_WORDS.cardFrom(v.from, dayTime(v.from.at))}</span> }] : []))
   const given = mine.flatMap((v): InfoValue[] => (v.from ? [] : [{ label: v.label, value: <TextValue text={v.money ? pressMoneyText(v.value) : v.value} /> }]))
   const preview = cardId.startsWith('bf_') ? view.values.map((v): InfoValue => ({ label: v.label, value: v.value })) : []
   const ready = view.phase === 'ready' && !!view.contentHash
@@ -136,11 +136,12 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   const read = view.card && (view.card.headline !== result?.headline || view.card.sections.length > 0 || view.card.checks.length > 0 || view.card.notes.length > 0 || view.card.account)
     ? readCard({ card: view.card, readAt: view.readAt ?? '', siteLabel: view.siteLabel }) : null
   const values = <>
-    {carried.length > 0 && <Headed heading={result ? CARRIED_WORDS.cardHeadingAfter : CARRIED_WORDS.cardHeading} values={carried} data={{ 'data-carried-values': '' }} />}
+    <CarriedValues values={mine} readAt={dayTime} written={wait?.written() ?? null} after={!!result} />
     <Headed heading={W.ownValues} values={given} data={{ 'data-own-values': '' }} />
   </>
   const trail = view.trail ? <OperatorTrail trail={view.trail} asked={next && next.kind !== 'login' ? next.question : null} /> : null
-  const addresses = view.addresses ? <MoreSection title={W.planAddresses}>{view.addresses.join('\n')}</MoreSection> : null
+  const times = computedTimes(mine, dayTime)
+  const addresses = view.addresses || times ? <>{times && <MoreSection title={CARRIED_WORDS.cardCalcTimes}>{times}</MoreSection>}{view.addresses && <MoreSection title={W.planAddresses}>{view.addresses.join('\n')}</MoreSection>}</> : null
   const plan = view.sentences.length > 0 ? <MoreSection title={result ? W.wasToDo : W.willDo}>{view.sentences.join('\n')}</MoreSection> : null
   const reminderPorts = reminders?.ports
 

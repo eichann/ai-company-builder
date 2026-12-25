@@ -74,7 +74,7 @@ export function skillsTakenBySetWatches(handle: CompanyData): ReadonlyMap<string
 /**
  * Whether a job of `userId` (its responsible person) waits for their 「議事録を確認する」 to be done by a person (the `review_done`
  * line): approved and active or paused (a paused one may be resumed). Its event is a person's row only (`ledgerRowIsEvent`), so
- * nothing else may finish such a review for them (outbound-mail.ts `finishWorkSent`).
+ * nothing else may finish such a review for them (outbound-mail.ts `finishReview`).
  */
 export function awaitsReviewDone(handle: CompanyData, userId: string): boolean {
   return handle.jobs.list().some(job => {

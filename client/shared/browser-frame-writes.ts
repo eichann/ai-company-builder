@@ -24,6 +24,7 @@ import { BROWSER_CARD_CHECKED_BY_WORDS, type BrowserCard, type BrowserCardCheck,
 import type { BrowserFrameView } from '../../shared/types/browser-frames'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from './browser-runner'
 import type { HeldPart } from './browser-attach'
+import { pressValueShowable } from './shown-value'
 import { said } from './browser-point'
 import { BROWSER_WORDS } from './browser-operation'
 import { BROWSER_WRITE_CARD_WORDS, type BrowserWriteView } from './browser-line-writes'
@@ -36,6 +37,7 @@ import {
 
 /** The chat AI's one generic write tool (`mcp__acb_browser__browser_work`). */
 export { BROWSER_WORK_TOOL, BROWSER_WORK_TOOL_ID } from './browser-browse'
+export { pressValueShowable }
 
 export const BROWSER_WORK_LIMITS = Object.freeze({
   /**
@@ -356,19 +358,6 @@ export function pressMoneyText(value: string): string {
   return `${m[1]}${m[2].replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',')} 円`
 }
 
-/**
- * A value the card could not show as it is sent: a nested JSON value (read as `\u0000`) or a character that is invisible
- * or turns text around (control, zero-width, soft hyphen, word joiner, bidirectional marks, the line and paragraph
- * separators that look like no break). A line break and a tab are shown as they are. The zero-width joiner is the one
- * exception, and only inside an emoji sequence (👩‍💻), where it is what the emoji is (`PRESS_ZWJ_BAD_RE`).
- */
-// eslint-disable-next-line no-control-regex -- the point is to find control characters
-const PRESS_VALUE_BAD_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200c\u200e\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/
-/** A zero-width joiner not between two parts of an emoji (an emoji, its variation selector or skin tone, then another emoji). */
-const PRESS_ZWJ_BAD_RE = /(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}]\ufe0f?)\u200d|\u200d(?!\p{Extended_Pictographic})/u
-
-/** Whether the card can show this text as it is (`PRESS_VALUE_BAD_RE`, `PRESS_ZWJ_BAD_RE`): a file's name on the card, too. */
-export const pressValueShowable = (value: string): boolean => !PRESS_VALUE_BAD_RE.test(value) && !PRESS_ZWJ_BAD_RE.test(value)
 
 /**
  * What the person's card shows of a held write to a `confirm: person` frame: the address's open parts (which record it

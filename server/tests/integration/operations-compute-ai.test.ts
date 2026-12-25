@@ -43,7 +43,7 @@ compute:
       discount_rate: { kind: number, label: 値引き率（%） }
     output:
       needs_approval: { kind: boolean }
-      approver: { kind: text }
+      approver: { kind: text, label: 承認する人 }
     table:
       rows:
         - when: { discount_rate: { gt: 15 } }
@@ -267,7 +267,7 @@ describe('ふつうの相談の AI は、本人が使っている業務の計算
     expect(of('sample-flow')[0]).toEqual({
       name: 'discount_approval', label: '値引きの承認の要否', readsRecords: false, intoRecords: true,
       inputs: [{ name: 'discount_rate', kind: 'number', label: '値引き率（%）' }],
-      outputs: [{ name: 'needs_approval', kind: 'boolean' }, { name: 'approver', kind: 'text' }],
+      outputs: [{ name: 'needs_approval', kind: 'boolean' }, { name: 'approver', kind: 'text', label: '承認する人' }],
     })
     expect(of('sample-match')).toMatchObject([{ name: 'unmatched', readsRecords: true, outputs: [{ name: 'count', kind: 'number' }, { name: 'bills', kind: 'list', of: { bill: 'record', reason: 'text' } }] }])
   })
