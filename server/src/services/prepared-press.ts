@@ -28,7 +28,7 @@ import { canonicalJson } from '../../shared/core/fixed-content'
 import { mayWithdraw } from '../../shared/core/approval-machine'
 import { changedLines, CORRECTION_NOTHING_LINE, correctionLeftLines, OTHERS_REQUEST_LINE, SET_CORRECTED, type PressLine } from '../../shared/core/run-correction'
 import { unfilledLeftText } from '../../shared/core/unfilled-marks'
-import { CHAT_NOT_SHOWN_TEXT, namesWhomShown, whomShown } from '../../shared/core/outbound-words'
+import { CHAT_NOT_SHOWN_TEXT, earlierNotShownText, namesWhomShown, whomShown } from '../../shared/core/outbound-words'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { MAX_STEP_SENDS } from '../../shared/core/plugin-flow-declaration'
 import { PLUGIN_RUN_STEP_SEPARATOR } from '../../shared/core/plugin-run-step-name'
@@ -516,6 +516,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     if (given.attachmentsShown !== undefined) body.attachmentsShown = given.attachmentsShown
     if (given.awaitReply !== undefined) body.awaitReply = given.awaitReply
     if (given.recipientsShown !== undefined) body.recipientsShown = given.recipientsShown
+    if (given.earlierShown !== undefined) body.earlierShown = given.earlierShown
     const sent = await mail.send(member, v.id, body)
     if (sent.ok) return { state: sent.value.outcome === 'sent' ? 'sent' : 'unknown', code: null }
     const code = typeof sent.body.code === 'string' ? sent.body.code : null
@@ -781,7 +782,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     },
 
     /**
-     * POST /ai-runs/:runId/prepared/press `{ hash, attachmentsShown?, awaitReply?, recipientsShown? }`: each slot in the declared order,
+     * POST /ai-runs/:runId/prepared/press `{ hash, attachmentsShown?, awaitReply?, recipientsShown?, earlierShown? }`: each slot in the declared order,
      * as far as what it rests on went. Answers the one result and each slot's.
      */
     async press(member: Member, runId: string, body: unknown, route: { showsOkReasons?: boolean } = {}): Promise<Outcome<{ press: PressAnswer }>> {
@@ -824,6 +825,9 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         if (left !== null) return refuse('conflict', left, { code: 'UNFILLED_LEFT' })
         const whom = whomShown(f.draft)
         if (whom !== undefined && !(whom && namesWhomShown(b.recipientsShown, whom[0]))) return refuse('conflict', CHAT_NOT_SHOWN_TEXT, { code: 'RECIPIENT_NOT_SHOWN' })
+        // …or whose earlier message to them it does not show (asked again at the message's own send).
+        const unseen = earlierNotShownText(f.draft.earlierToSame, b.earlierShown)
+        if (unseen !== null) return refuse('conflict', unseen, { code: 'EARLIER_SEND_NOT_SHOWN' })
       }
       const claim = deps.newClaim()
       const at = now()

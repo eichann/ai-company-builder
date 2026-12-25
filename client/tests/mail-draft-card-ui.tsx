@@ -199,13 +199,15 @@ const slackDraft: OutboundMailView = {
     to: SLACK === 'noone' ? [] : [{ ref: `r${'7'.repeat(24)}`, email: 'moriya@div.example', name: '森谷 舞', source: 'member' as const, firstTime: false }],
   } : {}),
   ...(SLACK === 'startsent' ? { state: 'sent' as const, to: [], body: null, bodyDeleted: true, sentAt: '2026-11-05T06:52:00Z' } : {}),
+  ...(SLACK === 'earlier' ? { earlierToSame: { sendId: 'send-1', messageId: 'outbound_message-0ea1ea1ea1ea1ea1', message: '11/04 10:05 に、この件で同じ相手へ送っています' } } : {}),
   ...(SLACK === 'others' ? { state: 'unknown' as const, byMe: false } : {}),
 }
 if (SLACK) commands.register('settings.openSlack', () => { document.body.dataset.slackSettings = 'opened' })
 if (SLACK) installElectronAPI({
   getOutboundMail: async () => ({ success: true, draft: slackDraft }),
-  sendOutboundMail: async (_companyId, _messageId, hash, _awaitReply, _files, _reason, _leave, _asOf, recipientsShown) => {
-    report(hash, 'null', JSON.stringify(recipientsShown ?? null))
+  sendOutboundMail: async (_companyId, _messageId, hash, _awaitReply, _files, _reason, _leave, _asOf, recipientsShown, earlierShown) => {
+    report(hash, 'null', JSON.stringify(recipientsShown ?? null), JSON.stringify(earlierShown))
+    if (SLACK === 'late' && earlierShown === null) return { success: false, offline: false, code: 'EARLIER_SEND_NOT_SHOWN', error: '11/04 10:05 に、この件で同じ相手へ送っています。確かめてから、もう一度押してください。何も送っていません。', draft: { ...slackDraft, earlierToSame: { sendId: 'send-2', messageId: 'outbound_message-0ea1ea1ea1ea1ea2', message: '11/04 10:05 に、この件で同じ相手へ送っています' } } }
     if (SLACK === 'consent') return { success: false, offline: false, code: 'SLACK_CONSENT_NEEDED', error: 'Slack で送るには、Slack の「返事を送る許可」が要ります（設定 → Slack）。何も送っていません。' }
     if (SLACK === 'off') return { success: false, offline: false, code: 'SLACK_FEATURE_OFF', error: 'Slack の「返事を送る」の許可をオフにしています。アプリの「設定」→「Slack」でオンにしてから、もう一度押してください。何も送っていません。' }
     return { success: true, outcome: 'sent', draft: { ...slackDraft, state: 'sent', sentAt: '2026-11-05T06:52:00Z', providerMessageId: '1.2' } }

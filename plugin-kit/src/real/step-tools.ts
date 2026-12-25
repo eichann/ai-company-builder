@@ -93,6 +93,10 @@ function mailTools(): StepTool[] {
       i => ({ method: 'POST', path: '/outbound', body: i })),
     tool('mail_draft_update', 'メールの下書きを直す（送らない）。変える欄だけ渡す。', { id: { type: 'string', description: '下書きの id' }, expectedVersion: { type: 'integer', description: '下書きの version' }, toRefs: refs('mail_recipients の ref'), ...content }, ['id', 'expectedVersion'],
       i => ({ method: 'PUT', path: `/outbound/${enc(String(i.id))}`, body: without(i, 'id') })),
+    tool('colleague_message_draft', '社内の1人へ直接送る文の下書きを作る（送らない）。相手は、読んだ記録に出ている人の id で選ぶ。1人に決められない時は推測しない。', {
+      toMember: { type: 'string', description: '相手（会社のメンバー1人）の id。名前やアドレスは渡せない' }, taskId: { type: 'string', description: 'どのやることの件か' }, bundleId: about.bundleId,
+      body: { type: 'string', description: '送る文（テキストだけ）' },
+    }, ['toMember', 'body'], i => ({ method: 'POST', path: '/outbound', body: i })),
   ]
 }
 

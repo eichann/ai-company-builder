@@ -91,6 +91,34 @@ export function namesWhomShown(given: unknown, email: string): boolean {
   return Array.isArray(given) && given.length === 1 && given[0] === email
 }
 
+/** An earlier message to the same colleague about the same やること, as a draft's view carries it (`OutboundMailView.earlierToSame`). */
+export interface EarlierToSame {
+  /** The send it names: what the press says it was shown. */
+  sendId: string
+  /** Its record (［開く］). */
+  messageId: string
+  message: string
+}
+
+/**
+ * What the send of a first message to a colleague says it was shown of an earlier one: that send, or null when the card
+ * showed none. Undefined: a message whose send says nothing of it.
+ */
+export function earlierShown(m: Outgoing & { earlierToSame?: EarlierToSame }): string | null | undefined {
+  return sendNamesWhomShown(m) ? m.earlierToSame?.sendId ?? null : undefined
+}
+
+/**
+ * Why a press does not go: the newest earlier message (`newest`) is not the one its card showed (`given`: the request's
+ * `earlierShown`, as it came; absent from an app that shows none). Null: it goes.
+ */
+export function earlierNotShownText(newest: EarlierToSame | null | undefined, given: unknown): string | null {
+  if (!newest || given === newest.sendId) return null
+  return given === undefined
+    ? `${newest.message}。お使いのアプリでは、それを表示できません。アプリを新しくして、確かめてから送ってください。何も送っていません。`
+    : `${newest.message}。確かめてから、もう一度押してください。何も送っていません。`
+}
+
 /** The words of a message, by what it is: the one way to them (a first Slack message never says 「返事」 or 「スレッド」). */
 export function outboundWords(m: Outgoing): Readonly<ChannelWords> {
   return sendNamesWhomShown(m) ? CHAT_START_WORDS : OUTBOUND_CHANNEL_WORDS[m.channel]

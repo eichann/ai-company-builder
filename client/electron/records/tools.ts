@@ -585,6 +585,25 @@ export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
   },
 ]
 
+/**
+ * A first message to one colleague. Whom, about what, the words — nothing else: a member's id only (never a name, an address
+ * or an account), and no tool sends or schedules it (the server drafts; the person's press on the card sends).
+ */
+const COLLEAGUE_DRAFT_TOOL: RecordToolSpec = {
+  name: 'colleague_message_draft', readOnly: false, mailCard: 'changed',
+  display: recordToolDisplay('colleague_message_draft'),
+  schema: z.object({
+    toMember: z.string().min(1).max(200).describe('送る相手（会社のメンバー1人）の id。読んだ記録の担当などの欄や people に出ている id だけ。名前やアドレスは渡せない / the colleague\'s member id, as a record you read shows it (a person field, or people); never a name or an address'),
+    taskId: recordRef('task').optional().describe('どのやることの件か。分かるなら必ず渡す / the task it is about; always give it when there is one'),
+    bundleId: bundleRef().optional(),
+    body: z.string().min(1).max(4000).describe('送る文（テキストだけ） / plain text'),
+  }).strict(),
+  description: '社内の1人へ Slack で直接送る文の下書きを作る（送らない）。確認や返事をお願いする文など。どの件か（taskId、無ければ bundleId）を必ず渡す。カードとして出て、送るのはメンバー本人がカードで押したときだけなので、「送りました」とは決して言わない。' +
+    '相手は、読んだ記録に出ている人の id で選ぶ。だれに送るか、記録から1人に決められないときは、推測せずメンバーに聞く。同じ件で同じ相手への下書きがもうあるときは、新しく作らずその下書きを直す。分からないことは（要確認：〇〇）の形で残す。\n' +
+    'Draft a direct Slack message to one colleague (NOT sent), e.g. asking them to check or answer something. Always say what it is about (taskId, else bundleId). It appears as a card; only the member sends it from the card. Never say it was sent. Choose the person by the id a record you read shows; when the records do not settle on one person, ask the member, never guess. A draft already there for the same matter and person is revised instead of making another.',
+  request: input => ({ method: 'POST', path: '/outbound', body: input }),
+}
+
 const MAIL_AWAIT_JA = '新しく送るメールが相手の返事を必要とするなら expectsReply: true（メンバーが送るときに「返事を待つ」を選べ、返事が来なければ催促を用意する流れになる）。\n'
 const MAIL_AWAIT_EN = 'For a new mail that needs their answer set expectsReply: true (the member may then choose 「返事を待つ」 when sending; silence leads to a follow-up draft). '
 
@@ -1324,7 +1343,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     if (answer && Array.isArray(answer.plugins)) plugins = answer
   } catch { /* no plugin tools this turn */ }
   // Mail tools exist where outbound_message does; drafting needs an act token (Codex reads only).
-  const mail = types.some(t => t.name === 'outbound_message') ? [REPLY_CONTEXT_TOOL, MAIL_LOOKUP_TOOL, MAIL_SHOW_TOOL, ...(access.scope === 'act' ? mailActionTools(features) : [])] : []
+  const mail = types.some(t => t.name === 'outbound_message') ? [REPLY_CONTEXT_TOOL, MAIL_LOOKUP_TOOL, MAIL_SHOW_TOOL, ...(access.scope === 'act' ? [...mailActionTools(features), COLLEAGUE_DRAFT_TOOL] : [])] : []
   // A member's job proposal: a person present (never an unattended run), an act token not bound to a run.
   const offersJobProposals = options.jobProposals === true && access.scope === 'act' && access.boundToRun !== true
   // A turn the member started, as the server marked its token (records.md "The AI at the member's request").

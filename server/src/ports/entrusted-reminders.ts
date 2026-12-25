@@ -111,6 +111,8 @@ export interface EntrustedReminderRepository {
   sendingBefore(before: string, limit: number): Array<{ id: string; round: number; to: string }>
   /** One about this record, or about the same thing outside, went or may have gone to `to` at or after `since`; `but`: not that one. */
   remindedSince(about: { recordId: string; subject: string | null }, to: string, since: string, but?: { id: string; round: number }): boolean
+  /** The newest one of a member's own reminders about this record that went, is going or may have gone to `to`. */
+  lastTo(userId: string, recordId: string, to: string): (Pick<ReminderSendRow, 'round' | 'claimedAt' | 'settledAt'> & { id: string; state: 'sending' | 'sent' | 'unknown' }) | null
   /** Clears the texts, and what was looked at, of those ended before `before`; how many. */
   clearContent(before: string, at: string): number
 }

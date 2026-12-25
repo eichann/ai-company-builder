@@ -156,7 +156,7 @@ const KNOWN_VENDOR_REFS: Known = {
   'mail/acb-sends.ts': { literals: 1 },
   'mail/inbox-triage.ts': { literals: 1 },
   // The Slack send's refusals by reason, and the stored channel 'slack'.
-  'mail/outbound-mail.ts': { constants: 9, literals: 8 },
+  'mail/outbound-mail.ts': { constants: 9, literals: 3 },
   // A thread pointer's Gmail / Slack id shapes, and the stored channel 'slack'.
   'mail/threads.ts': { constants: 6, literals: 3 },
   // Minutes read through the members' Google connections: their refusals, actor and grants.
