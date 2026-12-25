@@ -289,6 +289,25 @@ test('never quietly done: a value that differs, one nobody read back and a write
   await expect(ended(page).getByText('送る：/payments', { exact: true })).toBeVisible()
 })
 
+test('two more writes in doubt: ［済んでいた］ names the one it answers, and the others stand apart, in sight', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', result: 'unknown', two: '1' }))
+  const list = (heading: string) => ended(page).locator('div', { has: page.getByText(heading, { exact: true }) }).last().getByRole('listitem')
+  await expect(list('確かめる書き込み')).toHaveText(['送る：/payments'])
+  await expect(list('ほかの、届いたか分からない書き込み')).toHaveText(['送る：/receipts', '送る：/payments'])
+  await expect(list('ほかの、届いたか分からない書き込み').first()).toBeVisible()
+})
+
+test('one of two writes in doubt answered: that the other is still not known stands in sight', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', result: 'answered' }))
+  await expect(ended(page).getByRole('note')).toContainText('届いたか分からない書き込みが 1 件あります')
+})
+
+test('an amount read on another site and sent as an amount is written as one after the run too', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', result: 'receipt', carried: 'money' }))
+  await expect(ended(page).locator('[data-carried-values]').getByText('88,000 円', { exact: true })).toBeVisible()
+  await expect(ended(page).locator('[data-carried-values]').getByText('RG-2043', { exact: true })).toBeVisible()
+})
+
 test('a write outside the promise: where it goes and what is written are in sight before ［書いてよい］; ［書かない］ says no', async ({ page }) => {
   for (const [name, call] of [['書いてよい', 'allowBrowserWrite true'], ['書かない', 'allowBrowserWrite false']] as const) {
     await openPreview(page, 'browser-inspection-card', q({ frame: '1', ask: '1' }))
