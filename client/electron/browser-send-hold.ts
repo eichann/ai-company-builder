@@ -150,7 +150,8 @@ export function heldWindow(record: BrowserRecordSurface, w: HeldWindowSteps): { 
       asking = asking.then(async () => {
         if (gone.signal.aborted) return
         const goes = await w.ask(gone.signal).catch(() => false)
-        hold.decide(send.id, goes === true && !gone.signal.aborted)
+        // One already stopped (no answer in time, the window gone) is no longer there to decide.
+        hold.decide(send.id, goes === true)
       })
     },
     answered(send, stopped) {

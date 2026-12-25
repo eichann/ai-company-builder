@@ -104,6 +104,14 @@ test('the window going stops everything waiting, and what still comes', () => {
   assert.equal(w.timers.size, 0)
 })
 
+test('one that ended cannot be shown to hold again: a window is held once', () => {
+  const w = world()
+  w.hold.end()
+  w.hold.prove(SAMPLE)
+  w.ask({ url: SAMPLE })
+  assert.equal(w.hold.begin(), false)
+})
+
 test('what the person did not press is stopped without a question: a save of the page\'s own, the background program, a connection kept open', () => {
   const w = world()
   assert.deepEqual(w.ask({ fromWindow: false }), { taken: true, answers: [false] })
@@ -223,7 +231,11 @@ test('the showing over, by the person or by itself: what waits is stopped and to
   assert.deepEqual(waiting, [false], 'an answer after the end sends nothing')
   const lost = shown()
   await lost.record.start(lost.to)
+  lost.press()
+  const last = lost.sends()
+  assert.deepEqual(last, [])
   lost.lose()
+  assert.deepEqual(last, [false])
   assert.deepEqual(lost.ends, ['lost'])
   assert.equal(lost.log.at(-1), 'close')
   assert.deepEqual(lost.sends(), [false])
