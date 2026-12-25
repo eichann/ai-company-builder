@@ -9,6 +9,7 @@ import type { BrowserPageWords } from '../shared/browser-browse'
 import { reminderContentProblem, renderedReminders } from '../../shared/core/entrusted-reminders'
 
 const NAMES: Record<string, string> = { me: '申請 花子', a: '柏木 透', b: '森下 葵', c: '野々村 空' }
+const NO_ANSWER = { ok: false as const, code: null, say: null }
 const MONDAY = Date.parse('2026-12-14T01:00:00Z')
 const ASK: ReminderAskInput = {
   record: 'r1', title: '研修の契約', texts: null, writtenFrom: [],
@@ -18,7 +19,7 @@ const ASK: ReminderAskInput = {
 /** The server's part, faked with its own rules of what can be entrusted. */
 function world(o: { number?: string; turn?: object } = {}) {
   const kept: ReminderView[] = [], calls: string[] = [], pressed = new Map<string, ReminderView>()
-  const s = { number: o.number ?? null as string | null, me: 'me' as string | null, refuse: null as Answered<never> | null, lose: 0, losesAnswer: 0, now: MONDAY, offered: true }
+  const s = { number: o.number ?? null as string | null, me: 'me' as string | null, refuse: null as Answered<never> | null, offline: false, lose: 0, losesAnswer: 0, now: MONDAY, offered: true }
   const shown = (p: ReminderPlan): ShownContent => ({ ...p, timeZone: 'Asia/Tokyo', people: [...new Set(p.steps.flatMap(x => x.people.flatMap(y => y.member ?? [])))].map(member => ({ member, name: NAMES[member] })) })
   const full = (c: ShownContent) => ({ ...c, people: c.people.map(p => ({ ...p, destination: 'x' })), watched: {} })
   const hash = (p: ReminderPlan) => `h${JSON.stringify(p).length}-${JSON.stringify(p)}`.slice(0, 180) + JSON.stringify(p.steps.map(x => x.chosen)) 
@@ -38,9 +39,9 @@ function world(o: { number?: string; turn?: object } = {}) {
       if (s.losesAnswer > 0) { s.losesAnswer--; return { ok: false, code: null, say: null } }
       return { ok: true, value: v }
     },
-    list: async () => ({ ok: true, value: kept.map(v => ({ ...v })) }),
+    list: async () => (s.offline ? NO_ANSWER : { ok: true, value: kept.map(v => ({ ...v })) }),
     async subject(_c, id, subject) { calls.push(`subject ${id} ${subject}`); const v = kept.find(x => x.id === id)!; v.subject = subject; return { ok: true, value: { ...v } } },
-    async stop(_c, id) { calls.push(`stop ${id}`); const v = kept.find(x => x.id === id)!; v.endedAt = new Date(s.now).toISOString(); v.endReason = 'person'; return { ok: true, value: { ...v } } },
+    async stop(_c, id) { calls.push(`stop ${id}`); if (s.offline) return NO_ANSWER; const v = kept.find(x => x.id === id)!; v.endedAt = new Date(s.now).toISOString(); v.endReason = 'person'; return { ok: true, value: { ...v } } },
     record: async (_c, id) => (id === 'r1' ? { id, type: 'contract', fields: { number: s.number } } as never : null),
     types: async () => [{ definition: { name: 'contract', fields: { number: { label: '番号' }, state: { label: '様子', seenOnSite: { key: 'number', means: { w: 'waiting' }, turn: o.turn ?? { who: ['番'] }, route: { step: ['段'], who: ['人'], how: { words: { any: ['1人'], look: ['確認'] } } } } } } } }] as never,
     members: async () => Object.entries(NAMES).map(([id, name]) => ({ id, name })),
@@ -159,6 +160,55 @@ test('a request that did not go takes its 催促 back', async () => {
   await r.notSent()
   assert.equal(w.kept[0].endReason, 'person')
 })
+
+for (const lost of [0, 2]) {
+  test(`offline when the request did not go${lost ? ', and never told it was entrusted' : ''}: taken back as soon as the server answers, and given no number meanwhile`, async () => {
+    const w = world(), r = await prepared(w)
+    w.s.losesAnswer = lost
+    await r.press({ hash: offerOf(r).hash })
+    w.s.offline = true
+    await r.notSent()
+    assert.equal(await w.desk.list('c1'), null)
+    assert.equal(w.kept[0].endedAt, null)
+    w.s.offline = false
+    // The record has a number by now, of another request.
+    w.s.number = 'R-1042'
+    assert.equal((await w.desk.list('c1'))?.[0].endReason, 'person')
+    assert.deepEqual(w.calls.filter(c => c.startsWith('subject')), [])
+    const stops = w.calls.filter(c => c.startsWith('stop')).length
+    await w.desk.list('c1')
+    assert.equal(w.calls.filter(c => c.startsWith('stop')).length, stops, 'once')
+  })
+}
+
+test('the same record asked for again: what is left of the one before goes first, and never the new one', async () => {
+  const w = world(), before = await prepared(w)
+  await before.press({ hash: offerOf(before).hash })
+  w.s.offline = true
+  await before.notSent()
+  const r = await prepared(w), hash = offerOf(r).hash
+  assert.equal(await r.press({ hash }), W.unsure, 'not while the one before is still there')
+  assert.equal(w.kept.length, 1)
+  w.s.offline = false
+  assert.equal(await r.press({ hash }), null)
+  await w.desk.list('c1')
+  assert.deepEqual(w.kept.map(v => v.endReason), ['person', null])
+})
+
+for (const offline of [false, true]) {
+  test(`asked for again with the box off${offline ? ', while the server does not answer' : ''}: what an earlier try left, its end not known, is not sent with the new number`, async () => {
+    const w = world(), before = await prepared(w)
+    await before.press({ hash: offerOf(before).hash })
+    // Whether that request arrived is not known: its 催促 stays. The member tries again and wants none.
+    const r = await prepared(w)
+    w.s.offline = offline
+    assert.equal(await r.press(null), null, 'the request itself goes')
+    w.s.offline = false
+    w.s.number = 'R-1042'
+    await w.desk.list('c1')
+    assert.deepEqual([w.kept[0].endReason, w.calls.filter(c => c.startsWith('subject'))], ['person', []])
+  })
+}
 
 test('the number comes from the record’s own field, whenever it is there: an app closed after the press loses nothing', async () => {
   const w = world(), r = await prepared(w)

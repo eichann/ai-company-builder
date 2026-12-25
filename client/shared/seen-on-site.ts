@@ -20,7 +20,7 @@ export type SeenWhyNot =
 /** How the state was read: no number, no name and no text of the page. */
 export interface HowSeen { where: SeenRead['where']; headings: SeenRead['headings']; address: string }
 /** Whom it waits for, all of them, as the site writes them (`people: null`: the step is known, and the site shows nobody's name there): for the person's screen and the server's match alone, never for a record, a log or an AI. */
-export type TurnSeen = { is: 'read'; now: Array<{ number: number | null; step: string | null; people: string[] | null }> } | { is: 'unread'; why: 'not-confirmed' | 'not-read' }
+export type TurnSeen = { is: 'read'; now: Array<{ number: number | null; step: string | null; people: string[] | null }> } | { is: 'unread' }
 export interface SeenShown {
   value: string
   valueLabel: string

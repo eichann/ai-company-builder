@@ -9,6 +9,7 @@
 // - the number comes from the record's own field and nowhere else (`list` hands it over when it is there), so an app closed
 //   right after the press loses nothing. A record that has a number already is not offered: it is of something else;
 // - a request that surely did not go takes its 催促 back; one whose fate is not known keeps it (it stays still without a number);
+// - one that could not be taken back then (`leftOver`) is given no number, and goes the next time the server answers (this app run);
 // - an older server, a company that takes no messages in, no service connected: no row, and the request goes as it always did.
 // To throw it away: this folder, its lines in main.ts, and `remind` of the request's tool.
 import { randomUUID } from 'node:crypto'
@@ -84,11 +85,16 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
   const turnedOff = new Set<string>()
   /** ［続ける］ offers on records: by person, company and record. */
   const again = new Map<string, Offered & { of: string; at: number }>()
+  /** Records whose 催促 without a number is still to be taken back: by person, company and record. Another person's stays theirs. */
+  const leftOver = new Set<string>()
+  const recordKey = (companyId: string, recordId: string) => `${deps.userId()}/${companyId}/${recordId}`
 
   const others = async (companyId: string, me: string) => (await deps.http.members(companyId))?.filter(m => m.id !== me) ?? null
   const offered = (plan: ReminderPlan, preview: Preview): Offered => ({ plan, preview, pressId: randomUUID() })
 
   async function send(companyId: string, o: Offered): Promise<Answered<ReminderView>> {
+    // One of the record's still to be taken back goes first: the server keeps one per record, and it must not take the new one with it.
+    if (leftOver.has(recordKey(companyId, o.plan.recordId)) && !await clearRecord(companyId, o.plan.recordId)) return { ok: false, code: null, say: null }
     const press = { plan: o.plan, shownHash: o.preview.hash, pressId: o.pressId }
     const a = await deps.http.entrust(companyId, press)
     // No answer: asked once more under the same id, which can only be the same reminder.
@@ -102,6 +108,19 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
     return a.say ?? REMINDER_DESK_WORDS.failed
   }
 
+  /** Whether nothing of the member's waits for a number on this record any more: found by the record, as one whose answer never came is. */
+  async function clearRecord(companyId: string, recordId: string): Promise<boolean> {
+    const key = recordKey(companyId, recordId), a = await deps.http.list(companyId)
+    if (!a.ok) return false
+    for (const v of a.value) {
+      if (v.recordId !== recordId || v.subject !== null || v.endedAt !== null) continue
+      if (!(await deps.http.stop(companyId, v.id)).ok) return false
+      deps.changed(companyId)
+    }
+    leftOver.delete(key)
+    return true
+  }
+
   /**
    * The member's own reminders, one whose record got its number meanwhile given it: from then on it is looked at. The one
    * place a number is handed over.
@@ -113,6 +132,11 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
     return Promise.all(a.value.map(async v => {
       const field = v.content?.subjectIn
       if (v.endedAt !== null || v.subject !== null || !field) return v
+      if (leftOver.has(recordKey(companyId, v.recordId))) {
+        const gone = await deps.http.stop(companyId, v.id)
+        if (gone.ok) leftOver.delete(recordKey(companyId, v.recordId))
+        return gone.ok ? gone.value : v
+      }
       const number = (await deps.http.record(companyId, v.recordId))?.fields[field]
       if (typeof number !== 'string' || number.trim() === '' || deps.userId() !== me) return v
       const bound = await deps.http.subject(companyId, v.id, number)
@@ -213,9 +237,7 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
         if (!mine()) return null
         if (on) { const why = await stop(companyId, on.id); if (why === null) on = null; return why }
         if (!unsure) return null
-        const a = await deps.http.list(companyId)
-        if (!a.ok) return REMINDER_DESK_WORDS.unsure
-        for (const v of a.value) if (v.recordId === plan.recordId && v.subject === null && v.endedAt === null && await stop(companyId, v.id) !== null) return REMINDER_DESK_WORDS.unsure
+        if (!await clearRecord(companyId, plan.recordId)) return REMINDER_DESK_WORDS.unsure
         unsure = false
         return null
       }
@@ -249,11 +271,14 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
           if (choice) return entrust(choice.hash)
           const why = await takeBack()
           if (why !== null) return why
+          // One of an earlier try at the same request too: how that ended was not known, so it was left waiting for a number.
+          // It cannot be asked now: the request goes, and that one is stopped before it could be given the number.
+          if (mine() && !await clearRecord(companyId, plan.recordId)) leftOver.add(recordKey(companyId, plan.recordId))
           declined = true
           turnedOff.add(box)
           return null
         },
-        async notSent() { await takeBack(); declined = true },
+        async notSent() { if (await takeBack() !== null) leftOver.add(recordKey(companyId, plan.recordId)); declined = true },
         async revise(hash, change) {
           if (!mine() || !here || here.preview.hash !== hash) return REMINDER_DESK_WORDS.gone
           // An entrusting whose answer never came is of what stood there before: taken back before it is changed.

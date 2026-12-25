@@ -254,9 +254,11 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       const turnConfirmed = turnPlace !== null && !asksAgain && await stillConfirmed(companyId, turnPlace)
       if (!same()) return { kind: 'not-kept', why: 'gone' }
       if (!confirmed && !person) return { kind: 'unsure', why: 'not-confirmed', line }
+      // Nothing is kept either: it would be written again at every look until somebody presses, and nobody is told whose turn it is.
+      if (!person && means === 'waiting' && turnPlace !== null && !turnConfirmed) return { kind: 'unsure', why: 'not-confirmed', line }
       const toPress = !confirmed || (person && turnPlace !== null && !turnConfirmed)
       const turn: TurnSeen | null = means !== 'waiting' || !whose ? null
-        : theirs?.kind === 'turn' && (turnConfirmed || toPress) ? { is: 'read', now: theirs.now } : { is: 'unread', why: theirs?.kind === 'turn' ? 'not-confirmed' : 'not-read' }
+        : theirs?.kind === 'turn' ? { is: 'read', now: theirs.now } : { is: 'unread' }
       const at = new Date(now()).toISOString()
       const shown: SeenShown = { value, valueLabel: fieldDef.optionLabels?.[value] ?? value, number, site: where.host, at, how, means, turn }
       const held: Held = {
