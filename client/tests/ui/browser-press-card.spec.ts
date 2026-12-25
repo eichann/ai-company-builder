@@ -12,14 +12,18 @@ test('one press: ［申請する］ sends the press of the registration it shows
   const state = await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1' }))
   const card = page.locator('[data-press-card]')
   await expect(card).toContainText('12,000 円')
+  // …and the characters typed into the site are there to look at.
+  await expect(card.getByText('金額：12000')).toBeHidden()
   await expect(card.locator('[data-press-item][data-not-written="true"]')).toContainText('部長')
   // Not said to be writing while it waits for the person, and when the wait ends is said.
   await expect(page.getByText('書いています…')).toHaveCount(0)
   // Where it goes and what is done there, in words a member reads; the whole address is one press away.
-  await expect(card.getByText('送り先：shop.example.test・すること：送る（作る・保存する）')).toBeVisible()
+  await expect(card.getByText('送り先', { exact: true })).toBeVisible()
+  await expect(card.getByText('shop.example.test', { exact: true })).toBeVisible()
+  await expect(card.getByText('送る（作る・保存する）', { exact: true })).toBeVisible()
   const address = card.getByText('shop.example.test/api/orders/register')
   await expect(address).toBeHidden()
-  await card.getByText('くわしい送り先（アドレス）').click()
+  await card.getByText('くわしく', { exact: true }).click()
   await expect(address).toBeVisible()
   await expect(card).not.toContainText('POST')
   await expect(card).toContainText('11:17 を過ぎると送らずに終わります。')
@@ -52,17 +56,18 @@ test('a press right as the card comes sends nothing and says so; the same press 
   await expect.poll(() => calls(page)).toEqual(['pressBrowserWrite 7 true'])
 })
 
-test('only the values the member did not write are marked, and how many is said first', async ({ page }) => {
+test('only the values the member did not write are marked, and they are named first', async ({ page }) => {
   await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1', rows: 'file' }))
   const card = page.locator('[data-press-card]')
   await expect(card.locator('[data-not-written="true"]')).toHaveCount(1)
   await expect(card.locator('[data-not-written="true"]')).toContainText('level')
-  await expect(card.locator('[data-press-look]')).toContainText('1 件')
+  await expect(card.locator('[data-press-look]')).toContainText('「level（画面で見た覚えのない項目）」')
   await expect(card).toContainText('見積書_みほん食品.pdf')
   // An empty field is shown, not coloured: it holds nothing to compare.
-  await expect(card.locator('[data-press-item]', { hasText: '（空）' })).not.toHaveAttribute('data-not-written', 'true')
+  await expect(card.locator('[data-press-empty]')).toContainText('備考')
+  await expect(card.locator('[data-press-empty]')).not.toHaveAttribute('data-not-written', 'true')
   // Nothing of what is sent is folded; the AI's words about the work are, below it.
-  await expect(card.locator('dl details, details dl')).toHaveCount(0)
+  await expect(card.locator('dl details, details [data-press-item], details [data-press-empty]')).toHaveCount(0)
   await expect(card.getByText('秋のクーポンを複製して、冬のクーポンを作ります')).toBeHidden()
 })
 
@@ -73,8 +78,9 @@ test('many values: jumping past them to the button sends nothing and goes to the
   await press(page).click()
   await expect(page.locator('[data-press-card]')).toContainText('まだ表示していない値がある')
   expect(await calls(page)).toEqual([])
-  await expect(page.locator('[data-press-item]').nth(29)).not.toBeInViewport()
-  for (let i = 0; i < 30; i++) { await page.locator('[data-press-item]').nth(i).evaluate(el => new Promise(r => { el.scrollIntoView({ block: 'center' }); requestAnimationFrame(() => requestAnimationFrame(r)) })) }
+  await expect(page.locator('[data-press-item]').last()).not.toBeInViewport()
+  const rows = await page.locator('[data-row-piece]').count()
+  for (let i = 0; i < rows; i++) { await page.locator('[data-row-piece]').nth(i).evaluate(el => new Promise(r => { el.scrollIntoView({ block: 'center' }); requestAnimationFrame(() => requestAnimationFrame(r)) })) }
   await press(page).scrollIntoViewIfNeeded()
   await press(page).click()
   await expect.poll(() => calls(page)).toEqual(['pressBrowserWrite 7 true'])

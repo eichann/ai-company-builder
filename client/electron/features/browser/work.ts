@@ -1256,7 +1256,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (landed) e.card = { ...e.card, headline: `${e.card.headline}${CW.readBackDone}` }
       e.readAt = new Date(now()).toISOString()
       e.phase = 'finished'
-      e.result = resultOf(end, records, e.card.headline)
+      e.result = { ...resultOf(end, records, e.card.headline), ...(receipts.length > 0 && end.kind === 'done' ? { receipts: receipts.map(r => ({ ...r })) } : {}) }
       // The operator's question (need-person) or the window (need-login) first on the card; the AI hears only that it asks.
       // After any held write the answers are not offered (a new run would start the work over: Codex review).
       e.next = workStopNext(end, answer?.do === 'stop' ? operatorQuestion(answer, workTrail) : null, records.length)

@@ -86,7 +86,7 @@ const ROWS = params.get('rows')
 type PressRow = NonNullable<BrowserWriteView['press']>['items'][number]
 function pressRows(kind: string): PressRow[] {
   const six: PressRow[] = [
-    { label: '金額（税込・円）', value: '88,000 円', byAi: true }, { label: '申請の種類', value: '契約・発注', byAi: true }, { label: '件名', value: '社内報の印刷 500部', byAi: true },
+    { label: '金額（税込・円）', value: '88,000 円', byAi: true, money: true, sent: '88000' }, { label: '申請の種類', value: '契約・発注', byAi: true }, { label: '件名', value: '社内報の印刷 500部', byAi: true },
     { label: '取引先', value: '株式会社みほん食品', byAi: true }, { label: 'level（画面で見た覚えのない項目）', value: 'standard', byAi: true }, { label: '備考', value: '（空）', byAi: true }, { label: '希望日', value: '2027-01-29', byAi: true },
   ]
   if (kind === '30') return [...six, ...Array.from({ length: 23 }, (_, i): PressRow => ({ label: `明細 ${i + 1}`, value: `品目 ${i + 1}・見本`, byAi: i === 10 }))]
@@ -98,8 +98,25 @@ const PRESS = FRAME && params.get('press') === '1'
 let pressed: boolean | null = null
 const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? {
   seq: 7, does: '送る（作る・保存する）', address: '/api/orders/register', verb: '申請する',
-  items: ROWS ? pressRows(ROWS) : [{ label: '金額', value: '12,000 円', byAi: false }, { label: '件名', value: '冬の研修の申し込み', byAi: false }, { label: '承認経路', value: '部長', byAi: true }],
+  items: ROWS ? pressRows(ROWS) : [{ label: '金額', value: '12,000 円', byAi: false, money: true, sent: '12000' }, { label: '件名', value: '冬の研修の申し込み', byAi: false }, { label: '承認経路', value: '部長', byAi: true }, ...(params.get('carried') === '1' ? [{ label: '申請番号', value: 'R-1042', byAi: false }] : [])],
 } : undefined)
+// `?result=receipt` | `unread` | `differ` | `unknown` | `running` (with `frame=1`): how a write run ended — a number from the
+// site, nothing read back, an amount read back otherwise, nobody knows — or one still going on.
+const RESULT = params.get('result')
+function endedView(kind: string): BrowserWriteView {
+  const base = { title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shiharai.example.test', values: [], sentences: ['支払いを1件頼みます', 'サイトへ書くこと：送る（作る・保存する） 1回まで'], addresses: ['書く先：/payments に送る（作る・保存する）：1回まで'], contentHash: null, message: null }
+  if (kind === 'running') return { ...base, phase: 'running', card: null, readAt: null, result: null }
+  const receipts = kind === 'receipt' || kind === 'differ' ? [{ label: '受付番号', value: 'PY-0312' }] : []
+  const unknown = kind === 'unknown'
+  const writes = [{ line: 'POST /payments', outcome: unknown ? 'unknown' as const : 'done' as const, status: null }]
+  const checks = kind === 'differ' ? [{ item: '金額', before: null, after: '231,000円', compared: '23,100円', ok: false }] : []
+  const card = workResultCard({ end: unknown ? { kind: 'unknown' } : { kind: 'done', business: 'unconfirmed' }, summary: unknown ? null : '送った後の画面に「受け付けました」と出ました。', writes, afterReads: [], checks, comparedName: null, receipts })
+  return {
+    ...base, phase: 'finished', card, readAt: new Date().toISOString(),
+    result: { outcome: unknown ? 'unknown' : 'succeeded', headline: card.headline, done: unknown ? [] : ['POST /payments'], notDone: [], unknown: unknown ? ['POST /payments'] : [], byHand: unknown ? card.notes.slice() : [], confirm: unknown ? { from: null, canNow: true } : null, ...(receipts.length > 0 ? { receipts } : {}) },
+    mine: [{ label: '稟議の番号', value: 'RG-2043', from: { site: 'ringi.example.test', at: '2026-12-25T01:13:00.000Z', line: '番号 | RG-2043' } }, { label: '支払い先', value: '株式会社みほん電器' }, { label: '金額', value: '23100' }],
+  }
+}
 const frameView = (): BrowserWriteView => ({
   title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shop.example.test',
   phase: frameStep === 'ready' ? 'ready' : frameStep === 'running' ? 'running' : frameStep === 'cancelled' ? 'failed' : 'finished',
@@ -108,8 +125,12 @@ const frameView = (): BrowserWriteView => ({
   sentences: [params.get('summary') === 'long' ? '新しい申請の画面で、『件名』に「社内報の印刷 500部」、『取引先』に「株式会社みほん食品」、『金額』に「88000」を入れて、［確認へ］、［申請する］の順に押します' : '秋のクーポンを複製して、冬のクーポンを作ります', 'サイトへ書くこと：送る（作る・保存する） 1回まで', '書く先の決まった項目：status=公開'],
   addresses: ['書く先：/coupons に送る（作る・保存する）：1回まで'],
   card: frameStep === 'finished' ? afterCard : null, readAt: frameStep === 'finished' ? new Date().toISOString() : null,
-  contentHash: frameStep === 'ready' ? HASH : null, message: null, result: null, ...(frameStep === 'ready' ? { cancellable: true } : {}),
+  contentHash: frameStep === 'ready' ? HASH : null, message: null,
+  result: frameStep === 'finished' ? { outcome: 'succeeded', headline: afterCard.headline, done: ['POST /coupons'], notDone: [], unknown: [], byHand: [], confirm: null } : null,
+  ...(frameStep === 'ready' ? { cancellable: true } : {}),
   ...(pressView() ? { press: pressView() } : {}),
+  // `?ask=1`: a write outside the run's promise waits for ［書いてよい］.
+  ...(params.get('ask') === '1' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { does: '送る（作る・保存する）', address: '/coupons/3001/publish', items: ['状態：公開'] } } : {}),
   // `?carried=1`: values the app carried from another site, beside one the member gave.
   ...(params.get('carried') === '1' ? { mine: [
     { label: '合計', value: '1200000', from: { site: 'keihi.example.test', at: '2026-12-24T01:12:00.000Z', line: '合計 | 1,200,000円' } },
@@ -162,6 +183,7 @@ Object.assign(window, { __calls: calls, __said: said, __buttons: STOP ? workCard
 installElectronAPI({
   getBrowserWriteCard: async () => {
     if (WORK_STOP) return { ok: true, view: stoppedWork() }
+    if (RESULT) return { ok: true, view: endedView(RESULT) }
     const v = frameView()
     if (frameStep === 'running' && !PRESS) frameStep = 'finished'
     return { ok: true, view: v }
@@ -179,7 +201,7 @@ installElectronAPI({
     calls.push(`decideBrowserStop ${id} ${choice}`)
     return STILL_SIGN_IN && choice === 'returned' ? { ok: false, waiting: true, message: BROWSER_STOP_WORDS.loginNotYet } : { ok: true }
   },
-  allowBrowserWrite: async () => { calls.push('allowBrowserWrite'); return { ok: false, message: 'x' } },
+  allowBrowserWrite: async (_c, _id, yes) => { calls.push(`allowBrowserWrite ${yes}`); return { ok: false, message: 'x' } },
   pressBrowserWrite: async (_c, _id, seq, yes) => { calls.push(`pressBrowserWrite ${seq} ${yes}`); pressed = yes; return { ok: true, view: frameView() } },
   getBrowserInspection: async () => (STOP ? { ok: true, view: stoppedPreview } : state === 'gone' ? { ok: false, message: BROWSER_INSPECTION_CARD_WORDS.gone }
     : state === 'other-window' ? { ok: false, message: BROWSER_INSPECTION_CARD_WORDS.notMainWindow } : { ok: true, view }),

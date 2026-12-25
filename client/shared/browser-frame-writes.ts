@@ -334,8 +334,10 @@ export interface PressCardItem {
   value: string
   /** A value the person did not give themselves (a `show` field: the AI entered it on the page): the card marks it. */
   byAi: boolean
-  /** An amount (`money`): shown first. Only while the rows are ordered; the card's rows never carry it. */
+  /** An amount (`money`): shown first, large. */
   money?: true
+  /** The characters sent, where the card shows them otherwise (an amount grouped). */
+  sent?: string
 }
 
 /** A whole number of yen as the card shows it (「1,200 円」); anything else as sent. Never through a float. */
@@ -388,12 +390,12 @@ export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' |
     const label = bound ? (frame.bind as Record<string, string>)[k] : (frame.show as Record<string, string>)[k]
     if (!values.every(pressValueShowable)) return null
     const shown = values.map(v => (money.has(k) ? pressMoneyText(v) : v))
-    items.push({ label, value: shown.every(v => v === '') ? BROWSER_WORK_CARD_WORDS.pressEmpty : shown.join('、'), byAi: !bound, ...(money.has(k) ? { money: true } : {}) })
+    items.push({ label, value: shown.every(v => v === '') ? BROWSER_WORK_CARD_WORDS.pressEmpty : shown.join('、'), byAi: !bound, ...(money.has(k) ? { money: true as const } : {}), ...(values.join('、') !== shown.join('、') ? { sent: values.join('、') } : {}) })
   }
   // What changes from one application to the next first (owner 12-23: the person looks at those): amounts, then the values
   // the person did not give (the record it writes to among them), then the person's own; the page's order within each.
   const rank = (i: PressCardItem) => (i.money ? 0 : i.byAi ? 1 : 2)
-  return items.map((item, at) => ({ item, at })).sort((a, b) => rank(a.item) - rank(b.item) || a.at - b.at).map(({ item }) => ({ label: item.label, value: item.value, byAi: item.byAi }))
+  return items.map((item, at) => ({ item, at })).sort((a, b) => rank(a.item) - rank(b.item) || a.at - b.at).map(({ item }) => item)
 }
 
 /** A value for the card with what stands under a password, token or session name inside its JSON left out (`isSecretFieldName`). */
@@ -1504,7 +1506,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   promised: '約束した値',
   promisedDiffers: '約束した値と、読み直した値が違う項目があります。サイトの画面で確かめてください。',
   /** The card asks before a write outside the run's promise is sent (agent-browser.md "The run's promise"). */
-  askHeadline: 'この書き込みは、この作業の約束にないものを含みます。書いてよいか確かめてください（答えるまで送りません）。',
+  askTitle: 'この書き込みをしてよいですか？',
+  askNote: 'この作業の約束にない書き込みです。答えるまで送りません。',
   /** After the line of a write refused at an approved address: the fixed fields that were not as approved (names only). */
   fieldsDiffer: (names: readonly string[]) => `：決めた値と違う項目${names.map(n => `「${n}」`).join('')}`,
   /** After the line of a write the person sends that carries fields their card has no heading for (names only). */
@@ -1517,8 +1520,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   askGone: '答えを受け取れませんでした（作業が終わったか、時間が過ぎました）。',
   /** The person's card before a write they send from ACB (`confirm: person`). */
   // The card is itself the confirmation (owner decision §8-3): one press sends, so the card says what pressing does.
-  pressHeadline: (verb: string) => `${verb}準備ができました。中身を確かめて、押してください。押すまで送りません。`,
-  pressNote: '押すと、このカードの中身のままサイトに送ります（中身が変わっていたら送りません）。送ったあとは、ACB からは取り消せません。',
+  pressHeadline: (verb: string) => `${verb}準備ができました`,
+  pressNote: '押すと1件送ります。ACB からは取り消せません。',
   pressByAi: 'あなたが入れた値ではありません',
   pressTarget: '書く先',
   /** On the plan's card, when a write of a one-off plan waits for the member's press as in a draft of theirs. */
@@ -1542,7 +1545,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   pressCancel: 'やめる',
   pressGone: 'この申請は、もう押せません（中身が変わったか、作業が終わったか、時間が過ぎました）。',
   pressFailed: '押したことを ACB に記録できませんでした。サイトには送っていません。少し待ってから、もう一度押してください。',
-  unknown: '分からない書き込みがあります。もう一度は送りません。下の「手でやること」を見て、サイトの画面で確かめてください。',
+  unknown: '届いたか分かりません。サイトの画面で、入っているか見てください。もう一度頼むと、二重になるおそれがあります。',
   /** After a stop's fixed reason: what the card then shows (nothing sent at all, or the sent and not sent apart). */
   stoppedNothingSent: 'サイトには何も書いていません。',
   stoppedSplit: '送ったものと送っていないものを下に分けています。',

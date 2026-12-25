@@ -1,7 +1,8 @@
 import { memo } from 'react'
-import { CheckCircle, Globe, Hourglass, WarningCircle, XCircle } from '@phosphor-icons/react'
-import { Callout } from '../../../shared/ui/primitives'
-import { STATE_BOX, type StateBoxTone } from '../../../shared/ui/stateStyles'
+import { CheckCircle, Hourglass, WarningCircle, XCircle } from '@phosphor-icons/react'
+import { InfoCard, type InfoCardState } from '../../../shared/ui/InfoCard'
+import { BROWSER_STOP_WORDS } from '../../../../shared/browser-operator-trail'
+import { splitHeadline } from '../model'
 import { BROWSER_CARD_CHECKED_BY_WORDS, BROWSER_CARD_MARK_WORDS, type BrowserCard, type BrowserCardMark, type BrowserCardRow, type BrowserCardValue } from '../../../../../shared/core/browser-card'
 import { BROWSER_INSPECTION_CARD_WORDS as W, type BrowserInspectionView } from '../../../../shared/browser-inspection'
 import type { BrowserInspectionReads } from '../api'
@@ -15,9 +16,8 @@ import { openBrowserSite } from '../api'
 import { StopAsk } from './StopAsk'
 import { FixDraftAsk } from './FixDraftAsk'
 
-// Everything ✓ is green; a ✗ or something unread asks the member to look at the site, so amber (design-system.md
-// 「止まっている」の色: something to do).
-const FRAME: Record<BrowserCard['state'], StateBoxTone> = { all_ok: 'ok', ng: 'warn', not_read: 'warn' }
+// Everything ✓ is green; a ✗ or something unread asks the member to look at the site, so amber.
+const STATE: Record<BrowserCard['state'], InfoCardState> = { all_ok: 'done', ng: 'attention', not_read: 'attention' }
 
 const MARK: Record<BrowserCardMark, { icon: typeof CheckCircle; className: string }> = {
   ok: { icon: CheckCircle, className: 'text-success-text' },
@@ -65,7 +65,7 @@ export const BrowserInspectionCard = memo(function BrowserInspectionCard({ compa
   // A write card (`wp_…`, generalization PR 5c) shares the chat's reference; it draws what was read with this body.
   // A write run's card (`bf_…`, step ⑤b) is a write card too.
   if (planId.startsWith('wp_') || planId.startsWith('bf_')) {
-    return <BrowserWriteCard companyId={companyId} cardId={planId} say={say} wait={wait} readCard={(v, o) => <InspectionBody view={v} headline={o.headline} />} />
+    return <BrowserWriteCard companyId={companyId} cardId={planId} say={say} wait={wait} readCard={v => <InspectionDetails view={v} inWriteCard />} />
   }
   return <InspectionCardOf companyId={companyId} planId={planId} reads={reads} say={say} wait={wait} />
 })
@@ -74,11 +74,7 @@ function InspectionCardOf({ companyId, planId, reads, say, wait }: { companyId: 
   const { stopRef } = useCardWait(wait)
   const { view, message } = useBrowserInspection(companyId, planId, reads)
   if (!view) {
-    return (
-      <section role="group" aria-label="点検のカード" className={`my-2 rounded-card border p-3 ${STATE_BOX.plain}`}>
-        <p className="text-body text-text-muted">{message ?? W.loading}</p>
-      </section>
-    )
+    return <InfoCard label="点検のカード" state="plain" title={message ?? W.loading} />
   }
   return <InspectionBody view={view} companyId={companyId} cardId={planId} say={say} askRef={stopRef} />
 }
@@ -98,29 +94,14 @@ function BeforeAfter({ row }: { row: Extract<BrowserCardRow, { before: BrowserCa
   )
 }
 
-/**
- * A card's body. A write task's stopped preview puts what it asks first (`view.next`: the operator's question with its two
- * answers, or the window), then its fixed reason once; inside a write card that already says its result, `headline`
- * false leaves the reason to that card (said once).
- */
-export function InspectionBody({ view, companyId, cardId, say, headline = true, askRef }: { view: BrowserInspectionView; companyId?: string; cardId?: string; say?: (text: string) => void; headline?: boolean; askRef?: (el: HTMLElement | null) => void }) {
+/** What was read: the checks with their marks, then the values as the site showed them and who checked each. No frame of its own. */
+function InspectionDetails({ view, inWriteCard = false }: { view: BrowserInspectionView; inWriteCard?: boolean }) {
   const { card } = view
-  const next = view.next
   const checkedBy = card.sections.some(s => s.rows.some(r => 'before' in r && r.by !== undefined))
   return (
-    <section role="group" aria-label={card.title} data-inspection-state={card.state} className={`my-2 rounded-card border p-3 ${STATE_BOX[FRAME[card.state]]}`}>
-      <div className="flex flex-wrap items-center gap-2">
-        <Globe size={15} weight="bold" aria-hidden className="text-text-muted" />
-        <span className="text-title text-text">{card.title}</span>
-        <span className="text-small text-text-muted">{view.siteLabel}</span>
-      </div>
-      {next && next.kind !== 'login' && companyId && <StopAsk next={next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} blockRef={askRef} />}
-      {headline && <p role="status" className="mt-1 text-body text-text">{card.headline}</p>}
-      {next?.kind === 'login' && companyId && <StopAsk next={next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} blockRef={askRef} />}
-      {view.fixDraft && <FixDraftAsk say={say} />}
-
-      {card.checks.length > 0 && <div className="mt-2">
-        <p className="text-small font-strong text-text-muted">{W.checks}</p>
+    <div {...(inWriteCard ? { role: 'group', 'aria-label': card.title, 'data-inspection-state': card.state } : {})} className="mt-3">
+      {card.checks.length > 0 && <>
+        <p className="text-small text-text-muted">{W.checks}</p>
         <ul className="mt-1 space-y-1">
           {card.checks.map((c, i) => {
             const m = MARK[c.mark]
@@ -137,11 +118,11 @@ export function InspectionBody({ view, companyId, cardId, say, headline = true, 
             )
           })}
         </ul>
-      </div>}
+      </>}
 
-      {/* A card with nothing read (a write task's stopped preview) shows no empty box. */}
-      {(card.sections.length > 0 || card.account) && <div className="mt-2 rounded-control border border-[color:var(--color-border)] bg-surface-raised p-2">
-        <p className="text-small font-strong text-text-muted">{W.siteValues}</p>
+      {/* A card with nothing read (a write task's stopped preview) shows no empty heading. */}
+      {(card.sections.length > 0 || card.account) && <div className="mt-3">
+        <p className="text-small text-text-muted">{W.siteValues}</p>
         <dl className="mt-1">
           {card.account && <Row label={card.account.label}><Value value={card.account.value} /></Row>}
         </dl>
@@ -166,11 +147,31 @@ export function InspectionBody({ view, companyId, cardId, say, headline = true, 
           </details>
         )}
       </div>}
+      {inWriteCard && card.notes.map((n, i) => <p key={i} className="mt-2 text-body text-text">{n}</p>)}
+    </div>
+  )
+}
 
-      {card.notes.map((n, i) => <Callout key={i} tone="warning" className="mt-2">{n}</Callout>)}
-      {/* A read's own card asks them to check what matters on the site's screen. */}
-      {companyId && cardId?.startsWith('bo_') && !next && <div data-see-site className="mt-2 flex flex-wrap items-center gap-2"><OpenSiteWindow label={BROWSER_WORDS.see} open={() => openBrowserSite(companyId, view.siteLabel)} /></div>}
-      {view.trail && <OperatorTrail trail={view.trail} asked={next && next.kind !== 'login' ? next.question : null} />}
-    </section>
+/**
+ * A card of what was read, in the app's one form. A write task's stopped preview puts what it asks first (`view.next`: the
+ * operator's question with its two answers, or the window), then its fixed reason once.
+ */
+export function InspectionBody({ view, companyId, cardId, say, askRef }: { view: BrowserInspectionView; companyId: string; cardId: string; say?: (text: string) => void; askRef?: (el: HTMLElement | null) => void }) {
+  const { card, next } = view
+  const asks = next && next.kind !== 'login'
+  // Nothing read: the card is its reason alone, so the reason is its title.
+  const empty = card.sections.length === 0 && card.checks.length === 0 && !card.account
+  const said = empty ? splitHeadline(card.headline) : { title: card.title, rest: card.headline }
+  const see = cardId.startsWith('bo_') && !next
+  return (
+    <InfoCard label={card.title} data={{ 'data-inspection-state': card.state }} state={next ? 'ask' : empty ? 'plain' : STATE[card.state]} title={asks ? BROWSER_STOP_WORDS.decide : said.title} where={view.siteLabel}
+      line={asks ? undefined : said.rest || undefined} alerts={card.notes}
+      primary={see ? <OpenSiteWindow size="md" label={BROWSER_WORDS.see} open={() => openBrowserSite(companyId, view.siteLabel)} /> : undefined}
+      more={view.trail ? <OperatorTrail trail={view.trail} asked={next && next.kind !== 'login' ? next.question : null} /> : undefined}>
+      {next && <StopAsk next={next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} blockRef={askRef} />}
+      {asks && <p role="status" className="mt-3 text-body text-text-muted">{card.headline}</p>}
+      {view.fixDraft && <FixDraftAsk say={say} />}
+      {!empty && <InspectionDetails view={view} />}
+    </InfoCard>
   )
 }

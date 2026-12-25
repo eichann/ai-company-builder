@@ -23,6 +23,8 @@ export interface InfoValue {
   look?: boolean
   /** A long text: its label above it, over the card's whole width. */
   long?: boolean
+  /** Marks on the row itself, for the card's own code and its tests. */
+  data?: Readonly<Record<`data-${string}`, string | undefined>>
 }
 
 const LOOK = 'rounded-small bg-warning-bg px-1 font-medium text-warning-text'
@@ -32,7 +34,7 @@ export function Facts({ values, label }: { values: readonly InfoValue[]; label?:
   return (
     <dl aria-label={label} className="mt-3 space-y-1.5">
       {values.map((v, i) => (
-        <div key={i} data-fact className={v.long ? 'text-body' : 'flex gap-3 text-body'}>
+        <div key={i} data-fact {...v.data} className={v.long ? 'text-body' : 'flex gap-3 text-body'}>
           <dt className={v.long ? 'text-text-muted' : 'w-24 shrink-0 break-words text-text-muted'}>{v.label}</dt>
           <dd className="min-w-0 whitespace-pre-wrap break-words text-text">
             <span className={v.look ? LOOK : ''}>{v.value}</span>
@@ -49,9 +51,9 @@ export function KeyValues({ values }: { values: readonly [InfoValue] | readonly 
   return (
     <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-2">
       {values.map((v, i) => (
-        <div key={i} data-fact data-key-value className="min-w-0">
+        <div key={i} data-fact data-key-value {...v.data} className="min-w-0">
           <dt className="text-small text-text-muted">{v.label}</dt>
-          <dd className="break-words text-page tabular-nums text-text"><span className={v.look ? LOOK : ''}>{v.value}</span></dd>
+          <dd className="whitespace-pre-wrap break-words text-page tabular-nums text-text"><span className={v.look ? LOOK : ''}>{v.value}</span></dd>
           {v.from && <dd className="text-small text-text-muted">{v.from}</dd>}
         </div>
       ))}

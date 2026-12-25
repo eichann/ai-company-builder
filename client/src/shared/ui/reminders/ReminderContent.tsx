@@ -1,8 +1,8 @@
 // ACB foundation: 任せた催促 is entrusted on one feature's card and followed on another's screen, which may not import each
 // other. This is what is entrusted, drawn whole from the server's fixed content. A corrected text comes back as a new
 // content with its own hash (`onRevise`); nothing edited is kept here, so what is drawn is what a press names.
-import { useState } from 'react'
-import { REMINDER_WORDS as W, WAIT_CHOICES, onlyPerson, reminderTime, type ReminderChange, type ReminderOffer, type ReminderStepShown } from '../../../../shared/reminder-views'
+import { useState, type ReactNode } from 'react'
+import { REMINDER_WORDS as W, WAIT_CHOICES, onlyPerson, reminderPeople, reminderTime, type ReminderChange, type ReminderOffer, type ReminderStepShown } from '../../../../shared/reminder-views'
 import type { ReminderTime } from '../../../../../shared/core/entrusted-reminders'
 import { InlineText } from '../InlineText'
 import { Button, Callout } from '../primitives'
@@ -136,44 +136,51 @@ export function ReminderLetters({ letters, steps }: { letters: ReminderOffer['le
   )
 }
 
-/** Who, the first text and what happens in sight, all filled in; putting a person right, the times and the other texts one press away. */
+/** One headed part of what opens. */
+const Part = ({ title, children }: { title: string; children: ReactNode }) => <div className="space-y-1"><p className="font-strong text-text">{title}</p>{children}</div>
+
+/**
+ * To whom, and whatever is out of the ordinary or still to be said, in sight; the texts, the times and when it stops are all
+ * filled in and one press away, each put right where it stands.
+ */
 export function ReminderContent({ offer, busy, onRevise }: { offer: ReminderOffer; busy: boolean; onRevise: Revise }) {
-  const one = onlyPerson(offer.steps)
   const people = offer.steps.flatMap((s, step) => s.people.map((p, person) => ({ step, person, p })))
   return (
-    <div className="space-y-1">
-      <p className="text-small text-text-muted">{W.pace(offer)}</p>
+    <div className="space-y-2">
+      <p data-reminder-people className="break-words text-body text-text">{reminderPeople(offer.steps)}</p>
       {offer.warnings.length > 0 && <Callout tone="warning">{offer.warnings.map((w, i) => <p key={i}>{w}</p>)}</Callout>}
+      {/* What ACB cannot notice here, unlike elsewhere: never folded. */}
+      {offer.stepNamesOnly && <p className="text-small text-text-muted">{W.stepNamesOnly}</p>}
+      {!offer.watchesSource && <p className="text-small text-text-muted">{W.notWatched}</p>}
       {offer.steps.map((s, i) => s.unnamed === 'ask' && <StepPick key={i} index={i} step={s} busy={busy} onRevise={onRevise} />)}
-      {!one && <ReminderOrder steps={offer.steps} />}
       {people.filter(x => x.p.name === null).map(x => <PersonPick key={`${x.step} ${x.person}`} offer={offer} step={x.step} person={x.person} busy={busy} onRevise={onRevise} />)}
-      {offer.skipped.length > 0 && <p className="text-small text-text-subtle">{W.skipped(offer.skipped)}</p>}
-      <ReminderText offer={offer} n={0} busy={busy} onRevise={onRevise} />
       <details>
-        <summary className="cursor-pointer text-small text-link hover:underline">{one ? W.open : W.openOrder}</summary>
-        <div className="mt-1 space-y-2">
-          <div className="space-y-1">
-            <p className="text-small text-text-muted">{W.orderLead}</p>
-            {people.filter(x => x.p.name !== null).map(x => <PersonPick key={`${x.step} ${x.person}`} offer={offer} step={x.step} person={x.person} busy={busy} onRevise={onRevise} />)}
-            {offer.steps.map((s, i) => s.unnamed && s.unnamed !== 'ask' && <StepPick key={i} index={i} step={s} busy={busy} onRevise={onRevise} />)}
-          </div>
-          {offer.texts.slice(1).map((_, i) => <ReminderText key={i} offer={offer} n={i + 1} busy={busy} onRevise={onRevise} />)}
-          <Times offer={offer} busy={busy} onRevise={onRevise} />
+        <summary className="cursor-pointer text-small text-link hover:underline">{W.open}</summary>
+        <div className="mt-2 space-y-3 text-small text-text-muted">
+          {offer.texts.map((_, i) => <ReminderText key={i} offer={offer} n={i} busy={busy} onRevise={onRevise} />)}
           {offer.letters.length > 1 && (
             <details data-reminder-letters>
-              <summary className="cursor-pointer text-small text-link hover:underline">{W.everyone}</summary>
+              <summary className="cursor-pointer text-link hover:underline">{W.everyone}</summary>
               <ReminderLetters letters={offer.letters.slice(1)} steps={offer.steps} />
             </details>
           )}
-          <p className="text-small text-text-muted">{W.hears(offer.via)}</p>
+          <div className="space-y-1"><p>{W.pace(offer)}</p><Times offer={offer} busy={busy} onRevise={onRevise} /></div>
+          <Part title={W.order}>
+            {!onlyPerson(offer.steps) && <ReminderOrder steps={offer.steps} />}
+            <p>{W.orderLead}</p>
+            {people.filter(x => x.p.name !== null).map(x => <PersonPick key={`${x.step} ${x.person}`} offer={offer} step={x.step} person={x.person} busy={busy} onRevise={onRevise} />)}
+            {offer.steps.map((s, i) => s.unnamed && s.unnamed !== 'ask' && <StepPick key={i} index={i} step={s} busy={busy} onRevise={onRevise} />)}
+            {offer.skipped.length > 0 && <p>{W.skipped(offer.skipped)}</p>}
+          </Part>
+          <Part title={W.stops}>
+            <ul className="space-y-1">
+              <li>{W.onlyWhenSeen}</li>
+              <li>{W.onAnswer(offer.via)}</li>
+              <li>{W.hears(offer.via)}</li>
+            </ul>
+          </Part>
         </div>
       </details>
-      <ul className="text-small text-text-muted">
-        <li>{W.onlyWhenSeen}</li>
-        <li>{W.onAnswer(offer.via)}</li>
-        {offer.stepNamesOnly && <li>{W.stepNamesOnly}</li>}
-        {!offer.watchesSource && <li>{W.notWatched}</li>}
-      </ul>
     </div>
   )
 }

@@ -3,8 +3,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { BrowserFact } from '../../../../shared/core/browser-plans'
 import type { BrowserExecutionView, BrowserPlanView } from '../../../../shared/types/browser-plans'
-import { WRITE_CARD_LIVE_REFRESH_MS, WRITE_CARD_UNSETTLED_REFRESH, notReadyText, planContent, planStatus, runResultText, writeCardRefreshMs } from './model'
+import { WRITE_CARD_LIVE_REFRESH_MS, WRITE_CARD_UNSETTLED_REFRESH, cardChecks, notReadyText, planContent, planStatus, pressLayout, runResultText, splitHeadline, writeCardRefreshMs } from './model'
 import type { BrowserWriteView } from '../../../shared/browser-line-writes'
+import { BROWSER_CARD_CHECKED_BY_WORDS } from '../../../../shared/core/browser-card'
 
 const at = '2026-11-22T03:00:00.000Z'
 const fact = (value: unknown): BrowserFact => ({ status: 'known', value, readAt: at, source: '/x' })
@@ -90,4 +91,32 @@ test('a write card reads itself again while its run goes on, and while answer bu
   assert.equal(writeCardRefreshMs(bf, card({ result: result({ from: null, canNow: true }) }), true), null)
   assert.equal(writeCardRefreshMs(bf, card({ result: result(null) }), false), null)
   assert.equal(writeCardRefreshMs(`bl_${'1'.repeat(32)}`, card({ phase: 'running' }), false), null)
+})
+
+test('the press card: the amount and a value carried from another site stand large, the empty fields together, and every row is somewhere once', () => {
+  const from = { site: 'ringi.example.test', at, line: '番号 | RG-2043' }
+  const mine = [{ label: '稟議の番号', value: 'RG-2043', from }, { label: '件名', value: '受付のいす' }]
+  const items = [
+    { label: '金額', value: '23,100 円', byAi: true, money: true as const, sent: '23100' }, { label: '稟議の番号', value: 'RG-2043', byAi: false },
+    { label: '備考', value: '（空）', byAi: true }, { label: '件名', value: '受付のいす', byAi: false }, { label: '添付', value: '（空）', byAi: true },
+  ]
+  assert.deepEqual(pressLayout(items, mine), { large: [0, 1], rows: [3], empty: [2, 4] })
+  // The same value under another name, or another value under the name, is not said to be the one read there.
+  assert.deepEqual(pressLayout([{ ...items[1], label: '管理番号' }, { ...items[1], value: 'RG-2044' }], mine).large, [])
+  // An amount too long to be one, and a number nobody marked as an amount, stay in the rows.
+  assert.deepEqual(pressLayout([{ ...items[0], value: '内訳は次のとおりです。いす3脚と、引き取りの費用です' }, { label: '数', value: '23100', byAi: false }], []), { large: [], rows: [0, 1], empty: [] })
+})
+
+test('a headline is split into the title and the rest, nothing left out', () => {
+  assert.deepEqual(splitHeadline('止まりました：サイトのログインが切れていました。サイトには何も書いていません。'), { title: '止まりました', rest: 'サイトのログインが切れていました。サイトには何も書いていません。' })
+  assert.deepEqual(splitHeadline('届いたか分かりません。サイトの画面で見てください。'), { title: '届いたか分かりません', rest: 'サイトの画面で見てください。' })
+  assert.deepEqual(splitHeadline('送りました（サイトは受け付けました）が、読み直すと違う項目があります。'), { title: '送りました（サイトは受け付けました）が、読み直すと違う項目があります', rest: '' })
+  assert.deepEqual(splitHeadline('済んだこと'), { title: '済んだこと', rest: '' })
+})
+
+test('what differs when read back is handed out with both values and who checked it; what matched is not', () => {
+  const read = (text: string) => ({ status: 'read' as const, text })
+  const row = (mark: 'ok' | 'ng') => ({ label: '金額', before: { status: 'unreadable' as const }, after: read('231000'), compared: read('23100'), by: 'ai' as const, mark })
+  const card = { title: 't', state: 'ng' as const, headline: '', notes: [], checks: [{ label: '違う項目があります。', mark: 'ng' as const, fields: ['金額'] }, { label: '同じ', mark: 'ok' as const, fields: [] }, { label: '件数', mark: 'unreadable' as const, fields: [] }], sections: [{ heading: 'h', rows: [row('ng'), row('ok')] }] }
+  assert.deepEqual(cardChecks(card), { alerts: ['違う項目があります。（金額）', '件数'], differs: [{ label: '金額', value: '231000', look: true, from: `比べた値：23100・${BROWSER_CARD_CHECKED_BY_WORDS.ai}` }] })
 })

@@ -10,12 +10,12 @@ import { DRAFT_FIX_WORDS as W, draftFixMessage } from '../../../../shared/browse
 export function FixDraftAsk({ say }: { say?: (text: string) => void }) {
   const [asked, setAsked] = useState(false)
   return (
-    <div data-fix-draft className="mt-2">
-      <p className="text-small text-text">{W.line}</p>
+    <div data-fix-draft className="mt-3">
+      <p className="text-body text-text">{W.line}</p>
       {say
         ? (asked
           ? <p role="status" className="mt-1 text-small text-text-muted">{W.asked}</p>
-          : <div className="mt-1.5"><Button size="sm" variant="secondary" onClick={() => { setAsked(true); say(draftFixMessage()) }}>{W.press}</Button></div>)
+          : <div className="mt-1.5"><Button variant="primary" onClick={() => { setAsked(true); say(draftFixMessage()) }}>{W.press}</Button></div>)
         : <p className="mt-1 text-small text-text-muted">{W.askHere}</p>}
     </div>
   )

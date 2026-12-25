@@ -67,7 +67,7 @@ test('the card shows each row as the page holds it: the person\'s value, the AI-
   if (!shape.ok) throw new Error(shape.problem)
   // What changes first: the amount, then the values the person did not give, then the person's own.
   assert.deepEqual(pressCardItems(ORDER, shape.shape), [
-    { label: '単価', value: '12,000 円', byAi: true },
+    { label: '単価', value: '12,000 円', byAi: true, money: true, sent: '12000' },
     { label: '備考', value: CW.pressEmpty, byAi: true },
     { label: '品名', value: 'コピー用紙', byAi: false },
   ])
@@ -170,7 +170,7 @@ test('a field the card cannot explain is refused before any card (an older serve
 })
 
 test('the renderer keeps the press main sends (else the card never shows ［申請する］); a press off its shape is left off', () => {
-  const press = { seq: 7, does: '送る（作る・保存する）', address: '/orders/submit', verb: '注文する', items: [{ label: '単価', value: '12,000 円', byAi: true }] }
+  const press = { seq: 7, does: '送る（作る・保存する）', address: '/orders/submit', verb: '注文する', items: [{ label: '単価', value: '12,000 円', byAi: true, money: true as const, sent: '12000' }, { label: '備考', value: 'x', byAi: true }] }
   const view: BrowserWriteView = { title: 't', siteLabel: HOST, phase: 'running', values: [], sentences: [], card: null, readAt: null, contentHash: null, message: null, result: null, press }
   assert.deepEqual(readBrowserWriteView(JSON.parse(JSON.stringify(view)), readBrowserCard)?.press, press)
   // What main makes is kept as it is: a write with every part fixed (no rows), a long reason the AI entered (never cut).
