@@ -1,0 +1,31 @@
+# 見本の備品の購入申請: a request sent on an outside site whose answer comes later — approved, sent back, taken back. To be
+# copied for any such work: what to change is only the words and the contents (../README.md). Fictional names only.
+id: sample-goods-apply
+label: 見本の備品の購入申請
+version: 0.1.0
+kind: official
+contract: 2
+description: 外のサイトに申請を出し、承認を待ち、差し戻されたら直して出し直す（見本）
+types: [supply_request]
+
+roles:
+  desk: { label: 申請を引き継げる人, description: 担当が休みの時などに、申請を引き継いで続ける人 }
+
+hands:
+  bridge:
+    supply_request:
+      create: { fields: [assignee, prepared_on, sent_to, amount, place, reason], place: company }
+
+steps:
+  apply:
+    label: 備品の申請をサイトに入れる
+    for: { type: supply_request, state: preparing }
+    start: person
+    procedure: { default: steps/apply.md, overridable: true }
+    tools: [records]
+    browser_skills: [goods-apply-form]
+
+ui:
+  bridge: 4
+  app: 2
+  tab: { label: 備品の購入申請, icon: FileText, entry: ui/index.html }
