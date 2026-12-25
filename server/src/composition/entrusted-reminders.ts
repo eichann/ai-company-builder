@@ -16,7 +16,8 @@ import { logError, logId } from '../lib/error-log'
 export interface EntrustedRemindersWiringDeps {
   shared: CompositionShared
   memberships: Pick<MembershipRepository, 'listByCompany'>
-  roleOf: (companyId: string, userId: string) => Member['role'] | null
+  /** access.ts's own: null when they are not in the company. */
+  memberOf: (companyId: string, userId: string) => Member | null
   /** The record as the member reads it now, whole, by the one rule of who does; null: not theirs to read, or only in part. */
   recordOf: (member: Member, recordId: string) => { type: string; fields: Readonly<Record<string, LedgerValue>> } | null
   /** The core role チャットに返す (connector-roles.md). */
@@ -42,13 +43,13 @@ export function wireEntrustedReminders(deps: EntrustedRemindersWiringDeps) {
     companyData, transactions, clock, ids,
     members: membersOf,
     readRecord(companyId, userId, recordId) {
-      const role = deps.roleOf(companyId, userId)
-      if (role === null) return { is: 'gone' }
+      const member = deps.memberOf(companyId, userId)
+      if (member === null) return { is: 'gone' }
       const { records } = companyData.forCompany(companyId)
       // Records turned off: it cannot be told now, and nothing goes out meanwhile.
       if (!records.settings().enabled) return { is: 'unsure' }
       const [row] = records.byIds([recordId])
-      const record = !row || row.removedAt !== null ? null : deps.recordOf({ companyId, userId, role }, recordId)
+      const record = !row || row.removedAt !== null ? null : deps.recordOf(member, recordId)
       if (!record) return { is: 'gone' }
       const declared = currentTypes(records).get(record.type)?.definition.fields
       if (!declared) return { is: 'unsure' }
@@ -67,7 +68,7 @@ export function wireEntrustedReminders(deps: EntrustedRemindersWiringDeps) {
       },
       async destination(companyId, from, to) {
         // Whom: a member's id alone; the address asked about is ACB's own record of them.
-        const email = deps.roleOf(companyId, to) === null ? null : accounts.byIds([to]).get(to)?.email
+        const email = deps.memberOf(companyId, to) === null ? null : accounts.byIds([to]).get(to)?.email
         if (!email) return { is: 'none' }
         const found = await deps.chat.findPerson(companyId, from, email)
         return found.ok ? { is: 'found', destination: found.person } : { is: found.reason === 'not-found' ? 'none' : 'unsure' }
