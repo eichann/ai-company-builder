@@ -334,7 +334,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
   function meetingIsOpen(companyId: string, meetingId: string): boolean {
     const { records } = companyData.forCompany(companyId)
     const row = RECORD_ID_RE.test(meetingId) ? records.byIds([meetingId])[0] : undefined
-    if (!row || row.type !== 'meeting' || row.removedAt !== null) return false
+    // A meeting of one person alone (「持ち主だけ」) is never work that starts by itself.
+    if (!row || row.type !== 'meeting' || row.removedAt !== null || row.personalOwner !== null) return false
     const external = parseFields(records.states([meetingId])[0]?.fields).external_count
     return meetingAsksBundle({
       externalAttendees: typeof external === 'number' ? external : 0,

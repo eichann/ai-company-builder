@@ -172,6 +172,21 @@ describe('a meeting read without a まとまり opens the step that says so', ()
       expect(opened(id)).toEqual([])
     }
   })
+
+  it('a meeting of one person alone (「持ち主だけ」): nothing, and one made so afterwards is no longer a turn', async () => {
+    const own = (id: string) => db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run(member.userId, CO, id)
+    const alone = meeting(1)
+    db.prepare('DELETE FROM record_viewers WHERE company_id = ? AND record_id = ?').run(CO, alone)
+    own(alone)
+    await finish(member, alone)
+    expect(opened(alone)).toEqual([])
+    const later = meeting(1)
+    await finish(member, later)
+    const [one] = opened(later)
+    expect(turnsOf(member)).toContain(one.id)
+    own(later)
+    expect(turnsOf(member)).not.toContain(one.id)
+  })
 })
 
 describe('a まとまり chosen after the step was opened: only one of the two goes on', () => {
