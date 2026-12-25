@@ -70,6 +70,7 @@ export const REFERENCE_MEANINGS = {
     computes: 'この手順の AI が呼んでよい業務の関数（compute）の名前。書かなければ1つも呼べない。tools に records が要る',
     sends: '人がいない回に AI が準備し、人が確かめて1回押すと送るもの（送る順）。{ slot, kind: mail } か { slot, kind: operation, operation }。rests_on で前の slot が送れた時だけ（書かないと前の slot 全部を待つ。メールも、ほかの人の OK を待つ。待たないものは rests_on: []）、optional で無くてもよい',
     browser_skills: 'この手順が使うブラウザの手順（browser.yaml のある会社の Skill）の名前。start: person の手順だけ。サイトと書き込み先は Skill の browser.yaml に書く',
+    opens_on: '手順の記録を、出来事から自動で1件作る（for と start: ai_turn の手順だけ）。{ minutes_read: { field: 会議を入れる欄 } } で、社外の人がいて、どの記録にもつながっていない会議の議事録が読まれた時に、読んだ人の担当で、1会議に1回だけ。その後つながりが選ばれたら動かない。型には会議を入れる欄（kind: record, target: meeting）と、人の欄だけの audience が要る。作られた記録は、担当の人が押す（お願いを承認する・メールを送る）か、記録の画面で部署に出すまで、本人だけに見える。その型の手順の tools に files_write は書けない',
     runs_as: 'この手順を動かす・使う人（[{ type: role, id: 役割の名前 }] か { type: user, id: … }。役割は roles に書いたもの）。会社の管理者が選ぶ時に、その人たちが先に選ばれた形で出る（決めるのは管理者）。when の手順には書いておく',
   },
   step_procedure: { default: '手順書のファイル', overridable: 'true なら、会社が自分の Skill に置き換えられる' },

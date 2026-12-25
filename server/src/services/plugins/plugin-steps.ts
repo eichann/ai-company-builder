@@ -39,14 +39,15 @@ import {
   PLUGIN_CONTRACT_V2, companySkillOverrideProblem, comparePluginVersions, isStateStep,
   type PluginManifest, type PluginStep, type PluginStepProcedurePin, type StateStep,
 } from '../../../shared/core/plugins'
-import { MEETING_BUNDLE_LINKED_ACTION } from '../../../shared/core/minutes'
+import { defaultBundleFolder } from '../../../shared/core/bundle-place'
+import { MEETING_BUNDLE_LINKED_ACTION, MEETING_NO_BUNDLE_ACTION, meetingAsksBundle } from '../../../shared/core/minutes'
 import { automaticStepCeiling, deliverableFolderOf, deliverableFolderProblem } from '../../../shared/core/plugin-step-runs'
-import { RECORD_ID_RE, isPersonalPath } from '../../../shared/core/records'
+import { RECORD_ID_RE, isPersonalPath, newRecordId } from '../../../shared/core/records'
 import { isGate, isSameOrAncestorPath } from '../../../shared/core/permissions'
 import type { PluginStepAfterMeeting, PluginStepContinuationView, PluginStepOnRecord, PluginStepSkillsView, PluginStepStartView, PluginStepTurn, PluginStepView } from '../../../shared/types/plugins'
 import type { Clock } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
-import type { RecordArrivalRow, RecordRow } from '../../ports/records'
+import type { RecordAccessRow, RecordArrivalRow, RecordRow } from '../../ports/records'
 import { PRESS_NEEDS_UI_APP } from '../../../shared/types/plugin-bridge'
 import type { ActorInput } from '../record-engine/types'
 import { requireFullAccess, type Member } from '../access'
@@ -57,6 +58,7 @@ import { PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
 import { recordReader } from '../record-access'
 import { currentTypes } from '../record-index'
+import { logCode, logError, logId } from '../../lib/error-log'
 
 export const PLUGIN_STEP_NOT_FOUND = { error: 'この手順はありません', code: 'PLUGIN_STEP_NOT_FOUND' } as const
 export const NOT_AT_STEP = { error: 'この記録はいま、この手順の状態ではありません', code: 'NOT_AT_STEP' } as const
@@ -119,7 +121,22 @@ export interface PluginStepDeps {
   switchStops?: (companyId: string, userId: string, stepKey: string) => boolean
   /** The record engine's action (its `who`, `mayAct`, compare-and-set): how a meeting read moves its まとまり. */
   act?: (member: Member, actor: ActorInput, recordId: string, action: string, body: unknown) => Promise<Outcome<unknown>>
+  /** What a step's `opens_on` needs. Absent: nothing opens by itself. */
+  opening?: {
+    /** The record engine's create (its `create_who`, places and audiences) under the id given; an id already taken makes nothing. */
+    create: (member: Member, actor: ActorInput, body: unknown, chosen: { id: string; alone: true }) => Outcome<unknown>
+    /** The record engine's 「見せる」: an owner-only record placed in a folder, with its type's readers, in one transaction. */
+    share: (member: Member, actor: ActorInput, recordId: string, body: unknown) => Outcome<unknown>
+    sha256: (text: string) => string
+    /** The folders the plugin's records are put in now (its mapping's `visible_to_folder`). */
+    foldersOf: (companyId: string, pluginId: string) => string[]
+  }
 }
+
+/** An AI's call as `callOf` tells it. */
+export interface StepCall { asked: boolean; unpressed: boolean }
+/** What a member pressed: the run it came of, else the record it names and whose operation it is. */
+export interface StepPress { runId: string | null; pluginId?: string; recordId?: string | null }
 
 /**
  * The meeting's changes after which its まとまり moves: its reading finished, or a まとまり linked to
@@ -315,6 +332,80 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const pressed = actor.kind === 'human' && !actor.via
     const ai: ActorInput = actor.kind === 'ai' ? actor : { kind: 'ai', conversationId: null, runId: null, ...(pressed ? { afterPress: true as const } : {}) }
     return deps.act(member, ai, bundleId, move.action, { expectedVersion: bundle.version, note })
+  }
+
+  /**
+   * **Which of the two a meeting starts** — the one copy, asked when a record is opened, for each turn listed, inside each claim and
+   * at each write of a run: a meeting that still asks which まとまり it is (`meetingAsksBundle`: someone from outside, none
+   * linked, 「ない」 not said; how many came from outside not known = none) is an `opens_on` step's; any other is not (with
+   * a まとまり it is that まとまり's step's, `startAfterMeeting`). A meeting gone asks nothing.
+   */
+  function meetingIsOpen(companyId: string, meetingId: string): boolean {
+    const { records } = companyData.forCompany(companyId)
+    const row = RECORD_ID_RE.test(meetingId) ? records.byIds([meetingId])[0] : undefined
+    // A meeting of one person alone (「持ち主だけ」) is never work that starts by itself.
+    if (!row || row.type !== 'meeting' || row.removedAt !== null || row.personalOwner !== null) return false
+    const external = parseFields(records.states([meetingId])[0]?.fields).external_count
+    return meetingAsksBundle({
+      externalAttendees: typeof external === 'number' ? external : 0,
+      hasBundle: records.linksFrom([meetingId]).some(l => l.name === 'bundle' && l.targetId !== null),
+      noBundleChosen: records.ledger(meetingId).some(e => e.action === MEETING_NO_BUNDLE_ACTION),
+    })
+  }
+  /**
+   * A record a step opened by itself that its person has not pressed for yet: a plugin's record that is one person's alone
+   * (only `openForMeeting` makes such a one, and `pressed` places it). Told by the record, never by the step at work on it: a
+   * second step going on from it is as little asked for as the first.
+   */
+  const unpressed = (companyId: string, row: Pick<RecordAccessRow, 'type' | 'personalOwner'> | null | undefined): boolean =>
+    !!row && row.personalOwner !== null && companyData.forCompany(companyId).records.typeVersions().some(t => t.name === row.type && t.source === 'plugin')
+  /** The field naming the meeting a record was opened for: its step's own, or — not pressed yet — that of any step of the plugin opening its type. */
+  function openingField(companyId: string, pluginId: string, step: PluginStep, row: Pick<RecordAccessRow, 'type' | 'personalOwner'> | null | undefined): string | null {
+    if (step.opensOn) return step.opensOn.field
+    if (!row || !unpressed(companyId, row)) return null
+    const install = companyData.forCompany(companyId).plugins.install(pluginId)
+    const steps = install ? shelf.find(companyId, pluginId, install.version)?.pkg.manifest.steps ?? {} : {}
+    return Object.values(steps).find(s => s.opensOn && s.for?.type === row.type)?.opensOn?.field ?? null
+  }
+  /** Whether a record opened for a meeting is still a step's to go on with: the meeting it names is open (one that names none — made another way — is). */
+  function openingStands(companyId: string, pluginId: string, step: PluginStep, row: Pick<RecordAccessRow, 'type' | 'personalOwner'> | null | undefined, fields: Record<string, unknown>): boolean {
+    const field = openingField(companyId, pluginId, step, row)
+    const meetingId = field === null ? null : fields[field]
+    return typeof meetingId !== 'string' || meetingId === '' || meetingIsOpen(companyId, meetingId)
+  }
+  /** Where a plugin's record goes when nobody said: where the plugin's records are put, else the person's own department. */
+  function usualFolder(member: Member, pluginId: string): string | null {
+    const handle = companyData.forCompany(member.companyId)
+    return deps.opening?.foldersOf(member.companyId, pluginId)[0] ?? defaultBundleFolder({
+      departments: handle.departments.list().map(d => ({ id: d.id, folder: d.folder })), mine: handle.tasks.departmentIdsOf(member.userId), onScreen: null,
+    })
+  }
+
+  /**
+   * A meeting read without a まとまり: each installed step that `opens_on` it gets its record, for the member whose AI read
+   * it and by that AI — so only for one who may make it (`create_who`) where the plugin's records are put. It is theirs alone,
+   * no owner or admin included, until they press what it brought (`pressed`). **Once per meeting and step**: the record's id is made of the two (the table's primary key),
+   * so a second reading, another PC or two at once find it taken and make nothing. Best effort like the move above: stopped
+   * in between, nothing is opened (the person asks from the plugin's screen), never twice.
+   */
+  async function openForMeeting(member: Member, actor: ActorInput, meetingId: string): Promise<void> {
+    const opening = deps.opening
+    if (!opening || actor.kind !== 'ai' || !readable(member, meetingId) || !meetingIsOpen(member.companyId, meetingId)) return
+    const handle = companyData.forCompany(member.companyId)
+    for (const i of handle.plugins.installs()) {
+      const steps = shelf.find(member.companyId, i.pluginId, i.version)?.pkg.manifest.steps ?? {}
+      for (const name of Object.keys(steps).filter(n => steps[n].opensOn)) {
+        const step = installedStep(member.companyId, i.pluginId, name)?.step
+        if (!step?.opensOn || !isStateStep(step) || await shelf.isStopped(i.pluginId, i.version)) continue
+        if (deps.switchStops?.(member.companyId, member.userId, `${i.pluginId}__${name}`) || takenBy(member.companyId, null, i.pluginId, name)) continue
+        const made = opening.create(member, actor, {
+          type: step.for.type, title: step.label.slice(0, 200), folder: usualFolder(member, i.pluginId), fields: { assignee: member.userId, [step.opensOn.field]: meetingId },
+        }, { id: newRecordId(step.for.type, opening.sha256(`step-opened:${i.pluginId}__${name}:${meetingId}`).slice(0, 24)), alone: true })
+        if (!made.ok && made.body.code !== 'ID_TAKEN') {
+          logError('plugins', 'a step was not opened for a meeting read', undefined, { companyId: logId(member.companyId), reason: logCode(made.kind) })
+        }
+      }
+    }
   }
 
   /**
@@ -514,6 +605,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
     async afterAct(member: Member, actor: ActorInput, done: { recordId: string; type: string; action: string; toState: string | null }): Promise<void> {
       if (done.type !== 'meeting' || done.toState !== 'read' || !MEETING_READ_ACTIONS.includes(done.action)) return
       await startAfterMeeting(member, actor, done.recordId)
+      // Only its reading opens a step's record (`opens_on`), never a まとまり chosen later.
+      if (done.action !== MEETING_BUNDLE_LINKED_ACTION) await openForMeeting(member, actor, done.recordId)
     },
 
     /** GET /me/plugin-steps/meetings/:recordId — whether what follows the meeting has not begun (`notStarted`). */
@@ -565,7 +658,10 @@ export function createPluginStepService(deps: PluginStepDeps) {
     claimRefusal(member: Member, recordId: string, runStep: string): Refusal | null {
       const bound = parsePluginRunStep(runStep)
       if (!bound) return null
-      if (!takenBy(member.companyId, recordId, bound.pluginId, bound.step) && !deps.switchStops?.(member.companyId, member.userId, runStep)) return null
+      const step = installedStep(member.companyId, bound.pluginId, bound.step)?.step
+      const { records } = companyData.forCompany(member.companyId)
+      const stands = !step || openingStands(member.companyId, bound.pluginId, step, records.byIds([recordId])[0], parseFields(records.states([recordId])[0]?.fields))
+      if (stands && !takenBy(member.companyId, recordId, bound.pluginId, bound.step) && !deps.switchStops?.(member.companyId, member.userId, runStep)) return null
       return refuse('conflict', NOT_AI_TURN.error, { code: NOT_AI_TURN.code })
     },
 
@@ -576,19 +672,50 @@ export function createPluginStepService(deps: PluginStepDeps) {
     },
 
     /**
-     * Whether an AI's call is of a run nobody asked for: not a consultation, not a person's 「直す」 of a set, and not a step's
-     * run whose work the member's own press brought to it (`pressedBy`: a button of the plugin's screen, a まとまり they chose).
+     * An AI's call, as those who keep what it makes ask it — two questions, answered apart:
+     * - `asked`: a person asked for it — a consultation, their 「直す」 of a set, or a step's run whose work their own press
+     *   brought to it (`pressedBy`: a button of the plugin's screen, a まとまり they chose);
+     * - `unpressed`: its run is on a record that began by itself and is its person's alone still (`unpressed`): nobody has said
+     *   yet that its meeting is this business at all, so whatever is made on the way is theirs alone too, also by a 「直す」.
      */
-    nobodyAsked(member: Member, actor: Pick<ActorInput, 'kind' | 'runId' | 'conversationId'>): boolean {
-      if (actor.kind !== 'ai') return false
+    callOf(member: Member, actor: Pick<ActorInput, 'kind' | 'runId' | 'conversationId'>): StepCall {
+      const asked: StepCall = { asked: true, unpressed: false }
+      if (actor.kind !== 'ai') return asked
       const handle = companyData.forCompany(member.companyId)
       const runId = actor.runId ?? runClaimedIn(handle, member.userId, actor.conversationId, clock.nowMs())
-      if (runId === null) return false
+      if (runId === null) return asked
       const run = handle.aiRuns.byId(runId)
-      if (run?.revises) return false
-      const bound = run?.subject.kind === 'record' ? parsePluginRunStep(run.step) : null
-      if (!run || !bound || installedStep(member.companyId, bound.pluginId, bound.step)?.step.start !== 'ai_turn') return true
-      return !pressedBy(member, handle.records.arrivals([run.subject.id])[0], uiAppIn(member.companyId))
+      if (!run) return { asked: false, unpressed: false }
+      const bound = run.subject.kind === 'record' ? parsePluginRunStep(run.step) : null
+      const turn = !!bound && installedStep(member.companyId, bound.pluginId, bound.step)?.step.start === 'ai_turn'
+      return {
+        asked: !!run.revises || turn && pressedBy(member, handle.records.arrivals([run.subject.id])[0], uiAppIn(member.companyId)),
+        unpressed: !!bound && unpressed(member.companyId, handle.records.byIds([run.subject.id])[0]),
+      }
+    },
+
+    /**
+     * The member pressed (approved, sent) what came of a record that began by itself, theirs alone until now: it stands where
+     * the plugin's records do from here on, read by whom its type says. Only that record: the one the run that made the
+     * request or the draft was on, or — asked without a run — the one the request names. Nothing is looked for beyond the two,
+     * and nothing else moves with it: a request made again in a consultation, or what the AI made on the way, is shown by the
+     * person from its own card. Called with the press; not placed (no folder, one they do not read, an error) it stays theirs
+     * alone. Never throws: what was pressed is sent already.
+     */
+    pressed(member: Member, by: StepPress): void {
+      const { aiRuns, records } = companyData.forCompany(member.companyId)
+      const run = by.runId ? aiRuns.byId(by.runId) : null
+      const bound = run && run.subject.kind === 'record' ? parsePluginRunStep(run.step) : null
+      const [id, pluginId] = run && bound ? [run.subject.id, bound.pluginId] : [by.recordId, by.pluginId]
+      const row = id && pluginId ? records.byIds([id])[0] : undefined
+      const folder = row && pluginId && row.personalOwner === member.userId && unpressed(member.companyId, row) ? usualFolder(member, pluginId) : null
+      if (!row || !folder || !deps.opening) return
+      let failed: string | null = null
+      try {
+        const placed = deps.opening.share(member, { kind: 'human' }, row.id, { folder, expectedVersion: records.states([row.id])[0]?.version ?? 0 })
+        if (!placed.ok) failed = placed.kind
+      } catch { failed = 'error' }
+      if (failed) logError('plugins', "a record that began by itself stays its person's alone", undefined, { companyId: logId(member.companyId), reason: logCode(failed) })
     },
 
     /** The pin a claim of `<pluginId>__<step>` runs with (pinned now when it is the work's first run). */
@@ -605,13 +732,18 @@ export function createPluginStepService(deps: PluginStepDeps) {
      * narrowed by the run's pinned version; null when the run is not a plugin
      * step's; false when its pinned version may not run now (stopped, gone).
      */
-    async stepOfRun(companyId: string, run: { step: string; procedure: string | null }): Promise<PluginStep | null | false> {
+    async stepOfRun(companyId: string, run: { step: string; procedure: string | null; subject?: { kind: string; id: string } }): Promise<PluginStep | null | false> {
       const bound = parsePluginRunStep(run.step)
       if (!bound) return null
       const inst = installedStep(companyId, bound.pluginId, bound.step)
       if (!inst) return false
       // A run of a `start: person` step is always the automatic one: nothing that reaches outside.
-      const ceiling = (s: PluginStep) => s.start === 'person' || inst.step.start === 'person' ? automaticStepCeiling(s) : s
+      // The meeting an `opens_on` run is for has its まとまり now (chosen while it ran): it may still close its own record, and nothing else.
+      const { records } = companyData.forCompany(companyId)
+      const stands = run.subject?.kind !== 'record'
+        || openingStands(companyId, bound.pluginId, inst.step, records.byIds([run.subject.id])[0], parseFields(records.states([run.subject.id])[0]?.fields))
+      const ceiling = (s: PluginStep): PluginStep => !stands ? { ...s, tools: s.tools.filter(t => t === 'records'), connectorRoles: [], creates: [], computes: [], ...(s.actions ? { actions: s.actions.filter(x => x.startsWith(`${s.for?.type}.`)) } : {}) }
+        : s.start === 'person' || inst.step.start === 'person' ? automaticStepCeiling(s) : s
       const pin = parseAiRunProcedure(run.procedure)?.pin
       if (!pin || pin.source !== 'plugin' || pin.version === inst.version) return ceiling(inst.step)
       const pinned = await pinnedVersionStep(companyId, pin, bound.step)
@@ -667,7 +799,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
       const turns: PluginStepTurn[] = []
       for (const row of rows) {
         const s = states.get(row.id)
-        for (const st of steps) {
+        for (const st of steps.filter(x => openingStands(member.companyId, x.pluginId, x.step, row, parseFields(s?.fields)))) {
           if (row.type !== st.step.for.type || (s?.state ?? '') !== st.step.for.state || takenBy(member.companyId, row.id, st.pluginId, st.name, taken)) continue
           const pressed = pressedBy(member, arrived.get(row.id), uiAppIn(member.companyId))
           turns.push({ recordId: row.id, version: s?.version ?? 0, ...stepView(member.companyId, st.pluginId, st.name, st.step), ...(pressed ? { pressed: true as const } : {}) })

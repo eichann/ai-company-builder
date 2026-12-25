@@ -532,14 +532,17 @@ describe('a meeting read moves its まとまり to the business plugin\'s step (
     return id
   }
   const aiOf = (who: Json) => ({ kind: 'ai' as const, source: 'claude-code', conversationId: `conv-meet-${who.userId}`, runId: null })
-  /** Whether a run of `reflect_meeting` on the deal is one nobody asked for (the approvals ask it before a settled create is asked again). */
-  const nobodyAskedOn = (deal: string, who: Json = member): boolean => {
+  /** Whether a run of `reflect_meeting` on the deal is one a person asked for (the approvals ask it before a settled create is asked again). */
+  const askedOn = (deal: string, who: Json = member): boolean => {
     const id = `run-ps-asked-${String(++n).padStart(4, '0')}`
     insertRun(companyData.forCompany(CO).aiRuns, {
       id, subject: { kind: 'record', id: deal }, step: 'sample-sales__reflect_meeting', userId: member.userId, state: 'done', deviceId: 'device-ps-asked', conversationId: `conv-${id}`,
       claimExpiresAt: new Date(Date.now() + 600_000).toISOString(), pluginVersion: null, stepsVersion: null, procedure: null, createdAt: ts(), updatedAt: ts(),
     })
-    return services.pluginSteps.nobodyAsked(who, { kind: 'ai', runId: id, conversationId: null })
+    const { asked, unpressed } = services.pluginSteps.callOf(who, { kind: 'ai', runId: id, conversationId: null })
+    // A まとまり's step goes on with work people see already.
+    expect(unpressed).toBe(false)
+    return asked
   }
   const finish = (who: Json, id: string, action = 'finish_reading') =>
     services.recordEngine.act(who, aiOf(who), id, action, { expectedVersion: 1, ...(action === 'finish_reading' ? { args: { summary_text: '要約' } } : {}) })
@@ -558,7 +561,7 @@ describe('a meeting read moves its まとまり to the business plugin\'s step (
     expect(turn).toBeDefined()
     // The AI read it by itself: nobody pressed, and the run is one nobody asked for.
     expect(turn.pressed).toBeUndefined()
-    expect(nobodyAskedOn(deal)).toBe(true)
+    expect(askedOn(deal)).toBe(false)
     setState(deal, 'talking')
   })
 
@@ -626,8 +629,8 @@ describe('a meeting read moves its まとまり to the business plugin\'s step (
     // Their own press put it there: it does not wait behind what the AI began by itself.
     expect((services.pluginSteps.turns(member).value.turns as Json[]).find(t => t.recordId === deal && t.step === 'reflect_meeting')).toMatchObject({ pressed: true })
     // Its run is one they asked for — theirs, not another member's.
-    expect(nobodyAskedOn(deal)).toBe(false)
-    expect(nobodyAskedOn(deal, owner)).toBe(true)
+    expect(askedOn(deal)).toBe(true)
+    expect(askedOn(deal, owner)).toBe(false)
     setState(deal, 'talking')
     // Chosen again (a まとまり was there): only the link changes, nothing moves a second time.
     expect(await services.minutes.linkBundle(member, { kind: 'human', source: null }, m, { bundleId: deal })).toMatchObject({ ok: true })
@@ -833,7 +836,7 @@ describe('a create from a meeting that was settled: a run nobody asked for never
       // Another meeting is asked as before.
       expect(await ask(meetingOf(), `別の会議の案（${how}）`, second)).toMatchObject(NEW)
       // The run of what a person's press started (a button of the plugin's screen).
-      const spy = vi.spyOn(services.pluginSteps, 'nobodyAsked').mockReturnValue(false)
+      const spy = vi.spyOn(services.pluginSteps, 'callOf').mockReturnValue({ asked: true, unpressed: false })
       const pressed = await ask(m, `ボタンから（${how}）`, second)
       spy.mockRestore()
       expect(pressed).toMatchObject(NEW)
@@ -842,6 +845,106 @@ describe('a create from a meeting that was settled: a run nobody asked for never
       expect(await ask(m, `相談から（${how}）`, null, 'conv-ps-talk')).toMatchObject(NEW)
     })
   }
+
+  describe('until its person presses it, a request nobody asked for is seen by them alone', () => {
+    const colleague = { companyId: CO, userId: 'ps-colleague', role: 'member' }
+    const manager = { companyId: CO, userId: 'ps-manager', role: 'member' }
+    const admin = { companyId: CO, userId: 'ps-admin', role: 'admin' }
+    beforeAll(() => {
+      for (const m of [colleague, manager, admin]) db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${m.userId}`, m.userId, CO, m.role, ts(), ts())
+      for (const m of [member, colleague, manager]) db.prepare('INSERT OR IGNORE INTO department_members (department_id, user_id, company_id, created_at) VALUES (?, ?, ?, ?)').run('ps-d-sales', m.userId, CO, ts())
+      db.prepare('INSERT INTO department_managers (department_id, user_id, company_id, created_at) VALUES (?, ?, ?, ?)').run('ps-d-sales', manager.userId, CO, ts())
+    })
+    /** The roads on which `who` meets the request `id` (its title is 「取引を作る」-like, the same for all): the screens, the lists and their counts, the search, the notices, the AI's tools and what a file is written from (the last two ask the records' service). */
+    async function met(who: Json, id: string): Promise<string[]> {
+      const { records, recordFind, approvals, decideList, notifications } = services
+      const has = (x: unknown) => JSON.stringify(x).includes(id)
+      const on: Record<string, boolean> = {
+        card: (await approvals.get(who, id)).ok, glance: !!approvals.glance(who, id),
+        'to me': has(await approvals.list(who, { scope: 'to-me', state: 'any', all: true })),
+        detail: records.detailNow(who, id).ok, item: (await records.get(who, id)).ok,
+        query: has(records.query(who, { type: 'approval', limit: 200 })), 'query all': has(records.queryAll(who, { type: 'approval' })),
+        search: has(recordFind.find(who, { text: 'を作る', today: '2026-12-25' })),
+        decide: has(decideList.list(who)), 'my turn': has(records.myTurn(who)), notices: has(notifications.list(who)),
+      }
+      return Object.keys(on).filter(k => on[k])
+    }
+    const OTHERS = [['a colleague of the department', colleague], ['the department’s manager', manager], ['the company’s admin', admin]] as const
+
+    it('not on one road, by a colleague, the department’s manager or an admin — whom the same request asked by the person reaches', async () => {
+      const asked = await ask(meetingOf(), '本人が頼んだ案', null, 'conv-ps-talk')
+      const aloneRun = running()
+      const alone = await ask(meetingOf(), '自動で出た案', aloneRun)
+      expect([asked, alone], JSON.stringify(alone)).toMatchObject([NEW, NEW])
+      for (const [who, m] of OTHERS) {
+        const before = await met(m, asked.value.approval.id)
+        expect(before, who).toEqual(expect.arrayContaining(['card', 'glance', 'detail', 'item', 'query', 'query all']))
+        expect(await met(m, alone.value.approval.id), who).toEqual([])
+      }
+      // The admin's lists count one, not two.
+      const total = async (m: Json) => (await services.approvals.list(m, { scope: 'to-me', state: 'pending', all: true })).value.total
+      const both = await total(admin)
+      expect(await met(member, alone.value.approval.id)).toEqual(expect.arrayContaining(['card', 'to me', 'detail', 'query', 'decide']))
+      // Nobody else decides it, by its id either.
+      const id = alone.value.approval.id, hash = alone.value.approval.hash
+      for (const [, m] of OTHERS) for (const call of ['approve', 'sendBack', 'withdraw']) expect(await services.approvals[call](m, id, { hash, reason: '確かめました' })).toMatchObject({ ok: false, kind: 'not-found' })
+      // Corrected before the press (「直す」 is the person's): still theirs alone.
+      const m2 = meetingOf(), first = running()
+      const old = await ask(m2, '直す前の案', first)
+      // What the run made, as its route writes it down (what 「直す」 corrects).
+      companyData.forCompany(CO).aiRuns.insertOperation({ runId: first, key: 'k1', kind: 'approval', fingerprint: 'f', generation: 1, state: 'done', refKind: 'approval', refId: old.value.approval.id, status: 200, reconciledBy: null, createdAt: ts(), updatedAt: ts() })
+      const fixed = await ask(m2, '直した案', running(first))
+      expect(fixed, JSON.stringify(fixed)).toMatchObject(NEW)
+      expect(fixed.value.approval.id).not.toBe(old.value.approval.id)
+      for (const [who, m] of OTHERS) expect(await met(m, fixed.value.approval.id), who).toEqual([])
+      expect(await total(admin)).toBe(both)
+      // Not pressed but sent back, withdrawn or stale before anything left: nobody hears of it, nor of the record it came from.
+      const unpressed = vi.spyOn(services.pluginSteps, 'pressed')
+      const [taken, old3] = [await ask(meetingOf(), '取り下げる案', running()), await ask(meetingOf(), '古くなった案', running())]
+      await withdraw(taken)
+      const send = vi.spyOn(services.pluginOperations, 'executeApproved').mockResolvedValue({ ok: false, kind: 'conflict', body: { error: '変わっています', code: 'APPROVAL_STALE' } })
+      expect(await services.approvals.approve(member, old3.value.approval.id, { hash: old3.value.approval.hash, reason: '確かめました' })).toMatchObject({ ok: false, body: { code: 'APPROVAL_STALE', approval: { state: 'stale' } } })
+      send.mockRestore()
+      for (const a of [taken, old3]) for (const [who, m] of OTHERS) expect(await met(m, a.value.approval.id), who).toEqual([])
+      await services.approvals.sendBack(member, fixed.value.approval.id, { hash: fixed.value.approval.hash, reason: '仕事の話ではない' })
+      await withdraw(asked)
+      for (const [who, m] of OTHERS) expect(await met(m, fixed.value.approval.id), who).toEqual([])
+      expect(unpressed).not.toHaveBeenCalled()
+      unpressed.mockRestore()
+
+      // Pressed: seen by whom a request the person asked is.
+      const pressedAsked = await ask(meetingOf(), '本人が頼んで押す案', null, 'conv-ps-talk')
+      // The step hears of the press once, inside the request's own write: its run, else only the record it names (a create names none; never by its meeting).
+      const pressed = vi.spyOn(services.pluginSteps, 'pressed').mockImplementation(() => { expect(db.inTransaction).toBe(true) })
+      for (const a of [pressedAsked.value.approval, alone.value.approval]) await services.approvals.approve(member, a.id, { hash: a.hash, reason: '確かめました' })
+      const of = (runId: string | null) => [expect.objectContaining({ userId: member.userId }), { runId, pluginId: 'sample-sales', recordId: null }]
+      expect(pressed.mock.calls).toEqual([of(null), of(aloneRun)])
+      pressed.mockRestore()
+      const { folder, personalOwner } = companyData.forCompany(CO).records.byIds([id])[0]
+      expect({ folder, personalOwner }).toEqual({ folder: '営業部', personalOwner: null })
+      for (const [who, m] of OTHERS) expect(await met(m, id), who).toEqual(await met(m, pressedAsked.value.approval.id))
+      expect(await met(colleague, id)).toContain('card')
+    })
+
+    it('one that someone else would have to approve: not filed for a step that began by itself; as before for one that goes on', async () => {
+      const save = async (text: string) => { const r = await services.plugins.saveMapping(owner, 'sample-sales', { text, acknowledgeAuto: ['next_step'] }); expect(r.ok, JSON.stringify(r)).toBe(true) }
+      await save(`${MAPPING}approval_by:\n  create_deal: dept_manager\n`)
+      try {
+        const m = meetingOf()
+        // Also by the person's 「直す」 of it: a correction asks for words, not for someone else to hear of it.
+        for (const asked of [false, true]) {
+          const spy = vi.spyOn(services.pluginSteps, 'callOf').mockReturnValue({ asked, unpressed: true })
+          const began = await ask(m, 'ほかの人が確かめる案', running())
+          spy.mockRestore()
+          expect(began, String(asked)).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'NOT_THEIRS_TO_CONFIRM' } })
+        }
+        const goesOn = await ask(m, 'ほかの人が確かめる案', running())
+        expect(goesOn, JSON.stringify(goesOn)).toMatchObject({ ok: true, value: { existing: false, approval: { approver: manager.userId } } })
+        expect(await met(manager, goesOn.value.approval.id)).toEqual(expect.arrayContaining(['card', 'to me', 'decide']))
+        await withdraw(goesOn)
+      } finally { await save(MAPPING) }
+    })
+  })
 
   it('still waiting: asked again it is the one that waits, as before; 「直す」 of a set asks again', async () => {
     const m = meetingOf()

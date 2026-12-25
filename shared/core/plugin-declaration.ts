@@ -641,6 +641,18 @@ export function isTriggeredStep(step: PluginStep): step is PluginStep & { when: 
   return step.when !== undefined
 }
 
+/**
+ * `opens_on: { minutes_read: { field } }` — the minutes of a meeting were read and the meeting still asks which まとまり it
+ * is (`meetingAsksBundle`): the server makes one record of the step's `for` type for the member whose AI read it, `field`
+ * naming the meeting. Once per meeting. While the meeting does not ask any more (a まとまり linked, 「ない」 said) the step
+ * is nobody's turn: the まとまり's own step has it (`plugin-steps.ts`, one rule for both).
+ */
+export interface PluginStepOpening {
+  event: 'minutes_read'
+  /** The type's `kind: record, target: meeting` field that holds the meeting. */
+  field: string
+}
+
 export interface PluginStepCommon {
   label: string
   start: PluginStepStart
@@ -672,6 +684,8 @@ export interface PluginStepCommon {
    * Skill's `browser.yaml` says the site and its writes; absent = the step names none.
    */
   browserSkills?: string[]
+  /** `opens_on` (a `for` step with `start: ai_turn` only): what makes the step's record by itself. Absent = nothing does. */
+  opensOn?: PluginStepOpening
   /**
    * `runs_as`: who runs or uses the step, in the "who" vocabulary (shared/core/who-subjects.ts; `role` of the plugin's
    * `roles`, or `user`) — a hint the FDE / AI writes while building. The admin's choice is pre-filled from the people it

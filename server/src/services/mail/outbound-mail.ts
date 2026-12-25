@@ -232,6 +232,8 @@ export interface OutboundMailDeps {
    * Absent: taken as yes.
    */
   reviewDoneAwaited?: (companyId: string, userId: string) => boolean
+  /** The member's own mail or reply, drafted in the run `runId`, went out: their press on what that run brought (plugin-steps.ts `pressed`). */
+  sentOfRun?: (member: Member, runId: string) => void
   /**
    * The meeting's calendar attendees, re-read from Google now; null when they cannot be read (minutes, G7). `still`: the
    * right they were read with, asked again synchronously after every later await (minutes.ts `attendsNow`).
@@ -1424,6 +1426,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     } catch (err) { logError('outbound-mail', 'work not finished', err, { message: logId(mail.messageId) }) }
   }
 
+  function tellRun(member: Member, mail: OutboundMailRow): void {
+    const runId = companyData.forCompany(member.companyId).records.ledger(mail.messageId)[0]?.runId
+    if (runId) deps.sentOfRun?.(member, runId)
+  }
+
   /** The fields of a やること the app may finish now, or null. */
   function finishable(companyId: string, taskId: string): Record<string, LedgerValue> | null {
     const handle = companyData.forCompany(companyId)
@@ -1514,6 +1521,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       putProposalsAway(member.companyId, mail)
       finishPreparedWork(member.companyId, mail)
       if (mail.meetingId) finishReview(member.companyId, mail.meetingId)
+      tellRun(member, mail)
     }
     handle.outbound.setFinished(mail.messageId, at)
     dropUnsentFiles(member.companyId, mail.messageId, at)
@@ -1663,7 +1671,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       fields: { sent_at: at, ...(ts ? { provider_message_id: ts } : {}), ...(ts && ref.channelId && !ref.threadTs ? { slack_thread: `${ref.channelId}:${ts}` } : {}) },
     })
     if (!moved.ok) logError('outbound-mail', 'sent state not recorded', undefined, { message: logId(mail.messageId), reason: logCode(moved.reason) })
-    else putProposalsAway(member.companyId, mail)
+    else {
+      putProposalsAway(member.companyId, mail)
+      tellRun(member, mail)
+    }
     companyData.forCompany(member.companyId).outbound.setFinished(mail.messageId, at)
     const interactionId = interactionOf(member.companyId, mail.messageId)
     if (interactionId && ts) tellReplySent(member, interactionId, mail.messageId, 'chat', `${ref.channelId}:${ts}`, `slack:${ref.channelId}:${ts}`, at, mail.fromEmail)

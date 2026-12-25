@@ -103,6 +103,9 @@ const projectCard = () => {
     ...(project.personal ? {} : { viewers: { kind: 'department' as const, text: '営業部のみんな', count: 4 } }),
     ...(driveMode ? { driveLink: true as const, driveFiles: [{ fileId: '1ProjDocMine0001', mine: true, name: '研修の進め方（作業中）' }, { fileId: '1ProjDocOther001', mine: false, name: null }] } : {}) }
 }
+// `?record=looked`: a business plugin's record that began by itself, the member's alone until shown.
+let looked: RecordSummary = { ...rec('sample_look-0000k1', 'sample_look', '応募の下調べ', 'looked', { assignee: ME }), personal: true }
+const lookedCard = () => ({ record: { ...view(looked), typeLabel: '応募の下調べ', kind: 'other' as const }, version: looked.version, fields: [], history: [], links: params.get('made') === '1' ? [{ label: 'もとの下調べ', record: { ...view(rec('task-0000k2', 'task', '応募の返事を書く', 'todo', { assignee: ME })), personal: true as const }, recordVersion: 3 }] : [], viewers: { kind: 'only-you' as const, text: 'あなただけ', count: 1 } })
 const replyCard = () => ({ record: view(reply), version: reply.version, detail: recordDetailOf(reply, people, ME, replyDef) ?? undefined, fields: [], history: [], links: [], viewers: { kind: 'only-you' as const, text: 'あなただけ', count: 1 } })
 
 const realField = params.get('field') === 'real'
@@ -152,7 +155,7 @@ const card = kind === 'bundle'
   }
   : { record: view(record), version: 3, detail: recordDetailOf(record, people) ?? undefined, fields: [], history: [], links, viewers: kind === 'slack' ? { kind: 'only-you' as const, text: 'あなただけ', count: 1 } : { kind: 'department' as const, text: '営業部のみんな', count: 4 } }
 
-const cardAnswer = () => ({ success: true as const, card: { ...(kind === 'slack' ? slackCard() : kind === 'reply' ? replyCard() : kind === 'project' ? projectCard() : privateMode && kind === 'bundle'
+const cardAnswer = () => ({ success: true as const, card: { ...(kind === 'slack' ? slackCard() : kind === 'reply' ? replyCard() : kind === 'project' ? projectCard() : kind === 'looked' ? lookedCard() : privateMode && kind === 'bundle'
     ? { ...card, participants: participantsNow(), viewers: { kind: 'private-folder' as const, text: `『A社 研修導入』の参加者（${participantRules.length}人）`, count: participantRules.length } } : card),
     ...(params.get('off') === '1' ? { featureOff: true as const } : {}),
     ...(params.get('retired') === 'retired' || params.get('retired') === 'withdrawn' ? { featureOff: true as const, retired: params.get('retired') as 'retired' | 'withdrawn' } : {}) } })
@@ -250,6 +253,7 @@ installElectronAPI({
 function shareFake(recordId: string, where: string, version: number) {
   say(`share ${recordId} ${where}@${version}`)
   if (recordId === 'decision-0000d4') return { success: false as const, offline: false, code: 'X', error: 'この決めたことは、いまは出せません' }
+  if (recordId === looked.id) looked = { ...looked, personal: undefined, version: looked.version + 1 }
   if (recordId === project.id) project = { ...project, personal: undefined, version: project.version + 1 }
   return { success: true as const, recordId }
 }
@@ -259,7 +263,7 @@ function Preview() {
   return (
     <main className="min-h-screen bg-white text-gray-900">
       <pre id="opened" className="text-[10px]" />
-      <RecordCard companyId="co-preview" rootPath="/Users/me/company" recordId={kind === 'reply' ? reply.id : kind === 'project' ? project.id : record.id}
+      <RecordCard companyId="co-preview" rootPath="/Users/me/company" recordId={kind === 'reply' ? reply.id : kind === 'project' ? project.id : kind === 'looked' ? looked.id : record.id}
         renderSource={r => (r.type === 'interaction' && !MANUAL ? <div data-testid="thread">スレッドの前後と返事の下書き：{r.title}</div> : null)}
         renderApproval={id => <div data-testid="approval">承認のお願いのカード：{id}</div>}
         consultations={params.get('consult') === 'none' ? [] : [{ sessionId: 's-1', title: 'A社 打ち合わせのあと', updatedAt: '2026-11-05T07:00:00.000Z' }]}

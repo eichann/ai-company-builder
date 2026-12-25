@@ -69,7 +69,7 @@ import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/appro
 import { storedWriteOutcome, WriteEffect } from '../../shared/core/send-outcome'
 
 export const recordsAiRoute = new Hono()
-const { records, recordEngine, pluginOperations, decisions, approvals, minutes, outboundMail, peopleNames, aiRuns, pluginImport } = services
+const { records, recordEngine, pluginOperations, decisions, approvals, minutes, outboundMail, peopleNames, aiRuns, pluginImport, pluginSteps } = services
 
 /** A look-up's answer with `people` (id → name) for the company members it names (services/people-names.ts). */
 function named<T>(c: Context, member: Member, result: Outcome<T>) {
@@ -182,7 +182,8 @@ recordsAiRoute.post('/item', aiActs, serviceBody, async (c) => {
     // The answer was computed after that: the holder once more, with no await before the create.
     const last = holderAgain(c, after)
     if (last instanceof Response) return last
-    const result = recordEngine.createByAi(last.member, aiActor(c, last), filled.value.body, filled.value.held)
+    const actor = aiActor(c, last)
+    const result = recordEngine.createByAi(last.member, actor, filled.value.body, filled.value.held, pluginSteps.callOf(last.member, actor).unpressed)
     return answer(c, result, result.ok && result.value.reused ? 200 : 201)
   })
 })

@@ -6,9 +6,10 @@
 import { coreTypeDefinitions } from './core-types'
 import {
   PLUGIN_ACTORS, PLUGIN_CONTRACT_V2, automaticForPerson, comparePluginVersions, priorFieldWriters, roleOfWho,
-  type OperationUse, type PluginCall, type PluginEvent, type PluginWork, type PluginManifest, type PluginStatePoint, type PluginObject, type PluginOperation, type PluginPackage, type PluginParsed,
+  type OperationUse, type PluginCall, type PluginEvent, type PluginWork, type PluginManifest, type PluginStatePoint, type PluginStepOpening, type PluginObject, type PluginOperation, type PluginPackage, type PluginParsed,
   type SimilarRule,
 } from './plugin-declaration'
+import { MEETING_TYPE } from './minutes'
 import { computeProblems } from './plugin-compute-declaration'
 import { sheetsProblems } from './plugin-sheets-declaration'
 import { documentsProblems } from './plugin-documents-declaration'
@@ -158,6 +159,24 @@ function useProblems(manifest: PluginManifest, owned: Record<string, TypeDefinit
 }
 
 /**
+ * A step's `opens_on`: the record the server makes is the plugin's own, starts at the step's state, is somebody's
+ * (`assignee`) and names its meeting in the field given. A meeting is seen by its own people only, so the type says who
+ * reads its records and names them by their fields alone (`audience`): never a role or everyone who reads the folder.
+ */
+function openingProblems(name: string, at: PluginStatePoint, opens: PluginStepOpening, owned: Record<string, TypeDefinition>): string[] {
+  const where = `手順「${name}」の opens_on`
+  const t = Object.prototype.hasOwnProperty.call(owned, at.type) ? owned[at.type] : undefined
+  if (!t) return [`${where}: 型「${at.type}」は、このプラグインの types の型ではありません`]
+  const errors: string[] = []
+  const f = Object.prototype.hasOwnProperty.call(t.fields, opens.field) ? t.fields[opens.field] : undefined
+  if (!f || f.kind !== 'record' || f.target !== MEETING_TYPE || f.source !== 'server' || f.onCreate) errors.push(`${where}: 型「${at.type}」に、会議を入れる欄「${opens.field}」（kind: record, target: meeting, source: server）がありません`)
+  if (t.initial !== at.state) errors.push(`${where}: 記録は型の始まりの状態で作られます。for の state は initial（${t.initial ?? 'なし'}）にしてください`)
+  if (t.fields.assignee?.kind !== 'person' || t.fields.assignee.onCreate) errors.push(`${where}: 型「${at.type}」に担当（assignee）の欄がないので、だれの AI の番にもなりません`)
+  if (!t.audience?.length || t.audience.some(s => s.type !== 'field')) errors.push(`${where}: 型「${at.type}」の audience（見られる人）に、人の欄だけを書いてください（例：- field: assignee）。会議に出ていない人に、その会議のことを見せないためです`)
+  return errors
+}
+
+/**
  * Contract 2's checks that need the types and the files: a step's (or an
  * upgrade point's) type is the plugin's own or a core type and its state a
  * non-final state of it; each step's default procedure is in `steps/` and
@@ -176,8 +195,14 @@ function flowProblems(manifest: PluginManifest, owned: Record<string, TypeDefini
     else if (t.final.includes(p.state)) errors.push(`${where}: 状態「${p.state}」は終わりの状態です`)
   }
   const named = new Set<string>()
+  // What an `opens_on` record's steps make is one person's alone until they press; a file put in a folder is read there at once.
+  const opened = new Set(Object.values(manifest.steps).flatMap(s => (s.opensOn && s.for ? [s.for.type] : [])))
   for (const [name, step] of Object.entries(manifest.steps)) {
+    if (step.for && opened.has(step.for.type) && step.tools?.includes('files_write')) {
+      errors.push(`手順「${name}」: 型「${step.for.type}」の記録は opens_on で自動で作られ、本人が押すまで本人だけのものです。フォルダに置いたファイルは先にほかの人に見えるので、tools に files_write は書けません`)
+    }
     if (step.for) point(`手順「${name}」`, step.for)
+    if (step.for && step.opensOn) errors.push(...openingProblems(name, step.for, step.opensOn, owned))
     for (const a of step.actions ?? []) {
       const [type, action] = a.split('.')
       const t = typeOf(type)

@@ -1092,6 +1092,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       return sendsOneMail(Object.prototype.hasOwnProperty.call(steps, bound.step) ? steps[bound.step].sends : undefined)
     },
     reviewDoneAwaited: (companyId, userId) => jobs.awaitsReviewDone(companyId, userId),
+    sentOfRun: (member, runId) => pluginsLane.pluginSteps.pressed(member, { runId }),
   })
 
   const records = createRecordService({
@@ -1330,9 +1331,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,
     stepJobWrites: { saveStepJob: (...a) => jobs.saveStepJob(...a), retireStepJob: (...a) => jobs.retireStepJob(...a) },
     membersOf: companyId => repos.memberships.listByCompany(companyId).flatMap(m => access.memberOf(companyId, m.user_id) ?? []),
+    foldersOf: (companyId, pluginId) => { const p = plugins.businessPlugin(companyId, pluginId); return p.ok ? p.value.folders : [] },
   })
   // lanes ▲
-  approvals.useNobodyAsked((member, actor) => pluginsLane.pluginSteps.nobodyAsked(member, actor))
+  approvals.useSteps({ callOf: (member, actor) => pluginsLane.pluginSteps.callOf(member, actor), pressed: (member, by) => pluginsLane.pluginSteps.pressed(member, by) })
   plugins.useComputeGate((member, actor, pluginId) => pluginsLane.pluginRunGate.mayCompute(member, actor, pluginId))
   // 「見込みの金額はまとめて承認」: the company's setting per money field (plugins area) read by the batch cards (approvals area).
   // A business plugin's step started by `when:` (schema 7): its one job, its responsible person chosen by an owner / admin.

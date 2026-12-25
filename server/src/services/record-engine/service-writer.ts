@@ -126,6 +126,11 @@ export interface ServiceTransitionInput {
    * ledger as `place.*` before / after; another person's own, or one the actor does not read where it stands: `bad-place`.
    */
   noWiderThan?: ServicePlace
+  /**
+   * With this move the owner of an owner-only record shows it: it stands in this folder from now on (null: the company),
+   * its audience as it was. Only by its owner; on any other record, by anyone else, or into a private folder it stays as it is.
+   */
+  showIn?: { folder: string | null }
 }
 
 export type ServiceWriteFailure =
@@ -519,10 +524,14 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
       }
       const narrowed = input.noWiderThan ? narrowerPlace(companyId, row, input.noWiderThan, input.actor.id) : null
       if (narrowed === 'refused') return fail('bad-place')
-      if (narrowed) {
+      const showing = input.showIn && row.personalOwner !== null && row.personalOwner === input.actor.id
+        && !(input.showIn.folder && findPrivateScope(companyData.forCompany(companyId).scopes.listWithRules(), input.showIn.folder))
+        ? { folder: input.showIn.folder || null, personalOwner: null } : null
+      const moved = narrowed ?? showing
+      if (moved) {
         if (row.members !== null) changes.push({ field: 'place.members', before: listLedgerValue(row.members, (row.memberSets ?? []).map(s => ({ type: s.type, id: s.id }))), after: null })
-        if (row.personalOwner !== narrowed.personalOwner) changes.push({ field: 'place.personal_owner', before: row.personalOwner, after: narrowed.personalOwner })
-        if (row.folder !== narrowed.folder) changes.push({ field: 'place.folder', before: row.folder, after: narrowed.folder })
+        if (row.personalOwner !== moved.personalOwner) changes.push({ field: 'place.personal_owner', before: row.personalOwner, after: moved.personalOwner })
+        if (row.folder !== moved.folder) changes.push({ field: 'place.folder', before: row.folder, after: moved.folder })
       }
       const at = deps.clock.now()
       const isDecision = input.decisionReason !== undefined
@@ -541,7 +550,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
         if (!records.writeState({ recordId: row.id, state: nextState, fields: JSON.stringify(next), version: entry.version, updatedAt: at }, version)) return false
         if (replacedLinks) records.replaceLinks(row.id, replacedLinks)
         if (joined.length > 0) records.addMembers(row.id, joined, input.actor.id, at)
-        if (narrowed) records.setPlace(row.id, narrowed, at)
+        if (moved) records.setPlace(row.id, moved, at)
         records.appendLedger(entry)
         return true
       })

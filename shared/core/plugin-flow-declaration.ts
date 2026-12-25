@@ -45,7 +45,7 @@ import { isWhoSubjectType, type WhoSubject, type WhoSubjectType } from './who-su
 import { isValidSkillName } from './names'
 import {
   PLUGIN_STEP_STARTS, PLUGIN_VERSION_RE, ROLE_WHO_PREFIX,
-  type FlowPart, type PluginRoleDeclaration, type PluginStatePoint, type PluginStep, type PluginStepSend, type PluginStepStart, type PluginUi, type PluginUpgrade,
+  type FlowPart, type PluginRoleDeclaration, type PluginStatePoint, type PluginStep, type PluginStepOpening, type PluginStepSend, type PluginStepStart, type PluginUi, type PluginUpgrade,
 } from './plugin-declaration'
 import { isStr, strList, unknownKeys } from './plugin-declaration-rules'
 import { PLUGIN_FILE_KINDS } from './plugin-file-kinds'
@@ -346,6 +346,18 @@ function parseRunsAs(where: string, v: YamlValue | undefined, roles: Record<stri
   return out
 }
 
+/** `opens_on` of a step (`PluginStepOpening`); what it needs of the type is checked with the whole package (`plugin-package.ts`). */
+function parseOpensOn(where: string, v: YamlValue | undefined, allowed: boolean, err: (m: string) => void): PluginStepOpening | undefined {
+  if (v === undefined) return undefined
+  if (!allowed) { err(`${where}の opens_on は、for と start: ai_turn の手順だけに書けます`); return undefined }
+  const e = isYamlMap(v) && Object.keys(v).length === 1 ? v.minutes_read : undefined
+  if (!isYamlMap(e) || Object.keys(e).length !== 1 || typeof e.field !== 'string' || !ONTOLOGY_NAME_RE.test(e.field)) {
+    err(`${where}の opens_on は { minutes_read: { field: 会議を入れる欄 } } の形で書いてください（つながり先の無い会議の議事録が読まれた時に、この手順の記録を1件作ります）`)
+    return undefined
+  }
+  return { event: 'minutes_read', field: e.field }
+}
+
 function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDeclaration>, types: readonly string[], err: (m: string) => void): Record<string, PluginStep> {
   const steps: Record<string, PluginStep> = {}
   if (v === undefined) return steps
@@ -354,7 +366,7 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     const where = `手順「${name}」`
     if (!ONTOLOGY_NAME_RE.test(name)) { err(`手順の名前「${name}」は英小文字・数字・_ で書いてください`); continue }
     if (!isYamlMap(s)) { err(`${where}は { label, for, start, procedure, tools } の形で書いてください`); continue }
-    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates', 'computes', 'browser_skills', 'runs_as', 'sends'], err, NOT_IN_STEP)
+    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates', 'computes', 'browser_skills', 'runs_as', 'sends', 'opens_on'], err, NOT_IN_STEP)
     if (!isStr(s.label)) err(`${where}の label（画面に出す名前）を書いてください`)
     // `for` (a record's state) or `when` (a time), exactly one.
     const byWhen = s.when !== undefined
@@ -406,11 +418,12 @@ function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDe
     const browserSkills = parseBrowserSkills(where, s.browser_skills, s.start === 'person', err)
     const runsAs = parseRunsAs(where, s.runs_as, roles, err)
     const sends = parseSends(where, s.sends, tools ?? [], err)
+    const opensOn = parseOpensOn(where, s.opens_on, !byWhen && s.start === 'ai_turn', err)
     const common = {
       label: typeof s.label === 'string' ? s.label : '', start: s.start as PluginStepStart, procedure: procedure as PluginStep['procedure'],
       tools: tools ?? [], connectorRoles: connectorRoles ?? [],
       ...(actions ? { actions } : {}), ...(creates ? { creates } : {}), ...(computes ? { computes } : {}), ...(browserSkills ? { browserSkills } : {}),
-      ...(runsAs ? { runsAs } : {}), ...(sends ? { sends } : {}),
+      ...(runsAs ? { runsAs } : {}), ...(sends ? { sends } : {}), ...(opensOn ? { opensOn } : {}),
     }
     if (!procedure) continue
     if (byWhen) { if (when && missed) steps[name] = { ...common, when, missed } }
