@@ -1,0 +1,40 @@
+// 任せた催促 as main hands them to the screens (client/shared/reminder-views.ts).
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readReminderCard, readReminderOffer, reminderOutcome, reminderTimes, type ReminderOffer } from '../shared/reminder-views'
+
+const OFFER: ReminderOffer = {
+  hash: 'h1', via: '連絡ツール', waitHours: 24, on: true, watchesSource: true, warnings: [],
+  steps: [{ name: '1次承認', people: [{ name: '柏木', seenAs: '柏木 透' }] }, { name: '2次承認', people: [{ name: '森下', seenAs: '森下 葵' }] }],
+  times: [{ from: '2026-12-16T09:00', until: '2026-12-16T11:00' }],
+  texts: ['{相手}さん、ご確認をお願いします。'],
+  letters: [{ step: 0, name: '柏木', texts: ['柏木さん、ご確認をお願いします。'] }, { step: 1, name: '森下', texts: ['森下さん、ご確認をお願いします。'] }],
+}
+
+test('an offer is read whole, and nothing beyond its shape comes with it', () => {
+  assert.deepEqual(readReminderOffer({ ...OFFER, address: 'U123' }), OFFER)
+  assert.deepEqual(readReminderCard({ is: 'offer', offer: OFFER }), { is: 'offer', offer: OFFER })
+})
+
+test('an offer that does not show everyone each text they would get is no offer: nobody gets what was not shown', () => {
+  assert.equal(readReminderOffer({ ...OFFER, letters: OFFER.letters.slice(0, 1) }), null)
+  assert.equal(readReminderOffer({ ...OFFER, letters: [OFFER.letters[0], { ...OFFER.letters[1], name: '高梨' }] }), null)
+  assert.equal(readReminderOffer({ ...OFFER, texts: [...OFFER.texts, '2通目'] }), null)
+})
+
+test('one part out of shape leaves the whole row off', () => {
+  for (const bad of [{ hash: '' }, { times: [] }, { times: [{ from: 'soon', until: 'later' }] }, { steps: [] }, { via: ' ' }]) assert.equal(readReminderCard({ is: 'offer', offer: { ...OFFER, ...bad } }), null, JSON.stringify(bad))
+  assert.equal(readReminderCard({ is: 'permit', via: '連絡ツール', needs: 'mail' }), null)
+  assert.equal(readReminderCard(undefined), null)
+})
+
+test('the times in one line name each day once', () => {
+  assert.equal(reminderTimes([{ from: '2026-12-16T09:00', until: '2026-12-16T11:00' }, { from: '2026-12-16T16:00', until: '2026-12-16T18:00' }, { from: '2026-12-17T09:30', until: '2026-12-17T11:00' }]),
+    '12/16（水）9:00〜11:00・16:00〜18:00、12/17（木）9:30〜11:00')
+})
+
+test('a time says what came of it for each person, and never calls one of unknown delivery sent', () => {
+  const time = { from: '2026-12-16T09:00', until: '2026-12-16T11:00', over: true, why: null }
+  assert.equal(reminderOutcome({ ...time, sends: [{ to: '柏木', state: 'sent', why: null }, { to: '森下', state: 'not_sent', why: '相手に送れなかったため' }] }), '柏木さんへ送りました、森下さんへは送っていません（相手に送れなかったため）')
+  assert.doesNotMatch(reminderOutcome({ ...time, sends: [{ to: '柏木', state: 'unknown', why: null }] }), /送りました/)
+})

@@ -19,6 +19,9 @@ import { OpenSiteWindow } from '../../../shared/ui/OpenSiteWindow'
 import { BROWSER_WORDS } from '../../../../shared/browser-operation'
 import { Folded, PressAsk, SendsTo, SettledButton } from './PressAsk'
 import { StopAsk } from './StopAsk'
+import { ReminderPanel } from '../../../shared/ui/reminders/ReminderPanel'
+import { ReminderEntrust, ReminderPermit } from '../../../shared/ui/reminders/ReminderEntrust'
+import { REMINDER_WORDS, type ReminderChoice, type ReminderPorts } from '../../../../shared/reminder-views'
 import { FixDraftAsk } from './FixDraftAsk'
 
 
@@ -53,7 +56,14 @@ function List({ heading, items, tone }: { heading: string; items: readonly strin
   )
 }
 
-type Ports = { reads?: BrowserWriteReads; answers?: BrowserWriteAnswers; outbound?: BrowserWriteOutbound; decisions?: BrowserStopDecisions }
+/** The calls of a card's 催促, each answered with the card as it then is. */
+export type ReminderCalls = { press: (seq: number, choice: ReminderChoice) => Promise<BrowserWriteGetResult> }
+  & { [K in keyof ReminderPorts]: (...args: Parameters<ReminderPorts[K]>) => Promise<BrowserWriteGetResult> }
+
+type Ports = { reads?: BrowserWriteReads; answers?: BrowserWriteAnswers; outbound?: BrowserWriteOutbound; decisions?: BrowserStopDecisions
+  /** 催促 with this card's request (`view.reminders`): `press` is the request's one press, naming the content it entrusts. Absent: no row. */
+  reminders?: ReminderCalls
+}
 
 /**
  * A 「ブラウザ操作」 write card (agent-browser.md "Writing on the new path"): the values the AI proposed, each a person must
@@ -89,8 +99,19 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
       .then(r => putWrite(key, r, WRITE_CARD_UNREADABLE))
       .finally(() => setBusy(false))
   }
-  const sendPress = (seq: number, pressed: boolean) =>
-    press(() => (ports.answers ? pressBrowserWrite(companyId, cardId, seq, pressed, ports.answers) : pressBrowserWrite(companyId, cardId, seq, pressed)))
+  // A refused one leaves the card as it stands and says why at the row.
+  const drawn = <A extends unknown[]>(call: (...args: A) => Promise<BrowserWriteGetResult>) => async (...args: A): Promise<string | null> => {
+    const r = await call(...args)
+    if (!r.ok) return r.message
+    putWrite(key, r, WRITE_CARD_UNREADABLE)
+    return null
+  }
+  const calls = ports.reminders
+  const reminders = calls && view?.reminders
+    ? { card: view.reminders, ports: { revise: drawn(calls.revise), permit: drawn(calls.permit), entrust: drawn(calls.entrust), stop: drawn(calls.stop) } }
+    : undefined
+  const sendPress = (seq: number, pressed: boolean, choice?: ReminderChoice) =>
+    press(() => (pressed && choice !== undefined && ports.reminders ? ports.reminders.press(seq, choice) : ports.answers ? pressBrowserWrite(companyId, cardId, seq, pressed, ports.answers) : pressBrowserWrite(companyId, cardId, seq, pressed)))
   if (!view) {
     return (
       <section role="group" aria-label="書き込みのカード" className={`my-2 rounded-card border p-3 ${STATE_BOX.plain}`}>
@@ -137,14 +158,23 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
           press): the press names the registration it shows (a card replaced meanwhile is never pressed), and main sends
           only the write whose fingerprint is the one pressed. */}
       {view.press && (
-        <PressAsk key={view.press.seq} press={view.press} site={view.siteLabel} what={view.sentences[0]} written={wait?.written() ?? null} until={until} busy={busy} blockRef={waitRef}
-          onAnswer={pressed => sendPress(view.press!.seq, pressed)} />
+        <PressAsk key={view.press.seq} press={view.press} site={view.siteLabel} what={view.sentences[0]} written={wait?.written() ?? null} until={until} busy={busy} blockRef={waitRef} reminders={reminders}
+          onAnswer={(pressed, choice) => sendPress(view.press!.seq, pressed, choice)} />
       )}
 
       {result && view.next && view.next.kind !== 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} blockRef={stopRef} />}
       {result && <p role="status" className="mt-1 text-body font-strong text-text">{result.headline}</p>}
       {result && view.next?.kind === 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} blockRef={stopRef} />}
       {result && view.fixDraft && <FixDraftAsk say={say} />}
+
+      {/* The request went: its 催促 as they go on, or what is still missing to entrust them. */}
+      {result?.outcome === 'succeeded' && reminders && (
+        <div className="mt-2">
+          {reminders.card.is === 'on' && <ReminderPanel reminder={reminders.card.reminder} ports={reminders.ports} />}
+          {reminders.card.is === 'offer' && <ReminderEntrust key={reminders.card.offer.hash} offer={reminders.card.offer} lead={REMINDER_WORDS.later} label={REMINDER_WORDS.laterButton} ports={reminders.ports} />}
+          {reminders.card.is === 'permit' && <><p className="text-body text-text">{REMINDER_WORDS.later}</p><ReminderPermit via={reminders.card.via} needs={reminders.card.needs} permit={reminders.ports.permit} /></>}
+        </div>
+      )}
 
       {view.phase === 'confirming' && (
         <div className="mt-2">
