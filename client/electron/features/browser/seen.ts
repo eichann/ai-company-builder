@@ -19,10 +19,10 @@ import { carriedNote } from '../../../shared/browser-carried'
 import type { PointItem, PointPage } from '../../../shared/browser-point'
 import { sameDomainPath } from '../../../shared/browser-browse'
 import { readSeenAndTurn, type Turn } from '../../../shared/browser-seen-turn'
-import { readSeen, seenItem, type Seen, type SeenRead, type SeenUnsure } from '../../../shared/browser-seen-state'
+import { readSeen, seenItem, type Seen } from '../../../shared/browser-seen-state'
+import type { HowSeen, SeenOutcome, SeenShown, TurnSeen } from '../../../shared/seen-on-site'
 import type { LedgerEntry } from '../../../../shared/core/record-ledger'
 import type { FieldDef, TypeDefinition } from '../../../../shared/core/record-types'
-import type { SeenMeaning } from '../../../../shared/core/seen-on-site'
 import type { RecordDetail, RecordTypeView } from '../../../../shared/types/records'
 import type { RecordsApi, RecordTurnAccess } from '../../records/api'
 import type { ConfirmedPlaces } from './seen-confirmed'
@@ -49,43 +49,6 @@ export interface ReadOff { seen: Seen; lines: number[] }
 export type PageLooked<Why extends string = string> = { kind: 'read'; seen: Seen; pictures: string[] | null }
   /** `here`: only this page gave nothing, and another may (`absent`: it came whole and the thing is not on it; `unread`: it could not be read). Without it no page of the site would. */
   | { kind: 'not-read'; why: Why; here?: 'absent' | 'unread' }
-
-export type SeenWhyNot =
-  | SeenUnsure
-  /** The person has not confirmed a place like this one yet, or took back what was seen here, and nobody is here to look. */
-  | 'not-confirmed'
-  /** Nor can a person now: there is no picture of the place to look at. */
-  | 'no-picture'
-/** How the state was read: no number, no name and no text of the page. */
-export interface HowSeen { where: SeenRead['where']; headings: SeenRead['headings']; address: string }
-/** Whom it waits for, all of them, as the site writes them (`people: null`: the step is known, and the site shows nobody's name there): for the person's screen and the server's match alone, never for a record, a log or an AI. */
-export type TurnSeen = { is: 'read'; now: Array<{ number: number | null; step: string | null; people: string[] | null }> } | { is: 'unread' }
-export interface SeenShown {
-  value: string
-  valueLabel: string
-  number: string
-  site: string
-  at: string
-  how: HowSeen
-  /** What the type says the state is to somebody waiting; null: nothing certain. */
-  means: SeenMeaning | null
-  /** Whose turn it is; null: it does not wait, or its type does not read it. */
-  turn: TurnSeen | null
-}
-export type SeenOutcome<Why extends string = string> =
-  | ({ kind: 'kept' } & SeenShown)
-  /** The person looks at the place, then `keep(id)`. */
-  | ({ kind: 'to-confirm'; id: string; line: string; pictures: string[] } & SeenShown)
-  /** Looked, and it cannot be said: the record stays as it is. */
-  | { kind: 'unsure'; why: SeenWhyNot; line: string | null }
-  /** Not looked. `no-page`: the record has no number, or no address of a page that can be opened by itself; `not-now`: the record is where nothing is looked at. */
-  | { kind: 'not-looked'; why: Why | 'no-page' | 'not-now' | 'no-record' | 'offline' }
-  /** The record changed while it was looked at. */
-  | { kind: 'changed' }
-  /** Sent, and no answer came (or the person signed out meanwhile): it may be kept or not. */
-  | { kind: 'unknown' }
-  /** The server did not keep it. `gone`: nothing waits under that id (too long ago, pressed already, signed out). */
-  | { kind: 'not-kept'; why: 'refused' | 'gone' }
 
 export interface SeenDeps<Why extends string> {
   records: Pick<RecordsApi, 'openTurn'>
@@ -126,6 +89,14 @@ export function addressForm(path: string, key: string, apart = false): string {
   const formed = parts.map(form)
   const asked = formed.slice(u.pathname.split('/').length)
   return formed.slice(0, u.pathname.split('/').length).join('/') + (asked.length > 0 ? `?${asked.flatMap((k, i) => (i % 2 === 0 ? [`${k}=${asked[i + 1]}`] : [])).sort().join('&')}` : '')
+}
+
+/** Which state is looked at: the field itself, or the one that says whether the thing under a number (`waitsBy`, the number's field) still waits. */
+export type SeenField = { field: string } | { waitsBy: string }
+/** The one such field of the type; of two, which may answer differently, neither. */
+function waitingFieldOf(def: TypeDefinition | undefined, number: string): string | null {
+  const found = Object.entries(def?.fields ?? {}).filter(([, f]) => f.seenOnSite?.key === number && Object.values(f.seenOnSite.means ?? {}).includes('waiting'))
+  return found.length === 1 ? found[0][0] : null
 }
 
 /** Where the thing is looked for, in order: the lists its type names, then its own page. All on one site, or null. */
@@ -200,14 +171,15 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
   }
 
   /** The record, what its type says of the field, and its history. */
-  async function asked(access: RecordTurnAccess, recordId: string, field: string) {
+  async function asked(access: RecordTurnAccess, recordId: string, of: SeenField) {
     // The history after the record, never before it: what was taken back in between then stands in it (or the write finds another version).
     const { record } = await access.call('GET', `/item/${enc(recordId)}`) as RecordDetail
     const { entries } = await access.call('GET', `/item/${enc(recordId)}/history`) as { entries: LedgerEntry[] }
     const { types } = await access.call('GET', '/types') as { types: RecordTypeView[] }
     const def: TypeDefinition | undefined = types.find(t => t.definition.name === record.type)?.definition
-    const fieldDef: FieldDef | undefined = def && Object.prototype.hasOwnProperty.call(def.fields, field) ? def.fields[field] : undefined
-    return { record, entries, def, fieldDef }
+    const field = 'field' in of ? of.field : waitingFieldOf(def, of.waitsBy)
+    const fieldDef: FieldDef | undefined = def && field !== null && Object.prototype.hasOwnProperty.call(def.fields, field) ? def.fields[field] : undefined
+    return { record, entries, def, field, fieldDef }
   }
 
   return {
@@ -215,19 +187,19 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
      * Look at the page of a record's thing and keep what it shows. The door for a press and for a time of day alike:
      * `person` is the only difference (whether somebody is there to confirm the first time).
      */
-    async look({ companyId, recordId, field, person, signal }: { companyId: string; recordId: string; field: string; person: boolean; signal?: AbortSignal }): Promise<SeenOutcome<Why>> {
+    async look({ companyId, recordId, person, signal, ...of }: { companyId: string; recordId: string; person: boolean; signal?: AbortSignal } & SeenField): Promise<SeenOutcome<Why>> {
       const current = deps.capture({ companyId })
       const same = () => current() && !signal?.aborted
       let read
       try {
-        read = await withRecords(companyId, 'read', access => asked(access, recordId, field))
+        read = await withRecords(companyId, 'read', access => asked(access, recordId, of))
       } catch (error) {
         return { kind: 'not-looked', why: codeOf(error) === 'OFFLINE' ? 'offline' : 'no-record' }
       }
       if (!read) return { kind: 'not-looked', why: 'offline' }
-      const { record, entries, def, fieldDef } = read
+      const { record, entries, def, field, fieldDef } = read
       const seen = fieldDef?.seenOnSite
-      if (!def || !fieldDef || !seen) return { kind: 'not-looked', why: 'no-record' }
+      if (!def || field === null || !fieldDef || !seen) return { kind: 'not-looked', why: 'no-record' }
       const { from } = def.actions[seen.action]
       if (record.fromOldConnection || (from && (record.state === null || !from.includes(record.state)))) return { kind: 'not-looked', why: 'not-now' }
       const key = record.fields[seen.key]
@@ -259,7 +231,7 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
         const looked = await lookAt(path)
         if (!same()) return { kind: 'not-kept', why: 'gone' }
         if (looked.kind === 'not-read') {
-          const told = { kind: 'not-looked' as const, why: looked.why }
+          const told = { kind: 'not-looked' as const, why: looked.why, site: where.host }
           if (!looked.here) return told
           if (looked.here === 'absent') absent ??= told
           else unread ??= told

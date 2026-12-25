@@ -614,10 +614,10 @@ for (const name of NAMES) {
     const { w, look } = world(name, office(), true, [open, over])
     w.record.fields.url = null
     w.pages = { '/list/open': ABSENT, '/list/over?sort=new': ABSENT }
-    assert.deepEqual(await look(), { kind: 'not-looked', why: 'not-found' })
+    assert.deepEqual(await look(), { kind: 'not-looked', why: 'not-found', site: SITE })
     for (const pages of [{ '/list/open': ABSENT, '/list/over?sort=new': UNREAD }, { '/list/open': UNREAD, '/list/over?sort=new': ABSENT }]) {
       w.pages = pages
-      assert.deepEqual(await look(), { kind: 'not-looked', why: 'cannot-see' })
+      assert.deepEqual(await look(), { kind: 'not-looked', why: 'cannot-see', site: SITE })
     }
     w.pages = { '/list/open': row(c.key).replace(c.shown, c.other), '/list/over?sort=new': ABSENT }
     const unsure = await look()
@@ -626,7 +626,7 @@ for (const name of NAMES) {
     // What stops every page alike (signed out, the site's window is open) is told at once.
     w.looks.length = 0
     w.pages = { '/list/open': { kind: 'not-read', why: 'need-login' }, '/list/over?sort=new': row(c.key) }
-    assert.deepEqual([await look(), w.looks.length], [{ kind: 'not-looked', why: 'need-login' }, 1])
+    assert.deepEqual([await look(), w.looks.length], [{ kind: 'not-looked', why: 'need-login', site: SITE }, 1])
   })
 
   test(`${name}: one press serves the type's lists made alike, and no list made another way`, async () => {
