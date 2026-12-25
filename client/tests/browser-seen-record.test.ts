@@ -57,7 +57,7 @@ function world(name: Name) {
     record: { id: 'r1', type: name, state: 'open', version: 3, fields: { no: c.key, url: `https://${SITE}/items/${c.key}?tab=1` } as Record<string, unknown> },
     entries: [] as LedgerEntry[],
     page: `番号 | ${c.key}\n${c.state} | ${c.shown}`, points: 2,
-    duringLook: () => {}, lookAnswer: null as PageLooked | null, failWrite: null as string | null,
+    duringLook: () => {}, afterRecord: () => {}, onOpen: null as ((scope: string) => void) | null, picture: 'data:image/png;base64,AA' as string | null, lookAnswer: null as PageLooked | null, failWrite: null as string | null,
   }
   const entry = (action: string, changes: LedgerEntry['changes'], more: Partial<LedgerEntry> = {}) => {
     w.record.version++
@@ -69,13 +69,14 @@ function world(name: Name) {
     records: {
       openTurn: async (_company, opts) => {
         w.open++
+        w.onOpen?.(opts.scope)
         return {
           scope: opts.scope, close: async () => { w.open-- },
           call: async (method, path, body) => {
             w.calls.push(`${method} ${path}`)
             if (path === '/types') return { types: [{ definition: def }] }
             if (path.endsWith('/history')) return { entries: structuredClone(w.entries) }
-            if (method === 'GET') return { record: structuredClone(w.record), links: [] }
+            if (method === 'GET') { const record = structuredClone(w.record); w.afterRecord(); return { record, links: [] } }
             const b = body as { expectedVersion: number; args: Record<string, string>; note: string }
             if (w.failWrite) throw Object.assign(new Error('x'), { code: w.failWrite })
             if (b.expectedVersion !== w.record.version) throw Object.assign(new Error('x'), { code: 'VERSION_CONFLICT' })
@@ -90,10 +91,10 @@ function world(name: Name) {
       w.duringLook()
       if (w.lookAnswer) return w.lookAnswer
       const page = pointPage({ lines: w.page.split('\n').map(l => ({ row: false, places: l.split(' | ') })), truncated: false })
-      return { kind: 'read', value: ask.read(JSON.stringify({ answers: [{ item: 1, line: w.points, words: page.lines[w.points - 1].text }] }), page)!, picture: 'data:image/png;base64,AA' }
+      return { kind: 'read', value: ask.read(JSON.stringify({ answers: [{ item: 1, line: w.points, words: page.lines[w.points - 1].text }] }), page)!, picture: w.picture }
     },
   })
-  const look = (person = true) => seen.look({ companyId: 'co', recordId: 'r1', field: c.field, person })
+  const look = (person = true, signal?: AbortSignal) => seen.look({ companyId: 'co', recordId: 'r1', field: c.field, person, ...(signal ? { signal } : {}) })
   const confirmed = async () => { const r = await look(); assert.equal(r.kind, 'to-confirm'); assert.ok(r.kind === 'to-confirm'); return seen.keep('co', r.id) }
   return { w, seen, look, confirmed, entry }
 }
@@ -237,4 +238,50 @@ test('when it was seen is shown on this PC\'s clock, as the line of where it was
   const at = '2026-12-25T02:40:00.000Z', d = new Date(at)
   const clock = [d.getHours(), d.getMinutes()].map(n => String(n).padStart(2, '0')).join(':')
   assert.ok(fieldText(typeOf('request').fields.looked_at, at, {})!.endsWith(` ${clock}`))
+})
+
+test('a number changed while the record is read is never taken for the one confirmed before', async () => {
+  const { w, look, confirmed, entry } = world('request')
+  await confirmed()
+  const kept = w.entries.length
+  w.afterRecord = () => { w.afterRecord = () => {}; entry('renumber', [{ field: 'no', before: 'R-2041', after: 'R-2042' }]) }
+  assert.deepEqual(await look(false), { kind: 'unsure', why: 'not-confirmed', line: null })
+  assert.equal(w.entries.length, kept + 1)
+  // The other order of the same two reads would take the new number with the old history.
+  const reads = w.calls.filter(c => c.startsWith('GET /item/'))
+  assert.ok(reads.at(-2)!.endsWith('/r1') && reads.at(-1)!.endsWith('/history'), reads.join())
+})
+
+test('the first time is never confirmed without the picture of the place; later looks need none', async () => {
+  const { w, look, confirmed } = world('request')
+  w.picture = null
+  const r = await look()
+  assert.ok(r.kind === 'unsure' && r.why === 'no-picture')
+  w.picture = 'data:image/png;base64,AA'
+  await confirmed()
+  w.picture = null
+  assert.equal((await look()).kind, 'kept')
+})
+
+test('stopped while the credential for the write comes, or taken back while it waits for the press: nothing is sent', async () => {
+  const a = world('request')
+  await a.confirmed()
+  const before = a.w.record.version
+  a.w.onOpen = scope => { if (scope === 'act') a.w.current = false }
+  assert.deepEqual(await a.look(), { kind: 'not-kept', why: 'gone' })
+  assert.equal(a.w.record.version, before)
+  assert.equal(a.w.open, 0)
+
+  // Signed out during the look: the next person on this PC is shown neither the page nor its picture.
+  const c = world('request')
+  c.w.duringLook = () => { c.w.current = false }
+  assert.deepEqual(await c.look(), { kind: 'not-kept', why: 'gone' })
+
+  const b = world('request')
+  const cancel = new AbortController()
+  const first = await b.look(true, cancel.signal)
+  assert.ok(first.kind === 'to-confirm')
+  cancel.abort()
+  assert.deepEqual(await b.seen.keep('co', first.id), { kind: 'not-kept', why: 'gone' })
+  assert.equal(state(b.w), undefined)
 })
