@@ -13,7 +13,8 @@ import { Button } from '../../../shared/ui/primitives'
 export function CorrectionButtons({ correction, open, onOpen }: { correction: Correction; open: boolean; onOpen: () => void }) {
   const { stage, stop, stopping } = correction
   if (stage.of === null) return null
-  const stoppable = stage.name !== 'none'
+  // Never beside the field's own ［やめる］: two buttons of nearly one name.
+  const stoppable = stage.name !== 'none' && !open
   return (
     <>
       {(stage.name === 'none' || stage.name === 'halted') && !open && (
@@ -55,7 +56,12 @@ export function CorrectionChanges({ set, stage }: { set: PreparedSetView; stage:
   const rows = changeRows(c.changes).map(r => ({ label: r.label, value: <Change before={r.before ?? '（なし）'} after={r.after ?? '（なし）'} /> }))
   return (
     <>
-      {rows.length > 0 && <Facts label="変わった所" values={rows} />}
+      {rows.length > 0 && (
+        <>
+          <p className="mt-3 text-small font-medium text-text-muted">変わった所</p>
+          <Facts label="変わった所" values={rows} />
+        </>
+      )}
       {c.others.length > 0 && <p className="mt-2 break-words text-body text-text">ほかに変えた記録：{c.others.map(o => o.title ?? '（あなたには見えない記録）').join('、')}</p>}
     </>
   )

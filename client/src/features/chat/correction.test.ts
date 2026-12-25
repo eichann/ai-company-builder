@@ -4,9 +4,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { PreparedChange, PreparedSetView } from '../../../../shared/types/prepared-press'
 import { CORRECTION_NOTHING_LINE, CORRECTION_STOPPED_LINE } from '../../../../shared/core/run-correction'
+import { useAuthStore } from '../../stores/authStore'
 import { changedTextLines, changeRows } from './correctionChanges'
 import { correctionAlerts, correctionLine, correctionStage, maySendCorrected } from './correctionStage'
-import { askCorrection, correctionAsks, correctionClaimed, correctionEnded, type KeptAsk } from './correctionAsks'
+import { askCorrection, correctionAsks, correctionClaimed, correctionEnded, correctionWaits, giveBackCorrections, type KeptAsk } from './correctionAsks'
 
 const set = (over: Partial<PreparedSetView> = {}): PreparedSetView => ({ runId: 'run-b', step: 'p__s', readiness: 'ready', hash: 'h', slots: [], ...over })
 const correcting = (working: boolean, readiness: PreparedSetView['readiness'] = 'preparing') => set({ readiness, correction: { of: 'run-a', working, changes: [], others: [], left: ['途中で止めました'] } })
@@ -40,6 +41,9 @@ test('what is not corrected and why it did not start stay in sight', () => {
   assert.deepEqual([stopped, set({ correction: { of: 'run-a', changes: [], others: [], left: [CORRECTION_NOTHING_LINE] } })].map(s => correctionLine(s, correctionStage(s, []))), ['途中で止めた内容です。確かめてください', '直しが終わりました。内容を確かめてください'])
   assert.deepEqual(correctionAlerts(set(), { stage: correctionStage(set(), [ask('refused', 'run-b', 'いま送っています')]), stopError: 'x' }), ['いま送っています', 'x'])
   assert.equal(correctionLine(set(), correctionStage(set(), [])), null)
+  // At work here: what the AI does now, in the line and not among what needs attention.
+  const working = correctionStage(set(), [ask('started', 'run-b')], null, 'メールを書いています')
+  assert.deepEqual([correctionLine(set(), working), correctionAlerts(set(), { stage: working, stopError: null })], ['AI が直しています：メールを書いています', []])
   assert.equal(correctionLine(set(), correctionStage(set(), [ask('waiting', 'run-b')], 'Claude を選んでください')), 'Claude を選んでください')
 })
 
@@ -96,4 +100,35 @@ test('the app opened again: what had started runs nowhere, what was asked long a
   g.localStorage = { getItem: () => JSON.stringify(stored) }
   try { assert.deepEqual(correctionAsks('co-reopened', 100 * H).map(a => [a.of, a.state, a.words]), [['run-1', 'refused', '金額を直して'], ['run-2', 'waiting', '金額を直して'], ['run-3', 'refused', '金額を直して']]) }
   finally { g.localStorage = had }
+})
+
+test('one with nobody at it any more is given back: words kept when left halfway, gone when it had ended; a waiting one is left alone', async () => {
+  const co = 'co-gone'
+  for (const of of ['run-1', 'run-2', 'run-3']) askCorrection(co, { of, correction: null, step: 'p__s', title: 't', words: of }, 1)
+  for (const of of ['run-1', 'run-2']) correctionClaimed(co, `fix:${of}`, 1, { claimed: true, version: 1, message: 'm' }, 'conv-1')
+  const asked: string[] = []
+  await giveBackCorrections(co, async key => { asked.push(key); return { outcome: key === 'fix:run-2' ? 'done' : 'put-back' } })
+  assert.deepEqual(asked.sort(), ['fix:run-1', 'fix:run-2'])
+  assert.deepEqual(correctionAsks(co).map(a => [a.of, a.state]).sort(), [['run-1', 'refused'], ['run-3', 'waiting']])
+})
+
+test('only the press that still waits is started: not one stopped, nor one asked again since', () => {
+  const co = 'co-press'
+  askCorrection(co, { of: 'run-1', correction: null, step: 'p__s', title: 't', words: 'a' }, 1)
+  assert.equal(correctionWaits(co, 'fix:run-1', 1), true)
+  askCorrection(co, { of: 'run-1', correction: null, step: 'p__s', title: 't', words: 'b' }, 2)
+  assert.deepEqual([correctionWaits(co, 'fix:run-1', 1), correctionWaits(co, 'fix:run-1', 2)], [false, true])
+  correctionEnded(co, 'fix:run-1', 2, true)
+  assert.equal(correctionWaits(co, 'fix:run-1', 2), false)
+})
+
+test('another member signed in on this PC reads none of the words', () => {
+  const co = 'co-shared'
+  useAuthStore.setState({ user: { id: 'u-1' } as never })
+  askCorrection(co, { of: 'run-1', correction: null, step: 'p__s', title: 't', words: 'a' }, 1)
+  useAuthStore.setState({ user: { id: 'u-2' } as never })
+  assert.deepEqual(correctionAsks(co), [])
+  useAuthStore.setState({ user: { id: 'u-1' } as never })
+  assert.equal(correctionAsks(co).length, 1)
+  useAuthStore.setState({ user: null })
 })

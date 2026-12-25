@@ -151,7 +151,8 @@ export function createCorrectionRuns(deps: CorrectionRunDeps) {
     if (live(conversationId) !== held) return 'この直しは、もう終わっています。'
     byConversation.delete(conversationId)
     const r = await deps.finishRun(held.companyId, held.key, null, { left })
-    if (!r || r.status >= 300) return '直しが終わったことを、サーバーに伝えられませんでした。これで終えてください（人がもう一度頼みます）。'
+    // Taken, yet something it wrote is still to be made sure of: the server keeps the run open, so it is not done.
+    if (!r || r.status >= 300 || obj(obj(r.data).run).state !== 'done') return '直しが終わったことを、サーバーに伝えられませんでした。これで終えてください（人がもう一度頼みます）。'
     finished.add(at(held.companyId, held.key))
     return null
   }

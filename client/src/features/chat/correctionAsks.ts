@@ -2,13 +2,16 @@
 // (`aiTurnQueue`), the set's card says where it stands and gives the words back when it was left halfway — nobody writes
 // them twice. The one owner of that state; the server's own view of the set (`correction`, `correctedBy`) stays the truth of
 // whether a correction runs. The words are never sent to the server nor logged.
-import { correctedRunOf, type CorrectionAsk } from '../../../shared/ai-turn-steps/correction'
-import type { AiTurnClaimResult } from '../../../shared/ai-turns'
+import { correctedRunOf, correctionKey, type CorrectionAsk } from '../../../shared/ai-turn-steps/correction'
+import { useAuthStore } from '../../stores/authStore'
+import type { AiTurnClaimResult, AiTurnSettleResult } from '../../../shared/ai-turns'
 
 export interface KeptAsk extends CorrectionAsk {
   /** `waiting`: the runner starts it; `started`: the server's correction began here; `refused`: it did not (`said`). */
   state: 'waiting' | 'started' | 'refused'
   said?: string
+  /** The consultation it started in (the card says what its AI is doing). */
+  conversationId?: string
 }
 
 /** Opened again this long after the press, the app starts it no more: its words stay for the member's next press. */
@@ -17,7 +20,8 @@ const WAITS_MS = 12 * 60 * 60_000
 const KEPT_MS = 14 * 24 * 60 * 60_000
 const REFUSED = 'いまは直しを始められませんでした。少し待ってから、もう一度頼んでください。'
 
-const keyOf = (companyId: string) => `correctionAsks:${companyId}`
+/** Per member: another account on this PC reads none of them. */
+const keyOf = (companyId: string) => `correctionAsks:${companyId}:${useAuthStore.getState().user?.id ?? ''}`
 const NONE: readonly KeptAsk[] = []
 const kept = new Map<string, readonly KeptAsk[]>()
 const listeners = new Set<() => void>()
@@ -31,18 +35,18 @@ const isAsk = (v: unknown): v is KeptAsk => {
 }
 
 export function correctionAsks(companyId: string, now = Date.now()): readonly KeptAsk[] {
-  const there = kept.get(companyId)
+  const there = kept.get(keyOf(companyId))
   if (there) return there
   let read: unknown = null
   try { read = JSON.parse(localStorage.getItem(keyOf(companyId)) ?? 'null') } catch { /* unreadable or unavailable: none */ }
   // One that had started when the app was closed runs nowhere now, and one asked long ago is not started unasked: their words stay.
   const asks = Array.isArray(read) ? read.filter(isAsk).filter(a => now - a.at < KEPT_MS).map((a): KeptAsk => (a.state === 'started' || (a.state === 'waiting' && now - a.at >= WAITS_MS) ? { ...a, state: 'refused' } : a)) : NONE
-  kept.set(companyId, asks)
+  kept.set(keyOf(companyId), asks)
   return asks
 }
 
 function save(companyId: string, asks: readonly KeptAsk[]): void {
-  kept.set(companyId, asks)
+  kept.set(keyOf(companyId), asks)
   try {
     if (asks.length > 0) localStorage.setItem(keyOf(companyId), JSON.stringify(asks))
     else localStorage.removeItem(keyOf(companyId))
@@ -67,11 +71,15 @@ export function forgetCorrection(companyId: string, of: string): void {
   if (correctionAsks(companyId).some(a => a.of === of)) save(companyId, others(companyId, of))
 }
 
+/** Whether this very press still waits (not stopped, nor asked again with other words, since the runner chose it). */
+export const correctionWaits = (companyId: string, key: string, at: number): boolean =>
+  correctionAsks(companyId).some(a => a.of === correctedRunOf(key) && a.at === at && a.state === 'waiting')
+
 /** The runner's claim was answered (one that only could not be asked now keeps waiting). */
-export function correctionClaimed(companyId: string, key: string, at: number, result: AiTurnClaimResult): void {
+export function correctionClaimed(companyId: string, key: string, at: number, result: AiTurnClaimResult, conversationId?: string): void {
   const of = correctedRunOf(key)
   if (!of || (!result.claimed && result.reason !== 'taken')) return
-  change(companyId, of, at, a => (result.claimed ? { ...a, state: 'started', said: undefined } : { ...a, state: 'refused', said: result.said ?? REFUSED }))
+  change(companyId, of, at, a => (result.claimed ? { ...a, state: 'started', said: undefined, conversationId } : { ...a, state: 'refused', said: result.said ?? REFUSED }))
 }
 
 /** The runner settled a correction (any other id: nothing). Left halfway, the words stay to go on with. */
@@ -80,6 +88,18 @@ export function correctionEnded(companyId: string, key: string, at: number, done
   if (!of) return
   if (done) { if (correctionAsks(companyId).some(a => a.of === of && a.at === at)) forgetCorrection(companyId, of) }
   else change(companyId, of, at, a => ({ ...a, state: 'refused', said: undefined }))
+}
+
+/**
+ * A correction is the runner's alone: once the runner is gone (another company shown, the window read again) its AI stopped with
+ * it, so the next one has main give the run back — else the set would say an AI is at it, with nobody there. Asked at a runner's first look.
+ */
+export async function giveBackCorrections(companyId: string, settle: (key: string) => Promise<AiTurnSettleResult>): Promise<void> {
+  await Promise.all(correctionAsks(companyId).filter(a => a.state !== 'waiting').map(async a => {
+    const key = correctionKey(a.of)
+    const r = await settle(key).catch((): AiTurnSettleResult => ({ outcome: 'unknown' }))
+    if (r.outcome !== 'unknown' || a.state === 'started') correctionEnded(companyId, key, a.at, r.outcome === 'done')
+  }))
 }
 
 export function subscribeCorrections(listener: () => void): () => void {

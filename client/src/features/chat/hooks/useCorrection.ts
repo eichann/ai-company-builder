@@ -4,6 +4,7 @@ import { correctionKey, type CorrectionAsk } from '../../../../shared/ai-turn-st
 import { useInterval } from '../../../shared/hooks/useInterval'
 import { stopCorrection } from '../api'
 import { askCorrection, correctionAsks, correctionWaitReason, forgetCorrection, subscribeCorrections, type KeptAsk } from '../correctionAsks'
+import { consultationStatusOfConversation, subscribeConsultationStatuses } from '../consultationStatusStore'
 import { correctionStage, type CorrectionStage } from '../correctionStage'
 
 const NO_ASKS: readonly KeptAsk[] = []
@@ -35,8 +36,16 @@ export interface Correction {
 /** Where ［AI に直してもらう］ stands for the set on the card, and the member's two presses. `reread`: read the set again. */
 export function useCorrection(companyId: string, set: PreparedSetView, title: string, reread: () => void): Correction {
   const asks = useAsks(companyId)
-  const waits = useSyncExternalStore(subscribeCorrections, correctionWaitReason)
-  const stage = correctionStage(set, asks, waits)
+  // What was asked moved on (started, refused, ended): the set read before may no longer be the one to send, so it is read again.
+  const moved = useCallback((changed: () => void) => subscribeCorrections(() => { changed(); reread() }), [reread])
+  const waits = useSyncExternalStore(moved, correctionWaitReason)
+  // What its AI does now, as 「AIへの相談」 says it (only one that runs in this window).
+  const conversationId = asks.find(a => a.state === 'started' && (a.of === set.runId || a.of === set.correction?.of))?.conversationId
+  const doing = useSyncExternalStore(subscribeConsultationStatuses, () => {
+    const status = conversationId ? consultationStatusOfConversation(conversationId) : undefined
+    return status?.state === 'working' ? status.line : null
+  })
+  const stage = correctionStage(set, asks, waits, doing)
   const [stopping, setStopping] = useState(false)
   const [stopError, setStopError] = useState<string | null>(null)
   useInterval(reread, stage.name === 'working' || stage.name === 'waiting' ? REREAD_MS : null)

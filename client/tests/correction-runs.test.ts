@@ -26,7 +26,7 @@ function world(over: { answers?: Record<string, (body: Record<string, unknown>, 
     'POST /ai-runs/run-a/correct': () => ({ status: 201, body: { data: { run: run(), step } } }),
     'GET /ai-runs/run-b/prepared': () => ({ status: 200, body: { data: { prepared: { slots: [{ slot: 'thanks', kind: 'mail', id: 'out-1' }, { slot: 'deal', kind: 'operation', id: 'apr-1' }, { slot: 'x', kind: 'mail', id: null }] } } } }),
     [`GET /records/item/${DEAL}`]: () => ({ status: 200, body: { data: { record: { id: DEAL, type: 'deal', state: 'open', version: 7 } } } }),
-    'POST /ai-runs/run-b/finish': () => ({ status: 200, body: { data: {} } }),
+    'POST /ai-runs/run-b/finish': body => ({ status: 200, body: { data: { run: { ...run(), state: body.outcome === 'done' ? 'done' : 'retry_wait' } } } }),
     'POST /ai-runs/run-b/stop-correcting': () => ({ status: 200, body: { data: { run: run() } } }),
     'POST /ai-runs/run-b/retry': () => ({ status: 200, body: { data: {} } }),
     ...over.answers,
@@ -123,6 +123,11 @@ test('a turn that only ended, and a report the server did not take, are not done
   await refused.claim()
   assert.ok((await refused.reportOf()!([])).error)
   assert.deepEqual(await refused.claims.settle(CO, KEY), { outcome: 'unknown' })
+  // Taken, but something it wrote is still to be made sure of: open on the server, so not done here.
+  const unsure = world({ answers: { 'POST /ai-runs/run-b/finish': () => ({ status: 200, body: { data: { run: { id: 'run-b', state: 'waiting_reconcile' } } } }) } })
+  await unsure.claim()
+  assert.equal((await unsure.reportOf()!([])).ok, undefined)
+  assert.notEqual((await unsure.claims.settle(CO, KEY)).outcome, 'done')
 })
 
 test('a report of an earlier consultation touches nothing of the correction that runs now', async () => {

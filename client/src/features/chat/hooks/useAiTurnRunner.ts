@@ -18,7 +18,7 @@ import {
   type AiTurnLog, type AiTurnOutcome,
 } from '../aiTurns'
 import { correctedRunOf } from '../../../../shared/ai-turn-steps/correction'
-import { correctionClaimed, correctionEnded, noteCorrectionWait } from '../correctionAsks'
+import { correctionClaimed, correctionEnded, correctionWaits, giveBackCorrections, noteCorrectionWait } from '../correctionAsks'
 import type { ChatInputRequest } from '../components/ChatConversation'
 
 /** How often the runner looks (cheap: no server call unless something starts or ends). */
@@ -100,6 +100,7 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
   // A claim not won is no start: the same one waits a while before it is asked again (id → not before).
   const deferred = useRef(new Map<string, number>())
   const ticking = useRef(false)
+  const cameFor = useRef<string | null>(null)
   // The chosen AI and whether it is signed in, as last seen (a change lifts Claude's usage pause).
   const lastAgent = useRef<string | null>(null)
   const published = useRef('')
@@ -154,9 +155,10 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
       title,
       ...(step?.linksMinutes ? { minutesId: notice.id } : {}),
       claim: async (conversationId: string) => {
-        const result: AiTurnClaimResult = await claimAiTurn(o.companyId, notice.id, notice.version, conversationId, o.companyRoot, notice.correction).catch(() => ({ claimed: false as const, reason: 'unavailable' as const }))
+        // Stopped while its tab opened: nothing starts.
+        const result: AiTurnClaimResult = notice.correction && !correctionWaits(o.companyId, notice.id, notice.version) ? { claimed: false, reason: 'taken' } : await claimAiTurn(o.companyId, notice.id, notice.version, conversationId, o.companyRoot, notice.correction).catch(() => ({ claimed: false as const, reason: 'unavailable' as const }))
         // The set's card says what became of the press (correctionAsks.ts), and the ask leaves the queue: never tried again by itself.
-        if (notice.correction) correctionClaimed(o.companyId, notice.id, notice.version, result)
+        if (notice.correction) correctionClaimed(o.companyId, notice.id, notice.version, result, conversationId)
         // The hidden consultation never ran: closed, and its empty stored copy deleted (none pile up).
         const discard = () => {
           latest.current.closeTab(tabId)
@@ -222,6 +224,8 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
     try {
       const o = latest.current
       const now = Date.now()
+      // Its first look: a correction an earlier one left with nobody at it (another company was shown, the window read again).
+      if (cameFor.current !== key) { cameFor.current = key; await giveBackCorrections(o.companyId, id => settleAiTurn(o.companyId, id)) }
       if (!running.current && o.queue.length === 0) {
         setNotice(prev => prev.text === null ? prev : { text: null, canResume: false })
         if (published.current !== '[]') { published.current = '[]'; o.onItems?.({ items: [], retry, handOver }) }
@@ -287,7 +291,7 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
     } finally {
       ticking.current = false
     }
-  }, [latest, loadLog, saveLog, settle, start, giveBack, retry, handOver])
+  }, [latest, key, loadLog, saveLog, settle, start, giveBack, retry, handOver])
 
   useInterval(() => { void tick() }, AI_TURN_TICK_MS)
 

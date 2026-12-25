@@ -16,11 +16,11 @@ export interface CorrectionStage {
   run: string | null
   /** What the member wrote last, while it is not done. */
   words: string
-  /** Why it did not start, or why it still waits. */
+  /** Why it did not start, why it still waits, or what its AI is doing now. */
   said: string | null
 }
 
-export function correctionStage(set: Pick<PreparedSetView, 'runId' | 'step' | 'readiness' | 'correction'>, asks: readonly KeptAsk[], waits: string | null = null): CorrectionStage {
+export function correctionStage(set: Pick<PreparedSetView, 'runId' | 'step' | 'readiness' | 'correction'>, asks: readonly KeptAsk[], waits: string | null = null, doing: string | null = null): CorrectionStage {
   // The correction is this set's own run until it ends; ended, the set is corrected like any other.
   const open = set.correction !== undefined && (set.readiness === 'preparing' || set.readiness === 'stopped')
   const of = open ? set.correction!.of : set.runId
@@ -30,7 +30,7 @@ export function correctionStage(set: Pick<PreparedSetView, 'runId' | 'step' | 'r
   if (set.step === undefined) return { name: open ? 'working' : 'none', of: null, run, words: '', said: null }
   if (ask?.state === 'waiting') return { name: 'waiting', of, run, words, said: waits }
   // `started` here is the word of this very app, newer than a set read a moment ago.
-  if (ask?.state === 'started' || (open && set.correction!.working === true)) return { name: 'working', of, run, words, said: null }
+  if (ask?.state === 'started' || (open && set.correction!.working === true)) return { name: 'working', of, run, words, said: ask?.state === 'started' ? doing : null }
   return { name: open ? 'halted' : 'none', of, run, words, said: ask?.said ?? null }
 }
 
@@ -57,7 +57,7 @@ export const CORRECTION_WORDS = {
 /** The card's one line while a correction stands there or has just ended; null: the card's own. */
 export function correctionLine(set: PreparedSetView, stage: CorrectionStage): string | null {
   if (stage.name === 'waiting') return stage.said ?? CORRECTION_WORDS.waiting
-  if (stage.name === 'working') return CORRECTION_WORDS.working
+  if (stage.name === 'working') return stage.said ? `${CORRECTION_WORDS.working}：${stage.said}` : CORRECTION_WORDS.working
   if (stage.name === 'halted') return CORRECTION_WORDS.halted
   const c = set.correction
   if (!c) return null
@@ -70,5 +70,5 @@ const OWN_SENTENCES: readonly string[] = [CORRECTION_STOPPED_LINE, CORRECTION_NO
 /** What must stay in sight: what is not corrected, why it did not start or stop. Never behind ［くわしく］. */
 export function correctionAlerts(set: PreparedSetView, { stage, stopError }: { stage: CorrectionStage; stopError: string | null }): string[] {
   const left = stage.name === 'none' ? (set.correction?.left ?? []).map(l => (OWN_SENTENCES.includes(l) ? l : `直っていない所：${l}`)) : []
-  return [...left, ...(stage.said && stage.name !== 'waiting' ? [stage.said] : []), ...(stopError ? [stopError] : [])]
+  return [...left, ...(stage.said && stage.name !== 'waiting' && stage.name !== 'working' ? [stage.said] : []), ...(stopError ? [stopError] : [])]
 }

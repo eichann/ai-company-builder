@@ -6,7 +6,7 @@ import { expectNoPageErrors, openPreview } from './helpers'
 
 const card = (page: Page) => page.getByRole('group', { name: 'お礼と案件の更新' })
 const button = (page: Page, name: string) => card(page).getByRole('button', { name, exact: true })
-type Server = { start: () => void; end: (left: string[]) => void; break: () => void; refuse: (said: string) => void; asked: () => unknown; stops: () => unknown }
+type Server = { start: () => void; end: (left: string[]) => void; break: () => void; givenBack: () => void; refuse: (said: string) => void; asked: () => unknown; stops: () => unknown }
 const server = (page: Page, call: keyof Server, arg?: unknown) => page.evaluate(([c, a]) => ((window as unknown as { server: Record<string, (x: unknown) => unknown> }).server)[c as string](a), [call, arg] as const)
 const shot = async (page: Page, name: string) => { if (process.env.CORRECTION_SCREENSHOTS) await card(page).screenshot({ path: `${process.env.CORRECTION_SCREENSHOTS}-${name}.png` }) }
 
@@ -30,7 +30,7 @@ test('asked, corrected and shown: before → after with whom and the amount firs
   await expect(button(page, '確かめて送る')).toHaveCount(0)
   expect(await server(page, 'asked')).toEqual([{ of: 'run-a', correction: null, words: '4名分の120万円に直して', state: 'waiting' }])
   await server(page, 'start')
-  await expect(card(page).getByRole('status')).toHaveText('AI が直しています')
+  await expect(card(page).getByRole('status')).toHaveText('AI が直しています：メールの下書きを直しています')
   await expect(button(page, '確かめて送る')).toHaveCount(0)
   await shot(page, '3-working')
   await server(page, 'end', [])
@@ -66,6 +66,7 @@ test('left halfway: nothing to send, the words are still there to go on with, an
   await expect(button(page, '確かめて送る')).toHaveCount(0)
   await button(page, '続きを直してもらう').click()
   await expect(card(page).getByLabel('どこを直しますか')).toHaveValue('120万円にして')
+  await expect(button(page, '直すのをやめる')).toHaveCount(0)
   await shot(page, '6-halted')
   await button(page, '頼む').click()
   // The same correction goes on.
@@ -84,6 +85,15 @@ test('refused: the server\'s words, the member\'s own words kept, and the set st
   await expect(button(page, '確かめて送る')).toBeVisible()
   await button(page, 'AI に直してもらう').click()
   await expect(card(page).getByLabel('どこを直しますか')).toHaveValue('120万円にして')
+})
+
+test('started on the server but not here: the set is read again at once, and is not offered to send', async ({ page }) => {
+  await openPreview(page, 'prepared-correction')
+  await ask(page, '120万円にして')
+  await server(page, 'givenBack')
+  await expect(card(page).getByRole('note')).toContainText('まだ届いていません')
+  await expect(button(page, '続きを直してもらう')).toBeVisible()
+  await expect(button(page, '確かめて送る')).toHaveCount(0)
 })
 
 test('left halfway elsewhere: said, with an empty field', async ({ page }) => {
