@@ -12,7 +12,8 @@
  * never a field, note, body or anything else of the record — and is sent only
  * through `sendNoticeDm` (active grant, 知らせの DM not turned off, the
  * company's Slack on). A passed wait (`state_waiting`, shared/core/type-waits.ts) is not the member's turn and is said in
- * its own words: the title, the state's label and what the type says it waits for. Like the Mac notification (E-27), it follows
+ * its own words: the title, the state's label and what the type says it waits for — one message a member for all the waits
+ * of a batch, put together before the cap, so none is dropped for being many. Like the Mac notification (E-27), it follows
  * 「あなたの番」, not the bell's kind switches (being handed a task is the
  * bell's `others`, off by default); the member's own switch is the Slack
  * permission's `notices` feature. A notice about no record is sent only when
@@ -21,7 +22,7 @@
  * logged.
  */
 import { implementsInterface, noTurnStates } from '../../shared/core/record-types'
-import { waitOfRoundKey, waitText } from '../../shared/core/type-waits'
+import { isWaitsBeforeKey, waitOfRoundKey, waitsBeforeText, waitStateLabel, waitText } from '../../shared/core/type-waits'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { NotificationRow } from '../ports/notifications'
 import { currentTypes } from './record-index'
@@ -48,6 +49,18 @@ export function noticeDmText(title: string, delegate: boolean): string {
   return `ACB：あなたの番です。「${t}」${delegate ? '（不在の人の代わりとして）' : ''}\nACB のアプリで開いてください。`
 }
 
+interface PassedOne { recordId: string; title: string; label: string | null; text: string }
+const TITLES_NAMED = 2
+
+/** One passed wait in its own words; more: how many stand in each state, and the first titles. */
+function waitsTogether(one: PassedOne[]): string[] {
+  if (one.length <= 1) return one.map(o => o.text)
+  const counts = new Map<string, number>()
+  for (const o of one) { const k = o.label ? `「${o.label}」` : '同じところ'; counts.set(k, (counts.get(k) ?? 0) + 1) }
+  const titles = one.slice(0, TITLES_NAMED).map(o => `「${o.title}」`).join('')
+  return [`${[...counts].map(([k, n]) => `${k}のままの記録が${n}件`).join('、')}あります。${titles}${one.length > TITLES_NAMED ? 'ほか' : ''}`]
+}
+
 /** Reasons that are the normal "this member gets no DM" (no warning). */
 const QUIET = new Set(['no-grant', 'feature-off', 'not-member', 'not-configured', 'off', 'operator-stopped', 'vault-off', 'no-bot'])
 
@@ -64,6 +77,7 @@ export function createSlackNotices(deps: SlackNoticesDeps) {
     const states = new Map(records.states(ids).map(s => [s.recordId, s]))
     const out: Array<{ userId: string; text: string }> = []
     const seen = new Set<string>()
+    const waits = new Map<string, { one: PassedOne[]; before: string[] }>()
     for (const row of rows) {
       if (row.recordId === '') {
         const text = deps.recordlessText?.(companyId, row) ?? null
@@ -77,7 +91,13 @@ export function createSlackNotices(deps: SlackNoticesDeps) {
         // Written a moment ago for whoever reads the record: said only while it is still in that state.
         const entry = rec && rec.removedAt === null ? records.arrivals([rec.id])[0] : undefined
         if (!rec || !state || entry?.version !== row.recordVersion) continue
-        out.push({ userId: row.userId, text: `ACB：${waitText(shortTitle(rec.title), def, waitOfRoundKey(row.dedupeKey), { state: state.state, standing: true })}\nACB のアプリで開いてください。` })
+        const of = waits.get(row.userId) ?? { one: [], before: [] }
+        waits.set(row.userId, of)
+        const title = shortTitle(rec.title)
+        if (isWaitsBeforeKey(row.dedupeKey) && Number(row.action) > 1) of.before.push(waitsBeforeText(title, def?.label, Number(row.action)))
+        else if (!of.one.some(o => o.recordId === rec.id)) {
+          of.one.push({ recordId: rec.id, title, label: waitStateLabel(def, state.state), text: waitText(title, def, waitOfRoundKey(row.dedupeKey), { state: state.state, standing: true }) })
+        }
         continue
       }
       if (!rec || rec.removedAt !== null || !def || !implementsInterface(def, 'work') || !state || state.state === null) continue
@@ -91,6 +111,7 @@ export function createSlackNotices(deps: SlackNoticesDeps) {
       seen.add(key)
       out.push({ userId: row.userId, text: noticeDmText(rec.title, who !== row.userId) })
     }
+    for (const [userId, w] of waits) out.push({ userId, text: `ACB：${[...waitsTogether(w.one), ...w.before].join('\n')}\nACB のアプリで開いてください。` })
     return out.slice(0, NOTICE_DMS_PER_BATCH)
   }
 

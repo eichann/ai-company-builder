@@ -235,7 +235,7 @@ test('待ち（waits）を足す・変える・なくす版は、止めずに、
     assert.deepEqual(c.breaking, [])
     return c.notes.filter(n => n.includes('待ち')).join('\n')
   }
-  assert.match(said('', wait(2)), /「not_back」が増えます。いまその状態の記録も数える/)
+  assert.match(said('', wait(2)), /「not_back」が増えます。いまその状態の記録も数えます。入れた時点でもう時間が過ぎている物は、1件ずつでなく/)
   assert.match(said(wait(2), wait(3)), /「not_back」が変わります/)
   assert.match(said(wait(2), ''), /「not_back」がなくなります。いま待っている記録も、時間がたっても知らせません/)
   assert.equal(said(wait(2), wait(2)), '')

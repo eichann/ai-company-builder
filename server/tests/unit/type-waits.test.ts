@@ -10,6 +10,7 @@
  *   comes back into the state is a new wait;
  * - a record that moved on is told of no more, and its notice is settled;
  * - only people who read the record now; nothing for a plugin turned off, a kind of record in 「見るだけ」, or a wait dropped;
+ * - what had passed already when the type began to have the wait is one notice a person, not one each;
  * - every waiting record is reached, however many were told already;
  * - the declaration: refused where it could not be held or would show a state's id; dropped or changed later is fine; a
  *   parser that does not hold it (an older server, a company's own file) refuses it.
@@ -155,7 +156,7 @@ describe('two businesses with nothing in common, by their declaration alone', ()
     for (const t of ['2026-12-25T17:55', '2026-12-26T12:00', '2026-12-28T11:59']) { at(t); expect(sweep(), t).toBe(0) }
     at('2026-12-28T12:00')
     expect(sweep()).toBe(1)
-    expect(waitsOf('u-sakura').map(i => i.text)).toEqual(['「会議室のモニター」は、12月25日 17:00 に「申請中」になったままです。承認する人の返事を待っています'])
+    expect(waitsOf('u-sakura').map(i => i.text)).toEqual(['「会議室のモニター」は、12月25日 17:00 から「申請中」のままです。承認する人の返事を待っています'])
     expect(waitsOf('u-kashiwa')).toEqual([])
     expect(outside.map(r => [r.userId, r.kind])).toEqual([['u-sakura', 'state_waiting']])
   })
@@ -165,7 +166,7 @@ describe('two businesses with nothing in common, by their declaration alone', ()
     // Mon 28, (29 the company's own day off), Wed 30.
     at('2026-12-30T16:59'); expect(sweep()).toBe(0)
     at('2026-12-30T17:00'); expect(sweep()).toBe(2)
-    expect(waitsOf('u-morita')[0].text).toBe('「撮影用カメラ」は、12月25日 17:00 に「貸し出し中」になったままです。機材が戻るのを待っています')
+    expect(waitsOf('u-morita')[0].text).toBe('「撮影用カメラ」は、12月25日 17:00 から「貸し出し中」のままです。機材が戻るのを待っています')
     expect(waitsOf('u-sakura')).toHaveLength(1)
   })
 })
@@ -212,8 +213,6 @@ describe('once, and only while it stands', () => {
     expect(waitsOf('u-sakura')).toEqual([])
     at('2027-04-01T10:00'); expect(sweep()).toBe(0)
     expect(WAIT_LOOK_BACK_DAYS).toBeLessThan(NOTIFICATION_KEEP_DAYS)
-    // Not at night, whatever has passed.
-    expect(waitPassed({ workingHours: 1 }, '2026-12-25T09:00', '2026-12-25T18:00')).toBe(false)
     // …and the longest wait there can be still passes inside the look back.
     expect(waitPassed({ businessDays: WAIT_DAYS_MAX }, '2027-04-15T10:00', '2027-05-28T10:00')).toBe(true)
   })
@@ -226,7 +225,7 @@ describe('once, and only while it stands', () => {
     await applied()
     at('2026-12-28T10:00'); expect(sweep()).toBe(1)
     at('2026-12-28T12:00'); expect(sweep()).toBe(1)
-    expect(waitsOf('u-sakura').map(i => i.text)).toEqual([expect.stringContaining('「申請中」になったままです。返事を待っています')])
+    expect(waitsOf('u-sakura').map(i => i.text)).toEqual([expect.stringContaining('「申請中」のままです。返事を待っています')])
     expect(waitsOf('u-kashiwa').map(i => i.text)).toEqual([expect.stringContaining('まだ返事がありません')])
   })
 
@@ -237,6 +236,64 @@ describe('once, and only while it stands', () => {
     expect(told.reduce((a, b) => a + b)).toBe(5)
     expect(waitsOf('u-sakura')).toHaveLength(5)
   })
+})
+
+describe('a type that begins to have a wait', () => {
+  const REVISED = (version: number, name = 'no_answer', hours = 4, say = '返事を待っています') =>
+    typeOf('supplies', SUPPLIES(version, `waits:\n  ${name}: { state: applying, after: { working_hours: ${hours} }, notify: [requested_by], say: ${say} }`))
+  const texts = () => waitsOf('u-sakura').map(i => i.text)
+
+  it('300 records past it already: one notice with how many, never one each; what passes later is told as ever', async () => {
+    store('office', { supplies: typeOf('supplies', SUPPLIES(2, '')) })
+    for (let i = 0; i < 300; i++) await applied(`古い申請${i}`)
+    at('2026-12-28T13:00')
+    const later = await applied('入れる少し前')
+    at('2026-12-28T15:00'); store('office', { supplies: REVISED(3) })
+    expect(sweep(100)).toBe(1)
+    expect(texts()).toEqual([expect.stringMatching(/^「古い申請\d+」など、知らせを始めた時点でもう時間が過ぎていた「備品の申請」が300件あります$/)])
+    expect(outside).toHaveLength(1)
+    expect(sweep(100)).toBe(0)
+    at('2026-12-28T17:00'); expect(sweep(100)).toBe(1)
+    expect(waitsOf('u-sakura').map(i => i.recordId)).toContain(later)
+    // Another name, or another length, is a wait it begins to have: again one line, not 301.
+    at('2026-12-30T10:00'); store('office', { supplies: REVISED(4, 'other_name') })
+    expect(sweep(100)).toBe(1)
+    expect(texts()[0]).toContain('301件')
+  }, 60_000)
+
+  it('only one: said as itself, and settled once it moves on', async () => {
+    store('office', { supplies: typeOf('supplies', SUPPLIES(2, '')) })
+    const id = await applied()
+    at('2026-12-28T15:00'); store('office', { supplies: REVISED(3) })
+    expect(sweep()).toBe(1)
+    expect(texts()).toEqual(['「会議室のモニター」は、12月25日 17:00 から「申請中」のままです'])
+    await act(id, 'approve')
+    expect(waitsOf('u-sakura')[0].settled).toBe(true)
+  })
+
+  it('an update that leaves the wait as it was, or only rewords it, begins nothing: what passed in the night is told as itself', async () => {
+    await applied('一つ目'); await applied('二つ目')
+    at('2027-01-03T12:00'); store('office', { supplies: REVISED(2, 'no_answer', 4, '言い方を変えました') })
+    at('2027-01-04T09:00'); expect(sweep()).toBe(2)
+    expect(texts().every(t => t.endsWith('言い方を変えました'))).toBe(true)
+  })
+})
+
+it('a failure in the waits never holds up the company\'s other notices', () => {
+  make('supplies', '期限の過ぎた申請', { requested_by: 'u-sakura', assignee: 'u-kashiwa', due: '2026-12-22' })
+  run('DROP TABLE plugin_installs')
+  at('2026-12-28T12:00')
+  expect(sweep()).toBe(1)
+  expect(conn.prepare('SELECT kind FROM notifications').all()).toEqual([{ kind: 'overdue' }])
+})
+
+it('counted in business days, what came in outside working hours counts from when they next begin: never told before what came in earlier', () => {
+  const passed = (since: string, now: string) => waitPassed({ businessDays: 1 }, since, now)
+  // Friday 17:00 → Monday 17:00; Friday 20:00, Saturday and Monday 07:00 → Monday 09:00 → Tuesday 09:00.
+  expect([passed('2026-12-25T17:00', '2026-12-28T16:59'), passed('2026-12-25T17:00', '2026-12-28T17:00')]).toEqual([false, true])
+  for (const since of ['2026-12-25T20:00', '2026-12-26T10:00', '2026-12-28T07:00']) {
+    expect([passed(since, '2026-12-28T20:00'), passed(since, '2026-12-29T08:59'), passed(since, '2026-12-29T09:00')], since).toEqual([false, false, true])
+  }
 })
 
 describe('who is told', () => {
@@ -279,7 +336,7 @@ describe('the declaration', () => {
     expect(compareTypeDefinitions(typeOf('supplies', SUPPLIES()), without)).toMatchObject({ breaking: [], changed: true, versionProblem: null })
     store('office', { supplies: without })
     at('2027-01-05T10:00'); expect(sweep()).toBe(0)
-    expect(waitsOf('u-sakura').map(i => i.text)).toEqual(['「知らせた物」は、12月25日 17:00 に「申請中」になったままです'])
+    expect(waitsOf('u-sakura').map(i => i.text)).toEqual(['「知らせた物」は、12月25日 17:00 から「申請中」のままです'])
   })
 
   it('refused where it could not be held', () => {

@@ -92,14 +92,17 @@ function createAndUnique(name: string, before: TypeDefinition, after: TypeDefini
   return out
 }
 
+/** The same but for what it says: when it passes and who is told stay as they were. */
+const sameButWords = (a: object, b: object) => JSON.stringify({ ...a, say: '' }) === JSON.stringify({ ...b, say: '' })
+
 /** `waits` added, changed or dropped (shared/core/type-waits.ts): nothing breaks, but who is told changes at once. */
 function waitsChanged(name: string, before: TypeDefinition, after: TypeDefinition): string[] {
   const was = before.waits ?? {}
   const now = after.waits ?? {}
   return [
     ...missing(Object.keys(was), Object.keys(now)).map(w => `型「${name}」: 待ち「${w}」がなくなります。いま待っている記録も、時間がたっても知らせません`),
-    ...Object.keys(now).filter(w => JSON.stringify(was[w]) !== JSON.stringify(now[w]))
-      .map(w => `型「${name}」: 待ち「${w}」${was[w] ? 'が変わります' : 'が増えます'}。いまその状態の記録も数えるため、時間が過ぎている物は入れ替えのあとに知らせます`),
+    ...Object.keys(now).filter(w => !was[w] || !sameButWords(was[w], now[w]))
+      .map(w => `型「${name}」: 待ち「${w}」${was[w] ? 'が変わります' : 'が増えます'}。いまその状態の記録も数えます。入れた時点でもう時間が過ぎている物は、1件ずつでなく、何件あるかを1人に1回だけ知らせます`),
   ]
 }
 

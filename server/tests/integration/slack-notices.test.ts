@@ -33,7 +33,7 @@ import { createSlackClient } from '../../src/services/slack-client'
 import { createSlackConnector, type SlackConnector } from '../../src/services/slack-connector'
 import { createSlackNotices, noticeDmText } from '../../src/services/slack-notices'
 import { parseTypeFile, canonicalTypeJson } from '../../../shared/core/record-types'
-import { waitRoundKey } from '../../../shared/core/type-waits'
+import { waitRoundKey, waitsBeforeKey } from '../../../shared/core/type-waits'
 import type { NotificationRow } from '../../src/ports/notifications'
 import type { Member } from '../../src/services/access'
 import { createBrowserRunService, type BrowserRunService } from '../../src/services/browser-runs'
@@ -207,7 +207,17 @@ waits:
     await dms()
     fake.posted.length = 0
     expect(await deliverNow([row])).toBe(1)
-    expect(fake.posted).toMatchObject([{ channel: 'D0ONE', text: 'ACB：「会議室のモニター」は、「申請中」になったままです。承認する人の返事を待っています\nACB のアプリで開いてください。' }])
+    expect(fake.posted).toMatchObject([{ channel: 'D0ONE', text: 'ACB：「会議室のモニター」は、「申請中」のままです。承認する人の返事を待っています\nACB のアプリで開いてください。' }])
+    // Many at once: one message a member, none lost to the cap of a batch — and the ones that had passed before in it too.
+    const more = Array.from({ length: 24 }, (_, i) => {
+      const r = ok(engine.create(m('u-alice'), HUMAN, { type: 'supplies', title: `申請${i}`, fields: { asker: 'u-bob' } })).record
+      return { ...row, id: `m${i}`, recordId: r.id, dedupeKey: waitRoundKey({ recordId: r.id, enteredVersion: 1, wait: 'no_answer' }) }
+    })
+    await dms()
+    fake.posted.length = 0
+    const before = { ...row, id: 'b', action: '300', dedupeKey: waitsBeforeKey('supplies', 1) }
+    expect(await deliverNow([row, ...more, before])).toBe(1)
+    expect(fake.posted.map(p => p.text)).toEqual(['ACB：「申請中」のままの記録が25件あります。「会議室のモニター」「申請0」ほか\n「会議室のモニター」など、知らせを始めた時点でもう時間が過ぎていた「備品の申請」が300件あります\nACB のアプリで開いてください。'])
     ok(await engine.act(m('u-alice'), HUMAN, rec.id, 'approve', { expectedVersion: 1 }))
     expect(await deliverNow([row])).toBe(0)
   })

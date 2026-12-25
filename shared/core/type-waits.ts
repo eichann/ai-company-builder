@@ -21,7 +21,7 @@
  *
  * Pure.
  */
-import { businessDaysAfter, inWorkingHours, workingMinutesBetween } from './business-days'
+import { addBusinessDays, businessDaysAfter, inWorkingHours, isBusinessDay, workingMinutesBetween, WORKING_HOURS } from './business-days'
 import type { TypeDefinition } from './record-types'
 import { isYamlMap, type YamlValue } from './yaml-lite'
 
@@ -80,12 +80,20 @@ export function parseTypeWaits(
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-/** Whether a wait that began at `since` has passed at `now` (both company time), looked at only in working hours. */
+/** `local` itself in working hours, else when they next begin (so what came in later never passes earlier). */
+function workingFrom(local: string, companyHolidays: Iterable<string>): string {
+  const day = local.slice(0, 10)
+  if (inWorkingHours(local, companyHolidays)) return local
+  const today = isBusinessDay(day, companyHolidays) && local.slice(11, 16) < WORKING_HOURS.from
+  return `${today ? day : addBusinessDays(day, 1, companyHolidays)}T${WORKING_HOURS.from}`
+}
+
+/** Whether a wait that began at `since` has passed at `now` (both company time). Telling anyone waits for working hours besides. */
 export function waitPassed(after: WaitAfter, since: string, now: string, companyHolidays: Iterable<string> = []): boolean {
-  if (now < since || !inWorkingHours(now, companyHolidays)) return false
+  if (now < since) return false
   return 'workingHours' in after
     ? workingMinutesBetween(since, now, companyHolidays) >= after.workingHours * 60
-    : businessDaysAfter(since, after.businessDays, companyHolidays) <= now
+    : businessDaysAfter(workingFrom(since, companyHolidays), after.businessDays, companyHolidays) <= now
 }
 
 /**
@@ -99,6 +107,17 @@ export const waitRoundKey = (r: WaitRound): string => `${KEY}:${r.recordId}:${r.
 /** The wait's name in a round's key, or null. */
 export const waitOfRoundKey = (key: string | null): string | null => { const p = key?.split(':') ?? []; return p.length === 4 && p[0] === KEY ? p[3] : null }
 
+const BEFORE = 'state_waiting_before'
+/**
+ * The one notice, per person, of the records whose wait had passed already when the type began to have it (`version`):
+ * never one notice each. Waits a type gained in one version share it.
+ */
+export const waitsBeforeKey = (type: string, version: number): string => `${BEFORE}:${type}:${version}`
+export const isWaitsBeforeKey = (key: string | null): boolean => key?.split(':')[0] === BEFORE
+
+export const waitStateLabel = (def: Pick<TypeDefinition, 'stateLabels'> | undefined, state: string | null): string | null =>
+  (state !== null && def?.stateLabels && Object.prototype.hasOwnProperty.call(def.stateLabels, state) ? def.stateLabels[state] : null)
+
 /**
  * What a passed wait says. `since`: when it entered the state, as shown (left out where only the title may go).
  * `standing`: still in that state. A wait the type no longer has says its state only.
@@ -106,10 +125,13 @@ export const waitOfRoundKey = (key: string | null): string | null => { const p =
 export function waitText(
   title: string, def: Pick<TypeDefinition, 'stateLabels' | 'waits'> | undefined, wait: string | null, now: { state: string | null; since?: string; standing: boolean },
 ): string {
-  const label = now.state !== null ? def?.stateLabels?.[now.state] : undefined
-  const at = now.since ? `${now.since} に` : ''
+  const label = waitStateLabel(def, now.state)
   const t = `「${title}」は、`
   if (!now.standing) return `${t}しばらく${label ? `「${label}」` : '同じところ'}で止まっていましたが、そのあと動きました`
   const say = wait !== null && def?.waits && Object.prototype.hasOwnProperty.call(def.waits, wait) ? def.waits[wait].say : null
-  return `${t}${at}${label ? `「${label}」になったまま` : '同じところで止まったまま'}です${say ? `。${say}` : ''}`
+  return `${t}${now.since ? `${now.since} から` : ''}${label ? `「${label}」の` : '同じところで止まった'}ままです${say ? `。${say}` : ''}`
 }
+
+/** What `waitsBeforeKey`'s notice says of its `count` (two or more) records, one of them by its title. */
+export const waitsBeforeText = (title: string, typeLabel: string | undefined, count: number): string =>
+  `「${title}」など、知らせを始めた時点でもう時間が過ぎていた${typeLabel ? `「${typeLabel}」` : '記録'}が${count}件あります`

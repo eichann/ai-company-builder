@@ -160,7 +160,7 @@ const NEWS_WORDS: Partial<Record<NotificationKind, { tone: InboxTone; word: stri
   // A browser run stopped at a site's sign-in: gone on from its card in the consultation, which this row cannot open.
   browser_login_waiting: { tone: 'neutral', word: 'ログインを待っています' },
   // A business record that did not move on in its type's time (`waits`): the line says what it waits for.
-  state_waiting: { tone: 'neutral', word: '進んでいません' },
+  state_waiting: { tone: 'neutral', word: '待っています' },
 }
 const NEWS_DEFAULT = { tone: 'neutral' as const, word: 'お知らせ' }
 
