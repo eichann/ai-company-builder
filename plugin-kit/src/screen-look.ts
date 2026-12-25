@@ -20,7 +20,7 @@ export interface ScreenSeen {
   /** Drawn wider than the screen, by this many px (0: it fits). */
   wider: number
 }
-/** More explanation than this in sight at once is 「文字が多すぎる」 (the card sent back on 2026-12-25 had 400; the kit's samples have at most 80). */
+/** More explanation than this in sight at once is 「文字が多すぎる」. Chosen, not measured: it only has to catch the plain excess, the rest is the looking AI's. */
 const MOST_EXPLAINED = 200
 
 /**
