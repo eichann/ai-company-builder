@@ -58,7 +58,7 @@ export interface ThingRecord {
   typeLabel?: string | null
   implements?: readonly string[]
   state?: string | null
-  /** An outbound message's channel (`slack` → 「送る Slack の返事」). */
+  /** An outbound message's channel (`slack` → 「送る Slack の下書き」). */
   channel?: string | null
   /** A task that is a meeting's 「議事録を確認する」. */
   minutesCheck?: boolean
@@ -85,7 +85,7 @@ export function thingKindOf(r: ThingRecord): ThingKind {
 /** The plain name of a record's kind: the core's own words, a company's or plugin's type by its label. */
 export function thingName(r: ThingRecord): string {
   const kind = thingKindOf(r)
-  if (kind === 'outbound' && r.channel === 'slack') return '送る Slack の返事'
+  if (kind === 'outbound' && r.channel === 'slack') return '送る Slack の下書き'
   if (kind === 'counterpart' || kind === 'bundle' || kind === 'other') return label(r.typeLabel) ?? (kind === 'counterpart' ? THING_NAMES.counterpart : '記録')
   if (kind === 'decision' && r.state === 'unconfirmed') return DECISION_PROPOSAL_NAME
   return THING_NAMES[kind]

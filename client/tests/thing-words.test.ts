@@ -34,9 +34,9 @@ test('a plugin\'s bundle type shows its own label; a type without one never show
   assert.equal(thingName({ type: 'x_custom_type', typeLabel: '' }), '記録')
 })
 
-test('a message to send reads by its channel and state: a mail draft, a Slack reply, then what was sent', () => {
+test('a message to send reads by its channel and state: a mail draft, a Slack message (a reply or a first one), then what was sent', () => {
   assert.equal(thingName({ type: 'outbound_message', state: 'draft' }), '送るメールの下書き')
-  assert.equal(thingName({ type: 'outbound_message', state: 'draft', channel: 'slack' }), '送る Slack の返事')
+  assert.equal(thingName({ type: 'outbound_message', state: 'draft', channel: 'slack' }), '送る Slack の下書き')
   assert.equal(thingName({ type: 'outbound_message', state: 'sent' }), '送ったもの')
 })
 
