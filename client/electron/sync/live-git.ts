@@ -22,8 +22,14 @@ export interface Answer { code: number | string | null; stdout: string }
 export type AskComputer = (command: 'ps' | 'lsof', args: string[]) => Promise<Answer>
 
 const COMMANDS = process.platform === 'darwin' ? { ps: '/bin/ps', lsof: '/usr/sbin/lsof' } : { ps: 'ps', lsof: 'lsof' }
+/**
+ * Only for a command that never ends. A slow computer took 3.9 s for ps (GitHub's Mac, 2026-12-25), and one cut off
+ * stops the member's sync for nothing; this is asked only when something was left behind.
+ */
+const ANSWER_LIMIT_MS = 15_000
+
 export const askComputer: AskComputer = (command, args) => new Promise(resolve => {
-  execFile(COMMANDS[command], args, { timeout: 3000, env: { ...process.env, LC_ALL: 'en_US.UTF-8' } }, (error, stdout) => {
+  execFile(COMMANDS[command], args, { timeout: ANSWER_LIMIT_MS, env: { ...process.env, LC_ALL: 'en_US.UTF-8' } }, (error, stdout) => {
     resolve({ code: error ? error.killed ? null : error.code ?? null : 0, stdout: String(stdout) })
   })
 })
