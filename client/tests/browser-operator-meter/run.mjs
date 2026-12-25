@@ -7,7 +7,7 @@
  *   node client/tests/browser-operator-meter/run.mjs --ai --tasks apply --times 3 the real operator CLI (uses the signed-in plan)
  *
  * Also: --cli <path> (default: `claude` on the PATH), --minutes <n> (stops after; default 30), --keep (materials and answers
- * too). It runs the app's real window, loops and guards of this checkout against a fictional site (`op.test`, this Mac only)
+ * too), --shown (the window is on the screen, behind every other; otherwise it is on no screen). It runs the app's real window, loops and guards of this checkout against a fictional site (`op.test`, this Mac only)
  * and a fake server. A task passes by what the site received, never by the AI's words. The rows and the run's own window
  * data stay in a new folder of the system's temporary folder, printed first; it holds nothing real.
  */
@@ -52,7 +52,7 @@ async function runElectron(dir, out) {
     env: {
       ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx',
       METER_DIR: dir, METER_PORT: String(await freePort()), METER_OUT: out, METER_MODE: ai ? 'ai' : 'script',
-      METER_TASKS: arg('tasks', ''), METER_TIMES: arg('times', '1'), METER_KEEP: flag('keep') ? '1' : '',
+      METER_TASKS: arg('tasks', ''), METER_TIMES: arg('times', '1'), METER_KEEP: flag('keep') ? '1' : '', METER_SHOWN: flag('shown') ? '1' : '',
       METER_CLI: ai ? arg('cli') ?? execFileSync('which', ['claude']).toString().trim() : '',
     },
   })

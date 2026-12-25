@@ -21,6 +21,8 @@ import { AGENTS } from '../../shared/agents/registry'
 import { startSites } from './sites'
 import { TASKS, type Task } from './tasks'
 
+// Measured while someone works on this Mac: the run never becomes the app in front.
+if (process.platform === 'darwin') app.setActivationPolicy('prohibited')
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 const dir = process.env.METER_DIR!,
   port = Number(process.env.METER_PORT),
@@ -179,7 +181,8 @@ function operatorFor(task: Task, steps: Step[]): PreviewOperator {
 async function main() {
   const sites = await startSites(dir, port)
   const shell = createBrowserWindowShell({
-    show: false,
+    // `--shown`: on the screen, behind every window (as the app shows the AI's); otherwise never on the screen at all.
+    ...(process.env.METER_SHOWN === '1' ? {} : { show: false }),
     log: { warn: () => {} },
     loginHelpers: browserLoginHelpers([]),
     standInRoot: () => path.join(dir, 'stand-ins'),
@@ -190,7 +193,7 @@ async function main() {
   for (const task of TASKS.filter(t => IDS.length === 0 || IDS.includes(t.id)))
     for (let n = 1; n <= TIMES; n++) {
       sites.reset()
-      const win = shell.open({
+      const win = shell.open({ openedBy: 'ai',
         partition: browserPartition(`u-${task.id}-${n}`, 'company-1', 'op.test'),
         site: { host: 'op.test', level: 'write', assetHosts: [] },
         onClosed: () => {},
