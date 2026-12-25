@@ -231,6 +231,13 @@ const headingOf = (name: string) => name.slice(-BROWSER_SKILL_LIMITS.showLabel)
 const whereOf = (t: { method: string; override: string | null; path: string }): BrowserSkillTarget =>
   ({ method: t.method, path: t.path, fields: t.override === null ? {} : { _method: t.override } })
 
+/**
+ * Where the writes a recording says the app stopped would have gone, whether a draft could hold them or not. The one reading
+ * of "stopped" for the draft made from it and for a one-off plan of its author's: such a place is the person's to send.
+ */
+export const browserStoppedTargets = (r: BrowserRecordingContent): BrowserSkillTarget[] =>
+  r.steps.flatMap(s => (s.kind === 'send' && s.held === true ? [whereOf({ method: s.method, override: s.override, path: s.address.split('?')[0] })] : []))
+
 /** The targets the person sends: any that may address what a stopped write does, or what another of these does. */
 function personTargets(list: readonly DraftTarget[], stopped: readonly BrowserSkillTarget[]): Set<DraftTarget> {
   const person = new Set<DraftTarget>()
@@ -284,14 +291,11 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
 
   const groups = new Map<string, DraftTarget>()
   const leftOut: Array<{ recording: number; step: number; reason: BrowserSkillDraftLeftOut }> = []
-  /** Where every stopped write would have gone, kept in the draft or not. */
-  const stopped: BrowserSkillTarget[] = []
   let order = 0
   recordings.forEach((r, recording) => {
     for (const s of r.steps) {
       if (s.kind !== 'send' || s.method === 'GET' || s.method === 'HEAD' || s.method === 'OPTIONS') continue
       order++
-      if (s.held === true) stopped.push(whereOf({ method: s.method, override: s.override, path: s.address.split('?')[0] }))
       const t = targetOf(s)
       if (typeof t === 'string') {
         leftOut.push({ recording, step: s.id, reason: t })
@@ -327,7 +331,7 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
   const person = new Map<DraftTarget, PersonSend>()
   const heldOut: BrowserSkillDraftHeldOut[] = []
   const list: DraftTarget[] = []
-  const asked = personTargets(all, stopped)
+  const asked = personTargets(all, recordings.flatMap(browserStoppedTargets))
   for (const g of all) {
     const form = asked.has(g) ? personSendOf(g) : null
     if (typeof form === 'string') {
