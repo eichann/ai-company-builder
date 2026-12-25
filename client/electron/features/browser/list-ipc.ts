@@ -49,15 +49,19 @@ export function startListFromFile(deps: {
   lists: Pick<BrowserLists, 'start'>
   files: (companyId: string, companyRoot: string | null) => Pick<RunAttachments, 'prepare' | 'dispose'>
   readTable: ReadTable
+  /** Did the AI make this file in this consultation (a company path)? */
+  madeHere: (companyId: string, conversationId: string | null, companyPath: string) => boolean
 }) {
-  return async ({ file, ...input }: Omit<BrowserListStart, 'table'> & { file: string }): Promise<WorkAnswered> => {
+  return async ({ file, ...input }: Omit<BrowserListStart, 'table' | 'file'> & { file: string }): Promise<WorkAnswered> => {
     const files = deps.files(input.companyId, input.companyRoot)
     try {
       const got = await files.prepare(file)
       if (!got.ok) return { words: got.why === 'too-large' ? T.fileTooLarge : T.badFile, notStarted: true }
       const read = deps.readTable(got.prepared.file.bytes)
       if (!read.ok) return { words: WHY[read.why], notStarted: true }
-      return deps.lists.start({ ...input, table: read.table })
+      const { folder, name } = got.prepared.file
+      const at = folder === '' ? name : `${folder}/${name}`
+      return deps.lists.start({ ...input, table: read.table, file: { path: at, byAi: deps.madeHere(input.companyId, input.conversationId, at) } })
     } finally {
       await files.dispose()
     }

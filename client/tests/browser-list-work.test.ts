@@ -26,7 +26,7 @@ import type { BrowserWorkInput } from '../electron/features/browser/work'
 import type { BrowserFrameRunStart } from '../../shared/types/browser-frames'
 import { workFrameOf, type HeldPageWrite, type WorkEnd } from '../shared/browser-frame-writes'
 import { BROWSER_LIST_TOOL_WORDS as T, type BrowserListView } from '../shared/browser-list-card'
-import { listStopWords } from '../shared/browser-list'
+import { LIST_WORDS as W, listStateWords, listStopWords, listTableView } from '../shared/browser-list'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 
 const COMPANY = 'co-1'
@@ -196,7 +196,7 @@ for (const [name, subject] of [['a register of furniture', FURNITURE], ['booking
     fs.writeFileSync(path.join(root, '表', '一覧.csv'), csvOf(subject.table))
     const w = world(subject)
     const list = startListFromFile({
-      lists: w.lists(), readTable: readCsvTable,
+      lists: w.lists(), readTable: readCsvTable, madeHere: () => false,
       files: (_c, companyRoot) => createRunAttachments({ companyRoot, tempRoot: dir, readers: async () => [] }),
     })
     const tool = createBrowserWorkTool(async () => { throw new Error('not a run of its own') }, [subject.site], i => list({ ...i, companyId: COMPANY, conversationId: 'c-1', companyRoot: root, onCard: w.onCard }))
@@ -387,6 +387,9 @@ describe('what may leave', () => {
     ['a write the person sends', { frames: [{ frame: 1, method: 'POST', path: '/assets', query: null, fields: {}, left: 1, max: 1, bind: FURNITURE.bind, confirm: 'person' }] }, T.personSends],
     ['not approved ahead', { needsApproval: true }, T.notAhead],
     ['several writes a row', { frames: [{ frame: 1, method: 'POST', path: '/assets', max: 2, bind: FURNITURE.bind }] }, T.manyWrites],
+    ['a write that takes away', { frames: [{ frame: 1, method: 'DELETE', path: '/assets', query: null, fields: {}, left: 1, max: 1, bind: FURNITURE.bind }] }, T.deletes],
+    ['a form that takes away', { frames: [{ frame: 1, method: 'POST', path: '/assets', query: null, fields: { _method: 'delete' }, left: 1, max: 1, bind: FURNITURE.bind }] }, T.deletes],
+    ['a column the site never gets', { frames: [{ frame: 1, method: 'POST', path: '/assets', query: null, fields: {}, left: 1, max: 1, bind: { nm: '備品の名前', plc: '置き場所' } }] }, T.notBound('取得額')],
     ['a value no column gives', { frames: [{ frame: 1, method: 'POST', path: '/assets', query: null, fields: {}, left: 1, max: 1, bind: { ...FURNITURE.bind, x: '部署' } }] }, T.noPlace('部署')],
   ] as const) {
     it(`a Skill unfit for a list (${why}) stops before anything is entered`, async () => {
@@ -523,6 +526,62 @@ describe('what stops it', () => {
     await new Promise(r => setTimeout(r, 20))
     assert.equal(w.site.length, 0)
     assert.equal(w.onDisk()!.run.phase, 'stopped')
+  })
+})
+
+describe('the same rows asked for again', () => {
+  for (const [name, subject] of [['a register of furniture', FURNITURE], ['bookings of a room', LECTURES]] as const) {
+    it(`${name}: a list standing still with a row sent goes on from its card, never as a second one, also after the app was opened again`, async () => {
+      const w = world(subject)
+      w.start()
+      await w.first()
+      await w.until(v => !!v.first?.places)
+      await w.act({ do: 'pause' })
+      await w.until(v => v.phase === 'stopped')
+      await new Promise(r => setTimeout(r, 20))
+      const card = w.card()
+      // Another order, another spelling of the same Skill: the rows are what counts.
+      const table = { ...subject.table, rows: [...subject.table.rows].reverse() }
+      assert.equal(w.start({ table, skill: '.claude/skills/sample' }).words, T.unfinished)
+      w.lists().clear()
+      w.reopen()
+      assert.equal(w.start().words, T.unfinished)
+      assert.deepEqual([w.card(), w.site.length], [card, 1])
+      // Other rows, or another work of the same site, are not it.
+      const others = { ...subject.table, rows: subject.table.rows.map(r => r.map(c => `${c}2`)) }
+      assert.equal(w.start({ table: others }).words, T.started(table.rows.length))
+    })
+    it(`${name}: rows a finished list sent stay out of the next one until chosen, and its first rows are new ones`, async () => {
+      const w = world(subject)
+      await w.toRest()
+      await w.pressRest()
+      await w.until(v => v.phase === 'finished')
+      const sent = w.site.length
+      const fresh = [1, 2, 3].map(n => subject.table.rows[0].map((c, i) => `${subject.table.rows[n][i] ?? c}`.replace(/\d(?=\D*$)/, d => String((Number(d) + 5) % 10))))
+      const table = { ...subject.table, rows: [...subject.table.rows.slice(0, 2), ...fresh] }
+      assert.equal(w.start({ table }).words, T.started(5))
+      const firsts = [await w.first(), await w.first()].map(f => f.row)
+      const v = await w.until(x => x.phase === 'rest')
+      assert.ok(firsts.every(r => r >= 2), String(firsts))
+      const rows = listTableView(v.table, v.edits, v.states).rows
+      assert.deepEqual(rows.slice(0, 2).map(r => [r.goes, r.why]), [[false, W.sentBefore], [false, W.sentBefore]])
+      await w.pressRest()
+      await w.until(x => x.phase === 'finished')
+      assert.equal(w.site.length, sent + 3)
+    })
+  }
+})
+
+describe('what became of a row', () => {
+  it('only a row read on the site afterwards is in; one the site took is sent, and said to be no more than that', async () => {
+    const w = world(FURNITURE, { end: n => (n % 2 ? { kind: 'done', business: 'matched' } : { kind: 'done', business: 'unconfirmed' }) })
+    await w.toRest()
+    await w.pressRest()
+    const v = await w.until(x => x.phase === 'finished')
+    const rows = listTableView(v.table, v.edits, v.states).rows
+    assert.deepEqual(rows.map(r => listStateWords(r)).sort(), [...Array(3).fill('入りました'), ...Array(3).fill('送りました（入ったかは未確認）')])
+    assert.equal(W.counts(rows), '入りました 3 件・送りました（入ったかは未確認） 3 件')
+    assert.equal(W.finished(6, 3, 3), '6 行のうち 3 件が入りました・3 件は送りました（入ったかは未確認）')
   })
 })
 

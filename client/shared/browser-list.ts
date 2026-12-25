@@ -22,8 +22,11 @@ export interface ListTable {
  */
 export type ListRowState = 'todo' | 'sending' | 'done' | 'refused' | 'not-sent' | 'unknown'
 
-/** A row's state with its reason; `byPerson`: nobody saw its result, and the member said it was in after looking at the site. */
-export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true }
+/**
+ * A row's state with its reason; `byPerson`: nobody saw its result, and the member said it was in after looking at the site;
+ * `unseen`: a `done` row the site took, and nothing read afterwards showed it there (said so, never 「入りました」).
+ */
+export interface ListRowNow { state: ListRowState; why?: string; byPerson?: true; unseen?: true }
 export type ListRowStates = Readonly<Record<number, ListRowNow>>
 
 /** Why a row looks unlike the others; `column` is the cell to look at. */
@@ -111,7 +114,7 @@ export function listOdds(table: ListTable): Map<number, ListOdd[]> {
 }
 
 export interface ListCell { text: string; odd: boolean; /** Another value than the table gave: the member put it right here. */ edited: boolean }
-export interface ListRowView { row: number; cells: ListCell[]; state: ListRowState; why: string | null; odds: ListOdd[]; goes: boolean }
+export interface ListRowView { row: number; cells: ListCell[]; state: ListRowState; unseen: boolean; why: string | null; odds: ListOdd[]; goes: boolean }
 export interface ListTableView {
   columns: Array<{ label: string; amount: boolean; choices: string[] | null }>
   rows: ListRowView[]
@@ -140,7 +143,7 @@ export function listTableView(table: ListTable, edits: ListEdits, states: ListRo
     const state = states[row]?.state ?? 'todo'
     // An odd row waits for the member's word; one put right in place is odd no more, and goes by itself.
     const goes = state === 'todo' && (edits.go[row] ?? mine.length === 0)
-    return { row, state, why: states[row]?.why ?? null, odds: mine, goes, cells: cells.map((text, c) => ({ text, odd: mine.some(o => o.column === c), edited: text !== table.rows[row][c] })) }
+    return { row, state, unseen: state === 'done' && states[row]?.unseen === true, why: states[row]?.why ?? null, odds: mine, goes, cells: cells.map((text, c) => ({ text, odd: mine.some(o => o.column === c), edited: text !== table.rows[row][c] })) }
   })
   const going = rows.filter(r => r.goes)
   return {
@@ -169,6 +172,9 @@ export const LIST_STATE_WORDS: Readonly<Record<ListRowState, string>> = Object.f
   todo: 'まだ', sending: '入れています', done: '入りました', refused: '断られました（入っていません）', 'not-sent': '入っていません', unknown: '入ったか分かりません',
 })
 
+const LIST_UNSEEN = '送りました（入ったかは未確認）'
+export const listStateWords = (row: Pick<ListRowView, 'state' | 'unseen'>): string => (row.unseen ? LIST_UNSEEN : LIST_STATE_WORDS[row.state])
+
 export const LIST_WORDS = Object.freeze({
   rest: (n: number) => `残り ${n} 件を、まとめて任せます`,
   oddHeadline: (n: number) => `いつもと違う行が ${n} つあります`,
@@ -187,11 +193,16 @@ export const LIST_WORDS = Object.freeze({
   press: (n: number, verb: string) => `${n}件を${verb}`,
   tooMany: `一度に任せられるのは ${BROWSER_REQUEST_PRESSES.list.max} 件までです。入れない行を選ぶと進めます。`,
   cancel: 'やめる',
+  unseenRest: 'まだ送っていません。表の続きを出しました。終わりと右端まで見てから、もう一度押してください。',
+  file: '元の表：',
+  fileByAi: '（AI がこの相談で作りました）',
+  sentBefore: '前の一覧で送った行と同じです',
   tooEarly: 'まだ送っていません。表を見てから、もう一度押してください。',
   running: (done: number, all: number) => `入れています（${done}／${all} 件）`,
   runningNote: 'ほかの仕事をしていて大丈夫です。PC は開いたままにしてください。',
   pause: 'ここで止める',
-  finished: (all: number, done: number) => `${all} 行のうち ${done} 件が入りました`,
+  finished: (all: number, done: number, unseen: number) =>
+    `${all} 行のうち ${[...(done > 0 || unseen === 0 ? [`${done} 件が入りました`] : []), ...(unseen > 0 ? [`${unseen} 件は${LIST_UNSEEN}`] : [])].join('・')}`,
   notIn: (n: number) => `入っていない行が ${n} 件あります`,
   notInNote: '値を表の中で直して、入っていない行だけをもう一度任せられます。入った行は、もう送りません。',
   seenByYou: (names: readonly string[]) => `${names.join('と')}は、結果が画面から分からず、あなたがサイトで見て「入っていた」と答えた行です。`,
@@ -201,7 +212,7 @@ export const LIST_WORDS = Object.freeze({
   retry: '入っていない行をもう一度確かめる',
   notChosen: 'いつもと違う行なので、選ばれるまで入れていません',
   counts: (rows: readonly ListRowView[]) => (Object.keys(LIST_STATE_WORDS) as ListRowState[])
-    .map(s => [LIST_STATE_WORDS[s], rows.filter(r => r.state === s).length] as const).filter(([, n]) => n > 0).map(([w, n]) => `${w} ${n} 件`).join('・'),
+    .flatMap(s => (s === 'done' ? [false, true] : [false]).map(unseen => [listStateWords({ state: s, unseen }), rows.filter(r => r.state === s && r.unseen === unseen).length] as const)).filter(([, n]) => n > 0).map(([w, n]) => `${w} ${n} 件`).join('・'),
   was: '入っていた',
   wasNot: '入っていなかった',
   openSite: 'サイトを開く',
@@ -234,6 +245,6 @@ export function listStopWords(stop: ListStop, name: (row: number) => string): { 
     case 'login': return { headline: 'サイトのログインが切れたので、止まっています', note: `${name(stop.row)}は、まだ送っていません。ログインすると、この行から続けます。` }
     case 'could-not': return { headline: '続けられないので、残りを止めています', note: `${stop.why}。入った行はそのままです。残りをもう一度確かめると、続きから始めます。` }
     case 'each': return { headline: 'この一覧は、まとめて任せられません', note: `${stop.why}残りは入れていません。相談で、1件ずつ頼んでください。` }
-    case 'person': return { headline: 'あなたが止めました', note: '止める前に送った行は入っています。残りは入れていません。' }
+    case 'person': return { headline: 'あなたが止めました', note: '止める前に送った行の結果は、下の表で見られます。残りは入れていません。' }
   }
 }

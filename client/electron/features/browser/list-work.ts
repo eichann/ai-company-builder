@@ -17,7 +17,7 @@ import { BROWSER_REQUEST_LIST, BROWSER_REQUEST_PRESSES, browserRequestPartText }
 import type { BrowserFrameRunStart, BrowserFrameWriteView } from '../../../../shared/types/browser-frames'
 import type { BrowserRequestView } from '../../../../shared/types/browser-requests'
 import { LIST_WORDS as W, listEdited, listTableProblem, type ListEdits, type ListRowNow, type ListStop, type ListTable } from '../../../shared/browser-list'
-import { again, answered, goOn, itemOf, nextRow, pressRest, putBack, rowEnded, sending, startList, stopped, type ListRun } from '../../../shared/browser-list-run'
+import { again, answered, goOn, itemOf, leftOutBefore, nextRow, pressRest, putBack, rowEnded, sending, startList, stopped, type ListRun } from '../../../shared/browser-list-run'
 import { listBeside, listDiffers, listExpected, listPart, listSame, listSent, listShown, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
 import { listRespelled } from '../../../shared/browser-list-spelling'
 import { BROWSER_LIST_TOOL_WORDS as T, LIST_VERB, type BrowserListAction, type BrowserListResult, type BrowserListView, type ListColumn } from '../../../shared/browser-list-card'
@@ -39,6 +39,7 @@ interface ListTask {
   said: readonly string[]
   columns: readonly ListColumn[]
   leftOut: readonly string[]
+  file?: BrowserListView['file']
 }
 export interface KeptList extends ListKept {
   task: ListTask
@@ -73,6 +74,8 @@ export interface BrowserListStart {
   said: readonly string[]
   table: ListTable
   columns: readonly ListColumn[]
+  /** The file the table was read from, for the card. */
+  file?: BrowserListView['file']
   onCard(cardId: string): void
 }
 
@@ -135,8 +138,15 @@ function unfitOf(task: ListTask, run: BrowserFrameRunStart): string | null {
   if (run.frames.some(f => f.confirm === 'person')) return T.personSends
   if (run.needsApproval) return T.notAhead
   if (run.frames.length !== 1 || run.frames[0].max !== 1) return T.manyWrites
-  const missing = Object.values(run.frames[0].bind ?? {}).find(label => !task.columns.some(c => c.label === label))
-  return missing === undefined ? null : T.noPlace(missing)
+  const [{ method, fields, bind = {} }] = run.frames
+  // The card's words are of entering: a list that takes things away is another thing, with its own words and care.
+  if ([method, ...Object.entries(fields).flatMap(([k, v]) => (k.toLowerCase() === '_method' ? [v] : []))].some(m => m.toUpperCase() === 'DELETE')) return T.deletes
+  const labels = Object.values(bind)
+  const missing = labels.find(label => !task.columns.some(c => c.label === label))
+  if (missing !== undefined) return T.noPlace(missing)
+  // The table would say it goes in, and the site would never get it.
+  const unbound = task.columns.find(c => !labels.includes(c.label))
+  return unbound === undefined ? null : T.notBound(unbound.column)
 }
 
 /** How far a row's run got. */
@@ -158,7 +168,7 @@ function outcomeOf(g: RowRun): { now: ListRowNow | null; stop: ListStop | null }
   const records = g.ended?.records ?? []
   const end = g.ended?.end ?? null
   const left = records.find(r => r.outcome === 'done' || r.outcome === 'unknown' || r.outcome === 'site-refused')
-  if (left?.outcome === 'done') return { now: { state: 'done' }, stop: end?.kind === 'done' && end.business === 'differs' ? { kind: 'could-not', why: T.differs(g.row) } : g.stop }
+  if (left?.outcome === 'done') return { now: { state: 'done', ...(end?.kind === 'done' && end.business === 'matched' ? {} : { unseen: true as const }) }, stop: end?.kind === 'done' && end.business === 'differs' ? { kind: 'could-not', why: T.differs(g.row) } : g.stop }
   if (left?.outcome === 'site-refused' && left.refusal === 'unchanged') return { now: { state: 'refused', why: T.siteRefused(left.status) }, stop: null }
   // Let go, and nobody says how it ended.
   if (left || (g.let && !g.ended)) return { now: { state: 'unknown' }, stop: null }
@@ -220,6 +230,14 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   function rowOf(l: Live, row: number): Record<string, string> {
     const table = listEdited(l.kept.run.table, l.kept.run.edits)
     return Object.fromEntries(l.kept.task.columns.map((c, i) => [c.label, table.rows[row][i]]))
+  }
+
+  /** Rows of `table` this list sent, or may have: by every value the site got, as the file or the member's fix has it. */
+  function sentIn(l: Live, table: ListTable, columns: readonly ListColumn[]): number[] {
+    const { run, task } = l.kept
+    const key = (row: readonly string[], cols: readonly ListColumn[]) => JSON.stringify(cols.map((c, i) => [c.label, flat(row[i] ?? '')]).sort(([a], [b]) => (a < b ? -1 : 1)))
+    const sent = new Set([run.table, listEdited(run.table, run.edits)].flatMap(t => t.rows.filter((_, i) => ['done', 'unknown', 'sending'].includes(run.states[i]?.state ?? 'todo')).map(r => key(r, task.columns))))
+    return table.rows.flatMap((r, i) => (sent.has(key(r, columns)) ? [i] : []))
   }
 
   async function draft(l: Live, row: number, sent: ListSent): Promise<{ ref: Ref } | { stop: ListStop }> {
@@ -486,11 +504,11 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       ? Object.entries(l.ask.sent).map(([key, p]) => ({ column: task.columns.find(c => c.label === p.label)?.column ?? null, name: p.name, value: listShown(key, p) })) : null
     const beside = besideOf(l)
     return {
-      ...(beside.length > 0 ? { beside } : {}),
+      ...(beside.length > 0 ? { beside } : {}), ...(task.file ? { file: task.file } : {}),
       title: task.task, siteLabel: task.site, verb: LIST_VERB, table: run.table, edits: run.edits, states: run.states, phase: run.phase, busy: l.acting, leftOut: [...task.leftOut],
       ...(run.stop ? { stop: run.stop } : {}), ...(l.message ? { message: l.message } : {}), ...(l.leaving ? { leaving: true as const } : {}),
       ...(l.kept.respelled ? { respelled: Object.entries(l.kept.respelled).map(([c, r]) => ({ column: run.table.columns[Number(c)], ...r })) } : {}),
-      ...(row === undefined ? {} : { first: { row, nth: run.firstDone + 1, places } }),
+      ...(row === undefined ? {} : { first: { row, nth: run.firstDone + 1, places, ...(run.states[row].why ? { why: run.states[row].why } : {}) } }),
     }
   }
 
@@ -512,13 +530,20 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
         || columns.some(c => c.label === '' || c.label.length > L.personLabel || !valueOk(c.label))) return no(T.badColumns)
       if (mine(input.companyId).some(l => l.driving && l.kept.task.site === input.site)) return no(T.otherList)
       const table: ListTable = { columns: columns.map(c => input.table.columns[c.at]), rows: input.table.rows.map(r => columns.map(c => r[c.at])) }
+      const placed = columns.map(c => ({ column: input.table.columns[c.at], label: c.label }))
+      // The same rows asked for again: a list that can still go on goes on from its own card, never as a second one; of one
+      // that is through, the rows it sent stay out until the member chooses them.
+      const name = (skill: string) => skill.split('/').at(-1)
+      const earlier = mine(input.companyId).filter(l => l.kept.task.site === input.site && name(l.kept.task.skill) === name(input.skill))
+        .map(l => ({ open: l.kept.run.phase !== 'finished' && l.kept.run.stop?.kind !== 'each', rows: sentIn(l, table, placed) })).filter(e => e.rows.length > 0)
+      if (earlier.some(e => e.open)) return no(T.unfinished)
       const owner = { server: deps.server(), userId, companyId: input.companyId, cardId: `bq_${crypto.randomBytes(16).toString('hex')}` }
       const kept: KeptList = {
         task: {
           conversationId: input.conversationId, companyRoot: input.companyRoot, site: input.site, skill: input.skill, task: input.task, said: [...input.said],
-          columns: columns.map(c => ({ column: input.table.columns[c.at], label: c.label })), leftOut: input.table.columns.filter((_, i) => !columns.some(c => c.at === i)),
+          columns: placed, ...(input.file ? { file: input.file } : {}), leftOut: input.table.columns.filter((_, i) => !columns.some(c => c.at === i)),
         },
-        run: startList(table, () => crypto.randomUUID()), seen: {}, doubt: null, since: new Date(now()).toISOString(),
+        run: leftOutBefore(startList(table, () => crypto.randomUUID()), [...new Set(earlier.flatMap(e => e.rows))]), seen: {}, doubt: null, since: new Date(now()).toISOString(),
       }
       // What cannot be kept (no OS keychain) is not begun: one by one, the member presses for each and nothing is to be remembered.
       if (!deps.store.save(owner, kept)) return no(T.oneByOne)

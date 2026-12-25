@@ -27,10 +27,12 @@ export interface BrowserListView {
   respelled?: Array<{ column: string; from: string; to: string }>
   /** What every row carries that no heading of the table shows: the column it repeats, or its one value. */
   beside?: Array<{ name: string; column: string } | { name: string; value: string }>
+  /** The file the table came from, by its company path; `byAi`: the AI made it in this consultation. Absent: a list kept before this. */
+  file?: { path: string; byAi: boolean }
   /** Columns of the file that go nowhere. */
   leftOut: string[]
   /** A first row being entered; `places`: its write as it is held, waiting for the member's press (null: not yet). */
-  first?: { row: number; nth: number; places: Array<{ column: string | null; name: string; value: string }> | null }
+  first?: { row: number; nth: number; /** Why it was left for last. */ why?: string; places: Array<{ column: string | null; name: string; value: string }> | null }
   /** Why the last act did not go through. */
   message?: string
   /** Past its days: it goes from this PC once it was looked at. */
@@ -79,6 +81,7 @@ export const BROWSER_LIST_TOOL_WORDS = Object.freeze({
   tooManyRows: (rows: number, max: number) => `この表は ${rows} 行あります。一度に頼めるのは ${max} 行までです。サイトには何も書いていません。表を分けてもらうよう、ユーザーに伝えてください。`,
   noColumn: (column: string) => `list の columns の「${column}」という見出しが、表にありません。サイトには何も書いていません。表の見出しをそのまま書いて、もう一度呼んでください。`,
   badColumns: 'list の columns が正しくありません。表の見出し（column）と、Skill の bind の見出し（label。40字まで）を 1 対 1 で、16 個まで書いてください。サイトには何も書いていません。',
+  unfinished: 'この表と同じ行を入れた一覧が、前のカードで途中のまま残っています。同じ行を二重に入れないように、新しくは始めていません。サイトには何も書いていません。ユーザーに、前のカードから続けてくださいと伝えてください。',
   otherList: 'このサイトでは、いま別の一覧を入れています。終わってから、もう一度頼むようユーザーに伝えてください。',
   badFile: 'その表を読めませんでした。会社のフォルダの中の CSV ファイルを、フォルダからのパスで書いてください。サイトには何も書いていません。',
   fileTooLarge: 'その表は大きすぎて読めません。必要な行だけの CSV に分けてもらうよう、ユーザーに伝えてください。サイトには何も書いていません。',
@@ -96,6 +99,8 @@ export const BROWSER_LIST_TOOL_WORDS = Object.freeze({
   notAhead: 'この手順は、管理者の「前もって承認」がまだです。',
   manyWrites: 'この手順は、1件で何回もサイトに書くので、まとめて任せる形にまだ合いません。',
   outside: 'この手順で承認されていない欄か送り先への書き込みがありました。',
+  deletes: 'この手順は、サイトの物を消す作業です。まとめて任せることはできません。',
+  notBound: (label: string) => `「${label}」は、この手順がサイトに入れる項目にありません。`,
   noPlace: (label: string) => `この手順の「${label}」に入れる列が、表にありません。`,
   inDoubt: '前に送って、入ったか分からない書き込みが残っています。相談で同じ作業を1件だけ頼むと、カードで答えられます',
   restarted: 'サーバーが新しくなったので、任せ直しが要ります',

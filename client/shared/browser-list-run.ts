@@ -36,6 +36,12 @@ export const startList = (table: ListTable, newId: () => string): ListRun => ({
   origin: `list:${newId()}`, table, edits: NO_LIST_EDITS, states: {}, tries: {}, phase: 'first', pressed: [], firstDone: 0, stop: null, missed: 0,
 })
 
+/** Rows an earlier list already sent: left out until the member chooses them. */
+export const leftOutBefore = (run: ListRun, rows: readonly number[]): ListRun => ({
+  ...run, states: Object.fromEntries(rows.map(row => [row, { state: 'todo', why: LIST_WORDS.sentBefore }])),
+  edits: { ...run.edits, go: Object.fromEntries(rows.map(row => [row, false])) },
+})
+
 /** The row's name to the server: another one each time it is put back. */
 export const itemOf = (run: ListRun, row: number): string => `row-${row + 1}.${run.tries[row] ?? 0}`
 
@@ -50,12 +56,14 @@ export function nextRow(run: ListRun): number | null {
   const open = (row: number) => stateOf(run, row) === 'todo'
   const odds = listOdds(table)
   const waiting = table.rows.map((_, row) => row).filter(open)
-  const plain = waiting.filter(row => !odds.has(row))
+  // One left out already (a row an earlier list sent) comes after every other, and its card says why.
+  const fresh = waiting.filter(row => run.edits.go[row] !== false)
+  const plain = fresh.filter(row => !odds.has(row))
   // The one least like a row already in: two rows alike leave open which column a value of the site comes from
   // (`listExpected`). No plain row left: an odd one, which its own card shows whole.
   const seen = table.rows.find((_, row) => stateOf(run, row) === 'done')
   const unlike = (row: number) => (seen ? table.rows[row].filter((c, i) => c !== seen[i]).length : 0)
-  return (plain.length > 0 ? plain : waiting).reduce<number | null>((best, row) => (best === null || unlike(row) > unlike(best) ? row : best), null)
+  return ([plain, fresh, waiting].find(rows => rows.length > 0) ?? []).reduce<number | null>((best, row) => (best === null || unlike(row) > unlike(best) ? row : best), null)
 }
 
 /** The press for every row that goes; only in front of the table. */
@@ -67,7 +75,7 @@ export function pressRest(run: ListRun): ListRun {
 
 const put = (run: ListRun, row: number, now: ListRowNow): ListRowStates => ({ ...run.states, [row]: now })
 
-export const sending = (run: ListRun, row: number): ListRun => (nextRow(run) === row ? { ...run, states: put(run, row, { state: 'sending' }) } : run)
+export const sending = (run: ListRun, row: number): ListRun => (nextRow(run) === row ? { ...run, states: put(run, row, { state: 'sending', ...(run.states[row]?.why ? { why: run.states[row].why } : {}) }) } : run)
 
 /** Where a list that stood still goes on: with its press if it still has one, else before the next one. */
 const phaseOf = (run: ListRun): ListRun['phase'] => (run.pressed.length > 0 ? 'running' : run.firstDone >= BROWSER_REQUEST_LIST.firstDone ? 'rest' : 'first')
@@ -95,8 +103,10 @@ export function rowEnded(run: ListRun, row: number, now: ListRowNow & { state: '
 /** Not sent after all, and nothing was let go for it: it waits as before, under the same name. */
 export function putBack(run: ListRun, row: number): ListRun {
   if (stateOf(run, row) !== 'sending') return run
-  const states = { ...run.states }
-  delete states[row]
+  const states: Record<number, ListRowNow> = { ...run.states }
+  // Why it was left for last stays with it.
+  if (states[row].why) states[row] = { state: 'todo', why: states[row].why }
+  else delete states[row]
   return { ...run, states }
 }
 

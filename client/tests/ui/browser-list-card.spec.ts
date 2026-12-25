@@ -6,6 +6,11 @@ import { expectNoPageErrors, openPreview } from './helpers'
 
 const q = (o: Record<string, string> = {}) => (process.env.THEME ? { ...o, theme: process.env.THEME } : o)
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { __calls: string[] }).__calls)
+/** The member looks through the table to its end. */
+const lookThrough = async (page: Page) => {
+  await page.locator('[data-list-table]').evaluate(el => { el.scrollTop = el.scrollHeight; el.scrollLeft = el.scrollWidth })
+  await expect(page.locator('[data-more-below], [data-more-right]')).toHaveCount(0)
+}
 const row = (page: Page, n: number) => page.locator(`[data-list-row="${n - 1}"]`)
 
 test('the rows unlike the others come first with why, and stay out until chosen; one press sends the rest', async ({ page }) => {
@@ -17,6 +22,7 @@ test('the rows unlike the others come first with why, and stay out until chosen;
   await expect(page.getByText('入れるのは 45 件')).toBeVisible()
   await page.locator('[data-odd-row="16"]').getByRole('button', { name: 'この行も入れる' }).click()
   await expect(row(page, 17)).toContainText('入れます')
+  await lookThrough(page)
   await page.getByRole('button', { name: '46件を登録する' }).click()
   await expect.poll(() => calls(page)).toEqual(['press {"cells":{},"go":{"16":true}}'])
   expectNoPageErrors(state)
@@ -47,6 +53,7 @@ test('a value is put right in the table itself: the row and the total follow, an
 test('a first row whose result only the member could say is named before the press, with nothing more to press', async ({ page }) => {
   await openPreview(page, 'browser-list-card', q({ seen: '1' }))
   await expect(page.locator('[data-seen-by-you]')).toContainText('1行目　あおば製作所は、結果が画面から分からず、あなたがサイトで見て')
+  await lookThrough(page)
   await page.getByRole('button', { name: '45件を登録する' }).click()
   await expect.poll(async () => (await calls(page)).length).toBe(1)
   await openPreview(page, 'browser-list-card', q())
@@ -59,6 +66,30 @@ test('a table that goes on below its box fades there, until its end is seen', as
   await row(page, 50).scrollIntoViewIfNeeded()
   await page.locator('[data-list-table]').evaluate(el => { el.scrollTop = el.scrollHeight })
   await expect(page.locator('[data-more-below]')).toHaveCount(0)
+})
+
+test('nothing goes before the table was seen to its last row and column: the press brings the next part', async ({ page }) => {
+  await page.setViewportSize({ width: 430, height: 900 })
+  await openPreview(page, 'browser-list-card', q())
+  const press = page.getByRole('button', { name: '45件を登録する' })
+  await expect(page.locator('[data-more-right]')).toBeVisible()
+  await press.scrollIntoViewIfNeeded()
+  await expect(press).not.toHaveAttribute('aria-disabled', 'true')
+  await press.click()
+  await expect(page.getByText('まだ送っていません。表の続きを出しました')).toBeVisible()
+  const at = () => page.locator('[data-list-table]').evaluate(el => [el.scrollTop > 0, el.scrollLeft > 0])
+  expect(await at()).toEqual([true, false])
+  // The last row seen, the last column not.
+  await page.locator('[data-list-table]').evaluate(el => { el.scrollTop = el.scrollHeight })
+  await expect(page.locator('[data-more-below]')).toHaveCount(0)
+  await press.scrollIntoViewIfNeeded()
+  await expect(press).not.toHaveAttribute('aria-disabled', 'true')
+  await press.click()
+  await expect.poll(at).toEqual([true, true])
+  expect(await calls(page)).toEqual([])
+  await lookThrough(page)
+  await press.click()
+  await expect.poll(async () => (await calls(page)).length).toBe(1)
 })
 
 test('another subject goes through the same card', async ({ page }) => {
@@ -80,7 +111,7 @@ test('a row nobody can say about: which, how far, and two answers; its row is in
 
 test('finished: what is not in is listed with why, put right in the table, and asked for again', async ({ page }) => {
   await openPreview(page, 'browser-list-card', q({ at: 'finished' }))
-  await expect(page.getByText('50 行のうち 46 件が入りました')).toBeVisible()
+  await expect(page.getByText('50 行のうち 45 件が入りました・1 件は送りました（入ったかは未確認）')).toBeVisible()
   await expect(page.getByText('入っていない行が 4 件あります')).toBeVisible()
   await expect(page.getByRole('listitem').filter({ hasText: '同じ名前の取引先があります' })).toContainText('13行目')
   await expect(row(page, 13).getByRole('button', { name: '13行目の会社名を直す' })).toBeAttached()
@@ -97,10 +128,12 @@ test('a first row: what goes where, which column it came from, and its own press
   await expect(first.getByRole('row').filter({ hasText: 'status' })).toContainText('（表にない値）')
   await expect(page.getByText('「メモ」の列は、サイトに入れません')).toBeVisible()
   await expect(page.locator('[data-respelled]')).toHaveText('年間見込み（1,200 → 1200）を、サイトの書き方にそろえました。値は同じです。')
+  await expect(page.locator('[data-list-file]')).toHaveText('元の表：取引先/一覧.csv（AI がこの相談で作りました）')
   await page.getByRole('button', { name: 'この1件を入れる' }).click()
   await expect(page.locator('[data-beside]')).toHaveText('どの行にも、次も入ります：status「open」・title（「会社名」と同じ値）')
   await expect(page.getByRole('button', { name: '45件を入れる' })).toBeVisible()
   await page.locator('[data-odd-row="16"]').getByRole('button', { name: 'この行も入れる' }).click()
+  await lookThrough(page)
   // The press counts only once its button was in sight.
   await page.getByRole('button', { name: '46件を入れる' }).scrollIntoViewIfNeeded()
   await page.getByRole('button', { name: '46件を入れる' }).click()
