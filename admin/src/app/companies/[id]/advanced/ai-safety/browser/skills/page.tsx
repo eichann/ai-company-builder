@@ -6,6 +6,7 @@ import { SealCheck, ShieldSlash } from '@phosphor-icons/react'
 
 import { AdvancedCrumb } from '@/components/advanced/crumb'
 import { SkillRequests } from '@/components/browser-skills/skill-requests'
+import { SendMarks } from '@/components/browser-skills/send-marks'
 import { SkillSteps } from '@/components/browser-skills/skill-steps'
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { EmptyState, ErrorState, ListSkeleton, PageHeader } from '@/components/app/states'
@@ -132,6 +133,7 @@ export default function BrowserSkillsPage() {
                         )}
                         <DeclarationReads neverRead={s.neverRead} afterRead={s.afterRead} accountMarker={s.accountMarker} />
                         {s.status !== 'invalid' && <SkillSteps companyId={companyId} skill={s.path} version={`${s.files}:${s.status}:${s.approval?.approvedAt ?? ''}:${s.approval?.mode ?? ''}`} />}
+                        {s.status === 'pre_approved' && <SendMarks companyId={companyId} skill={s} onChanged={list.reload} />}
                         {s.approval && (
                           <p className="text-small text-muted-foreground">
                             {`${howWords(s.approval.how)}：${s.approval.approvedByName ?? '（いまはメンバーでない人）'}・${formatDateTime(s.approval.approvedAt)}`}

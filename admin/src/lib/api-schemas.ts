@@ -409,7 +409,7 @@ export const browserSkillSchema = topLevel<BrowserSkillView>({
   name: str, path: str, department: nullableStr, declarationHash: str, files: str,
   status: z.enum(['waiting', 'approved', 'pre_approved', 'text_changed', 'revoked', 'invalid']),
   problem: nullableStr, domain: nullableStr, writes: list, neverRead: list, afterRead: list, accountMarker: nullableStr,
-  approval: z.nullable(obj),
+  approval: z.nullable(obj), sends: z.optional(list),
 })
 /** GET /browser-skill-approvals?steps=: a Skill's steps now, who changed them when, and the steps its approval saw. */
 export const browserSkillStepsSchema = topLevel<BrowserSkillStepsView>({

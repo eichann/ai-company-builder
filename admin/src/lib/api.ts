@@ -1035,7 +1035,8 @@ export const browserRecordingsApi = {
     getData(`/api/companies/${enc(companyId)}/browser-recordings/${enc(recordingId)}`, browserRecordingDeletedSchema, { method: 'DELETE' }),
 }
 
-export type { BrowserSkillApprovalMode, BrowserSkillStatus, BrowserSkillStepsView, BrowserSkillView, BrowserSkillsView } from '../../../shared/types/browser-skills'
+import type { BrowserSkillMarkBody } from '../../../shared/types/browser-skills'
+export type { BrowserSkillApprovalMode, BrowserSkillMarkBody, BrowserSkillStatus, BrowserSkillStepsView, BrowserSkillView, BrowserSkillsView } from '../../../shared/types/browser-skills'
 
 /**
  * 「Skill の承認」: the company's and departments' Skills with a browser declaration; approve exactly the version seen, or
@@ -1047,6 +1048,9 @@ export const browserSkillsApi = {
     getData(`/api/companies/${enc(companyId)}/browser-skill-approvals`, browserSkillSchema, { method: 'POST', body }),
   revoke: (companyId: string, skill: string) =>
     getData(`/api/companies/${enc(companyId)}/browser-skill-approvals/revoke`, browserSkillRevokedSchema, { method: 'POST', body: { skill } }),
+  /** 「表で見て、まとめて押してよい」 for one write a person sends; `undoWords` null takes it off. */
+  mark: (companyId: string, body: BrowserSkillMarkBody) =>
+    getData(`/api/companies/${enc(companyId)}/browser-skill-approvals/marks`, browserSkillSchema, { method: 'POST', body: { ...body } }),
   /** Its steps now, who changed them when, and the steps its approval saw. */
   steps: (companyId: string, skill: string) =>
     getData(`/api/companies/${enc(companyId)}/browser-skill-approvals?steps=${encodeURIComponent(skill)}`, browserSkillStepsSchema),

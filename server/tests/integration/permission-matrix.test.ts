@@ -994,6 +994,7 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/browser-skill-approvals', w => ({ path: `${C(w)}/browser-skill-approvals` }), [200, 200, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/browser-skill-approvals', w => ({ path: `${C(w)}/browser-skill-approvals`, body: { x: 1 } }), [400, 400, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/browser-skill-approvals/revoke', w => ({ path: `${C(w)}/browser-skill-approvals/revoke`, body: { x: 1 } }), [400, 400, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/browser-skill-approvals/marks', w => ({ path: `${C(w)}/browser-skill-approvals/marks`, body: { x: 1 } }), [400, 400, 403, 403, 404, 401]),
   // The operator's runs (agent-browser.md "The operator's window tools"): any member starts, continues and finishes their own
   // (a bad body → 400; no such run → 404) and lists them (owners / admins everyone's).
   // 任せた催促: a member's own alone, whatever their role.

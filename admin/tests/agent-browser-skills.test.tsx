@@ -213,4 +213,25 @@ describe('会社で使えるようにしてほしい手順', () => {
     expect(within(li).getByText(/まだ会社のブラウザ操作の一覧にありません/)).toBeInTheDocument()
     expect(within(li).getByRole('button', { name: '会社で使えるようにする' })).toBeDisabled()
   })
+
+  it('「まとめて押せるようにする」: only a pre-approved Skill\'s sends, only with where a wrong one is taken back; one press takes it off', async () => {
+    const send = { write: 2, line: '/api/loans に送る：1回まで', mark: null }
+    const user = userEvent.setup()
+    const calls = stubApi(ownerCapabilities, {
+      [`GET ${base}/browser-skill-approvals`]: { body: ok({ items: [{ ...waiting, sends: [send] }, { ...approved, sends: [send, { ...send, write: 3, line: '/api/returns に送る：1回まで', mark: { undoWords: '返却の一覧の［取り下げる］', byName: '山田 花子', at: '2026-11-25T01:00:00.000Z' } }] }] }) },
+      [`POST ${base}/browser-skill-approvals/marks`]: { body: ok(approved) },
+    })
+    renderInCompany(<BrowserSkillsPage />)
+    const r = await row('order-close')
+    expect((await row('order-copy')).querySelector('[data-send-marks]')).toBeNull()
+    await user.click(within(r).getByRole('button', { name: 'まとめて押せるようにする' }))
+    const go = within(r).getByRole('button', { name: 'まとめて押せるようにする' })
+    expect(go).toBeDisabled()
+    await user.type(within(r).getByLabelText('間違えて送った時に、取り消す所'), '申請の一覧')
+    await user.click(go)
+    const marks = () => calls.filter((c) => c.url.endsWith('/marks')).map((c) => c.body)
+    await waitFor(() => expect(marks()).toEqual([{ skill: '.claude/skills/order-close', declarationHash: HASH, write: 2, undoWords: '申請の一覧' }]))
+    await user.click(within(await row('order-close')).getByRole('button', { name: '1件ずつに戻す' }))
+    await waitFor(() => expect(marks()[1]).toEqual({ skill: '.claude/skills/order-close', declarationHash: HASH, write: 3, undoWords: null }))
+  })
 })
