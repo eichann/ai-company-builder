@@ -206,6 +206,8 @@ test('the record says whose turn it is, when the next goes and what went; ［催
   await expect(panel).toContainText('2次承認・森下さん・野々村さんの承認を待っています')
   await expect(panel).toContainText('次の催促は 12/18（金）10:00〜12:00、そのとき番の人へ')
   await expect(panel).toContainText('柏木さんから連絡が来たので、その後の催促は送りません。')
+  // One that did not go is said before anything is opened.
+  await expect(panel.getByRole('note')).toContainText('送っていません（PC で様子を確かめられなかったため）')
   await expect(panel.getByRole('button', { name: '催促を止める' })).toBeVisible()
   await panel.getByText('承認する順・送った分・これからの文を見る').click()
   await expect(panel).toContainText('最後に確かめたのは 12/17（木）14:05')

@@ -13,11 +13,13 @@ export function ReminderPanel({ reminder, ports }: { reminder: ReminderOnRecord;
   const { busy, failure, press } = useReminderCall()
   const { ended, again, steps, turn, letters } = reminder
   const past = reminder.rounds.filter(r => r.over || r.sends.length > 0)
+  // One that did not go, or nobody knows of, is not left for the member to open.
+  const missed = past.filter(r => r.sends.length === 0 || r.sends.some(s => s.state === 'unknown' || s.state === 'not_sent'))
   const coming = reminder.rounds.filter(r => !r.over && r.sends.length === 0)
   const title = ended ? W.endedTitle : turn ? W.turn(turn, steps) : W.turnUnseen
   return (
     <InfoCard label={W.heading} data={{ 'data-reminder': ended ? 'ended' : 'on' }} state={ended ? 'plain' : 'awaiting'} title={title} where={W.heading}
-      line={ended ?? (coming[0] ? W.next(coming[0], steps) : W.noNext)} alerts={reminder.notes}
+      line={ended ?? (coming[0] ? W.next(coming[0], steps) : W.noNext)} alerts={[...reminder.notes, ...missed.map(r => `${reminderTime(r)}\u3000${reminderOutcome(r)}`)]}
       others={ended ? undefined : <Button disabled={busy} onClick={() => press(() => ports.stop(reminder.id))}>{W.stop}</Button>}
       note={failure ? <span role="alert" className="text-danger-text">{failure}</span> : undefined}>
       {!ended && reminder.answered.length > 0 && <p className="mt-2 text-body text-text-muted">{W.answered(reminder.answered)}</p>}
