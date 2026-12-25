@@ -27,7 +27,7 @@ export const REFERENCE_MEANINGS = {
     ui: '画面。タブと、記録の中の欄',
     upgrade: '途中の仕事を、この版に移してよい状態',
     hands: '画面に渡す型と欄、画面から作れる記録',
-    compute: '業務の関数。決まったルールで答えを出す（画面から compute.run で呼ぶ）',
+    compute: '業務の関数。決まったルールで答えを出す（画面は compute.run で呼ぶ。AI は道具として呼ぶ。手順の AI は、その手順の computes に書いた物だけ）',
     sheets: '会社の表に写す型と欄。管理者が認めた表の ACB 専用タブに、記録の今の値を写す。kind: choice の欄は画面での言葉（option_labels の「高」など）で写るので、表の式もその言葉で書く',
     documents: '記録から作る資料（見積書など）。金額は業務の関数が計算する（画面から documents.make で作る）',
   },
@@ -67,6 +67,7 @@ export const REFERENCE_MEANINGS = {
     connector_roles: '使うつなぎ先の役目',
     actions: '自動で進む時に、AI が使える操作（<型>.<操作>）。省くと、手順の型の操作。画面（ui）のある版には、まだ書かない（今のアプリが画面を出さない）',
     creates: '自動で進む時に、AI が作ってよい型。省くと、どの型でも。画面（ui）のある版には、まだ書かない',
+    computes: 'この手順の AI が呼んでよい業務の関数（compute）の名前。書かなければ1つも呼べない。tools に records が要る',
     sends: '人がいない回に AI が準備し、人が確かめて1回押すと送るもの（送る順）。{ slot, kind: mail } か { slot, kind: operation, operation }。rests_on で前の slot が送れた時だけ（書かないと前の slot 全部を待つ。メールも、ほかの人の OK を待つ。待たないものは rests_on: []）、optional で無くてもよい',
     browser_skills: 'この手順が使うブラウザの手順（browser.yaml のある会社の Skill）の名前。start: person の手順だけ。サイトと書き込み先は Skill の browser.yaml に書く',
     runs_as: 'この手順を動かす・使う人（[{ type: role, id: 役割の名前 }] か { type: user, id: … }。役割は roles に書いたもの）。会社の管理者が選ぶ時に、その人たちが先に選ばれた形で出る（決めるのは管理者）。when の手順には書いておく',
@@ -260,7 +261,7 @@ export const VIA_MEANINGS: Record<ActionVia, string> = {
 /** A step's tools: what the step's AI really gets for each name (compared with the app in tests/reference.test.ts). */
 export const STEP_TOOL_MEANINGS: Record<string, { means: string; tools: readonly string[] }> = {
   records: {
-    means: '記録を読む・作る・ファイルとつなぐ。操作は、手順の型（for の type）で who に ai があるものだけを <型>__<操作> で押せる。ほかの型の操作は、自動で進む時だけ actions に書いた物を押せる。業務の関数は呼べない',
+    means: '記録を読む・作る・ファイルとつなぐ。操作は、手順の型（for の type）で who に ai があるものだけを <型>__<操作> で押せる。ほかの型の操作は、自動で進む時だけ actions に書いた物を押せる。業務の関数は、手順の computes に書いた物だけを <プラグインの id>__calc-<関数> で呼べる',
     tools: ['records_get', 'records_query', 'records_history', 'records_types', 'records_create', 'records_link_file', 'records_unlink_file', 'decisions_record'],
   },
   plugin_operations: { means: 'plugin.yaml の operations を <プラグインの id>__<操作> で頼む。承認が要る物はお願いまで', tools: [] },

@@ -16,13 +16,15 @@
  * - AI に完了を頼めるようにする (`aiCompletes`, owner decision 2026-11-26): the member's own AI may
  *   complete their やること and end their 返事のお願い when they ask for it in a conversation
  *   (records.md "The AI at the member's request"). **The member's alone**: no company or admin
- *   setting reaches it (`MEMBER_ONLY_POLICY`), and each member starts off.
+ *   setting reaches it (`MEMBER_ONLY_POLICIES`), and each member starts **on** (owner decision 2026-12-25: every operation
+ *   can be asked of the AI; it was off until then). Who turned it off stays off. It opens only what the member asks
+ *   for in their own turn; the record engine's other checks (`act.ts`, `undo.ts`) do not read this default.
  * - 気づき (`insights`, orchestrator design 2026-11-28 §3-1, stage 0 PR 0-2): the watch shows the
  *   member what is stopped among the records they read (`GET /me/insights`). The member's alone too
- *   (`MEMBER_ONLY_POLICY`): stages 0–1 start off for everyone (design D7: stage 2 decides whether it
+ *   (`MEMBER_ONLY_POLICIES`): stages 0–1 start off for everyone (design D7: stage 2 decides whether it
  *   starts on).
  *
- * The company decides, per switch (but `aiCompletes`), whether members may use it (`allowed`) and
+ * The company decides, per switch (but `aiCompletes` and `insights`), whether members may use it (`allowed`) and
  * what a member who never chose starts with (`memberDefault`); each member
  * turns their own on or off. A switch the company does not allow is off for
  * everyone and cannot be turned on (turning it off is always possible).
@@ -50,28 +52,43 @@ export type WorkSwitchPolicies = Record<WorkSwitch, WorkSwitchPolicy>
  * AI が自動で進める is allowed and each member starts on.
  */
 /**
- * A switch that is the member's alone (`aiCompletes`, `insights`): always allowed, off until the member turns it
- * on. Not in the task settings, so nothing a company or an admin saves changes it.
+ * A switch that is the member's alone (`aiCompletes`, `insights`): always allowed. Not in the task settings, so
+ * nothing a company or an admin saves changes it. This one starts off; `aiCompletes` starts on.
  */
 export const MEMBER_ONLY_POLICY: WorkSwitchPolicy = Object.freeze({ allowed: true, memberDefault: false })
+
+/** Every member-only switch with where it starts: the one place, for every company's settings. */
+export const MEMBER_ONLY_POLICIES = Object.freeze({
+  aiCompletes: Object.freeze({ allowed: true, memberDefault: true }) as WorkSwitchPolicy,
+  insights: MEMBER_ONLY_POLICY,
+})
 
 export const DEFAULT_WORK_SWITCH_POLICIES: WorkSwitchPolicies = Object.freeze({
   readIncoming: Object.freeze({ allowed: true, memberDefault: false }),
   autoRun: Object.freeze({ allowed: true, memberDefault: true }),
-  aiCompletes: MEMBER_ONLY_POLICY,
-  insights: MEMBER_ONLY_POLICY,
+  ...MEMBER_ONLY_POLICIES,
 }) as WorkSwitchPolicies
 
 /** What a member chose; a switch left out was never chosen (the company's 初めの値 applies). */
 export type WorkSwitchChoices = Partial<Record<WorkSwitch, boolean>>
 
-/** A stored choice document → the known switches with a boolean only (anything else is "never chose"). */
+/**
+ * What a stored choice that cannot be read counts as, where "never chose" would turn on what the member may have
+ * turned off: their AI's completing stays off. Every other switch keeps "never chose".
+ */
+const UNREADABLE_CHOICE: WorkSwitchChoices = Object.freeze({ aiCompletes: false })
+
+/**
+ * A stored choice document → the known switches with a boolean only (anything else is "never chose", but
+ * `UNREADABLE_CHOICE`). For a member with a stored row only: no row is "never chose" for every switch.
+ */
 export function parseWorkSwitchChoices(raw: unknown): WorkSwitchChoices {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...UNREADABLE_CHOICE }
   const out: WorkSwitchChoices = {}
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
   for (const s of WORK_SWITCHES) {
     const v = (raw as Record<string, unknown>)[s]
     if (typeof v === 'boolean') out[s] = v
+    else if (v !== undefined && UNREADABLE_CHOICE[s] !== undefined) out[s] = UNREADABLE_CHOICE[s]
   }
   return out
 }

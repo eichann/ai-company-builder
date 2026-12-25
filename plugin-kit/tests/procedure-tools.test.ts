@@ -88,7 +88,7 @@ const warned = (more: Make) => {
 
 test('手順書に、その手順の AI が持たない物を書くと断る（どの行かも言う）', () => {
   const wrong: Record<string, RegExp> = {
-    '読む\n`amount_check` で計算する': /^error steps\/draft-order\.md:2 業務の関数「amount_check」/,
+    '読む\n`amount_check` で計算する': /^error steps\/draft-order\.md:2 手順「注文の文を書く」の AI は業務の関数「amount_check」を呼べません/,
     '`records.act` を呼ぶ': /画面の操作/,
     '`mail_draft_create` で下書きする': /outbound_draft/,
     '`mcp__acb_records__records_undo` で戻す': /「records_undo」を持っていません/,
@@ -103,6 +103,15 @@ test('手順書に、その手順の AI が持たない物を書くと断る（�
     assert.equal(got.length, 1, `${text}: ${got.join(' / ')}`)
     assert.match(got[0], says)
   }
+})
+
+test('手順の computes に書いた業務の関数は、手順書に書ける（関数の名前でも、道具の名前でも）', () => {
+  const says = ', computes: [amount_check]'
+  const named = '`amount_check` か `sample-buying__calc-amount_check(yen)` を呼び、答えのとおりに書く'
+  for (const start of ['ai_turn', 'person']) assert.deepEqual(refused(named, { says, start }), [], start)
+  // Not named by the step, a person's or not: neither name; a function the plugin has not: said so.
+  for (const start of ['ai_turn', 'person']) assert.equal(refused(named, { start }).length, 2, start)
+  assert.match(refused('`sample-buying__calc-gone`', { says })[0], /業務の関数「gone」は plugin\.yaml の compute にありません/)
 })
 
 test('手順の道具・欄の名前・ふつうの文・文例の中の言葉は断らない', () => {

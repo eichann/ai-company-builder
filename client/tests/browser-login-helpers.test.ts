@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import type { BrowserSiteSetting } from '../../shared/core/browser-operation'
 import type { BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
 import {
-  browserProxyScript, decideWindowRequest, foreignFrameCount, frameSeenByPageGate, proxyHelperHosts, windowNavigationAllowed,
+  browserProxyScript, decideWindowRequest, foreignFrameCount, frameSeenByPageGate, proxyHelperHosts, proxyLetsSockets, windowNavigationAllowed,
   type BrowserWindowMode, type BrowserWindowState,
 } from '../shared/browser-operation'
 import { browserLoginHelpers, createBrowserConnectors } from '../shared/browser-checkers'
@@ -145,7 +145,7 @@ test('a helper\'s host the admin also lists as an asset host: the helper rule de
   assert.equal(windowNavigationAllowed(ai, 'https://captcha.example.com/recaptcha/api2/anchor?k=1', false), false)
   assert.equal(windowNavigationAllowed(human, 'https://parts.example.com/recaptcha/x', false), false)
   for (const mode of ['human', 'ai'] as const) {
-    const find = new Function(`${browserProxyScript(overlap, 4321, proxyHelperHosts(state(mode)))}; return FindProxyForURL`)() as (url: string, host: string) => string
+    const find = new Function(`${browserProxyScript(overlap, 4321, proxyHelperHosts(state(mode)), mode === 'human')}; return FindProxyForURL`)() as (url: string, host: string) => string
     assert.equal(find('https://captcha.example.com/', 'captcha.example.com'), 'DIRECT', mode)
   }
 })
@@ -165,7 +165,7 @@ test('a frame may navigate to a helper only in human mode, only a subframe, only
 })
 
 test('the proxy sends the helpers DIRECT in human mode only; in ai mode they go to the refusing proxy like any other host', () => {
-  const find = (mode: BrowserWindowMode) => new Function(`${browserProxyScript(site, 4321, proxyHelperHosts(state(mode)))}; return FindProxyForURL`)() as (url: string, host: string) => string
+  const find = (mode: BrowserWindowMode) => new Function(`${browserProxyScript(site, 4321, proxyHelperHosts(state(mode)), mode === 'human')}; return FindProxyForURL`)() as (url: string, host: string) => string
   assert.equal(find('human')('https://captcha.example.com/', 'captcha.example.com'), 'DIRECT')
   assert.equal(find('human')('https://parts.example.com/', 'parts.example.com'), 'DIRECT')
   assert.equal(find('ai')('https://captcha.example.com/', 'captcha.example.com'), 'PROXY 127.0.0.1:4321')
@@ -237,9 +237,14 @@ test('helpers come only from a declaration this build carries and the approved l
   assert.deepEqual(approvedBundledDeclarations(approvedFile, carriedFile, [changed]), [])
 })
 
-test('a window that lets out only requests refuses a connection kept open, to the site itself too; an ordinary one does not', () => {
-  const find = (sockets?: boolean) => new Function(`${browserProxyScript(site, 4321, [], sockets)}; return FindProxyForURL`)() as (url: string, host: string) => string
+test('a window that lets out only requests refuses a new WebSocket, to the site itself too; an ordinary one does not', () => {
+  const find = (sockets: boolean) => new Function(`${browserProxyScript(site, 4321, [], sockets)}; return FindProxyForURL`)() as (url: string, host: string) => string
   for (const scheme of ['ws', 'wss', 'WSS']) assert.equal(find(false)(`${scheme}://${site.host}/`, site.host), 'PROXY 127.0.0.1:4321')
   assert.equal(find(false)(`https://${site.host}/`, site.host), 'DIRECT')
-  assert.equal(find()(`wss://${site.host}/`, site.host), 'DIRECT')
+  assert.equal(find(true)(`wss://${site.host}/`, site.host), 'DIRECT')
+})
+
+test('a new WebSocket: only while the person has an ordinary window', () => {
+  const lets = (mode: BrowserWindowMode, sockets: boolean) => proxyLetsSockets({ mode, sockets })
+  assert.deepEqual([lets('human', true), lets('ai', true), lets('human', false), lets('ai', false)], [true, false, false, false])
 })

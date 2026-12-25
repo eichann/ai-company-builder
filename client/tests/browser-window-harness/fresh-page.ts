@@ -60,6 +60,11 @@ window.save = name => fetch('/save', { method: 'POST', headers: { 'content-type'
 window.later = (name, ms) => setTimeout(() => save(name), ms)
 window.untilSaved = async name => { while ((await save(name)) !== 201) await new Promise(r => setTimeout(r, 600)) }
 window.form = (name, to) => { const f = document.createElement('form'); f.method = 'POST'; f.action = to; const i = document.createElement('input'); i.name = 'name'; i.value = name; f.append(i); document.body.append(f); f.submit() }
+// A connection kept open, from the page or a background program of it: it says the name on it, and tells the page when refused.
+window.refused = []
+window.pageSocket = name => { const w = new WebSocket('wss://op.test/s'); w.onopen = () => w.send(name); w.onerror = () => refused.push(name) }
+window.sharedSocket = name => { const s = new SharedWorker('/p/shared.js'); s.port.onmessage = e => refused.push(e.data); s.port.postMessage(name) }
+window.serviceSocket = async name => { navigator.serviceWorker.onmessage = e => refused.push(e.data); if (!await navigator.serviceWorker.register('/w/worker.js').then(() => true, () => false)) { refused.push(name + ', not started'); return } (await navigator.serviceWorker.ready).active.postMessage({ socket: name }) }
 window.emptyLink = () => { const a = document.createElement('a'); a.href = '#'; document.body.append(a); a.click() }
 </script>`
 /** A page of the site's with a service worker (under /w/) that answers for its pages, and what the site keeps in the browser. */
@@ -79,7 +84,9 @@ const WORKER = `
 self.oninstall = () => self.skipWaiting()
 self.onactivate = e => e.waitUntil(clients.claim())
 self.onfetch = e => e.respondWith(fetch(e.request))
-self.onmessage = e => e.waitUntil(new Promise(r => setTimeout(r, e.data.ms)).then(() => fetch('/save', { method: 'POST', body: JSON.stringify({ name: e.data.name }) })).catch(() => {}))`
+self.onmessage = e => e.data.socket ? e.waitUntil(new Promise(r => { const w = new WebSocket('wss://op.test/s'); w.onopen = () => { w.send(e.data.socket); r() }; w.onerror = () => { e.source.postMessage(e.data.socket); r() } })) : e.waitUntil(new Promise(r => setTimeout(r, e.data.ms)).then(() => fetch('/save', { method: 'POST', body: JSON.stringify({ name: e.data.name }) })).catch(() => {}))`
+
+const SHARED = `onconnect = c => { const p = c.ports[0]; p.onmessage = e => { const w = new WebSocket('wss://op.test/s'); w.onopen = () => w.send(e.data); w.onerror = () => p.postMessage(e.data) } }`
 
 function startSite() {
   const server = https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')) }, (req, res) => {
@@ -93,6 +100,7 @@ function startSite() {
         hits.push({ name, by: req.headers['sec-fetch-mode'] === 'no-cors' ? 'copy' : 'page' })
         if (req.url === '/save') { res.writeHead(201, { 'content-type': 'application/json' }); res.end('{}'); return }
       } else {
+        if (req.url === '/p/shared.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(SHARED); return }
         if (req.url === '/w/worker.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(WORKER); return }
         pages.push({ path: String(req.url), loggedIn: String(req.headers.cookie).includes('login=yes') })
         if (req.url === '/never') return
@@ -354,6 +362,27 @@ async function notOffered() {
   return { person, ai, again }
 }
 
+/** A connection kept open, from the page and from its background programs: the person's, the AI's (the site's setting read again meanwhile), the person's again. */
+async function sockets() {
+  const o = await open('/w/a')
+  const made = async (who: string) => {
+    const from = o.got().length
+    for (const kind of ['page', 'shared', 'service']) await Promise.race([o.js(`${kind}Socket('${o.id}-${who} ${kind}')`), wait(5000)])
+    await wait(3000)
+    return { open: o.got().slice(from).sort(), refused: (await o.js('refused.splice(0)') as string[]).map(n => n.slice(o.id.length + 1)).sort() }
+  }
+  const person = await made('person')
+  const entered = await o.win.browse.enter(() => false)
+  const ai = await made('ai')
+  o.win.updateSite({ ...site, assetHosts: ['parts.test'] })
+  await wait(500)
+  const changed = await made('changed')
+  await o.win.browse.leave()
+  const again = await made('again')
+  o.win.close()
+  return { person, entered, ai, changed, again }
+}
+
 app.on('window-all-closed', () => {})
 app.whenReady().then(async () => {
   startSite()
@@ -378,6 +407,7 @@ app.whenReady().then(async () => {
     withWorker: async () => [await withWorker('/w/a'), await withWorker('/w/a#sec')],
     notOffered,
     pageBoxes,
+    sockets,
   }
   const notOpened = {
     openedAtSecondTry: async () => ({ enter: await notOpening('enter', { refused: 1 }), leave: await notOpening('leave', { refused: 1 }) }),
