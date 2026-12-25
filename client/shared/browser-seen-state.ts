@@ -46,24 +46,24 @@ export const seenItem = (field: Pick<FieldDef, 'label'>, seen: Declared): Extrac
   ({ label: `${field.label}（見出し「${seen.stateHeading.join('」「')}」の値。途中の1人・1段の状態は答えにしない）`, kind: 'choice', choices: choicesOf(seen) })
 
 /** Without the marks of a link and the letters nobody sees (R-1042, a zero-width space, 7 is R-10427). */
-const bare = (s: string) => s.replace(/[‹›]|\p{Cf}/gu, '').trim()
+export const bare = (s: string) => s.replace(/[‹›]|\p{Cf}/gu, '').trim()
 const unlinked = (s: string) => s.replace(/‹[^›]*›/g, ' ')
 /** Right beside a number these make it a part of a longer one: R-10421, XR-1042, R-1042/2, R-1042.1. */
 const LONGER_BEFORE = /(?:[\p{N}\p{M}\p{Script=Latin}_-]|[\p{N}\p{Script=Latin}][/.])$/u
 const LONGER_AFTER = /^(?:[\p{N}\p{M}\p{Script=Latin}_-]|\/[\p{N}\p{Script=Latin}]|\.\p{N})/u
 const alone = (l: string, from: number, to: number) => !LONGER_BEFORE.test(l.slice(Math.max(0, from - 2), from)) && !LONGER_AFTER.test(l.slice(to, to + 2))
 /** Whether the number is on the line as itself. */
-const names = (line: string, key: string) => { const l = bare(line); return spansOf(l, key).some(s => alone(l, s.from, s.to)) }
+export const names = (line: string, key: string) => { const l = bare(line); return spansOf(l, key).some(s => alone(l, s.from, s.to)) }
 
 /** Every number on `text` written the way `key` is (R-1050 beside R-1042); one of digits alone also needs as many of them. */
-function likeKey(text: string, key: string): string[] {
+export function likeKey(text: string, key: string): string[] {
   const letters = /\p{L}/u.test(key)
   const form = key.replace(/\d+|[A-Za-z]+|[^\dA-Za-z]/g, r => (/\d/.test(r) ? (letters ? String.raw`\d+` : String.raw`\d{${r.length}}`) : /[A-Za-z]/.test(r) ? `[A-Za-z]{${r.length}}` : `\\u{${r.codePointAt(0)!.toString(16)}}`))
   const l = bare(text)
   return [...l.matchAll(new RegExp(form, 'gu'))].filter(m => alone(l, m.index, m.index + m[0].length)).map(m => m[0])
 }
 
-const cellsOf = (line: PointLine) => line.cells ?? line.text.split(CELLS)
+export const cellsOf = (line: PointLine) => line.cells ?? line.text.split(CELLS)
 
 /** A heading and its value within one text (状態: 承認済み), or null. */
 function inText(text: string): [heading: string, value: string] | null {
@@ -80,7 +80,7 @@ interface Pair { heading: string; value: string; inText: boolean }
  * come out even: something stands there that is neither, and may take back what is beside it (承認済み | 取り消し). A link, a
  * date and the thing's number in a heading's place are passed over; an empty value is kept as one.
  */
-function pairsOf(line: PointLine, key: string): Pair[] | null {
+export function pairsOf(line: PointLine, key: string): Pair[] | null {
   const cells = cellsOf(line)
   const pairs: Pair[] = []
   for (let i = 0; i < cells.length; i++) {
@@ -92,6 +92,18 @@ function pairsOf(line: PointLine, key: string): Pair[] | null {
     else return null
   }
   return pairs
+}
+
+/**
+ * How the thing's own page is made around its state: the headings of the table it stands in, down to the state's row (two
+ * forms of one site differ there). Not the rows after it: one is often added when the state changes (承認日), and the same form would look new.
+ */
+function layoutOf(page: PointPage, line: PointLine, k: string): string[] {
+  if (!line.cells) return ['text']
+  const at = page.lines.indexOf(line)
+  let top = at
+  while (top > 0 && page.lines[top - 1].cells) top--
+  return ['table', ...page.lines.slice(top, at + 1).flatMap(l => (pairsOf(l, k) ?? []).map(p => p.heading))]
 }
 
 /** What the page says of the thing numbered `key`, where the AI's `answer` (the point prompt's form) points; null when the answer is not in its form at all. */
@@ -170,7 +182,7 @@ export function readSeen(answer: string, seen: Declared, page: PointPage, key: s
   const rows = [...under].filter(([l, heads]) => [...under.values()].filter(h => h === heads).length === 1 && !likeKey(l.text, k).some(n => n !== k))
   const only = rows.flatMap(([l, heads]) => l.cells!.filter((_, i) => isState(heads[i])).map(choice))
   const seenAt = answered([...states.map(s => s.value), ...texts], {
-    where: 'page', headings: { state: together(states.map(s => s.heading))!, number: together(numbered) }, layout: [at.line.cells ? 'table' : 'text'],
+    where: 'page', headings: { state: together(states.map(s => s.heading))!, number: together(numbered) }, layout: layoutOf(page, at.line, k),
   })
   return seenAt.kind === 'seen' && [...beside, ...only].some(v => v !== seenAt.value) ? unsure('several') : seenAt
 }

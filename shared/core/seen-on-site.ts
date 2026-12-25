@@ -16,7 +16,15 @@
  *     words: { waiting: [承認待ち, 審査中], approved: [承認済み] }  # as the site writes each choice
  *     state_heading: [状態]     # what the site writes beside (or over the column of) the thing's own state
  *     key_heading: [申請番号]    # the same for its number; may be left out
+ *     means: { waiting: waiting, approved: done }  # who is reminded, and when it is over; may be left out
+ *     turn:                    # whose turn it is while it waits; may be left out
+ *       who: [承認者]
+ *       step: [段階]
+ *       steps: { state: [状態], words: { waiting: [承認待ち], done: [承認済み], later: [未着手] } }
  * ```
+ *
+ * `means` says what a choice is to somebody waiting for it: one without a meaning tells them nothing (never 「まだ待っている」).
+ * `turn: { only_one: true }` is for a thing one person settles, never handed on: nobody's name is read then.
  *
  * An AI points at the place on the page; the app reads it from its own copy: only what stands under one of the state's
  * headings, compared with these words. What matches none is not recorded, never guessed. The headings are required because
@@ -25,6 +33,9 @@
  *
  * Seeing is not acting: the action changes no state, tells nobody and asks nobody, so looking again does nothing twice.
  * What follows from a state is another action, under its own `who`.
+ *
+ * What stands there is always what was seen of the number and the page the record has now: either one changed, or a look
+ * taken back, and it is not known any more (`seenOfAnother`, `seenByAction`: the engine empties it in the same entry).
  *
  * No site word and no business word. Pure.
  */
@@ -42,16 +53,76 @@ export interface SeenOnSite {
   stateHeading: string[]
   /** The headings of its number; without them a page that shows another number like it gives nothing. */
   keyHeading?: string[]
+  /** Option → what it is to somebody waiting; one left out means nothing certain. */
+  means?: Record<string, SeenMeaning>
+  /** Whose turn it is while it waits: read by these headings and words, or not at all where one person settles it. */
+  turn?: { onlyOne: true } | SeenTurn
+}
+
+export const SEEN_MEANINGS = ['waiting', 'done', 'cannot_go_on'] as const
+/** It still waits for somebody; it came to its end; it will not come to it as it is (sent back, withdrawn). */
+export type SeenMeaning = typeof SEEN_MEANINGS[number]
+export const SEEN_STEP_SAYS = ['waiting', 'done', 'later', 'skipped', 'returned'] as const
+/** Read by client/shared/browser-seen-turn.ts, which says what each part does. */
+export interface SeenTurn {
+  who: string[]
+  step?: string[]
+  none?: string[]
+  /** Headings that may stand right after the people or the table: anything else there may be more of them. */
+  after?: string[]
+  steps?: {
+    state: string[]
+    words: Partial<Record<typeof SEEN_STEP_SAYS[number], string[]>> & Record<'waiting' | 'done', string[]>
+    together?: 'all' | 'any'
+    /** Which end is the first step; not said: `down`. */
+    order?: 'down' | 'up'
+    /** Steps to come say that they wait, too. */
+    allWait?: true
+  }
 }
 
 export const SEEN_ON_SITE_LIMITS = Object.freeze({ words: 10, chars: 40 })
 const L = SEEN_ON_SITE_LIMITS
 const KEYS = ['key', 'page', 'at', 'action', 'words', 'state_heading'] as const
-const ALLOWED: readonly string[] = [...KEYS, 'key_heading']
+const ALLOWED: readonly string[] = [...KEYS, 'key_heading', 'means', 'turn']
 
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 /** Two spellings a page's reader takes for one (width, spaces). */
 const same = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim()
+
+const listed = (v: YamlValue | undefined): v is string[] => Array.isArray(v) && v.length > 0 && v.length <= L.words && v.every(w => typeof w === 'string' && same(w) !== '' && w.length <= L.chars)
+const once = (words: readonly string[]) => new Set(words.map(same)).size === words.length
+const strange = (raw: Record<string, YamlValue>, allowed: readonly string[]) => Object.keys(raw).find(k => !allowed.includes(k))
+
+/** `turn` as written, or the problem with it. `headings`: the ones the state and the number already stand under. */
+function parseTurn(raw: YamlValue, headings: readonly string[]): SeenOnSite['turn'] | string {
+  const lists = `見出しと言葉は、サイトに書いてある物の一覧です（それぞれ ${L.words} 個・${L.chars} 文字まで）`
+  if (!isYamlMap(raw)) return 'は { only_one: true } か { who, step, none, steps } の形で書いてください'
+  const unknown = strange(raw, ['who', 'step', 'none', 'after', 'steps', 'only_one'])
+  if (unknown !== undefined) return `に知らない項目「${unknown}」があります（書けるのは who・step・none・after・steps・only_one）`
+  if (own(raw, 'only_one')) return Object.keys(raw).length === 1 && raw.only_one === true ? { onlyOne: true } : 'の only_one は true だけで、ほかの項目と一緒には書けません（1人だけで終わる物では、だれの番かを読みません）'
+  const { who, step, none, after, steps } = raw
+  if (!listed(who) || (step !== undefined && !listed(step)) || (none !== undefined && !listed(none)) || (after !== undefined && !listed(after))) return `の who（人の見出し）は必ず書いてください。${lists}`
+  // One heading for two things would read a name as a state, or a step as a person.
+  if (!once([...headings, ...who, ...(step ?? [])])) return 'の who・step には、state_heading・key_heading と同じ見出しも、同じ言葉の繰り返しも書けません'
+  const read: SeenTurn = { who, ...(step ? { step } : {}), ...(none ? { none } : {}), ...(after ? { after } : {}) }
+  if (steps === undefined) return read
+  if (none) return 'の none は、段の表（steps）と一緒には書けません（だれの番でもない時は、段の状態で分かります）'
+  if (!isYamlMap(steps)) return 'の steps は { state, words, together, order, all_wait } の形で書いてください'
+  const other = strange(steps, ['state', 'words', 'together', 'order', 'all_wait'])
+  if (other !== undefined) return `の steps に知らない項目「${other}」があります（書けるのは state・words・together・order・all_wait）`
+  const { state, words, together, order, all_wait: allWait } = steps
+  if (!listed(state) || !once([...who, ...(step ?? []), ...state])) return `の steps.state（段の状態の見出し）を、who・step と違う言葉で書いてください。${lists}`
+  if (!isYamlMap(words) || !SEEN_STEP_SAYS.every(k => (own(words, k) ? listed(words[k]) : k !== 'waiting' && k !== 'done')) || strange(words, SEEN_STEP_SAYS) !== undefined) {
+    return `の steps.words は「${SEEN_STEP_SAYS.join('・')}: [サイトの言葉]」の形で、waiting と done は必ず書いてください。${lists}`
+  }
+  const said = words as NonNullable<SeenTurn['steps']>['words']
+  if (!once(Object.values(said).flat())) return 'の steps.words には、同じ言葉を2度書けません'
+  if (together !== undefined && together !== 'all' && together !== 'any') return 'の steps.together は、同じ段の全員が要るなら all、だれか1人でよいなら any です'
+  if (order !== undefined && order !== 'down' && order !== 'up') return 'の steps.order は、上が1つ目の段なら down、下が1つ目なら up です'
+  if (allWait !== undefined && allWait !== true) return 'の steps.all_wait は true だけです'
+  return { ...read, steps: { state, words: said, ...(together ? { together } : {}), ...(order ? { order } : {}), ...(allWait ? { allWait } : {}) } }
+}
 
 /** `seen_on_site` as written on the choice field `name`, or undefined with its problem told; `seenOnSiteProblems` is the other half. */
 export function parseSeenOnSite(name: string, raw: YamlValue | undefined, field: Pick<FieldDef, 'kind' | 'source' | 'options'>, err: (m: string) => void): SeenOnSite | undefined {
@@ -62,9 +133,8 @@ export function parseSeenOnSite(name: string, raw: YamlValue | undefined, field:
   if (!isYamlMap(raw)) return no(`は { ${KEYS.join(', ')} } の形で書いてください`)
   const missing = KEYS.find(k => !own(raw, k))
   if (missing) return no(`の ${missing} を書いてください（${KEYS.join('・')} は全部要ります）`)
-  const unknown = Object.keys(raw).find(k => !ALLOWED.includes(k))
+  const unknown = strange(raw, ALLOWED)
   if (unknown !== undefined) return no(`に知らない項目「${unknown}」があります（書けるのは ${ALLOWED.join('・')}）`)
-  const listed = (v: YamlValue | undefined): v is string[] => Array.isArray(v) && v.length > 0 && v.length <= L.words && v.every(w => typeof w === 'string' && same(w) !== '' && w.length <= L.chars)
   const words: Record<string, string[]> = {}
   for (const [option, given] of isYamlMap(raw.words) ? Object.entries(raw.words) : []) {
     if (!listed(given) || !field.options?.includes(option)) return no(`の words は「選択肢: [サイトの言葉]」の形で、options にある値だけを書いてください（それぞれ ${L.words} 個・${L.chars} 文字まで）`)
@@ -76,9 +146,29 @@ export function parseSeenOnSite(name: string, raw: YamlValue | undefined, field:
   if (!listed(stateHeading) || (keyHeading !== undefined && !listed(keyHeading))) return no(`の state_heading（状態の見出し）と key_heading（番号の見出し）は、サイトに書いてある見出しの一覧です（それぞれ ${L.words} 個・${L.chars} 文字まで）`)
   const headings = [...stateHeading, ...(keyHeading ?? [])].map(same)
   if (new Set([...headings, ...all]).size !== headings.length + all.length) return no('の state_heading・key_heading・words には、同じ言葉を2度書けません')
+  const { means, turn } = raw
+  const meaning = (v: YamlValue) => (SEEN_MEANINGS as readonly YamlValue[]).includes(v)
+  if (means !== undefined && !(isYamlMap(means) && Object.entries(means).length > 0 && Object.entries(means).every(([option, m]) => own(words, option) && meaning(m)))) {
+    return no(`の means は「選択肢: ${SEEN_MEANINGS.join(' か ')}」の形で、words に書いた選択肢だけを書いてください`)
+  }
+  const whose = turn === undefined ? undefined : parseTurn(turn, headings)
+  if (typeof whose === 'string') return no(`の turn ${whose}`)
+  // Whose table it is only its number says, and nobody's turn is read of a thing that does not wait.
+  if (whose && (!keyHeading || !Object.values(means ?? {}).includes('waiting'))) return no('の turn を書く時は、key_heading と、waiting になる選択肢のある means も要ります')
   const text = (v: YamlValue | undefined) => (typeof v === 'string' ? v : '')
-  return { key: text(raw.key), page: text(raw.page), at: text(raw.at), action: text(raw.action), words, stateHeading, ...(keyHeading ? { keyHeading } : {}) }
+  return { key: text(raw.key), page: text(raw.page), at: text(raw.at), action: text(raw.action), words, stateHeading, ...(keyHeading ? { keyHeading } : {}), ...(means ? { means: means as Record<string, SeenMeaning> } : {}), ...(whose ? { turn: whose } : {}) }
 }
+
+type Fields = Readonly<Record<string, Pick<FieldDef, 'seenOnSite'>>>
+type Values = Readonly<Record<string, unknown>>
+const looks = (fields: Fields) => Object.entries(fields).flatMap(([name, f]) => (f.seenOnSite ? [{ kept: [name, f.seenOnSite.at], seen: f.seenOnSite }] : []))
+
+/** The fields a look keeps, for the action that kept them (none: `action` is no look). */
+export const seenByAction = (fields: Fields, action: string): string[] => looks(fields).flatMap(l => (l.seen.action === action ? l.kept : []))
+
+/** The fields holding what was seen of another number or page than the record has after this change. */
+export const seenOfAnother = (fields: Fields, before: Values, after: Values): string[] =>
+  looks(fields).flatMap(l => ([l.seen.key, l.seen.page].some(f => (before[f] ?? null) !== (after[f] ?? null)) ? l.kept : []))
 
 /** What stops a declaration from being carried out on its type's own fields and actions. */
 export function seenOnSiteProblems(name: string, seen: SeenOnSite, fields: Readonly<Record<string, FieldDef>>, actions: Readonly<Record<string, ActionDef>>): string[] {

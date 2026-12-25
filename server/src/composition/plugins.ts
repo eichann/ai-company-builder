@@ -54,6 +54,8 @@ export interface PluginsLaneDeps {
   /** Absentees a member stands in for today (services/absences.ts, the one resolution). */
   actsFor: (companyId: string, userId: string) => string[]
   isMember: (companyId: string, userId: string) => boolean
+  /** The member uses the plugin (services/plugins/plugin-users.ts): what an ordinary consultation's AI may ask of it. */
+  usesPlugin: (member: Member, pluginId: string) => boolean
   managedFolders: (companyId: string, userId: string) => string[]
   /** The company has its shared folder (services/company-folder.ts): only then has it company Skills. */
   hasCompanyFolder: (companyId: string) => boolean
@@ -111,6 +113,6 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
     [userId, ...(direct === true ? [] : deps.actsFor(companyId, userId))].some(u => pluginRoles.holdsForPlugin(companyId, pluginId, recordId, role, u)))
   // C4 「業務×操作の関所」: a step's run uses only the connector roles its step declares
   // (its operations are gated in plugin-operation-checks.ts, through the plugins service).
-  const pluginRunGate = createPluginRunGate({ companyData: deps.companyData, shelf: deps.pluginShelf, runStepOf, occurrenceStepOf: (companyId, runId) => pluginSteps.stepJobs.stepOfRunNow(companyId, runId), clock: deps.clock })
+  const pluginRunGate = createPluginRunGate({ companyData: deps.companyData, shelf: deps.pluginShelf, runStepOf, occurrenceStepOf: (companyId, runId) => pluginSteps.stepJobs.stepOfRunNow(companyId, runId), clock: deps.clock, usesPlugin: deps.usesPlugin })
   return { pluginDistribution, pluginRoles, pluginRunGate, pluginSteps, pluginTrust }
 }

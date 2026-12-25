@@ -47,7 +47,7 @@ fields:
     seen_on_site: { key: no, page: url, at: looked_at, action: looked, words: ${t.words}, state_heading: [${t.state}, 今の様子]${numbered ? `, key_heading: [${t.number}]` : ''} }
 states: [open]
 actions:
-  looked: { label: 見た, who: [ai], args: { ${t.field}: choice, looked_at: datetime } }
+  looked: { label: 見た, who: [anyone, ai], args: { ${t.field}: choice, looked_at: datetime } }
 ---
 `)
   assert.ok(r.ok, JSON.stringify(r))
