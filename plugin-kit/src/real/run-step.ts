@@ -155,7 +155,8 @@ export async function runStep(o: RunStepOptions): Promise<boolean> {
       const drafted = (r.data as { draft?: { id?: unknown } } | null)?.draft?.id
       if (!failed && method !== 'GET' && typeof drafted === 'string') drafts.add(drafted)
       calls.push(`${failed ? '✗' : '○'} ${asked}${failed ? `\n        → HTTP ${r.status} ${r.code ?? ''} ${r.error ?? ''}` : ''}`)
-      return { text: failed ? `${r.error ?? '断られました'}${r.code ? `（${r.code}）` : ''}` : cut(JSON.stringify(t.answer ? t.answer(r.data) : r.data), MAX_ANSWER), failed }
+      const said = () => (t.refusal ? JSON.stringify(t.refusal(r.code ?? '', r.error ?? '断られました')) : `${r.error ?? '断られました'}${r.code ? `（${r.code}）` : ''}`)
+      return { text: failed ? said() : cut(JSON.stringify(t.answer ? t.answer(r.data, input as Record<string, unknown>) : r.data), MAX_ANSWER), failed }
     })
     // The claim's lease is the app's to keep while the AI works.
     const renew = setInterval(() => { void me('POST', `${api}/ai-runs/${run.id}/renew`, { generation: run.generation }).catch(() => {}) }, 30_000)

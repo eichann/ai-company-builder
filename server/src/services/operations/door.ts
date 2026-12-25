@@ -70,6 +70,8 @@ export interface OperationsDoorDeps extends Omit<RecordsToolsDeps, 'line'> {
   runRoleRefusal(member: Member, runId: string | null, role: string, conversationId: string | null): Promise<Refusal | null>
   /** The member's AI may not ask this 業務の関数 of the plugin now (services/plugins/plugin-ai-tools.ts `mayCompute`), or null. */
   computeRefusal(member: Member, actor: { runId: string | null; conversationId: string | null }, pluginId: string, name: string): Promise<Refusal | null>
+  /** Nobody is there now: the AI works in a run, not a consultation (services/plugins/plugin-ai-tools.ts `nobodyThere`). */
+  nobodyThere(member: Member, actor: { runId: string | null; conversationId: string | null }): boolean
   /** メールを読む for the member's AI (mail-tools.ts): the reader, a record's counterparts, the server's clock. */
   mail: MailToolsDeps<Member>
   /** Where the trace of the AI's calls goes (the server's log by default; never an argument or an answer). */
@@ -202,7 +204,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
    */
   function aiComputeTools(caller: Extract<Caller, { surface: 'ai' }>, op: AnyOperation, input: unknown, member: Member, plugin: Grant): ToolsOf['compute'] {
     const grantedAgain = async () => ((await aiMay(caller, op, input)).ok ? granted(caller.member, plugin.id, plugin.version) : null)
-    return createRecordsTools(withLine, { asked: caller.member, who: { kind: 'ai' }, member, plugin, grantedAgain }).compute
+    return createRecordsTools(withLine, { asked: caller.member, who: { kind: 'ai', unattended: deps.nobodyThere(member, caller.who) }, member, plugin, grantedAgain }).compute
   }
 
   /** The people tools: the caller's own id and name, nobody else's. */

@@ -30,7 +30,7 @@ import { DEFAULT_FEATURES, featuresFrom, toolAllowed, type CompanyFeatures } fro
 import { DATE_VALUE_RE, fieldLabel, isSystemOnly, mayLeaveOut, RECORD_TITLE_ARG, RECORD_TITLE_MAX, setsRecordTitle, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type ActionDef, type FieldKind, type TypeDefinition } from '../../../shared/core/record-types'
 import { CALL_CURSOR_RE } from '../../../shared/core/plugin-call-answer'
 import { isAiMadeRecordSwitch, isRecordSwitch, RECORD_SWITCH_NAMES } from '../../../shared/core/record-switches'
-import type { PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
+import type { PluginAiCompute, PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
 import { OLD_CONNECTION_LABEL, type RecordDetail } from '../../../shared/types/records'
 import { droppedRecordSummary } from '../../shared/record-drop'
 import { CREATE_CONTENT_LABELS, PLUGIN_OPERATION_CARD, aiSummaryOf, cardFromAnswer, cardFromRefusal, type CardContext, type PluginOperationCard } from '../../shared/plugin-operations'
@@ -41,7 +41,7 @@ import { keepHeadAndTail, MINUTES_QUOTE_MAX, MINUTES_QUOTE_MIN, MINUTES_READ_CHA
 import { INSTRUCTION_LIKE_WORDS } from '../../../shared/core/instruction-like'
 import { outsideBracketsNote, outsideTextFlags, wrapOutsideText } from '../../../shared/core/outside-text'
 import { markRecordOutside } from '../../shared/record-outside'
-import { computeAnswerForAi, computeRefusalForAi, computeRequest, computeToolDescription, computeToolName } from '../../../shared/core/plugin-compute-tools'
+import { computeAnswerForAi, computeInputNote, computeRefusalForAi, computeRequest, computeToolDescription, computeToolName } from '../../../shared/core/plugin-compute-tools'
 import { MINUTES_BUNDLE_CHOICE_CARD, INTERNAL_MEETING_TOLD_TO_AI, asksNoBundle, bundleChoiceFor, bundleChoiceToldToAi } from '../../shared/minutes-app'
 import { BUNDLE_PROPOSAL_DESCRIPTOR, BUNDLE_PROPOSAL_INSTRUCTIONS, BUNDLE_PROPOSAL_SCHEMA, offersBundleProposal, proposeBundleLink } from './bundle-proposal-tool'
 import { MAIL_DRAFT_CARD, aiMailSummary, readAlreadySent, readMailDraft } from '../../shared/outbound-mail'
@@ -129,8 +129,8 @@ export interface RecordToolSpec extends RecordToolDescriptor {
   timeoutMs?: number
   /** The tool's text from the server's answer and the tool's input (default: the answer as JSON, cut at MAX_OUTPUT). */
   format?(answer: unknown, input: Record<string, unknown>, turn: { minutesChars: number }): string
-  /** A business plugin's 業務の関数: whether its text is marked (`computeAnswerForAi`); asked one at a time in a turn. */
-  compute?: { readsRecords: unknown }
+  /** A business plugin's 業務の関数, by which its answer is read (`computeAnswerForAi`); asked one at a time in a turn. */
+  compute?: PluginAiCompute
   /** Reading minutes: when no まとまり is linked and not exactly one candidate, the app's 「どのまとまりの会議ですか？」 card. */
   bundleChoice?: boolean
   /** An action the AI runs at the member's request (`ai_on_request`): what it did joins the turn's card with ［取り消す］. */
@@ -989,8 +989,8 @@ export function pluginComputeToolSpecs(tools: PluginAiTools): RecordToolSpec[] {
     // A kind of value this app does not know (a newer server): no tool rather than one that asks wrongly.
     if (name === null || !TOOL_NAME_RE.test(name) || c.inputs.some(i => !(i.kind in CALL_INPUT_SCHEMA))) return []
     return [{
-      name, readOnly: true, pureRead: true, compute: { readsRecords: c.readsRecords },
-      schema: z.object(Object.fromEntries(c.inputs.map(i => [i.name, CALL_INPUT_SCHEMA[i.kind]().optional().describe(i.label ?? i.name)]))).strict(),
+      name, readOnly: true, pureRead: true, compute: c,
+      schema: z.object(Object.fromEntries(c.inputs.map(i => [i.name, CALL_INPUT_SCHEMA[i.kind]().nullable().describe(computeInputNote(i))]))).strict(),
       display: pluginComputeDisplay(p.label, c.label),
       description: computeToolDescription(p.label, c),
       request: input => computeRequest(p.id, c.name, input),
@@ -1425,13 +1425,13 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       }
       if (spec.jobProposalCard) return makeJobCandidate(req)
       if (spec.compute) {
-        const { readsRecords } = spec.compute
+        const c = spec.compute
         const asked = computing.then(() => access.call(req.method, req.path, req.body, signal))
         computing = asked.catch(() => undefined)
         try {
-          return JSON.stringify(computeAnswerForAi(await asked, readsRecords))
+          return JSON.stringify(computeAnswerForAi(await asked, c, parsed.data))
         } catch (error) {
-          if (error instanceof RecordsApiError) return JSON.stringify(computeRefusalForAi(error.code, error.message, readsRecords))
+          if (error instanceof RecordsApiError) return JSON.stringify(computeRefusalForAi(error.code, error.message, c.readsRecords))
           throw error
         }
       }

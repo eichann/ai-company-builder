@@ -190,7 +190,8 @@ export interface RecordsGrant {
 export interface RecordsScope {
   /** Who the entrance said came. */
   asked: Member
-  who: { kind: 'human' | 'ai' }
+  /** `unattended`: the AI's, in a run nobody is there for. */
+  who: { kind: 'human' } | { kind: 'ai'; unattended: boolean }
   /** That membership as the scope read it. */
   member: Member
   plugin: RecordsGrant
@@ -303,6 +304,8 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
   /** The plugin's 業務の関数 on what this grant reads (compute-tools.ts). */
   const compute = createComputeTools(deps, {
     member: caller.member,
+    asker: who.kind === 'ai' ? 'ai' : 'person',
+    unattended: who.kind === 'ai' && who.unattended,
     plugin: { id: plugin.id, version: plugin.version, compute: plugin.manifest.compute ?? {}, functions: plugin.functions },
     rowsOf: (type, as) => handedRows({ type }, [], as),
     stillNow: () => stillNow(null),

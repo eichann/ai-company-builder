@@ -78,6 +78,10 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData' 
     return at === null || (at !== false && stepAllowsConnectorRole(at.step, role))
   }
 
+  /** The run the call belongs to: the one its token is bound to, or the one claimed now in its conversation; null: a consultation. */
+  const runNow = (member: Member, actor: { runId: string | null; conversationId: string | null }): string | null =>
+    actor.runId ?? runClaimedIn(companyData.forCompany(member.companyId), member.userId, actor.conversationId, clock.nowMs())
+
   /**
    * Which of a plugin's 業務の関数 the member's AI may ask now, by name — asked by the door for each call, before it
    * runs and again before its answer leaves, and by the tool list. In a run of a step, and in a consultation started
@@ -86,7 +90,7 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData' 
    * that run's.
    */
   async function mayCompute(member: Member, actor: { runId: string | null; conversationId: string | null }, pluginId: string): Promise<(name: string) => boolean> {
-    const runId = actor.runId ?? runClaimedIn(companyData.forCompany(member.companyId), member.userId, actor.conversationId, clock.nowMs())
+    const runId = runNow(member, actor)
     const at = await stepNow(member, { runId, conversationId: actor.conversationId })
     if (at === false || (at === null && runId !== null) || (at !== null && at.pluginId !== pluginId)) return () => false
     if (at !== null) return name => stepMayCompute(at.step, name)
@@ -98,6 +102,9 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData' 
     allowsConnectorRole: roleAllowed,
 
     mayCompute,
+
+    /** Nobody is there: the call belongs to a run. */
+    nobodyThere: (member: Member, actor: { runId: string | null; conversationId: string | null }): boolean => runNow(member, actor) !== null,
 
     /** The door's question about one call: `mayCompute`, or the step gate's one refusal. */
     async computeRefusal(member: Member, actor: { runId: string | null; conversationId: string | null }, pluginId: string, name: string): Promise<Refusal | null> {
@@ -159,7 +166,7 @@ function aiComputesOf(manifest: Pick<PluginManifest, 'compute'>, may: (name: str
   return Object.entries(manifest.compute ?? {}).filter(([name]) => may(name)).map(([name, c]) => ({
     name, label: c.label,
     inputs: Object.entries(c.input).map(([n, i]) => ({ name: n, kind: i.kind, label: i.label })),
-    outputs: Object.entries(c.output).map(([n, o]) => ({ name: n, kind: o.kind })),
+    outputs: Object.entries(c.output).map(([n, o]) => ({ name: n, kind: o.kind, ...(o.kind === 'list' ? { of: o.of } : {}) })),
     readsRecords: c.reads.length > 0,
   }))
 }

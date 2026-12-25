@@ -8,7 +8,7 @@
  */
 import { createHash } from 'node:crypto'
 import {
-  SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES, argDefaultOf, canonicalJson, computeAnswerForAi, computeRequest, computeToolDescription, computeToolName, featuresFrom, isActorArg, isSystemOnly, mayLeaveOut, reaches, recordTypeViewOnly,
+  SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES, argDefaultOf, canonicalJson, computeAnswerForAi, computeInputNote, computeRefusalForAi, computeRequest, computeToolDescription, computeToolName, featuresFrom, isActorArg, isSystemOnly, mayLeaveOut, reaches, recordTypeViewOnly,
   toolAllowed, typeRetirementsFrom, type FieldKind, type PluginAiCompute, type PluginAiOperation, type PluginAiTools, type PluginStepToolAccess, type TypeDefinition,
 } from '../contract'
 
@@ -22,7 +22,9 @@ export interface StepTool {
   personOnly?: boolean
   request(input: Input): { method: 'GET' | 'POST' | 'PUT'; path: string; body?: unknown }
   /** The server's answer as the AI reads it (default: as it is). */
-  answer?(data: unknown): unknown
+  answer?(data: unknown, input: Input): unknown
+  /** The server's refusal as the AI reads it (default: its words and code). */
+  refusal?(code: string, message: string): unknown
 }
 
 /** Tools the app gives a step that declares them, and this command does not (each reaches files; the web ones are Claude Code's own). */
@@ -43,6 +45,8 @@ function valueSchema(kind: FieldKind, options?: string[], description?: string):
     default: return { type: 'string', ...said }
   }
 }
+
+const orNull = (s: Schema): Schema => ({ ...s, type: [s.type, 'null'] })
 
 const tool = (name: string, description: string, properties: Record<string, Schema>, required: string[], request: StepTool['request'], more: Partial<StepTool> = {}): StepTool =>
   ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, request, ...more })
@@ -136,14 +140,14 @@ function operationTool(pluginId: string, system: string, op: PluginAiOperation):
     i => ({ method: 'POST', path: on(i), body: without(i, 'id') }))
 }
 
-/** What the app would hand this step's AI, of the tools this command can make. */
-/** A 業務の関数, with the app's own name, words, call and answer (shared/core/plugin-compute-tools.ts). */
+/** A 業務の関数, with the app's own name, words, call, answer and refusal (shared/core/plugin-compute-tools.ts). */
 function computeTool(pluginId: string, system: string, c: PluginAiCompute): StepTool[] {
   const name = computeToolName(pluginId, c.name)
-  return name === null ? [] : [tool(name, computeToolDescription(system, c), Object.fromEntries(c.inputs.map(i => [i.name, valueSchema(i.kind, undefined, i.label ?? undefined)])), [],
-    i => computeRequest(pluginId, c.name, i), { answer: data => computeAnswerForAi(data, c.readsRecords) })]
+  return name === null ? [] : [tool(name, computeToolDescription(system, c), Object.fromEntries(c.inputs.map(i => [i.name, orNull(valueSchema(i.kind, undefined, computeInputNote(i)))])), c.inputs.map(i => i.name),
+    i => computeRequest(pluginId, c.name, i), { answer: (data, input) => computeAnswerForAi(data, c, input), refusal: (code, message) => computeRefusalForAi(code, message, c.readsRecords) })]
 }
 
+/** What the app would hand this step's AI, of the tools this command can make. */
 export function stepTools(typesAnswer: { types: Array<{ definition: TypeDefinition }>; features?: unknown; retiredTypes?: unknown }, plugins: PluginAiTools, access: Pick<PluginStepToolAccess, 'allowsRecordTool'>): StepTool[] {
   const features = featuresFrom(typesAnswer.features)
   const retired = typeRetirementsFrom(typesAnswer.retiredTypes)

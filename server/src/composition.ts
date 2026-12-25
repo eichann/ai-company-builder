@@ -1245,6 +1245,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // Lane C's step gate (built below; called only after construction): the C4 gate of a plugin step's run.
       runRoleRefusal: (member, runId, role, conversationId) => pluginsLane.pluginRunGate.connectorRoleRefusal(member, runId, role, conversationId),
       computeRefusal: (member, actor, pluginId, name) => pluginsLane.pluginRunGate.computeRefusal(member, actor, pluginId, name),
+      nobodyThere: (member, actor) => pluginsLane.pluginRunGate.nobodyThere(member, actor),
       // メールを読む for the member's AI (services/operations/mail-tools.ts): a record's counterparts as outbound mail reads them.
       mail: {
         reader: coreConnectors.roleProviders.mailReader,

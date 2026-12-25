@@ -8,6 +8,8 @@
  *   run and in a consultation bound to a step alike — and it is offered no more than it may ask;
  * - a work pinned to a version that did not name one gets none (the intersection of the pinned and the installed version);
  * - an ordinary consultation asks those of a plugin its member uses; the plugin off or stopped: nobody;
+ * - where nobody is there, a value left empty gets no answer at all; a person's consultation gets one (the app names what was empty);
+ * - an AI's calls never make the screen's busy (a line of its own);
  * - a function reads only what the member reads now, and an answer computed while the step or the token was taken away
  *   never leaves;
  * - nothing else of the plugin's door opens here (a record read, a write, another operation open to the AI).
@@ -267,7 +269,7 @@ describe('ふつうの相談の AI は、本人が使っている業務の計算
       inputs: [{ name: 'discount_rate', kind: 'number', label: '値引き率（%）' }],
       outputs: [{ name: 'needs_approval', kind: 'boolean' }, { name: 'approver', kind: 'text' }],
     })
-    expect(of('sample-match')).toMatchObject([{ name: 'unmatched', readsRecords: true, outputs: [{ name: 'count', kind: 'number' }, { name: 'bills', kind: 'list' }] }])
+    expect(of('sample-match')).toMatchObject([{ name: 'unmatched', readsRecords: true, outputs: [{ name: 'count', kind: 'number' }, { name: 'bills', kind: 'list', of: { bill: 'record', reason: 'text' } }] }])
   })
 
   it('プラグインのほかの操作は、この口からは開かない', async () => {
@@ -325,6 +327,28 @@ describe('手順の AI は、その手順が名前を書いた計算だけを呼
     expect(await offered(token)).toEqual({ 'sample-match': ['unmatched'] })
     expect((await ask(token, 'sample-match', { name: 'unmatched' })).status).toBe(200)
     expect((await ask(token, 'sample-flow', DISCOUNT_16)).body.code).toBe('NOT_IN_STEP')
+  })
+
+  it('人のいない回では、空の値があれば計算せず、足りない値の名前を返す。人のいる相談では答える（表でも関数でも）', async () => {
+    const cases = [['sample-flow', 'judge', deals[0], 'discount_approval', 'discount_rate', '値引き率（%）'], ['sample-match', 'check_bills', bills.more, 'unmatched', 'tolerance', '許す差（円）']] as const
+    for (const [plugin, step, record, name, input, label] of cases) {
+      const run = await tokenOf(member, `${plugin}__${step}`, record)
+      for (const given of [{ name, input: { [input]: null } }, { name, input: {} }, { name }]) {
+        const r = await ask(run, plugin, given)
+        expect({ status: r.status, code: r.body.code }, JSON.stringify(given)).toEqual({ status: 400, code: 'COMPUTE_INPUT_EMPTY' })
+        expect(r.body.error).toContain(label)
+      }
+      expect((await ask(run, plugin, { name, input: { [input]: 0 } })).status, 'zero is a value').toBe(200)
+      expect((await ask(await tokenOf(member), plugin, { name, input: { [input]: null } })).status).toBe(200)
+    }
+  })
+
+  it('AI が会社の席をいっぱいにしていても、画面の計算は断られない', async () => {
+    const token = await tokenOf(member)
+    const body = { name: 'unmatched', input: { tolerance: 0 } }
+    const screen = () => http({ user: member.userId, method: 'POST', path: `/api/companies/${CO}/plugin-bridge`, body: { pluginId: 'sample-match', version: '0.1.0', op: 'compute.run', args: body } })
+    const all = await Promise.all([1, 2, 3].flatMap(() => [ask(token, 'sample-match', body), screen()]))
+    expect(all.map(r => r.status), JSON.stringify(all.map(r => r.body.code))).toEqual(all.map(() => 200))
   })
 
   it('計算している間に、手順から外された・鍵が取り消されたら、答えは出ない', async () => {
