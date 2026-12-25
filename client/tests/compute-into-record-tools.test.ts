@@ -10,7 +10,7 @@
  *   consultation or once it is old: nothing is sent;
  * - a refusal of the server's tells the AI nothing was kept and never to write the answer itself;
  * - whoever is asked before the write sees the field, the value, the function and what it was asked on;
- * - the consultation and 経緯 say which function's answer it is; its name stays out for who does not use its plugin.
+ * - the consultation says a value is in only when the server wrote it; it and 経緯 say which function's answer it is; its name stays out for who does not use its plugin.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -58,8 +58,8 @@ const DIFFERENCE = {
 const ANSWERS: Record<string, unknown> = { approver_of: { needed: true, approver: '部長' }, difference: { difference: 500, last: '2026-12-25', bills: [{ bill: 'bill-abcdef12' }] } }
 const SCOPE = { userId: 'u1', companyId: 'co', conversationId: 'conv-1' }
 
-interface World { computes?: unknown[]; refuse?: { status: number; code: string; error: string }; sites?: boolean; scope?: 'act' | 'read' }
-async function world({ computes = [APPROVER, DIFFERENCE], refuse, sites = false, scope = 'act' }: World = {}) {
+interface World { computes?: unknown[]; refuse?: { status: number; code: string; error: string }; wrote?: boolean; sites?: boolean; scope?: 'act' | 'read' }
+async function world({ computes = [APPROVER, DIFFERENCE], refuse, wrote = true, sites = false, scope = 'act' }: World = {}) {
   let t = Date.parse('2026-12-25T01:00:00Z')
   const carried = createCarriedValues({ now: () => t, first: 1 })
   const writes: Array<{ path: string; body: Record<string, unknown> }> = []
@@ -74,7 +74,7 @@ async function world({ computes = [APPROVER, DIFFERENCE], refuse, sites = false,
     if (path.endsWith('/ops/compute.run')) return json(200, { answer: ANSWERS[body.name] })
     if (path.startsWith('/api/records-ai/item')) {
       writes.push({ path, body })
-      return refuse ? new Response(JSON.stringify({ success: false, error: refuse.error, code: refuse.code }), { status: refuse.status }) : json(200, { record: { id: 'bill-abcdef12' } })
+      return refuse ? new Response(JSON.stringify({ success: false, error: refuse.error, code: refuse.code }), { status: refuse.status }) : json(200, { record: { id: 'bill-abcdef12' }, entry: wrote ? { version: 2 } : null })
     }
     return json(200, {})
   }) as unknown as typeof globalThis.fetch
@@ -112,6 +112,15 @@ test('the answer goes in by its number: the body says which value into which fie
     [[], [{ label: '承認する人', value: '部長', calc: '値引きの承認' }]],
     [[], [{ label: '差額', value: '500', calc: '発注との差' }, { label: '期日', value: '2026-12-25', calc: '発注との差' }]],
   ])
+})
+
+test('when the server wrote nothing (made before, or nothing to change), no value is said to be in the record', async () => {
+  const w = await world({ wrote: false })
+  await w.approver()
+  await w.difference()
+  await w.create({ approver: '<<計算の答え1>>' })
+  await w.act({ difference: '<<計算の答え2>>' })
+  assert.deepEqual([w.writes.length, w.cards], [2, []])
 })
 
 test('a server that does not put an answer in itself is sent none: the AI is told to write the answer, and the field takes no number', async () => {

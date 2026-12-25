@@ -1543,8 +1543,10 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
           if (minutesKept.size > MINUTES_KEPT) minutesKept.delete(minutesKept.keys().next().value as string)
         }
         if (!spec.readOnly) changed()
-        // Said in the consultation by the app, once the server took it: which value, from where.
-        if (recorded.length > 0 && options.companyId) options.onAppCard?.(appCardPart(CARRIED_RECORDED_CARD, { id: newId(), companyId: options.companyId, ...recordedItems(recorded) }))
+        // Said in the consultation by the app, once the server took it: which value, from where. `entry: null`: the server
+        // wrote nothing (the same thing was made before, or nothing changed).
+        const wrote = (answer as { entry?: unknown } | undefined)?.entry !== null
+        if (wrote && recorded.length > 0 && options.companyId) options.onAppCard?.(appCardPart(CARRIED_RECORDED_CARD, { id: newId(), companyId: options.companyId, ...recordedItems(recorded) }))
         if (spec.askedCard) return askedDone(spec.askedCard.label, answer)
         if (spec.name === 'records_create') {
           const made = (answer as { record?: { id?: unknown; type?: unknown } } | undefined)?.record
