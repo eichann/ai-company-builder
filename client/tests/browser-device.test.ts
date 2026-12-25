@@ -218,6 +218,7 @@ test('the refresh asks at most once a minute per company, and only once this PC 
     await new Promise(r => setTimeout(r, 10))
     assert.equal(server.seen.length, 1)
     assert.equal(device.enabledHere(), true)
+    assert.deepEqual([device.enabledFor(CO), device.enabledFor('co-other')], [true, false], 'each company\'s own registration')
     now = 61_000
     device.refresh(CO)
     await new Promise(r => setTimeout(r, 10))

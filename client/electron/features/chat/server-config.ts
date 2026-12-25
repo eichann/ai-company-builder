@@ -52,9 +52,10 @@ import { buildSystemPrompt } from './system-prompt'
 import type { WorkingFolders } from '../../services/working-folders'
 import type { SkillShelfStore } from '../skill-shelf/store'
 import { taskTopicOf, topicAfterTaskMade } from '../../../shared/consultation-task'
-import { browserRequestForTurn, type BrowserRequestPlans } from '../../browser-request/tools'
-import { browserInspectForTurn, type BrowserBrowsePlans, type BrowserInspectPlans, type BrowserWorkPlans, type BrowserWritePlans } from '../../browser-request/inspect-tool'
+import type { BrowserRequestPlans } from '../../browser-request/tools'
+import type { BrowserBrowsePlans, BrowserInspectPlans, BrowserWorkPlans, BrowserWritePlans } from '../../browser-request/inspect-tool'
 import type { BrowserSkillDraftPlans } from '../../browser-request/skill-draft-tool'
+import type { BrowserPcFirst } from '../../browser-request/pc-first'
 import type { HeldOutsideWork } from '../../../shared/ai-turn-steps/outside-work'
 import { narrowedConnection, narrowedReadOnly, turnToolsOf, type TurnNarrowing } from './narrowed-turn'
 import { logId, logWarn } from '../../app-log'
@@ -83,15 +84,17 @@ export interface ChatServerConfigDeps {
   requestInteraction: ChatServerConfig['requestInteraction']
   /** One of the app's AI commands, run in the main window (features/app-commands/ipc.ts). */
   runAppCommand?: ChatServerConfig['runAppCommand']
-  /** 「ブラウザ操作」's plans (features/browser/wire.ts): the request tool exists only while its switch is on. */
+  /** 「ブラウザ操作」 before it can run on this PC (browser-request/pc-first.ts): every browser tool of a turn is made through it. */
+  browserPc: BrowserPcFirst
+  /** 「ブラウザ操作」's plans (features/browser/wire.ts): its request tool. */
   browserPlans?: BrowserRequestPlans
-  /** Its read-only inspection (features/browser/inspect.ts): the tool exists only while the same switch is on. */
+  /** Its read-only inspection (features/browser/inspect.ts): its tool. */
   browserInspections?: BrowserInspectPlans
-  /** Its writes on the new path (features/browser/write-lines.ts): `browser_write` exists only while the same switch is on. */
+  /** Its writes on the new path (features/browser/write-lines.ts): `browser_write`. */
   browserWrites?: BrowserWritePlans
-  /** Its read task on a registered domain (features/browser/browse.ts): `browser_browse` exists only while the same switch is on. */
+  /** Its read task on a registered domain (features/browser/browse.ts): `browser_browse`. */
   browserBrowses?: BrowserBrowsePlans
-  /** Its write task on a registered domain (features/browser/work.ts, step ⑤b): `browser_work` exists only while the same switch is on. */
+  /** Its write task on a registered domain (features/browser/work.ts, step ⑤b): `browser_work`. */
   browserWorks?: BrowserWorkPlans & {
     /** A value a consultation's browser task read, by its number: its record tools take it as the task's own values do. */
     carriedValue: (companyId: string, conversationId: string, n: number) => CarriedValue | null
@@ -384,8 +387,11 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
     requestInteraction: deps.requestInteraction,
     runAppCommand: deps.runAppCommand,
     // A narrowed turn: no 「ブラウザ操作」 (it goes to an ordinary consultation).
-    createBrowserRequest: turn => (toolsOf(turn.conversationId).browser ? browserRequestForTurn(deps.browserPlans, turn) : undefined),
-    createBrowserInspect: turn => (!toolsOf(turn.conversationId).browser ? undefined : browserInspectForTurn(deps.browserInspections, turn, deps.browserWrites, deps.browserBrowses, deps.browserWorks, deps.browserSkillDrafts)),
+    createBrowserRequest: turn => (toolsOf(turn.conversationId).browser ? deps.browserPc.request(deps.browserPlans, turn) : undefined),
+    createBrowserInspect: turn => (!toolsOf(turn.conversationId).browser ? undefined : deps.browserPc.inspect({
+      inspections: deps.browserInspections, writes: deps.browserWrites, browses: deps.browserBrowses, works: deps.browserWorks, drafts: deps.browserSkillDrafts,
+    }, turn)),
+    createBrowserStandIn: turn => (toolsOf(turn.conversationId).browser ? deps.browserPc.standIn(turn) : undefined),
     requestToolApproval: (toolName, toolInput, toolUseId, appSessionId, reason) => deps.toolApprovals.request(toolName, toolInput, toolUseId, appSessionId, reason),
     // The API key's file tools open only what the app lets this member open (chat-tools.ts `ToolPlaces`).
     localPaths: deps.paths,
