@@ -295,7 +295,7 @@ export interface ApprovalGlance {
 
 /** The plugins' steps, as a request asks them (`useSteps`). */
 export interface ApprovalSteps {
-  callOf(member: Member, actor: ActorInput): { asked: boolean; unpressed: boolean }
+  callOf(member: Member, actor: ActorInput): { asked: boolean; inRun: boolean; unpressed: boolean }
   /** Inside the press's transaction. */
   pressed(member: Member, by: { runId: string | null; pluginId: string; recordId: string | null }): void
 }
@@ -307,14 +307,14 @@ export function createApprovalService(deps: ApprovalDeps) {
   /** Every reader of other records here also reads approval requests by the one rule (precedents, similar requests). */
   const concerned = deps.concerned ?? concernedReadingOf(companyData, access)
   // 「直す」: nothing of a set being corrected is approved, and a correction's request takes the place of the set's.
-  const corrections = createRunCorrections({ companyData, reads: (m, row) => readsRecordNow(companyData.forCompany(m.companyId), m, row.id, deps.roleOf, concerned) })
+  const corrections = createRunCorrections({ companyData, reads: (m, row) => readsRecordNow(companyData.forCompany(m.companyId), m, row.id, deps.roleOf, concerned), nowMs: () => deps.clock.nowMs() })
   /** Bound once by composition (`useMeetings`); without it neither 「同じ」 nor an approved create links the meeting. */
   let meetings: MeetingJoinPort | null = null
   /**
    * What the plugins' steps tell (bound once by composition, `useSteps`, plugin-steps.ts): whether an AI's call was
-   * asked for by a person and is on work nobody pressed for yet, and that a person pressed what a run brought. Without it, a call in a run is one nobody asked for.
+   * asked for by a person, is made by a run and is on work nobody pressed for yet, and that a person pressed what a run brought. Without it, a call in a run is one nobody asked for.
    */
-  let steps: ApprovalSteps = { callOf: (_m, actor) => (actor.kind === 'ai' && !!actor.runId ? { asked: false, unpressed: true } : { asked: true, unpressed: false }), pressed: () => {} }
+  let steps: ApprovalSteps = { callOf: (_m, actor) => (actor.kind === 'ai' && !!actor.runId ? { asked: false, inRun: true, unpressed: true } : { asked: true, inRun: false, unpressed: false }), pressed: () => {} }
   const locks = new Map<string, Promise<unknown>>()
 
   /** One approve / send back / withdraw of a request at a time inside this server. */
@@ -997,7 +997,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         const fixedNow = fixed.fix(member.companyId, 'approval', id, r.canonical)
         if (!fixedNow) throw new Error('fixed-content-exists')
         const made = writer.create(member.companyId, {
-          type: TYPE, id, title: r.title, ...standsAt(member, actor, r.place, approver, replaced),
+          type: TYPE, id, title: r.title, ...standsAt(member, actor, r.place, approver),
           // Read again in this transaction (the plugin was awaited since): the audience as it is now.
           audience: r.audienceNow(),
           fields: {
@@ -1864,15 +1864,13 @@ export function createApprovalService(deps: ApprovalDeps) {
   }
 
   /**
-   * Where a new request stands. Asking shows its place what a meeting's people said, which is the asker's own act: one nobody
-   * asked for is its person's alone until they press it (`shownWhenPressed`) — a 「直す」 of one they alone saw too, not pressed
-   * yet either. One another person approves stands where they read it, as before.
+   * Where a new request stands. Asking shows its place what a meeting's people said, which is the asker's own act: one a run
+   * made is its person's alone until they press it (`shownWhenPressed`), however the run began — by itself, by a button of
+   * the business's screen, by a 「直す」: they have not seen what is in it yet. One another person approves stands where they
+   * read it, as before.
    */
-  function standsAt(member: Member, actor: ActorInput, place: RecordAccessRow, approver: string, replaced: readonly { id: string }[]): { personalOwner: string } | { folder: string | null } {
-    const call = steps.callOf(member, actor)
-    const alone = approver === member.userId && (!call.asked || call.unpressed
-      || companyData.forCompany(member.companyId).records.byIds(replaced.map(x => x.id)).some(x => x.personalOwner === member.userId))
-    return alone ? { personalOwner: member.userId } : { folder: place.folder || null }
+  function standsAt(member: Member, actor: ActorInput, place: RecordAccessRow, approver: string): { personalOwner: string } | { folder: string | null } {
+    return approver === member.userId && steps.callOf(member, actor).inRun ? { personalOwner: member.userId } : { folder: place.folder || null }
   }
 
   /** Where a request its person alone saw stands once they pressed it: where it would have been, asked by a person (`request`'s place). */

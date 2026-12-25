@@ -1178,21 +1178,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (gone.length > 0) {
       return refuse('conflict', recipientGoneText(contactSources), { code: 'RECIPIENT_GONE', goneRefs: gone })
     }
-    // A file made from a record: the document made again now is the one attached, else nothing leaves.
-    const otherDocument = await recordFilesMoved(member, v.attachments ?? [])
-    if (otherDocument) return otherDocument
-    // 4. Each file read again from storage: exactly the bytes the version names (size and sha256), else nothing leaves.
-    // (Checked here for the answers before any send row; the message itself is built by the gate, which checks them again.)
-    for (const f of files) {
-      const row = handle.outbound.attachment(d.mail.messageId, f.sha256)
-      const bytes = row?.bytes ?? null
-      // Deleted by retention (an idle draft's files): said so, not as a changed file.
-      if (row && !bytes) return refuse('conflict', `${fileGoneText(endedAt(member.companyId, d.mail, d.state), d.state, row.bytesDeletedAt)}何も送っていません。`, { code: 'ATTACHMENT_GONE' })
-      if (!bytes || !deps.digestBytes || bytes.byteLength !== f.size || deps.digestBytes(bytes) !== f.sha256 || !looksLikePdf(bytes)) {
-        logError('outbound-mail', 'attachment does not match its version', undefined, { message: logId(d.mail.messageId) })
-        return refuse('conflict', ATTACHMENT_CHANGED_TEXT, { code: 'ATTACHMENT_CHANGED' })
-      }
-    }
+    // 4. Its files, else nothing leaves. (Checked here for the answers before any send row; the message itself is built by
+    // the gate, which checks the bytes again.)
+    const filesNotReady = await filesRefusal(member, d, v.attachments ?? [])
+    if (filesNotReady) return filesNotReady
     // 5. The draft still as confirmed, one send per source, then the operation record, before
     // anything leaves (one send at a time; never twice) — one transaction, no await in between.
     const claim = claimSend(member, d.mail.messageId, version, body.hash, resendReason, 'このメールはいま送っている途中か、すでに送られています。')
@@ -1282,6 +1271,28 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (!moved.ok) logError('outbound-mail', 'unknown state not recorded', undefined, { message: logId(d.mail.messageId), reason: logCode(moved.reason) })
     const view = viewOf(member, d.mail, d.mail.messageId)
     return view ? ok({ outcome: 'unknown', draft: view, message: MAIL_UNKNOWN_TEXT }) : notFound()
+  }
+
+  /**
+   * Why a draft may not go with these files (null: it may) — the one check of them, asked by its own send and by the press of
+   * a set before anything of the set starts. A file made from a record: the document made again now is the one attached. Each file
+   * read again from storage: exactly the bytes the version names (size and sha256).
+   */
+  async function filesRefusal(member: Member, d: { mail: OutboundMailRow; state: string }, files: readonly MailAttachment[]): Promise<Refusal | null> {
+    const otherDocument = await recordFilesMoved(member, files)
+    if (otherDocument) return otherDocument
+    const { outbound } = companyData.forCompany(member.companyId)
+    for (const f of files) {
+      const row = outbound.attachment(d.mail.messageId, f.sha256)
+      const bytes = row?.bytes ?? null
+      // Deleted by retention (an idle draft's files): said so, not as a changed file.
+      if (row && !bytes) return refuse('conflict', `${fileGoneText(endedAt(member.companyId, d.mail, d.state), d.state, row.bytesDeletedAt)}何も送っていません。`, { code: 'ATTACHMENT_GONE' })
+      if (!bytes || !deps.digestBytes || bytes.byteLength !== f.size || deps.digestBytes(bytes) !== f.sha256 || !looksLikePdf(bytes)) {
+        logError('outbound-mail', 'attachment does not match its version', undefined, { message: logId(d.mail.messageId) })
+        return refuse('conflict', ATTACHMENT_CHANGED_TEXT, { code: 'ATTACHMENT_CHANGED' })
+      }
+    }
+    return null
   }
 
   /** Why a mail with these files may not go: one's record gives another document now, or none; null when all are as attached. */
@@ -2126,6 +2137,14 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   }
 
   const service = {
+    /** Why the member's own draft may not go with the files it has now; null: it may, or it is no draft of theirs (its send says so). */
+    async filesRefusal(member: Member, messageId: string): Promise<Refusal | null> {
+      const d = ownDraft(member, messageId)
+      if (!d || d.state !== 'draft' || typeof d.fields.payload_version !== 'number') return null
+      const files = companyData.forCompany(member.companyId).outbound.version(messageId, d.fields.payload_version)?.attachments ?? []
+      return filesRefusal(member, d, files)
+    },
+
     /**
      * What the member's own mail says now, or said at `asOf` (its newest version by then), line by line: what a correction
      * (「直す」, prepared-press.ts) is compared by. A version whose text retention cleared says nothing.

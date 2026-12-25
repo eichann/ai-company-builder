@@ -39,10 +39,11 @@ let project: string, proposal: string
 const sent = new Set<string>()
 const draft = { id: 'outbound_message-papmail1', state: 'draft', hash: 'sha256:m', subject: 'ご提案書の送付', body: '本文' } as OutboundMailView
 const press = createPreparedPress({
-  companyData: sqliteCompanyData(db), corrections: createRunCorrections({ companyData: sqliteCompanyData(db), reads: () => true }),
+  companyData: sqliteCompanyData(db), corrections: createRunCorrections({ companyData: sqliteCompanyData(db), reads: () => true, nowMs: () => Date.now() }),
   runs: { get: () => okOf({ run: { id: RUN } as AiRunView }) },
   approvals: { get: async () => ({ ok: false, kind: 'not-found', body: {} }) as Json, glance: () => null, approve: async () => ({ ok: false, kind: 'not-found', body: {} }) as Json },
   mail: {
+    filesRefusal: async () => null,
     get: () => okOf({ draft: { ...draft, state: sent.has(draft.id) ? 'sent' : 'draft' } as OutboundMailView }),
     send: async () => { sent.add(draft.id); return okOf({ outcome: 'sent' as const, draft }) as Json },
   },

@@ -15,6 +15,8 @@
  * Invariants and their guards:
  * - Only the run's own person presses, with their session: `runs.get` (the one rule of who reaches a run) answers
  *   first; the route is a session route (an AI's token reaches none).
+ * - What can be known to stop a slot is looked at before anything starts, for every mail the press would send (its marks,
+ *   whom it names, its files — `fileRefusal`, the mail's own check): never a write that went beside a mail refused for it.
  * - One hash for the whole set (the plugin as installed, the step, each slot's kind, what fills it and its own content
  *   hash, in order): a press carrying any other starts nothing (`changed`), before and again after the claim.
  * - A slot the presser cannot read stops the whole press, and is never named (`PREPARED_UNREADABLE`).
@@ -24,6 +26,7 @@
  *   a claim a crash left behind; what was sent before the crash is read back from each slot's own record.
  */
 import { pressOutcome, PRESSED_REASON, restsOnOf, slotGate, type SlotState } from '../../shared/core/prepared-press'
+import { claimedAt } from '../../shared/core/ai-run-machine'
 import { canonicalJson } from '../../shared/core/fixed-content'
 import { mayWithdraw } from '../../shared/core/approval-machine'
 import { changedLines, CORRECTION_NOTHING_LINE, correctionLeftLines, OTHERS_REQUEST_LINE, SET_CORRECTED, type PressLine } from '../../shared/core/run-correction'
@@ -36,6 +39,7 @@ import type { PluginStepSend } from '../../shared/core/plugin-declaration'
 import { storedWriteOutcome, type SendState } from '../../shared/core/send-outcome'
 import type { ApprovalView } from '../../shared/types/approvals'
 import type { AiRunView } from '../../shared/types/ai-runs'
+import type { DecideSetRef } from '../../shared/types/decide-list'
 import type { MailSendAnswer, OutboundMailView } from '../../shared/types/outbound-mail'
 import type { PluginOperationRecordView, PluginStepOnRecord } from '../../shared/types/plugins'
 import type { PreparedChange, PreparedCorrection, PreparedProposalView, PreparedSetView, PreparedSlotView, PressAnswer, PressProposalResult, PressSlotResult } from '../../shared/types/prepared-press'
@@ -72,6 +76,8 @@ export interface OpenBefore { recordId: string; approver?: string | null }
 /** What the press needs of the outgoing mail (services/mail/outbound-mail.ts). */
 export interface PressMail {
   get(member: Member, messageId: unknown): Outcome<{ draft: OutboundMailView }>
+  /** Why the draft may not go with its files as they are now (its send's own check), or null. */
+  filesRefusal(member: Member, messageId: string): Promise<Refusal | null>
   /** What the member's own mail says now, or said at `asOf`, line by line (a correction's 前 and 後). */
   lines(member: Member, messageId: string, asOf: string | null): PressLine[]
   send(member: Member, messageId: unknown, body: unknown): Promise<Outcome<MailSendAnswer>>
@@ -86,6 +92,8 @@ export interface PressCorrections {
   chainOf(companyId: string, runId: string): string[]
   /** Everything the run's set may hold, with what the runs it corrects made. */
   heldBy(companyId: string, runId: string): SetItem[]
+  /** What stays where it is until this open correction ends (`sendRefusal`). */
+  heldBack(companyId: string, runId: string): SetItem[]
   /** The records a correction wrote besides its set, by title (null: not the member's to read). */
   otherWrites(member: Member, runId: string): Array<{ title: string | null }>
 }
@@ -187,8 +195,11 @@ export function setOfOperations(ops: readonly AiRunOperationRow[]): { items: Set
   return { items: [...approvals, ...mails], incomplete }
 }
 
-/** A set still to press (`pendingSets`): its run, the record it was prepared on, its items ready to press now, and when the run last moved. */
-export interface PendingSet { runId: string; recordId: string; itemIds: string[]; at: string }
+/**
+ * A set still to press (`pendingSets`): its run, the record it was prepared on, its items ready to press now, and when the run
+ * last moved. `correcting`: not to press yet — its correction is open, at work or left halfway, and the set's card is where it goes on.
+ */
+export interface PendingSet { runId: string; recordId: string; itemIds: string[]; at: string; correcting?: NonNullable<DecideSetRef['correcting']> }
 /** How far back 決めること looks for sets still to press, and how many runs at most. */
 export const PENDING_SET_DAYS = 14
 export const PENDING_SET_RUNS = 30
@@ -208,6 +219,8 @@ export function requestLines(v: Pick<ApprovalView, 'create' | 'changes' | 'propo
 }
 
 const BEING_CORRECTED = { error: 'AI がこの内容を直しています。終わってから、直した内容を確かめて送ってください。何も送っていません', code: 'BEING_CORRECTED' } as const
+/** The same refusal once nobody is at it: said to whoever presses, the person who asked for the correction or their approver. */
+const CORRECTION_HALTED = { error: 'AI の直しが途中で止まっているので、まだ送れません。直しを頼んだ人が、元の記録のカードで［続きを直してもらう］か［直すのをやめる］を押すと、先へ進めます。何も送っていません', code: BEING_CORRECTED.code } as const
 const ALREADY_DECIDED = {
   error: 'この件はもう決まったか、送ったあとなので、この直しでは変えられません。何も作っていません。直っていない所として本人に伝えてください。 / Already decided or sent: this correction cannot change it. Nothing was made; report it as not corrected.',
   code: 'CORRECTION_TOO_LATE',
@@ -229,7 +242,7 @@ export interface ReplacedRequest { id: string; state: 'pending' | 'sent_back'; v
  *
  * A run holds what it made and, through `revises`, what the runs before it made (`heldBy`, its own first).
  */
-export function createRunCorrections(deps: { companyData: CompanyDataSource; reads: (member: Member, row: RecordRow) => boolean }) {
+export function createRunCorrections(deps: { companyData: CompanyDataSource; reads: (member: Member, row: RecordRow) => boolean; nowMs: () => number }) {
   /** The run, then the run it corrects, and so on. */
   function chainOf(handle: CompanyData, runId: string): string[] {
     const ids: string[] = []
@@ -260,6 +273,13 @@ export function createRunCorrections(deps: { companyData: CompanyDataSource; rea
     chainOf: (companyId: string, runId: string): string[] => chainOf(deps.companyData.forCompany(companyId), runId),
     heldBy: (companyId: string, runId: string): SetItem[] => heldBy(deps.companyData.forCompany(companyId), runId),
 
+    /** What an open correction keeps from leaving (`sendRefusal`, seen from the run): its own person's things of the sets it corrects. */
+    heldBack(companyId: string, runId: string): SetItem[] {
+      const handle = deps.companyData.forCompany(companyId)
+      const run = handle.aiRuns.byId(runId)
+      return run?.revises && run.closedAt === null ? heldBy(handle, runId).filter(i => personOf(handle, i.kind, i.id) === run.userId) : []
+    },
+
     /** The records a correction wrote besides its set, by title: null where the member reads the record no more. */
     otherWrites(member: Member, runId: string): Array<{ title: string | null }> {
       const handle = deps.companyData.forCompany(member.companyId)
@@ -275,7 +295,9 @@ export function createRunCorrections(deps: { companyData: CompanyDataSource; rea
       const person = personOf(handle, kind, id)
       for (const made of aiRuns.runsThatMade(kind === 'mail' ? 'outbound' : 'approval', id)) {
         const newest = newestOf(aiRuns, made)
-        if (newest?.revises && newest.closedAt === null && newest.userId === person) return refuse('conflict', BEING_CORRECTED.error, { code: BEING_CORRECTED.code })
+        if (!newest?.revises || newest.closedAt !== null || newest.userId !== person) continue
+        const { error, code } = claimedAt(newest, deps.nowMs()) ? BEING_CORRECTED : CORRECTION_HALTED
+        return refuse('conflict', error, { code })
       }
       return null
     },
@@ -436,8 +458,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     // Ended, and nothing to show for it, whatever the reason (the AI asked the same again, a change this comparison does
     // not know): said, never a set that looks corrected.
     if (run.closedAt !== null && changes.length === 0 && others.length === 0 && left.length === 0) left.push(CORRECTION_NOTHING_LINE)
-    const working = run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > now().getTime()
-    return ok({ of: corrected.id, working, changes, others, left })
+    return ok({ of: corrected.id, working: claimedAt(run, now().getTime()), changes, others, left })
   }
 
   /** What a slot's content says, line by line (label → words): a request's fields after it, a mail's words, recipients and files. */
@@ -445,6 +466,13 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     if (f.approval) return requestLines(f.approval as ApprovalView)
     if (f.draft) return mail.lines(member, f.draft.id, asOf)
     return []
+  }
+
+  /** Whether a prepared thing is still the member's to press, or to send: read as a list does. */
+  function stillOpen(member: Member, i: SetItem): boolean {
+    if (i.kind === 'approval') { const v = approvals.glance(member, i.id); return v?.state === 'pending' && v.viewerMayApprove }
+    const d = mail.get(member, i.id)
+    return d.ok && d.value.draft.state === 'draft'
   }
 
   const idOf = (f: Filled): string | null => f.approval?.id ?? f.draft?.id ?? null
@@ -555,6 +583,15 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       before.push(state === 'ready' ? 'sent' : state)
       return { slot: f.slot.slot, kind: f.slot.kind, id: idOf(f), hash: itemHash(f), state, ...(f.corrected ? { corrected: true as const } : {}) }
     })
+  }
+
+  /** The first slot this press would send whose mail may not go with its files as they are now (its send would refuse it); null: none. */
+  async function fileRefusal(member: Member, filled: Filled[], views: PreparedSlotView[]): Promise<{ at: number; refusal: Refusal } | null> {
+    for (const [at, f] of filled.entries()) {
+      const refusal = f.draft && views[at].state === 'ready' ? await mail.filesRefusal(member, f.draft.id) : null
+      if (refusal) return { at, refusal }
+    }
+    return null
   }
 
   /**
@@ -676,12 +713,21 @@ export function createPreparedPress(deps: PreparedPressDeps) {
      * (the one the record's card shows, `ofRecord`), with the items of it that are ready to press now. Read as the member
      * (`readSet`: a set holding anything they cannot read is left out whole, nothing of it named). Runs closed in the last
      * `PENDING_SET_DAYS` days only, at most `PENDING_SET_RUNS` of them: an older set's items stay rows of their own.
+     * And the member's corrections still open (`correcting`), with what they hold back: pressed alone each would only be refused.
      */
     async pendingSets(member: Member): Promise<PendingSet[]> {
       const r = deps.companyData.forCompany(member.companyId).aiRuns
       const since = new Date(now().getTime() - PENDING_SET_DAYS * 86_400_000).toISOString()
       const out: PendingSet[] = []
       const looked = new Set<string>()
+      for (const run of r.openOf(member.userId)) {
+        if (!run.revises || run.subject.kind !== 'record') continue
+        // The record's card shows its newest set: one that is no longer this correction leads nowhere from there.
+        const newest = await service.ofRecord(member, run.subject.id)
+        if (!newest.ok || newest.value.runId !== run.id) continue
+        const itemIds = deps.corrections.heldBack(member.companyId, run.id).filter(i => stillOpen(member, i)).map(i => i.id)
+        if (itemIds.length > 0) out.push({ runId: run.id, recordId: run.subject.id, itemIds, at: run.updatedAt, correcting: claimedAt(run, now().getTime()) ? 'working' : 'stopped' })
+      }
       for (const run of r.closedOnRecordsSince(member.userId, since, PENDING_SET_RUNS)) {
         const recordId = run.subject.id
         if (looked.has(recordId)) continue
@@ -740,8 +786,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       const out = new Set<string>()
       const at = now().getTime()
       for (const run of handle.aiRuns.openOf(member.userId)) {
-        if (run.subject.kind !== 'record' || run.claimExpiresAt === null) continue
-        if (Date.parse(run.claimExpiresAt) <= at || at - Date.parse(run.createdAt) >= PREPARING_HIDDEN_MS) continue
+        if (run.subject.kind !== 'record' || !claimedAt(run, at) || at - Date.parse(run.createdAt) >= PREPARING_HIDDEN_MS) continue
         const sep = run.step.indexOf(PLUGIN_RUN_STEP_SEPARATOR)
         if (sep <= 0) continue
         const pluginId = run.step.slice(0, sep)
@@ -766,7 +811,10 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       const correction = await correctionOf(member, runId, set.value.filled)
       if (!correction.ok) return correction
       const correctedBy = deps.companyData.forCompany(member.companyId).aiRuns.correctionOf(runId)?.id
-      return ok({ prepared: { ...(correction.value ? { correction: correction.value } : {}), ...(correctedBy ? { correctedBy } : {}), runId, step: set.value.step, readiness: set.value.readiness, hash: set.value.hash, slots: slotViews(member, set.value.filled), pressing: pressingNow(member, runId), ...(deps.records ? { proposals } : {}) } })
+      const slots = slotViews(member, set.value.filled)
+      const stopping = set.value.readiness === 'ready' && !correctedBy ? await fileRefusal(member, set.value.filled, slots) : null
+      if (stopping) slots[stopping.at].blocked = { code: String(stopping.refusal.body.code), error: wordsOf(stopping.refusal.body) ?? '' }
+      return ok({ prepared: { ...(correction.value ? { correction: correction.value } : {}), ...(correctedBy ? { correctedBy } : {}), runId, step: set.value.step, readiness: set.value.readiness, hash: set.value.hash, slots, pressing: pressingNow(member, runId), ...(deps.records ? { proposals } : {}) } })
     },
 
     /**
@@ -843,6 +891,9 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         const unseen = earlierNotShownText(f.draft.earlierToSame, b.earlierShown)
         if (unseen !== null) return refuse('conflict', unseen, { code: 'EARLIER_SEND_NOT_SHOWN' })
       }
+      // …or one its own send would refuse for its files (a copy gone, another document now).
+      const stopping = await fileRefusal(member, first.value.filled, views)
+      if (stopping) return stopping.refusal
       const claim = deps.newClaim()
       const at = now()
       if (!r.claimPress(runId, { hash: b.hash, claim, by: member.userId, at: at.toISOString(), leaseUntil: new Date(at.getTime() + PRESS_LEASE_MS).toISOString() }, at.toISOString())) {

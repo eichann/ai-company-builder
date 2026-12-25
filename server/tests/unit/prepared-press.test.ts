@@ -20,7 +20,7 @@ import type { Member } from '../../src/services/access'
 import type { ApprovalView } from '../../../shared/types/approvals'
 import type { OutboundMailView } from '../../../shared/types/outbound-mail'
 import type { AiRunView } from '../../../shared/types/ai-runs'
-import { ok, refuse } from '../../src/services/outcome'
+import { ok, refuse, type Refusal } from '../../src/services/outcome'
 import { notSentVault } from '../../src/services/plugins/plugin-operation-common'
 import { NOT_SENT_VAULT_TEXT } from '../../../shared/core/vault-words'
 
@@ -129,6 +129,8 @@ function world(o: {
   pluginOps?: Record<string, string>
   approve?: (id: string) => ReturnType<PressApprovals['approve']>
   send?: (id: string) => ReturnType<PressMail['send']>
+  /** Why a mail may not go with its files now, by its id. */
+  fileRefusals?: Record<string, Refusal>
   /** The run's record's meetings (`at`: when held) and the 案 of each; absent: the press is given no records. */
   meetings?: Array<{ id: string; at: string; unreadable?: boolean }>
   proposals?: Array<{ id: string; meeting: string; state?: string; version?: number; title?: string; may?: boolean; type?: string }>
@@ -225,8 +227,10 @@ function world(o: {
       return ok({ approval: a })
     },
   }
+  const filesAsked: string[] = []
   const mail: PressMail = {
     lines: () => [],
+    filesRefusal: async (_m, id) => { filesAsked.push(id); return o.fileRefusals?.[id] ?? null },
     get: (_m, id) => {
       const d = drafts.get(id as string)
       return d && !o.unreadable?.includes(id as string) ? ok({ draft: d }) : refuse('not-found', 'ありません')
@@ -242,7 +246,7 @@ function world(o: {
   }
   let claims = 0
   const service = createPreparedPress({
-    companyData, approvals: presses, mail, corrections: createRunCorrections({ companyData, reads: () => true }), now: () => new Date(clock), newClaim: () => `claim-${++claims}`,
+    companyData, approvals: presses, mail, corrections: createRunCorrections({ companyData, reads: () => true, nowMs: () => clock }), now: () => new Date(clock), newClaim: () => `claim-${++claims}`,
     runs: { claimCorrection: async () => { throw new Error('not here') }, get: (_m, runId) => runId === 'run-1' ? ok({ run: { id: 'run-1' } as AiRunView }) : refuse('not-found', '実行の記録が見つかりません', { code: 'RUN_NOT_FOUND' }) },
     plugin: async () => ({ version: '1.0.0', fingerprint: 'fp', sends: step => (step === 'after_meeting' ? o.sends : undefined) }),
     ...(o.meetings ? { records: pressRecords } : {}),
@@ -250,7 +254,7 @@ function world(o: {
   /** What the person saw: the set's hash and each slot's, as the app sends them back with the press. */
   const hash = async () => { const v = await service.view(member, 'run-1'); if (!v.ok) throw new Error(JSON.stringify(v)); return { hash: v.value.prepared.hash, slots: v.value.prepared.slots.map(x => ({ slot: x.slot, hash: x.hash })) } }
   return {
-    service, calls, cards, hash, approvals, drafts, seenByApprove, adopts, props,
+    service, calls, filesAsked, cards, hash, approvals, drafts, seenByApprove, adopts, props,
     /** What each mail's own send was given. */
     mailBodies,
     pressNow: async (more: Record<string, unknown> = {}) => service.press(member, 'run-1', { ...await hash(), ...more }),
@@ -632,6 +636,25 @@ describe('a mail still marked 「要確認」 refuses the whole set before anyth
     expect(!r.ok && r.body.code).toBe('UNFILLED_LEFT')
     expect(!r.ok && String(r.body.error)).toContain('日程')
     expect(w.calls).toEqual([])
+  })
+})
+
+describe('a mail that may not go with its files refuses the whole set before anything starts', () => {
+  const gone = { 'mail-1': refuse('conflict', '添付のファイルがありません。何も送っていません。', { code: 'ATTACHMENT_GONE' }) }
+  it('no request approved, nothing sent, no claim; the view says it beforehand, on the mail\'s own slot', async () => {
+    const w = world({ sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1')], fileRefusals: gone })
+    const r = await w.pressNow()
+    expect(!r.ok && r.body).toMatchObject({ code: 'ATTACHMENT_GONE', error: '添付のファイルがありません。何も送っていません。' })
+    expect(w.calls).toEqual([])
+    expect(w.pressState()).toBeNull()
+    const v = await w.service.view(member, 'run-1')
+    expect(v.ok && v.value.prepared.slots.map(s => s.blocked)).toEqual([undefined, { code: 'ATTACHMENT_GONE', error: '添付のファイルがありません。何も送っていません。' }])
+  })
+
+  it('a mail that went already is not asked about: the rest of the set still goes', async () => {
+    const w = world({ sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1', { state: 'sent' })], fileRefusals: gone })
+    expect(await w.pressNow()).toMatchObject({ ok: true })
+    expect(w.filesAsked).toEqual([])
   })
 })
 

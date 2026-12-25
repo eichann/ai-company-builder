@@ -158,7 +158,7 @@ const set = (): PreparedSetView => ({
   slots: [
     { slot: 'amount', kind: 'operation', id: approval.id, hash: approval.hash, state: states.amount, ...(corrected?.correction?.changes.length ? { corrected: true as const } : {}) },
     noMail ? { slot: 'thanks', kind: 'mail', id: null, hash: null, state: 'absent' }
-      : { slot: 'thanks', kind: 'mail', id: draft.id, hash: draft.hash, state: states.thanks },
+      : { slot: 'thanks', kind: 'mail', id: draft.id, hash: draft.hash, state: states.thanks, ...(CASE === 'gonefile' ? { blocked: { code: 'ATTACHMENT_GONE', error: '付けたファイルが、もうありません。もう一度付けてください。何も送っていません。' } } : {}) },
   ],
   ...corrected,
 })

@@ -114,11 +114,12 @@ export interface DecideItemView {
 }
 
 /**
- * The app's mark that it draws a set's row (`?sets=rows`): only then does a set none of whose items is a row (a mail draft
+ * The app's marks. `corrections=rows`: it draws the row of a set being corrected in its own words; without it those items
+ * come as rows of their own, as before (an older app would call the set ready to press). `sets=rows`: it draws a set's row: only then does a set none of whose items is a row (a mail draft
  * only) come as a row of its own, on its record. An app without the mark would read that row as the record shown in
  * 決めること and leave the record's notices out of お知らせ.
  */
-export const DECIDE_SET_ROWS_QUERY = 'sets=rows'
+export const DECIDE_SET_ROWS_QUERY = 'sets=rows&corrections=rows'
 
 export interface DecideSetRef {
   /** `set:<run id>`. */
@@ -126,4 +127,9 @@ export interface DecideSetRef {
   recordId: string
   title: string
   count: number
+  /**
+   * The set is not to press yet: an AI is at work correcting it, or its correction stopped halfway (the record's card is
+   * where it is gone on with, or given up). Only for an app that says it draws it (`corrections=rows`).
+   */
+  correcting?: 'working' | 'stopped'
 }

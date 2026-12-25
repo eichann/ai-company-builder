@@ -52,7 +52,6 @@ import type {
   PluginAudiencePreview,
   PluginAudienceView,
   PluginMappingCheck,
-  PluginMoneyBatchesView,
   PluginSheetsView,
   SheetAudienceVerdict,
   SheetOpenersView,
@@ -533,7 +532,6 @@ export const pluginMappingCheckSchema = topLevel<PluginMappingCheck>({ reachable
 export const importReportSchema = topLevel<ImportReport>({ status: str, reason: nullableStr, objects: obj, startedAt: str, finishedAt: str })
 export const connectionRenewSchema = topLevel<{ connectionId: string }>({ connectionId: str })
 export const pluginRolesSchema = topLevel<PluginRolesView>({ pluginId: str, label: str, roles: list, overrides: list, history: list })
-export const pluginMoneyBatchesSchema = topLevel<PluginMoneyBatchesView>({ pluginId: str, fields: list })
 /** A business's sheets copied into company spreadsheets (server services/sheet-copies.ts). */
 export const pluginSheetsSchema = topLevel<PluginSheetsView>({ pluginId: str, sheets: list })
 /** Who can open a file, before choosing it (nothing written). */
