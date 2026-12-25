@@ -37,7 +37,7 @@ const FORM = html(`<title>架空の注文</title><h1>注文</h1>
 <p><a href="/changes?x=1" target="_blank" rel="opener">読むと変わる窓</a> <a href="/detail/7" target="_blank">7番の詳細</a></p>
 <p><button onclick="const w=window.open('/pick?short');setTimeout(()=>w.close(),1500);setTimeout(()=>window.open('/pick?again'),2500)">閉じてまた開く</button>
 <button onclick="const w=window.open('','later');setTimeout(()=>{w.location='/pick'},7000)">あとで行き先を決める</button> <button onclick="const w=window.open('/pick','front');setTimeout(()=>w.focus(),500)">手前に出す窓</button></p>`)
-const PICK = html(`<title>選ぶ</title><p><label>名前 <input id="q"></label> <button onclick="find()">さがす</button></p><ul id="list"></ul>
+const PICK = html(`<title>選ぶ</title><p><label>名前 <input id="q" onkeydown="if(event.key==='Enter')find()"></label> <button onclick="find()">さがす</button></p><ul id="list"></ul>
 <p><button onclick="fetch('/in-second',{method:'POST',body:'keep=1'}).then(r=>r.text(),()=>'x').then(t=>{document.getElementById('said').textContent='答え '+t})">よく使う先に入れる</button> <span id="said"></span></p>
 <p><button onclick="window.open('/pick?deeper')">さらに開く</button> <button onclick="navigator.sendBeacon('/closing-beacon','1');fetch('/closing-keepalive',{method:'POST',body:'1',keepalive:true}).catch(()=>{});window.close()">決めて閉じる</button> <button onclick="fetch('https://other.test/a').catch(()=>{})">よそを読む</button> <a href="/file.csv" download>保存する</a></p>
 <script>fetch('/on-load',{method:'POST',body:'1'}).catch(()=>{});
@@ -146,7 +146,8 @@ app.whenReady().then(async () => {
   await until(async () => (await see()).elements.some(e => e.name === '名前'))
   out.screen = (await win.browse.screenshot?.((await win.browse.snapshot())!)) !== null
   await does('type', '名前', '青空')
-  await does('click', 'さがす')
+  // A key goes to the window shown, never to the page behind it.
+  await win.browse.act({ do: 'key', key: 'Enter' }, signal)
   const picked = await does('click', '青空文具')
   out.picked = { outcome: picked.outcome, window: picked.window, windows: windows() }
   out.value = (await see()).elements.find(e => e.name === '取引先')?.value
