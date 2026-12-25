@@ -77,7 +77,7 @@ export const EXAMPLE_TYPE: Doc = {
     site_state: {
       label: '申請の状態', kind: 'choice', source: 'server', on_create: 'refuse', options: ['waiting', 'approved'],
       seen_on_site: { key: 'request_no', page: 'request_url', at: 'seen_at', action: 'seen', words: { waiting: ['承認待ち'], approved: ['承認済み'] }, state_heading: ['状態'], key_heading: ['申請番号'], lists: ['https://site.example/list/open', 'https://site.example/list/closed'],
-        means: { waiting: 'waiting', approved: 'done' }, turn: { step: ['いまの段階'], who: ['いまの承認者'] }, route: { step: ['段階'], who: ['承認者'], number: ['順番'], none: ['未選択'], how: ['決まり方'], all: ['全員'], any: ['1人'], look: ['確認'] } },
+        means: { waiting: 'waiting', approved: 'done' }, turn: { step: ['いまの段階'], who: ['いまの承認者'] }, route: { step: ['段階'], who: ['承認者'], same_name: 'one_step', number: ['順番'], none: ['未選択'], how: ['決まり方'], all: ['全員'], any: ['1人'], look: ['確認'] } },
     },
     handed_at: { label: '見た日時', kind: 'datetime', source: 'server', on_create: 'refuse' },
     handed: {
@@ -88,6 +88,11 @@ export const EXAMPLE_TYPE: Doc = {
     settled: {
       label: '受付の状態', kind: 'choice', source: 'server', on_create: 'refuse', options: ['waiting'],
       seen_on_site: { key: 'request_no', page: 'request_url', at: 'settled_at', action: 'see_settled', words: { waiting: ['受付中'] }, state_heading: ['状態'], key_heading: ['申請番号'], means: { waiting: 'waiting' }, turn: { only_one: true } },
+    },
+    passed_at: { label: '見た日時', kind: 'datetime', source: 'server', on_create: 'refuse' },
+    passed: {
+      label: '稟議の状態', kind: 'choice', source: 'server', on_create: 'refuse', options: ['waiting'],
+      seen_on_site: { key: 'request_no', page: 'request_url', at: 'passed_at', action: 'see_passed', words: { waiting: ['稟議中'] }, state_heading: ['状態'], key_heading: ['申請番号'], means: { waiting: 'waiting' }, turn: { step: ['段階'], who: ['承認者'], number: ['順番'], state: ['結果'], waiting: ['承認待ち'], done: ['承認済み'], later: ['未到達'], skipped: ['省略'], returned: ['差し戻し'], empty: 'later', latest: 'bottom', same_name: 'one_step', none: ['未選択'], how: ['決まり方'], all: ['全員'], any: ['1人'], look: ['確認'] } },
     },
   },
   links: {
@@ -106,6 +111,7 @@ export const EXAMPLE_TYPE: Doc = {
     seen: { label: 'サイトで見た状態を残す', who: ['ai'], args: { site_state: 'choice', seen_at: 'datetime' } },
     see_handed: { label: '回覧を見た', who: ['ai'], args: { handed: 'choice', handed_at: 'datetime' } },
     see_settled: { label: '受付を見た', who: ['ai'], args: { settled: 'choice', settled_at: 'datetime' } },
+    see_passed: { label: '稟議を見た', who: ['ai'], args: { passed: 'choice', passed_at: 'datetime' } },
     finish: {
       label: '終える', from: ['open'], to: 'done', who: ['assignee', 'admin'], who_fallback: ['anyone'], notify: ['requested_by'], attach: ['files'], note: 'optional',
       history_line: true, decision: true, approval: 'none', args: { email: 'text' }, optional: ['email'], hand_to: 'assignee', ok_from: ['requested_by'],
@@ -168,7 +174,7 @@ export const PLACES: readonly Place[] = [
   { id: 'type', file: 'type', title: 'types/<型>.md の先頭（--- の間）', at: [[]] },
   { id: 'field', file: 'type', title: 'fields.<欄>', at: [['fields', 'counterpart_kind'], ['fields', 'customer_id'], ['fields', 'amount'], ['fields', 'ok_note'], ['fields', 'site_state']] },
   { id: 'field_seen_on_site', file: 'type', title: 'fields.<欄>.seen_on_site', at: [['fields', 'site_state', 'seen_on_site']] },
-  { id: 'field_seen_turn', file: 'type', title: 'fields.<欄>.seen_on_site.turn', at: [['fields', 'site_state', 'seen_on_site', 'turn'], ['fields', 'handed', 'seen_on_site', 'turn'], ['fields', 'settled', 'seen_on_site', 'turn']] },
+  { id: 'field_seen_turn', file: 'type', title: 'fields.<欄>.seen_on_site.turn', at: [['fields', 'site_state', 'seen_on_site', 'turn'], ['fields', 'handed', 'seen_on_site', 'turn'], ['fields', 'settled', 'seen_on_site', 'turn'], ['fields', 'passed', 'seen_on_site', 'turn']] },
   { id: 'field_seen_route', file: 'type', title: 'fields.<欄>.seen_on_site.route', at: [['fields', 'site_state', 'seen_on_site', 'route']] },
   { id: 'link', file: 'type', title: 'links.<つながり>', at: [['links', 'customer'], ['links', 'bundle']] },
   { id: 'type_rule', file: 'type', title: 'rules.<決まり>', at: [['rules', 'checked']] },

@@ -10,13 +10,13 @@ import path from 'node:path'
 import { addressForm, createSeenOnSite, SEEN_LIMITS, type PageLook, type PageLooked } from '../electron/features/browser/seen'
 import { createConfirmedPlaces, KEPT_PER_PRESS } from '../electron/features/browser/seen-confirmed'
 import { actionToolSpecs } from '../electron/records/tools'
-import { JSDOM } from 'jsdom'
-import { BROWSER_POINT_SCRIPT, pointPage, readBrowserPageWords } from '../shared/browser-point'
+import { pointPage } from '../shared/browser-point'
 import { siteStateRows } from '../shared/seen-on-site'
 import { fieldText, historyLines } from '../shared/record-views'
 import type { LedgerEntry } from '../../shared/core/record-ledger'
 import { parseTypeFile, type TypeDefinition } from '../../shared/core/record-types'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { readHtml } from './site-page'
 
 const SITE = 'work.example.jp'
 const CASES = {
@@ -57,9 +57,7 @@ actions:
 
 /** A page as its own reader gives it (jsdom draws nothing: each cell stands in its row all the same). */
 function drawn(html: string) {
-  const { window } = new JSDOM(`<!doctype html><body>${html}`, { runScripts: 'outside-only' })
-  window.Range.prototype.getBoundingClientRect = () => ({ top: 0, bottom: 0, height: 0 }) as DOMRect
-  return pointPage(readBrowserPageWords(window.eval(BROWSER_POINT_SCRIPT))!)
+  return pointPage(readHtml(html)!)
 }
 const tableOf = (...rows: string[]) => `<table>${rows.map(r => `<tr>${r.split(' | ').map(c => (c.startsWith('!') ? `<th>${c.slice(1)}</th>` : `<td>${c}</td>`)).join('')}</tr>`).join('')}</table>`
 
@@ -126,7 +124,7 @@ function world(name: Name, places = office(), numbered = true, lists: readonly s
       const shown = w.pages[ask.path] ?? w.page
       if (typeof shown !== 'string') return shown
       const page = shown.startsWith('<') ? drawn(shown) : pointPage({ lines: shown.split('\n').map(l => ({ row: l.startsWith('#'), places: l.replace(/^#/, '').split(' | ') })), truncated: false })
-      return { kind: 'read', ...ask.read(JSON.stringify({ answers: [{ item: 1, line: w.points, words: page.lines[w.points - 1].text }] }), page)!, pictures: w.pictures }
+      return { kind: 'read', ...ask.read(ask.item ? JSON.stringify({ answers: [{ item: 1, line: w.points, words: page.lines[w.points - 1].text }] }) : '', page)!, pictures: w.pictures }
     },
   })
   const look = (person = true, signal?: AbortSignal) => seen.look({ companyId: 'co', recordId: id, field: c.field, person, ...(signal ? { signal } : {}) })
@@ -525,7 +523,7 @@ function waits(name: Name, places = office(), no: string = CASES[name].key, url 
   page(people)
   return { ...it, page }
 }
-const reads = (name: string) => ({ is: 'read', now: [{ number: null, step: null, people: [name] }] })
+const reads = (name: string) => ({ is: 'read', now: [{ number: null, step: null, people: [name] }], route: null })
 
 for (const name of NAMES) {
   test(`${name}: one press confirms the state and whose turn it is; the next one's turn is read with nobody there, and its end is still kept`, async () => {
@@ -692,7 +690,7 @@ test('a list that says the step alone: its name is told and that nobody is named
     list(word, '課長確認')
     const kept = await confirmed()
     assert.ok(kept.kind === 'kept')
-    assert.deepEqual(kept.turn, { is: 'read', now: [{ number: null, step: '課長確認', people: null }] })
+    assert.deepEqual(kept.turn, { is: 'read', now: [{ number: null, step: '課長確認', people: null }], route: null })
     list(word, '部長確認')
     const next = await look(false)
     assert.ok(next.kind === 'kept' && next.turn?.is === 'read')
@@ -702,4 +700,106 @@ test('a list that says the step alone: its name is told and that nobody is named
     assert.ok(over.kind === 'kept')
     assert.deepEqual([over.means, over.turn], ['done', null])
   }
+})
+
+/** The list says the state and a step's name; who of the step still waits stands on the thing's own page, in the table of its steps. */
+function stepped(name: Name, places = office(), no: string = CASES[name].key, lists: readonly string[] = [`https://${SITE}/list`]) {
+  const c = CASES[name], { word, value, people, other } = WAITS[name]
+  const it = world(name, places, true, lists)
+  Object.assign(it.w.record.fields, { no, url: `https://${SITE}/items/${no}` })
+  Object.assign(it.w.def.fields[c.field].seenOnSite!, { means: { [value]: 'waiting', [c.value]: 'done' }, turn: { step: ['進み'], who: ['担当'], state: ['印'], says: { waiting: ['まだ'], done: ['済'] }, empty: 'later' } })
+  const own = `/items/${no}`
+  const list = (state: string) => { it.w.pages['/list'] = tableOf(`!番号 | !件名 | !${c.state} | !進み`, `${no} | 見本 | ${state} | 二番目`) }
+  const steps = (first: string, second = people as string) => { it.w.pages[own] = tableOf(`!番号 | ${no}`) + tableOf('!進み | !担当 | !印', `一番目 | ${other} | 済`, `二番目 | ${second} | ${first}`, '三番目 | 原 ひろ | ') }
+  list(word)
+  steps('まだ')
+  return { ...it, own, list, steps }
+}
+const ROUTE = [{ number: 1, step: '一番目' }, { number: 2, step: '二番目' }, { number: 3, step: '三番目' }]
+const waitsFor = (person: string) => ({ is: 'read', now: [{ number: 2, step: '二番目', people: [person] }], route: ROUTE })
+
+for (const name of NAMES) {
+  test(`${name}: the table of the steps is read on its own page after a list said that it waits; one press shows both and confirms both`, async () => {
+    const { w, look, seen, list, steps, own, places } = stepped(name)
+    w.pictures = ['data:image/png;base64,AA']
+    const shown = await look()
+    assert.ok(shown.kind === 'to-confirm')
+    assert.deepEqual([shown.turn, shown.pictures.length, w.looks.map(l => l.path)], [waitsFor(WAITS[name].people), 2, ['/list', own]])
+    assert.deepEqual(w.looks.map(l => l.item === null), [false, true], 'no AI is asked of the second page')
+    assert.equal((await seen.keep('co', shown.id)).kind, 'kept')
+
+    // Another person has the step now, and nobody is there to press.
+    steps('まだ', '小田 実')
+    const later = await look(false)
+    assert.ok(later.kind === 'kept')
+    assert.deepEqual(later.turn, waitsFor('小田 実'))
+    // The next thing of the business, by its own number.
+    const next = await stepped(name, places, 'R-9').look(false)
+    assert.ok(next.kind === 'kept' && next.turn?.is === 'read')
+    // The same table on another form of the thing's address: its place is not confirmed yet.
+    const moved = stepped(name, places, 'R-10')
+    moved.w.record.fields.url = `https://${SITE}/old/items/R-10`
+    moved.w.pages['/old/items/R-10'] = moved.w.pages[moved.own]
+    const elsewhere = await moved.look(false)
+    assert.ok(elsewhere.kind === 'unsure' && elsewhere.why === 'not-confirmed')
+
+    list(CASES[name].shown)
+    w.looks.length = 0
+    const over = await look(false)
+    assert.ok(over.kind === 'kept')
+    assert.deepEqual([over.means, over.turn, w.looks.length], ['done', null, 1], 'over: its own page is not opened')
+  })
+}
+
+test('the table not read: the state is kept, and what the list says of the step is never told in its place', async () => {
+  const { w, look, confirmed, steps, own } = stepped('request')
+  await confirmed()
+  const unread = { is: 'unread' }
+  for (const [what, page] of [['no table', tableOf('!番号 | R-2041')], ['another\'s page', tableOf('!番号 | R-1') + tableOf('!進み | !担当 | !印', '二番目 | 森口 | まだ')], ['not there', ABSENT], ['not drawn', UNREAD], ['over since the list was read', `<p>承認済み</p>${tableOf('!番号 | R-2041') + tableOf('!進み | !担当 | !印', '二番目 | 森口 | まだ')}`]] as const) {
+    w.pages[own] = page
+    const r = await look(false)
+    assert.ok(r.kind === 'kept', what)
+    assert.deepEqual([r.means, r.turn], ['waiting', unread], what)
+  }
+  w.record.fields.url = null
+  const alone = await look(false)
+  assert.ok(alone.kind === 'kept')
+  assert.deepEqual(alone.turn, unread, 'it has no page of its own')
+  const listed = w.pages['/list']
+  w.pages['/list'] = tableOf('!番号 | !件名 | !状態 | !進み | !担当 | !印', 'R-2041 | 見本 | 承認待ち | 二番目 | 森口 | まだ')
+  const all = await look()
+  assert.ok(all.kind === 'to-confirm')
+  assert.deepEqual(all.turn, unread, 'a list with everything in it is no table of steps')
+  // Its details drawn beside the list, and its own page not to be read.
+  w.pages['/list'] = String(listed) + tableOf('!番号 | R-2041') + tableOf('!進み | !担当 | !印', '二番目 | 森口 | まだ')
+  w.record.fields.url = `https://${SITE}${own}`
+  w.pages[own] = UNREAD
+  const beside = await look(false)
+  assert.ok(beside.kind === 'kept')
+  assert.deepEqual(beside.turn, unread)
+  w.pages['/list'] = listed
+  // Signed out in between: what stops every page is told, as from any page.
+  w.record.fields.url = `https://${SITE}${own}`
+  w.pages[own] = { kind: 'not-read', why: 'need-login' }
+  assert.deepEqual(await look(false), { kind: 'not-looked', why: 'need-login', site: SITE })
+  // Made another way since the press: nobody there, nothing told of whose turn it is.
+  steps('まだ')
+  w.pages[own] = String(w.pages[own]).replace('<th>印</th>', '<th>印</th><th>メモ</th>').replaceAll(/<\/td><\/tr>/g, '</td><td></td></tr>')
+  const changed = await look(false)
+  assert.ok(changed.kind === 'unsure' && changed.why === 'not-confirmed')
+})
+
+test('with no picture of the table there is nothing to press', async () => {
+  const { w, look, own } = stepped('request')
+  w.duringLook = () => { w.pictures = w.looks.at(-1)!.path === own ? null : ['data:image/png;base64,AA'] }
+  const r = await look()
+  assert.ok(r.kind === 'unsure' && r.why === 'no-picture')
+})
+
+test('with no list, the one look at its own page gives the state and the table', async () => {
+  const { w, look, own } = stepped('request', office(), 'R-2041', [])
+  w.pages[own] = tableOf('!番号 | R-2041', '!状態 | 承認待ち') + tableOf('!進み | !担当 | !印', '二番目 | 森口 | まだ')
+  const r = await look()
+  assert.ok(r.kind === 'to-confirm')
+  assert.deepEqual([r.turn?.is, w.looks.length], ['read', 1])
 })

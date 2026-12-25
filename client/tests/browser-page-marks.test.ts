@@ -4,13 +4,11 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { JSDOM } from 'jsdom'
-import { BROWSER_POINT_SCRIPT, readBrowserPageWords } from '../shared/browser-point'
+import { readBrowserPageWords } from '../shared/browser-point'
+import { readHtml } from './site-page'
 
 function marksOf(body: string) {
-  const { window } = new JSDOM(`<!doctype html><style>a, span { display: inline }</style><body>${body}`, { runScripts: 'outside-only' })
-  window.Range.prototype.getBoundingClientRect = () => ({ top: 0, bottom: 0, height: 0 }) as DOMRect
-  const words = readBrowserPageWords(window.eval(BROWSER_POINT_SCRIPT))
+  const words = readHtml(body)
   assert.ok(words?.marks, body)
   return words.marks
 }
@@ -47,14 +45,23 @@ test('a table that does not come out whole gives no row', () => {
   assert.deepEqual(marksOf('<dl><dd>b</dd><dt>a</dt></dl>').lists.map(l => l.items), [null])
 })
 
+test('a picture in a cell comes with the words the page keeps for it, and is told from an empty cell without any', () => {
+  const of = (cell: string) => { return marksOf(html(`1|${cell}`)).tables[0].rows![0].pictures[1] }
+  for (const [cell, expected] of [
+    ['', []], ['済', []], ['<img alt="済">', ['済']], ['<img title="済">', ['済']], ['<img>', ['']], ['<svg><title>済</title><path/></svg>', ['済']], ['<i role="img" aria-label="済"><svg></svg></i>', ['済']],
+    ['<span title="済"><img></span>', ['済']], ['<img alt="済" style="visibility: hidden">', []], ['<img alt="済"><img alt="戻し">', ['済', '戻し']], ['佐倉 <img alt="済">', ['済']],
+    ['<i title="済" style="background-image: url(/x.png)"></i>', ['済']], ['<i style="background-image: url(/x.png)"></i>', ['']], ['<i style="background-image: linear-gradient(red, blue)"></i>', []],
+  ] as const) assert.deepEqual(of(cell), expected, cell)
+})
+
 test('marks out of shape make the whole page none', () => {
   const page = { lines: [{ row: true, places: ['a', 'b'] }], truncated: false, frames: false }
-  const row = { at: [0], cells: [['a'], ['b']], from: ['own', 'left'], head: [true, false], more: [false, false] }
+  const row = { at: [0], cells: [['a'], ['b']], from: ['own', 'left'], head: [true, false], more: [false, false], pictures: [[], ['']] }
   const item = { at: [0], names: ['a'], values: ['b'], more: false }
   const good = { ...page, marks: { tables: [{ at: [0], rows: [row] }, { at: [], rows: null }], lists: [{ at: [0], items: [item] }] } }
   assert.deepEqual(readBrowserPageWords(JSON.stringify(good)), good)
   const table = (r: unknown) => ({ tables: [{ at: [0], rows: [row, r] }], lists: [] })
-  for (const marks of [null, {}, { tables: [] }, table(null), table({ ...row, at: [1] }), table({ ...row, cells: [['a']] }), table({ ...row, cells: ['a', 'b'] }), table({ ...row, from: ['own', 'x'] }), table({ ...row, head: [true] }), table({ ...row, more: undefined }),
+  for (const marks of [null, {}, { tables: [] }, table(null), table({ ...row, at: [1] }), table({ ...row, cells: [['a']] }), table({ ...row, cells: ['a', 'b'] }), table({ ...row, from: ['own', 'x'] }), table({ ...row, head: [true] }), table({ ...row, more: undefined }), table({ ...row, pictures: undefined }), table({ ...row, pictures: [[]] }), table({ ...row, pictures: ['', ''] }),
     { tables: [], lists: [{ at: [0], items: [{ ...item, values: 'b' }] }] }, { tables: [], lists: [{ at: [-1], items: null }] }]) {
     assert.equal(readBrowserPageWords(JSON.stringify({ ...page, marks })), null, JSON.stringify(marks))
   }

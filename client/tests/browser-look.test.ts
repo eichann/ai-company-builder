@@ -52,9 +52,9 @@ function world(over: Partial<ReturnType<typeof start>> = {}) {
     openPage: async (_c, host, path) => { calls.push(`open ${host}${path}`); return w.opens === 'page' ? page : w.opens },
     windowOpen: () => w.windowOpen, busyWindows: w.busy, now: () => t, pause: async ms => { t += ms },
   })
-  const run = (more: { path?: string; host?: string; signal?: AbortSignal; pictures?: boolean } = {}) => look({
-    companyId: 'company-1', host: more.host ?? HOST, path: more.path ?? PATH, target: KEY, item: seenItem({ label: '申請の状態' }, SEEN),
-    read: (answer, lines) => { const seen = readSeen(answer, SEEN, lines, KEY); return seen && { seen, lines: seen.kind === 'seen' ? [seen.at] : [] } }, pictures: more.pictures ?? true, ...(more.signal ? { signal: more.signal } : {}),
+  const run = (more: { path?: string; host?: string; signal?: AbortSignal; pictures?: boolean; item?: null } = {}) => look({
+    companyId: 'company-1', host: more.host ?? HOST, path: more.path ?? PATH, target: KEY, item: more.item === null ? null : seenItem({ label: '申請の状態' }, SEEN),
+    read: (said, lines) => { const answer = more.item === null ? w.answer : said; const seen = readSeen(answer, SEEN, lines, KEY); return seen && { seen, lines: seen.kind === 'seen' ? [seen.at] : [] } }, pictures: more.pictures ?? true, ...(more.signal ? { signal: more.signal } : {}),
   })
   return { w, run, calls, finished, jobs }
 }
@@ -82,6 +82,12 @@ test('the one page is opened, read once where the AI points, and closed; its log
   assert.deepEqual(Object.keys(jobs[0].material as object), ['target', 'items', 'page'])
   assert.equal(jobs[0].image, undefined)
   assert.equal(w.busy.size, 0)
+})
+
+test('with nothing to point at, the page is read under the same rules and the AI is shown nothing', async () => {
+  const { run, calls } = world()
+  assert.equal((await run({ item: null })).kind, 'read')
+  assert.deepEqual(calls, ['start', `open ${HOST}${PATH}`, 'continue', 'pictures 1', 'close'])
 })
 
 test('no picture is made where nobody looks, nor of what could not be said', async () => {
