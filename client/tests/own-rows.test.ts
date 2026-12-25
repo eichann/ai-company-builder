@@ -10,6 +10,7 @@ describe('a row is the member\'s own', () => {
     // A short value counts only as a cell of its own.
     assert.equal(rowWrittenBy(['机', '3'], ['机\t3']), true)
     assert.equal(rowWrittenBy(['机', '3'], ['机を13個']), false)
+    assert.equal(rowWrittenBy(['机', '12'], ['机,12,000円']), false)
   })
   it('never when its values come from two lines, two messages, or not at all', () => {
     const row = ['見本商店', '12,000円']

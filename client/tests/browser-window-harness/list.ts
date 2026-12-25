@@ -113,9 +113,17 @@ export async function listScenario(win: BrowserShellWindow, sites: Sites, dir: s
   const firsts: unknown[] = []
   let respelled: unknown = null
   let sitesAtFirstCard: number | null = null
-  for (let i = 0; i < 1200; i++) {
+  // However slow the machine: given up only when nothing moved for a minute, and then said here, not by whatever comes next.
+  const now = () => { const v = view(); return JSON.stringify(v && { phase: v.phase, stop: v.stop, states: v.states, first: v.first?.places ? v.first.row : null }) }
+  let last = ''
+  let moved = Date.now()
+  const began = moved
+  for (;;) {
     const v = view()
+    const at = `${now()} ${answers.length}`
+    if (at !== last) { last = at; moved = Date.now() }
     if (!v || v.phase === 'finished' || v.phase === 'stopped') break
+    if (Date.now() - moved > 60_000) throw new Error(`the list ${subject.page} is stuck after ${Date.now() - began} ms: ${at}`)
     if (!v.busy && v.first?.places) {
       sitesAtFirstCard ??= sites.rows.length - before
       respelled ??= v.respelled ?? null
@@ -125,6 +133,7 @@ export async function listScenario(win: BrowserShellWindow, sites: Sites, dir: s
     await wait(50)
   }
   const end = view()
+  console.log(`[list] ${subject.page}: ${Date.now() - began} ms, ${now()}`)
   lists.clear()
   await win.webContents.loadURL('https://op.test/').catch(() => {})
   await wait(300)

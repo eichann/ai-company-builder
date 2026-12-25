@@ -12,16 +12,15 @@
 import test, { before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronPath, skip } from './real-electron'
 import { BROWSER_OPERATOR_TOOLSETS } from '../shared/browser-operator-toolset-choice'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
 
 /** `behind`: below every app's windows (a Mac's level under the ordinary ones). */
 interface Shown { visible: boolean; behind: boolean; appKeepsKeyboard: boolean }
@@ -99,12 +98,12 @@ function makeCertificate(dir: string) {
 let result: Result
 
 before(async () => {
-  if (!canRun) return
+  if (skip) return
   const dir = makeTempDir('acb-browser-window-')
   makeCertificate(dir)
   const ports = [await freePort(), await freePort(), await freePort()]
   // The `electron` package names its binary (downloaded on first use since Electron 42).
-  const electron = createRequire(import.meta.url)('electron') as string
+  const electron = electronPath()
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(electron, [path.join(clientDir, 'tests/browser-window-harness/main.ts')], {
       cwd: clientDir,
@@ -131,7 +130,6 @@ before(async () => {
   assert.equal(result.error, undefined, result.error)
 })
 
-const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
 const hitsTo = (host: string) => result.hits.filter(h => h.host === host)
 
 test('nothing a page or a click does reaches a host the site does not list', { skip }, () => {

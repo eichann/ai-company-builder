@@ -11,8 +11,10 @@ export function rowWrittenBy(row: readonly string[], texts: readonly string[]): 
   const cells = row.map(cellKey).filter(c => c !== '')
   if (cells.length === 0) return false
   return texts.flatMap(t => t.split(/\r\n?|\n/)).some((line) => {
-    const said = new Set(line.split(/[\t,、，|]/).map(cellKey))
-    return cells.every(c => said.has(c) || writtenByMember(c, [line]))
+    // A comma inside a number (「12,000円」) is no edge of a cell.
+    const parts = line.split(/[\t、，|]|,(?!\d{3}(?!\d))|(?<!\d),/)
+    const said = new Set(parts.map(cellKey))
+    return cells.every(c => said.has(c) || writtenByMember(c, [line, ...parts]))
   })
 }
 

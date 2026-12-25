@@ -63,6 +63,9 @@ export interface LedgerDecision {
   supersedes: string | null
 }
 
+/** A field the server put a 業務の関数's answer into, with the function's label: said by 経緯 beside its entry (`computed`), never stored on one. */
+export interface ComputedField { field: string; label: string }
+
 export interface LedgerEntry {
   recordId: string
   /** The record's version after this entry (1 = created). */

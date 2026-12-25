@@ -67,7 +67,7 @@ test('the card shows each row as the page holds it: the person\'s value, the AI-
   if (!shape.ok) throw new Error(shape.problem)
   // What changes first: the amount, then the values the person did not give, then the person's own.
   assert.deepEqual(pressCardItems(ORDER, shape.shape), [
-    { label: '単価', value: '12,000 円', byAi: true },
+    { label: '単価', value: '12,000 円', byAi: true, money: true, sent: '12000' },
     { label: '備考', value: CW.pressEmpty, byAi: true },
     { label: '品名', value: 'コピー用紙', byAi: false },
   ])
@@ -170,7 +170,7 @@ test('a field the card cannot explain is refused before any card (an older serve
 })
 
 test('the renderer keeps the press main sends (else the card never shows ［申請する］); a press off its shape is left off', () => {
-  const press = { seq: 7, does: '送る（作る・保存する）', address: '/orders/submit', verb: '注文する', items: [{ label: '単価', value: '12,000 円', byAi: true }] }
+  const press = { seq: 7, does: '送る（作る・保存する）', address: '/orders/submit', verb: '注文する', items: [{ label: '単価', value: '12,000 円', byAi: true, money: true as const, sent: '12000' }, { label: '備考', value: 'x', byAi: true }] }
   const view: BrowserWriteView = { title: 't', siteLabel: HOST, phase: 'running', values: [], sentences: [], card: null, readAt: null, contentHash: null, message: null, result: null, press }
   assert.deepEqual(readBrowserWriteView(JSON.parse(JSON.stringify(view)), readBrowserCard)?.press, press)
   // What main makes is kept as it is: a write with every part fixed (no rows), a long reason the AI entered (never cut).
@@ -502,4 +502,17 @@ test('the last send after one that carried a file: its card names that file too,
   assert.ok(file?.value.includes(COPY.name))
   assert.deepEqual(asked[1].items.map(i => i.label), [CW.pressNoFields, CW.pressBeforeField('title'), CW.pressBeforeField('契約書')])
   assert.equal(asked[1].items[2].value, file.value)
+})
+
+test('a field left empty though a value of its name was given is marked, declared or not; one nobody gave a value for is not', () => {
+  const shapeOf = (b: string) => {
+    const r = readHeldWrite({ method: 'POST', url: `https://${HOST}/orders`, host: HOST, contentType: FORM, body: text(b) })
+    if (!r.ok) throw new Error(r.problem)
+    return r.shape
+  }
+  const marks = (items: ReturnType<typeof pressCardItems>) => items?.map(i => [i.label, i.leftOut === true])
+  const known = [{ label: '備考 *', value: '急ぎません' }, { label: '空の値', value: ' ' }]
+  assert.deepEqual(marks(pressCardItems({ path: '/orders', show: { note: '備考', other: 'その他', blank: '空の値' } }, shapeOf('note=&other=&blank='), known)), [['備考', true], ['その他', false], ['空の値', false]])
+  const headings = new Map([['f1', { heading: '備考' }]]) as never
+  assert.deepEqual(marks(pressCardItems({ path: '/orders', showAll: true }, shapeOf('f1=&f2='), known, headings)), [['備考', true], ['f2', false]])
 })

@@ -121,6 +121,12 @@ export function onlyPerson(steps: readonly ReminderStepShown[]): ReminderPersonS
   const all = steps.flatMap(s => s.people)
   return all.length === 1 ? all[0] : null
 }
+/** Whom it goes to, in the steps' order, in one line; one ACB does not know is said not to get any. */
+export const reminderPeople = (steps: readonly ReminderStepShown[]): string => steps.map(s => {
+  const people = typeof s.unnamed === 'object' && s.unnamed.to !== null ? [s.people[s.unnamed.to]] : s.people
+  return people.map(p => (p.name === null ? REMINDER_WORDS.leftOut(p.seenAs) : `${p.name}さん`)).join('・')
+}).join(' → ')
+
 /** Everyone 催促 can go to, in the steps' order; of a step one of several settles, the chosen one alone. */
 const remindable = (steps: readonly ReminderStepShown[]): Array<{ step: number; name: string }> =>
   steps.flatMap((s, step) => (typeof s.unnamed === 'object' && s.unnamed.to !== null ? [s.people[s.unnamed.to]] : s.people).flatMap(p => (p.name === null ? [] : [{ step, name: p.name }])))
@@ -136,7 +142,8 @@ const heard = (via: string) =>
   `催促している相手から ${via} の DM が来たことだけを、ACB が受け取ります。中身は読みません。催促が終われば受け取りません。メールは対象外です。`
 
 export const REMINDER_WORDS = {
-  entrust: (o: Pick<ReminderOffer, 'via' | 'steps'>) => `承認されるまで、${toWhom(o.steps)}へ ${o.via} で催促する`,
+  /** The one line of it: when, how and in whose name; the people stand right under it. */
+  entrust: (o: Pick<ReminderOffer, 'via'>) => `承認が止まったら、あなたの名前で ${o.via} から催促する`,
   order: '承認する順',
   orderLead: 'サイトの名前と、催促を送る人です。違うときは選び直してください。',
   pickOf: (step: string) => `${step}は何人かいます。催促は`,
@@ -146,24 +153,28 @@ export const REMINDER_WORDS = {
   picked: (name: string | null) => (name === null ? '' : `（催促は${name}さんへ）`),
   pickMissing: '催促をだれへ送るかを選んでから、もう一度押してください。まだ送っていません。',
   nth: (n: number) => `${n}通目の文`,
-  open: '文と時間を見る',
-  openOrder: '承認する人と、文と時間を見る',
+  open: 'ほかの文・時間・止まるときを見る',
+  /** On the record: how it stands and what went. */
+  openRecord: '承認する順・送った分・これからの文を見る',
   times: '送る時間',
   editText: (n: number) => `${n}通目の文を直す`,
   /** Said while a text is being corrected. */
   marks: '{相手} は受け取る人の名前に、{段} は承認の段の名前に変わります。',
   everyone: 'ほかの人へ届く文も見る',
   letterTo: (step: string | null, name: string) => `${step ? `${step}・` : ''}${name}さんへ`,
+  /** That it repeats, and up to how many. */
+  often: (o: Pick<ReminderOffer, 'steps' | 'texts'>) => `${onlyPerson(o.steps) ? '' : '1人に'}1日1通、${o.texts.length}通まで`,
   /** All of when, in one line; each time is one press away. */
   pace: (o: Pick<ReminderOffer, 'steps' | 'waitHours' | 'texts' | 'times'>) => {
     const [first, last] = [dayOf(o.times[0].from), dayOf(o.times[o.times.length - 1].from)]
-    return `番になって${waitName(o.waitHours)}後から、${onlyPerson(o.steps) ? '' : '1人に'}1日1通、${o.texts.length}通まで（${first === last ? first : `${first}〜${last}`}）`
+    return `番になって${waitName(o.waitHours)}後から、${REMINDER_WORDS.often(o)}（${first === last ? first : `${first}〜${last}`}）`
   },
   wait: '番になってから最初の1通まで',
   waitChoice: (hours: number) => `${waitName(hours)}後`,
   day: '日', from: '始まり', until: '終わり',
   removeTime: (t: string) => `${t}を外す`,
   remove: '外す',
+  stops: '送らないとき・止まるとき',
   onlyWhenSeen: 'この PC で様子を確かめられた時だけ送ります。PC を閉じている間は送りません。',
   /** One quiet line for all of them. */
   skipped: (steps: ReminderOffer['skipped']) => `催促しません：${([['nobody', '人がいません'], ['only_look', '確認だけ']] as const).flatMap(([why, said]) => {
@@ -199,6 +210,8 @@ export const REMINDER_WORDS = {
   answered: (people: readonly string[]) => `${named(people)}から連絡が来たので、その後の催促は送りません。`,
   past: 'これまでの催促',
   stop: '催促を止める',
+  /** Its state in one line once it ended; why stands under it. */
+  endedTitle: '催促は止まっています',
   again: '続ける',
   againLead: '残りの催促です。［続ける］を押すと、この文と時間で、もう一度任せます。',
   askAgain: '続けるときは、AIへの相談で、催促をもう一度用意してもらってください。',

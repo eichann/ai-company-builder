@@ -10,7 +10,7 @@ import '../src/index.css'
 import { BrowserListCard } from '../src/features/browser-plans/components/BrowserListCard'
 import { BrowserListWork } from '../src/features/browser-plans/components/BrowserListWork'
 import type { BrowserListAction, BrowserListView } from '../shared/browser-list-card'
-import { NO_LIST_EDITS, type ListRowNow, type ListStop, type ListTable } from '../shared/browser-list'
+import { LIST_WORDS, NO_LIST_EDITS, type ListRowNow, type ListStop, type ListTable } from '../shared/browser-list'
 
 const params = new URLSearchParams(location.search)
 if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
@@ -32,20 +32,46 @@ const training = (): ListTable => {
   return { columns: ['社員番号', '時間帯', '人数'], rows }
 }
 const TRAINING = params.get('table') === 'training'
-const table = TRAINING ? training() : suppliers()
+/** Writes a person sends, marked by the company for a list: laptops lent to fifty people, and twelve payments. */
+const loans = (): ListTable => ({
+  columns: ['借りる人', '機種', '貸出日', '返却予定日'],
+  rows: Array.from({ length: 50 }, (_, i) => [`${['見本', '例田', '仮野', '試川', '練木'][i % 5]} ${['一郎', '花子', '次郎', '三葉', '四季', '五月', '六花', '七海', '八重', '九美'][Math.floor(i / 5)]}`, i % 3 === 2 ? 'ノートPC 15型' : 'ノートPC 13型', '2027/02/01', i === 33 ? '' : '2027/03/31']),
+})
+const payments = (): ListTable => ({
+  columns: ['支払先', '内容', '金額', '支払日'],
+  rows: ['見本印刷', '例文具', '仮デザイン', '試験清掃', '練習運送', 'サンプル電気', '見本通信', '例示警備', '仮会場', '試作工房', '練習翻訳', 'サンプル保守']
+    .map((name, i) => [name, ['社内報の印刷', '文房具', 'ポスターの制作', '床の清掃', '荷物の配送', '電球の交換', '回線の利用料', '受付の警備', '会場の利用料', '見本の制作', '資料の翻訳', 'コピー機の保守'][i], `${(i === 8 ? 1_280_000 : 24_000 + i * 3_500).toLocaleString('ja-JP')}円`, '2027/01/29']),
+})
+const DEMOS = {
+  loans: { table: loans(), title: 'ノートPCの貸出を申請する', site: '備品の貸出サイト', verb: '申請する', file: '総務/貸出の一覧.csv', person: { foreign: [], firsts: [0, 2], money: [] }, firsts: [0, 2], beside: [{ name: '申請の種類', value: '貸出' }] },
+  payments: { table: payments(), title: '支払いを依頼する', site: '支払いの依頼サイト', verb: '依頼する', file: '経理/1月の支払い.csv', person: { foreign: [10], firsts: [0, 1], money: [2] }, firsts: [0, 1], beside: [{ name: '通貨', value: '円' }] },
+} as const
+const demo = DEMOS[params.get('table') as keyof typeof DEMOS] as (typeof DEMOS)[keyof typeof DEMOS] | undefined
+const table: ListTable = demo?.table ?? (TRAINING ? training() : suppliers())
 
 const at = params.get('at') ?? 'rest'
 const states: Record<number, ListRowNow> = { 0: { state: 'done' }, [TRAINING ? 1 : 7]: { state: 'done' } }
 const ODD = [16, 30, 41]
-if (at !== 'rest') for (let i = 0; i < (at === 'finished' ? table.rows.length : 22); i++) if (!ODD.includes(i)) states[i] = { state: 'done' }
-if (at !== 'rest') states[12] = { state: 'refused', why: 'サイトの返事：同じ名前の取引先があります' }
+if (at !== 'rest' && at !== 'before') for (let i = 0; i < (at === 'finished' ? table.rows.length : 22); i++) if (!ODD.includes(i)) states[i] = { state: 'done' }
+if (at !== 'rest' && at !== 'before') states[12] = { state: 'refused', why: 'サイトの返事：同じ名前の取引先があります' }
 if (params.get('seen') === '1') states[0] = { state: 'done', byPerson: true }
 if (at === 'finished') states[20] = { state: 'done', unseen: true }
 if (at === 'running') states[22] = { state: 'sending' }
 if (at === 'unknown') states[22] = { state: 'unknown' }
 if (at === 'refusals') { states[20] = { state: 'refused' }; states[21] = { state: 'refused' } }
 const stop: ListStop | undefined = at === 'unknown' ? { kind: 'unknown', row: 22 } : at === 'login' ? { kind: 'login', row: 22 } : at === 'refusals' ? { kind: 'could-not', why: 'サイトに続けて断られました' } : undefined
-const phase: BrowserListView['phase'] = at === 'rest' || at === 'running' || at === 'finished' ? at : 'stopped'
+if (demo) {
+  for (const k of Object.keys(states)) delete states[Number(k)]
+  if (at === 'first') states[demo.firsts[0]] = { state: 'sending' }
+  else for (const i of at === 'finished' ? table.rows.keys() : demo.firsts) states[i] = { state: 'done' }
+}
+const DEMO: Partial<Parameters<typeof BrowserListCard>[0]> = demo ? {
+  person: demo.person, file: { path: demo.file, byAi: false }, onOpenFile: () => calls.push('open file'), beside: at === 'first' ? [] : [...demo.beside],
+  ...(at === 'first' ? { first: { row: demo.firsts[0], nth: 1, places: [...table.columns.map((c, i) => ({ column: c, name: c, value: table.rows[demo.firsts[0]][i] })), ...demo.beside.map(b => ({ column: null, name: b.name, value: b.value }))] } } : {}),
+} : {}
+// A day later, one more row: the fifty of yesterday stay out.
+if (at === 'before') for (let i = 0; i < table.rows.length; i++) if (!states[i]) states[i] = { state: 'todo', before: true, why: LIST_WORDS.sentBefore }
+const phase: BrowserListView['phase'] = at === 'first' ? 'first' : at === 'before' ? 'finished' : at === 'rest' || at === 'running' || at === 'finished' ? at : 'stopped'
 
 /** Main's half stood in for: the first row waits for its press, then the rest; a login stop goes on when the window comes back. */
 let live: BrowserListView = {
@@ -79,8 +105,8 @@ function Rest() {
   return (
     <main className="min-h-screen bg-bg p-6">
       <div className="mx-auto max-w-3xl">
-        <BrowserListCard title={TRAINING ? '研修の席を予約する' : '取引先を登録する'} siteLabel={TRAINING ? '研修の予約サイト' : '取引先の登録サイト'} verb={TRAINING ? '予約する' : '登録する'}
-          table={table} edits={edits} states={states} phase={phase} stop={stop} onEdits={setEdits} onFirst={() => calls.push('first')}
+        <BrowserListCard title={demo?.title ?? (TRAINING ? '研修の席を予約する' : '取引先を登録する')} siteLabel={demo?.site ?? (TRAINING ? '研修の予約サイト' : '取引先の登録サイト')} verb={demo?.verb ?? (TRAINING ? '予約する' : '登録する')}
+          table={table} edits={edits} states={states} phase={phase} stop={stop} {...DEMO} onEdits={setEdits} onFirst={() => calls.push('first')} onSkip={() => calls.push('skip')} onTakeBefore={() => calls.push('take before')}
           onPress={() => calls.push(`press ${JSON.stringify(edits)}`)} onCancel={() => calls.push('cancel')} onPause={() => calls.push('pause')}
           onAnswer={(row, was) => calls.push(`answer ${row} ${was}`)} onOpenSite={() => calls.push('open')} onGoOn={() => calls.push('go on')} />
       </div>

@@ -19,7 +19,7 @@ test('the rows unlike the others come first with why, and stay out until chosen;
   await expect(page.locator('[data-odd-row="16"]')).toContainText('年間見込みが空です')
   await expect(page.locator('[data-odd-row="41"]')).toContainText('9行目と、会社名が同じです')
   await expect(row(page, 17)).toContainText('入れません')
-  await expect(page.getByText('入れるのは 45 件')).toBeVisible()
+  await expect(page.locator('[data-key-value]').first()).toHaveText('入れる件数45件')
   await page.locator('[data-odd-row="16"]').getByRole('button', { name: 'この行も入れる' }).click()
   await expect(row(page, 17)).toContainText('入れます')
   await lookThrough(page)
@@ -52,12 +52,12 @@ test('a value is put right in the table itself: the row and the total follow, an
 
 test('a first row whose result only the member could say is named before the press, with nothing more to press', async ({ page }) => {
   await openPreview(page, 'browser-list-card', q({ seen: '1' }))
-  await expect(page.locator('[data-seen-by-you]')).toContainText('1行目　あおば製作所は、結果が画面から分からず、あなたがサイトで見て')
+  await expect(page.getByRole('note').first()).toContainText('1行目　あおば製作所は、結果が画面から分からず、あなたがサイトで見て')
   await lookThrough(page)
   await page.getByRole('button', { name: '45件を登録する' }).click()
   await expect.poll(async () => (await calls(page)).length).toBe(1)
   await openPreview(page, 'browser-list-card', q())
-  await expect(page.locator('[data-seen-by-you]')).toHaveCount(0)
+  await expect(page.getByText('あなたがサイトで見て')).toHaveCount(0)
 })
 
 test('a table that goes on below its box fades there, until its end is seen', async ({ page }) => {
@@ -90,6 +90,42 @@ test('nothing goes before the table was seen to its last row and column: the pre
   await lookThrough(page)
   await press.click()
   await expect.poll(async () => (await calls(page)).length).toBe(1)
+})
+
+test('right first, then down: the end is seen all the same, in a table twice as wide as its box', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 900 })
+  await openPreview(page, 'browser-list-card', q({ table: 'payments' }))
+  const box = page.locator('[data-list-table]')
+  await box.evaluate(el => { for (const td of el.querySelectorAll<HTMLElement>('td')) td.style.minWidth = `${el.clientWidth}px` })
+  expect(await box.evaluate(el => el.scrollWidth / el.clientWidth)).toBeGreaterThan(2)
+  await box.evaluate(el => { el.scrollLeft = el.scrollWidth })
+  await expect(page.locator('[data-more-right]')).toHaveCount(0)
+  await box.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await expect(page.locator('[data-more-below]')).toHaveCount(0)
+  await page.getByRole('button', { name: '8件を依頼する' }).click()
+  await expect.poll(async () => (await calls(page)).length).toBe(1)
+})
+
+test('of a person\'s own sends: how many and what they add up to, large; the rows out of the ordinary apart, each to be left out', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ table: 'payments' }))
+  const large = page.locator('[data-key-value]')
+  await expect(large).toHaveText(['入れる件数8件', '金額の合計337,500円'])
+  await expect(page.locator('[data-odd-row]')).toHaveCount(2)
+  await expect(page.locator('[data-odd-row="8"]')).toContainText('金額の桁が、ほかの行と大きく違います')
+  await expect(page.locator('[data-odd-row="10"]')).toContainText('あなたの頼みの中に')
+  await expect(row(page, 9)).toContainText('あとで1件ずつ')
+  await page.locator('[data-odd-row="8"]').getByRole('button', { name: '入れない' }).click()
+  await expect(row(page, 9)).toContainText('入れません')
+  await row(page, 3).getByRole('button', { name: '3行目：入れない' }).click()
+  await expect(large.first()).toHaveText('入れる件数7件')
+})
+
+test('rows an earlier list sent are one line, not a warning each, and one press takes them back in', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ at: 'before' }))
+  await expect(page.locator('[data-sent-before]')).toContainText('前の一覧で送った行が 48 件あります')
+  await expect(page.locator('[data-odd-row]')).toHaveCount(0)
+  await page.getByRole('button', { name: '前に送った行も入れる' }).click()
+  expect(await calls(page)).toEqual(['take before'])
 })
 
 test('another subject goes through the same card', async ({ page }) => {
@@ -126,8 +162,9 @@ test('a first row: what goes where, which column it came from, and its own press
   await expect(page.getByText('1件目を入れます（50 件のうち）')).toBeVisible()
   await expect(first.getByRole('row').filter({ hasText: '会社名' })).toContainText('あおば製作所')
   await expect(first.getByRole('row').filter({ hasText: 'status' })).toContainText('（表にない値）')
+  await page.getByText('くわしく').click()
   await expect(page.getByText('「メモ」の列は、サイトに入れません')).toBeVisible()
-  await expect(page.locator('[data-respelled]')).toHaveText('年間見込み（1,200 → 1200）を、サイトの書き方にそろえました。値は同じです。')
+  await expect(page.locator('[data-respelled]')).toHaveText('年間見込み（1,200 → 1200）は、サイトの書き方で入れます。')
   await expect(page.locator('[data-list-file]')).toHaveText('元の表：取引先/一覧.csv（AI がこの相談で作りました）')
   await page.getByRole('button', { name: 'この1件を入れる' }).click()
   await expect(page.locator('[data-beside]')).toHaveText('どの行にも、次も入ります：status「open」・title（「会社名」と同じ値）')

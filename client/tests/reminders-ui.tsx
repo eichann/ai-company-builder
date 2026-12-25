@@ -74,7 +74,7 @@ function Card() {
       title: 'ブラウザ操作：契約の申請', siteLabel: 'shinsei.example.test', phase: sent ? 'finished' : 'running', values: [],
       sentences: ['契約の申請を1件出します'], card: null, readAt: null, contentHash: null, message: null,
       result: sent ? { outcome: 'succeeded', headline: '申請しました。受付番号 R-1042', done: [], notDone: [], unknown: [], byHand: [], confirm: null } : null,
-      ...(sent ? {} : { press: { seq: 7, does: '送る（作る・保存する）', address: '/api/requests', verb: '申請する', items: [{ label: '件名', value: '業務委託契約（みほん食品）', byAi: false }, { label: '金額', value: '1,200,000 円', byAi: false }] } }),
+      ...(sent ? {} : { press: { seq: 7, does: '送る（作る・保存する）', address: '/api/requests', verb: '申請する', items: [{ label: '件名', value: '業務委託契約（みほん食品）', byAi: false }, { label: '金額', value: '1,200,000 円', byAi: false, money: true, sent: '1200000' }] } }),
       ...(row ? { reminders: row } : {}),
     })
     const answer = (): BrowserWriteGetResult => ({ ok: true, view: view() })

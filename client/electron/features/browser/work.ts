@@ -55,7 +55,7 @@ import { isOwnWordsFragment, type OwnWords } from '../../../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../../../shared/choice-prompt'
 import { createFrameWriter, type AfterSendLook, type FrameWriteRecord, type FrameWriter, type PressAsk, type PromiseAsk, type WriterApplication, type WriterPress, type WriterPromise } from './frame-writes'
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
-import { pressValueShowable, WORK_VALUE_ASK, workPlanPromiseValues, workValueNamed, workValueQuestion, type HeldWritePage, type PressCardItem } from '../../../shared/browser-frame-writes'
+import { pressMoneyText, pressValueShowable, WORK_VALUE_ASK, workPlanPromiseValues, workValueNamed, workValueQuestion, type HeldWritePage, type PressCardItem } from '../../../shared/browser-frame-writes'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
 import { browserPromiseState, browserPromiseValueKey, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
@@ -1042,6 +1042,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           onCut = () => finish({ kind: 'denied' })
           cut.signal.addEventListener('abort', onCut, { once: true })
           e.press = { seq: r.press, does: q.does, address: q.address, verb: q.verb, items: q.items }
+          // Which of the member's own values goes as an amount (the target's `money` field), so the card writes it as one afterwards too.
+          e.mine = e.mine.map(v => (q.items.some(i => i.money && i.label === v.label && i.value === pressMoneyText(v.value)) ? { ...v, money: true as const } : v))
           waitFrom(e, until)
           e.answerPress = async (pressed) => {
             if (!open) return 'gone'
@@ -1277,7 +1279,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (landed) e.card = { ...e.card, headline: `${e.card.headline}${CW.readBackDone}` }
       e.readAt = new Date(now()).toISOString()
       e.phase = 'finished'
-      e.result = resultOf(end, records, e.card.headline)
+      e.result = { ...resultOf(end, records, e.card.headline), ...(receipts.length > 0 && end.kind === 'done' ? { receipts: receipts.map(r => ({ ...r })) } : {}) }
       // The operator's question (need-person) or the window (need-login) first on the card; the AI hears only that it asks.
       // After any held write the answers are not offered (a new run would start the work over: Codex review).
       e.next = input.row ? null : workStopNext(end, answer?.do === 'stop' ? operatorQuestion(answer, workTrail) : null, records.length)

@@ -1,8 +1,8 @@
 import { memo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { CheckCircle, CircleNotch, Globe, MinusCircle, WarningCircle } from '@phosphor-icons/react'
+import { CheckCircle, CircleNotch, MinusCircle, WarningCircle } from '@phosphor-icons/react'
 import { Button, Callout, UsageBar } from '../../../shared/ui/primitives'
+import { InfoCard, type InfoCardState, type InfoValue } from '../../../shared/ui/InfoCard'
 import { InlineText } from '../../../shared/ui/InlineText'
-import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import { useInView } from '../../../shared/hooks/useInView'
 import { useSettledPress } from '../../../shared/hooks/useSettledPress'
 import { BROWSER_REQUEST_PRESSES } from '../../../../../shared/core/browser-request'
@@ -15,6 +15,10 @@ export interface BrowserListCardProps extends Omit<BrowserListView, 'leftOut' | 
   /** A first row's own press: exactly what its places show. */
   onFirst: () => void
   onEdits: (edits: ListEdits) => void
+  /** The row whose own card is up is left out. */
+  onSkip: () => void
+  /** The rows an earlier list sent, once more. */
+  onTakeBefore: () => void
   /** The one press for every row that goes. */
   onPress: () => void
   onCancel: () => void
@@ -41,7 +45,7 @@ const STATE_LOOK: Record<ListRowState, { className: string; icon: ReactNode }> =
 function RowState({ row, choosing }: { row: ListRowView; choosing: boolean }) {
   if (choosing && row.state === 'todo') {
     return row.goes
-      ? <span className="text-text">{W.goes}</span>
+      ? <span className="text-text">{row.alone ? W.goesAlone : W.goes}</span>
       : <span className="inline-flex items-center gap-1 text-warning-text"><MinusCircle size={13} weight="fill" aria-hidden />{W.stays}</span>
   }
   const look = row.unseen ? { ...STATE_LOOK.done, className: 'text-text-muted' } : STATE_LOOK[row.state]
@@ -55,16 +59,16 @@ type Unseen = Set<'below' | 'right'>
 function showUnseen(box: HTMLElement | null, unseen: Unseen): boolean {
   if (!box || unseen.size === 0) return false
   // Some of the last part stays in sight, so nothing between the two is jumped over.
-  if (unseen.has('below')) box.scrollTop += box.clientHeight * 0.7
+  if (unseen.has('below')) { box.scrollTop += box.clientHeight * 0.7; box.scrollLeft = 0 }
   else box.scrollLeft += box.clientWidth * 0.7
   box.scrollIntoView({ block: 'nearest' })
   return true
 }
 
 /** The table: every value as it will be sent, put right where it stands. `look` = the row to bring into view. */
-function RowsTable({ view, choosing, editable, look, onCell, unseen, box }: {
+function RowsTable({ view, choosing, editable, look, onCell, onGo, unseen, box }: {
   unseen: Unseen; box: RefObject<HTMLDivElement>
-  view: ListTableView; choosing: boolean; editable: (row: ListRowView) => boolean; look: number | null; onCell: (row: number, column: number, value: string) => void
+  view: ListTableView; choosing: boolean; editable: (row: ListRowView) => boolean; look: number | null; onCell: (row: number, column: number, value: string) => void; onGo: (row: number, go: boolean) => void
 }) {
   // The table goes on below or beside its box: it fades there until its end is seen.
   const [more, setMore] = useState(false)
@@ -104,12 +108,15 @@ function RowsTable({ view, choosing, editable, look, onCell, unseen, box }: {
                     </td>
                   )
                 })}
-                <td className="whitespace-nowrap px-2 py-1.5"><RowState row={row} choosing={choosing} /></td>
+                <td className="whitespace-nowrap px-2 py-1.5">
+                  <RowState row={row} choosing={choosing} />
+                  {editable(row) && choosing && <button type="button" aria-label={`${W.rowName(row.row)}：${row.goes ? W.leaveOut : W.putIn}`} onClick={() => onGo(row.row, !row.goes)} className="ml-2 rounded-small text-text-muted underline hover:text-text focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring">{row.goes ? W.leaveOut : W.putIn}</button>}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
-        <div ref={end} aria-hidden className="h-px" />
+        <div ref={end} aria-hidden className="sticky left-0 h-px w-px" />
       </div>
       {more && <div data-more-below aria-hidden className="pointer-events-none absolute inset-x-px bottom-px h-12 rounded-control bg-gradient-to-t from-bg to-transparent" />}
       {beside && <div data-more-right aria-hidden className="pointer-events-none absolute inset-y-px right-px w-12 rounded-control bg-gradient-to-l from-bg to-transparent" />}
@@ -130,14 +137,17 @@ function PressRows({ label, disabled = false, onPress, showMore }: { label: stri
   </>
 }
 
+/** What each part of a list is about to the member. */
+const PHASE_STATE: Record<BrowserListView['phase'], InfoCardState> = { first: 'ask', rest: 'ask', running: 'running', each: 'ask', stopped: 'attention', finished: 'done' }
+
 /**
- * The rest of a list, on one card (owner decision 2026-12-24, 案2): after its first rows were each looked at, the rows
- * unlike the others on top with why, the whole table with every value put right in place, what goes and what it adds up
- * to, and one press. Then where each row stands, in words; a stop says which row, why, and what to do.
+ * A list on one card (owner decision 2026-12-24, 案2): its first rows each looked at, then how many go and what they add up
+ * to, the rows unlike the others with why, the whole table with every value put right in place, and one press. Then where
+ * each row stands, in words; a stop says which row, why, and what to do.
  * Draws what it is given: the rules are shared/browser-list.ts, what may be sent is the server's.
  */
-export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel, verb, table, edits, states, phase, stop, first, beside = [], respelled = [], leftOut = [], file, leaving, message, busy = false, onFirst, onEdits, onPress, onCancel, onPause, onAnswer, onOpenSite, onGoOn, onOpenFile }: BrowserListCardProps) {
-  const view = listTableView(table, edits, states)
+export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel, verb, table, edits, states, phase, person, ended, stop, first, beside = [], respelled = [], leftOut = [], file, leaving, message, busy = false, onFirst, onSkip, onTakeBefore, onEdits, onPress, onCancel, onPause, onAnswer, onOpenSite, onGoOn, onOpenFile }: BrowserListCardProps) {
+  const view = listTableView(table, edits, states, person)
   const [unseen] = useState<Unseen>(() => new Set(['below', 'right']))
   const box = useRef<HTMLDivElement>(null)
   const nameOf = (row: number) => W.rowName(row, view.rows[row]?.cells[view.nameColumn]?.text)
@@ -146,143 +156,125 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
   const setGo = (row: number, go: boolean) => onEdits({ ...edits, go: { ...edits.go, [row]: go } })
   const done = view.rows.filter(r => r.state === 'done').length
   const sentUnseen = view.rows.filter(r => r.unseen).length
-  const odd = view.rows.filter(r => r.state === 'todo' && (r.odds.length > 0 || r.row in edits.go))
-  const notIn = view.rows.filter(r => r.state !== 'done')
+  const odd = view.rows.filter(r => r.state === 'todo' && !r.before && (person ? r.alone !== null : r.odds.length > 0 || r.why !== null))
+  const before = view.rows.filter(r => r.before).length
+  const notIn = view.rows.filter(r => r.state !== 'done' && !r.before)
   const choosing = phase === 'rest'
   const byYou = view.rows.filter(r => states[r.row]?.byPerson).map(r => nameOf(r.row))
   const words = stop ? listStopWords(stop, nameOf) : null
   const tooMany = view.going > BROWSER_REQUEST_PRESSES.list.max
-  const press = W.press(view.going, verb)
+  const ownCard = (phase === 'first' || phase === 'each') && first ? first : null
+  const total: InfoValue | null = view.sums[0] ? { label: W.sumOf(view.sums[0].label), value: view.sums[0].text } : view.noSum ? { label: W.sum, value: <span className="text-body">{W.noSum}</span> } : null
+  const count: InfoValue = { label: W.count, value: W.countOf(view.going) }
+  const whyNotIn = (row: ListRowView) => (row.state !== 'todo' ? [listStateWords(row), row.why] : row.why ? [row.why] : row.odds.length > 0 && !row.goes && edits.go[row.row] === undefined ? [W.notChosen, ...row.odds.map(o => o.why)] : [W.leftOutByYou]).filter(Boolean).join('。')
+
+  const line = phase === 'stopped' ? words?.note
+    : phase === 'finished' ? (ended ? `${W.moved}。` : W.finished(view.rows.length, done - sentUnseen, sentUnseen))
+      : phase === 'running' ? W.running(done, view.rows.length)
+        : ownCard ? (ownCard.of === undefined ? W.first(ownCard.nth, view.rows.length) : W.eachOne(ownCard.nth, ownCard.of)) : choosing ? W.rest(view.going + view.each + view.left) : undefined
+  const alerts = [
+    ...(message ? [message] : []), ...(leaving ? [T.leaving] : []), ...(phase === 'stopped' && words && stop?.kind !== 'person' ? [words.headline] : []),
+    ...(ownCard?.why ? [ownCard.why] : []), ...(ownCard?.of !== undefined ? view.rows[ownCard.row]?.alone ?? [] : []), ...(choosing && byYou.length > 0 ? [W.seenByYou(byYou)] : []), ...(choosing && tooMany ? [W.tooMany] : []),
+  ]
+  const more = [
+    ...(ownCard && ownCard.of === undefined ? [W.firstNote] : []), ...(phase === 'running' ? [W.runningNote] : []), ...(choosing ? [W.editNote] : []),
+    ...(respelled.length > 0 ? [W.respelled(respelled)] : []), ...(leftOut.length > 0 ? [W.leftOut(leftOut)] : []),
+  ]
+
+  const primary = ownCard ? (ownCard.places ? <PressRows key={ownCard.row} label={W.firstPress(verb)} disabled={busy} onPress={onFirst} /> : undefined)
+    : choosing ? <PressRows key={JSON.stringify(edits)} label={view.going === 0 && view.each > 0 ? W.eachPress(view.each) : W.press(view.going, verb)} disabled={busy || view.going + view.each === 0 || tooMany} onPress={onPress} showMore={() => showUnseen(box.current, unseen)} />
+      : stop?.kind === 'login' ? <Button variant="primary" disabled={busy} onClick={onOpenSite}>{W.login}</Button>
+        : stop && stop.kind !== 'unknown' && stop.kind !== 'each' ? <Button variant="primary" disabled={busy} onClick={onGoOn}>{stop.kind === 'could-not' ? W.again : W.goOn}</Button>
+          : phase === 'finished' && notIn.length > 0 && !ended ? <Button variant="primary" disabled={busy} onClick={onGoOn}>{W.retry}</Button> : undefined
+  const others = <>
+    {ownCard?.places && <Button disabled={busy} onClick={onSkip}>{W.skip}</Button>}
+    {(ownCard || phase === 'running') && <Button disabled={busy} onClick={onPause}>{W.pause}</Button>}
+    {choosing && <Button disabled={busy} onClick={onCancel}>{W.cancel}</Button>}
+    {stop?.kind === 'login' && <Button disabled={busy} onClick={onGoOn}>{W.goOn}</Button>}
+    {stop?.kind === 'unknown' && <>
+      <Button onClick={onOpenSite}>{W.openSite}</Button>
+      <Button disabled={busy} onClick={() => onAnswer(stop.row, true)}>{W.was}</Button>
+      <Button disabled={busy} onClick={() => onAnswer(stop.row, false)}>{W.wasNot}</Button>
+    </>}
+  </>
+
   return (
-    <section role="group" aria-label={title} data-list-phase={phase} className={`my-2 rounded-card border p-3 ${STATE_BOX[phase === 'running' ? 'info' : phase === 'finished' ? (notIn.length > 0 ? 'plain' : 'ok') : 'plain']}`}>
-      <div className="flex flex-wrap items-center gap-2">
-        <Globe size={15} weight="bold" aria-hidden className="text-text-muted" />
-        <span className="text-title text-text">{title}</span>
-        <span className="text-small text-text-muted">{siteLabel}</span>
-      </div>
-      {file && (
-        <p data-list-file className="mt-1 break-words text-small text-text-muted">
-          {W.file}{onOpenFile ? <button type="button" onClick={onOpenFile} className="underline hover:text-text focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring">{file.path}</button> : file.path}{file.byAi && W.fileByAi}
-        </p>
-      )}
-      {leaving && <p className="mt-2 text-small font-strong text-warning-text">{T.leaving}</p>}
-      {respelled.length > 0 && <p data-respelled className="mt-1 text-small text-text-muted">{W.respelled(respelled)}</p>}
+    <InfoCard state={phase === 'finished' && notIn.length > 0 ? 'attention' : stop?.kind === 'person' ? 'plain' : PHASE_STATE[phase]} label={title} title={title} where={siteLabel} data={{ 'data-list-phase': phase }}
+      line={line} alerts={alerts} primary={primary} others={others} note={choosing ? W.leftNote(view.left - before, view.going) : undefined}
+      keyValues={choosing && view.going > 0 ? (total ? [count, total] : [count]) : undefined}
+      values={choosing ? view.sums.slice(1).map(s => ({ label: W.sumOf(s.label), value: s.text })) : []}
+      more={more.length > 0 ? more.map((m, i) => <p key={i} data-respelled={respelled.length > 0 && m === W.respelled(respelled) ? '' : undefined}>{m}</p>) : undefined}>
 
-      {phase === 'first' && first && <>
-        <p className="mt-2 text-body font-strong text-text">{W.first(first.nth, view.rows.length)}</p>
-        {first.why && <p className="text-small font-strong text-warning-text">{first.why}</p>}
-        <p className="text-small text-text-muted">{W.firstNote}</p>
-        {first.places
-          ? (
-            <table data-first-row={first.row} aria-label={W.first(first.nth, view.rows.length)} className="mt-2 w-full border-collapse text-body text-text">
-              <thead><tr>{W.firstColumns.map(c => <th key={c} scope="col" className="border-b border-border px-2 py-1.5 text-left text-small font-strong text-text-muted">{c}</th>)}</tr></thead>
-              <tbody>
-                {first.places.map((p, i) => (
-                  <tr key={i} className="border-b border-border">
-                    <td className="px-2 py-1.5 align-top text-small text-text-muted">{p.column ?? W.firstNoColumn}</td>
-                    <td className="px-2 py-1.5 align-top text-small">{p.name}</td>
-                    <td className="whitespace-pre-wrap break-words px-2 py-1.5 align-top font-strong">{p.value || W.empty}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )
-          : <p role="status" className="mt-2 flex items-center gap-1 text-body text-text"><CircleNotch size={15} weight="bold" aria-hidden className="animate-spin motion-reduce:animate-none" />{W.firstWorking}</p>}
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          {first.places && <PressRows key={first.row} label={W.firstPress(verb)} disabled={busy} onPress={onFirst} />}
-          <Button disabled={busy} onClick={onPause}>{W.pause}</Button>
-        </div>
-      </>}
+      {ownCard && (ownCard.places
+        ? (
+          <table data-first-row={ownCard.row} aria-label={W.first(ownCard.nth, view.rows.length)} className="mt-3 w-full border-collapse text-body text-text">
+            <thead><tr>{W.firstColumns.map(c => <th key={c} scope="col" className="border-b border-border px-2 py-1.5 text-left text-small font-strong text-text-muted">{c}</th>)}</tr></thead>
+            <tbody>
+              {ownCard.places.map((p, i) => (
+                <tr key={i} className="border-b border-border">
+                  <td className="px-2 py-1.5 align-top text-small text-text-muted">{p.column ?? W.firstNoColumn}</td>
+                  <td className="px-2 py-1.5 align-top text-small">{p.name}</td>
+                  <td className="whitespace-pre-wrap break-words px-2 py-1.5 align-top font-strong">{p.value || W.empty}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )
+        : <p role="status" className="mt-2 flex items-center gap-1 text-body text-text"><CircleNotch size={15} weight="bold" aria-hidden className="animate-spin motion-reduce:animate-none" />{W.firstWorking}</p>)}
 
-      {phase === 'rest' && <>
-        <p className="mt-2 text-body font-strong text-text">{W.rest(view.going + view.left)}</p>
-        {byYou.length > 0 && <p data-seen-by-you className="mt-1 text-small text-text-muted">{W.seenByYou(byYou)}</p>}
-        {odd.length > 0 && (
-          <Callout tone="warning" title={W.oddHeadline(odd.length)} className="mt-2">
-            <p className="text-small">{W.oddNote}</p>
-            <ul className="mt-2 divide-y divide-warning-border">
-              {odd.map(row => {
-                const hole = row.odds.find(o => o.kind === 'empty')
-                const choices = hole ? view.columns[hole.column].choices : null
-                return (
-                  <li key={row.row} data-odd-row={row.row} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                    <div className="min-w-0 flex-1 text-text">
-                      <p className="break-words font-strong">{nameOf(row.row)}</p>
-                      {row.why && <p className="break-words text-small text-text-muted">{row.why}</p>}
-                      {row.odds.map((o, i) => <p key={i} className="break-words text-small text-text-muted">{o.why}</p>)}
-                    </div>
-                    {hole && choices
-                      ? (
-                        <select aria-label={W.choose(view.columns[hole.column].label)} value="" onChange={e => setCell(row.row, hole.column, e.target.value)}
-                          className="h-[var(--size-control)] rounded-control border border-border-control bg-surface px-2 text-body text-text focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring">
-                          <option value="">{W.choose(view.columns[hole.column].label)}</option>
-                          {choices.map(c => <option key={c}>{c}</option>)}
-                        </select>
-                      )
-                      : <Button size="sm" aria-pressed={row.goes} onClick={() => setGo(row.row, !row.goes)}>{row.goes ? W.taken : W.take}</Button>}
-                  </li>
-                )
-              })}
-            </ul>
-          </Callout>
-        )}
-      </>}
-
-      {phase === 'running' && (
-        <div role="status" className="mt-2">
-          <p className="text-body font-strong text-text">{W.running(done, view.rows.length)}</p>
-          <div className="my-2"><UsageBar value={done} max={view.rows.length} /></div>
-          <p className="text-small text-text-muted">{W.runningNote}</p>
-          <Button size="sm" className="mt-2" disabled={busy} onClick={onPause}>{W.pause}</Button>
-        </div>
-      )}
-
-      {phase === 'stopped' && stop && words && (
-        <Callout tone={stop.kind === 'person' ? 'paused' : 'warning'} title={words.headline} className="mt-2">
-          <p className="text-text">{words.note}</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {stop.kind === 'unknown' && <>
-              <Button size="sm" onClick={onOpenSite}>{W.openSite}</Button>
-              <Button size="sm" disabled={busy} onClick={() => onAnswer(stop.row, true)}>{W.was}</Button>
-              <Button size="sm" disabled={busy} onClick={() => onAnswer(stop.row, false)}>{W.wasNot}</Button>
-            </>}
-            {stop.kind === 'login' && <Button size="sm" variant="primary" disabled={busy} onClick={onOpenSite}>{W.login}</Button>}
-            {stop.kind !== 'unknown' && stop.kind !== 'each' && <Button size="sm" variant={stop.kind === 'login' ? undefined : 'primary'} disabled={busy} onClick={onGoOn}>{stop.kind === 'could-not' ? W.again : W.goOn}</Button>}
-          </div>
+      {choosing && odd.length > 0 && (
+        <Callout tone="warning" title={person ? W.alone(odd.length) : W.oddHeadline(odd.length)} className="mt-3">
+          <p className="text-small">{person ? W.aloneNote : W.oddNote}</p>
+          <ul className="mt-2 divide-y divide-warning-border">
+            {odd.map(row => {
+              const hole = row.odds.find(o => o.kind === 'empty')
+              const choices = hole ? view.columns[hole.column].choices : null
+              return (
+                <li key={row.row} data-odd-row={row.row} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <div className="min-w-0 flex-1 text-text">
+                    <p className="break-words font-strong">{nameOf(row.row)}</p>
+                    {row.why && <p className="break-words text-small text-text-muted">{row.why}</p>}
+                    {(row.alone ?? row.odds.map(o => o.why)).map((why, i) => <p key={i} className="break-words text-small text-text-muted">{why}</p>)}
+                  </div>
+                  {hole && choices
+                    ? (
+                      <select aria-label={W.choose(view.columns[hole.column].label)} value="" onChange={e => setCell(row.row, hole.column, e.target.value)}
+                        className="h-[var(--size-control)] rounded-control border border-border-control bg-surface px-2 text-body text-text focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring">
+                        <option value="">{W.choose(view.columns[hole.column].label)}</option>
+                        {choices.map(c => <option key={c}>{c}</option>)}
+                      </select>
+                    )
+                    : <Button size="sm" aria-pressed={person ? undefined : row.goes} onClick={() => setGo(row.row, !row.goes)}>{person ? (row.goes ? W.leaveOut : W.putIn) : row.goes ? W.taken : W.take}</Button>}
+                </li>
+              )
+            })}
+          </ul>
         </Callout>
       )}
 
-      {phase === 'finished' && <>
-        <p role="status" className="mt-2 text-body font-strong text-text">{W.finished(view.rows.length, done - sentUnseen, sentUnseen)}</p>
-        {notIn.length > 0 && (
-          <Callout tone="warning" title={W.notIn(notIn.length)} className="mt-2">
-            <ul className="list-disc space-y-1 pl-5 text-text">
-              {notIn.map(row => <li key={row.row} className="break-words">{nameOf(row.row)}：{row.state === 'todo' ? [W.notChosen, ...row.odds.map(o => o.why)].join('。') : [listStateWords(row), row.why].filter(Boolean).join('。')}</li>)}
-            </ul>
-            <p className="mt-2 text-small">{W.notInNote}</p>
-            <Button size="sm" className="mt-2" disabled={busy} onClick={onGoOn}>{W.retry}</Button>
-          </Callout>
-        )}
-      </>}
+      {phase === 'running' && <div className="my-3"><UsageBar value={done} max={view.rows.length} /></div>}
 
+      {phase === 'finished' && !ended && notIn.length > 0 && (
+        <Callout tone="warning" title={W.notIn(notIn.length)} className="mt-3">
+          <ul className="list-disc space-y-1 pl-5 text-text">
+            {notIn.map(row => <li key={row.row} className="break-words">{nameOf(row.row)}：{whyNotIn(row)}</li>)}
+          </ul>
+          <p className="mt-2 text-small">{W.notInNote}</p>
+        </Callout>
+      )}
+
+      {before > 0 && !ended && (choosing || phase === 'finished') && (
+        <p data-sent-before className="mt-3 text-small text-text-muted">{W.before(before)} <button type="button" disabled={busy} onClick={onTakeBefore} className="rounded-small underline hover:text-text focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring">{W.takeBefore}</button></p>
+      )}
       {!choosing && phase !== 'finished' && <p className="mt-2 text-small text-text">{W.counts(view.rows)}</p>}
-      <RowsTable unseen={unseen} box={box} view={view} choosing={choosing} look={stop && 'row' in stop ? stop.row : null} onCell={setCell}
-        editable={row => !busy && ((choosing && row.state === 'todo') || (phase === 'finished' && row.state !== 'done'))} />
-
+      {file && (
+        <p data-list-file className="mt-3 break-words text-small text-text-muted">
+          {W.file}{onOpenFile ? <button type="button" onClick={onOpenFile} className="rounded-small underline hover:text-text focus-visible:outline-none focus-visible:ring-focus focus-visible:ring-focus-ring">{file.path}</button> : file.path}{file.byAi && W.fileByAi}
+        </p>
+      )}
+      <RowsTable unseen={unseen} box={box} view={view} choosing={choosing} look={stop && 'row' in stop ? stop.row : null} onCell={setCell} onGo={setGo}
+        editable={row => !busy && !ended && ((choosing && row.state === 'todo') || (phase === 'finished' && row.state !== 'done'))} />
       {beside.length > 0 && <p data-beside className="mt-1 break-words text-small text-text">{W.beside(beside)}</p>}
-      {leftOut.length > 0 && <p className="mt-1 text-small text-text-muted">{W.leftOut(leftOut)}</p>}
-      {message && <p role="alert" className="mt-2 text-small font-strong text-warning-text">{message}</p>}
-
-      {choosing && <>
-        <p className="mt-1 text-small text-text-muted">{W.editNote}</p>
-        <p className="mt-3 text-body font-strong text-text">{W.total(view.going, view.sums)}</p>
-        <p className="text-small text-text-muted">{W.leftNote(view.left, view.going)}</p>
-        {tooMany && <p role="status" className="mt-1 text-small font-strong text-warning-text">{W.tooMany}</p>}
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <PressRows key={JSON.stringify(edits)} label={press} disabled={busy || view.going === 0 || tooMany} onPress={onPress} showMore={() => showUnseen(box.current, unseen)} />
-          <Button disabled={busy} onClick={onCancel}>{W.cancel}</Button>
-        </div>
-      </>}
-    </section>
+    </InfoCard>
   )
 })

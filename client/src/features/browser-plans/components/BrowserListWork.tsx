@@ -40,6 +40,8 @@ export function BrowserListWork({ companyId, cardId, port }: { companyId: string
     <BrowserListCard {...rest} first={first} edits={edits} message={message ?? said} busy={view.busy || acting}
       onEdits={(next) => { setPending(next); void run({ do: 'edit', edits: next }).finally(() => setPending(null)) }}
       onFirst={() => { if (first) void run({ do: 'first', row: first.row, pressed: true }) }}
+      onSkip={() => { if (first) void run({ do: 'skip', row: first.row }) }}
+      onTakeBefore={() => { void run({ do: 'take-before' }) }}
       onPress={() => { void run({ do: 'press', edits }) }}
       onCancel={() => { void run({ do: 'cancel' }) }}
       onPause={() => { void run({ do: 'pause' }) }}

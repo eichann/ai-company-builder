@@ -14,14 +14,13 @@
 import test, { before } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
 
 type Bounds = { x: number; y: number; width: number; height: number }
 interface Result {
@@ -65,7 +64,7 @@ interface Result {
 
 async function runHarness(scheme?: object): Promise<Result> {
   const dir = fs.realpathSync(makeTempDir('acb-doc-player-electron-'))
-  const electron = createRequire(import.meta.url)('electron') as string
+  const electron = electronPath()
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(electron, [path.join(clientDir, 'tests/doc-player-harness/main.ts')], {
       cwd: clientDir,
@@ -96,12 +95,10 @@ let result: Result
 let withoutStandard: Result
 
 before(async () => {
-  if (!canRun) return
+  if (skip) return
   result = await runHarness()
   withoutStandard = await runHarness({ secure: true })
 })
-
-const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
 
 test('a player goes exactly over each Drive embed main read, following the document\'s scroll and zoom, cut by the area', { skip }, () => {
   // The area at (20, 30); the iframe at (100, 200) 320×180, the <video><source> at (460, 400) 240×135.

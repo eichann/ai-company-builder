@@ -79,16 +79,16 @@ export function createComputeTools<Member extends Person>(deps: ComputeDeps, sco
   /**
    * The plugin's 業務の関数 `name` on the caller's values (each of its declared kind) and, for a function, the rows it
    * reads now — run in the sandbox. After the sandbox's await, the grant and the membership are asked again and the
-   * rows read again with no await: the answer is only handed out when they are the ones it ran on.
+   * rows read again with no await: the answer is only handed out when they are the ones it ran on. `whole`: refused on an empty value.
    */
-  async function computeNow(name: unknown, input: unknown): Promise<Outcome<Computed>> {
+  async function computeNow(name: unknown, input: unknown, whole = scope.unattended): Promise<Outcome<Computed>> {
     const c = typeof name === 'string' ? own(plugin.compute, name) : undefined
     if (!c) return refused()
     const problem = computeInputProblem(c, input)
     if (problem !== null) return refuse('bad-request', problem, { code: 'COMPUTE_INPUT' })
     const values = input as Record<string, unknown> | undefined
     const given = computeInputOf(c, values)
-    const empty = scope.unattended ? emptyComputeInputs(Object.entries(c.input).map(([n, i]) => ({ name: n, label: i.label })), given) : []
+    const empty = whole ? emptyComputeInputs(Object.entries(c.input).map(([n, i]) => ({ name: n, label: i.label })), given) : []
     if (empty.length > 0) return refuse('bad-request', `値が足りないので、計算しませんでした（空の値：${empty.join('・')}）`, { code: 'COMPUTE_INPUT_EMPTY' })
     if (c.rule.kind === 'table') return ok({ name: name as string, c, input: given, answer: runTable(c.rule, given), rows: null })
     const turn = await deps.line.enter(member.companyId, scope.asker)
@@ -122,8 +122,57 @@ export function createComputeTools<Member extends Person>(deps: ComputeDeps, sco
     return r.ok ? ok({ answer: r.value.answer }) : r
   }
 
+  /** The answer computed now, when it is `answer`; else a refusal that says so. */
+  async function sameNow(name: unknown, input: unknown, answer: unknown, whole?: boolean): Promise<Outcome<Computed>> {
+    const now = await computeNow(name, input, whole)
+    if (!now.ok) return now
+    let same = false
+    try { same = canonicalJson(answer) === canonicalJson(now.value.answer) } catch { same = false }
+    return same ? now : changedAnswer(now.value.c)
+  }
+
+  const into: ComputeTools['into'] = async ({ name, input, answer, fields, op }) => {
+    const r = await sameNow(name, input, answer, true)
+    if (!r.ok) return r
+    const { c, answer: now } = r.value
+    const values: Record<string, string | number | boolean> = {}
+    for (const [field, output] of Object.entries(fields)) {
+      const v = own(now, output)
+      if ((typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') || v === '') return refuse('bad-request', `「${c.label}」の答えのこの値は、記録に入れられません（${output}）`, { code: 'COMPUTE_FIELD' })
+      Object.defineProperty(values, field, { value: v, enumerable: true, writable: true, configurable: true })
+    }
+    if (Object.keys(values).length === 0) return refused()
+    return ok({ values, held: heldFor(r.value, op, fields) })
+  }
+
+  /**
+   * What a confirmation holds in the write's own transaction (owner decision 12/21): right before the write, the
+   * answer is still the one confirmed — a table answers again from the same values; a function (pure) answers the
+   * same while the rows it ran on are still what the caller reads — else nothing is written; right after it, the
+   * answer is kept with what was written. So neither is ever there without the other. `fields`: which values of it the
+   * server put into which fields (the AI's writes); a person's screen says none.
+   */
+  function heldFor({ c, name, input, answer, rows }: Computed, op: ComputeConfirmation['op'], fields?: Record<string, string>): HeldInWrite<Refusal> {
+    return {
+      check() {
+        const as = scope.memberNow()
+        if (!as) return refused()
+        if (c.rule.kind === 'table') return canonicalJson(runTable(c.rule, input)) === canonicalJson(answer) ? null : changedAnswer(c)
+        const now = rowsFor(c, as)
+        return now.ok && canonicalJson(now.value) === rows ? null : changedAnswer(c)
+      },
+      keep(target) {
+        deps.confirmations.keep({
+          companyId: member.companyId, pluginId: plugin.id, pluginVersion: plugin.version, name, input: canonicalJson(input), answer: canonicalJson(answer),
+          userId: member.userId, op, target, targetVersion: op === 'approval' ? null : scope.versionOf(target), fields: fields ? canonicalJson(fields) : null, at: deps.now(),
+        })
+      },
+    }
+  }
+
   return {
     run,
+    into,
     now: computeNow,
 
     /** `computed: { name, input?, answer }`: the answer the screen showed is the one computed now, else a refusal that says so. */
@@ -131,35 +180,8 @@ export function createComputeTools<Member extends Person>(deps: ComputeDeps, sco
       if (computed === null || typeof computed !== 'object' || Array.isArray(computed)) return refused()
       const { name, input, answer, ...rest } = computed as Record<string, unknown>
       if (Object.keys(rest).length > 0 || answer === undefined) return refused()
-      const now = await computeNow(name, input)
-      if (!now.ok) return now
-      let same = false
-      try { same = canonicalJson(answer) === canonicalJson(now.value.answer) } catch { same = false }
-      return same ? now : changedAnswer(now.value.c)
+      return sameNow(name, input, answer)
     },
-
-    /**
-     * What a confirmation holds in the write's own transaction (owner decision 12/21): right before the write, the
-     * answer is still the one confirmed — a table answers again from the same values; a function (pure) answers the
-     * same while the rows it ran on are still what the caller reads — else nothing is written; right after it, the
-     * answer is kept with what was written. So neither is ever there without the other.
-     */
-    heldFor({ c, name, input, answer, rows }: Computed, op: ComputeConfirmation['op']): HeldInWrite<Refusal> {
-      return {
-        check() {
-          const as = scope.memberNow()
-          if (!as) return refused()
-          if (c.rule.kind === 'table') return canonicalJson(runTable(c.rule, input)) === canonicalJson(answer) ? null : changedAnswer(c)
-          const now = rowsFor(c, as)
-          return now.ok && canonicalJson(now.value) === rows ? null : changedAnswer(c)
-        },
-        keep(target) {
-          deps.confirmations.keep({
-            companyId: member.companyId, pluginId: plugin.id, pluginVersion: plugin.version, name, input: canonicalJson(input), answer: canonicalJson(answer),
-            userId: member.userId, op, target, targetVersion: op === 'approval' ? null : scope.versionOf(target), at: deps.now(),
-          })
-        },
-      }
-    },
+    heldFor,
   }
 }

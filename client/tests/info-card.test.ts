@@ -50,7 +50,6 @@ test('an InfoCard has its main button in `primary` alone: none beside it, in its
 
 /** Who may draw the red button, and what it deletes. Sending is blue: a new entry is a delete that cannot be taken back. */
 const RED: Record<string, string> = {
-  'features/browser-plans/components/PressAsk.tsx': 'sends: turns blue with the browser cards (its file is in another open change); then this line goes',
   'shared/ui/ConfirmDialog.tsx': 'the question before a delete (`danger`)',
 }
 test('the red button is drawn only by the files listed: sending is never red', () => {

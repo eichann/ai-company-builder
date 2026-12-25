@@ -14,6 +14,12 @@ export function migrateRecordLedgerVia(conn: Database.Database): void {
   if (!cols.has('via')) conn.exec('ALTER TABLE record_ledger ADD COLUMN via TEXT')
 }
 
+/** `compute_confirmations.fields` (12/25): added to a table made before it; its rows stay without. */
+export function migrateComputeConfirmationFields(conn: Database.Database): void {
+  const cols = new Set((conn.prepare('PRAGMA table_info(compute_confirmations)').all() as Array<{ name: string }>).map(c => c.name))
+  if (!cols.has('fields')) conn.exec('ALTER TABLE compute_confirmations ADD COLUMN fields TEXT')
+}
+
 /**
  * A 業務の関数's confirmed answer (ports/compute.ts `ComputeConfirmation`): the answer the screen showed and the
  * server computed again, kept with what it was confirmed for — the record an action changed or a create made, or
@@ -38,7 +44,9 @@ export const computeConfirmationSchema = `
       target TEXT NOT NULL,
       -- The record's version the write made (NULL: an approval request).
       target_version INTEGER,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      -- Which of the answer's values the server put into which fields, as canonical JSON (NULL: a person's screen).
+      fields TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_compute_confirmations_target ON compute_confirmations(company_id, target);
 `
