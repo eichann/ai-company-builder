@@ -21,7 +21,13 @@ import { normalizeBrowserHost } from './browser-operation'
  * (`held`). The server learns to read a format before any app writes it, so an app is never refused what it recorded.
  */
 export const BROWSER_RECORDING_FORMAT = 2
-export type BrowserRecordingFormat = 1 | 2 | 3
+/**
+ * Every format `browserRecordingProblem` takes, oldest first. The server says the newest one it takes
+ * (`BROWSER_RECORDING_FORMAT_TAKEN`, on `GET /browser-readiness`): an app writes a newer format only to a server that said so.
+ */
+export const BROWSER_RECORDING_FORMATS = [1, 2, 3] as const
+export type BrowserRecordingFormat = typeof BROWSER_RECORDING_FORMATS[number]
+export const BROWSER_RECORDING_FORMAT_TAKEN: BrowserRecordingFormat = BROWSER_RECORDING_FORMATS[BROWSER_RECORDING_FORMATS.length - 1]
 /** A stored recording is deleted this many days after it was sent (owner decision D2). */
 export const BROWSER_RECORDING_DAYS = 30
 
@@ -370,7 +376,7 @@ const posInt = (v: unknown, max = Number.MAX_SAFE_INTEGER): v is number => typeo
 export function browserRecordingProblem(content: unknown, domain: string): string | null {
   if (normalizeBrowserHost(domain) !== domain) return 'domain'
   if (!isObj(content) || !exactKeys(content, ['format', 'domain', 'steps', 'hosts'])) return 'shape'
-  if (content.format !== 1 && content.format !== 2 && content.format !== 3) return 'format'
+  if (!(BROWSER_RECORDING_FORMATS as readonly unknown[]).includes(content.format)) return 'format'
   const sendKeys = content.format === 1 ? SEND_KEYS : content.format === 2 ? [...SEND_KEYS, 'bareQuery'] : [...SEND_KEYS, 'bareQuery', 'held']
   if (content.domain !== domain) return 'domain'
   const { steps, hosts } = content
