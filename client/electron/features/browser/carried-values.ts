@@ -5,10 +5,31 @@ import { carriedText, withCarriedValues, type CarriedValue } from '../../../shar
 import type { WorkAnswered } from '../../../shared/browser-frame-writes'
 import type { Pointed } from '../../../shared/browser-point'
 import type { BrowserWorkInput } from './work'
+import { BROWSER_ONE_TIME_CODE_WORDS } from '../../../shared/browser-browse-script'
+import { isOwnWordsFragment } from '../../../shared/own-words'
+import { isSecretFieldName } from '../../../../shared/core/browser-recording'
+import { secretIn } from '../../../../shared/core/secret-patterns'
 
 export const CARRIED_LIMITS = Object.freeze({ ms: 2 * 60 * 60_000, perConversation: 200, conversations: 100 })
 /** How often what is over is looked for: by the clock, so a PC that slept through it deletes on waking. */
 const SWEEP_MS = 60_000
+
+/** More headings of a secret than the shared rules know. Here alone: elsewhere those rules also hide a value from the person who checks it. */
+const MORE_SECRET_WORDS_RE = /認証番号|予備コード|バックアップ ?コード|リカバリー? ?コード|セキュリティ ?コード|(?:backup|recovery|security)[-_ ]?codes?(?![a-z])|(?<![a-z])pin(?![a-z])/i
+const namesSecret = (words: string) => isSecretFieldName(words) || BROWSER_ONE_TIME_CODE_WORDS.test(words) || MORE_SECRET_WORDS_RE.test(words.normalize('NFKC'))
+/**
+ * The words of a line that may be the value's heading: up to and in the value's own cell, the value itself (`R-PW-123`) and
+ * the cells after it left out. A value not found as written: the whole line.
+ */
+function headingWords(line: string, text: string): string {
+  const cells = line.split(' | ')
+  const own = cells.map(c => c.includes(text)).lastIndexOf(true)
+  return own < 0 ? line : cells.slice(0, own + 1).join(' | ').split(text).join(' ')
+}
+/** Named a secret by its heading or its line, or shaped like a key: never carried, to a record or to a site. */
+const isSecret = (label: string, line: string, text: string) => namesSecret(label) || namesSecret(headingWords(line, text)) || secretIn(text) !== null
+/** One identifier written in two ways (width, spaces) reads as one. */
+const sameText = (text: string) => text.normalize('NFKC').replace(/\s+/g, '')
 
 export interface CarriedScope { userId: string; companyId: string; conversationId: string | null }
 
@@ -44,7 +65,7 @@ export function createCarriedValues({ now = Date.now, first = now(), every = (fn
       const at = new Date(now()).toISOString()
       const added = read.flatMap((r, i): CarriedValue[] => {
         const v = carriedText(r.value)
-        return v && r.line !== null ? [{ number: next++, label: labels[i], ...v, from: { site, at, line: r.line } }] : []
+        return v && r.line !== null && !isSecret(labels[i], r.line, v.text) ? [{ number: next++, label: labels[i], ...v, from: { site, at, line: r.line } }] : []
       })
       const mine = [...(held.get(k) ?? []), ...added].slice(-CARRIED_LIMITS.perConversation)
       held.delete(k)
@@ -63,16 +84,21 @@ export function createCarriedValues({ now = Date.now, first = now(), every = (fn
       const v = k === null ? undefined : held.get(k)?.find(x => x.number === n)
       return v && !over(Date.parse(v.from.at)) ? v : null
     },
+    /** The latest identifier read in this consultation that reads as `text` (a number or a date may be the same by chance), for one written out instead of named by its number. */
+    findText(scope: CarriedScope, text: string): CarriedValue | null {
+      const k = key(scope)
+      return (k === null ? undefined : held.get(k)?.filter(x => x.kind === 'code' && sameText(x.text) === sameText(text) && !over(Date.parse(x.from.at))).at(-1)) ?? null
+    },
     /** Sign-out: nothing of the previous account stays. */
     clear(): void { held.clear(); gone.clear(); stop?.(); stop = null },
   }
 }
 export type CarriedValues = ReturnType<typeof createCarriedValues>
 
-/** The write task with its references to read values replaced before anything of it starts. */
+/** The write task with its references to read values replaced before anything of it starts; one written out in the AI's words, not the person's, keeps its source too. */
 export const workWithCarried = (work: (input: BrowserWorkInput) => Promise<WorkAnswered>, carried: CarriedValues, userId: () => string | null) =>
   async (input: BrowserWorkInput): Promise<WorkAnswered> => {
     const scope = { userId: userId() ?? '', companyId: input.companyId, conversationId: input.conversationId }
-    const r = withCarriedValues(input, n => carried.find(scope, n))
+    const r = withCarriedValues(input, n => carried.find(scope, n), text => (isOwnWordsFragment(text, input.ownWords) ? null : carried.findText(scope, text)))
     return 'refused' in r ? { words: r.refused, notStarted: true } : work({ ...input, values: r.values })
   }

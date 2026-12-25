@@ -105,13 +105,16 @@ test('without the run\'s promise (nothing checked that every field is explained)
   assert.deepEqual([asks, permits.length, sent.length], [0, 0, 0])
 })
 
-test('a value the card cannot show as sent (nested JSON, a character that hides or turns text) is refused, never pressed; an open address part is shown', async () => {
+test('a value the card cannot show as sent (a character that hides or turns text) is refused, never pressed; an open address part is shown', async () => {
   const shapeOf = (body: string, type = FORM, path = '/orders/submit') => {
     const r = readHeldWrite({ method: 'POST', url: `https://${HOST}${path}`, host: HOST, contentType: type, body: text(body) })
     if (!r.ok) throw new Error(r.problem)
     return r.shape
   }
-  assert.equal(pressCardItems(ORDER, shapeOf('{"item":"コピー用紙","price":{"amount":1}}', 'application/json')), null)
+  // A list or an object of a JSON body is shown as its text, a password inside it left out; the same text rule holds in it.
+  const nested = (note: unknown) => pressCardItems({ ...ORDER, show: { note: '申請者' }, money: undefined }, shapeOf(JSON.stringify({ item: 'x', note }), 'application/json'))
+  assert.deepEqual(nested({ name: '山田', password: 'himitsu-1' })?.[0], { label: '申請者', value: `{"name":"山田","password":"${CW.pressSecret}"}`, byAi: true })
+  assert.equal(nested({ name: '\u202e山田' }), null)
   assert.equal(pressCardItems(ORDER, shapeOf(`item=x&price=${encodeURIComponent('\u202e0021')}`)), null)
   assert.equal(pressCardItems(ORDER, shapeOf(`item=x&note=${encodeURIComponent('a\u200bb')}`)), null)
   assert.deepEqual(pressCardItems(ORDER, shapeOf(`item=x&note=${encodeURIComponent('1行目\n2行目')}`))?.[0], { label: '備考', value: '1行目\n2行目', byAi: true })
@@ -167,7 +170,7 @@ test('a field the card cannot explain is refused before any card (an older serve
 })
 
 test('the renderer keeps the press main sends (else the card never shows ［申請する］); a press off its shape is left off', () => {
-  const press = { seq: 7, line: '（/orders/submit）・すること：送る（作る・保存する）', verb: '注文する', items: [{ label: '単価', value: '12,000 円', byAi: true }] }
+  const press = { seq: 7, does: '送る（作る・保存する）', address: '/orders/submit', verb: '注文する', items: [{ label: '単価', value: '12,000 円', byAi: true }] }
   const view: BrowserWriteView = { title: 't', siteLabel: HOST, phase: 'running', values: [], sentences: [], card: null, readAt: null, contentHash: null, message: null, result: null, press }
   assert.deepEqual(readBrowserWriteView(JSON.parse(JSON.stringify(view)), readBrowserCard)?.press, press)
   // What main makes is kept as it is: a write with every part fixed (no rows), a long reason the AI entered (never cut).
@@ -418,4 +421,50 @@ test('the headings are read right before the card of such a write, off the page 
   const cut = await run(async () => { on = false; return new Map() }, () => on)
   assert.deepEqual(cut.asked, [])
   assert.deepEqual([cut.record.outcome, cut.record.why], ['not-sent', 'run-over'])
+})
+
+test('a last send that carries only a hidden token: the card says so and tells what this run sent right before it; nothing sent before, no card and no send', async () => {
+  const CHECK: WorkFrame = { frame: 1, method: 'POST', path: '/orders/check', query: null, fields: {}, max: 2, left: 2, body: ['item', 'gift'] }
+  const LAST: WorkFrame = { frame: 2, method: 'POST', path: '/orders/submit', query: null, fields: {}, max: 1, left: 1, confirm: 'person', showAll: true }
+  const open = { headings: async () => new Map([['item', { heading: '品名', secret: false }]]), behind: () => false, snapshot: async () => null }
+  const run = async (writes: Array<[string, string]>, page: HeldPageWrite['page'] | null = open) => {
+    const asked: PressAsk[] = []
+    const sent: string[] = []
+    const { writer } = world({ frames: [CHECK, LAST], press: { ask: async (q) => { asked.push(q); return { kind: 'pressed', seq: 1 } }, sha256Hex: sha } })
+    for (const [path, body] of writes) await writer.hold({ ...held(sent, body), ...(page ? { page } : {}), url: `https://${HOST}${path}` })
+    return { cards: asked.map(a => a.items.map(i => [i.label, i.value, i.byAi])), sent, why: writer.records().map(r => r.why ?? r.outcome) }
+  }
+  const before = (label: string, value: string) => [CW.pressBeforeField(label), value, true]
+  const twice = await run([['/orders/check', 'item=ink&gift=1&form%5B_token%5D=a1'], ['/orders/submit', '_token=b2']])
+  assert.deepEqual(twice.cards, [[[CW.pressNoFields, CW.pressBefore, false], before('品名', 'ink'), before('gift', '1')]])
+  assert.equal(twice.sent.length, 2)
+  // Nothing to show at all: refused before any card.
+  const alone = await run([['/orders/submit', '_token=b2']])
+  assert.deepEqual([alone.cards, alone.sent, alone.why], [[], [], ['nothing-to-show']])
+  // Only values nobody could look up (the page that made the write is gone): not pressed blind either.
+  assert.deepEqual((await run([['/orders/submit', 'mode=complete']], null)).why, ['nothing-to-show'])
+  // A token under a name of the site's own is named, never shown nor taken for a framework's; a field of its own needs no more.
+  const own = await run([['/orders/check', 'item=ink'], ['/orders/submit', 'order_secret=b2']])
+  assert.deepEqual(own.cards[0].slice(0, 3), [[CW.pressNoFields, CW.pressBefore, false], ['order_secret', CW.pressSecret, true], before('品名', 'ink')])
+  const said = await run([['/orders/check', 'item=ink'], ['/orders/submit', 'author=mori&startDate=2027-01-05']])
+  const below = [CW.pressBeforeTitle, CW.pressBefore, false]
+  assert.deepEqual(said.cards, [[['author', 'mori', true], ['startDate', '2027-01-05', true], below, before('品名', 'ink')]])
+  // A button with a name, a step's word, a hidden number, an empty value: none of them hides what was sent before.
+  for (const [body, name, value] of [['form%5Bsubmit%5D=&_token=b2', 'form[submit]', CW.pressEmpty], ['submit=%E9%80%81%E4%BF%A1', 'submit', '送信'], ['mode=complete', 'mode', 'complete'], ['ticket=4821', 'ticket', '4821']]) {
+    assert.deepEqual((await run([['/orders/check', 'item=ink'], ['/orders/submit', body]])).cards, [[[name, value, true], below, before('品名', 'ink')]], body)
+  }
+  // The same fields sent whole again: said once.
+  assert.deepEqual((await run([['/orders/check', 'item=ink'], ['/orders/submit', 'item=ink&step=2']])).cards, [[['品名', 'ink', true], ['step', '2', true]]])
+})
+
+test('the last send after one that carried a file: its card names that file too, as its own card did', async () => {
+  const LAST: WorkFrame = { frame: 2, method: 'POST', path: '/apply/submit', query: null, fields: {}, max: 1, left: 1, confirm: 'person', showAll: true }
+  const { writer, asked } = fileWorld({ frames: [CONTRACT, LAST] })
+  const sent: Uint8Array[] = []
+  assert.equal((await writer.hold(heldParts(sent))).kind, 'fulfill')
+  await writer.hold({ ...held([], '_token=b2'), url: `https://${HOST}/apply/submit` })
+  const file = asked[0].items.find(i => i.label === '契約書')
+  assert.ok(file?.value.includes(COPY.name))
+  assert.deepEqual(asked[1].items.map(i => i.label), [CW.pressNoFields, CW.pressBeforeField('title'), CW.pressBeforeField('契約書')])
+  assert.equal(asked[1].items[2].value, file.value)
 })

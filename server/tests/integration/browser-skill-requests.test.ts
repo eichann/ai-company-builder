@@ -541,3 +541,24 @@ describe('guards the reviewers asked for', () => {
   })
 })
 
+describe('what the sender\'s own recording stopped (the line to a company Skill: a person approves it knowing so)', () => {
+  it('whoever decides is told beside a write that its sender\'s recording stopped it, as it stood when it was asked; nothing of the recording itself, and nothing of who else recorded', async () => {
+    const keep = (id: string, userId: string, path: string) => db.prepare(`INSERT INTO browser_recordings (company_id, id, user_id, domain, lines, content, created_at, delete_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?)`)
+      .run(CO, id, userId, DOMAIN, JSON.stringify({ format: 3, domain: DOMAIN, hosts: [], steps: [{ id: 1, kind: 'send', method: 'POST', override: null, address: path, fields: [{ name: 'himitsu_no_ran', value: '値1', from: null }], status: null, answerKeys: null, after: null, count: 1, bareQuery: false, held: true }] }),
+        new Date().toISOString(), new Date(Date.now() + 86_400_000).toISOString())
+    const TWO = `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders, max: 1 }\n  - { method: POST, path: /api/loans, max: 1 }\n`
+    keep(`br_${'1'.repeat(32)}`, sakura.userId, '/api/loans')
+    keep(`br_${'2'.repeat(32)}`, kenta.userId, '/api/orders')
+    const asked = value(await ask(sakura, draft(sakura, 'loan-entry', STEPS, TWO)))
+    db.prepare('DELETE FROM browser_recordings WHERE company_id = ?').run(CO)
+    const seen = value(services.browserSkillRequests.get(admin as never, asked.id))
+    expect(seen.writes.map(w => w.includes('送る前に止めています'))).toEqual([false, true])
+    expect(JSON.stringify(seen)).not.toContain('himitsu')
+    expect(() => db.prepare("UPDATE browser_skill_requests SET stopped = NULL WHERE id = ?").run(asked.id)).toThrow()
+    value(services.browserSkillRequests.decline(admin as never, asked.id))
+    // Nothing stopped: the lines are as they were.
+    const plain = value(await ask(sakura, draft(sakura, 'loan-other', STEPS, TWO)))
+    expect(plain.writes.some(w => w.includes('実演'))).toBe(false)
+    value(services.browserSkillRequests.decline(admin as never, plain.id))
+  })
+})

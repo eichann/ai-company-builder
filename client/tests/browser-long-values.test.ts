@@ -73,7 +73,7 @@ test('the tool takes a value\'s \\r\\n as \\n once at the entry, and says so in 
 
 test('the renderer takes a ［書いてよい］ item as long as the write holds it, never dropping the question for its length', () => {
   const item = `項目「note」に「${'あ'.repeat(6000)}」を入れます`
-  const view = readBrowserWriteView({ title: 't', siteLabel: 's', phase: 'running', values: [], sentences: [], card: null, readAt: null, contentHash: null, message: null, result: null, ask: { line: 'l', items: [item] } }, () => null)
+  const view = readBrowserWriteView({ title: 't', siteLabel: 's', phase: 'running', values: [], sentences: [], card: null, readAt: null, contentHash: null, message: null, result: null, ask: { does: 'd', address: 'a', items: [item] } }, () => null)
   assert.deepEqual(view?.ask?.items, [item])
 })
 

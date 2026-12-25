@@ -9,7 +9,6 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { lateWords, waitMs } from './start-wait'
@@ -24,17 +23,6 @@ function serverDirOf(core: string): string {
   return dir
 }
 const GUARD = join(KIT, 'src', 'real', 'outside-guard.mjs')
-
-export async function freePort(): Promise<number> {
-  return new Promise((ok, fail) => {
-    const s = createServer()
-    s.once('error', fail)
-    s.listen(0, '127.0.0.1', () => {
-      const port = (s.address() as { port: number }).port
-      s.close(() => ok(port))
-    })
-  })
-}
 
 export interface Running {
   child: ChildProcess

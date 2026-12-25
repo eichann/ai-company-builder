@@ -59,6 +59,11 @@ describe('confirm: person in browser.yaml', () => {
 
   it('show only on a target the person sends, only body fields, never fixed, bound or a login field', () => {
     expect(problemOf(withWrite('{ method: POST, path: /requests/submit, max: 1, body: [note], show: { note: 備考 } }'))).toBe('bad-show')
+    // `show: all` stands in for every list of fields, and only on a write the person sends.
+    expect(problemOf(withWrite('{ method: POST, path: /requests/submit, max: 1, confirm: person, show: all }'))).toBeNull()
+    for (const more of ['show: all', 'confirm: person, show: all, body: [note]', 'confirm: person, show: all, money: [note]', 'confirm: person, show: every']) {
+      expect(problemOf(withWrite(`{ method: POST, path: /requests/submit, max: 1, ${more} }`)), more).toBe('bad-show')
+    }
     expect(problemOf(withWrite('{ method: POST, path: /requests/submit, max: 1, body: [title], bind: { title: 件名 }, show: { title: 件名 }, confirm: person }'))).toBe('bad-show')
     expect(problemOf(withWrite('{ method: POST, path: /requests/submit, max: 1, body: [title], bind: { title: 件名 }, show: { other: 別 }, confirm: person }'))).toBe('bad-show')
     expect(problemOf(withWrite('{ method: POST, path: /requests/submit, max: 1, fields: { kind: a }, body: [title], bind: { title: 件名 }, show: { kind: 種類 }, confirm: person }'))).toBe('bad-show')

@@ -43,6 +43,8 @@ const MACOS = {
   // the test skips itself there and would pass without guarding anything.
   'tests/browser-window-electron.test.ts': 'launches the real Electron app, which needs a display',
   'tests/browser-second-window-electron.test.ts': 'launches the real Electron app, which needs a display',
+  // What a held window lets out (「送る前に止める」): the unit tests show the rules, only a real window shows that nothing gets past.
+  'tests/browser-held-window-electron.test.ts': 'launches the real Electron app, which needs a display',
   'tests/pdf-pages-electron.test.ts': 'launches the real Electron app, which needs a display',
   // A held page write when the window's DevTools connection goes (agent-browser.md "Writes within frames, in the app"): same reason.
   'tests/browser-write-detach-electron.test.ts': 'launches the real Electron app, which needs a display',

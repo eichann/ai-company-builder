@@ -306,6 +306,17 @@ app.whenReady().then(async () => {
   win.close()
   await wait(300)
   out.afterClose = windows()
+  // Beside a window opened to show work without sending it (「送る前に止める」): none.
+  const holds = shell.open({ partition: 'held-window', loginFrom: browserPartition('user-1', 'company-1', 'op.test'), site: { host: 'op.test', level: 'write', assetHosts: [] }, openedBy: 'ai', onClosed: () => {} })
+  await new Promise<void>(resolve => { holds.webContents.once('did-stop-loading', () => resolve()) })
+  await holds.webContents.loadURL('https://op.test/order')
+  const entered = await holds.browse.enter(() => false, work)
+  const opener = (await holds.browse.snapshot())?.elements.find(e => e.name === '取引先を探す')
+  const beside = opener ? await holds.browse.act({ do: 'click', ref: opener.ref }, signal) : null
+  await wait(500)
+  out.beside = { entered, told: beside?.appStopped, windows: windows() }
+  await holds.browse.leave()
+  holds.close()
   clearInterval(looking)
   out.front = await front(work)
   writeResult({ ...out, got, secondSeen, firstSeen })

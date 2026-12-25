@@ -115,6 +115,7 @@ test('a print of the page never brings up the computer\'s print panel while the 
 
 test('no other window opens: from the second one, another site\'s, a second at once, one that sends, one no press asked for, one whose reading changes something', { skip }, () => {
   assert.deepEqual([result.deeper, result.otherSite, result.two, result.afterGo, result.posting, result.changing, result.again, result.late], [2, 1, 2, 1, 1, 1, 1, 1])
+  assert.deepEqual(result.beside, { entered: true, told: ['new-window-not-opened'], windows: 1 }, 'nor beside a window that holds what it sends')
   assert.ok(!result.got.some(g => g.includes('/changes') || g.includes('deeper') || g.includes('again')))
 })
 

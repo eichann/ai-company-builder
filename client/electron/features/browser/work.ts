@@ -23,7 +23,7 @@ import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import { browserPageAsksSignIn, type BrowserBrowseStop, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot } from '../../../shared/browser-browse'
 import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, parseWorkAnswer,
-  readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workEndOfRun, workMayAskAgain, workFrameOf, workMaterial, workPersonButtons, workPlanSentences, workPreviewStoppedCard, workResultCard, workReceipts, workStopNext, draftCanMend,
+  readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workEndOfRun, workMayAskAgain, workFrameOf, workMaterial, workPersonButtons, workPlanAddresses, workPlanSentences, workWordsShown, workPreviewStoppedCard, workResultCard, workReceipts, workStopNext, draftCanMend,
   workCardButtons, type WorkCardButtons, workWordsForAi, workWriteLine, workSettled, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen,
   type AfterReadResult, type WorkAnswer, type WorkAnswered, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkStopReason,
 } from '../../../shared/browser-frame-writes'
@@ -60,7 +60,7 @@ import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lin
 import { sendEnd, type PendingEnds } from './pending-ends'
 import { NO_PAGE_WRITES, operatePage, pause, signInPlace, type PageAttach, type PageOperationEnd, type PageTask } from './page-operation'
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
-import { CARRIED_WORDS, carriedText, carriedUnseen, carriedWordsForAi, type WorkValue } from '../../../shared/browser-carried'
+import { CARRIED_WORDS, carriedUnseen, carriedWordsForAi, type WorkValue } from '../../../shared/browser-carried'
 import type { Pointed } from '../../../shared/browser-point'
 import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
 
@@ -200,6 +200,8 @@ interface Entry {
   /** The member's own values the work may type (whole), for the card. */
   mine: WorkValue[]
   sentences: string[]
+  /** Where it writes and reads, address by address (folded on the card). */
+  addresses?: string[]
   planHash: string | null
   /** The server's one-time approval value: never in a view, a tool's answer or a log. */
   approvalToken: string | null
@@ -231,11 +233,11 @@ interface Entry {
   /** A run of the member's own draft that stopped where the draft can be mended: the card offers the AI's fix. */
   fixDraft?: true | null
   /** A write outside the run's promise the card asks about now (its line and items; the person's card only), or null. */
-  ask?: { line: string; items: string[] } | null
+  ask?: { does: string; address: string; items: string[] } | null
   /** The card's ［書いてよい］／［書かない］, waited for by the writer (set while `ask` is up). */
   answerAsk?: ((allow: boolean) => void) | null
   /** A write the person sends from ACB waiting for their press (the person's card only), or null. */
-  press?: { seq: number; line: string; verb: string; items: PressCardItem[] } | null
+  press?: { seq: number; does: string; address: string; verb: string; items: PressCardItem[] } | null
   /**
    * The card's ［申請する］ (true) or ［やめる］ (false), waited for by the writer (set while `press` is up): `pressed` once the
    * server took the press, `denied`, `failed` (not taken), `gone` (the wait ended meanwhile). The one-time value stays in
@@ -325,7 +327,7 @@ const frameStartOf = (v: unknown): BrowserFrameRunStart | null => {
 const workFrames = (frames: readonly BrowserFrameView[]): WorkFrame[] => frames.map(workFrameOf)
 /**
  * The card's lines for a draft's writes that may delete or change what exists (the draft's own marks, the same words as its
- * 「手順ができました」 card): one per such frame, its line first. The frames are the draft's writes in order.
+ * 「手順ができました」 card): one per such frame, by its place among them (its address is folded below). The frames are the draft's writes in order.
  */
 function draftMarkSentences(d: Pick<BrowserSkillDraftDetail, 'declaration' | 'baseDeclaration' | 'notes'>, frames: readonly BrowserFrameView[]): string[] {
   const now = parseBrowserSkillDeclaration(d.declaration)
@@ -333,12 +335,12 @@ function draftMarkSentences(d: Pick<BrowserSkillDraftDetail, 'declaration' | 'ba
   if (!now.ok || !base.ok) return []
   const marks = browserSkillDraftWriteMarks(now.declaration, base.declaration, d.notes.writes)
   const bodies = browserSkillDraftWriteBodyNotes(now.declaration, base.declaration, d.notes.writes)
-  return frames.flatMap((f, i) => {
+  return frames.flatMap((_, i) => {
     const shown = [
       ...(marks[i] ?? []).filter(m => m === 'may-delete' || m === 'updates-existing').map(m => BROWSER_SKILL_DRAFT_WORDS.marks[m]),
       ...(bodies[i] ?? []).map(b => BROWSER_SKILL_DRAFT_WORDS.body[b]),
     ]
-    return shown.length === 0 ? [] : [`${workWriteLine(f.method, f.path, f.query ?? null)}：${shown.join('')}`]
+    return shown.length === 0 ? [] : [`${CW.frameAt(i, frames.length)}：${shown.join('')}`]
   })
 }
 /**
@@ -440,10 +442,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       : e.result
     return {
       title: CW.title, siteLabel: e.host, phase: e.phase, values: e.values.map((v, i) => ({ name: `v${i + 1}`, label: v.label, value: ownValueShown(v.value, e.mine), needsConfirm: false, confirmed: false })),
-      sentences: [...e.sentences], card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,
+      sentences: [...e.sentences], ...(e.addresses?.length ? { addresses: [...e.addresses] } : {}), card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,
       result, ...(e.phase === 'ready' ? { cancellable: true } : {}), ...trailOf(e.trails), ...(e.next ? { next: e.next, ...(e.screen ? { screen: e.screen } : {}) } : {}),
-      ...(e.ask ? { ask: { line: e.ask.line, items: [...e.ask.items] } } : {}), ...(e.fixDraft ? { fixDraft: true as const } : {}),
-      ...(e.press ? { press: { seq: e.press.seq, line: e.press.line, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })) } } : {}),
+      ...(e.ask ? { ask: { does: e.ask.does, address: e.ask.address, items: [...e.ask.items] } } : {}), ...(e.fixDraft ? { fixDraft: true as const } : {}),
+      ...(e.press ? { press: { seq: e.press.seq, does: e.press.does, address: e.press.address, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })) } } : {}),
       ...(e.mine.length > 0 ? { mine: e.mine.map(v => ({ ...v })) } : {}),
     }
   }
@@ -712,8 +714,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const yes = 'answers' in answer && answer.answers.length === 1 && answer.answers[0].selected.length === 1 && answer.answers[0].selected[0] === WORK_VALUE_ASK.yes && !answer.answers[0].other
         if (!yes) return said(W.valueNotAllowed)
       }
-      /** The operator's words for the person's card: each file's label shown with its name (`withFileNames`). */
-      const forCard = (t: string) => withFileNames(t, labelled, personValues)
+      /** An AI's words for the person's card: a value's number shown as the value. The operator's: each file's label with its name too. */
+      const shown = (t: string) => workWordsShown(t, input.values ?? [])
+      const forCard = (t: string) => shown(withFileNames(t, labelled, personValues))
       const operatorTask = hide(input.task)
       const operatorItems = (input.items ?? []).map(hide)
       // This member's own leftover ends on this company (a lost `end` / `finish`) go first, so the lock they hold is let go.
@@ -735,7 +738,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (doubts.length === 0) return null
         const e: Entry = {
           userId, companyId, runId: run.runId, host, phase: 'preparing', values: [], mine: [],
-          sentences: workPlanSentences({ summary, affects: '', frames: workFrames(run.frames) }),
+          sentences: workPlanSentences({ summary, affects: '', frames: workFrames(run.frames) }), addresses: workPlanAddresses(workFrames(run.frames)),
           planHash: null, approvalToken: null, card: null, readAt: null, message: null, result: null, decide: null,
           inDoubt: null, doubtSettled: null, conversationId: input.conversationId, pressing: null, trails: [], next: null, screen: null,
         }
@@ -765,16 +768,19 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (entry) { entry.phase = 'failed'; entry.inDoubt = null; entry.result = resultOf({ kind: 'stopped', why }, [], null) }
         return said(workWordsForAi({ kind: 'stopped', why }, input.items, [], [], false, [], entry ? workCardButtons(viewOf(entry)) : undefined))
       }
+      // A write the person sends from ACB: this app knows the press, so it asks again saying so, only after the server's
+      // refusal (an older server refuses the key; an older app never says it). 2: a write that shows every field too.
+      const startSayingPress = async (start: (press: { press?: 1 | 2 }) => ReturnType<typeof deps.api.frameStart>) => {
+        const started = await start({})
+        if (started.kind !== 'refused' || !deps.api.framePressRegister || !deps.api.framePress) return started
+        return started.code === 'BROWSER_SKILL_PERSON_PRESS_WHOLE' ? start({ press: 2 }) : started.code === 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' ? start({ press: 1 }) : started
+      }
       // [a Skill] the server builds the frames from the approved declaration it reads itself, and says which Skill a name
       // means (its path: the company's or a department's; a name two Skills share is refused, never guessed).
       if (input.skill !== null) {
         const asTrial = trial ? { trial: 1 as const } : {}
-        let started = await deps.api.frameStart(companyId, { skill: input.skill, ...conversation, ...asTrial })
-        // A Skill whose write the person sends from ACB: this app knows the press, so it asks again saying so (`press: 1`),
-        // only after the server's refusal (an older server refuses the key; an older app never says it).
-        if (started.kind === 'refused' && started.code === 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' && deps.api.framePressRegister && deps.api.framePress) {
-          started = await deps.api.frameStart(companyId, { skill: input.skill, ...conversation, press: 1, ...asTrial })
-        }
+        const skill = input.skill
+        const started = await startSayingPress(press => deps.api.frameStart(companyId, { skill, ...conversation, ...press, ...asTrial }))
         // The server's own no: no run was made. Without an answer one may have been.
         if (started.kind !== 'ok') return (started.kind === 'refused' ? refused : said)(refusedWords(started, now()))
         frameRun = frameStartOf(started.value)
@@ -786,10 +792,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // [the member's own draft] the server builds the frames from the draft's declaration it reads itself (the member's own,
       // at exactly this version); never pre-approved: the preview, then ［任せる］ on the card, then the work.
       if (draft !== null) {
-        let started = await deps.api.frameStart(companyId, { draft, ...conversation })
-        if (started.kind === 'refused' && started.code === 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' && deps.api.framePressRegister && deps.api.framePress) {
-          started = await deps.api.frameStart(companyId, { draft, ...conversation, press: 1 })
-        }
+        const started = await startSayingPress(press => deps.api.frameStart(companyId, { draft, ...conversation, ...press }))
         if (started.kind !== 'ok') return (started.kind === 'refused' ? refused : said)(refusedWords(started, now()))
         frameRun = frameStartOf(started.value)
         // Exactly the draft asked for, never pre-approved, never under test (an older server only tried a draft).
@@ -824,7 +827,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           const failed = frameRun
           if (!entry) {
             entry = {
-              userId, companyId, runId: failed.runId, host, phase: 'failed', values: [], mine: [], sentences: workPlanSentences({ summary: input.task, affects: '', frames: workFrames(failed.frames) }),
+              userId, companyId, runId: failed.runId, host, phase: 'failed', values: [], mine: [], sentences: workPlanSentences({ summary: shown(input.task), affects: '', frames: workFrames(failed.frames) }), addresses: workPlanAddresses(workFrames(failed.frames)),
               planHash: null, approvalToken: null, card: null, readAt: null, message: null, result: null, decide: null,
               inDoubt: null, doubtSettled: null, conversationId: input.conversationId, pressing: null, trails: [], next: null, screen: null,
             }
@@ -910,8 +913,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const run = frameRun as BrowserFrameRunStart
       entry = {
         userId, companyId, runId: run.runId, host, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [], mine: (input.values ?? []).map(v => ({ ...v })),
-        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : input.task, affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) }), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks,
-          ...(draft !== null && (run.afterRead ?? []).length > 0 ? [CW.afterRead(run.afterRead ?? [])] : [])],
+        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : shown(input.task), affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) }), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks],
+        addresses: workPlanAddresses(workFrames(run.frames), draft !== null ? run.afterRead ?? [] : []),
         planHash: run.planHash, approvalToken: run.approvalToken, card: null, readAt: null, message: null, result: null, decide: null,
         inDoubt: null, doubtSettled: null, conversationId: input.conversationId, pressing: null, trails: plan ? [previewTrail, workTrail] : [workTrail], next: null, screen: null,
       }
@@ -955,7 +958,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           timer = setTimeout(() => done(false), Math.max(0, until - now()))
           onCut = () => done(false)
           cut.signal.addEventListener('abort', onCut, { once: true })
-          e.ask = { line: q.line, items: q.items }
+          e.ask = { does: q.does, address: q.address, items: q.items }
           e.answerAsk = done
           waitFrom(e, until)
           if (cut.signal.aborted) done(false)
@@ -997,7 +1000,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           timer = setTimeout(() => finish({ kind: 'denied' }), Math.max(0, until - now()))
           onCut = () => finish({ kind: 'denied' })
           cut.signal.addEventListener('abort', onCut, { once: true })
-          e.press = { seq: r.press, line: q.line, verb: q.verb, items: q.items }
+          e.press = { seq: r.press, does: q.does, address: q.address, verb: q.verb, items: q.items }
           waitFrom(e, until)
           e.answerPress = async (pressed) => {
             if (!open) return 'gone'
@@ -1218,7 +1221,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // The numbers the site answered for what the run made, of the approved Skill's shape only (gap 20, 12/23).
       const receipts = workReceipts(records, workFrames(run.frames))
       e.card = workResultCard({
-        end, summary: answer?.do === 'done' ? answer.result : null,
+        end, summary: answer?.do === 'done' ? shown(answer.result) : null,
         writes: records.map(r => ({ line: r.line, outcome: r.outcome, status: r.status, ...(r.refusal ? { refusal: r.refusal } : {}), ...(r.signedOut ? { signedOut: true as const } : {}) })),
         afterReads: reads, checks, comparedName: answer?.do === 'done' ? answer.comparedName : null, receipts, confirmed,
       })
@@ -1251,9 +1254,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // app's word, never the answer's text), and the headings' values off the page.
       const seen = end.kind === 'done' ? [...pageValues].map(([i, read]) => ({ label: input.items[i], read })) : []
       const toCarry = [...receipts.map((r): { label: string; read: Pointed } => ({ label: r.label, read: { value: { kind: 'code', value: r.value }, line: CARRIED_WORDS.answered } })), ...seen]
-      const carried = toCarry.length > 0 && deps.userId() === userId
-        ? carriedWordsForAi(deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, toCarry.map(c => c.label), toCarry.map(c => c.read)) ?? [],
-          seen.map(s => s.label).filter(l => !toCarry.some(c => c.label === l && carriedText(c.read.value) !== null))) : ''
+      const onward = toCarry.length > 0 && deps.userId() === userId ? deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, toCarry.map(c => c.label), toCarry.map(c => c.read)) ?? [] : null
+      const carried = onward ? carriedWordsForAi(onward, seen.map(s => s.label).filter(l => !onward.some(c => c.label === l))) : ''
       const answered = (onward: boolean) => [wordsFor(onward), carried].filter(Boolean).join('\n')
       if (!input.signal.aborted && workMayAskAgain(end)) return { ...said(answered(false)), again: answered(true) }
       return {
