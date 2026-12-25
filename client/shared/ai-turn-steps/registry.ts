@@ -15,6 +15,7 @@ import { taskWaitOver } from './task-wait-over'
 import { jobTurnCandidate, type QueuedJobTurn } from './job'
 import { outsideWorkCandidate, type QueuedOutsideWork } from './outside-work'
 // lane C ▲
+import { correctionCandidate, type CorrectionAsk } from './correction'
 import { claimStates, type AiTurnCandidate, type AiTurnStepDefinition } from './types'
 import { coreStepCreateTypes } from '../../../shared/core/ai-runs'
 
@@ -135,7 +136,7 @@ export function aiTurnStepCreateTypes(step: AiTurnStep): readonly string[] {
  * (`turn: 'ai'`). `asked`: meetings the member asked to be read themselves (they run while
  * 「自動で進める」 is off too).
  */
-export function aiTurnQueue(input: { minutes: readonly MinutesNotice[]; tasks: readonly TaskListItem[]; plugins?: readonly QueuedPluginStep[]; jobs?: readonly QueuedJobTurn[]; outsideWorks?: readonly QueuedOutsideWork[]; asked?: ReadonlySet<string> }): AiTurnCandidate[] {
+export function aiTurnQueue(input: { minutes: readonly MinutesNotice[]; tasks: readonly TaskListItem[]; plugins?: readonly QueuedPluginStep[]; jobs?: readonly QueuedJobTurn[]; outsideWorks?: readonly QueuedOutsideWork[]; corrections?: readonly CorrectionAsk[]; asked?: ReadonlySet<string> }): AiTurnCandidate[] {
   const queue: AiTurnCandidate[] = []
   const seen = new Set<string>()
   // lane C ▼
@@ -174,6 +175,11 @@ export function aiTurnQueue(input: { minutes: readonly MinutesNotice[]; tasks: r
     if (seen.has(c.id)) continue
     seen.add(c.id)
     queue.push(c)
+  }
+  // ［AI に直してもらう］ the member pressed (correction.ts): ids of their own (`fix:…`).
+  for (const ask of input.corrections ?? []) {
+    const c = correctionCandidate(ask)
+    if (c && !seen.has(c.id)) { seen.add(c.id); queue.push(c) }
   }
   return queue
 }

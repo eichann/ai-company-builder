@@ -6,7 +6,7 @@
  *   GET  /ai-runs/:runId/prepared         → { prepared: PreparedSetView }
  *   POST /ai-runs/:runId/prepared/press   { hash, slots: [{ slot, hash }], attachmentsShown?, awaitReply?, correctionShown?, adopt?: [{ id, version }] }
  *                                         → { press: PressAnswer }
- *   POST /ai-runs/:runId/correct          { deviceId, conversationId } → { run } 「直す」: starts the run that corrects the set, or goes on with it
+ *   POST /ai-runs/:runId/correct          { deviceId, conversationId } → { run, step } 「直す」: starts the run that corrects the set, or goes on with it; `step`: what it runs (its procedure and tools)
  *   POST /ai-runs/:runId/stop-correcting  → { run } ［やめる］: the correction ends where it is; its set is what there is to press
  *
  * `hash` is the whole set's (its step's declaration, each slot's kind, what fills it and that thing's own content hash,
@@ -24,10 +24,14 @@ export interface PreparedSlotView {
   hash: string | null
   /** What it is now: `sent` / `not-sent` / `unknown` once decided, `waiting` for someone else's OK, `ready` to go, `absent`. */
   state: SlotState | 'ready'
+  /** A request the member's own correction asked for: what it was first based on (its quote) may no longer say its values. */
+  corrected?: true
 }
 
 export interface PreparedSetView {
   runId: string
+  /** The run's step (`<plugin>__<step>`): what a correction of this set runs. Absent from a server without 「直す」 for the app. */
+  step?: string
   /**
    * `ready` — the run finished and every slot is filled as declared and readable: it may be pressed.
    * `preparing` — the run is still working. `stopped` — the run stopped before it finished (a person looks first).
@@ -69,6 +73,8 @@ export interface PreparedChange {
 export interface PreparedCorrection {
   /** The run whose set it corrects. */
   of: string
+  /** Whether an AI is at work on it now, on any PC: false once it ended, and when it was left halfway. Absent from an older server. */
+  working?: boolean
   changes: PreparedChange[]
   /** The other records the correction wrote (title; null: one the member does not read now). */
   others: Array<{ title: string | null }>

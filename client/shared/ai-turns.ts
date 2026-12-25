@@ -56,7 +56,11 @@ export type AiTurnClaimResult =
   /** `message`: the first message main made (a business plugin's step: its pinned procedure, plugin-steps.md). */
   | { claimed: true; version: number | null; message?: string }
   /** `retryAfterMs`: when to try this one again (a job's place not synced yet); absent → the runner's own wait. */
-  | { claimed: false; reason: 'taken' | 'not-allowed' | 'unavailable'; retryAfterMs?: number }
+  /** `said`: the refusal in the member's words, where someone waits for this very start (a correction). */
+  | { claimed: false; reason: 'taken' | 'not-allowed' | 'unavailable'; retryAfterMs?: number; said?: string }
+
+/** ［直すのをやめる］. */
+export type StopCorrectionResult = { ok: true } | { ok: false; error: string }
 
 /**
  * The record after an automatic turn (`aiTurns:settle`): `done` = the AI

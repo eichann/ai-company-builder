@@ -146,6 +146,7 @@ function isPressInput(v: unknown): v is PreparedPressInput {
     && (o.recipientsShown === undefined || isShownRecipients(o.recipientsShown))
     && (o.earlierShown === undefined || isShownEarlier(o.earlierShown))
     && (o.awaitReply === undefined || isAwaitReply(o.awaitReply))
+    && (o.correctionShown === undefined || o.correctionShown === true)
     && (o.adopt === undefined || (Array.isArray(o.adopt) && o.adopt.length <= MAX_ADOPT && o.adopt.every(isAdopt)))
 }
 /** At most this many records get their まとまり looked up per read (the rest show without it). */
@@ -701,6 +702,7 @@ export function createTasksApi(deps: TasksDeps) {
         ...(input.recipientsShown ? { recipientsShown: [...input.recipientsShown] } : {}),
         ...(input.earlierShown !== undefined ? { earlierShown: input.earlierShown } : {}),
         ...(input.awaitReply ? { awaitReply: { until: input.awaitReply.until } } : {}),
+        ...(input.correctionShown ? { correctionShown: true } : {}),
         ...(input.adopt && input.adopt.length > 0 ? { adopt: input.adopt.map(p => ({ id: p.id, version: p.version })) } : {}),
       })
       const press = a?.status === 200 ? (a.json?.data as { press?: PressAnswer } | undefined)?.press : undefined

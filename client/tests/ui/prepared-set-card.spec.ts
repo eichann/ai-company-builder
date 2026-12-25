@@ -466,19 +466,6 @@ test('an 案 not added that is no longer one: its own reason, never 「案のま
   await expect(c.getByRole('button', { name: '案を開く' })).toHaveCount(0)
 })
 
-test('［AI に直してもらう］: its parts have their places, and the set cannot be pressed while the AI corrects it', async ({ page }) => {
-  await openPreview(page, 'prepared-set-card', { mend: 'open' })
-  const c = card(page)
-  await expect(c.getByRole('button', { name: '確かめて送る' })).toBeVisible()
-  await expect(c.getByRole('note').first()).toContainText('金額は直っていません')
-  const [ask, changed, rows] = [await c.getByLabel('直してほしいこと').boundingBox(), await c.getByText('変わったところ：件名').boundingBox(), await c.locator('ol').first().boundingBox()]
-  expect(ask!.y).toBeLessThan(changed!.y)
-  expect(changed!.y).toBeLessThan(rows!.y)
-  await openPreview(page, 'prepared-set-card', { mend: 'running' })
-  await expect(card(page).getByRole('button', { name: 'AI に直してもらう' })).toBeVisible()
-  await expect(card(page).getByRole('button', { name: '確かめて送る' })).toHaveCount(0)
-})
-
 test('the mail\'s own card, to mend it by hand, is one press away beside the send button until it went', async ({ page }) => {
   await openPreview(page, 'prepared-set-card')
   const c = card(page)

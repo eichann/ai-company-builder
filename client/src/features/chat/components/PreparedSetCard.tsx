@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import { CaretRight, CheckCircle, Warning } from '@phosphor-icons/react'
 import type { ApprovalView } from '../../../../../shared/types/approvals'
 import type { OutboundMailView } from '../../../../../shared/types/outbound-mail'
@@ -12,12 +12,16 @@ import { MAX_ADOPT } from '../../../../shared/tasks'
 import { InfoCard, type InfoCardState } from '../../../shared/ui/InfoCard'
 import { Button } from '../../../shared/ui/primitives'
 import { preparedSetOutbound, type PreparedSetOutbound } from '../api'
+import { allSaid } from '../correctionChanges'
+import { correctedButLacking, correctionAlerts, correctionLine, maySendCorrected, otherRecords } from '../correctionStage'
+import { useCorrection } from '../hooks/useCorrection'
 import { useOnOpen } from '../hooks/useOutboundMail'
 import { runCommand } from '../../../shared/commands/commands'
 import { BasisFolds, ChangeSection } from './ApprovalCardParts'
 import { EarlierToSameNote, MailDraftCard, OpenSlackSettings, UnconfirmedList } from './MailDraftCard'
 import { filesAllRead, withFileRead } from './filesRead'
 import { MailSendButton } from './MailSendButton'
+import { CorrectionButtons, CorrectionChanges, CorrectionField } from './PreparedCorrection'
 
 /** What a slot says once the server has said it (never before). */
 const SET_WORDS = {
@@ -79,21 +83,6 @@ const nameOf = (d: OutboundMailView) => (d.channel === 'slack' ? 'Slack' : 'メ�
 export interface SetDrawn { ids: readonly string[]; open: boolean; unconfirmed: boolean }
 /** The AI's 確かめる点 of what this set sends (`text`; null: none), read by the page around it. */
 export interface SetPoints { state: 'reading' | 'read' | 'unread'; text: string | null; reread: () => void }
-/**
- * ［AI に直してもらう］ of this set, by the feature that runs the correction: where each part of it stands is the card's.
- * While `running` the set cannot be pressed and has no main button.
- */
-export interface SetMend {
-  /** Beside the press. */
-  button: ReactNode
-  /** What the member writes to the AI: first in the card, just above what it is about. */
-  ask?: ReactNode
-  /** What the last correction changed (server's comparison), under it. */
-  changed?: ReactNode
-  /** 直っていない所: in sight, never behind a press. */
-  left?: readonly ReactNode[]
-  running: boolean
-}
 type Note = { tone: 'info' | 'warn'; text: string } | null
 
 const timeOf = (iso: string) => {
@@ -134,14 +123,15 @@ async function readItems(companyId: string, set: PreparedSetView, outbound: Prep
  *   the mail has been in plain sight (`MailSendButton`), and the button is off while a press is out.
  * - Never 「送りました」 before the server says so: every line is a slot state the server answered. An answer lost on the
  *   way says it is not known, reads the set again and keeps the button off until that read answers.
+ * - Nothing is sent while ［AI に直してもらう］ is being written, waits, runs or was left halfway; a corrected set is pressed
+ *   from the card that shows what changed and what did not (`correctionShown`).
  */
-export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOutbound(), onDrawn, points, mend: mendOf }: {
+export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOutbound(), onDrawn, points }: {
   companyId: string
   recordId: string
   outbound?: PreparedSetOutbound
   onDrawn?: (drawn: SetDrawn | null) => void
   points?: SetPoints
-  mend?: (set: PreparedSetView, reread: () => void) => SetMend | null
 }) {
   const [drawn, keepDrawn] = useState<Drawn | null>(null)
   const setDrawn = useCallback((now: Drawn | null) => {
@@ -159,8 +149,8 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   const [last, setLast] = useState<Record<string, PressSlotResult>>({})
   /** The last press stopped on a slot that did not go: said with what can be done next (below). */
   const [stopped, setStopped] = useState(false)
-  /** The 案 the member unticked (their ids): left as they are. */
-  const [left, setLeft] = useState<ReadonlySet<string>>(new Set())
+  /** The 案 the member unticked here (their ids): left as they are. Null: none touched since the card was drawn (`correction.left` then). */
+  const [unticked, setLeft] = useState<ReadonlySet<string> | null>(null)
   /** What the last press said of the 案 it was asked to add. */
   const [adopted, setAdopted] = useState<{ added: number; already: number; not: Array<{ id: string; text: string }> } | null>(null)
   /** The mail's files (sha256) whose pages are shown, or cannot be (`MailAttachmentPages`): the press waits for each. */
@@ -169,31 +159,43 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   const shown = useRef(false)
   /** The set was drawn here with something still open: what becomes of it stays on screen. */
   const seenOpen = useRef(false)
+  /** The latest read asked for: one answered after a newer one draws nothing. */
+  const lastRead = useRef(0)
+  /** 「どこを直しますか」 is open. */
+  const [asking, setAsking] = useState(false)
 
   /** The set as the server holds it now; `again` once more when an item changed between the two reads. */
   const read = useCallback(async (): Promise<void> => {
+    const mine = ++lastRead.current
+    const late = () => mine !== lastRead.current
     setReading(true)
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
         // No answer at all (the call failed on the way): said once a set was shown here, else nothing.
         const r = await outbound.getPreparedSet(companyId, recordId).catch(() => undefined)
+        if (late()) return
         if (!r) { if (shown.current) setNote({ tone: 'warn', text: SET_WORDS.unread }); setDrawn(null); return }
         if (!r.success) { if (shown.current) setNote(n => ({ tone: 'warn', text: n?.text === SET_WORDS.lost ? n.text : r.error })); setDrawn(null); return }
         if (r.prepared === null) { setNote(null); setDrawn(null); return }
-        const items = await readItems(companyId, r.prepared, outbound)
+        // Being corrected: what it holds is still being written, and nothing of it is drawn.
+        const items = correcting(r.prepared) ? {} : await readItems(companyId, r.prepared, outbound)
+        if (late()) return
         if (items === null) { if (shown.current) setNote({ tone: 'warn', text: SET_WORDS.unread }); setDrawn(null); return }
         if (items === false) { if (attempt === 0) continue; setNote({ tone: 'warn', text: SET_WORDS.changed }); setDrawn(null); return }
         shown.current = true
-        if (stillOpen(r.prepared) || r.prepared.pressing) seenOpen.current = true
+        if (stillOpen(r.prepared) || r.prepared.pressing || correcting(r.prepared)) seenOpen.current = true
         setDrawn({ set: r.prepared, items, names: r.names ?? {} })
         return
       }
     } finally {
-      setReading(false)
+      if (!late()) setReading(false)
     }
   }, [companyId, recordId, outbound, setDrawn])
   // Read once as the task opens (the caller keys it by the task); again only after a press or ［読み直す］.
   useOnOpen(() => { void read() })
+  const targets = useMemo(() => (drawn && !correcting(drawn.set) ? Object.fromEntries(Object.entries(drawn.items).map(([slot, x]) => [slot, targetOf(x)])) : undefined), [drawn])
+  const correction = useCorrection(companyId, drawn?.set ?? null, drawn ? titleOf(drawn) : '', targets, read)
+  const left = unticked ?? new Set(correction.left)
 
   if (!drawn) {
     // Not read (offline, or changed twice while reading): said, with the way to read again — never a button to press.
@@ -201,12 +203,21 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
     return null
   }
   const { set, items, names } = drawn
+  const { stage } = correction
+  const correctable = <CorrectionButtons correction={correction} open={asking} onOpen={() => setAsking(true)} />
+  // What the last press said is of the set before: the corrected one has rows of its own.
+  const field = asking && (stage.name === 'none' || stage.name === 'halted') && <CorrectionField correction={correction} left={left} onClose={() => setAsking(false)} onAsked={() => { setLast({}); setStopped(false); setNote(null) }} />
+  if (correcting(set)) return (
+    <InfoCard label={SET_WORDS.title} data={{ 'data-prepared-set': '' }} className="mx-5 mt-5" state={stage.name === 'halted' ? 'attention' : 'running'}
+      title={SET_WORDS.partly} where={SET_WORDS.byAi} line={correctionLine(set, stage)} alerts={correctionAlerts(set, correction)} others={correctable}>{field}</InfoCard>
+  )
   if (set.readiness === 'preparing' || set.readiness === 'stopped') return null
   // Only a set with something still to go, to wait for or not known: one that is over (sent, or broken by a request taken
   // back or a mail sent by hand) is not offered again each time the record opens — what went would be prepared twice. The
   // answer of a press made here stays.
   // A set seen open here keeps showing what became of it (a press made here, or one elsewhere read again here).
-  if (!stillOpen(set) && !seenOpen.current && Object.keys(last).length === 0 && !set.pressing) return null
+  const lacking = correctedButLacking(set)
+  if (!lacking && !stillOpen(set) && !seenOpen.current && Object.keys(last).length === 0 && !set.pressing) return null
   const toGo = set.slots.filter(s => s.state === 'ready')
   const pressing = set.pressing ?? null
   const mail = toGo.map(s => items[s.slot]).find((x): x is Extract<Item, { kind: 'mail' }> => x?.kind === 'mail' && x.draft.state === 'draft')
@@ -224,8 +235,8 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   const wait = offer ? awaitReplyDefault(offer, localDay()) : null
   const awaitReply = wait?.on && wait.day ? { until: wait.day } : null
   const reread = () => { setNote(null); void read() }
-  const mend = mendOf?.(set, reread) ?? null
-  const canPress = set.readiness === 'ready' && toGo.length > 0 && !mend?.running && !pressing && !busy && !reading && blocked === null
+  const settled = maySendCorrected(stage)
+  const canPress = set.readiness === 'ready' && toGo.length > 0 && settled && !asking && !pressing && !busy && !reading && blocked === null
     && filesAllRead(mail?.draft.attachments, filesRead)
     // The points to check are read first (for as long as their read may take): never a press that shows them after it.
     && points?.state !== 'reading'
@@ -245,6 +256,8 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
         ...(whom ? { recipientsShown: whom } : {}),
         ...(earlier !== undefined ? { earlierShown: earlier } : {}),
         ...(awaitReply ? { awaitReply } : {}),
+        // Drawn above its rows whenever the set may be pressed (`CorrectionChanges`, `correctionAlerts`).
+        ...(set.correction ? { correctionShown: true as const } : {}),
         ...(adopt.length > 0 ? { adopt: adopt.map(p => ({ id: p.id, version: p.version })) } : {}),
       }).catch(() => undefined)
       if (r?.success) {
@@ -271,27 +284,30 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   const filled = set.slots.filter(s => s.id !== null)
   const sent = filled.length > 0 && filled.every(s => s.state === 'sent')
   const wrong = stopped || set.slots.some(s => s.state === 'unknown' || s.state === 'not-sent')
-  const state: InfoCardState = busy || pressing || mend?.running ? 'running' : sent ? 'done' : wrong ? 'attention' : toGo.length > 0 ? 'ask' : set.slots.some(s => s.state === 'waiting') ? 'awaiting' : 'plain'
+  const state: InfoCardState = busy || pressing || !settled ? 'running' : lacking ? 'attention' : sent ? 'done' : wrong ? 'attention' : toGo.length > 0 ? 'ask' : set.slots.some(s => s.state === 'waiting') ? 'awaiting' : 'plain'
   const offered = toGo.length > 0 && set.readiness === 'ready'
+  /** What its correction says, and ［AI に直してもらう］: there too when the result cannot be sent. */
+  const mendable = offered || lacking || !settled
   return (
     <InfoCard label={SET_WORDS.title} data={{ 'data-prepared-set': '' }} className="mx-5 mt-5" state={state}
       title={sent ? SET_WORDS.allSent(filled.length) : offered && toGo.length === filled.length ? SET_WORDS.willSend(toGo.length) : SET_WORDS.partly} where={SET_WORDS.byAi}
-      alerts={mend?.left}
+      line={mendable ? correctionLine(set, stage) : undefined} alerts={mendable ? correctionAlerts(set, correction) : undefined}
       // The mail's own card, where the member mends it by hand: always beside the press, so nothing above says it again.
-      others={(mail && !mend?.running) || mend?.button ? <>{mail && !mend?.running && <OpenCardButton item={mail} />}{mend?.button}</> : undefined}
-      primary={!offered || mend?.running ? undefined : mail
+      others={(mail && settled) || mendable ? <>{mail && settled && <OpenCardButton item={mail} />}{mendable && !busy && !pressing && correctable}</> : undefined}
+      primary={!offered || !settled || asking ? undefined : mail
         ? <MailSendButton key={`${set.hash}:${mail.draft.id}:${mail.draft.hash}:${earlier ?? ''}`} draft={mail.draft} disabled={!canPress} onSend={() => void press()}
           onEarly={() => setNote({ tone: 'warn', text: SET_WORDS.early })}>{busy ? SET_WORDS.pressing : SET_WORDS.press}</MailSendButton>
         : <Button variant="primary" data-set-press disabled={!canPress} onClick={e => { if (e.detail <= 1) void press() }}>{busy ? SET_WORDS.pressing : SET_WORDS.press}</Button>}
-      note={offered ? `${toGo.length > 1 ? SET_WORDS.inOrder : ''}${mail ? outboundWords(mail.draft).confirm : ''}` || undefined : undefined}>
-      {mend?.ask}{mend?.changed}
+      note={offered && settled && !asking ? `${toGo.length > 1 ? SET_WORDS.inOrder : ''}${mail ? outboundWords(mail.draft).confirm : ''}` || undefined : undefined}
+      more={offered || lacking ? otherRecords(set, stage) : undefined}>
+      {field}{(offered || lacking) && <CorrectionChanges set={set} stage={stage} nameOf={slot => shortName(set, items, slot)} />}
       <ol className="mt-2 divide-y divide-[color:var(--color-border)]">
         {set.slots.map((s, i) => <li key={s.slot} data-slot={s.slot} className="py-3">
-          <SlotItem n={i + 1} slot={s} item={items[s.slot]} companyId={companyId} onResolved={reread} onFileRead={(sha256, ready) => setFilesRead(was => withFileRead(was, sha256, ready))} />
+          <SlotItem n={i + 1} slot={s} item={items[s.slot]} said={offered && settled && saidAbove(set, s.slot, items[s.slot], correction.was)} companyId={companyId} onResolved={reread} onFileRead={(sha256, ready) => setFilesRead(was => withFileRead(was, sha256, ready))} />
           <SlotLine slot={s} last={last[s.slot]} item={items[s.slot]} />
         </li>)}
       </ol>
-      {proposals.length > 0 && <Proposals list={proposals} names={names} left={left} busy={busy} onTick={(id, on) => setLeft(was => { const now = new Set(was); if (on) now.delete(id); else now.add(id); return now })} />}
+      {proposals.length > 0 && <Proposals list={proposals} names={names} left={left} busy={busy} onTick={(id, on) => setLeft(() => { const now = new Set(left); if (on) now.delete(id); else now.add(id); return now })} />}
       {wait?.on && toGo.length > 0 && <div className="mt-3 flex flex-wrap items-center gap-2">
         <p data-await-reply className="text-small text-text-muted">{awaitReply ? SET_WORDS.awaitReply(awaitDayLabel(awaitReply.until)) : SET_WORDS.awaitPast(items[toGo[0].slot] !== mail)}</p>
       </div>}
@@ -370,6 +386,36 @@ function PointsToCheck({ points }: { points: SetPoints }) {
   </section>
 }
 
+/** This set is a correction not over yet (at work, or left halfway). */
+function correcting(set: PreparedSetView): boolean {
+  return set.correction !== undefined && (set.readiness === 'preparing' || set.readiness === 'stopped')
+}
+
+/** What a thing of the set is about: the record a request changes, the mail itself. */
+function targetOf(x: Item): string {
+  return x.kind === 'mail' ? x.draft.id : x.approval.recordId ?? ''
+}
+
+/** Everything the correction changed of it stands under 変わった所 (`allSaid`). A mail with files never: each page is looked at before the press. */
+function saidAbove(set: PreparedSetView, slot: string, item: Item | undefined, was: Readonly<Record<string, string>> | undefined): boolean {
+  if (!item || !set.correction) return false
+  const more = item.kind === 'mail' ? (item.draft.attachments?.length ?? 0) > 0 : item.approval.contentHidden === true
+  return allSaid(set.correction.changes.filter(c => c.slot === slot), { target: targetOf(item), more }, was?.[slot])
+}
+
+/** Which thing a changed value is of, in a word: the system it is written to, or the mail; numbered as its row is when two share the word. */
+function shortName(set: PreparedSetView, items: Record<string, Item>, slot: string): string {
+  const word = (s: string) => { const x = items[s]; return !x ? '' : x.kind === 'operation' ? x.approval.systemLabel : x.draft.channel === 'slack' ? 'Slack' : 'メール' }
+  const slots = set.slots.map(s => s.slot)
+  return slots.filter(s => word(s) === word(slot)).length > 1 ? `${slots.indexOf(slot) + 1}. ${word(slot)}` : word(slot)
+}
+
+/** What the correction's consultation is called after. */
+function titleOf({ items }: Drawn): string {
+  const all = Object.values(items)
+  return all.map(x => (x.kind === 'mail' ? x.draft.subject : x.approval.recordTitle)).find(t => t) ?? SET_WORDS.partly
+}
+
 /** Something still to go, to wait for, or not known (a set over or broken has none). */
 function stillOpen(set: PreparedSetView): boolean {
   return set.slots.some(s => s.state === 'unknown' || (set.readiness === 'ready' && (s.state === 'ready' || s.state === 'waiting')))
@@ -379,7 +425,7 @@ function RereadButton({ busy, onRead }: { busy: boolean; onRead: () => void }) {
   return <Button disabled={busy} onClick={onRead}>{SET_WORDS.reread}</Button>
 }
 
-function SlotItem({ n, slot, item, companyId, onResolved, onFileRead }: { n: number; slot: PreparedSlotView; item: Item | undefined; companyId: string; onResolved: () => void; onFileRead: (sha256: string, ready: boolean) => void }) {
+function SlotItem({ n, slot, item, said, companyId, onResolved, onFileRead }: { n: number; slot: PreparedSlotView; item: Item | undefined; said: boolean; companyId: string; onResolved: () => void; onFileRead: (sha256: string, ready: boolean) => void }) {
   if (!item) {
     const text = slot.kind === 'mail' ? SET_WORDS.noMail : SET_WORDS.absent
     return <p data-slot-absent className="text-small text-text-muted">{n}. {text}</p>
@@ -388,9 +434,10 @@ function SlotItem({ n, slot, item, companyId, onResolved, onFileRead }: { n: num
   const [title, about] = item.kind === 'operation' ? [`${item.approval.systemLabel}：${item.approval.operationLabel}`, item.approval.recordTitle]
     : [SET_WORDS.to(whomTitled(item.draft) ?? '元の Slack のスレッド', item.draft.channel === 'slack'), item.draft.subject]
   return (
-    // What is still to go stands open, whole, before the press; what went is its one line.
+    // What is still to go stands open, whole, before the press; what went is its one line, and so is one whose every change
+    // is said above (`said`).
     // Keyed by what it holds: a row folded by hand whose content changed is a new row, open again.
-    <details key={slot.hash ?? slot.slot} className="group/slot" open={!sent}>
+    <details key={slot.hash ?? slot.slot} className="group/slot" open={!sent && !said}>
       <summary className="flex cursor-pointer list-none flex-wrap items-baseline gap-x-2 rounded-small text-body text-text [&::-webkit-details-marker]:hidden">
         <CaretRight size={12} aria-hidden className="shrink-0 self-center text-text-subtle transition-transform group-open/slot:rotate-90" />
         <span className="font-strong">{n}. {title}</span>
@@ -400,7 +447,7 @@ function SlotItem({ n, slot, item, companyId, onResolved, onFileRead }: { n: num
       {item.kind === 'operation' ? <>
         <ChangeSection view={item.approval} unfolded />
         {/* What the change rests on, as the request's own card shows it (根拠・前例・似ているお願い), folded. */}
-        <BasisFolds view={item.approval} names={item.names} openShort />
+        <BasisFolds view={item.approval} names={item.names} corrected={slot.corrected} openShort />
       </>
         // Keyed by what is drawn: a newer version or text is a new card (MailDraftCard keeps its own copy of the draft).
         : <MailDraftCard key={`${item.draft.id}:${item.draft.version}:${item.draft.hash}:${slot.slot}`} card={{ id: `set-${item.draft.id}`, companyId, conversationId: null, draft: item.draft, byAi: true, at: item.draft.updatedAt }} justRead inSet row onResolved={onResolved} onFileRead={onFileRead} />}

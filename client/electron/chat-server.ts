@@ -1163,8 +1163,9 @@ export async function startChatServer(config: ChatServerConfig) {
     // A stop that arrived while this turn was being prepared stops it now (every turn of the company is stopped).
     if (turnStop?.toolStopped('other') === 'all') chatTurns.abort(info => info.companyId === companyId, 'stopped-by-admin')
     // A job's run lost while this turn was being prepared (stage 4b-2, jobs.md "Fail closed": a renew refused, the watch's
-    // window, a refused call): main's stop found no turn to stop then, so the run's ceiling is asked again now it is tracked.
-    if ((requestedStep === JOB_PC_STEP || requestedStep === OUTSIDE_WORK_RUN_STEP) && (!appSessionId || !config.pluginStepTools?.(appSessionId, requestedStep))) {
+    // window, a refused call; a correction the member stopped): main's stop found no turn to stop then, so the ceiling of
+    // a run main holds is asked again now it is tracked.
+    if (requestedStep !== undefined && !isAiTurnStep(requestedStep) && (!appSessionId || !config.pluginStepTools?.(appSessionId, requestedStep))) {
       chatTurns.abort(info => info.appSessionId === appSessionId, 'job-ended')
     }
     // The provider's safety system refused the turn: plain words instead of its English, and a conversation that can start
