@@ -7,7 +7,7 @@ import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, type IpcMainEven
 import path from 'path'
 import os from 'node:os'
 import fs, { existsSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'url'
 
 import { startChatServer } from './chat-server'
@@ -116,6 +116,11 @@ import { createSetWatchFs } from './features/ai-turns/set-watch-run'
 import { createRunRegistry } from './records/runs'
 import { registerAiTurnsIpc } from './features/ai-turns/ipc'
 import { createNotificationsWatcher } from './features/notifications/watcher'
+import { createBrowserLook } from './features/browser/look'
+import { createSeenOnSite } from './features/browser/seen'
+import { createConfirmedPlaces } from './features/browser/seen-confirmed'
+import { registerSeenOnSiteIpc } from './features/browser/seen-ipc'
+import { createReminderLooks, entrustedReminderOf, reminderLooksHttp } from './features/browser/reminder-looks'
 import { createToldOnce } from './features/notifications/told-once'
 import { createDecideWatch } from './features/inbox/decide-watch'
 import { SET_READY_NOTICE } from '../shared/decide-inbox'
@@ -1333,6 +1338,50 @@ const browserBrowses = wireBrowserBrowse({
   // This PC's tool set for the operator (Settings → ブラウザ操作; agent-browser.md "The operator's tool sets").
   toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
 })
+// What a site shows of a record's thing (features/browser/seen.ts): ［状況を見る］ on its card, and the looks at the times of a
+// 催促 the member entrusted. One page, in a hidden window that can write nothing, never beside the site's own window.
+const seenOnSite = createSeenOnSite({
+  records: recordsApi,
+  agent: () => config.authMode(),
+  capture: scope => browserPlans.context.capture(scope),
+  confirmed: createConfirmedPlaces(() => path.join(userDataDir(), 'seen-places'), () => {
+    const userId = session.userId()
+    return userId ? { folder: createHash('sha256').update(JSON.stringify([getServerApiUrl(), userId])).digest('hex').slice(0, 32), userId } : null
+  }),
+  look: createBrowserLook({
+    aiSwitch: browserAiSwitch,
+    userId: session.userId,
+    context: browserPlans.context,
+    stopped: companyId => browserAiStopped(agentControl.policy.stop(companyId)),
+    registered: (companyId, host) => browser.siteNow(companyId, host) !== null,
+    openPage: (companyId, host, at, signal) => browser.lookWindow(companyId, host, at, signal),
+    windowOpen: (companyId, host) => browser.windowOpen(companyId, host),
+    api: browserRunsHttp,
+    operator: () => browserOperatorOf(config.authMode()),
+    cliPath: () => claudeCli.path(),
+    parentEnv: () => shellEnv.env(),
+    busyWindows: browserPlans.busyWindows,
+    pendingEnds: browserPendingEnds,
+  }),
+})
+registerSeenOnSiteIpc(ipc, {
+  seen: seenOnSite,
+  fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
+  refresh: companyId => agentControl.policy.refresh(companyId),
+})
+const reminderLooks = createReminderLooks({
+  api: {
+    ...reminderLooksHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
+    // Through the desk: one entrusted before its thing had a number is given it there, and is looked at from then on.
+    list: async companyId => (await reminderDesk.list(companyId))?.flatMap(r => entrustedReminderOf(r) ?? []) ?? null,
+  },
+  look: ask => seenOnSite.look(ask),
+  mayRun: companyId => agentControl.stop.oneShotAiAllowed() && agentControl.stop.stopPolicyConfirmed(companyId),
+  userId: session.userId,
+  tell: (companyId, reminder, words) => notifyAndOpen('催促のための確かめ', words, { companyId, target: { recordId: reminder.recordId } }),
+})
+agentControl.policy.onPolicy(companyId => reminderLooks.know(companyId))
+lifecycle.beforeQuit(() => reminderLooks.stop())
 // Its write task on a registered domain (agent-browser.md "Writes within frames, in the app", step ⑤b): the chat's
 // `browser_work`, the server's frames run (a company Skill's approved declaration, or the plan the member approves on the
 // card), the operator in the member's window with every page write held and sent once. The card through the write card's IPC.
@@ -1348,7 +1397,7 @@ const reminderDesk = createReminderDesk({
     // Both at once where nothing is allowed yet: one trip to the browser, as the row says.
     allow: async (companyId, needs) => { const r = await slackApi.connect(companyId, needs === 'send' ? ['reply', 'read'] : ['read']); return r.success ? null : r.error },
   },
-  changed: () => {},
+  changed: companyId => reminderLooks.changed(companyId),
 })
 registerRemindersIpc(ipc, { desk: reminderDesk, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 const browserWorks = wireBrowserWork({

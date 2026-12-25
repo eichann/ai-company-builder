@@ -88,3 +88,7 @@ export function participantPorts(ports: ParticipantPorts = window.electronAPI) {
 export type RecordReminderCalls = ElectronPort<'getRecordReminders' | 'actOnRecordReminder'>
 export const getRecordReminders = (companyId: string, recordId: string, calls: RecordReminderCalls = window.electronAPI) => calls.getRecordReminders(companyId, recordId)
 export const actOnRecordReminder = (companyId: string, recordId: string, act: ReminderCardAct, calls: RecordReminderCalls = window.electronAPI) => calls.actOnRecordReminder(companyId, recordId, act)
+
+/** ［状況を見る］ and the press that confirms the place it was read from; ［開いてログインする］ opens the site's window. */
+export type SiteLooks = ElectronPort<'lookOnSite' | 'keepSeenOnSite' | 'openBrowserSite'>
+export const siteLooks = (): SiteLooks => window.electronAPI

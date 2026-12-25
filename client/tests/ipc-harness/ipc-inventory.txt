@@ -343,6 +343,8 @@ contract.invoke relay:requeue
 contract.invoke relay:settle
 contract.invoke relay:withdraw
 contract.invoke replyPage:save
+contract.invoke seenOnSite:keep
+contract.invoke seenOnSite:look
 contract.invoke shell:openExternal
 contract.invoke skillAsk:ask
 contract.invoke skillAsk:place
@@ -749,6 +751,7 @@ contract.type ElectronAPI.handTomariReview = handTomariReview: Invoke<'tomari:re
 contract.type ElectronAPI.hasApiKey = hasApiKey: Invoke<'config:hasApiKey'>
 contract.type ElectronAPI.inviteToRecord = inviteToRecord: Invoke<'minutes:invite'>
 contract.type ElectronAPI.isTomariShown = isTomariShown: Invoke<'tomari:shown'>
+contract.type ElectronAPI.keepSeenOnSite = keepSeenOnSite: Invoke<'seenOnSite:keep'>
 contract.type ElectronAPI.linkDriveFilesToTask = linkDriveFilesToTask: Invoke<'tasks:linkDriveFiles'>
 contract.type ElectronAPI.linkFileToTask = linkFileToTask: Invoke<'tasks:linkFile'>
 contract.type ElectronAPI.linkMinutesBundle = linkMinutesBundle: Invoke<'minutes:linkBundle'>
@@ -763,6 +766,7 @@ contract.type ElectronAPI.listPersonSteps = listPersonSteps: Invoke<'pluginSteps
 contract.type ElectronAPI.listPluginStepTurns = listPluginStepTurns: Invoke<'aiTurns:pluginTurns'>
 contract.type ElectronAPI.listSkills = listSkills: Invoke<'skills:list'>
 contract.type ElectronAPI.listWaitingBrowserCards = listWaitingBrowserCards: Invoke<'browserLines:waiting'>
+contract.type ElectronAPI.lookOnSite = lookOnSite: Invoke<'seenOnSite:look'>
 contract.type ElectronAPI.makeBundlePrivate = makeBundlePrivate: Invoke<'tasks:makeBundlePrivate'>
 contract.type ElectronAPI.makeBundlePrivatePlan = makeBundlePrivatePlan: Invoke<'tasks:makeBundlePrivatePlan'>
 contract.type ElectronAPI.makeCompanySkill = makeCompanySkill: Invoke<'browserShow:makeCompanySkill'>
@@ -1426,6 +1430,8 @@ contract.type IpcInvokeChannels.'relay:requeue' = 'relay:requeue': { args: [rela
 contract.type IpcInvokeChannels.'relay:settle' = 'relay:settle': { args: [relayId: string, companyId: string, sessionId: string, outcome: 'delivered' | 'failed' | 'unsure']; result: { ok: boolean } }
 contract.type IpcInvokeChannels.'relay:withdraw' = 'relay:withdraw': { args: [relayId: string, companyId: string, sourceSessionId: string]; result: RelayCardAnswer }
 contract.type IpcInvokeChannels.'replyPage:save' = 'replyPage:save': { args: [rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string]; result: ReplyPageSaveResult }
+contract.type IpcInvokeChannels.'seenOnSite:keep' = 'seenOnSite:keep': { args: [companyId: string, id: string]; result: SeenOutcome }
+contract.type IpcInvokeChannels.'seenOnSite:look' = 'seenOnSite:look': { args: [companyId: string, recordId: string, field: string]; result: SeenOutcome }
 contract.type IpcInvokeChannels.'shell:openExternal' = 'shell:openExternal': { args: [url: string]; result: SimpleResult }
 contract.type IpcInvokeChannels.'skillAsk:ask' = 'skillAsk:ask': { args: [rootPath: string, skillPath: string]; result: SkillAskResult }
 contract.type IpcInvokeChannels.'skillAsk:place' = 'skillAsk:place': { args: [rootPath: string, approvalId: string, hash: string, reason: string]; result: SkillPlaceResult }
@@ -1905,6 +1911,8 @@ main.handle relay:requeue @ features/relay/ipc.ts (relayId: unknown, companyId: 
 main.handle relay:settle @ features/relay/ipc.ts (relayId: unknown, companyId: unknown, sessionId: unknown, outcome: unknown)
 main.handle relay:withdraw @ features/relay/ipc.ts (relayId: unknown, companyId: unknown, sourceSessionId: unknown)
 main.handle replyPage:save @ features/reply-pages/ipc.ts (rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string)
+main.handle seenOnSite:keep @ features/browser/seen-ipc.ts (companyId, heldId)
+main.handle seenOnSite:look @ features/browser/seen-ipc.ts (companyId, recordId, field)
 main.handle shell:openExternal @ features/shell/ipc.ts (url: string)
 main.handle skillAsk:ask @ features/skill-shelf/asks.ts (rootPath: string, skillPath: string)
 main.handle skillAsk:place @ features/skill-shelf/asks.ts (rootPath: string, approvalId: string, hash: string, reason: string)
@@ -2459,6 +2467,8 @@ preload inviteToRecord -> invoke minutes:invite($0, $1, $2, $3, $4)
 preload inviteToRecord : (companyId: string, recordId: string, memberIds: string[], expectedVersion: number, sets?: InviteSet[] | undefined) => Promise<MeetingInviteResult>
 preload isTomariShown -> invoke tomari:shown($0)
 preload isTomariShown : (companyId: string) => Promise<boolean>
+preload keepSeenOnSite -> invoke seenOnSite:keep($0, $1)
+preload keepSeenOnSite : (companyId: string, id: string) => Promise<SeenOutcome>
 preload linkDriveFilesToTask -> invoke tasks:linkDriveFiles($0, $1, $2, $3)
 preload linkDriveFilesToTask : (companyId: string, recordId: string, expectedVersion: number, options?: TaskDriveLinkOptions | undefined) => Promise<TaskDriveLinkResult>
 preload linkFileToTask -> invoke tasks:linkFile($0, $1, $2, $3)
@@ -2487,6 +2497,8 @@ preload listSkills -> invoke skills:list($0, $1, $2, $3, $4)
 preload listSkills : (rootPath: string, departmentFolder: string, departmentId: string, departmentName?: string | undefined, options?: { force?: boolean | undefined; } | undefined) => Promise<SkillsResult>
 preload listWaitingBrowserCards -> invoke browserLines:waiting($0)
 preload listWaitingBrowserCards : (companyId: string) => Promise<BrowserWaitingListResult>
+preload lookOnSite -> invoke seenOnSite:look($0, $1, $2)
+preload lookOnSite : (companyId: string, recordId: string, field: string) => Promise<SeenOutcome>
 preload makeBundlePrivate -> invoke tasks:makeBundlePrivate($0, $1, $2, $3)
 preload makeBundlePrivate : (companyId: string, recordId: string, folder: string, expectedVersion: number) => Promise<TaskWriteResult>
 preload makeBundlePrivatePlan -> invoke tasks:makeBundlePrivatePlan($0, $1)
@@ -2816,7 +2828,7 @@ preload setWritingStyleEnabled : (companyId: string, on: boolean) => Promise<Wri
 preload settleAiTurn -> invoke aiTurns:settle($0, $1)
 preload settleAiTurn : (companyId: string, recordId: string) => Promise<AiTurnSettleResult>
 preload settleRelay -> invoke relay:settle($0, $1, $2, $3)
-preload settleRelay : (relayId: string, companyId: string, sessionId: string, outcome: "delivered" | "failed" | "unsure") => Promise<{ ok: boolean; }>
+preload settleRelay : (relayId: string, companyId: string, sessionId: string, outcome: "failed" | "delivered" | "unsure") => Promise<{ ok: boolean; }>
 preload shareTask -> invoke tasks:share($0, $1, $2, $3)
 preload shareTask : (companyId: string, recordId: string, folder: string, expectedVersion: number) => Promise<TaskWriteResult>
 preload shareTaskToBundle -> invoke tasks:shareToBundle($0, $1, $2)

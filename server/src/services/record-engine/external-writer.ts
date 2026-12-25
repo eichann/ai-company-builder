@@ -7,6 +7,7 @@ import { interfaceLinkMisses } from './links'
 import type { RecordEngineDeps } from './types'
 import { checkValue } from '../../../shared/core/record-values'
 import type { TypeDefinition } from '../../../shared/core/record-types'
+import { seenOfAnother } from '../../../shared/core/seen-on-site'
 import { rulesRefusal, writerOk, type RuledWrite, type WriterHoldsInCompany } from './type-rules'
 import type { RoleHolders } from './types'
 import { meetingMaterial, type EvidenceActor } from './evidence'
@@ -234,6 +235,8 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
       try { now = s ? JSON.parse(s.fields) as Record<string, LedgerValue> : {} } catch { now = {} }
       const version = s?.version ?? 0
       if (input.expectedVersion !== undefined && input.expectedVersion !== version) return { ok: false, reason: 'stale' }
+      // The outside changed the number or the page: what a site showed of the one before is not known of this one.
+      for (const f of seenOfAnother(def.fields, now, { ...now, ...fields })) if ((now[f] ?? null) !== null) fields[f] = null
       const changes: LedgerChange[] = []
       for (const [field, after] of Object.entries(fields)) {
         const before = now[field] ?? null

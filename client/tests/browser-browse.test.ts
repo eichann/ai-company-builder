@@ -104,6 +104,7 @@ function world(over: Partial<World> = {}) {
   const surface: BrowserBrowseSurface = {
     async enter() { w.entered++; return true },
     async leave() { w.left++ },
+    finished() { w.sure = w.left },
     async snapshot() { return page() },
     // The screen of this moment, with a marker no other channel could carry by chance (memory only, for the operator).
     async screenshot(p) { shots++; return { mediaType: 'image/jpeg', data: new TextEncoder().encode(`${SCREEN_MARKER}-${shots}-${p.elements.length}`) } },
@@ -294,6 +295,20 @@ test('a good run: every step asked again, actions done in the window, a card for
     { page: '/{x}?{x}', action: 'go', label: null },
   ])
   for (const s of ['山田花子', '古い順', '88123', '=x']) assert.ok(!JSON.stringify(fin.steps).includes(s), s)
+})
+
+test('only a run that came to its end lets its window be closed for a look, and only once it left it', async () => {
+  const over = world({ answers: [done('読んだ', [])] })
+  await over.run()
+  assert.equal(over.w.sure, 1)
+  const abort = new AbortController()
+  for (const [what, w, signal] of [
+    ['stopped by the operator', world({ answers: ['{"do":"stop","why":"blocked","unread":[]}'] })], ['refused midway', world({ answers: ['{"do":"click","ref":1}', done('x')], continue: n => (n > 1 ? { kind: 'refused', status: 409, code: 'BROWSER_AI_STOPPED' } : { kind: 'ok', value: {} }) as never })],
+    ['stopped by the person', world({ hold: true, onStep: () => setTimeout(() => abort.abort(), 1) }), abort.signal],
+  ] as const) {
+    await w.run(signal ? { signal } : {})
+    assert.deepEqual([w.w.left, w.w.sure], [1, undefined], what)
+  }
 })
 
 test('an operator that stops: the AI hears a fixed reason and its unread headings, never the page', async () => {

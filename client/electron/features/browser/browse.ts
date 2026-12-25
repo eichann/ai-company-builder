@@ -240,7 +240,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       clearInterval(watchStop)
       input.signal.removeEventListener('abort', onTurn)
       cut.abort()
-      if (entered) await win.leave().catch(() => {})
+      if (entered) await win.leave().then(() => { if (outcome === 'done') win.finished?.() }).catch(() => {})
       busyWindows.delete(windowKey)
       // The log and the lock: always told (no value in it); lost to the network = kept and sent again until its lease is
       // over (agent-browser.md "Letting a domain go"; a run past its lease counts as ended on the server anyway).

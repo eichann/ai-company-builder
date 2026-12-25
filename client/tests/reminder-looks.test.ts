@@ -1,0 +1,171 @@
+/**
+ * Looks at the times of an entrusted 催促 (electron/features/browser/reminder-looks.ts): only the member's own, only when a look
+ * can say something, what is not certain never told as waiting, and the site's open window waited out and then said.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createReminderLooks, entrustedReminderOf, REMINDER_LOOK_WORDS, reminderLooksHttp, standingOf, type EntrustedReminder, type ReminderLooksDeps, type Standing } from '../electron/features/browser/reminder-looks'
+import type { SeenOutcome } from '../shared/seen-on-site'
+
+const T0 = Date.parse('2026-12-28T00:00:00Z'), MIN = 60_000, HOUR = 60 * MIN
+const shown = { value: 'waiting', valueLabel: '待ち', number: 'R-7', site: 'site.example', at: '', how: { where: 'list' as const, headings: { state: '状態', number: '番号' }, address: '/list' } }
+const now1 = [{ number: null, step: '2次', people: null }]
+const WAITS: SeenOutcome = { kind: 'kept', ...shown, means: 'waiting', turn: { is: 'read', now: now1 } }
+const OPEN: SeenOutcome = { kind: 'not-looked', why: 'window-open' }
+
+function world(over: Partial<EntrustedReminder> = {}) {
+  const w = {
+    clock: T0, user: 'u1' as string | null, may: true, seen: WAITS as SeenOutcome, ends: false, noAnswer: false, during: () => {},
+    looks: [] as string[], answers: [] as Array<{ subject: string; standing: Standing }>, told: [] as string[], lists: 0, begun: 0,
+    reminders: [{ id: 'm1', recordId: 'r1', subject: 'R-7', subjectIn: 'no', title: '見本', ended: false, lastLookAt: T0, rounds: [{ round: 1, from: T0 + HOUR, until: T0 + 2 * HOUR, over: false }], ...over }] as EntrustedReminder[] | null,
+  }
+  const deps: ReminderLooksDeps = {
+    api: {
+      list: async () => { w.lists++; return structuredClone(w.reminders) },
+      begin: async () => `look-${++w.begun}`,
+      answer: async (_c, _id, _look, body) => { w.answers.push(body); return w.noAnswer ? null : w.ends ? 'ended' : 'taken' },
+    },
+    look: async ask => { w.looks.push(`${ask.recordId} ${ask.waitsBy} ${ask.person}`); w.during(); return w.seen },
+    mayRun: () => w.may, userId: () => w.user, tell: (_c, _r, words) => { w.told.push(words) }, now: () => w.clock,
+  }
+  const looks = createReminderLooks(deps)
+  looks.know('co')
+  const at = async (ms: number) => { w.clock = T0 + ms; await looks.tick() }
+  return { w, looks, at, stop: () => looks.stop() }
+}
+
+test('in a round it looks once, answers what was read with the number off the page, and not again in that round', async t => {
+  const { w, at, stop } = world()
+  t.after(stop)
+  await at(0)
+  assert.deepEqual(w.looks, [], 'before the time')
+  await at(HOUR)
+  await at(HOUR + 15 * MIN)
+  assert.deepEqual(w.looks, ['r1 no false'], 'nobody is there to press')
+  assert.deepEqual(w.answers, [{ subject: 'R-7', standing: { is: 'waiting', turn: { is: 'read', now: now1, route: null } } }])
+})
+
+test('nothing certain is never told as waiting', () => {
+  const of = (r: SeenOutcome) => standingOf(r).standing
+  assert.deepEqual(of({ kind: 'kept', ...shown, means: 'done', turn: null }), { is: 'done' })
+  assert.deepEqual(of({ kind: 'kept', ...shown, means: 'waiting', turn: null }), { is: 'waiting', turn: { is: 'unread' } })
+  assert.deepEqual(of({ kind: 'not-looked', why: 'not-found' }), { is: 'not_found' })
+  for (const r of [
+    { kind: 'kept', ...shown, means: null, turn: null }, { kind: 'to-confirm', id: 'x', line: '', pictures: [], ...shown, means: 'waiting', turn: null }, { kind: 'unsure', why: 'several', line: null },
+    { kind: 'not-looked', why: 'cannot-see' }, { kind: 'changed' }, { kind: 'unknown' }, { kind: 'not-kept', why: 'refused' },
+  ] as SeenOutcome[]) assert.deepEqual(of(r), { is: 'unsure' }, r.kind)
+})
+
+test('what could not be read is tried again within the round, every ten minutes', async t => {
+  const { w, at, stop } = world()
+  t.after(stop)
+  w.seen = { kind: 'unsure', why: 'several', line: null }
+  for (const m of [0, 5, 10, 19, 20]) await at(HOUR + m * MIN)
+  assert.equal(w.looks.length, 3)
+  assert.ok(w.answers.every(a => a.standing.is === 'unsure'))
+})
+
+test('while the site\'s window is open nothing is answered; closed, it looks; open to the end, the member is told once', async t => {
+  const a = world(), b = world()
+  t.after(() => { a.stop(); b.stop() })
+  a.w.seen = b.w.seen = OPEN
+  for (const m of [0, 1, 2]) await a.at(HOUR + m * MIN)
+  assert.deepEqual([a.w.looks.length, a.w.answers.length, a.w.told], [3, 0, []])
+  a.w.seen = WAITS
+  await a.at(HOUR + 3 * MIN)
+  assert.equal(a.w.answers.length, 1)
+  await a.at(2 * HOUR)
+  assert.deepEqual(a.w.told, [])
+  await b.at(HOUR + 59 * MIN)
+  await b.at(2 * HOUR)
+  await b.at(2 * HOUR + MIN)
+  assert.deepEqual(b.w.told, [REMINDER_LOOK_WORDS.windowOpen])
+})
+
+test('a login that ran out and a place nobody confirmed are each told once, with what to do', async t => {
+  for (const [seen, words] of [[{ kind: 'not-looked', why: 'need-login' }, REMINDER_LOOK_WORDS.needLogin], [{ kind: 'unsure', why: 'not-confirmed', line: null }, REMINDER_LOOK_WORDS.notConfirmed]] as const) {
+    const { w, at, stop } = world()
+    t.after(stop)
+    w.seen = seen
+    for (const m of [0, 10, 20]) await at(HOUR + m * MIN)
+    assert.deepEqual(w.told, [words])
+  }
+})
+
+test('between rounds it looks once a day, and at once when it was never seen', async t => {
+  const { w, at, stop } = world({ lastLookAt: null, rounds: [{ round: 1, from: T0 + 90 * HOUR, until: T0 + 91 * HOUR, over: false }] })
+  t.after(stop)
+  await at(0)
+  assert.equal(w.looks.length, 1)
+  w.reminders![0].lastLookAt = T0
+  await at(10 * HOUR)
+  assert.equal(w.looks.length, 1)
+  await at(24 * HOUR)
+  assert.equal(w.looks.length, 2)
+})
+
+test('not looked at: ended, without its number, the company\'s switches not confirmed, a round that is over', async t => {
+  for (const over of [{ ended: true }, { subject: null }, { subjectIn: null }, { rounds: [{ round: 1, from: T0 + HOUR, until: T0 + 2 * HOUR, over: true }] }]) {
+    const { w, at, stop } = world(over)
+    t.after(stop)
+    await at(HOUR)
+    assert.deepEqual([w.looks.length, w.begun], [0, 0], JSON.stringify(over))
+  }
+  const { w, at, stop } = world()
+  t.after(stop)
+  w.may = false
+  await at(HOUR)
+  assert.equal(w.looks.length, 0)
+})
+
+test('ended by the server: not looked at again; one entrusted here is read at the next tick', async t => {
+  const { w, at, stop, looks } = world({ rounds: [{ round: 1, from: T0, until: T0 + HOUR, over: false }, { round: 2, from: T0 + 2 * HOUR, until: T0 + 3 * HOUR, over: false }] })
+  t.after(stop)
+  w.ends = true
+  await at(0)
+  w.reminders![0].ended = true
+  await at(2 * HOUR)
+  assert.equal(w.looks.length, 1)
+  const lists = w.lists
+  await at(2 * HOUR + MIN)
+  assert.equal(w.lists, lists, 'nothing in force: read seldom')
+  looks.changed('co')
+  await at(2 * HOUR + 2 * MIN)
+  assert.equal(w.lists, lists + 1)
+})
+
+test('signed out or another person during a look: nothing is answered or told, and theirs begins anew', async t => {
+  const { w, at, stop } = world()
+  t.after(stop)
+  w.during = () => { w.user = 'u2' }
+  w.seen = { kind: 'not-looked', why: 'need-login' }
+  await at(HOUR)
+  assert.deepEqual([w.answers, w.told], [[], []])
+  w.user = null
+  const { lists } = w
+  await at(HOUR + MIN)
+  assert.equal(w.lists, lists)
+})
+
+test('a look that took longer than an answer is good for is not answered', async t => {
+  const { w, at, stop } = world()
+  t.after(stop)
+  w.during = () => { w.clock += 11 * MIN }
+  await at(HOUR)
+  assert.equal(w.answers.length, 0)
+})
+
+test('the routes: the member\'s session, an older server has none, and a reminder that cannot be read is left out', async () => {
+  const asked: string[] = []
+  const http = (status: number, data: unknown) => reminderLooksHttp({
+    baseUrl: () => 'https://acb.example/', cookies: () => ['s=1'],
+    fetch: (async (url: string, init: RequestInit) => { asked.push(`${init.method} ${url} ${(init.headers as Record<string, string>).Cookie}`); return new Response(JSON.stringify({ data }), { status }) }) as unknown as typeof fetch,
+  })
+  assert.deepEqual(await http(404, null).list('co'), [])
+  assert.equal(await http(500, null).list('co'), null)
+  const whole = { id: 'm1', recordId: 'r1', subject: 'R-7', content: { title: '見本', subjectIn: 'no' }, rounds: [{ round: 1, from: '2026-12-28T01:00:00Z', until: '2026-12-28T02:00:00Z', state: 'waiting' }], lastLookAt: null, endedAt: null }
+  assert.deepEqual(await http(200, { reminders: [whole, { id: 'x' }] }).list('co'), [entrustedReminderOf(whole)])
+  assert.equal(await http(200, { lookId: 'l1' }).begin('co', 'm1'), 'l1')
+  for (const [data, is] of [[{ is: 'sends' }, 'taken'], [{ is: 'held' }, 'taken'], [{ is: 'ended' }, 'ended'], [{}, null]] as const) assert.equal(await http(200, data).answer('co', 'm1', 'l1', { subject: 'R-7', standing: { is: 'unsure' } }), is)
+  assert.equal(asked.at(-1), 'POST https://acb.example/api/companies/co/entrusted-reminders/m1/looks/l1/answer s=1')
+})

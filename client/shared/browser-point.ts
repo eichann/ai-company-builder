@@ -51,8 +51,9 @@ export type PointValue =
  * column, and stand in ‹ › as a link's do.
  * `frames`: a frame of the same site is shown, whose words are not here.
  */
-export const BROWSER_POINT_SCRIPT = `(() => {
+const pointScript = (mark: readonly number[] | null) => `(() => {
   const MAX = 30000
+  const MARK = ${JSON.stringify(mark)}
   const SKIP = 'script,style,noscript,template,head,button,textarea,datalist,iframe,frame,object,embed,svg,canvas,nav,[role=navigation],[role=button],[role=tab],[role=menu],[role=menubar]'
   const PICK = '[role=radio],[role=option],[role=checkbox],[role=switch],[role=menuitemradio],[role=menuitemcheckbox]'
   const ROW = 'tr,[role=row]'
@@ -60,12 +61,12 @@ export const BROWSER_POINT_SCRIPT = `(() => {
   const CELL = 'td,th,[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]'
   const BLOCKS = 4
   const places = []
-  let run = '', mixed = false, size = 0, top = Infinity, bottom = -Infinity
-  const drawn = box => { const r = box.getBoundingClientRect(); if (r.height > 0) { top = Math.min(top, r.top); bottom = Math.max(bottom, r.bottom) } }
+  let run = '', mixed = false, size = 0, top = Infinity, bottom = -Infinity, boxes = []
+  const drawn = box => { const r = box.getBoundingClientRect(); if (r.height > 0) { boxes.push(box); top = Math.min(top, r.top); bottom = Math.max(bottom, r.bottom) } }
   const flush = cell => {
     const text = run.replace(/\\s+/g, ' ').trim()
     if (text && !mixed && size <= MAX) {
-      const place = { text, cell, top, bottom, line: 0 }
+      const place = { text, cell, top, bottom, line: 0, boxes }
       places.push(place)
       if (cell) cell.places.push(place)
       size += text.length + 1
@@ -74,6 +75,7 @@ export const BROWSER_POINT_SCRIPT = `(() => {
     mixed = false
     top = Infinity
     bottom = -Infinity
+    boxes = []
   }
   const alone = (text, cell, el) => { flush(cell); run = String(text || ''); drawn(el); flush(cell) }
   const kidsOf = el => (el.shadowRoot || (el.tagName === 'SLOT' && el.assignedNodes().length > 0 ? { childNodes: el.assignedNodes() } : el)).childNodes
@@ -143,11 +145,13 @@ export const BROWSER_POINT_SCRIPT = `(() => {
       if (Math.min(a.bottom, b.bottom) - b.top > Math.min(a.bottom - a.top, b.bottom - b.top) / 2) join(a, b)
     }
   })
-  const lines = new Map()
+  const lines = new Map(), boxesOf = new Map()
+  const on = (line, p) => boxesOf.set(line, (boxesOf.get(line) || []).concat(p.boxes))
   for (const p of places) {
     const row = rowOf(p)
-    if (row) { if (!lines.has(row)) lines.set(row, { row: true, places: row.cells.map(c => c.places.map(x => x.text).join(' ')) }); continue }
+    if (row) { if (!lines.has(row)) lines.set(row, { row: true, places: row.cells.map(c => c.places.map(x => x.text).join(' ')) }); on(row, p); continue }
     const first = lineOf(p)
+    on(first, p)
     if (lines.has(first)) lines.get(first).places.push(p.text)
     else lines.set(first, { row: false, places: [p.text] })
   }
@@ -156,8 +160,41 @@ export const BROWSER_POINT_SCRIPT = `(() => {
     if (r.width <= 1 || r.height <= 1) return false
     try { return new URL(f.src || 'about:blank', location.href).protocol === 'about:' || new URL(f.src, location.href).host === location.host } catch (e) { return true }
   })
-  return JSON.stringify({ lines: Array.from(lines.values()), truncated: size > MAX, frames })
+  let shown = null
+  if (MARK !== null) {
+    for (const old of globalThis.acbMarks || []) old.remove()
+    const keys = Array.from(lines.keys())
+    const marked = MARK.map(i => boxesOf.get(keys[i]) || [])
+    const first = (marked[0] || [])[0]
+    if (first) (first.startContainer ? first.startContainer.parentElement : first).scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+    globalThis.acbMarks = []
+    shown = marked.map(boxes => {
+      const at = boxes.map(b => b.getBoundingClientRect())
+      if (at.length === 0) return false
+      const edge = (side, pick) => pick(...at.map(r => r[side]))
+      const [x, y, right, foot] = [edge('left', Math.min) - 6, edge('top', Math.min) - 6, edge('right', Math.max) + 6, edge('bottom', Math.max) + 6]
+      const box = document.createElement('div')
+      box.style.cssText = 'all:initial;position:fixed;box-sizing:border-box;border:3px solid #e11d48;border-radius:6px;pointer-events:none;z-index:2147483647;left:' + x + 'px;top:' + y + 'px;width:' + (right - x) + 'px;height:' + (foot - y) + 'px'
+      document.documentElement.append(box)
+      globalThis.acbMarks.push(box)
+      return y >= 0 && foot <= innerHeight
+    })
+  }
+  return JSON.stringify({ lines: Array.from(lines.values()), truncated: size > MAX, frames, ...(shown ? { shown } : {}) })
 })()`
+export const BROWSER_POINT_SCRIPT = pointScript(null)
+/**
+ * The same, with a frame drawn around each of `lines` (their places in `BrowserPageWords.lines`) and the first brought into
+ * view: for a picture of a page nobody else uses and that is closed after it. The words come back too, to tell that the lines
+ * are still the ones that were read, and which of the lines the picture holds (`readMarkedShown`).
+ */
+export const browserPointMarkScript = (lines: readonly number[]): string => pointScript(lines.filter(Number.isSafeInteger))
+export function readMarkedShown(answer: unknown): boolean[] {
+  try {
+    const { shown } = JSON.parse(String(answer)) as { shown?: unknown }
+    return Array.isArray(shown) ? shown.map(s => s === true) : []
+  } catch { return [] }
+}
 
 export function readBrowserPageWords(answer: unknown): BrowserPageWords | null {
   try {
@@ -178,14 +215,14 @@ export const said = (s: string): string => outsideValue(s.replace(/[^\p{No}\p{Nl
 
 export const CELLS = ' | '
 const LINK_MARKS = /[‹›]/g
-/** A line as the AI is shown it and as its answer is checked; `cells`: a table row's, else null. */
-export interface PointLine { text: string; cells: string[] | null }
+/** A line as the AI is shown it and as its answer is checked; `cells`: a table row's, else null; `at`: its place in `BrowserPageWords.lines`. */
+export interface PointLine { text: string; cells: string[] | null; at: number }
 /** `truncated`: more was there than is held. */
 export interface PointPage { lines: PointLine[]; truncated: boolean }
 export function pointPage(words: Pick<BrowserPageWords, 'lines' | 'truncated'>): PointPage {
-  const lines = words.lines.map(l => {
+  const lines = words.lines.map((l, at) => {
     const places = l.places.map(said)
-    return { text: (l.row ? places : places.filter(p => p !== '')).join(CELLS).trim(), cells: l.row ? places : null }
+    return { text: (l.row ? places : places.filter(p => p !== '')).join(CELLS).trim(), cells: l.row ? places : null, at }
   })
   return { lines: lines.filter(l => l.text.replace(/[ |]/g, '') !== ''), truncated: words.truncated }
 }
