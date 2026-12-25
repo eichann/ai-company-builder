@@ -109,7 +109,7 @@ CLIENT_MAC=(
   client/tests/video-electron.test.ts client/tests/video-electron-harness/ client/tests/fixtures/video/
   client/tests/reply-frame-electron.test.ts client/tests/reply-frame-electron-harness/
   client/tests/frame-leak-electron.test.ts client/tests/frame-leak-harness/
-  client/tests/pdf-pages-electron.test.ts
+  client/tests/pdf-pages-electron.test.ts client/tests/real-electron.ts
   client/index.html
   client/tests/ipc-harness/ ':(glob)client/tsconfig*.json' client/package.json shared/
   .github/scripts/client-tests.mjs
