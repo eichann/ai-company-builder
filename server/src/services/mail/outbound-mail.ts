@@ -56,7 +56,7 @@ import type { Clock, IdGenerator } from '../../ports/clock'
 import type { ChatSender, ChatSendResult } from '../../ports/chat'
 import type { MailReader, MailSendResult, MailSender, MailThread } from '../../ports/mail'
 import type { CompanyDataSource } from '../../ports/company-data'
-import type { OutboundMailRow, OutboundRecipientRow } from '../../ports/outbound-mail'
+import type { OutboundMailRow, OutboundRecipientRow, OutboundSendRow } from '../../ports/outbound-mail'
 import type { RecordRow } from '../../ports/records'
 import type { NotPromise, Transactions } from '../../ports/transactions'
 import type { FixedPayloadService } from '../fixed-payloads'
@@ -903,12 +903,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
    */
   function earlierSend(member: Member, source: Source, ownId: string): MailAlreadySent | null {
     const rows = companyData.forCompany(member.companyId).outbound.sendsForSource(sourceKey(source)).filter(r => r.messageId !== ownId)
-    const seen = slots.heldBy(member, source, rows.map(r => {
-      const unknown = r.outcome === 'unknown'
-      // When it was sent, not when someone answered 「送られていた」 for it.
-      const at = unknown || r.reason === 'resolved-by-person' ? r.startedAt : (r.finishedAt ?? r.startedAt)
-      return { recordId: r.messageId, by: r.by, at, unknown }
-    }))
+    const seen = slots.heldBy(member, source, rows.map(r => ({ recordId: r.messageId, by: r.by, ...toldOf(r) })))
     const first = seen.find(c => !c.unknown) ?? seen[0]
     if (!first) return null
     // The mail itself may be its parties' alone (当事者だけ, outbound-mail.md "Who reads a sent mail"): then the sender is
@@ -919,6 +914,12 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (named.length === 0) return { messageId: null, by: null, byName: null, at: null, kind: source.kind, message: alreadySentHiddenText(source.kind), hidden: true }
     const shown = named.find(c => !c.unknown) ?? named[0]
     return namedSend(member, source, shown)
+  }
+
+  /** What is told of a send that started: whether nobody knows it went, and when it was sent — not when someone answered 「送られていた」 for it. */
+  function toldOf(r: OutboundSendRow): { at: string; unknown: boolean } {
+    const unknown = r.outcome === 'unknown'
+    return { at: unknown || r.reason === 'resolved-by-person' ? r.startedAt : (r.finishedAt ?? r.startedAt), unknown }
   }
 
   function namedSend(member: Member, source: Source, first: { recordId: string; by: string; at: string; unknown: boolean }): MailAlreadySent {
@@ -967,16 +968,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const taskId = mail.toMember ? taskOf(member.companyId, mail.messageId) : null
     if (!mail.toMember || taskId === null) return null
     const { outbound } = companyData.forCompany(member.companyId)
-    const went = chatStartsLike(member.companyId, { taskId, bundleId: null }, mail.toMember).flatMap(m => {
-      if (m.messageId === mail.messageId) return []
-      const s = outbound.lastSend(m.messageId)
-      return s && (s.outcome === 'sending' || s.outcome === 'sent' || s.outcome === 'unknown') && openable(member, m.messageId) ? [s] : []
-    })
+    const others = chatStartsLike(member.companyId, { taskId, bundleId: null }, mail.toMember).map(m => m.messageId).filter(id => id !== mail.messageId)
+    const went = outbound.withStartedSend(others).flatMap(id => { const sent = openable(member, id) ? outbound.lastSend(id) : null; return sent ? [sent] : [] })
     if (went.length === 0) return null
     const last = went.reduce((a, b) => (b.startedAt > a.startedAt ? b : a))
-    const unknown = last.outcome === 'unknown'
-    // When it was sent, not when someone answered 「送られていた」 for it (as `earlierSend`).
-    const at = unknown || last.reason === 'resolved-by-person' ? last.startedAt : (last.finishedAt ?? last.startedAt)
+    const { at, unknown } = toldOf(last)
     const who = last.by === member.userId ? null : (deps.members(member.companyId).find(m => m.userId === last.by)?.name ?? '')
     return { sendId: last.id, messageId: last.messageId, message: earlierToSameText(who, at, unknown) }
   }
