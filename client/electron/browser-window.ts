@@ -60,7 +60,7 @@ import {
 import { drawScreenMarks, screenMarks } from '../shared/browser-screen-marks'
 import { settlePage } from './features/browser/page-settle'
 import { BrowserNotSentError, createSessionLanes, exactRead, throughSession, writeThroughSession, type PagelessSession, type SessionAnswer, type SessionRequest } from './features/browser/read-session'
-import { BROWSER_POINT_SCRIPT, browserPointMarkScript, readBrowserPageWords } from '../shared/browser-point'
+import { BROWSER_POINT_SCRIPT, browserPointMarkScript, readBrowserPageWords, readMarkedShown } from '../shared/browser-point'
 import { workWindowSend, type BrowserWorkHooks, type HeldBody, type HeldPageWriteAnswer } from '../shared/browser-frame-writes'
 import { builtBodySendable, heldPartsOf, type HeldPart } from '../shared/browser-attach'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
@@ -1776,12 +1776,15 @@ export function createBrowserWindowShell(options: {
           words: async () => (await browse.words?.()) ?? null,
           async pictures(lines, words) {
             const pictures: string[] = []
-            for (const line of lines) {
-              const now = readBrowserPageWords(await inWorld(browserPointMarkScript(line)))
-              if (!now || JSON.stringify(now.lines[line]) !== JSON.stringify(words.lines[line])) return null
+            for (let left = [...lines]; left.length > 0;) {
+              const answer = await inWorld(browserPointMarkScript(left))
+              const [now, shown] = [readBrowserPageWords(answer), readMarkedShown(answer)]
+              if (!now || lines.some(line => JSON.stringify(now.lines[line]) !== JSON.stringify(words.lines[line]))) return null
               const drawn = await capture()
-              if (!drawn) return null
+              // One line that cannot be shown is a place nobody could confirm.
+              if (!drawn || !shown[0]) return null
               pictures.push(`data:image/jpeg;base64,${drawn.image.toJPEG(BROWSER_BROWSE_LIMITS.imageQuality).toString('base64')}`)
+              left = left.filter((_, i) => !shown[i])
             }
             return pictures
           },

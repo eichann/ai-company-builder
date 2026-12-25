@@ -18,7 +18,7 @@ import { randomUUID } from 'node:crypto'
 import { carriedNote } from '../../../shared/browser-carried'
 import type { PointItem, PointPage } from '../../../shared/browser-point'
 import { sameDomainPath } from '../../../shared/browser-browse'
-import { readTurn, type Turn } from '../../../shared/browser-seen-turn'
+import { readSeenAndTurn, type Turn } from '../../../shared/browser-seen-turn'
 import { readSeen, seenItem, type Seen, type SeenRead, type SeenUnsure } from '../../../shared/browser-seen-state'
 import type { LedgerEntry } from '../../../../shared/core/record-ledger'
 import type { FieldDef, TypeDefinition } from '../../../../shared/core/record-types'
@@ -223,12 +223,20 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       const asksAgain = takenBack(entries, seen.action)
       if (asksAgain && !person) return { kind: 'unsure', why: 'not-confirmed', line: null }
 
-      const whose = seen.keyHeading && seen.turn && !('onlyOne' in seen.turn) ? { ...seen.turn, keyHeading: seen.keyHeading } : null
+      const whose = seen.keyHeading && seen.turn && !('onlyOne' in seen.turn)
+        ? { ...seen.turn, keyHeading: seen.keyHeading, while: Object.keys(seen.means ?? {}).filter(option => seen.means?.[option] === 'waiting') } : null
       const theirTurn: { read: Turn | null } = { read: null }
       const looked = await deps.look({
         companyId, ...page, target: key, item: seenItem(fieldDef, seen),
         // Both off one copy of the page: they cannot be of two moments.
-        read: (answer, words) => { theirTurn.read = whose && readTurn(whose, words, key); const is = readSeen(answer, seen, words, key); return is && { seen: is, lines: is.kind === 'seen' ? [is.at] : [] } }, pictures: person, ...(signal ? { signal } : {}),
+        read: (answer, words) => {
+          const { state, turn } = whose ? readSeenAndTurn(answer, seen, whose, words, key) : { state: readSeen(answer, seen, words, key), turn: null }
+          theirTurn.read = turn
+          // A turn's lines are of the page as it was pointed at, without the empty ones.
+          const others = turn?.kind === 'turn' ? turn.at.map(i => words.lines[i].at) : []
+          return state && { seen: state, lines: state.kind === 'seen' ? [...new Set([state.at, ...others])] : [] }
+        },
+        pictures: person, ...(signal ? { signal } : {}),
       })
       if (!same()) return { kind: 'not-kept', why: 'gone' }
       if (looked.kind === 'not-read') return { kind: 'not-looked', why: looked.why }
@@ -240,7 +248,7 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       const placeOf = (what: unknown) => JSON.stringify([def.name, def.version, field, page.host, addressForm(page.path, key, true), what])
       const place = placeOf([how, layout])
       // The place of whose turn it is, apart: it goes when it is nobody's any more, and the state is still kept with nobody there.
-      const turnPlace = means === 'waiting' && theirs?.kind === 'turn' ? placeOf(theirs.read) : null
+      const turnPlace = theirs?.kind === 'turn' ? placeOf(theirs.read) : null
       // Where no heading says which number the page is of, a person looks every time.
       const confirmed = !asksAgain && headings.number !== null && await stillConfirmed(companyId, place)
       const turnConfirmed = turnPlace !== null && !asksAgain && await stillConfirmed(companyId, turnPlace)

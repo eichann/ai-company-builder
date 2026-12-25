@@ -122,6 +122,18 @@ test('nothing is opened for a site not registered, the AI switched off or stoppe
   }
 })
 
+test('the site\'s own window open: nothing is opened; opened meanwhile: said so, whatever else came of it', async () => {
+  const before = world({ windowOpen: true })
+  assert.deepEqual(await before.run(), { kind: 'not-read', why: 'window-open' })
+  assert.deepEqual(before.calls, [])
+  const raced = world({ opens: 'window-open' })
+  assert.deepEqual(await raced.run(), { kind: 'not-read', why: 'window-open' })
+  const during = world()
+  during.w.onStep = () => { during.w.closed = true; during.w.windowOpen = true }
+  assert.deepEqual(await during.run(), { kind: 'not-read', why: 'window-open' })
+  assert.equal(during.finished[0].outcome, 'stopped')
+})
+
 test('a stop, a cancel or a server that takes the site away ends it: nothing is read and the window is closed', async () => {
   const stopped = world()
   stopped.w.onStep = () => { stopped.w.stopped = true }

@@ -51,9 +51,9 @@ export type PointValue =
  * column, and stand in ‹ › as a link's do.
  * `frames`: a frame of the same site is shown, whose words are not here.
  */
-const pointScript = (mark: number | null) => `(() => {
+const pointScript = (mark: readonly number[] | null) => `(() => {
   const MAX = 30000
-  const MARK = ${mark}
+  const MARK = ${JSON.stringify(mark)}
   const SKIP = 'script,style,noscript,template,head,button,textarea,datalist,iframe,frame,object,embed,svg,canvas,nav,[role=navigation],[role=button],[role=tab],[role=menu],[role=menubar]'
   const PICK = '[role=radio],[role=option],[role=checkbox],[role=switch],[role=menuitemradio],[role=menuitemcheckbox]'
   const ROW = 'tr,[role=row]'
@@ -160,26 +160,41 @@ const pointScript = (mark: number | null) => `(() => {
     if (r.width <= 1 || r.height <= 1) return false
     try { return new URL(f.src || 'about:blank', location.href).protocol === 'about:' || new URL(f.src, location.href).host === location.host } catch (e) { return true }
   })
+  let shown = null
   if (MARK !== null) {
-    const marked = boxesOf.get(Array.from(lines.keys())[MARK]) || []
-    const [first] = marked
+    for (const old of globalThis.acbMarks || []) old.remove()
+    const keys = Array.from(lines.keys())
+    const marked = MARK.map(i => boxesOf.get(keys[i]) || [])
+    const first = (marked[0] || [])[0]
     if (first) (first.startContainer ? first.startContainer.parentElement : first).scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
-    const at = marked.map(b => b.getBoundingClientRect())
-    const edge = (side, pick) => pick(...at.map(r => r[side]))
-    const box = document.createElement('div')
-    const [x, y] = [edge('left', Math.min) - 6, edge('top', Math.min) - 6]
-    if (first) box.style.cssText = 'all:initial;position:fixed;box-sizing:border-box;border:3px solid #e11d48;border-radius:6px;pointer-events:none;z-index:2147483647;left:' + x + 'px;top:' + y + 'px;width:' + (edge('right', Math.max) + 6 - x) + 'px;height:' + (edge('bottom', Math.max) + 6 - y) + 'px'
-    if (first) document.documentElement.append(box)
+    globalThis.acbMarks = []
+    shown = marked.map(boxes => {
+      const at = boxes.map(b => b.getBoundingClientRect())
+      if (at.length === 0) return false
+      const edge = (side, pick) => pick(...at.map(r => r[side]))
+      const [x, y, right, foot] = [edge('left', Math.min) - 6, edge('top', Math.min) - 6, edge('right', Math.max) + 6, edge('bottom', Math.max) + 6]
+      const box = document.createElement('div')
+      box.style.cssText = 'all:initial;position:fixed;box-sizing:border-box;border:3px solid #e11d48;border-radius:6px;pointer-events:none;z-index:2147483647;left:' + x + 'px;top:' + y + 'px;width:' + (right - x) + 'px;height:' + (foot - y) + 'px'
+      document.documentElement.append(box)
+      globalThis.acbMarks.push(box)
+      return y >= 0 && foot <= innerHeight
+    })
   }
-  return JSON.stringify({ lines: Array.from(lines.values()), truncated: size > MAX, frames })
+  return JSON.stringify({ lines: Array.from(lines.values()), truncated: size > MAX, frames, ...(shown ? { shown } : {}) })
 })()`
 export const BROWSER_POINT_SCRIPT = pointScript(null)
 /**
- * The same, and line `line` (its place in `BrowserPageWords.lines`) brought into view with a frame drawn around it: for a
- * picture of a page nobody else uses and that is closed after it. The words come back too, to tell that the line is still
- * the one that was read.
+ * The same, with a frame drawn around each of `lines` (their places in `BrowserPageWords.lines`) and the first brought into
+ * view: for a picture of a page nobody else uses and that is closed after it. The words come back too, to tell that the lines
+ * are still the ones that were read, and which of the lines the picture holds (`readMarkedShown`).
  */
-export const browserPointMarkScript = (line: number): string => pointScript(Number.isSafeInteger(line) ? line : null)
+export const browserPointMarkScript = (lines: readonly number[]): string => pointScript(lines.filter(Number.isSafeInteger))
+export function readMarkedShown(answer: unknown): boolean[] {
+  try {
+    const { shown } = JSON.parse(String(answer)) as { shown?: unknown }
+    return Array.isArray(shown) ? shown.map(s => s === true) : []
+  } catch { return [] }
+}
 
 export function readBrowserPageWords(answer: unknown): BrowserPageWords | null {
   try {

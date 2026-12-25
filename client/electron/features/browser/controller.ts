@@ -243,6 +243,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
     }
     return ok
   }
+  const leftOver = (win: OpenWindow): boolean => { try { return win.handle.leftOver?.() === true } catch { return false } }
   const openOf = (userId: string, companyId: string, host: string) => [...windows.values()].find(w => w.userId === userId && w.companyId === companyId && w.host === host)
   /** The site's session: kept on this PC when the current answer and this run allow it (`keepsNow`), else in memory. */
   const partitionOf = (userId: string, companyId: string, host: string): { partition: string; kept: boolean } => {
@@ -461,7 +462,9 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       const user = deps.userId()
       const site = sitesOf(companyId)?.find(s => s.host === host)
       if (!user || !site || signal.aborted) return null
-      if (openOf(user, companyId, host)) return 'window-open'
+      const existing = openOf(user, companyId, host)
+      if (existing && !leftOver(existing)) return 'window-open'
+      if (existing) closeWindow(existing)
       if (!loginHeld(user, companyId, host)) return 'need-login'
       const { partition } = partitionOf(user, companyId, host)
       if ([...heldWindows].some(w => w.look === partition)) return null
@@ -474,10 +477,11 @@ export function createBrowserController(deps: BrowserControllerDeps) {
       return page
     },
 
-    /** The site's own window is open, whoever opened it. */
+    /** The site's own window is open, and is more than left over from a work of the AI's that ended (`lookWindow` closes such a one). */
     windowOpen(companyId: string, host: string): boolean {
       const user = deps.userId()
-      return !!user && !!openOf(user, companyId, host)
+      const win = user ? openOf(user, companyId, host) : undefined
+      return !!win && !leftOver(win)
     },
 
     /** 「ログインを消す」: the window closes and the site's login is cleared; success only once it is. */

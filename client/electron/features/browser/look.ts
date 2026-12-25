@@ -86,6 +86,7 @@ export function createBrowserLook(deps: BrowserLookDeps) {
     if (deps.stopped(companyId)) return notRead('interrupted')
     const key = `${companyId}\0${host}`
     if (deps.busyWindows.has(key)) return notRead('busy')
+    if (deps.windowOpen(companyId, host)) return notRead('window-open')
 
     deps.busyWindows.add(key)
     const deadline = now() + LOOK_TIMES.totalMs

@@ -27,8 +27,8 @@ export interface LookPage {
   snapshot(): Promise<BrowserPageSnapshot | null>
   words(): Promise<BrowserPageWords | null>
   /**
-   * The page as drawn, one picture (a data address) for each of `lines`, brought into view and framed, only while that line
-   * still reads as in `words`; null when one cannot be made. For the member's screen.
+   * The page as drawn (data addresses) with each of `lines` framed, as many pictures as it takes to show them all, only while
+   * they still read as in `words`; null when any cannot be shown. For the member's screen.
    */
   pictures(lines: readonly number[], words: BrowserPageWords): Promise<string[] | null>
   /** The writes to the site the gate refused: a page that asks by a write does not draw by reading alone. */

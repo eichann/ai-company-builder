@@ -1265,9 +1265,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const carried = onward ? carriedWordsForAi(onward, seen.map(s => s.label).filter(l => !onward.some(c => c.label === l))) : ''
       const answered = (onward: boolean) => [wordsFor(onward), carried].filter(Boolean).join('\n')
       if (!input.signal.aborted && workMayAskAgain(end)) return { ...said(answered(false)), again: answered(true) }
+      const settled = !input.signal.aborted && workSettled(end, records.map(r => r.outcome))
+      // Nothing left for the person to do with it either: a look may close the window it opened (`leftOver`).
+      if (settled && !trial && e.next === null && e.inDoubt === null) win.finished?.()
       return {
         ...said(answered(false)),
-        ...(!input.signal.aborted && workSettled(end, records.map(r => r.outcome)) ? { onward: answered(true) } : {}),
+        ...(settled ? { onward: answered(true) } : {}),
       }
     } finally {
       clearInterval(watchStop)
