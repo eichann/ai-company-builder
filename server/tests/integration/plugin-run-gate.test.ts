@@ -1023,19 +1023,38 @@ describe('「直す」: a new run corrects what the step prepared, and only its 
     expect(b).toMatchObject({ corrects: a.runId, state: 'running' })
     // What the app runs it with, whatever state the record is in by now.
     expect(started.body.data.step).toMatchObject({ pluginId: 'sample-sales', step: 'prepare', tools: expect.arrayContaining(['plugin_operations']) })
+    // 決めること: hidden while at work; left halfway, it is one row that leads to the set's own card, and pressing it alone says so.
+    const decide = async (query: string) => (await as('GET', `/me/decide${query}`)).body.data.items.filter((i: Json) => i.recordId === a.approvalId).map((i: Json) => i.set ?? null)
+    const NOW_APP = '?sets=rows&corrections=rows'
+    expect(await decide(NOW_APP)).toEqual([])
     // An AI at work on it, or one left halfway (its claim ran out): told apart.
     const working = async () => (await view(b.id)).data.prepared.correction.working
     expect(await working()).toBe(true)
     const until = (at: string) => db.prepare('UPDATE ai_runs SET claim_expires_at = ? WHERE company_id = ? AND id = ?').run(at, CO, b.id)
     until(new Date(Date.now() - 1000).toISOString())
     expect(await working()).toBe(false)
+    const deal = recordOf('1000000001')
+    expect(await decide(NOW_APP)).toEqual([expect.objectContaining({ key: `set:${b.id}`, recordId: deal, count: 1, correcting: 'stopped' })])
+    expect((await services.preparedPress.ofRecord(owner, deal)).value.runId).toBe(b.id)
+    // An app that does not draw it so gets the request's own row, never a set called ready.
+    expect(await decide('?sets=rows')).toEqual([null])
+    const alone = await approve(a.approvalId)
+    expect(alone).toMatchObject({ ok: false, body: { code: 'BEING_CORRECTED', error: expect.stringContaining('途中で止まっている') } })
+    expect(alone.body.error).not.toContain('AI がこの内容を直しています')
     until(b.claimExpiresAt)
+    // At work for longer than a row is held back: still said as what it is.
+    // (Every run of the record moved together: which is its newest stays as it was.)
+    const shift = (by: string) => db.prepare("UPDATE ai_runs SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', created_at, ?) WHERE company_id = ? AND record_id = ?").run(by, CO, deal)
+    shift('-16 minutes')
+    expect(await decide(NOW_APP)).toEqual([expect.objectContaining({ key: `set:${b.id}`, correcting: 'working' })])
+    shift('+16 minutes')
+    expect(await decide(NOW_APP)).toEqual([])
     // Pressed again: the same correction, never a second one.
     expect(await correct(a.runId)).toMatchObject({ status: 200, body: { data: { run: { id: b.id } } } })
 
     expect(await press(a.runId)).toMatchObject({ status: 409, body: { code: 'SET_CORRECTED' } })
     expect(companyData.forCompany(CO).aiRuns.claimPress(a.runId, { hash: 'h', claim: 'c', by: owner.userId, at: ts(), leaseUntil: ts() }, ts())).toBe(false)
-    expect(await approve(a.approvalId)).toMatchObject({ ok: false, body: { code: 'BEING_CORRECTED' } })
+    expect(await approve(a.approvalId)).toMatchObject({ ok: false, body: { code: 'BEING_CORRECTED', error: expect.stringContaining('直しています') } })
     expect(stateOf(a.approvalId)).toBe('pending')
 
     // Neither is it shown as one to press (決めること and the turn alike), and its own card opens the correction.

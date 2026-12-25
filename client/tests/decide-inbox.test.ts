@@ -4,7 +4,7 @@
 // a come-back this app does not know is never drawn; a contact id the server did not give never opens a card.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aiDoneStateOf, AI_DONE_NONE, decideAnswerOf, decideLine, decideOpenOf, decideRecordIds, decideTakesHanded, dueWords, fallsBackToToday, meetingsAskedOn, nextDecideState, noticeOpenOf, rowMarksOf, takeUpWords, withSetRows, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
+import { aiDoneStateOf, AI_DONE_NONE, decideAnswerOf, decideLine, decideOpenOf, decideRecordIds, decideTakesHanded, dueWords, fallsBackToToday, meetingsAskedOn, nextDecideState, noticeOpenOf, rowMarksOf, setsToPress, takeUpWords, withSetRows, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
 
 const item = (over: Record<string, unknown>) => ({ key: 'record:task-aaa111', kind: 'came_back', back: 'draft_ready', recordId: 'task-aaa111', recordType: 'task', title: '見積を作る', at: '2026-12-02T01:00:00.000Z', due: null, returnKey: 'v:7', ...over })
 const answer = (items: unknown[], over: Record<string, unknown> = {}) => ({ available: true, items, total: items.length, coverage: [], checkedAt: '2026-12-02T01:00:00.000Z', ...over })
@@ -180,6 +180,24 @@ test('one job, one row: a set still to press is one 「確かめて送る（N件
   // A malformed ref is no set: the item keeps its own row.
   const bad = withSetRows(nextDecideState(DECIDE_NONE, ok(answer([approval('approval-aaa111', { set: { ...set, key: 'run-1' } })])), NOW)) as typeof drawn
   assert.deepEqual(bad.answer.items.map(i => i.key), ['record:approval-aaa111'])
+})
+
+test('a set being corrected is one row that opens its record and says how it stands: nothing to press, no notice', () => {
+  const of = (correcting: unknown) => nextDecideState(DECIDE_NONE, ok(answer([
+    item({ key: 'record:approval-aaa111', kind: 'approval', back: undefined, returnKey: undefined, recordId: 'approval-aaa111', recordType: 'approval', title: '段階の変更', set: { key: 'set:run-2', recordId: 'deal-abc123', title: '架空商事 研修導入', count: 1, correcting } }),
+    item({ key: 'record:deal-abc123', back: 'stopped', recordId: 'deal-abc123', recordType: 'deal', title: '架空商事 研修導入', set: { key: 'set:run-2', recordId: 'deal-abc123', title: '架空商事 研修導入', count: 1, correcting } }),
+  ])), NOW)
+  for (const [correcting, words] of [['stopped', '直しが途中で止まっています'], ['working', 'AI が直しています']] as const) {
+    const { items } = (withSetRows(of(correcting)) as Extract<DecideState, { status: 'ready' }>).answer
+    assert.deepEqual(items.map(i => [i.key, decideLine(i)]), [['set:run-2', words]])
+    assert.deepEqual(decideOpenOf(items[0]), { record: 'deal-abc123' })
+    assert.equal(setsToPress(of(correcting)).size, 0)
+    assert.equal(rowMarksOf(of(correcting)).get('deal-abc123')?.words, words)
+    // The record's own row is the record's: its notices are not shown a second time.
+    assert.ok(decideRecordIds(of(correcting))!.has('deal-abc123'))
+  }
+  // A word this app does not know is no correction: the set as before.
+  assert.equal(setsToPress(of('later')).size, 1)
 })
 
 test('a set\'s own row (a mail draft only, on its 案件) leaves the 案件\'s notices in お知らせ: it shows the set, not the 案件', () => {
