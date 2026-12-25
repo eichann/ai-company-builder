@@ -96,6 +96,13 @@ function pressRows(kind: string): PressRow[] {
   return six
 }
 const PRESS = FRAME && params.get('press') === '1'
+// `?carried=calc`: a value a site said beside one a 業務の関数 answered (the text it was asked on holds two spaces and a line break).
+const CALC_MINE: NonNullable<BrowserWriteView['mine']> = [
+  { label: '合計', value: '1200000', from: { site: 'keihi.example.test', at: '2026-12-24T01:12:00.000Z', line: '合計 | 1,200,000円' } },
+  { label: '値引き後', value: '1080000', from: { calc: '値引きの計算', answer: '税抜', at: '2026-12-24T01:13:00.000Z', given: [{ label: '合計', value: '1200000' }, { label: '区分', value: '特別  会員\n継続' }], reads: false } },
+  { label: '残りの枠', value: '320000', from: { calc: '枠の計算', answer: null, at: '2026-12-24T01:14:00.000Z', given: [], reads: true } },
+  { label: '件名', value: '冬の研修の申し込み' },
+]
 let pressed: boolean | null = null
 const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? {
   seq: 7, does: '送る（作る・保存する）', address: '/api/orders/register', verb: '申請する',
@@ -115,7 +122,7 @@ function endedView(kind: string): BrowserWriteView {
   return {
     ...base, phase: 'finished', card, ...(params.get('fix') === '1' ? { fixDraft: true as const } : {}), readAt: new Date().toISOString(),
     result: { outcome: unknown ? 'unknown' : 'succeeded', headline: card.headline, done: unknown ? [] : ['POST /payments'], notDone: [], unknown: unknown ? ['POST /payments'] : [], byHand: unknown ? card.notes.slice() : [], confirm: unknown ? { from: null, canNow: true } : null, ...(receipts.length > 0 ? { receipts } : {}) },
-    mine: [{ label: '稟議の番号', value: 'RG-2043', from: { site: 'ringi.example.test', at: '2026-12-25T01:13:00.000Z', line: '番号 | RG-2043' } }, { label: '支払い先', value: '株式会社みほん電器' }, { label: '金額', value: '23100', money: true }],
+    mine: params.get('carried') === 'calc' ? CALC_MINE : [{ label: '稟議の番号', value: 'RG-2043', from: { site: 'ringi.example.test', at: '2026-12-25T01:13:00.000Z', line: '番号 | RG-2043' } }, { label: '支払い先', value: '株式会社みほん電器' }, { label: '金額', value: '23100', money: true }],
   }
 }
 const frameView = (): BrowserWriteView => ({
@@ -132,6 +139,7 @@ const frameView = (): BrowserWriteView => ({
   ...(pressView() ? { press: pressView() } : {}),
   // `?ask=1`: a write outside the run's promise waits for ［書いてよい］.
   ...(params.get('ask') === '1' ? { phase: 'running' as const, contentHash: null, cancellable: false, ask: { does: '送る（作る・保存する）', address: '/coupons/3001/publish', items: ['状態：公開'] } } : {}),
+  ...(params.get('carried') === 'calc' ? { mine: CALC_MINE } : {}),
   // `?carried=1`: values the app carried from another site, beside one the member gave.
   ...(params.get('carried') === '1' ? { mine: [
     { label: '合計', value: '1200000', from: { site: 'keihi.example.test', at: '2026-12-24T01:12:00.000Z', line: '合計 | 1,200,000円' } },

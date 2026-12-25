@@ -1,7 +1,7 @@
 // The values read off sites, held for the consultation that read them until it uses them (shared/browser-carried.ts): main's
 // memory only, by member × company × consultation, for two hours — then deleted, not only refused. Numbers start at the app's start in milliseconds (far more than are ever read) and go up for every
 // consultation alike, so one still written in an old chat never names another value, a restart or a sign-out included; without a consultation nothing is held or found.
-import { carriedText, withCarriedValues, type CarriedValue } from '../../../shared/browser-carried'
+import { carriedText, withCarriedValues, type CalcAnswer, type CalcFrom, type CarriedValue, type SiteFrom } from '../../../shared/browser-carried'
 import type { WorkAnswered } from '../../../shared/browser-frame-writes'
 import type { Pointed } from '../../../shared/browser-point'
 import type { BrowserWorkInput } from './work'
@@ -56,22 +56,34 @@ export function createCarriedValues({ now = Date.now, first = now(), every = (fn
     if (held.size === 0 && gone.size === 0) { stop?.(); stop = null }
   }
   let next = first
+  const add = (k: string, added: readonly CarriedValue[]) => {
+    const mine = [...(held.get(k) ?? []), ...added].slice(-CARRIED_LIMITS.perConversation)
+    held.delete(k)
+    held.set(k, mine)
+    while (held.size > CARRIED_LIMITS.conversations) held.delete(held.keys().next().value as string)
+    if (held.size > 0) stop ??= every(sweep, SWEEP_MS)
+  }
   const key = (s: CarriedScope) => (s.conversationId ? JSON.stringify([s.userId, s.companyId, s.conversationId]) : null)
   return {
     /** Keeps what was read under `labels`; answers the ones that can be carried, each with its number. */
-    keep(scope: CarriedScope, site: string, labels: readonly string[], read: readonly Pointed[]): CarriedValue[] {
+    keep(scope: CarriedScope, site: string, labels: readonly string[], read: readonly Pointed[]): Array<CarriedValue<SiteFrom>> {
       const k = key(scope)
       if (k === null) return []
       const at = new Date(now()).toISOString()
-      const added = read.flatMap((r, i): CarriedValue[] => {
+      const added = read.flatMap((r, i): Array<CarriedValue<SiteFrom>> => {
         const v = carriedText(r.value)
         return v && r.line !== null && !isSecret(labels[i], r.line, v.text) ? [{ number: next++, label: labels[i], ...v, from: { site, at, line: r.line } }] : []
       })
-      const mine = [...(held.get(k) ?? []), ...added].slice(-CARRIED_LIMITS.perConversation)
-      held.delete(k)
-      held.set(k, mine)
-      while (held.size > CARRIED_LIMITS.conversations) held.delete(held.keys().next().value as string)
-      if (held.size > 0) stop ??= every(sweep, SWEEP_MS)
+      add(k, added)
+      return added
+    },
+    /** Keeps what a 業務の関数 answered (`answers`: the server's own, never the AI's words); each with its number. */
+    keepAnswers(scope: CarriedScope, answers: readonly CalcAnswer[]): Array<CarriedValue<CalcFrom>> {
+      const k = key(scope)
+      if (k === null) return []
+      const at = new Date(now()).toISOString()
+      const added = answers.filter(a => !namesSecret(a.label) && !namesSecret(a.from.answer ?? '') && secretIn(a.text) === null).map(a => ({ number: next++, ...a, from: { ...a.from, at } }))
+      add(k, added)
       return added
     },
     /** `fn` runs when what is kept now is deleted for its age: how another copy of it (the read card) goes at the same time. */

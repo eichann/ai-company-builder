@@ -426,8 +426,8 @@ compute:
     input:
       discount_rate: { kind: number, label: 値引き率（%） }   # number / text / boolean / date
     output:
-      needs_approval: { kind: boolean }
-      approver: { kind: text }
+      needs_approval: { kind: boolean, label: 承認が要るか }
+      approver: { kind: text, label: 承認する人 }              # 答えが2つ以上なら label を書く（送る前のカードに出る名前）
     table:
       rows:                                                    # 上から順に、条件が全部当たる最初の行が答え
         - when: { discount_rate: { gt: 15 } }                  # eq / ne / gt / gte / lt / lte / in。範囲は { gt: 10, lte: 15 }

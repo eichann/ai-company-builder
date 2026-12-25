@@ -33,13 +33,13 @@ export function computeOfTool(tool: string, pluginId: string): string | null {
 export interface AiCompute {
   label: string
   inputs: ReadonlyArray<{ name: string; label: string | null }>
-  outputs: ReadonlyArray<{ name: string; kind: string; of?: Readonly<Record<string, string>> }>
+  outputs: ReadonlyArray<{ name: string; kind: string; of?: Readonly<Record<string, string>>; label?: string }>
   /** Anything but false (the server did not say): its text is marked. */
   readsRecords: unknown
 }
 
 export function computeToolDescription(system: string, c: Pick<AiCompute, 'label' | 'outputs'>): string {
-  return `${system}の計算「${c.label}」：会社の決まりで計算した答えを返す（何も書き換えない）。この答えが要る時は、暗算や推測をせず必ずこれを呼び、答えを変えずに使う。入れる値は全部渡す。分からない値は、推測で埋めずに null（空）と渡す。断られたら、断りの next のとおりにし、自分で計算し直さない。答え：${c.outputs.map(o => o.name).join('、')}。\n` +
+  return `${system}の計算「${c.label}」：会社の決まりで計算した答えを返す（何も書き換えない）。この答えが要る時は、暗算や推測をせず必ずこれを呼び、答えを変えずに使う。入れる値は全部渡す。分からない値は、推測で埋めずに null（空）と渡す。断られたら、断りの next のとおりにし、自分で計算し直さない。答え：${c.outputs.map(o => (o.label === undefined ? o.name : `${o.name}（${o.label}）`)).join('、')}。\n` +
     'Computes by the company\'s own rule (changes nothing). Always call it instead of working the answer out yourself, and use the answer as it is. Pass every input; one you do not know is null, never a guess. When refused, do what `next` says; never work it out yourself.'
 }
 
