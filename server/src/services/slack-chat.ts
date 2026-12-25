@@ -415,7 +415,9 @@ export function createSlackChat(deps: SlackChatDeps): ChatReader & ChatSender {
       if (r.ok) {
         const ts = typeof r.json.ts === 'string' && SLACK_TS_RE.test(r.json.ts) ? r.json.ts : null
         if (opened.ref !== undefined) return { ok: true, ts }
-        return { ok: true, ts, channelId: typeof r.json.channel === 'string' && /^D/.test(r.json.channel) && SLACK_CHANNEL_RE.test(r.json.channel) ? r.json.channel : null }
+        const channelId = typeof r.json.channel === 'string' && /^D/.test(r.json.channel) && SLACK_CHANNEL_RE.test(r.json.channel) ? r.json.channel : null
+        // Posted, but Slack does not say into a one-to-one conversation: never told as sent to that person, never sent again.
+        return channelId === null ? { ok: false, kind: 'unknown', reason: 'not-one-to-one' } : { ok: true, ts, channelId }
       }
       return { ok: false, kind: r.kind, reason: r.reason, ...(r.status !== undefined ? { status: r.status } : {}) }
     },

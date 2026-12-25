@@ -1,6 +1,7 @@
 import { useId, useRef, type ReactNode } from 'react'
 import { MAIL_WORDS, sendTarget } from '../../../../shared/outbound-mail'
 import type { OutboundMailView } from '../../../../../shared/types/outbound-mail'
+import { whomShown } from '../../../../../shared/core/outbound-words'
 import { inPlainSight, useSettledPress } from '../../../shared/hooks/useSettledPress'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 
@@ -27,18 +28,20 @@ export function MailSendButton({ draft, disabled, quiet = false, lead, onSend, o
   const line = useRef<HTMLParagraphElement>(null)
   const press = useSettledPress({ also: () => inPlainSight(line.current), onPress: onSend, onEarly })
   const to = sendTarget(draft)
+  // Nobody to show for a message that must name them: never pressable, on any card.
+  const unread = whomShown(draft) === null
   return (
     <>
       <p ref={line} id={lineId} data-mail-to className="w-full break-words text-small text-text">
         <span className="text-text-muted">{MAIL_WORDS.sendTo}：</span>
-        {to === null ? MAIL_WORDS.sendToThread : <>
+        {unread ? MAIL_WORDS.sendToUnread : to === null ? MAIL_WORDS.sendToThread : <>
           {to.shown.map((r, i) => <span key={r.ref}>{i > 0 && '、'}{r.name ? `${r.name} <${r.email}>` : r.email}{r.firstTime && <span className="font-medium text-warning-text">（{MAIL_WORDS.sendToFirst}）</span>}</span>)}
           {to.more > 0 && <span>{MAIL_WORDS.sendToMore(to.more)}{to.moreFirst > 0 && <span className="font-medium text-warning-text">（{MAIL_WORDS.sendToMoreFirst(to.moreFirst)}）</span>}</span>}
         </>}
         {to !== null && to.files > 0 && <span className="ml-2 inline-block text-text-muted">{MAIL_WORDS.sendToFiles(to.files)}</span>}
       </p>
       {lead}
-      <button {...press} type="button" data-mail-send aria-describedby={lineId} disabled={disabled}
+      <button {...press} type="button" data-mail-send aria-describedby={lineId} disabled={disabled || unread}
         className={quiet ? 'rounded-control border border-border-control px-3 py-1.5 text-small text-text hover:bg-surface-sunken disabled:opacity-disabled' : `rounded-control px-3 py-1.5 text-small font-medium ${PRIMARY_ACTION}`}>{children}</button>
     </>
   )

@@ -34,9 +34,17 @@ test('a plugin\'s bundle type shows its own label; a type without one never show
   assert.equal(thingName({ type: 'x_custom_type', typeLabel: '' }), '記録')
 })
 
-test('a message to send reads by its channel and state: a mail draft, a Slack reply, then what was sent', () => {
-  assert.equal(thingName({ type: 'outbound_message', state: 'draft' }), '送るメールの下書き')
-  assert.equal(thingName({ type: 'outbound_message', state: 'draft', channel: 'slack' }), '送る Slack の返事')
+test('a message to send reads by the way its type says it is sent, and names none when that is not known; then what was sent', () => {
+  const type = def('outbound_message')
+  const draft = (channel: string | null) => ({ id: 'outbound_message-0123456789abcdef', type: 'outbound_message', typeVersion: 5, title: 'x', summary: '', path: null, state: 'draft', fields: { channel }, version: 1, updatedAt: '2026-12-25T00:00:00.000Z' })
+  // The page's heading and the row under its やること (`summaryView`), from the definition's own option label.
+  assert.equal(summaryView(draft('email'), type).typeLabel, '送るメールの下書き')
+  assert.equal(summaryView(draft('slack'), type).typeLabel, '送る Slack の下書き')
+  // A way added later needs only its label in the declaration; one without a label is never named by its code.
+  const more = { ...type, fields: { ...type.fields, channel: { ...type.fields.channel, optionLabels: { fax: 'ファクス' } } } }
+  assert.equal(summaryView(draft('fax'), more).typeLabel, '送るファクスの下書き')
+  for (const channel of ['slack', 'constructor', null]) assert.equal(summaryView(draft(channel), more).typeLabel, '送る文の下書き')
+  assert.equal(thingName({ type: 'outbound_message', state: 'draft' }), '送る文の下書き')
   assert.equal(thingName({ type: 'outbound_message', state: 'sent' }), '送ったもの')
 })
 

@@ -20,7 +20,7 @@ import { useContacts } from './useContacts'
 import { ContactCard } from '../components/ContactCard'
 import { CONTACT_ROW_READS, createContactStore, rowContact } from '../contactStore'
 import { contactsToRead, inboxView, noticedRecordIds, settingsAfterSwitch, type InboxFilter, type InboxItem, type NoticeSettingsState } from '../model'
-import { CONTACT_NAME } from '../../../../shared/thing-words'
+import { CONTACT_NAME, THING_NAMES } from '../../../../shared/thing-words'
 import { besideCardOf, INBOX_PAGE, kindCounts, limitShowing, narrowed, orderOf, paged, sectionsOf, showsKindChips, type BesideCard, type InboxKind } from '../workModel'
 import { useWorkThrough } from '../../../shared/hooks/useWorkThrough'
 import { WorkThroughBar, WorkThroughNotice } from '../../../shared/ui/WorkThrough'
@@ -173,7 +173,7 @@ const BESIDE_WORDS: Record<BesideCard['kind'], { title: string; note: string }> 
   approval: { title: '承認のお願い', note: '一覧からは承認できません。中身・相手・いつ反映されるかを確かめてから押してください。' },
   browser: { title: '承認のお願い（ブラウザ操作）', note: '一覧からは任せられません。サイトから読み取った中身と届く時を、カードで確かめてから押してください。' },
   contact: { title: CONTACT_NAME, note: '来た連絡と、その返事・生まれたやることを一緒に見られます。' },
-  mail: { title: '送るメールの下書き', note: '一覧からは送れません。宛先と中身を確かめてから送ってください。' },
+  mail: { title: THING_NAMES.outbound, note: '一覧からは送れません。宛先と中身を確かめてから送ってください。' },
   job: { title: '自動の仕事を引き受けてください', note: '内容を確かめて［引き受ける］を押してください。引き受けるまで動きません。' },
 }
 

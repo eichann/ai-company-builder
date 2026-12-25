@@ -4,7 +4,7 @@ import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
 import { ATTACHMENT_LIMITS, attachmentRecordOf, isAttachmentOrigin, RECIPIENT_SOURCE_LABELS, RECIPIENT_SOURCES, RESEND_REASON_MAX, replySubject, resendReasonOf, sanitizeAttachmentName, SHA256_HEX_RE, type RecipientSource } from '../../shared/core/mail'
 import { SOURCE_KINDS }
  from '../../shared/core/source-slots'
-import { mailToAiText } from '../../shared/core/outbound-words'
+import { mailToAiText, sendNamesWhomShown } from '../../shared/core/outbound-words'
 import type { MailAlreadySent, MailAttachmentView, MailRecipientsView, MailRecipientView, OutboundMailState, OutboundMailView } from '../../shared/types/outbound-mail'
 import type { ThreadView } from '../../shared/types/threads'
 import { incomingMessageOf } from './threads'
@@ -38,6 +38,11 @@ export const MAIL_WORDS = {
   slackWhere: '元の Slack のスレッドに、あなたとして返します。',
   /** A colleague's Slack reply the member may read: never 「あなたとして」. */
   slackWhereOthers: '元の Slack のスレッドへの、ほかの人の返事です。',
+  /** A first message to one colleague: no thread, and whom it goes to is on the card. */
+  chatDraft: 'Slack で送る文の下書き',
+  chatWhere: 'Slack で、この人に直接、あなたとして送ります。',
+  chatWhereOthers: 'ほかの人が Slack で送った文です。',
+  sendToUnread: 'だれに送るかを読めないため、ここからは送れません。',
   /** The reply box under a 連絡 (its text is edited in place, so ［送る］ is the one press). */
   sendNow: '送る',
   replyBoxLabel: '返事（ここで直せます。送るのは、この文です）',
@@ -120,6 +125,13 @@ export const MAIL_WORDS = {
   unconfirmed: '確かめられなかったこと',
   consent: 'メールを送る許可',
   consentNote: 'メールを送るには、Google で「メールを送る許可」が要ります。',
+  openSlackSettings: 'Slack の設定を開く',
+  setFirst: '先に確かめる物があります。一緒に用意されたものが決まってから送れます。',
+  openSet: 'まとめて確かめる',
+  readAgain: '読み直す',
+  sendingNow: 'いま送っている途中です。少し待ってから［読み直す］を押すと、送れたか分かります。',
+  lostStill: 'まだ送れたか確かめられません。少し待ってから、もう一度［読み直す］を押してください。',
+  lostNotSent: '読み直しました。送った記録はありません。送るときは、もう一度送るボタンを押してください。',
   byAi: 'AI が下書き',
   awaitReply: (day: string) => `返事を待つ（来なければ ${day}の朝に知らせる）`,
   awaitReplyDay: '知らせる日',
@@ -208,10 +220,11 @@ const SEND_TARGET_NAMED = 2
 /**
  * Whom a draft goes to, short enough to stand right above its send button (`MailSendButton`): the addresses written to for
  * the first time first, then as the card lists them; the rest counted, and how many of those are new. Null: a chat reply
- * (its thread, no addresses).
+ * (its thread, no addresses); a first
+ * Slack message has its one colleague.
  */
-export function sendTarget(d: Pick<OutboundMailView, 'channel' | 'to' | 'cc' | 'attachments'>): { shown: MailRecipientView[]; more: number; moreFirst: number; files: number } | null {
-  if (d.channel === 'slack') return null
+export function sendTarget(d: Pick<OutboundMailView, 'channel' | 'interactionId' | 'to' | 'cc' | 'attachments'>): { shown: MailRecipientView[]; more: number; moreFirst: number; files: number } | null {
+  if (d.channel === 'slack' && !sendNamesWhomShown(d)) return null
   const all = [...d.to, ...d.cc].sort((a, b) => Number(b.firstTime) - Number(a.firstTime))
   const rest = all.slice(SEND_TARGET_NAMED)
   return { shown: all.slice(0, SEND_TARGET_NAMED), more: rest.length, moreFirst: rest.filter(r => r.firstTime).length, files: d.attachments?.length ?? 0 }
@@ -359,6 +372,10 @@ const recordChangedForAi = (digest: string) => `もとの記録が変わって�
 /** A version without `schedule` settles nothing: the one field an update gives again although it did not change. */
 const SCHEDULE_AGAIN = ' This reply settles the meeting time in `schedule`: whenever you change it with mail_draft_update, give schedule again — the time the reply accepts now (the same one unless the member changed it); leave it out only when the reply no longer accepts a time (a version without it settles none).'
 
+/** A send that left this app and whose answer never came (or was no answer): it may have gone. Told by code, never as 「操作できません」. */
+export const SEND_RESULT_LOST = 'SEND_RESULT_LOST'
+export const SEND_RESULT_LOST_TEXT = '送れたか分かりません。送信済みを確かめてください。'
+
 export const OUTBOUND_MAIL_OFFLINE_TEXT = 'サーバーに接続できないため、いまは操作できません（オフラインの可能性があります）。'
 
 /** 「開いて確かめる」: the file was saved on this PC and handed to the viewer, or why not. */
@@ -434,6 +451,10 @@ export function awaitDayLabel(day: string): string {
 
 /** Validation of what the renderer passes to main (main checks again before calling the server). */
 export const MESSAGE_ID_RE = /^outbound_message-[0-9a-z]{6,32}$/
+/** Whom the person was shown (a first Slack message: one colleague's address), as the send names them. */
+export function isShownRecipients(v: unknown): v is string[] {
+  return Array.isArray(v) && v.length === 1 && str(v[0], 254)
+}
 export function isAttachmentId(v: unknown): v is string {
   return typeof v === 'string' && SHA256_HEX_RE.test(v)
 }
@@ -478,3 +499,6 @@ export function isContentHash(v: unknown): v is string {
  * sending」); the card keeps no 「押した」 mark of its own.
  */
 export const MAIL_DRAFT_CARD = appCardKind({ partType: MAIL_DRAFT_PART_TYPE, idPrefix: 'mail-draft', field: 'mailDrafts', read: readMailDraftCard, mirrorable: true })
+
+/** A Slack send refused for the member's own permission — not given, or turned off by them: settled in Slack's settings. */
+export const settledInSlackSettings = (code: string | null | undefined): boolean => code === 'SLACK_CONSENT_NEEDED' || code === 'SLACK_FEATURE_OFF'
