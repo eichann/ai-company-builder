@@ -57,7 +57,7 @@ const got: string[] = []
 https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')) }, (req, res) => {
   got.push(`${req.method} ${req.headers.host === 'op.test' ? '' : req.headers.host}${req.url}`)
   const at = String(req.url)
-  if (at === '/live.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(`onconnect=c=>{const p=c.ports[0];p.onmessage=e=>{const s=new WebSocket('wss://op.test/live-'+e.data);s.onerror=()=>p.postMessage('つながらない')}}`); return }
+  if (at.startsWith('/live.js')) { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(`onconnect=c=>{const p=c.ports[0];p.onmessage=e=>{const s=new WebSocket('wss://op.test/live-'+e.data);s.onerror=()=>p.postMessage('つながらない')}}`); return }
   if (at === '/away') { res.writeHead(302, { location: 'https://other.test/sent-on' }); res.end(); return }
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
   res.end(at.startsWith('/pick') ? PICK : at.startsWith('/detail') ? html('<h1>7番</h1><p>届け先 みほん倉庫</p><label>別の欄 <input id="who"></label>') : at === '/order' ? FORM : html('ok'))

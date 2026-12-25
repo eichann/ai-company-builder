@@ -64,7 +64,8 @@ before(async () => {
 })
 
 const PICKER = ['q:名前', 'pin:暗証*']
-const POSTS = () => result.got.filter(g => !g.startsWith('GET') && !g.startsWith('HEAD'))
+/** Everything but reads and connections: which of those were made is the fifth test's. */
+const POSTS = () => result.got.filter(g => !/^(GET|HEAD|UPGRADE) /.test(g))
 
 test('the operator picks in the site\'s own window with its ordinary actions, and the page has the value', { skip }, () => {
   assert.equal(result.entered, true)
