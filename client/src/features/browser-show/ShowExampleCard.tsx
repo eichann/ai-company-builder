@@ -76,8 +76,8 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
       </div>
       <p className="mt-2 text-small text-text">{W.intro}</p>
       <p className="mt-1 text-small text-text">{BROWSER_SIGN_IN_PLACE}</p>
-      <p className={`mt-2 rounded-control border px-2 py-1.5 text-small ${card.test === 'none' ? STATE_BOX.warn : STATE_BOX.info}`}>
-        {card.test === 'none' ? W.testNone : W.testYes}
+      <p className={`mt-2 rounded-control border px-2 py-1.5 text-small ${card.test === 'none' && !card.hold ? STATE_BOX.warn : STATE_BOX.info}`}>
+        {card.hold ? W.testHold : card.test === 'none' ? W.testNone : W.testYes}
       </p>
       {card.lines.length > 0 && (
         <div className="mt-2">
@@ -91,17 +91,29 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
       {ended && <div role="status" className={`mt-2 rounded-control border px-2 py-1.5 text-small ${ended === 'sent' ? STATE_BOX.ok : STATE_BOX.plain}`}>{ended === 'sent' ? W.sentAi : ended === 'declined' ? W.declined : W.dropped(ended.writes)}</div>}
       {!ended && state === 'none' && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="primary" disabled={busy} onClick={() => void run({ kind: 'start', host: card.host, cardId: card.id })}>{W.start}</Button>
+          <Button size="sm" variant="primary" disabled={busy} onClick={() => void run({ kind: 'start', host: card.host, cardId: card.id, ...(card.hold ? { hold: true as const } : {}) })}>{W.start}</Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ kind: 'decline', cardId: card.id }, () => setEnded('declined'))}>{W.discard}</Button>
         </div>
       )}
-      {!ended && state === 'recording' && (
+      {!ended && view?.state === 'opened' && (
         <div className="mt-2 space-y-2">
-          <p role="status" className="text-small text-text-muted">{W.recording}</p>
+          <p role="status" className={`rounded-control border px-2 py-1.5 text-small ${STATE_BOX.warn}`}>{view.notes[0]}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => void run({ kind: 'begin', cardId: card.id })}>{W.begin}</Button>
+            <Button size="sm" disabled={busy} onClick={() => void run({ kind: 'front', cardId: card.id })}>{W.front}</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ kind: 'discard', cardId: card.id }, discarded)}>{W.discard}</Button>
+          </div>
+        </div>
+      )}
+      {!ended && view?.state === 'recording' && (
+        <div className="mt-2 space-y-2">
+          {view.held
+            ? <><p role="status" className={`rounded-control border px-2 py-1.5 text-small ${STATE_BOX.ok}`}>{W.holding}</p><p className="text-small text-text">{W.holdAsk}</p></>
+            : <p role="status" className="text-small text-text-muted">{W.recording}</p>}
           <p className="text-small text-text-muted">{W.talk}</p>
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="primary" disabled={busy} onClick={() => void run({ kind: 'stop', cardId: card.id })}>{W.stop}</Button>
-            <OpenSiteWindow open={openWindow} />
+            {view.held ? <Button size="sm" disabled={busy} onClick={() => void run({ kind: 'front', cardId: card.id })}>{W.front}</Button> : <OpenSiteWindow open={openWindow} />}
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ kind: 'discard', cardId: card.id }, discarded)}>{W.discard}</Button>
           </div>
         </div>

@@ -3,7 +3,7 @@
 import { AgentInteractions } from './agent-interactions'
 import { getCodexStatus } from './agents/codex'
 import { registerVoiceInput } from './voice-input'
-import { app, BrowserWindow, ipcMain, powerSaveBlocker, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import path from 'path'
 import os from 'node:os'
 import fs, { existsSync } from 'node:fs'
@@ -207,6 +207,7 @@ import { createBrowserSkillDraftsHttp } from './features/browser/skill-drafts'
 import { registerBrowserRecordingIpc } from './features/browser/recording-ipc'
 import { createCompanySkill, registerCompanySkillIpc } from './features/browser/show/company-skill'
 import { createShowExample, registerShowExampleIpc } from './features/browser/show/example'
+import { HELD_SEND_WORDS } from '../shared/browser-show/example-card'
 import { lstepConnector } from '../connectors/lstep'
 import { lstepReadLines } from '../connector-maps/lstep'
 import { LINES as LSTEP_LINES } from '../browser-lines/lstep'
@@ -1198,6 +1199,11 @@ try { fs.rmSync(browserStandInRoot(), { recursive: true, force: true }) } catch 
 const browserShell = createBrowserWindowShell({
   standInRoot: browserStandInRoot, appWindow: mainWindowHost.window,
   notify: (title, words) => desktopShell.notify(title, words, () => mainWindowHost.focus()),
+  // Over the held window itself, where the person just pressed; Return and Esc are the one that sends nothing.
+  askSend: (win, signal) => dialog.showMessageBox(win, {
+    type: 'question', message: HELD_SEND_WORDS.message, detail: HELD_SEND_WORDS.detail, buttons: [HELD_SEND_WORDS.stop, HELD_SEND_WORDS.once],
+    defaultId: 0, cancelId: 0, noLink: true, signal,
+  }).then(r => r.response === 1),
 })
 const browserPartitionsDir = () => path.join(userDataDir(), 'Partitions')
 const keptLogins = createKeptLogins({

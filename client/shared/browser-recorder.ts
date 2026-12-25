@@ -7,7 +7,7 @@
  * it at the same time, and the script the recording puts into an isolated world of the page.
  */
 import {
-  BROWSER_RECORDING_FORMAT, BROWSER_RECORDING_LIMITS, browserAddressPattern, browserBodyFields, browserJsonShape, browserKeyPattern,
+  BROWSER_RECORDING_FORMAT, BROWSER_RECORDING_HELD_FORMAT, BROWSER_RECORDING_LIMITS, browserAddressPattern, browserBodyFields, browserJsonShape, browserKeyPattern,
   browserLabel, browserOtherHost, browserQueryKeptExactly, createBrowserValueSymbols, isSensitiveFieldName,
   type BrowserRecordingContent, type BrowserRecordingStep, type BrowserSentField, type BrowserRecordedSource,
 } from '../../shared/core/browser-recording'
@@ -21,6 +21,8 @@ export type BrowserRecordingObservation =
   /** `json`: the answer's text, only when it is JSON and small (the shell reads it; it is parsed here and dropped). */
   | { kind: 'response'; id: string; status: number; json?: string }
   | { kind: 'finished'; id: string }
+  /** A held window's answer about one send (electron/browser-send-hold.ts): `stopped` = it never left this computer. */
+  | { kind: 'held'; method: string; url: string; stopped: boolean }
 
 /** The window's DevTools connection has one holder at a time: the AI's write gate or a recording, never both. */
 export type PageDebuggerHolder = 'ai' | 'recording'
@@ -50,6 +52,8 @@ export interface BrowserRecorderDeps {
   /** This recording's keyed hash (the app makes a new random key per recording). */
   digest: (value: string) => string
   now: () => number
+  /** The window holds every send: written in the format that says which ones were stopped (3). */
+  holds?: boolean
 }
 
 export function createBrowserRecorder(deps: BrowserRecorderDeps) {
@@ -67,6 +71,16 @@ export function createBrowserRecorder(deps: BrowserRecorderDeps) {
   let full = false
   /** Requests of the operated host that were not reads (see `writes`). */
   let writes = 0
+  /** A held window's sends by method and address (hashed): the lines seen, and what the hold did, each in order. */
+  const heldSends = new Map<string, { steps: Array<number | null>; stopped: boolean[] }>()
+  const heldAt = (method: string, url: string) => {
+    const key = deps.digest(`${method.toUpperCase()} ${url.split('#')[0]}`)
+    let h = heldSends.get(key)
+    if (!h) { h = { steps: [], stopped: [] }; heldSends.set(key, h) }
+    return h
+  }
+  /** The lines that were stopped: only where the hold and the page's own account agree on how many there were. */
+  const stoppedSteps = () => new Set([...heldSends.values()].flatMap(h => (h.steps.length === h.stopped.length ? h.steps.filter((s, i) => s !== null && h.stopped[i]) : [])))
 
   type NewStep = BrowserRecordingStep extends infer S ? S extends BrowserRecordingStep ? Omit<S, 'id'> : never : never
   const push = (step: NewStep): number | null => {
@@ -160,6 +174,7 @@ export function createBrowserRecorder(deps: BrowserRecorderDeps) {
     const bareQuery = browserQueryKeptExactly(o.url, domain)
     if (!isRead(method) && method !== 'OPTIONS') writes++
     const id = push({ kind: 'send', method, override, address, fields, status: null, answerKeys: null, after, count: 1, bareQuery })
+    if (deps.holds && !isRead(method)) heldAt(o.method, o.url).steps.push(id)
     if (id !== null && isRead(method)) reads.set(`${method} ${address}`, id)
     requests.set(o.id, { step: id, host: null })
   }
@@ -196,6 +211,7 @@ export function createBrowserRecorder(deps: BrowserRecorderDeps) {
           case 'action': return action(o.payload)
           case 'request': return request(o)
           case 'response': return response(o)
+          case 'held': { heldAt(o.method, o.url).stopped.push(o.stopped); return }
           case 'finished': {
             const r = requests.get(o.id)
             if (r?.host) hosts.set(r.host, true)
@@ -205,19 +221,21 @@ export function createBrowserRecorder(deps: BrowserRecorderDeps) {
     },
     /** The recording as kept (a copy). */
     content(): BrowserRecordingContent {
+      const stopped = deps.holds ? stoppedSteps() : null
       return {
-        format: BROWSER_RECORDING_FORMAT,
+        format: stopped ? BROWSER_RECORDING_HELD_FORMAT : BROWSER_RECORDING_FORMAT,
         domain,
-        steps: steps.map(s => structuredClone(s)),
+        // One the site answered was not stopped, whatever was counted.
+        steps: steps.map(s => (stopped && s.kind === 'send' ? { ...structuredClone(s), held: stopped.has(s.id) && s.status === null && s.answerKeys === null } : structuredClone(s))),
         hosts: [...hosts].map(([host, loaded]) => ({ host, loaded })),
       }
     },
     lines: () => steps.length,
     /**
      * How many times the window sent something other than a read to the operated host while recording, lines past the
-     * limit included. Only that it was sent: never whether the site took it, nor what it was (a sign-in counts too).
+     * limit included, the ones a held window stopped left out. Only that it was sent: never whether the site took it, nor what it was (a sign-in counts too).
      */
-    writes: () => writes,
+    writes: () => writes - [...heldSends.values()].reduce((n, h) => n + Math.min(h.steps.length, h.stopped.filter(Boolean).length), 0),
     /** True once the step limit stopped the recording from growing. */
     full: () => full,
   }
@@ -238,7 +256,10 @@ export interface BrowserRecordingLineView { id: number; kind: string; text: stri
 export type BrowserRecordingView =
   /** `dropped`: the last recording ended without being handed over; how many times the member sent something meanwhile. */
   | { state: 'none'; message: string | null; notes: string[]; dropped?: { writes: number } }
-  | { state: 'recording'; host: string; lines: number; notes: string[] }
+  /** A held window is open and nothing is stopped or recorded yet: the person logs in, then starts showing. */
+  | { state: 'opened'; host: string; notes: string[] }
+  /** `held`: every send of the window is stopped until the person lets it go. */
+  | { state: 'recording'; host: string; lines: number; notes: string[]; held?: true }
   | {
     state: 'review'; host: string; lines: BrowserRecordingLineView[]; message: string | null; notes: string[]
     /** The list's, the words' and the hosts' headings (main's words). */
@@ -292,6 +313,10 @@ export interface BrowserRecordSurface {
   active(): boolean
   /** On a company account screen or moving there: a recording does not start (what is typed there is never observed). */
   signingIn?(): boolean
+  /** A held window (electron/browser-send-hold.ts): does its page ask for a login? Then it is not started by itself. */
+  needsLogin?(): Promise<boolean>
+  /** A held window: to the front, for a press of the person's. */
+  front?(): void
 }
 
 /** The binding the recording's script calls (only in its isolated world: the page's own world never has it). */
