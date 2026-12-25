@@ -239,7 +239,7 @@ function heldWorld(opts: { login?: boolean; startOk?: boolean; lookFails?: boole
         return { ok: true, surface: {
           async start(o) { log.push('hold'); if (opts.startOk === false) return false; observer = o; return true },
           // The sends still waiting are stopped as it stops, and told then.
-          async stop() { log.push('stop'); observer?.observe({ kind: 'held', method: 'POST', url: `https://${HOST}/requests`, stopped: true }); observer = null },
+          async stop() { log.push('stop'); observer?.observe({ kind: 'held', method: 'POST', url: `https://${HOST}/requests`, nth: 1, stopped: true }); observer = null },
           active: () => observer !== null,
           async needsLogin() { if (opts.lookFails) throw new Error('gone'); return opts.login === true },
           front: () => log.push('front'),

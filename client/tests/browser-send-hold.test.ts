@@ -212,7 +212,7 @@ test('a press then a send: asked over the window, one at a time, and the recordi
   await tick()
   assert.deepEqual(second, [false])
   assert.deepEqual(s.heard.filter(o => o.kind === 'held'), [
-    { kind: 'held', method: 'POST', url: `${SITE}/confirm`, stopped: false }, { kind: 'held', method: 'POST', url: `${SITE}/requests`, stopped: true },
+    { kind: 'held', method: 'POST', url: `${SITE}/confirm`, nth: 1, stopped: false }, { kind: 'held', method: 'POST', url: `${SITE}/requests`, nth: 2, stopped: true },
   ])
 })
 

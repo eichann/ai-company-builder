@@ -22,6 +22,7 @@ export interface HoldableRequest { url: string; method: string; resourceType: st
 
 /** A send the hold decides. `url` is for main only (it may name a customer). */
 export interface HeldSend {
+  /** 1, 2, 3… in the order the page sent. */
   id: number
   method: string
   url: string
@@ -159,7 +160,7 @@ export function heldWindow(record: BrowserRecordSurface, w: HeldWindowSteps): { 
     answered(send, stopped) {
       questions.get(send.id)?.abort()
       questions.delete(send.id)
-      observer?.observe({ kind: 'held', method: send.method, url: send.url, stopped, ...(send.body ? { body: send.body } : {}) })
+      observer?.observe({ kind: 'held', method: send.method, url: send.url, nth: send.id, stopped, ...(send.body ? { body: send.body } : {}) })
     },
   })
   async function begin(to: BrowserRecordingObserver): Promise<boolean> {

@@ -273,7 +273,8 @@ test('what was sent is counted past the line limit, once per request (a redirect
 
 const heldRecorder = () => createBrowserRecorder({ domain: DOMAIN, digest: newRecordingDigest(), now: () => 0, holds: true })
 const post = (id: string, path = '/requests'): BrowserRecordingObservation => ({ kind: 'request', id, method: 'POST', url: `https://${DOMAIN}${path}`, resourceType: 'Fetch', contentType: 'application/json', hasBody: true, body: '{"title":"x"}' })
-const answered = (stopped: boolean, path = '/requests'): BrowserRecordingObservation => ({ kind: 'held', method: 'POST', url: `https://${DOMAIN}${path}`, stopped })
+let nth = 0
+const answered = (stopped: boolean, path = '/requests', order = ++nth): BrowserRecordingObservation => ({ kind: 'held', method: 'POST', url: `https://${DOMAIN}${path}`, nth: order, stopped })
 const heldOf = (r: ReturnType<typeof createBrowserRecorder>) => r.content().steps.flatMap(s => (s.kind === 'send' ? [s.held] : []))
 
 test('a held window says of every send whether it was stopped, in its own format; an ordinary one says nothing new', () => {
@@ -297,6 +298,10 @@ test('called stopped only when it is sure: the counts agree, in order, and the s
   const inOrder = heldRecorder()
   for (const o of [post('a'), answered(false), post('b'), answered(true)]) inOrder.observe(o)
   assert.deepEqual(heldOf(inOrder), [false, true])
+  // The first waited for the person while the page's next one to the same address was stopped at once.
+  const crossed = heldRecorder()
+  for (const o of [post('a'), post('b'), answered(true, '/requests', 902), answered(false, '/requests', 901)]) crossed.observe(o)
+  assert.deepEqual(heldOf(crossed), [false, true])
   const answeredBySite = heldRecorder()
   for (const o of [post('a'), answered(true), { kind: 'response', id: 'a', status: 200 } as const]) answeredBySite.observe(o)
   assert.deepEqual(heldOf(answeredBySite), [false])
@@ -307,7 +312,7 @@ test('a send with a file: the page\'s own account has no names, so the hold\'s a
     '--b1', `Content-Disposition: form-data; name="quote"; filename="${SECRETS.answerValue}.pdf"`, 'Content-Type: application/pdf', '', '', '--b1--', ''].join('\r\n')
   const r = heldRecorder()
   r.observe({ kind: 'request', id: 'a', method: 'POST', url: `https://${DOMAIN}/requests`, resourceType: 'Document', contentType: 'multipart/form-data; boundary=b1', hasBody: true })
-  r.observe({ kind: 'held', method: 'POST', url: `https://${DOMAIN}/requests`, stopped: true, body })
+  r.observe({ kind: 'held', method: 'POST', url: `https://${DOMAIN}/requests`, nth: 1, stopped: true, body })
   const send = r.content().steps[0] as BrowserRecordedSend
   assert.deepEqual([send.held, send.fields?.map(f => f.name).sort()], [true, ['quote', 'title']])
   assert.equal(browserRecordingProblem(r.content(), DOMAIN), null)

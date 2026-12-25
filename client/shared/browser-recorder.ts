@@ -22,8 +22,9 @@ export type BrowserRecordingObservation =
   | { kind: 'response'; id: string; status: number; json?: string }
   | { kind: 'finished'; id: string }
   /** A held window's answer about one send (electron/browser-send-hold.ts): `stopped` = it never left this computer.
+   *  `nth`: the order the page sent in (answers come in another: one waits for the person while the next is stopped at once).
    *  `body`: what the page was sending, a file in it left out (the page's own account of a send with a file has no names). */
-  | { kind: 'held'; method: string; url: string; stopped: boolean; body?: string }
+  | { kind: 'held'; method: string; url: string; nth: number; stopped: boolean; body?: string }
 
 /** The window's DevTools connection has one holder at a time: the AI's write gate or a recording, never both. */
 export type PageDebuggerHolder = 'ai' | 'recording'
@@ -73,15 +74,19 @@ export function createBrowserRecorder(deps: BrowserRecorderDeps) {
   /** Requests of the operated host that were not reads (see `writes`). */
   let writes = 0
   /** A held window's sends by method and address (hashed): the lines seen, and what the hold did, each in order. */
-  const heldSends = new Map<string, { steps: Array<number | null>; stopped: boolean[]; sent: Array<ReturnType<typeof fieldsOf> | null> }>()
+  const heldSends = new Map<string, { steps: Array<number | null>; answers: Array<{ nth: number; stopped: boolean; sent: ReturnType<typeof fieldsOf> | null }> }>()
   const heldAt = (method: string, url: string) => {
     const key = deps.digest(`${method.toUpperCase()} ${url.split('#')[0]}`)
     let h = heldSends.get(key)
-    if (!h) { h = { steps: [], stopped: [], sent: [] }; heldSends.set(key, h) }
+    if (!h) { h = { steps: [], answers: [] }; heldSends.set(key, h) }
     return h
   }
   /** What the hold says of each line: only where it and the page's own account agree on how many there were. */
-  const heldSteps = () => new Map([...heldSends.values()].flatMap(h => (h.steps.length === h.stopped.length ? h.steps.flatMap((s, i) => (s === null ? [] : [[s, { stopped: h.stopped[i], sent: h.sent[i] }] as const])) : [])))
+  const heldSteps = () => new Map([...heldSends.values()].flatMap(h => {
+    if (h.steps.length !== h.answers.length) return []
+    const inOrder = [...h.answers].sort((a, b) => a.nth - b.nth)
+    return h.steps.flatMap((s, i) => (s === null ? [] : [[s, inOrder[i]] as const]))
+  }))
   /** A send with a file, its names read at once from what the hold saw (values become symbols here too; nothing else is kept). */
   const multipartOf = (body: string | undefined) => {
     const boundary = body && /^--([^\r\n"]+)\r\n/.exec(body)?.[1]
@@ -217,7 +222,7 @@ export function createBrowserRecorder(deps: BrowserRecorderDeps) {
           case 'action': return action(o.payload)
           case 'request': return request(o)
           case 'response': return response(o)
-          case 'held': { const h = heldAt(o.method, o.url); h.stopped.push(o.stopped); h.sent.push(multipartOf(o.body)); return }
+          case 'held': { heldAt(o.method, o.url).answers.push({ nth: o.nth, stopped: o.stopped, sent: multipartOf(o.body) }); return }
           case 'finished': {
             const r = requests.get(o.id)
             if (r?.host) hosts.set(r.host, true)
@@ -245,7 +250,7 @@ export function createBrowserRecorder(deps: BrowserRecorderDeps) {
      * How many times the window sent something other than a read to the operated host while recording, lines past the
      * limit included, the ones a held window stopped left out. Only that it was sent: never whether the site took it, nor what it was (a sign-in counts too).
      */
-    writes: () => writes - [...heldSends.values()].reduce((n, h) => n + Math.min(h.steps.length, h.stopped.filter(Boolean).length), 0),
+    writes: () => writes - [...heldSends.values()].reduce((n, h) => n + Math.min(h.steps.length, h.answers.filter(a => a.stopped).length), 0),
     /** True once the step limit stopped the recording from growing. */
     full: () => full,
   }
