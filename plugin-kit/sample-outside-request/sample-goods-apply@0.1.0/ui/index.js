@@ -44,8 +44,9 @@ async function sendByAi(r) {
   const { runId } = await window.acb.runs.start(r.id, step)
   sending.set(r.id, runId)
   window.acb.runs.watch(runId, () => {}, { onState: state => {
-    if (state === 'running' || state === 'waiting') return
-    sending.delete(r.id)
+    // 止めた後に、相談の続きからまた動くこともある。
+    if (state === 'running' || state === 'waiting') sending.set(r.id, runId)
+    else sending.delete(r.id)
     load().then(show, () => {})
   } })
   // AI が先に同じ印を付けていれば、断られてよい（読み直すと「届いたか確かめ中」になっている）。
