@@ -147,7 +147,9 @@ app.whenReady().then(async () => {
   out.screen = (await win.browse.screenshot?.((await win.browse.snapshot())!)) !== null
   await does('type', '名前', '青空')
   // A key goes to the window shown, never to the page behind it.
-  await win.browse.act({ do: 'key', key: 'Enter' }, signal)
+  // (Looked at first, as the operator does before each action: a key is for what was seen to have the focus.)
+  await see()
+  out.key = (await win.browse.act({ do: 'key', key: 'Enter' }, signal)).outcome
   const picked = await does('click', '青空文具')
   out.picked = { outcome: picked.outcome, window: picked.window, windows: windows() }
   out.value = (await see()).elements.find(e => e.name === '取引先')?.value
