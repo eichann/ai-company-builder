@@ -223,6 +223,7 @@ interface Site { requests: string[]; answer: (n: number) => { status: number; bo
 /** A held write as the window gives it: `send` asks the permit, then the last check, then "reaches the site". */
 function held(site: Site, method: string, path: string, contentType: string, body: string, onReady?: () => Promise<void>): HeldPageWrite {
   return {
+    page: { headings: async () => new Map(), behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null },
     method, url: `https://${HOST}${path}`, contentType, body: text(body),
     async send(steps: BrowserWriteSteps) {
       if (!(await steps.ready())) return { sent: false, stage: 'ready' }
@@ -561,6 +562,8 @@ interface WorkWorld {
   pressLost?: number
   /** From this look at the page on (1-based), the page shows a password field (a sign-in page). */
   signInFrom?: number
+  /** The site's other window made the write: whether it is open behind the one the operator is shown, and what it shows. */
+  heldPage?: Partial<NonNullable<HeldPageWrite['page']>>
   /** The account marker's digest each read gives, in order (the last one repeats); absent: the window cannot read it. */
   accounts?: Array<string | null>
   /** How often the window was asked for the account marker. */
@@ -634,6 +637,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       if (action.do === 'click' && hooks) {
         const page = held(w.site, 'POST', action.ref === 1 ? '/coupons' : '/autosave', JSON_TYPE, w.saveBody ?? '{"title":"冬のクーポン","_token":"csrf-9"}',
           w.sendHangs ? () => new Promise<void>(() => {}) : w.siteDelayMs ? () => new Promise<void>(r => setTimeout(r, w.siteDelayMs)) : undefined)
+        if (w.heldPage) page.page = { ...page.page!, ...w.heldPage }
         const pageHooks = hooks
         if (w.autosaveEveryMs !== undefined) {
           const timer = setInterval(() => { if (stopAutosave) clearInterval(timer); else void pageHooks.holdWrite(held(w.site, 'POST', '/autosave', JSON_TYPE, '{}')) }, w.autosaveEveryMs)
@@ -2527,6 +2531,20 @@ test('the sign-in page right after a send (the login ran out at that moment): th
   assert.deepEqual(last.w.calls.filter(c => c.startsWith('frameReport')), ['frameReport unknown'])
 })
 
+test('the page after a send is the one that made it: a sign-in page in the window behind the one shown is no success, in the middle of the work and at its last step; a window that is gone leaves the page shown to say', async () => {
+  const skill = { frameStart: () => ({ kind: 'ok' as const, value: started({ needsApproval: false }) }) }
+  const signIn = { snapshot: async () => snapshot('', true) }
+  const last = [...Array.from({ length: 19 }, () => WAIT), CLICK_SAVE]
+  for (const [answers, heldPage, told] of [
+    [[CLICK_SAVE, DONE_PLAIN], { ...signIn, behind: () => true }, 'unknown'], [last, { ...signIn, behind: () => true }, 'unknown'],
+    [[CLICK_SAVE, DONE_PLAIN], { ...signIn, behind: () => false }, 'done'], [last, { behind: () => true, snapshot: async () => null }, 'unknown'],
+  ] as const) {
+    const { w, tool } = workWorld({ ...skill, answers: [...answers], heldPage })
+    await tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+    assert.deepEqual(w.calls.filter(c => c.startsWith('frameReport')), [`frameReport ${told}`])
+  }
+})
+
 test('a sign-in page met later does not touch a send already seen on the page after it; a send is told before the next one asks its permit', async () => {
   const skill = { frameStart: () => ({ kind: 'ok' as const, value: started({ needsApproval: false }) }) }
   const later = workWorld({ ...skill, answers: [CLICK_SAVE, WAIT, DONE_PLAIN], signInFrom: 3 })
@@ -2575,6 +2593,15 @@ test('the page after a send speaks only for a send answered before the look bega
     await on.save()
     await on.save()
     assert.deepEqual([on.calls, on.site.requests.length], [['done'], 2], now)
+  }
+  // The window that sent is gone, and the site's answer to the send is its login: no success, whatever the other page shows.
+  for (const [gone, body, result] of [[true, '<form><input name="p" type="password"></form>', 'unknown'], [true, '<p>受け付けました</p>', 'done'], [false, '<input type=password>', 'done']] as const) {
+    const w = world()
+    w.site.answer = () => ({ status: 200, body })
+    const write = held(w.site, 'POST', '/coupons', FORM, 'name=a')
+    await w.writer.hold({ ...write, page: { ...write.page!, gone: () => gone } })
+    await w.writer.look()('page')
+    assert.deepEqual([w.calls, w.writer.records()[0].signedOut ?? false], [[result], result === 'unknown'], body)
   }
   for (const [shown, result] of [['unread', 'unknown'], ['none', 'done'], ['page', 'done']] as const) {
     const w = world()
@@ -2986,7 +3013,7 @@ test('事前テスト: a second write held while the check is asked is never jud
   assert.deepEqual(writer.records().map(r => r.why), ['trial', 'run-over'])
   // The shell's own guard is wired: the window's hold takes its send from `workWindowSend`, never `sendHeld` alone.
   const shell = readFileSync(new URL('../electron/browser-window.ts', import.meta.url), 'utf8')
-  assert.match(shell, /hold: \{ hooks: work, send: workWindowSend\(work, sendHeld\) \}/)
+  assert.match(shell, /hold: \{ hooks: work, page: heldPage, send: workWindowSend\(work, sendHeld\) \}/)
 })
 
 test('事前テスト: how a test that reached no write is told — its own stop for the login, the time and the window; nothing (the server\'s own end) when the member, the AI stop or the app ended it; a check without an answer says so', () => {
