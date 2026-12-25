@@ -12,6 +12,7 @@ import { sqliteDepartmentRepository } from './departments'
 import { sqliteGoogleDriveRepository } from './google-drive'
 import { sqliteFixedPayloadRepository } from './fixed-payloads'
 import { sqliteSheetCopyRepository } from './sheet-copies'
+import { sqliteEntrustedReminderRepository } from './entrusted-reminders'
 import { sqliteOkWaiverRepository } from './ok-waivers'
 import { sqliteGroupRepository, sqlitePermissionHistoryRepository } from './groups'
 import { sqliteHoldingItemRepository, sqliteHoldingTicketRepository } from './holding'
@@ -106,6 +107,7 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         fixedPayloads: sqliteFixedPayloadRepository(conn, companyId),
         sheetCopies: sqliteSheetCopyRepository(conn, companyId),
         okWaivers: sqliteOkWaiverRepository(conn, companyId),
+        entrustedReminders: sqliteEntrustedReminderRepository(conn, companyId),
         notifications: sqliteNotificationRepository(conn, companyId),
         tasks: sqliteTaskSettingsRepository(conn, companyId),
         aiRuns: sqliteAiRunRepository(conn, companyId),
