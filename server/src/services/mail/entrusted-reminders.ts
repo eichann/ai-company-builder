@@ -93,8 +93,7 @@ export type AnswerResult =
   | { is: 'sends'; sends: Array<{ to: string; state: 'sent' | 'not_sent' | 'unknown' }>; held: ReminderHeld[] }
   | { is: 'held'; why: ReminderHold }
   | { is: 'ended'; why: string | null }
-/** `to` null: somebody who was not shown, or could not be told apart. */
-export interface ReminderHeld { to: string | null; why: ReminderHold }
+export interface ReminderHeld { to: string; why: ReminderHold }
 
 /** `refused` is the word a caller decides by; `say` is for the member. */
 export type ReminderAnswer<T> = { ok: true; value: T } | { ok: false; refused: keyof typeof REMINDER_REFUSALS | 'bad_plan'; say: string }
@@ -201,7 +200,7 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
   }
 
   interface Look { id: string; startedAt: string; subject: string; standing: Standing }
-  type Go = ReminderPerson & { nth: number }
+  type Go = ReminderPerson & { turnNo: number; nth: number }
   /** The judgement of the look now, for `round`. */
   const judge = (companyId: string, r: EntrustedReminderRow, c: ReminderContent, look: Look, round: ReminderRoundRow | null): ReminderVerdict => judgeLook({
     nowMs: deps.clock.nowMs(), holidays: deps.holidaysOf(companyId), owner: ownerNow(companyId, r), content: c, subject: r.subject, round, look,
@@ -209,7 +208,7 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
   /** The judgement of one person whose turn it is, in `round`; `own`: their claim in it is this very one. */
   function judgeOne(companyId: string, r: EntrustedReminderRow, c: ReminderContent, person: ReminderPersonRow, round: number, own: boolean) {
     const to = person.member
-    const had = repo(companyId).sends(r.id).filter(x => x.to === to && x.step === person.step && x.state !== 'not_sent' && !(own && x.round === round)).length
+    const had = repo(companyId).sends(r.id).filter(x => x.to === to && x.step === person.step && x.turnNo === person.turnNo && x.state !== 'not_sent' && !(own && x.round === round)).length
     return judgePerson({
       nowMs: deps.clock.nowMs(), content: c, entrustedAt: r.entrustedAt, isMember: isMember(companyId, to), since: person.since ?? deps.clock.now(), quiet: person.quietAt !== null, had,
       lately: repo(companyId).remindedSince({ recordId: r.recordId, subject: r.subject }, to, new Date(deps.clock.nowMs() - REMINDER_LIMITS.gapMs).toISOString(), own ? { id: r.id, round } : undefined),
@@ -243,7 +242,7 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     if (turns) {
       // The first step at the first sight of anybody's turn: it was theirs when it was entrusted. Any later one began just now, as far as is known.
       const first = repo(companyId).people(id).every(p => p.since === null)
-      repo(companyId).seeTurns(id, turns.now.map(p => ({ ...p, since: first && p.step === 0 ? r.entrustedAt : look.startedAt })))
+      repo(companyId).seeTurns(id, turns.map(p => ({ ...p, since: first && p.step === 0 ? r.entrustedAt : look.startedAt })))
     } else repo(companyId).turnsUnread(id)
     const stays = v.is === 'hold' ? v.why : v.hold
     if (stays !== null || !turns || !round) {
@@ -252,14 +251,15 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
       return { result: { is: 'held', why } }
     }
     const go: Go[] = []
-    const held: ReminderHeld[] = turns.strangers.map(why => ({ to: null, why }))
+    const held: ReminderHeld[] = []
     const had = taken(companyId, id, round.round)
     const people = repo(companyId).people(id)
-    for (const at of turns.now) {
+    for (const at of turns) {
       if (had.has(at.member) || go.some(g => g.member === at.member)) continue
-      const j = judgeOne(companyId, r, content, people.find(p => p.step === at.step && p.member === at.member)!, round.round, false)
+      const person = people.find(p => p.step === at.step && p.member === at.member)!
+      const j = judgeOne(companyId, r, content, person, round.round, false)
       if ('hold' in j) held.push({ to: at.member, why: j.hold })
-      else go.push({ ...at, nth: j.nth })
+      else go.push({ ...at, turnNo: person.turnNo, nth: j.nth })
     }
     const why = worst(held)
     repo(companyId).holdRound(id, round.round, why)
@@ -418,7 +418,7 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
             repo(companyId).holdRound(id, round, why)
             return { ...step, held: [...step.held, { to, why }] }
           }
-          if (!repo(companyId).claimSend(id, { round, to, step: go.step, nth: go.nth, lookId: look.id, at: deps.clock.now() })) return step
+          if (!repo(companyId).claimSend(id, { round, to, step: go.step, turnNo: go.turnNo, nth: go.nth, lookId: look.id, at: deps.clock.now() })) return step
           // Somebody else is still without theirs: were this cut off here, the round would say so when it passes.
           if (step.go.length > 1) repo(companyId).holdRound(id, round, 'unavailable')
           return { is: 'go', ...go }
@@ -441,7 +441,7 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
           if (!r || r.endedAt !== null || now?.state !== 'waiting' || mine?.state !== 'sending' || mine.lookId !== look.id) return false
           const v = judge(companyId, r, content, look, now)
           const person = repo(companyId).people(id).find(p => p.step === claimed.step && p.member === to)
-          if (v.is !== 'waiting' || v.hold !== null || !v.turns?.now.some(p => p.step === claimed.step && p.member === to) || person?.turn !== 'on') return false
+          if (v.is !== 'waiting' || v.hold !== null || !v.turns?.some(p => p.step === claimed.step && p.member === to) || person?.turn !== 'on') return false
           const j = judgeOne(companyId, r, content, person, round, true)
           return 'nth' in j && j.nth === claimed.nth
         }

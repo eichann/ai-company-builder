@@ -23,7 +23,12 @@ export type Standing =
   | { is: 'done'; said?: string }
   | { is: 'cannot_go_on'; said?: string }
   | { is: 'unsure' }
-export type ReminderTurn = { is: 'read'; now: Array<{ step: string | null; name: string }> } | { is: 'unread' }
+/**
+ * `now`: each step it waits in. `number`: its place on the page (1…, those passed over counted too), `step`: what the page
+ * calls it; null when the page does not say. `people`: as the page writes them; null when it names nobody of a step at all,
+ * which is not the same as nobody being there (`[]`).
+ */
+export type ReminderTurn = { is: 'read'; now: Array<{ number: number | null; step: string | null; people: string[] | null }> } | { is: 'unread' }
 
 export interface ReminderTime {
   /** It may leave from here… (the company's local `YYYY-MM-DDTHH:MM`, as shown) */
@@ -31,6 +36,8 @@ export interface ReminderTime {
   /** …and never at or after this, the same day. */
   until: string
 }
+
+export interface ReminderStep { number: number | null; name: string; people: Array<{ member: string; seenAs: string }>; unnamed: string | null }
 
 /** What the member's screen showed, whole: its hash is what the press names. */
 export interface ReminderContent {
@@ -42,10 +49,13 @@ export interface ReminderContent {
   /** The record's field that keeps that number, when it has one: corrected there, the number shown here is no longer trusted. */
   subjectIn: string | null
   /**
-   * Whoever it goes through, in their order: each step as the site names it, its people as members and as the site writes
-   * them (`seenAs`, which the member confirmed with the same press). One may stand in several steps.
+   * Whoever it goes through, in their order: each step by its place on the page (`number`: 1…, those passed over counted too;
+   * null for all of them when the page does not show it) and as the site names it, its people as members and as the site
+   * writes them (`seenAs`, which the member confirmed with the same press). One may stand in several steps, and steps may
+   * share a name. `unnamed`: of several people, who gets it when the page tells the step only: the one the member chose,
+   * where any one of them settles it; null where all are needed, as then nobody can tell who is done.
    */
-  steps: Array<{ name: string; people: Array<{ member: string; seenAs: string }> }>
+  steps: ReminderStep[]
   /**
    * Everyone in them, once each. `destination`: where the sender would reach them, in its own terms (opaque, not on the
    * screen); it is asked again before one leaves. An address has no place here.
@@ -59,13 +69,13 @@ export interface ReminderContent {
   timeZone: string
   /** All there will ever be: none outside them, and none after the last one's end. */
   times: ReminderTime[]
-  /** The first, second… text to one person in one step, whoever's turn it is (`renderReminder` puts in their name and the step's). */
+  /** The first, second… text to one person in one turn of theirs, whoever's it is (`renderReminder` puts in their name and the step's). */
   texts: string[]
   /** From when their turn was first seen to their first text. The first step's is the member's own choice (`times`). */
   waitHours: number
 }
 
-/** Every number of it in one place. `people`: of all steps together; `texts`: to one person in one step; `times`: of the whole. */
+/** Every number of it in one place. `people`: of all steps together; `texts`: to one person in one turn of theirs; `times`: of the whole. */
 export const REMINDER_LIMITS = Object.freeze({
   title: 200, subject: 200, body: CHAT_REPLY_LIMITS.body, said: 40, name: 80, steps: 10, people: 10, times: 12, texts: 3, watched: 10,
   waitHours: Object.freeze({ min: 2, max: 72 }),
@@ -83,7 +93,7 @@ const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 export function reminderCanonical(c: ReminderContent): string {
   return canonicalJson({
     v: 1, kind: 'entrusted_reminder', title: c.title, recordId: c.recordId, subject: c.subject, subjectIn: c.subjectIn,
-    steps: c.steps.map(s => ({ name: s.name, people: s.people.map(p => ({ member: p.member, seenAs: p.seenAs })) })),
+    steps: c.steps.map(s => ({ number: s.number, name: s.name, people: s.people.map(p => ({ member: p.member, seenAs: p.seenAs })), unnamed: s.unnamed })),
     people: c.people.map(r => ({ member: r.member, name: r.name, destination: r.destination })), onlyOne: c.onlyOne, watched: c.watched, timeZone: c.timeZone,
     times: c.times.map(r => ({ from: r.from, until: r.until })), texts: c.texts.map(canonicalMailText), waitHours: c.waitHours,
   })
@@ -140,15 +150,15 @@ export function reminderContentProblem(c: ReminderContent, nowMs: number, holida
   if (c.subject !== null && !isReminderSubject(c.subject)) return 'どの申し込みや品物についてかを、確かめられませんでした。'
   if (c.steps.length === 0 || c.steps.length > L.steps) return `催促する順番は、1段から ${L.steps} 段までです。`
   if (c.steps.some(s => s.people.length === 0) || c.people.length > L.people) return `催促する相手は、どの段にも1人以上、合わせて ${L.people} 人までです。`
-  if (!c.steps.every(s => line(s.name, L.name) && s.people.every(p => line(p.seenAs, L.name))) || !sameOnce(c.steps.map(s => written(s.name)))) {
-    return `段の名前とサイトでの名前は、それぞれ ${L.name} 文字までで、段の名前は重ならないように書いてください。`
-  }
+  if (!c.steps.every(s => line(s.name, L.name) && s.people.every(p => line(p.seenAs, L.name)))) return `段の名前とサイトでの名前は、それぞれ ${L.name} 文字までで書いてください。`
+  const numbered = c.steps.some(s => s.number !== null)
+  if (numbered && !c.steps.every((s, i) => Number.isSafeInteger(s.number) && s.number! > (i === 0 ? 0 : c.steps[i - 1].number!))) return 'サイトでの段の順番を、確かめられませんでした。'
   if (c.steps.some(s => !sameOnce(s.people.map(p => p.member)))) return '同じ段に、同じ相手が2回入っています。'
-  const whose = new Map<string, string>()
-  for (const p of c.steps.flatMap(s => s.people)) {
-    const name = written(p.seenAs)
-    if ((whose.get(name) ?? p.member) !== p.member) return `サイトでの名前「${p.seenAs}」が、2人の相手に付いています。`
-    whose.set(name, p.member)
+  if (c.steps.some(s => s.unnamed !== null && !s.people.some(p => p.member === s.unnamed))) return '段だけが分かった時の相手は、その段の人から選んでください。'
+  // Where the page numbers its steps, a name is looked for in its own step; where it does not, among all of them.
+  for (const among of numbered ? c.steps.map(x => x.people) : [c.steps.flatMap(x => x.people)]) {
+    const twice = among.find((p, k) => among.some((q, m) => m < k && q.member !== p.member && written(q.seenAs) === written(p.seenAs)))
+    if (twice) return `サイトでの名前「${twice.seenAs}」が、2人の相手に付いています。`
   }
   if (c.onlyOne && (c.steps.length !== 1 || c.people.length !== 1)) return '1人だけで済む物には、相手を1人だけ書いてください。'
   if (Object.keys(c.watched).length > L.watched) return '文のもとにした欄が多すぎます。'
@@ -238,19 +248,37 @@ export function ownerStop(o: ReminderOwnerNow, watched: ReminderContent['watched
 }
 
 export interface ReminderPerson { step: number; member: string }
-/** Everyone whose turn it is, among those who were shown; `strangers`: how many are not, or cannot be told apart. */
-export interface ReminderTurns { now: ReminderPerson[]; strangers: Array<'not_shown' | 'who_unknown'> }
-
-/** Null: it is not known whose turn it is, and nobody is taken from an earlier look. */
-export function turnsNow(c: Pick<ReminderContent, 'steps' | 'onlyOne'>, turn: ReminderTurn, onlyOne: boolean): ReminderTurns | null {
-  if (turn.is !== 'read' || turn.now.length === 0) return c.onlyOne && onlyOne && turn.is === 'unread' ? { now: [{ step: 0, member: c.steps[0].people[0].member }], strangers: [] } : null
-  const out: ReminderTurns = { now: [], strangers: [] }
+const sameWords = (a: string, b: string) => written(a) === written(b)
+/**
+ * Everyone whose turn it is, or why that is not known. One step or name that was not shown, or that could be two, and it is
+ * not: a page read half right names nobody, and no one is taken from an earlier look. A step is found by its place, where the
+ * page tells it, and must still be called what was shown (with a step put in or taken out since, the places mean something
+ * else); by its name alone when only one was shown under it; and with neither, by the people.
+ */
+export function turnsNow(c: Pick<ReminderContent, 'steps' | 'onlyOne'>, turn: ReminderTurn, onlyOne: boolean): ReminderPerson[] | 'who_unknown' | 'not_shown' {
+  if (turn.is === 'unread') return c.onlyOne && onlyOne ? [{ step: 0, member: c.steps[0].people[0].member }] : 'who_unknown'
+  const out: ReminderPerson[] = []
   for (const seen of turn.now) {
-    const at = c.steps.flatMap((s, step) => (seen.step === null || written(s.name) === written(seen.step) ? s.people.filter(p => written(p.seenAs) === written(seen.name)).map(p => ({ step, member: p.member })) : []))
-    if (at.length !== 1) out.strangers.push(at.length === 0 ? 'not_shown' : 'who_unknown')
-    else if (!out.now.some(p => p.step === at[0].step && p.member === at[0].member)) out.now.push(at[0])
+    const told = seen.number !== null || seen.step !== null
+    const at = c.steps.map((s, step) => ({ ...s, step }))
+      .filter(s => (seen.number === null || s.number === seen.number) && (seen.step === null || sameWords(s.name, seen.step)))
+    if (told && at.length !== 1) return at.length === 0 ? 'not_shown' : 'who_unknown'
+    if (seen.people === null) {
+      const [{ step, people, unnamed }] = at
+      const member = people.length === 1 ? people[0].member : unnamed
+      if (!told || member === null) return 'who_unknown'
+      out.push({ step, member })
+      continue
+    }
+    for (const name of seen.people) {
+      const who = at.flatMap(s => s.people.filter(p => sameWords(p.seenAs, name)).map(p => ({ step: s.step, member: p.member })))
+      if (who.length !== 1) return who.length === 0 ? 'not_shown' : 'who_unknown'
+      out.push(who[0])
+    }
   }
-  return out
+  const once = out.filter((p, i) => out.findIndex(q => q.step === p.step && q.member === p.member) === i)
+  // Somewhere it waits for nobody that could be read: whoever was read elsewhere may not be all.
+  return once.length === 0 || turn.now.some(n => n.people?.length === 0) ? 'who_unknown' : once
 }
 
 export interface ReminderFacts {
@@ -266,7 +294,7 @@ export interface ReminderFacts {
   look: { startedAt: string; subject: string; standing: Standing }
 }
 /** `waiting`: the look may be believed; `hold`: why nobody at all is reminded by it, though. */
-export type ReminderVerdict = { is: 'stop'; why: ReminderEndReason } | { is: 'hold'; why: ReminderHold } | { is: 'waiting'; turns: ReminderTurns | null; hold: ReminderHold | null }
+export type ReminderVerdict = { is: 'stop'; why: ReminderEndReason } | { is: 'hold'; why: ReminderHold } | { is: 'waiting'; turns: ReminderPerson[] | null; hold: ReminderHold | null }
 
 const stop = (why: ReminderEndReason): ReminderVerdict => ({ is: 'stop', why })
 const hold = (why: ReminderHold): ReminderVerdict => ({ is: 'hold', why })
@@ -292,8 +320,8 @@ export function judgeLook(f: ReminderFacts): ReminderVerdict {
   const why: ReminderHold | null = !f.round || !(f.nowMs >= Date.parse(f.round.from) && f.nowMs < Date.parse(f.round.until)) ? 'not_now'
     : !isBusinessDay(companyNow(f.nowMs, f.content.timeZone).slice(0, 10), f.holidays) ? 'day_off'
       : record.is !== 'read' || f.owner.hears !== 'yes' ? 'cannot_check'
-        : turns === null ? 'who_unknown' : null
-  return { is: 'waiting', turns, hold: why }
+        : typeof turns === 'string' ? turns : null
+  return { is: 'waiting', turns: typeof turns === 'string' ? null : turns, hold: why }
 }
 
 /** One of those whose turn it is, and what they had already. */
@@ -306,7 +334,7 @@ export interface ReminderPersonFacts {
   since: string
   /** They answered, or one may have reached them unconfirmed. */
   quiet: boolean
-  /** Texts that reached them in this step, or may have. */
+  /** Texts that reached them in this turn of theirs, or may have: sent back, their turn begins anew, and so do the texts. */
   had: number
   /** One about the same thing left for them within `REMINDER_LIMITS.gapMs`. */
   lately: boolean
@@ -336,7 +364,7 @@ const HOLD_WORDS: Record<ReminderHold, string> = {
   no_subject: 'どれについての催促かが、まだ決まっていないため',
   other_subject: '開いた画面が、任せた物と違っていたため',
   who_unknown: 'いまだれの番かを、確かめられなかったため',
-  not_shown: 'いまの番の人が、任せたときの相手に入っていないため',
+  not_shown: 'いまの番の人や段が、任せたときに見せたものと違うため',
   recipient_gone: '相手が、会社のメンバーでなくなったため',
   unavailable: '送る先につながらなかったため',
   day_off: '会社の休みの日になったため',

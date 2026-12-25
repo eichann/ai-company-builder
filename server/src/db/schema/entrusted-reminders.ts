@@ -52,7 +52,7 @@ export const entrustedReminderSchema = `
     );
 
     -- Each person in each step that was shown: whether it is their turn as last seen (on | unread: it was, the last look
-    -- could not tell | off) and since when; and that nothing more goes to them (quiet).
+    -- could not tell | off), since when, and how many times it came to them (turn_no: sent back, it comes again); and that nothing more goes to them (quiet).
     CREATE TABLE IF NOT EXISTS entrusted_reminder_people (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       reminder_id TEXT NOT NULL REFERENCES entrusted_reminders(id) ON DELETE CASCADE,
@@ -60,6 +60,7 @@ export const entrustedReminderSchema = `
       member TEXT NOT NULL,
       turn TEXT NOT NULL DEFAULT 'off',
       since_at TEXT,
+      turn_no INTEGER NOT NULL DEFAULT 0,
       quiet_at TEXT,
       quiet_why TEXT,
       PRIMARY KEY (company_id, reminder_id, step, member),
@@ -68,13 +69,14 @@ export const entrustedReminderSchema = `
     );
 
     -- One row is one right to send, taken by being made: one per person in a round, whatever runs at the same time.
-    -- sending -> sent | not_sent | unknown. nth: which of the texts; none reaches one person of a step twice.
+    -- sending -> sent | not_sent | unknown. nth: which of the texts; none reaches one person of a step twice while it is one and the same turn of theirs.
     CREATE TABLE IF NOT EXISTS entrusted_reminder_sends (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       reminder_id TEXT NOT NULL REFERENCES entrusted_reminders(id) ON DELETE CASCADE,
       round INTEGER NOT NULL,
       to_user TEXT NOT NULL,
       step INTEGER NOT NULL,
+      turn_no INTEGER NOT NULL,
       nth INTEGER NOT NULL,
       state TEXT NOT NULL DEFAULT 'sending',
       reason TEXT,
@@ -86,7 +88,7 @@ export const entrustedReminderSchema = `
       -- Only to one who was shown.
       FOREIGN KEY (company_id, reminder_id, step, to_user) REFERENCES entrusted_reminder_people(company_id, reminder_id, step, member) ON DELETE CASCADE
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_entrusted_reminder_sends_nth ON entrusted_reminder_sends(company_id, reminder_id, step, to_user, nth) WHERE state <> 'not_sent';
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_entrusted_reminder_sends_nth ON entrusted_reminder_sends(company_id, reminder_id, step, to_user, turn_no, nth) WHERE state <> 'not_sent';
 `
 
 export function migrateEntrustedReminders(conn: Database.Database): void {
@@ -132,7 +134,7 @@ export function migrateEntrustedReminders(conn: Database.Database): void {
       DROP TRIGGER IF EXISTS entrusted_reminder_sends_way;
       CREATE TRIGGER entrusted_reminder_sends_way BEFORE UPDATE ON entrusted_reminder_sends
       WHEN NEW.company_id IS NOT OLD.company_id OR NEW.reminder_id IS NOT OLD.reminder_id OR NEW.round IS NOT OLD.round OR NEW.to_user IS NOT OLD.to_user
-        OR NEW.step IS NOT OLD.step OR NEW.nth IS NOT OLD.nth OR NEW.look_id IS NOT OLD.look_id OR NEW.claimed_at IS NOT OLD.claimed_at
+        OR NEW.step IS NOT OLD.step OR NEW.nth IS NOT OLD.nth OR NEW.turn_no IS NOT OLD.turn_no OR NEW.look_id IS NOT OLD.look_id OR NEW.claimed_at IS NOT OLD.claimed_at
         OR OLD.state IS NOT 'sending' OR NEW.state NOT IN ('sent', 'not_sent', 'unknown')
       BEGIN SELECT RAISE(ABORT, 'what became of a send is written once'); END;
     `)
