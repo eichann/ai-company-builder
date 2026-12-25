@@ -4,6 +4,8 @@
  * - only a document the viewer would open is printed, and its grant ends with the printing (also when it fails);
  * - a PDF lacking something its page wanted (an internet part, a file not found) is never handed over: the
  *   reason is, with hosts only (an address may carry what the page holds).
+ * - a page is scrolled on only once the place it is at was drawn, however long that takes: what appears as it comes
+ *   into view would be missing from the PDF, with nobody told.
  * The printing itself, in a real Electron: tests/doc-frame-electron.test.ts (「printed to PDF」).
  */
 import { test } from 'node:test'
@@ -11,9 +13,10 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import vm from 'node:vm'
 import { AllowedRoots } from '../electron/allowed-roots'
 import { createDocFrames } from '../electron/features/doc-frames/protocol'
-import { createDocPdf, type DocPrintOutcome } from '../electron/features/doc-frames/pdf'
+import { createDocPdf, createPagePdf, SETTLE_CODE, type DocPrintOutcome } from '../electron/features/doc-frames/pdf'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const quiet = { warn: () => {} }
@@ -98,5 +101,35 @@ test('a PDF lacking a part its page wanted is not handed over; the reason names 
     assert.match(await refusal(), /印刷に出ないスライドが 4 枚/)
     outcome = { ok: false, why: 'unsettled' }
     assert.match(await refusal(), /動き続けている/)
+  } finally { w.done() }
+})
+
+/** The page the settling code runs in, as far as it asks: 5 screens high, each drawn `drawMs` after it is asked for. */
+function pageDrawn(drawMs: number) {
+  const drawn: number[] = []
+  const page = { scrollHeight: 500, clientHeight: 100, top: 0, scrollTo({ top }: { top: number }) { page.top = top } }
+  const document = {
+    images: [], scrollingElement: page, title: 'x', fonts: { ready: Promise.resolve() }, getAnimations: () => [],
+    querySelectorAll: (what: string) => (what === '*' ? [page] : []),
+  }
+  class MutationObserver { observe() {} disconnect() {} }
+  const requestAnimationFrame = (then: () => void) => setTimeout(() => { then(); drawn.push(page.top) }, drawMs)
+  return { drawn, settled: vm.runInNewContext(SETTLE_CODE, { document, MutationObserver, requestAnimationFrame, setTimeout, clearTimeout, getComputedStyle: () => ({ overflowY: 'visible' }) }) as Promise<unknown> }
+}
+
+test('every place a page is scrolled to is drawn before the next one, also when drawing takes long', async () => {
+  const { drawn, settled } = pageDrawn(250)
+  await settled
+  assert.deepEqual(drawn, [0, 100, 200, 300, 400])
+})
+
+test('a page that could not be drawn in time gives no PDF and says to try again: a document, and one filled from a record for a mail', async () => {
+  const w = world(() => ({ ok: false, why: 'timeout' }))
+  const pagePdf = createPagePdf({ frames: w.frames, log: quiet, tempDir: () => w.base, shell: { print: async () => ({ ok: false, why: 'timeout' }) } })
+  try {
+    for (const made of [await w.pdf(path.join(w.folder, '提案書.html')), await pagePdf('<p>見積</p>')]) {
+      assert.ok(!made.ok && !('bytes' in made))
+      assert.match(made.message, /PDF にできませんでした。.*もう一度お試しください。$/)
+    }
   } finally { w.done() }
 })
