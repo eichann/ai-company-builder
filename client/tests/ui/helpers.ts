@@ -23,5 +23,7 @@ export function expectNoPageErrors(state: { errors: string[] }): void {
 /** Press a mail card's send button as a person does: it counts a press only once it has been in view a moment (MailSendButton.tsx). */
 export async function pressMailSend(button: Locator): Promise<void> {
   await button.scrollIntoViewIfNeeded()
+  // A person's hand is slower than the line that comes as the card's recipients leave the screen.
+  await button.page().waitForTimeout(150)
   await button.click()
 }

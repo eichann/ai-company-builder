@@ -65,6 +65,17 @@ export const MAIL_WORDS = {
   replyBoxNoUndoMail: '送ったメールは取り消せません。',
   replyBoxNoUndo: '送った返事は取り消せません。',
   replyBoxChangedKept: '下書きがほかの所（AI など）で変わりました。箱には、あなたが直した文を残しています。このまま［送る］と、箱の文で送ります。',
+  /** The card's one line: to whom, and what a press does. `whom`: `whomTitled`; null (a thread, nobody readable): the kind's own name. */
+  willSend: (whom: string, slack: boolean) => `${whom}へ、${slack ? 'Slack で' : 'メールを'}送ります`,
+  willReplyInThread: 'Slack のスレッドに、返事を送ります',
+  draftTo: (whom: string, slack: boolean) => `${whom}への${slack ? ' Slack の文' : 'メール'}`,
+  sentTo: (whom: string) => `${whom}へ送りました`,
+  /** Behind ［くわしく］: where each address came from. */
+  recipientSources: '宛先の出どころ',
+  leftOut: (lines: readonly string[]) => `書かなかったこと：${lines[0]}${lines.length > 1 ? ` ほか${lines.length - 1}つ` : ''}`,
+  /** A file's pages, small. */
+  seeLarge: '大きく見る',
+  seeSmall: '小さくする',
   confirmTitle: '送る前に、もう一度確かめてください',
   /** The one press that sends: on the card, which shows everything that goes; the reply box's confirm step has it too. */
   confirmSend: 'この内容で送る',
@@ -219,6 +230,15 @@ export const sourceLabel = (s: RecipientSource) => RECIPIENT_SOURCE_LABELS[s]
 /** How a recipient is shown: 「鈴木 一郎 <suzuki@…>（カレンダーの参加者）」. */
 export function recipientLine(r: Pick<MailRecipientView, 'email' | 'name' | 'source'>): string {
   return `${r.name ? `${r.name} <${r.email}>` : r.email}（${sourceLabel(r.source)}）`
+}
+
+/** 「鈴木 一郎さん ほか3人」, for a title: the first of 宛先, everyone else counted. Null: nobody to name. */
+export function whomTitled(d: Pick<OutboundMailView, 'to' | 'cc'>): string | null {
+  const [first] = d.to
+  if (!first) return null
+  const more = d.to.length + d.cc.length - 1
+  const name = first.name === null ? first.email : /(様|さま|さん|殿|御中)$/.test(first.name) ? first.name : `${first.name}さん`
+  return `${name}${more > 0 ? ` ほか${more}人` : ''}`
 }
 
 const SEND_TARGET_NAMED = 2
