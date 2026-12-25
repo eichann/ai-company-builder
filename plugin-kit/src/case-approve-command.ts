@@ -3,9 +3,9 @@
  * a test company first, then shown on a local page for a person to approve with one press (case-approve-page.ts); the
  * approvals are written into the case files (real/case-approve.ts), what was marked wrong into `.notes/`.
  */
-import { execFileSync, spawn } from 'node:child_process'
-import { platform } from 'node:os'
+import { execFileSync } from 'node:child_process'
 import { APPROVE_PAGE_MINUTES, serveApprovePage, type ShownCase } from './case-approve-page'
+import { openBrowser } from './press-page'
 import { approveCases, approverNameProblem, keepNotes } from './real/case-approve'
 import { readCases, runCases } from './real/run-cases'
 import { startRealWorld } from './real/world'
@@ -13,19 +13,6 @@ import type { AcceptanceCase } from './real/cases'
 
 /** The day in Japan (what `on:` says). */
 const todayInJapan = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10)
-
-/** The browser of this machine opened at `url`, the address never printed. False when it cannot be. */
-function openBrowser(url: string): Promise<boolean> {
-  const [cmd, args] = platform() === 'darwin' ? ['open', [url]] : platform() === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : ['xdg-open', [url]]
-  return new Promise(resolve => {
-    try {
-      const p = spawn(cmd, args as string[], { stdio: 'ignore', detached: true })
-      p.once('error', () => resolve(false))
-      p.once('exit', code => resolve(code === 0))
-      p.unref()
-    } catch { resolve(false) }
-  })
-}
 
 const gitName = (): string => { try { return execFileSync('git', ['config', 'user.name'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return '' } }
 
