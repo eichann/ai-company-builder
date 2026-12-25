@@ -26,6 +26,7 @@ import {
   type FindHomeResult, type FindResult, type RecordCardLink, type RecordCardResult, type RecordCardView, type RecordListResult,
 } from '../../../shared/record-views'
 import { bundleActionsOf, bundleDetailOf, DETAIL_FIELDS, incomingHandle, recordDetailOf } from '../../../shared/record-details'
+import { siteStateRows } from '../../../shared/seen-on-site'
 import { linkedDriveFileOf } from '../../../shared/drive-links'
 import { appLinkConnectorOf } from '../../../../shared/core/builtin-connectors'
 import { PRIVATE_SCOPE_ID_RE, type MyPrivateFolder, type PrivateFolderMember } from '../../../shared/private-folder-ui'
@@ -305,6 +306,7 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
       const runList = runs?.status === 200 ? (runs.json?.data as { runs?: AiRunView[] } | undefined)?.runs ?? [] : []
       // A 届いた message of the member's own the AI does not work on now: ［対応済みにする］ (`incomingHandle`).
       const view = detailView?.kind === 'incoming' && incomingHandle(detail.record, me, runList, (deps.now ?? Date.now)()) ? { ...detailView, handle: true as const } : detailView
+      const sites = viewOnly || detail.record.fromOldConnection ? [] : siteStateRows(detail.record, def)
       const rest = shownElsewhere ? { ...detail.record, fields: Object.fromEntries(Object.entries(detail.record.fields).filter(([k]) => !shownElsewhere.has(k))) } : detail.record
       return {
         success: true,
@@ -315,6 +317,7 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
           ...(retirement ? { retired: retirement } : {}),
           version: detail.record.version,
           ...(view ? { detail: view } : {}),
+          ...(sites.length > 0 ? { sites } : {}),
           fields: cardFields(rest, def, members),
           history: historyLines(entries, def, members),
           links,

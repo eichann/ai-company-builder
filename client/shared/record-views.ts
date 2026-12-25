@@ -2,6 +2,7 @@
 // hits, the one read-only card a record opens in, and the records linked to a file.
 // Main builds these from the server's answers (the server already left out what the
 // member may not read); the renderer only draws them. Pure: types and wording.
+import type { SiteStateRow } from './seen-on-site'
 import { CARRIED_WORDS, carriedTime, localMinute, splitCarriedNote } from './browser-carried'
 import type { TypeRetirementReason } from '../../shared/core/type-retirement'
 import type { LinkedDriveFile } from './drive-links'
@@ -202,6 +203,8 @@ export interface RecordCardView {
    * make private (the server's `GET …/make-private` answered); absent everywhere else.
    */
   makePrivate?: MakePrivateOffer
+  /** What its site shows of it (`seen_on_site`), each with ［状況を見る］; absent: its type asks no site, or not now. */
+  sites?: SiteStateRow[]
   fields: RecordCardField[]
   history: RecordCardHistoryLine[]
   links: RecordCardLink[]

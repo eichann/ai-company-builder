@@ -82,3 +82,7 @@ export function participantPorts(ports: ParticipantPorts = window.electronAPI) {
     companyMembers: (companyId: string, path: string) => ports.getPrivateFolderCreateContext(companyId, path),
   }
 }
+
+/** ［状況を見る］ and the press that confirms the place it was read from; ［開いてログインする］ opens the site's window. */
+export type SiteLooks = ElectronPort<'lookOnSite' | 'keepSeenOnSite' | 'openBrowserSite'>
+export const siteLooks = (): SiteLooks => window.electronAPI

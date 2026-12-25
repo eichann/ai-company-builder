@@ -27,6 +27,7 @@ import { BundleActions, type BundleActInput } from './BundleActions'
 import { linkRows, meetingOpenRows, type NotDownloadedFolderOf } from './linkRows'
 import { IncomingActions, IncomingBody, IncomingLine, MeetingLine, MeetingOutputs, MeetingSummary, OpenButton, ReplyRequestActions } from './RecordDetails'
 import { RecordMarks } from './RecordRows'
+import { SiteStates } from './SiteStates'
 import { commandArea } from '../../../shared/commands/commands'
 import { useWorkThrough } from '../../../shared/hooks/useWorkThrough'
 import { orderOf, placeOf } from '../../../shared/lib/workThrough'
@@ -335,7 +336,7 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   const shareButton = widenable ? <ShareWider as="button" folders={shareFolders} company busy={busy} linked={linkedOwn.length} onShare={widen} /> : null
   const detail = card.detail
   const workable = detail?.kind === 'bundle' && renderPeek
-  const cardBody = <CardBody seenByOwn={seenBy} shareOwn={shareButton} bundleEdit={bundleEdit} {...(renderPeek && detail?.kind === 'bundle' ? { bundleWork: { listKey: workKey, shown: peek, onOpen: work.show } } : {})} participants={participants} card={card} rootPath={rootPath} incoming={incoming} renderMeeting={viewOnly ? undefined : renderMeeting} onReload={reload} sections={renderSections?.(card.record)} source={renderSource?.(card.record)} renderApproval={renderApproval}
+  const cardBody = <CardBody companyId={companyId} seenByOwn={seenBy} shareOwn={shareButton} bundleEdit={bundleEdit} {...(renderPeek && detail?.kind === 'bundle' ? { bundleWork: { listKey: workKey, shown: peek, onOpen: work.show } } : {})} participants={participants} card={card} rootPath={rootPath} incoming={incoming} renderMeeting={viewOnly ? undefined : renderMeeting} onReload={reload} sections={renderSections?.(card.record)} source={renderSource?.(card.record)} renderApproval={renderApproval}
     field={field} fieldFirst={toPress === card.record.id} notes={notes} notDownloadedFolderOf={notDownloadedFolderOf} driveRows={driveRows} driveExtra={driveExtra}
     drop={{ label: `ファイル・フォルダ・${driveExtra ? 'Drive のリンク・' : ''}やること・相談`,
       // A Drive link dragged from the browser is linked too, where the card offers Drive.
@@ -377,7 +378,8 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   )
 }
 
-function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections, source, renderApproval, consult, field, fieldFirst, notes, drop, notDownloadedFolderOf, onUnlink, participants, driveRows, driveExtra, bundleEdit, bundleWork, seenByOwn, shareOwn }: {
+function CardBody({ companyId, card, rootPath, incoming, renderMeeting, onReload, sections, source, renderApproval, consult, field, fieldFirst, notes, drop, notDownloadedFolderOf, onUnlink, participants, driveRows, driveExtra, bundleEdit, bundleWork, seenByOwn, shareOwn }: {
+  companyId: string
   /** The 「あなただけ」 badge that shows it to more people (`ShareWider`), in place of the plain one. */
   seenByOwn: ReactNode
   /** ［部署・全社に出す］ beside the title (`ShareWider as="button"`), for the same record as `seenByOwn`. */
@@ -449,6 +451,7 @@ function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections,
       links={<LinkedColumn rows={rows} notice={notes} drop={drop} extras={[...(driveExtra ? [driveExtra] : []), ...(consult.extra ? [consult.extra] : [])]} first={record.thing === 'bundle' ? 'task' : undefined} />}>
       {detail?.kind !== 'meeting' && field}
       {body}
+      {card.sites && !card.featureOff && <SiteStates companyId={companyId} recordId={record.id} rows={card.sites} onKept={onReload} />}
       {source}
       {sections}
     </RecordPage>

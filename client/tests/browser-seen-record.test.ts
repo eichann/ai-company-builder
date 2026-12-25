@@ -155,7 +155,7 @@ for (const name of NAMES) {
       for (const person of [true, false]) assert.equal((await look(person)).kind, 'unsure', page)
     }
     w.lookAnswer = { kind: 'not-read', why: 'need-login' }
-    assert.deepEqual(await look(), { kind: 'not-looked', why: 'need-login' })
+    assert.deepEqual(await look(), { kind: 'not-looked', why: 'need-login', site: SITE })
     assert.equal(w.record.version, before)
   })
 }

@@ -105,6 +105,7 @@ import type { TomariReviewResult, TomariReviewTarget } from './tomari-review'
 import type { AiDoneState, DecideState, NeedsReplyAnswer } from './decide-inbox'
 // lane B ▲
 // lane C ▼
+import type { SeenOutcome } from './seen-on-site'
 import type { BrowserActionResult, BrowserSitesResult } from './browser-operation'
 import type { BrowserConfirmResult, BrowserPlanActAnswer, BrowserPlanGetResult, BrowserPlanListResult, BrowserPlanRunAnswer } from './browser-plans'
 import type { BrowserInspectionGetResult } from './browser-inspection'
@@ -858,6 +859,10 @@ export interface IpcInvokeChannels {
   'recordViews:forFile': { args: [companyId: string, companyPath: string]; result: RecordListResult }
   /** The やること / 案件 of the member's AI consultations (topic record ids); unreadable → null. */
   'recordViews:topics': { args: [companyId: string, recordIds: string[]]; result: ConsultationTopicsResult }
+  /** ［状況を見る］: the record's one page on its site looked at in a hidden window, read only (main window only). */
+  'seenOnSite:look': { args: [companyId: string, recordId: string, field: string]; result: SeenOutcome }
+  /** The member saw the place and pressed: kept once, as shown. */
+  'seenOnSite:keep': { args: [companyId: string, id: string]; result: SeenOutcome }
   'recordViews:lineage': { args: [companyId: string, recordId: string]; result: RecordLineage }
   /** 「記録の一覧」: one page of one kind (records-table.ts; the server answers only what the member reads). */
   'recordsTable:page': { args: [companyId: string, query: RecordsTableQuery]; result: RecordsTablePage }
@@ -1630,6 +1635,8 @@ export interface ElectronAPI {
   getRecordCard: Invoke<'recordViews:card'>
   getRecordsForFile: Invoke<'recordViews:forFile'>
   getConsultationTopics: Invoke<'recordViews:topics'>
+  lookOnSite: Invoke<'seenOnSite:look'>
+  keepSeenOnSite: Invoke<'seenOnSite:keep'>
   getRecordLineage: Invoke<'recordViews:lineage'>
   getRecordsTablePage: Invoke<'recordsTable:page'>
   readAfterMeeting: Invoke<'afterMeeting:read'>
