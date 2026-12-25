@@ -267,7 +267,7 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
      * The answer names the one that stands, for the member to compare with what they were given outside. */
     setSubject(who: ReminderOwner, id: string, subject: string): ReminderAnswer<ReminderView> {
       const r = own(who, id)
-      if (!r) return no('not_found')
+      if (!r || r.endedAt !== null) return no('not_found')
       if (!isReminderSubject(subject)) return no('bad_subject')
       if (r.subject !== subject && !repo(who.companyId).setSubject(id, subject)) return no('subject_fixed')
       return ok(viewOf(who.companyId, own(who, id)!))
