@@ -52,7 +52,9 @@ async function main() {
   const page = () => BrowserWindow.getAllWindows()[0].webContents
   const js = (code: string) => page().executeJavaScript(code, true) as Promise<unknown>
   const press = async (id: string) => {
-    const [x, y] = await js(`(() => { const b = document.getElementById('${id}').getBoundingClientRect(); return [Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)] })()`) as [number, number]
+    // Read again when the page was just being replaced (a busy machine).
+    const place = () => js(`(() => { const b = document.getElementById('${id}').getBoundingClientRect(); return [Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)] })()`) as Promise<[number, number]>
+    const [x, y] = await place().catch(() => wait(1000).then(place))
     page().sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
     page().sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
     await wait(300)
