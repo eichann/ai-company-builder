@@ -7,12 +7,12 @@
  */
 import { effectiveFieldPolicy, effectiveOperationPolicy } from '../../../shared/core/plugins'
 import type { PluginCall, PluginCallRequest, PluginManifest, PluginStep } from '../../../shared/core/plugins'
-import type { PluginAiCall, PluginAiField, PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
+import type { PluginAiCall, PluginAiCompute, PluginAiField, PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import { readableRows } from '../readable-row'
 import { recordReader } from '../record-access'
 import type { Member } from '../access'
-import { stepRunMayWrite, type StepRunWrite } from '../../../shared/core/plugin-step-runs'
+import { stepMayCompute, stepRunMayWrite, type StepRunWrite } from '../../../shared/core/plugin-step-runs'
 import { notInStep } from '../not-in-step'
 import { ok, type Outcome, type Refusal } from '../outcome'
 import type { PluginEvaluation } from './plugin-evaluation'
@@ -20,6 +20,7 @@ import { boundStepOf, parsePluginRunStep, runClaimedIn, stepAllowsCall, stepAllo
 import type { Clock } from '../../ports/clock'
 import type { PluginServiceDeps } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
+import type { PluginStepOf } from './plugin-step-jobs'
 
 /**
  * The connector-role half of the business × operation gate (plan C4,
@@ -36,13 +37,13 @@ import type { PluginShelf } from './plugin-shelf'
  * A run of a business plugin's step started by `when:` (a scheduled job's occurrence, services/jobs/step-jobs.ts): its step
  * now, false when it may not run, null when the run is not one.
  */
-export type OccurrenceStepOf = (companyId: string, runId: string) => Promise<PluginStep | false | null>
+export type OccurrenceStepOf = (companyId: string, runId: string) => Promise<PluginStepOf | false | null>
 
-export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData'> & { shelf: Pick<PluginShelf, 'find' | 'isStopped'>; runStepOf?: RunStepOf; occurrenceStepOf: OccurrenceStepOf; clock: Clock }) {
+export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData' | 'usesPlugin'> & { shelf: Pick<PluginShelf, 'find' | 'isStopped'>; runStepOf?: RunStepOf; occurrenceStepOf: OccurrenceStepOf; clock: Clock }) {
   const { companyData, shelf, clock } = deps
 
   /** The step an AI's call is bound to, as it may run now: null = not a business plugin's step; false = it may not run (nothing passes). */
-  async function stepNow(member: Member, actor: { runId: string | null; conversationId: string | null }): Promise<PluginStep | null | false> {
+  async function stepNow(member: Member, actor: { runId: string | null; conversationId: string | null }): Promise<PluginStepOf | null | false> {
     const handle = companyData.forCompany(member.companyId)
     const run = boundStepOf(handle, member.userId, actor)
     if (run === null) return null
@@ -61,7 +62,8 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData'>
     const installed = stepOf(manifest, bound.step)
     if (!installed) return false
     // The work's pinned version narrows the step (C5); its stop refuses everything.
-    return deps.runStepOf ? (await deps.runStepOf(member.companyId, run)) || false : installed
+    const step = deps.runStepOf ? await deps.runStepOf(member.companyId, run) : installed
+    return step ? { pluginId: bound.pluginId, step } : false
   }
 
   /** The type a record the member reads is stored under (a record from a file need not be named by its type); null = not theirs to know. */
@@ -72,12 +74,42 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData'>
   }
 
   async function roleAllowed(member: Member, runId: string | null, role: string, conversationId: string | null = null): Promise<boolean> {
-    const step = await stepNow(member, { runId, conversationId })
-    return step === null || (step !== false && stepAllowsConnectorRole(step, role))
+    const at = await stepNow(member, { runId, conversationId })
+    return at === null || (at !== false && stepAllowsConnectorRole(at.step, role))
+  }
+
+  /** The run the call belongs to: the one its token is bound to, or the one claimed now in its conversation; null: a consultation. */
+  const runNow = (member: Member, actor: { runId: string | null; conversationId: string | null }): string | null =>
+    actor.runId ?? runClaimedIn(companyData.forCompany(member.companyId), member.userId, actor.conversationId, clock.nowMs())
+
+  /**
+   * Which of a plugin's 業務の関数 the member's AI may ask now, by name — asked by the door for each call, before it
+   * runs and again before its answer leaves, and by the tool list. In a run of a step, and in a consultation started
+   * from one, only what that plugin's step names (`stepMayCompute`); in a core step's run none; in an ordinary
+   * consultation, those of a plugin the member uses. A token without a run in a conversation whose run is claimed now is
+   * that run's.
+   */
+  async function mayCompute(member: Member, actor: { runId: string | null; conversationId: string | null }, pluginId: string): Promise<(name: string) => boolean> {
+    const runId = runNow(member, actor)
+    const at = await stepNow(member, { runId, conversationId: actor.conversationId })
+    if (at === false || (at === null && runId !== null) || (at !== null && at.pluginId !== pluginId)) return () => false
+    if (at !== null) return name => stepMayCompute(at.step, name)
+    const uses = deps.usesPlugin?.(member, pluginId) === true
+    return () => uses
   }
 
   return {
     allowsConnectorRole: roleAllowed,
+
+    mayCompute,
+
+    /** Nobody is there: the call belongs to a run. */
+    nobodyThere: (member: Member, actor: { runId: string | null; conversationId: string | null }): boolean => runNow(member, actor) !== null,
+
+    /** The door's question about one call: `mayCompute`, or the step gate's one refusal. */
+    async computeRefusal(member: Member, actor: { runId: string | null; conversationId: string | null }, pluginId: string, name: string): Promise<Refusal | null> {
+      return (await mayCompute(member, actor, pluginId))(name) ? null : notInStep()
+    },
 
     /** The same, as the gate's one answer (`NOT_IN_STEP`) or null: for a caller that hands the refusal on (the operations' door). */
     async connectorRoleRefusal(member: Member, runId: string | null, role: string, conversationId: string | null = null): Promise<Refusal | null> {
@@ -94,11 +126,11 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData'>
     async runWriteRefusal(member: Member, token: { runId: string | null; conversationId: string }, write: StepRunWrite): Promise<Refusal | null> {
       const runId = token.runId ?? runClaimedIn(companyData.forCompany(member.companyId), member.userId, token.conversationId, clock.nowMs())
       if (runId === null) return null
-      const step = await stepNow(member, { runId, conversationId: null })
-      if (step === null) return null
+      const at = await stepNow(member, { runId, conversationId: null })
+      if (at === null) return null
       // A route that answers for itself (a plugin's create, a Drive put) is never a timed step's: nobody is there to see it.
       if (write.kind === 'own-gate' && await deps.occurrenceStepOf(member.companyId, runId) !== null) return notInStep('write')
-      return step !== false && stepRunMayWrite(step, write.kind === 'action' ? { ...write, type: typeOf(member, write.recordId) ?? write.type } : write) ? null : notInStep('write')
+      return at !== false && stepRunMayWrite(at.step, write.kind === 'action' ? { ...write, type: typeOf(member, write.recordId) ?? write.type } : write) ? null : notInStep('write')
     },
   }
 }
@@ -129,15 +161,28 @@ function aiCallsOf(manifest: Pick<PluginManifest, 'calls'>, step: PluginStep | n
     .flatMap(([name, c]) => toolsOfCall(name, c))
 }
 
+/** The 業務の関数 this AI may ask, as its tools say them. */
+function aiComputesOf(manifest: Pick<PluginManifest, 'compute'>, may: (name: string) => boolean): PluginAiCompute[] {
+  return Object.entries(manifest.compute ?? {}).filter(([name]) => may(name)).map(([name, c]) => ({
+    name, label: c.label,
+    inputs: Object.entries(c.input).map(([n, i]) => ({ name: n, kind: i.kind, label: i.label })),
+    outputs: Object.entries(c.output).map(([n, o]) => ({ name: n, kind: o.kind, ...(o.kind === 'list' ? { of: o.of } : {}) })),
+    readsRecords: c.reads.length > 0,
+  }))
+}
+
 /** Whether this member's AI passes a call's `who`. Until bound, no call is listed. */
 export type AiCallAccess = (member: Member, pluginId: string, who: string[]) => boolean
 
-export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' | 'usesPlugin' | 'clock'> & { evaluation: Pick<PluginEvaluation, 'evaluate'> }) {
+export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' | 'usesPlugin' | 'clock'> & { evaluation: Pick<PluginEvaluation, 'evaluate' | 'packageProblem'> }) {
   const { companyData, evaluation } = deps
   let callAccess: AiCallAccess = () => false
+  let mayCompute: PluginRunGate['mayCompute'] = async () => () => false
 
   return {
     useCallAccess(f: AiCallAccess) { callAccess = f },
+    /** The gate's own answer for 業務の関数, so what is listed is what the door lets through. Until bound, none is listed. */
+    useComputeGate(f: PluginRunGate['mayCompute']) { mayCompute = f },
 
     /**
      * GET /api/records-ai/plugins (P7) — the operations of the running business
@@ -153,7 +198,7 @@ export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' 
      * sees only that plugin's operations its step allows (`stepAllowsOperation`,
      * the gate's own rule — the gate still decides each call); a run that
      * cannot be read sees none. A core step's run: reads only. An ordinary consultation: as before.
-     * A contract-3 call is listed only where a person is there: never for a run.
+     * A contract-3 call is listed only where a person is there: never for a run. A 業務の関数 by its own gate (`mayCompute`).
      */
     async aiTools(member: Member, scope: 'read' | 'act', runId: string | null = null, conversationId: string | null = null): Promise<Outcome<PluginAiTools>> {
       const out: PluginAiTools['plugins'] = []
@@ -167,8 +212,15 @@ export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' 
       const nobodyThere = !!runId || runClaimedIn(handle, member.userId, conversationId, deps.clock.nowMs()) !== null
       for (const install of handle.plugins.installs()) {
         if (bound && install.pluginId !== bound.pluginId) continue
+        // The 業務の関数 first: they need the plugin on, not a connector or its mapping (a plugin inside ACB has neither).
+        const { problem, found } = await evaluation.packageProblem(member.companyId, install, false)
+        const own = problem ? null : found.pkg.manifest
+        const computes = own?.role === 'business' && own.compute ? aiComputesOf(own, await mayCompute(member, { runId, conversationId }, install.pluginId)) : []
         const evaluated = await evaluation.evaluate(member.companyId, install)
-        if (!evaluated.active) continue
+        if (!evaluated.active) {
+          if (own && computes.length > 0) out.push({ id: install.pluginId, label: own.label, operations: [], computes })
+          continue
+        }
         const { manifest, mapping, types } = evaluated.active
         const step = bound ? stepOf(manifest, bound.step) : null
         if (bound && !step) continue
@@ -221,7 +273,9 @@ export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' 
         }
         // An execution run is automatic: no person is there, so no call is listed (the gate refuses them too).
         const calls = nobodyThere ? [] : aiCallsOf(manifest, step, who => callAccess(member, install.pluginId, who))
-        if (operations.length > 0 || calls.length > 0) out.push({ id: install.pluginId, label: manifest.label, operations, ...(calls.length > 0 ? { calls } : {}) })
+        if (operations.length + calls.length + computes.length > 0) {
+          out.push({ id: install.pluginId, label: manifest.label, operations, ...(calls.length > 0 ? { calls } : {}), ...(computes.length > 0 ? { computes } : {}) })
+        }
       }
       return ok({ plugins: out })
     },

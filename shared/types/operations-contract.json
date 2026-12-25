@@ -1514,7 +1514,8 @@
       "name": "compute.run",
       "kind": "compute",
       "surfaces": [
-        "bridge"
+        "bridge",
+        "ai"
       ],
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

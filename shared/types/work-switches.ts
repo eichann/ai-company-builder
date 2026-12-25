@@ -21,8 +21,8 @@ export interface MyWorkSwitches {
   }
   autoRun: WorkSwitchState
   /**
-   * 「AI に完了を頼めるようにする」 (owner decision 2026-11-26): the member's alone, always `allowed`, off
-   * until they turn it on (records.md "The AI at the member's request"). Absent from an older server:
+   * 「AI に完了を頼めるようにする」 (owner decision 2026-11-26): the member's alone, always `allowed`, on
+   * until they turn it off (owner decision 2026-12-25; an older server answers off) (records.md "The AI at the member's request"). Absent from an older server:
    * the app shows no such switch.
    */
   aiCompletes?: WorkSwitchState

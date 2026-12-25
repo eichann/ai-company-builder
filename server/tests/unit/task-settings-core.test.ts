@@ -41,6 +41,17 @@ describe('each member\'s own switches (work-switches.ts)', () => {
     // A stored document with anything but a boolean is "never chose".
     expect(parseWorkSwitchChoices({ readIncoming: 'on', autoRun: false, other: true })).toEqual({ autoRun: false })
   })
+
+  it('AI に完了を頼めるようにする starts on (owner decision 2026-12-25), 気づき off; a stored choice that cannot be read never turns it on', () => {
+    const policies = workSwitchPoliciesOf(defaultTaskSettings())
+    expect([workSwitchOn(policies.aiCompletes, undefined), workSwitchOn(policies.insights, undefined)]).toEqual([true, false])
+    expect(workSwitchOn(policies.aiCompletes, false)).toBe(false)
+    // A document from before the switch, or one that never named it: never chose.
+    expect(parseWorkSwitchChoices({ autoRun: true })).toEqual({ autoRun: true })
+    for (const unreadable of [null, 'x', [], { aiCompletes: 'off' }, { aiCompletes: null }]) {
+      expect(workSwitchOn(policies.aiCompletes, parseWorkSwitchChoices(unreadable).aiCompletes), JSON.stringify(unreadable)).toBe(false)
+    }
+  })
 })
 
 describe('Japanese public holidays (calculated, no network)', () => {

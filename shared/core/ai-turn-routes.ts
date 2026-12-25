@@ -26,6 +26,9 @@ export const AI_ROUTES = [
   'POST /decisions',
   'GET /minutes/:recordId/text', 'POST /minutes/:recordId/finish', 'POST /minutes/:recordId/bundle',
   'GET /plugins', 'POST /plugins/:pluginId/records/:recordId/operations/:operation', 'POST /plugins/:pluginId/calls/:call',
+  // An operation of the server's one door on a plugin (today its 業務の関数, `compute.run`: it writes nothing). No built-in
+  // step grants it; what a plugin's step may ask is decided at the door, by the step's own words.
+  'POST /plugins/:pluginId/ops/:op',
   'POST /plugins/:pluginId/create/:operation', 'GET /plugins/:pluginId/operations/:operationId',
   'GET /approvals', 'GET /approvals/:approvalId',
   'POST /outbound-recipients', 'POST /outbound', 'GET /outbound/:messageId', 'PUT /outbound/:messageId',

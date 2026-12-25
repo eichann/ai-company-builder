@@ -443,7 +443,7 @@ describe("a move to a closing stage in a step's run is only an approval request,
       // The run's tool list says so: the field is asked for in a run, automatic in a consultation.
       // (The list's own evaluation does not go through `active`, so it is handed the forged company here.)
       const { createPluginAiTools } = await import('../../src/services/plugins/plugin-ai-tools')
-      const listing = createPluginAiTools({ companyData, clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, evaluation: { evaluate: async (c: string, install: Json) => {
+      const listing = createPluginAiTools({ companyData, clock: { now: () => new Date().toISOString(), nowMs: () => Date.now() }, evaluation: { packageProblem: async () => ({ problem: 'off', found: null }), evaluate: async (c: string, install: Json) => {
         const r = await services.plugins.active(c, install.pluginId) as Json
         return r.ok ? { active: r.plugin } : { active: null }
       } } } as Json)
@@ -550,7 +550,7 @@ describe("a move to a closing stage in a step's run is only an approval request,
       expect(patchCount()).toBe(before + 2)
       // The AI is told so before it asks: in a consultation the field is listed as one that needs the person.
       const { createPluginAiTools } = await import('../../src/services/plugins/plugin-ai-tools')
-      const listing = createPluginAiTools({ companyData, clock: { now: ts, nowMs: () => Date.now() }, evaluation: { evaluate: async (c: string, install: Json) => {
+      const listing = createPluginAiTools({ companyData, clock: { now: ts, nowMs: () => Date.now() }, evaluation: { packageProblem: async () => ({ problem: 'off', found: null }), evaluate: async (c: string, install: Json) => {
         const r = await services.plugins.active(c, install.pluginId) as Json
         return r.ok ? { active: r.plugin } : { active: null }
       } } } as Json)

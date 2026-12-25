@@ -92,7 +92,7 @@ export function MySwitchesSection({ companyId, onOpenGoogle }: { companyId: stri
             })}
           </Card>
           {error && <Callout tone={companyOff ? STOP_LOOK.needsAction.variant : 'danger'} role="alert">{error}</Callout>}
-          <p className="text-small text-zinc-500 dark:text-zinc-400">会社が使ってよいか・初めの値は、管理者が管理画面の「詳しい設定」で決めています。</p>
+          <p className="text-small text-zinc-500 dark:text-zinc-400">「{WORK_SWITCH_NAMES.readIncoming}」と「{WORK_SWITCH_NAMES.autoRun}」を会社で使ってよいか・初めの値は、管理者が管理画面の「詳しい設定」で決めています。</p>
         </>
       )}
       <MeetingAutoReadSetting companyId={companyId} />
