@@ -143,18 +143,19 @@ async function uncut(i: number) {
   })
   await win.browse.enter(() => false, { holdWrite: held => writer.hold(held), neverRead: () => false, detached: () => writer.abandon('detached') })
   const answer = await page.executeJavaScript(`save('w${i}')`, true)
-  // A form's navigation: the page lands on the address it posted to with the site's answer (the parked address never shows).
-  const landed = new Promise<void>(resolve => page.once('did-stop-loading', () => resolve()))
-  await page.executeJavaScript(`form('f${i}')`, true)
-  await Promise.race([landed, wait(5000)])
-  const formLanded = { url: page.getURL(), text: await page.executeJavaScript('document.body.innerText', true).catch(() => null) }
+  // A form's navigation, read once the window has moved to a page: the page asked for before may still be telling the end
+  // of its load, and an address read then is that page's (2026-12-25, on a slow Mac).
+  const landing = async (go: string) => {
+    const moved = new Promise<void>(resolve => page.once('did-navigate', () => resolve()))
+    await page.executeJavaScript(go, true)
+    await Promise.race([moved, wait(20_000)])
+    return { url: page.getURL(), text: await page.executeJavaScript('document.body.innerText', true).catch(() => null) as string | null }
+  }
+  // The page lands on the address it posted to with the site's answer (the parked address never shows).
+  const formLanded = await landing(`form('f${i}')`)
   // A form whose save answers 303 to a relative address: followed from the address the page posted to.
   await page.loadURL('https://op.test/w')
-  const redirected = new Promise<void>(resolve => page.once('did-stop-loading', () => resolve()))
-  await page.executeJavaScript(`form('r${i}', '/w/redirect')`, true)
-  await Promise.race([redirected, wait(5000)])
-  await wait(300)
-  const redirectLanded = { url: page.getURL(), text: await page.executeJavaScript('document.body.innerText', true).catch(() => null) }
+  const redirectLanded = await landing(`form('r${i}', '/w/redirect')`)
   // A fetch whose save answers the same: it follows to the same page.
   await page.loadURL('https://op.test/w')
   const fetchRedirect = await page.executeJavaScript(`fetch('/w/redirect', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'name=x${i}' }).then(async r => ({ url: r.url, status: r.status, text: await r.text() }), () => 'failed')`, true)
