@@ -130,8 +130,10 @@ export function reminderContentProblem(c: ReminderContent, nowMs: number, holida
 /** Why the member's request was not done. */
 export const REMINDER_REFUSALS = {
   not_found: '任せた催促が見つかりません。',
+  no_record: 'もとにする記録が見つからないか、今は見られません。',
   no_such_field: '文のもとにした欄が、この記録に見つかりません。文を作り直してから任せてください。',
   cannot_hear: '相手の返事を ACB が受け取れないため、催促は任せられません。催促は、ご自分で送ってください。',
+  not_allowed: 'あなたの名前で送る許可が、まだありません。許可してから、もう一度任せてください。',
   not_colleague: '催促できるのは、会社のほかのメンバーだけです。',
   cannot_check: 'いまは確かめられません。少し待ってから、もう一度押してください。',
   unreachable: '相手に送る先が見つからないため、催促は任せられません。',

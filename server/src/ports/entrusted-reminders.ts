@@ -53,6 +53,8 @@ export interface EntrustedReminderRepository {
   byPress(userId: string, pressId: string): EntrustedReminderRow | null
   /** In force, by id after `after` (paging). */
   live(after: string, limit: number): EntrustedReminderRow[]
+  /** A member's own, newest first: every one in force, and those ended at or after `endedSince`. */
+  recentOf(userId: string, endedSince: string): EntrustedReminderRow[]
   /** A member's own in force. */
   liveOf(userId: string): EntrustedReminderRow[]
   rounds(id: string): ReminderRoundRow[]

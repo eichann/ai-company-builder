@@ -17,7 +17,7 @@
  * How a message travels is `ReminderSender`'s. Never logged: texts, names, what was seen.
  */
 import {
-  judgeReminder, ownerStop, reminderCanonical, reminderContentOf, reminderContentProblem, isReminderSubject, reminderBasis, reminderSaid, reminderTimeMs, REMINDER_LIMITS, REMINDER_REFUSALS,
+  judgeReminder, ownerStop, reminderCanonical, reminderContentOf, reminderContentProblem, isReminderSubject, reminderBasis, reminderNoticeText, reminderSaid, reminderTimeMs, REMINDER_LIMITS, REMINDER_REFUSALS,
   type ReminderContent, type ReminderEndReason, type ReminderHold, type ReminderNotice, type ReminderOwnerNow, type ReminderVerdict, type Standing,
 } from '../../../shared/core/entrusted-reminders'
 import { provenNotSent, sendOutcomeOf, type SendFailureKind } from '../../../shared/core/send-outcome'
@@ -33,6 +33,9 @@ export const REMINDER_INTERRUPTED_MS = 15 * 60_000
 /** Its texts are cleared this long after its end; the times, the people's ids and the results stay. */
 export const REMINDER_TEXT_DAYS = 30
 const PAGE = 200
+const NOTICE_KEY = /^entrusted_reminder:([^:]{1,100}):(?:end:([a-z_]{1,40})|round:(\d{1,2}))$/
+/** One notice per end and per round: its words are built when read (`noticeText`). */
+const noticeKey = (reminderId: string, n: ReminderNotice) => `entrusted_reminder:${reminderId}:${n.of === 'end' ? `end:${n.why}` : `round:${n.round}`}`
 
 export interface EntrustedReminderDeps {
   companyData: CompanyDataSource
@@ -49,7 +52,7 @@ export interface EntrustedReminderDeps {
   holidaysOf: (companyId: string) => string[]
   sender: ReminderSender
   /** Keeps a notice for the member. Called inside the transaction of what it tells: it writes a row, and pushes nothing itself (an async one does not compile). */
-  tell: (companyId: string, userId: string, notice: { reminderId: string; notice: ReminderNotice }) => undefined
+  tell: (companyId: string, userId: string, notice: { reminderId: string; key: string; notice: ReminderNotice }) => undefined
 }
 
 /** The member, from their own session. */
@@ -99,6 +102,9 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     basis: reminderContentOf(r.content)?.basis ?? {},
   })
   const shownOf = (c: ReminderContent): ReminderShown => ({ ...c, recipients: c.recipients.map(p => ({ member: p.member, name: p.name })), watchesSource: Object.keys(c.basis).length > 0 })
+  const tell = (companyId: string, userId: string, reminderId: string, notice: ReminderNotice): void => {
+    deps.tell(companyId, userId, { reminderId, key: noticeKey(reminderId, notice), notice })
+  }
   const own = (who: ReminderOwner, id: string) => {
     const r = repo(who.companyId).byId(id)
     return r && r.userId === who.userId ? r : null
@@ -117,7 +123,7 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
   /** Ends it once and, unless they did it or are gone, tells them. In the caller's transaction. */
   function end(companyId: string, r: EntrustedReminderRow, why: ReminderEndReason, silent = false, said: string | null = null): void {
     if (repo(companyId).end(r.id, why, said, deps.clock.now()) && why !== 'person' && why !== 'owner_gone' && !silent) {
-      deps.tell(companyId, r.userId, { reminderId: r.id, notice: { of: 'end', why, ...(said === null ? {} : { said }) } })
+      tell(companyId, r.userId, r.id, { of: 'end', why, ...(said === null ? {} : { said }) })
     }
   }
   /** No round left to come: it is over. True when it is. */
@@ -127,7 +133,7 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
   function tellMissed(companyId: string, r: EntrustedReminderRow, round: number, what: 'skipped' | 'not_sent', why: string): void {
     const last = lastDone(companyId, r.id)
     // Ended meanwhile: what ended it was told already.
-    if (r.endedAt === null) deps.tell(companyId, r.userId, { reminderId: r.id, notice: { of: 'round', round, what, why, last } })
+    if (r.endedAt === null) tell(companyId, r.userId, r.id, { of: 'round', round, what, why, last })
     if (last) end(companyId, r, 'rounds_over', true)
   }
 
@@ -143,11 +149,13 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
   async function contentOf(who: ReminderOwner, plan: ReminderPlan): Promise<ReminderAnswer<{ canonical: string; hash: string; content: ReminderContent }>> {
     const members = new Map(deps.members(who.companyId).map(m => [m.userId, m]))
     const record = deps.readRecord(who.companyId, who.userId, plan.recordId)
-    if (!members.has(who.userId) || record.is === 'gone') return no('not_found')
+    if (!members.has(who.userId) || record.is === 'gone') return no('no_record')
     const hears = deps.hears(who.companyId, who.userId)
     if (hears === 'no') return no('cannot_hear')
     if (record.is !== 'read' || hears !== 'yes') return no('cannot_check')
     if (plan.recipients.some(id => id === who.userId || !members.has(id))) return no('not_colleague')
+    const ready = await deps.sender.ready(who.companyId, who.userId).catch(() => 'unavailable' as const)
+    if (ready !== 'ready') return no(ready === 'not-allowed' ? 'not_allowed' : 'cannot_check')
     const basis = reminderBasis(plan.basis, record.fields)
     if (!basis) return no('no_such_field')
     const given: ReminderContent = {
@@ -216,7 +224,7 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
       if (state === 'unknown') {
         // Also when it was stopped meanwhile: something may have reached them.
         if (r.endedAt === null) end(companyId, r, 'unsure_sent')
-        else deps.tell(companyId, r.userId, { reminderId: id, notice: { of: 'end', why: 'unsure_sent' } })
+        else tell(companyId, r.userId, id, { of: 'end', why: 'unsure_sent' })
       } else if (state === 'not_sent') {
         const gone = ownerStop(ownerNow(companyId, r))
         if (gone) end(companyId, r, gone)
@@ -262,9 +270,26 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
       })
     },
 
-    /** The member's own, in force. */
+    /** The member's own, newest first: in force, and ended while their texts are kept. */
     listOwn(who: ReminderOwner): ReminderView[] {
-      return repo(who.companyId).liveOf(who.userId).map(r => viewOf(who.companyId, r))
+      return repo(who.companyId).recentOf(who.userId, new Date(deps.clock.nowMs() - REMINDER_TEXT_DAYS * 86_400_000).toISOString()).map(r => viewOf(who.companyId, r))
+    },
+
+    /** A notice's words for `member` now, or null: not theirs, or not what became of it. Its title only while its record is theirs to read. */
+    noticeText(who: ReminderOwner, key: string | null): string | null {
+      const [, id = '', why, round] = NOTICE_KEY.exec(key ?? '') ?? []
+      const r = own(who, id)
+      if (!r) return null
+      const seen = viewOf(who.companyId, r)
+      const title = seen.content?.title ?? null
+      if (why !== undefined) {
+        // One that may have arrived is told also when they had stopped it themselves meanwhile.
+        if (r.endReason !== why && !(why === 'unsure_sent' && seen.rounds.some(t => t.state === 'unknown'))) return null
+        return reminderNoticeText({ of: 'end', why: why as ReminderEndReason, ...(r.endReason === why && seen.endSaid !== null ? { said: seen.endSaid } : {}) }, title)
+      }
+      const t = seen.rounds.find(x => x.round === Number(round))
+      if (t?.state !== 'skipped' && t?.state !== 'not_sent') return null
+      return reminderNoticeText({ of: 'round', round: t.round, what: t.state, why: t.reason ?? '', last: r.endedAt !== null || lastDone(who.companyId, id) }, title)
     },
 
     /** What is looked at outside, when it was not known at the press (its number came afterwards). Once: it never moves to another thing.

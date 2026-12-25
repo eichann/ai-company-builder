@@ -58,6 +58,7 @@ import { statfsDiskSpace } from './adapters/disk-space'
 import { createPushLimits } from './services/push-limits'
 import type { BrokerCipherState } from './ports/key-broker'
 import type { UpstreamClient } from './ports/upstream'
+import type { NotificationRow } from './ports/notifications'
 import { createAccessPolicy, type Member } from './services/access'
 import { createCompanyService } from './services/companies'
 import { parseCompanyCreationPolicy, type CompanyCreationPolicy } from './services/company-creation-policy'
@@ -92,7 +93,7 @@ import type { BrowserOpenedListSource } from './ports/browser-lines'
 import { createTaskSettingsService } from './services/task-settings'
 import { createFeatureService } from './services/features'
 import { noticeTurnedOff } from '../shared/core/features'
-import { replyTarget } from '../shared/core/task-settings'
+import { replyTarget, workSwitchPoliciesOf } from '../shared/core/task-settings'
 import { FULL_ACCESS_ROLES, resolveAccess } from '../shared/core/permissions'
 import { createWorkSwitches } from './services/work-switches'
 import { createRecordSwitches } from './services/record-switches'
@@ -190,6 +191,7 @@ import { replyAsIncoming, wireConnectorsLane, wireCoreConnectors } from './compo
 import { wireInboxLane } from './composition/inbox'
 import { wirePluginsLane } from './composition/plugins'
 import { wireGoogle } from './composition/google'
+import { wireEntrustedReminders } from './composition/entrusted-reminders'
 import { wireMeetings } from './composition/meetings'
 import { wireOutboundMail } from './composition/outbound-mail'
 import { parsePluginRunStep } from './services/plugins'
@@ -683,6 +685,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // 「OK を省く」's digest and stop (services/ok-waivers.ts); bound late: built below.
     okWaiverNoticeOf: (member, dedupeKey) => okWaivers.noticeText(member, dedupeKey),
     browserPcReadyNoticeOf: (member, dedupeKey) => browserDevices.readyNoticeText(member, dedupeKey),
+    reminderNoticeOf: (member, dedupeKey) => entrustedReminders.noticeText(member, dedupeKey),
     browserLoginWaitNoticeOf: (member, dedupeKey) => browserRuns.loginWaits.noticeText(member, dedupeKey),
     // The admin-only browser notices: a Skill's approval (`browser_skill:`), else a refused 「外部の読み込み先」, a PC or a
     // site's shape.
@@ -1157,8 +1160,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // under composition/ (.claude/rules/server.md "Lane markers"); each lane edits
   // only its own call, and the marker lines keep the three calls apart for git.
   // lane A ▼
+  // 任せた催促's notice outside ACB: the same words, after ACB's name.
+  const reminderOutsideText = (companyId: string, row: NotificationRow) => {
+    const text = row.kind === 'entrusted_reminder' ? entrustedReminders.noticeText({ companyId, userId: row.userId }, row.dedupeKey) : null
+    return text === null ? null : `ACB：${text}`
+  }
   const connectorsLane = wireConnectorsLane({
-    concerned, recordlessNoticeText: (companyId, row) => browserRuns.loginWaits.outsideText(companyId, row),
+    concerned, recordlessNoticeText: (companyId, row) => browserRuns.loginWaits.outsideText(companyId, row) ?? reminderOutsideText(companyId, row),
     conn, core: coreConnectors, ...shared, brokerVault, upstream, practiceList, memberOAuth,
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     operatorStopped: connectorId => pluginShelf.isStopped(connectorId, ''),
@@ -1406,11 +1414,27 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     log: safeLog,
   })
 
+  // 任せた催促: a member's reminders to colleagues, sent by itself while an outside matter waits (services/mail/entrusted-reminders.ts).
+  const entrustedReminders = wireEntrustedReminders({
+    shared, memberships: repos.memberships,
+    roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
+    readsRecord: (member, recordId) => records.detailNow(member, recordId).ok,
+    chat: connectorsLane.chatSender,
+    chatHeard: connectorsLane.chatHeard,
+    receivingAllowed: companyId => workSwitchPoliciesOf(settingsWithFeatures(companyId)).readIncoming.allowed,
+    holidaysOf: companyId => taskSettings.settingsOf(companyId).companyHolidays.map(h => h.date),
+    noticesWritten: (companyId, rows) => {
+      push.notify(companyId, rows.map(r => r.userId), { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) })
+      connectorsLane.noticesOutside(companyId, rows)
+    },
+  })
+
   // After a restore (deployment.md "After a restore"): jobs and the AI stopped, owners / admins told. The operator's
   // CLI only (cli/company-archive.ts); no route calls it.
   const restorePause = createRestorePause({
     ...repos, ...shared,
     holdDue: companyId => jobOccurrences.holdDue(companyId, null, 'COMPANY_STOPPED'),
+    stopReminders: companyId => entrustedReminders.stopAfterRestore(companyId),
     stopsChanged: companyId => agentPolicy.announce(companyId),
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
     connectorNamesOf: companyId => plugins.connectorNames(companyId),
@@ -1447,6 +1471,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     access,
     outboundMail,
     restorePause,
+    entrustedReminders,
     pushLimits: pushLimitsService,
     googleClient,
     googleConnector,
@@ -1493,6 +1518,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
         browserFrames.memberLeft(companyId, userId)
         // …and every PC registration of theirs is stopped; invited back, nothing returns.
         browserDevices.memberLeft(companyId, userId, actorId)
+        // …and nothing they entrusted to be sent in their name goes on.
+        entrustedReminders.ownerLeft(companyId, userId)
       },
       onRoleChanged: (companyId, userId, actorId) => jobs.roleChanged(companyId, userId, actorId),
     }),
@@ -1529,6 +1556,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
         if (told.length > 0) push.notify(companyId, told, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) })
         return told.length
       },
+      reminderSweep: companyId => entrustedReminders.sweep(companyId),
       ...shared,
       companyIds: () => repos.companies.allIds(),
       writer: serviceRecords,

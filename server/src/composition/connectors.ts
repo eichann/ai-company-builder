@@ -261,7 +261,18 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
     signer: nodeWebhookSigner, vault: brokerVault, shelf: deps.shelf, publicUrl: deps.publicUrl,
   })
 
+  /**
+   * Whether ACB would be told that someone wrote to this member in the chat: the company's app on, their own permission to
+   * read it granted and on. Their 受信を読む is another matter (it makes 来た連絡 of it).
+   */
+  const chatHeard = (companyId: string, userId: string): 'yes' | 'no' | 'unsure' => {
+    const grant = companyData.forCompany(companyId).connectors.grant('slack', userId)
+    if (!slackData.forCompany(companyId).app()?.enabled || grant?.status !== 'active' || !slackFeaturesOf(grant.scopes).includes('read') || grant.featuresOff.includes('read')) return 'no'
+    return brokerVault.status().enabled ? 'yes' : 'unsure'
+  }
+
   return {
+    chatHeard,
     connectorRoles: deps.core.connectorRoles,
     webhooks,
     coreConnectors,

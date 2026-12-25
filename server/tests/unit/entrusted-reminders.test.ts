@@ -173,7 +173,7 @@ describe('任せる', () => {
 
   it('読めない記録についてと、返事を受け取れない人からは任されない', async () => {
     reads = 'gone'
-    expect(code(await svc.show(sakura, PLAN))).toBe('not_found')
+    expect(code(await svc.show(sakura, PLAN))).toBe('no_record')
     reads = 'read'
     hears = 'no'
     expect(code(await svc.show(sakura, PLAN))).toBe('cannot_hear')

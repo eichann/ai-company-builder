@@ -90,6 +90,7 @@ import { browserPlansRoute, browserReportRoute } from './routes/browser-plans'
 import { browserLineReportRoute, browserLinesRoute } from './routes/browser-lines'
 import { browserRunsRoute } from './routes/browser-runs'
 import { browserDevicesRoute } from './routes/browser-devices'
+import { entrustedRemindersRoute } from './routes/entrusted-reminders'
 import { browserRecordingsRoute } from './routes/browser-recordings'
 import { browserSkillDraftsRoute } from './routes/browser-skill-drafts'
 import { browserSkillRequestsRoute } from './routes/browser-skill-requests'
@@ -359,6 +360,8 @@ app.route('/api', browserLineReportRoute)
 app.route('/api/companies/:companyId', browserRunsRoute)
 app.route('/api/companies/:companyId', browserFramesRoute)
 app.route('/api/companies/:companyId', browserReadinessRoute)
+// 任せた催促: a member entrusts, sees and stops their own.
+app.route('/api/companies/:companyId', entrustedRemindersRoute)
 // Outside works (outside-works.md): a read and one draft pinned to one outside subject.
 app.route('/api/companies/:companyId', outsideWorksRoute)
 app.route('/api/records-ai/outside-works', recordsAiOutsideWorksRoute)

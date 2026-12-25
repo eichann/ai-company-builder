@@ -50,6 +50,10 @@ export function sqliteEntrustedReminderRepository(conn: Database.Database, compa
       return (conn.prepare(`SELECT ${COLUMNS} FROM entrusted_reminders WHERE company_id = ? AND ended_at IS NULL AND id > ? ORDER BY id LIMIT ?`)
         .all(companyId, after, limit) as RRow[]).map(toReminder)
     },
+    recentOf(userId, endedSince) {
+      return (conn.prepare(`SELECT ${COLUMNS} FROM entrusted_reminders WHERE company_id = ? AND user_id = ? AND (ended_at IS NULL OR ended_at >= ?) ORDER BY entrusted_at DESC, id`)
+        .all(companyId, userId, endedSince) as RRow[]).map(toReminder)
+    },
     liveOf(userId) {
       return (conn.prepare(`SELECT ${COLUMNS} FROM entrusted_reminders WHERE company_id = ? AND user_id = ? AND ended_at IS NULL ORDER BY entrusted_at, id`)
         .all(companyId, userId) as RRow[]).map(toReminder)
