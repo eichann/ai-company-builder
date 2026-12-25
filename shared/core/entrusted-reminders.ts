@@ -88,11 +88,14 @@ const line = (s: unknown, max: number): s is string => typeof s === 'string' && 
 /** Whether this can be the name of what is looked at outside: one rule, at the press and when it is known only later. */
 export const isReminderSubject = (s: unknown): s is string => line(s, REMINDER_LIMITS.subject)
 
-/** The record's fields of these names, as a content keeps them (null: empty or not there). */
-export const reminderBasis = (names: readonly string[], fields: Readonly<Record<string, LedgerValue>>): Record<string, LedgerValue> =>
-  Object.fromEntries(names.map(n => [n, own(fields, n) ? fields[n] ?? null : null]))
+/** The record's fields of these names, as a content keeps them (null: empty). Null when one is no field of it: a wrong name would watch nothing. */
+export const reminderBasis = (names: readonly string[], fields: Readonly<Record<string, LedgerValue>>): Record<string, LedgerValue> | null =>
+  names.every(n => own(fields, n)) ? Object.fromEntries(names.map(n => [n, fields[n]])) : null
 const sameBasis = (basis: Record<string, LedgerValue>, fields: Readonly<Record<string, LedgerValue>>): boolean =>
-  canonicalJson(basis) === canonicalJson(reminderBasis(Object.keys(basis), fields))
+{
+  const now = reminderBasis(Object.keys(basis), fields)
+  return now !== null && canonicalJson(basis) === canonicalJson(now)
+}
 
 /** Why a plan cannot be entrusted (for the member), or null. Whether its people are members is the server's to ask. */
 export function reminderContentProblem(c: ReminderContent, nowMs: number, holidays: Iterable<string> = []): string | null {
@@ -127,7 +130,7 @@ export function reminderContentProblem(c: ReminderContent, nowMs: number, holida
 /** Why the member's request was not done. */
 export const REMINDER_REFUSALS = {
   not_found: '任せた催促が見つかりません。',
-  basis_changed: '文のもとにした内容（期限など）が変わったので、催促を止めました。続けるときは、新しい文で任せてください。',
+  no_such_field: '文のもとにした欄が、この記録に見つかりません。文を作り直してから任せてください。',
   cannot_hear: '相手の返事を ACB が受け取れないため、催促は任せられません。催促は、ご自分で送ってください。',
   not_colleague: '催促できるのは、会社のほかのメンバーだけです。',
   cannot_check: 'いまは確かめられません。少し待ってから、もう一度押してください。',
@@ -155,8 +158,9 @@ export type ReminderHold =
 
 /**
  * The member who entrusted it, now: still a member; the record as they read it (`gone`: not theirs to read any more);
- * whether ACB would hear an answer to them. `unsure`: it cannot be told now, which ends nothing and sends nothing; it lasts
- * until the round's own end at the most.
+ * whether ACB would hear an answer to them. `fields`: every field the record's type declares, null when empty. `unsure`: it
+ * cannot be told now, which ends nothing and sends nothing. The round may still go on a later look within its time; only when
+ * this comes up right before it leaves, its one right is used already, and it is over unsent.
  */
 export interface ReminderOwnerNow {
   member: boolean

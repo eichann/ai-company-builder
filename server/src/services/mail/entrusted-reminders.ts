@@ -11,7 +11,8 @@
  * - **Nothing goes quiet.** A round that did not go out and every end but the member's own `stop` are told in the same
  *   transaction (`tell`).
  *
- * - **What cannot be told now** (`unsure`) ends nothing and sends nothing; a round waits for it until its own end.
+ * - **What cannot be told now** (`unsure`) ends nothing and sends nothing: a round waits for it until its own end. Only right
+ *   before it leaves, its one right taken, that round is over unsent (`not_sent`) and told; the next ones stay.
  *
  * How a message travels is `ReminderSender`'s. Never logged: texts, names, what was seen.
  */
@@ -39,7 +40,7 @@ export interface EntrustedReminderDeps {
   clock: Clock
   ids: IdGenerator
   members: (companyId: string) => Array<{ userId: string; name: string | null }>
-  /** The record as this member reads it now. `gone`: known not to be theirs to read; `unsure`: it cannot be told now. */
+  /** The record as this member reads it now, with every field its type declares. `gone`: known not to be theirs to read; `unsure`: it cannot be told now. */
   readRecord: (companyId: string, userId: string, recordId: string) => ReminderOwnerNow['record']
   /** ACB would hear of an answer to this member (`heard`): without it a reminder could go to someone who answered. */
   hears: (companyId: string, userId: string) => ReminderOwnerNow['hears']
@@ -64,8 +65,9 @@ export interface ReminderPlan {
   rounds: ReminderContent['rounds']
 }
 
-/** What a screen needs of the content: not where the sender reaches them. */
-export type ReminderShown = Omit<ReminderContent, 'recipients'> & { recipients: Array<{ member: string; name: string | null }> }
+/** What a screen needs of the content: not where the sender reaches them. `watchesSource` false: the plan named no field, so a change of what the texts were
+ * written from is not noticed, and the screen says so. */
+export type ReminderShown = Omit<ReminderContent, 'recipients'> & { recipients: Array<{ member: string; name: string | null }>; watchesSource: boolean }
 export type ReminderRoundView = Pick<ReminderRoundRow, 'round' | 'from' | 'until' | 'state' | 'reason' | 'to' | 'settledAt'>
 
 export interface ReminderView {
@@ -96,7 +98,7 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     member: isMember(companyId, r.userId), record: deps.readRecord(companyId, r.userId, r.recordId), hears: deps.hears(companyId, r.userId),
     basis: reminderContentOf(r.content)?.basis ?? {},
   })
-  const shownOf = (c: ReminderContent): ReminderShown => ({ ...c, recipients: c.recipients.map(p => ({ member: p.member, name: p.name })) })
+  const shownOf = (c: ReminderContent): ReminderShown => ({ ...c, recipients: c.recipients.map(p => ({ member: p.member, name: p.name })), watchesSource: Object.keys(c.basis).length > 0 })
   const own = (who: ReminderOwner, id: string) => {
     const r = repo(who.companyId).byId(id)
     return r && r.userId === who.userId ? r : null
@@ -146,9 +148,11 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     if (hears === 'no') return no('cannot_hear')
     if (record.is !== 'read' || hears !== 'yes') return no('cannot_check')
     if (plan.recipients.some(id => id === who.userId || !members.has(id))) return no('not_colleague')
+    const basis = reminderBasis(plan.basis, record.fields)
+    if (!basis) return no('no_such_field')
     const given: ReminderContent = {
       title: plan.title, recordId: plan.recordId, subject: plan.subject, rounds: plan.rounds, timeZone: deps.timeZoneOf(who.companyId),
-      recipients: plan.recipients.map(id => ({ member: id, name: members.get(id)!.name, destination: '' })), basis: reminderBasis(plan.basis, record.fields),
+      recipients: plan.recipients.map(id => ({ member: id, name: members.get(id)!.name, destination: '' })), basis,
     }
     const problem = reminderContentProblem(given, deps.clock.nowMs(), deps.holidaysOf(who.companyId))
     if (problem) return { ok: false, refused: 'bad_plan', say: problem }
@@ -185,7 +189,7 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
     const v = judge(companyId, r, look, round)
     if (v.is === 'stop') {
       const { standing } = look
-      end(companyId, r, v.why, false, standing.is === 'done' || standing.is === 'cannot_go_on' ? reminderSaid(standing.said) : null)
+      end(companyId, r, v.why, false, (standing.is === 'done' || standing.is === 'cannot_go_on') && v.why === standing.is ? reminderSaid(standing.said) : null)
       return { result: { is: 'ended', why: v.why } }
     }
     if (v.is === 'hold' || !round) {

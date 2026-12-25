@@ -82,7 +82,7 @@ beforeEach(() => {
   members = ['u-sakura', 'u-hayashi', 'u-kashiwagi', 'u-morishita']
   reads = 'read'
   hears = 'yes'
-  fields = { due: '2026-11-27', back_by: '2026-11-27' }
+  fields = { due: '2026-11-27', back_by: '2026-11-27', place: null }
   holidays = ['2026-12-01']
   reach = {}
   duringReach = () => {}
@@ -217,7 +217,6 @@ describe('任せる', () => {
     ['空の文', { rounds: [{ ...one, body: ' ' }] }],
     ['埋めていない所が残る文', { rounds: [{ ...one, body: '（要確認：日にち）までにお願いします。' }] }],
     ['相手がいない', { recipients: [] }],
-    ['文のもとの欄が多すぎる', { basis: Array.from({ length: 11 }, (_, i) => `f${i}`) }],
   ])('任せられない：%s', async (_, change) => {
     expect(code(await svc.show(sakura, { ...PLAN, ...change }))).toBe('bad_plan')
   })
@@ -525,6 +524,44 @@ describe('任せた時と変わったら', () => {
     fields = { due: '2026-11-27' }
     duringReach = () => { fields = { due: '2026-12-04' } }
     expect(code(await svc.entrust(sakura, PLAN, press))).toBe('changed')
+  })
+
+  it('宣言に無い欄を文のもとにした計画は、押す前に断る。空の欄はよい', async () => {
+    expect(code(await svc.show(sakura, { ...PLAN, basis: ['due_date'] }))).toBe('no_such_field')
+    const id = await made({ ...PLAN, basis: ['place'] })
+    svc.sweep(CO)
+    expect(row(id).endedAt).toBeNull()
+    fields = { due: '2026-11-27' }
+    svc.sweep(CO)
+    expect(row(id).endReason).toBe('basis_changed')
+  })
+
+  it('文のもとにできる欄は10個まで', async () => {
+    const names = Array.from({ length: 11 }, (_, i) => `f${i}`)
+    fields = Object.fromEntries(names.map(n => [n, null]))
+    expect(code(await svc.show(sakura, { ...PLAN, basis: names }))).toBe('bad_plan')
+    expect(code(await svc.show(sakura, { ...PLAN, basis: names.slice(1) }))).toBe('ok')
+  })
+
+  it('文のもとの欄を挙げない計画は、変わりを見ていないと答える', async () => {
+    expect(value(await svc.show(sakura, { ...PLAN, basis: [] })).content.watchesSource).toBe(false)
+    expect(value(await entrust()).content?.watchesSource).toBe(true)
+  })
+
+  it('別の理由で止まった時は、見た物の呼び名を残さない', async () => {
+    const id = await made()
+    now = at1
+    hears = 'no'
+    expect(await look(id, { is: 'done', said: '承認済み' })).toEqual({ is: 'ended', why: 'cannot_hear' })
+    expect([row(id).endSaid, told]).toEqual([null, [{ of: 'end', why: 'cannot_hear' }]])
+  })
+
+  it('送る直前にだけ確かめられなくなったら、その回は送らずに終わり、次の回は残る', async () => {
+    const id = await made()
+    now = at1
+    onTheWay = () => { reads = 'unsure' }
+    expect(await go(id)).toEqual({ is: 'not_sent', round: 1 })
+    expect([posted, states(id), row(id).endedAt]).toEqual([[], ['not_sent', 'waiting'], null])
   })
 
   it('任せたあとに会社の休みになった日には送らない', async () => {
