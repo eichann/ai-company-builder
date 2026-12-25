@@ -83,6 +83,7 @@ const SECONDS = {
   'tests/browser-fresh-page-electron.test.ts': 300,
   'tests/browser-window-electron.test.ts': 200,
   'tests/browser-second-window-electron.test.ts': 160,
+  'tests/browser-list-electron.test.ts': 150,
   'tests/frame-leak-electron.test.ts': 130,
   'tests/doc-frame-electron.test.ts': 115,
   'tests/doc-player-electron.test.ts': 100,
