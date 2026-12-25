@@ -666,9 +666,11 @@ export function archivedTasks(records: RecordSummary[]): ArchivedTask[] {
 
 /**
  * 「確かめて送る」 (server/src/services/prepared-press.ts): the set the member's own latest run on a task prepared, as the
- * server holds it now; null when no run there prepares one.
+ * server holds it now; null when no run there prepares one. `names`: of the members its 案 would be for.
  */
-export type PreparedSetResult = { success: true; prepared: PreparedSetView | null } | { success: false; offline: boolean; error: string }
+export type PreparedSetResult = { success: true; prepared: PreparedSetView | null; names?: Record<string, string> } | { success: false; offline: boolean; error: string }
+/** Most 案 one press adds: what the server takes (server/src/services/prepared-press.ts); more than that are not offered here. */
+export const MAX_ADOPT = 50
 /** The press: the set's hash and each slot's, exactly as drawn (an empty optional slot's is null). */
 export interface PreparedPressInput {
   hash: string
@@ -681,5 +683,7 @@ export interface PreparedPressInput {
   earlierShown?: string | null
   /** 「返事を待つ」 for the set's mail, as its card's default shows it (the server checks the day). */
   awaitReply?: { until: string }
+  /** The 案 of the meeting left ticked, each at the version shown: added as やること by the same press. */
+  adopt?: Array<{ id: string; version: number }>
 }
 export type PreparedPressResult = { success: true; press: PressAnswer } | { success: false; offline: boolean; code: string | null; error: string }
