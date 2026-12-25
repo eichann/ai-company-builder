@@ -23,7 +23,7 @@
  *   time — the later one gets 409 and reads again.
  */
 import type { BrowserRecordingContent } from '../../shared/core/browser-recording'
-import { browserSkillDraftConfirmDropped, browserSkillDraftCoveredProblem, browserSkillDraftFieldsUnknown, browserSkillDraftFrom, browserSkillDraftStepsWithHeld, BROWSER_SKILL_DRAFT_LIMITS, BROWSER_SKILL_DRAFT_WORDS, type BrowserSkillDraft, type BrowserSkillDraftHeldOut, type BrowserSkillDraftRefusal } from '../../shared/core/browser-skill-draft'
+import { browserSkillDraftConfirmDropped, browserSkillDraftCoveredProblem, browserSkillDraftFieldsUnknown, browserSkillDraftFrom, browserSkillDraftStepsWithHeld, BROWSER_SKILL_DRAFT_LIMITS, BROWSER_SKILL_DRAFT_WORDS, browserStoppedTargets, type BrowserSkillDraft, type BrowserSkillDraftHeldOut, type BrowserSkillDraftRefusal } from '../../shared/core/browser-skill-draft'
 import { browserSkillPathOf, parseBrowserSkillDeclaration, writesMayMeet, type BrowserSkillDeclaration } from '../../shared/core/browser-skill'
 import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
 import { isValidSkillName } from '../../shared/core/names'
@@ -82,6 +82,8 @@ export const BROWSER_SKILL_DRAFT_SERVER_WORDS = Object.freeze({
 })
 const W = BROWSER_SKILL_DRAFT_SERVER_WORDS
 
+/** The author's own recordings read at once, newest first (each goes after its 30 days). */
+const OWN_RECORDINGS = 200
 const DAY_MS = 24 * 60 * 60 * 1000
 const DRAFT_ID_RE = /^bd_[0-9a-f]{32}$/
 /** A draft's id as the server makes it (any other text names no draft). */
@@ -243,6 +245,22 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
     return ok(row)
   }
 
+  /**
+   * Per write of a plan or a draft: may it address a place the app stopped a write of while this member showed the work?
+   * Such a place is always theirs to press, whatever became of the draft. Read from their own recordings still kept, so it
+   * lasts as long as they do (30 days); after that, a draft made from one still says it itself (`confirm: person`).
+   */
+  function stoppedIn(member: Member, plan: BrowserSkillDeclaration): boolean[] {
+    const since = sinceOf(member)
+    const at = now()
+    const stopped = since === null ? [] : deps.companyData.forCompany(member.companyId).browserRecordings
+      .list(at, OWN_RECORDINGS, { userId: member.userId, since }).filter(r => r.domain === plan.domain).flatMap((r) => {
+        const own = ownRecording(member, r.id, since, at)
+        return own ? browserStoppedTargets(own.content) : []
+      })
+    return plan.writes.map(w => stopped.some(a => writesMayMeet(a, w)))
+  }
+
   return {
     /**
      * Inside `POST /browser-recordings`' transaction, right after the recording is stored: a draft from it alone when it
@@ -261,7 +279,7 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
       const since = sinceOf(member)
       if (since === null) return ok({ drafts: [], recordings: [] })
       const at = now()
-      const rows = deps.companyData.forCompany(member.companyId).browserRecordings.list(at, 200, { userId: member.userId, since })
+      const rows = deps.companyData.forCompany(member.companyId).browserRecordings.list(at, OWN_RECORDINGS, { userId: member.userId, since })
       return ok({
         drafts: drafts(member.companyId).list(member.userId, at, since).map(summary),
         recordings: rows.map(r => ({ id: r.id, domain: r.domain, lines: r.lines, createdAt: r.createdAt })),
@@ -394,9 +412,10 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
     },
 
     /**
-     * Per write of a one-off `plan`: may it address what the author decided to press themselves in a draft of theirs
-     * (`confirm: person`)? The same rule that keeps a declaration's two kinds of target apart (`writesMayMeet`), wider than
-     * the same target on purpose: when in doubt the person is asked (trial 12/24).
+     * Per write of a one-off `plan`: is it the author's to press? What may address a send they decided to press themselves in
+     * a draft of theirs (`confirm: person`), or a stopped place (`stoppedIn`). The same rule that keeps a declaration's two
+     * kinds of target apart (`writesMayMeet`), wider than the same target on purpose: when in doubt the person is asked
+     * (trial 12/24).
      */
     personSendsIn(member: Member, plan: BrowserSkillDeclaration): boolean[] {
       const since = sinceOf(member)
@@ -404,8 +423,11 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
         const kept = row.domain === plan.domain ? parseBrowserSkillDeclaration(row.declaration) : null
         return kept?.ok ? kept.declaration.writes.filter(w => w.confirm === 'person') : []
       })
-      return plan.writes.map(w => asked.some(a => writesMayMeet(a, w)))
+      const stopped = stoppedIn(member, plan)
+      return plan.writes.map((w, i) => stopped[i] || asked.some(a => writesMayMeet(a, w)))
     },
+
+    stoppedIn,
 
     /** DELETE /browser-skill-drafts/:draftId: the author only. */
     remove(member: Member, draftId: string): Outcome<{ deleted: true }> {

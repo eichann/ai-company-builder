@@ -133,7 +133,7 @@ export interface BrowserFrameDeps {
    * drafts' own service (services/browser-skill-drafts.ts: whose, a member this time, within its 30 days) at the start,
    * the approval and every permit. Absent: no draft runs.
    */
-  drafts?: Pick<BrowserSkillDraftService, 'forRun' | 'personSendsIn'>
+  drafts?: Pick<BrowserSkillDraftService, 'forRun' | 'personSendsIn' | 'stoppedIn'>
   /** Where a report that contradicts the person's answer is noted (ids and fixed words only; default console). */
   log?: Pick<SafeLog, 'warn'>
   /** 「管理者に頼む」's people and inbox (the end of this file). Absent: no one can be asked (tests of the gate). */
@@ -284,6 +284,8 @@ const fieldsAsked = (w: BrowserSkillWrite): BrowserSkillWrite => {
 
 /** A run's write: a declaration's, or a one-off plan's the person presses (`showAll`: its card shows every field). */
 type StartWrite = BrowserSkillWrite & { showAll?: true }
+/** The write as one the member presses themselves, its card showing every field it carries. */
+const pressedWhole = (w: BrowserSkillWrite): StartWrite => ({ method: w.method, path: w.path, query: w.query, max: w.max, fields: w.fields, confirm: 'person', showAll: true })
 const framePromiseColumn = (w: StartWrite): string | null =>
   (w.body || w.bind || w.showAll ? canonicalJson({
     ...(w.showAll ? { showAll: true } : {}),
@@ -655,12 +657,15 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         return refuse('conflict', W.draftQueryOpen, { code: 'BROWSER_DRAFT_QUERY_OPEN' })
       }
       // A write the person sends from ACB (`confirm: person`): only from an app that knows the press, as for a Skill.
-      if (t.declaration.writes.some(w => w.confirm === 'person') && body.press !== 1) return refuse('conflict', W.personPressNotYet, { code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' })
+      // So is one going where the app stopped a write while the author showed the work, whatever this draft was made from:
+      // its frame waits for their press and shows every field, as a one-off plan's does.
+      const stopped = deps.drafts.stoppedIn(member, t.declaration)
+      if (t.declaration.writes.some((w, i) => w.confirm === 'person' || stopped[i]) && body.press !== 1) return refuse('conflict', W.personPressNotYet, { code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' })
       // A write whose fields the recordings never named (none sent, unread, masked, too many) promises none of them: every
       // field it carries is asked of the person, once each (`body: []` and no `bind`; review of #1652) — whatever `body` or
       // `bind` the draft wrote, since nothing recorded backs it. A person's own send (`confirm: person`) shows every field anyway. An entry missing
       // counts as unknown. A company Skill's and a one-off plan's writes are unchanged.
-      const writes = t.declaration.writes.map((w, i) => (t.fieldsUnknown[i] !== false && w.confirm !== 'person' ? fieldsAsked(w) : w))
+      const writes = t.declaration.writes.map((w, i) => (stopped[i] && w.confirm !== 'person' ? { ...pressedWhole(w), ...(w.receipt ? { receipt: w.receipt } : {}) } : t.fieldsUnknown[i] !== false && w.confirm !== 'person' ? fieldsAsked(w) : w))
       return ok({
         host: t.declaration.domain, source: 'adhoc', skill: null, declarationHash: null, files: null, writes,
         afterRead: t.declaration.afterRead, neverRead: t.declaration.neverRead, accountMarker: t.declaration.accountMarker?.meta ?? null,
@@ -710,7 +715,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     // An AI-written plan binds nothing: its frames carry no promise fields (only a reviewed Skill's do).
     return ok({
       host: parsed.declaration.domain, source: 'adhoc', skill: null, declarationHash: null, files: null,
-      writes: parsed.declaration.writes.map((w, i) => ({ method: w.method, path: w.path, query: w.query, max: w.max, fields: w.fields, ...(pressed[i] ? { confirm: 'person' as const, showAll: true as const } : {}) })),
+      writes: parsed.declaration.writes.map((w, i) => (pressed[i] ? pressedWhole(w) : { method: w.method, path: w.path, query: w.query, max: w.max, fields: w.fields })),
       afterRead: [], neverRead: [], accountMarker: null, preApproved: false, approval: null, steps: null, draft: null,
     })
   }
