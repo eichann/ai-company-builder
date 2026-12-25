@@ -109,6 +109,8 @@ test('a time and the wait are changed where they stand; an unsaved time holds th
   await open(page, { refuse: '1' })
   await page.getByText('承認する人と、文と時間を見る').click()
   await row.getByLabel('始まり').fill('11:30')
+  // The button counts a press only once it has stood on screen, and the opened rows push it below the edge.
+  await apply(page).scrollIntoViewIfNeeded()
   await page.waitForTimeout(1500)
   await apply(page).click()
   await page.waitForTimeout(1500)
