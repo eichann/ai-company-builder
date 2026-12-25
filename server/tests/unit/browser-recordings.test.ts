@@ -23,8 +23,9 @@ import { createBrowserSiteGrants, type BrowserSiteGrants } from '../../src/servi
 import { createBrowserSkillDraftService } from '../../src/services/browser-skill-drafts'
 import type { BrowserOperationSettings } from '../../../shared/core/browser-operation'
 import {
-  BROWSER_RECORDING_LIMITS, browserAddressPattern, browserJsonShape, browserKeyPattern, browserLabel, browserRecordingProblem, type BrowserRecordingContent,
+  BROWSER_RECORDING_FORMAT, BROWSER_RECORDING_LIMITS, browserAddressPattern, browserJsonShape, browserKeyPattern, browserLabel, browserRecordingLine, browserRecordingProblem, type BrowserRecordingContent,
 } from '../../../shared/core/browser-recording'
+import { browserSkillDraftFrom } from '../../../shared/core/browser-skill-draft'
 import type { BrowserDeviceView } from '../../../shared/types/browser-devices'
 import type { Member } from '../../src/services/access'
 import type { Refusal } from '../../src/services/outcome'
@@ -184,6 +185,58 @@ describe('what may be stored (the server\'s own check)', () => {
       expect(browserLabel(once)).toBe(once)
       expect(once).not.toMatch(/[0-9]{2}|@/)
     }
+  })
+})
+
+describe('a write the app stopped before it left (`held`, format 3)', () => {
+  const sent = (id: number, extra: Record<string, unknown> = {}) => ({
+    id, kind: 'send', method: 'POST', override: null, address: '/api/orders', fields: [{ name: 'title', value: '値1', from: null }],
+    status: 200, answerKeys: null, after: null, count: 1, bareQuery: false, held: false, ...extra,
+  })
+  const stopped = (id: number, extra: Record<string, unknown> = {}) => sent(id, { status: null, held: true, ...extra })
+  const without = (step: object, key: string) => Object.fromEntries(Object.entries(step).filter(([k]) => k !== key))
+  const of = (steps: unknown[], format = 3) => ({ format, domain: DOMAIN, steps, hosts: [] })
+  const problem = (steps: unknown[], format = 3) => browserRecordingProblem(of(steps, format), DOMAIN)
+
+  it('is taken as a write nobody answered; every send of the format says which it is', () => {
+    expect(problem([sent(1), stopped(2)])).toBeNull()
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OTHER']) expect(problem([stopped(1, { method })]), method).toBeNull()
+    expect(problem([without(sent(1), 'held')])).toBe('send')
+    for (const held of ['true', 1, null]) expect(problem([stopped(1, { held })]), String(held)).toBe('send')
+    // What format 2 asks of every send still holds.
+    expect(problem([stopped(1, { bareQuery: true })])).toBe('send')
+  })
+
+  it('never claims an answer, is never a read, and no later value comes from it', () => {
+    expect(problem([stopped(1, { status: 200 })])).toBe('send')
+    expect(problem([stopped(1, { answerKeys: ['id'] })])).toBe('send')
+    for (const method of ['GET', 'HEAD', 'OPTIONS']) expect(problem([stopped(1, { method })]), method).toBe('send')
+    expect(problem([stopped(1), sent(2, { fields: [{ name: 'ref', value: '値1', from: { step: 1, key: 'id' } }] })])).toBe('send')
+  })
+
+  it('formats 1 and 2 cannot carry the word: a stopped write is never taken as a sent one of an older format', () => {
+    expect(problem([without(stopped(1), 'bareQuery')], 1)).toBe('send')
+    expect(problem([stopped(1)], 2)).toBe('send')
+  })
+
+  it('the app still writes format 2 (the server that reads 3 goes out first)', () => {
+    expect(BROWSER_RECORDING_FORMAT).toBe(2)
+  })
+
+  it('is kept as sent, read as stopped (never 「送った」), and gives no write to a draft', () => {
+    const key = enabledPc(alice)
+    const only = value(send(alice, key, of([stopped(1)])))
+    expect(only.draftId).toBeNull()
+    const content = value(svc.get(alice, only.id)).content
+    expect(content).toEqual(of([stopped(1)]))
+    expect(browserRecordingLine(content.steps[0]).kind).toBe('送る前に止めた')
+    expect(browserRecordingLine(sent(1) as BrowserRecordingContent['steps'][number]).kind).toBe('送った')
+    // Beside a write the site took, only that one is drafted.
+    const both = value(send(alice, key, of([sent(1), stopped(2, { address: '/api/notes' })])))
+    const drafted = browserSkillDraftFrom([value(svc.get(alice, both.id)).content])
+    expect(both.draftId).not.toBeNull()
+    expect(drafted.ok && drafted.draft.declaration.writes.map(w => w.path)).toEqual(['/api/orders'])
+    expect(drafted.ok && drafted.draft.leftOut).toEqual([{ recording: 0, step: 2, reason: 'no-answer' }])
   })
 })
 
