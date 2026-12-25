@@ -19,7 +19,7 @@ export interface CarriedFrom {
 }
 export interface CarriedValue { number: number; label: string; kind: 'number' | 'date' | 'code'; text: string; from: CarriedFrom }
 /** A value of a write task; `from` is set by the app alone, for one it carried there (the tool's input has no such key). */
-export interface WorkValue { label: string; value: string; from?: CarriedFrom }
+export interface WorkValue { label: string; value: string; from?: CarriedFrom; /** Went as an amount (the target's `money` field), as the app saw at the press. */ money?: true }
 
 /** A read value as it is typed into a site; null: nothing to carry (unsure, or a choice, whose id means something to its caller only). */
 export function carriedText(v: PointValue): Pick<CarriedValue, 'kind' | 'text'> | null {
@@ -72,6 +72,8 @@ export const CARRIED_WORDS = {
   noCard: 'この手順は、送る前のカードを出さずに書く設定なので、サイトで読んだ値を入れる前に止めました。サイトには何も書いていません。続けるには、skill を入れずに同じ作業を頼み直してください。係の AI が下見をして、ユーザーがカードで値を確かめて［任せる］を押すと書きます。そうしてよいか、ユーザーに聞いてください。',
   /** The write card. */
   cardHeading: 'サイトで読んだ値（送る前に、元の文と合っているか見てください）',
+  /** The same values once the run ended: nothing is left to check before sending. */
+  cardHeadingAfter: 'ほかのサイトで読んだ値',
   cardFrom: (from: CarriedFrom, when: string) => `${from.site} で ${when} に読んだ値（元の文：「${from.line}」）`,
   /** In place of a line, for a number the site answered to a write: its answer is no line of a page anyone saw. */
   answered: '送った時に、サイトが答えた番号',

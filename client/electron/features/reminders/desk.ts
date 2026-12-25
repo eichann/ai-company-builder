@@ -112,7 +112,11 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
   async function clearRecord(companyId: string, recordId: string): Promise<boolean> {
     const key = recordKey(companyId, recordId), a = await deps.http.list(companyId)
     if (!a.ok) return false
-    for (const v of a.value) if (v.recordId === recordId && v.subject === null && v.endedAt === null && !(await deps.http.stop(companyId, v.id)).ok) return false
+    for (const v of a.value) {
+      if (v.recordId !== recordId || v.subject !== null || v.endedAt !== null) continue
+      if (!(await deps.http.stop(companyId, v.id)).ok) return false
+      deps.changed(companyId)
+    }
     leftOver.delete(key)
     return true
   }
@@ -234,7 +238,6 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
         if (on) { const why = await stop(companyId, on.id); if (why === null) on = null; return why }
         if (!unsure) return null
         if (!await clearRecord(companyId, plan.recordId)) return REMINDER_DESK_WORDS.unsure
-        deps.changed(companyId)
         unsure = false
         return null
       }
@@ -268,6 +271,9 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
           if (choice) return entrust(choice.hash)
           const why = await takeBack()
           if (why !== null) return why
+          // One of an earlier try at the same request too: how that ended was not known, so it was left waiting for a number.
+          // It cannot be asked now: the request goes, and that one is stopped before it could be given the number.
+          if (mine() && !await clearRecord(companyId, plan.recordId)) leftOver.add(recordKey(companyId, plan.recordId))
           declined = true
           turnedOff.add(box)
           return null

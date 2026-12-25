@@ -168,6 +168,7 @@ function aiComputesOf(manifest: Pick<PluginManifest, 'compute'>, may: (name: str
     inputs: Object.entries(c.input).map(([n, i]) => ({ name: n, kind: i.kind, label: i.label })),
     outputs: Object.entries(c.output).map(([n, o]) => ({ name: n, kind: o.kind, ...(o.kind === 'list' ? { of: o.of } : {}) })),
     readsRecords: c.reads.length > 0,
+    intoRecords: true as const,
   }))
 }
 

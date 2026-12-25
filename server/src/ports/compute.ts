@@ -27,8 +27,14 @@ export interface ComputeConfirmation {
   target: string
   /** The record's version this write made (null: an approval request). */
   targetVersion: number | null
+  /** Which of its values the server put into which fields (canonical JSON, a field → the value's name); null: a person's screen said none. */
+  fields: string | null
   at: string
 }
+/** One of them as a record's 経緯 names it: never its input or its answer. */
+export type ComputedFields = Pick<ComputeConfirmation, 'pluginId' | 'pluginVersion' | 'name' | 'targetVersion'> & { fields: Record<string, string> }
 export interface ComputeConfirmations {
   keep(row: ComputeConfirmation): void
+  /** The ones whose values the server put into fields of this record. */
+  fieldsOf(companyId: string, target: string): ComputedFields[]
 }

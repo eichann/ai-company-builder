@@ -6,16 +6,14 @@
 import test, { before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
-const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
 
 interface Entered { run: string; url: string; entered: boolean; another: boolean; sameAddress: boolean; sameBack: boolean; storage: unknown; loggedIn: boolean; pressed: string; reached: string[] }
 interface Left { run: string; url: string; pressed: string; during: string[]; another: boolean; sameAddress: boolean; sameBack: boolean; loggedIn: boolean; personSaves: unknown; after: string[] }
@@ -67,7 +65,7 @@ async function harness(part: 'page' | 'not-opened'): Promise<Partial<Result>> {
   fs.writeFileSync(path.join(dir, 'cert.cnf'), ['[req]', 'distinguished_name = dn', 'x509_extensions = ext', 'prompt = no', '[dn]', 'CN = op.test', '[ext]', 'subjectAltName = DNS:op.test, DNS:evil.test, DNS:idp.test'].join('\n'))
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'cert.pem'), '-config', path.join(dir, 'cert.cnf')], { stdio: 'ignore' })
   const port = await freePort()
-  const electron = createRequire(import.meta.url)('electron') as string
+  const electron = electronPath()
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(electron, [path.join(clientDir, 'tests/browser-window-harness/fresh-page.ts')], {
       cwd: clientDir,
@@ -92,7 +90,7 @@ async function harness(part: 'page' | 'not-opened'): Promise<Partial<Result>> {
 }
 
 before(async () => {
-  if (!canRun) return
+  if (skip) return
   result = { ...await harness('page'), ...await harness('not-opened') } as Result
 })
 

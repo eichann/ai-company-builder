@@ -10,22 +10,21 @@
 import test, { before } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
 
 interface Played { ok: boolean; duration?: number; at?: number; paused?: boolean; code?: number; timeout?: boolean }
 let videos: Record<string, Played>
 
 before(async () => {
-  if (!canRun) return
+  if (skip) return
   const dir = fs.realpathSync(makeTempDir('acb-video-electron-'))
-  const electron = createRequire(import.meta.url)('electron') as string
+  const electron = electronPath()
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(electron, [path.join(clientDir, 'tests/video-electron-harness/main.ts')], {
       cwd: clientDir,
@@ -51,8 +50,6 @@ before(async () => {
   assert.equal(result.error, undefined, result.error)
   videos = result.videos
 })
-
-const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
 
 test('a video whose index is at its end gets its length and seeks: the scheme answers byte ranges, under the app page\'s CSP', { skip }, () => {
   const v = videos.indexAtEnd

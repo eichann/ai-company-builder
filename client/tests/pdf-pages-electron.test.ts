@@ -7,7 +7,6 @@
 import test, { before } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -16,6 +15,7 @@ import vm from 'node:vm'
 import { deflateSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronPath, skip } from './real-electron'
 import { mayActByItself, oneColour, PAGE_COUNT_CODE, pagePlace, pdfPagesAllowed } from '../electron/features/doc-frames/pdf-pages'
 
 test('the drawing session loads the one PDF and the viewer\'s own files, nothing else', () => {
@@ -51,19 +51,17 @@ test('a PDF that names an action of the viewer\'s own is told, in the file or pa
 })
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
-const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
 interface Page { unsure: boolean; jpeg: boolean; sameSize: boolean; width: number; ratio: number; middle: string }
 let result: { error?: string; slow: number[] | null; slowMs: number; prints: unknown; alike: Page[]; three: Page[]; beside: Page[]; broken: unknown; brokenQuick: boolean; tooLong: unknown; field: Page[]; programChangesNothing: boolean; goesNowhere: boolean; windowsLeft: number }
 const reached: string[] = []
 
 before(async () => {
-  if (!canRun) return
+  if (skip) return
   const outside = http.createServer((req, res) => { reached.push(req.url ?? ''); res.end() })
   await new Promise<void>(resolve => outside.listen(0, '127.0.0.1', resolve))
   const dir = fs.realpathSync(makeTempDir('acb-pdf-pages-'))
   const output = await new Promise<string>(resolve => {
-    const child = spawn(createRequire(import.meta.url)('electron') as string, [path.join(clientDir, 'tests/doc-frame-harness/pdf-pages.ts')], {
+    const child = spawn(electronPath(), [path.join(clientDir, 'tests/doc-frame-harness/pdf-pages.ts')], {
       cwd: clientDir, stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', DOC_TEST_DIR: dir, DOC_TEST_OUTSIDE: `http://127.0.0.1:${(outside.address() as AddressInfo).port}/` },
     })

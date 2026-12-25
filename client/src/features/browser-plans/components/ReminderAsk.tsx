@@ -11,10 +11,10 @@ export function ReminderAsk({ card, on, onTurn, box, busy, ports }: {
 }) {
   const id = useId()
   const { busy: revising, call } = useReminderCall()
-  if (card.is === 'permit') return <div className="mt-2"><ReminderPermit via={card.via} needs={card.needs} busy={busy} permit={ports.permit} /></div>
+  if (card.is === 'permit') return <div className="mt-4 border-t border-[color:var(--color-border)] pt-3"><ReminderPermit via={card.via} needs={card.needs} busy={busy} permit={ports.permit} /></div>
   const { offer } = card
   return (
-    <div ref={box} data-reminder-ask className="mt-2 flex items-start gap-2 text-body text-text">
+    <div ref={box} data-reminder-ask className="mt-4 flex items-start gap-2 border-t border-[color:var(--color-border)] pt-3 text-body text-text">
       <input id={id} type="checkbox" className="mt-1 shrink-0" checked={on} disabled={busy} onChange={e => onTurn(e.target.checked)} />
       <div className="min-w-0 flex-1">
         <label htmlFor={id} className="font-strong">{W.entrust(offer)}</label>

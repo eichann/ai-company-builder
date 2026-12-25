@@ -795,5 +795,5 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
   }
   // The plugin's person steps as runs its screen starts (runs-tools.ts), on the same grant.
   const runs = createRunsTools(deps, { member: caller.member, plugin, inScope: recordId => recordOf(recordId) !== null, stillNow })
-  return { records: { read, 'declared-action': act, 'approval-request': ask, 'outside-write': outside }, compute: { compute: { run: compute.run, document } }, approvals: { read: approvals }, runs }
+  return { records: { read, 'declared-action': act, 'approval-request': ask, 'outside-write': outside }, compute: { compute: { run: compute.run, into: compute.into, document } }, approvals: { read: approvals }, runs }
 }

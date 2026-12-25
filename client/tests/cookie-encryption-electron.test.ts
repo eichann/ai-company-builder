@@ -16,6 +16,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
@@ -31,8 +32,6 @@ test('the shipped build encrypts cookies on disk and cannot be started as plain 
     enableNodeCliInspectArguments: false,
   })
 })
-
-const canRun = process.platform === 'darwin'
 
 function run(electron: string, dir: string, set: string | null): Promise<{ read: string | null }> {
   fs.rmSync(path.join(dir, 'result.json'), { force: true })
@@ -76,10 +75,10 @@ function cookieRow(dir: string): { file: string; value: string; encrypted: strin
   return { file, value: value ?? '', encrypted: encrypted ?? '' }
 }
 
-test('with the fuse a cookie is stored encrypted; a store an unencrypted build wrote is still read', { skip: canRun ? false : 'macOS only' }, async () => {
+test('with the fuse a cookie is stored encrypted; a store an unencrypted build wrote is still read', { skip: process.platform === 'darwin' ? skip : 'macOS only' }, async () => {
   const work = makeTempDir('acb-cookie-enc-')
   try {
-    const plain = require('electron') as string
+    const plain = electronPath()
     // A copy of this checkout's Electron with the fuse flipped as electron-builder flips it (APFS clone: cheap).
     const app = path.join(work, 'Electron.app')
     execFileSync('cp', ['-cR', plain.replace(/\/Contents\/MacOS\/Electron$/, ''), app])

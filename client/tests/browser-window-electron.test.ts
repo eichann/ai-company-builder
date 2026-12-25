@@ -12,16 +12,15 @@
 import test, { before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { electronPath, skip } from './real-electron'
 import { BROWSER_OPERATOR_TOOLSETS } from '../shared/browser-operator-toolset-choice'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
 
 /** `behind`: below every app's windows (a Mac's level under the ordinary ones). */
 interface Shown { visible: boolean; behind: boolean; appKeepsKeyboard: boolean }
@@ -65,6 +64,7 @@ interface Result {
   workPress: Record<string, unknown>
   attach: Record<string, unknown>
   workFlows: Record<string, Record<string, unknown>>
+  lists: Record<'goods' | 'seats', Record<string, unknown>>
   verify: Record<string, unknown>
   confirms: Record<'read' | 'preview' | 'work' | 'trial', Record<string, unknown>>
   kept: Record<string, unknown>
@@ -98,12 +98,12 @@ function makeCertificate(dir: string) {
 let result: Result
 
 before(async () => {
-  if (!canRun) return
+  if (skip) return
   const dir = makeTempDir('acb-browser-window-')
   makeCertificate(dir)
   const ports = [await freePort(), await freePort(), await freePort()]
   // The `electron` package names its binary (downloaded on first use since Electron 42).
-  const electron = createRequire(import.meta.url)('electron') as string
+  const electron = electronPath()
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(electron, [path.join(clientDir, 'tests/browser-window-harness/main.ts')], {
       cwd: clientDir,
@@ -130,7 +130,6 @@ before(async () => {
   assert.equal(result.error, undefined, result.error)
 })
 
-const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
 const hitsTo = (host: string) => result.hits.filter(h => h.host === host)
 
 test('nothing a page or a click does reaches a host the site does not list', { skip }, () => {
@@ -224,8 +223,8 @@ test('in ai mode no write reaches the operated host without an approving step; r
   assert.equal(w.read, 200)
   // (The runner's own writes, to /line/…, are the next tests'.)
   // (The recording's page saves through its own fetch, as a person does: the recording tests' own; a write run's, /work/…, the last test's;
-  // the completion regression's, /flow/…, its own; a write carrying a file's, /attach/…, its own.)
-  const writes = hitsTo('op.test').filter(h => h.method !== 'GET' && !h.path.startsWith('/line/') && !h.path.startsWith('/rec-') && !h.path.startsWith('/work/') && !h.path.startsWith('/flow/') && !h.path.startsWith('/attach/'))
+  // the completion regression's, /flow/…, its own; a write carrying a file's, /attach/…, its own; a list's rows, /rows/…, their own.)
+  const writes = hitsTo('op.test').filter(h => h.method !== 'GET' && !h.path.startsWith('/line/') && !h.path.startsWith('/rec-') && !h.path.startsWith('/work/') && !h.path.startsWith('/flow/') && !h.path.startsWith('/attach/') && !h.path.startsWith('/rows/'))
   // Only the member's own (human mode) writes and the one approved write arrived: no beacon, form, XHR, WebSocket.
   assert.deepEqual(writes.map(h => `${h.method} ${h.path} ${h.body}`), ['POST /human-save h', 'POST /ai-ok approved', 'POST /human-again h'])
   assert.equal(hitsTo('op.test').some(h => h.method === 'UPGRADE'), false)
@@ -657,6 +656,23 @@ for (const toolset of BROWSER_OPERATOR_TOOLSETS) test(`the completion regression
     assert.deepEqual(m.plan, { summary: '秋の回をコピーして登録します', affects: 'なし', values: [{ label: 'コピー元', value: '秋の回' }] })
     assert.equal(m.request, null)
   }
+})
+
+test('a list: every row of a CSV goes into the site once, by a form the browser submits and by a page that saves by itself; nothing before the first press, and a number or a day in the site\'s own way', { skip }, () => {
+  const { goods, seats } = result.lists
+  for (const r of [goods, seats]) {
+    const all = JSON.stringify(r)
+    assert.deepEqual([r.phase, r.states], ['finished', ['done', 'done', 'done', 'done']], all)
+    assert.equal(r.sitesAtFirstCard, 0, 'nothing reached the site before the first press')
+    assert.equal((r.log as string[]).filter(l => l === 'press').length, 3, all)
+    assert.equal(r.runs, 5, 'four rows, and the first one entered again in the site\'s way')
+  }
+  const forms = (goods.site as Array<{ body: string }>).map(s => new URLSearchParams(s.body)).map(f => ['nm', 'plc', 'amt', 'kind'].map(k => f.get(k)).join('|'))
+  assert.deepEqual(forms.sort(), ['台車|事務室|21000|own', '机 A|会議室|12000|own', '机 B|事務室|13500|own', '棚|会議室|9800|own'].sort())
+  assert.deepEqual((goods.respelled as Array<{ column: string }>).map(x => x.column), ['取得額'])
+  const saved = (seats.site as Array<{ body: string }>).map(s => JSON.parse(s.body) as Record<string, string>).map(b => `${b.day}|${b.who}|${b.status}`)
+  assert.deepEqual(saved.sort(), ['2027-02-01|見本 一郎|open', '2027-02-02|見本 花子|open', '2027-02-03|見本 次郎|open', '2027-02-04|見本 三郎|open'].sort())
+  assert.deepEqual((seats.respelled as Array<{ column: string }>).map(x => x.column), ['日にち'])
 })
 
 test('a write run sends each page write once within the plan: the page\'s own cookie and CSRF, its answer without Set-Cookie, one at a time; outside the plan, a file, past the max, after a stop and after a lost answer nothing is sent', { skip }, () => {
