@@ -46,13 +46,18 @@ test('手順を1回動かすと、使った道具・変わった記録・外へ�
   cpSync(SAMPLE_DIR, dir, { recursive: true })
   const yaml = readFileSync(join(dir, 'plugin.yaml'), 'utf8')
   assert.ok(yaml.includes('    tools: [records]\n'))
-  writeFileSync(join(dir, 'plugin.yaml'), yaml.replace('    tools: [records]\n', '    tools: [records, plugin_operations]\n'))
+  writeFileSync(join(dir, 'plugin.yaml'), yaml.replace('    tools: [records]\n', '    tools: [records, plugin_operations]\n    computes: [discount_approval]\n'))
 
   const r = await run(dir, acting(async (call, job) => {
     assert.match(job.message, /手順「打ち合わせの中身を案件に反映する」/)
     assert.ok(job.message.includes(readFileSync(join(SAMPLE_DIR, 'steps', 'reflect-meeting.md'), 'utf8').trim()), 'the procedure is in the first message')
     const id = idIn(job.message)
     const version = async () => JSON.parse((await call('records_get', { id })).text).record.version as number
+    // The plugin's 業務の関数 its step names, answered by the server as in the app; one it does not name is not a tool.
+    assert.deepEqual(job.tools.filter(n => n.includes('__calc-')), ['sample-corporate-sales__calc-discount_approval'])
+    const judged = await call('sample-corporate-sales__calc-discount_approval', { discount_rate: 16 })
+    assert.equal(judged.isError, false, judged.text)
+    assert.equal(JSON.parse(judged.text).answer.needs_approval, true)
     const written = await call('sample-corporate-sales__update_deal', { id, expectedVersion: await version(), fields: { next_step: '見積もりを送る' }, note: '商談で決まった' })
     assert.equal(written.isError, false, written.text)
     const ended = await call('deal__finish_after_meeting', { id, expectedVersion: await version(), next_step: '見積もりを送る' })
@@ -68,7 +73,7 @@ test('手順を1回動かすと、使った道具・変わった記録・外へ�
   assert.match(r.all, /deal-000002 の状態: "after_meeting" → "open"/)
   assert.match(r.all, /deal-000002 の欄「next_step」: なし → "見積もりを送る"/)
   assert.match(r.all, /新しい記録 task-[0-9a-z]+（見られる人: .*u-tamura/)
-  assert.match(r.all, /使った道具 5 回/)
+  assert.match(r.all, /使った道具 6 回/)
 })
 
 test('手順の道具のほかは断られ、記録が動かなければ「済んでいない」と落ちる', async () => {

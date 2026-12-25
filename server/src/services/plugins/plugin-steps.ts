@@ -149,6 +149,8 @@ function narrowed(installed: PluginStep, pinned: PluginStep | null): PluginStep 
     ...pinned,
     tools: installed.tools.filter(t => pinned.tools.includes(t)),
     connectorRoles: installed.connectorRoles.filter(r => pinned.connectorRoles.includes(r)),
+    // A 業務の関数 both name (a version that names none allows none).
+    computes: (installed.computes ?? []).filter(c => pinned.computes?.includes(c)),
     ...(actions ? { actions } : {}), ...(creates ? { creates } : {}),
   }
 }
@@ -394,7 +396,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
 
   const stepView = (companyId: string, pluginId: string, name: string, step: PluginStep): PluginStepView => ({
     pluginId, step: name, label: step.label, start: step.start, procedure: step.procedure.default, tools: [...step.tools], connectorRoles: [...step.connectorRoles],
-    ...(step.actions ? { actions: [...step.actions] } : {}), ...(step.creates ? { creates: [...step.creates] } : {}),
+    ...(step.actions ? { actions: [...step.actions] } : {}), ...(step.creates ? { creates: [...step.creates] } : {}), ...(step.computes?.length ? { computes: [...step.computes] } : {}),
     deliverableFolder: deliverableFolderOf(name, step.label, settingOf(companyId, pluginId, name).deliverableFolder),
   })
 

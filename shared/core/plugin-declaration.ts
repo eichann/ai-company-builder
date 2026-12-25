@@ -657,6 +657,11 @@ export interface PluginStepCommon {
   actions?: string[]
   creates?: string[]
   /**
+   * The plugin's 業務の関数 (`compute`, by name) the step's AI may ask, in a run and in a consultation started from the step
+   * alike. Absent = none: a step's AI has only what the step names (`stepMayCompute`).
+   */
+  computes?: string[]
+  /**
    * What the step's run prepares for its person's one press (`sends:`, design 「確かめて1回押す」 C): its slots in the
    * order they are sent. The order is this list's, never the order the AI made them; each slot is filled by one thing
    * the run made (a mail draft, an approval request of the named operation). Absent = nothing is sent by one press.

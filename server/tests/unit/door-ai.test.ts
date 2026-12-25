@@ -100,6 +100,12 @@ describe('AI の呼び出しは、口の1か所で守られる（どの中身の
     expect(w.asked).toEqual([])
   })
 
+  it('プラグインの名前で来た呼び出しに開くのは、その業務の計算だけ（役目を名乗る読む操作も、この道からは開かない）', async () => {
+    const w = world()
+    expect(await w.door.ai(member, { who, now: () => member, op: 'test.read', args: {}, pluginId: 'sample' })).toMatchObject({ ok: false, body: { code: 'PLUGIN_BRIDGE_REFUSED' } })
+    expect(w.asked).toEqual([])
+  })
+
   it('どの呼び出しも、結果にかかわらず跡を1行残す（だれ・どの AI・どの回・どの操作・結果。引数も答えも残さない）', async () => {
     const w = world({ gate: false })
     await w.call('test.read')

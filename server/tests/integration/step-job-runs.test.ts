@@ -42,6 +42,26 @@ const ts = () => new Date().toISOString()
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let services: any, db: any, app: Hono
 
+/** Two 業務の関数: `morning` names only the first. */
+const compute = (name: string) => `
+  ${name}:
+    label: 件数の見立て
+    input:
+      count: { kind: number }
+    output:
+      many: { kind: boolean }
+    table:
+      rows:
+        - when: { count: { gt: 10 } }
+          then: { many: true }
+      otherwise: { many: false }`
+const COMPUTE = `
+compute:${compute('morning_size')}${compute('other_size')}
+ui:
+  bridge: 3
+  tab: { label: 案件, icon: Briefcase, entry: ui/index.html }
+`
+
 /** Steps of a version: `morning` runs at 08:00 (absent from 0.3.0); `work` is a record's step. */
 const steps = (withMorning: boolean) => `
 steps:
@@ -60,7 +80,8 @@ ${withMorning ? `  morning:
     tools: [records, outbound_draft]
     actions: [task.set_due]
     creates: [task]
-` : ''}`
+    computes: [morning_size]
+` : ''}${COMPUTE}`
 
 async function call(user: string, method: string, path: string, body?: unknown) {
   currentUser.id = user
@@ -78,6 +99,8 @@ beforeAll(async () => {
     if (version !== '0.1.0') cpSync(base, dir, { recursive: true, filter: f => !f.endsWith('morning.md') })
     writeFileSync(join(dir, 'plugin.yaml'), manifest.replace('version: 0.1.0', `version: ${version}`) + steps(withMorning))
     mkdirSync(join(dir, 'steps'), { recursive: true })
+    mkdirSync(join(dir, 'ui'), { recursive: true })
+    writeFileSync(join(dir, 'ui', 'index.html'), '<!doctype html><title>x</title>')
     writeFileSync(join(dir, 'steps', 'work.md'), '# work\n')
     if (withMorning) writeFileSync(join(dir, 'steps', 'morning.md'), `# morning ${text}\n`)
   }
@@ -166,6 +189,16 @@ describe('a timed step runs on its person\'s PC within its step', () => {
     expect(await write({ kind: 'create', type: 'decision' })).toBe('NOT_IN_STEP')
     expect(await write({ kind: 'own-gate' })).toBe('NOT_IN_STEP')
     expect(await services.pluginRunGate.allowsConnectorRole(alice, run.id, 'mail.read')).toBe(false)
+  })
+
+  it('asks only the 業務の関数 its step names, of its own plugin', async () => {
+    expect(services.aiRuns.routeRefusal(alice, run.id, 'POST /plugins/:pluginId/ops/:op', {})).toBeNull()
+    const may = (plugin: string) => services.pluginRunGate.mayCompute(alice, { runId: run.id, conversationId: 'conv-sr-1' }, plugin)
+    const own = await may('sample-sales')
+    expect([own('morning_size'), own('other_size')]).toEqual([true, false])
+    expect((await may('sample-other'))('morning_size')).toBe(false)
+    const listed = await services.plugins.aiTools(alice, 'act', run.id, 'conv-sr-1')
+    expect(listed.value.plugins.map((p: Json) => [p.id, p.operations, p.computes?.map((c: Json) => c.name)])).toEqual([['sample-sales', [], ['morning_size']]])
   })
 
   const turnsNow = async () => (await call('sr-alice', 'GET', '/me/job-turns?checks=plugin_step')).body.data.turns

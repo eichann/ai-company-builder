@@ -8,8 +8,8 @@
  */
 import { createHash } from 'node:crypto'
 import {
-  SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES, argDefaultOf, canonicalJson, featuresFrom, isActorArg, isSystemOnly, mayLeaveOut, reaches, recordTypeViewOnly,
-  toolAllowed, typeRetirementsFrom, type FieldKind, type PluginAiOperation, type PluginAiTools, type PluginStepToolAccess, type TypeDefinition,
+  SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES, argDefaultOf, canonicalJson, computeAnswerForAi, computeRequest, computeToolDescription, computeToolName, featuresFrom, isActorArg, isSystemOnly, mayLeaveOut, reaches, recordTypeViewOnly,
+  toolAllowed, typeRetirementsFrom, type FieldKind, type PluginAiCompute, type PluginAiOperation, type PluginAiTools, type PluginStepToolAccess, type TypeDefinition,
 } from '../contract'
 
 type Schema = Record<string, unknown>
@@ -21,6 +21,8 @@ export interface StepTool {
   /** The type's action is shown to the AI, but only a person can run it (the app shows it so too). */
   personOnly?: boolean
   request(input: Input): { method: 'GET' | 'POST' | 'PUT'; path: string; body?: unknown }
+  /** The server's answer as the AI reads it (default: as it is). */
+  answer?(data: unknown): unknown
 }
 
 /** Tools the app gives a step that declares them, and this command does not (each reaches files; the web ones are Claude Code's own). */
@@ -135,6 +137,13 @@ function operationTool(pluginId: string, system: string, op: PluginAiOperation):
 }
 
 /** What the app would hand this step's AI, of the tools this command can make. */
+/** A 業務の関数, with the app's own name, words, call and answer (client/shared/plugin-compute-tools.ts). */
+function computeTool(pluginId: string, system: string, c: PluginAiCompute): StepTool[] {
+  const name = computeToolName(pluginId, c.name)
+  return name === null ? [] : [tool(name, computeToolDescription(system, c), Object.fromEntries(c.inputs.map(i => [i.name, valueSchema(i.kind, undefined, i.label ?? undefined)])), [],
+    i => computeRequest(pluginId, c.name, i), { answer: data => computeAnswerForAi(data, c.readsRecords) })]
+}
+
 export function stepTools(typesAnswer: { types: Array<{ definition: TypeDefinition }>; features?: unknown; retiredTypes?: unknown }, plugins: PluginAiTools, access: Pick<PluginStepToolAccess, 'allowsRecordTool'>): StepTool[] {
   const features = featuresFrom(typesAnswer.features)
   const retired = typeRetirementsFrom(typesAnswer.retiredTypes)
@@ -149,6 +158,7 @@ export function stepTools(typesAnswer: { types: Array<{ definition: TypeDefiniti
     ...live.filter(t => !SERVICE_STATE_TYPES.includes(t.name)).flatMap(actionTools),
     ...(live.some(t => t.name === 'outbound_message') ? mailTools() : []),
     ...plugins.plugins.flatMap(p => p.operations.map(op => operationTool(p.id, p.label, op))),
+    ...plugins.plugins.flatMap(p => (p.computes ?? []).flatMap(c => computeTool(p.id, p.label, c))),
   ].filter(t => access.allowsRecordTool(t.name) && toolAllowed(t.name, features))
 }
 

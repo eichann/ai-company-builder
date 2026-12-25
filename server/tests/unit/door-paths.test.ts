@@ -24,6 +24,8 @@ const ENTRANCES: Record<string, { surface: string; who: '人' | 'AI' }> = {
   'routes/plugin-bridge.ts': { surface: 'bridge', who: '人' },
   // The phone page (routes/phone.ts): the member's own browser session; 任せた仕事 only, never an approval or a send.
   'routes/phone.ts': { surface: 'phone', who: '人' },
+  // The member's AI, by its record token (routes/records-ai-ops.ts): a plugin's 業務の関数 only (door-ai.test.ts).
+  'routes/records-ai-ops.ts': { surface: 'ai', who: 'AI' },
 }
 /**
  * Each entrance called inside the server, with no route of its own: the one wiring file that calls it, its surface, the

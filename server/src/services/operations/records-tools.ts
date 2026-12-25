@@ -190,7 +190,7 @@ export interface RecordsGrant {
 export interface RecordsScope {
   /** Who the entrance said came. */
   asked: Member
-  who: { kind: 'human' }
+  who: { kind: 'human' | 'ai' }
   /** That membership as the scope read it. */
   member: Member
   plugin: RecordsGrant
