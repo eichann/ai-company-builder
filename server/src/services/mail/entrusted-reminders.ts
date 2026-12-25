@@ -213,6 +213,9 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
   }
   const taken = (companyId: string, id: string, round: number) => new Set(repo(companyId).sends(id).filter(x => x.round === round).map(x => x.to))
 
+  /** What the member would want to know of first. */
+  const worst = (held: ReminderHeld[]): ReminderHold | null => held.find(h => !REMINDER_CALM_HOLDS.has(h.why))?.why ?? held[0]?.why ?? null
+
   type Step = { result: AnswerResult } | { round: ReminderRoundRow; content: ReminderContent; go: Go[]; held: ReminderHeld[] }
   /** Judges and carries out what is not a send: whose turn it is now, an end, or why not this time. In a transaction. */
   function decide(companyId: string, id: string, look: Look): Step {
@@ -250,13 +253,12 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
       if ('hold' in j) held.push({ to: at.member, why: j.hold })
       else go.push({ ...at, nth: j.nth })
     }
-    // What the member would want to know of first.
-    const why = held.find(h => !REMINDER_CALM_HOLDS.has(h.why))?.why ?? held[0]?.why ?? null
+    const why = worst(held)
     repo(companyId).holdRound(id, round.round, why)
     return go.length > 0 ? { round, content, go, held } : { result: { is: 'held', why: why ?? 'not_now' } }
   }
 
-  /** What became of one being sent. False: it was settled already (the clock made it `unknown`), nothing more is done. */
+  /** What became of one being sent. Settled already (the clock made it `unknown`): nothing more is done. */
   function settle(companyId: string, id: string, round: number, to: string, answer: { ok: true; ref: string | null } | { ok: false; kind: SendFailureKind; reason: string }): 'sent' | 'not_sent' | 'unknown' {
     return deps.transactions.run(() => {
       const outcome = sendOutcomeOf(answer)
@@ -387,7 +389,10 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
             repo(companyId).holdRound(id, round, why)
             return { ...step, held: [...step.held, { to, why }] }
           }
-          return repo(companyId).claimSend(id, { round, to, step: go.step, nth: go.nth, lookId: look.id, at: deps.clock.now() }) ? { is: 'go', ...go } : step
+          if (!repo(companyId).claimSend(id, { round, to, step: go.step, nth: go.nth, lookId: look.id, at: deps.clock.now() })) return step
+          // Somebody else is still without theirs: were this cut off here, the round would say so when it passes.
+          if (step.go.length > 1) repo(companyId).holdRound(id, round, 'unavailable')
+          return { is: 'go', ...go }
         })
         if ('result' in claimed) {
           if (sends.length === 0) return ok(claimed.result)
@@ -424,10 +429,15 @@ export function createEntrustedReminders(deps: EntrustedReminderDeps) {
       }
       return deps.transactions.run((): ReminderAnswer<AnswerResult> => {
         const r = repo(companyId).byId(id)!
-        // Everyone whose turn it is had theirs, or needs none now: the round is over before its time.
         const t = repo(companyId).rounds(id).find(x => x.round === round)
-        if (r.endedAt === null && t?.state === 'waiting' && sends.length > 0 && held.every(h => REMINDER_CALM_HOLDS.has(h.why))) closeRound(companyId, r, { ...t, reason: null })
-        return sends.length > 0 ? ok({ is: 'sends', sends, held }) : ok({ is: 'held', why: held.find(h => !REMINDER_CALM_HOLDS.has(h.why))?.why ?? held[0]?.why ?? 'not_now' })
+        if (r.endedAt === null && t?.state === 'waiting') {
+          const reason = worst(held)
+          // Everyone whose turn it is had theirs, or needs none now: the round is over before its time.
+          if (sends.length > 0 && (reason === null || REMINDER_CALM_HOLDS.has(reason))) closeRound(companyId, r, { ...t, reason: null })
+          // One judged later was fine: that does not hide who went without.
+          else repo(companyId).holdRound(id, round, reason)
+        }
+        return sends.length > 0 ? ok({ is: 'sends', sends, held }) : ok({ is: 'held', why: worst(held) ?? 'not_now' })
       })
     },
 

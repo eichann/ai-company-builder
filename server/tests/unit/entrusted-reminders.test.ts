@@ -787,6 +787,25 @@ describe('順番に何人も通る物', () => {
     expect(posted).toHaveLength(1)
   })
 
+  it('1人目に送れなかったことは、2人目に届いても消えない', async () => {
+    const id = await made(CHECK)
+    round(0, CHECK)
+    reach = { 'u-kashiwagi': 'elsewhere' }
+    await look(id, turn([null, '柏木'], [null, '森下']), CHECK.subject!)
+    now = ms(CHECK.times[0].until)
+    svc.sweep(CO)
+    expect(told).toEqual([{ of: 'round', round: 1, what: 'partly', why: 'destination_changed', last: false }])
+  })
+
+  it('1人目へ送ったところでサーバーが止まったら、2人目に送っていないことを知らせる', async () => {
+    const id = await made(CHECK)
+    round(0, CHECK)
+    answerOf = () => { now = ms(CHECK.times[0].until); svc.sweep(CO); return { ok: true, ref: null } }
+    await look(id, turn([null, '柏木'], [null, '森下']), CHECK.subject!)
+    svc.sweep(CO)
+    expect(told).toContainEqual({ of: 'round', round: 1, what: 'partly', why: expect.any(String), last: false })
+  })
+
   it('見せていない人が番に混ざっていたら、その人には送らず知らせる。見せた人には届く', async () => {
     const id = await made(CHECK)
     round(0, CHECK)
