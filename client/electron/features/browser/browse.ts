@@ -11,20 +11,22 @@
 // `browseWindow`, the policy store's stop, the session's HTTP client, the context and the operator.
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import {
-  BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, aimedAction, browseCard, browserAllUnread, browserPageAsksSignIn, browseHistoryEntry, browseLogStep, browseMaterial, browseWordsForAi, pageWithScreen, parseBrowseAnswer,
-  type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseStop, type BrowserBrowseSurface, type BrowserPageSnapshot,
+  BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, browseCard, browseMaterial, browseWordsForAi, parseBrowseAnswer,
+  type BrowserBrowseSurface,
 } from '../../../shared/browser-browse'
 import { carriedWordsForAi } from '../../../shared/browser-carried'
-import { pointMaterial, pointPage, readPointed, type PointItem, type Pointed } from '../../../shared/browser-point'
 import type { CarriedValues } from './carried-values'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
+import type { WorkAnswer } from '../../../shared/browser-frame-writes'
 import { createOperatorTrail } from '../../../shared/browser-operator-trail'
-import { DEFAULT_BROWSER_OPERATOR_TOOLSET, readToolsetAnswer, toolsetHistory, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
+import { DEFAULT_BROWSER_OPERATOR_TOOLSET, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import { BROWSER_WORDS, noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome } from '../../../../shared/core/browser-run-log'
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
+import { NO_PAGE_WRITES, operatePage } from './page-operation'
+import { readPageValues } from './page-values'
 import { sendEnd, type PendingEnds } from './pending-ends'
 import type { PreviewOperator } from './preview'
 import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
@@ -60,6 +62,8 @@ export interface BrowserBrowseDeps {
   toolset?: () => BrowserOperatorToolset
   /** Where the values read for the consultation's headings are held for its next write task; absent: none is read. */
   carried?: CarriedValues
+  /** The waits before the operator is asked again after no answer (tests shorten them). */
+  againMs?: readonly number[]
 }
 
 export type BrowserBrowseOutcome =
@@ -68,9 +72,6 @@ export type BrowserBrowseOutcome =
 
 /** How often the AI stop is asked while a run goes on (an emergency stop ends the operator's step within this). */
 const STOP_CHECK_MS = 500
-
-/** Kept free at the end of a run's time, so reading its values never costs the run itself. */
-const VALUES_MARGIN_MS = 5_000
 
 /** The cards kept in memory (per signed-in member), at most this many: the oldest go first. */
 const KEPT_CARDS = 100
@@ -169,91 +170,69 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // On a company account screen (or moving there) the AI never starts: the person finishes the login first.
       if (!(await win.enter(() => deps.stopped(companyId) || !current()))) { reason = win.signingIn?.() ? 'need-login' : 'refused'; return refused(win.signingIn?.() ? BROWSER_WORDS.signingIn : W.failed) }
 
-      const history: BrowserBrowseHistoryEntry[] = []
-      // The operator's own working memory between its fresh, tool-less steps (never the chat AI's).
-      let notes = ''
       // Its trail for the member's card only (outside text: never the chat AI's words or the server's log).
       const trail = createOperatorTrail('browse', toolset)
-      for (let round = 1; round <= L.rounds; round++) {
-        if (!current()) { outcome = 'stopped'; reason = whyNot(); return refused(W.interrupted) }
-        // No frame the write gate does not see (a login check left in the page): stop, as a run does.
-        if (!win.pageClean()) { outcome = 'stopped'; reason = 'other-frames'; return refused(W.failed) }
-        // The server asks again before every step: the PC, the setting, the stop, the person's level; the lease renewed.
-        const going = await deps.api.runContinue(companyId, runId)
-        if (going.kind !== 'ok') { outcome = 'stopped'; reason = going.kind === 'no-answer' ? 'no-answer' : 'refused'; return refused(refusedWords(going)) }
-        const shown: BrowserPageSnapshot | null = await win.snapshot()
-        if (!current()) { outcome = 'stopped'; reason = whyNot(); return refused(W.interrupted) }
-        if (!shown) { reason = 'blocked'; return refused(W.failed) }
-        // A sign-in page (a password field): stopped before its screen is taken — the person signs in in the window.
-        const signIn = browserPageAsksSignIn(shown)
-        let page = shown
-        let parsed: ReturnType<typeof parseBrowseAnswer> & { reason?: unknown }
-        if (signIn) {
-          parsed = { answer: { do: 'stop', why: 'need-login', unread: browserAllUnread(input.items.length) } }
-        } else {
-          // The screen beside the text, its elements marked by number: for this step's operator only, then dropped. Its size
-          // goes with the page (a press by position is measured in its pixels).
-          const image = (await win.screenshot?.(shown)) ?? null
-          page = pageWithScreen(shown, image)
-          if (!current()) { outcome = 'stopped'; reason = whyNot(); return refused(W.interrupted) }
-          const left = deadline - now()
-          if (left <= 0) { outcome = 'stopped'; reason = 'timeout'; return refused(W.interrupted) }
-          const step = await operator.step({
-            cli: resolved.cli, model: operator.model, signal: cut.signal, timeoutMs: Math.min(L.roundMs, left), parentEnv, prompt: 'browse', toolset,
-            material: browseMaterial({ task: input.task, items: input.items, page, history: toolsetHistory(toolset, history), notes, round }), image,
-          })
-          if (!current()) { outcome = 'stopped'; reason = whyNot(); return refused(W.interrupted) }
-          if (!step.ok) { reason = 'operator-failed'; return refused(W.failed) }
-          const read = readToolsetAnswer(toolset, step.text, { page, history, host })
-          parsed = 'problem' in read ? read : parseBrowseAnswer(read.text, { snapshot: page, items: input.items.length })
-        }
-        if ('problem' in parsed) { reason = 'bad-answer'; return refused(W.failed) }
-        const answer = parsed.answer
-        if (parsed.notes !== undefined) notes = parsed.notes
-        trail.notes(parsed.notes)
-        trail.unlisted(parsed.unlisted)
-        if (answer.do === 'done' || answer.do === 'stop') {
-          trail.end(answer.do, signIn ? null : parsed.reason)
-          const end = answer.do === 'done' ? { kind: 'done' as const, result: answer.result } : { kind: 'stopped' as const, why: answer.why as BrowserBrowseStop }
-          outcome = answer.do === 'done' ? 'done' : 'stopped'
-          if (answer.do === 'stop') reason = answer.why
-          // The headings' values off the page the operator ended on: a second closed AI only points at them, the app reads
-          // them (browser-point.ts). Nothing pointed at, or this step failing, costs only the values: the card stays.
-          const items = input.items.filter((_, i) => !answer.unread.includes(i + 1)).map((label): PointItem => ({ label, kind: 'any' }))
-          let read: Pointed[] = []
-          if (deps.carried && input.conversationId && answer.do === 'done' && items.length > 0 && win.words
-            && (await deps.api.runContinue(companyId, runId)).kind === 'ok') {
-            const words = await win.words().catch(() => null)
-            const page = words ? pointPage(words) : null
-            const left = deadline - now() - VALUES_MARGIN_MS
-            const step = page && page.lines.length > 0 && left > 0 && current() ? await operator.step({
-              cli: resolved.cli, model: operator.model, signal: cut.signal, timeoutMs: Math.min(L.roundMs, left), parentEnv, prompt: 'point', material: pointMaterial(input.task, items, page),
-            }) : null
-            // Stopped meanwhile: no value, but what the operator had read by then is still the member's card.
-            if (page && step?.ok && current()) read = readPointed(step.text, items, page) ?? []
-          }
-          // Kept for this member only, in memory: the card is the one place what the operator read is shown.
-          if (deps.userId() !== userId) { outcome = 'stopped'; reason = 'context-changed'; return refused(W.interrupted) }
-          const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, items.map(i => i.label), read) ?? []
-          keep(key(userId, companyId, runId), {
-            card: browseCard({ host, items: input.items, outcome: end, unread: answer.unread, carried }),
-            readAt: new Date(now()).toISOString(), siteLabel: host, trail: [trail.view()],
-          })
-          return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : { kind: 'stopped', why: end.why }, input.items, answer.unread), carriedWordsForAi(carried)].filter(w => w !== '').join('\n') }
-        }
-        const action: BrowserBrowseAction = answer
-        // A press by position or a typing without a ref: what the window's hit-test finds there now; refused → nothing done.
-        const aimed = aimedAction(action) ? (await win.aim?.(action)) ?? { ok: false as const, why: 'nothing' as const } : undefined
-        if (aimed && !aimed.ok) { history.push({ do: action.do, outcome: 'refused', why: aimed.why }); continue }
-        const logStep = browseLogStep(action, page, host, aimed)
-        if (steps.length < BROWSER_RUN_LIMITS.steps) steps.push(logStep)
-        trail.step(logStep, parsed.reason)
-        const done = await win.act(action, cut.signal)
-        history.push(browseHistoryEntry(action, done))
+      // The server's last refusal of a step, for the consultation AI's words.
+      let refusal: Exclude<BrowserLinesAnswer, { kind: 'ok' }> | null = null
+      const got = await operatePage({
+        win,
+        operator: { toolset, ask: turn => operator.step({ cli: resolved.cli, model: operator.model, parentEnv, prompt: 'browse', toolset, ...turn }) },
+        task: {
+          host, items: input.items.length, values: [],
+          material: turn => browseMaterial({ task: input.task, items: input.items, ...turn }),
+          read: (text, page) => {
+            const parsed = parseBrowseAnswer(text, { snapshot: page, items: input.items.length })
+            if ('problem' in parsed) return parsed
+            const answer: WorkAnswer = parsed.answer.do === 'done' ? { ...parsed.answer, checks: [], comparedName: null }
+              : parsed.answer.do === 'stop' ? { ...parsed.answer, question: null } : parsed.answer
+            return { ...parsed, answer }
+          },
+        },
+        writes: NO_PAGE_WRITES,
+        going: {
+          // `whyNot` is told in this run's own reasons below; the loop only passes it on.
+          current, whyNot: () => 'context-changed', steps: L.rounds, timeLeft: () => deadline - now(), signal: cut.signal,
+          ...(deps.againMs ? { againMs: deps.againMs } : {}),
+          nextStep: async () => {
+            // The server asks again before every step: the PC, the setting, the stop, the person's level; the lease renewed.
+            const going = await deps.api.runContinue(companyId, runId)
+            if (going.kind === 'ok') return null
+            refusal = going
+            return { reason: going.kind === 'no-answer' ? 'no-answer' : 'refused', why: 'server-refused' }
+          },
+        },
+        record: { trail, log: steps },
+      })
+      if (got.kind === 'end') {
+        outcome = got.reason === 'operator-failed' || got.reason === 'bad-answer' || got.reason === 'blocked' ? 'failed' : 'stopped'
+        reason = got.reason === 'context-changed' ? whyNot() : got.reason
+        if (refusal) return refused(refusedWords(refusal))
+        return refused(got.reason === 'context-changed' || got.reason === 'timeout' || got.reason === 'rounds' ? W.interrupted : W.failed)
       }
-      outcome = 'stopped'
-      reason = 'rounds'
-      return refused(W.interrupted)
+      const answer = got.answer
+      const end = answer.do === 'stop' ? { kind: 'stopped' as const, why: answer.why } : { kind: 'done' as const, result: answer.do === 'done' ? answer.result : '' }
+      outcome = end.kind
+      if (end.kind === 'stopped') reason = end.why
+      // The headings' values off the page the operator ended on (page-values.ts), what a stop meanwhile leaves out aside: what
+      // the operator had read by then is still the member's card.
+      const labels = input.items.filter((_, i) => !answer.unread.includes(i + 1))
+      const read = deps.carried && input.conversationId && answer.do === 'done' ? await readPageValues({
+        runId, ...(deps.log ? { log: deps.log } : {}), win, task: input.task, labels, operator, cli: resolved.cli, parentEnv, signal: cut.signal, current, timeLeft: () => deadline - now(),
+        renew: async () => (await deps.api.runContinue(companyId, runId)).kind === 'ok',
+      }) : []
+      // Kept for this member only, in memory: the card is the one place what the operator read is shown.
+      if (deps.userId() !== userId) { outcome = 'stopped'; reason = 'context-changed'; return refused(W.interrupted) }
+      const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, labels, read) ?? []
+      const k = key(userId, companyId, runId)
+      const readAt = new Date(now()).toISOString()
+      const view = (values: typeof carried): BrowserInspectionView => ({
+        card: browseCard({ host, items: input.items, outcome: end, unread: answer.unread, carried: values }),
+        readAt, siteLabel: host, trail: [trail.view()],
+      })
+      keep(k, view(carried))
+      // The card's copy of the values goes when they do; the rest of the card stays.
+      if (carried.length > 0) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([])) })
+      return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : end, input.items, answer.unread), carriedWordsForAi(carried)].filter(w => w !== '').join('\n') }
     } finally {
       clearTimeout(timer)
       clearInterval(watchStop)

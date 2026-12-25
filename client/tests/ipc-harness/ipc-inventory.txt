@@ -1184,7 +1184,7 @@ contract.type IpcInvokeChannels.'browserRecording:get' = 'browserRecording:get':
 contract.type IpcInvokeChannels.'browserRecording:send' = 'browserRecording:send': { args: [companyId: string]; result: BrowserRecordingResult }
 contract.type IpcInvokeChannels.'browserRecording:start' = 'browserRecording:start': { args: [companyId: string, host: string]; result: BrowserRecordingResult }
 contract.type IpcInvokeChannels.'browserRecording:stop' = 'browserRecording:stop': { args: [companyId: string]; result: BrowserRecordingResult }
-contract.type IpcInvokeChannels.'browserShow:companySkillState' = 'browserShow:companySkillState': { args: [companyId: string, draftId: string, conversationId?: string | null]; result: CompanySkillState }
+contract.type IpcInvokeChannels.'browserShow:companySkillState' = 'browserShow:companySkillState': { args: [companyId: string, draftId: string, version: string, conversationId?: string | null]; result: CompanySkillState }
 contract.type IpcInvokeChannels.'browserShow:example' = 'browserShow:example': { args: [companyId: string, conversationId: string | null, call: ShowExampleCall]; result: BrowserRecordingResult }
 contract.type IpcInvokeChannels.'browserShow:makeCompanySkill' = 'browserShow:makeCompanySkill': { args: [companyId: string, draftId: string, version: string, conversationId?: string | null]; result: CompanySkillPressResult }
 contract.type IpcInvokeChannels.'calendar:today' = 'calendar:today': { args: [companyId: string, options?: CalendarTodayOptions]; result: CalendarTodayResult }
@@ -1396,7 +1396,7 @@ contract.type IpcInvokeChannels.'pluginOperations:recreate' = 'pluginOperations:
 contract.type IpcInvokeChannels.'pluginOperations:undo' = 'pluginOperations:undo': { args: [companyId: string, pluginId: string, operationId: string, conversationId?: string]; result: PluginOperationResult }
 contract.type IpcInvokeChannels.'pluginSteps:continuation' = 'pluginSteps:continuation': { args: [companyId: string, recordId: string]; result: PluginStepContinuation | null }
 contract.type IpcInvokeChannels.'pluginSteps:continue' = 'pluginSteps:continue': { args: [companyId: string, recordId: string, companyRoot?: string]; result: PluginStepContinueResult }
-contract.type IpcInvokeChannels.'pluginSteps:deliverables' = 'pluginSteps:deliverables': { args: [companyId: string, recordId: string]; result: StepDeliverablesView | null }
+contract.type IpcInvokeChannels.'pluginSteps:deliverables' = 'pluginSteps:deliverables': { args: [companyId: string, recordId: string]; result: StepDeliverablesView | 'unread' | null }
 contract.type IpcInvokeChannels.'pluginSteps:onRecord' = 'pluginSteps:onRecord': { args: [companyId: string, recordId: string]; result: PluginStepButton[] }
 contract.type IpcInvokeChannels.'pluginSteps:start' = 'pluginSteps:start': { args: [companyId: string, recordId: string, pluginId: string, step: string, companyRoot?: string]; result: PluginStepStartResult }
 contract.type IpcInvokeChannels.'plugins:bridge' = 'plugins:bridge': { args: [companyId: string, plugin: PluginPackageRef, op: string, args: unknown, pressed?: true]; result: PluginBridgeAnswer }
@@ -1663,7 +1663,7 @@ main.handle browserRecording:get @ features/browser/recording-ipc.ts (companyId)
 main.handle browserRecording:send @ features/browser/recording-ipc.ts (companyId)
 main.handle browserRecording:start @ features/browser/recording-ipc.ts (companyId, host)
 main.handle browserRecording:stop @ features/browser/recording-ipc.ts (companyId)
-main.handle browserShow:companySkillState @ features/browser/show/company-skill.ts (companyId, draftId, conversationId)
+main.handle browserShow:companySkillState @ features/browser/show/company-skill.ts (companyId, draftId, version, conversationId)
 main.handle browserShow:example @ features/browser/show/example.ts (companyId, conversationId, call)
 main.handle browserShow:makeCompanySkill @ features/browser/show/company-skill.ts (companyId, draftId, version, conversationId)
 main.handle calendar:today @ features/calendar/ipc.ts (companyId: string, options?: CalendarTodayOptions)
@@ -2104,8 +2104,8 @@ preload closeDocView -> invoke docView:close($0, $1)
 preload closeDocView : (viewId: number, keepPlace?: boolean | undefined) => Promise<void>
 preload closeOutsideWork -> invoke jobs:closeOutsideWork($0, $1)
 preload closeOutsideWork : (companyId: string, workId: string) => Promise<JobActionResult>
-preload companySkillState -> invoke browserShow:companySkillState($0, $1, $2)
-preload companySkillState : (companyId: string, draftId: string, conversationId?: string | null | undefined) => Promise<CompanySkillState>
+preload companySkillState -> invoke browserShow:companySkillState($0, $1, $2, $3)
+preload companySkillState : (companyId: string, draftId: string, version: string, conversationId?: string | null | undefined) => Promise<CompanySkillState>
 preload completeHandoffTurn -> invoke handoff:complete($0, $1, $2)
 preload completeHandoffTurn : (company: string, id: string, receipt: HandoffCompletion) => Promise<void>
 preload confirmBrowserExecution -> invoke browserPlans:confirm($0, $1, $2)
@@ -2653,7 +2653,7 @@ preload readOutboundMailAttachmentPages : (companyId: string, messageId: string,
 preload readStepContinuation -> invoke pluginSteps:continuation($0, $1)
 preload readStepContinuation : (companyId: string, recordId: string) => Promise<PluginStepContinuation | null>
 preload readStepDeliverables -> invoke pluginSteps:deliverables($0, $1)
-preload readStepDeliverables : (companyId: string, recordId: string) => Promise<StepDeliverablesView | null>
+preload readStepDeliverables : (companyId: string, recordId: string) => Promise<StepDeliverablesView | "unread" | null>
 preload rebuildWritingStyle -> invoke writingStyle:rebuild($0)
 preload rebuildWritingStyle : (companyId: string) => Promise<WritingStyleResult>
 preload reconcileJobOccurrence -> invoke jobs:reconcileOccurrence($0, $1, $2, $3, $4, $5)

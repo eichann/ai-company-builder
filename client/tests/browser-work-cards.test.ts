@@ -203,7 +203,7 @@ async function nothingToPress(wiring: Wiring, expected: 'refused' | 'unknown', r
     await wiring.press(COMPANY, run, 3, true), await wiring.press(COMPANY, run, 3, false), await wiring.confirm(COMPANY, run, 'not_done'), await wiring.confirm(COMPANY, run, 'done'),
   ]) assert.equal(answer === null ? 'unknown' : answer.ok ? 'taken' : 'refused', expected)
 }
-const stopped = (why: WorkStopReason) => workWordsForAi({ kind: 'stopped', why }, [], [])
+const stopped = (why: WorkStopReason) => workWordsForAi({ kind: 'stopped', why }, [], [], [], false, [], { now: ['見る'], later: [] })
 
 test('each card comes up, is listed as what it is, takes only its own press, once, and is gone: one write leaves, after the press', async () => {
   for (const kind of KINDS) {
@@ -483,7 +483,7 @@ const DOUBT_LINE = 'POST /items'
 /** A run whose write got no answer from the site: its card offers ［済んでいた］／［されていなかった］. */
 async function inDoubt(over: Partial<World> = {}) {
   const w = world({ card: 'none', noSiteAnswer: true, now: () => T0 + MIN, ...over })
-  assert.equal(await request(w).words, workWordsForAi({ kind: 'unknown' }, [], [], [], false, [], { now: [], later: ['済んでいた', 'されていなかった'] }))
+  assert.equal(await request(w).words, workWordsForAi({ kind: 'unknown' }, [], [], [], false, [], { now: ['見る'], later: ['済んでいた', 'されていなかった'] }))
   assert.deepEqual([view(w.wiring).result?.outcome, view(w.wiring).result?.unknown, view(w.wiring).result?.notDone], ['unknown', [DOUBT_LINE], []])
   return w
 }

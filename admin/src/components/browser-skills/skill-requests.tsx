@@ -10,7 +10,7 @@ import { Callout } from '@/components/ui/callout'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
 import {
-  REQUEST_FIRST_RUN_NOTE, REQUEST_NOT_REGISTERED, REQUEST_PRE_APPROVED_LABEL, REQUEST_STEPS_SUMMARY, REQUEST_WRITES_TITLE,
+  REQUEST_FIRST_RUN_NOTE, REQUEST_NOT_REGISTERED, REQUEST_PRE_APPROVED_LABEL, REQUEST_REPLACES, REQUEST_STEPS_SUMMARY, REQUEST_WRITES_TITLE,
   REQUESTS_DESCRIPTION, REQUESTS_LOAD_FAILED, REQUESTS_TITLE, isOpenRequest, requestFromWords,
 } from '@/lib/agent-browser-skills'
 import { browserSkillRequestsApi, type BrowserSkillRequestView } from '@/lib/api'
@@ -77,6 +77,7 @@ export function SkillRequests({ companyId, onDecided }: { companyId: string; onD
                 <span className="break-all font-mono text-small text-muted-foreground">{r.domain}</span>
                 <span className="text-small text-muted-foreground">{requestFromWords(r.requestedBy.name, formatDateTime(r.requestedAt))}</span>
               </div>
+              {r.replaces && <p className="text-small font-semibold">{REQUEST_REPLACES}</p>}
               {!r.domainRegistered && <Callout variant="warning">{REQUEST_NOT_REGISTERED(r.domain)}</Callout>}
               {r.writes.length > 0 && (
                 <div>

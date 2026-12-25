@@ -14,3 +14,8 @@ data
 !.env.example
 .personal
 client/release-*
+
+# Tests are not part of an image, and `next build` type-checks every file it is given: the admin's tests use
+# packages the image does not install (2026-12-25: shared/testing's parser stopped the build on main).
+admin/tests
+shared/testing

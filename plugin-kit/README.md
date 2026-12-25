@@ -85,11 +85,12 @@ mkdir my-plugin-ws && cd my-plugin-ws
 ln -s <本体のチェックアウト（.acb-core-ref のコミット）> core
 git clone <プラグインのリポジトリ> plugin
 cd plugin
-node ../core/plugin-kit/bin/acb-kit.mjs check   <id>@0.1.0 --strict
-node ../core/plugin-kit/bin/acb-kit.mjs test-ui <id>@0.1.0 --specs tests/ui
+node ../core/plugin-kit/bin/acb-kit.mjs try    <id>@0.1.0   # 作っている間、直すたびに（十数秒）
+node ../core/plugin-kit/bin/acb-kit.mjs finish <id>@0.1.0   # 作り終えたら1回（数分）
 ```
 
-確かめる順番は、速いものからです。
+`try` は `check --strict` のあと、デモの台本を一度通して `<id>.demo.html` を書きます。`finish` は `try` のあと、画面の試験と写真
+（`tests/ui` があればそれも）、受け入れのケースを、まとめて行います。1つずつ動かす時は、次の命令です。
 
 | コマンド | 分かること | 分からないこと |
 |---|---|---|
@@ -793,12 +794,16 @@ node ../core/plugin-kit/bin/acb-kit.mjs export-demo <id>@0.1.0 --out demo.html
 
 - 本体の画面は、本体のチェックアウトの `client/tests/plugin-demo` から組み立てます（初回は 20 秒ほど。同じ本体なら使い回します）。
   そのため、プラグインのリポジトリの CI は本体の client も入れます（雛形の CI に入っています）。
+- 本体のチェックアウトの無い所でも動かすなら、`acb-kit pack <新しいフォルダ>` で、確かめとデモの書き出しだけを固めます（約 9 MB。
+  組み立ては済んでいるので、初回も待ちません）。`node <フォルダ>/acb-kit-demo.mjs <版のフォルダ> --out demo.html` の1つだけで、直すところか、
+  書いたデモの場所を JSON の1行で返します。ブラウザは使わないので台本は通さず（`played: false`）、`ui-src` の画面は断ります。
 - 見せられる画面は、タブと記録のカードの画面です。ファイルの操作の画面と、承認の確かめ（`confirm` の `action: approve`）は、まだ見せられません（書き出す時に断ります）。
 
 - **台本**は `demo/script.yaml` に書きます（書き方は `src/demo/script.ts` の先頭、見本は
   `sample/demo/sample-corporate-sales/`）。見る人は［次へ］で進み、画面のボタンを自分で押すこともできます。
   手順ごとに画面を開き直します。画面の中で開いた所（一覧から開いた1件など）は次の手順に続きません。
-- **書き出す前に、台本を一度通します**（Chromium で［次へ］を最後まで）。ボタンや文字が画面に無ければ、手順の番号を言って、
+- **書き出す前に、台本を一度通します**（Chromium で［次へ］を最後まで。アプリの HTML の表示と同じ決まりで開き、ファイルとしても
+  開けるかを見ます。どちらかで画面が出なければ、書き出しません）。ボタンや文字が画面に無ければ、手順の番号を言って、
   書き出しません。台本は、画面に見えている文字で書きます（読み上げ用の名前 `aria-label` では見つかりません）。
   ブラウザが無ければ、キットのフォルダで `npx playwright install chromium`。通さずに書き出すなら `--no-play`。
 - 同じ台本は `test-ui` が画面のテストとして動かします（`demo/script.yaml` があれば自動で）。画面が変わって
@@ -822,10 +827,63 @@ node ../core/plugin-kit/bin/acb-kit.mjs export-demo <id>@0.1.0 --out demo.html
     - title: 外の側から見る
       outside: deal-000001
   ```
+- **指紋**: 書き出したファイルの先頭（`<meta name="acb-demo">`）に、版・包みの指紋（`check` と同じ）・デモ全体の指紋が入ります。
+  同じ版のまま直しても、どの中身のデモかを見分けられます。
 - **感想**: 見る人は画面ごとに「ここが分かりにくい」を書き、［ファイルに書き出す］で JSON のファイルにできます
-  （どこにも送りません）。
+  （どこにも送りません）。アプリの中で開いた時は書き出せないので、残すときはブラウザで開きます。
 - **見本のデータだけ**: 見本データ（`<id>.sample.json`）以外からは書き出しません。台本・AI の出力・画面に、
   見本にない本物らしいメールアドレスや電話番号があれば断ります（例には `example.com` などを使います）。
+
+## サイトの中で AI が働く場面（見本の画面）
+
+API が無く、ブラウザで入れるしかない仕事は、デモの中で**見本の画面**を動かして見せます。本物のサイトは開きません。
+見本の画面は、宣言（`site.yaml` と `browser.yaml`）だけから作る素っ気ないページです。ロゴや色は写さず、外とは通信しません。
+見本：`sample-approval/demo/`（申請して、あとで状態を読む）、`sample-browser/training/`（空きを読み、2枚に続けて入れる）。
+
+```yaml
+# demo/sites/request/site.yaml
+label: 備品の申請サイト          # 画面に出る名前。本物のサービス名は書かない
+host: request.acb-twin.test      # いつも 〜.acb-twin.test（本物の住所は書かない。デモにも出ない）
+from: hearing                    # hearing＝聞き取りだけで想像した ／ recording＝見せてもらった操作の記録から
+# expires: 2027-01-24            # from: recording の時に要る。記録が消える日（過ぎた見本は書き出せない）
+login: shared                    # なくてもよい。会社の共通ログインの入口のボタンを、最初に1回だけ見せる
+pages:
+  - path: /requests/new          # 送るページ：fields・submit・done
+    title: 備品を申請する
+    fields:
+      - { name: item, label: 品名, kind: text }     # text / number / date / select（options）/ textarea
+    submit: { label: 申請する, method: POST, path: /requests }
+    done: { title: 申請を受け付けました, number: "R-{n}" }
+  - path: /requests/detail       # 読むだけのページ：shows だけ（番号や状態を読む段）。値は書かない
+    title: 申請の詳細
+    shows:
+      - { name: state, label: 状態 }
+```
+
+```yaml
+# demo/script.yaml（値は架空の物だけ。見出しで書く）
+sites:
+  request: sites/request
+steps:
+  - title: AI が申請のサイトに入れる
+    screen: タブ「備品の購入」
+    browser: { site: request, pages: [/requests/new], values: { 品名: 椅子 2脚 } }
+  - title: 次の日、状態を読む
+    browser: { site: request, pages: [/requests/detail], values: { 状態: 承認済み } }
+```
+
+- **印**：窓の上に「想像で作った画面」（点線の枠）か「見せてもらった画面から」が、たたんでも出ます。どちらも「本物のサイトではありません」と書きます。
+- **送る前**：`browser.yaml` の書き込み先が `confirm: person` なら、ACB が止めて中身を見せ、見る人が押すと進みます。［次へ］でも押せるので、押す数は増えません。
+- **確かめ**：送り先が `browser.yaml` に合わない、値の見出しがページに無い、選べない選択肢、`max` を超える、は書き出す時に断ります。
+  書き出す前の通しでも、ページが実際に送った中身が台本と違えば止まります。
+- `browser.yaml` は送るページがある時だけ要ります。読むだけのページだけなら要りません。
+- 番号は `R-0001` から順に出ます。あとで読む手順の `values` にも、同じ番号を書きます。
+- `browser` の手順には `press`・`then`・`consult`・`outside`・`clock` を書けません（サイトを使う段は、人が始める仕事だけです）。
+- ファイルの欄は、デモではまだ見せられません（欄を外し、添付のことは `say` に書きます）。
+- `from: recording` の見本は、画面に出る言葉の一覧を見て、人の名前や業務の中身が混ざっていないか確かめてから `--words-ok` をつけて書き出します。
+  書き出した HTML は手を離れるので、期限が来ても消せません。
+- デモを作らずに見本の画面だけを試すのは `acb-kit browser try <見本のサイトのフォルダ> --press`（値は `values.sample.json`）。
+- ここで確かめられるのは、宣言と流れだけです。本物のサイトで動くかと、窓の守りは、本物のアプリの事前テストで確かめます。
 
 ## AI が動く画面のデモ（Rundown 型）: 実行の出来事を再生する
 

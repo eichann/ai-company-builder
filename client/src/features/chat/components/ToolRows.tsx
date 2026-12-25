@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { memo, useContext, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   CaretDown,
@@ -19,6 +19,11 @@ import {
 import { referenceFromTool } from '../../../../shared/consultation-reference'
 import { REVIEW_TOOL_ID } from '../../../../shared/review-request'
 import { manyLine } from '../../../../shared/tool-display'
+import { BROWSER_WORDS } from '../../../../shared/browser-operation'
+import { siteAtWork } from '../../../../shared/browser-browse'
+import { OpenSiteWindow } from '../../../shared/ui/OpenSiteWindow'
+import { Button } from '../../../shared/ui/primitives'
+import { ReviewActionsContext } from '../review-context'
 import { ConsultationReferenceLink } from './ConsultationReference'
 import { useAgentProgress } from '../agentStatusStore'
 import { documentToViewOf } from '../documentLink'
@@ -145,9 +150,24 @@ const ToolInvocationPartView = memo(function ToolInvocationPartView({ row }: { r
       )}
       </div>
       {isExpanded && isFinished && <ToolOutputDetail row={row} />}
+      {row.state === 'input-available' && <SiteAtWork row={row} />}
     </div>
   )
 }, toolRowPropsEqual)
+
+/** Under the row of an AI working in a site, while it runs: what it was asked, ［見る］ the site's window and ［止める］. */
+function SiteAtWork({ row }: { row: ToolRow }) {
+  const { live } = useContext(ReviewActionsContext)
+  const site = siteAtWork(row.toolName, row.input)
+  if (!site || !live) return null
+  return (
+    <div data-site-at-work className="mb-1 ml-8 flex flex-wrap items-center gap-2">
+      {site.task && <span className="w-full truncate text-small text-text-muted" title={site.task}>{site.task}</span>}
+      <OpenSiteWindow label={BROWSER_WORDS.see} open={() => live.openSite(site.host)} />
+      <Button size="sm" onClick={live.stop}>{BROWSER_WORDS.stop}</Button>
+    </div>
+  )
+}
 
 function ToolCountLabel({ count, running }: { count: number; running: number }) {
   const { t } = useTranslation()

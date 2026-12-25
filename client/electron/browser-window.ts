@@ -30,6 +30,7 @@ import net from 'node:net'
 import path from 'node:path'
 import { BrowserWindow, dialog, nativeImage, net as electronNet, screen, session, type Session, type WebContents, type WebFrameMain } from 'electron'
 import { SITE_WINDOW_MIN, SITE_WINDOW_SIZE, siteWindowPlace, type Rect } from './browser-window-place'
+import { windowShowing, type WindowShowing } from './browser-window-show'
 import { normalizeBrowserHost, type BrowserSiteSetting } from '../../shared/core/browser-operation'
 import type { BrowserSignInProvider } from '../../shared/core/browser-sign-ins'
 import { exploreAddressProblem, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
@@ -45,11 +46,13 @@ import {
   type BrowserRecordingObservation, type BrowserRecordingObserver, type BrowserRecordSurface,
 } from '../shared/browser-recorder'
 import {
-  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFileField, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
+  browserStoppedWord, type BrowserStoppedWord,
+  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFileField, readBrowserFieldHeadings, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserScrolled, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
   type BrowserActDialog, type BrowserActResult, type BrowserAim, type BrowserAimRefusal, type BrowserBrowseAction, type BrowserBrowseSurface,
+  type BrowserKey,
 } from '../shared/browser-browse'
 import {
-  BROWSE_CLICKED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, BROWSER_BROWSE_WORLD, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browsePointScript, browseSelectScript, browseStateScript, browsePutDateScript, BROWSE_DATE_KIND_SCRIPT,
+  BROWSE_CLICKED_SCRIPT, BROWSE_SCROLLED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, BROWSER_BROWSE_WORLD, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browseHasWordsScript, browsePointScript, browseScrollScript, browseSelectScript, browseStateScript, browsePutDateScript, BROWSE_DATE_KIND_SCRIPT,
 } from '../shared/browser-browse-script'
 import { drawScreenMarks, screenMarks } from '../shared/browser-screen-marks'
 import { settlePage } from './features/browser/page-settle'
@@ -61,6 +64,9 @@ import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-r
 import { appLog } from './app-log'
 import { isStandIn } from './features/browser/attach-files'
 import type { BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
+
+/** Electron's names for the operator's keys. */
+const KEY_CODES: Readonly<Record<BrowserKey, string>> = { Enter: 'Return', Escape: 'Escape', Tab: 'Tab', ArrowDown: 'Down', ArrowUp: 'Up', ArrowLeft: 'Left', ArrowRight: 'Right' }
 
 /** What `ai` mode needs: the approved step's decider (none = no write) and the emergency stop. */
 export interface BrowserAiGate {
@@ -235,6 +241,8 @@ interface SessionState extends BrowserWindowState {
   second: SessionState | null
   /** The open window's `spec.onBlocked`, told at each flush (null: no window, or it asked for none). */
   onBlocked: ((found: BrowserBlockedLoad[]) => void) | null
+  /** Told each refusal while the operator has the window (null: it has not), to tell it what the app stopped. */
+  onRefused: ((reason: string, resourceType?: string) => void) | null
 }
 
 const REFUSAL_LOG_MS = 10_000
@@ -297,11 +305,10 @@ export function startRefusingProxy(): Promise<number> {
   })
 }
 
-/** Where the window opens, from ACB's window in front (none: the system places it). */
-function placeBesideFront(): Rect | null {
-  const front = BrowserWindow.getFocusedWindow()
-  if (!front) return null
-  const app = front.getBounds()
+/** Where the window opens, from ACB's own window — also while another app is in front (none: the system places it). */
+function placeBeside(acb: BrowserWindow | null | undefined): Rect | null {
+  if (!acb || acb.isDestroyed()) return null
+  const app = acb.getBounds()
   const own = screen.getDisplayMatching(app)
   return siteWindowPlace(app, [own, ...screen.getAllDisplays().filter(d => d.id !== own.id)].map(d => d.workArea), screen.getCursorScreenPoint())
 }
@@ -309,6 +316,10 @@ function placeBesideFront(): Rect | null {
 export function createBrowserWindowShell(options: {
   log?: Pick<Console, 'warn'>
   show?: boolean
+  /** ACB's own window, which a site's window opens beside. */
+  appWindow?: () => BrowserWindow | null
+  /** Tells the person without taking the front (a notification): what a window has to say while they are not in it. */
+  notify?: (title: string, words: string) => void
   /** Login helpers for a site that does not carry its own (`BrowserWindowSite.loginHelpers`); none = none. */
   loginHelpers?: (host: string) => readonly BrowserLoginHelper[]
   /**
@@ -327,6 +338,11 @@ export function createBrowserWindowShell(options: {
   let refusingProxy: Promise<number> | null = null
   /** One lane per page-less session name, for the whole app run (a reopened window's too). */
   const lanes = createSessionLanes()
+  /** Said over the window the person is in; otherwise (the AI has it, or they work elsewhere) without taking the front. */
+  const tell = (win: BrowserWindow, words: string) => {
+    if (win.isDestroyed() || !win.isFocused()) { options.notify?.(BROWSER_WORDS.section, words); return }
+    void dialog.showMessageBox(win, { type: 'info', message: words, buttons: [BROWSER_WORDS.closeNotice] }).catch(() => { /* closed */ })
+  }
 
   const flush = (state: SessionState) => {
     if (state.flushTimer) { clearTimeout(state.flushTimer); state.flushTimer = null }
@@ -337,8 +353,9 @@ export function createBrowserWindowShell(options: {
       try { state.onBlocked?.(found) } catch { /* the controller's report never breaks the window */ }
     }
   }
-  const refuse = (state: SessionState, host: string, reason: string) => {
+  const refuse = (state: SessionState, host: string, reason: string, resourceType?: string) => {
     state.tally.add(host, reason)
+    state.onRefused?.(reason, resourceType)
     state.flushTimer ??= setTimeout(() => flush(state), REFUSAL_LOG_MS)
   }
 
@@ -361,7 +378,7 @@ export function createBrowserWindowShell(options: {
     if (state) return { ses, state }
     const created: SessionState = {
       site: null, mode: 'human', aiGateReady: false, helpers: [], signIns: [], contentsId: null, tally: createRefusalTally(), flushTimer: null,
-      blocked: createBlockedCollector(), onBlocked: null, second: null,
+      blocked: createBlockedCollector(), onBlocked: null, onRefused: null, second: null,
     }
     states.set(partition, created)
     state = created
@@ -382,7 +399,7 @@ export function createBrowserWindowShell(options: {
         // Collected only: the request is refused all the same (nothing is ever allowed from here).
         const found = blockedLoadOf(decision, request)
         if (found) created.blocked.add(found)
-        refuse(created, hostForLog(details.url), decision.reason)
+        refuse(created, hostForLog(details.url), decision.reason, details.resourceType)
       }
       if (decision.allow && of.mode === 'ai' && !isReadMethod(details.method)) gatedWrites.add(details.id)
       callback({ cancel: !decision.allow })
@@ -816,6 +833,15 @@ export function createBrowserWindowShell(options: {
       dbg.removeListener('detach', onDetach)
       dbg.detach()
     }
+    // Electron's own box for a page's alert / confirm raises the window over every app's, even one behind or minimized. While
+    // the gate answers the page's dialogs itself (`onMessage`) no box is made; at any other time the person gets it as ever.
+    // The event is Electron's internal one: were it renamed, the box would come up again (browser-window-electron.test.ts).
+    const boxes = contents.listeners('-run-dialog' as never) as Array<(...args: unknown[]) => void>
+    contents.removeAllListeners('-run-dialog' as never)
+    contents.on('-run-dialog' as never, ((...args: unknown[]) => {
+      if (state.aiGateReady && owner.holder() === 'ai' && gate?.dismissDialogs && contents.debugger.isAttached()) return
+      for (const box of boxes) box.apply(contents, args)
+    }) as never)
     async function attach() {
       pendingAttach = false
       if (contents.isDestroyed() || state.mode !== 'ai' || owner.holder() !== 'ai') return
@@ -951,6 +977,9 @@ export function createBrowserWindowShell(options: {
     navigateOnDragDrop: false,
     safeDialogs: true,
     spellcheck: false,
+    // The AI works in it wherever the member put it, behind others or in the Dock, and it is never brought up for that.
+    // From the start: a page once stopped there is not painted again until its window is shown.
+    backgroundThrottling: false,
     // Not offered to the sites opened here.
     disableBlinkFeatures: 'FetchLaterAPI',
   })
@@ -963,6 +992,7 @@ export function createBrowserWindowShell(options: {
       state.signIns = signInsOf(spec.site)
       state.blocked.drain()
       state.onBlocked = spec.onBlocked ?? null
+      state.onRefused = null
       state.mode = 'human'
       state.aiGateReady = false
       const win = new BrowserWindow({
@@ -970,11 +1000,12 @@ export function createBrowserWindowShell(options: {
         minWidth: SITE_WINDOW_MIN.width,
         minHeight: SITE_WINDOW_MIN.height,
         // Only as it opens: from then on it is where the member puts it.
-        ...(options.show === false ? {} : placeBesideFront()),
+        ...(options.show === false ? {} : placeBeside(options.appWindow?.())),
         title: `${BROWSER_WORDS.section} — ${spec.site.host}`,
         show: false,
         webPreferences: sitePreferences(ses),
       })
+      const showing = windowShowing(win, { openedBy: spec.openedBy, place: () => placeBeside(options.appWindow?.()) })
       const contents = win.webContents
       const contentsId = contents.id
       state.contentsId = contentsId
@@ -988,7 +1019,7 @@ export function createBrowserWindowShell(options: {
           const now = Date.now()
           if (win.isDestroyed() || now - lastNotice < SIGN_IN_NOTICE_MS) return
           lastNotice = now
-          void dialog.showMessageBox(win, { type: 'info', message: words, buttons: [BROWSER_WORDS.closeNotice] }).catch(() => { /* closed */ })
+          tell(win, words)
         },
       }
       guardContents(contents, state, signIn, details => openSecond(details))
@@ -1030,7 +1061,7 @@ export function createBrowserWindowShell(options: {
        * leaves before its own gate is on (`guarded`), and its writes are held for the same run. It opens no other window.
        */
       let second: {
-        win: BrowserWindow; contents: WebContents; debugger: ReturnType<typeof createPageDebugger>
+        win: BrowserWindow; showing: WindowShowing; contents: WebContents; debugger: ReturnType<typeof createPageDebugger>
         /** A page of the site has come in it: from then on it is the one the operator is shown. */
         shown: boolean
         /** Its gate is on and its first page has come or failed (it may still be empty, for the site to give it an address later). */
@@ -1079,7 +1110,7 @@ export function createBrowserWindowShell(options: {
             const hold = gate.hold && { ...gate.hold, hooks: { ...gate.hold.hooks, detached: (mayHaveGone: boolean) => { if (mayHaveGone) gate.hold?.hooks.detached?.(true) } } }
             // Never two: one still empty gives way.
             closeSecond()
-            const page = { win: w, contents: c, debugger: createPageDebugger(c, own, undefined, true), shown: false, settled: false }
+            const page = { win: w, showing: windowShowing(w, { openedBy: 'ai', place: () => null }), contents: c, debugger: createPageDebugger(c, own, undefined, true), shown: false, settled: false }
             second = page
             state.second = own
             // Its first page waits, unasked, until the gate is on (a gate put on under a page on its way never answers), then opens.
@@ -1106,9 +1137,8 @@ export function createBrowserWindowShell(options: {
             c.on('will-prevent-unload', event => event.preventDefault())
             w.on('page-title-updated', event => event.preventDefault())
             w.on('closed', () => { if (second === page) { second = null; state.second = null } })
-            c.setBackgroundThrottling(false)
-            // Never the keyboard: the person's typing stays where it is. Out of sight when the shell's windows are.
-            if (options.show !== false) w.showInactive()
+            // The AI's, whoever opened the first: behind every app's windows and without the keyboard. Out of sight when the shell's windows are.
+            if (options.show !== false) page.showing.first()
             return c
           },
         }
@@ -1223,8 +1253,7 @@ export function createBrowserWindowShell(options: {
       }
       // The title always names the site, whatever the page calls itself.
       win.on('page-title-updated', event => event.preventDefault())
-      // A window a run opened again is shown without the keyboard: the member's typing stays where it was.
-      if (options.show !== false) win.once('ready-to-show', () => { if (spec.inactive) win.showInactive(); else win.show() })
+      if (options.show !== false) win.once('ready-to-show', () => showing.first())
       win.on('closed', () => {
         // A recording in progress is discarded with its window.
         pageDebugger.windowClosed()
@@ -1383,6 +1412,15 @@ export function createBrowserWindowShell(options: {
        * otherwise change something no frame, promise or press was asked about. The page's parts still load.
        */
       let okUnsent: BrowserActDialog | null = null
+      /** What the app stopped, not told yet; the page's own data from another site once per run (a page asks it over and over). */
+      const stoppedNow = new Set<BrowserStoppedWord>()
+      let otherDataTold = false
+      const tellStopped = (reason: string, resourceType?: string) => {
+        const word = browserStoppedWord(reason, resourceType)
+        if (!word || (word === 'data-from-other-site-stopped' && otherDataTold)) return
+        if (word === 'data-from-other-site-stopped') otherDataTold = true
+        stoppedNow.add(word)
+      }
       const answerDialog = (kind: unknown, message: unknown, stopped: () => boolean): boolean => {
         const d = browserDialog(kind, message)
         // Past the told dialogs: neither told nor OK (an OK is always told).
@@ -1419,7 +1457,8 @@ export function createBrowserWindowShell(options: {
         revoke()
         if (!open) return
         win.destroy()
-        void dialog.showMessageBox({ type: 'info', message, buttons: [BROWSER_WORDS.closeNotice] }).catch(() => { /* the app is going */ })
+        // The window is gone, so there is nothing to say it over; a box of its own would come up over the person's work.
+        tell(win, message)
       }
       // While the operator has the window (and while it is given back), a page's beforeunload never keeps its document.
       contents.on('will-prevent-unload', event => { if (browsing || actedOnPage) event.preventDefault() })
@@ -1452,13 +1491,12 @@ export function createBrowserWindowShell(options: {
         async enter(stopped, work) {
           if (closed() || pageDebugger.record.active()) return false
           if (!(await offSignIn())) return false
-          // The operator works in a window the member may have behind others or minimized: a hidden page takes no
-          // presses, so it is kept as a shown one while the operator has it (restored when it is given back).
-          contents.setBackgroundThrottling(false)
-          if (!win.isDestroyed() && !win.isVisible()) win.showInactive()
           confirmed = work?.confirmed ?? null
           pressMayOk = false
           okUnsent = null
+          stoppedNow.clear()
+          otherDataTold = false
+          state.onRefused = tellStopped
           const gate: BrowserAiGate = {
             decide: () => false, stopped, dismissDialogs: true,
             onDialog: (kind, message) => answerDialog(kind, message, stopped),
@@ -1504,6 +1542,7 @@ export function createBrowserWindowShell(options: {
         async leave() {
           operatorGate = null
           closeSecond()
+          state.onRefused = null
           confirmed = null
           okUnsent = null
           // What the operator's presses started on the page (a timer that sends later, an autosave, a retry) must not go out
@@ -1525,7 +1564,6 @@ export function createBrowserWindowShell(options: {
           }
           actedOnPage = false
           browsing = false
-          if (!contents.isDestroyed()) contents.setBackgroundThrottling(true)
           if (state.contentsId === contentsId) await setMode('human')
         },
         // The page's words row by row, read as the snapshot is (the isolated world): nothing of the page is changed or allowed by it.
@@ -1534,6 +1572,10 @@ export function createBrowserWindowShell(options: {
         async accountMarker(meta: string) {
           const v = await inWorld(browserAccountMarkerScript(meta), contents)
           return typeof v === 'string' && v !== '' && v.length <= 512 ? createHash('sha256').update(v, 'utf8').digest('hex') : null
+        },
+        // What the page calls its fields, for the person's card only (no value is read).
+        async fieldHeadings() {
+          return readBrowserFieldHeadings(await inWorld(BROWSER_FIELD_HEADINGS_SCRIPT))
         },
         async snapshot() {
           const page = operated().contents
@@ -1582,17 +1624,21 @@ export function createBrowserWindowShell(options: {
           const result = (r: BrowserActResult): BrowserActResult => {
             pressMayOk = false
             const dialogs = dialogsSeen.splice(0)
+            const appStopped = [...stoppedNow]
+            stoppedNow.clear()
             const inSecond = operated() !== first
             const window = inSecond === toldSecond ? undefined : inSecond ? 'site-opened-new-window-now-shown' as const : 'new-window-closed-first-window-shown' as const
             toldSecond = inSecond
-            return { ...r, ...(dialogs.length > 0 ? { dialogs } : {}), ...(window ? { window } : {}) }
+            return { ...r, ...(dialogs.length > 0 ? { dialogs } : {}), ...(appStopped.length > 0 ? { appStopped } : {}), ...(window ? { window } : {}) }
           }
           const failed = () => result({ outcome: 'failed' })
           const refused = (why: BrowserAimRefusal) => result({ outcome: 'refused', why })
           if (!browseReady() || signal.aborted) return failed()
           const at = operated()
-          if ((action.do === 'click' || action.do === 'type' || action.do === 'select') && pageChanged()) return refused('moved')
-          if (action.do !== 'wait') { actedOnPage = true; okUnsent = null }
+          if ((action.do === 'click' || action.do === 'type' || action.do === 'select' || action.do === 'scroll') && pageChanged()) return refused('moved')
+          if (action.do !== 'wait') actedOnPage = true
+          // A scroll is no new thing asked of the page: what a confirm's OK still holds back stays held back.
+          if (action.do !== 'wait' && action.do !== 'scroll') okUnsent = null
           /** A real press of the window's own input (trusted, as a person's), only while the gate holds the window. */
           const pressAt = (x: number, y: number) => {
             pressMayOk = true
@@ -1641,7 +1687,7 @@ export function createBrowserWindowShell(options: {
                 if (!aimed.ok) return refused(aimed.why)
               } else {
                 const focused = await inWorld(browseFocusScript(action.ref), at.contents)
-                if (focused === 'moved') return refused('moved')
+                if (focused === 'moved' || focused === 'disabled') return refused(focused)
                 if (focused !== true) return failed()
               }
               // A date field takes no typing: the date the words name, in the field's own form; words that name no whole
@@ -1660,7 +1706,7 @@ export function createBrowserWindowShell(options: {
             }
             case 'select': {
               const chosen = await inWorld(browseSelectScript(action.ref, action.option), at.contents)
-              if (chosen === 'moved' || chosen === 'no-such-option' || chosen === 'several-options') return refused(chosen)
+              if (chosen === 'moved' || chosen === 'disabled' || chosen === 'no-such-option' || chosen === 'several-options') return refused(chosen)
               if (chosen !== true) return failed()
               break
             }
@@ -1683,19 +1729,64 @@ export function createBrowserWindowShell(options: {
               }
               at.contents.navigationHistory.goBack()
               break
+            case 'key': {
+              // Checked again right before it; Enter is a press (its confirm, what it sends and the page it opens are a press's).
+              const aimed = await aimNow(action)
+              if (!aimed.ok) return refused(aimed.why)
+              if (!browseReady()) return failed()
+              const enter = action.key === 'Enter'
+              if (enter) pressMayOk = true
+              const keyCode = KEY_CODES[action.key]
+              at.contents.sendInputEvent({ type: 'keyDown', keyCode })
+              if (enter) at.contents.sendInputEvent({ type: 'char', keyCode })
+              at.contents.sendInputEvent({ type: 'keyUp', keyCode })
+              // The button Enter pressed (a form's own too), when it pressed one.
+              const clicked = enter ? await reached() : undefined
+              if (clicked !== 'none') pressed = clicked
+              break
+            }
+            case 'scroll': {
+              const went = async (a: Parameters<typeof browseScrollScript>[0]) => { const at = await inWorld(browseScrollScript(a)); return at === null ? null : readBrowserAim(at) }
+              let at = await went(action)
+              // Words a list only loads (or draws) further down: gone on down for, until they come, there is no more, the
+              // time is up, or the page writes something (the operator sees that first).
+              if ('text' in action) {
+                const until = Date.now() + BROWSER_BROWSE_LIMITS.scrollSeekMs
+                for (let ends = 0; at && !at.ok && at.why === 'no-such-text' && ends < 2 && Date.now() < until && pageWrites === writesBefore;) {
+                  if (!(await went({ to: 'down' }))) return failed()
+                  ends = readBrowserScrolled(await inWorld(BROWSE_SCROLLED_SCRIPT))?.result === 'moved' ? 0 : ends + 1
+                  await pause(BROWSER_BROWSE_LIMITS.scrollSeekEveryMs, signal)
+                  if (signal.aborted) return failed()
+                  at = await went(action)
+                }
+              }
+              if (!at) return failed()
+              if (!at.ok) return refused(at.why)
+              break
+            }
             case 'wait':
+              if ('text' in action) {
+                const until = Date.now() + BROWSER_BROWSE_LIMITS.waitTextSeconds * 1000
+                while (browseReady() && !signal.aborted) {
+                  if ((await inWorld(browseHasWordsScript(action.text))) === true) return result({ outcome: 'ok' })
+                  if (Date.now() >= until) return refused('no-such-text')
+                  await pause(BROWSER_BROWSE_LIMITS.waitTextEveryMs, signal)
+                }
+                return failed()
+              }
               await pause(Math.min(action.seconds, BROWSER_BROWSE_LIMITS.waitSeconds) * 1000, signal)
               return browseReady() ? result({ outcome: 'ok' }) : failed()
           }
-          await settle(signal, action.do === 'click' || action.do === 'back', at)
+          await settle(signal, action.do === 'click' || action.do === 'back' || (action.do === 'key' && action.key === 'Enter'), at)
           if (!browseReady()) return failed()
           const done: BrowserActResult = { outcome: 'ok' }
+          if (action.do === 'scroll') done.scrolled = readBrowserScrolled(await inWorld(BROWSE_SCROLLED_SCRIPT))
           // A click the page took after the first moments (a busy machine) is still told: read once more once it settled
           // (the capture stays armed until a click comes; Codex review).
           if (pressed === 'none') pressed = readBrowserPressed(await inWorld(BROWSE_CLICKED_SCRIPT, at.contents))
           if (pressed !== undefined) done.pressed = pressed
           // No click told: whether the page wrote meanwhile (so the operator does not press again blindly).
-          if (pressed === 'none') done.pageWrite = pageWrites > writesBefore
+          if (pressed === 'none' || (action.do === 'key' && action.key === 'Enter')) done.pageWrite = pageWrites > writesBefore
           // What the field holds once the page settled, against what was typed (a cut, an empty date field, a refusal).
           if (typed !== null) done.typed = typedResult(typed, readBrowserTypedValue(await inWorld(BROWSE_TYPED_VALUE_SCRIPT, at.contents)))
           // A press on a tick box, radio or option: what it is now (a second press would un-tick what was meant).
@@ -1772,12 +1863,8 @@ export function createBrowserWindowShell(options: {
       }
       return {
         webContents: contents,
-        focus() {
-          if (win.isDestroyed()) return
-          if (win.isMinimized()) win.restore()
-          win.show()
-          win.focus()
-        },
+        // The person's own press: the site's second window comes with it, so they see where the AI is.
+        focus: () => { showing.toFront(); second?.showing.toFront() },
         // The app closes it: the session refuses everything at once, and no page handler
         // (beforeunload) can keep the window open.
         close() {

@@ -1,16 +1,39 @@
 // The values read off sites, held for the consultation that read them until it uses them (shared/browser-carried.ts): main's
-// memory only, by member × company × consultation, for two hours. Numbers start at the app's start in milliseconds (far more than are ever read) and go up for every
+// memory only, by member × company × consultation, for two hours — then deleted, not only refused. Numbers start at the app's start in milliseconds (far more than are ever read) and go up for every
 // consultation alike, so one still written in an old chat never names another value, a restart or a sign-out included; without a consultation nothing is held or found.
 import { carriedText, withCarriedValues, type CarriedValue } from '../../../shared/browser-carried'
+import type { WorkAnswered } from '../../../shared/browser-frame-writes'
 import type { Pointed } from '../../../shared/browser-point'
 import type { BrowserWorkInput } from './work'
 
 export const CARRIED_LIMITS = Object.freeze({ ms: 2 * 60 * 60_000, perConversation: 200, conversations: 100 })
+/** How often what is over is looked for: by the clock, so a PC that slept through it deletes on waking. */
+const SWEEP_MS = 60_000
 
 export interface CarriedScope { userId: string; companyId: string; conversationId: string | null }
 
-export function createCarriedValues(now: () => number = Date.now, first = now()) {
+export interface CarriedClock {
+  now?: () => number
+  /** The first number given (tests); absent: the clock's. */
+  first?: number
+  /** Calls `fn` again and again; answers how to stop it. */
+  every?: (fn: () => void, ms: number) => () => void
+}
+
+export function createCarriedValues({ now = Date.now, first = now(), every = (fn, ms) => { const t = setInterval(fn, ms); t.unref?.(); return () => clearInterval(t) } }: CarriedClock = {}) {
   const held = new Map<string, CarriedValue[]>()
+  const gone = new Set<{ at: number; fn: () => void }>()
+  let stop: (() => void) | null = null
+  const over = (at: number) => now() - at > CARRIED_LIMITS.ms
+  const sweep = () => {
+    for (const [k, values] of held) {
+      const left = values.filter(v => !over(Date.parse(v.from.at)))
+      if (left.length > 0) held.set(k, left)
+      else held.delete(k)
+    }
+    for (const g of gone) if (over(g.at)) { gone.delete(g); g.fn() }
+    if (held.size === 0 && gone.size === 0) { stop?.(); stop = null }
+  }
   let next = first
   const key = (s: CarriedScope) => (s.conversationId ? JSON.stringify([s.userId, s.companyId, s.conversationId]) : null)
   return {
@@ -27,23 +50,29 @@ export function createCarriedValues(now: () => number = Date.now, first = now())
       held.delete(k)
       held.set(k, mine)
       while (held.size > CARRIED_LIMITS.conversations) held.delete(held.keys().next().value as string)
+      if (held.size > 0) stop ??= every(sweep, SWEEP_MS)
       return added
+    },
+    /** `fn` runs when what is kept now is deleted for its age: how another copy of it (the read card) goes at the same time. */
+    whenGone(fn: () => void): void {
+      gone.add({ at: now(), fn })
+      stop ??= every(sweep, SWEEP_MS)
     },
     find(scope: CarriedScope, n: number): CarriedValue | null {
       const k = key(scope)
       const v = k === null ? undefined : held.get(k)?.find(x => x.number === n)
-      return v && now() - Date.parse(v.from.at) <= CARRIED_LIMITS.ms ? v : null
+      return v && !over(Date.parse(v.from.at)) ? v : null
     },
     /** Sign-out: nothing of the previous account stays. */
-    clear: () => held.clear(),
+    clear(): void { held.clear(); gone.clear(); stop?.(); stop = null },
   }
 }
 export type CarriedValues = ReturnType<typeof createCarriedValues>
 
 /** The write task with its references to read values replaced before anything of it starts. */
-export const workWithCarried = (work: (input: BrowserWorkInput) => Promise<{ words: string }>, carried: CarriedValues, userId: () => string | null) =>
-  async (input: BrowserWorkInput): Promise<{ words: string }> => {
+export const workWithCarried = (work: (input: BrowserWorkInput) => Promise<WorkAnswered>, carried: CarriedValues, userId: () => string | null) =>
+  async (input: BrowserWorkInput): Promise<WorkAnswered> => {
     const scope = { userId: userId() ?? '', companyId: input.companyId, conversationId: input.conversationId }
     const r = withCarriedValues(input, n => carried.find(scope, n))
-    return 'refused' in r ? { words: r.refused } : work({ ...input, values: r.values })
+    return 'refused' in r ? { words: r.refused, notStarted: true } : work({ ...input, values: r.values })
   }

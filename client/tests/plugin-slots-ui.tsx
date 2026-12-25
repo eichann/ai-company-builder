@@ -29,7 +29,7 @@ import type { TaskListItem } from '../shared/tasks'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
 import { PersonStepButtons } from '../src/features/plugin-steps/components/PersonStepButtons'
 import { ContinueStepButton } from '../src/features/plugin-steps/components/ContinueStepButton'
-import { StepDeliverables } from '../src/features/plugin-steps/components/StepDeliverables'
+import { RecordPrepared } from '../src/app/RecordPrepared'
 import { FileLinkRow } from '../src/features/records/components/RecordRows'
 
 const COMPANY = 'co-preview'
@@ -167,7 +167,7 @@ function Preview() {
         {MANUAL && <div data-testid="deal-top">
           <PersonStepButtons companyId={COMPANY} rootPath={ROOT} recordId={DEAL} />
           <ContinueStepButton companyId={COMPANY} rootPath={ROOT} recordId={DEAL} />
-          <StepDeliverables companyId={COMPANY} rootPath={ROOT} recordId={DEAL} renderPrepared={() => null} renderFile={f => <FileLinkRow rootPath={ROOT} path={f.path} broken={f.broken} />} />
+          <RecordPrepared companyId={COMPANY} rootPath={ROOT} recordId={DEAL} renderPrepared={() => null} renderFile={f => <FileLinkRow rootPath={ROOT} path={f.path} broken={f.broken} />}>{({ made }) => made}</RecordPrepared>
         </div>}
         <RecordCard companyId={COMPANY} rootPath={ROOT} recordId={MANUAL ? DEAL : 'program_plan-abc123'} renderSections={plugins.renderSections} />
         <button type="button" className="m-4 rounded border px-2 py-1 text-xs" onClick={() => openAt('program_plan-abc123')}>受け箱から記録つきで開く</button>

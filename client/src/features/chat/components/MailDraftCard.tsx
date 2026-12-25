@@ -146,7 +146,7 @@ function BasisLine({ basis }: { basis: DraftBasisView }) {
  * 「確かめられなかったこと」 just above the send button, open: one press sends, so what the AI did not know (and may have
  * guessed) is read without opening anything. Nothing to press on it.
  */
-function UnconfirmedList({ lines }: { lines: readonly string[] }) {
+export function UnconfirmedList({ lines }: { lines: readonly string[] }) {
   if (lines.length === 0) return null
   return (
     <div data-unconfirmed className={`w-full rounded-control border px-2 py-1.5 text-small ${NOTICE_CLASS.warn}`}>
@@ -581,7 +581,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const atSend = !inSet && draft.state === 'draft' && (step === 'confirm' || (step === 'view' && !replyBox))
 
   // Said once: beside the send button while there is one, else in the folded line.
-  const unconfirmed = atSend || (inSet && draft.state === 'draft') || (replyBox && draft.state === 'draft' && step === 'view')
+  const unconfirmed = atSend || (replyBox && draft.state === 'draft' && step === 'view')
     ? unconfirmedWrittenFirst(draft.basis?.unconfirmed ?? [], [textOf(draft), ...files.map(f => f.name)].join('\n')) : []
 
   const toggle = (list: string[], set: (v: string[]) => void, ref: string) => set(list.includes(ref) ? list.filter(r => r !== ref) : [...list, ref])
@@ -643,7 +643,6 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           <AttachmentList files={files} unsent={draft.state === 'draft'} busy={busy} onOpen={f => void openFile(f)} onRemove={!inSet && draft.state === 'draft' && step === 'view' ? f => void removeFile(f) : null} pagesOf={pagesOf} />
           {atSend && files.length > 0 && <p className="mt-1 text-caption font-normal text-gray-600 dark:text-zinc-400">{MAIL_WORDS.attachmentsConfirm}</p>}
           {/* In a set, what could not be confirmed stands open here, just above the set's one button. */}
-          {inSet && unconfirmed.length > 0 && <div className="mt-2"><UnconfirmedList lines={unconfirmed} /></div>}
         </>
       )}
 

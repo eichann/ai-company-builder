@@ -15,6 +15,8 @@ import type { BrowserWorkHooks } from '../../shared/browser-frame-writes'
 
 const dir = process.env.BROWSER_TEST_DIR!
 const port = Number(process.env.BROWSER_TEST_PORT)
+// Never the app in front on the Mac it runs on.
+if (process.platform === 'darwin') app.setActivationPolicy('prohibited')
 app.commandLine.appendSwitch('host-rules', `MAP op.test 127.0.0.1:${port}, MAP evil.test 127.0.0.1:${port}, MAP idp.test 127.0.0.1:${port}`)
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 app.setPath('userData', path.join(dir, 'userData'))
@@ -29,8 +31,11 @@ const writeResult = (value: unknown) => {
   fs.renameSync(`${file}.tmp`, file)
 }
 /** The case under way (told when the time is up). */
-let running = ''
-setTimeout(() => { writeResult({ error: `the harness timed out at ${running}` }); app.exit(1) }, 280_000)
+let running = 'the start'
+const took: string[] = []
+let since = performance.now()
+const seconds = () => `${Math.round((performance.now() - since) / 1000)} s`
+setTimeout(() => { writeResult({ error: `the harness timed out at ${running} (${seconds()} into it; before it: ${took.join(', ') || 'nothing'})` }); app.exit(1) }, 280_000)
 // The person's notices, told here instead of shown.
 const notices: string[] = []
 dialog.showMessageBox = (async (...args: unknown[]) => { notices.push((args.at(-1) as { message: string }).message); return { response: 0, checkboxChecked: false } }) as typeof dialog.showMessageBox
@@ -114,11 +119,11 @@ function startSite() {
 }
 
 const site: BrowserSiteSetting & { signIns: BrowserSignInProvider[] } = { host: 'op.test', level: 'write', assetHosts: [], signIns: [{ host: 'idp.test', pathPrefixes: ['/login/'] }] }
-const shell = createBrowserWindowShell({ show: false, log: { warn: () => {} } })
+const shell = createBrowserWindowShell({ show: false, log: { warn: () => {} }, notify: (_title, words) => { notices.push(words) } })
 let opened = 0
 async function open(at: string, move = '') {
   const id = `w${opened++}`
-  const win = shell.open({ partition: browserPartition(id, 'company-1', 'op.test'), site, onClosed: () => {} })
+  const win = shell.open({ partition: browserPartition(id, 'company-1', 'op.test'), site, openedBy: 'ai', onClosed: () => {} })
   const page = win.webContents
   await new Promise<void>(resolve => { if (!page.isLoading() && page.getURL()) resolve(); else page.once('did-stop-loading', () => resolve()) })
   await page.loadURL(`https://op.test${at}`)
@@ -185,6 +190,25 @@ async function leaving(at: string, move: string | undefined, act: (id: string) =
   const personSaves = await o.js(`save('${o.id}-person')`)
   o.win.close()
   return { ...out, personSaves, after: o.got().slice(during.length) }
+}
+
+/** A page's own question: the person gets its box (here told, not shown) whenever the window is theirs; the AI's is answered without one. */
+async function pageBoxes() {
+  const o = await open('/p/a')
+  const ask = async (words: string) => {
+    const told = notices.length
+    const answer = await Promise.race([o.js(`confirm('${words}') ? 'ok' : 'dismissed'`), wait(5000).then(() => 'no answer')])
+    return { answer, box: notices.slice(told) }
+  }
+  const before = await ask('続けますか')
+  // Left unanswered, the page would hold up every later case.
+  if (before.answer === 'no answer') { o.win.close(); return { before, ai: before, after: before } }
+  await o.win.browse.enter(() => false)
+  const ai = await ask('消しますか')
+  await o.win.browse.leave()
+  const after = await ask('戻りますか')
+  o.win.close()
+  return { before, ai, after }
 }
 
 /** The page the window shows is a form's answer: opened again as a page, the form never sent again. */
@@ -353,6 +377,7 @@ app.whenReady().then(async () => {
     between: async () => [await between('enter'), await between('leave')],
     withWorker: async () => [await withWorker('/w/a'), await withWorker('/w/a#sec')],
     notOffered,
+    pageBoxes,
   }
   const notOpened = {
     openedAtSecondTry: async () => ({ enter: await notOpening('enter', { refused: 1 }), leave: await notOpening('leave', { refused: 1 }) }),
@@ -377,7 +402,9 @@ app.whenReady().then(async () => {
   const out: Record<string, unknown> = {}
   for (const [name, run] of Object.entries(process.env.BROWSER_TEST_PART === 'page' ? page : notOpened)) {
     running = name
+    since = performance.now()
     out[name] = await run()
+    took.push(`${name} ${seconds()}`)
   }
   writeResult(out)
   app.exit(0)

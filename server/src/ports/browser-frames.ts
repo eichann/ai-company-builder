@@ -242,6 +242,8 @@ export interface BrowserFrameRepository {
    * that run's refused writes (its own corrected try goes on).
    */
   ledgerDoubts(host: string, account: string, target?: string, exceptRun?: string): WriteDoubtRow[]
+  /** Every write of the company in doubt by that same rule, whatever its site or member. */
+  writesInDoubt(): Array<{ runId: string; seq: number }>
   /** Compare-and-set of a write's state; false when it was not `from`. */
   setWriteState(runId: string, seq: number, from: FrameWriteState, to: FrameWriteState, change: { settledAt: string; reason?: string | null }): boolean
   /** The run's press confirmations, by seq. */

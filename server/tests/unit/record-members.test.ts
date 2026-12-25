@@ -149,6 +149,7 @@ beforeEach(() => {
   const tokenDigest = { digest: (t: string) => createHash('sha256').update(t).digest('hex') }
   decisions = createDecisionService({ companyData: source, concerned: concernedOver(source), writer, ids, tokenDigest, roleOf } as never)
   mail = createOutboundMailService({
+      corrections: { sendRefusal: () => null, standsFor: (_co, id) => id, chainOf: (_co, runId) => [runId] },
     dailySendLimit: 300,
     companyData: source, transactions, clock, ids, writer, roleOf,
     payloads: createFixedPayloads({ companyData: source, clock }),

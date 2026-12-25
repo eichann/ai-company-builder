@@ -7,14 +7,14 @@
  * (`browserFrameMismatch`), a bound field holding the value promised under its heading, a target the person sends
  * (`confirm: person`) carrying only fields the card can explain and sent only after the press. What is not: the window's
  * own guards (Electron's), the server's permit (decided here with the same rules), the operator (the sample's values are
- * filled in the page's order — no AI).
+ * filled in the page's order — no AI). A page that is only read is opened and what it shows is told; nothing is sent there.
  */
 import { chromium, type Browser, type Route } from '@playwright/test'
 import { browserFrameMismatch, browserNeverReadFits } from '../../../shared/core/browser-frame-match'
-import { browserPromiseImplicitField, browserPromiseLabelKey } from '../../../shared/core/browser-run-promise'
-import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserConfirmUnexplained, parseBrowserSkillDeclaration, type BrowserSkillWrite } from '../../../shared/core/browser-skill'
-import { buildReplica, replicaPageProblem } from './replica'
-import { siteExpired, type SiteShape } from './site'
+import { browserPromiseImplicitField } from '../../../shared/core/browser-run-promise'
+import { browserConfirmUnexplained, parseBrowserSkillDeclaration, type BrowserSkillWrite } from '../../../shared/core/browser-skill'
+import { buildReplica, heldCard, pageFills, replicaPageProblem, valueFinder } from './replica'
+import { siteExpired, type SitePage, type SiteSendPage, type SiteShape } from './site'
 
 export interface TryCard {
   page: string
@@ -29,6 +29,8 @@ export interface TryResult {
   cards: TryCard[]
   /** The numbers the sample answered (R-0001 …). */
   numbers: string[]
+  /** What was read on the pages that are only read, in order. */
+  reads: Array<{ page: string; lines: Array<{ heading: string; value: string }> }>
   /** Requests to anywhere but the sample's host: refused (counted). */
   outside: number
   /** What the real app does not do yet (`buildReplica`'s `notYet`): `ok` is false while any is here. */
@@ -37,7 +39,8 @@ export interface TryResult {
 
 export interface TryInput {
   site: SiteShape
-  skillText: string
+  /** Null: the sample has no `browser.yaml` (every page is only read). */
+  skillText: string | null
   /** The values by heading (a `bind` label, a `show` heading or the field's own label). */
   values: Record<string, string>
   /** Press 「申請する」 on a card (false: the card is shown, nothing is sent). */
@@ -55,9 +58,9 @@ const formFields = (body: string): Map<string, string> => {
 
 /** The kit's own answer to a send of a target: what the permit would decide, then the sample's answer. */
 function decide(frame: BrowserSkillWrite, idx: number, sent: Map<string, string>, values: Record<string, string>, press: boolean, card: (c: TryCard) => void, pageTitle: string): { send: boolean; why: string } {
-  const byKey = new Map(Object.entries(values).map(([k, v]) => [browserPromiseLabelKey(k), v]))
+  const find = valueFinder(values)
   for (const [field, label] of Object.entries(frame.bind ?? {})) {
-    const promised = byKey.get(browserPromiseLabelKey(label))
+    const promised = find(label)
     // The app asks the person once here; the sample is stricter and stops, so the values file is completed instead.
     if (promised === undefined) return { send: false, why: `「${label}」の値が値のファイルにありません（本物のアプリでは人に一度聞きます。見本では送りません）。` }
     if (sent.get(field) !== promised) return { send: false, why: `「${label}」が約束した値と違います（送りません）。` }
@@ -65,24 +68,21 @@ function decide(frame: BrowserSkillWrite, idx: number, sent: Map<string, string>
   if (frame.confirm !== 'person') return { send: true, why: `書き込み先 ${idx} に合いました。` }
   const unexplained = browserConfirmUnexplained(frame, [...sent.keys()], browserPromiseImplicitField)
   if (unexplained.length > 0) return { send: false, why: `説明できない項目（${unexplained.join('・')}）があるので、聞かずに送りません。` }
-  const lines = [
-    ...Object.entries(frame.bind ?? {}).map(([f, h]) => ({ heading: h, value: sent.get(f) ?? '' })),
-    ...Object.entries(frame.show ?? {}).map(([f, h]) => ({ heading: h, value: sent.get(f) ?? '' })),
-  ]
-  card({ page: pageTitle, lines, fixed: Object.keys(frame.fields).length })
   // The button as the person's card names it (the frame's `button`, else the app's default), never a fixed 「申請する」.
-  const button = frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT
+  const { lines, fixed, button } = heldCard(frame, sent)
+  card({ page: pageTitle, lines, fixed })
   return press ? { send: true, why: `［${button}］を押した形で、見本に送りました。` } : { send: false, why: `［${button}］を押していないので、送っていません。` }
 }
 
 export async function tryBrowserStep(input: TryInput): Promise<TryResult> {
-  const result: TryResult = { ok: true, log: [], cards: [], numbers: [], outside: 0, notYet: [] }
+  const result: TryResult = { ok: true, log: [], cards: [], numbers: [], reads: [], outside: 0, notYet: [] }
   if (siteExpired(input.site, input.today)) return { ...result, ok: false, log: ['元の記録の期限が過ぎた見本なので、試せません（新しい記録から作り直してください）。'] }
-  const built = buildReplica(input.site, input.skillText)
+  const built = buildReplica(input.site, input.skillText, input.values)
   if (!built.ok) return { ...result, ok: false, log: built.problems }
-  const parsed = parseBrowserSkillDeclaration(input.skillText)
-  if (!parsed.ok) return { ...result, ok: false, log: ['browser.yaml を読めません。'] }
-  const writes = parsed.declaration.writes
+  const parsed = input.skillText === null ? null : parseBrowserSkillDeclaration(input.skillText)
+  if (parsed && !parsed.ok) return { ...result, ok: false, log: ['browser.yaml を読めません。'] }
+  const writes = parsed?.ok ? parsed.declaration.writes : []
+  const neverRead = parsed?.ok ? parsed.declaration.neverRead : []
   for (const p of built.pages) {
     const problem = replicaPageProblem(p.html, input.site.host)
     if (problem) return { ...result, ok: false, log: [`${p.path}：${problem}`] }
@@ -92,7 +92,7 @@ export async function tryBrowserStep(input: TryInput): Promise<TryResult> {
   const pages = new Map(built.pages.map(p => [p.path, p.html]))
   const used = new Map<number, number>()
   const decided = new Set<string>()
-  let current: SiteShape['pages'][number] | null = null
+  let current: SitePage | null = null
   const host = input.site.host
   let n = 0
   let browser: Browser | null = null
@@ -104,7 +104,7 @@ export async function tryBrowserStep(input: TryInput): Promise<TryResult> {
       const url = new URL(req.url())
       if (url.hostname !== host || url.protocol !== 'https:') { result.outside++; await route.abort('blockedbyclient'); return }
       if (req.method() === 'GET') {
-        const never = parsed.declaration.neverRead.find(n => browserNeverReadFits(n, url.pathname + url.search))
+        const never = neverRead.find(n => browserNeverReadFits(n, url.pathname + url.search))
         if (never !== undefined) {
           result.ok = false
           result.log.push(`${url.pathname}：browser.yaml で開かない決まりのページなので、開きません。`)
@@ -118,7 +118,7 @@ export async function tryBrowserStep(input: TryInput): Promise<TryResult> {
       }
       const sent = formFields(req.postData() ?? '')
       // The page the run is on (two pages may send to one address): its own send only.
-      const page = current !== null && current.submit.path === url.pathname && current.submit.method === req.method() ? current : undefined
+      const page = current?.kind === 'send' && current.submit.path === url.pathname && current.submit.method === req.method() ? current : undefined
       // The fields the app hands the permit: the target's fixed ones and `_method` whenever the body has one.
       const fitting = writes.findIndex(w => {
         const fields = Object.fromEntries([...Object.keys(w.fields), '_method'].filter(k => sent.has(k)).map(k => [k, sent.get(k) as string]))
@@ -163,21 +163,26 @@ export async function tryBrowserStep(input: TryInput): Promise<TryResult> {
       await tab.waitForURL(`https://${host}${input.site.pages[0].path}`, { timeout: 5000 })
       result.log.push('会社の共通ログインの入口（見本）から入りました。')
     }
-    const frameOf = (p: SiteShape['pages'][number]) => writes.find(w => browserFrameMismatch(w, { method: p.submit.method, path: p.submit.path, fields: { ...w.fields } }) === null)
+    const frameOf = (p: SiteSendPage) => writes.find(w => browserFrameMismatch(w, { method: p.submit.method, path: p.submit.path, fields: { ...w.fields } }) === null)
     for (const p of input.site.pages) {
       current = p
       if (tab.url() !== `https://${host}${p.path}`) await tab.goto(`https://${host}${p.path}`)
-      const w = frameOf(p)
-      const headingOf = (name: string) => w?.bind?.[name] ?? w?.show?.[name] ?? p.fields.find(f => f.name === name)?.label ?? name
-      // Looked up as the promise is (browserPromiseLabelKey), so a heading written with other widths or spaces still fills.
-      const byKey = new Map(Object.entries(input.values).map(([k, v]) => [browserPromiseLabelKey(k), v]))
-      for (const f of p.fields) {
-        if (f.kind === 'file') continue
-        const value = byKey.get(browserPromiseLabelKey(headingOf(f.name))) ?? byKey.get(browserPromiseLabelKey(f.label))
-        if (value === undefined) continue
+      if (p.kind === 'read') {
+        const lines: Array<{ heading: string; value: string }> = []
+        for (const x of p.shows) {
+          const value = (await tab.textContent(`[data-shows="${x.name}"]`)) ?? ''
+          if (valueFinder(input.values)(x.label) === undefined) { result.ok = false; result.log.push(`「${p.title}」：「${x.label}」の値が値のファイルにありません。`) }
+          else lines.push({ heading: x.label, value })
+        }
+        result.reads.push({ page: p.title, lines })
+        result.log.push(`「${p.title}」：${lines.map(l => `${l.heading}は「${l.value}」`).join('、')} と読みました（何も送りません）。`)
+        if (input.onPage) await input.onPage(tab)
+        continue
+      }
+      for (const f of pageFills(p, frameOf(p), input.values)) {
         const sel = `[name="${f.name}"]`
-        if (f.kind === 'select') await tab.selectOption(sel, value)
-        else await tab.fill(sel, value)
+        if (f.kind === 'select') await tab.selectOption(sel, f.value)
+        else await tab.fill(sel, f.value)
       }
       const answered = tab.waitForResponse(r => new URL(r.url()).pathname === p.submit.path, { timeout: 5000 }).catch(() => null)
       await tab.click('button[type=submit]')

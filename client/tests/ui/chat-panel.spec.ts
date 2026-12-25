@@ -934,6 +934,38 @@ test.describe('a long restored conversation', () => {
     await chat(page, c => c.finish())
   })
 
+  // A card kept out of the start-up JavaScript takes its height only once it has loaded, after the list went to the
+  // bottom: the first 「やって見せてください」 stood with its button behind the input. The load is held to be sure of the order.
+  for (const reading of [false, true]) test(`a card that loads after it arrived ${reading ? 'does not pull down a member who scrolled up to read' : 'is followed to its button'}`, async ({ page }) => {
+    let release = () => {}
+    const held = new Promise<void>(resolve => { release = resolve })
+    let asked = false
+    await page.route(/ShowExampleCard[^/]*\.js/, async route => { asked = true; await held; await route.continue() })
+    await openPreview(page, 'chat-header', { list: 'open', history: 'long', turn: 'manual' })
+    await expect(userQuestions(page).last()).toHaveText(/^質問120: /, { timeout: 15_000 })
+    const fromBottom = () => list(page).evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)
+    await send(page, '見せます')
+    await turnStarted(page)
+    await chat(page, c => {
+      c.send({ type: 'data-browser-show-example', id: 'browser-show-example-1', data: {
+        id: '1', companyId: 'preview-company', conversationId: null, host: 'shop.example.test', test: 'none', lines: [], at: '2026-12-25T00:00:00.000Z',
+      } })
+    })
+    await expect.poll(() => asked).toBe(true)
+    if (reading) {
+      await list(page).evaluate(el => { el.scrollTop = el.scrollTop - 800 })
+      await expect.poll(fromBottom).toBeGreaterThan(500)
+    }
+    release()
+    const button = page.getByRole('button', { name: '窓を開いて見せる' }).locator('visible=true')
+    await expect(button).toBeAttached()
+    if (reading) {
+      await list(page).evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      expect(await fromBottom(), 'the reader stays where they scrolled to').toBeGreaterThan(500)
+    } else await expect(button).toBeInViewport({ ratio: 1 })
+    await chat(page, c => c.finish())
+  })
+
   // Staging, milestone 3: a HubSpot card arriving live at the end of a long
   // consultation collapsed the whole window (only the input left at the top).
   // The card's screen-reader-only 「から」 is absolutely positioned; with no
@@ -1797,5 +1829,71 @@ test.describe('a long consultation', () => {
     await expect(page.getByRole('note').filter({ hasText: 'この相談は長くなっています' })).toBeVisible()
     await page.getByRole('button', { name: '今はこのまま' }).click()
     await expect(page.getByRole('note').filter({ hasText: 'この相談は長くなっています' })).toHaveCount(0)
+  })
+})
+
+// The AI's window stays behind every other: while it works, and on whatever card ends the work, the site is one press away.
+test.describe('an AI working in a site', () => {
+  const opened = (page: Page) => page.evaluate(() => (window as unknown as { __opened: string[] }).__opened)
+  const watchOpens = (page: Page) => page.evaluate(() => {
+    const w = window as unknown as { electronAPI: Record<string, unknown>; __opened: string[] }
+    w.__opened = []
+    w.electronAPI.openBrowserSite = async (_company: string, host: string) => { w.__opened.push(host); return { ok: true } }
+  })
+  const works = (page: Page) => chat(page, c => c.send({
+    type: 'tool-input-available', toolCallId: 'w1', toolName: 'mcp__acb_browser__browser_work', dynamic: true, providerExecuted: true,
+    input: { site: 'shop.example.test', task: '見積書の申請を1件出す' },
+  }))
+  const now = (page: Page) => page.locator('[data-site-at-work]').locator('visible=true')
+
+  test('the row says which site and what, with ［見る］ and ［止める］; ［止める］ is the conversation\'s own stop', async ({ page }) => {
+    await openPreview(page, 'chat-header', { turn: 'manual' })
+    await watchOpens(page)
+    await send(page, '申請して')
+    await turnStarted(page)
+    await works(page)
+    await expect(page.getByRole('button', { name: /^サイトを操作しています\s*shop\.example\.test$/ })).toBeVisible()
+    await expect(now(page)).toContainText('見積書の申請を1件出す')
+    await now(page).getByRole('button', { name: '見る' }).click()
+    await expect.poll(() => opened(page)).toEqual(['shop.example.test'])
+    await expect(page.getByRole('banner').getByRole('button', { name: '停止' }), 'looking stops nothing').toBeVisible()
+    await now(page).getByRole('button', { name: '止める' }).click()
+    await expect(page.getByRole('banner').getByRole('button', { name: '停止' })).toHaveCount(0)
+    await expect(now(page), 'nothing to stop any more').toHaveCount(0)
+  })
+
+  test('gone once the work ended', async ({ page }) => {
+    await openPreview(page, 'chat-header', { turn: 'manual' })
+    await send(page, '申請して')
+    await turnStarted(page)
+    await works(page)
+    await expect(now(page)).toBeVisible()
+    await chat(page, c => c.send({ type: 'tool-output-available', toolCallId: 'w1', dynamic: true, providerExecuted: true, output: 'ok' }))
+    await expect(now(page)).toHaveCount(0)
+  })
+
+  for (const [name, result, next, sees] of [
+    ['in doubt', { outcome: 'unknown', headline: '分からない書き込みがあります。', unknown: ['申請'], done: [], confirm: { canNow: true, from: null } }, undefined, true],
+    ['sent, not confirmed by reading again', { outcome: 'succeeded', headline: '送りました。', unknown: [], done: ['申請'], confirm: null }, undefined, true],
+    ['stopped with a question, which has its own button', { outcome: 'stopped', headline: '止まりました。', unknown: [], done: [], confirm: null }, { kind: 'question', question: 'どちらにしますか' }, false],
+    ['stopped for a login, which has its own button', { outcome: 'stopped', headline: '止まりました。', unknown: [], done: [], confirm: null }, { kind: 'login' }, false],
+  ] as const) test(`a write card that ended ${name}: ${sees ? '［見る］ opens the site' : 'no second button'}`, async ({ page }) => {
+    await openPreview(page, 'chat-header', { turn: 'manual' })
+    await watchOpens(page)
+    await page.evaluate(({ result, next }) => {
+      (window as unknown as { electronAPI: Record<string, unknown> }).electronAPI.getBrowserWriteCard = async () => ({ ok: true, view: {
+        title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shop.example.test', phase: 'finished', values: [], sentences: [], card: null, readAt: null, contentHash: null, message: null,
+        result: { notDone: [], byHand: [], ...result }, ...(next ? { next } : {}),
+      } })
+    }, { result, next })
+    await send(page, '申請して')
+    await turnStarted(page)
+    await chat(page, c => { const id = `bf_${'d'.repeat(32)}`; c.send({ type: 'data-browser-inspection', id: `browser-inspection-${id}`, data: { id, companyId: 'co-1', planId: id, conversationId: null, at: '2026-12-24T01:00:00.000Z' } }) })
+    const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業' }).locator('visible=true')
+    await expect(card).toContainText(result.headline)
+    const see = card.getByRole('button', { name: '見る', exact: true })
+    if (!sees) { await expect(see).toHaveCount(0); return }
+    await see.click()
+    await expect.poll(() => opened(page)).toEqual(['shop.example.test'])
   })
 })

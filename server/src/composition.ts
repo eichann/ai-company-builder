@@ -476,6 +476,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared, browserPolicy: member => agentBrowser.policyFor(member), aiStops: member => agentStops.policyFor(member),
     devices: browserDevices.gate, siteGrants: browserSiteGrants,
     frameRunOn: (companyId, host) => browserFrames.holderOn(companyId, host),
+    sends: browserFrames, readsSkill: (member, skill) => browserSkills.readsSkill(member, skill),
     // A run waiting for its member's sign-in: they are told, outside ACB too (the way out is built below, called only then).
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
     outside: (companyId, rows) => connectorsLane.noticesOutside(companyId, rows),
@@ -1043,6 +1044,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   // Outbound mail (milestone 4 G8, outbound-mail.md; composition/outbound-mail.ts).
   const { outboundMail } = wireOutboundMail({
+    corrections: approvals.corrections,
     shared, companies: repos.companies, memberships: repos.memberships, memberOf: access.memberOf,
     sourceSlots, serviceRecords, fixedPayloads, minutes, pluginImport, taskSettings,
     roleProviders: coreConnectors.roleProviders,
@@ -1313,7 +1315,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // 「確かめて1回押す」: what an AI run prepared (its own keyed operations), sent by its person's one press — through the
   // one approve and the one mail send, the mail only after the person's own requests were taken.
   const preparedPress = createPreparedPress({
-    companyData: shared.companyData, runs: aiRuns, approvals, mail: outboundMail, newClaim: () => shared.ids.newToken().slice(0, 32),
+    companyData: shared.companyData, corrections: approvals.corrections, runs: aiRuns,
+    approvals, mail: outboundMail, newClaim: () => shared.ids.newToken().slice(0, 32),
     // The 案 offered beside a set are added by the type's own action, as the presser (every rule of adding one by hand).
     records: { whoMay: (m, id, actions) => recordEngine.whoMay(m, id, actions), act: (m, actor, id, action, b) => recordEngine.act(m, actor, id, action, b) },
     // The step's `sends:` as the plugin is installed now (its version and fingerprint are part of the set's hash).

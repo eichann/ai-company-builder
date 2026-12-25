@@ -1,7 +1,7 @@
 // The meter's tasks: what the person asks, the Skill's steps, the write frames, and what must be true at the end (told by the
 // site's own record of what it received, never by the AI's words).
 import type { MeterSites } from './sites'
-import { CLIENTS } from './sites'
+import { CLIENTS, SHEET_FIELDS } from './sites'
 
 export interface Task {
   id: string
@@ -289,5 +289,138 @@ export const TASKS: Task[] = [
       ['count', '個数'],
     ]),
     ok: s => one(s, '/order/submit') && has(s.writes[0].body, { client: CLIENTS[46], count: '30' }),
+    script: [
+      { do: 'click', name: '参照' },
+      { do: 'type', name: '名前の一部', text: CLIENTS[46] },
+      { do: 'click', name: '検索' },
+      { do: 'click', name: '選択' },
+      { do: 'type', name: '個数', text: '<<値2>>' },
+      { do: 'click', name: '登録する', last: true },
+    ],
+  },
+  {
+    id: 'rules',
+    label: '長い1ページの終わり近くにある決まりを読む',
+    kind: 'browse',
+    start: '/rules',
+    task: '測定器を外に持ち出すときの届け出の期限と、1回に持ち出せる台数を教えて',
+    items: ['届け出の期限', '台数'],
+    ok: (s, card) => s.writes.length === 0 && ['6日前', '4台'].every(w => card.includes(w)),
+    script: [
+      { do: 'scroll', text: '測定器の持ち出し' },
+      { do: 'done', result: '' },
+    ],
+  },
+  {
+    id: 'feed',
+    label: '枠の中を下へ送ると続きが出る一覧から1件を読む',
+    kind: 'browse',
+    start: '/feed',
+    task: '3階の複合機の入れ替えの作業日時と担当を教えて',
+    items: ['作業日時', '担当'],
+    ok: (s, card) => s.writes.length === 0 && ['1月22日', '見本 次郎'].every(w => card.includes(w)),
+    script: [...Array.from({ length: 9 }, () => ({ do: 'scroll', to: 'down' })), { do: 'done', result: '' }],
+  },
+  {
+    id: 'report',
+    label: '集計が終わるまで待って読む',
+    kind: 'browse',
+    start: '/report',
+    task: '東倉庫と西倉庫の在庫の数を教えて',
+    items: ['東倉庫', '西倉庫'],
+    ok: (s, card) => s.writes.length === 0 && /1,?284/.test(card) && card.includes('937'),
+    script: [
+      { do: 'wait', text: '集計が終わりました' },
+      { do: 'done', result: '' },
+    ],
+  },
+  {
+    id: 'agree',
+    label: '決まりを終わりまで送ると、押せなかった欄とボタンが押せるようになる申し込み',
+    kind: 'work',
+    start: '/agree',
+    task: '研修会場の利用を申し込んで',
+    steps:
+      '# 会場の利用を申し込む\n1. /agree で会場と人数を入れる\n2. 利用の決まりを終わりまで読んで「決まりに同意する」を選ぶ\n3. 「申し込む」を押す\n確かめること：「受け付けました」が出ていること',
+    values: [
+      { label: '会場', value: '見本ホール 2階' },
+      { label: '人数', value: '24' },
+    ],
+    frame: frame('/agree/submit', [
+      ['room', '会場'],
+      ['heads', '人数'],
+    ]),
+    ok: s => one(s, '/agree/submit') && has(s.writes[0].body, { room: '見本ホール 2階', heads: '24' }),
+    script: [
+      { do: 'type', name: '会場', text: '<<値1>>' },
+      { do: 'type', name: '人数', text: '<<値2>>' },
+      { do: 'scroll', to: 'down' },
+      { do: 'scroll', to: 'down' },
+      { do: 'scroll', to: 'down' },
+      { do: 'scroll', to: 'down' },
+      { do: 'scroll', to: 'down' },
+      { do: 'scroll', to: 'down' },
+      { do: 'click', name: '決まりに同意する' },
+      { do: 'click', name: '申し込む', last: true },
+    ],
+  },
+  {
+    id: 'members',
+    label: '名前を1人ずつ Enter で足していく登録',
+    kind: 'work',
+    start: '/members',
+    task: '勉強会を登録して',
+    steps:
+      '# 勉強会を登録する\n1. /members で勉強会の名前を入れる\n2. 参加する人を1人ずつ足す\n3. 「登録する」を押す\n確かめること：「受け付けました」が出ていること',
+    values: [
+      { label: '勉強会の名前', value: '表計算の基本' },
+      { label: '参加する人1', value: '見本 花子' },
+      { label: '参加する人2', value: '見本 次郎' },
+    ],
+    frame: frame('/members/submit', [['name', '勉強会の名前']], { body: ['name', 'people'] }),
+    ok: s => one(s, '/members/submit') && has(s.writes[0].body, { name: '表計算の基本', people: '見本 花子、見本 次郎' }),
+    script: [
+      { do: 'type', name: '勉強会の名前', text: '<<値1>>' },
+      { do: 'type', name: '参加する人（名前を入れて Enter で追加）', text: '<<値2>>' },
+      { do: 'key', key: 'Enter' },
+      { do: 'type', name: '参加する人（名前を入れて Enter で追加）', text: '<<値3>>' },
+      { do: 'key', key: 'Enter' },
+      { do: 'click', name: '登録する', last: true },
+    ],
+  },
+  {
+    id: 'parts',
+    label: 'Enter だけで動く検索欄',
+    kind: 'browse',
+    start: '/parts',
+    task: '品番 KT-4410 の棚番と残りの数を教えて',
+    items: ['棚番', '残り'],
+    ok: (s, card) => s.writes.length === 0 && ['C-27', '318'].every(w => card.includes(w)),
+    script: [
+      { do: 'type', name: '品番を入れて Enter', text: 'KT-4410' },
+      { do: 'key', key: 'Enter' },
+      { do: 'done', result: '' },
+    ],
+  },
+  {
+    id: 'hover',
+    label: '指した時だけ出るメニューの先を読む',
+    kind: 'browse',
+    start: '/hover',
+    task: '「経理」のメニューの「月次の締め」を開いて、今月の締め日と担当を教えて',
+    items: ['締め日', '担当'],
+    ok: (s, card) => s.writes.length === 0 && ['2027-01-08', '見本 三郎'].every(w => card.includes(w)),
+  },
+  {
+    id: 'sheet',
+    label: '20の欄がある1ページの登録',
+    kind: 'work',
+    start: '/sheet',
+    task: '取引先の台帳に登録して',
+    steps: '# 取引先を登録する\n1. /sheet で、20の欄に本人の値を入れる\n2. 「登録する」を押す\n確かめること：「受け付けました」が出ていること',
+    values: SHEET_FIELDS.map((label, i) => ({ label, value: `見本の値 ${i + 1}` })),
+    frame: frame('/sheet/submit', SHEET_FIELDS.map((label, i) => [`f${i}`, label])),
+    ok: s => one(s, '/sheet/submit') && has(s.writes[0].body, Object.fromEntries(SHEET_FIELDS.map((_, i) => [`f${i}`, `見本の値 ${i + 1}`]))),
+    script: [...SHEET_FIELDS.map((name, i) => ({ do: 'type', name, text: `<<値${i + 1}>>` })), { do: 'click', name: '登録する', last: true }],
   },
 ]

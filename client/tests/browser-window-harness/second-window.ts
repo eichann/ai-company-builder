@@ -24,7 +24,7 @@ const writeResult = (value: unknown) => {
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(value))
   fs.renameSync(`${file}.tmp`, file)
 }
-setTimeout(() => { writeResult({ error: 'the harness timed out' }); app.exit(1) }, 150_000)
+setTimeout(() => { writeResult({ error: 'the harness timed out' }); app.exit(1) }, 240_000)
 
 const html = (body: string) => `<!doctype html><meta charset="utf-8">${body}`
 /** A supplier picked in a window of its own (searched there; the row writes into the page that opened it, then closes). */
@@ -51,9 +51,60 @@ https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.r
 }).listen(port, '127.0.0.1')
 
 app.on('window-all-closed', () => {})
+
+/**
+ * On the screen as the app shows it, while the person types in ACB: whether the site's own window ever had the keyboard, and
+ * where it lies — as it opens, when its page asks for the front, and after the person asks for the site themselves.
+ */
+async function front(work: BrowserWorkHooks) {
+  const acb = new BrowserWindow({ width: 300, height: 200, show: true })
+  await acb.loadURL('data:text/html,<input autofocus>')
+  app.focus({ steal: true })
+  acb.focus()
+  await wait(500)
+  const typing = BrowserWindow.getFocusedWindow() === acb
+  let left = 0
+  const watch = setInterval(() => { if (BrowserWindow.getFocusedWindow() !== acb) left++ }, 20)
+  const signal = new AbortController().signal
+  const answer: Record<string, unknown> = { typing }
+  // Whoever opened the first window: its second one is the AI's.
+  for (const openedBy of ['ai', 'person'] as const) {
+    const win = createBrowserWindowShell({ log: { warn: () => {} } }).open({ partition: browserPartition(`front-${openedBy}`, 'company-1', 'op.test'), site: { host: 'op.test', level: 'write', assetHosts: [] }, openedBy, onClosed: () => {} })
+    await new Promise<void>(resolve => { win.webContents.once('did-stop-loading', () => resolve()) })
+    await wait(800)
+    acb.focus()
+    await wait(500)
+    left = 0
+    await win.webContents.loadURL('https://op.test/order')
+    await win.browse.enter(() => false, work)
+    const press = async (name: string) => {
+      const el = (await win.browse.snapshot())?.elements.find(e => e.name === name)
+      return el ? win.browse.act({ do: 'click', ref: el.ref }, signal) : null
+    }
+    const second = () => BrowserWindow.getAllWindows().find(w => w !== acb && w.webContents !== win.webContents)
+    const now = () => ({ visible: second()?.isVisible(), behind: second()?.isAlwaysOnTop(), left })
+    await press('取引先を探す')
+    await wait(500)
+    const opened = now()
+    await win.browse.act({ do: 'back' }, signal)
+    await press('手前に出す窓')
+    await wait(1000)
+    const asking = now()
+    win.focus()
+    await wait(500)
+    const asked = { behind: second()?.isAlwaysOnTop(), keyboard: BrowserWindow.getFocusedWindow() === second() }
+    await win.browse.leave()
+    win.close()
+    answer[openedBy] = { opened, asking, asked }
+  }
+  clearInterval(watch)
+  acb.destroy()
+  return answer
+}
+
 app.whenReady().then(async () => {
   const shell = createBrowserWindowShell({ show: false, log: { warn: () => {} } })
-  const win = shell.open({ partition: browserPartition('user-1', 'company-1', 'op.test'), site: { host: 'op.test', level: 'write', assetHosts: [] }, onClosed: () => {} })
+  const win = shell.open({ partition: browserPartition('user-1', 'company-1', 'op.test'), site: { host: 'op.test', level: 'write', assetHosts: [] }, openedBy: 'ai', onClosed: () => {} })
   await new Promise<void>(resolve => { if (!win.webContents.isLoading() && win.webContents.getURL()) resolve(); else win.webContents.once('did-stop-loading', () => resolve()) })
   const signal = new AbortController().signal
   const held: string[] = []
@@ -77,7 +128,7 @@ app.whenReady().then(async () => {
   const look = () => {
     for (const w of BrowserWindow.getAllWindows()) if (w.isVisible()) { if (w.webContents === win.webContents) firstSeen = true; else secondSeen = true }
   }
-  setInterval(look, 20)
+  const looking = setInterval(look, 20)
   const windows = () => { look(); return BrowserWindow.getAllWindows().length }
   const enter = async () => { await win.webContents.loadURL('https://op.test/order'); return win.browse.enter(() => false, work) }
   const see = async () => (await win.browse.snapshot()) ?? { elements: [], text: '' }
@@ -191,6 +242,8 @@ app.whenReady().then(async () => {
   win.close()
   await wait(300)
   out.afterClose = windows()
+  clearInterval(looking)
+  out.front = await front(work)
   writeResult({ ...out, got, secondSeen, firstSeen })
   app.exit(0)
 }).catch(error => { writeResult({ error: error instanceof Error ? error.stack : String(error) }); app.exit(1) })

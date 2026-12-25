@@ -52,7 +52,7 @@ before(async () => {
     // On a timeout the child is killed and its end awaited before failing, so the folder it writes in can be
     // removed after it (`shared/testing/temp-dirs.ts`).
     let timedOut = false
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, 180_000)
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, 270_000)
     child.on('close', () => { clearTimeout(timer); if (timedOut) reject(new Error(`the Electron harness did not finish:\n${out.slice(-4000)}`)); else resolve(out.slice(-4000)) })
   })
   const file = path.join(dir, 'result.json')
@@ -99,4 +99,13 @@ test('a number of a window that is gone presses nothing on the page shown now', 
 
 test('the second window goes with the AI\'s use of the window, and with the window; the person\'s own page opens none', { skip }, () => {
   assert.deepEqual([result.beforeLeave, result.afterLeave, result.human, result.afterClose], [2, 1, 1, 0])
+})
+
+test('while the AI works, the site\'s own window lies behind every app\'s windows and never takes the keyboard, whoever opened the first and even when its page asks for the front; the person\'s own press brings it', { skip }, () => {
+  // Behind: a level under the ordinary windows, which only a Mac has (browser-window-show.ts).
+  const behind = process.platform === 'darwin'
+  const each = {
+    opened: { visible: true, behind, left: 0 }, asking: { visible: true, behind, left: 0 }, asked: { behind: false, keyboard: true },
+  }
+  assert.deepEqual(result.front, { typing: true, ai: each, person: each })
 })

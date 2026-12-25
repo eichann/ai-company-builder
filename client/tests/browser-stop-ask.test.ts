@@ -156,8 +156,9 @@ test('need-login asks for the window; any other stop asks nothing, its question 
   const bad = workWorld(['x', 'y'], null)
   await bad.work()
   assert.equal(bad.wiring.previewCard('u-1', COMPANY, RUN)?.next, undefined)
-  // A need-person the app turned into a refused write asks nothing (the person did not get to decide anything).
-  assert.equal(workStopNext(workEndAfterRefusals({ kind: 'stopped', why: 'need-person' }, ['refused']), QUESTION), null)
+  // The operator's question after a refused write is still asked; no ［そのまま進める］, which would meet the same refusal.
+  assert.deepEqual(workStopNext(workEndAfterRefusals({ kind: 'stopped', why: 'need-person' }, ['refused']), QUESTION, 1), { kind: 'question', question: QUESTION })
+  assert.equal(workStopNext(workEndAfterRefusals({ kind: 'stopped', why: 'blocked' }, ['refused']), QUESTION, 1), null)
 })
 
 test('a window on a company account screen (「ログインの時に移る先」) never gets the AI: the card asks for the login; refused otherwise, it asks nothing', async () => {
@@ -221,7 +222,7 @@ test('the question is one clean line within 300 (cut, never refused); anything b
 
 test('the result card: a stop says its reason once and whether anything was sent; the machine note is no longer a note on every card', () => {
   const base = { afterReads: [], checks: [], comparedName: null }
-  const none = workResultCard({ ...base, end: { kind: 'stopped', why: 'need-person' }, summary: null, writes: [] })
+  const none = workResultCard({ ...base, end: { kind: 'stopped', why: 'need-person', nothingWritten: true }, summary: null, writes: [] })
   assert.equal(none.headline, `${WW.stoppedBy['need-person']}${CW.stoppedNothingSent}`)
   assert.deepEqual(none.sections, [])
   assert.deepEqual(none.notes, [])

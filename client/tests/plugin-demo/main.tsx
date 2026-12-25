@@ -14,6 +14,8 @@
 //   the real tool rows; each tool's result reaches the screen as the contract's consult events (consult.events).
 // - The guide (one line above ACB) walks the demo's script: it presses what the script says (on the screen, the mail card, the chat),
 //   checks what the screen shows, and keeps the viewer's notes. It is the only part that is not ACB.
+// First: the storage and the frames of a page the app's HTML viewer opens.
+import { HAS_ORIGIN, pageAddress, SHOWN_AT } from './closed-page'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../../src/i18n'
@@ -153,7 +155,7 @@ function heard(op: string, answer: PluginBridgeAnswer): PluginBridgeAnswer {
 }
 
 /**
- * Each `acb-plugin://<id>/<version>/ui/…` page as a local copy (the kit put its files inline). One set of copies per
+ * Each `acb-plugin://<id>/<version>/ui/…` page as a copy in the page (the kit put its files inline). One set of copies per
  * opening (`openings`): a screen the script comes back to gets a new address, so the app mounts a new frame for it and
  * the screen reads the records again, as when a member opens it.
  */
@@ -161,7 +163,7 @@ const makeOpening = () => {
   const urls = new Map<string, string>()
   return (src: string) => {
     const entry = src.slice(src.indexOf('/ui/') + 1)
-    if (!urls.has(entry)) urls.set(entry, URL.createObjectURL(new Blob([data.frames[entry] ?? '<p>この画面はデモにありません</p>'], { type: 'text/html' })))
+    if (!urls.has(entry)) urls.set(entry, pageAddress(data.frames[entry] ?? '<p>この画面はデモにありません</p>'))
     return urls.get(entry)!
   }
 }
@@ -509,7 +511,7 @@ function frameOf(step: DemoStep): HTMLIFrameElement | null {
     : data.manifest.ui?.tab?.label
   // Only this opening's frame (the one before it may still be in the page for a moment).
   const at = openings.current.frameUrl(`acb-plugin://${REF.id}/${REF.version}/${step.screen.entry}`)
-  return document.querySelector<HTMLIFrameElement>(`iframe[sandbox="allow-scripts"][title="${title ?? ''}"][src="${at}"]`)
+  return document.querySelector<HTMLIFrameElement>(`iframe[sandbox="allow-scripts"][title="${title ?? ''}"][${SHOWN_AT}="${at}"]`)
 }
 /** Show the step's screen: the plugin's tab, or the record whose card holds the section. */
 async function showScreen(step: DemoStep) {
@@ -779,8 +781,10 @@ function Guide() {
         <div className="mt-1 flex items-center gap-2">
           <button type="button" className="rounded-control border border-border-control bg-surface px-2 py-1 text-small" onClick={() => { if (note.trim()) { setNotes([...notes, { step: index + 1, stepTitle: step.title, screen: step.screen.label, text: note.trim(), at: new Date().toISOString() }]); setNote('') } }}>この画面の感想を残す</button>
           <span className="text-caption text-text-muted">{notes.length} 件</span>
-          <button type="button" disabled={notes.length === 0} className="rounded-control border border-border-control bg-surface px-2 py-1 text-small disabled:opacity-disabled" onClick={exportNotes}>ファイルに書き出す</button>
+          {/* The app's viewer saves no file and keeps nothing: said, instead of a button that does nothing. */}
+          {HAS_ORIGIN && <button type="button" disabled={notes.length === 0} className="rounded-control border border-border-control bg-surface px-2 py-1 text-small disabled:opacity-disabled" onClick={exportNotes}>ファイルに書き出す</button>}
         </div>
+        {!HAS_ORIGIN && <p className="mt-1 text-caption text-text-muted">ここでは、感想をファイルに書き出せません。閉じるか［最初から］を押すと消えます。残したいときは、このファイルをブラウザで開いてください。</p>}
       </section>
   )
   const glows = (q: string) => step.consult === q && !pressed

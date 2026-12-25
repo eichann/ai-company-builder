@@ -94,6 +94,11 @@ function unreachable(x: never): never {
   throw new Error(`approval: not a state or action this machine knows: ${String(x)}`)
 }
 
+/** Who may take a request back (`withdraw`), by hand or by asking anew in its place (「直す」): the one who asked, nobody else. */
+export function mayWithdraw(userId: string, requestedBy: unknown): boolean {
+  return userId !== '' && userId === requestedBy
+}
+
 /** Every move the table allows, as the record engine's list (`{ from, to }`, from-states grouped by to-state). */
 export function approvalTransitions(): Array<{ from: ApprovalState[]; to: ApprovalState }> {
   const byTo = new Map<ApprovalState, ApprovalState[]>()

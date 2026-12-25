@@ -23,6 +23,9 @@ import { BROWSER_OPERATOR_TOOLSETS } from '../shared/browser-operator-toolset-ch
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
 
+/** `behind`: below every app's windows (a Mac's level under the ordinary ones). */
+interface Shown { visible: boolean; behind: boolean; appKeepsKeyboard: boolean }
+
 interface Hit { host: string; method: string; path: string; body: string }
 interface Result {
   error?: string
@@ -68,7 +71,7 @@ interface Result {
   whenLoadedCut: boolean
   whenLoaded: boolean
   whenLoadedUrl: string
-  focus: { appFocusedFirst: boolean; inactive: { visible: boolean; appKeepsKeyboard: boolean }; active: { visible: boolean; appKeepsKeyboard: boolean } }
+  focus: { appFocusedFirst: boolean; ai: Shown & { asked: { during: Shown & { page: string }; pressed: Shown } }; person: Shown }
 }
 
 function freePort(): Promise<number> {
@@ -152,10 +155,14 @@ test('a run that opened the window waits until its first page has loaded (not pa
   assert.equal(result.whenLoadedUrl, 'https://op.test/', 'the site\'s page is there when it answers')
 })
 
-test('a window a run opens again is shown without taking the keyboard from the app; 「開いてログインする」 takes it', { skip }, () => {
+test('a window the AI opened never takes the keyboard or the front, also when its page asks something; the person\'s press does', { skip }, () => {
+  const behind = process.platform === 'darwin'
   assert.equal(result.focus.appFocusedFirst, true, JSON.stringify(result.focus))
-  assert.deepEqual(result.focus.inactive, { visible: true, appKeepsKeyboard: true })
-  assert.deepEqual(result.focus.active, { visible: true, appKeepsKeyboard: false })
+  const { asked, ...opened } = result.focus.ai
+  assert.deepEqual(opened, { visible: true, behind, appKeepsKeyboard: true })
+  assert.deepEqual(asked.during, { page: 'dismissed', visible: false, behind, appKeepsKeyboard: true }, 'no box of the page brings the window up')
+  assert.deepEqual(asked.pressed, { visible: true, behind: false, appKeepsKeyboard: false }, '「開いてログインする」 on the window that is there')
+  assert.deepEqual(result.focus.person, { visible: true, behind: false, appKeepsKeyboard: false })
 })
 
 test('the login lives in memory only: no session folder on disk', { skip }, () => {
@@ -478,6 +485,8 @@ test('the operator\'s window tools read only: a submit, a fetch button, a confir
   assert.equal(r.dateUnclearValue, '')
   assert.deepEqual((r.date as { result: { typed?: unknown } }).result.typed, { result: 'value-same' })
   assert.deepEqual(r.dateValue, ['2027-01-20', '2027-01-20'])
+  // What the page calls its fields, for the person's card.
+  assert.deepEqual(r.fieldHeadings, [['day', '希望日'], ['y', '年'], ['m', '月'], ['d', '日'], ['body', '本文'], ['subject', '件名']])
   assert.deepEqual(r.dateParts, ['value-same', 'value-same', 'value-same'])
   // Long text with line breaks: whole in a text area; a one-line field says the line breaks were dropped.
   assert.deepEqual(r.longArea, { typed: 'value-same', same: true })
@@ -717,7 +726,7 @@ test('what a press did (the real-window probe of 2026-11-27): a ref whose row wa
   assert.deepEqual(r.down, { outcome: 'ok', pressed: { role: 'button', name: '更新', row: 'changed' } })
   assert.deepEqual(r.downClicks, ['down-丁'])
   // The page stopped the click before the window's listener: unknown (never "nothing pressed"), and the page wrote.
-  assert.deepEqual(r.stopper, { outcome: 'ok', pressed: 'none', pageWrite: true })
+  assert.deepEqual(r.stopper, { outcome: 'ok', pressed: 'none', pageWrite: true, appStopped: ['page-send-stopped'] })
   // 2. A banner over the button after the snapshot: refused as covered — neither the button nor the banner pressed.
   assert.deepEqual(r.covered, { outcome: 'refused', why: 'covered' })
   assert.deepEqual(r.coveredClicks, [])
