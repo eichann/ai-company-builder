@@ -39,7 +39,7 @@ import { BROWSER_SKILL_DRAFT_WORDS } from '../../shared/core/browser-skill-draft
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
 import { createFrameWriter, type AfterSendLook, type FrameWritesApi } from '../electron/features/browser/frame-writes'
-import { trialStopOf, wireBrowserWork } from '../electron/features/browser/work'
+import { trialStopOf, wireBrowserWork, type BrowserWorkRow } from '../electron/features/browser/work'
 import { createCarriedValues, workWithCarried } from '../electron/features/browser/carried-values'
 import { CARRIED_WORDS, type WorkValue } from '../shared/browser-carried'
 import { createBrowserContext } from '../electron/features/browser/context'
@@ -557,6 +557,10 @@ interface WorkWorld {
   /** The bodies sent to the promise routes and each permit's check, in order. */
   promises: unknown[]
   checks: unknown[]
+  /** The application each permit named (a list's row), in order. */
+  applications: unknown[]
+  /** The server takes this long to hear the run's end. */
+  endMs?: number
   /** The server takes the person's press (`confirm: person`); absent: an app world without it. */
   press?: boolean
   /** How many of the press's answers are lost before one arrives. */
@@ -598,7 +602,7 @@ const SCREEN_MARKER = 'ACB-SCREEN-4b9d'
 
 function workWorld(over: Partial<WorkWorld> = {}) {
   const w: WorkWorld = {
-    calls: [], typed: [], answers: [], site: { requests: [], answer: ok201 }, reads: {}, images: [], materials: [], continues: 0, promises: [], checks: [], toolsets: [],
+    calls: [], typed: [], answers: [], site: { requests: [], answer: ok201 }, reads: {}, images: [], materials: [], continues: 0, promises: [], checks: [], applications: [], toolsets: [],
     frameStart: body => ({ kind: 'ok', value: started({ needsApproval: true, adhoc: 'plan' in (body as object) }) }),
     runStart: () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000 } }),
     runFinish: async () => ({ kind: 'ok', value: {} }),
@@ -693,7 +697,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
         return { kind: 'ok', value: { press, expiresAt: '' } } as BrowserLinesAnswer
       },
     } : {}),
-    async framePermit(_c: string, _r: string, body: { frame: number; check?: unknown; press?: unknown }) { w.calls.push(`framePermit${body.press ? ` press=${JSON.stringify(body.press).includes('"seq":3')}` : ''}`); w.checks.push(body.check ?? null); w.onPermit?.(hooks); return { kind: 'ok', value: { write: ++permits, frame: body.frame, permittedAt: new Date((w.now ?? Date.now)()).toISOString(), validMs: 5000 } } as BrowserLinesAnswer },
+    async framePermit(_c: string, _r: string, body: { frame: number; check?: unknown; press?: unknown; application?: unknown }) { w.calls.push(`framePermit${body.press ? ` press=${JSON.stringify(body.press).includes('"seq":3')}` : ''}`); w.checks.push(body.check ?? null); if (body.application) w.applications.push(body.application); w.onPermit?.(hooks); return { kind: 'ok', value: { write: ++permits, frame: body.frame, permittedAt: new Date((w.now ?? Date.now)()).toISOString(), validMs: 5000 } } as BrowserLinesAnswer },
     // Another run than this task's (the write ledger: an earlier request's write) is named in the call.
     async frameGet(_c: string, r: string) { w.calls.push(`frameGet${r === FRAME_RUN ? '' : ` @${r}`}`); return w.frameGet() },
     async frameConfirm(_c: string, r: string, body: { write: number; answer: string }) { w.calls.push(`frameConfirm ${body.write} ${body.answer}${r === FRAME_RUN ? '' : ` @${r}`}`); return w.frameConfirm() },
@@ -701,7 +705,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       w.calls.push(`frameReport ${body.result}${body.reason === 'read-back' ? ' read-back' : ''}${body.checked ? ` checked=${body.checked}` : ''}`)
       return (body.reason === 'read-back' && w.readBackTaken === false ? { kind: 'refused', code: 'BROWSER_REPORT_CONFLICT' } : { kind: 'ok', value: {} }) as BrowserLinesAnswer
     },
-    async frameEnd(_c: string, _r: string, body?: { stop: string }) { w.calls.push(body ? `frameEnd ${body.stop}` : 'frameEnd'); return { kind: 'ok', value: {} } as BrowserLinesAnswer },
+    async frameEnd(_c: string, _r: string, body?: { stop: string }) { if (w.endMs) await new Promise(r => setTimeout(r, w.endMs)); w.calls.push(body ? `frameEnd ${body.stop}` : 'frameEnd'); return { kind: 'ok', value: {} } as BrowserLinesAnswer },
     async frameTrialCheck(_c: string, _r: string, body: { frame: number; request: { path: string }; check?: unknown }) {
       w.calls.push(`frameTrialCheck ${body.frame} ${body.request.path}${body.check ? ' check' : ''}`)
       w.onTrialCheck?.(hooks)
@@ -1479,7 +1483,10 @@ test('only the card reaches the person\'s answer: no AI tool, agent or chat serv
   const root = new URL('../electron/', import.meta.url)
   const files = (dir: URL): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(d => (d.isDirectory() ? files(new URL(`${d.name}/`, dir)) : d.name.endsWith('.ts') ? [new URL(d.name, dir).pathname] : []))
   const naming = (word: RegExp) => files(root).filter(f => word.test(readFileSync(f, 'utf8'))).map(f => f.slice(root.pathname.length)).sort()
-  assert.deepEqual(naming(/frameConfirm/), ['features/browser/lines-api.ts', 'features/browser/work.ts'])
+  // A list's card too (list-work.ts `act`): its press, and its answer about a row in doubt.
+  assert.deepEqual(naming(/frameConfirm/), ['features/browser/lines-api.ts', 'features/browser/list-work.ts', 'features/browser/work.ts'])
+  assert.deepEqual(naming(/\brequestPress\b/), ['features/browser/lines-api.ts', 'features/browser/list-work.ts'])
+  assert.deepEqual(naming(/\blists\.act\(|browserLists\.act\b/), ['features/browser/list-ipc.ts'])
   assert.deepEqual(naming(/browserWorks\.confirm/), ['main.ts'])
   assert.deepEqual(naming(/frameCards!?\.confirm/), ['features/browser/write-lines.ts'])
 })
@@ -3674,4 +3681,71 @@ test('a draft run meets the long-text road: "<<値N>>" types the person\'s text 
   await running
   assert.ok(t.w.calls.includes('framePermit'), t.w.calls.join(' / '))
   assert.equal(t.w.site.requests.length, 1)
+})
+
+// ── One row of a list (work.ts `row`; list-work.ts asks the member on its own card) ───────────────────────────────────
+
+const rowRun = (row: Partial<BrowserWorkRow>, over: Partial<WorkWorld> = {}, signal = new AbortController().signal) => {
+  const t = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: BOUND({ max: 1, left: 1 }) }), ...over })
+  const seen: Array<Parameters<BrowserWorkRow['ended']>[0] & { ends: number }> = []
+  const ends = () => t.w.calls.filter(c => c.startsWith('frameEnd')).length
+  const run = t.wiring.work({
+    companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: HOST, task: '一覧の1行', skill: 'coupons', said: [], values: PERSON, items: [], signal, onCard: () => {},
+    row: { unfit: () => null, let: async () => ({ id: 'br_1', part: 'p' }), ask: async () => 'denied', ended: e => { seen.push({ ...e, ends: ends() }) }, ...row },
+  })
+  return { ...t, run, seen, ends }
+}
+
+test('a list\'s row: its write waits for the list\'s say, the permit names the application, and the run has ended on the server before the next one starts', async () => {
+  const asked: string[] = []
+  const t = rowRun({ let: async ({ shape: s }) => { asked.push(s.fields.get('title')![0]); return { id: 'br_1', part: 'p' } } }, { endMs: 30 })
+  await t.run
+  assert.deepEqual(asked, ['冬のクーポン'])
+  assert.deepEqual(t.w.applications, [{ id: 'br_1', page: 1, part: 'p' }])
+  assert.deepEqual([t.seen.length, t.seen[0].records.map(r => r.outcome), t.ends()], [1, ['done'], 1])
+})
+
+test('a list\'s row the list does not let go: no permit, nothing sent; without the run\'s promise nothing is let go either', async () => {
+  const no = rowRun({ let: async () => ({ why: 'outside-promise' }) })
+  await no.run
+  assert.deepEqual([no.w.calls.includes('framePermit'), no.w.site.requests.length, no.seen[0].records[0].why], [false, 0, 'outside-promise'])
+  let asked = 0
+  const bare = rowRun({ let: async () => { asked++; return { id: 'br_1', part: 'p' } } }, { promise: false })
+  await bare.run
+  assert.deepEqual([asked, bare.w.site.requests.length], [0, 0])
+})
+
+test('a list\'s row whose write broke the run\'s promise is refused first, then told to the list, which may cut the run: no permit, nothing sent', async () => {
+  const cut = new AbortController()
+  const told: string[] = []
+  let asked = 0
+  const t = rowRun({ let: async () => { asked++; return { id: 'br_1', part: 'p' } }, broke: ({ shape: s }) => { told.push(s.fields.get('title')![0]); cut.abort() } }, { saveBody: '{"title":"夏のクーポン"}' }, cut.signal)
+  await t.run
+  assert.deepEqual([told, asked, t.w.calls.includes('framePermit'), t.w.site.requests.length], [['夏のクーポン'], 0, false, 0])
+  assert.deepEqual([t.seen[0].end.kind, t.seen[0].records.map(r => r.why)], ['stopped', ['outside-promise']])
+})
+
+test('a list\'s row asks nobody itself: an unfit Skill ends before the site, a write outside the promise goes to the list, a stop offers no answer of its own', async () => {
+  const unfit = rowRun({ unfit: () => 'だめ' })
+  assert.equal((await unfit.run).words, 'だめ')
+  assert.deepEqual([unfit.w.site.requests.length, unfit.w.calls.some(c => c.startsWith('step')), unfit.ends()], [0, false, 1])
+  let outside = 0
+  const more = rowRun({ ask: async () => { outside++; return 'denied' } }, { frameStart: () => ({ kind: 'ok', value: BOUND({ body: ['title'] }) }), saveBody: '{"title":"冬のクーポン","memo":"x"}' })
+  await more.run
+  assert.deepEqual([outside, more.w.site.requests.length, viewOf(more.wiring)?.ask], [1, 0, undefined])
+  const signedOut = rowRun({}, { signInFrom: 1 })
+  await signedOut.run
+  assert.deepEqual(signedOut.wiring.waiting(COMPANY), [])
+  assert.equal(signedOut.seen[0].end.kind, 'stopped')
+})
+
+test('the number a site answered to a list\'s row is that row\'s alone: not kept for the consultation\'s next site', async () => {
+  let kept = 0
+  const start = BOUND({ max: 1, left: 1 })
+  const t = rowRun({}, {
+    carried: { keep: () => { kept++; return [] }, find: () => null } as never, site: { requests: [], answer: () => ({ status: 201, body: '{"no":"R-2041"}', headers: [['content-type', 'application/json']] }) },
+    frameStart: () => ({ kind: 'ok', value: { ...start, frames: start.frames.map(f => ({ ...f, receipt: { label: '受付番号', number: 'R-{n}' } })) } }),
+  })
+  await t.run
+  assert.deepEqual([t.seen[0].records.map(r => r.outcome), kept], [['done'], 0])
 })

@@ -4,6 +4,7 @@ import type { ElectronPort } from '../../shared/ipc/electron-api'
 import type { BrowserConfirmResult } from '../../../shared/browser-plans'
 import type { BrowserWriteGetResult } from '../../../shared/browser-line-writes'
 import type { ReminderCardAct, ReminderChoice, ReminderPorts } from '../../../shared/reminder-views'
+import type { BrowserListAction } from '../../../shared/browser-list-card'
 
 /** The calls of a card's 催促, each answered with the card as it then is. */
 export type ReminderCalls = { press: (seq: number, choice: ReminderChoice) => Promise<BrowserWriteGetResult> }
@@ -102,6 +103,18 @@ export function runBrowserWrite(companyId: string, cardId: string, contentHash: 
 
 export function cancelBrowserWrite(companyId: string, cardId: string, outbound: BrowserWriteOutbound = window.electronAPI) {
   return outbound.cancelBrowserWrite(companyId, cardId)
+}
+
+/** A list's card (the same input for many rows; `browserLists:card`) and what the member does on it. */
+export type BrowserListReads = ElectronPort<'getBrowserList'>
+export type BrowserListOutbound = ElectronPort<'actBrowserList'>
+
+export function getBrowserList(companyId: string, cardId: string, reads: BrowserListReads = window.electronAPI) {
+  return reads.getBrowserList(companyId, cardId)
+}
+
+export function actBrowserList(companyId: string, cardId: string, action: BrowserListAction, outbound: BrowserListOutbound = window.electronAPI) {
+  return outbound.actBrowserList(companyId, cardId, action)
 }
 
 /** The member's write run cards that wait for them now (`browserLines:waiting`) and the signal that the list moved. */
