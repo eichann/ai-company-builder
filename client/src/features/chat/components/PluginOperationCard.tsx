@@ -32,6 +32,8 @@ const CREATE_HEADINGS: Record<PluginCardOutcome, (s: string) => string> = {
   observed: s => `${s} にはありますが、確かめきれていません`,
 }
 
+const readable = (shown: string) => readableDay(shown) ?? shown
+
 /** A create's time (ISO) in the member's own clock. */
 function shownField(card: Card, f: PluginCardField, v: PluginCardField['after']): string {
   if (card.kind === 'create' && f.field === 'at' && typeof v === 'string' && !Number.isNaN(Date.parse(v))) {
@@ -39,8 +41,6 @@ function shownField(card: Card, f: PluginCardField, v: PluginCardField['after'])
   }
   return readable(shownValue(v))
 }
-
-const readable = (shown: string) => readableDay(shown) ?? shown
 
 /** One field's row: before → after; where nothing was written, the value that was meant and the one there now. */
 function rowOf(card: Card, f: PluginCardField): InfoValue {
@@ -92,14 +92,15 @@ export const PluginOperationCard = memo(function PluginOperationCard({ card }: {
     }
   }
 
-  // Whatever did not simply go through is said in sight; a plain success is already the title.
-  const said = card.outcome === 'applied' ? null : card.message
+  // What the title already says is not said twice; whatever more there is to say stays in sight.
+  const title = heading.text(card.systemLabel)
+  const said = card.message.startsWith(`${title}。`) ? card.message.slice(title.length + 1) : card.message
   const alerting = heading.state === 'attention' || heading.state === 'failed'
   const undoLabel = busy ? (created ? '取り消しています…' : '書き戻しています…') : card.undoLabel ?? (created ? CREATE_UNDO_BUTTON_LABEL : UNDO_BUTTON_LABEL)
   return (
-    <InfoCard label={heading.text(card.systemLabel)} data={{ 'data-outcome': card.outcome }} state={heading.state} title={heading.text(card.systemLabel)}
+    <InfoCard label={title} data={{ 'data-outcome': card.outcome }} state={heading.state} title={title}
       where={[card.recordTitle, card.byAi ? 'AI が記録' : null].filter(Boolean).join('・')}
-      line={alerting ? undefined : said} alerts={alerting && said ? [said] : []}
+      line={alerting ? undefined : said || undefined} alerts={alerting && said ? [said] : []}
       values={card.fields.map(f => rowOf(card, f))}
       others={canUndo || canReconcile || canRecreate ? <>
         {canUndo && <Button disabled={busy} onClick={() => void run('undo')}><ArrowCounterClockwise size={13} aria-hidden />{undoLabel}</Button>}

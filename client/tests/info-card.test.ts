@@ -51,6 +51,7 @@ test('an InfoCard has its main button in `primary` alone: none beside it, in its
 const RED: Record<string, string> = {
   'features/browser-plans/components/PressAsk.tsx': 'sends: turns blue with the browser cards (its file is in another open change); then this line goes',
   'features/chat/components/OkWaiversDialog.tsx': 'was red before the rule: ends every 「OK を省く」 at once',
+  'shared/ui/ConfirmDialog.tsx': 'the question before a delete (`danger`)',
   'features/settings/components/CloudRunnerSection.tsx': 'was red before the rule: cuts off the company\'s cloud runner',
 }
 test('the red button is drawn only by the files listed: sending is never red', () => {
