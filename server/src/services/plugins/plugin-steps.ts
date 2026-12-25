@@ -52,7 +52,7 @@ import type { ActorInput } from '../record-engine/types'
 import { requireFullAccess, type Member } from '../access'
 import type { AiTurnCheck } from '../run-subjects'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
-import { parsePluginRunStep, stepOf } from '../plugin-operation-checks'
+import { parsePluginRunStep, runClaimedIn, stepOf } from '../plugin-operation-checks'
 import { PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
 import { recordReader } from '../record-access'
@@ -244,6 +244,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
     return skill === null ? null : taken.get(skill) ?? null
   }
 
+  /** The app version a plugin's screens ask for, by plugin and version (`pressedBy`). */
+  const uiAppIn = (companyId: string) => (pluginId: string, version: string) => shelf.find(companyId, pluginId, version)?.pkg.manifest.ui?.app
   const atStep = (rec: { row: RecordRow; state: string }, step: PluginStep) => step.for !== undefined && rec.row.type === step.for.type && rec.state === step.for.state
   const turnPeople = (member: Member) => [member.userId, ...deps.actsFor(member.companyId, member.userId)]
   const isMine = (member: Member, fields: Record<string, unknown>) => {
@@ -573,6 +575,22 @@ export function createPluginStepService(deps: PluginStepDeps) {
       if (bound) repo(member.companyId).answerRequest(run.recordId, bound.pluginId, bound.step, run.createdAt, clock.now())
     },
 
+    /**
+     * Whether an AI's call is of a run nobody asked for: not a consultation, not a person's 「直す」 of a set, and not a step's
+     * run whose work the member's own press brought to it (`pressedBy`: a button of the plugin's screen, a まとまり they chose).
+     */
+    nobodyAsked(member: Member, actor: Pick<ActorInput, 'kind' | 'runId' | 'conversationId'>): boolean {
+      if (actor.kind !== 'ai') return false
+      const handle = companyData.forCompany(member.companyId)
+      const runId = actor.runId ?? runClaimedIn(handle, member.userId, actor.conversationId, clock.nowMs())
+      if (runId === null) return false
+      const run = handle.aiRuns.byId(runId)
+      if (run?.revises) return false
+      const bound = run?.subject.kind === 'record' ? parsePluginRunStep(run.step) : null
+      if (!run || !bound || installedStep(member.companyId, bound.pluginId, bound.step)?.step.start !== 'ai_turn') return true
+      return !pressedBy(member, handle.records.arrivals([run.subject.id])[0], uiAppIn(member.companyId))
+    },
+
     /** The pin a claim of `<pluginId>__<step>` runs with (pinned now when it is the work's first run). */
     async pinForRun(member: Member, recordId: string, runStep: string): Promise<Outcome<PluginStepProcedurePin>> {
       const bound = parsePluginRunStep(runStep)
@@ -651,7 +669,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
         const s = states.get(row.id)
         for (const st of steps) {
           if (row.type !== st.step.for.type || (s?.state ?? '') !== st.step.for.state || takenBy(member.companyId, row.id, st.pluginId, st.name, taken)) continue
-          const pressed = pressedBy(member, arrived.get(row.id), (pluginId, version) => shelf.find(member.companyId, pluginId, version)?.pkg.manifest.ui?.app)
+          const pressed = pressedBy(member, arrived.get(row.id), uiAppIn(member.companyId))
           turns.push({ recordId: row.id, version: s?.version ?? 0, ...stepView(member.companyId, st.pluginId, st.name, st.step), ...(pressed ? { pressed: true as const } : {}) })
         }
       }
