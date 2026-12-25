@@ -2630,6 +2630,12 @@ test('the page after a send speaks only for a send answered before the look bega
     await w.writer.look()(shown)
     assert.deepEqual(w.calls, [result], shown)
   }
+  // Stopped before anybody looked: an answer that is itself the login is no success either.
+  const stopped = world()
+  stopped.site.answer = () => ({ status: 200, body: '<form><input name="p" type="password"></form>' })
+  await stopped.save()
+  await stopped.writer.look()('none')
+  assert.deepEqual([stopped.calls, stopped.writer.records()[0].signedOut, stopped.writer.locked()], [['unknown'], true, true])
 })
 
 test('a permit refused because the run has no promise ends the run: the next write is not even asked for', async () => {

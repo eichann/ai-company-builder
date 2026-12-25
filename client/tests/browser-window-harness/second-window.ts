@@ -185,7 +185,11 @@ app.whenReady().then(async () => {
   const opened = await does('click', '取引先を探す')
   out.opened = { window: opened.window, windows: windows(), focused: BrowserWindow.getFocusedWindow() !== null, onTop: BrowserWindow.getAllWindows().some(w => w.isAlwaysOnTop()), titles: BrowserWindow.getAllWindows().map(w => w.getTitle()).sort(), login: win.browse.inSiteWindow?.() }
   await until(async () => (await see()).elements.some(e => e.name === '名前'))
-  out.screen = (await win.browse.screenshot?.((await win.browse.snapshot())!)) !== null
+  // The picture is of the window shown: its shape, not the first one's.
+  const shot = await win.browse.screenshot?.((await win.browse.snapshot())!)
+  const shapeOf = async (w: { webContents: Electron.WebContents } | undefined) => { const [x, y] = await w!.webContents.executeJavaScript('[innerWidth,innerHeight]') as [number, number]; return x / y }
+  const [shape, firstShape] = [await shapeOf(BrowserWindow.getAllWindows().find(w => w.webContents !== win.webContents)), await shapeOf(win)]
+  out.screen = { ofSecond: !!shot && Math.abs(shot.width / shot.height - shape) < 0.03, tellsThemApart: Math.abs(firstShape - shape) > 0.06 }
   await does('type', '名前', '青空')
   // A key goes to the window shown, never to the page behind it.
   // (Looked at first, as the operator does before each action: a key is for what was seen to have the focus.)
@@ -226,9 +230,12 @@ app.whenReady().then(async () => {
   out.oks = [...oks]
   out.asked = await win.webContents.executeJavaScript(`document.getElementById('asked').textContent`)
   // Its number means nothing on the page shown after it went.
-  const stale = (await see()).elements.find(e => e.name === 'さらに開く')!.ref
+  const staleView = (await win.browse.snapshot())!
+  const stale = staleView.elements.find(e => e.name === 'さらに開く')!.ref
   const secondWindow = BrowserWindow.getAllWindows().find(w => w.webContents !== win.webContents)!
   secondWindow.destroy()
+  // Nor is the page behind it drawn under the numbers of the one that went.
+  out.staleScreen = await win.browse.screenshot?.(staleView)
   out.staleRef = await win.browse.act({ do: 'click', ref: stale }, signal)
   // Back from its first page: the page that opened it.
   await does('click', '7番の詳細')

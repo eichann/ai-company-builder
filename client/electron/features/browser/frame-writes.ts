@@ -645,8 +645,9 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       pending.delete(h)
       unseenHeld = h
       unseen = shown => {
-        // Its window went with the send: the page looked at is another one, so a login asked for shows in the site's answer only.
-        const signIn = shown === 'sign-in' || (shown === 'page' && held.page?.gone() === true && ASKS_PASSWORD_RE.test(answer.body))
+        // Nobody looked, or its window went with the send and the page looked at is another one: a login asked for shows in the site's answer only.
+        const unlooked = shown === 'none' || (shown === 'page' && held.page?.gone() === true)
+        const signIn = shown === 'sign-in' || (unlooked && ASKS_PASSWORD_RE.test(answer.body))
         if (!signIn && shown !== 'unread') return tell('done')
         locked = true
         return tell('unknown', signIn)

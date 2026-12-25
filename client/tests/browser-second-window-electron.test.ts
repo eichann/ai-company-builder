@@ -68,7 +68,7 @@ const POSTS = () => result.got.filter(g => !/^(GET|HEAD|UPGRADE) /.test(g))
 test('the operator picks in the site\'s own window with its ordinary actions, and the page has the value', { skip }, () => {
   assert.equal(result.entered, true)
   assert.deepEqual(result.opened, { window: 'site-opened-new-window-now-shown', windows: 2, focused: false, onTop: false, login: true, titles: ['ブラウザ操作 — op.test', 'ブラウザ操作 — op.test（サイトが開いた小窓）'] })
-  assert.equal(result.screen, true)
+  assert.deepEqual(result.screen, { ofSecond: true, tellsThemApart: true }, 'the picture is of the window shown')
   assert.equal(result.secondSeen, false, `the site's own window was on the screen (the first one: ${result.firstSeen})`)
   assert.equal(result.key, 'ok')
   assert.deepEqual(result.picked, { outcome: 'ok', window: 'new-window-closed-first-window-shown', windows: 1 })
@@ -144,6 +144,7 @@ test('no other window opens: from the second one, another site\'s, a second at o
 test('a number of a window that is gone presses nothing on the page shown now', { skip }, () => {
   const r = result.staleRef as { outcome: string; why?: string }
   assert.deepEqual([r.outcome, r.why], ['refused', 'moved'])
+  assert.equal(result.staleScreen, null, 'nor are its numbers drawn on a picture of that page')
 })
 
 test('the second window goes with the AI\'s use of the window, and with the window; the person\'s own page opens none', { skip }, () => {

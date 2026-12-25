@@ -83,9 +83,10 @@ test('この PC, enabled: 使える, and 「この PC での利用をやめる�
   await expect(pc.getByRole('button', { name: '登録し直す' })).toBeVisible()
 })
 
-test('この PC: no combination yet says to ask the administrator; a keychain-less PC and no server say so, with nothing to press', async ({ page }) => {
-  await openPreview(page, 'download-folders', { tab: 'browser', browser: '1', lines: '0' })
-  await expect(pcSection(page).getByText('使える作業はまだありません。管理者に使えるようにしてもらってください。')).toBeVisible()
+test('この PC: with no combination nothing is said of them (the PC may be used all the same); a keychain-less PC and no server say so, with nothing to press', async ({ page }) => {
+  await openPreview(page, 'download-folders', { tab: 'browser', browser: '1', pc: 'enabled', lines: '0' })
+  await expect(pcSection(page).locator('[data-pc-sentence]')).toHaveText('この PC で使えます。')
+  await expect(pcSection(page).getByText(/使える作業|管理者/)).toHaveCount(0)
   await openPreview(page, 'download-folders', { tab: 'browser', browser: '1', pc: 'unavailable' })
   await expect(pcSection(page).getByText('この PC では使えません（安全な保存ができません）。')).toBeVisible()
   await expect(pcSection(page).getByRole('button')).toHaveCount(0)

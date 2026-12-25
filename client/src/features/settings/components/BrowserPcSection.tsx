@@ -62,16 +62,15 @@ function PcText({ view }: { view: BrowserPcView }) {
   return (
     <div className="space-y-2">
       <p data-pc-sentence className="text-body text-text">{sentence}</p>
-      <div>
-        <p className="text-small text-text-muted">{W.linesHeading}</p>
-        {view.lines.length === 0
-          ? <p className="text-small text-text-muted">{W.noLines}</p>
-          : (
-            <ul className="list-disc pl-5 text-body text-text">
-              {view.lines.map(l => <li key={l.label}>{l.label}{l.writes ? W.writes : W.readOnly}</li>)}
-            </ul>
-          )}
-      </div>
+      {/* Only the lines the member holds a grant for: work asked of the AI needs none, so their absence says nothing. */}
+      {view.lines.length > 0 && (
+        <div>
+          <p className="text-small text-text-muted">{W.linesHeading}</p>
+          <ul className="list-disc pl-5 text-body text-text">
+            {view.lines.map(l => <li key={l.label}>{l.label}{l.writes ? W.writes : W.readOnly}</li>)}
+          </ul>
+        </div>
+      )}
     </div>
   )
 }
