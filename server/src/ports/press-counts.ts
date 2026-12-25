@@ -2,7 +2,7 @@
  * How many times people pressed (段0 of 「慣れた仕事は、押さずに任せる」): counts of what is already recorded, for the
  * operator's read-only command (`cli/press-counts.ts`) alone — on no company handle, so nothing the server runs can reach
  * these whole-table reads. Totals only: `people` says how many different people a count is of, and **no person, record,
- * site, address or value leaves an adapter**. Who may see a count is services/press-counts.ts (a count of one person is
+ * site, address or value leaves an adapter**. Who may see a count is the command's (a count of one person is
  * that person's own).
  */
 
@@ -16,7 +16,7 @@ export interface ScreenPressRow extends PressCount {
   type: string
   action: string
   /** Those that confirmed what an AI had proposed, as the ledger marked them. */
-  onProposal: PressCount
+  onProposal: number
 }
 
 /** Which Skill, as the counts name it: its path and the first approval on record (a number that says no folder). */

@@ -4,7 +4,8 @@
  *
  * Guards:
  * - the database file is byte for byte the same afterwards, with nothing beside it;
- * - a count of one person is a range, never a number, and a day only one person pressed on is not printed;
+ * - a count of one person is a range, never a number; a day only one person pressed on is not printed, nor left to be found
+ *   by subtracting the printed days from the total;
  * - no person, department, title, site, address or digest is printed, and no owner-only or members-only record is counted;
  * - an AI's change and a migration's row are no press; a press covering several applications is one press;
  * - a day is the company's (a press at 23:30 UTC is the next day's in Japan), and each company's counts are its own.
@@ -142,11 +143,9 @@ describe('the count of people\'s presses', () => {
       'screen plugin sample-flow deal.resume changes 10-49 (one person)',
       'screen plugin sample-flow deal.(unnamed) changes 1-9 (one person)',
       'browser start-card no-skill presses 2 people 2',
-      `${send} presses 5 people 2 person-days-with-one 2 with-several 1`,
+      `${send} presses 4 and on days of one person 1-9 people 2 person-days-with-one 1-9 with-several 1-9`,
       `${send} day ${jstDay(ago(4))} presses 4 people 2`,
-      `${send} days of one person left out`,
       `${dept} presses 1-9 (one person) person-days-with-one 1-9 with-several 0`,
-      `${dept} days of one person left out`,
       'browser application-press card skill order-copy presses 2 applications 3 people 2',
       'company co-b last 30 days',
       'screen plugin sample-flow deal.hold changes 2 people 2',
@@ -164,6 +163,8 @@ describe('the count of people\'s presses', () => {
     conn.close()
     const { out } = await run('co-a')
     expect(linesOf(out)).toContain(`browser press skill order-copy version aaaaaaaa send 1 day ${jstDay(ago(6))} presses 2 people 2`)
+    // No day of one person is left: the numbers are whole again.
+    expect(linesOf(out)).toContain('browser press skill order-copy version aaaaaaaa send 1 presses 6 people 2 person-days-with-one 3 with-several 1')
     expect(out).not.toContain('company co-b')
   }, 60_000)
 
