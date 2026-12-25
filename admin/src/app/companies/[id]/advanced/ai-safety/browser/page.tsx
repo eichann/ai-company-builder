@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { Browsers, CaretRight, ClockCounterClockwise, Desktop, Globe, Key, Plus, SealCheck, ShieldSlash, Trash, UserSwitch, UsersThree, VideoCamera } from '@phosphor-icons/react'
+import { Browsers, CaretRight, ClockCounterClockwise, Desktop, Globe, Key, ListMagnifyingGlass, Plus, SealCheck, ShieldSlash, Trash, UserSwitch, UsersThree, VideoCamera } from '@phosphor-icons/react'
 
 import { RadioCard } from '@/components/app/radio-card'
 import { EmptyState, ErrorState, ListSkeleton, PageHeader } from '@/components/app/states'
@@ -77,6 +77,7 @@ import {
 } from '@/lib/agent-browser'
 import { PCS_TITLE, PEOPLE_TITLE } from '@/lib/agent-browser-people'
 import { RECORDINGS_LINK_DESCRIPTION, RECORDINGS_TITLE } from '@/lib/agent-browser-recordings'
+import { USES_LINK_DESCRIPTION, USES_TITLE } from '@/lib/agent-browser-uses'
 import { SKILLS_LINK_DESCRIPTION, SKILLS_TITLE } from '@/lib/agent-browser-skills'
 import { linesOf } from '@/lib/agent-sandbox'
 import { useCompany } from '@/lib/company-context'
@@ -125,9 +126,10 @@ export default function AgentBrowserPage() {
   )
 }
 
-/** The two pages of PC registration and per-作業 grants (design memo v2 §7-2: links only on this page). */
+/** The pages of who used which site, PC registration, per-作業 grants, recordings and Skills (design memo v2 §7-2: links only on this page). */
 function BrowserSubPages({ companyId }: { companyId: string }) {
   const pages = [
+    { segment: 'uses', title: USES_TITLE, description: USES_LINK_DESCRIPTION, icon: ListMagnifyingGlass },
     { segment: 'pcs', title: PCS_TITLE, description: 'メンバーが登録した PC を確かめて、使えるようにする・止める', icon: Desktop },
     { segment: 'people', title: PEOPLE_TITLE, description: 'AI に任せてよい作業を、人ごとに選ぶ', icon: UsersThree },
     { segment: 'recordings', title: RECORDINGS_TITLE, description: RECORDINGS_LINK_DESCRIPTION, icon: VideoCamera },

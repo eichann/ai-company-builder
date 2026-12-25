@@ -37,12 +37,15 @@ import type { HeldPageWrite, HeldPageWriteAnswer } from '../../shared/browser-fr
 import { wireBrowserWork } from '../../electron/features/browser/work'
 import { createBrowserLook } from '../../electron/features/browser/look'
 import type { LookQuestion } from '../../shared/browser-look'
+import { readPointed, type Pointed, type PointItem } from '../../shared/browser-point'
 import { createBrowserContext } from '../../electron/features/browser/context'
 import type { PreviewOperator } from '../../electron/features/browser/preview'
 import type { BrowserLinesAnswer } from '../../electron/features/browser/lines-api'
 import { BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from '../../shared/browser-operator-toolsets'
 
 // A window wholly behind another one draws no frame on macOS, and this one opens on a machine somebody is using.
+// Never the app in front on the Mac it runs on, but for the few seconds `focusScenario` needs.
+if (process.platform === 'darwin') app.setActivationPolicy('accessory')
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 
 const dir = process.env.BROWSER_TEST_DIR!
@@ -103,27 +106,44 @@ async function focusScenario(shell: ReturnType<typeof createBrowserWindowShell>,
   app.focus({ steal: true })
   appWindow.focus()
   await wait(500)
-  const shown = async (inactive: boolean) => {
-    const partition = browserPartition(inactive ? 'focus-inactive' : 'focus-active', 'company-1', 'op.test')
+  const shown = async (openedBy: 'ai' | 'person') => {
+    const partition = browserPartition(`focus-${openedBy}`, 'company-1', 'op.test')
     trustTestCertificate(partition)
-    const win = shell.open({ partition, site, onClosed: () => {}, ...(inactive ? { inactive: true } : {}) })
+    const win = shell.open({ partition, site, openedBy, onClosed: () => {} })
     await loaded(win)
     await wait(800)
-    const answer = { visible: win.webContents.isDestroyed() ? false : BrowserWindow.fromWebContents(win.webContents)?.isVisible() ?? false, appKeepsKeyboard: BrowserWindow.getFocusedWindow() === appWindow, inUse: await win.browse.look!.inUse(), inUseLater: false }
-    // The window left as it is, four minutes on.
-    const now = Date.now
-    Date.now = () => now() + 4 * 60_000
-    try { answer.inUseLater = await win.browse.look!.inUse() } finally { Date.now = now }
+    // Whether a look would take it from the person: now, and with the window left as it is, four minutes on.
+    const inUse = await win.browse!.look!.inUse()
+    const clock = Date.now
+    Date.now = () => clock() + 4 * 60_000
+    const inUseLater = await win.browse!.look!.inUse().finally(() => { Date.now = clock })
+    const own = BrowserWindow.fromWebContents(win.webContents)!
+    const now = () => ({ visible: own.isVisible(), behind: own.isAlwaysOnTop(), appKeepsKeyboard: BrowserWindow.getFocusedWindow() === appWindow })
+    const answer = now()
+    const asked = openedBy === 'ai' ? await (async () => {
+      // The page asks something while the AI has the window, the person having put it away: answered, and it stays away.
+      own.hide()
+      await win.browse!.enter(() => false)
+      const page = await win.webContents.executeJavaScript(`confirm('続けますか') ? 'ok' : 'dismissed'`)
+      await wait(300)
+      const during = { page, ...now() }
+      await win.browse!.leave()
+      win.focus()
+      await wait(300)
+      return { during, pressed: now() }
+    })() : null
     win.close()
     appWindow.focus()
     await wait(300)
-    return answer
+    return { ...answer, inUse, inUseLater, ...(asked ? { asked } : {}) }
   }
   const before = BrowserWindow.getFocusedWindow() === appWindow
-  const inactive = await shown(true)
-  const active = await shown(false)
+  const ai = await shown('ai')
+  const person = await shown('person')
   appWindow.destroy()
-  return { appFocusedFirst: before, inactive, active }
+  // The front goes back to whatever the person at this Mac was in.
+  if (process.platform === 'darwin') app.hide()
+  return { appFocusedFirst: before, ai, person }
 }
 
 function loaded(win: BrowserShellWindow): Promise<void> {
@@ -147,7 +167,7 @@ async function run() {
   result.partitionInMemory = !partition.startsWith('persist:')
   trustTestCertificate(partition)
   let closed = false
-  const win = shell.open({ partition, site, onClosed: () => { closed = true } })
+  const win = shell.open({ partition, site, openedBy: 'ai', onClosed: () => { closed = true } })
   const page = win.webContents
   // A run that opened the window again waits for its first page (agent-browser.md "The window a run needs").
   const cut = new AbortController()
@@ -263,7 +283,7 @@ async function run() {
   // A certificate the system does not trust is refused, never bypassed.
   const untrusted = browserPartition('user-1', 'company-1', 'untrusted.test')
   trustTestCertificate(untrusted)
-  const other = shell.open({ partition: untrusted, site: { host: 'untrusted.test', level: 'read', assetHosts: [] }, onClosed: () => {} })
+  const other = shell.open({ partition: untrusted, site: { host: 'untrusted.test', level: 'read', assetHosts: [] }, openedBy: 'ai', onClosed: () => {} })
   await loaded(other)
   await wait(500)
   result.untrustedUrl = other.webContents.getURL()
@@ -338,7 +358,7 @@ async function recordingScenarios(win: BrowserShellWindow, shell: ReturnType<typ
   // A window closed while recording: the recording hears `closed`.
   const partition2 = browserPartition('user-2', 'company-1', 'op.test')
   trustTestCertificate(partition2)
-  const other = shell.open({ partition: partition2, site, onClosed: () => {} })
+  const other = shell.open({ partition: partition2, site, openedBy: 'ai', onClosed: () => {} })
   await loaded(other)
   await wait(500)
   const endedOther: string[] = []
@@ -374,9 +394,10 @@ async function lookScenarios(win: BrowserShellWindow, site: BrowserSiteSetting, 
     }),
   })
   const ask = async (path: string) => {
-    const question: LookQuestion = {
-      path, target: 'R-1042',
-      items: [{ label: '状態', kind: 'choice', choices: [{ value: 'approved', words: ['承認済み'] }, { value: 'waiting', words: ['承認待ち'] }] }, { label: '承認日', kind: 'date' }],
+    const items: PointItem[] = [{ label: '状態', kind: 'choice', choices: [{ value: 'approved', words: ['承認済み'] }, { value: 'waiting', words: ['承認待ち'] }] }, { label: '承認日', kind: 'date' }]
+    const question: LookQuestion<Pointed[]> = {
+      path, target: 'R-1042', items,
+      read: (answer, shownPage) => { const value = readPointed(answer, items, shownPage); return value && { value, nothing: value.every(v => v.value.kind === 'unsure') } },
     }
     const outcome = await look({ companyId: 'company-1', host: 'op.test', question, signal: new AbortController().signal })
     return { outcome, urlAfter: page.isDestroyed() ? '' : page.getURL() }
@@ -497,6 +518,8 @@ async function browseScenarios(win: BrowserShellWindow, sites: Sites) {
   out.goOther = await act({ do: 'go', path: '@evil.test/x' }, signal)
   out.go = await act({ do: 'go', path: '/browse-next' }, signal)
   out.urlAfterGo = page.getURL()
+  await act({ do: 'go', path: '/browse-rows' }, signal)
+  out.rows = await win.browse.words?.()
   // A navigation to a page that never answers ends when the run is stopped (and the load is stopped).
   const stop = new AbortController()
   setTimeout(() => stop.abort(), 500)
@@ -567,6 +590,7 @@ async function browseScenarios(win: BrowserShellWindow, sites: Sites) {
     await win.browse.enter(() => false)
     await act({ do: 'go', path: '/browse-date' }, signal)
     const dates = await snapshot()
+    out.fieldHeadings = [...await win.browse.fieldHeadings!()].map(([name, h]) => [name, h.heading])
     out.dateUnclear = { outcome: await act({ do: 'type', ref: dates('希望日'), text: '1月20日' }, signal), result: last }
     out.dateUnclearValue = await page.executeJavaScript(`document.getElementById('day').value`, true)
     out.date = { outcome: await act({ do: 'type', ref: dates('希望日'), text: '2027年1月20日' }, signal), result: last }
@@ -1647,7 +1671,7 @@ async function keptScenario(shell: ReturnType<typeof createBrowserWindowShell>, 
   const partition = kept.partition('user-1', 'company-1', 'op.test')!
   const folder = partition.slice('persist:'.length)
   trustTestCertificate(partition)
-  const win = shell.open({ partition, site, onClosed: () => {} })
+  const win = shell.open({ partition, site, openedBy: 'ai', onClosed: () => {} })
   await loaded(win)
   await win.webContents.executeJavaScript(`document.cookie = 'sid=kept; Secure; Max-Age=3600'; 1`, true)
   const ses = session.fromPartition(partition)

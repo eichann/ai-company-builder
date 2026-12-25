@@ -18,11 +18,13 @@ import { createBrowserDeviceService, type BrowserDeviceService } from '../../src
 import { createBrowserRunService, type BrowserRunService } from '../../src/services/browser-runs'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import type { Member } from '../../src/services/access'
-import type { Refusal } from '../../src/services/outcome'
+import { refuse, type Refusal } from '../../src/services/outcome'
 import type { BrowserOperationSettings } from '../../../shared/core/browser-operation'
 import { BROWSER_RUN_LIMITS, browserRunAddressPattern, browserRunLabel, browserRunLogProblem } from '../../../shared/core/browser-run-log'
 import { BROWSER_RUN_BUDGETS } from '../../../shared/core/browser-run-budget'
 
+/** What only the list asks (its own tests: browser-run-list.test.ts). */
+const LISTS = { sends: { sendsOf: () => new Map(), runsInDoubt: () => [] }, readsSkill: () => refuse('not-found', ''), accounts: { byIds: () => new Map() } }
 const T0 = Date.parse('2026-11-25T00:00:00.000Z')
 const OLD_BROWSER_RUNS = `CREATE TABLE IF NOT EXISTS browser_runs (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
@@ -115,7 +117,7 @@ beforeEach(() => {
   grants = createBrowserSiteGrants({ companyData: data, transactions: sqliteTransactions(conn), clock, memberships: sqliteMembershipRepository(conn), browserPolicy: m => policies[m.companyId] })
   runs = createBrowserRunService({
     companyData: data, transactions, clock, ids, browserPolicy: m => policies[m.companyId],
-    aiStops: m => stops[m.companyId] ?? { all: false, tools: [] }, devices: dev.gate, siteGrants: grants,
+    aiStops: m => stops[m.companyId] ?? { all: false, tools: [] }, devices: dev.gate, siteGrants: grants, ...LISTS,
   })
   keys = { [alice.userId]: enabledPc(alice), [bob.userId]: enabledPc(bob), [admin.userId]: enabledPc(admin) }
 })

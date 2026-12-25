@@ -32,6 +32,8 @@ export interface BrowserSkillRequestView {
   id: string
   /** The sender's draft it was made from (the sender's app finds its card's request by it). */
   draftId: string
+  /** The draft's version it was made from (absent: a server before 2026-12-25). */
+  version?: string
   /** The Skill's name: it becomes `.claude/skills/<name>`. */
   name: string
   /** The site it writes to. */
@@ -43,7 +45,8 @@ export interface BrowserSkillRequestView {
   requestedAt: string
   /**
    * What it asks to write, as 「Skill の承認」 shows a declaration: one plain line per write (the core's
-   * `browserSkillWriteLine`), the addresses it never reads, those read again after a write, the account's marker. These
+   * `browserSkillWriteLine`; where the sender's own recording stopped a write of it before it left, that is said beside it),
+   * the addresses it never reads, those read again after a write, the account's marker. These
    * and the texts below only while it waits for a decision (empty once decided).
    */
   writes: string[]
@@ -61,6 +64,8 @@ export interface BrowserSkillRequestView {
   mode: BrowserSkillApprovalMode | null
   /** The request is the reader's own. */
   mine: boolean
+  /** While it waits: it is this sender's earlier approved Skill put right, to take that one's place (absent: a new one). */
+  replaces?: true
 }
 
 export interface BrowserSkillRequestsView {

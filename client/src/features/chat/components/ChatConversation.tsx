@@ -64,7 +64,7 @@ import { TopicChip } from './TopicChip'
 import { CardAnsweredContext } from '../cardAnswered'
 import { useKeptAppLines } from '../hooks/useKeptAppLines'
 import { AppLineExtraContext } from '../app-line-extra'
-import { markOwnWords, patchChatSession, replyPageStillThere, saveReplyPage } from '../api'
+import { markOwnWords, openBrowserSite, patchChatSession, replyPageStillThere, saveReplyPage } from '../api'
 import { appInstructionOf, type AppInstruction } from '../../../../shared/app-instruction'
 import { isAutomaticStartMessage, memberWords } from '../chatSessionMessages'
 import { CardWaitContext, type CardWait } from '../cardWait'
@@ -689,7 +689,10 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     confirm: () => { void sendTurn(REVIEW_CONFIRM_MESSAGE) },
     requestChanges: () => chatInputApiRef.current?.focus(),
     say: (text: string) => { void sendTurn(text) },
-  }), [pendingReviewId, sendTurn, chatInputApiRef])
+    ...(status === 'submitted' || status === 'streaming' ? {
+      live: { stop: () => { void stop() }, openSite: (host: string) => openBrowserSite(companyIdRef.current ?? '', host) },
+    } : {}),
+  }), [pendingReviewId, sendTurn, chatInputApiRef, status, stop, companyIdRef])
 
   // chat.insertText: the text goes into the composer. chat.newConsultation (e.g. a skill's 実行):
   // a new conversation, then its message is sent; waits for the history.

@@ -35,16 +35,18 @@ import type { BrowserRecordSurface } from '../../../shared/browser-recorder'
 import { safeLog, logErrorKind, logId, type SafeLog } from '../../app-log'
 import { BROWSER_BLOCKED_LIMITS, type BrowserBlockedLoad, type BrowserBlockedReport } from '../../../../shared/core/browser-blocked-hosts'
 
+/**
+ * Who a window is opened for, always said: 'person' (they pressed 「開いてログインする」) = in front, with the keyboard; 'ai' (a
+ * run needs it; they may be working in any app) = never in front until they ask for it (browser-window-show.ts).
+ */
+export type BrowserWindowOpener = 'person' | 'ai'
+
 export interface BrowserWindowSpec {
   partition: string
   site: BrowserSiteSetting
   /** The window is gone (closed by the member or by the app). */
   onClosed: () => void
-  /**
-   * Shown without taking the keyboard (a window an AI run opened again: the member may be typing elsewhere in the app,
-   * agent-browser.md "The window a run needs"); absent = shown and focused, as 「開いてログインする」.
-   */
-  inactive?: boolean
+  openedBy: BrowserWindowOpener
   /**
    * 「外部の読み込み先」 the window refused that a domain's 「詳しい設定」 could allow (`blockedLoadOf`), told at most once
    * per 10 s with up to `BROWSER_BLOCKED_LIMITS.perReport` hosts; absent = not collected.
@@ -53,6 +55,7 @@ export interface BrowserWindowSpec {
 }
 
 export interface BrowserWindowHandle {
+  /** To the front, with the keyboard: only for a press of the person's (`openWindow` is the one caller). */
   focus(): void
   /** Closed by the app: the session refuses everything at once and the page cannot keep it open. */
   close(): void
@@ -214,16 +217,16 @@ export function createBrowserController(deps: BrowserControllerDeps) {
     return ok
   }
   /**
-   * Opens the member's window of a site their current valid policy lists (false: not listed). `focus`: the member asked
-   * (「開いてログインする」) — a window already open comes forward and a new one takes the keyboard; otherwise (a run) neither.
+   * Opens the member's window of a site their current valid policy lists (false: not listed). 'person': they pressed for it
+   * (「開いてログインする」) — a window already open comes forward and a new one takes the keyboard; 'ai' (a run): neither.
    */
-  const openWindow = (companyId: string, host: string, how: { focus: boolean }): boolean => {
+  const openWindow = (companyId: string, host: string, openedBy: BrowserWindowOpener): boolean => {
     const user = deps.userId()
     const site = sitesOf(companyId)?.find(s => s.host === host)
     if (!user || !site) return false
     loginRemoved.delete(siteKey(user, companyId, host))
     const existing = [...windows.values()].find(w => w.userId === user && w.companyId === companyId && w.host === host)
-    if (existing) { if (how.focus) existing.handle.focus(); return true }
+    if (existing) { if (openedBy === 'person') existing.handle.focus(); return true }
     // Kept on this PC when the current answer and this run allow it (`keepsNow`), else in memory.
     const keptPartition = keepsNow(user, companyId, host) ? deps.kept!.partition(user, companyId, host) : null
     const partition = keptPartition ?? browserPartition(user, companyId, host)
@@ -231,7 +234,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
     const entry: OpenWindow = {
       userId: user, companyId, host, partition,
       handle: deps.shell.open({
-        partition, site, ...(how.focus ? {} : { inactive: true }),
+        partition, site, openedBy,
         onBlocked: found => reportBlocked(user, companyId, host, found),
         onClosed: () => { if (windows.get(partition) === entry) windows.delete(partition) },
       }),
@@ -353,7 +356,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
 
     /** 「開いてログインする」: only a site of the member's current, valid policy (the renderer's host is only a name). */
     open(companyId: string, host: string): BrowserActionResult {
-      return openWindow(companyId, host, { focus: true }) ? { ok: true } : { ok: false, message: BROWSER_WORDS.notAllowed }
+      return openWindow(companyId, host, 'person') ? { ok: true } : { ok: false, message: BROWSER_WORDS.notAllowed }
     },
 
     /**
@@ -374,7 +377,7 @@ export function createBrowserController(deps: BrowserControllerDeps) {
         const held = partitions.has(browserPartition(user, companyId, host))
           || (keepsNow(user, companyId, host) && !!deps.kept?.held(user, companyId, host))
         if (!held) return { kind: 'none', loginRemoved: loginRemoved.has(siteKey(user, companyId, host)) }
-        if (!openWindow(companyId, host, { focus: false })) return { kind: 'none', loginRemoved: false }
+        if (!openWindow(companyId, host, 'ai')) return { kind: 'none', loginRemoved: false }
         log.warn('[browser] the window a run needs was opened again (its login is still held)', { host: logId(host) })
         win = find()
         kind = 'opened'

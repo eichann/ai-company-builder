@@ -1,3 +1,5 @@
+import type Database from 'better-sqlite3'
+
 /**
  * 「会社で使えるようにする」: a member's request that their own Skill draft (made from their recordings) becomes a company
  * Skill. Rules: services/browser-skill-requests.ts. **A new table only.** Behind the company handle
@@ -13,6 +15,9 @@
  * - `closed_at`: when it was decided or replaced. A declined or replaced request's texts (`declaration`, `steps`) are emptied
  *   30 days after it (the server clock), like the draft they were copied from; the trigger allows exactly that on a closed
  *   row and nothing else. An approved one keeps them (they are the company Skill's own).
+ * - `stopped`: per write, a JSON list of what the sender's own recordings said of its place when they asked (`stopped`: the
+ *   app stopped a write of it before it left; `unknown`: a recording could not be read; null), fixed like the rest; NULL: asked
+ *   of a server before 2026-12-25, or nothing to say.
  * - Left out of the company archive (adapters/sqlite/company-archive.ts), like the drafts they come from.
  */
 export const browserSkillRequestSchema = `
@@ -55,3 +60,11 @@ export const browserSkillRequestSchema = `
       SELECT RAISE(ABORT, 'a request keeps what it asks for, and a decided one stays decided (only its texts may be emptied later)');
     END;
 `
+
+/** What the recordings said when it was asked (a column added to a table that may exist already), and its trigger. Idempotent. */
+export function migrateBrowserSkillRequestStopped(conn: Database.Database): void {
+  const cols = new Set((conn.prepare('PRAGMA table_info(browser_skill_requests)').all() as Array<{ name: string }>).map(c => c.name))
+  if (!cols.has('stopped')) conn.exec('ALTER TABLE browser_skill_requests ADD COLUMN stopped TEXT')
+  conn.exec(`CREATE TRIGGER IF NOT EXISTS browser_skill_requests_stopped_fixed BEFORE UPDATE ON browser_skill_requests WHEN NEW.stopped IS NOT OLD.stopped
+    BEGIN SELECT RAISE(ABORT, 'a request keeps what its sender''s recordings said when it was asked'); END`)
+}

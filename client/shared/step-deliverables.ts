@@ -18,6 +18,15 @@ export interface StepDeliverablesView {
   files: LinkedPath[]
 }
 
+/** Said by a step with nothing to check (`確かめる点はありません`): no point to read before a press. */
+const NOTHING_TO_CHECK = /^確かめる点は(?:ありません|なし)[。.]?$/
+
+/** The 確かめる点 of the やること that prepared one of these (`ids`: what a set sends), or null: another preparation's never count. */
+export function ownPoints(view: StepDeliverablesView | null, ids: readonly string[]): string | null {
+  if (!view?.questions || NOTHING_TO_CHECK.test(view.questions.trim())) return null
+  return view.prepared.some(p => ids.includes(p.id)) ? view.questions : null
+}
+
 /** States of a やること in which it is no longer waiting for anyone. */
 const CLOSED = new Set(['done', 'cancelled', 'dismissed'])
 

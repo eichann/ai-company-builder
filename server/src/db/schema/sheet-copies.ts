@@ -55,6 +55,20 @@ export const sheetCopySchema = `
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_sheet_copies_open ON sheet_copies(company_id, destination_id, record_id) WHERE state IN ('pending', 'sending', 'unknown');
     CREATE INDEX IF NOT EXISTS idx_sheet_copies_record ON sheet_copies(company_id, record_id, created_at);
+
+    -- Whether an approved destination also takes the records only the business's viewers read (its 見られる人): an
+    -- admin's choice, off until made. One row per choice, never rewritten; the newest one holds. ACB takes a choice
+    -- back itself (by 'acb', with the reason) when the file is found open to the whole company.
+    CREATE TABLE IF NOT EXISTS sheet_viewer_choices (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      destination_id TEXT NOT NULL REFERENCES sheet_destinations(id) ON DELETE CASCADE,
+      allowed INTEGER NOT NULL CHECK (allowed IN (0, 1)),
+      chosen_by TEXT NOT NULL,
+      reason TEXT,
+      chosen_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sheet_viewer_choices ON sheet_viewer_choices(company_id, destination_id, seq);
 `
 
 /** An approval is never rewritten: only ended, once. Idempotent. */
@@ -74,5 +88,10 @@ export function migrateSheetCopies(conn: Database.Database): void {
     CREATE TRIGGER IF NOT EXISTS sheet_copies_company BEFORE INSERT ON sheet_copies
     WHEN NOT EXISTS (SELECT 1 FROM sheet_destinations d WHERE d.id = NEW.destination_id AND d.company_id = NEW.company_id)
     BEGIN SELECT RAISE(ABORT, 'a sheet copy belongs to its destination''s company'); END;
+    CREATE TRIGGER IF NOT EXISTS sheet_viewer_choices_fixed BEFORE UPDATE ON sheet_viewer_choices
+    BEGIN SELECT RAISE(ABORT, 'a choice is never rewritten (a new one is added)'); END;
+    CREATE TRIGGER IF NOT EXISTS sheet_viewer_choices_company BEFORE INSERT ON sheet_viewer_choices
+    WHEN NOT EXISTS (SELECT 1 FROM sheet_destinations d WHERE d.id = NEW.destination_id AND d.company_id = NEW.company_id)
+    BEGIN SELECT RAISE(ABORT, 'a choice belongs to its destination''s company'); END;
   `)
 }

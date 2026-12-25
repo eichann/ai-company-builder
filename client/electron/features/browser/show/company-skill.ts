@@ -95,12 +95,15 @@ export function createCompanySkill(deps: CompanySkillDeps) {
       return { kind: 'refused', text: a.kind === 'refused' && a.error ? a.error : W.failed }
     },
 
-    /** The latest of the member's own requests made from this draft (none: not asked yet, or cannot tell). */
-    async state(companyId: string, draftId: string): Promise<CompanySkillState> {
+    /**
+     * The latest of the member's own requests made from this draft at `version` (none: not asked yet, or cannot tell). A
+     * draft put right since is not the one the company has. A server that says no version: the draft alone, as before.
+     */
+    async state(companyId: string, draftId: string, version: string): Promise<CompanySkillState> {
       if (!DRAFT_ID_RE.test(draftId)) return { kind: 'none' }
       const a = await call<BrowserSkillRequestsView>(companyId, 'GET', '/browser-skill-requests')
       if (a.kind !== 'ok' || !Array.isArray(a.value.requests)) return { kind: 'none' }
-      const mine = a.value.requests.filter(r => r.mine && r.draftId === draftId).sort((x, y) => (x.requestedAt < y.requestedAt ? 1 : -1))[0]
+      const mine = a.value.requests.filter(r => r.mine && r.draftId === draftId && (r.version === undefined || r.version === version)).sort((x, y) => (x.requestedAt < y.requestedAt ? 1 : -1))[0]
       return mine ? { kind: 'state', state: mine.state, mine: true } : { kind: 'none' }
     },
   }
@@ -124,8 +127,8 @@ export function registerCompanySkillIpc<E extends IpcInvokeEvent>(ipc: IpcRegist
       ? deps.companySkill.press(companyId, draftId, version)
       : { kind: 'refused', text: W.failed }
   })
-  ipc.handle('browserShow:companySkillState', async (event, companyId, draftId, conversationId): Promise<CompanySkillState> => {
+  ipc.handle('browserShow:companySkillState', async (event, companyId, draftId, version, conversationId): Promise<CompanySkillState> => {
     const c = conv(conversationId)
-    return id(companyId) && id(draftId) && c !== false && deps.showsConsultation(event, companyId, c) ? deps.companySkill.state(companyId, draftId) : { kind: 'none' }
+    return id(companyId) && id(draftId) && id(version) && c !== false && deps.showsConsultation(event, companyId, c) ? deps.companySkill.state(companyId, draftId, version) : { kind: 'none' }
   })
 }

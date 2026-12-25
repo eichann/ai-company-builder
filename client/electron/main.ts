@@ -26,8 +26,8 @@ import { readCliVersionOutput } from './agents/codex-version'
 import { killAgentProcess, spawnAgentProcess } from './agents/process'
 import { createClaudeCli } from './services/claude-cli'
 import { createClaudeSignIn } from './services/claude-sign-in'
-import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
-import { createDocViewShell, createDrivePlayerShell } from './doc-view'
+import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, personAtApp, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
+import { createDocViewShell, createDrivePlayerShell, createPdfPagesShell } from './doc-view'
 import { createDocFrames } from './features/doc-frames/protocol'
 import { createDocViews } from './features/doc-frames/views'
 import { createDrivePlayers } from './features/doc-frames/players'
@@ -115,7 +115,10 @@ import { createSetWatchFs } from './features/ai-turns/set-watch-run'
 import { createRunRegistry } from './records/runs'
 import { registerAiTurnsIpc } from './features/ai-turns/ipc'
 import { createNotificationsWatcher } from './features/notifications/watcher'
+import { createToldOnce } from './features/notifications/told-once'
 import { createDecideWatch } from './features/inbox/decide-watch'
+import { SET_READY_NOTICE } from '../shared/decide-inbox'
+import type { DesktopTarget } from '../shared/notifications-app'
 import { createDecideReads } from './services/decide-reads'
 import { registerNotificationsIpc } from './features/notifications/ipc'
 import { fileShownStore } from './features/notifications/shown-store'
@@ -212,10 +215,12 @@ import { wireBrowserWriteLines } from './features/browser/write-lines'
 import { wireBrowserBrowse } from './features/browser/browse'
 import { browserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { wireBrowserWork } from './features/browser/work'
+import { createCarriedValues, workWithCarried } from './features/browser/carried-values'
 import { createRunAttachments } from './features/browser/attach-files'
 import { createPrivateFoldersApi } from './private-folders-api'
 import { createPendingEnds } from './features/browser/pending-ends'
-import { readBrowserSkillSteps } from './features/browser/skill-steps'
+import { createLoginWaits } from './features/browser/login-wait'
+import { skillStepsHereOrShared } from './features/browser/skill-steps'
 import { createBrowserLinesHttp } from './features/browser/lines-api'
 import { createBrowserBlockedHttp } from './features/browser/blocked-api'
 import { createBrowserRunRecords } from './features/browser/run-records'
@@ -552,18 +557,30 @@ onMainWindowFocus = () => insights.focus()
 lifecycle.beforeQuit(() => insights.stop())
 // The title bar's 「あなたの番」 and bell (features/notifications): read with the session here; a Mac
 // notification only for an approval request, a new item in あなたの番 or a fresh notice the server marks (E-27).
+// A click brings the window forward and opens what the notification is about: 受け箱, a record's card beside it, or just the app.
+const notifyAndOpen = (title: string, body: string, click: { companyId: string; target: DesktopTarget }) => desktopShell.notify(title, body, () => {
+  mainWindowHost.focus()
+  const recordId = typeof click.target === 'object' ? click.target.recordId : undefined
+  if (click.target !== 'app') appWindow.send('notifications:openTasks', { companyId: click.companyId, ...(recordId ? { recordId } : {}) })
+})
 // 「決めること」 of the new 受け箱 (notifications.md "The new 受け箱"): read through the shared reads, on the notices watcher's
 // own moments (`onLook` below) for the company whose switch is on; no clock of its own.
 const decideReads = createDecideReads({ baseUrl: getServerApiUrl, cookies: session.cookies, reads: inFlightReads })
+// A set ready to press and its request new in あなたの番 are one notification (features/notifications/told-once.ts).
+const toldOnce = createToldOnce()
 const decideWatch = createDecideWatch({
   reads: decideReads,
   onChanged: companyId => appWindow.send('inbox:decideChanged', { companyId }),
+  onSetReady: (companyId, recordId, itemIds) => {
+    if (toldOnce.claim('set', companyId, itemIds)) notifyAndOpen(SET_READY_NOTICE.title, SET_READY_NOTICE.body, { companyId, target: { recordId } })
+  },
 })
 lifecycle.beforeQuit(() => decideWatch.stop())
 const notices = createNotificationsWatcher({
   baseUrl: getServerApiUrl,
   cookies: session.cookies,
-  onLook: companyId => { void decideWatch.look(companyId) },
+  onLook: companyId => decideWatch.look(companyId),
+  mayTell: (companyId, recordId) => toldOnce.claim('turn', companyId, [recordId]),
   onChanged: companyId => appWindow.send('notifications:changed', { companyId }),
   // 「あなたの番」 changed and no records signal had told the task list: it hears it once (records:changed).
   onTurnChanged: companyId => appWindow.send('records:changed', { companyId }),
@@ -571,11 +588,7 @@ const notices = createNotificationsWatcher({
   watchSignals: companyId => agentControl.watchSignals(companyId),
   onWatch: companyId => insights.watch(companyId),
   onChangeFound: companyId => insights.noticesChanged(companyId),
-  // A click brings the window forward; the morning's 「今日のあなたの番」 also opens the task list.
-  desktopNotify: (title, body, click) => desktopShell.notify(title, body, () => {
-    mainWindowHost.focus()
-    if (click.target === 'tasks') appWindow.send('notifications:openTasks', { companyId: click.companyId })
-  }),
+  desktopNotify: notifyAndOpen,
   shownNotices: fileShownStore(path.join(userDataDir(), 'notices-shown.json')),
 })
 // The task list re-reads on records signals (others' changes reaching this member; one burst = once), and
@@ -1182,7 +1195,10 @@ const lstep = lstepConnector()
 // leaves none behind); the window puts nothing but a stand-in from here into a page.
 const browserStandInRoot = () => path.join(userDataDir(), 'browser-attach')
 try { fs.rmSync(browserStandInRoot(), { recursive: true, force: true }) } catch { /* emptied at the next start */ }
-const browserShell = createBrowserWindowShell({ standInRoot: browserStandInRoot })
+const browserShell = createBrowserWindowShell({
+  standInRoot: browserStandInRoot, appWindow: mainWindowHost.window,
+  notify: (title, words) => desktopShell.notify(title, words, () => mainWindowHost.focus()),
+})
 const browserPartitionsDir = () => path.join(userDataDir(), 'Partitions')
 const keptLogins = createKeptLogins({
   partitionsDir: browserPartitionsDir,
@@ -1282,7 +1298,13 @@ lifecycle.beforeQuit(() => browserPlans.context.quitting())
 // Ends of the operator's and frames runs the server did not hear (a network drop): retried until heard or the run's own
 // time is over, and sent again before this member's next browser task (agent-browser.md "Letting a domain go").
 const browserPendingEnds = createPendingEnds()
+// Values read off a site, held for the same consultation's next write task (carried-values.ts).
+const browserCarried = createCarriedValues()
+const browserRunsHttp = createBrowserLinesHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header })
+// A run stopped at a sign-in while the member is away from ACB: the server tells them outside ACB, once (login-wait.ts).
+const browserLoginWaits = createLoginWaits({ userId: session.userId, person: personAtApp, tell: browserRunsHttp.runLoginWait })
 const browserBrowses = wireBrowserBrowse({
+  carried: browserCarried,
   aiSwitch: browserAiSwitch,
   userId: session.userId,
   context: browserPlans.context,
@@ -1291,7 +1313,7 @@ const browserBrowses = wireBrowserBrowse({
   registered: (companyId, host) => browser.siteNow(companyId, host) !== null,
   // A window closed meanwhile opens again by itself while this app run holds the login (agent-browser.md "The window a run needs").
   openWindow: (companyId, host, signal) => browser.windowForRun(companyId, host, signal),
-  api: createBrowserLinesHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header }),
+  api: browserLoginWaits.watching(browserRunsHttp),
   operator: () => browserOperatorOf(config.authMode()),
   cliPath: () => claudeCli.path(),
   parentEnv: () => shellEnv.env(),
@@ -1305,6 +1327,7 @@ const browserBrowses = wireBrowserBrowse({
 // card), the operator in the member's window with every page write held and sent once. The card through the write card's IPC.
 const browserPrivateFolders = createPrivateFoldersApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
 const browserWorks = wireBrowserWork({
+  carried: browserCarried,
   aiSwitch: browserAiSwitch,
   userId: session.userId,
   context: browserPlans.context,
@@ -1313,12 +1336,12 @@ const browserWorks = wireBrowserWork({
   reader: (companyId, host) => browser.previewWindow(companyId, host),
   registered: (companyId, host) => browser.siteNow(companyId, host) !== null,
   openWindow: (companyId, host, signal) => browser.windowForRun(companyId, host, signal),
-  api: createBrowserLinesHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header }),
+  api: browserLoginWaits.watching(browserRunsHttp),
   operator: () => browserOperatorOf(config.authMode()),
   cliPath: () => claudeCli.path(),
   parentEnv: () => shellEnv.env(),
-  // A Skill's steps from the member's own company folder (the name is a valid Skill name; every path through the allowed roots).
-  skillSteps: (companyRoot, skill) => readBrowserSkillSteps(companyRoot, skill, p => allowedRoots.validate(p)),
+  // A Skill's steps from the member's own company folder, or the server's when this PC has none yet (the name is a valid Skill name; every path through the allowed roots).
+  skillSteps: (companyId, companyRoot, skill) => skillStepsHereOrShared({ validate: p => allowedRoots.validate(p), files: companyFilesApi }, companyId, companyRoot, skill),
   // The member's own draft's steps as the server holds them (checked against the start's seal, as a Skill's).
   draftRead: async (companyId, draftId) => {
     const a = await browserSkillDraftsHttp.get(companyId, draftId)
@@ -1398,7 +1421,11 @@ const browserWrites = wireBrowserWriteLines(ipc, {
   },
   // A stopped card's ［そのまま進める］／［やめる］ (a `bo_` or `bf_` card) is the work wiring's too.
   stopCards: {
-    decide: (companyId, cardId, choice) => browserWorks.decide(companyId, cardId, choice),
+    decide: (companyId, cardId, choice) => {
+      const place = browserWorks.decidePlace(companyId, cardId)
+      if (place) browserLoginWaits.answered(companyId, place.conversationId)
+      return browserWorks.decide(companyId, cardId, choice)
+    },
     placeOf: (companyId, cardId) => browserWorks.decidePlace(companyId, cardId),
   },
 })
@@ -1457,6 +1484,7 @@ const auth = registerAuthIpc(ipc, {
     minutes.stop()
     notices.stop()
     decideWatch.stop()
+    toldOnce.forget()
     insights.stop()
     // Signals still waiting were the previous account's.
     pushSignals.stop()
@@ -1467,8 +1495,10 @@ const auth = registerAuthIpc(ipc, {
     browserPlans.context.advance()
     browserInspections.clear()
     browserBrowses.clear()
+    browserCarried.clear()
     browserWorks.clear()
     browserPendingEnds.clear()
+    browserLoginWaits.clear()
     browserWrites.clear()
     browserDevice.clear()
     browserRecordings.clear()
@@ -1654,7 +1684,7 @@ const madePdfs = createMadePdfs({
   },
 })
 // The chat's mail card: drafts edited and sent by the person, with the session.
-registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell, madePdfs, pagePdf })
+registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell, madePdfs, pagePdf, pdfPages: createPdfPagesShell() })
 // The task list (features/tasks): read and changed with the session here; the server decides who may.
 registerTasksIpc(ipc, {
   baseUrl: getServerApiUrl, cookies: session.cookies,
@@ -1760,7 +1790,7 @@ app.whenReady().then(async () => {
         domains: companyId => browser.sites(companyId).sites.map(s => s.host),
         browse: input => browserBrowses.browse(input),
       },
-      browserWorks: { available: browserWorks.available, work: input => browserWorks.work(input) },
+      browserWorks: { available: browserWorks.available, work: workWithCarried(browserWorks.work, browserCarried, session.userId) },
       // The member's own Skill drafts from their own recordings (agent-browser.md "A Skill's draft from a recording"):
       // the session only, beside `browser_work`.
       browserSkillDrafts: { available: browserWorks.available, ...browserSkillDraftsHttp, offer: input => companySkill.offer(input), askExample: input => showExample.offer(input) },

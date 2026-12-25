@@ -8,7 +8,7 @@
 import { appCardKind } from './app-card'
 import type { BrowserPlanView } from '../../shared/types/browser-plans'
 import type { BrowserRunResult } from './browser-runner'
-import type { BrowserWaitingCard } from './browser-waiting-cards'
+import type { BrowserPressableCard } from './browser-waiting-cards'
 
 /** The consultation AI's request tool (`mcp__acb_browser__browser_request`; electron/browser-request/tools.ts). */
 export const BROWSER_REQUEST_SERVER = 'acb_browser'
@@ -195,7 +195,7 @@ export interface BrowserInboxPlans {
   plans: BrowserInboxPlan[]
   unsure: BrowserInboxUnsure[]
   /** The write run cards on this PC that wait for the member now (`browserLines:waiting`, main's memory); absent: none. */
-  cards?: readonly BrowserWaitingCard[]
+  cards?: readonly BrowserPressableCard[]
 }
 
 /**

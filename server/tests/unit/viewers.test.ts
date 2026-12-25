@@ -109,6 +109,23 @@ describe('見られる人', () => {
     })
   })
 
+  it('a place opened to some people only never says 「会社のみんな」, though all the company has now are among them', () => {
+    // Every member of now is let in by name: the next to join is not.
+    privateFolder('s-all', '営業部/全員', ['abe', 'sato', 'tanaka', 'suzuki'])
+    record('task-all', { scopeId: 's-all', path: '営業部/全員/メモ.md' })
+    conn.prepare('DELETE FROM scope_rules WHERE company_id = ? AND scope_id = (SELECT id FROM scopes WHERE company_id = ? AND path = ?)').run(CO, CO, '人事')
+    for (const u of ['abe', 'sato', 'tanaka', 'suzuki']) {
+      conn.prepare("INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) SELECT ?, ?, id, 'user', ?, 1, 1, ? FROM scopes WHERE company_id = ? AND path = '人事'").run(CO, `hr-${u}`, u, TS, CO)
+    }
+    record('task-hr', { folder: '人事' })
+    const seen = ask('abe', { records: ['task-all', 'task-hr'], files: ['人事/規程.md', '営業部/提案.md'] })
+    expect(seen.records['task-all']).toEqual({ kind: 'private-folder', text: '『営業部/全員』を見られる人（5人）', count: 5 })
+    expect(seen.records['task-hr']).toEqual({ kind: 'people', text: '5人が見られます', count: 5 })
+    expect(seen.files['人事/規程.md']).toEqual(seen.records['task-hr'])
+    // Open to everyone: as before.
+    expect(seen.files['営業部/提案.md']).toEqual({ kind: 'company', text: '会社のみんな', count: 5 })
+  })
+
   it('answers a whole list at once, within the limits; bad bodies are refused', () => {
     const ids = Array.from({ length: 200 }, (_, i) => `task-${String(i).padStart(3, '0')}`)
     for (const id of ids) record(id, { path: `営業部/${id}.md` })

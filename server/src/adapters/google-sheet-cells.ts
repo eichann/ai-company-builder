@@ -15,7 +15,7 @@
  * Links: `https://docs.google.com/spreadsheets/d/<id>/…` (a bare id is taken too).
  */
 import { DRIVE_PERMISSIONS_FIELDS } from '../../shared/core/google'
-import { fileAudience } from '../../shared/core/google-relay'
+import { fileAudience, type FileAudience } from '../../shared/core/google-relay'
 import { SHEET_TAB_WARNING, type SheetCell } from '../../shared/core/plugin-sheets-declaration'
 import type { SheetCallFailure, SheetCaller, SheetCells, SheetValue } from '../ports/spreadsheet-cells'
 
@@ -48,6 +48,9 @@ const INVALID: ReadonlySet<string> = new Set(['INVALID_ARGUMENT', 'badRequest'])
 
 const cellValue = (c: SheetCell) => ('number' in c ? { userEnteredValue: { numberValue: c.number } } : { userEnteredValue: { stringValue: c.text } })
 
+/** A list Google did not give, or did not finish: nobody is taken as known. */
+const UNSURE: FileAudience = { verdict: 'unknown', groups: [], people: [], companyWide: false }
+
 export function createGoogleSheetCells(deps: {
   call(req: GoogleCoreCall): Promise<GoogleCoreAnswer>
   /** The company's Google Workspace domain ('' when unknown: nobody is then "inside"). */
@@ -68,12 +71,12 @@ export function createGoogleSheetCells(deps: {
         })
         if (!r.ok) return r
         const body = (r.json ?? {}) as { permissions?: unknown; nextPageToken?: unknown }
-        if (!Array.isArray(body.permissions)) return { ok: true, verdict: 'unknown', groups: [] }
+        if (!Array.isArray(body.permissions)) return { ok: true, ...UNSURE }
         permissions.push(...body.permissions)
         pageToken = typeof body.nextPageToken === 'string' && body.nextPageToken !== '' ? body.nextPageToken : null
         if (pageToken === null) return { ok: true, ...fileAudience(permissions, domain, approvedGroups) }
       }
-      return { ok: true, verdict: 'unknown', groups: [] }
+      return { ok: true, ...UNSURE }
     },
 
     async readCells(caller, spreadsheetId, tabId, width) {

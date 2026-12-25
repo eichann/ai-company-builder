@@ -76,8 +76,11 @@ export interface RecordSheetStatus {
   /** copied: its newest version is there; behind: not yet (an import, or a copy that did not go); on-its-way; unsure: a copy's answer was lost. */
   status: 'copied' | 'behind' | 'on-its-way' | 'unsure'
 }
-/** `sheets` came after released apps read this answer: optional, so they read it as before (operations contract). */
-export interface RecordHistoryAnswer { entries: RecordHistoryEntry[]; sheets?: RecordSheetStatus[] }
+/**
+ * `sheets` came after released apps read this answer: optional, so they read it as before (operations contract). So is
+ * `sheetsLeftOut` (later still): the labels of the sheets this record is not copied into because only some may see it.
+ */
+export interface RecordHistoryAnswer { entries: RecordHistoryEntry[]; sheets?: RecordSheetStatus[]; sheetsLeftOut?: string[] }
 
 /** One change of a record's own 経緯 a screen is told of (`records.trail`). */
 export interface RecordTrailEntry {

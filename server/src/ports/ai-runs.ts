@@ -23,6 +23,8 @@ export interface AiRunFixed {
   subject: RunSubject
   step: string
   createdAt: string
+  /** 「直す」: the run whose prepared set this one corrects (`correctionOf`); absent on every other run. */
+  revises?: string | null
 }
 
 export type { AiRunOperationState }
@@ -115,9 +117,18 @@ export interface AiRunRepository {
   press(runId: string): AiRunPress | null
   /**
    * Take the press: written only when no press of the run is live (none yet, one finished, or one whose lease ran out at
-   * `nowIso`). false = another press holds it (nothing written).
+   * `nowIso`), and the set is not being corrected and never was (`correctionOf`). false = neither (nothing written).
    */
   claimPress(runId: string, p: { hash: string; claim: string; by: string; at: string; leaseUntil: string }, nowIso: string): boolean
+  /** The run that corrects what `runId` prepared, if one was ever started (at most one, kept by the database). */
+  correctionOf(runId: string): AiRunRow | null
+  /** The runs whose own operations made this (`approval` / `outbound`, its id). */
+  runsThatMade(refKind: string, refId: string): string[]
+  /** What the AI could not correct (shared/core/run-correction.ts, the stored text): read for the run's person only. */
+  correctionLeft(runId: string): string | null
+  setCorrectionLeft(runId: string, text: string): void
+  /** Clear those lines on every run of a member who leaves the company. */
+  forgetCorrectionLeft(userId: string): void
   /** End the press that holds `claim` with `state`; false = it no longer holds it (nothing written). */
   finishPress(runId: string, claim: string, state: 'pressed' | 'waiting' | 'released'): boolean
 

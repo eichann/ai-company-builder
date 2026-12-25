@@ -4,8 +4,9 @@
 // lock are asked as for every run; the run's log holds the page's pattern only.
 //
 // Who asks and when is the caller's (a press now, a time of day later). No Electron: the ports are browse.ts's.
-import { browseLogStep, browsePathProblem, type BrowserBrowseSurface, type BrowserLookSurface } from '../../../shared/browser-browse'
-import { lookLines, lookMaterial, lookPageProblem, lookQuestionOk, readLookAnswer, type BrowserLookOutcome, type BrowserLookWhy, type LookQuestion } from '../../../shared/browser-look'
+import { browseLogStep, browsePathProblem, type BrowserBrowseSurface, type BrowserLookSurface, type BrowserPageWords } from '../../../shared/browser-browse'
+import { lookPageProblem, lookQuestionOk, type BrowserLookOutcome, type BrowserLookWhy, type LookQuestion } from '../../../shared/browser-look'
+import { pointMaterial, pointPage } from '../../../shared/browser-point'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason } from '../../../../shared/core/browser-run-log'
 import type { BrowserBrowseDeps } from './browse'
@@ -39,34 +40,35 @@ const pauseFor = (ms: number, signal: AbortSignal) => new Promise<void>(resolve 
 })
 
 /**
- * The caller asks for the page of one thing (never a list), and hands `memberOnly` to the member's screen alone: not to a
- * record, the server or an AI.
+ * A page's own line in what the caller's `read` gives (`Pointed.line`) is for the member's screen alone: not for a record,
+ * the server or an AI.
  */
 export function createBrowserLook(deps: BrowserLookDeps) {
   const now = deps.now ?? Date.now
   const pause = deps.pause ?? pauseFor
-  const notRead = (why: BrowserLookWhy): BrowserLookOutcome => ({ kind: 'not-read', why })
+  const notRead = (why: BrowserLookWhy): BrowserLookOutcome<never> => ({ kind: 'not-read', why })
 
   /** The page once it holds the target and stopped changing, or why it is not read. */
-  async function drawn(win: BrowserBrowseSurface, view: BrowserLookSurface, q: LookQuestion, host: string, signal: AbortSignal): Promise<{ text: string } | BrowserLookWhy> {
+  async function drawn(win: BrowserBrowseSurface, view: BrowserLookSurface, q: LookQuestion<unknown>, host: string, signal: AbortSignal): Promise<BrowserPageWords | BrowserLookWhy> {
     const until = now() + LOOK_TIMES.drawMs
     let before: string | null = null
     for (;;) {
       if (!win.pageClean()) return 'cannot-see'
       const page = await win.snapshot()
-      const words = page ? await view.page() : null
+      const words = page ? await win.words?.() ?? null : null
       if (signal.aborted) return 'interrupted'
       if (view.signInRefused()) return 'need-login'
       const problem = page && words ? lookPageProblem(q, page, words, host, view.writesRefused() > 0) : win.signingIn?.() ? 'need-login' : 'cannot-see'
       if (problem === 'need-login') return problem
-      if (words && !problem && words.text === before) return words
+      const text = JSON.stringify(words)
+      if (words && !problem && text === before) return words
       if (now() >= until) return problem ?? 'cannot-see'
-      before = words?.text ?? null
+      before = text
       await pause(LOOK_TIMES.everyMs, signal)
     }
   }
 
-  return async function look(input: { companyId: string; host: string; question: LookQuestion; signal: AbortSignal }): Promise<BrowserLookOutcome> {
+  return async function look<T>(input: { companyId: string; host: string; question: LookQuestion<T>; signal: AbortSignal }): Promise<BrowserLookOutcome<T>> {
     const { companyId, host, question: q } = input
     const userId = deps.userId()
     if (!deps.aiSwitch() || !userId || !BROWSER_COMPANY_ID_RE.test(companyId) || !deps.registered(companyId, host)) return notRead('not-allowed')
@@ -94,9 +96,9 @@ export function createBrowserLook(deps: BrowserLookDeps) {
     const current = () => !cut.signal.aborted && stillCurrent() && !deps.stopped(companyId) && !win.closed() && deps.window(companyId, host) === win
     let runId = ''
     let entered = false
-    let outcome = notRead('failed')
+    let outcome: BrowserLookOutcome<T> = notRead('failed')
     try {
-      outcome = await (async (): Promise<BrowserLookOutcome> => {
+      outcome = await (async (): Promise<BrowserLookOutcome<T>> => {
         await deps.pendingEnds?.flush(userId, companyId)
         const started = await deps.api.runStart(companyId, { host })
         if (started.kind !== 'ok') return notRead(serverWhy(started))
@@ -113,23 +115,23 @@ export function createBrowserLook(deps: BrowserLookDeps) {
         if (!current()) return notRead('interrupted')
         entered = true
         if (!(await win.enter(() => !current(), undefined, q.path))) return notRead(win.signingIn?.() || view.signInRefused() ? 'need-login' : current() ? 'cannot-see' : 'interrupted')
-        const page = await drawn(win, view, q, host, cut.signal)
+        const words = await drawn(win, view, q, host, cut.signal)
         if (!current()) return notRead('interrupted')
-        if (typeof page === 'string') return notRead(page)
+        if (typeof words === 'string') return notRead(words)
         // The server is asked again right before the AI is shown anything of the page.
         const going = await deps.api.runContinue(companyId, runId)
         if (going.kind !== 'ok') return notRead(serverWhy(going))
         if (!current()) return notRead('interrupted')
-        const lines = lookLines(page.text)
+        const page = pointPage(words)
         const step = await operator.step({
-          cli: resolved.cli, model: operator.model, signal: cut.signal, timeoutMs: Math.max(1, deadline - now()), parentEnv, prompt: 'look', material: lookMaterial(q, lines),
+          cli: resolved.cli, model: operator.model, signal: cut.signal, timeoutMs: Math.max(1, deadline - now()), parentEnv, prompt: 'point', material: pointMaterial(q.target, q.items, page),
         })
         if (!current() || deps.userId() !== userId) return notRead('interrupted')
-        const read = step.ok ? readLookAnswer(step.text, q.items, lines) : null
+        const read = step.ok ? q.read(step.text, page) : null
         if (!read) return notRead('failed')
         // Nothing found on a page that asked its site by a write: its content most likely never came.
-        if (read.answers.every(a => a.kind === 'unsure') && view.writesRefused() > 0) return notRead('cannot-see')
-        return { kind: 'read', ...read }
+        if (read.nothing && view.writesRefused() > 0) return notRead('cannot-see')
+        return { kind: 'read', value: read.value }
       })()
       return outcome
     } finally {

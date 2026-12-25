@@ -195,7 +195,7 @@ test('a Skill\'s steps that are not exactly the sealed text start nothing: chang
     for (const needsApproval of [false, true]) {
       const w = world({ ...o, needsApproval })
       const words = await w.run()
-      assert.equal(words, workWordsForAi({ kind: 'stopped', why }, [], []), `${why}: ${words}`)
+      assert.equal(words, workWordsForAi({ kind: 'stopped', why }, [], [], [], false, [], { now: ['見る'], later: [] }), `${why}: ${words}`)
       assert.equal(w.calls.some(c => c === 'runStart' || c.startsWith('step') || c === 'framePermit' || c === 'enter'), false, `${why}: nothing operated\n${w.calls.join('\n')}`)
       assert.ok(w.calls.includes('frameEnd'), 'the frames run is ended')
       // The card says why, in the fixed words.
@@ -207,7 +207,7 @@ test('a Skill\'s steps that are not exactly the sealed text start nothing: chang
   // Checked before the member is asked anything: a run that cannot start never asks about an earlier write in doubt.
   const doubt = { runId: `bf_${'e'.repeat(32)}`, write: 1, frame: { method: 'POST', path: '/items', fields: {} }, permittedAt: new Date().toISOString(), confirmableAt: new Date().toISOString() }
   const asked = world({ answers: [], needsApproval: false, seal: sealOf(STEPS), local: `${STEPS}\n手元の手順`, doubts: [doubt] })
-  assert.equal(await asked.run(), workWordsForAi({ kind: 'stopped', why: 'steps-changed' }, [], []))
+  assert.equal(await asked.run(), workWordsForAi({ kind: 'stopped', why: 'steps-changed' }, [], [], [], false, [], { now: ['見る'], later: [] }))
   assert.equal(asked.calls.includes('frameGet'), false, asked.calls.join('\n'))
   // The same text on both sides, or no steps on either: it starts.
   const same = world({ answers: [CLICK, DONE], needsApproval: false, seal: sealOf(STEPS) })

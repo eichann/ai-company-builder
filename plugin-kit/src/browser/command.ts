@@ -1,6 +1,7 @@
 /**
  * `acb-kit browser replica|try <site folder> [--skill browser.yaml] [--values values.json] [--out dir] [--words-ok] [--press]`
- * (browser design 12-22 §4). The site folder holds `site.yaml`, the Skill's `browser.yaml` and a values file of the sample
+ * (browser design 12-22 §4). The site folder holds `site.yaml`, the Skill's `browser.yaml` (not needed when every page is
+ * only read) and a values file of the sample
  * company. `replica` writes the sample's pages under `.acb-kit/sites/<name>/` (never into a plugin package); first it lists
  * every word the pages will show, and writes only with `--words-ok` (a name may hide in a heading).
  */
@@ -22,11 +23,14 @@ export async function browserCommand(pos: string[], flags: Record<string, string
   const site = read.site
   if (siteExpired(site, today())) { console.error('✗ 元の記録の期限が過ぎた見本です。新しい記録から作り直してください。'); return 1 }
   const skillPath = typeof flags.skill === 'string' ? resolve(flags.skill) : join(folder, 'browser.yaml')
-  if (!existsSync(skillPath)) { console.error(`✗ ${skillPath} がありません（承認済みの browser.yaml を --skill で渡してください）。`); return 1 }
-  const skillText = readFileSync(skillPath, 'utf8')
+  const readOnly = site.pages.every(p => p.kind === 'read')
+  if (!existsSync(skillPath) && !(readOnly && typeof flags.skill !== 'string')) { console.error(`✗ ${skillPath} がありません（承認済みの browser.yaml を --skill で渡してください）。`); return 1 }
+  const skillText = existsSync(skillPath) ? readFileSync(skillPath, 'utf8') : null
   console.log(`見本の画面：${site.label}（${site.from === 'hearing' ? '聞き取りから作った形。本番には使えません' : `記録から。${site.expires} まで`}）`)
+  const valuesPath = typeof flags.values === 'string' ? resolve(flags.values) : join(folder, 'values.sample.json')
+  const values = existsSync(valuesPath) ? JSON.parse(readFileSync(valuesPath, 'utf8')) as Record<string, string> : {}
   if (sub === 'replica') {
-    const built = buildReplica(site, skillText)
+    const built = buildReplica(site, skillText, values)
     if (!built.ok) { for (const p of built.problems) console.error(`✗ ${p}`); return 1 }
     console.log('見本の画面に出る言葉（お客さんや人の名前・業務の中身が入っていないか確かめてください）：')
     for (const w of siteWords(site)) console.log(`  ・${w}`)
@@ -42,8 +46,6 @@ export async function browserCommand(pos: string[], flags: Record<string, string
     }
     return 0
   }
-  const valuesPath = typeof flags.values === 'string' ? resolve(flags.values) : join(folder, 'values.sample.json')
-  const values = existsSync(valuesPath) ? JSON.parse(readFileSync(valuesPath, 'utf8')) as Record<string, string> : {}
   const r = await tryBrowserStep({ site, skillText, values, press: flags.press === true, today: today() })
   for (const c of r.cards) {
     console.log(`\n［送る前のカード］${c.page}`)

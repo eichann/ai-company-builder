@@ -2,11 +2,15 @@ import { useState } from 'react'
 import { Button } from './primitives'
 import { BROWSER_WORDS, type BrowserActionResult } from '../../../shared/browser-operation'
 
-/** ［サイトの窓を開く］ on a card about what the site's window shows (`open`: the feature's own access); says why when it did not open. */
-export function OpenSiteWindow({ open }: { open: () => Promise<BrowserActionResult> }) {
+/** `?window=chat` (main.tsx): main opens no site's window for it. */
+const inOwnChatWindow = () => new URLSearchParams(window.location.search).get('window') === 'chat'
+
+/** ［サイトの窓を開く］ on a card about what the site's window shows (`open`: the feature's own access); says why when it did not open. `label`: a shorter name where the card or row already says which site. */
+export function OpenSiteWindow({ open, label = BROWSER_WORDS.showWindow }: { open: () => Promise<BrowserActionResult>; label?: string }) {
   const [refused, setRefused] = useState<string | null>(null)
+  if (inOwnChatWindow()) return <span className="self-center text-small text-text-muted">{BROWSER_WORDS.showFromMain}</span>
   return <>
-    <Button size="sm" onClick={() => { void open().then(r => setRefused(r.ok ? null : r.message), () => setRefused(BROWSER_WORDS.showFailed)) }}>{BROWSER_WORDS.showWindow}</Button>
+    <Button size="sm" onClick={() => { void open().then(r => setRefused(r.ok ? null : r.message), () => setRefused(BROWSER_WORDS.showFailed)) }}>{label}</Button>
     {refused && <span role="status" className="self-center text-small text-text-muted">{refused}</span>}
   </>
 }

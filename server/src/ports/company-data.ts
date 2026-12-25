@@ -70,7 +70,7 @@ import type { BrowserDeviceRepository } from './browser-devices'
 import type { BrowserRecordingRepository } from './browser-recordings'
 import type { BrowserSkillDraftRepository } from './browser-skill-drafts'
 import type { BrowserSkillRequestRepository } from './browser-skill-requests'
-import type { BrowserFlowApprovalRepository, BrowserSkillApprovalRepository } from './browser-skills'
+import type { BrowserSkillApprovalRepository } from './browser-skills'
 import type { BrowserRunRepository } from './browser-runs'
 import type { BrowserFrameRepository } from './browser-frames'
 import type { OutsideWorkRepository } from './outside-works'
@@ -167,8 +167,6 @@ export interface CompanyData {
   readonly browserSkillRequests: BrowserSkillRequestRepository
   /** 「Skill の承認」: which version of a company Skill's `browser.yaml` is approved (ports/browser-skills.ts, agent-browser.md). */
   readonly browserSkills: BrowserSkillApprovalRepository
-  /** Which version of a browser flow is approved, over which of its steps' Skill approvals (ports/browser-skills.ts). */
-  readonly browserFlows: BrowserFlowApprovalRepository
   /** The operator's runs of 「ブラウザ操作」 and their log (ports/browser-runs.ts, agent-browser.md "The operator's window tools"). */
   readonly browserRuns: BrowserRunRepository
   /** Writes within frames: a run's frames and the writes permitted (ports/browser-frames.ts, agent-browser.md "Writes within frames"). */

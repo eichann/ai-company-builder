@@ -19,10 +19,15 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
 import { BROWSER_OPERATOR_TOOLSETS } from '../shared/browser-operator-toolset-choice'
-import { readLookValue } from '../shared/browser-look'
+import { pointPage, readPointed } from '../shared/browser-point'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
+
+/** `behind`: below every app's windows (a Mac's level under the ordinary ones). */
+interface Shown { visible: boolean; behind: boolean; appKeepsKeyboard: boolean }
+/** Whether a look would take the window from the person: now, and four minutes on. */
+interface InUse { inUse: boolean; inUseLater: boolean }
 
 interface Hit { host: string; method: string; path: string; body: string }
 interface Result {
@@ -71,7 +76,7 @@ interface Result {
   whenLoadedCut: boolean
   whenLoaded: boolean
   whenLoadedUrl: string
-  focus: { appFocusedFirst: boolean; inactive: { visible: boolean; appKeepsKeyboard: boolean; inUse: boolean; inUseLater: boolean }; active: { visible: boolean; appKeepsKeyboard: boolean; inUse: boolean; inUseLater: boolean } }
+  focus: { appFocusedFirst: boolean; ai: Shown & InUse & { asked: { during: Shown & { page: string }; pressed: Shown } }; person: Shown & InUse }
 }
 
 function freePort(): Promise<number> {
@@ -155,10 +160,14 @@ test('a run that opened the window waits until its first page has loaded (not pa
   assert.equal(result.whenLoadedUrl, 'https://op.test/', 'the site\'s page is there when it answers')
 })
 
-test('a window a run opens again is shown without taking the keyboard from the app; 「開いてログインする」 takes it', { skip }, () => {
+test('a window the AI opened never takes the keyboard or the front, also when its page asks something; the person\'s press does', { skip }, () => {
+  const behind = process.platform === 'darwin'
   assert.equal(result.focus.appFocusedFirst, true, JSON.stringify(result.focus))
-  assert.deepEqual(result.focus.inactive, { visible: true, appKeepsKeyboard: true, inUse: false, inUseLater: false })
-  assert.deepEqual(result.focus.active, { visible: true, appKeepsKeyboard: false, inUse: true, inUseLater: false })
+  const { asked, ...opened } = result.focus.ai
+  assert.deepEqual(opened, { visible: true, behind, appKeepsKeyboard: true, inUse: false, inUseLater: false })
+  assert.deepEqual(asked.during, { page: 'dismissed', visible: false, behind, appKeepsKeyboard: true }, 'no box of the page brings the window up')
+  assert.deepEqual(asked.pressed, { visible: true, behind: false, appKeepsKeyboard: false }, '「開いてログインする」 on the window that is there')
+  assert.deepEqual(result.focus.person, { visible: true, behind: false, appKeepsKeyboard: false, inUse: true, inUseLater: false })
 })
 
 test('the login lives in memory only: no session folder on disk', { skip }, () => {
@@ -451,6 +460,15 @@ test('recording and the AI never hold the window together; the preview reads not
   assert.deepEqual(r.endedOnClose, ['closed'])
 })
 
+test('the page\'s words row by row (what a value is read off): a table\'s row keeps every cell, an empty one too; what only stands side by side, a table laying out the page and a cell shared by rows give no row; an unchosen option, a typed field, what is hidden and a button give nothing', { skip }, () => {
+  const { lines } = result.browse.rows as { lines: Array<{ row: boolean; places: string[] }> }
+  assert.deepEqual(lines.filter(l => l.row).map(l => l.places), [['合計', '1,200,000円'], ['R-1', '', '申請中', '‹教材›'], ['内 1', '内 2'], ['未']])
+  assert.ok(lines.some(l => !l.row && l.places.join() === '品番,KB-20-A7'))
+  const rows = JSON.stringify(lines)
+  assert.match(rows, /発注 222/)
+  assert.doesNotMatch(rows, /111|333|444|555/)
+})
+
 test('the operator\'s window tools read only: a submit, a fetch button, a confirmed button and a write scheduled for after the run send nothing; another site is never reached; a stopped navigation ends', { skip }, () => {
   const r = result.browse
   assert.equal(r.entered, true)
@@ -472,6 +490,8 @@ test('the operator\'s window tools read only: a submit, a fetch button, a confir
   assert.equal(r.dateUnclearValue, '')
   assert.deepEqual((r.date as { result: { typed?: unknown } }).result.typed, { result: 'value-same' })
   assert.deepEqual(r.dateValue, ['2027-01-20', '2027-01-20'])
+  // What the page calls its fields, for the person's card.
+  assert.deepEqual(r.fieldHeadings, [['day', '希望日'], ['y', '年'], ['m', '月'], ['d', '日'], ['body', '本文'], ['subject', '件名']])
   assert.deepEqual(r.dateParts, ['value-same', 'value-same', 'value-same'])
   // Long text with line breaks: whole in a text area; a one-line field says the line breaks were dropped.
   assert.deepEqual(r.longArea, { typed: 'value-same', same: true })
@@ -711,7 +731,7 @@ test('what a press did (the real-window probe of 2026-11-27): a ref whose row wa
   assert.deepEqual(r.down, { outcome: 'ok', pressed: { role: 'button', name: '更新', row: 'changed' } })
   assert.deepEqual(r.downClicks, ['down-丁'])
   // The page stopped the click before the window's listener: unknown (never "nothing pressed"), and the page wrote.
-  assert.deepEqual(r.stopper, { outcome: 'ok', pressed: 'none', pageWrite: true })
+  assert.deepEqual(r.stopper, { outcome: 'ok', pressed: 'none', pageWrite: true, appStopped: ['page-send-stopped'] })
   // 2. A banner over the button after the snapshot: refused as covered — neither the button nor the banner pressed.
   assert.deepEqual(r.covered, { outcome: 'refused', why: 'covered' })
   assert.deepEqual(r.coveredClicks, [])
@@ -813,7 +833,7 @@ test('a sign-in page (「ログインの時に移る先」): the person moves th
 
 test('a look at one page: the asked address by reads only, the person\'s page back afterwards', { skip }, () => {
   const r = result.look
-  assert.deepEqual(r.read.outcome, { kind: 'read', answers: [{ kind: 'choice', value: 'approved' }, { kind: 'date', value: '2026-12-24' }], memberOnly: { lines: ['状態 | 承認済み', '承認日 | 2026/12/24 10:12'] } })
+  assert.deepEqual(r.read.outcome, { kind: 'read', value: [{ value: { kind: 'choice', value: 'approved' }, line: '状態 | 承認済み' }, { value: { kind: 'date', value: '2026-12-24' }, line: '承認日 | 2026/12/24 10:12' }] })
   assert.deepEqual(r.openedAfresh, ['https://op.test/browse-next', 'https://op.test/approval/1042'].map(from => ({ from, cleared: { storages: ['serviceworkers'] } })), 'opened afresh there and back, as for any use of the window')
   assert.deepEqual(r.missing.outcome, { kind: 'not-read', why: 'not-found' })
   // A page that asks its site by a write: the write never left, and the answer says this way cannot see it.
@@ -841,7 +861,8 @@ test('a look takes a row drawn side by side as one, a link never as the state; a
   const r = result.look
   assert.deepEqual(r.rowsShown.split('\n'), ['1: 申請番号 ‹R-1042›', '2: 承認 | 未', '3: 承認 | 0/2', '4: 承認済み | 取り消し', '5: 承認済み | (取り消し)', '6: 未完了 | 承認済み', '7: ‹承認済み›', '8: 状態 | ●承認済み'])
   const state = { label: '状態', kind: 'choice' as const, choices: [{ value: 'approved', words: ['承認済み', '承認'] }] }
-  assert.deepEqual(r.rowsShown.split('\n').map(line => line.slice(3)).filter(line => readLookValue(state, line, '承認').kind !== 'unsure'), ['状態 | ●承認済み'])
+  const says = (line: string) => readPointed('{"answers":[{"item":1,"line":1,"words":"承認"}]}', [state], pointPage({ lines: [{ row: false, places: line.split(' | ') }], truncated: false }))![0].value.kind
+  assert.deepEqual(r.rowsShown.split('\n').map(line => line.slice(3)).filter(line => says(line) !== 'unsure'), ['状態 | ●承認済み'])
   for (const one of [r.crumb, r.toggle]) assert.deepEqual(one.outcome, { kind: 'not-read', why: 'cannot-see' })
 })
 

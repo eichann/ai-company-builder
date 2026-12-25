@@ -156,16 +156,20 @@ test('need-login asks for the window; any other stop asks nothing, its question 
   const bad = workWorld(['x', 'y'], null)
   await bad.work()
   assert.equal(bad.wiring.previewCard('u-1', COMPANY, RUN)?.next, undefined)
-  // A need-person the app turned into a refused write asks nothing (the person did not get to decide anything).
-  assert.equal(workStopNext(workEndAfterRefusals({ kind: 'stopped', why: 'need-person' }, ['refused']), QUESTION), null)
+  // The operator's question after a refused write is still asked; no ［そのまま進める］, which would meet the same refusal.
+  assert.deepEqual(workStopNext(workEndAfterRefusals({ kind: 'stopped', why: 'need-person' }, ['refused']), QUESTION, 1), { kind: 'question', question: QUESTION })
+  assert.equal(workStopNext(workEndAfterRefusals({ kind: 'stopped', why: 'blocked' }, ['refused']), QUESTION, 1), null)
 })
 
 test('a window on a company account screen (「ログインの時に移る先」) never gets the AI: the card asks for the login; refused otherwise, it asks nothing', async () => {
   const on = workWorld([], null, true)
   await on.work()
   assert.deepEqual(on.wiring.previewCard('u-1', COMPANY, RUN)?.next, { kind: 'login', resume: true })
+  // The run's own reason says so too: the server tells an absent member only of a run that needs a sign-in.
+  assert.equal((JSON.parse(on.finished[0]) as { reason?: string }).reason, 'need-login')
   const off = workWorld([], null, false)
   await off.work()
+  assert.equal((JSON.parse(off.finished[0]) as { reason?: string }).reason, 'refused')
   assert.equal(off.wiring.previewCard('u-1', COMPANY, RUN)?.next, undefined)
 })
 
@@ -204,10 +208,10 @@ test('the question is one clean line within 300 (cut, never refused); anything b
   assert.ok('answer' in none && none.answer.do === 'stop' && none.answer.question === null)
   for (const bad of [3, ['x'], { q: 'x' }]) assert.deepEqual(parseWorkAnswer(step({ do: 'stop', why: 'need-person', unread: [], question: bad }), ctx), { problem: 'stop' })
   assert.deepEqual(readBrowserStopNext({ kind: 'decide', question: QUESTION }), { kind: 'decide', question: QUESTION })
-  assert.deepEqual(readBrowserStopNext({ kind: 'login' }), { kind: 'login' })
+  for (const login of [{ kind: 'login' }, { kind: 'login', resume: true }, { kind: 'login', look: true }]) assert.deepEqual(readBrowserStopNext(login), login)
   for (const bad of [
     { kind: 'decide', question: 'a\nb' }, { kind: 'decide', question: 'x'.repeat(301) }, { kind: 'decide', question: 'a‮b' }, { kind: 'decide', question: '' },
-    { kind: 'decide', question: QUESTION, send: 'x' }, { kind: 'login', host: 'x' }, { kind: 'run' }, 'decide', null,
+    { kind: 'decide', question: QUESTION, send: 'x' }, { kind: 'login', host: 'x' }, { kind: 'login', resume: true, look: true }, { kind: 'run' }, 'decide', null,
   ]) assert.equal(readBrowserStopNext(bad), null, JSON.stringify(bad))
   // A bad `next` is left off; the card itself still shows.
   const card = workPreviewStoppedCard({ kind: 'stopped', why: 'need-person' })
@@ -218,7 +222,7 @@ test('the question is one clean line within 300 (cut, never refused); anything b
 
 test('the result card: a stop says its reason once and whether anything was sent; the machine note is no longer a note on every card', () => {
   const base = { afterReads: [], checks: [], comparedName: null }
-  const none = workResultCard({ ...base, end: { kind: 'stopped', why: 'need-person' }, summary: null, writes: [] })
+  const none = workResultCard({ ...base, end: { kind: 'stopped', why: 'need-person', nothingWritten: true }, summary: null, writes: [] })
   assert.equal(none.headline, `${WW.stoppedBy['need-person']}${CW.stoppedNothingSent}`)
   assert.deepEqual(none.sections, [])
   assert.deepEqual(none.notes, [])

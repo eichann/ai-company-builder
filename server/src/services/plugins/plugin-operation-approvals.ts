@@ -74,8 +74,8 @@ export function createOperationApprovals(
     async prepareApproval(
       member: Member, actor: OperationActor, pluginId: string, recordId: string | null, operation: string, input: unknown,
     ): Promise<Outcome<{ payload: PluginApprovalPayload; approver: ApproverSpec; folder: string | null; still: () => string | null }>> {
-      // Inside a step's run a request needs the step's `approvals` (C4) — except what asks only because nobody is there
-      // (`unattended`): that is the run's own way to write, prepared for its person, so it never needs them.
+      // Inside a step's run a request needs the step's `approvals` (C4) — except what asks only because of who
+      // writes (`WriteWhen`): that is the AI's own way to write, prepared for its person, so it never needs them.
       const gate = () => checks.approvalStepRefusal(member, actor, pluginId)
       const b = isObj(input) ? input : null
       if (!b) return refuse('bad-request', 'The input must be an object')
@@ -152,7 +152,9 @@ export function createOperationApprovals(
       const askedBefore = notAuto(plugin, operation, names, writeValues).prior
       // A run that only prepares: a field that did not ask before is its person's own to check, one the run may write alone
       // (`unattended` lists it) included — held with the others, it brings no approver of its own.
-      const prepared = when.unattended && plugin.mapping.unattended !== 'auto-fields' ? names.filter(f => !askedBefore.includes(f)) : []
+      // The same when a field asks only because an AI writes it (`ai_prior`): the whole write waits for its person.
+      const heldForWriter = policy.prior.some(f => !askedBefore.includes(f))
+      const prepared = heldForWriter || (when.unattended && plugin.mapping.unattended !== 'auto-fields') ? names.filter(f => !askedBefore.includes(f)) : []
       if (askedBefore.length > 0) { const refused = await gate(); if (refused) return refused }
       const closing = closingFieldsOf(plugin, operation, names, writeValues)
       const pkg = { manifest: plugin.manifest, types: plugin.types }
