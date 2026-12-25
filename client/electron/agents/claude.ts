@@ -361,6 +361,9 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         logInfo('hooks', 'refused, stopped by an administrator', { tool: logCode(toolName) })
         return AGENT_STOP_MESSAGES.toolRefused(kind === 'all' ? null : kind)
       }
+      // What a record write only names by a number (a value the app read, a computation's answer), said where the member is asked before it.
+      const namedValues = (toolName: string, toolInput: unknown): string =>
+        (records && toolName.startsWith(recordToolId('')) ? records.beforeWrite(toolName.slice(recordToolId('').length), toolInput) : '')
       const stoppedVerdict = (toolName: string): ToolVerdict<object> | undefined => {
         const reason = stopReason(toolName)
         return reason ? verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }, 'stopped') : undefined
@@ -455,7 +458,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           const decision = decidePrivateWrite(privateReads.context, privateReads.state, String(input.tool_name), input.tool_input, toolCwd)
           if (decision.ask) {
             const answer = config.requestToolApproval
-              ? await config.requestToolApproval(String(input.tool_name), input.tool_input ?? {}, input.tool_use_id || crypto.randomUUID(), appSessionId, privateConfirmMessage(decision))
+              ? await config.requestToolApproval(String(input.tool_name), input.tool_input ?? {}, input.tool_use_id || crypto.randomUUID(), appSessionId, [privateConfirmMessage(decision), namedValues(String(input.tool_name), input.tool_input)].filter(Boolean).join('\n'))
               : { approved: false }
             if (!answer.approved) {
               logInfo('hooks', 'member declined a write after private reads', { tool: logCode(String(input.tool_name)) })
@@ -600,6 +603,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           toolInput,
           options.toolUseID || crypto.randomUUID(),
           appSessionId,
+          namedValues(toolName, toolInput) || undefined,
         )
         if (result.approved) {
           const stoppedMeanwhile = stopReason(toolName)
