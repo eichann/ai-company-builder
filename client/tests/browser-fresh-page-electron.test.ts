@@ -44,6 +44,7 @@ interface Result {
     next: { workers: number; controlled: boolean; saves: unknown }
   }>
   notOffered: Record<'person' | 'ai' | 'again', string[]>
+  sockets: { entered: boolean } & Record<'person' | 'ai' | 'changed' | 'again', { open: string[]; refused: string[] }>
   pageBoxes: Record<'before' | 'ai' | 'after', { answer: string; box: string[] }>
   between: Array<{ at: string; tried: unknown; url: string; reached: string[]; evil: number }>
 }
@@ -251,4 +252,16 @@ test('a page\'s own question comes up as a box while the window is the person\'s
   assert.deepEqual(result.pageBoxes.before, { answer: 'ok', box: ['続けますか'] })
   assert.deepEqual(result.pageBoxes.ai, { answer: 'dismissed', box: [] })
   assert.deepEqual(result.pageBoxes.after, { answer: 'ok', box: ['戻りますか'] })
+})
+
+test('while the AI has the window, a connection kept open is refused to the page and to its background programs alike; the person has them before and after', { skip }, () => {
+  const { person, entered, ai, changed, again } = result.sockets
+  const all = (who: string) => ['page', 'service', 'shared'].map(kind => `${who} ${kind}`)
+  const opened = (who: string) => ({ open: all(who).map(n => `${n} by socket`), refused: [] })
+  assert.equal(entered, true)
+  assert.deepEqual(person, opened('person'))
+  // Tried and refused, each of them: not merely never made.
+  assert.deepEqual(ai, { open: [], refused: all('ai') })
+  assert.deepEqual(changed, { open: [], refused: all('changed') }, 'the site\'s setting read again meanwhile')
+  assert.deepEqual(again, opened('again'))
 })

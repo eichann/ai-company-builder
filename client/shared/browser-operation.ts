@@ -290,6 +290,15 @@ export function proxyHelperHosts(state: Pick<BrowserWindowState, 'mode' | 'helpe
   return state.mode === 'human' ? [...state.helpers.map(h => h.host), ...(state.signIns ?? []).map(p => p.host)] : []
 }
 
+/**
+ * Whether the window's proxy lets a connection kept open (ws / wss) through: in `human` mode of an ordinary window only.
+ * The AI's page is refused one by `decideWindowRequest`; the page's background programs are not asked about there, so the
+ * same rule holds here for every one of them.
+ */
+export function proxyLetsSockets(state: Pick<BrowserWindowState, 'mode'> & { sockets: boolean }): boolean {
+  return state.sockets && state.mode === 'human'
+}
+
 // ---------------------------------------------------------------------------
 // Sign-in providers (「ログインの時に移る先」, shared/core/browser-sign-ins.ts)
 // ---------------------------------------------------------------------------

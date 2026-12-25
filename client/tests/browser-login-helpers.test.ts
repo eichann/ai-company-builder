@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import type { BrowserSiteSetting } from '../../shared/core/browser-operation'
 import type { BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
 import {
-  browserProxyScript, decideWindowRequest, foreignFrameCount, frameSeenByPageGate, proxyHelperHosts, windowNavigationAllowed,
+  browserProxyScript, decideWindowRequest, foreignFrameCount, frameSeenByPageGate, proxyHelperHosts, proxyLetsSockets, windowNavigationAllowed,
   type BrowserWindowMode, type BrowserWindowState,
 } from '../shared/browser-operation'
 import { browserLoginHelpers, createBrowserConnectors } from '../shared/browser-checkers'
@@ -242,4 +242,9 @@ test('a window that lets out only requests refuses a connection kept open, to th
   for (const scheme of ['ws', 'wss', 'WSS']) assert.equal(find(false)(`${scheme}://${site.host}/`, site.host), 'PROXY 127.0.0.1:4321')
   assert.equal(find(false)(`https://${site.host}/`, site.host), 'DIRECT')
   assert.equal(find()(`wss://${site.host}/`, site.host), 'DIRECT')
+})
+
+test('connections kept open: only while the person has an ordinary window', () => {
+  const lets = (mode: BrowserWindowMode, sockets: boolean) => proxyLetsSockets({ mode, sockets })
+  assert.deepEqual([lets('human', true), lets('ai', true), lets('human', false), lets('ai', false)], [true, false, false, false])
 })
