@@ -317,7 +317,7 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
       if (s.fields !== null) g.read = true
       if (sentBefore) g.before.add(sentBefore)
       if (s.held === true) g.heldIn.add(recording)
-      else sentBefore = s.fields?.some(f => !browserPromiseImplicitField(f.name)) ? g : null
+      else sentBefore = s.fields?.some((f: { name: string }) => !browserPromiseImplicitField(f.name)) ? g : null
       for (const f of s.fields ?? []) if (f.value === 'file') g.fileNames.add(f.name)
       for (const f of s.fields ?? []) if (f.from === null && f.value !== 'empty' && namesAnId(f.name)) g.idFields.add(f.name)
       // The draft's `body`: every name the sends carried (never `_method` or a login / CSRF / session one); one the promise

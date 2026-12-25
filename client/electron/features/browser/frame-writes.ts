@@ -459,7 +459,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       // only some may). A name the card cannot show as it is (a character that hides or turns text) is refused.
       const fileRows = (built?.files ?? []).map(f => (pressValueShowable(f.file.name) && pressValueShowable(f.file.folder) ? attachCardItem((frame.files as Record<string, string>)[f.field], f.file) : null))
       const rows = fields === null || fileRows.some(r => r === null) ? null : [...fields, ...(fileRows as PressCardItem[])]
-      attached = fileRows.filter((x): x is PressCardItem => x !== null)
+      attached = fileRows.flatMap(x => (x === null ? [] : [x]))
       const items = rows !== null && frame.showAll ? pressWithEarlier(rows, lastSent) : rows
       if (rows !== null && items === null) {
         keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'nothing-to-show' }, 'refused')
