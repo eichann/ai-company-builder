@@ -11,6 +11,7 @@
 import type Database from 'better-sqlite3'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
+import { sha256TokenDigest } from '../adapters/system'
 import { companySkillTree } from '../lib/skill-trees'
 import type { AgentPolicyService } from '../services/agent-policy'
 import type { PluginStepRuns } from '../services/run-subjects'
@@ -45,6 +46,7 @@ export interface PluginsLaneDeps {
   recordEngine: {
     useRoles(r: RoleHolders): void
     useAfterAction(f: AfterActionListener): void
+    create(member: Member, actor: ActorInput, body: unknown, chosen?: { id: string }): Outcome<unknown>
     act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown): Promise<Outcome<unknown>>
   }
   approvals: { useRoles(r: ApprovalRoleHolders): void }
@@ -63,6 +65,8 @@ export interface PluginsLaneDeps {
   switchStops?: (companyId: string, userId: string, stepKey: string) => boolean
   /** The jobs' writes of a plugin step started by `when:` (services/jobs.ts `saveStepJob` / `retireStepJob`). */
   stepJobWrites: { saveStepJob: JobService['saveStepJob']; retireStepJob: JobService['retireStepJob'] }
+  /** The folders a business plugin's records are put in now (its mapping's; none without one). */
+  foldersOf: (companyId: string, pluginId: string) => string[]
   /** The company's members now (whom a timed step may run as: the 動かす人 list, its `runs_as` suggestion). */
   membersOf: (companyId: string) => Member[]
 }
@@ -72,6 +76,10 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
   const pluginSteps = createPluginStepService({
     companyData: deps.companyData, stepJobWrites: deps.stepJobWrites, membersOf: deps.membersOf, clock: deps.clock, shelf: deps.pluginShelf, skillTree: (companyId, name) => (deps.hasCompanyFolder(companyId) ? companySkillTree(companyId, name) : Promise.resolve(null)), actsFor: deps.actsFor,
     act: (member, actor, recordId, action, body) => deps.recordEngine.act(member, actor, recordId, action, body),
+    opening: {
+      create: (member, actor, body, chosen) => deps.recordEngine.create(member, actor, body, chosen),
+      sha256: text => sha256TokenDigest.digest(text), foldersOf: deps.foldersOf,
+    },
     // 4b-4 §3 ④: the Skills a set watch takes over (job-set-watch.ts, the one copy of which they are).
     skillsTakenOver: companyId => skillsTakenBySetWatches(deps.companyData.forCompany(companyId)),
     switchStops: deps.switchStops,

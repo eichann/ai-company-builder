@@ -1317,6 +1317,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,
     stepJobWrites: { saveStepJob: (...a) => jobs.saveStepJob(...a), retireStepJob: (...a) => jobs.retireStepJob(...a) },
     membersOf: companyId => repos.memberships.listByCompany(companyId).flatMap(m => access.memberOf(companyId, m.user_id) ?? []),
+    foldersOf: (companyId, pluginId) => { const p = plugins.businessPlugin(companyId, pluginId); return p.ok ? p.value.folders : [] },
   })
   // lanes ▲
   plugins.useComputeGate((member, actor, pluginId) => pluginsLane.pluginRunGate.mayCompute(member, actor, pluginId))

@@ -151,7 +151,7 @@ export type OperationRoleHolds = (companyId: string, pluginId: string, recordId:
  * version may not run now (the operator stopped it, it is gone). Bound once by
  * the plugins lane; until then the installed step decides alone.
  */
-export type RunStepOf = (companyId: string, run: { step: string; procedure: string | null }) => Promise<PluginStep | null | false>
+export type RunStepOf = (companyId: string, run: { step: string; procedure: string | null; subject?: { kind: string; id: string } }) => Promise<PluginStep | null | false>
 
 /**
  * The step an AI's call is bound to (plan C4 / C5): its execution run's, or — for a consultation
@@ -161,7 +161,7 @@ export type RunStepOf = (companyId: string, run: { step: string; procedure: stri
  */
 export function boundStepOf(
   handle: Pick<CompanyData, 'aiRuns' | 'pluginSteps'>, userId: string, actor: { runId?: string | null; conversationId?: string | null },
-): { step: string; procedure: string | null } | null | 'missing' {
+): { step: string; procedure: string | null; subject?: { kind: string; id: string } } | null | 'missing' {
   if (actor.runId) return handle.aiRuns.byId(actor.runId) ?? 'missing'
   if (!actor.conversationId) return null
   const bound = handle.pluginSteps.consultationStep(userId, actor.conversationId)

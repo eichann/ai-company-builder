@@ -39,9 +39,10 @@ import {
   PLUGIN_CONTRACT_V2, companySkillOverrideProblem, comparePluginVersions, isStateStep,
   type PluginManifest, type PluginStep, type PluginStepProcedurePin, type StateStep,
 } from '../../../shared/core/plugins'
-import { MEETING_BUNDLE_LINKED_ACTION } from '../../../shared/core/minutes'
+import { defaultBundleFolder } from '../../../shared/core/bundle-place'
+import { MEETING_BUNDLE_LINKED_ACTION, MEETING_NO_BUNDLE_ACTION, meetingAsksBundle } from '../../../shared/core/minutes'
 import { automaticStepCeiling, deliverableFolderOf, deliverableFolderProblem } from '../../../shared/core/plugin-step-runs'
-import { RECORD_ID_RE, isPersonalPath } from '../../../shared/core/records'
+import { RECORD_ID_RE, isPersonalPath, newRecordId } from '../../../shared/core/records'
 import { isGate, isSameOrAncestorPath } from '../../../shared/core/permissions'
 import type { PluginStepAfterMeeting, PluginStepContinuationView, PluginStepOnRecord, PluginStepSkillsView, PluginStepStartView, PluginStepTurn, PluginStepView } from '../../../shared/types/plugins'
 import type { Clock } from '../../ports/clock'
@@ -57,6 +58,7 @@ import { PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
 import { recordReader } from '../record-access'
 import { currentTypes } from '../record-index'
+import { logCode, logError, logId } from '../../lib/error-log'
 
 export const PLUGIN_STEP_NOT_FOUND = { error: 'この手順はありません', code: 'PLUGIN_STEP_NOT_FOUND' } as const
 export const NOT_AT_STEP = { error: 'この記録はいま、この手順の状態ではありません', code: 'NOT_AT_STEP' } as const
@@ -119,6 +121,14 @@ export interface PluginStepDeps {
   switchStops?: (companyId: string, userId: string, stepKey: string) => boolean
   /** The record engine's action (its `who`, `mayAct`, compare-and-set): how a meeting read moves its まとまり. */
   act?: (member: Member, actor: ActorInput, recordId: string, action: string, body: unknown) => Promise<Outcome<unknown>>
+  /** What a step's `opens_on` needs. Absent: nothing opens by itself. */
+  opening?: {
+    /** The record engine's create (its `create_who`, places and audiences) under the id given; an id already taken makes nothing. */
+    create: (member: Member, actor: ActorInput, body: unknown, chosen: { id: string }) => Outcome<unknown>
+    sha256: (text: string) => string
+    /** The folders the plugin's records are put in now (its mapping's `visible_to_folder`). */
+    foldersOf: (companyId: string, pluginId: string) => string[]
+  }
 }
 
 /**
@@ -313,6 +323,59 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const pressed = actor.kind === 'human' && !actor.via
     const ai: ActorInput = actor.kind === 'ai' ? actor : { kind: 'ai', conversationId: null, runId: null, ...(pressed ? { afterPress: true as const } : {}) }
     return deps.act(member, ai, bundleId, move.action, { expectedVersion: bundle.version, note })
+  }
+
+  /**
+   * **Which of the two a meeting starts** — the one copy, asked when a record is opened, for each turn listed, inside each claim and
+   * at each write of a run: a meeting that still asks which まとまり it is (`meetingAsksBundle`: someone from outside, none
+   * linked, 「ない」 not said; how many came from outside not known = none) is an `opens_on` step's; any other is not (with
+   * a まとまり it is that まとまり's step's, `startAfterMeeting`). A meeting gone asks nothing.
+   */
+  function meetingIsOpen(companyId: string, meetingId: string): boolean {
+    const { records } = companyData.forCompany(companyId)
+    const row = RECORD_ID_RE.test(meetingId) ? records.byIds([meetingId])[0] : undefined
+    if (!row || row.type !== 'meeting' || row.removedAt !== null) return false
+    const external = parseFields(records.states([meetingId])[0]?.fields).external_count
+    return meetingAsksBundle({
+      externalAttendees: typeof external === 'number' ? external : 0,
+      hasBundle: records.linksFrom([meetingId]).some(l => l.name === 'bundle' && l.targetId !== null),
+      noBundleChosen: records.ledger(meetingId).some(e => e.action === MEETING_NO_BUNDLE_ACTION),
+    })
+  }
+  /** Whether a record of an `opens_on` step is still that step's: the meeting it names is open (one it does not name — made another way — is). */
+  function openingStands(companyId: string, step: PluginStep, fields: Record<string, unknown>): boolean {
+    const meetingId = step.opensOn ? fields[step.opensOn.field] : null
+    return typeof meetingId !== 'string' || meetingId === '' || meetingIsOpen(companyId, meetingId)
+  }
+
+  /**
+   * A meeting read without a まとまり: each installed step that `opens_on` it gets its record, for the member whose AI read
+   * it and by that AI — so only for one who may make it (`create_who`), where the plugin's records are put, else in their own
+   * department. **Once per meeting and step**: the record's id is made of the two (the table's primary key),
+   * so a second reading, another PC or two at once find it taken and make nothing. Best effort like the move above: stopped
+   * in between, nothing is opened (the person asks from the plugin's screen), never twice.
+   */
+  async function openForMeeting(member: Member, actor: ActorInput, meetingId: string): Promise<void> {
+    const opening = deps.opening
+    if (!opening || actor.kind !== 'ai' || !readable(member, meetingId) || !meetingIsOpen(member.companyId, meetingId)) return
+    const handle = companyData.forCompany(member.companyId)
+    for (const i of handle.plugins.installs()) {
+      const steps = shelf.find(member.companyId, i.pluginId, i.version)?.pkg.manifest.steps ?? {}
+      for (const name of Object.keys(steps).filter(n => steps[n].opensOn)) {
+        const step = installedStep(member.companyId, i.pluginId, name)?.step
+        if (!step?.opensOn || !isStateStep(step) || await shelf.isStopped(i.pluginId, i.version)) continue
+        if (deps.switchStops?.(member.companyId, member.userId, `${i.pluginId}__${name}`) || takenBy(member.companyId, null, i.pluginId, name)) continue
+        const folder = opening.foldersOf(member.companyId, i.pluginId)[0] ?? defaultBundleFolder({
+          departments: handle.departments.list().map(d => ({ id: d.id, folder: d.folder })), mine: handle.tasks.departmentIdsOf(member.userId), onScreen: null,
+        })
+        const made = opening.create(member, actor, {
+          type: step.for.type, title: step.label.slice(0, 200), folder, fields: { assignee: member.userId, [step.opensOn.field]: meetingId },
+        }, { id: newRecordId(step.for.type, opening.sha256(`step-opened:${i.pluginId}__${name}:${meetingId}`).slice(0, 24)) })
+        if (!made.ok && made.body.code !== 'ID_TAKEN') {
+          logError('plugins', 'a step was not opened for a meeting read', undefined, { companyId: logId(member.companyId), reason: logCode(String(made.body.code ?? made.kind)) })
+        }
+      }
+    }
   }
 
   /**
@@ -512,6 +575,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
     async afterAct(member: Member, actor: ActorInput, done: { recordId: string; type: string; action: string; toState: string | null }): Promise<void> {
       if (done.type !== 'meeting' || done.toState !== 'read' || !MEETING_READ_ACTIONS.includes(done.action)) return
       await startAfterMeeting(member, actor, done.recordId)
+      // Only its reading opens a step's record (`opens_on`), never a まとまり chosen later.
+      if (done.action !== MEETING_BUNDLE_LINKED_ACTION) await openForMeeting(member, actor, done.recordId)
     },
 
     /** GET /me/plugin-steps/meetings/:recordId — whether what follows the meeting has not begun (`notStarted`). */
@@ -563,7 +628,9 @@ export function createPluginStepService(deps: PluginStepDeps) {
     claimRefusal(member: Member, recordId: string, runStep: string): Refusal | null {
       const bound = parsePluginRunStep(runStep)
       if (!bound) return null
-      if (!takenBy(member.companyId, recordId, bound.pluginId, bound.step) && !deps.switchStops?.(member.companyId, member.userId, runStep)) return null
+      const step = installedStep(member.companyId, bound.pluginId, bound.step)?.step
+      const stands = !step?.opensOn || openingStands(member.companyId, step, parseFields(companyData.forCompany(member.companyId).records.states([recordId])[0]?.fields))
+      if (stands && !takenBy(member.companyId, recordId, bound.pluginId, bound.step) && !deps.switchStops?.(member.companyId, member.userId, runStep)) return null
       return refuse('conflict', NOT_AI_TURN.error, { code: NOT_AI_TURN.code })
     },
 
@@ -587,13 +654,17 @@ export function createPluginStepService(deps: PluginStepDeps) {
      * narrowed by the run's pinned version; null when the run is not a plugin
      * step's; false when its pinned version may not run now (stopped, gone).
      */
-    async stepOfRun(companyId: string, run: { step: string; procedure: string | null }): Promise<PluginStep | null | false> {
+    async stepOfRun(companyId: string, run: { step: string; procedure: string | null; subject?: { kind: string; id: string } }): Promise<PluginStep | null | false> {
       const bound = parsePluginRunStep(run.step)
       if (!bound) return null
       const inst = installedStep(companyId, bound.pluginId, bound.step)
       if (!inst) return false
       // A run of a `start: person` step is always the automatic one: nothing that reaches outside.
-      const ceiling = (s: PluginStep) => s.start === 'person' || inst.step.start === 'person' ? automaticStepCeiling(s) : s
+      // The meeting an `opens_on` run is for has its まとまり now (chosen while it ran): it may still close its own record, and nothing else.
+      const stands = !inst.step.opensOn || run.subject?.kind !== 'record'
+        || openingStands(companyId, inst.step, parseFields(companyData.forCompany(companyId).records.states([run.subject.id])[0]?.fields))
+      const ceiling = (s: PluginStep): PluginStep => !stands ? { ...s, tools: s.tools.filter(t => t === 'records'), connectorRoles: [], creates: [], computes: [] }
+        : s.start === 'person' || inst.step.start === 'person' ? automaticStepCeiling(s) : s
       const pin = parseAiRunProcedure(run.procedure)?.pin
       if (!pin || pin.source !== 'plugin' || pin.version === inst.version) return ceiling(inst.step)
       const pinned = await pinnedVersionStep(companyId, pin, bound.step)
@@ -651,6 +722,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
         const s = states.get(row.id)
         for (const st of steps) {
           if (row.type !== st.step.for.type || (s?.state ?? '') !== st.step.for.state || takenBy(member.companyId, row.id, st.pluginId, st.name, taken)) continue
+          if (!openingStands(member.companyId, st.step, parseFields(s?.fields))) continue
           const pressed = pressedBy(member, arrived.get(row.id), (pluginId, version) => shelf.find(member.companyId, pluginId, version)?.pkg.manifest.ui?.app)
           turns.push({ recordId: row.id, version: s?.version ?? 0, ...stepView(member.companyId, st.pluginId, st.name, st.step), ...(pressed ? { pressed: true as const } : {}) })
         }
