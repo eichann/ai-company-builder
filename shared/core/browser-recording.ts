@@ -17,10 +17,12 @@ import { normalizeBrowserHost } from './browser-operation'
 /**
  * The format the app writes. 2 (2026-11-27, agent-browser.md "A Skill's draft from a recording"): every send also says
  * whether its address's query was kept exactly (`bareQuery`). The server still takes format 1 (an app from before), and
- * already takes format 3, which no app writes yet: every send also says whether the app stopped it before it left
+ * takes format 3, written only for a window that holds every send: every send also says whether the app stopped it before it left
  * (`held`). The server learns to read a format before any app writes it, so an app is never refused what it recorded.
  */
 export const BROWSER_RECORDING_FORMAT = 2
+/** What the app writes for a window that holds every send (`held`); only to a server that said it reads it. */
+export const BROWSER_RECORDING_HELD_FORMAT = 3
 export type BrowserRecordingFormat = 1 | 2 | 3
 /** A stored recording is deleted this many days after it was sent (owner decision D2). */
 export const BROWSER_RECORDING_DAYS = 30

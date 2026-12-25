@@ -94,3 +94,11 @@ test('no way of sending gets out of a held window, nor one still waiting as it c
   assert.deepEqual([result.first, result.waiting, result.state], ['recording held', true, 'none'], JSON.stringify(result))
   assert.deepEqual(reached, [])
 })
+
+test('a send carrying a file from the disk, stopped, still says the names of its fields; by a form and by the page\'s own call', { skip }, async () => {
+  const { result, reached } = await run({ host: SITES[0].host, kind: 'attach' })
+  assert.deepEqual([result.picked, result.asked], [1, 2], JSON.stringify(result))
+  assert.deepEqual(reached, [])
+  const sends = (result.sent as { content: BrowserRecordingContent }).content.steps.flatMap(s => (s.kind === 'send' && s.method === 'POST' ? [s] : []))
+  assert.deepEqual(sends.map(s => [s.address, s.held, s.fields?.map(f => f.name).sort()]), [['/attach/page', true, ['quote', 'title']], ['/attach/form', true, ['quote', 'title']]], JSON.stringify(sends))
+})

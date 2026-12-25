@@ -63,6 +63,7 @@ export function startSites(tls: { key: Buffer; cert: Buffer }, port: number) {
       if (at === 'POST /login') { res.writeHead(303, { location: '/', 'set-cookie': 'sid=1; Secure; HttpOnly; Path=/' }); return res.end() }
       if (!/sid=1/.test(req.headers.cookie ?? '') && req.method === 'GET' && url.pathname !== '/sw.js') return html(LOGIN)
       if (at === 'GET /ways') return html(WAYS)
+      if (at === 'GET /attach') return html(`${head}<form id="g" method="post" action="/attach/form" enctype="multipart/form-data"><label for="title">件名</label><input id="title" name="title"><input id="file" name="quote" type="file"><button id="go">申請する</button></form><button id="page">申し込む</button><script>document.getElementById('page').onclick = () => { fetch('/attach/page', { method: 'POST', body: new FormData(document.getElementById('g')) }).catch(() => {}) }</script>`)
       if (at === 'GET /sw.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(`self.onmessage = e => { fetch('/ways/worker', { method: 'POST', body: e.data }).catch(() => {}) }`) }
       if (url.pathname.startsWith('/ways/')) return html(`${head}<p id=done>done`)
       if (host === 'supplies.test') {

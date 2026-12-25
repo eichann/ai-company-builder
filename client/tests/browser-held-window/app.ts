@@ -10,7 +10,7 @@ import { createBrowserRecordings } from '../../electron/features/browser/recordi
 import { SITES } from './sites'
 
 const dir = process.env.HELD_DIR!
-const scenario = JSON.parse(process.env.HELD_SCENARIO!) as { host: string; kind: 'show' | 'login' | 'broken' | 'ways' }
+const scenario = JSON.parse(process.env.HELD_SCENARIO!) as { host: string; kind: 'show' | 'login' | 'broken' | 'ways' | 'attach' }
 app.commandLine.appendSwitch('host-rules', `MAP *.test 127.0.0.1:${process.env.HELD_PORT}`)
 app.setPath('userData', path.join(dir, 'userData'))
 const certificate = new crypto.X509Certificate(fs.readFileSync(path.join(dir, 'cert.pem')))
@@ -22,7 +22,7 @@ const finish = (value: unknown, code = 0) => { fs.writeFileSync(path.join(dir, '
 
 async function main() {
   const site = SITES.find(s => s.host === scenario.host)!
-  const answers = site.presses.map(p => p.answer === 'pass')
+  const answers = scenario.kind === 'attach' ? [] : site.presses.map(p => p.answer === 'pass')
   let asked = 0
   const shell = createBrowserWindowShell({
     show: false, log: { warn() {} },
@@ -79,6 +79,23 @@ async function main() {
     BrowserWindow.getAllWindows()[0].destroy()
     await wait(1500)
     finish({ first, waiting, state: state() })
+    return
+  }
+  if (scenario.kind === 'attach') {
+    await page().loadURL(`https://${site.host}/attach`)
+    await wait(500)
+    await press('title')
+    await page().insertText('見積')
+    // A file on disk, as a person picks one.
+    fs.writeFileSync(path.join(dir, 'quote.pdf'), '%PDF-1.4 made up')
+    const { root } = await page().debugger.sendCommand('DOM.getDocument') as { root: { nodeId: number } }
+    const { nodeId } = await page().debugger.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector: '#file' }) as { nodeId: number }
+    await page().debugger.sendCommand('DOM.setFileInputFiles', { nodeId, files: [path.join(dir, 'quote.pdf')] })
+    const picked = await js('document.getElementById("file").files.length')
+    for (const id of ['page', 'go']) { await press(id); await wait(1500) }
+    await recordings.stop('company-1')
+    await recordings.send('company-1')
+    finish({ first, asked, picked, sent: sent[0] })
     return
   }
   const held = page().session
