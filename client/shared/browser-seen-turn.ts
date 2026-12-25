@@ -76,12 +76,12 @@ interface FoundPlace { heading: string; pieces: string[]; at: number[]; layout: 
 type Place = FoundPlace | TurnUnsure
 type Wanted = 'who' | 'step'
 
-const under = (headings: readonly string[] | undefined) => {
+export const under = (headings: readonly string[] | undefined) => {
   const all = new Set((headings ?? []).map(headingSaid))
   return (cell: string) => all.has(headingSaid(cell))
 }
-const textOf = (row: MarkedRow, i: number) => row.cells[i].join(' ')
-const isBlank = (row: MarkedRow, i: number) => bare(textOf(row, i)) === '' && !row.more[i]
+export const textOf = (row: MarkedRow, i: number) => row.cells[i].join(' ')
+export const isBlank = (row: MarkedRow, i: number) => bare(textOf(row, i)) === '' && !row.more[i]
 
 /** Of a page `readSeen` took the state from: whole, and with the number on it. */
 function readTurn(turn: TurnOnSite, page: PointPage, key: string): Turn {
@@ -117,21 +117,21 @@ function readTurn(turn: TurnOnSite, page: PointPage, key: string): Turn {
   return { kind: 'turn', now: [now], at: [...new Set([who, step].flatMap(p => p?.at ?? []))].sort((a, b) => a - b), read }
 }
 
-const plain = (s: string) => bare(said(s)).replace(/\s+/g, ' ')
+export const plain = (s: string) => bare(said(s)).replace(/\s+/g, ' ')
 const NAME = { chars: 60, people: 20 }
 /** 佐倉 ほか2名: there are more of them than are written. */
 const AND_OTHERS = /(?:ほか|他|外) ?(?:\d+ ?)?[名人]/u
 /** Without the titles in brackets after a name: 佐倉 花（部長,購買担当）. */
 const untitled = (s: string) => s.replace(/[（(][^（()）]*[)）]/g, ' ')
 /** The names in the pieces, without their titles, or null when they are not all there (none, a dash, 「ほか2名」, +2). */
-function namesIn(pieces: readonly string[], none: ReadonlySet<string>): [string, ...string[]] | null {
+export function namesIn(pieces: readonly string[], none: ReadonlySet<string>): [string, ...string[]] | null {
   if (pieces.some(p => AND_OTHERS.test(p))) return null
   const [first, ...rest] = pieces.flatMap(p => untitled(p).split(/[、,/;]/)).map(plain)
   const all = [first, ...rest]
   return first !== undefined && all.length <= NAME.people && all.every(n => /\p{L}/u.test(n) && n.length <= NAME.chars && !/[（()）]/.test(n) && !none.has(n)) ? [first, ...rest] : null
 }
 /** What a cell says, without when it was; `torn` when something of it is not given. */
-const piecesOf = (pieces: readonly string[], more: boolean) => (more ? 'torn' as const : pieces.filter(p => bare(p) !== '' && !saysWhen(p)))
+export const piecesOf = (pieces: readonly string[], more: boolean) => (more ? 'torn' as const : pieces.filter(p => bare(p) !== '' && !saysWhen(p)))
 
 /** Whether the row is a list's headings: the number's and one that is asked for, and not a line of headings and values about this thing. */
 const headsList = (turn: TurnOnSite, key: string) => {
