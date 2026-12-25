@@ -20,6 +20,7 @@
  * (kind, source, target, cardinality, storage), is refused until a migration
  * tool exists (`compareTypeDefinitions`).
  */
+import { parseSeenOnSite, seenOnSiteProblems, type SeenOnSite } from './seen-on-site'
 import { parseTypeRules, type TypeRule } from './type-rules'
 import { parseCreateWho, parseUniqueKeys, type UniqueKey } from './type-create'
 import { parseWhoList, sameWhoList, whoWordsAsSubjects, type WhoSubject } from './who-subjects'
@@ -203,6 +204,12 @@ export interface FieldDef {
    * Absent = may be given (left out, so stored definitions compare equal); taking it away is a breaking change.
    */
   onCreate?: 'refuse'
+  /**
+   * YAML `seen_on_site` (kind choice, source server): the field keeps what a site shows of the record's thing, compared by
+   * the app with the words written there (seen-on-site.ts). Absent = none (left out, so stored definitions compare equal);
+   * changing or dropping it keeps what was recorded and is not breaking.
+   */
+  seenOnSite?: SeenOnSite
 }
 
 /** Whether `field` of the type holds money (`money: true`). */
@@ -860,7 +867,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue, opts: TypeP
       if (!ONTOLOGY_NAME_RE.test(fname)) { err(`欄の名前「${fname}」は英小文字・数字・_ で書いてください`); continue }
       if (RESERVED_FIELD_NAMES.has(fname) && fname !== 'title' && fname !== 'summary') { err(`「${fname}」は欄の名前に使えません`); continue }
       if (!isYamlMap(f)) { err(`欄「${fname}」は { label, kind, source } の形で書いてください`); continue }
-      for (const k of Object.keys(f)) if (!['label', 'kind', 'source', 'options', 'option_labels', 'target', 'money', 'on_create'].includes(k)) err(`欄「${fname}」に知らない項目「${k}」があります`)
+      for (const k of Object.keys(f)) if (!['label', 'kind', 'source', 'options', 'option_labels', 'target', 'money', 'on_create', 'seen_on_site'].includes(k)) err(`欄「${fname}」に知らない項目「${k}」があります`)
       const kind = f.kind
       if (!FIELD_KINDS.includes(kind as FieldKind)) { err(`欄「${fname}」の kind は ${FIELD_KINDS.join(' / ')} のどれかです`); continue }
       const source = f.source ?? 'server'
@@ -895,6 +902,8 @@ export function validateTypeDefinition(name: string, raw: YamlValue, opts: TypeP
         else if (source !== 'server') err(`欄「${fname}」の on_create は source: server の欄だけに書けます`)
         else def.onCreate = 'refuse'
       }
+      const seen = parseSeenOnSite(fname, f.seen_on_site, def, err)
+      if (seen) def.seenOnSite = seen
       fields[fname] = def
     }
   }
@@ -1182,6 +1191,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue, opts: TypeP
     }
   }
   if (Object.keys(actions).length > 0 && states.length === 0) err('操作があるときは states を書いてください')
+  for (const [f, d] of Object.entries(fields)) if (d.seenOnSite) seenOnSiteProblems(f, d.seenOnSite, fields, actions).forEach(err)
 
   const rules = opts.rules ? parseTypeRules(raw.rules, fields, isDateValue, err) : undefined
   const createWho = opts.rules ? parseCreateWho(raw.create_who, err) : undefined

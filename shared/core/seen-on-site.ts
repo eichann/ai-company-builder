@@ -1,0 +1,87 @@
+/**
+ * A choice field that keeps what a site shows of the record's thing (an application's state on the site it was sent to):
+ *
+ * ```yaml
+ * site_state:
+ *   label: 申請の状態
+ *   kind: choice
+ *   source: server
+ *   on_create: refuse
+ *   options: [waiting, approved]
+ *   seen_on_site:
+ *     key: request_no      # the field with the thing's number: only what the site shows of that one is kept
+ *     page: request_url    # the field with the address of its page (which site it is, too)
+ *     at: seen_at          # when it was seen
+ *     action: seen         # the one action that keeps the choice and the time, and does nothing else
+ *     words: { waiting: [承認待ち, 審査中], approved: [承認済み] }  # as the site writes each choice
+ * ```
+ *
+ * An AI points at the place on the page; the app reads it from its own copy and compares it with these words. What matches
+ * none is not recorded, never guessed. Nothing here says where on the page to look. What a declaration could not do (no such
+ * field, an action that cannot keep the time, a word of two choices) is refused when the type is read.
+ *
+ * Seeing is not acting: the action changes no state, tells nobody and asks nobody, so looking again does nothing twice.
+ * What follows from a state is another action, under its own `who`.
+ *
+ * No site word and no business word. Pure.
+ */
+import type { ActionDef, FieldDef } from './record-types'
+import { isYamlMap, type YamlValue } from './yaml-lite'
+
+export interface SeenOnSite {
+  key: string
+  page: string
+  at: string
+  action: string
+  /** Option → the site's words for it; an option without any is never read off a site. */
+  words: Record<string, string[]>
+}
+
+export const SEEN_ON_SITE_LIMITS = Object.freeze({ words: 10, chars: 40 })
+const L = SEEN_ON_SITE_LIMITS
+const KEYS = ['key', 'page', 'at', 'action', 'words'] as const
+
+const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
+/** Two spellings a page's reader takes for one (width, spaces). */
+const same = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim()
+
+/** `seen_on_site` as written on the choice field `name`, or undefined with its problem told; `seenOnSiteProblems` is the other half. */
+export function parseSeenOnSite(name: string, raw: YamlValue | undefined, field: Pick<FieldDef, 'kind' | 'source' | 'options'>, err: (m: string) => void): SeenOnSite | undefined {
+  if (raw === undefined || raw === null) return undefined
+  const at = `欄「${name}」の seen_on_site`
+  const no = (m: string) => { err(`${at} ${m}`); return undefined }
+  if (field.kind !== 'choice' || field.source !== 'server') return no('は kind: choice, source: server の欄だけに書けます')
+  if (!isYamlMap(raw) || Object.keys(raw).length !== KEYS.length || KEYS.some(k => !own(raw, k))) return no(`は { ${KEYS.join(', ')} } の全部を、ほかの項目なしで書いてください`)
+  const words: Record<string, string[]> = {}
+  for (const [option, given] of isYamlMap(raw.words) ? Object.entries(raw.words) : []) {
+    const ok = Array.isArray(given) && given.length > 0 && given.length <= L.words && given.every(w => typeof w === 'string' && same(w) !== '' && w.length <= L.chars)
+    if (!ok || !field.options?.includes(option)) return no(`の words は「選択肢: [サイトの言葉]」の形で、options にある値だけを書いてください（それぞれ ${L.words} 個・${L.chars} 文字まで）`)
+    words[option] = given as string[]
+  }
+  const all = Object.values(words).flat().map(same)
+  if (all.length === 0 || new Set(all).size !== all.length) return no('の words は、選択肢ごとのサイトの言葉を1つ以上、選択肢どうしで重ねずに書いてください')
+  const text = (v: YamlValue | undefined) => (typeof v === 'string' ? v : '')
+  return { key: text(raw.key), page: text(raw.page), at: text(raw.at), action: text(raw.action), words }
+}
+
+/** What stops a declaration from being carried out on its type's own fields and actions. */
+export function seenOnSiteProblems(name: string, seen: SeenOnSite, fields: Readonly<Record<string, FieldDef>>, actions: Readonly<Record<string, ActionDef>>): string[] {
+  const at = `欄「${name}」の seen_on_site`
+  const out: string[] = []
+  const is = (f: string, kind: FieldDef['kind']) => own(fields, f) && fields[f].kind === kind && fields[f].source === 'server'
+  if (!is(seen.key, 'text') || !is(seen.page, 'text') || seen.key === seen.page) out.push(`${at} の key（番号）と page（ページのアドレス）は、この型の別々の欄（kind: text, source: server）の名前です`)
+  if (!is(seen.at, 'datetime')) return [...out, `${at} の at（見た日時）は、この型の欄（kind: datetime, source: server）の名前です`]
+  const kept = [name, seen.at]
+  // What was seen comes from a look alone: a record is not made with it, and no other action lets the AI fill it in.
+  for (const f of kept) if (fields[f].onCreate !== 'refuse') out.push(`${at} を書くときは、欄「${f}」に on_create: refuse が要ります（サイトで見た物だけを残すため）`)
+  const a = own(actions, seen.action) ? actions[seen.action] : undefined
+  if (!a) return [...out, `${at} の action は、この型の操作の名前です`]
+  if (Object.keys(a.args).length !== 2 || !kept.every(f => own(a.args, f)) || a.optional) out.push(`${at} の操作「${seen.action}」の args は、${kept.join(' と ')} の2つだけにし、optional にしないでください`)
+  if (a.to !== null || a.note === 'required' || a.approval !== 'none' || a.decision || a.handTo !== null || a.notify.length > 0 || a.attach.length > 0 || a.links || a.okFrom) {
+    out.push(`${at} の操作「${seen.action}」は、見た状態を残すだけの操作にしてください（to・notify・hand_to・attach・links・ok_from・decision・approval と、必須の note は書けません。見るたびに動くためです）`)
+  }
+  for (const [n, other] of Object.entries(actions)) {
+    if (n !== seen.action && kept.some(f => own(other.args, f)) && (other.who.includes('ai') || other.aiOnRequest)) out.push(`操作「${n}」は、サイトで見た欄（${kept.join('・')}）を決めます。AI ができる操作では、「${seen.action}」のほかには書けません`)
+  }
+  return out
+}
