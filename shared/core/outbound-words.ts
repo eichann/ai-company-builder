@@ -37,7 +37,7 @@ export const OUTBOUND_CHANNEL_WORDS: Readonly<Record<OutboundChannel, ChannelWor
     unknown: '届いたか分かりません。Gmail の送信済みを確かめてください。',
     bodyGoneAfterSent: '本文は送ってから30日たったため、サーバーから消しました（Gmail の送信済みには残っています）。',
     aiWhereToCheck: 'Gmail\'s sent folder',
-    confirm: '中身が変わっていないことを確かめて送ります。送ったメールは取り消せません。',
+    confirm: '送ったメールは取り消せません。',
   },
   slack: {
     what: 'Slack の返事',
@@ -46,7 +46,7 @@ export const OUTBOUND_CHANNEL_WORDS: Readonly<Record<OutboundChannel, ChannelWor
     unknown: '届いたか分かりません。Slack のスレッドを確かめてください。',
     bodyGoneAfterSent: '本文は送ってから30日たったため、サーバーから消しました（Slack のスレッドには残っています）。',
     aiWhereToCheck: 'the Slack thread',
-    confirm: '中身が変わっていないことを確かめて返します。Slack に送った返事は取り消せません。',
+    confirm: 'Slack に送った返事は取り消せません。',
   },
 })
 
@@ -60,7 +60,7 @@ export const CHAT_START_WORDS = Object.freeze({
   unknown: '届いたか分かりません。Slack で、この相手とのやりとりを確かめてください。',
   bodyGoneAfterSent: '本文は送ってから30日たったため、サーバーから消しました（Slack のやりとりには残っています）。',
   aiWhereToCheck: 'their Slack conversation with that colleague',
-  confirm: '中身が変わっていないことを確かめて送ります。Slack に送ったメッセージは取り消せません。',
+  confirm: 'Slack に送ったメッセージは取り消せません。',
 }) satisfies Readonly<ChannelWords & { title: (name: string | null) => string }>
 
 /** What a message is by its place: a first Slack message has no 来た連絡 it answers. */

@@ -15,7 +15,7 @@ test('each recipient shows its source; everything that goes is on the card, and 
   const cc = card.getByRole('list', { name: 'CC' })
   await expect(cc).toContainText('田中 <tanaka@div.example>（ACB のメンバー）')
   await expect(cc).toContainText('partner@third.example（あなたが入力）')
-  await expect(card).toContainText('この宛先に送るのは初めてです')
+  await expect(card).toContainText('はじめて送る相手')
   await expect(card).toContainText('本文にリンクが 1 つあります')
   // The link itself is named above the send button, not only counted.
   await expect(card.getByRole('list', { name: 'リンク' })).toHaveText('https://example.com/doc')
@@ -24,7 +24,7 @@ test('each recipient shows its source; everything that goes is on the card, and 
   await expect(card).not.toContainText('ハッシュ')
   await expect(card).not.toContainText('OAuth')
 
-  await expect(card).toContainText('中身が変わっていないことを確かめて送ります。送ったメールは取り消せません。')
+  await expect(card).toContainText('送ったメールは取り消せません。')
   // A draft without the AI's mark (made before it existed): 「返事を待つ」 offered, unticked; nothing waits.
   await expect(card.getByRole('checkbox', { name: /返事を待つ/ })).not.toBeChecked()
   await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
@@ -110,7 +110,7 @@ test('attached PDFs: each shown with its size, opened as stored, one taken off; 
   await card.getByRole('button', { name: '別紙_見積.pdfを外す' }).click()
   await expect(files.getByRole('listitem')).toHaveCount(1)
   await expect(card.getByRole('status')).toContainText('外しました')
-  await expect(card).toContainText('付いているファイルも、このまま送ります')
+  await expect(card.locator('[data-mail-to]')).toContainText('ファイル 1 つ')
   await expect(page.getByLabel('受け取ったファイル')).toHaveCount(0)
   await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
   await expect(page.getByLabel('受け取った印')).toHaveText(`sha256:${'f1'.repeat(32)}`)

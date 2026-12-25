@@ -343,6 +343,8 @@ test('the press waits while the points are read, but not for ever; not read is s
   await expect(c).toContainText('確かめる点を読み込んでいます')
   expect(await button.isDisabled()).toBe(true)
   await expect(c.locator('[data-points-unread]')).toBeVisible({ timeout: 10_000 })
+  // The button counts only on screen.
+  await button.scrollIntoViewIfNeeded()
   await expect(button).toBeEnabled()
   await openPreview(page, 'prepared-set-card', { points: 'unread' })
   await expect(c.locator('[data-points-unread]')).toContainText('読み込めませんでした')

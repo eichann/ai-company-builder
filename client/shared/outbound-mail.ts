@@ -41,7 +41,7 @@ export const MAIL_WORDS = {
   slackWhereOthers: '元の Slack のスレッドへの、ほかの人の返事です。',
   /** A first message to one colleague: no thread, and whom it goes to is on the card. */
   chatDraft: 'Slack で送る文の下書き',
-  chatWhere: 'Slack で、この人に直接、あなたとして送ります。',
+  chatWhere: 'Slack（この人に直接、あなたの名前で）',
   chatWhereOthers: 'ほかの人が Slack で送った文です。',
   sendToUnread: 'だれに送るかを読めないため、ここからは送れません。',
   /** The reply box under a 連絡 (its text is edited in place, so ［送る］ is the one press). */
@@ -68,7 +68,10 @@ export const MAIL_WORDS = {
   confirmTitle: '送る前に、もう一度確かめてください',
   /** The one press that sends: on the card, which shows everything that goes; the reply box's confirm step has it too. */
   confirmSend: 'この内容で送る',
-  firstTime: 'この宛先に送るのは初めてです',
+  firstTime: 'はじめて送る相手',
+  from: '差出人',
+  /** Where a Slack message goes, beside whom. */
+  where: '送り先',
   /**
    * A place marked 「要確認」, by the AI or by the member (shared/core/unfilled-marks.ts). `how`: the text is the reply box;
    * a box stands at each mark; or a mark written another way, with no box.
@@ -137,6 +140,7 @@ export const MAIL_WORDS = {
   lostNotSent: '読み直しました。送った記録はありません。送るときは、もう一度送るボタンを押してください。',
   byAi: 'AI が下書き',
   awaitReply: (day: string) => `返事を待つ（来なければ ${day}の朝に知らせる）`,
+  awaitReplyTitle: '返事を待つと',
   awaitReplyDay: '知らせる日',
   awaitReplyNote: '相手から返事が来たら AI が中身を確かめます。来なければ、その日に AI が催促の下書きを用意します（送るのはあなたです）。',
   awaitReplyPickDay: '知らせる日を選んでください。',
@@ -146,7 +150,6 @@ export const MAIL_WORDS = {
   removeAttachment: '外す',
   /** An older server gives no reason (its only rule was 30 days after sent / discarded): neutral words. */
   attachmentGone: '保存の期間を過ぎたため、サーバーから消しました',
-  attachmentsConfirm: '付いているファイルも、このまま送ります。中身は「開いて確かめる」で見られます。',
   attachmentOpened: 'ファイルを開きました。',
   /** A file from a folder only some members read; never the folder's name. */
   attachmentOrigin: { private: '限られた人だけが見られる資料です', unknown: '限られた資料かどうか確かめられませんでした' },

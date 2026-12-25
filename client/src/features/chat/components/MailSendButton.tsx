@@ -3,7 +3,7 @@ import { MAIL_WORDS, sendTarget } from '../../../../shared/outbound-mail'
 import type { OutboundMailView } from '../../../../../shared/types/outbound-mail'
 import { whomShown } from '../../../../../shared/core/outbound-words'
 import { inPlainSight, useSettledPress } from '../../../shared/hooks/useSettledPress'
-import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
+import { Button } from '../../../shared/ui/primitives'
 
 /**
  * A mail's send button, with the line just above it saying whom it goes to: a chat scrolls to its bottom by itself, so in a
@@ -32,7 +32,7 @@ export function MailSendButton({ draft, disabled, quiet = false, lead, onSend, o
   const unread = whomShown(draft) === null
   return (
     <>
-      <p ref={line} id={lineId} data-mail-to className="w-full break-words text-small text-text">
+      <p ref={line} id={lineId} data-mail-to className="w-full break-words text-body text-text">
         <span className="text-text-muted">{MAIL_WORDS.sendTo}：</span>
         {unread ? MAIL_WORDS.sendToUnread : to === null ? MAIL_WORDS.sendToThread : <>
           {to.shown.map((r, i) => <span key={r.ref}>{i > 0 && '、'}{r.name ? `${r.name} <${r.email}>` : r.email}{r.firstTime && <span className="font-medium text-warning-text">（{MAIL_WORDS.sendToFirst}）</span>}</span>)}
@@ -41,8 +41,7 @@ export function MailSendButton({ draft, disabled, quiet = false, lead, onSend, o
         {to !== null && to.files > 0 && <span className="ml-2 inline-block text-text-muted">{MAIL_WORDS.sendToFiles(to.files)}</span>}
       </p>
       {lead}
-      <button {...press} type="button" data-mail-send aria-describedby={lineId} disabled={disabled || unread}
-        className={quiet ? 'rounded-control border border-border-control px-3 py-1.5 text-small text-text hover:bg-surface-sunken disabled:opacity-disabled' : `rounded-control px-3 py-1.5 text-small font-medium ${PRIMARY_ACTION}`}>{children}</button>
+      <Button {...press} variant={quiet ? 'secondary' : 'primary'} data-mail-send aria-describedby={lineId} disabled={disabled || unread}>{children}</Button>
     </>
   )
 }
