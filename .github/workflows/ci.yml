@@ -170,8 +170,9 @@ jobs:
     runs-on: ubuntu-latest
     # Over three runners (playwright --shard splits the tests): one took 13-17 minutes, 11-16 of them the
     # tests, and decided how long a pull request waits (2026-12-25). Merge gate (Linux) needs every shard: a matrix
-    # job counts as passed only when all of them did.
-    timeout-minutes: 15
+    # job counts as passed only when all of them did. The limit leaves room for a runner whose network is slow: the
+    # fonts of `playwright install --with-deps` once took 14 minutes to arrive.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -345,7 +346,7 @@ jobs:
     runs-on: ubuntu-latest
     # Over three runners (one took 12-17 minutes, 2026-12-25): the node tests and acceptance cases, the kit's own
     # screens, the samples' screens and demos. A step without an `if` runs on all three. Merge gate (Linux) needs all.
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
