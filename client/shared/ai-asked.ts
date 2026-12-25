@@ -72,7 +72,7 @@ export function aiAskedUndoStaleText(stateNow: string | null): string {
 
 /** 設定 → AI に任せること's description of 「AI に完了を頼めるようにする」 (`MySwitchesSection.tsx`): what it opens, from the one list. */
 export const AI_COMPLETES_SWITCH_TEXT = `AI との相談で「この7件を完了にして」のように頼むと、あなたの記録について AI が次のことをします：${AI_ASKED_SETTING_WORDS.join('・')}（それぞれ、画面であなたができるものだけ）。` +
-  '頼んだときだけで、AI が自分の判断ですることはありません。したことは相談の中に一覧で出て、そこから取り消せます。この設定はあなただけのものです。'
+  '頼んだときだけで、AI が自分の判断ですることはありません。したことは相談の中に一覧で出て、そこから取り消せます。オフにすると、頼まれても AI はしません（ご自身で押します）。この設定はあなただけのものです。'
 
 /** The card's heading: closes and corrections (task version 16: 件名・目的を直す) land on the same card. */
 export const aiAskedHeading = (n: number) => `AI が頼まれてしたこと（${n}件）`

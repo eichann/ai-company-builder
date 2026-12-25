@@ -511,10 +511,12 @@ export const AI_UNDO_WINDOW_MS = 24 * 60 * 60_000
 /**
  * What the member's setting 「AI に完了を頼めるようにする」 opens to their AI, in the screens' words: the off sentence below,
  * the AI's instructions and the setting's description in 設定 read this one list (a new `ai_on_request` action that needs
- * the setting adds its words here).
+ * the setting adds its words here). A business plugin's actions are one entry together, never named one by one: a
+ * company may have any, and the core knows none of them.
  */
 export const AI_ASKED_SETTING_WORDS: readonly string[] = [
   '完了にする', '終わりにする', 'もう返した', 'アーカイブ', '済んだ', '引き受ける', '確かめる人', '終わったら', 'プロジェクトの期限', '責任者',
+  '業務の画面で AI に頼める操作',
 ]
 
 /** The refusals of the AI at the member's request: fixed sentences the AI relays as they are. */

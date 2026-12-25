@@ -87,6 +87,23 @@ describe('a member\'s own switch', () => {
     expect((await switches.set(m('u-sato'), { switch: 'nothing', on: true }))).toMatchObject({ ok: false, kind: 'bad-request' })
   })
 
+  it('AI に完了を頼めるようにする: on for who never chose (no row, or a row of other choices), off for who turned it off, whatever they change later', async () => {
+    const on = (u: string) => switches.isOn('a', u, 'aiCompletes')
+    expect(on('u-new')).toBe(true)
+    expect((await switches.my(m('u-new'))).aiCompletes).toEqual({ on: true, allowed: true, companyDefault: true, chosen: null })
+    // A row written for another switch is not a choice about this one.
+    expect((await switches.set(m('u-sato'), { switch: 'autoRun', on: false })).ok).toBe(true)
+    expect(on('u-sato')).toBe(true)
+    // Rows as they were stored before the change (2026-12-25).
+    const row = conn.prepare('INSERT INTO member_work_switches (company_id, user_id, choices, updated_at) VALUES (?, ?, ?, ?)')
+    row.run('a', 'u-off', JSON.stringify({ aiCompletes: false }), TS)
+    row.run('a', 'u-broken', '{"aiCompletes":fal', TS)
+    expect([on('u-off'), on('u-broken')]).toEqual([false, false])
+    expect((await switches.set(m('u-off'), { switch: 'readIncoming', on: true })).ok).toBe(true)
+    expect(on('u-off')).toBe(false)
+    expect((await switches.my(m('u-off'))).aiCompletes).toMatchObject({ on: false, chosen: false })
+  })
+
   it('チームの進め方 is the company\'s alone: shown with the switches, off until the company turns it on, never a member\'s choice', async () => {
     expect((await switches.my(m('u-sato'))).teamMode).toEqual({ on: false })
     settings.a.teamMode = true
