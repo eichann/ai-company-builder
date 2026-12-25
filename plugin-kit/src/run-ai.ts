@@ -2,7 +2,7 @@
  * An AI's own command line (Claude Code, Codex), once, in an empty folder made for this one answer. What it may use
  * is said by the caller's arguments; how it is started, stopped in time and cleaned up is said here only.
  */
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -31,7 +31,16 @@ export interface AiRan {
  */
 const GROUPS = process.platform !== 'win32'
 function stop(child: ChildProcess): void {
-  try { if (GROUPS && child.pid) process.kill(-child.pid, 'SIGKILL'); else child.kill('SIGKILL') } catch { /* already gone */ }
+  if (!child.pid) return
+  try {
+    if (GROUPS) process.kill(-child.pid, 'SIGKILL')
+    // Waited for: it is also asked while this process ends.
+    else if (spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 }).status !== 0) child.kill('SIGKILL')
+  } catch { /* already gone */ }
+}
+/** A folder of this PC's temporary ones that cannot be removed is no news to the person, and never the reason something failed. */
+export function tidy(dir: string): void {
+  try { rmSync(dir, { recursive: true, force: true }) } catch { /* left to the system */ }
 }
 const onInt = () => process.exit(130)
 const onTerm = () => process.exit(143)
@@ -41,7 +50,7 @@ const running = new Set<ChildProcess>()
 const folders = new Set<string>()
 process.on('exit', () => {
   for (const c of running) stop(c)
-  for (const d of folders) rmSync(d, { recursive: true, force: true })
+  for (const d of folders) tidy(d)
 })
 
 export async function runAi(run: AiRun): Promise<AiRan> {
@@ -80,5 +89,5 @@ export async function runAi(run: AiRun): Promise<AiRan> {
     running.delete(child)
     if (running.size === 0) process.off('SIGINT', onInt).off('SIGTERM', onTerm).off('SIGHUP', onTerm)
     return { lines: out.split('\n'), failed, late }
-  } finally { rmSync(dir, { recursive: true, force: true }); folders.delete(dir) }
+  } finally { tidy(dir); folders.delete(dir) }
 }
