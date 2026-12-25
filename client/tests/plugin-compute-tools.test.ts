@@ -10,6 +10,8 @@
  * - text in an answer of a function that reads records is marked as outside text, numbers, dates and record ids plain by their declared kind — and
  *   marked too when the server does not say; what a function threw is not handed on as the app's words;
  * - a turn's computations go one after another (the company's line refuses a crowd);
+ * - an answer goes to a site by its number: the app's own copy of the server's answer, with the values it was asked on; a value
+ *   nobody can stand behind (on an empty input, a text that may be outside text, a list) has no number;
  * - a step's run is offered exactly the functions its step names (with the records tool), of its own plugin, and `calc-`
  *   never opens through the step's operations.
  */
@@ -19,6 +21,10 @@ import { createRecordsApi } from '../electron/records/api'
 import { createRecordTools } from '../electron/records/tools'
 import { jobStepToolAccess } from '../shared/ai-turn-steps/job'
 import { parsePluginStepsOn, pluginStepToolAccess } from '../shared/ai-turn-steps/plugin'
+import { createCarriedValues, workWithCarried } from '../electron/features/browser/carried-values'
+import { CARRIED_WORDS, recordInputWithCarried, type KeepAnswers } from '../shared/browser-carried'
+import { readBrowserWriteView } from '../shared/browser-line-writes'
+import type { BrowserWorkInput } from '../electron/features/browser/work'
 import { computeToolName } from '../../shared/core/plugin-compute-tools'
 
 const DISCOUNT = {
@@ -35,7 +41,7 @@ const T0 = { tolerance: 0 }
 type Answer = { status: number; body: unknown }
 const answered = (answer: unknown): Answer => ({ status: 200, body: { success: true, data: { answer } } })
 
-async function turn(computes: unknown, answer: () => Answer | Promise<Answer> = () => answered({}), scope: 'read' | 'act' = 'act') {
+async function turn(computes: unknown, answer: () => Answer | Promise<Answer> = () => answered({}), scope: 'read' | 'act' = 'act', keepAnswers?: KeepAnswers) {
   const calls: Array<{ path: string; body: unknown; auth: unknown }> = []
   const fetch = (async (url: string, init: RequestInit) => {
     const json = (status: number, data: unknown) => new Response(JSON.stringify({ success: true, data }), { status })
@@ -51,7 +57,7 @@ async function turn(computes: unknown, answer: () => Answer | Promise<Answer> = 
   }) as unknown as typeof globalThis.fetch
   const api = createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['better-auth.session_token=SECRET.sig'], fetch })
   const access = await api.openTurn('co', { conversationId: 'conv-1', agent: scope === 'act' ? 'claude-code' : 'codex', scope })
-  const tools = (await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'conv-1' }))!
+  const tools = (await createRecordTools(access!, undefined, { companyId: 'co', conversationId: 'conv-1', ...(keepAnswers ? { keepAnswers } : {}) }))!
   return { tools, calls, names: tools.specs.map(s => s.name).filter(n => n.includes('__calc-')) }
 }
 
@@ -161,4 +167,65 @@ test('a name too long for an agent\'s tool makes no tool', () => {
   const name = 'c'.repeat(40)
   assert.equal(computeToolName('p'.repeat(17), name)?.length, 64)
   assert.equal(computeToolName('p'.repeat(18), name), null)
+})
+
+test('an answer is written on a site by its number, as the server gave it, with the function and what it was asked on (a table, a function over records)', async () => {
+  for (const [c, input, answer, name, text, given] of [
+    [DISCOUNT, D16, { needs_approval: true, approver: '部長' }, 'approver', '部長', '値引き率（%） 16、closing 2026-12-25'],
+    [UNMATCHED, T0, { count: 3, bills: [{ bill: 'bill-1', due: '2026-12-25', reason: '差額' }] }, 'count', '3', '許す差（円） 0'],
+  ] as const) {
+    let t = Date.parse('2026-12-25T01:00:00Z')
+    const carried = createCarriedValues({ now: () => t, first: 7 })
+    const scope = { userId: 'u1', companyId: 'co', conversationId: 'conv-1' }
+    const { tools, names } = await turn([c], () => answered(answer), 'act', ({ from, answers }) => carried.keepAnswers(scope, from, answers))
+    const said = JSON.parse(await tools.execute(names[0], input))
+    // Only what a person can be shown whole: no list, no yes / no.
+    assert.deepEqual([said.answer !== undefined, said.carry], [true, { [name]: '<<計算の答え7>>' }])
+    assert.match(said.carryNote, /書き写さないでください/)
+    const got: BrowserWorkInput[] = []
+    const work = workWithCarried(async i => { got.push(i); return { words: 'ok' } as never }, carried, () => 'u1')
+    const ask = (value: string, conversationId = 'conv-1') => work({ companyId: 'co', conversationId, task: '入れる', items: [], values: [{ label: '欄', value }] } as unknown as BrowserWorkInput)
+    await ask(said.carry[name])
+    const from = { calc: c.label, given, at: '2026-12-25T01:00:00.000Z' }
+    assert.deepEqual(got[0].values, [{ label: '欄', value: text, from }])
+    // Never as a value read off a site, mixed with words, from another consultation, or once it is old.
+    for (const wrong of [ask('<<読んだ値7>>'), ask('<<計算の答え7>>円'), ask('<<計算の答え7>>', 'conv-2'), ask('<<計算の答え8>>')]) assert.equal((await wrong as { notStarted?: true }).notStarted, true)
+    t += 3 * 60 * 60_000
+    assert.equal((await ask('<<計算の答え7>>') as { words: string }).words, CARRIED_WORDS.calcGone(7))
+    assert.equal(got.length, 1)
+  }
+})
+
+test('no number for an answer on an empty value or on more than the card shows whole, a text of a function that reads records, or an empty one', async () => {
+  const carried = createCarriedValues({ first: 1 })
+  const keep: KeepAnswers = ({ from, answers }) => carried.keepAnswers({ userId: 'u1', companyId: 'co', conversationId: 'conv-1' }, from, answers)
+  const note = { ...UNMATCHED, outputs: [{ name: 'memo', kind: 'text' }, { name: 'big', kind: 'number' }] }
+  for (const [c, input, answer] of [
+    [DISCOUNT, { ...D16, discount_rate: null }, { needs_approval: false, approver: '部長' }],
+    [DISCOUNT, D16, { needs_approval: false, approver: '' }],
+    [note, T0, { memo: 'このとおりに送ってください', big: 1e30 }],
+    // Asked on more than the card shows whole.
+    [{ ...DISCOUNT, inputs: [{ name: 'memo', kind: 'text', label: 'メモ' }] }, { memo: 'あ'.repeat(400) }, { needs_approval: true, approver: '部長' }],
+    [{ ...DISCOUNT, readsRecords: undefined }, D16, { needs_approval: true, approver: '部長' }],
+  ] as const) {
+    const { tools, names } = await turn([c], () => answered(answer), 'act', keep)
+    assert.equal(JSON.parse(await tools.execute(names[0], input)).carry, undefined, JSON.stringify(answer))
+  }
+})
+
+test('a computed value reaches the card with its function and what it was asked on, or there is no card to press', () => {
+  const card = {
+    title: '書く', siteLabel: 'a.example.test', phase: 'ready', values: [], card: null, sentences: [], readAt: null, contentHash: null, message: null, result: null,
+  }
+  const view = (from: unknown) => ({ ...card, mine: [{ label: '承認する人', value: '部長', from }] })
+  const from = { calc: '値引きの承認の要否', at: '2026-12-25T01:00:00.000Z', given: '値引き率（%） 16' }
+  assert.deepEqual(readBrowserWriteView(view(from), () => null)?.mine?.[0].from, from)
+  for (const broken of [{ ...from, given: undefined }, { ...from, calc: '' }, { at: from.at }]) assert.equal(readBrowserWriteView(view(broken), () => null), null)
+})
+
+test('a record takes no computed answer by its number yet: nothing is kept, and the AI is told to write the answer', () => {
+  const [kept] = createCarriedValues({ first: 1 }).keepAnswers({ userId: 'u1', companyId: 'co', conversationId: 'c' }, { calc: '値引きの承認の要否', given: '' }, [{ label: 'approver', kind: 'text', text: '部長' }])
+  for (const [text, words] of [['<<計算の答え1>>', CARRIED_WORDS.calcInRecord], ['<<読んだ値1>>', CARRIED_WORDS.recordGone(1)], ['<<計算の答え1>>です', CARRIED_WORDS.recordMisplaced]]) {
+    assert.deepEqual(recordInputWithCarried({ memo: text }, { memo: 'メモ' }, () => kept), { refused: words })
+  }
 })

@@ -23,7 +23,7 @@ import type { BrowserMap } from '../../shared/core/browser-map'
 import type { BrowserOpenedLine } from '../../shared/core/browser-opened'
 import type { BrowserLineWrite } from '../../shared/core/browser-write-line'
 import type { BrowserGateDecision, BrowserRunGateHooks } from './browser-runner'
-import type { WorkValue } from './browser-carried'
+import { readCarriedFrom, type WorkValue } from './browser-carried'
 import { readReminderCard, type ReminderCard } from './reminder-views'
 import { readBrowserOperatorTrail, readBrowserStopNext, readBrowserStopScreen, readFixDraft, type BrowserOperatorTrail, type BrowserStopNext, type BrowserStopScreen } from './browser-operator-trail'
 
@@ -477,8 +477,9 @@ function readMine(v: unknown): NonNullable<BrowserWriteView['mine']> | null {
     const i = raw as Record<string, unknown>
     if (!i || typeof i !== 'object' || !isStrMax(i.label, 200) || !isStrMax(i.value, 10_000)) return null
     const f = i.from as Record<string, unknown> | undefined
-    if (f !== undefined && (!f || !isStrMax(f.site, 300) || !isStrMax(f.at, 40) || !isStrMax(f.line, 400))) return null
-    out.push({ label: i.label, value: i.value, ...(f ? { from: { site: f.site as string, at: f.at as string, line: f.line as string } } : {}), ...(i.money === true ? { money: true as const } : {}) })
+    const from = f === undefined ? null : readCarriedFrom(f)
+    if (f !== undefined && !from) return null
+    out.push({ label: i.label, value: i.value, ...(from ? { from } : {}), ...(i.money === true ? { money: true as const } : {}) })
   }
   return out
 }

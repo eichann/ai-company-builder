@@ -438,7 +438,7 @@ actions:
   }
   const deps = {
     records: { openTurnFor: async () => ({ access }) }, history: { get: () => null }, claudeCli: {}, config: { load: () => ({}) }, shellEnv: { env: () => ({}) }, chatHistory: { changed: () => {} },
-    browserWorks: { carriedValue: (companyId: string, conversationId: string, n: number) => carried.find({ userId: who.userId ?? 'u-1', companyId, conversationId }, n) },
+    browserWorks: { available: () => true, carriedValue: (companyId: string, conversationId: string, n: number) => carried.find({ userId: who.userId ?? 'u-1', companyId, conversationId }, n) },
   } as unknown as ChatServerConfigDeps
   const tools = await createChatServerConfig(deps).createRecordTools!({ companyId: who.companyId ?? 'co-1', conversationId: who.conversationId ?? 'c-1', agent: 'claude-code', actions: true, onAppCard: c => shownCards.push(c) })
   assert.ok(tools && 'execute' in tools, JSON.stringify(tools))
