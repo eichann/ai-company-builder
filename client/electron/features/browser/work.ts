@@ -60,7 +60,7 @@ import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lin
 import { sendEnd, type PendingEnds } from './pending-ends'
 import { NO_PAGE_WRITES, operatePage, pause, signInPlace, type PageAttach, type PageOperationEnd, type PageTask } from './page-operation'
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
-import { CARRIED_WORDS, carriedText, carriedUnseen, carriedWordsForAi, type WorkValue } from '../../../shared/browser-carried'
+import { CARRIED_WORDS, carriedUnseen, carriedWordsForAi, type WorkValue } from '../../../shared/browser-carried'
 import type { Pointed } from '../../../shared/browser-point'
 import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
 
@@ -1252,9 +1252,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // app's word, never the answer's text), and the headings' values off the page.
       const seen = end.kind === 'done' ? [...pageValues].map(([i, read]) => ({ label: input.items[i], read })) : []
       const toCarry = [...receipts.map((r): { label: string; read: Pointed } => ({ label: r.label, read: { value: { kind: 'code', value: r.value }, line: CARRIED_WORDS.answered } })), ...seen]
-      const carried = toCarry.length > 0 && deps.userId() === userId
-        ? carriedWordsForAi(deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, toCarry.map(c => c.label), toCarry.map(c => c.read)) ?? [],
-          seen.map(s => s.label).filter(l => !toCarry.some(c => c.label === l && carriedText(c.read.value) !== null))) : ''
+      const onward = toCarry.length > 0 && deps.userId() === userId ? deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, toCarry.map(c => c.label), toCarry.map(c => c.read)) ?? [] : null
+      const carried = onward ? carriedWordsForAi(onward, seen.map(s => s.label).filter(l => !onward.some(c => c.label === l))) : ''
       const answered = (onward: boolean) => [wordsFor(onward), carried].filter(Boolean).join('\n')
       if (!input.signal.aborted && workMayAskAgain(end)) return { ...said(answered(false)), again: answered(true) }
       return {

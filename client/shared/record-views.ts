@@ -2,6 +2,7 @@
 // hits, the one read-only card a record opens in, and the records linked to a file.
 // Main builds these from the server's answers (the server already left out what the
 // member may not read); the renderer only draws them. Pure: types and wording.
+import { CARRIED_WORDS, carriedTime, splitCarriedNote } from './browser-carried'
 import type { TypeRetirementReason } from '../../shared/core/type-retirement'
 import type { LinkedDriveFile } from './drive-links'
 import type { TypeDefinition } from '../../shared/core/record-types'
@@ -354,7 +355,13 @@ export function historyLines(entries: LedgerEntry[], def: TypeDefinition | undef
     const retitled = e.changes.find(c => c.field === RECORD_TITLE_CHANGE)
     const titleWords = retitled ? `${e.action === 'undo' ? '件名：' : ''}「${String(retitled.before ?? '')}」→「${String(retitled.after ?? '')}」` : null
     const what = titleWords && e.action !== 'undo' ? RETITLED_WORDS : def?.actions[e.action]?.label ?? ENGINE_ACTIONS[e.action] ?? e.action
-    const tail = [titleWords, e.note || null].filter(Boolean).map(x => `（${x}）`).join('')
+    // Where a value the app put in came from: said as the app's, apart from the AI's own words (a person's note is all theirs).
+    const { own, carried } = e.actorKind === 'ai' ? splitCarriedNote(e.note) : { own: e.note, carried: [] }
+    const put = carried.map(c => {
+      const named = e.changes.filter(x => fieldLabel(def, x.field).replace(/\s+/g, ' ') === c.label)
+      return `。${CARRIED_WORDS.recorded(c.label, named.length === 1 && named[0].after !== null ? String(named[0].after) : null, c.site, carriedTime(c.at))}`
+    }).join('')
+    const tail = [titleWords, own || null].filter(Boolean).map(x => `（${x}）`).join('') + put
     // The clock's note already says why (「返事の見込み（11/6）を過ぎました」): one line, not two.
     if (e.action === WAIT_OVER_ACTION && e.note) return { at: e.at, text: `${who}：${e.note}`, ai: false, version: e.version, who }
     // The AI at the member's request (records.md "The AI at the member's request"): said as such.
