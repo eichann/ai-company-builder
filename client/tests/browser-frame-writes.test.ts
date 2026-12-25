@@ -540,7 +540,7 @@ interface WorkWorld {
   /** The member's own draft's steps as the server holds them (by its id); absent: main reads no draft. */
   draftSteps?: (draftId: string) => string | null
   /** The draft's text and the server's notes beside its steps (absent: none, so no marks on the card). */
-  draftTexts?: { declaration: string; baseDeclaration: string; notes: { writes: Array<{ write: number; marks: Array<'updates-existing' | 'id-in-body' | 'may-delete' | 'query-value-open'>; body?: 'none' | 'unread' | 'many'; idFields: string[] }>; leftOut: [] } }
+  draftTexts?: { declaration: string; baseDeclaration: string; notes: { writes: Array<{ write: number; marks: Array<'updates-existing' | 'id-in-body' | 'may-delete' | 'query-value-open'>; body?: 'none' | 'unread' | 'many'; held?: true; idFields: string[] }>; leftOut: [] } }
   /** The window starts closed; the controller's `windowForRun` opens it (true) or has nothing to open (false). */
   reopens?: boolean
   /** The screen image each operator step got (decoded), in order. */
@@ -1817,6 +1817,22 @@ test('a draft run\'s card says which writes may delete or change what exists (th
   assert.equal(sentences.some(x => x.includes('/coupons')), false, JSON.stringify(sentences))
   t.wiring.cancel(COMPANY, FRAME_RUN)
   await words
+})
+
+test('a draft run\'s card says of a write that was shown stopped before it was sent that the site was not seen to take it, and of no other', async () => {
+  const yaml = 'domain: shop.example.test\nwrites:\n  - { method: POST, path: /coupons, max: 1 }\nsafe_pattern: none\n'
+  for (const held of [true, false]) {
+    const t = workWorld({
+      answers: [SKILL_PLAN], frameStart: () => draftStarted({ afterRead: ['/coupons/{n}', '/coupons'] }), draftSteps: () => DRAFT_STEPS,
+      draftTexts: { declaration: yaml, baseDeclaration: yaml, notes: { writes: [{ write: 1, marks: [], ...(held ? { held: true as const } : {}), idFields: [] }], leftOut: [] } },
+    })
+    const words = t.tool.execute({ site: HOST, task: 'いつものクーポン', draft: DRAFT })
+    for (let i = 0; i < 200 && t.wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    const { sentences } = (t.wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: BrowserWriteView }).view
+    t.wiring.cancel(COMPANY, FRAME_RUN)
+    await words
+    assert.equal(sentences.filter(x => x.includes(BROWSER_SKILL_DRAFT_WORDS.held)).length, held ? 1 : 0, JSON.stringify(sentences))
+  }
 })
 
 test('a draft goes only by its id and version, never beside a Skill or a 事前テスト', async () => {

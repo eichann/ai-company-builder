@@ -38,6 +38,9 @@ export function companyExtensionConflicts(company: TypeDefinition, incoming: Typ
   if ((incoming.createWho || incoming.unique) && (!same(incoming.createWho, company.createWho) || !same(incoming.unique, company.unique))) {
     out.push(`型「${name}」: 会社で広げた定義には、新しい版の「作れる人」「同じ物は1つだけ」（create_who・unique）が入らないため、守られません`)
   }
+  if (incoming.waits && !same(incoming.waits, company.waits)) {
+    out.push(`型「${name}」: 会社で広げた定義には、新しい版の待ち（waits）が入らないため、時間がたっても知らせられません`)
+  }
   return out
 }
 
