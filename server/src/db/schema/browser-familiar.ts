@@ -9,11 +9,12 @@
  *   (`declined`, over as soon as it is written). Only ever ended, once. **A send of theirs of that same shape that is refused, or
  *   not known to have arrived, ends it here, by trigger**: whatever path moves the write, and for good (an answer found later
  *   does not bring it back).
- * - `browser_send_wrongs`: that a send went in as something else, or should not have gone: once per send, pressed or not, kept
- *   as said. It ends the permission of that shape, by trigger, and the count starts again after it.
+ * - `browser_send_wrongs`: that a send went in as something else, or should not have gone: once per send, whether its
+ *   shape was kept or not, kept as said. It ends the permission of that shape, by trigger, and the count starts again after it.
  * - `browser_send_shapes`: per send, the keyed digests to compare the next one with (the key stays on the person's PC), and
  *   whether they pressed it on its own card or it left without the press. Written only beside its write while that is still
- *   `permitted`, by its run's own person, PC and approval; `free` only under a permission in force. One `free` per request, and one per run. A press that covered several is not `pressed` here.
+ *   `permitted`, by its run's own person, PC and approval; `free` only under a permission in force. One `free` per request, and one per run. A press
+ *   that covered several (a list's) is `together`: it never counts, and is otherwise a send like any other.
  *
  * Names `browser_frame_runs`, `browser_frame_writes` and `browser_frame_presses` in its triggers: made after their rebuilds.
  */
@@ -25,6 +26,15 @@ const SAME_SHAPE = `company_id = NEW.company_id AND ended_at IS NULL AND EXISTS 
         WHERE s.company_id = NEW.company_id AND s.run_id = NEW.run_id AND s.seq = NEW.seq AND s.user_id = browser_send_free_permissions.user_id
           AND s.device_id = browser_send_free_permissions.device_id AND s.approval_seq = browser_send_free_permissions.approval_seq
           AND s.frame_idx = browser_send_free_permissions.frame_idx AND s.same_mark = browser_send_free_permissions.same_mark)`
+/** The application the write `NEW` names is a page of (`a`), where `cond` holds. */
+const APPLICATION = (cond: string) => `EXISTS (SELECT 1 FROM browser_request_writes q JOIN browser_requests a ON a.company_id = q.company_id AND a.id = q.request_id
+          WHERE q.company_id = NEW.company_id AND q.run_id = NEW.run_id AND q.seq = NEW.seq AND (${cond}))`
+/** A person pressed for that write: on its own card, or for the application it is a page of (then the card has no press of its own). */
+const PRESSED = `(EXISTS (SELECT 1 FROM browser_frame_presses p WHERE p.company_id = NEW.company_id AND p.run_id = NEW.run_id AND p.used_write = NEW.seq)
+          OR ${APPLICATION('a.press_batch IS NOT NULL')})`
+/** The application's press covered several, or was on a list. */
+const TOGETHER = APPLICATION(`(SELECT count(*) FROM browser_requests b WHERE b.company_id = a.company_id AND b.press_batch = a.press_batch) > 1
+            OR EXISTS (SELECT 1 FROM browser_request_cards c WHERE c.company_id = a.company_id AND c.token_hash = a.press_token_hash AND c.list_approval_seq IS NOT NULL)`)
 
 export function migrateBrowserFamiliar(conn: Database.Database): void {
   conn.exec(`
@@ -101,7 +111,7 @@ export function migrateBrowserFamiliar(conn: Database.Database): void {
       device_id TEXT NOT NULL,
       approval_seq INTEGER NOT NULL,
       frame_idx INTEGER NOT NULL,
-      how TEXT NOT NULL CHECK (how IN ('pressed', 'free')),
+      how TEXT NOT NULL CHECK (how IN ('pressed', 'together', 'free')),
       permission_id TEXT,
       ask_id TEXT CHECK (ask_id IS NULL OR (length(ask_id) BETWEEN 8 AND 64 AND ask_id NOT GLOB '*[^A-Za-z0-9_-]*')),
       same_mark TEXT NOT NULL ${DIGEST('same_mark')},
@@ -118,11 +128,8 @@ export function migrateBrowserFamiliar(conn: Database.Database): void {
       WHEN NOT EXISTS (SELECT 1 FROM browser_frame_writes w JOIN browser_frame_runs r ON r.company_id = w.company_id AND r.id = w.run_id
           WHERE w.company_id = NEW.company_id AND w.run_id = NEW.run_id AND w.seq = NEW.seq AND w.frame_idx = NEW.frame_idx AND w.state = 'permitted'
             AND r.user_id = NEW.user_id AND r.device_id = NEW.device_id AND r.approval_seq = NEW.approval_seq)
-        OR (NEW.how = 'pressed') IS NOT EXISTS (SELECT 1 FROM browser_frame_presses p WHERE p.company_id = NEW.company_id AND p.run_id = NEW.run_id AND p.used_write = NEW.seq)
-        OR (NEW.how = 'pressed' AND EXISTS (SELECT 1 FROM browser_request_writes q JOIN browser_requests a ON a.company_id = q.company_id AND a.id = q.request_id
-          WHERE q.company_id = NEW.company_id AND q.run_id = NEW.run_id AND q.seq = NEW.seq AND (a.press_batch IS NULL
-            OR (SELECT count(*) FROM browser_requests b WHERE b.company_id = a.company_id AND b.press_batch = a.press_batch) > 1
-            OR EXISTS (SELECT 1 FROM browser_request_cards c WHERE c.company_id = a.company_id AND c.token_hash = a.press_token_hash AND c.list_approval_seq IS NOT NULL))))
+        OR (NEW.how = 'pressed' AND NOT ${PRESSED}) OR (NEW.how = 'free' AND ${PRESSED})
+        OR (NEW.how = 'together') IS NOT ${TOGETHER}
         OR (NEW.how = 'free' AND NOT EXISTS (SELECT 1 FROM browser_send_free_permissions f JOIN browser_send_free_marks m
             ON m.company_id = f.company_id AND m.approval_seq = f.approval_seq AND m.frame_idx = f.frame_idx AND m.marked_at = f.marked_at AND m.ended_at IS NULL
           WHERE f.company_id = NEW.company_id AND f.id = NEW.permission_id AND f.ended_at IS NULL AND f.user_id = NEW.user_id AND f.device_id = NEW.device_id
@@ -139,10 +146,11 @@ export function migrateBrowserFamiliar(conn: Database.Database): void {
       said_by TEXT NOT NULL,
       said_at TEXT NOT NULL,
       PRIMARY KEY (company_id, run_id, seq),
-      FOREIGN KEY (company_id, run_id, seq) REFERENCES browser_send_shapes(company_id, run_id, seq) ON DELETE CASCADE
+      FOREIGN KEY (company_id, run_id) REFERENCES browser_frame_runs(company_id, id) ON DELETE CASCADE
     );
     CREATE TRIGGER IF NOT EXISTS browser_send_wrongs_own BEFORE INSERT ON browser_send_wrongs
-      WHEN NOT EXISTS (SELECT 1 FROM browser_send_shapes s WHERE s.company_id = NEW.company_id AND s.run_id = NEW.run_id AND s.seq = NEW.seq AND s.user_id = NEW.said_by)
+      WHEN NOT EXISTS (SELECT 1 FROM browser_frame_writes w JOIN browser_frame_runs r ON r.company_id = w.company_id AND r.id = w.run_id
+        WHERE w.company_id = NEW.company_id AND w.run_id = NEW.run_id AND w.seq = NEW.seq AND r.user_id = NEW.said_by)
     BEGIN
       SELECT RAISE(ABORT, 'a send is said to be wrong by whose it is');
     END;

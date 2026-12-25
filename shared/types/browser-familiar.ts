@@ -15,5 +15,5 @@ export interface BrowserFreeSendAsk { ask: boolean; count: number; again: boolea
 export interface BrowserFreeSendAnswer { run: string; write: number; answer: 'free' | 'press' }
 /** `POST /browser-send-wrongs`, about a send that was pressed or not: it went in as something else (`differs`), or should not have gone (`wrong`). */
 export interface BrowserSendWrong { run: string; write: number; said: 'differs' | 'wrong' }
-/** One of the person's own permissions in force. */
-export interface BrowserFreeSendPermission { id: string; approval: number; frame: number; undoWords: string; grantedAt: string }
+/** One of the person's own permissions. `unused`: not used for long, so it lets nothing leave until they were asked again: never shown as in force. */
+export interface BrowserFreeSendPermission { id: string; approval: number; frame: number; undoWords: string; grantedAt: string; unused: boolean }

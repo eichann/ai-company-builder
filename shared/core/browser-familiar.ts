@@ -32,24 +32,28 @@ export const BROWSER_FAMILIAR_UNUSED_DAYS = 90
  * A name or a heading that speaks of money. A Skill need not say which of its fields are amounts (`money`), so these words
  * refuse the mark too; what slips past them is the admin's own word (`noMoney`), asked every time.
  */
-const MONEY_RE = /金額|料金|費用|価格|値段|代金|単価|総額|税込|税抜|円|¥|支払|請求|振込|入金|報酬|給与|予算|amount|price|cost|payment|salary|invoice|budget|jpy|yen|(?:^|[^a-z])(?:fees?|pay)(?:[^a-z]|$)/
-const speaksOfMoney = (text: string): boolean => MONEY_RE.test(text.normalize('NFKC').toLowerCase())
+const MONEY_RE = /金額|料金|費用|価格|値段|代金|単価|総額|合計|税込|税抜|税額|円(?!滑|形|卓)|¥|支払|請求|精算|立替|振込|入金|報酬|給与|給料|賞与|手当|謝礼|経費|交通費|宿泊費|旅費|予算|amount|price|cost|payment|salary|invoice|budget|total|jpy|yen|(?:^|[^a-z])(?:fees?|fares?|pay)(?:[^a-z]|$)/
+const speaksOfMoney = (text: string): boolean => MONEY_RE.test(text.normalize('NFKC').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase())
 
-/** Why the company may not mark this send: null when it may. In-house, no contract, no money is what the admin confirms, never read here. */
-export type BrowserFamiliarMarkRefusal = 'not-pressed' | 'shows-all' | 'money' | 'files' | 'deletes' | 'fields-unknown' | 'not-a-field'
+/** Why the company may not mark this send, and the field it is about where there is one: null when it may. In-house, no contract, no money is what the admin confirms, never read here. */
+export interface BrowserFamiliarMarkRefusal { why: 'not-pressed' | 'shows-all' | 'money' | 'files' | 'deletes' | 'fields-unknown' | 'not-a-field'; field: string | null }
 export function browserFamiliarMarkRefusal(w: BrowserSkillWrite, changing: readonly string[]): BrowserFamiliarMarkRefusal | null {
-  if (w.confirm !== 'person') return 'not-pressed'
-  if (w.showAll) return 'shows-all'
-  if (w.money && w.money.length > 0) return 'money'
-  if (w.files && Object.keys(w.files).length > 0) return 'files'
+  const no = (why: BrowserFamiliarMarkRefusal['why'], field: string | null = null): BrowserFamiliarMarkRefusal => ({ why, field })
+  if (w.confirm !== 'person') return no('not-pressed')
+  if (w.showAll) return no('shows-all')
+  if (w.money && w.money.length > 0) return no('money', w.money[0])
+  const files = Object.keys(w.files ?? {})
+  if (files.length > 0) return no('files', files[0])
   // What is deleted cannot be withdrawn.
-  if (w.method === 'DELETE' || Object.entries(w.fields).some(([k, v]) => k.toLowerCase() === '_method' && v.toLowerCase() === 'delete')) return 'deletes'
-  if (!w.body) return 'fields-unknown'
+  if (w.method === 'DELETE' || Object.entries(w.fields).some(([k, v]) => k.toLowerCase() === '_method' && v.toLowerCase() === 'delete')) return no('deletes')
+  if (!w.body) return no('fields-unknown')
   const body = w.body
-  if ([...body, ...Object.keys(w.fields), ...Object.entries({ ...w.bind, ...w.show }).flat()].some(speaksOfMoney)) return 'money'
+  const headings = [...Object.entries(w.bind ?? {}), ...Object.entries(w.show ?? {})]
+  const money = [...[...body, ...Object.keys(w.fields)].map(f => [f, f]), ...headings].find(([f, said]) => speaksOfMoney(f) || speaksOfMoney(said))
+  if (money) return no('money', money[0])
   // A field with one fixed value never changes; a field the Skill does not name is nobody's to let change.
-  if (new Set(changing).size !== changing.length || changing.some(f => !body.includes(f) || Object.prototype.hasOwnProperty.call(w.fields, f))) return 'not-a-field'
-  return null
+  const wrong = changing.find((f, i) => changing.indexOf(f) !== i || !body.includes(f) || Object.prototype.hasOwnProperty.call(w.fields, f))
+  return wrong === undefined ? null : no('not-a-field', wrong)
 }
 
 /** A held write, as the app reads it: everything it carries. */

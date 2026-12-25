@@ -68,7 +68,8 @@ function send(s: Subject, how: Parameters<ReturnType<typeof service>['record']>[
     VALUES (?, ?, ?, 'desk.example.test', 'pc-1', 'skill', ?, 'sha256:x', 'git:1', ?, 'sha256:p', 'open', 'pre_approved', ?, ?, ?)`).run(CO, run, ogawa.userId, s.skill, s.approval, iso(), iso(), iso())
   conn.prepare(`INSERT INTO browser_frames (company_id, run_id, idx, method, path, fields, max) VALUES (?, ?, ?, 'POST', '/x', '{}', 1)`).run(CO, run, s.frame)
   conn.prepare(`INSERT INTO browser_frame_writes (company_id, run_id, seq, frame_idx, state, permitted_at) VALUES (?, ?, 1, ?, 'permitted', ?)`).run(CO, run, s.frame, iso())
-  if (how === 'pressed') {
+  // A page of an application goes on the application's press: its card has none of its own.
+  if ((how === 'pressed' || how === 'together') && !over.request) {
     conn.prepare(`INSERT INTO browser_frame_presses (company_id, run_id, seq, frame_idx, fingerprint, press_token_hash, state, registered_at, expires_at, registered_mono_ms, registered_boot)
       VALUES (?, ?, 1, ?, ?, 't', 'waiting', ?, ?, 1, 'b')`).run(CO, run, s.frame, 'f'.repeat(64), iso(), iso())
     conn.prepare("UPDATE browser_frame_presses SET state = 'pressed', pressed_by = ?, pressed_at = ? WHERE run_id = ?").run(ogawa.userId, iso(), run)
@@ -81,6 +82,14 @@ function send(s: Subject, how: Parameters<ReturnType<typeof service>['record']>[
     conn.prepare("UPDATE browser_frame_runs SET state = 'ended', ended_at = ? WHERE id = ?").run(iso(), run)
   }
   return run
+}
+
+/** An application pressed: those of one `batch` were pressed together. */
+function batch(id: string, batch: string | null, token: string): void {
+  conn.prepare(`INSERT INTO browser_requests (company_id, id, user_id, origin, capability, item, host, pages, version, payload_digest, parts, state, page_states, created_at)
+    VALUES (?, ?, ?, 'o', 'c', ?, 'desk.example.test', 1, 1, ?, ?, 'drafted', '["none"]', 'x')`).run(CO, id, ogawa.userId, id, H('1'), JSON.stringify([H('1')]))
+  conn.prepare('UPDATE browser_requests SET press_token_hash = ? WHERE id = ?').run(token, id)
+  if (batch !== null) conn.prepare("UPDATE browser_requests SET state = 'approved', pressed_version = 1, pressed_by = ?, pressed_at = 'x', pressed_mono_ms = 1, pressed_boot = 'b', press_batch = ? WHERE id = ?").run(ogawa.userId, batch, id)
 }
 
 const markBody = (s: Subject) => ({ skill: s.skill, approval: s.approval, frame: s.frame, changing: [...s.changing], undoWords: '予定の一覧から取り消し', inHouse: true, noMoney: true })
@@ -162,6 +171,17 @@ describe.each(Object.entries(SUBJECTS))('%s', (_name, s) => {
     expect(conn.prepare('SELECT said FROM browser_send_wrongs').all()).toEqual([{ said: 'wrong' }])
   })
 
+  it('a send from before the mark can be said to be wrong too, by whose it is alone', async () => {
+    const run = send(s, 'pressed')
+    expect(conn.prepare('SELECT 1 FROM browser_send_shapes').all()).toEqual([])
+    expect(service().wrong(other, { run, write: 1, said: 'differs' }).ok).toBe(false)
+    expect(service().wrong(ogawa, { run, write: 2, said: 'differs' }).ok).toBe(false)
+    expect(service().wrong(ogawa, { run, write: 1, said: 'differs' })).toEqual({ ok: true, value: { said: true } })
+    expect(() => conn.prepare("INSERT INTO browser_send_wrongs VALUES (?, ?, 2, 'wrong', ?, 'x')").run(CO, run, ogawa.userId)).toThrow(/whose it is/)
+    const again = send(s, 'pressed')
+    expect(() => conn.prepare("INSERT INTO browser_send_wrongs VALUES (?, ?, 1, 'wrong', ?, 'x')").run(CO, again, other.userId)).toThrow(/whose it is/)
+  })
+
   it('said to be wrong before any yes: the eight no longer count', async () => {
     await mark(s)
     const run = pressEight(s)
@@ -177,11 +197,23 @@ describe.each(Object.entries(SUBJECTS))('%s', (_name, s) => {
     expect(pressOf(s)).toHaveProperty('free')
     now += DAY
     expect(pressOf(s)).toEqual({ press: 'unused' })
+    expect(live()).toMatchObject([{ unused: true }])
     const run = send(s, 'pressed', { whole: 'd' })
     expect(service().ask(ogawa, run, 1)).toMatchObject({ value: { ask: true, again: true } })
     expect(service().answer(ogawa, { run, write: 1, answer: 'free' }, 'pc-1').ok).toBe(true)
     expect(pressOf(s)).toHaveProperty('free')
     expect(live()).toHaveLength(1)
+  })
+
+  it('asked again after ninety days, 今のままにする keeps what was counted, as the first time', async () => {
+    const run = await allowed(s)
+    now += 90 * DAY
+    expect(service().answer(ogawa, { run, write: 1, answer: 'press' })).toEqual({ ok: true, value: { free: false } })
+    expect(live()).toEqual([])
+    now += 29 * DAY
+    expect(service().ask(ogawa, run, 1)).toMatchObject({ value: { ask: false, count: 8 } })
+    now += DAY
+    expect(service().ask(ogawa, run, 1)).toMatchObject({ value: { ask: true, count: 8, again: false } })
   })
 
   it('no more than the day allows leave without a press; a day later they may again', async () => {
@@ -220,7 +252,7 @@ describe('the mark', () => {
     expect(await service().marks(admin, s.skill)).toMatchObject({ ok: true, value: [{ frame: 2, changing: ['slot'] }] })
   })
   it('is never put on a send with money, nor on an approval taken back while the Skill was read', async () => {
-    expect(await service().mark(admin, { ...markBody(s), frame: 1 })).toMatchObject({ ok: false, body: { code: 'BROWSER_FREE_SEND_NOT_MARKABLE', reason: 'money' } })
+    expect(await service().mark(admin, { ...markBody(s), frame: 1 })).toMatchObject({ ok: false, body: { code: 'BROWSER_FREE_SEND_NOT_MARKABLE', reason: 'money', field: 'slot' } })
     inForce.delete(2)
     expect(await mark(s)).toMatchObject({ ok: false, body: { code: 'BROWSER_FREE_SEND_APPROVAL_CHANGED' } })
   })
@@ -284,6 +316,26 @@ describe('the tables, whatever the code does', () => {
     const run = send(s, 'pressed')
     expect(() => service().record(CO, { runId: run, seq: 1 }, { key: keyOf(s), wholeMark: H('9') }, 'pressed')).toThrow(/beside its permitted write/)
   })
+  it('the table itself tells a press from none, whatever the caller says', async () => {
+    await allowed(s)
+    const shape = conn.prepare("SELECT * FROM browser_send_shapes WHERE how = 'pressed' LIMIT 1").get() as Record<string, unknown>
+    const insert = (over: Record<string, unknown>) => () => {
+      const row = { ...shape, ...over }
+      conn.prepare(`INSERT INTO browser_send_shapes (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row))
+    }
+    const run = shape.run_id as string
+    const write = (seq: number) => conn.prepare("INSERT INTO browser_frame_writes (company_id, run_id, seq, frame_idx, state, permitted_at) VALUES (?, ?, ?, ?, 'permitted', ?)").run(CO, run, seq, s.frame, iso())
+    write(2)
+    expect(insert({ seq: 2, how: 'pressed' })).toThrow(/beside its permitted write/)
+    expect(insert({ seq: 2, how: 'free', permission_id: live()[0].id, ask_id: 'ask-z-0000' })).not.toThrow()
+    conn.prepare("UPDATE browser_frame_writes SET state = 'done' WHERE run_id = ? AND seq = 2").run(run)
+    write(3)
+    conn.prepare(`INSERT INTO browser_frame_presses (company_id, run_id, seq, frame_idx, fingerprint, press_token_hash, state, registered_at, expires_at, registered_mono_ms, registered_boot)
+      VALUES (?, ?, 3, ?, ?, 't', 'waiting', ?, ?, 1, 'b')`).run(CO, run, s.frame, 'f'.repeat(64), iso(), iso())
+    conn.prepare("UPDATE browser_frame_presses SET state = 'pressed', pressed_by = ?, pressed_at = ? WHERE run_id = ? AND seq = 3").run(ogawa.userId, iso(), run)
+    conn.prepare("UPDATE browser_frame_presses SET state = 'used', used_write = 3 WHERE run_id = ? AND seq = 3").run(run)
+    expect(insert({ seq: 3, how: 'free', permission_id: live()[0].id, ask_id: 'ask-w-0000' })).toThrow(/beside its permitted write/)
+  })
   it('one run lets one leave without a press', async () => {
     await allowed(s)
     const free = live()[0].id
@@ -294,18 +346,28 @@ describe('the tables, whatever the code does', () => {
   })
   it('a press that covered several is never kept as pressed one by one', async () => {
     await mark(s)
-    const request = (id: string, batch: string, token: string) => {
-      conn.prepare(`INSERT INTO browser_requests (company_id, id, user_id, origin, capability, item, host, pages, version, payload_digest, parts, state, page_states, created_at)
-        VALUES (?, ?, ?, 'o', 'c', ?, 'desk.example.test', 1, 1, ?, ?, 'drafted', '["none"]', 'x')`).run(CO, id, ogawa.userId, id, H('1'), JSON.stringify([H('1')]))
-      conn.prepare('UPDATE browser_requests SET press_token_hash = ? WHERE id = ?').run(token, id)
-      conn.prepare("UPDATE browser_requests SET state = 'approved', pressed_version = 1, pressed_by = ?, pressed_at = 'x', pressed_mono_ms = 1, pressed_boot = 'b', press_batch = ? WHERE id = ?").run(ogawa.userId, batch, id)
-    }
-    request('alone', 'b-1', 't-1'); request('one', 'b-2', 't-2'); request('two', 'b-2', 't-2'); request('listed', 'b-3', 't-3')
+    batch('alone', 'b-1', 't-1'); batch('lone', 'b-4', 't-4'); batch('one', 'b-2', 't-2'); batch('two', 'b-2', 't-2'); batch('listed', 'b-3', 't-3')
     conn.prepare("INSERT INTO browser_request_cards (company_id, token_hash, user_id, registered_mono_ms, registered_boot, created_at, list_approval_seq) VALUES (?, 't-3', ?, 1, 'b', 'x', 1)").run(CO, ogawa.userId)
-    const of = (id: string) => () => send(s, 'pressed', { request: id })
-    expect(of('two')).toThrow(/beside its permitted write/)
-    expect(of('listed')).toThrow(/beside its permitted write/)
-    expect(of('alone')).not.toThrow()
+    const of = (id: string, how: 'pressed' | 'together', whole = '0') => () => send(s, how, { request: id, whole })
+    expect(of('two', 'pressed')).toThrow(/beside its permitted write/)
+    expect(of('listed', 'pressed')).toThrow(/beside its permitted write/)
+    expect(of('lone', 'together')).toThrow(/beside its permitted write/)
+    expect(of('alone', 'pressed')).not.toThrow()
+    batch('unpressed', null, 't-5')
+    expect(of('unpressed', 'pressed')).toThrow(/beside its permitted write/)
+    now += 30 * DAY
+    const run = of('one', 'together', 'c')()
+    now += 30 * DAY
+    expect(service().ask(ogawa, run, 1)).toMatchObject({ value: { count: 1 } })
+  })
+  it('one of several under a press is not sent wholly the same again without one, and going badly it ends what was let', async () => {
+    await allowed(s)
+    batch('two', 'b-2', 't-2'); batch('one', 'b-2', 't-2')
+    send(s, 'together', { request: 'two', whole: 'c' })
+    expect(pressOf(s, { wholeMark: H('c') })).toEqual({ press: 'sent-before' })
+    expect(live()).toHaveLength(1)
+    send(s, 'together', { request: 'one', whole: 'd', ends: 'refused' })
+    expect(live()).toEqual([])
   })
   it('nothing is rewritten: a mark and a permission are only ended, once; a shape never', async () => {
     await allowed(s)

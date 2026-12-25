@@ -9,7 +9,9 @@
  *   taken only when this server's own rows say it is time to ask, from the very PC that sent (its key, as for a press).
  * - `press` sees neither a site taken off, the AI stop nor an approval taken back: it stands in the permit's place of the
  *   press and nowhere else, behind the guards that do.
- * - **Pressed one by one** is what counts: a send whose press covered several is never given to `record`.
+ * - **Pressed one by one** is what counts: a send whose press covered several is `together`, and `record` comes after the
+ *   permit's `pagePermitted`, whose row says so (the table refuses the wrong word). A list's rows are recorded too: else the same send asked again
+ *   would not be known as sent before.
  */
 import {
   BROWSER_FAMILIAR_DECLINE_DAYS, BROWSER_FAMILIAR_UNUSED_DAYS, browserFamiliarCount, browserFamiliarMarkRefusal, browserFamiliarPress,
@@ -84,9 +86,10 @@ export function createBrowserFamiliarService(deps: BrowserFamiliarDeps) {
     if (live) return { ask: isUnused(companyId, live), count: 0, again: true }
     const past = r.permissionsOf(key)
     const samples = r.pressedSends(key).map((s): BrowserFamiliarSample => ({
-      at: s.at, went: s.state === 'done' || s.state === 'verified' ? 'taken' : s.state === 'refused' || s.state === 'unknown' ? 'bad' : 'none',
+      at: s.at, went: s.state === 'done' || s.state === 'verified' ? (s.how === 'pressed' ? 'taken' : 'none') : s.state === 'refused' || s.state === 'unknown' ? 'bad' : 'none',
     }))
-    const over = [r.lastWrong(key), ...past.filter(p => p.endReason !== 'declined').map(p => p.endedAt)].filter((at): at is string => at !== null).sort()
+    // Neither 「今のままにする」 nor a long rest says anything against what was counted.
+    const over = [r.lastWrong(key), ...past.filter(p => p.endReason !== 'declined' && p.endReason !== 'unused').map(p => p.endedAt)].filter((at): at is string => at !== null).sort()
     const { count, ready } = browserFamiliarCount(samples, over[over.length - 1] ?? null, iso())
     const declined = past.some(p => p.endReason === 'declined' && deps.clock.nowMs() - Date.parse(p.grantedAt) < BROWSER_FAMILIAR_DECLINE_DAYS * DAY_MS)
     return { ask: ready && !declined, count, again: false }
@@ -114,7 +117,7 @@ export function createBrowserFamiliarService(deps: BrowserFamiliarDeps) {
       const send = a.value.frames.writes[frame - 1]
       if (!send) return refuse('conflict', W.changed, { code: 'BROWSER_FREE_SEND_APPROVAL_CHANGED' })
       const why = browserFamiliarMarkRefusal(send, changing)
-      if (why) return refuse('conflict', W.notMarkable, { code: 'BROWSER_FREE_SEND_NOT_MARKABLE', reason: why })
+      if (why) return refuse('conflict', W.notMarkable, { code: 'BROWSER_FREE_SEND_NOT_MARKABLE', reason: why.why, ...(why.field === null ? {} : { field: why.field }) })
       return deps.transactions.run((): Outcome<BrowserFreeSendMark> => {
         // Exactly the approval the admin saw, still in force now (the Skill was read before the transaction).
         if (!deps.skills.stillApproved(member, a.value.skill, a.value.declarationHash, approval)) return refuse('conflict', W.changed, { code: 'BROWSER_FREE_SEND_APPROVAL_CHANGED' })
@@ -142,7 +145,7 @@ export function createBrowserFamiliarService(deps: BrowserFamiliarDeps) {
     /** GET /browser-send-free-permissions — the member's own, in force. */
     permissions(member: Member): Outcome<BrowserFreeSendPermission[]> {
       const r = repo(member.companyId)
-      return ok(r.livePermissionsOf(member.userId).map(p => ({ id: p.id, approval: p.approvalSeq, frame: p.frameIdx, undoWords: r.mark(p.approvalSeq, p.frameIdx)?.undoWords ?? '', grantedAt: p.grantedAt })))
+      return ok(r.livePermissionsOf(member.userId).map(p => ({ id: p.id, approval: p.approvalSeq, frame: p.frameIdx, undoWords: r.mark(p.approvalSeq, p.frameIdx)?.undoWords ?? '', grantedAt: p.grantedAt, unused: isUnused(member.companyId, p) })))
     },
 
     /** POST /browser-send-free-permissions — the person's ［はい］ or ［今のままにする］, only while it is time to ask. */
@@ -184,13 +187,13 @@ export function createBrowserFamiliarService(deps: BrowserFamiliarDeps) {
 
     /**
      * POST /browser-send-wrongs { run, write, said } — 「間違っていた」, or that it went in as something else: about any send of
-     * theirs whose shape was kept, pressed or not. From any PC: it only takes back.
+     * theirs, pressed or not, from before the mark too. From any PC: it only takes back.
      */
     wrong(member: Member, body: unknown): Outcome<{ said: true }> {
       if (!isMap(body) || !onlyKeys(body, ['run', 'write', 'said']) || (body.said !== 'differs' && body.said !== 'wrong')) return bad()
-      const s = ownSend(member, body.run, body.write)
-      if (!s) return missing()
-      repo(member.companyId).insertWrong({ runId: s.runId, seq: s.seq, said: body.said, saidBy: member.userId, saidAt: iso() })
+      const { run, write } = body
+      if (typeof run !== 'string' || !isPlace(write) || repo(member.companyId).sender(run, write) !== member.userId) return missing()
+      repo(member.companyId).insertWrong({ runId: run, seq: write, said: body.said, saidBy: member.userId, saidAt: iso() })
       return ok({ said: true })
     },
 
@@ -211,12 +214,12 @@ export function createBrowserFamiliarService(deps: BrowserFamiliarDeps) {
       return permission ? { free: permission.id } : { press: 'no-permission' }
     },
 
-    /** Keep a send's shape, in its permit's transaction: pressed on its own card, or left under `free`. Nothing without a mark. */
-    record(companyId: string, at: { runId: string; seq: number }, send: Pick<FamiliarSend, 'key' | 'wholeMark'>, how: 'pressed' | { free: string; askId: string }): void {
+    /** Keep a send's shape, in its permit's transaction: pressed on its own card, on a press that covered several, or left under `free`. Nothing without a mark. */
+    record(companyId: string, at: { runId: string; seq: number }, send: Pick<FamiliarSend, 'key' | 'wholeMark'>, how: 'pressed' | 'together' | { free: string; askId: string }): void {
       const r = repo(companyId)
       if (!r.mark(send.key.approvalSeq, send.key.frameIdx)) return
-      const free = how === 'pressed' ? null : how
-      r.insertShape({ ...send.key, ...at, wholeMark: send.wholeMark, how: free ? 'free' : 'pressed', permissionId: free?.free ?? null, askId: free?.askId ?? null, recordedAt: iso() })
+      const free = typeof how === 'string' ? null : how
+      r.insertShape({ ...send.key, ...at, wholeMark: send.wholeMark, how: typeof how === 'string' ? how : 'free', permissionId: free?.free ?? null, askId: free?.askId ?? null, recordedAt: iso() })
     },
   }
 }

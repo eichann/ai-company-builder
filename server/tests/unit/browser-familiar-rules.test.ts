@@ -15,7 +15,7 @@ describe('which send the company may mark', () => {
     expect(browserFamiliarMarkRefusal(w, changing)).toBeNull()
   })
   it('a word that only holds the letters of money is not money', () => {
-    expect(browserFamiliarMarkRefusal({ ...ROOM, body: ['slot', 'people', 'coffee', 'feedback', 'payload'] }, [])).toBeNull()
+    expect(browserFamiliarMarkRefusal({ ...ROOM, body: ['slot', 'people', 'coffee', 'feedback', 'payload', 'welfare'], show: { people: '円滑・円卓の人数' } }, [])).toBeNull()
   })
   it.each([
     ['not-pressed', { confirm: undefined }, []],
@@ -28,6 +28,11 @@ describe('which send the company may mark', () => {
     ['money', { body: ['slot', 'people', 'late_fee'] }, []],
     ['money', { show: { people: 'Ａｍｏｕｎｔ' } }, []],
     ['money', { fields: { yen: '0' } }, []],
+    ['money', { body: ['slot', 'people', 'lateFee'] }, []],
+    ['money', { body: ['slot', 'people', 'payDate'] }, []],
+    ['money', { show: { people: '宿泊費' } }, []],
+    ['money', { show: { people: '合計' } }, []],
+    ['money', { show: { people: '人数（円）' } }, []],
     ['deletes', { method: 'DELETE' }, []],
     ['deletes', { method: 'POST', fields: { _method: 'delete' } }, []],
     ['fields-unknown', { body: undefined }, []],
@@ -35,7 +40,7 @@ describe('which send the company may mark', () => {
     ['not-a-field', {}, ['slot', 'slot']],
     ['not-a-field', { fields: { slot: 'am' } }, ['slot']],
   ] as const)('%s', (why, change, changing) => {
-    expect(browserFamiliarMarkRefusal({ ...ROOM, ...change } as BrowserSkillWrite, changing)).toBe(why)
+    expect(browserFamiliarMarkRefusal({ ...ROOM, ...change } as BrowserSkillWrite, changing)?.why).toBe(why)
   })
 })
 

@@ -28,7 +28,8 @@ export interface FreeSendPermissionRow extends SendShapeKey {
 export interface SendShapeRow extends SendShapeKey {
   runId: string
   seq: number
-  how: 'pressed' | 'free'
+  /** `together`: on a press that covered several. */
+  how: 'pressed' | 'together' | 'free'
   permissionId: string | null
   askId: string | null
   wholeMark: string
@@ -51,6 +52,8 @@ export interface BrowserFamiliarRepository {
   insertPermission(row: Omit<FreeSendPermissionRow, 'endedAt' | 'endReason'>, declined: boolean): void
   /** False when it is over already. The other reasons are the tables' own triggers'. */
   endPermission(id: string, at: string, reason: 'person' | 'unused'): boolean
+  /** Whose write it is, whether its shape was kept or not; null: there is none. */
+  sender(runId: string, seq: number): string | null
   /** Said once per send, by whose it is; ends the permission of its shape. A second word changes nothing. */
   insertWrong(row: { runId: string; seq: number; said: 'differs' | 'wrong'; saidBy: string; saidAt: string }): void
   /** When a send of that shape was last said to be wrong, or null. */
@@ -62,8 +65,8 @@ export interface BrowserFamiliarRepository {
   shape(runId: string, seq: number): SendShapeRow | null
   /** Only in the permit's transaction, beside its write (the trigger). */
   insertShape(row: SendShapeRow): void
-  /** The sends of that shape the person pressed one by one, and what became of each. */
-  pressedSends(key: SendShapeKey): Array<{ at: string; state: 'permitted' | 'done' | 'verified' | 'not_sent' | 'unknown' | 'refused' }>
+  /** The sends of that shape the person pressed, and what became of each. */
+  pressedSends(key: SendShapeKey): Array<{ at: string; how: 'pressed' | 'together'; state: 'permitted' | 'done' | 'verified' | 'not_sent' | 'unknown' | 'refused' }>
   /** Did an earlier send of theirs from this PC, wholly the same, leave (or may it have)? */
   sentWhole(userId: string, deviceId: string, wholeMark: string): boolean
   /** Did a send leave without a press for this request, or in this run, already? */

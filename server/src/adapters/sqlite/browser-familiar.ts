@@ -48,6 +48,10 @@ export function sqliteBrowserFamiliarRepository(conn: Database.Database, company
       return conn.prepare('UPDATE browser_send_free_permissions SET ended_at = ?, end_reason = ? WHERE company_id = ? AND id = ? AND ended_at IS NULL')
         .run(at, reason, companyId, id).changes === 1
     },
+    sender(runId, seq) {
+      return (conn.prepare(`SELECT r.user_id AS userId FROM browser_frame_writes w JOIN browser_frame_runs r ON r.company_id = w.company_id AND r.id = w.run_id
+        WHERE w.company_id = ? AND w.run_id = ? AND w.seq = ?`).get(companyId, runId, seq) as { userId: string } | undefined)?.userId ?? null
+    },
     insertWrong(w) {
       conn.prepare('INSERT INTO browser_send_wrongs (company_id, run_id, seq, said, said_by, said_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING')
         .run(companyId, w.runId, w.seq, w.said, w.saidBy, w.saidAt)
@@ -75,9 +79,9 @@ export function sqliteBrowserFamiliarRepository(conn: Database.Database, company
         .run(companyId, s.runId, s.seq, ...shapeArgs(s), s.how, s.permissionId, s.askId, s.wholeMark, s.recordedAt)
     },
     pressedSends(key) {
-      return conn.prepare(`SELECT s.recorded_at AS at, w.state FROM browser_send_shapes s
+      return conn.prepare(`SELECT s.recorded_at AS at, s.how, w.state FROM browser_send_shapes s
         JOIN browser_frame_writes w ON w.company_id = s.company_id AND w.run_id = s.run_id AND w.seq = s.seq
-        WHERE s.company_id = ? AND s.how = 'pressed' AND ${OF_SHAPE('s')} ORDER BY s.recorded_at`).all(companyId, ...shapeArgs(key)) as ReturnType<BrowserFamiliarRepository['pressedSends']>
+        WHERE s.company_id = ? AND s.how <> 'free' AND ${OF_SHAPE('s')} ORDER BY s.recorded_at`).all(companyId, ...shapeArgs(key)) as ReturnType<BrowserFamiliarRepository['pressedSends']>
     },
     sentWhole(userId, deviceId, wholeMark) {
       return conn.prepare(`SELECT 1 FROM browser_send_shapes s JOIN browser_frame_writes w ON w.company_id = s.company_id AND w.run_id = s.run_id AND w.seq = s.seq
