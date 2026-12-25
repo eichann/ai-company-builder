@@ -6,8 +6,8 @@
 // A stopped card that asks the member something is on the same list, for its consultation alone: only there can they answer.
 // Pure: no Electron, no React.
 
-/** What the card waits for: the person's press of what is sent, their ［任せる］ on the plan, or their answer to an ask. */
-export type BrowserPressKind = 'press' | 'approve' | 'ask'
+/** What the card waits for: the person's press of what is sent, their ［任せる］ on the plan, their answer to an ask, or a list's next step. */
+export type BrowserPressKind = 'press' | 'approve' | 'ask' | 'list'
 
 /**
  * Or a stopped card's question: ［そのまま進める］／［やめる］ (`decide`), ［開いてログインする］ (`login`). The answer is the
@@ -16,7 +16,7 @@ export type BrowserPressKind = 'press' | 'approve' | 'ask'
 export type BrowserWaitingKind = BrowserPressKind | 'decide' | 'login'
 
 export interface BrowserWaitingCard {
-  /** The card's reference (`bf_…`), the same the consultation's card is opened by. */
+  /** The card's reference (`bf_…`, a list's `bq_…`), the same the consultation's card is opened by. */
   cardId: string
   kind: BrowserWaitingKind
   /** The site, as the card names it. */
@@ -43,11 +43,13 @@ export const BROWSER_WAITING_WORDS = {
     press: (host: string) => `${host} に出す準備ができました`,
     approve: (host: string) => `${host} でする作業を確かめてください`,
     ask: (host: string) => `${host} への書き込みを確かめてください`,
+    list: (host: string) => `${host} に入れている一覧が、あなたを待っています`,
   },
   line: {
     press: (verb: string) => `中身を確かめて、［${verb}］を押してください。押すまで送りません。`,
     approve: 'AI が下見した中身を確かめて、［任せる］を押してください。押すまで書きません。',
     ask: 'この作業の約束にない書き込みです。書いてよいか答えてください。答えるまで送りません。',
+    list: 'カードを開いて、続きを確かめてください。それまで、次の行は送りません。',
   },
   until: (hhmm: string) => `${hhmm} を過ぎると送らずに終わります。`,
   badge: '確かめを待っています',

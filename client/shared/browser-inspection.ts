@@ -11,6 +11,7 @@
 import { appCardKind } from './app-card'
 import { BROWSER_CARD_MARK_WORDS, type BrowserCard, type BrowserCardCheckedBy, type BrowserCardMark, type BrowserCardRow, type BrowserCardValue } from '../../shared/core/browser-card'
 import { BROWSER_REQUEST_SERVER, BROWSER_COMPANY_ID_RE } from './browser-plans'
+import { BROWSER_LIST_REF_RE } from './browser-list-card'
 import { BROWSER_RUN_ID_RE } from '../../shared/core/browser-run-log'
 import { readBrowserOperatorTrail, readBrowserStopNext, readBrowserStopScreen, readFixDraft, type BrowserOperatorTrail, type BrowserStopNext, type BrowserStopScreen } from './browser-operator-trail'
 
@@ -37,7 +38,7 @@ export interface BrowserInspectionRef {
   companyId: string
   conversationId: string | null
   /**
-   * An inspection's server plan (`bl_…`), a write card's id (`wp_…`, main's: PR 5c), or an operator run's id (`bo_…`:
+   * An inspection's server plan (`bl_…`), a list's card (`bq_…`, browser-list-card.ts), a write card's id (`wp_…`, main's: PR 5c), or an operator run's id (`bo_…`:
    * agent-browser.md "The operator's window tools"; its card is drawn by the same generic card).
    */
   planId: string
@@ -51,7 +52,7 @@ const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 export function readBrowserInspectionRef(data: unknown): BrowserInspectionRef | undefined {
   if (!isMap(data)) return undefined
   const d = data
-  if (!str(d.id, 200) || !str(d.companyId, 100) || !BROWSER_COMPANY_ID_RE.test(d.companyId) || !str(d.planId, 40) || !(BROWSER_LINE_PLAN_ID_RE.test(d.planId) || BROWSER_WRITE_CARD_REF_RE.test(d.planId) || BROWSER_RUN_ID_RE.test(d.planId) || BROWSER_FRAME_RUN_REF_RE.test(d.planId)) || !str(d.at, 40)) return undefined
+  if (!str(d.id, 200) || !str(d.companyId, 100) || !BROWSER_COMPANY_ID_RE.test(d.companyId) || !str(d.planId, 40) || !(BROWSER_LINE_PLAN_ID_RE.test(d.planId) || BROWSER_WRITE_CARD_REF_RE.test(d.planId) || BROWSER_RUN_ID_RE.test(d.planId) || BROWSER_FRAME_RUN_REF_RE.test(d.planId) || BROWSER_LIST_REF_RE.test(d.planId)) || !str(d.at, 40)) return undefined
   return {
     id: d.id, companyId: d.companyId, planId: d.planId, at: d.at,
     conversationId: typeof d.conversationId === 'string' && d.conversationId.length <= 200 ? d.conversationId : null,

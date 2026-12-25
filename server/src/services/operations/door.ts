@@ -82,7 +82,7 @@ export interface OperationsDoorDeps extends Omit<RecordsToolsDeps, 'line'> {
  * Where a 任せた仕事 asked through each entrance was asked from (shared/core/works.ts `WORK_SOURCES`): the door's to set,
  * never the operation's. null: that entrance makes no draft (its source is not one a work can keep yet).
  */
-const WORK_SOURCE_OF: { readonly [S in Surface]: WorkSource | null } = { bridge: null, phone: 'phone', ai: null, outboundMail: null }
+const WORK_SOURCE_OF: { readonly [S in Surface]: WorkSource | null } = { bridge: null, phone: 'phone', ai: null, outboundMail: null, aiRecords: null }
 
 /**
  * Who is acting: the person themself. An AI acting for them (the consultation AI, the AI of a plugin's step, the
@@ -112,6 +112,10 @@ type Caller =
    * never the caller's word); null: no plugin's.
    */
   | { surface: 'ai'; member: Member; who: AiWho; now: () => Member | null; pluginId: string | null }
+  /** The same AI, inside the server: an answer of that plugin's 業務の関数 on its way into a record it writes (routes/record-ai-computed.ts). */
+  | { surface: 'aiRecords'; member: Member; who: AiWho; now: () => Member | null; pluginId: string }
+type AiCaller = Extract<Caller, { surface: 'ai' | 'aiRecords' }>
+const byAi = (caller: Caller): caller is AiCaller => caller.surface === 'ai' || caller.surface === 'aiRecords'
 /** Each source's tools for one call; null: the caller has no scope in that source (the one refusal). */
 type SourceTools = { [S in keyof ToolsOf]: ToolsOf[S] | null }
 
@@ -170,7 +174,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
 
   /** What the caller came with is granted now (awaited: the one await before an operation runs); null: refused. */
   async function grantOf(caller: Caller): Promise<{ records: Grant | null } | null> {
-    const plugin = 'plugin' in caller ? caller.plugin : caller.surface === 'ai' && caller.pluginId !== null ? await runningOf(caller.member, caller.pluginId) : undefined
+    const plugin = 'plugin' in caller ? caller.plugin : byAi(caller) && caller.pluginId !== null ? await runningOf(caller.member, caller.pluginId) : undefined
     if (plugin === undefined) return { records: null }
     const records = plugin && await granted(caller.member, plugin.id, plugin.version)
     return records ? { records } : null
@@ -185,9 +189,11 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
    */
   function scopeOf(caller: Caller, grant: { records: Grant | null }, op: AnyOperation): Scope | null {
     const g = grant.records
-    if (g !== null && (!g.speaks(op) || !deps.listedNow(caller.member.companyId, g.id, g.version, g.fingerprint))) return null
+    // An answer on its way into a record is the AI's `compute.run` once more: a plugin that lets one be asked lets it be put there.
+    const spoken = caller.surface === 'aiRecords' ? listedFor('ai', 'compute.run') : op
+    if (g !== null && (!spoken || !g.speaks(spoken) || !deps.listedNow(caller.member.companyId, g.id, g.version, g.fingerprint))) return null
     // The AI's entrance reads its token again (a member gone, a token revoked, a run fenced or stopped); the others, the membership.
-    const member = caller.surface === 'ai' ? caller.now() : deps.memberNow(caller.member.companyId, caller.member.userId)
+    const member = byAi(caller) ? caller.now() : deps.memberNow(caller.member.companyId, caller.member.userId)
     if (!member || !sameMember(caller.member, member)) return null
     return { member, records: grant.records, workSource: WORK_SOURCE_OF[caller.surface] }
   }
@@ -202,7 +208,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
    * screen would be handed, as the member. Asked again after an await: the step gate too, so an answer never leaves for a
    * step that no longer names the function.
    */
-  function aiComputeTools(caller: Extract<Caller, { surface: 'ai' }>, op: AnyOperation, input: unknown, member: Member, plugin: Grant): ToolsOf['compute'] {
+  function aiComputeTools(caller: AiCaller, op: AnyOperation, input: unknown, member: Member, plugin: Grant): ToolsOf['compute'] {
     const grantedAgain = async () => ((await aiMay(caller, op, input)).ok ? granted(caller.member, plugin.id, plugin.version) : null)
     return createRecordsTools(withLine, { asked: caller.member, who: { kind: 'ai', unattended: deps.nobodyThere(member, caller.who) }, member, plugin, grantedAgain }).compute
   }
@@ -268,7 +274,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
    * now by the step gate (awaited), or — of a named plugin, and then nothing else — a 業務の関数 the same gate allows by
    * name. Anything else open to `ai` is refused: a write waits until the gate can judge it.
    */
-  async function aiMay(caller: Extract<Caller, { surface: 'ai' }>, op: AnyOperation, input: unknown): Promise<Outcome<true>> {
+  async function aiMay(caller: AiCaller, op: AnyOperation, input: unknown): Promise<Outcome<true>> {
     if (caller.pluginId !== null || op.kind === 'compute') {
       const name = (input as { name?: unknown }).name
       if (caller.pluginId === null || op.kind !== 'compute' || op.aiGate !== 'compute' || typeof name !== 'string') return refused()
@@ -279,10 +285,10 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
   }
 
   /** The AI's call, traced once whatever its outcome: who, which AI and run, which operation — never its arguments or answer. */
-  async function callAi(caller: Extract<Caller, { surface: 'ai' }>, name: string, args: unknown): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
+  async function callAi(caller: AiCaller, name: string, args: unknown): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
     // The operation's name only when it is one of the list: the name comes from the AI, which outside text may steer.
     const fields = {
-      op: logCode(listedFor('ai', name)?.name ?? 'unlisted'), company: logId(caller.member.companyId), user: logId(caller.member.userId),
+      op: logCode(listedFor(caller.surface, name)?.name ?? 'unlisted'), company: logId(caller.member.companyId), user: logId(caller.member.userId),
       agent: logCode(caller.who.agent), conversation: logId(caller.who.conversationId), run: logId(caller.who.runId),
     }
     let outcome: Outcome<{ status: 200 | 202; value: unknown }>
@@ -302,7 +308,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
   }
 
   async function call(caller: Caller, name: string, args: unknown): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
-    return caller.surface === 'ai' ? callAi(caller, name, args) : callOnce(caller, name, args)
+    return byAi(caller) ? callAi(caller, name, args) : callOnce(caller, name, args)
   }
 
   async function callOnce(caller: Caller, name: string, args: unknown): Promise<Outcome<{ status: 200 | 202; value: unknown }>> {
@@ -315,7 +321,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
     }
     const parsed = op?.input.safeParse(args)
     if (!op || !parsed?.success) return refused()
-    if (caller.surface === 'ai') {
+    if (byAi(caller)) {
       const may = await aiMay(caller, op, parsed.data)
       if (!may.ok) return may
     }
@@ -329,7 +335,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
     return run(op, parsed.data, {
       // Only a call for a plugin holds a grant of records (the AI's are its operations' own sources).
       ...(scope.records && 'plugin' in caller ? recordsTools(caller, scope.member, scope.records) : { records: null, compute: null, approvals: null, runs: null }),
-      ...(scope.records && caller.surface === 'ai' ? { compute: aiComputeTools(caller, op, parsed.data, scope.member, scope.records) } : {}),
+      ...(scope.records && byAi(caller) ? { compute: aiComputeTools(caller, op, parsed.data, scope.member, scope.records) } : {}),
       works: worksTools(scope.member, scope.workSource),
       people: peopleTools(scope.member),
       // The member's own mail, for their AI only (a screen gets it when a plugin can declare it: design §4-1).
@@ -365,6 +371,13 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
      */
     ai(asked: Member, req: { who: AiWho; now: () => Member | null; op: string; args?: unknown; pluginId?: string }) {
       return call({ surface: 'ai', member: asked, who: req.who, now: req.now, pluginId: req.pluginId ?? null }, req.op, req.args ?? {})
+    },
+    /**
+     * The member's AI again, for an answer that goes into a record it writes (no route: composition.ts hands it over to
+     * routes/record-ai-computed.ts). The one operation is named here; the step gate and the grant are the ones of `ai`.
+     */
+    aiRecords(asked: Member, req: { who: AiWho; now: () => Member | null; pluginId: string; args: unknown }) {
+      return call({ surface: 'aiRecords', member: asked, who: req.who, now: req.now, pluginId: req.pluginId }, 'compute.into', req.args)
     },
   }
 }

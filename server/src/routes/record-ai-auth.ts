@@ -70,6 +70,12 @@ export const aiActor = (c: Context, h: RecordTokenHolder) => ({
   held: () => tokenHeld(c, h),
 })
 
+/** Who asks at the door (services/operations/door.ts) as the token `h` says, and the member as it is then. */
+export const aiAsker = (c: Context, h: RecordTokenHolder) => ({
+  who: { kind: 'ai' as const, agent: h.agent, conversationId: h.conversationId, runId: h.run?.id ?? null },
+  now: () => { const now = holderAgain(c, h, 'read'); return now instanceof Response ? null : now.member },
+})
+
 /**
  * Whether the token `h` still holds now — the same token, not revoked, its run not fenced or stopped, the route still
  * in its run's grant, its member still a member (`holderAgain`, the one re-read). Synchronous: a service asks it after its awaits.

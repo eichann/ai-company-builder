@@ -1,5 +1,5 @@
 /** Reading a record's ledger and its server values at a version (§13.11). */
-import { ledgerCause, replayRecordState, type LedgerCause, type LedgerEntry, type ReplayedState, type VersionOrigin } from '../../../shared/core/record-ledger'
+import { ledgerCause, replayRecordState, type ComputedField, type LedgerCause, type LedgerEntry, type ReplayedState, type VersionOrigin } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
@@ -12,7 +12,7 @@ import { sourceFieldsView } from '../source-fields'
 export function ledgerReading(ctx: EngineContext) {
   const { open } = ctx
   return {
-    history(member: Member, recordId: string): Outcome<{ entries: Array<LedgerEntry & { cause: LedgerCause }> }> {
+    history(member: Member, recordId: string): Outcome<{ entries: Array<LedgerEntry & { cause: LedgerCause; computed?: ComputedField[] }> }> {
       const read = shownHistory(member, recordId)
       return read.ok ? ok({ entries: read.value.entries.map(e => { const { whole, ...rest } = e; void whole; return rest }) }) : read
     },
@@ -22,7 +22,7 @@ export function ledgerReading(ctx: EngineContext) {
      * out — a hidden link target, a source value the reader may not see). For the core's own readers that pass an entry's
      * free text (its reason) on only when nothing of it was hidden (operations/records-tools.ts); never an answer itself.
      */
-    shownHistory(member: Member, recordId: string): Outcome<{ entries: Array<LedgerEntry & { cause: LedgerCause; whole: boolean }> }> {
+    shownHistory(member: Member, recordId: string): Outcome<{ entries: Array<LedgerEntry & { cause: LedgerCause; whole: boolean; computed?: ComputedField[] }> }> {
       return shownHistory(member, recordId)
     },
 
@@ -53,7 +53,7 @@ export function ledgerReading(ctx: EngineContext) {
   }
 
   /** A record's 経緯 as `member` is shown it now; `whole`: nothing of an entry's changes was left out for them. */
-  function shownHistory(member: Member, recordId: string): Outcome<{ entries: Array<LedgerEntry & { cause: LedgerCause; whole: boolean }> }> {
+  function shownHistory(member: Member, recordId: string): Outcome<{ entries: Array<LedgerEntry & { cause: LedgerCause; whole: boolean; computed?: ComputedField[] }> }> {
     const opened = open(member)
     if (!opened) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
     const row = RECORD_ID_RE.test(recordId) ? opened.records.byIds([recordId]).find(r => opened.reader.record(r) || opened.reader.stub(r)) : undefined
@@ -76,9 +76,12 @@ export function ledgerReading(ctx: EngineContext) {
     const sources = sourceFieldsView(opened.records, opened.reader)
     // How many changes each version made, before anything was left out for this reader.
     const made = new Map(ledger.map(e => [e.version, e.changes.length]))
+    const computed = ctx.deps.computedFields?.(member, row.id) ?? []
     return ok({ entries: scrubEvidence(scrubLedger(ledger, shown), member.userId, check).map(e => {
       const seen = sources.entry(row, e)
-      return { ...seen, runId: e.runId ?? null, cause: ledgerCause(e), whole: seen.changes.length === made.get(e.version) }
+      // The fields a 業務の関数's answer was put into, only those this reader is shown the change of.
+      const from = computed.filter(x => x.version === e.version && seen.changes.some(ch => ch.field === x.field)).map(({ field, label }) => ({ field, label }))
+      return { ...seen, ...(from.length > 0 ? { computed: from } : {}), runId: e.runId ?? null, cause: ledgerCause(e), whole: seen.changes.length === made.get(e.version) }
     }) })
   }
 }
