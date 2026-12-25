@@ -469,7 +469,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
   function viewOf(e: Entry): BrowserWriteView {
     // A write in doubt: ［済んでいた］［されていなかった］ from its time (the server decides at the press).
     const result = e.result && e.inDoubt
-      ? { ...e.result, confirm: { from: e.inDoubt.from, canNow: e.inDoubt.from === null || now() >= Date.parse(e.inDoubt.from) } }
+      ? { ...e.result, confirm: { from: e.inDoubt.from, canNow: e.inDoubt.from === null || now() >= Date.parse(e.inDoubt.from), line: e.inDoubt.line } }
       : e.result
     return {
       title: CW.title, siteLabel: e.host, phase: e.phase, values: e.values.map((v, i) => ({ name: `v${i + 1}`, label: v.label, value: ownValueShown(v.value, e.mine), needsConfirm: false, confirmed: false })),
@@ -1557,7 +1557,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
   function settleDoubt(e: Entry, to: 'done' | 'not_done', headline: string): void {
     const doubt = e.inDoubt
     if (!doubt || !e.result) return
-    const unknown = e.result.unknown.filter(l => l !== doubt.line)
+    // Only the one answered: another write of the same line is still not known.
+    const at = e.result.unknown.indexOf(doubt.line)
+    const unknown = e.result.unknown.filter((_, i) => i !== at)
     e.result = {
       ...e.result, headline, unknown,
       done: to === 'done' ? [...e.result.done, doubt.line] : e.result.done,
