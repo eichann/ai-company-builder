@@ -660,8 +660,16 @@ describe('a send left half-done (outbound-mail.md "A send left half-done")', () 
     })
     const d = made.body.data.draft
     const sent = sentCount()
-    const before = vi.spyOn(services.preparedPress, 'openBefore').mockResolvedValue({ recordId: bundleId })
+    const before = vi.spyOn(services.preparedPress, 'openBefore').mockResolvedValue({ recordId: bundleId, approver: 'm-tanaka' })
     try {
+      // Only someone else's OK is left: whose, by name; no one person asked, or no longer a member: no name.
+      expect((await person('m-sato', 'GET', `/outbound/${d.id}`)).body.data.draft.first).toEqual({ recordId: bundleId, waitsFor: NAMES['m-tanaka'] })
+      for (const approver of [null, 'm-gone']) {
+        before.mockResolvedValueOnce({ recordId: bundleId, approver })
+        expect((await person('m-sato', 'GET', `/outbound/${d.id}`)).body.data.draft.first).toEqual({ recordId: bundleId, waitsFor: null })
+      }
+      before.mockClear()
+      before.mockResolvedValue({ recordId: bundleId })
       expect((await person('m-sato', 'GET', `/outbound/${d.id}`)).body.data.draft.first).toEqual({ recordId: bundleId })
       const r = await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash })
       expect(r).toMatchObject({ status: 409, body: { code: 'SET_FIRST', draft: { id: d.id, state: 'draft', first: { recordId: bundleId } } } })
@@ -2092,6 +2100,23 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
   const refOf = (offered: Json, email: string) => offered.value.recipients.find((r: Json) => r.email === email).ref
   const sendsOf = (id: string) => db.prepare('SELECT outcome FROM outbound_sends WHERE company_id = ? AND message_id = ?').all(CO, id) as Json[]
   const mailsTo = (email: string) => sent.filter(m => m.includes(email)).length
+
+  it('a draft read while its send is still being checked, before the send has a row, says it is on its way', async () => {
+    const d = await draft('確かめている途中')
+    const at = held('sender')
+    const send = service.send(sato, d.id, { hash: d.hash })
+    await at.arrived
+    expect(sendsOf(d.id)).toEqual([])
+    expect((await service.shown(sato, d.id)).value.draft).toMatchObject({ state: 'draft', sending: true })
+    // A second press refused at once does not end the first one's.
+    expect((await service.send(sato, d.id, { hash: `sha256:${'0'.repeat(64)}` })).ok).toBe(false)
+    expect((await service.shown(sato, d.id)).value.draft.sending).toBe(true)
+    // Changed before it left: nothing went, and it is a draft like any other again.
+    expect((await service.update(sato, human, d.id, { expectedVersion: d.version, body: '直した本文です' })).ok).toBe(true)
+    at.release()
+    expect((await send).ok).toBe(false)
+    expect((await service.shown(sato, d.id)).value.draft.sending).toBeUndefined()
+  })
 
   describe('rights asked again after the last await (follow-up round 3)', () => {
     const TANAKA = EMAILS['m-tanaka']

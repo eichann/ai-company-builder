@@ -18,6 +18,7 @@
 //              readable in it, so not pressable
 //   similar    the change would make a new record like existing ones: not pressable here, sent to the request's own card
 //   allwait    both slots wait for someone else's OK: no button that would do nothing
+//   awaitpast  … for a day already past: sent from the mail's own card, after what is above it
 //   await      the AI marked the mail to await a reply: said on the card, and the press carries the day
 //   unknown    the mail's outcome is not known; ［届いていなかった］ reads the set again
 //   writefail  the outside refused the change: it did not go (read back as unknown here, as an older server would), the
@@ -92,7 +93,7 @@ const draft: OutboundMailView = {
   to: CASE === 'chatnoone' ? [] : [CASE === 'chatstart' ? { ref: `r${'7'.repeat(24)}`, email: 'moriya@div.example', name: '森谷 舞', source: 'member', firstTime: false } : { ref: `r${'1'.repeat(24)}`, email: 'yamada@kakuu.example', name: '山田 太郎', source: 'calendar', firstTime: false }], cc: [],
   subject: CASE.startsWith('chat') ? '' : '本日はありがとうございました', body: CASE.startsWith('chat') ? '架空商事の契約書の申請が、承認待ちになっています。木曜までに確認をお願いできますか。' : `山田様\n\n本日はありがとうございました。\nお見積りは 1,500,000 円で進めます。\n${CASE === 'marked' ? '次回は（要確認：日程）に伺います。\n' : ''}`,
   bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null, sentAt: null, providerMessageId: null,
-  lastChangedBy: 'ai', updatedAt: '2026-12-24T01:00:00Z', awaitReply: CASE === 'await' ? { expected: true, defaultUntil: '2099-01-07', chosenUntil: null } : null,
+  lastChangedBy: 'ai', updatedAt: '2026-12-24T01:00:00Z', awaitReply: CASE.startsWith('await') ? { expected: true, defaultUntil: CASE === 'awaitpast' ? '2020-01-07' : '2099-01-07', chosenUntil: null } : null,
   basis: { lookedUp: true, sources: [], unconfirmed: POINTS && !params.has('unconfirmed') ? [] : FILE ? ['研修は月2回、オンラインと想定しました', '開始の時期（2月と想定しました）'] : ['次回の日程'], leftOut: [] },
   ...(FILE ? { attachments: [{ name: '提案書（架空商事様）.pdf', size: 1_250_000, sha256: PROPOSAL, bytesDeleted: false }] } : {}),
 } as unknown as OutboundMailView
@@ -146,7 +147,7 @@ installElectronAPI({
     document.getElementById('pressed')!.textContent += `${JSON.stringify({ id, hash, recipientsShown: rest[5] })}\n`
     return { success: true, outcome: 'sent', draft: { ...draft, state: 'sent' } as OutboundMailView }
   },
-  getOutboundMail: async () => { if (PAGE) return { success: true, draft: { ...draft, ...(PAGE === 'others' ? { byMe: false } : PAGE === 'first' ? { first: { recordId: 'deal-preview01' } } : { state: PAGE }) } as OutboundMailView }; mailReads++; document.getElementById('mail-reads')!.textContent = String(mailReads); return { success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : { ...draft, state: states.thanks === 'unknown' ? 'unknown' : states.thanks === 'sent' ? 'sent' : 'draft' } as OutboundMailView } },
+  getOutboundMail: async () => { if (PAGE) return { success: true, draft: { ...draft, ...(PAGE === 'others' ? { byMe: false } : PAGE === 'first' ? { first: { recordId: 'deal-preview01', ...(params.has('waits') ? { waitsFor: params.get('waits') || null } : {}) } } : { state: PAGE }) } as OutboundMailView }; mailReads++; document.getElementById('mail-reads')!.textContent = String(mailReads); return { success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : { ...draft, state: states.thanks === 'unknown' ? 'unknown' : states.thanks === 'sent' ? 'sent' : 'draft' } as OutboundMailView } },
   readOutboundMailAttachmentPages: async (_c: string, _id: string, sha256: string) => {
     if (sha256 !== PROPOSAL) throw new Error('another file')
     pagesRead++

@@ -384,3 +384,16 @@ test('a message with something to look at before it: its own page has the way to
   await expect(page.getByLabel('開いたカード')).toHaveText('record:deal-preview01')
   expectNoPageErrors(state)
 })
+
+test('a message that only waits for someone else\'s OK says whose, or 「ほかの人」 when no one person is asked', async ({ page }) => {
+  for (const [waits, says] of [['森谷 舞', '森谷 舞さんの承認を待っています。'], ['', 'ほかの人の承認を待っています。']]) {
+    await openPreview(page, 'prepared-set-card', { page: 'first', waits })
+    await expect(page.locator('[data-send-held="first"]')).toContainText(says)
+    await expect(page.getByRole('button', { name: 'この内容で送る' })).toHaveCount(0)
+  }
+})
+
+test('a day to wait for that is past: the way to the mail\'s own card says to settle what is above it first', async ({ page }) => {
+  await openPreview(page, 'prepared-set-card', { case: 'awaitpast' })
+  await expect(card(page).locator('[data-await-reply]')).toContainText('待つときは、先に上の物を決めてから、メールのカードを開いて')
+})

@@ -35,7 +35,7 @@ const SET_WORDS = {
   openChat: 'Slack のカードを開く',
   openApproval: '承認のカードを開く',
   awaitReply: (day: string) => `送ったあと、相手の返事を待ちます（来なければ ${day}の朝に知らせます）`,
-  awaitPast: '知らせる日が過ぎているので、返事は待ちません。待つときは、メールのカードを開いて、そこから送ってください。',
+  awaitPast: (above: boolean) => `知らせる日が過ぎているので、返事は待ちません。待つときは、${above ? '先に上の物を決めてから、' : ''}メールのカードを開いて、そこから送ってください。`,
   unknown: '届いたか分かりません。送った先で確かめてください',
   waiting: 'ほかの人の OK を待っています',
   // A slot (a mail too) resting on an OK still to come: nothing goes by itself once the OK is given — the person presses again.
@@ -234,7 +234,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
         <RereadButton busy={reading} onRead={reread} />
       </div>}
       {wait?.on && toGo.length > 0 && <div className="flex flex-wrap items-center gap-2">
-        <p data-await-reply className="text-small text-text-muted">{awaitReply ? SET_WORDS.awaitReply(awaitDayLabel(awaitReply.until)) : SET_WORDS.awaitPast}</p>
+        <p data-await-reply className="text-small text-text-muted">{awaitReply ? SET_WORDS.awaitReply(awaitDayLabel(awaitReply.until)) : SET_WORDS.awaitPast(items[toGo[0].slot] !== mail)}</p>
         {!awaitReply && mail && <OpenCardButton item={mail} />}
       </div>}
       {stopped && <p role="status" data-set-stopped className={`rounded-control border px-2 py-1.5 text-small ${STATE_BOX.warn}`}>{toGo.length > 0 ? SET_WORDS.stopped : SET_WORDS.stoppedNoMore}</p>}

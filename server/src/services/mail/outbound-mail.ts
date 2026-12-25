@@ -183,7 +183,7 @@ export interface OutboundMailDeps {
     standsFor(companyId: string, approvalId: string): string
   }
   /** The record whose set has something to be looked at before this message (prepared-press.ts `openBefore`); null: none. */
-  openBefore?: (member: Member, messageId: string) => Promise<{ recordId: string } | null>
+  openBefore?: (member: Member, messageId: string) => Promise<{ recordId: string; approver?: string | null } | null>
   companyData: CompanyDataSource
   clock: Clock
   /**
@@ -671,7 +671,6 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       interactionId: interactionOf(companyId, mail.messageId),
       from: mail.fromEmail,
       byMe: mail.authorId === member.userId,
-      ...(s.state === 'draft' && mail.authorId === member.userId && handle.outbound.lastSend(mail.messageId)?.outcome === 'sending' ? { sending: true as const } : {}),
       // A first chat message's colleague: kept in its fixed content (gone with the body), not among the mail's addresses —
       // a chat is no mail to their domain (`sentDomains`), and nobody reads the record for being its recipient.
       to: start ? [{ ref: refOf(`chat|${mail.messageId}`, 'member', start.email), email: start.email, name: start.name, source: 'member', firstTime: false }] : v.to.map(shown),
@@ -1021,6 +1020,28 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     })
   }
 
+  /** What comes first in its set, with the person it waits for by name (the company's own members only). */
+  async function firstOf(member: Member, messageId: string): Promise<NonNullable<OutboundMailView['first']> | null> {
+    const first = await deps.openBefore?.(member, messageId)
+    if (!first) return null
+    const { recordId, approver } = first
+    return { recordId, ...(approver === undefined ? {} : { waitsFor: deps.members(member.companyId).find(m => m.userId === approver)?.name ?? null }) }
+  }
+
+  /**
+   * The messages whose send is being checked now, before it has a row (its recipients and permission are looked up
+   * outside): a draft read meanwhile is on its way too. Of this process alone, as the send is: one that stops sends nothing.
+   */
+  const underWay = new Map<string, number>()
+  async function send(member: Member, messageId: unknown, rawBody: unknown): Promise<Outcome<MailSendAnswer>> {
+    const id = String(messageId)
+    underWay.set(id, (underWay.get(id) ?? 0) + 1)
+    try { return await sendStep(member, messageId, rawBody) } finally {
+      const left = underWay.get(id)! - 1
+      if (left > 0) underWay.set(id, left); else underWay.delete(id)
+    }
+  }
+
   async function sendStep(member: Member, messageId: unknown, rawBody: unknown): Promise<Outcome<MailSendAnswer>> {
     const off = enabled(member.companyId)
     if (off) return off
@@ -1057,7 +1078,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (!shown.ok || shown.approved.version !== version) return refuse('conflict', '内容が変わりました。もう一度確かめてください。', { code: 'CONTENT_CHANGED' })
     const approved = shown.approved
     // Mail and chat alike, before anything is looked up outside.
-    const first = await deps.openBefore?.(member, d.mail.messageId)
+    const first = await firstOf(member, d.mail.messageId)
     if (first) {
       const view = viewOf(member, d.mail, d.mail.messageId)
       return refuse('conflict', SET_FIRST_TEXT, { code: 'SET_FIRST', ...(view ? { draft: { ...view, first } } : {}) })
@@ -2127,8 +2148,13 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     async shown(member: Member, messageId: unknown): Promise<Outcome<{ draft: OutboundMailView }>> {
       const r = service.get(member, messageId)
       if (!r.ok || r.value.draft.state !== 'draft' || r.value.draft.byMe === false) return r
-      const first = await deps.openBefore?.(member, r.value.draft.id)
-      return first ? ok({ draft: { ...r.value.draft, first } }) : r
+      const id = r.value.draft.id
+      const first = await firstOf(member, id)
+      // Read after the wait above: a send that began or ended meanwhile is told as it is now.
+      const now = service.get(member, messageId)
+      if (!now.ok || now.value.draft.state !== 'draft') return now
+      const sending = underWay.has(id) || companyData.forCompany(member.companyId).outbound.lastSend(id)?.outcome === 'sending'
+      return ok({ draft: { ...now.value.draft, ...(first ? { first } : {}), ...(sending ? { sending: true as const } : {}) } })
     },
 
     /**
@@ -2363,7 +2389,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     },
 
     /** 「この内容で送る」: POST /outbound/:id/send { hash }. A person's session only (no AI route exists). */
-    send: sendStep,
+    send,
 
     /** Who hears a reply that left (the inbox: the company's own message in the thread). Bound once at wiring. */
     onReplySent(listen: (reply: ReplySent) => void): void { replyListeners.push(listen) },
