@@ -237,6 +237,59 @@ for (const offline of [false, true]) {
   })
 }
 
+for (const [name, offline] of [['', false], [', while the server does not answer', true]] as const) {
+  for (const card of ['permit', 'none', 'not prepared'] as const) {
+    test(`asked for again and pressed with nothing to choose (${card})${name}: what an earlier try left waiting never gets the new number`, async () => {
+      const w = world(), before = await prepared(w)
+      await before.press({ hash: offerOf(before).hash })
+      if (card === 'permit') w.s.refuse = { ok: false, code: 'REMINDER_CANNOT_HEAR', say: 'x' }
+      if (card === 'not prepared') w.s.offered = false
+      const r = await w.desk.prepare('c1', ASK) as RunReminder | null
+      if (card === 'none') await r?.page(drawn(['1次承認', '知らない 人']))
+      assert.equal(r?.card()?.is, card === 'not prepared' ? undefined : card)
+      w.s.offline = offline
+      if (r) assert.equal(await r.press(undefined), null, 'the request itself goes')
+      else await w.desk.clearWaiting('c1', 'r1')
+      w.s.offline = false
+      w.s.number = 'R-1042'
+      await w.desk.list('c1')
+      assert.deepEqual([w.kept[0].endReason, w.calls.filter(c => c.startsWith('subject'))], ['person', []])
+    })
+  }
+}
+
+test('pressed with nothing to choose: one that has its number, one of another record and the one this request entrusted stay', async () => {
+  const w = world(), r = await prepared(w)
+  await r.press({ hash: offerOf(r).hash })
+  assert.equal(await r.press(undefined), null)
+  assert.equal(w.kept[0].endedAt, null, 'its own')
+  await w.desk.clearWaiting('c1', 'r2')
+  assert.equal(w.kept[0].endedAt, null, 'of another record')
+  w.kept[0].subject = 'R-1042'
+  await w.desk.clearWaiting('c1', 'r1')
+  assert.deepEqual([w.kept[0].endedAt, w.calls.filter(c => c.startsWith('stop'))], [null, []], 'with its number')
+})
+
+test('what one person left waiting and could not be stopped is no word about another’s on the same record', async () => {
+  const w = world(), r = await prepared(w)
+  await r.press({ hash: offerOf(r).hash })
+  w.s.offline = true
+  w.s.me = 'b'
+  await w.desk.clearWaiting('c1', 'r1')
+  w.s.offline = false
+  w.s.me = 'me'
+  w.s.number = 'R-1042'
+  assert.deepEqual((await w.desk.list('c1'))?.map(v => [v.subject, v.endedAt]), [['R-1042', null]])
+})
+
+test('not allowed at the press, it may still be allowed and entrusted after it', async () => {
+  const w = world()
+  w.s.refuse = { ok: false, code: 'REMINDER_CANNOT_HEAR', say: 'x' }
+  const r = await prepared(w)
+  assert.equal(await r.press(undefined), null)
+  assert.equal(r.card()?.is, 'permit')
+})
+
 test('the number comes from the record’s own field, whenever it is there: an app closed after the press loses nothing', async () => {
   const w = world(), r = await prepared(w)
   await r.press({ hash: offerOf(r).hash })

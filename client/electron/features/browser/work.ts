@@ -130,7 +130,7 @@ export interface BrowserWorkDeps {
   /** Where the values read under the consultation's headings, and the numbers a site answered, are held for its next write task; absent: none. */
   carried?: CarriedValues
   /** 催促 that go with a request (features/reminders/desk.ts): offered beside its press. Absent: none. */
-  reminders?: Pick<ReminderDesk, 'prepare'>
+  reminders?: Pick<ReminderDesk, 'prepare' | 'clearWaiting'>
 }
 
 /**
@@ -257,12 +257,12 @@ interface Entry {
   answerAsk?: ((allow: boolean) => void) | null
   /** 催促 offered with its request, or entrusted with it. */
   reminder?: RunReminder | null
-  /** 催促 were asked for with this request and could not be made ready: its press's card says so. */
-  noReminder?: true
+  /** The record 催促 were asked for about with this request, when they could not be made ready: its press's card says so. */
+  noReminder?: string
   /** The server took the person's press for a write of this run: whether that write arrived decides about the 催促, no later press. */
   pressWent?: true
-  /** The write in doubt (its number) that alone decides whether the 催促 stay. */
-  reminderHangsOn?: number | null
+  /** The writes in doubt (their numbers) not answered yet: with every one 「されていなかった」 the 催促 go, with one done they stay. */
+  reminderHangsOn?: Set<number> | null
   /** A write the person sends from ACB waiting for their press (the person's card only), or null. */
   press?: { seq: number; does: string; address: string; verb: string; items: PressCardItem[] } | null
   /**
@@ -965,7 +965,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : shown(input.task), affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) }), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks],
         addresses: workPlanAddresses(workFrames(run.frames), draft !== null ? run.afterRead ?? [] : []),
         planHash: run.planHash, approvalToken: run.approvalToken, card: null, readAt: null, message: null, result: null, decide: null,
-        inDoubt: null, doubtSettled: null, conversationId: input.conversationId, pressing: null, trails: plan ? [previewTrail, workTrail] : [workTrail], next: null, screen: null, reminder, ...(input.remind && !reminder ? { noReminder: true as const } : {}),
+        inDoubt: null, doubtSettled: null, conversationId: input.conversationId, pressing: null, trails: plan ? [previewTrail, workTrail] : [workTrail], next: null, screen: null, reminder, ...(input.remind && !reminder ? { noReminder: input.remind.record } : {}),
       }
       const e = entry
       keep(e)
@@ -1277,9 +1277,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const requests = pressed.length > 0 ? pressed : records
       const inDoubt = requests.filter(r => r.outcome === 'unknown' || openRefusals(records).includes(r))
       if (reminder && !requests.some(r => r.outcome === 'done')) {
-        // In doubt, they wait (nothing goes without a number) until the person says of that one write whether it was saved.
+        // In doubt, they wait (nothing goes without a number) until the person says of each such write whether it was saved.
+        const asked = inDoubt.flatMap(r => r.write ?? [])
         if (inDoubt.length === 0) await reminder.notSent()
-        else if (inDoubt.length === 1) e.reminderHangsOn = inDoubt[0].write ?? null
+        else if (asked.length === inDoubt.length) e.reminderHangsOn = new Set(asked)
       }
       input.row?.ended({ end, records })
       const answer = worked.kind === 'answer' ? worked.answer : null
@@ -1586,9 +1587,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     e.doubtSettled = to
     // Asked on a later request's card, the 催促 are still those of the request the write was of.
     const of = doubt.runId ? mine(e.userId, e.companyId, doubt.runId) : e
-    if (of?.reminder && of.reminderHangsOn === doubt.write) {
-      of.reminderHangsOn = null
-      if (to === 'not_done') await of.reminder.notSent()
+    if (of?.reminderHangsOn?.delete(doubt.write)) {
+      if (to === 'done') of.reminderHangsOn = null
+      else if (of.reminderHangsOn.size === 0) await of.reminder?.notSent()
     }
   }
 
@@ -1753,8 +1754,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (typeof pressed !== 'boolean' || !e.press || !e.answerPress || e.press.seq !== seq) return { ok: false, message: CW.pressGone }
       // Entrusted first, then sent: it lies still until the request has its number, and one that did not go takes it back.
       const answered = (async (): Promise<{ why: string } | 'pressed' | 'denied' | 'failed' | 'gone'> => {
-        const why = pressed && choice !== undefined ? await e.reminder?.press(choice) ?? null : null
+        const why = pressed ? await e.reminder?.press(choice) ?? null : null
         if (why !== null) return { why }
+        if (pressed && e.noReminder !== undefined) await deps.reminders?.clearWaiting(companyId, e.noReminder)
         const came = e.answerPress && e.press?.seq === seq ? await e.answerPress(pressed) : 'gone' as const
         if (came === 'pressed') e.pressWent = true
         else if (!e.pressWent) await e.reminder?.notSent()

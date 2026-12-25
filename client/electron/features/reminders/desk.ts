@@ -53,8 +53,8 @@ export interface RunReminder {
   card(): ReminderCard | undefined
   /** The page the request is sent from, right before its card is up: its own table of steps stands in the place of what the AI read. */
   page(words: BrowserPageWords | null): Promise<void>
-  /** With the request's press, before it goes. Null: go on; else why the press does not count yet. */
-  press(choice: ReminderChoice): Promise<string | null>
+  /** With the request's press, before it goes (`undefined`: the card had nothing to choose). Null: go on; else why the press does not count yet. */
+  press(choice: ReminderChoice | undefined): Promise<string | null>
   /** The request surely did not go. */
   notSent(): Promise<void>
   revise(hash: string, change: ReminderChange): Promise<string | null>
@@ -126,6 +126,16 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
   }
 
   /**
+   * A request goes with no 催促 entrusted by its press: one of an earlier try at the same record (how that ended was not known, so
+   * it was left waiting) must not get this one's number. It cannot be asked now: the request goes, and that one is stopped
+   * before it could be given the number.
+   */
+  async function clearWaiting(companyId: string, recordId: string): Promise<void> {
+    const key = recordKey(companyId, recordId)
+    if (!await clearRecord(companyId, recordId)) leftOver.add(key)
+  }
+
+  /**
    * The member's own reminders, one whose record got its number meanwhile given it: from then on it is looked at. The one
    * place a number is handed over.
    */
@@ -184,6 +194,7 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
 
   return {
     list,
+    clearWaiting,
 
     /**
      * The AI's plan for the request it is about to have sent. `null`: nothing can be offered now, and the request goes without
@@ -276,11 +287,13 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
         async press(choice) {
           if (on) return null
           if (choice) return entrust(choice.hash)
-          const why = await takeBack()
-          if (why !== null) return why
-          // One of an earlier try at the same request too: how that ended was not known, so it was left waiting for a number.
-          // It cannot be asked now: the request goes, and that one is stopped before it could be given the number.
-          if (mine() && !await clearRecord(companyId, plan.recordId)) leftOver.add(recordKey(companyId, plan.recordId))
+          if (choice === null) {
+            const why = await takeBack()
+            if (why !== null) return why
+          }
+          if (mine()) await clearWaiting(companyId, plan.recordId)
+          // Nothing to choose is no 「no」: what must be allowed first may still be, and entrusted after the press.
+          if (choice === undefined) return null
           declined = true
           turnedOff.add(box)
           return null
