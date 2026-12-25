@@ -10,7 +10,8 @@
  *    nothing from before is made again;
  * 2. the company-wide emergency stop of the whole AI (agent-stop.md): the server refuses every AI run's
  *    claim and token, and every relay call, until an owner / admin releases it;
- * 3. a notice to every owner / admin (`company_restored`) saying what to check before resuming.
+ * 3. the reminders members entrusted (services/mail/entrusted-reminders.ts) end, each told to its member;
+ * 4. a notice to every owner / admin (`company_restored`) saying what to check before resuming.
  *
  * All in one transaction. A person's own send (mail) is not stopped: a person decides it. Running it again
  * adds no second stop (an existing company-wide stop is kept as is) and tells again.
@@ -37,6 +38,8 @@ export interface RestorePauseDeps {
   agentStops: Pick<AgentStopRepository, 'active' | 'insert'>
   /** jobs.md "Held": every `due` / `running` occurrence of the company → `held` `COMPANY_STOPPED` (in the caller's transaction). */
   holdDue: (companyId: string) => void
+  /** What members had entrusted to be sent by itself ends too, each of them told (in the caller's transaction). */
+  stopReminders: (companyId: string) => void
   /** Push signals after the change (never fail it): owners' notices, every member's AI policy. */
   noticesChanged?: (companyId: string, userIds: string[]) => void
   stopsChanged?: (companyId: string) => void
@@ -62,6 +65,7 @@ export function createRestorePause(deps: RestorePauseDeps) {
       const result = deps.transactions.run((): RestorePauseResult => {
         handle.jobs.setStopped(true, RESTORE_ACTOR, at)
         deps.holdDue(companyId)
+        deps.stopReminders(companyId)
         const stopped = deps.agentStops.active(companyId).some(s => s.userId === null && s.tool === null)
         if (!stopped) {
           deps.agentStops.insert(companyId, {

@@ -143,6 +143,10 @@ export const NOTIFICATION_KINDS = [
   // record; built when read, shown only while the run still waits for them. The one recordless kind also told outside ACB.
   // An app built before it drops a recordless kind it does not know.
   'browser_login_waiting',
+  // 任せた催促 (services/mail/entrusted-reminders.ts): a round that did not go out, or an end the member did not choose. To the
+  // one who entrusted it only, once each (key `entrusted_reminder:<id>:round:<n>` / `…:end:<why>`), about no record; built when
+  // read, its title only while they read its record; also told outside ACB. An app built before it drops a recordless kind it does not know.
+  'entrusted_reminder',
   // A record stayed in a state longer than its type's `waits` allow (shared/core/type-waits.ts): written by the server
   // clock in working hours, to the person fields the wait names who can read the record now, once per entry into the
   // state × wait × person (key `state_waiting:<record>:<entry version>:<wait>`). Settled once the record left that state.
@@ -205,6 +209,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   ok_waiver: 'OK を省いて決まったもの（1日1回）と、OK を省くのをやめたとき',
   browser_pc_ready: '登録した PC を、管理者がブラウザ操作に使えるようにした',
   browser_login_waiting: 'ブラウザの仕事が、サイトのログインで止まっている',
+  entrusted_reminder: '任せた催促が止まった・送らなかった',
   state_waiting: '業務の記録が、決めた時間がたっても次へ進んでいない',
   others: 'そのほかの動き（担当になった・差し戻された・中止されたなど）',
 }
@@ -259,6 +264,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
   ok_waiver: true,
   browser_pc_ready: true,
   browser_login_waiting: true,
+  entrusted_reminder: true,
   state_waiting: true,
   others: false,
 }
@@ -276,7 +282,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
  */
 export const UNDOABLE_NOTIFICATION_KINDS: readonly NotificationKind[] = ['replied_done', 'mail_left_inbox', 'mail_archived', 'calendar_added']
 
-export const RECORDLESS_NOTIFICATION_KINDS: readonly NotificationKind[] = ['morning_summary', 'job_paused', 'job_expired', 'job_skipped', 'job_failed', 'job_chain_stopped', 'job_day_limit', 'job_set_declined', 'job_accept_needed', 'job_proposal', 'job_proposal_returned', 'company_restored', 'browser_shape_changed', 'push_refused', 'ok_waiver', 'browser_pc_ready', 'browser_login_waiting']
+export const RECORDLESS_NOTIFICATION_KINDS: readonly NotificationKind[] = ['morning_summary', 'job_paused', 'job_expired', 'job_skipped', 'job_failed', 'job_chain_stopped', 'job_day_limit', 'job_set_declined', 'job_accept_needed', 'job_proposal', 'job_proposal_returned', 'company_restored', 'browser_shape_changed', 'push_refused', 'ok_waiver', 'browser_pc_ready', 'browser_login_waiting', 'entrusted_reminder']
 
 /** A scheduled job's occurrence notices (jobs.md "Notices"): key `<kind>:<job id>:<occurrence id>`. */
 export const JOB_OCCURRENCE_NOTIFICATION_KINDS: readonly NotificationKind[] = ['job_expired', 'job_skipped', 'job_failed']
