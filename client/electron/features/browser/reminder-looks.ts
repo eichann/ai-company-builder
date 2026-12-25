@@ -15,7 +15,7 @@ import type { SeenOutcome } from '../../../shared/seen-on-site'
 /** The parts of the server's ReminderView this door needs; anything else of it is not read. */
 export interface EntrustedReminder { id: string; recordId: string; subject: string | null; subjectIn: string | null; title: string; ended: boolean; lastLookAt: number | null; rounds: Array<{ round: number; from: number; until: number; over: boolean }> }
 export type Standing =
-  | { is: 'waiting'; turn: { is: 'read'; now: Array<{ number: number | null; step: string | null; people: string[] | null }>; route: null } | { is: 'unread' } }
+  | { is: 'waiting'; turn: { is: 'read'; now: Array<{ number: number | null; step: string | null; people: string[] | null }>; route: Array<{ number: number; step: string }> | null } | { is: 'unread' } }
   | { is: 'done' } | { is: 'cannot_go_on' }
   /** Every place it is looked for came whole, and it is on none: never 「済み」. */
   | { is: 'not_found' } | { is: 'unsure' }
@@ -52,7 +52,7 @@ export function standingOf(r: SeenOutcome): { number: string | null; standing: S
   if (r.kind === 'not-looked' && r.why === 'not-found') return { number: null, standing: { is: 'not_found' } }
   if (r.kind !== 'kept' || !r.means || toBeConfirmed(r)) return { number: null, standing: { is: 'unsure' } }
   if (r.means !== 'waiting') return { number: r.number, standing: { is: r.means } }
-  return { number: r.number, standing: { is: 'waiting', turn: r.turn?.is === 'read' ? { is: 'read', now: r.turn.now, route: null } : { is: 'unread' } } }
+  return { number: r.number, standing: { is: 'waiting', turn: r.turn?.is === 'read' ? { is: 'read', now: r.turn.now, route: r.turn.route } : { is: 'unread' } } }
 }
 
 export function createReminderLooks(deps: ReminderLooksDeps) {

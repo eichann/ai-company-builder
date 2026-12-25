@@ -6,9 +6,13 @@
  * asked for (a site may leave its last approver standing there when all is done).
  *
  * Where one cell, one row and one table end is taken from the page's own elements (`PageMarks`) and never guessed from the
- * words. What is drawn without them (blocks side by side) is `unsure`. Two places are read:
+ * words. What is drawn without them (blocks side by side) is `unsure`. Three places are read:
  * - `list`: the thing's own row of a list, under the declared heading;
- * - `page`: on the thing's own page, beside the declared heading in a table or a `dl`.
+ * - `page`: on the thing's own page, beside the declared heading in a table or a `dl`;
+ * - `steps`: on the thing's own page, the table of its steps with the state of each person (`StepsTurnOnSite`): the one step
+ *   that waits, and of its people those who still do. Every step must agree with it: done or passed over before it, not come
+ *   yet after it. Two steps that wait, one state for two people, a step out of its order: `unsure`. What stands under any other
+ *   heading (a remark with another's name in it) is not read.
  *
  * What the heading has below it is declared: people (`who`), or the name of a step (`step`), or both. A site that names only
  * the step gives `people: null`, and who that is is not known here. Names are the page's own words (`佐倉`, `営業部 佐倉 花`),
@@ -17,16 +21,27 @@
  *
  * The headings and the site's words are the declaration's; none is written here. Pure.
  */
-import type { SeenOnSite } from '../../shared/core/seen-on-site'
+import type { SeenOnSite, StepSays } from '../../shared/core/seen-on-site'
 import type { MarkedRow } from './browser-browse'
+import { columnOf, isBlank, isEmpty, NAME, namesIn, piecesOf, plain, textOf, under } from './browser-marked'
 import { bare, cellsOf, pairsOf, readSeen, type Seen, type SeenUnsure } from './browser-seen-state'
-import { headingSaid, said, saysWhen, type PointPage } from './browser-point'
+import { choiceSaid, headingSaid, said, type PointPage } from './browser-point'
+import { stepsIn, stepTables, type RouteOnSite, type RowOfStep } from './browser-seen-route'
 
-export type TurnOnSite = {
+interface Whose {
   /** The heading of the thing's number: without it nobody could say whose turn it is about. */
   keyHeading: readonly string[]
   /** The declared values of the thing's state in which somebody's turn is asked for at all. */
   while: readonly string[]
+}
+/** `shared/core/seen-on-site.ts` says what each part is. */
+export type StepsTurnOnSite = Whose & RouteOnSite & {
+  state: readonly string[]
+  says: Partial<Record<StepSays, readonly string[]>>
+  empty?: 'later'
+  latest?: 'top' | 'bottom'
+}
+type NowOnSite = Whose & {
   /** Headings that may stand beside the value in a table whose headings are plain cells (no `th`). */
   after?: readonly string[]
   /** What the site writes when it is nobody's turn. */
@@ -36,30 +51,37 @@ export type TurnOnSite = {
   | { who: readonly string[]; step?: readonly string[] }
   | { who?: undefined; step: readonly string[] }
 )
+export type TurnOnSite = NowOnSite | StepsTurnOnSite
+/** Whether whose turn it is stands in the table of the steps, on the thing's own page and nowhere else. */
+export const inStepsTable = <T extends object>(turn: T): turn is Extract<T, { says: unknown }> => 'says' in turn
 
-/** `torn`: where it begins or ends is not certain, or not all of it is given; `no-name`: nothing that can be one is written. */
-export type TurnUnsure = Extract<SeenUnsure, 'not-its-own' | 'several'> | 'no-heading' | 'torn' | 'no-name'
+/**
+ * `torn`: where it begins or ends is not certain, or not all of it is given; `no-name`: nothing that can be one is written;
+ * `other-words`: a step's state is none of the declared ones; `out-of-order`: the steps' states do not follow each other;
+ * `no-turn`: none of them waits, and they are not all done.
+ */
+export type TurnUnsure = Extract<SeenUnsure, 'not-its-own' | 'several' | 'other-words'> | 'no-heading' | 'torn' | 'no-name' | 'out-of-order' | 'no-turn'
 /**
  * How it was read, the same on pages made alike: no number, no name. Kept apart from how the state was read: this goes when
  * it is nobody's turn any more, and the state must still be read then. `layout`: the page's own words, to compare, never to
  * show or keep as they are.
  */
 export interface TurnRead {
-  where: 'list' | 'page'
+  where: 'list' | 'page' | 'steps'
   headings: { who: string | null; step: string | null; number: string }
   layout: string[]
 }
 /**
- * A step that waits. `number`: which one it is from the first, 1 on; null: the page does not say (it never does yet).
+ * A step that waits. `number`: which one it is from the first, 1 on; null: the page does not say (only a table of the steps does).
  * `people` null: the site names only the step. People that should be there and cannot be read make the whole answer `unsure`.
  */
 export type TurnNow =
   | { number: number | null; step: string; people: null }
   | { number: number | null; step: string | null; people: [string, ...string[]] }
 export type Turn =
-  /** `at`: the page's lines (from 0) it was read from, to show the person the place. */
-  | { kind: 'turn'; now: [TurnNow, ...TurnNow[]]; at: number[]; read: TurnRead }
-  | { kind: 'nobody'; why: 'said-none'; read: TurnRead }
+  /** `route`: every step of the table, waiting or not; null: the page shows no such table. `at`: the page's lines (from 0) it was read from, to show the person the place. */
+  | { kind: 'turn'; now: [TurnNow, ...TurnNow[]]; route: Array<{ number: number; step: string }> | null; at: number[]; read: TurnRead }
+  | { kind: 'nobody'; why: 'said-none' | 'finished' | 'returned'; read: TurnRead }
   | { kind: 'unsure'; why: TurnUnsure }
 
 /**
@@ -71,30 +93,29 @@ export function readSeenAndTurn(answer: string, seen: Pick<SeenOnSite, 'words' |
   return { state, turn: state?.kind === 'seen' && turn.while.includes(state.value) ? readTurn(turn, page, bare(said(key))) : null }
 }
 
+/**
+ * Whose turn it is by the table of the steps on the thing's own page, its state read a moment before on another page of the
+ * site (a list of the things): the page must be the thing's own by its number all the same.
+ */
+export const readTurnOfSteps = (turn: StepsTurnOnSite, page: PointPage, key: string): Turn => (page.truncated ? { kind: 'unsure', why: 'torn' } : readTurn(turn, page, bare(said(key))))
+
 /** What stands under or beside a heading: its pieces, one per block, or why they are not certain. */
 interface FoundPlace { heading: string; pieces: string[]; at: number[]; layout: string[] }
 type Place = FoundPlace | TurnUnsure
 type Wanted = 'who' | 'step'
 
-export const under = (headings: readonly string[] | undefined) => {
-  const all = new Set((headings ?? []).map(headingSaid))
-  return (cell: string) => all.has(headingSaid(cell))
-}
-export const textOf = (row: MarkedRow, i: number) => row.cells[i].join(' ')
-export const isBlank = (row: MarkedRow, i: number) => bare(textOf(row, i)) === '' && !row.more[i]
-
 /** Of a page `readSeen` took the state from: whole, and with the number on it. */
 function readTurn(turn: TurnOnSite, page: PointPage, key: string): Turn {
   const unsure = (why: TurnUnsure): Turn => ({ kind: 'unsure', why })
   if (!page.marks) return unsure('torn')
-  const isNumber = under(turn.keyHeading)
+  if (inStepsTable(turn)) return ofSteps(turn, page, key)
   const wanted = (['who', 'step'] as const).filter(w => turn[w])
 
   const row = rowOfList(turn, page, key, wanted)
   if (typeof row === 'string') return unsure(row)
-  // Outside its row of a list the page must be the thing's own: every number under the number's heading is its.
-  const numbers = page.lines.flatMap(l => (pairsOf(l, key) ?? []).filter(p => isNumber(p.heading) && /\p{N}/u.test(p.value)))
-  if (!row && (numbers.length === 0 || numbers.some(p => bare(p.value) !== key))) return unsure('not-its-own')
+  // Outside its row of a list the page must be the thing's own.
+  const own = row ? row.number : ownNumber(turn, page, key)
+  if (own === null) return unsure('not-its-own')
   const found: Partial<Record<Wanted, FoundPlace>> = {}
   for (const w of wanted) {
     const place = row ? row.places[w]! : besideHeading(turn, page, key, turn[w]!)
@@ -105,7 +126,7 @@ function readTurn(turn: TurnOnSite, page: PointPage, key: string): Turn {
   const { who, step } = found
   const read: TurnRead = {
     where: row ? 'list' : 'page', layout: (who ?? step)!.layout,
-    headings: { who: who?.heading ?? null, step: step?.heading ?? null, number: row ? row.number : numbers[0].heading },
+    headings: { who: who?.heading ?? null, step: step?.heading ?? null, number: own },
   }
   const none = new Set((turn.none ?? []).map(plain))
   if ([who, step].some(p => p?.pieces.length === 1 && none.has(plain(p.pieces[0])))) return { kind: 'nobody', why: 'said-none', read }
@@ -114,27 +135,83 @@ function readTurn(turn: TurnOnSite, page: PointPage, key: string): Turn {
   if (people === null || steps?.length === 0 || steps?.some(s => !/[\p{L}\p{N}]/u.test(s) || s.length > NAME.chars)) return unsure('no-name')
   if (steps && steps.length > 1) return unsure('several')
   const now: TurnNow = people ? { number: null, step: steps?.[0] ?? null, people } : { number: null, step: steps![0], people: null }
-  return { kind: 'turn', now: [now], at: [...new Set([who, step].flatMap(p => p?.at ?? []))].sort((a, b) => a - b), read }
+  return { kind: 'turn', now: [now], route: null, at: [...new Set([who, step].flatMap(p => p?.at ?? []))].sort((a, b) => a - b), read }
 }
 
-export const plain = (s: string) => bare(said(s)).replace(/\s+/g, ' ')
-const NAME = { chars: 60, people: 20 }
-/** 佐倉 ほか2名: there are more of them than are written. */
-const AND_OTHERS = /(?:ほか|他|外) ?(?:\d+ ?)?[名人]/u
-/** Without the titles in brackets after a name: 佐倉 花（部長,購買担当）. */
-const untitled = (s: string) => s.replace(/[（(][^（()）]*[)）]/g, ' ')
-/** The names in the pieces, without their titles, or null when they are not all there (none, a dash, 「ほか2名」, +2). */
-export function namesIn(pieces: readonly string[], none: ReadonlySet<string>): [string, ...string[]] | null {
-  if (pieces.some(p => AND_OTHERS.test(p))) return null
-  const [first, ...rest] = pieces.flatMap(p => untitled(p).split(/[、,/;]/)).map(plain)
-  const all = [first, ...rest]
-  return first !== undefined && all.length <= NAME.people && all.every(n => /\p{L}/u.test(n) && n.length <= NAME.chars && !/[（()）]/.test(n) && !none.has(n)) ? [first, ...rest] : null
+/** The heading of the number where the page is the thing's own (every number under such a heading is its), or null. */
+function ownNumber(turn: Whose, page: PointPage, key: string): string | null {
+  const isNumber = under(turn.keyHeading)
+  const numbers = page.lines.flatMap(l => (pairsOf(l, key) ?? []).filter(p => isNumber(p.heading) && /\p{N}/u.test(p.value)))
+  return numbers.length > 0 && numbers.every(p => bare(p.value) === key) ? numbers[0].heading : null
 }
-/** What a cell says, without when it was; `torn` when something of it is not given. */
-export const piecesOf = (pieces: readonly string[], more: boolean) => (more ? 'torn' as const : pieces.filter(p => bare(p) !== '' && !saysWhen(p)))
+
+function ofSteps(turn: StepsTurnOnSite, page: PointPage, key: string): Turn {
+  const unsure = (why: TurnUnsure): Turn => ({ kind: 'unsure', why })
+  const own = ownNumber(turn, page, key)
+  if (own === null) return unsure('not-its-own')
+  const tables = stepTables([turn.step, turn.who, turn.state], page)
+  if (tables.length === 0) return unsure('no-heading')
+  if (tables.length > 1 && !turn.latest) return unsure('several')
+  const rows = tables.at(turn.latest === 'top' ? 0 : -1)!.rows
+  if (!rows) return unsure('torn')
+  const heads = rows[0].cells.map((_, i) => textOf(rows[0], i))
+  const [step, who, state] = [turn.step, turn.who, turn.state].map(h => columnOf(heads, under(h)) ?? -1)
+  if (step < 0 || who < 0 || state < 0) return unsure('torn')
+  // Rows that say nothing of a step: a remark over all the row (what goes on from above aside), and one that only goes on under
+  // other headings.
+  const remark = (row: MarkedRow) => {
+    const [, ...rest] = row.from.filter(f => f !== 'above')
+    return rest.every(f => f === 'left') && (row.from[who] === 'left' || row.from[state] === 'left')
+  }
+  const goesOn = (row: MarkedRow, i: number) => row.from[i] === 'above' || isEmpty(row, i)
+  const number = heads.findIndex(under(turn.number))
+  const ofStep = (row: MarkedRow) => !remark(row) && ![step, who, state, ...(number < 0 ? [] : [number])].every(i => goesOn(row, i))
+  const steps = stepsIn(turn, [rows[0], ...rows.slice(1).filter(ofStep)])
+  if (!steps) return unsure('torn')
+
+  const choices = Object.entries(turn.says).map(([value, words]) => ({ value, words: [...(words ?? [])] }))
+  /** `empty`: neither a word nor a picture. A picture alone says what the page keeps as its words. */
+  const says = ({ row }: RowOfStep): StepSays | 'empty' | null => {
+    if (isEmpty(row, state)) return turn.empty ? 'empty' : null
+    // When it was may stand below it.
+    const pieces = piecesOf(row.cells[state], row.more[state])
+    if (pieces === 'torn') return null
+    const [only, ...others] = pieces.length === 0 ? row.pictures[state] : [pieces.join(' ')]
+    return others.length > 0 ? null : choiceSaid(choices, only) as StepSays | null
+  }
+  const read = steps.map(s => ({ ...s, rows: s.rows.map(r => ({ ...r, says: says(r) })) }))
+  if (read.some(s => s.rows.some(r => r.says === null))) return unsure('other-words')
+
+  const how: TurnRead = { where: 'steps', headings: { who: headingSaid(heads[who]), step: headingSaid(heads[step]), number: own }, layout: heads.map(headingSaid) }
+  // Anyone of them was enough, and the others' states may stay as they were.
+  const settled = (s: typeof read[number]) => s.how === 'any' && s.rows.some(r => r.says === 'done')
+  const which = (said: StepSays) => read.filter(s => !settled(s) && s.rows.some(r => r.says === said))
+  const waiting = which('waiting')
+  // Nobody was there: such a step is over with its state left empty.
+  const over = (s: typeof read[number]) => settled(s) || s.rows.every(r => r.says === 'done' || r.says === 'skipped' || (r.says === 'empty' && r.people?.length === 0))
+  if (waiting.length === 0) {
+    return which('returned').length > 0 ? { kind: 'nobody', why: 'returned', read: how } : read.every(over) ? { kind: 'nobody', why: 'finished', read: how } : unsure('no-turn')
+  }
+  if (waiting.length > 1) return unsure('several')
+  const [now] = waiting
+  const later = read.slice(now.number).every(s => s.rows.every(r => r.says === 'later' || r.says === 'empty' || r.says === 'skipped'))
+  if (!read.slice(0, now.number - 1).every(over) || !later || !now.rows.every(r => r.says === 'waiting' || r.says === 'done' || r.says === 'skipped')) return unsure('out-of-order')
+
+  const still = now.rows.filter(r => r.says === 'waiting')
+  // One state for several people: who of them is done already is not told.
+  if (still.some(r => (r.people?.length ?? 0) > 1 || r.row.from[state] === 'above')) return unsure('several')
+  const [first, ...rest] = still.flatMap(r => r.people ?? [])
+  if (first === undefined || still.some(r => r.people?.length !== 1)) return unsure('no-name')
+  const people: [string, ...string[]] = [first, ...rest]
+  if (now.rows.some(r => r.says !== 'waiting' && (r.people === null || r.people.some(p => people.includes(p))))) return unsure('several')
+  return {
+    kind: 'turn', now: [{ number: now.number, step: now.step, people }], route: read.map(s => ({ number: s.number, step: s.step })),
+    at: [...new Set(still.flatMap(r => r.row.at))].sort((a, b) => a - b), read: how,
+  }
+}
 
 /** Whether the row is a list's headings: the number's and one that is asked for, and not a line of headings and values about this thing. */
-const headsList = (turn: TurnOnSite, key: string) => {
+const headsList = (turn: NowOnSite, key: string) => {
   const [isNumber, isWanted] = [under(turn.keyHeading), under([...(turn.who ?? []), ...(turn.step ?? [])])]
   return (row: MarkedRow) => {
     const texts = row.cells.map((_, i) => textOf(row, i))
@@ -143,7 +220,7 @@ const headsList = (turn: TurnOnSite, key: string) => {
 }
 
 /** The thing's own row of a list, or null when it is in none. */
-function rowOfList(turn: TurnOnSite, page: PointPage, key: string, wanted: readonly Wanted[]): { number: string; places: Partial<Record<Wanted, Place>> } | TurnUnsure | null {
+function rowOfList(turn: NowOnSite, page: PointPage, key: string, wanted: readonly Wanted[]): { number: string; places: Partial<Record<Wanted, Place>> } | TurnUnsure | null {
   const isHead = headsList(turn, key)
   const isNumber = under(turn.keyHeading)
   const listed = page.marks!.tables.flatMap(({ rows }) => (rows ?? []).flatMap((row, r) => {
@@ -154,8 +231,7 @@ function rowOfList(turn: TurnOnSite, page: PointPage, key: string, wanted: reado
   if (listed.length > 1) return 'several'
   const [{ rows, h, r }] = listed
   const heads = rows[h].cells.map((_, i) => textOf(rows[h], i))
-  /** The one column under the headings; -1: none, null: more than one. */
-  const column = (is: (cell: string) => boolean) => (heads.filter(is).length > 1 ? null : heads.findIndex(is))
+  const column = (is: (cell: string) => boolean) => columnOf(heads, is)
   const number = column(isNumber)
   if (number === null) return 'several'
   // Other headings may have come in between: each row up to it is of a number, or a remark from side to side.
@@ -176,7 +252,7 @@ function rowOfList(turn: TurnOnSite, page: PointPage, key: string, wanted: reado
 }
 
 /** What stands beside the heading in the page's tables (not its lists) and `dl`s; every place of it must say the same. */
-function besideHeading(turn: TurnOnSite, page: PointPage, key: string, headings: readonly string[]): Place {
+function besideHeading(turn: NowOnSite, page: PointPage, key: string, headings: readonly string[]): Place {
   const is = under(headings)
   const known = under([...turn.keyHeading, ...(turn.who ?? []), ...(turn.step ?? []), ...(turn.after ?? [])])
   const isHead = headsList(turn, key)

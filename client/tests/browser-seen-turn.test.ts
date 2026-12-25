@@ -6,9 +6,9 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { JSDOM } from 'jsdom'
-import { BROWSER_POINT_SCRIPT, pointPage, readBrowserPageWords, type PointPage } from '../shared/browser-point'
+import { pointPage, type PointPage } from '../shared/browser-point'
 import { readSeenAndTurn, type Turn, type TurnOnSite } from '../shared/browser-seen-turn'
+import { readHtml } from './site-page'
 
 /** An application going round its approvers, a manuscript its proofreaders: nothing in the code knows either. */
 const TYPES = {
@@ -21,9 +21,7 @@ const NAMES = Object.keys(TYPES) as Name[]
 const fill = (name: Name, html: string) => Object.entries(TYPES[name]).sort(([a], [b]) => b.length - a.length).reduce((s, [from, to]) => s.replaceAll(from, to), html)
 
 function pageOf(name: Name, html: string): PointPage {
-  const { window } = new JSDOM(`<!doctype html><style>a, span, button { display: inline }</style><body>${fill(name, html)}`, { runScripts: 'outside-only' })
-  window.Range.prototype.getBoundingClientRect = () => ({ top: 0, bottom: 0, height: 0 }) as DOMRect
-  const words = readBrowserPageWords(window.eval(BROWSER_POINT_SCRIPT))
+  const words = readHtml(fill(name, html))
   assert.ok(words)
   return pointPage(words)
 }

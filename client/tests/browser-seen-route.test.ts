@@ -4,9 +4,9 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { JSDOM } from 'jsdom'
-import { BROWSER_POINT_SCRIPT, pointPage, readBrowserPageWords } from '../shared/browser-point'
+import { pointPage } from '../shared/browser-point'
 import { readSeenRoute, type RouteOnSite } from '../shared/browser-seen-route'
+import { readHtml } from './site-page'
 
 const TYPES = {
   application: { NUM: '番号', STEP: '段', WHO: '承認する人', HOW: '進み方', UNSET: '未選択', ALL: '全員', ANY: 'だれか1人', LOOK: '確認だけ' },
@@ -17,9 +17,7 @@ const NAMES = Object.keys(TYPES) as Name[]
 const fill = (name: Name, html: string) => Object.entries(TYPES[name]).reduce((s, [from, to]) => s.replaceAll(from, to), html)
 
 function read(name: Name, html: string, more: Partial<RouteOnSite> = {}, truncated = false): string {
-  const { window } = new JSDOM(`<!doctype html><style>a, span, button { display: inline }</style><body>${fill(name, html)}`, { runScripts: 'outside-only' })
-  window.Range.prototype.getBoundingClientRect = () => ({ top: 0, bottom: 0, height: 0 }) as DOMRect
-  const words = readBrowserPageWords(window.eval(BROWSER_POINT_SCRIPT))
+  const words = readHtml(fill(name, html))
   assert.ok(words)
   const t = TYPES[name]
   const route = { step: [t.STEP], who: [t.WHO], none: [t.UNSET], how: { words: { all: [t.ALL], any: [t.ANY], look: [t.LOOK] } }, ...more }
@@ -46,6 +44,7 @@ test('every step in its order with all of its people, and nothing of the other c
       ['all steps of one name', table(HEAD, '1|承認|佐倉 花||', '2|承認|木村 直||'), '1 承認: 佐倉 花 / 2 承認: 木村 直'],
       ['another\'s name in the remarks', table(HEAD, '1|課長承認|佐倉 花|済|原　望：木村　直 さんから担当を変えました 2026/12/24 10:15'), '1 課長承認: 佐倉 花'],
       ['how it is decided, in the step\'s cell with a button', table(HEAD, '1|<div>課長承認</div><div>ANY</div><button>変更</button>|佐倉 花<br>木村 直||', '2|<div>総務</div><div>LOOK</div>|森下 葵||'), '1 課長承認: 佐倉 花 + 木村 直 any approve / 2 総務: 森下 葵 look'],
+      ['on the step\'s own line', table(HEAD, '1|課長承認 ANY|佐倉 花<br>木村 直||', '2|総務（LOOK）|森下 葵||'), '1 課長承認: 佐倉 花 + 木村 直 any approve / 2 総務: 森下 葵 look'],
       ['a number that skips', table(HEAD, '1|課長承認|佐倉 花||', '3|部長承認|木村 直||'), 'unread'],
       ['a number that is none', table(HEAD, '－|課長承認|佐倉 花||'), 'unread'],
       ['others that are not written', table(HEAD, '1|課長承認|佐倉 花 ほか2名||'), 'unread'],

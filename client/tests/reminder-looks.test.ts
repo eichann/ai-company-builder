@@ -10,7 +10,7 @@ import type { SeenOutcome } from '../shared/seen-on-site'
 const T0 = Date.parse('2026-12-28T00:00:00Z'), MIN = 60_000, HOUR = 60 * MIN
 const shown = { value: 'waiting', valueLabel: '待ち', number: 'R-7', site: 'site.example', at: '', how: { where: 'list' as const, headings: { state: '状態', number: '番号' }, address: '/list' } }
 const now1 = [{ number: null, step: '2次', people: null }]
-const WAITS: SeenOutcome = { kind: 'kept', ...shown, means: 'waiting', turn: { is: 'read', now: now1 } }
+const WAITS: SeenOutcome = { kind: 'kept', ...shown, means: 'waiting', turn: { is: 'read', now: now1, route: null } }
 const TURN_UNCONFIRMED: SeenOutcome = { ...WAITS, turn: { is: 'unread', why: 'not-confirmed' } }
 const OPEN: SeenOutcome = { kind: 'not-looked', why: 'window-open' }
 
@@ -50,6 +50,8 @@ test('nothing certain is never told as waiting', () => {
   const of = (r: SeenOutcome) => standingOf(r).standing
   assert.deepEqual(of({ kind: 'kept', ...shown, means: 'done', turn: null }), { is: 'done' })
   assert.deepEqual(of({ kind: 'kept', ...shown, means: 'waiting', turn: null }), { is: 'waiting', turn: { is: 'unread' } })
+  const route = [{ number: 1, step: '1次' }, { number: 2, step: '2次' }]
+  assert.deepEqual(of({ ...WAITS, turn: { is: 'read', now: now1, route } } as SeenOutcome), { is: 'waiting', turn: { is: 'read', now: now1, route } }, 'the steps of its table go with it')
   assert.deepEqual(of({ kind: 'not-looked', why: 'not-found' }), { is: 'not_found' })
   for (const r of [
     { kind: 'kept', ...shown, means: null, turn: null }, { kind: 'to-confirm', id: 'x', line: '', pictures: [], ...shown, means: 'waiting', turn: null }, { kind: 'unsure', why: 'several', line: null },

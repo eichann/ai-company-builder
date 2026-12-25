@@ -30,6 +30,10 @@
  * `means` says what a choice is to somebody waiting for it: one without a meaning tells them nothing (never 「まだ待っている」).
  * `turn: { only_one: true }` is for a thing one person settles, never handed on: nobody's name is read then.
  *
+ * `turn` may also be the table of its steps with the state of each person (`state`), read on the thing's own page while it waits:
+ * `turn: { step: [段階], who: [承認者], state: [結果], waiting: [承認待ち], done: [承認済み], later: [未到達], number: [順番] }`. It tells
+ * of a step of two people who is not done yet, and whom the site shows there now. Not read whole is unread, never what a list says.
+ *
  * `route` is read once, off the page the thing is sent from: every step and its people, for the person to check before they
  * send. `how` is the heading of how a step is settled, `all` / `any` / `look` the site's words for it (everyone, one of them,
  * only to look), which may as well stand beside the step's name.
@@ -66,7 +70,7 @@ export interface SeenOnSite {
   /** Option → what it is to somebody waiting; one left out means nothing certain. */
   means?: Record<string, SeenMeaning>
   /** Whose turn it is while it waits: read by these headings and words, or not at all where one person settles it. */
-  turn?: { onlyOne: true } | SeenTurn
+  turn?: { onlyOne: true } | SeenTurn | SeenStepsTurn
   /** The table of its steps and their people on the page it is sent from. */
   route?: SeenRouteTable
 }
@@ -87,7 +91,22 @@ export interface SeenRouteTable {
   who: string[]
   number?: string[]
   none?: string[]
+  /** Rows of one name one after another are one step; not said: each row is a step, unless a cell over them or a number says so. */
+  sameName?: 'one_step'
   how?: { heading?: string[]; words: Partial<Record<'all' | 'any' | 'look', string[]>> }
+}
+
+/** What a step's row says: it waits; it is done; its turn has not come; it was passed over; it sent the thing back. */
+export const STEP_SAYS = ['waiting', 'done', 'later', 'skipped', 'returned'] as const
+export type StepSays = typeof STEP_SAYS[number]
+/** The table of the steps with the state of each person; read by client/shared/browser-seen-turn.ts. */
+export interface SeenStepsTurn extends SeenRouteTable {
+  state: string[]
+  says: Partial<Record<StepSays, string[]>> & Record<'waiting' | 'done', string[]>
+  /** An empty state is a step whose turn has not come; not said: it is not known. */
+  empty?: 'later'
+  /** Which of several such tables on the page is of now (one for each time it was sent back); not said: with several it is not known. */
+  latest?: 'top' | 'bottom'
 }
 
 export const SEEN_ON_SITE_LIMITS = Object.freeze({ words: 10, chars: 40, lists: 5, address: 500 })
@@ -111,7 +130,8 @@ const strange = (raw: Record<string, YamlValue>, allowed: readonly string[]) => 
 /** `turn` as written, or the problem with it. `headings`: the ones the state and the number already stand under. */
 function parseTurn(raw: YamlValue, headings: readonly string[]): SeenOnSite['turn'] | string {
   const lists = `見出しと言葉は、サイトに書いてある物の一覧です（それぞれ ${L.words} 個・${L.chars} 文字まで）`
-  if (!isYamlMap(raw)) return 'は { only_one: true } か { who, step, none, after } の形で書いてください'
+  if (!isYamlMap(raw)) return 'は { only_one: true } か { who, step, none, after }、または段の表 { step, who, state, waiting, done } の形で書いてください'
+  if (own(raw, 'state')) return parseStepsTurn(raw, headings)
   const unknown = strange(raw, ['who', 'step', 'none', 'after', 'only_one'])
   if (unknown !== undefined) return `に知らない項目「${unknown}」があります（書けるのは who・step・none・after・only_one）`
   if (own(raw, 'only_one')) return Object.keys(raw).length === 1 && raw.only_one === true ? { onlyOne: true } : 'の only_one は true だけで、ほかの項目と一緒には書けません（1人だけで終わる物では、だれの番かを読みません）'
@@ -123,18 +143,34 @@ function parseTurn(raw: YamlValue, headings: readonly string[]): SeenOnSite['tur
 }
 
 const ROUTE = ['step', 'who', 'number', 'none', 'how', 'all', 'any', 'look'] as const
-/** `route` as written, or the problem with it. */
-function parseRoute(raw: YamlValue): SeenRouteTable | string {
+const STEPS = ['state', ...STEP_SAYS, 'empty', 'latest'] as const
+/** The table of the steps with their states, or the problem with it. */
+function parseStepsTurn(raw: Record<string, YamlValue>, headings: readonly string[]): SeenStepsTurn | string {
+  const table = parseRoute(Object.fromEntries(Object.entries(raw).filter(([k]) => !(STEPS as readonly string[]).includes(k))), STEPS)
+  if (typeof table === 'string') return table
+  const { state, empty, latest } = raw
+  const said = Object.fromEntries(STEP_SAYS.flatMap(k => (raw[k] === undefined ? [] : [[k, raw[k]]])))
+  if (!listed(state) || !raw.waiting || !raw.done || !Object.values(said).every(listed)) return `の段の表には、state（段ごとの状態の見出し）と、waiting（待っている）・done（済んだ）の時の言葉を書いてください。見出しと言葉は、サイトに書いてある物の一覧です（それぞれ ${L.words} 個・${L.chars} 文字まで）`
+  if (empty !== undefined && empty !== 'later') return 'の empty に書けるのは later だけです（状態が空の段は、まだ番が来ていない）'
+  if (latest !== undefined && latest !== 'top' && latest !== 'bottom') return 'の latest は top（いちばん上の表が今の回）か bottom（いちばん下の表が今の回）です'
+  // The thing's own state may stand under the same word on another part of the page; its number and the people may not.
+  if (!once([...headings, ...table.step, ...table.who]) || !once([...state, ...table.step, ...table.who, ...(table.number ?? []), ...(table.how?.heading ?? [])])) return 'には、同じ見出しを2度書けません'
+  if (!once((Object.values(said) as string[][]).flat())) return 'の waiting・done・later・skipped・returned には、同じ言葉を2度書けません'
+  return { ...table, state, says: said as SeenStepsTurn['says'], ...(empty ? { empty } : {}), ...(latest ? { latest } : {}) }
+}
+/** `route` as written, or the problem with it. `more`: what else may be written beside it. */
+function parseRoute(raw: YamlValue, more: readonly string[] = []): SeenRouteTable | string {
   if (!isYamlMap(raw)) return 'は { step, who } の形で書いてください'
-  const unknown = strange(raw, ROUTE)
-  if (unknown !== undefined) return `に知らない項目「${unknown}」があります（書けるのは ${ROUTE.join('・')}）`
+  const unknown = strange(raw, [...ROUTE, 'same_name'])
+  if (unknown !== undefined) return `に知らない項目「${unknown}」があります（書けるのは ${[...ROUTE, 'same_name', ...more].join('・')}）`
+  if (raw.same_name !== undefined && raw.same_name !== 'one_step') return 'の same_name に書けるのは one_step だけです（続く行の段の名前が同じなら、1つの段）'
   const given = Object.fromEntries(ROUTE.flatMap(k => (raw[k] === undefined ? [] : [[k, raw[k]]]))) as Partial<Record<typeof ROUTE[number], YamlValue>>
   if (!given.step || !given.who || !Object.values(given).every(listed)) return `には、step（段の見出し）と who（人の見出し）を書いてください。見出しと言葉は、サイトに書いてある物の一覧です（それぞれ ${L.words} 個・${L.chars} 文字まで）`
   const { step, who, number, none, how, all, any, look } = given as Partial<Record<typeof ROUTE[number], string[]>> & { step: string[]; who: string[] }
   const words = { ...(all ? { all } : {}), ...(any ? { any } : {}), ...(look ? { look } : {}) }
   if (how && Object.keys(words).length === 0) return 'の how（決まり方の見出し）を書く時は、all（全員）・any（だれか1人）・look（確認だけ）のうち、サイトに出る言葉も要ります'
   if (!once([...step, ...who, ...(number ?? []), ...(how ?? [])]) || !once([...(none ?? []), ...Object.values(words).flat()])) return 'には、同じ見出しや言葉を2度書けません'
-  return { step, who, ...(number ? { number } : {}), ...(none ? { none } : {}), ...(Object.keys(words).length > 0 ? { how: { ...(how ? { heading: how } : {}), words } } : {}) }
+  return { step, who, ...(number ? { number } : {}), ...(none ? { none } : {}), ...(raw.same_name ? { sameName: 'one_step' as const } : {}), ...(Object.keys(words).length > 0 ? { how: { ...(how ? { heading: how } : {}), words } } : {}) }
 }
 
 /** `seen_on_site` as written on the choice field `name`, or undefined with its problem told; `seenOnSiteProblems` is the other half. */

@@ -125,9 +125,10 @@ export function createBrowserLook(deps: BrowserLookDeps) {
         if (going.kind !== 'ok') return notRead(serverWhy(going))
         if (!current()) return notRead('interrupted')
         const lines = pointPage(words)
-        const step = await operator.step({
+        // With nothing to point at, no AI is shown the page.
+        const step = q.item ? await operator.step({
           cli: resolved.cli, model: operator.model, signal, timeoutMs: Math.max(1, deadline - now()), parentEnv, prompt: 'point', material: pointMaterial(q.target, [q.item], lines),
-        })
+        }) : { ok: true as const, text: '' }
         if (!current() || deps.userId() !== userId) return notRead('interrupted')
         const read = step.ok ? q.read(step.text, lines) : null
         if (!read) return notRead('failed')
