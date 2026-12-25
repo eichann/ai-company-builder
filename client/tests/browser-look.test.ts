@@ -196,6 +196,9 @@ test('a page drawn a little later is waited for', async () => {
   let m = 0
   const late = await world({ shown: () => page({ text: ++m < 6 ? '読み込み中' : WAITING }) }).run()
   assert.equal((values(late) || [])[0]?.kind, 'choice')
+  let k = 0
+  const growing = await world({ shown: () => page({ text: ++k < 2 ? '申請番号 R-1042' : WAITING }) }).run()
+  assert.equal((values(growing) || [])[0]?.kind, 'choice', 'not read while it is still changing')
 })
 
 test('refused before the window: a site not registered, a question out of form, a busy window, the server\'s no; the stop drops the answer', async () => {
