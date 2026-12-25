@@ -130,7 +130,7 @@ export interface BrowserWorkDeps {
   /** Where the values read under the consultation's headings, and the numbers a site answered, are held for its next write task; absent: none. */
   carried?: CarriedValues
   /** 催促 that go with a request (features/reminders/desk.ts): offered beside its press. Absent: none. */
-  reminders?: Pick<ReminderDesk, 'prepare'>
+  reminders?: Pick<ReminderDesk, 'prepare' | 'clearWaiting'>
 }
 
 /**
@@ -257,6 +257,12 @@ interface Entry {
   answerAsk?: ((allow: boolean) => void) | null
   /** 催促 offered with its request, or entrusted with it. */
   reminder?: RunReminder | null
+  /** The record 催促 were asked for about with this request, when they could not be made ready: its press's card says so. */
+  noReminder?: string
+  /** The server took the person's press for a write of this run: whether that write arrived decides about the 催促, no later press. */
+  pressWent?: true
+  /** The writes in doubt (their numbers) not answered yet: with every one 「されていなかった」 the 催促 go, with one done they stay. */
+  reminderHangsOn?: Set<number> | null
   /** A write the person sends from ACB waiting for their press (the person's card only), or null. */
   press?: { seq: number; does: string; address: string; verb: string; items: PressCardItem[] } | null
   /**
@@ -464,7 +470,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     return 'text' in named && named.text !== value ? BROWSER_WRITE_CARD_WORDS.ownValueRef(mine.find(m => m.value === named.text)?.label ?? '') : value
   }
 
-  const remindersOf = (e: Entry): { reminders?: ReminderCard } => { const card = e.reminder?.card(); return card ? { reminders: card } : {} }
+  const remindersOf = (e: Entry): { reminders?: ReminderCard } => {
+    const card = e.reminder ? e.reminder.card() : e.noReminder ? { is: 'none' as const } : undefined
+    // That there are none is said where the request is pressed for, not again afterwards.
+    return card && (card.is !== 'none' || e.press) ? { reminders: card } : {}
+  }
 
   function viewOf(e: Entry): BrowserWriteView {
     // A write in doubt: ［済んでいた］［されていなかった］ from its time (the server decides at the press).
@@ -955,7 +965,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : shown(input.task), affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) }), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks],
         addresses: workPlanAddresses(workFrames(run.frames), draft !== null ? run.afterRead ?? [] : []),
         planHash: run.planHash, approvalToken: run.approvalToken, card: null, readAt: null, message: null, result: null, decide: null,
-        inDoubt: null, doubtSettled: null, conversationId: input.conversationId, pressing: null, trails: plan ? [previewTrail, workTrail] : [workTrail], next: null, screen: null, reminder,
+        inDoubt: null, doubtSettled: null, conversationId: input.conversationId, pressing: null, trails: plan ? [previewTrail, workTrail] : [workTrail], next: null, screen: null, reminder, ...(input.remind && !reminder ? { noReminder: input.remind.record } : {}),
       }
       const e = entry
       keep(e)
@@ -1264,7 +1274,14 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // The 催促 went with the person's press: where nothing pressed can have reached the site they go too, also with a draft
       // kept before it, which needed no press.
       const pressed = records.filter(r => r.pressed)
-      if (reminder && !(pressed.length > 0 ? pressed : records).some(r => r.outcome === 'done' || r.outcome === 'unknown')) await reminder.notSent()
+      const requests = pressed.length > 0 ? pressed : records
+      const inDoubt = requests.filter(r => r.outcome === 'unknown' || openRefusals(records).includes(r))
+      if (reminder && !requests.some(r => r.outcome === 'done')) {
+        // In doubt, they wait (nothing goes without a number) until the person says of each such write whether it was saved.
+        const asked = inDoubt.flatMap(r => r.write ?? [])
+        if (inDoubt.length === 0) await reminder.notSent()
+        else if (asked.length === inDoubt.length) e.reminderHangsOn = new Set(asked)
+      }
       input.row?.ended({ end, records })
       const answer = worked.kind === 'answer' ? worked.answer : null
       const checks = answer?.do === 'done' ? answer.checks : []
@@ -1554,7 +1571,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
   }
 
   /** The write in doubt settled on the card: a person's answer (theirs, or one the server already holds), or the site's late one. */
-  function settleDoubt(e: Entry, to: 'done' | 'not_done', headline: string): void {
+  async function settleDoubt(e: Entry, to: 'done' | 'not_done', headline: string): Promise<void> {
     const doubt = e.inDoubt
     if (!doubt || !e.result) return
     // Only the one answered: another write of the same line is still not known.
@@ -1568,6 +1585,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     }
     e.inDoubt = null
     e.doubtSettled = to
+    // Asked on a later request's card, the 催促 are still those of the request the write was of.
+    const of = doubt.runId ? mine(e.userId, e.companyId, doubt.runId) : e
+    if (of?.reminderHangsOn?.delete(doubt.write)) {
+      if (to === 'done') of.reminderHangsOn = null
+      else if (of.reminderHangsOn.size === 0) await of.reminder?.notSent()
+    }
   }
 
   /**
@@ -1585,12 +1608,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     if (!write) return
     const confirmed = write.confirmed as { answer?: unknown } | null | undefined
     if (confirmed && (confirmed.answer === 'done' || confirmed.answer === 'not_done')) {
-      settleDoubt(e, confirmed.answer, confirmed.answer === 'done' ? CW.confirmedDone : CW.confirmedNotDone)
+      await settleDoubt(e, confirmed.answer, confirmed.answer === 'done' ? CW.confirmedDone : CW.confirmedNotDone)
     } else if (write.state === 'done' || write.state === 'verified') {
-      settleDoubt(e, 'done', CW.lateDone)
+      await settleDoubt(e, 'done', CW.lateDone)
     } else if (write.state === 'refused' && write.checked !== false) {
       // Read again and found unchanged (or an older server, which says nothing of it): not saved.
-      settleDoubt(e, 'not_done', CW.lateRefused)
+      await settleDoubt(e, 'not_done', CW.lateRefused)
     } else if ((write.state === 'unknown' || write.state === 'refused') && typeof write.confirmableAt === 'string' && Number.isFinite(Date.parse(write.confirmableAt))) {
       doubt.from = write.confirmableAt
     }
@@ -1688,7 +1711,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const done = (async () => {
         const doubt = e.inDoubt as { write: number; runId?: string }
         const sent = await deps.api.frameConfirm(companyId, doubt.runId ?? runId, { write: doubt.write, answer })
-        if (sent.kind === 'ok') settleDoubt(e, answer, answer === 'done' ? CW.confirmedDone : CW.confirmedNotDone)
+        if (sent.kind === 'ok') await settleDoubt(e, answer, answer === 'done' ? CW.confirmedDone : CW.confirmedNotDone)
         else await syncDoubt(e)
         return sent
       })()
@@ -1731,10 +1754,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (typeof pressed !== 'boolean' || !e.press || !e.answerPress || e.press.seq !== seq) return { ok: false, message: CW.pressGone }
       // Entrusted first, then sent: it lies still until the request has its number, and one that did not go takes it back.
       const answered = (async (): Promise<{ why: string } | 'pressed' | 'denied' | 'failed' | 'gone'> => {
-        const why = pressed && choice !== undefined ? await e.reminder?.press(choice) ?? null : null
+        const why = pressed ? await e.reminder?.press(choice) ?? null : null
         if (why !== null) return { why }
+        if (pressed && e.noReminder !== undefined) await deps.reminders?.clearWaiting(companyId, e.noReminder)
         const came = e.answerPress && e.press?.seq === seq ? await e.answerPress(pressed) : 'gone' as const
-        if (came !== 'pressed') await e.reminder?.notSent()
+        if (came === 'pressed') e.pressWent = true
+        else if (!e.pressWent) await e.reminder?.notSent()
         return came
       })()
       e.pressing = answered

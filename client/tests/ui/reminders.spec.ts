@@ -151,6 +151,16 @@ test('two in a step the site does not name: the member says who gets it before a
   await expect.poll(async () => (await calls(page)).at(-1)).toMatch(/^press 7 h/)
 })
 
+test('asked for and not to be had: one line says so before the press, and the request goes', async ({ page }) => {
+  await open(page, { none: '1' })
+  await expect(page.locator('[data-reminder-none]')).toHaveText('催促は準備できませんでした。申請だけを送ります。')
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
+  await toApply(page)
+  await page.waitForTimeout(1500)
+  await apply(page).click()
+  await expect.poll(() => calls(page)).toEqual(['pressBrowserWrite 7 true'])
+})
+
 test('the site names the steps alone: it says a change of approver is not noticed', async ({ page }) => {
   await open(page, { names: '1' })
   await expect(page.getByText('サイトに人の名前が出ないので、承認者が替わっても、ACB には分かりません。')).toBeVisible()

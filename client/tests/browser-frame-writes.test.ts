@@ -2701,7 +2701,7 @@ for (const [name, o, wanted] of [
     const reminder = { card: () => undefined, page: async (words: BrowserPageWords | null) => { calls.push(words?.lines[0].places[0] ?? 'nothing') }, press: async (c: { hash: string } | null) => { calls.push(`press ${c?.hash}`); return 'why' in o ? o.why : null }, notSent: async () => { calls.push('notSent') }, revise: async () => null, permit: async () => null, entrust: async () => null, stop: async () => null }
     const { w, wiring, tool } = workWorld({
       promise: true, press: true, answers: [CLICK_SAVE, DONE_PLAIN], ...('refused' in o ? { pressLost: 99 } : {}),
-      reminders: { prepare: async (_c, ask) => { calls.push(`prepare ${ask.steps[0].name}`); return reminder } },
+      reminders: { clearWaiting: async () => {}, prepare: async (_c, ask) => { calls.push(`prepare ${ask.steps[0].name}`); return reminder } },
       frameStart: body => ((body as { press?: number }).press === 1 ? { kind: 'ok', value: BOUND({ confirm: 'person', body: ['title'], show: {} } as never) } : { kind: 'refused', code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' }),
     })
     const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON, remind: REMIND })
@@ -2719,7 +2719,7 @@ for (const [name, o, wanted] of [
 }
 
 test('a plan of 催促 that cannot be entrusted goes back to the AI before anything is opened', async () => {
-  const { w, tool } = workWorld({ reminders: { prepare: async () => ({ refused: '直してください' }) } })
+  const { w, tool } = workWorld({ reminders: { clearWaiting: async () => {}, prepare: async () => ({ refused: '直してください' }) } })
   assert.equal(await tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON, remind: REMIND }), '直してください')
   assert.deepEqual(w.calls, [])
 })
@@ -2727,7 +2727,7 @@ test('a plan of 催促 that cannot be entrusted goes back to the AI before anyth
 test('two requests at once for one site: the second waits its turn while the first asks about its 催促; one refused leaves the site free', async () => {
   let asked = 0
   let go = () => {}
-  const { tool } = workWorld({ reminders: { prepare: async () => { asked++; await new Promise<void>(r => { go = r }); return { refused: '直してください' } } } })
+  const { tool } = workWorld({ reminders: { clearWaiting: async () => {}, prepare: async () => { asked++; await new Promise<void>(r => { go = r }); return { refused: '直してください' } } } })
   const ask = () => tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON, remind: REMIND })
   const until = async (n: number) => { for (let i = 0; i < 500 && asked < n; i++) await new Promise(r => setTimeout(r, 1)); assert.equal(asked, n) }
   const first = ask()
@@ -2793,13 +2793,19 @@ test('an app without the press never asks again for a plan refused for it: nothi
   assert.equal(w.site.requests.length, 0)
 })
 
-for (const [name, status, back] of [['refused by the site: they are taken back, though a draft was kept', 422, true], ['taken: they stay', 201, false]] as const) {
+for (const [name, status, answer, back] of [
+  ['refused by the site and not known to be unsaved: they wait, and go at 「されていなかった」, though a draft was kept', 422, 'not_done', 1],
+  ['refused by the site, and 「済んでいた」: they stay', 422, 'done', 0], ['no answer of the site, and 「されていなかった」: they go', null, 'not_done', 1], ['no answer of the site, and 「済んでいた」: they stay', null, 'done', 0],
+  ['taken: they stay', 201, null, 0],
+] as const) {
   test(`催促 follow the write the person pressed for, not a draft kept before it — ${name}`, async () => {
     let taken = 0
+    let t = Date.now()
     const reminder = { card: () => undefined, page: async () => {}, press: async () => null, notSent: async () => { taken++ }, revise: async () => null, permit: async () => null, entrust: async () => null, stop: async () => null }
     const { w, wiring, tool } = workWorld({
-      promise: true, press: true, answers: ['{"do":"click","ref":2}', CLICK_SAVE, DONE_PLAIN], reminders: { prepare: async () => reminder },
-      site: { requests: [], answer: n => ({ status: n === 1 ? 201 : status, body: '{"id":7}' }) },
+      promise: true, press: true, answers: ['{"do":"click","ref":2}', CLICK_SAVE, DONE_PLAIN], reminders: { clearWaiting: async () => {}, prepare: async () => reminder },
+      site: { requests: [], answer: n => (n > 1 && status === null ? null : { status: n === 1 ? 201 : status ?? 0, body: '{"id":7}' }) },
+      now: () => t,
       frameStart: body => {
         const { frames: [request], ...run } = BOUND({ confirm: 'person', body: ['title'], show: {} } as never)
         return (body as { press?: number }).press === 1 ? { kind: 'ok', value: { ...run, frames: [request, { ...BOUND().frames[0], frame: 2, path: '/autosave' }] } } : { kind: 'refused', code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' }
@@ -2810,7 +2816,137 @@ for (const [name, status, back] of [['refused by the site: they are taken back, 
     await wiring.press(COMPANY, FRAME_RUN, 3, true, { hash: 'h1' })
     await words
     assert.deepEqual(w.site.requests.map(r => r.split(' ').slice(0, 2).join(' ')), ['POST /autosave', 'POST /coupons'])
-    assert.equal(taken, back ? 1 : 0)
+    assert.equal(taken, 0, 'nothing before it is known')
+    assert.equal(!!viewOf(wiring)?.result?.confirm, answer !== null)
+    t += 40_000
+    if (answer) assert.equal((await wiring.confirm(COMPANY, FRAME_RUN, answer))?.ok, true)
+    assert.equal(taken, back)
+  })
+}
+
+test('a refused write read again and found unchanged surely did not go: the 催促 go at once; a corrected try the person says no to decides nothing while the first is in doubt', async () => {
+  for (const unchanged of [true, false]) {
+    let taken = 0
+    let t = Date.now()
+    const reminder = { card: () => undefined, page: async () => {}, press: async () => null, notSent: async () => { taken++ }, revise: async () => null, permit: async () => null, entrust: async () => null, stop: async () => null }
+    const { wiring, tool } = workWorld({
+      now: () => t, promise: true, press: true, answers: unchanged ? [CLICK_SAVE, DONE_PLAIN] : [CLICK_SAVE, CLICK_SAVE, DONE_PLAIN], reminders: { clearWaiting: async () => {}, prepare: async () => reminder },
+      reads: unchanged ? { '/coupons': '{"title":"A"}' } : {}, site: { requests: [], answer: () => ({ status: 422, body: '{}' }) },
+      frameStart: body => ((body as { press?: number }).press === 1 ? { kind: 'ok', value: { ...BOUND({ confirm: 'person', body: ['title'], show: {} } as never), afterRead: ['/coupons'] } } : { kind: 'refused', code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' }),
+    })
+    const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON, remind: REMIND })
+    for (const yes of unchanged ? [true] : [true, false]) {
+      for (let i = 0; i < 400 && !viewOf(wiring)?.press; i++) await new Promise(resolve => setTimeout(resolve, 5))
+      assert.ok(viewOf(wiring)?.press)
+      await wiring.press(COMPANY, FRAME_RUN, 3, yes)
+    }
+    await words
+    assert.equal(taken, unchanged ? 1 : 0)
+    if (unchanged) continue
+    t += 40_000
+    await wiring.confirm(COMPANY, FRAME_RUN, 'not_done')
+    assert.equal(taken, 1)
+  }
+})
+
+test('a press with nothing to choose on the card is told to the 催促 before the request goes; ［やめる］ is not', async () => {
+  for (const yes of [true, false]) {
+    const calls: string[] = []
+    const reminder = { card: () => ({ is: 'permit' as const, via: '連絡ツール', needs: 'hear' as const }), page: async () => {}, press: async (c?: unknown) => { calls.push(`press ${c}, sent ${w.site.requests.length}`); return null }, notSent: async () => {}, revise: async () => null, permit: async () => null, entrust: async () => null, stop: async () => null }
+    const { w, wiring, tool } = workWorld({
+      promise: true, press: true, answers: [CLICK_SAVE, DONE_PLAIN], reminders: { clearWaiting: async () => {}, prepare: async () => reminder },
+      frameStart: body => ((body as { press?: number }).press === 1 ? { kind: 'ok', value: BOUND({ confirm: 'person', body: ['title'], show: {} } as never) } : { kind: 'refused', code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' }),
+    })
+    const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON, remind: REMIND })
+    for (let i = 0; i < 400 && !viewOf(wiring)?.press; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    await wiring.press(COMPANY, FRAME_RUN, 3, yes)
+    await words
+    assert.deepEqual(calls, yes ? ['press undefined, sent 0'] : [])
+  }
+})
+
+for (const [name, answers, back] of [['both 「されていなかった」: they go, at the last answer', ['not_done', 'not_done'], [0, 1]], ['one 「済んでいた」: they stay', ['not_done', 'done'], [0, 0]], ['the first 「済んでいた」: they stay', ['done', 'not_done'], [0, 0]]] as const) {
+  test(`two writes of one request in doubt, answered one after the other — ${name}`, async () => {
+    let taken = 0
+    let t = Date.parse('2026-11-25T10:00:00.000Z')
+    let starts = 0
+    const reminder = { card: () => undefined, page: async () => {}, press: async () => null, notSent: async () => { taken++ }, revise: async () => null, permit: async () => null, entrust: async () => null, stop: async () => null }
+    const { wiring, tool } = workWorld({
+      now: () => t, promise: true, press: true, answers: [CLICK_SAVE, CLICK_SAVE, DONE_PLAIN, DONE_PLAIN], reminders: { clearWaiting: async () => {}, prepare: async () => reminder }, site: { requests: [], answer: () => ({ status: 422, body: '{}' }) },
+      frameStart: body => {
+        if ((body as { press?: number }).press !== 1) return { kind: 'refused', code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' }
+        const run = BOUND({ confirm: 'person', body: ['title'], show: {} } as never)
+        return { kind: 'ok', value: starts++ === 0 ? { ...run, runId: EARLIER_RUN, frames: [{ ...run.frames[0], left: 2, max: 2 }] } : { ...run, doubts: [{ ...EARLIER, write: 2 }] } }
+      },
+    })
+    const earlier = () => (wiring.card(COMPANY, EARLIER_RUN) as { ok: true; view: BrowserWriteView } | null)?.view
+    const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON, remind: REMIND })
+    for (let n = 0; n < 2; n++) {
+      for (let i = 0; i < 400 && !earlier()?.press; i++) await new Promise(resolve => setTimeout(resolve, 5))
+      assert.ok(earlier()?.press, `press ${n}`)
+      await wiring.press(COMPANY, EARLIER_RUN, 3, true, { hash: 'h1' })
+    }
+    await words
+    t += 60_000
+    await wiring.confirm(COMPANY, EARLIER_RUN, answers[0])
+    assert.equal(taken, back[0])
+    // The other is asked about on the next request's card.
+    const again = wiring.work({ companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: 'いつものクーポン', skill: 'coupons', items: [], said: [], values: PERSON, signal: new AbortController().signal, onCard: () => {} } as never)
+    for (let i = 0; i < 200 && !viewOf(wiring)?.result?.confirm?.canNow; i++) await new Promise(r => setTimeout(r, 5))
+    await wiring.confirm(COMPANY, FRAME_RUN, answers[1])
+    assert.equal(taken, back[1])
+    await again
+  })
+}
+
+test('a write in doubt answered on a later request’s card decides about the 催促 of the request it was of, once', async () => {
+  let taken = 0
+  let t = Date.parse('2026-11-25T10:00:00.000Z')
+  let starts = 0
+  const reminder = { card: () => undefined, page: async () => {}, press: async () => null, notSent: async () => { taken++ }, revise: async () => null, permit: async () => null, entrust: async () => null, stop: async () => null }
+  const { wiring, tool } = workWorld({
+    now: () => t, promise: true, press: true, answers: [CLICK_SAVE, DONE_PLAIN, DONE_PLAIN], reminders: { clearWaiting: async () => {}, prepare: async () => reminder }, site: { requests: [], answer: () => null },
+    frameStart: body => {
+      if ((body as { press?: number }).press !== 1) return { kind: 'refused', code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' }
+      const run = BOUND({ confirm: 'person', body: ['title'], show: {} } as never)
+      return { kind: 'ok', value: starts++ === 0 ? { ...run, runId: EARLIER_RUN } : { ...run, doubts: [{ ...EARLIER, write: 1 }] } }
+    },
+  })
+  const earlier = () => (wiring.card(COMPANY, EARLIER_RUN) as { ok: true; view: BrowserWriteView } | null)?.view
+  const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON, remind: REMIND })
+  for (let i = 0; i < 400 && !earlier()?.press; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await wiring.press(COMPANY, EARLIER_RUN, 3, true, { hash: 'h1' })
+  await words
+  t += 60_000
+  // The next message of the consultation asks for it again.
+  const again = wiring.work({ companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: 'いつものクーポン', skill: 'coupons', items: [], said: [], values: PERSON, signal: new AbortController().signal, onCard: () => {} } as never)
+  for (let i = 0; i < 200 && !viewOf(wiring)?.result?.confirm?.canNow; i++) await new Promise(r => setTimeout(r, 5))
+  assert.equal(taken, 0)
+  await wiring.confirm(COMPANY, FRAME_RUN, 'not_done')
+  assert.equal(taken, 1)
+  await again
+  await wiring.confirm(COMPANY, EARLIER_RUN, 'not_done')
+  assert.equal(taken, 1)
+})
+
+for (const [name, prepare] of [['nothing to be had now', async () => null], ['the asking failed', async () => { throw new Error('x') }], ['the site names nobody of the company', async () => ({ card: () => ({ is: 'none' as const }), page: async () => {}, press: async () => null, notSent: async () => {}, revise: async () => null, permit: async () => null, entrust: async () => null, stop: async () => null })]] as const) {
+  test(`催促 asked for that could not be made ready are said on the card that is pressed, and nowhere else: ${name}`, async () => {
+    const run = async (remind?: typeof REMIND) => {
+      const cleared: string[] = []
+      const { w, wiring, tool } = workWorld({
+        promise: true, press: true, answers: [CLICK_SAVE, DONE_PLAIN], reminders: { prepare, clearWaiting: async (_c, record) => { cleared.push(`${record}, sent ${w.site.requests.length}`) } },
+        frameStart: body => ((body as { press?: number }).press === 1 ? { kind: 'ok', value: BOUND({ confirm: 'person', body: ['title'], show: {} } as never) } : { kind: 'refused', code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' }),
+      })
+      const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON, ...(remind ? { remind } : {}) })
+      for (let i = 0; i < 400 && !viewOf(wiring)?.press; i++) await new Promise(resolve => setTimeout(resolve, 5))
+      const asked = viewOf(wiring)?.reminders
+      await wiring.press(COMPANY, FRAME_RUN, 3, true)
+      await words
+      return [asked, viewOf(wiring)?.reminders, cleared]
+    }
+    // What an earlier try at the record left waiting goes before the request does; with something prepared, that is its own to do.
+    assert.deepEqual(await run(REMIND), [{ is: 'none' }, undefined, name.startsWith('the site') ? [] : ['r1, sent 0']])
+    assert.deepEqual(await run(), [undefined, undefined, []])
   })
 }
 
