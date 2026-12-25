@@ -10,12 +10,16 @@ test('each recipient shows its source; everything that goes is on the card, and 
   const state = await openPreview(page, 'mail-draft-card')
   const card = page.getByRole('group', { name: 'メール：本日はありがとうございました' })
   const to = card.getByRole('list', { name: '宛先' })
-  await expect(to).toContainText('鈴木 一郎 <suzuki@a-corp.example>（カレンダーの参加者）')
-  await expect(to).toContainText('山口 花子 <yamaguchi@a-corp.example>（HubSpot の連絡先）')
+  await expect(card).toContainText('鈴木 一郎さん ほか3人へ、メールを送ります')
+  await expect(to.getByRole('listitem')).toHaveText(['鈴木 一郎suzuki@a-corp.exampleはじめて送る相手', '山口 花子yamaguchi@a-corp.exampleはじめて送る相手'])
   const cc = card.getByRole('list', { name: 'CC' })
-  await expect(cc).toContainText('田中 <tanaka@div.example>（ACB のメンバー）')
-  await expect(cc).toContainText('partner@third.example（あなたが入力）')
-  await expect(card).toContainText('この宛先に送るのは初めてです')
+  // One typed in by hand says so where it stands; where the others came from is one press away.
+  await expect(cc.getByRole('listitem')).toHaveText(['田中tanaka@div.example', 'partner@third.example（あなたが入力）はじめて送る相手'])
+  const from = card.getByText('山口 花子 <yamaguchi@a-corp.example>（HubSpot の連絡先）')
+  await expect(from).toBeHidden()
+  await card.getByText('くわしく', { exact: true }).click()
+  await expect(from).toBeVisible()
+  await card.getByText('くわしく', { exact: true }).click()
   await expect(card).toContainText('本文にリンクが 1 つあります')
   // The link itself is named above the send button, not only counted.
   await expect(card.getByRole('list', { name: 'リンク' })).toHaveText('https://example.com/doc')
@@ -24,7 +28,7 @@ test('each recipient shows its source; everything that goes is on the card, and 
   await expect(card).not.toContainText('ハッシュ')
   await expect(card).not.toContainText('OAuth')
 
-  await expect(card).toContainText('中身が変わっていないことを確かめて送ります。送ったメールは取り消せません。')
+  await expect(card).toContainText('送ったメールは取り消せません。')
   // A draft without the AI's mark (made before it existed): 「返事を待つ」 offered, unticked; nothing waits.
   await expect(card.getByRole('checkbox', { name: /返事を待つ/ })).not.toBeChecked()
   await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
@@ -73,7 +77,7 @@ test('a mail on the same meeting already sent: the card shows who and when, and 
   await expect(earlier).toHaveCount(0)
   await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
   await earlier.getByLabel('それでも送る理由').fill('先方の別の担当者にも送るため')
-  await anyway.click()
+  await pressMailSend(anyway)
   await expect(page.getByLabel('受け取った理由')).toHaveText('先方の別の担当者にも送るため')
   await expect(card).toHaveAttribute('data-state', 'sent')
   await expect(card.getByRole('group', { name: '先に送られたメール' })).toHaveCount(0)
@@ -98,6 +102,9 @@ test('attached PDFs: each shown with its size, opened as stored, one taken off; 
   await expect(card.getByRole('region', { name: '提案書（株式会社サンプル様）.pdfの中身（1ページ）' })).toBeVisible()
   await expect(card.getByRole('button', { name: 'この内容で送る' })).toHaveAttribute('disabled', '')
   await page.evaluate(() => (window as unknown as { givePages: () => void }).givePages())
+  // The second file stands small; pressed, it is as large as the first.
+  await card.getByRole('button', { name: '別紙_見積.pdfを大きく見る' }).click()
+  await expect(card.getByRole('button', { name: '小さくする' })).toBeVisible()
   await expect(card.getByRole('region', { name: '別紙_見積.pdfの中身（1ページ）' })).toBeVisible()
   // Back from the edit form the files are read again, and the send waits again.
   const send = card.getByRole('button', { name: 'この内容で送る' })
@@ -110,7 +117,7 @@ test('attached PDFs: each shown with its size, opened as stored, one taken off; 
   await card.getByRole('button', { name: '別紙_見積.pdfを外す' }).click()
   await expect(files.getByRole('listitem')).toHaveCount(1)
   await expect(card.getByRole('status')).toContainText('外しました')
-  await expect(card).toContainText('付いているファイルも、このまま送ります')
+  await expect(card.locator('[data-mail-to]')).toContainText('ファイル 1 つ')
   await expect(page.getByLabel('受け取ったファイル')).toHaveCount(0)
   await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
   await expect(page.getByLabel('受け取った印')).toHaveText(`sha256:${'f1'.repeat(32)}`)
@@ -190,16 +197,17 @@ test('the member\'s own unknown mail on a card stored before the server said who
 test('調べたことはカードに一行で出る（開くと同じ数の一覧）、送るのは1回の押しのまま — the basis line, and no extra press to send', async ({ page }) => {
   const state = await openPreview(page, 'mail-draft-card')
   const card = page.getByRole('group', { name: 'メール：本日はありがとうございました' })
-  const line = card.locator('[data-basis] summary')
-  await expect(line).toHaveText('調べたこと：案件1・やること2　書かなかったこと1')
+  await expect(card.locator('[data-basis-left-out]')).toHaveText('書かなかったこと：値引きの上限（社内の決まり）')
+  const line = card.locator('[data-basis] > p')
+  await expect(line).toHaveText('調べたこと：案件1・やること2　確かめられなかったこと1・書かなかったこと1')
   // Closed until someone opens it; the list holds exactly what the line counts.
   const list = card.getByRole('list', { name: '調べた記録' })
   await expect(list).toBeHidden()
-  await line.click()
-  await expect(list.getByRole('listitem')).toHaveCount(4)
+  await card.getByText('くわしく', { exact: true }).click()
+  await expect(list.getByRole('listitem')).toHaveCount(5)
   await expect(list).toContainText('案件：A社 導入案件')
-  // What could not be confirmed is said once, beside the send button.
-  await expect(list).not.toContainText('次回の日程')
+  // What could not be confirmed stands beside the send button, not said again on the card.
+  await expect(card.locator('[data-basis-care]')).toHaveCount(0)
   await expect(list).toContainText('書かなかったこと：値引きの上限（社内の決まり）')
   // Nothing of it is in the mail.
   await expect(card.getByLabel('本文')).not.toContainText('値引き')
@@ -221,9 +229,9 @@ test('確かめられなかったこと stand open above the send button, what i
   expect(last!.y + last!.height).toBeLessThan(button!.y)
   await pressMailSend(send)
   await expect(page.getByLabel('受け取った印')).toHaveText(SHOWN_HASH)
-  // Sent: said in the folded line again.
+  // Sent: behind ［くわしく］.
   await expect(card.locator('[data-unconfirmed]')).toHaveCount(0)
-  await expect(card.locator('[data-basis] summary')).toContainText('確かめられなかったこと3')
+  await expect(card.locator('[data-basis]')).toContainText('確かめられなかったこと3')
   expectNoPageErrors(state)
 })
 
@@ -320,6 +328,8 @@ test('a low window with the chat at its bottom: whom it goes to, the first-time 
   // As a chat that scrolled to its end: the button at the bottom edge, the card's own recipients above the window.
   await send.evaluate(el => el.scrollIntoView({ block: 'end' }))
   await expect(card.getByRole('list', { name: '宛先' })).not.toBeInViewport()
+  await expect(line).toBeVisible()
+  await send.evaluate(el => el.scrollIntoView({ block: 'end' }))
   await expect(line).toBeInViewport({ ratio: 0.95 })
   await expect(line).toHaveText('送る相手：鈴木 一郎 <suzuki@a-corp.example>（はじめて）、山口 花子 <yamaguchi@a-corp.example>（はじめて） ほか 2 人（はじめて 1 人）')
   await expect(send).toHaveAccessibleDescription(/鈴木 一郎/)
@@ -331,6 +341,7 @@ test('a low window with the chat at its bottom: whom it goes to, the first-time 
   await expect(card.getByRole('status')).toContainText('まだ送っていません')
   await expect(page.getByLabel('受け取った印')).toHaveCount(0)
   await send.evaluate(el => el.scrollIntoView({ block: 'end' }))
+  await expect(send).toBeEnabled()
   await send.click()
   await expect(page.getByLabel('受け取った印')).toHaveText(SHOWN_HASH)
   // The files are counted there too; a Slack reply says its thread.
@@ -343,7 +354,7 @@ test('the recipient changed since the card was drawn: said as that, and the new 
   const card = page.getByRole('group', { name: 'メール：本日はありがとうございました' })
   await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
   await expect(card.getByRole('status')).toContainText('宛先が変わったので、新しい宛先と内容を出しました。まだ送っていません。')
-  await expect(card.locator('[data-mail-to]')).toHaveText('送る相手：井上 健 <inoue@other.example>（はじめて）')
+  await expect(card.getByRole('list', { name: '宛先' })).toHaveText('井上 健inoue@other.exampleはじめて送る相手')
   await expect(card).toHaveAttribute('data-state', 'draft')
   expectNoPageErrors(state)
 })
@@ -456,8 +467,13 @@ for (const [where, open] of [
     await expect(card).toBeVisible()
     const box = await open(card)
     const typed = await box.inputValue()
+    const action = card.locator('[data-card-actions] button').first()
+    const top = () => action.evaluate(el => el.getBoundingClientRect().top - el.closest('[role="group"]')!.getBoundingClientRect().top)
+    const before = await top()
     await change(page, NEW_BODY)
     await expect(card).toContainText('AI が下書きを直しました。書きかけの文は残しています。')
+    // On a line of its own under the buttons: the one about to be pressed stays where it was.
+    expect(await top()).toBe(before)
     await expect(box).toHaveValue(typed)
     if (where === 'the edit form') {
       await card.getByRole('button', { name: '保存する' }).click()
@@ -581,8 +597,8 @@ for (const [why, says] of [['consent', '「返事を送る許可」が要りま�
 test('a first Slack message to a colleague: whom it goes to is shown, no thread is named, and one press sends it naming them', async ({ page }) => {
   const state = await openPreview(page, 'mail-draft-card', { slack: 'start' })
   const card = page.getByRole('group', { name: 'Slack で送る文の下書き' })
-  await expect(card.getByRole('list', { name: '宛先' })).toContainText('森谷 舞 <moriya@div.example>')
-  await expect(card.locator('[data-mail-to]')).toHaveText('送る相手：森谷 舞 <moriya@div.example>')
+  await expect(card.getByRole('list', { name: '宛先' })).toHaveText('森谷 舞moriya@div.example')
+  await expect(card).toContainText('森谷 舞さんへ、Slack で送ります')
   await expect(card).not.toContainText('スレッド')
   await expect(card).not.toContainText('返')
   await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
@@ -637,7 +653,7 @@ test('a first Slack message sent long ago, or a colleague\'s own: neither says i
 test('a Slack reply still says its thread, and its send names nobody', async ({ page }) => {
   await openPreview(page, 'mail-draft-card', { slack: 'consent' })
   const card = page.getByRole('group', { name: 'Slack の返事の下書き' })
-  await expect(card.locator('[data-mail-to]')).toHaveText('送る相手：元の Slack のスレッド')
+  await expect(card).toContainText('元の Slack のスレッドに、あなたとして返します。')
   await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
   await expect(page.getByLabel('受け取ったファイル')).toHaveText('null')
 })
@@ -689,3 +705,64 @@ test('a send whose answer never came, read back: sent says so, and one not known
   await expect(send).toHaveCount(0)
   expectNoPageErrors(state)
 })
+
+test('whom it goes to is said once: by the card while its list is on screen, by the line above the send button once it is not', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { long: '1' })
+  const card = page.getByRole('group', { name: 'メール：お見積りのご送付' })
+  const send = card.getByRole('button', { name: 'この内容で送る' })
+  await send.scrollIntoViewIfNeeded()
+  await expect(card.getByRole('list', { name: '宛先' })).toBeInViewport({ ratio: 1 })
+  await expect(card.locator('[data-mail-to]')).toBeHidden()
+  await expect(send).toHaveAccessibleDescription(/suzuki@a-corp\.example/)
+  await expect(send).toBeEnabled()
+  const inCard = () => send.evaluate(el => el.getBoundingClientRect().top - el.closest('[role="group"]')!.getBoundingClientRect().top)
+  const before = await inCard()
+  // The window made low: the button is still there, the list is not.
+  await page.setViewportSize({ width: 1280, height: 260 })
+  await send.evaluate(el => el.scrollIntoView({ block: 'end' }))
+  await expect(card.getByRole('list', { name: '宛先' })).not.toBeInViewport()
+  await expect(card.locator('[data-mail-to]')).toBeVisible()
+  await expect(card.locator('[data-mail-to]')).toContainText('鈴木 一郎 <suzuki@a-corp.example>（はじめて）')
+  // Its place was kept: the button did not move for it.
+  expect(await inCard()).toBe(before)
+  expectNoPageErrors(state)
+})
+
+test('something lies over the card\'s list of whom it goes to: the press sends nothing, and the line above the button says it', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { long: '1' })
+  const card = page.getByRole('group', { name: 'メール：お見積りのご送付' })
+  const send = card.getByRole('button', { name: 'この内容で送る' })
+  await send.scrollIntoViewIfNeeded()
+  await expect(send).toBeEnabled()
+  await card.getByRole('list', { name: '宛先' }).evaluate(el => {
+    // It moves with the list, so the press's own scroll to the button does not uncover it.
+    const box = el.closest<HTMLElement>('[role="group"]')!
+    const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top
+    box.style.position = 'relative'
+    box.insertAdjacentHTML('beforeend', `<div style="position:absolute;left:0;right:0;top:${top - 20}px;height:60px;background:#ccc"></div>`)
+  })
+  await send.click()
+  await expect(card.getByRole('status')).toContainText('まだ送っていません')
+  await expect(card.getByRole('list', { name: '宛先' })).toBeInViewport({ ratio: 1 })
+  await expect(card.locator('[data-mail-to]')).toBeVisible()
+  await expect(page.getByLabel('受け取った印')).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+for (const [width, height] of [[1280, 800], [1280, 420], [420, 520], [420, 300]] as const) {
+  test(`one press, a second after the card and its button are on screen, sends (${width}×${height}, four recipients): the button stays where it was seen`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    const state = await openPreview(page, 'mail-draft-card')
+    const card = page.getByRole('group', { name: 'メール：本日はありがとうございました' })
+    const send = card.getByRole('button', { name: 'この内容で送る' })
+    // Read from the top, as a person does, until the button has just come into view.
+    await send.evaluate(el => el.scrollIntoView({ block: 'end' }))
+    const seen = (await send.boundingBox())!
+    await page.waitForTimeout(1_500)
+    expect(await send.boundingBox()).toEqual(seen)
+    // One press where it was seen, nothing waited for: no second try.
+    await page.mouse.click(seen.x + seen.width / 2, seen.y + seen.height / 2)
+    await expect(page.getByLabel('受け取った印')).toHaveText(SHOWN_HASH)
+    expectNoPageErrors(state)
+  })
+}

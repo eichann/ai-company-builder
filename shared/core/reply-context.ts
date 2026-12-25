@@ -125,9 +125,10 @@ export function basisLine(b: DraftBasisView): string {
   return `調べたこと：${used}${rest.length > 0 ? `　${rest.join('・')}` : ''}`
 }
 
-/** The line asks for attention (確かめられなかったこと, or nothing was looked up). */
-export function basisNeedsCare(b: DraftBasisView): boolean {
-  return !b.lookedUp || b.unconfirmed.length > 0
+/** What of the line stands on the card by itself, not behind ［くわしく］, in the attention colour; null: nothing. */
+export function basisCare(b: DraftBasisView): string | null {
+  if (!b.lookedUp) return basisLine(b)
+  return b.unconfirmed.length > 0 ? `確かめられなかったこと：${b.unconfirmed.join('、')}` : null
 }
 
 /** Pieces of a text that tell what it is about: pairs of kanji, words in katakana, letters and digits. 「確認」 says nothing. */

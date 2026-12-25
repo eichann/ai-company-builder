@@ -319,7 +319,7 @@ test('a Slack 連絡 with no draft: the box replies in its thread, the body only
 })
 
 test('a reply written on the card goes through the same confirm step: a link typed in, an address written to for the first time; nothing sent until confirmed', async ({ page }) => {
-  for (const [risky, text, warn] of [[null, '資料: https://example.com/doc', '本文にリンクが 1 つあります'], ['first', 'お世話になっております。', 'この宛先に送るのは初めてです']] as const) {
+  for (const [risky, text, warn] of [[null, '資料: https://example.com/doc', '本文にリンクが 1 つあります'], ['first', 'お世話になっております。', 'はじめて送る相手']] as const) {
     await openPreview(page, 'inbox', { contact: 'own', ...(risky ? { risky } : {}) })
     await openCard(page)
     await box(page).fill(text)

@@ -117,7 +117,8 @@ export interface PreviewServer {
   world: Loaded['world']
 }
 
-export async function startPreviewServer(loaded: Loaded, opts: { port?: number; runs?: RunScript[] } = {}): Promise<PreviewServer> {
+/** `stillAt`: the screens' clock stands at that day's morning (pictures). */
+export async function startPreviewServer(loaded: Loaded, opts: { port?: number; runs?: RunScript[]; stillAt?: string } = {}): Promise<PreviewServer> {
   const { manifest } = loaded.world
   const world = loaded.world
   // The demo script's AI runs, played to the screen as in the demo (no sheet here: a run that waits to send stays waiting).
@@ -137,9 +138,9 @@ export async function startPreviewServer(loaded: Loaded, opts: { port?: number; 
   const slots = slotsOf(loaded)
   const files = new Map(loaded.check.pkg.files.filter(f => f.path.startsWith('ui/')).map(f => [f.path, f.bytes]))
   /** The sample's 「きょう」, before a screen's own scripts: a file under its folder, the only place its policy lets a script be. */
-  const { today } = loaded.data
+  const today = opts.stillAt ?? loaded.data.today
   const CLOCK = 'ui/__acb-kit-today.js'
-  if (today) files.set(CLOCK, Buffer.from(clockScript(today)))
+  if (today) files.set(CLOCK, Buffer.from(clockScript(today, opts.stillAt !== undefined)))
   const withClock = (html: string) => {
     const tag = `<script src="${prefix}${CLOCK.slice('ui/'.length)}"></script>`
     // First in the page, after its doctype (before it, the browser would lay the screen out by its old rules).

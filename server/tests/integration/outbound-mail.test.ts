@@ -1758,6 +1758,22 @@ describe('one send per source: what was already sent is shown, a reason lets it 
       expect(stateOf(work).state).toBe(done)
     }
 
+    // Each sent on its own, the mail first: done once the approval it also prepared is approved (not while it is asked).
+    const later = writer.create(CO, { type: 'approval', title: '後から決まる承認', folder: '営業部', state: 'pending', fields: {}, links: {}, actor: { id: 'm-sato', kind: 'human', source: null } })
+    const mailFirst = (await drafted(satoToken, { meetingId: m })).draft
+    const reversed = await runTask('先にメールを送るやること', [mailFirst.id, later.record.id])
+    expect((await send('m-sato', mailFirst, { resendReason: '先に送る分' })).body.data?.outcome).toBe('sent')
+    expect(stateOf(reversed).state).toBe('todo')
+    const { createServiceRecordWriter } = await import('../../src/services/record-engine')
+    const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
+    const { systemClock, randomIds } = await import('../../src/adapters/system')
+    const wired = createServiceRecordWriter({
+      companyData: sqliteCompanyData(db), transactions: sqliteTransactions(db), clock: systemClock, ids: randomIds, isMember: () => true, roleOf: () => 'member', notify: () => {},
+      recordWritten: services.outboundMail.recordWritten,
+    })
+    expect(wired.transition(CO, { recordId: later.record.id, action: 'approve', expectedVersion: 1, to: 'approved', quiet: true, actor: { id: 'm-tanaka', kind: 'human', source: null } })).toMatchObject({ ok: true })
+    expect(stateOf(reversed).state).toBe('done')
+
     // Unknown outcome (the provider did not answer): not sent, the やること stays.
     const unsure = (await drafted(satoToken, { meetingId: m })).draft
     const waiting = await runTask('届いたか分からないメールのやること', [unsure.id])
@@ -3881,10 +3897,48 @@ describe('「議事録を確認する」 finished by the meeting\'s thank-you se
     const { meeting, review } = meetingWithReview('案の無い会議')
     await thanks(sato, meeting, 'outside')
     expect(stateOf(review).state).toBe('done')
-    expect(services.recordEngine.history(owner, review).value.entries.at(-1)).toMatchObject({ action: 'complete', actorId: 'acb:mail-sent', note: 'この会議のお礼を送ったので、確認も終わりにしました' })
+    expect(services.recordEngine.history(owner, review).value.entries.at(-1)).toMatchObject({ action: 'complete', actorId: 'acb:mail-sent', note: 'この会議のお礼を送り、案も残っていないので、確認も終わりにしました' })
     const back = await services.recordEngine.act(sato, human, review, 'reopen', { expectedVersion: stateOf(review).version })
     expect(back.ok, JSON.stringify(back)).toBe(true)
     expect((await services.recordEngine.act(sato, human, review, 'complete', { expectedVersion: stateOf(review).version })).ok).toBe(true)
+  })
+
+  /** A 案 of the meeting, as the reading's AI leaves its homework. */
+  function proposalOf(meetingId: string, title: string): string {
+    const p = writer.create(CO, { type: 'task', title, folder: '営業部', fields: { assignee: 'm-sato', requested_by: 'm-sato' }, links: { meeting: [meetingId] }, actor: by })
+    expect(p.ok, JSON.stringify(p)).toBe(true)
+    db.prepare("UPDATE record_state SET state = 'proposed' WHERE company_id = ? AND record_id = ?").run(CO, p.record.id)
+    return p.record.id
+  }
+  const decide = async (id: string, action: 'adopt' | 'dismiss') => {
+    const r = await services.recordEngine.act(sato, human, id, action, { expectedVersion: stateOf(id).version })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+  }
+
+  it('the 案 decided after the thank-you: done with the last one, added or put away — not before the thank-you, nor again once brought back', async () => {
+    for (const last of ['adopt', 'dismiss'] as const) {
+      const { meeting, review } = meetingWithReview(`案が後から決まる会議 ${last}`)
+      const [first, second] = [proposalOf(meeting, '資料を送る'), proposalOf(meeting, '日程を決める')]
+      await thanks(sato, meeting, 'outside')
+      await decide(first, 'adopt')
+      expect(stateOf(review).state).toBe('todo')
+      await decide(second, last)
+      expect(stateOf(review).state).toBe('done')
+      expect(services.recordEngine.history(owner, review).value.entries.at(-1)).toMatchObject({ action: 'complete', actorId: 'acb:mail-sent' })
+      // Brought back by its person: theirs from now on, whatever is decided next.
+      expect((await services.recordEngine.act(sato, human, review, 'reopen', { expectedVersion: stateOf(review).version })).ok).toBe(true)
+      const another = proposalOf(meeting, 'もう1つの宿題')
+      await decide(another, 'dismiss')
+      expect(stateOf(review).state).not.toBe('done')
+    }
+    // No thank-you sent (or only among members): the last 案 decided finishes nothing.
+    const quiet = meetingWithReview('お礼を送っていない会議')
+    await decide(proposalOf(quiet.meeting, '資料を送る'), 'adopt')
+    const internal = meetingWithReview('社内だけに送り、案が後から決まる会議')
+    const theirs = proposalOf(internal.meeting, '資料を送る')
+    await thanks(sato, internal.meeting, 'colleague')
+    await decide(theirs, 'adopt')
+    expect([stateOf(quiet.review).state, stateOf(internal.review).state]).toEqual(['todo', 'todo'])
   })
 
   it('kept for its person: a 案 left, a colleague sent it, a mail among members only, or a job of theirs waiting for them to finish it', async () => {
