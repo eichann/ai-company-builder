@@ -199,7 +199,7 @@ const PROBLEM_TEXT = {
   moved_across_folders: 'この id の記録は別の場所（非公開のフォルダの中と外）にあります。アプリが新しい id を付け直します',
   type_changed: '記録の型は変えられません。いまの型のままにしています',
   unknown_type: 'この型の定義がありません（.acb/types/ に定義を置いてください）',
-  type_has_rules: 'この型には、プラグインの決まり（この値にするには、この欄が要る・作れる人・同じ物は1つだけ）があります。会社のファイルに替えると決まりが守られなくなるため、いまの定義のままにしています',
+  type_has_rules: 'この型には、プラグインの決まり（この値にするには、この欄が要る・作れる人・同じ物は1つだけ・時間がたったら知らせる）があります。会社のファイルに替えると決まりが守られなくなるため、いまの定義のままにしています',
   type_file_removed: '定義のファイルが消えました。いまの定義をそのまま使います',
   server_only_type: 'この型の記録はサーバーだけに置きます。このファイルは記録としては読まず、ふつうのファイルのままにしています',
 }
@@ -277,8 +277,8 @@ export function applyRecordChanges(records: RecordRepository, input: ApplyInput)
     }
     if (cur) {
       // Stored, the file's definition would be the one in force, without them.
-      // Its rules, who may make one (`create_who`) and what is only one (`unique`) alike: a company file holds none.
-      if (cur.definition.rules || cur.definition.createWho || cur.definition.unique) { problem(c.path, 'type_has_rules', PROBLEM_TEXT.type_has_rules); continue }
+      // Its rules, who may make one (`create_who`) and what is only one (`unique`) and its `waits` alike: a company file holds none.
+      if (cur.definition.rules || cur.definition.createWho || cur.definition.unique || cur.definition.waits) { problem(c.path, 'type_has_rules', PROBLEM_TEXT.type_has_rules); continue }
       const change = compareTypeDefinitions(cur.definition, def)
       if (change.breaking.length > 0) {
         problem(c.path, 'breaking_type_change', breakingWords(change.breaking))

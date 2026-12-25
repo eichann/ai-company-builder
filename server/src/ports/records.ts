@@ -197,6 +197,8 @@ export interface RecordArrivalRow {
   via: { plugin: string; version: string } | null
   /** An AI's row the member asked for (`LedgerEntry.askedBy`), else null. */
   askedBy: string | null
+  /** When it was written (the server's clock). */
+  at: string
 }
 
 /** The columns read access is decided from. */
