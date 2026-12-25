@@ -369,7 +369,9 @@ export interface BrowserWriteView {
 export type BrowserWriteGetResult = { ok: true; view: BrowserWriteView } | { ok: false; message: string }
 
 const isStrMax = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max
-const strList = (v: unknown, n = 20): v is string[] => Array.isArray(v) && v.length <= n && v.every(x => isStrMax(x, 1000))
+const strList = (v: unknown, n = 20, chars = 1000): v is string[] => Array.isArray(v) && v.length <= n && v.every(x => isStrMax(x, chars))
+/** The plan's sentences and addresses: room for all a declaration may hold (16 writes, 8 fixed and 8 bound fields each), so a full one never drops the card. */
+const planList = (v: unknown): v is string[] => strList(v, 40, 4000)
 const PHASES: readonly BrowserWriteCardPhase[] = ['confirming', 'preparing', 'ready', 'running', 'finished', 'failed']
 const OUTCOMES = ['succeeded', 'stopped', 'failed', 'partial', 'unknown']
 
@@ -378,7 +380,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   if (!v || typeof v !== 'object') return null
   const x = v as Record<string, unknown>
   if (!isStrMax(x.title, 200) || !isStrMax(x.siteLabel, 200) || !PHASES.includes(x.phase as BrowserWriteCardPhase)) return null
-  if (!Array.isArray(x.values) || x.values.length > 20 || !strList(x.sentences) || (x.addresses !== undefined && !strList(x.addresses, 40))) return null
+  if (!Array.isArray(x.values) || x.values.length > 20 || !planList(x.sentences) || (x.addresses !== undefined && !planList(x.addresses))) return null
   const values: BrowserWriteCardValue[] = []
   for (const raw of x.values) {
     const e = raw as Record<string, unknown>
@@ -422,7 +424,7 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   const press = readPress(x.press)
   const fixDraft = readFixDraft(x.fixDraft)
   return {
-    title: x.title, siteLabel: x.siteLabel, ...(isStrMax(x.siteHost, 253) ? { siteHost: x.siteHost } : {}), phase: x.phase as BrowserWriteCardPhase, values, sentences: [...x.sentences], ...(strList(x.addresses, 40) && x.addresses.length > 0 ? { addresses: [...x.addresses] } : {}), card,
+    title: x.title, siteLabel: x.siteLabel, ...(isStrMax(x.siteHost, 253) ? { siteHost: x.siteHost } : {}), phase: x.phase as BrowserWriteCardPhase, values, sentences: [...x.sentences], ...(planList(x.addresses) && x.addresses.length > 0 ? { addresses: [...x.addresses] } : {}), card,
     readAt: x.readAt as string | null, contentHash: x.contentHash as string | null, message: x.message as string | null, result,
     ...(x.cancellable === true ? { cancellable: true } : {}), ...(trail ? { trail } : {}), ...(next ? { next } : {}), ...(screen ? { screen } : {}),
     ...(ask ? { ask } : {}), ...(press ? { press } : {}), ...(fixDraft ? { fixDraft } : {}), ...(mine ? { mine } : {}),

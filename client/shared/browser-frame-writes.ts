@@ -1414,6 +1414,12 @@ export const BROWSER_WORK_CARD_WORDS = {
   does: (times: ReadonlyArray<readonly [string, number]>) => `サイトへ書くこと：${times.map(([what, n]) => `${what} ${n}回まで`).join('、')}`,
   /** One of a run's writes by its place among them: the same name where it is spoken of without its address. */
   frameAt: (i: number, all: number) => (all > 1 ? `${i + 1}つ目の書く先` : '書く先'),
+  /** What a write sent on ［任せる］ alone carries: its fixed fields and the fields that take a promised value (a `_method` is said as what is done). */
+  carries: (f: WorkFrame): string => {
+    const fixed = Object.entries(f.fields).filter(([k]) => k !== '_method').map(([k, v]) => `${k}=${v}`)
+    const bound = Object.entries(f.bind ?? {}).map(([k, label]) => `${k}＝「${label}」`)
+    return [...(fixed.length > 0 ? [`決まった項目：${fixed.join('、')}`] : []), ...(bound.length > 0 ? [`約束した値を入れる項目：${bound.join('、')}`] : [])].join('。')
+  },
   /** Where the run reads after it writes, to check what it wrote (the declaration's after_read), in one line. */
   afterRead: (addresses: readonly string[]) => `書いたあと確かめに読むところ：${addresses.join('、')}`,
   resultTitle: 'AI がサイトで書いたこと',
@@ -1575,11 +1581,15 @@ export function workCardButtons(view: Partial<Pick<BrowserWriteView, 'next' | 'f
   }
 }
 
-/** The plan card's sentences: what will be done, who else is affected, what is done at the site and how many times at most. */
+/**
+ * The plan card's sentences: what will be done, who else is affected, what is done at the site and how many times at most.
+ * A write no card asks about again (not `confirm: person`) says here what it carries: ［任せる］ is the last look at it.
+ */
 export function workPlanSentences(input: { summary: string; affects: string; frames: readonly WorkFrame[] }): string[] {
   const times = new Map<string, number>()
   for (const f of input.frames) times.set(browserSkillWriteDoes(f), (times.get(browserSkillWriteDoes(f)) ?? 0) + f.max)
-  return [input.summary, ...(input.affects.trim() ? [CW.affects(input.affects)] : []), ...(times.size > 0 ? [CW.does([...times])] : [])]
+  return [input.summary, ...(input.affects.trim() ? [CW.affects(input.affects)] : []), ...(times.size > 0 ? [CW.does([...times])] : []),
+    ...input.frames.flatMap((f, i) => (f.confirm === 'person' || CW.carries(f) === '' ? [] : [`${CW.frameAt(i, input.frames.length)}の${CW.carries(f)}`]))]
 }
 /** Each frame whole — its address, its fixed fields, its count — and where the run reads after it: what the plan's check needs, folded. */
 export const workPlanAddresses = (frames: readonly WorkFrame[], afterRead: readonly string[] = []): string[] =>

@@ -3256,6 +3256,18 @@ test('several writes: how many times in all is said without an address, each add
   assert.deepEqual(workPlanAddresses(frames).map(x => x.split(' ')[0]), ['1つ目の書く先：/ringi/new', '2つ目の書く先：/ringi', '3つ目の書く先：/ringi/{n}'])
 })
 
+test('a write sent on ［任せる］ alone says in sight what it carries; one the person sends from its own card does not', () => {
+  const f = (o: Partial<WorkFrame> = {}): WorkFrame => ({ frame: 1, method: 'POST', path: '/posts', query: null, fields: { _method: 'PUT', status: '公開' }, bind: { title: '件名' }, max: 1, left: 1, ...o })
+  const own = (frames: WorkFrame[]) => workPlanSentences({ summary: 's', affects: '', frames }).slice(2)
+  assert.deepEqual(own([f()]), ['書く先の決まった項目：status=公開。約束した値を入れる項目：title＝「件名」'])
+  assert.deepEqual(own([f({ confirm: 'person' }), f({ bind: undefined }), f({ fields: {}, bind: undefined })]), ['2つ目の書く先の決まった項目：status=公開'])
+  // The fullest declaration is still a card the renderer takes.
+  const names = (c: string) => Array.from({ length: 8 }, (_, i) => `${i}${c.repeat(63)}`)
+  const full = Array.from({ length: 16 }, () => f({ path: `/${'p'.repeat(199)}`, fields: Object.fromEntries(names('f').map(k => [k, 'v'.repeat(100)])), bind: Object.fromEntries(names('b').map(k => [k, 'l'.repeat(40)])) }))
+  const view = { title: 't', siteLabel: 's', phase: 'ready', values: [], sentences: workPlanSentences({ summary: 's', affects: 'a', frames: full }), addresses: workPlanAddresses(full), card: null, readAt: null, contentHash: null, message: null, result: null }
+  assert.equal(readBrowserWriteView(view, () => null)?.sentences.length, 19)
+})
+
 test('a value in an AI\'s words: one line, short, a password left out, a number nobody knows said as such, never too long for the card', () => {
   const values = [{ label: '件名', value: '一行目\n二行目' }, { label: 'パスワード', value: 'himitsu-0' }, { label: '本文', value: 'あ'.repeat(50) }, { label: '注', value: '<<値1>>' }, { label: '字', value: 'a\u202eb' }]
   assert.equal(workWordsShown('<<値1>>', values), '「一行目 二行目」')
