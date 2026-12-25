@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { addressForm, createSeenOnSite, SEEN_LIMITS, type PageLook, type PageLooked } from '../electron/features/browser/seen'
-import { createConfirmedPlaces, KEPT_AFTER_PRESS } from '../electron/features/browser/seen-confirmed'
+import { createConfirmedPlaces, KEPT_PER_PRESS } from '../electron/features/browser/seen-confirmed'
 import { actionToolSpecs } from '../electron/records/tools'
 import { pointPage } from '../shared/browser-point'
 import { fieldText, historyLines } from '../shared/record-views'
@@ -297,6 +297,16 @@ test('taken back on one record, the place is asked again on every other, whether
   await asked(record(first.places, 'R-2045'), 'the press was taken back')
 })
 
+test('many looked at together: any one of them taken back asks again for the next, however long ago it was kept', async () => {
+  const first = world('request')
+  await first.confirmed()
+  const many = Array.from({ length: 2 * SEEN_LIMITS.together + 1 }, (_, i) => next('request', first.places, `R-3${100 + i}`, `https://${SITE}/items/R-3${100 + i}?tab=1`))
+  for (const one of many) assert.equal((await one.look(false)).kind, 'kept')
+  many[4].entry('undo', [], { reversesVersion: many[4].w.record.version })
+  const after = await next('request', first.places, 'R-2042', `https://${SITE}/items/R-2042?tab=1`).look(false)
+  assert.ok(after.kind === 'unsure' && after.why === 'not-confirmed')
+})
+
 test('a record kept from the place that can be read no more confirms nothing', async () => {
   const first = world('request')
   await first.confirmed()
@@ -339,10 +349,15 @@ test('the confirmed places are each account\'s own on this PC, hold no word of a
   assert.deepEqual([open().kept('co', '状態 R-2041'), open().kept('co2', '状態 R-2041'), open().kept('co', '別')], [[at(1)], null, null])
   const file = path.join(dir, 'places', 'u-a.json')
   assert.match(fs.readFileSync(file, 'utf8'), /^\[\{"place":"[0-9a-f]{64}","by":"id-u-a","at":"2026-12-25T02:40:00.000Z","kept":\[\{"recordId":"r1","version":1\}\]\}\]$/, 'who confirmed it, when, and what was kept')
-  // The press stays however many come after it; one record looked at again and again counts once.
-  for (let n = 2; n <= KEPT_AFTER_PRESS + 3; n++) for (const version of [n, n + 100]) open().add('co', '状態 R-2041', { recordId: `r${n}`, version }, false)
-  const kept = open().kept('co', '状態 R-2041')!
-  assert.deepEqual([kept.length, kept[0], kept[1].recordId, kept.at(-1)], [KEPT_AFTER_PRESS + 1, at(1), 'r4', { recordId: `r${KEPT_AFTER_PRESS + 3}`, version: KEPT_AFTER_PRESS + 103 }])
+  // Every one kept since the press stays (also a record's earlier look), so taking any back counts; full, a person looks once more.
+  for (let n = 2; n < KEPT_PER_PRESS; n++) {
+    open().add('co', '状態 R-2041', { recordId: `r${n % 7}`, version: n }, false)
+    if (n < KEPT_PER_PRESS - 1) assert.deepEqual(open().kept('co', '状態 R-2041')?.map(k => k.version), Array.from({ length: n }, (_, i) => i + 1))
+  }
+  open().add('co', '状態 R-2041', at(KEPT_PER_PRESS), false)
+  assert.equal(open().kept('co', '状態 R-2041'), null)
+  open().add('co', '状態 R-2041', at(1), true)
+  assert.deepEqual(open().kept('co', '状態 R-2041'), [at(1)])
   owner = 'u-b'
   assert.equal(open().kept('co', '状態 R-2041'), null)
   owner = null

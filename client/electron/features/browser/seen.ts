@@ -27,7 +27,7 @@ import type { RecordDetail, RecordTypeView } from '../../../../shared/types/reco
 import type { RecordsApi, RecordTurnAccess } from '../../records/api'
 import type { ConfirmedPlaces } from './seen-confirmed'
 
-export const SEEN_LIMITS = Object.freeze({ confirmMs: 10 * 60_000, waiting: 20 })
+export const SEEN_LIMITS = Object.freeze({ confirmMs: 10 * 60_000, waiting: 20, together: 10 })
 
 /** One page to look at, read only. `read`: what the AI's answer comes to on the app's own copy of the page. */
 export interface PageLook {
@@ -145,8 +145,15 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
     if (!kept) return false
     try {
       return await withRecords(companyId, 'read', async access => {
-        const histories = await Promise.all(kept.map(k => access.call('GET', `/item/${enc(k.recordId)}/history`) as Promise<{ entries: LedgerEntry[] }>))
-        return histories.every(({ entries }, i) => !entries.some(e => e.reversesVersion === kept[i].version))
+        const records = [...new Set(kept.map(k => k.recordId))]
+        for (let i = 0; i < records.length; i += SEEN_LIMITS.together) {
+          const histories = await Promise.all(records.slice(i, i + SEEN_LIMITS.together).map(async id => {
+            const { entries } = await access.call('GET', `/item/${enc(id)}/history`) as { entries: LedgerEntry[] }
+            return kept.some(k => k.recordId === id && entries.some(e => e.reversesVersion === k.version))
+          }))
+          if (histories.includes(true)) return false
+        }
+        return true
       }) === true
     } catch { return false }
   }
