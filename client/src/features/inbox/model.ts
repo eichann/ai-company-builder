@@ -519,12 +519,13 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
     if (finished) row.meetingNews = true
   }
 
-  const elsewhereShown = (key: string) => {
+  const elsewhereShown = ({ key, action }: InboxItem) => {
     if (!shownElsewhere) return false
+    if (action.kind === 'openBrowserAccess') return shownElsewhere.has(action.requestId)
     const id = key.startsWith('record:') ? key.slice('record:'.length) : key.startsWith('contact:') ? key.slice('contact:'.length) : null
     return id !== null && shownElsewhere.has(id)
   }
-  const all = [...rows.values(), ...(browser ? browserRows(browser) : [])].filter(r => !elsewhereShown(r.key))
+  const all = [...rows.values(), ...(browser ? browserRows(browser) : [])].filter(r => !elsewhereShown(r))
   const pick = (s: InboxSection) => all.filter(r => r.section === s)
   const waiting = pick('waiting').sort(byNeed)
   // A task of the turn that a stop made a row of あなた待ち is that row (red), never also told beside it.

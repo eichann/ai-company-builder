@@ -2,8 +2,8 @@
 // AppShell reaches this feature only here; the feature uses today's parts (the inbox's list, the cards, the task list)
 // through what AppShell hands in, and none of them knows this one (architecture-boundaries.test.ts).
 import { useMemo, useState, type ReactNode } from 'react'
-import { withSetRows, decideOpenOf, decideRecordIds, noticeOpenOf, type DecideOpen, decideTakesHanded, fallsBackToToday, meetingsAskedOn, rowMarksOf, type RowMark } from '../../../../shared/decide-inbox'
-import type { DecideItemView } from '../../../../../shared/types/decide-list'
+import { withAccessRows, withSetRows, decideOpenOf, decideRecordIds, noticeOpenOf, type DecideOpen, decideTakesHanded, fallsBackToToday, meetingsAskedOn, rowMarksOf, type DecideRow, type RowMark } from '../../../../shared/decide-inbox'
+import type { NoticesState } from '../../../../shared/notifications-app'
 import { runCommand } from '../../../shared/commands/commands'
 import { useWorkThrough } from '../../../shared/hooks/useWorkThrough'
 import { DecideInbox, type DecideTab } from '../components/DecideInbox'
@@ -18,6 +18,8 @@ export const DECIDE_WORK_KEY = 'decide'
 
 interface DecideSlotInput {
   companyId: string | undefined
+  /** The company's notices as today's 受け箱 reads them: the 「サイトを使えるようにする」 requests waiting for the member are rows here. */
+  notices: NoticesState
   /** This PC's storage (absent in a preview that keeps nothing). */
   store?: Storage
   /** A record's card in the middle (a やること, a 返事のお願い…), as the inbox opens one. */
@@ -59,7 +61,7 @@ export interface DecideSlot {
   /** For the やること list while on: ⑦'s marks by record id (引き受け待ち is 決めること's ③ then). */
   taskList?: { marks: ReadonlyMap<string, RowMark> }
   /**
-   * The records 決めること shows (and the contacts its rows open), while on: today's 受け箱 under 「お知らせ」 leaves them out
+   * The records and requests 決めること shows (and the contacts its rows open), while on: today's 受け箱 under 「お知らせ」 leaves them out
    * (AppShell hands them to the inbox slot), so one thing is in one place. Absent: today's 受け箱 whole.
    */
   shownHere?: ReadonlySet<string>
@@ -83,7 +85,7 @@ export interface TodayPlace {
 
 const COUNT = 'rounded-full bg-selected-bg px-1.5 text-caption font-strong tabular-nums text-selected-text'
 
-export function useDecideSlot({ companyId, store, onOpenRecord, activeRecordId, belowList, tasksOff = false }: DecideSlotInput): DecideSlot {
+export function useDecideSlot({ companyId, notices, store, onOpenRecord, activeRecordId, belowList, tasksOff = false }: DecideSlotInput): DecideSlot {
   // AppShell is keyed by company: the switch is read once for the company on screen.
   const [switchOn, setSwitchOn] = useState(() => readNewInbox(store, companyId))
   const [tab, setTab] = useState<DecideTab>('decide')
@@ -91,12 +93,12 @@ export function useDecideSlot({ companyId, store, onOpenRecord, activeRecordId, 
   const reading = (switchOn || tasksOff) && !!companyId
   const read = useDecideState(companyId, reading, tasksOff)
   // The list as drawn: one set still to press is one row (what is left out elsewhere still names each of its items).
-  const state = useMemo(() => withSetRows(read), [read])
+  const state = useMemo(() => withAccessRows(withSetRows(read), notices), [read, notices])
   // An older server, or no 決めること for the member here: today's 受け箱 and やること, without a word.
   const on = reading && !fallsBackToToday(state)
   const aiDone = useAiDone(companyId, on)
   const marks = useMemo(() => rowMarksOf(read), [read])
-  const shownHere = useMemo(() => decideRecordIds(read), [read])
+  const shownHere = useMemo(() => decideRecordIds(withAccessRows(read, notices)), [read, notices])
   const asksMeetings = useMemo(() => meetingsAskedOn(state), [state])
   const items = state.status === 'ready' ? state.answer.items : []
   const itemOf = (key: string) => items.find(i => i.key === key)
@@ -143,7 +145,7 @@ export function useDecideSlot({ companyId, store, onOpenRecord, activeRecordId, 
       mark: count > 0 ? <span data-decide-count className={COUNT}>{count > 99 ? '99+' : count}</span> : undefined,
       render: () => (
         <DecideInbox title={today.title} tab={tab} onTab={setTab} state={state} noticesMark={today.mark} notices={today.render} top={today.top?.()}
-          listKey={DECIDE_WORK_KEY} currentKey={currentKey} onOpen={(item: DecideItemView) => work.show(item.key)} below={belowList?.()} tasksHidden={tasksHidden} meetingQuestion={today.meetingQuestion}
+          listKey={DECIDE_WORK_KEY} currentKey={currentKey} onOpen={(item: DecideRow) => work.show(item.key)} below={belowList?.()} tasksHidden={tasksHidden} meetingQuestion={today.meetingQuestion}
           aiDone={<AiDoneList state={aiDone.state}
             onOpen={item => { void runCommand('card.open', { kind: 'contact', id: item.recordId }).catch(() => {}) }}
             onPutBack={async item => {

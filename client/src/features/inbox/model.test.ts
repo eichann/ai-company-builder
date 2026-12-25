@@ -212,6 +212,9 @@ test('「サイトを使えるようにする」: a waiting request stays あな
     assert.deepEqual([row.action, row.actionLabel, besideCardOf(row), kindOf(row)], [{ kind: 'openBrowserAccess', requestId }, '確かめて決める…', { kind: 'browserAccess', id: requestId }, 'approval'])
     assert.equal(row.stop, undefined, 'no ［済んだ］: only deciding ends it')
   }
+  // 決めること shows it: not here too; while it does not, it stays.
+  const here = (ids: string[]) => inboxView(state([], [pending]), [], undefined, INBOX_NEWS_SINCE, undefined, new Set(ids)).waiting.length
+  assert.deepEqual([here([requestId]), here(['task-aaa111'])], [0, 1])
   for (const s of ['applied', 'declined'] as const) {
     const v = inboxView(state([], [{ ...pending, browserAccess: { requestId, state: s } }]))
     assert.equal(v.waiting.length, 0)

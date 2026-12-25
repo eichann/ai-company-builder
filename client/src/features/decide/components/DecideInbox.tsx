@@ -5,7 +5,7 @@ import { useState, type ReactNode } from 'react'
 import { startupMarkAfterPaint } from '../../../shared/lib/startupTimeline'
 import { Check, WarningOctagon } from '@phosphor-icons/react'
 import type { DecideItemView } from '../../../../../shared/types/decide-list'
-import { decideLine, dueWords, type DecideState } from '../../../../shared/decide-inbox'
+import { decideLine, dueWords, type DecideRow, type DecideState } from '../../../../shared/decide-inbox'
 import type { ThingKind } from '../../../../shared/thing-words'
 import { ThingIcon } from '../../../shared/ui/ThingIcon'
 import { commandArea } from '../../../shared/commands/commands'
@@ -34,7 +34,7 @@ interface Props {
   top?: ReactNode
   listKey: string
   currentKey: string | null
-  onOpen: (item: DecideItemView) => void
+  onOpen: (item: DecideRow) => void
   /** What another feature shows under 決めること's list, before 「AI が済ませたもの」 (the member's outside works). */
   below?: ReactNode
   /** 「AI が済ませたもの」 at the bottom of 決めること (absent: not shown). */
@@ -48,7 +48,7 @@ interface Props {
   meetingQuestion?: (meetingId: string, open: boolean) => ReactNode
 }
 
-function Row({ item, current, onOpen, tasksHidden, meetingQuestion }: { item: DecideItemView; current: boolean; onOpen: () => void } & Pick<Props, 'tasksHidden' | 'meetingQuestion'>) {
+function Row({ item, current, onOpen, tasksHidden, meetingQuestion }: { item: DecideRow; current: boolean; onOpen: () => void } & Pick<Props, 'tasksHidden' | 'meetingQuestion'>) {
   const [asked, setAsked] = useState(item.askMeetingId)
   if (item.askMeetingId && item.askMeetingId !== asked) setAsked(item.askMeetingId)
   const stopped = item.kind === 'came_back' && item.back === 'stopped'
@@ -62,7 +62,8 @@ function Row({ item, current, onOpen, tasksHidden, meetingQuestion }: { item: De
           {stopped ? <WarningOctagon size={14} weight="fill" className="text-failed-icon" aria-label="止まりました" /> : <ThingIcon kind={THING[item.set ? 'approval' : item.kind]} size={14} />}
         </span>
         <span className="min-w-0 shrink truncate text-body text-text">{item.title}</span>
-        <span className={`min-w-0 flex-1 truncate text-small ${stopped ? 'text-failed-text' : item.kind === 'came_back' || item.set ? 'text-link' : 'text-text-muted'}`}>{decideLine(item)}</span>
+        {/* A request's title says who and which site, at its start: what to do next is never the part cut. */}
+        <span className={`${item.accessRequestId ? 'ml-auto shrink-0' : 'min-w-0 flex-1 truncate'} text-small ${stopped ? 'text-failed-text' : item.kind === 'came_back' || item.set ? 'text-link' : 'text-text-muted'}`}>{decideLine(item)}</span>
         {/* A job to press (`set`) is no やること coming back, whatever row the server gave it. */}
         {item.kind === 'came_back' && !item.set && !tasksHidden && <span data-decide-tasks-tag className="shrink-0 rounded-small bg-surface-sunken px-1 text-caption text-text-muted">やること</span>}
         {due && <span data-decide-due className="shrink-0 text-caption tabular-nums text-text-muted">{due}</span>}

@@ -4,7 +4,7 @@
 // a come-back this app does not know is never drawn; a contact id the server did not give never opens a card.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aiDoneStateOf, AI_DONE_NONE, decideAnswerOf, decideLine, decideOpenOf, decideRecordIds, decideTakesHanded, dueWords, fallsBackToToday, meetingsAskedOn, nextDecideState, noticeOpenOf, rowMarksOf, setsToPress, takeUpWords, withSetRows, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
+import { aiDoneStateOf, AI_DONE_NONE, decideAnswerOf, decideLine, decideOpenOf, decideRecordIds, decideTakesHanded, dueWords, fallsBackToToday, meetingsAskedOn, nextDecideState, noticeOpenOf, rowMarksOf, setsToPress, takeUpWords, withAccessRows, withSetRows, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
 
 const item = (over: Record<string, unknown>) => ({ key: 'record:task-aaa111', kind: 'came_back', back: 'draft_ready', recordId: 'task-aaa111', recordType: 'task', title: '見積を作る', at: '2026-12-02T01:00:00.000Z', due: null, returnKey: 'v:7', ...over })
 const answer = (items: unknown[], over: Record<string, unknown> = {}) => ({ available: true, items, total: items.length, coverage: [], checkedAt: '2026-12-02T01:00:00.000Z', ...over })
@@ -207,4 +207,23 @@ test('a set\'s own row (a mail draft only, on its 案件) leaves the 案件\'s n
   assert.deepEqual([...decideRecordIds(ready)!], ['task-aaa111'])
   const drawn = withSetRows(ready) as Extract<DecideState, { status: 'ready' }>
   assert.equal(decideLine(drawn.answer.items[0]), '確かめて送る（1件）')
+})
+
+test('a 「サイトを使えるようにする」 request waiting for the member is a row in the list\'s order, counted once; decided, or with no list on screen, it is not', () => {
+  const requestId = `bar_${'a'.repeat(32)}`
+  const note = (id: string, state: 'pending' | 'applied', over: object = {}) => ({ id, kind: 'browser_shape_changed' as const, recordId: '', recordType: '', recordTitle: '', version: 0, text: '山田さんが頼んでいます', createdAt: '2026-12-02T02:00:00.000Z', read: true, browserAccess: { requestId, state }, ...over })
+  const told = (items: ReturnType<typeof note>[]) => ({ available: true as const, myTurn: { total: 0, items: [] }, notices: { available: true, unread: 0, items } })
+  const list = nextDecideState(DECIDE_NONE, ok(answer([
+    item({ key: 'record:task-stop01', recordId: 'task-stop01', back: 'stopped' }), item({ key: 'record:task-due001', recordId: 'task-due001', due: '2026-12-05' }), item({}),
+  ], { total: 210 })), NOW)
+  const joined = withAccessRows(list, told([note('n-1', 'pending'), note('n-2', 'pending')]))
+  assert.ok(joined.status === 'ready')
+  assert.deepEqual(joined.answer.items.map(i => i.key), ['record:task-stop01', 'record:task-due001', `access:${requestId}`, 'record:task-aaa111'])
+  assert.equal(joined.answer.total, 211)
+  assert.deepEqual(decideOpenOf(joined.answer.items[2]), { card: 'browserAccess', id: requestId })
+  assert.ok(decideRecordIds(joined)?.has(requestId))
+  assert.equal(withAccessRows(list, told([note('n-1', 'applied')])), list)
+  // No list on screen: お知らせ keeps the row (nothing says it is shown here).
+  const away = withAccessRows({ status: 'unreachable' }, told([note('n-1', 'pending')]))
+  assert.deepEqual([away.status, decideRecordIds(away)], ['unreachable', undefined])
 })

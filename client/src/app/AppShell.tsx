@@ -516,7 +516,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   // its 「お知らせ」 tab without what 決めること shows. Off, or a server without 決めること =
   // today's screens exactly.
   const decide = useDecideSlot({
-    companyId: currentCompany?.id, store: localStore(),
+    companyId: currentCompany?.id, notices, store: localStore(),
     // Opened from 決めること: today's 受け箱 reads that record's notices too (it leaves the row out of お知らせ meanwhile).
     onOpenRecord: id => { seenInInbox(id); openRecordFromInbox(id) }, activeRecordId,
     // What the AI does with outside notices, where members look (usability memo 67); 設定 → 自動の仕事 keeps the full list.
