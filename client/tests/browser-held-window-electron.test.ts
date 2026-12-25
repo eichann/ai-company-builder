@@ -12,6 +12,7 @@ import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { browserRecordingProblem, type BrowserRecordingContent } from '../../shared/core/browser-recording'
+import { browserSkillDraftFrom } from '../../shared/core/browser-skill-draft'
 import { BROWSER_RECORDING_MAIN_WORDS } from '../electron/features/browser/recording'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
 import { SITES, startSites } from './browser-held-window/sites'
@@ -59,7 +60,7 @@ async function run(scenario: { host: string; kind: string }) {
 }
 
 for (const site of SITES) {
-  test(`${site.host}: already logged in, it is held at once; pressed to the end, only what was let go arrives, and the recording says what was stopped`, { skip }, async () => {
+  test(`${site.host}: already logged in, it is held at once; pressed to the end, only what was let go arrives, the recording says what was stopped, and a Skill's draft comes of it`, { skip }, async () => {
     const { result, reached } = await run({ host: site.host, kind: 'show' })
     assert.equal(result.first, 'recording held', JSON.stringify(result))
     assert.deepEqual(reached, site.presses.filter(p => p.answer === 'pass').map(p => `POST ${p.send}`), JSON.stringify(result))
@@ -72,6 +73,11 @@ for (const site of SITES) {
       assert.deepEqual(line.map(s => s.held), [p.answer === 'stop'], `${p.send} in ${JSON.stringify(result.lines)}`)
       assert.deepEqual(line[0].fields?.map(f => f.name).sort(), site.fields.map(f => f.name).sort(), 'the names of what would have been sent')
     }
+    // The send no site ever saw is one of the draft's writes, said to be so.
+    const drafted = browserSkillDraftFrom([content])
+    assert.ok(drafted.ok, JSON.stringify([drafted, sends]))
+    const writes = drafted.draft.writes.map(w => ({ held: w.held === true, addresses: w.seen.map(at => content.steps.flatMap(s => (s.kind === 'send' && s.id === at.step ? [s.address] : []))).flat() }))
+    for (const p of site.presses.filter(x => x.answer === 'stop')) assert.ok(writes.some(w => w.held && w.addresses.includes(p.send)), `${p.send} in ${JSON.stringify([writes, drafted.draft.heldOut])}`)
     assert.deepEqual([result.windows, result.heldCookies, result.ordinaryCookies], [0, 0, 1], 'the window and its login are gone, the member\'s own stay')
   })
 
