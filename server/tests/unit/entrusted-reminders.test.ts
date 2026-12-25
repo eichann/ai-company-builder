@@ -91,7 +91,7 @@ beforeEach(() => {
   tellThrows = () => false
   zone = 'Asia/Tokyo'
   ready = 'ready'
-  answerOf = () => ({ ok: true, ref: 'm1' })
+  answerOf = () => ({ ok: true, ref: 'talk' })
   onTheWay = () => {}
   duringReady = () => {}
   posted = []
@@ -113,7 +113,7 @@ beforeEach(() => {
         lastCheck = beforeSend
         await onTheWay()
         if (!beforeSend()) return { ok: false, kind: 'not-sent', reason: 'call-not-allowed' }
-        const { person, text } = openChatReplyToSend(message, companyId)
+        const { person, text } = openChatReplyToSend(message, companyId, from)
         posted.push({ from, to: person!.replace('place-of-', ''), destination: person!, body: text })
         return answerOf()
       },
@@ -484,6 +484,9 @@ it('送る物は、いま送っている1通の分だけ、任せた文のまま
   const of = (to: string, company = CO, round = 1) => reminderToSend(data, company, { reminderId: id, round, to })
   const during: unknown[] = []
   onTheWay = () => {
+    // As the member who entrusted it, and as nobody else.
+    expect(openChatReplyToSend(of('u-kashiwagi')!, CO, 'u-sakura').from).toBe('u-sakura')
+    expect(() => openChatReplyToSend(of('u-kashiwagi')!, CO, 'u-hayashi')).toThrow('another member')
     during.push(of('u-kashiwagi') !== null, of('u-morishita'), of('u-kashiwagi', CO, 2), of('u-kashiwagi', 'co-2'))
     conn.exec("SAVEPOINT x; DROP TRIGGER entrusted_reminders_fixed; UPDATE entrusted_reminders SET content = replace(content, 'ご確認', 'お支払い')")
     during.push(of('u-kashiwagi'))
@@ -517,13 +520,17 @@ describe('止める', () => {
   it('催促した相手から連絡が来たら、その人への催促だけ止まる。まだ送っていない相手からなら止まらない', async () => {
     const id = await made()
     now = at1
-    svc.heard(CO, 'u-sakura', 'place-of-u-kashiwagi')
+    svc.heard(CO, 'talk', 'place-of-u-kashiwagi')
     expect(row(id).endedAt).toBeNull()
     await look(id, waitingOn('u-kashiwagi'))
-    svc.heard(CO, 'u-sakura', 'place-of-u-morishita')
-    svc.heard(CO, 'u-hayashi', 'place-of-u-kashiwagi')
+    svc.heard(CO, 'talk', 'place-of-u-morishita')
+    svc.heard(CO, 'another-talk', 'place-of-u-kashiwagi')
+    hears = 'no'
+    svc.heard(CO, 'talk', 'place-of-u-kashiwagi')
+    hears = 'yes'
     expect(row(id).endedAt).toBeNull()
-    svc.heard(CO, 'u-sakura', 'place-of-u-kashiwagi')
+    expect(told).toEqual([])
+    svc.heard(CO, 'talk', 'place-of-u-kashiwagi')
     expect([row(id).endedAt, told]).toEqual([null, [{ of: 'person', member: 'u-kashiwagi', name: 'kashiwagi', why: 'replied' }]])
     now = ms(PLAN.times[1].from)
     expect(await look(id, waitingOn('u-kashiwagi'))).toEqual({ is: 'held', why: 'quiet' })
@@ -534,7 +541,7 @@ describe('止める', () => {
     const id = await made(plan)
     now = at1
     await look(id, waitingOn('u-kashiwagi'), plan.subject!)
-    svc.heard(CO, 'u-sakura', 'place-of-u-kashiwagi')
+    svc.heard(CO, 'talk', 'place-of-u-kashiwagi')
     expect([row(id).endReason, told]).toEqual(['replied', [{ of: 'end', why: 'replied' }]])
   })
 
@@ -776,7 +783,7 @@ describe('順番に何人も通る物', () => {
     const both = turn([null, '柏木'], ['返す前の 点検', '森下'])
     expect(await look(id, both, plan.subject!)).toEqual(went('sent', 'sent'))
     expect(states(id)).toEqual(['sent', 'waiting'])
-    svc.heard(CO, 'u-sakura', 'place-of-u-kashiwagi')
+    svc.heard(CO, 'talk', 'place-of-u-kashiwagi')
     round(1, plan)
     expect(await look(id, both, plan.subject!)).toEqual({ is: 'sends', sends: [{ to: 'u-morishita', state: 'sent' }], held: [{ to: 'u-kashiwagi', why: 'quiet' }] })
     expect(posted.map(p => p.to)).toEqual(['u-kashiwagi', 'u-morishita', 'u-morishita'])
@@ -1018,7 +1025,7 @@ describe('順番に何人も通る物', () => {
     const id = await made(APPROVAL)
     round(0)
     await look(id, turn(['1次', K]))
-    svc.heard(CO, 'u-sakura', 'place-of-u-kashiwagi')
+    svc.heard(CO, 'talk', 'place-of-u-kashiwagi')
     expect(row(id).endedAt).toBeNull()
     round(1)
     expect(await look(id, turn(['1次', K]))).toEqual({ is: 'held', why: 'quiet' })
@@ -1026,10 +1033,23 @@ describe('順番に何人も通る物', () => {
     round(2)
     answerOf = () => ({ ok: false, kind: 'not-sent', reason: 'refused' })
     expect(await look(id, turn(['3次', K]))).toEqual(went('not_sent'))
-    svc.heard(CO, 'u-sakura', 'place-of-u-kashiwagi')
-    answerOf = () => ({ ok: true, ref: 'x' })
+    svc.heard(CO, 'talk', 'place-of-u-kashiwagi')
+    answerOf = () => ({ ok: true, ref: 'talk' })
     round(3)
     expect(await look(id, turn(['3次', K]))).toEqual(went('sent'))
+  })
+
+  it('同じ回で1人に送れず、もう1人は番になったばかりでも、送れなかったことを知らせる', async () => {
+    const both = turn([null, '柏木'], [null, '森下'])
+    const id = await made({ ...CHECK, waitHours: 2, times: [{ from: at(T0 + H), until: at(T0 + 3 * H) }, { from: at(T0 + 5 * H), until: at(T0 + 7 * H) }] })
+    now = T0 + 30 * 60_000
+    await look(id, turn([null, '柏木']), CHECK.subject!)
+    now = T0 + 1.5 * H
+    answerOf = () => ({ ok: false, kind: 'not-sent', reason: 'refused' })
+    expect(await look(id, both, CHECK.subject!)).toMatchObject({ sends: [{ to: 'u-kashiwagi', state: 'not_sent' }], held: [{ to: 'u-morishita', why: 'just_began' }] })
+    now = T0 + 3 * H
+    svc.sweep(CO)
+    expect(told).toEqual([{ of: 'round', round: 1, what: 'not_sent', why: 'refused', last: false }])
   })
 
   it('最後の回で、まだ待つ人がいるうちは終わらず、その回のうちに届く。終わりの知らせには、1通も送っていない人が出る', async () => {
@@ -1080,7 +1100,7 @@ describe('順番に何人も通る物', () => {
     const id = await made(APPROVAL)
     round(0)
     await look(id, turn(['1次', K]))
-    svc.heard(CO, 'u-sakura', 'place-of-u-kashiwagi')
+    svc.heard(CO, 'talk', 'place-of-u-kashiwagi')
     const key = `entrusted_reminder:${id}:person:u-kashiwagi:replied:0.1`
     expect(svc.noticeText(sakura, key)).toContain('kashiwagiさん')
     reads = 'gone'
@@ -1140,14 +1160,16 @@ describe('順番に何人も通る物', () => {
   })
 
   it.each<[string, () => void]>([
-    ['その人から連絡が来た', () => { svc.heard(CO, 'u-sakura', 'place-of-u-kashiwagi') }],
+    ['その人から連絡が来た', () => { svc.heard(CO, 'talk', 'place-of-u-kashiwagi') }],
     ['その人が会社から外れた', () => { members = members.filter(m => m !== 'u-kashiwagi') }],
   ])('送る直前に%sら、送らない', async (_, change) => {
     const id = await made(APPROVAL)
     round(0)
+    await look(id, turn(['1次', K]))
+    round(1)
     onTheWay = change
     expect(await look(id, turn(['1次', K]))).toEqual(went('not_sent'))
-    expect(posted).toEqual([])
+    expect(posted).toHaveLength(1)
   })
 
   it('同じ人へは、見せた文の数まで', async () => {

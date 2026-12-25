@@ -65,7 +65,7 @@ export interface ReminderSendRow {
   lookId: string
   claimedAt: string
   settledAt: string | null
-  /** The message's id at the service that carried it (opaque). */
+  /** The conversation it went into, as the service that carried it names it (opaque): an answer there stops the next. */
   sentRef: string | null
 }
 
@@ -96,6 +96,8 @@ export interface EntrustedReminderRepository {
   /** Nothing more to this person, in any step; false when it was so already. */
   quiet(id: string, person: { step: number; member: string }, why: string, at: string): boolean
   people(id: string): ReminderPersonRow[]
+  /** In force, with one sent into this conversation (`sentRef`). */
+  sentInto(conversation: string): EntrustedReminderRow[]
   sends(id: string): ReminderSendRow[]
   /** The one right to send to this person in this round, while it is in force and the round is waiting; false: taken, or not. */
   claimSend(id: string, send: { round: number; to: string; step: number; turnNo: number; nth: number; lookId: string; at: string }): boolean
@@ -119,6 +121,6 @@ export interface ReminderSender {
   ready(companyId: string, userId: string): Promise<'ready' | 'not-allowed' | 'unavailable'>
   /** Where it would reach this member, in its own terms: the same words as long as it is the same place. `none`: nowhere. */
   destination(companyId: string, from: string, to: string): Promise<{ is: 'found'; destination: string } | { is: 'none' } | { is: 'unsure' }>
-  /** As the member, once, never retried. `message`: made by the gate from what was entrusted (its place and text). `beforeSend`: asked right before it leaves, no await in between; false → nothing leaves (`not-sent`). */
+  /** As the member, once, never retried. `message`: made by the gate from what was entrusted (its place and text). `beforeSend`: asked right before it leaves, no await in between; false → nothing leaves (`not-sent`). `ref`: the conversation it went into. */
   send(companyId: string, from: string, message: ChatReplyToSend, options: { beforeSend: () => boolean }): Promise<{ ok: true; ref: string | null } | { ok: false; kind: SendFailureKind; reason: string }>
 }

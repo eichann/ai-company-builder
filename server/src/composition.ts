@@ -1174,7 +1174,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     shelf: pluginShelf,
     readsIncoming: readIncoming.on,
     // Whoever answers a member is not reminded on their behalf any more; of a message from anybody else nothing is done or kept.
-    wroteInChat: (companyId, userId, from) => entrustedReminders.heard(companyId, userId, from),
+    wroteInChat: (companyId, conversation, from) => entrustedReminders.heard(companyId, conversation, from),
     takesIncoming: (companyId, userId) => readIncoming.on(companyId, userId) && recordRuns(companyId, userId, 'messages'),
     // The inbox (lane B) is built below: called only after construction.
     internalDomains: companyId => inboxLane.inbox.internalDomains(companyId),

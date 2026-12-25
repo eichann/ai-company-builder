@@ -190,8 +190,9 @@ describe('見に行った答えで送る', () => {
     return r.status === 200 ? r.json.data : r.status
   }
   const sent = () => fake.posted.filter(p => p.by === 'U0SAKURA').map(p => [p.channel, p.text])
-  async function writes(from: string, to: string) {
-    const body = JSON.stringify({ type: 'event_callback', team_id: 'T0DIV', event_id: `Ev${++presses}${from}`, event: { type: 'message', channel_type: 'im', channel: 'D0SAKURA1', user: from, text: '確かめます', ts: `${Math.floor(Date.now() / 1000)}.00000${presses % 10}` }, authorizations: [{ user_id: to, team_id: 'T0DIV' }] })
+  /** `from` writes in a one-to-one conversation; Slack lists `listed` alone, whoever of the two it is. */
+  async function writes(from: string, channel: string, listed: string) {
+    const body = JSON.stringify({ type: 'event_callback', team_id: 'T0DIV', event_id: `Ev${++presses}${from}`, event: { type: 'message', channel_type: 'im', channel, user: from, text: '確かめます', ts: `${Math.floor(Date.now() / 1000)}.00000${presses % 10}` }, authorizations: [{ user_id: listed, team_id: 'T0DIV' }] })
     const at = Math.floor(Date.now() / 1000)
     expect((await services.slackEvents.receive(CO, { timestamp: String(at), signature: signEvent(fake.seed.apps[0].signingSecret, at, body) }, body)).status).toBe(200)
   }
@@ -233,17 +234,19 @@ describe('見に行った答えで送る', () => {
     expect(await look(id, seen('返却', '柏木 みのり'))).toBe(404)
   })
 
-  it('催促した相手から DM が来たら、その人への催促だけが止まり、本人に知らせる。ほかの人の DM では止まらない', async () => {
+  it.each([['催促した側', 'U0SAKURA'], ['返事をした側', 'U0KASHIWAGI']])('催促した相手から DM が来たら、Slack が%sだけを載せても、その人への催促だけが止まり、本人に知らせる。ほかの DM では止まらない', async (_, listed) => {
     const id = await entrust(planOf(task('er-sakura')))
     const quiet = async () => (await mine()).find(r => r.id === id).people.map((p: Json) => p.quiet?.why ?? null)
     vi.setSystemTime(NOW + H)
     await look(id, seen('返却', '柏木 みのり'))
-    await writes('U0HAYASHI', 'U0SAKURA')
-    await writes('U0MORISHITA', 'U0SAKURA')
+    const conversation = 'D0KASHIWAGI'
+    await writes('U0SAKURA', conversation, listed)
+    await writes('U0MORISHITA', 'D0MORISHITA', 'U0SAKURA')
+    await writes('U0KASHIWAGI', 'D0ELSEWHERE', 'U0KASHIWAGI')
     expect(await quiet()).toEqual([null, null])
     // 受信を読む is off for them: that this person wrote is all that is used, and nothing of it is kept.
     expect((await services.workSwitches.my(member('er-sakura'))).readIncoming.on).toBe(false)
-    await writes('U0KASHIWAGI', 'U0SAKURA')
+    await writes('U0KASHIWAGI', conversation, listed)
     expect(db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type LIKE '%interaction%'").get(CO)).toEqual({ n: 0 })
     expect(await quiet()).toEqual(['replied', null])
     expect((await bell())[0]).toBe('「貸し出したプロジェクター」：kashiwagiさんから連絡が来たので、kashiwagiさんへの催促だけを止めました。ほかの人への催促は続きます。')
