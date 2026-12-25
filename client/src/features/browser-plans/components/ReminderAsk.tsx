@@ -6,11 +6,12 @@ import { REMINDER_WORDS as W, type ReminderCard, type ReminderPorts } from '../.
 
 /** The box above ［申請する］ and what it entrusts, or the one press that is still missing for it. */
 export function ReminderAsk({ card, on, onTurn, box, busy, ports }: {
-  card: Extract<ReminderCard, { is: 'offer' | 'permit' }>
+  card: Extract<ReminderCard, { is: 'offer' | 'permit' | 'none' }>
   on: boolean; onTurn: (on: boolean) => void; box: RefObject<HTMLDivElement>; busy: boolean; ports: ReminderPorts
 }) {
   const id = useId()
   const { busy: revising, call } = useReminderCall()
+  if (card.is === 'none') return <p data-reminder-none className="mt-4 border-t border-[color:var(--color-border)] pt-3 text-small text-text-muted">{W.none}</p>
   if (card.is === 'permit') return <div className="mt-4 border-t border-[color:var(--color-border)] pt-3"><ReminderPermit via={card.via} needs={card.needs} busy={busy} permit={ports.permit} /></div>
   const { offer } = card
   return (

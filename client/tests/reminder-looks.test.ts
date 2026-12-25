@@ -16,7 +16,7 @@ const OPEN: SeenOutcome = { kind: 'not-looked', why: 'window-open' }
 
 function world(over: Partial<EntrustedReminder> = {}) {
   const w = {
-    clock: T0, user: 'u1' as string | null, may: true, seen: WAITS as SeenOutcome, ends: false, noAnswer: false, during: () => {},
+    clock: T0, user: 'u1' as string | null, may: true, seen: WAITS as SeenOutcome, ends: false, again: false, noAnswer: false, during: () => {},
     looks: [] as string[], answers: [] as Array<{ subject: string; standing: Standing }>, told: [] as string[], lists: 0, begun: 0,
     reminders: [{ id: 'm1', recordId: 'r1', subject: 'R-7', subjectIn: 'no', title: '見本', ended: false, lastLookAt: T0, rounds: [{ round: 1, from: T0 + HOUR, until: T0 + 2 * HOUR, over: false }], ...over }] as EntrustedReminder[] | null,
   }
@@ -24,7 +24,7 @@ function world(over: Partial<EntrustedReminder> = {}) {
     api: {
       list: async () => { w.lists++; return structuredClone(w.reminders) },
       begin: async () => `look-${++w.begun}`,
-      answer: async (_c, _id, _look, body) => { w.answers.push(body); return w.noAnswer ? null : w.ends ? 'ended' : 'taken' },
+      answer: async (_c, _id, _look, body) => { w.answers.push(body); return w.noAnswer ? null : w.ends ? 'ended' : w.again ? 'again' : 'taken' },
     },
     look: async ask => { w.looks.push(`${ask.recordId} ${ask.waitsBy} ${ask.person}`); w.during(); return w.seen },
     mayRun: async () => w.may, userId: () => w.user, tell: (_c, _r, words) => { w.told.push(words) }, now: () => w.clock,
@@ -74,6 +74,23 @@ test('what could not be read is tried again within the round, every ten minutes'
   for (const m of [0, 5, 10, 19, 20]) await at(HOUR + m * MIN)
   assert.equal(w.looks.length, 3)
   assert.ok(w.answers.every(a => a.standing.is === 'unsure'))
+})
+
+test('read for certain but held for what may be gone in a while: looked at again within the round, every ten minutes, until it is taken', async t => {
+  const { w, at, stop } = world()
+  t.after(stop)
+  w.again = true
+  for (const m of [0, 5, 10]) await at(HOUR + m * MIN)
+  assert.equal(w.looks.length, 2)
+  w.again = false
+  for (const m of [20, 30, 40]) await at(HOUR + m * MIN)
+  assert.equal(w.looks.length, 3)
+  // Between rounds nothing is sent anyway: still once a day.
+  const between = world({ rounds: [], lastLookAt: null })
+  t.after(between.stop)
+  between.w.again = true
+  for (const h of [0, 1, 2, 12]) await between.at(h * HOUR)
+  assert.equal(between.w.looks.length, 1)
 })
 
 test('it waits, but whose turn it is could not be read: looked at again within the round, until it is read', async t => {
@@ -201,6 +218,9 @@ test('the routes: the member\'s session, an older server has none, and a reminde
   const whole = { id: 'm1', recordId: 'r1', subject: 'R-7', content: { title: '見本', subjectIn: 'no' }, rounds: [{ round: 1, from: '2026-12-28T01:00:00Z', until: '2026-12-28T02:00:00Z', state: 'waiting' }], lastLookAt: null, endedAt: null }
   assert.deepEqual(await http(200, { reminders: [whole, { id: 'x' }] }).list('co'), [entrustedReminderOf(whole)])
   assert.equal(await http(200, { lookId: 'l1' }).begin('co', 'm1'), 'l1')
-  for (const [data, is] of [[{ is: 'sends' }, 'taken'], [{ is: 'held' }, 'taken'], [{ is: 'ended' }, 'ended'], [{}, null]] as const) assert.equal(await http(200, data).answer('co', 'm1', 'l1', { subject: 'R-7', standing: { is: 'unsure' } }), is)
+  for (const [data, is] of [[{ is: 'sends' }, 'taken'], [{ is: 'sends', sends: [{ to: 'a', state: 'unknown' }], held: [{ to: 'b', why: 'unavailable' }] }, 'taken'], [{ is: 'held' }, 'taken'],
+    ...['stale', 'cannot_check', 'unavailable', 'not_now'].map(why => [{ is: 'held', why }, 'again'] as const),
+    ...['day_off', 'not_asked', 'just_began', 'too_soon', 'enough', 'quiet', 'destination_changed', 'other_subject', 'not_found', 'a newer word'].map(why => [{ is: 'held', why }, 'taken'] as const),
+    [{ is: 'ended' }, 'ended'], [{}, null]] as const) assert.equal(await http(200, data).answer('co', 'm1', 'l1', { subject: 'R-7', standing: { is: 'unsure' } }), is)
   assert.equal(asked.at(-1), 'POST https://acb.example/api/companies/co/entrusted-reminders/m1/looks/l1/answer s=1')
 })

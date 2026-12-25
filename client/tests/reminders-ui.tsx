@@ -68,7 +68,7 @@ const REFUSED = '文が長すぎます。短くしてください。'
 function Card() {
   const [ports] = useState(() => {
     let sent = false
-    let row: ReminderCard | null = has('old') ? null
+    let row: ReminderCard | null = has('old') ? null : has('none') ? { is: 'none' }
       : params.get('permit') ? { is: 'permit', via: VIA, needs: params.get('permit') as ReminderNeed } : { is: 'offer', offer: offer(START) }
     const view = (): BrowserWriteView => ({
       title: 'ブラウザ操作：契約の申請', siteLabel: 'shinsei.example.test', phase: sent ? 'finished' : 'running', values: [],

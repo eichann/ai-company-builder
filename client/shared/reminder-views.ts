@@ -68,12 +68,14 @@ export interface ReminderOnRecord {
 export type ReminderNeed = 'hear' | 'send'
 
 /**
- * What a card has to say about it. `permit`: something the member has not allowed yet, so nothing can be entrusted. Absent (an older server, a company that stopped it): no row at all.
+ * What a card has to say about it. `permit`: something the member has not allowed yet, so nothing can be entrusted. `none`: they were
+ * asked for and cannot be made ready now. Absent: none were asked for, or the member turned them off.
  */
 export type ReminderCard =
   | { is: 'offer'; offer: ReminderOffer }
   | { is: 'permit'; via: string; needs: ReminderNeed }
   | { is: 'on'; reminder: ReminderOnRecord }
+  | { is: 'none' }
 
 /** What the card's press takes with it: the content it entrusts, by its hash; null: they turned it off. */
 export type ReminderChoice = { hash: string } | null
@@ -195,6 +197,8 @@ export const REMINDER_WORDS = {
   permit: (via: string, needs: ReminderNeed) => (needs === 'hear'
     ? `催促も任せられます。相手から連絡が来たら止めるため、${heard(via)}`
     : `催促も任せられます。${via} であなたの名前で送る許可が要ります。相手から連絡が来たら止めるため、${heard(via)}`),
+  /** Asked for, and not to be had now: what the press does without them. */
+  none: '催促は準備できませんでした。申請だけを送ります。',
   permitButton: (via: string) => `${via} で許可する`,
   permitOpened: (via: string) => `ブラウザで ${via} の画面を開きました。許可したら、この画面に戻ってください。`,
   later: '申請は済みました。催促はまだ任せられていません。',
@@ -328,6 +332,7 @@ export function readReminderOnRecord(v: unknown): ReminderOnRecord | null {
 
 export function readReminderCard(v: unknown): ReminderCard | null {
   const x = raw(v)
+  if (x.is === 'none') return { is: 'none' }
   if (x.is === 'permit') return isText(x.via) && (x.needs === 'hear' || x.needs === 'send') ? { is: 'permit', via: x.via, needs: x.needs } : null
   if (x.is === 'offer') { const offer = readReminderOffer(x.offer); return offer && { is: 'offer', offer } }
   if (x.is === 'on') { const reminder = readReminderOnRecord(x.reminder); return reminder && { is: 'on', reminder } }

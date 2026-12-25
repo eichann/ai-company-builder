@@ -33,6 +33,7 @@ test('one part out of shape leaves the whole row off', () => {
   for (const bad of [{ hash: '' }, { times: [] }, { times: [{ from: 'soon', until: 'later' }] }, { steps: [] }, { via: ' ' }]) assert.equal(readReminderCard({ is: 'offer', offer: { ...OFFER, ...bad } }), null, JSON.stringify(bad))
   assert.equal(readReminderCard({ is: 'permit', via: '連絡ツール', needs: 'mail' }), null)
   assert.equal(readReminderCard(undefined), null)
+  assert.deepEqual(readReminderCard({ is: 'none', why: 'x' }), { is: 'none' })
 })
 
 test('the times in one line name each day once', () => {

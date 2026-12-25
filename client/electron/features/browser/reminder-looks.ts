@@ -10,6 +10,7 @@
 //   over, and then the member is told. No answer = the server sends nothing in that round;
 // - nothing kept on disk: started again within a round, it looks again, and the server sends nobody anything twice in one round.
 // To throw it away: this file and its lines in main.ts; ［状況を見る］ stays.
+import type { ReminderHold } from '../../../../shared/core/entrusted-reminders'
 import type { SeenOutcome } from '../../../shared/seen-on-site'
 
 /** The parts of the server's ReminderView this door needs; anything else of it is not read. */
@@ -25,8 +26,8 @@ export interface ReminderLooksDeps {
     /** Null: not known now. `[]` also from a server that has none. */
     list(companyId: string): Promise<EntrustedReminder[] | null>
     begin(companyId: string, id: string): Promise<string | null>
-    /** Null: no answer came back; it is not asked again with the same look. */
-    answer(companyId: string, id: string, lookId: string, body: { subject: string; standing: Standing }): Promise<'taken' | 'ended' | null>
+    /** `again`: nobody got one, for a reason that may be gone in a while. Null: no answer came back; it is not asked again with the same look. */
+    answer(companyId: string, id: string, lookId: string, body: { subject: string; standing: Standing }): Promise<'taken' | 'again' | 'ended' | null>
   }
   look(ask: { companyId: string; recordId: string; waitsBy: string; person: false; signal: AbortSignal }): Promise<SeenOutcome>
   /** Nobody is there: the company's switches were confirmed a moment ago, and AI may run. */
@@ -42,6 +43,12 @@ export const REMINDER_LOOK_WORDS = {
   needLogin: 'サイトのログインが切れているので、見に行けません。ACB でサイトを開いてログインし、窓を閉じてください。それまで催促は送りません。',
   notConfirmed: 'AI が見る場所を、まだ確かめてもらっていません。この記録の［状況を見る］を1回押してください。それまで催促は送りません。',
 }
+
+/**
+ * Why nobody got one this time that may be gone by the next look; every other reason stands for the whole round. A wait that is
+ * not over (`just_began`, `too_soon`) is none of these: half a day of it would be a look every ten minutes.
+ */
+const GONE_IN_A_WHILE: ReadonlySet<unknown> = new Set<ReminderHold>(['stale', 'cannot_check', 'unavailable', 'not_now'])
 
 /** A person has to press once: for the place of the state, or, that one confirmed, for the place of whose turn it is. */
 const toBeConfirmed = (r: SeenOutcome) => r.kind === 'unsure' && r.why === 'not-confirmed'
@@ -108,9 +115,10 @@ export function createReminderLooks(deps: ReminderLooksDeps) {
     if (!mine() || !answered) return
     reminder.lastLookAt = now()
     if (answered === 'ended') reminder.ended = true
-    // Read for certain, whose turn it is too: once a round. What could not be read is tried again within it.
+    // Read for certain, whose turn it is too: once a round. What could not be read, or not be sent just now, is tried again within it.
     else if (standing.is !== 'unsure' && !(round && standing.is === 'waiting' && standing.turn.is === 'unread')) {
-      at.next = round ? Infinity : now() + REMINDER_LOOKS.betweenMs
+      if (!round) at.next = now() + REMINDER_LOOKS.betweenMs
+      else if (answered !== 'again') at.next = Infinity
       // Another time it is in the way, it is said again.
       told.delete(toldKey(companyId, reminder, REMINDER_LOOK_WORDS.notConfirmed))
       told.delete(toldKey(companyId, reminder, REMINDER_LOOK_WORDS.needLogin))
@@ -212,8 +220,9 @@ export function reminderLooksHttp(deps: { baseUrl: () => string; cookies: () => 
     },
     async answer(companyId, id, lookId, body) {
       const a = await call(companyId, 'POST', `/${enc(id)}/looks/${enc(lookId)}/answer`, body)
-      const is = a && a.status < 300 ? (a.data as { is?: unknown } | null)?.is : null
-      return is === 'ended' ? 'ended' : is === 'sends' || is === 'held' ? 'taken' : null
+      const { is, why } = (a && a.status < 300 ? a.data as { is?: unknown; why?: unknown } | null : null) ?? {}
+      // Once any was sent, or may have been, the round is not looked at again.
+      return is === 'ended' ? 'ended' : is === 'held' && GONE_IN_A_WHILE.has(why) ? 'again' : is === 'sends' || is === 'held' ? 'taken' : null
     },
   }
 }

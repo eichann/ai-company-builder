@@ -10,7 +10,8 @@
 //   right after the press loses nothing. A record that has a number already is not offered: it is of something else;
 // - a request that surely did not go takes its 催促 back; one whose fate is not known keeps it (it stays still without a number);
 // - one that could not be taken back then (`leftOver`) is given no number, and goes the next time the server answers (this app run);
-// - an older server, a company that takes no messages in, no service connected: no row, and the request goes as it always did.
+// - an older server, a company that takes no messages in, no service connected: nothing to entrust, the card says so in one line,
+//   and the request goes as it always did.
 // To throw it away: this folder, its lines in main.ts, and `remind` of the request's tool.
 import { randomUUID } from 'node:crypto'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
@@ -89,7 +90,8 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
   const leftOver = new Set<string>()
   const recordKey = (companyId: string, recordId: string) => `${deps.userId()}/${companyId}/${recordId}`
 
-  const others = async (companyId: string, me: string) => (await deps.http.members(companyId))?.filter(m => m.id !== me) ?? null
+  /** Whom a name may be put right to. Whose a name is, is asked of everybody: a colleague may be called as the member is. */
+  const othersOf = (everybody: ReadonlyArray<{ id: string; name: string }>, me: string) => everybody.filter(m => m.id !== me)
   const offered = (plan: ReminderPlan, preview: Preview): Offered => ({ plan, preview, pressId: randomUUID() })
 
   async function send(companyId: string, o: Offered): Promise<Answered<ReminderView>> {
@@ -98,7 +100,9 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
     const press = { plan: o.plan, shownHash: o.preview.hash, pressId: o.pressId }
     const a = await deps.http.entrust(companyId, press)
     // No answer: asked once more under the same id, which can only be the same reminder.
-    const got = !a.ok && a.code === null ? await deps.http.entrust(companyId, press) : a
+    let got = !a.ok && a.code === null ? await deps.http.entrust(companyId, press) : a
+    // One of an earlier try at the same thing still waits for a number (how that ended is not known): this press takes its place.
+    if (!got.ok && got.code === 'REMINDER_IN_FORCE' && await clearRecord(companyId, o.plan.recordId)) got = await deps.http.entrust(companyId, press)
     if (got.ok) deps.changed(companyId)
     return got
   }
@@ -152,9 +156,9 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
   }
 
   /** Read from the site, by whoever reads its approvers, or from the AI's words: the same thing from here on. */
-  async function planFor(companyId: string, me: string, ask: ReminderAskInput): Promise<{ plan: ReminderPlan; members: Array<{ id: string; name: string }>; route: SeenRouteTable | null; namesNoOne: boolean; holidays: readonly string[] } | { refused: string } | null> {
-    const [record, types, members, holidays] = await Promise.all([deps.http.record(companyId, ask.record), deps.http.types(companyId), others(companyId, me), deps.http.holidays(companyId)])
-    if (!types || !members) return null
+  async function planFor(companyId: string, me: string, ask: ReminderAskInput): Promise<{ plan: ReminderPlan; everybody: Array<{ id: string; name: string }>; route: SeenRouteTable | null; namesNoOne: boolean; holidays: readonly string[] } | { refused: string } | null> {
+    const [record, types, everybody, holidays] = await Promise.all([deps.http.record(companyId, ask.record), deps.http.types(companyId), deps.http.members(companyId), deps.http.holidays(companyId)])
+    if (!types || !everybody) return null
     if (!record) return { refused: REMINDER_DESK_WORDS.noRecord }
     const fields = types.find(t => t.definition.name === record.type)?.definition.fields ?? {}
     const seen = waitsOn(fields)
@@ -163,10 +167,10 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
     if (!seen || !turn || 'onlyOne' in turn) return { refused: REMINDER_DESK_WORDS.noNumberField }
     const kept = record.fields[seen.key]
     if (typeof kept === 'string' && kept.trim() !== '') return { refused: REMINDER_DESK_WORDS.hasNumber }
-    const steps = planSteps(ask.steps, members, me)
+    const steps = planSteps(ask.steps, everybody, me)
     if (!steps.some(s => s.asks !== 'nobody' && s.people.some(p => p.member !== null))) return { refused: REMINDER_DESK_WORDS.nobody }
     return {
-      members, route: seen.route ?? null, namesNoOne: !turn.who, holidays,
+      everybody, route: seen.route ?? null, namesNoOne: !turn.who, holidays,
       plan: {
         title: ask.title, recordId: ask.record, subject: null, subjectIn: seen.key, watched: ask.texts ? ask.writtenFrom : [], onlyOne: false,
         steps, times: firstTimes(steps, today(), holidays), texts: [...(ask.texts ?? DEFAULT_TEXTS)], waitHours: DEFAULT_WAIT_HOURS,
@@ -183,14 +187,15 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
 
     /**
      * The AI's plan for the request it is about to have sent. `null`: nothing can be offered now, and the request goes without
-     * a row; `refused`: the AI puts it right before anything is opened.
+     * any (its card says so); `refused`: the AI puts it right before anything is opened.
      */
     async prepare(companyId: string, ask: ReminderAskInput): Promise<RunReminder | { refused: string } | null> {
       const me = deps.userId()
       if (!me || !await deps.service.offered(companyId)) return null
       const got = await planFor(companyId, me, ask)
       if (!got || 'refused' in got) return got
-      const { members, route, namesNoOne, holidays } = got
+      const { everybody, route, namesNoOne, holidays } = got
+      const members = othersOf(everybody, me)
       const box = `${me}/${companyId}`
       let plan = got.plan
       let here: Offered | null = null
@@ -198,6 +203,8 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
       let on: ReminderView | null = null
       /** Turned off with the request's press: it is not brought up again. */
       let declined = false
+      /** The site itself names nobody of the company: nothing is offered for this request. */
+      let nobody = false
       /** A press went whose answer never came. */
       let unsure = false
       let askedAt = 0
@@ -247,19 +254,19 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
           if (!mine() || declined) return undefined
           if (on) { const reminder = onRecordOf(on, { via: deps.service.name, again: null }); return reminder ? { is: 'on', reminder } : undefined }
           if (here) return { is: 'offer', offer: offerOf(here.preview, { via: deps.service.name, on: !turnedOff.has(box), members, ownTexts: ask.texts === null, namesNoOne }) }
-          if (!needs) return undefined
+          if (!needs) return { is: 'none' }
           // The member may have allowed it in the browser meanwhile: the card is read again and again while it is up.
           if (!asking && now() - askedAt >= PERMIT_AGAIN_MS) asking = show(plan).catch(() => null).finally(() => { asking = null })
           return { is: 'permit', via: deps.service.name, needs }
         },
         async page(words) {
           // A frame's words are not in it: its table may be another's.
-          if (!mine() || on || unsure || declined || !route || !words || words.frames) return
+          if (!mine() || on || unsure || declined || nobody || !route || !words || words.frames) return
           const read = readSeenRoute(route, pointPage(words))
           if (read.is !== 'read') return
-          const steps = planSteps(stepsOnPage(read.steps, ask.steps), members, me)
+          const steps = planSteps(stepsOnPage(read.steps, ask.steps), everybody, me)
           // The site itself says so: what the AI read of others is not offered.
-          if (!steps.some(s => s.asks !== 'nobody' && s.people.some(p => p.member !== null))) { here = null; needs = null; declined = true; return }
+          if (!steps.some(s => s.asks !== 'nobody' && s.people.some(p => p.member !== null))) { here = null; needs = null; nobody = true; return }
           await asking
           // From here on it is the plan, whether it can be drawn now or not: what the AI read may say something else.
           plan = { ...plan, steps, times: firstTimes(steps, today(), holidays) }
@@ -311,7 +318,7 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
         const key = `${me}/${companyId}/${recordId}`
         let more = null
         if (me && v.endedAt !== null && v.content && v.endReason !== null && GOES_ON.has(v.endReason)) {
-          const members = await others(companyId, me)
+          const everybody = await deps.http.members(companyId)
           const kept = again.get(key)
           if (!kept || kept.of !== v.id || now() - kept.at > AGAIN_MS) {
             again.delete(key)
@@ -320,7 +327,7 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
             if (a.ok && deps.userId() === me) again.set(key, { ...offered(plan, a.value), of: v.id, at: now() })
           }
           const o = again.get(key)
-          if (o && members) more = offerOf(o.preview, { via: deps.service.name, on: true, members, ownTexts: true, namesNoOne: !(await turnRead(companyId, recordId)) })
+          if (o && everybody) more = offerOf(o.preview, { via: deps.service.name, on: true, members: othersOf(everybody, me), ownTexts: true, namesNoOne: !(await turnRead(companyId, recordId)) })
         }
         return onRecordOf(v, { via: deps.service.name, again: more })
       }))).flatMap(v => v ?? [])
