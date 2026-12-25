@@ -47,7 +47,8 @@ export type PointValue =
  * table that only lays out the page (a row within a cell, a cell of many blocks) or a cell shared by several rows gives no
  * row. A link's words stand in ‹ ›: they may name the thing, never its state (a link drawn as a button). What could be
  * chosen is not what is: a select, radio, tick box or option gives only the chosen one's words, as a place of its own; a
- * button, tab, menu and text field give nothing.
+ * button, tab, menu and text field give nothing, but for a button in a table's heading (press to sort): its words head the
+ * column, and stand in ‹ › as a link's do.
  * `frames`: a frame of the same site is shown, whose words are not here.
  */
 export const BROWSER_POINT_SCRIPT = `(() => {
@@ -55,6 +56,7 @@ export const BROWSER_POINT_SCRIPT = `(() => {
   const SKIP = 'script,style,noscript,template,head,button,textarea,datalist,iframe,frame,object,embed,svg,canvas,nav,[role=navigation],[role=button],[role=tab],[role=menu],[role=menubar]'
   const PICK = '[role=radio],[role=option],[role=checkbox],[role=switch],[role=menuitemradio],[role=menuitemcheckbox]'
   const ROW = 'tr,[role=row]'
+  const HEAD = 'th,[role=columnheader]'
   const CELL = 'td,th,[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]'
   const BLOCKS = 4
   const places = []
@@ -100,7 +102,8 @@ export const BROWSER_POINT_SCRIPT = `(() => {
         if ((node.type === 'radio' || node.type === 'checkbox') && node.labels.length === 0) mixed = true
         continue
       }
-      if (node.matches(SKIP)) { flush(cell); continue }
+      const sorts = cell && node.matches('button,[role=button]') && node.closest(HEAD) !== null
+      if (!sorts && node.matches(SKIP)) { flush(cell); continue }
       const input = tag === 'LABEL' && node.control && (node.control.type === 'radio' || node.control.type === 'checkbox') ? node.control : null
       if (input || node.matches(PICK)) {
         const on = input ? input.checked : (node.getAttribute('aria-checked') || node.getAttribute('aria-selected')) === 'true'
@@ -108,7 +111,7 @@ export const BROWSER_POINT_SCRIPT = `(() => {
         else alone(on ? node.innerText : '', cell, node)
         continue
       }
-      const linked = link || node.matches('a[href],[role=link]')
+      const linked = link || sorts || node.matches('a[href],[role=link]')
       // Pieces drawn in one flow are one place, so 「承認」 beside 「未」 is never read alone.
       const isRow = node.matches(ROW), isCell = row && node.matches(CELL)
       if (!isRow && !isCell && (display === 'contents' || display.startsWith('inline'))) { walk(node, row, cell, linked); continue }
@@ -173,7 +176,7 @@ export function readBrowserPageWords(answer: unknown): BrowserPageWords | null {
  */
 export const said = (s: string): string => outsideValue(s.replace(/[^\p{No}\p{Nl}\p{So}]+/gu, run => run.normalize('NFKC')).replace(/[\u2010-\u2015\u2212]/g, '-')).outside.replace(/\s+/g, ' ').trim()
 
-const CELLS = ' | '
+export const CELLS = ' | '
 const LINK_MARKS = /[‹›]/g
 /** A line as the AI is shown it and as its answer is checked; `cells`: a table row's, else null. */
 export interface PointLine { text: string; cells: string[] | null }
@@ -347,6 +350,16 @@ function choiceOf(item: Extract<PointItem, { kind: 'choice' }>, line: string): s
   return found.size === 1 ? [...found][0] : null
 }
 
+/** The choice whose words `text` says as the whole of it, but for when it was and marks around them; null: none, or something else is there too. */
+export const choiceSaid = (choices: Extract<PointItem, { kind: 'choice' }>['choices'], text: string): string | null => choiceOf({ label: '', kind: 'choice', choices }, text)
+
+/** Only when something was (a date, a time): it says nothing of its own. */
+export const saysWhen = (text: string): boolean => WHEN_ONLY.test(text)
+/** What a list that can be sorted draws beside a heading. */
+const SORT_MARKS = /[▲▼△▽▴▾↑↓↕⇅]/g
+/** A heading as it is compared: without the marks around it (a link's and a sorted list's too) and the colon after it. */
+export const headingSaid = (text: string): string => said(text).replace(MARKS, ' ').replace(LINK_MARKS, ' ').replace(SORT_MARKS, ' ').replace(/\s+/g, ' ').trim().replace(/ ?:$/, '')
+
 const spanOf = (m: RegExpMatchArray): Span => ({ from: m.index as number, to: (m.index as number) + m[0].length })
 
 const datesOf = (line: string, label: string): Reading[] => [...line.matchAll(DATE_RE)].flatMap(m => {
@@ -448,9 +461,23 @@ export function pointMaterial(target: string, items: readonly PointItem[], page:
 export interface Pointed { value: PointValue; line: string | null }
 
 /** The line as evidence: whole, or the part around the pointed words. */
-function evidence(line: string, words: string): string {
+export function evidence(line: string, words: string): string {
   const from = Math.max(0, Math.min(line.indexOf(said(words)) - L.evidence / 2, line.length - L.evidence))
   return line.slice(from, from + L.evidence).replace(LINK_MARKS, '')
+}
+
+/** Where the AI pointed for each item (null: nowhere, twice, or no such line); null when its answer is not in its form at all. `plain`: its word that nothing changes how a number there is read. */
+export function pointedPlaces(text: string, items: number, page: PointPage): Array<{ line: PointLine; words: string; plain: boolean } | null> | null {
+  let v: unknown
+  try { v = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) } catch { return null }
+  const given = (v as { answers?: unknown } | null)?.answers
+  if (!Array.isArray(given)) return null
+  return Array.from({ length: items }, (_, i) => {
+    const own = given.filter(a => (a as { item?: unknown } | null)?.item === i + 1) as Array<{ line?: unknown; words?: unknown; altered?: unknown }>
+    const [a] = own
+    const line = own.length === 1 && Number.isSafeInteger(a.line) ? page.lines[(a.line as number) - 1] : undefined
+    return line && typeof a.words === 'string' ? { line, words: a.words, plain: a.altered === false } : null
+  })
 }
 
 /**
@@ -461,20 +488,16 @@ function evidence(line: string, words: string): string {
  * say no with it, never give another value.
  */
 export function readPointed(text: string, items: readonly PointItem[], page: PointPage, key?: string): Pointed[] | null {
-  let v: unknown
-  try { v = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) } catch { return null }
-  const given = (v as { answers?: unknown } | null)?.answers
-  if (!Array.isArray(given)) return null
+  const places = pointedPlaces(text, items.length, page)
   const row = key === undefined ? null : rowNamed(page, key)
-  return items.map((item, i) => {
-    const own = given.filter(a => (a as { item?: unknown } | null)?.item === i + 1) as Array<{ line?: unknown; words?: unknown; altered?: unknown }>
-    const [a] = own
-    const line = own.length === 1 && Number.isSafeInteger(a.line) ? page.lines[(a.line as number) - 1] : undefined
-    if (!line || typeof a.words !== 'string' || (line.cells && page.truncated) || (key !== undefined && line !== row)) return { value: { kind: 'unsure' }, line: null }
+  return places && items.map((item, i) => {
+    const a = places[i]
+    if (!a || (a.line.cells && page.truncated) || (key !== undefined && a.line !== row)) return { value: { kind: 'unsure' }, line: null }
+    const { line } = a
     // A choice off a row nobody named is read as one line: the row's other cells may be another thing's.
     const byCell = line.cells && (key !== undefined || item.kind !== 'choice')
     const value = byCell ? readRowValue(item, line.cells!, a.words) : readPointedValue(item, line.text, a.words)
-    if (value.kind === 'number' && a.altered !== false) return { value: { kind: 'unsure' }, line: null }
+    if (value.kind === 'number' && !a.plain) return { value: { kind: 'unsure' }, line: null }
     return { value, line: value.kind === 'unsure' ? null : evidence(line.text, a.words) }
   })
 }

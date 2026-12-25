@@ -10,7 +10,7 @@ import { randomBytes } from 'crypto'
 import type { AddressInfo } from 'net'
 import { Hono } from 'hono'
 import { serve, type ServerType } from '@hono/node-server'
-import { createFakeSlack, defaultSlackSeed, type FakeSlack } from '../fakes/slack/fake-slack'
+import { createFakeSlack, defaultSlackSeed, signEvent, type FakeSlack } from '../fakes/slack/fake-slack'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const currentUser = vi.hoisted(() => ({ id: 'er-sakura' as string | null }))
@@ -59,7 +59,7 @@ beforeAll(async () => {
   writeFileSync(join(kekDir, 'kek'), randomBytes(32).toString('base64'))
   chmodSync(join(kekDir, 'kek'), 0o600)
   const seed = defaultSlackSeed()
-  for (const name of ['sakura', 'hayashi', 'kashiwagi']) seed.users.push({ id: `U0${name.toUpperCase()}`, email: `er-${name}@example.com`, teamId: 'T0DIV' })
+  for (const name of ['sakura', 'hayashi', 'kashiwagi', 'morishita']) seed.users.push({ id: `U0${name.toUpperCase()}`, email: `er-${name}@example.com`, teamId: 'T0DIV' })
   fake = createFakeSlack(seed)
   server = serve({ fetch: fake.app.fetch, port: 0, hostname: '127.0.0.1' })
   await new Promise(r => server.once('listening', r))
@@ -82,7 +82,7 @@ beforeAll(async () => {
   ensureCompanyScope(db, CO)
   db.prepare('INSERT INTO record_settings (company_id, enabled, updated_at, updated_by) VALUES (?, 1, ?, ?)').run(CO, ts, 'er-owner')
   ensureCoreTypes(sqliteCompanyData(db).forCompany(CO).records, ts)
-  for (const [id, role] of [['er-owner', 'owner'], ['er-sakura', 'member'], ['er-hayashi', 'member'], ['er-kashiwagi', 'member']]) {
+  for (const [id, role] of [['er-owner', 'owner'], ['er-sakura', 'member'], ['er-hayashi', 'member'], ['er-kashiwagi', 'member'], ['er-morishita', 'member']]) {
     db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${id}`, id, CO, role, ts, ts)
   }
   const a = fake.seed.apps[0]
@@ -90,6 +90,7 @@ beforeAll(async () => {
   expect(saved.ok, JSON.stringify(saved)).toBe(true)
   await connect('er-sakura', ['read', 'reply', 'notices'])
   await connect('er-hayashi', ['read'])
+  for (const id of ['er-sakura', 'er-hayashi']) expect((await services.workSwitches.set(member(id), { switch: 'readIncoming', on: true })).ok).toBe(true)
 })
 
 afterAll(async () => {
@@ -99,7 +100,11 @@ afterAll(async () => {
   for (const [k, v] of Object.entries(envBefore)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
 })
 
-beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: NOW }) })
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: NOW })
+  fake.posted.length = 0
+  for (const t of ['entrusted_reminders', 'notifications']) db.prepare(`DELETE FROM ${t} WHERE company_id = ?`).run(CO)
+})
 
 function task(by: string, more: Json = {}): string {
   const r = services.recordEngine.create(member(by), { kind: 'human' }, { type: 'task', title: '貸し出した備品', personal: true, fields: { assignee: by, due: '2026-12-10' }, ...more })
@@ -107,10 +112,13 @@ function task(by: string, more: Json = {}): string {
   return r.value.record.id
 }
 const planOf = (recordId: string, more: Json = {}) => ({
-  title: '貸し出したプロジェクター', recordId, subject: '貸出 77', recipients: ['er-kashiwagi'], basis: ['due'],
-  rounds: [{ from: '2026-11-25T10:00', until: '2026-11-25T12:00', body: 'プロジェクターの返却をお願いします。' }, { from: '2026-11-26T10:00', until: '2026-11-26T12:00', body: '明日使うので、戻してもらえますか。' }],
+  title: '貸し出したプロジェクター', recordId, subject: '貸出 77', subjectIn: null, watched: ['due'], onlyOne: false, waitHours: 20,
+  steps: [{ name: '返却', people: [{ member: 'er-kashiwagi', seenAs: '柏木 みのり' }] }, { name: '点検', people: [{ member: 'er-morishita', seenAs: '森下 太一' }] }],
+  times: [{ from: '2026-11-25T10:00', until: '2026-11-25T12:00' }, { from: '2026-11-26T10:00', until: '2026-11-26T12:00' }],
+  texts: ['{相手}さん、{段}をお願いします。', '{相手}さん、{段}がまだのようです。'],
   ...more,
 })
+const only = (member: string) => ({ steps: [{ name: '返却', people: [{ member, seenAs: 'だれか' }] }] })
 let presses = 0
 async function entrust(plan: Json, by = 'er-sakura') {
   const shown = await call(by, 'POST', '/entrusted-reminders-preview', plan)
@@ -128,8 +136,9 @@ describe('任せる・見る・止める', () => {
   it('見せた物を1度の押しで任せ、自分の一覧に出て、止めると次からは動かない。ほかの人には見えず、止められもしない', async () => {
     const recordId = task('er-sakura')
     const shown = (await call('er-sakura', 'POST', '/entrusted-reminders-preview', planOf(recordId))).json.data
-    expect(shown.content).toMatchObject({ title: '貸し出したプロジェクター', recipients: [{ member: 'er-kashiwagi', name: 'kashiwagi' }], basis: { due: '2026-12-10' }, timeZone: 'Asia/Tokyo' })
-    expect(JSON.stringify(shown)).not.toMatch(/U0KASHIWAGI|@example/)
+    expect(shown.content).toMatchObject({ title: '貸し出したプロジェクター', people: [{ member: 'er-kashiwagi', name: 'kashiwagi' }, { member: 'er-morishita', name: 'morishita' }], watched: ['due'], timeZone: 'Asia/Tokyo' })
+    expect(shown.rendered[1]).toEqual({ step: 1, member: 'er-morishita', texts: ['morishitaさん、点検をお願いします。', 'morishitaさん、点検がまだのようです。'] })
+    expect(JSON.stringify(shown)).not.toMatch(/U0KASHIWAGI|@example|2026-12-10/)
     const id = await entrust(planOf(recordId))
     expect((await mine()).map(r => [r.id, r.endedAt, r.rounds.map((t: Json) => t.state)])).toEqual([[id, null, ['waiting', 'waiting']]])
     expect(await mine('er-owner')).toEqual([])
@@ -149,26 +158,120 @@ describe('任せる・見る・止める', () => {
     // Another member's own record: the same answer as one that is not there.
     expect(await refused('er-sakura', planOf(task('er-hayashi')))).toEqual([404, 'REMINDER_NO_RECORD'])
     expect(await refused('er-sakura', planOf('no-such-record'))).toEqual([404, 'REMINDER_NO_RECORD'])
-    expect(await refused('er-sakura', planOf(own, { recipients: ['someone@other.example'] }))).toEqual([409, 'REMINDER_NOT_COLLEAGUE'])
-    expect(await refused('er-sakura', planOf(own, { recipients: ['er-owner'] }))).toEqual([409, 'REMINDER_UNREACHABLE'])
-    expect(await refused('er-sakura', planOf(own, { basis: ['no_such'] }))).toEqual([400, 'REMINDER_NO_SUCH_FIELD'])
-    expect(await refused('er-sakura', planOf(own, { rounds: [] }))).toEqual([400, 'REMINDER_BAD_PLAN'])
-    // Nothing connected: an answer would not be heard. Connected to read only: nothing may go out in their name.
-    expect(await refused('er-kashiwagi', planOf(task('er-kashiwagi'), { recipients: ['er-sakura'] }))).toEqual([409, 'REMINDER_CANNOT_HEAR'])
+    expect(await refused('er-sakura', planOf(own, only('someone@other.example')))).toEqual([409, 'REMINDER_NOT_COLLEAGUE'])
+    expect(await refused('er-sakura', planOf(own, only('er-owner')))).toEqual([409, 'REMINDER_UNREACHABLE'])
+    expect(await refused('er-sakura', planOf(own, { watched: ['no_such'] }))).toEqual([400, 'REMINDER_NO_SUCH_FIELD'])
+    expect(await refused('er-sakura', planOf(own, { times: [] }))).toEqual([400, 'REMINDER_BAD_PLAN'])
+    expect(await refused('er-sakura', planOf(own, { ...only('er-kashiwagi'), onlyOne: true }))).toEqual([409, 'REMINDER_NOT_ONLY_ONE'])
+    // Nothing may go out in their name: nothing connected, or connected to read only.
+    expect(await refused('er-kashiwagi', planOf(task('er-kashiwagi'), only('er-sakura')))).toEqual([409, 'REMINDER_NOT_ALLOWED'])
     expect(await refused('er-hayashi', planOf(task('er-hayashi')))).toEqual([409, 'REMINDER_NOT_ALLOWED'])
     expect((await call('er-sakura', 'POST', '/entrusted-reminders', { plan: planOf(own), shownHash: 'another', pressId: 'press-x-abcdef' })).json.code).toBe('REMINDER_CHANGED')
     expect((await call(null, 'GET', '/entrusted-reminders')).status).toBe(401)
   })
 
-  it('会社が「受信を読む」を許していなければ任せられない。記録の機能を止めている間も', async () => {
+  it('本人か会社が「受信を読む」を切っていれば任せられない。記録の機能を止めている間も', async () => {
     const recordId = task('er-sakura')
+    await services.workSwitches.set(member('er-sakura'), { switch: 'readIncoming', on: false })
+    expect((await call('er-sakura', 'POST', '/entrusted-reminders-preview', planOf(recordId))).json.code).toBe('REMINDER_CANNOT_HEAR')
+    await services.workSwitches.set(member('er-sakura'), { switch: 'readIncoming', on: true })
     const { DEFAULT_TASK_SETTINGS } = await import('../../../shared/core/task-settings')
     const before = services.taskSettings.settingsOf
     vi.spyOn(services.taskSettings, 'settingsOf').mockImplementation(c => ({ ...before(c), readIncoming: { ...DEFAULT_TASK_SETTINGS.readIncoming, allowed: false } }))
-    expect((await call('er-sakura', 'POST', '/entrusted-reminders-preview', planOf(recordId))).json.code).toBe('REMINDER_CANNOT_HEAR')
+    expect((await call('er-sakura', 'POST', '/entrusted-reminders-preview', planOf(recordId))).json.code).toBe('REMINDER_HEARING_OFF')
     vi.mocked(services.taskSettings.settingsOf).mockRestore()
     db.prepare('UPDATE record_settings SET enabled = 0 WHERE company_id = ?').run(CO)
     try { expect((await call('er-sakura', 'POST', '/entrusted-reminders-preview', planOf(recordId))).json.code).toBe('REMINDER_CANNOT_CHECK') } finally { db.prepare('UPDATE record_settings SET enabled = 1 WHERE company_id = ?').run(CO) }
+  })
+})
+
+describe('見に行った答えで送る', () => {
+  const seen = (step: string | null, name: string, more: Json = {}) => ({ subject: '貸出 77', standing: { is: 'waiting', turn: { is: 'read', now: [{ step, name }] } }, ...more })
+  async function look(id: string, body: Json, by = 'er-sakura') {
+    const started = await call(by, 'POST', `/entrusted-reminders/${id}/looks`)
+    if (started.status !== 200) return started.status
+    const r = await call(by, 'POST', `/entrusted-reminders/${id}/looks/${started.json.data.lookId}/answer`, body)
+    return r.status === 200 ? r.json.data : r.status
+  }
+  const sent = () => fake.posted.filter(p => p.by === 'U0SAKURA').map(p => [p.channel, p.text])
+  async function writes(from: string, to: string) {
+    const body = JSON.stringify({ type: 'event_callback', team_id: 'T0DIV', event_id: `Ev${++presses}${from}`, event: { type: 'message', channel_type: 'im', channel: 'D0SAKURA1', user: from, text: '確かめます', ts: `${Math.floor(Date.now() / 1000)}.00000${presses % 10}` }, authorizations: [{ user_id: to, team_id: 'T0DIV' }] })
+    const at = Math.floor(Date.now() / 1000)
+    expect((await services.slackEvents.receive(CO, { timestamp: String(at), signature: signEvent(fake.seed.apps[0].signingSecret, at, body) }, body)).status).toBe(200)
+  }
+
+  it('番の人に、本人の名前で、見せた文が1通だけ届く。番が移れば次の人へ。済んだら止まり、本人に知らせる', async () => {
+    const id = await entrust(planOf(task('er-sakura')))
+    expect(await look(id, seen('返却', '柏木 みのり'))).toEqual({ is: 'held', why: 'not_now' })
+    vi.setSystemTime(NOW + H)
+    expect(await look(id, seen('返却', '柏木 みのり'))).toEqual({ is: 'sends', sends: [{ to: 'er-kashiwagi', state: 'sent' }], held: [] })
+    expect(await look(id, seen('返却', '柏木 みのり'))).toEqual({ is: 'held', why: 'not_now' })
+    vi.setSystemTime(NOW + 4 * H)
+    expect(await look(id, seen('点検', '森下 太一'))).toEqual({ is: 'held', why: 'not_now' })
+    vi.setSystemTime(NOW + 25 * H)
+    expect(await look(id, seen('点検', '森下 太一'))).toEqual({ is: 'sends', sends: [{ to: 'er-morishita', state: 'sent' }], held: [] })
+    expect(sent()).toEqual([['U0KASHIWAGI', 'kashiwagiさん、返却をお願いします。'], ['U0MORISHITA', 'morishitaさん、点検をお願いします。']])
+  })
+
+  it('済んだ・差し戻しと分かれば、送らずに終わる', async () => {
+    for (const is of ['done', 'cannot_go_on']) {
+      vi.setSystemTime(NOW)
+      const id = await entrust(planOf(task('er-sakura')))
+      vi.setSystemTime(NOW + H)
+      expect(await look(id, { subject: '貸出 77', standing: { is, said: '戻った' } })).toEqual({ is: 'ended', why: is })
+      expect(await look(id, seen('返却', '柏木 みのり'))).toBe(404)
+      expect((await bell())[0]).toContain('戻った')
+    }
+    expect(sent()).toEqual([])
+  })
+
+  it('ほかの人は見た答えを出せず、形の違う答えや、番の人が多すぎる答えは受け取らない', async () => {
+    const id = await entrust(planOf(task('er-sakura')))
+    vi.setSystemTime(NOW + H)
+    expect(await look(id, seen('返却', '柏木 みのり'), 'er-owner')).toBe(404)
+    expect(await look(id, { subject: '貸出 77', standing: { is: 'approved' } })).toBe(400)
+    expect(await look(id, { subject: '貸出 77', standing: { is: 'waiting', turn: { is: 'read', now: [{ name: '柏木 みのり' }] } } })).toBe(400)
+    expect(await look(id, { subject: '貸出 77', standing: { is: 'waiting' } })).toBe(400)
+    expect(sent()).toEqual([])
+    await call('er-sakura', 'POST', `/entrusted-reminders/${id}/stop`)
+    expect(await look(id, seen('返却', '柏木 みのり'))).toBe(404)
+  })
+
+  it('催促した相手から DM が来たら、その人への催促だけが止まり、本人に知らせる。ほかの人の DM では止まらない', async () => {
+    const id = await entrust(planOf(task('er-sakura')))
+    const quiet = async () => (await mine()).find(r => r.id === id).people.map((p: Json) => p.quiet?.why ?? null)
+    vi.setSystemTime(NOW + H)
+    await look(id, seen('返却', '柏木 みのり'))
+    await writes('U0HAYASHI', 'U0SAKURA')
+    await writes('U0MORISHITA', 'U0SAKURA')
+    expect(await quiet()).toEqual([null, null])
+    await writes('U0KASHIWAGI', 'U0SAKURA')
+    expect(await quiet()).toEqual(['replied', null])
+    expect((await bell())[0]).toBe('「貸し出したプロジェクター」：kashiwagiさんから連絡が来たので、kashiwagiさんへの催促だけを止めました。ほかの人への催促は続きます。')
+    vi.setSystemTime(NOW + 25 * H)
+    expect(await look(id, seen('返却', '柏木 みのり'))).toEqual({ is: 'held', why: 'quiet' })
+    expect(sent()).toHaveLength(1)
+  })
+
+  it('一部だけ見える記録からは任せられず、任せたあとでそうなれば終わる', async () => {
+    const recordId = task('er-sakura')
+    const id = await entrust(planOf(recordId))
+    const real = services.records.detailNow
+    vi.spyOn(services.records, 'detailNow').mockImplementation((m, r) => { const d = real(m, r); return d.ok ? { ...d, value: { ...d.value, record: { ...d.value.record, reduced: true } } } : d })
+    try {
+      expect((await call('er-sakura', 'POST', '/entrusted-reminders-preview', planOf(recordId))).json.code).toBe('REMINDER_NO_RECORD')
+      services.entrustedReminders.sweep(CO)
+    } finally { vi.mocked(services.records.detailNow).mockRestore() }
+    expect((await mine()).find(r => r.id === id).endReason).toBe('record_gone')
+  })
+
+  it('本人が送る許可を取り下げたら、送らずに終わる', async () => {
+    const id = await entrust(planOf(task('er-sakura')))
+    vi.setSystemTime(NOW + H)
+    const off = await services.slackConnector.setFeature(member('er-sakura'), { feature: 'reply', on: false })
+    expect(off.ok, JSON.stringify(off)).toBe(true)
+    try { expect(await look(id, seen('返却', '柏木 みのり'))).toEqual({ is: 'ended', why: 'not_allowed' }) } finally { await services.slackConnector.setFeature(member('er-sakura'), { feature: 'reply', on: true }) }
+    expect(sent()).toEqual([])
   })
 })
 
@@ -202,7 +305,7 @@ describe('だれも押さない時', () => {
     vi.setSystemTime(NOW + 4 * H)
     db.prepare('UPDATE record_settings SET enabled = 0 WHERE company_id = ?').run(CO)
     try { await services.serverClock.runOnce() } finally { db.prepare('UPDATE record_settings SET enabled = 1 WHERE company_id = ?').run(CO) }
-    expect((await mine()).find(r => r.id === id).rounds.map((t: Json) => t.state)).toEqual(['skipped', 'waiting'])
+    expect((await mine()).find(r => r.id === id).rounds.map((t: Json) => t.state)).toEqual(['over', 'waiting'])
     await call('er-sakura', 'POST', `/entrusted-reminders/${id}/stop`)
   })
 

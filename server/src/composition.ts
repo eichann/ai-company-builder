@@ -1252,6 +1252,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       memberNow: (companyId, userId) => access.memberOf(companyId, userId),
       // Lane C's step gate (built below; called only after construction): the C4 gate of a plugin step's run.
       runRoleRefusal: (member, runId, role, conversationId) => pluginsLane.pluginRunGate.connectorRoleRefusal(member, runId, role, conversationId),
+      computeRefusal: (member, actor, pluginId, name) => pluginsLane.pluginRunGate.computeRefusal(member, actor, pluginId, name),
+      nobodyThere: (member, actor) => pluginsLane.pluginRunGate.nobodyThere(member, actor),
       // メールを読む for the member's AI (services/operations/mail-tools.ts): a record's counterparts as outbound mail reads them.
       mail: {
         reader: coreConnectors.roleProviders.mailReader,
@@ -1304,6 +1306,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // lane C ▼
   const pluginsLane = wirePluginsLane({
     conn, companyData: shared.companyData, clock: shared.clock, pluginShelf, agentPolicy, recordEngine, approvals, pluginOperations, runSubjects, actsFor,
+    usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
     hasCompanyFolder: companyFolders.has,
@@ -1313,6 +1316,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     membersOf: companyId => repos.memberships.listByCompany(companyId).flatMap(m => access.memberOf(companyId, m.user_id) ?? []),
   })
   // lanes ▲
+  plugins.useComputeGate((member, actor, pluginId) => pluginsLane.pluginRunGate.mayCompute(member, actor, pluginId))
   // 「見込みの金額はまとめて承認」: the company's setting per money field (plugins area) read by the batch cards (approvals area).
   // A business plugin's step started by `when:` (schema 7): its one job, its responsible person chosen by an owner / admin.
   const stepJobs = pluginsLane.pluginSteps.stepJobs
@@ -1418,7 +1422,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const entrustedReminders = wireEntrustedReminders({
     shared, memberships: repos.memberships,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
-    readsRecord: (member, recordId) => records.detailNow(member, recordId).ok,
+    recordOf(member, recordId) {
+      const read = records.detailNow(member, recordId)
+      return read.ok && !read.value.record.reduced ? read.value.record : null
+    },
     chat: connectorsLane.chatSender,
     chatHeard: connectorsLane.chatHeard,
     receivingAllowed: companyId => workSwitchPoliciesOf(settingsWithFeatures(companyId)).readIncoming.allowed,
@@ -1427,6 +1434,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       push.notify(companyId, rows.map(r => r.userId), { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) })
       connectorsLane.noticesOutside(companyId, rows)
     },
+  })
+  // Whoever writes to a member is not reminded on their behalf any more.
+  connectorsLane.onSlackSignal(signal => {
+    if (signal.kind === 'own' || signal.senderSlackUserId === null) return
+    try { entrustedReminders.heard(signal.companyId, signal.userId, signal.senderSlackUserId) } catch (err) { logError('entrusted-reminders', 'an answer was not taken in', err, { company: logId(signal.companyId) }) }
   })
 
   // After a restore (deployment.md "After a restore"): jobs and the AI stopped, owners / admins told. The operator's

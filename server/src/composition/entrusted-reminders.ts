@@ -1,9 +1,6 @@
 /**
  * 任せた催促's wiring (services/mail/entrusted-reminders.ts). Part of the composition root; what is built later in
  * createServices is reached through closures, called only after construction.
- *
- * Nothing can leave yet: no route takes what a look saw, and the sender's `send` refuses. Both come together with the
- * way in for "they wrote back" (`heard`), so a reminder never goes out before it can be stopped by an answer.
  */
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
 import type { LedgerValue } from '../../shared/core/record-ledger'
@@ -20,11 +17,11 @@ export interface EntrustedRemindersWiringDeps {
   shared: CompositionShared
   memberships: Pick<MembershipRepository, 'listByCompany'>
   roleOf: (companyId: string, userId: string) => Member['role'] | null
-  /** The member reads this record now, by the one rule of who does (the records' own `detailNow`). */
-  readsRecord: (member: Member, recordId: string) => boolean
+  /** The record as the member reads it now, whole, by the one rule of who does; null: not theirs to read, or only in part. */
+  recordOf: (member: Member, recordId: string) => { type: string; fields: Readonly<Record<string, LedgerValue>> } | null
   /** The core role チャットに返す (connector-roles.md). */
   chat: CoreConnectorsWiring['roleProviders']['chatSender']
-  /** ACB is told when someone writes to this member there. */
+  /** ACB is told when someone writes to this member there, and takes it in (`onSignal` tells `heard`). */
   chatHeard: (companyId: string, userId: string) => 'yes' | 'no' | 'unsure'
   /** The company lets ACB take in what its members are sent. */
   receivingAllowed: (companyId: string) => boolean
@@ -51,16 +48,15 @@ export function wireEntrustedReminders(deps: EntrustedRemindersWiringDeps) {
       // Records turned off: it cannot be told now, and nothing goes out meanwhile.
       if (!records.settings().enabled) return { is: 'unsure' }
       const [row] = records.byIds([recordId])
-      if (!row || row.removedAt !== null || !deps.readsRecord({ companyId, userId, role }, recordId)) return { is: 'gone' }
-      const declared = currentTypes(records).get(row.type)?.definition.fields
-      const [state] = records.states([recordId])
-      if (!declared || !state) return { is: 'unsure' }
-      try {
-        const kept = JSON.parse(state.fields) as Record<string, LedgerValue>
-        return { is: 'read', fields: Object.fromEntries(Object.keys(declared).map(name => [name, kept[name] ?? null])) }
-      } catch { return { is: 'unsure' } }
+      const record = !row || row.removedAt !== null ? null : deps.recordOf({ companyId, userId, role }, recordId)
+      if (!record) return { is: 'gone' }
+      const declared = currentTypes(records).get(record.type)?.definition.fields
+      if (!declared) return { is: 'unsure' }
+      // `onlyOne`: no type says so yet, so every reminder needs the page to name whose turn it is.
+      return { is: 'read', fields: Object.fromEntries(Object.keys(declared).map(name => [name, record.fields[name] ?? null])), onlyOne: false }
     },
-    hears: (companyId, userId) => (deps.receivingAllowed(companyId) ? deps.chatHeard(companyId, userId) : 'no'),
+    // Records turned off: nothing is taken in meanwhile, and nothing goes out either; it is not the member's choice.
+    hears: (companyId, userId) => (!deps.receivingAllowed(companyId) ? 'off' : !companyData.forCompany(companyId).records.settings().enabled ? 'unsure' : deps.chatHeard(companyId, userId)),
     // No per-company zone yet (calendar.md): the one place a setting would replace.
     timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
     holidaysOf: deps.holidaysOf,
@@ -76,7 +72,10 @@ export function wireEntrustedReminders(deps: EntrustedRemindersWiringDeps) {
         const found = await deps.chat.findPerson(companyId, from, email)
         return found.ok ? { is: 'found', destination: found.person } : { is: found.reason === 'not-found' ? 'none' : 'unsure' }
       },
-      send: async () => ({ ok: false, kind: 'not-sent', reason: 'not-connected' }),
+      async send(companyId, from, message, options) {
+        const r = await deps.chat.reply(companyId, from, message, options)
+        return r.ok ? { ok: true, ref: r.ts } : { ok: false, kind: r.kind, reason: r.reason }
+      },
     },
     tell(companyId, userId, { key }) {
       const row: NotificationRow = {

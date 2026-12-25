@@ -58,7 +58,7 @@ const role = params.get('role') ?? 'owner'
 const tab = params.get('tab') ?? 'sync'
 // 自分の設定: the member's two switches as the server would answer them.
 // 「AI に完了を頼めるようにする」 and 「気づきを出す」 are the member's alone (always allowed); `?aiCompletes=none` /
-// `?insights=none` = a server without it.
+// `?insights=none` = a server without it; `?aiCompletes=starts-off` = a server from before 2026-12-25.
 const policy = { readIncoming: params.get('company') !== 'off' && params.get('company') !== 'later', autoRun: true, aiCompletes: true, insights: true }
 let stoppedLater = params.get('company') === 'later'
 let autoRead = { mode: 'off' as 'outside' | 'all' | 'off', chosen: false }
@@ -67,7 +67,7 @@ let insightTuning: InsightTuning = defaultInsightTuning()
 const chosen: Record<string, boolean | null> = { readIncoming: null, autoRun: null, aiCompletes: null, insights: null }
 const switchState = (k: 'readIncoming' | 'autoRun' | 'aiCompletes' | 'insights', def: boolean) => ({ on: policy[k] && (chosen[k] ?? def), allowed: policy[k] || (k === 'readIncoming' && stoppedLater), companyDefault: def, chosen: chosen[k] })
 const mySwitches = () => ({ readIncoming: { ...switchState('readIncoming', false), connected: { mail: params.get('mail') !== 'no', chat: false } }, autoRun: switchState('autoRun', true),
-  ...(params.get('aiCompletes') === 'none' ? {} : { aiCompletes: switchState('aiCompletes', false) }),
+  ...(params.get('aiCompletes') === 'none' ? {} : { aiCompletes: switchState('aiCompletes', params.get('aiCompletes') !== 'starts-off') }),
   ...(params.get('insights') === 'none' ? {} : { insights: switchState('insights', false) }),
   ...(params.get('channels') === 'none' ? { channels: { mail: false, chat: false } } : {}) })
 const switchesSet: string[] = []

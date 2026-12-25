@@ -82,6 +82,7 @@ import { identitiesRoute } from './routes/identities'
 import { recordsAiIdentitiesRoute } from './routes/records-ai-identities'
 import { inboxRoute } from './routes/inbox'
 import { recordsAiInboxRoute } from './routes/records-ai-inbox'
+import { recordsAiOpsRoute } from './routes/records-ai-ops'
 import { pluginBridgeRoute } from './routes/plugin-bridge'
 // lane B ▲
 // lane C ▼
@@ -345,6 +346,8 @@ app.route('/api/companies/:companyId', inboxRoute)
 app.route('/api/records-ai/inbox', recordsAiInboxRoute)
 // A plugin screen's bridge (plugin-frame.md): the member's session, the overlap of their rights, the company's grant and the op's scope.
 app.route('/api/companies/:companyId', pluginBridgeRoute)
+// The member's AI at the same door: a plugin's 業務の関数, by the record token and the step gate.
+app.route('/api/records-ai/plugins', recordsAiOpsRoute)
 // lane B ▲
 // lane C ▼
 app.route('/api/companies/:companyId', pluginStepsRoute)

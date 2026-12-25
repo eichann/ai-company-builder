@@ -263,11 +263,11 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
 
   /**
    * Whether ACB would be told that someone wrote to this member in the chat: the company's app on, their own permission to
-   * read it granted and on. Their 受信を読む is another matter (it makes 来た連絡 of it).
+   * read it granted and on, and their 受信を読む on (off, ACB takes in nothing of theirs, and so hears nobody).
    */
   const chatHeard = (companyId: string, userId: string): 'yes' | 'no' | 'unsure' => {
     const grant = companyData.forCompany(companyId).connectors.grant('slack', userId)
-    if (!slackData.forCompany(companyId).app()?.enabled || grant?.status !== 'active' || !slackFeaturesOf(grant.scopes).includes('read') || grant.featuresOff.includes('read')) return 'no'
+    if (!slackData.forCompany(companyId).app()?.enabled || grant?.status !== 'active' || !slackFeaturesOf(grant.scopes).includes('read') || grant.featuresOff.includes('read') || !deps.takesIncoming(companyId, userId)) return 'no'
     return brokerVault.status().enabled ? 'yes' : 'unsure'
   }
 
