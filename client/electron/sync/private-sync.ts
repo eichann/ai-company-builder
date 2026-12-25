@@ -668,6 +668,7 @@ export async function syncReadOnlyScope(deps: SyncDeps, repoPath: string, scope:
       backupPath: path.join(privateBackupsDir(repoPath), `${stampNow(deps)}_before_recovery`),
       backupPrefix: scope.path,
       otherGitRunning: deps.otherGitRunning?.() ?? false,
+      askComputer: deps.askComputer,
       now: deps.now(),
       log: deps.log,
     })

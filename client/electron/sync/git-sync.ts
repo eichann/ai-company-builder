@@ -336,6 +336,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
       backupPrefix: opts.backupPrefix,
       skip: file => isUnderAny(localOnly, file),
       otherGitRunning: deps.otherGitRunning?.() ?? false,
+      askComputer: deps.askComputer,
       now: deps.now(),
       log,
     })
@@ -2005,6 +2006,7 @@ export function createGitSync(deps: SyncDeps): GitSync {
   // Under the repository's own lock, so no sync or receive of it is running.
   const lockState = (repoPath: string, d: SyncDeps = deps) => clearStaleLocks(repoPath, {
     otherGitRunning: d.otherGitRunning?.() ?? false,
+    askComputer: d.askComputer,
     log: d.log,
   })
   let automaticHeld = false

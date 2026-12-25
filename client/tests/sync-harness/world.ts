@@ -48,6 +48,7 @@ import { readSparseConfig, setSparseExclusions, type SparseExclusionsResult } fr
 import { SCOPE_REPO_GITIGNORE } from '../../../server/src/lib/git-server/scope-repo'
 import { pathKey } from '../../shared/sparse-paths'
 import { privateBackupsDir } from '../../electron/sync/private-folders'
+import { askComputer, type AskComputer } from '../../electron/sync/live-git'
 import { makeTempDir } from '../../../shared/testing/temp-dirs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -774,6 +775,8 @@ export class Member {
   clock: Date | null = null
   /** A download-choice change or private-folder setup is running in the app. */
   otherGitRunning = false
+  /** What ps and lsof answer this member's sync (default: the real ones). */
+  askComputer: AskComputer = askComputer
   /** The next runs are meant to stop with a rebase or lock left in place. */
   mayLeaveOperation = false
 
@@ -906,6 +909,7 @@ export class Member {
       heldRoot: path.join(world.root, 'app-held'),
       platform: process.platform,
       largeFileThreshold: world.largeFileThreshold,
+      askComputer: (command, args) => this.askComputer(command, args),
       otherGitRunning: options => this.otherGitRunning && !options?.ownActivity,
       // Read at each call: a scenario sets `officeAppsRunning` / `bootTimeMs` on the member.
       officeLockProbe: {

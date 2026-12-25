@@ -16,7 +16,7 @@ import fs from 'fs'
 import path from 'path'
 import type { SimpleGit } from 'simple-git'
 import { pathKey } from '../../shared/sparse-paths'
-import { gitRunningIn } from './live-git'
+import { gitRunningIn, type AskComputer } from './live-git'
 import { backupCopyName, type BackupCopies } from './backup-names'
 import type { SyncLogger } from './types'
 import type { BackupReason } from '../../shared/backup-reasons'
@@ -93,7 +93,7 @@ function folderClockMs(gitDir: string): number | null {
  * 'busy': some lock may be in use, or could not be removed. A lock that may be
  * live always stays.
  */
-export async function clearStaleLocks(repoPath: string, options: { otherGitRunning: boolean; log: SyncLogger }): Promise<LockState> {
+export async function clearStaleLocks(repoPath: string, options: { otherGitRunning: boolean; askComputer?: AskComputer; log: SyncLogger }): Promise<LockState> {
   const gitDir = path.join(repoPath, '.git')
   const found: Array<{ file: string; mtimeMs: number }> = []
   for (const name of LEFTOVER_LOCKS) {
@@ -104,7 +104,7 @@ export async function clearStaleLocks(repoPath: string, options: { otherGitRunni
   if (options.otherGitRunning) return 'busy'
   const now = folderClockMs(gitDir)
   if (now === null || found.some(lock => now - lock.mtimeMs < INDEX_LOCK_STALE_MS)) return 'busy'
-  if (await gitRunningIn(repoPath) !== 'no') return 'busy'
+  if (await gitRunningIn(repoPath, options.askComputer) !== 'no') return 'busy'
   try {
     for (const { file } of found) fs.rmSync(file)
   } catch (error) {
@@ -407,6 +407,7 @@ interface RecoveryOptions {
   skip?: (file: string) => boolean
   /** The app's long git or an AI turn may be working here: nothing is touched. */
   otherGitRunning?: boolean
+  askComputer?: AskComputer
   now: Date
   log: SyncLogger
 }
@@ -454,7 +455,7 @@ export async function recoverInterruptedState(options: RecoveryOptions): Promise
   const stop = (errorType: 'conflict' | 'locked', error: string) => ({ ok: false as const, errorType, error, kept: together(pending) })
 
   // A process that was cut off can live on after the app (or the AI can be at it): it may yet finish.
-  if (options.otherGitRunning || await gitRunningIn(repoPath) !== 'no') return stop('locked', REPOSITORY_BUSY_MESSAGE)
+  if (options.otherGitRunning || await gitRunningIn(repoPath, options.askComputer) !== 'no') return stop('locked', REPOSITORY_BUSY_MESSAGE)
 
   const wasRebasing = rebasing()
   try {
