@@ -38,7 +38,9 @@ export function RecordPrepared({ companyId, rootPath, recordId, look, renderPrep
     if (id === null || asked.current === id) return
     asked.current = id
     void getRecordCard(companyId, id).then(r => {
-      const detail = r.success ? r.card.detail : undefined
+      // Not read now: asked again when the set is read again.
+      if (!r.success) { asked.current = null; return }
+      const { detail } = r.card
       setMeeting({ id, day: detail?.kind === 'meeting' ? monthDay(detail.at) : '' })
     }, () => { asked.current = null })
   }, [companyId])
