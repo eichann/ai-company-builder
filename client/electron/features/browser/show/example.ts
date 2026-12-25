@@ -166,9 +166,20 @@ export function registerShowExampleIpc<E extends IpcInvokeEvent>(ipc: IpcRegistr
   showExample: Pick<ShowExample, 'press'>
   /** The event comes from the window showing that consultation of that company, or the main window (chat-windows' one rule). */
   showsConsultation: (event: E, companyId: string, conversationId: string | null) => boolean
-}): void {
-  ipc.handle('browserShow:example', async (event, companyId, conversationId, call): Promise<BrowserRecordingResult> =>
-    (id(companyId) && (conversationId === null || id(conversationId)) && deps.showsConsultation(event, companyId, conversationId)
-      ? deps.showExample.press(companyId, call)
-      : { ok: false, message: W.failed }))
+}): { changed(companyId: string): void } {
+  /** The windows showing a card, by company: told when the recording changed by itself (a consultation may have a window of its own). */
+  const showing = new Map<IpcInvokeEvent['sender'], string>()
+  ipc.handle('browserShow:example', async (event, companyId, conversationId, call): Promise<BrowserRecordingResult> => {
+    if (!id(companyId) || !(conversationId === null || id(conversationId)) || !deps.showsConsultation(event, companyId, conversationId)) return { ok: false, message: W.failed }
+    showing.set(event.sender, companyId)
+    return deps.showExample.press(companyId, call)
+  })
+  return {
+    changed(companyId) {
+      for (const [sender, company] of [...showing]) {
+        if (sender.isDestroyed()) showing.delete(sender)
+        else if (company === companyId) sender.send('browser:changed', { companyId })
+      }
+    },
+  }
 }

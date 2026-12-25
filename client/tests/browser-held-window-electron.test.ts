@@ -65,6 +65,8 @@ for (const site of SITES) {
     assert.equal(result.first, 'recording held', JSON.stringify(result))
     assert.deepEqual(reached, site.presses.filter(p => p.answer === 'pass').map(p => `POST ${p.send}`), JSON.stringify(result))
     assert.equal(result.asked, site.presses.length, 'a save of the page\'s own is stopped without a question')
+    assert.deepEqual(result.questions, site.presses.map(p => ({ pressed: p.label, to: p.send, nth: 1 })), 'each question names its press')
+    assert.deepEqual([result.title, result.carried], [`送る前に止めています — ${site.host}`, ['deep', 'sid']], 'only the cookies this site is sent')
     const content = (result.sent as { content: BrowserRecordingContent }).content
     assert.equal(browserRecordingProblem(content, site.host), null)
     const sends = content.steps.flatMap(s => (s.kind === 'send' && s.method !== 'GET' ? [s] : []))
@@ -78,12 +80,14 @@ for (const site of SITES) {
     assert.ok(drafted.ok, JSON.stringify([drafted, sends]))
     const writes = drafted.draft.writes.map(w => ({ held: w.held === true, addresses: w.seen.map(at => content.steps.flatMap(s => (s.kind === 'send' && s.id === at.step ? [s.address] : []))).flat() }))
     for (const p of site.presses.filter(x => x.answer === 'stop')) assert.ok(writes.some(w => w.held && w.addresses.includes(p.send)), `${p.send} in ${JSON.stringify([writes, drafted.draft.heldOut])}`)
-    assert.deepEqual([result.windows, result.heldCookies, result.ordinaryCookies], [0, 0, 1], 'the window and its login are gone, the member\'s own stay')
+    assert.deepEqual([result.windows, result.heldCookies, result.ordinaryCookies], [0, 0, 3], 'the window and its login are gone, the member\'s own stay')
   })
 
   test(`${site.host}: a login is asked for first and goes through; nothing is said to be held before the person starts`, { skip }, async () => {
     const { result, reached } = await run({ host: site.host, kind: 'login' })
     assert.deepEqual([result.first, result.before, result.after], ['opened', 'opened', 'recording held'], JSON.stringify(result))
+    assert.deepEqual(result.titles, [`まだ止めていません — ${site.host}`, `送る前に止めています — ${site.host}`])
+    // Nor a connection made before it is held, which would still be open afterwards.
     assert.deepEqual(reached, ['POST /login'])
     assert.doesNotMatch(String(result.text), /合言葉/)
   })
@@ -107,4 +111,17 @@ test('a send carrying a file from the disk, stopped, still says the names of its
   assert.deepEqual(reached, [])
   const sends = (result.sent as { content: BrowserRecordingContent }).content.steps.flatMap(s => (s.kind === 'send' && s.method === 'POST' ? [s] : []))
   assert.deepEqual(sends.map(s => [s.address, s.held, s.fields?.map(f => f.name).sort()]), [['/attach/page', true, ['quote', 'title']], ['/attach/form', true, ['quote', 'title']]], JSON.stringify(sends))
+})
+
+test('a site whose background program passes the page\'s requests on: the send is asked about, stopped and recorded as the page\'s own', { skip }, async () => {
+  const { result, reached } = await run({ host: SITES[1].host, kind: 'relay' })
+  assert.deepEqual([result.asked, reached], [1, []], JSON.stringify(result))
+  const sends = (result.sent as { content: BrowserRecordingContent }).content.steps.flatMap(s => (s.kind === 'send' && s.method === 'POST' ? [s] : []))
+  assert.deepEqual(sends.map(s => [s.address, s.held, s.fields?.map(f => f.name)]), [['/relayed/send', true, ['title']]])
+})
+
+test('a held window has only the kinds of connection its hook is asked about: a page using another ends the showing, and says so', { skip }, async () => {
+  const { result } = await run({ host: SITES[0].host, kind: 'other-kind' })
+  assert.deepEqual([result.first, result.state, result.windows], ['recording held', 'none', 0], JSON.stringify(result))
+  assert.ok(String(result.message).startsWith(BROWSER_RECORDING_MAIN_WORDS.notHeld))
 })

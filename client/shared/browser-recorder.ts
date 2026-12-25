@@ -316,7 +316,7 @@ export const BROWSER_RECORDING_WINDOW_TITLE = '（記録中）'
  */
 export interface BrowserRecordingObserver {
   observe(o: BrowserRecordingObservation): void
-  ended(reason: 'closed' | 'lost' | 'sign-in'): void
+  ended(reason: 'closed' | 'lost' | 'sign-in' | 'not-held'): void
 }
 
 /** What a window offers a recording (the shell's window: its debugger owner attaches, never the recording). */
@@ -330,6 +330,8 @@ export interface BrowserRecordSurface {
   signingIn?(): boolean
   /** A held window (electron/browser-send-hold.ts): does its page ask for a login? Then it is not started by itself. */
   needsLogin?(): Promise<boolean>
+  /** A held window that was not started: it holds, and only the site's page did not open. */
+  notOpened?(): boolean
   /** A held window: to the front, for a press of the person's. */
   front?(): void
 }

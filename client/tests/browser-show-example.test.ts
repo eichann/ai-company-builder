@@ -372,3 +372,21 @@ test('the card offers to stop every send only when the server says it reads such
   for (const kind of ['begin', 'front']) assert.deepEqual(await w.show.press(CO, { kind, cardId: 'card-2' }), { ok: false, message: W.elsewhere })
   assert.equal(await w.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-1', hold: 'yes' }).then(x => x.ok), false)
 })
+
+test('a window that showed the card is told when the recording changes by itself: its own company\'s only, and none that is gone', async () => {
+  const handlers: Array<(event: IpcInvokeEvent, ...args: unknown[]) => Promise<unknown>> = []
+  const ipc = { handle: (_c: string, h: (event: IpcInvokeEvent, ...args: unknown[]) => Promise<unknown>) => { handlers.push(h) }, on() {} } as unknown as IpcRegistrar
+  const told: string[] = []
+  const sender = (name: string, gone = false) => ({ sender: { id: 1, isDestroyed: () => gone, send: (channel: string, change: { companyId: string }) => told.push(`${name} ${channel} ${change.companyId}`) } }) as unknown as IpcInvokeEvent
+  const cards = registerShowExampleIpc(ipc, {
+    showExample: { press: async () => ({ ok: true, view: { state: 'none', message: null, notes: [] } }) },
+    showsConsultation: (_e, _c, conversationId) => conversationId !== 'conv-x',
+  })
+  const get = { kind: 'get', cardId: 'card-1' }
+  await handlers[0](sender('own'), CO, 'conv-1', get)
+  await handlers[0](sender('closed', true), CO, 'conv-2', get)
+  await handlers[0](sender('elsewhere'), 'co-2', 'conv-3', get)
+  await handlers[0](sender('refused'), CO, 'conv-x', get)
+  cards.changed(CO)
+  assert.deepEqual(told, [`own browser:changed ${CO}`])
+})

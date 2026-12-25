@@ -3,7 +3,8 @@
 // site leaves without the person's answer to that one send.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createSendHold, heldWindow, SEND_HOLD_LIMITS, type HeldSend, type HeldWindowSteps, type HoldableRequest } from '../electron/browser-send-hold'
+import { createSendHold, heldWindow, SEND_HOLD_LIMITS, type HeldQuestion, type HeldSend, type HeldWindowSteps, type HoldableRequest } from '../electron/browser-send-hold'
+import { HELD_SEND_WORDS } from '../shared/browser-show/example-card'
 import type { BrowserRecordingObservation, BrowserRecordingObserver } from '../shared/browser-recorder'
 
 const SITE = 'https://parts.example.test'
@@ -150,11 +151,13 @@ function shown(over: Partial<HeldWindowSteps> & { recordStarts?: boolean } = {})
   const log: string[] = []
   let observer: BrowserRecordingObserver | null = null
   const answers: Array<(goes: boolean) => void> = []
+  const asked: HeldQuestion[] = []
   const w: ReturnType<typeof heldWindow> = heldWindow({
     async start(o) { log.push('record'); observer = o; return over.recordStarts !== false },
     async stop() { log.push('record stops'); observer = null },
     active: () => observer !== null,
   }, {
+    site: 'parts.example.test',
     sample: () => SAMPLE,
     empty: async () => { log.push('empty'); return true },
     cutOff: async () => { log.push('cut off') },
@@ -162,7 +165,7 @@ function shown(over: Partial<HeldWindowSteps> & { recordStarts?: boolean } = {})
     connect: async () => { log.push('connect') },
     open: async () => { log.push('open'); return true },
     stay: () => {},
-    ask: () => new Promise(resolve => { log.push('ask'); answers.push(resolve) }),
+    ask: about => new Promise(resolve => { asked.push(about); answers.push(resolve) }),
     close: () => log.push('close'),
     ...over,
   })
@@ -170,8 +173,8 @@ function shown(over: Partial<HeldWindowSteps> & { recordStarts?: boolean } = {})
   const ends: string[] = []
   const to: BrowserRecordingObserver = { observe: o => heard.push(o), ended: r => ends.push(r) }
   const sends = (url = `${SITE}/requests`) => { const got: boolean[] = []; w.hold.take({ url, method: 'POST', resourceType: 'xhr', fromWindow: true }, g => got.push(g)); return got }
-  const press = () => observer?.observe({ kind: 'action', payload: '{"type":"click","role":"button","label":"申請する"}' })
-  return { ...w, log, heard, ends, to, sends, press, answers, lose: () => observer?.ended('lost') }
+  const press = (label: string | null = '申請する') => observer?.observe({ kind: 'action', payload: JSON.stringify({ type: 'click', role: 'button', label }) })
+  return { ...w, log, heard, ends, to, sends, press, answers, asked, lose: () => observer?.ended('lost') }
 }
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
@@ -191,6 +194,7 @@ test('it does not start, and the window closes, when the hold cannot be shown to
     const s = shown(over)
     assert.equal(await s.record.start(s.to), false, what)
     assert.equal(s.log.at(-1), 'close', what)
+    assert.equal(s.record.notOpened(), what === 'the site does not open', 'only then is it the page and not the hold')
     assert.deepEqual(s.sends(), [false], what)
     if (what !== 'no way back' && what !== 'the site does not open') assert.equal(s.log.includes('connect'), false, what)
   }
@@ -239,4 +243,28 @@ test('the showing over, by the person or by itself: what waits is stopped and to
   assert.deepEqual(lost.ends, ['lost'])
   assert.equal(lost.log.at(-1), 'close')
   assert.deepEqual(lost.sends(), [false])
+})
+
+test('the question says what was pressed, where it goes without its values, and that a second send of one press may be the real one', async () => {
+  const s = shown()
+  await s.record.start(s.to)
+  s.press('確認へ')
+  s.sends(`${SITE}/orders/48213/confirm?name=${encodeURIComponent('山田')}`)
+  s.sends(`${SITE}/orders`)
+  await tick()
+  s.answers[0](true)
+  await tick(); await tick()
+  s.answers[1](false)
+  await tick()
+  // The next press counts from one again; one with no words of its own says so.
+  s.press(null)
+  s.sends()
+  await tick(); await tick()
+  await s.record.stop()
+  assert.deepEqual(s.asked, [
+    { pressed: '確認へ', to: '/orders/{n}/confirm', nth: 1 }, { pressed: '確認へ', to: '/orders', nth: 2 }, { pressed: null, to: '/requests', nth: 1 },
+  ])
+  assert.match(HELD_SEND_WORDS.message('確認へ'), /「確認へ」/)
+  assert.doesNotMatch(HELD_SEND_WORDS.detail({ to: '/orders', nth: 1 }), /本当の申請かもしれません/)
+  assert.match(HELD_SEND_WORDS.detail({ to: '/orders', nth: 2 }), /送り先：\/orders\n.*2件目.*本当の申請かもしれません/)
 })

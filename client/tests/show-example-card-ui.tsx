@@ -33,8 +33,10 @@ const review = (ids: number[]): BrowserRecordingView => ({
 } as unknown as BrowserRecordingView)
 
 let report: (line: string) => void = () => {}
+let changed: (change: { companyId: string }) => void = () => {}
 let view: BrowserRecordingView = { state: 'none', message: null, notes: [] }
 installElectronAPI({
+  onBrowserChanged: listener => { changed = listener; return () => {} },
   openBrowserSite: async (companyId, host) => { report(`窓を開く ${companyId} ${host}`); return { ok: true } },
   showExample: async (companyId, conversationId, call) => {
     // `?window=closed`: the recording ended with the site's window (the member closed it).
@@ -62,6 +64,9 @@ const message: UIMessage = {
 }
 
 if (new URLSearchParams(location.search).get('theme') === 'dark') document.documentElement.classList.add('dark')
+
+// The spec's: the site's window goes by itself, and main says so.
+Object.assign(window, { windowGone: () => { view = { state: 'none', message: 'サイトの窓が閉じたので、記録を捨てました。', notes: [] }; changed({ companyId: 'co-preview' }) } })
 
 function Preview() {
   const [presses, setPresses] = useState<string[]>([])

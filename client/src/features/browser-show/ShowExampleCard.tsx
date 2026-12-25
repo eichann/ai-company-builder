@@ -4,7 +4,8 @@ import { Button } from '../../shared/ui/primitives'
 import { STATE_BOX } from '../../shared/ui/stateStyles'
 import { useWhenVisible } from '../../shared/hooks/useWhenVisible'
 import { Review } from '../settings/components/BrowserRecordingSection'
-import { openBrowserSite, showExample, type ShowExamplePort } from './api'
+import { useIpcEvent } from '../../shared/hooks/useIpcEvent'
+import { onRecordingChanged, openBrowserSite, showExample, type ShowExamplePort } from './api'
 import { OpenSiteWindow } from '../../shared/ui/OpenSiteWindow'
 import { BROWSER_SIGN_IN_PLACE } from '../../../shared/browser-operation'
 import type { BrowserRecordingEdit, BrowserRecordingResult, BrowserRecordingView } from '../../../shared/browser-recorder'
@@ -65,6 +66,17 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
     showExample(card.companyId, card.conversationId, { kind: 'get', cardId: card.id }, port)
       .then(r => { if (r.ok) { setView(v => v ?? r.view); if (r.view.state === 'none' && r.view.message === W.elsewhere) setMessage(m => m ?? W.elsewhere) } })
       .catch(() => { /* drawn with its button: the press says what happened */ })
+  })
+
+  // The recording ended by itself (its window closed, the connection was lost): what the card says of it goes at once.
+  useIpcEvent(onRecordingChanged, change => {
+    // A press under way answers for itself.
+    if (change.companyId !== card.companyId || !asked.current || ended || busy) return
+    void showExample(card.companyId, card.conversationId, { kind: 'get', cardId: card.id }, port).then(r => {
+      if (!r.ok) return
+      setView(r.view)
+      if (r.view.state === 'none' && view && view.state !== 'none') setMessage(r.view.message ?? W.gone)
+    }).catch(() => { /* the next press says what happened */ })
   })
 
   const state = view?.state ?? 'none'

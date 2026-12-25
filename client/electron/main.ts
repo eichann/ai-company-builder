@@ -1200,8 +1200,8 @@ const browserShell = createBrowserWindowShell({
   standInRoot: browserStandInRoot, appWindow: mainWindowHost.window,
   notify: (title, words) => desktopShell.notify(title, words, () => mainWindowHost.focus()),
   // Over the held window itself, where the person just pressed; Return and Esc are the one that sends nothing.
-  askSend: (win, signal) => dialog.showMessageBox(win, {
-    type: 'question', message: HELD_SEND_WORDS.message, detail: HELD_SEND_WORDS.detail, buttons: [HELD_SEND_WORDS.stop, HELD_SEND_WORDS.once],
+  askSend: (win, about, signal) => dialog.showMessageBox(win, {
+    type: 'question', message: HELD_SEND_WORDS.message(about.pressed), detail: HELD_SEND_WORDS.detail(about), buttons: [HELD_SEND_WORDS.stop, HELD_SEND_WORDS.once],
     defaultId: 0, cancelId: 0, noLink: true, signal,
   }).then(r => r.response === 1),
 })
@@ -1253,12 +1253,13 @@ const browserAiSwitch = createRegisteredPcSwitch({ registered: () => browserDevi
 // goes only on the send.
 // Where a recording's end goes: the consultation's waiting 「やって見せてください」, bound once it is built (just below).
 let recordingSettled: (companyId: string, outcome: BrowserRecordingSettled, startedBy: string | null) => void = () => {}
+let cardsChanged: (companyId: string) => void = () => {}
 const browserRecordings = createBrowserRecordings({
   windows: browser,
   userId: session.userId,
   mayRecord: browserAiSwitch,
   api: createBrowserRecordingsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header }),
-  changed: companyId => appWindow.send('browser:changed', { companyId }),
+  changed: companyId => { appWindow.send('browser:changed', { companyId }); cardsChanged(companyId) },
   settled: (companyId, outcome, startedBy) => recordingSettled(companyId, outcome, startedBy),
 })
 registerBrowserRecordingIpc(ipc, { recordings: browserRecordings, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
@@ -1279,7 +1280,7 @@ const showExample = createShowExample({
   newId: () => randomUUID(), now: () => new Date().toISOString(),
 })
 recordingSettled = (companyId, outcome, startedBy) => showExample.settled(companyId, outcome, startedBy)
-registerShowExampleIpc(ipc, { showExample, showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId) })
+cardsChanged = registerShowExampleIpc(ipc, { showExample, showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId) }).changed
 const browserPlans = wireBrowserPlans(ipc, {
   aiSwitch: browserAiSwitch,
   fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),

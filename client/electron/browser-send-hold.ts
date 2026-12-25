@@ -5,6 +5,7 @@
 // The window's one request hook asks it (`take`) after its own rules said yes. browser-window.ts only calls what is here.
 //
 // What it promises is about requests: a read (GET / HEAD) goes, and a site that changes something on a read is not held.
+import { browserAddressPattern } from '../../shared/core/browser-recording'
 import { isReadMethod } from '../shared/browser-operation'
 import type { BrowserRecordingObserver, BrowserRecordSurface } from '../shared/browser-recorder'
 
@@ -114,8 +115,28 @@ export function createSendHold(deps: SendHoldDeps): SendHold {
   }
 }
 
+/** What the person is told of the send they are asked about: never its values. */
+export interface HeldQuestion {
+  /** The words on what they pressed last (the page's own words; null: it had none). */
+  pressed: string | null
+  /** The kept form of where it goes (`browserAddressPattern`), its query left out; null: none to show. */
+  to: string | null
+  /** 1 for the first send of that press, 2 for the next…: a second one is less often a mere look at a confirm page. */
+  nth: number
+}
+
+const PRESSED_WORDS_MAX = 40
+/** The words of a press as the recording's script reports it; undefined: not a press. */
+function pressedWords(payload: string): string | null | undefined {
+  let a: { type?: unknown; label?: unknown } | null
+  try { a = JSON.parse(payload) as typeof a } catch { return undefined }
+  if (a?.type !== 'click') return undefined
+  return typeof a.label === 'string' ? a.label.replace(/\s+/g, ' ').trim().slice(0, PRESSED_WORDS_MAX) || null : null
+}
+
 /** What the held window can do, in the order `start` uses it (browser-window.ts gives the real ones). */
 export interface HeldWindowSteps {
+  site: string
   /** A fresh address of the site, for the one send made on purpose. */
   sample: () => string
   /** The page goes, and with it whatever it had open: true once an empty one is seen. */
@@ -130,7 +151,7 @@ export interface HeldWindowSteps {
   open: () => Promise<boolean>
   stay: () => void
   /** Asks the person about one send over the window: true = this one goes. The signal takes the question away. */
-  ask: (signal: AbortSignal) => Promise<boolean>
+  ask: (about: HeldQuestion, signal: AbortSignal) => Promise<boolean>
   close: () => void
 }
 
@@ -140,19 +161,23 @@ export interface HeldWindowSteps {
  * else happens — it could not be shown to hold, the showing is over, the recording was lost — the window closes: none is
  * left open that the person believes to be holding.
  */
-export function heldWindow(record: BrowserRecordSurface, w: HeldWindowSteps): { hold: SendHold; record: BrowserRecordSurface } {
+export function heldWindow(record: BrowserRecordSurface, w: HeldWindowSteps): { hold: SendHold; record: BrowserRecordSurface & { notOpened(): boolean } } {
   let observer: BrowserRecordingObserver | null = null
   const questions = new Map<number, AbortController>()
   let asking: Promise<void> = Promise.resolve()
+  let press: { words: string | null; sends: number } = { words: null, sends: 0 }
+  /** It holds, and only the site's page did not open. */
+  let notOpened = false
   const hold = createSendHold({
     stay: w.stay,
     waiting(send) {
       const gone = new AbortController()
       questions.set(send.id, gone)
+      const about: HeldQuestion = { pressed: press.words, to: browserAddressPattern(send.url, w.site)?.split('?')[0] ?? null, nth: ++press.sends }
       // One question at a time, in the order the page sent.
       asking = asking.then(async () => {
         if (gone.signal.aborted) return
-        const goes = await w.ask(gone.signal).catch(() => false)
+        const goes = await w.ask(about, gone.signal).catch(() => false)
         // One already stopped (no answer in time, the window gone) is no longer there to decide.
         hold.decide(send.id, goes === true)
       })
@@ -171,7 +196,8 @@ export function heldWindow(record: BrowserRecordSurface, w: HeldWindowSteps): { 
     await w.trySend(url)
     observer = {
       observe(o) {
-        if (o.kind === 'action' && /"type":"click"/.test(o.payload)) hold.acted()
+        const words = o.kind === 'action' ? pressedWords(o.payload) : undefined
+        if (words !== undefined) { press = { words, sends: 0 }; hold.acted() }
         to.observe(o)
       },
       ended(reason) {
@@ -183,12 +209,15 @@ export function heldWindow(record: BrowserRecordSurface, w: HeldWindowSteps): { 
     // Observed before anything of the page can be asked about: the recording and the hold see the same sends.
     if (!(await record.start(observer)) || !hold.begin()) return false
     await w.connect()
-    return w.open()
+    const opened = await w.open()
+    notOpened = !opened
+    return opened
   }
   return {
     hold,
     record: {
       ...record,
+      notOpened: () => notOpened,
       async start(to) {
         const ok = await begin(to).catch(() => false)
         if (!ok) { hold.end(); await record.stop().catch(() => {}); w.close() }

@@ -55,6 +55,10 @@ export const BROWSER_RECORDING_MAIN_WORDS = {
   opening: 'サイトの窓を開いています。',
   /** The hold could not be shown to work: not started, the window closed. */
   cannotHold: '送る前に止められることを確かめられなかったので、始めませんでした。窓は閉じました。もう一度押しても同じときは、このサイトでは使えません。',
+  /** It can hold, but the site's page did not open. */
+  notOpened: 'サイトのページが開かなかったので、始めませんでした。窓は閉じました。通信を確かめてから、もう一度押してください。',
+  /** The site's page uses a kind of connection a held window does not have. */
+  notHeld: 'このサイトの作りでは、送る前に止められません。窓を閉じ、記録は捨てました。',
   empty: '記録する行がなかったので、記録を捨てました。',
   noPc: '記録するには、この PC を使えるようにしてもらう必要があります（下の「この PC」）。',
   notAllowed: 'このサイトは、いまは記録できません。会社の設定が変わった可能性があります。',
@@ -197,6 +201,8 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
       ...(dropped && !s.sending ? { dropped: { writes: dropped.writes } } : {}),
     })
     void s.surface?.stop().catch(() => {})
+    // However it ended: a card that says it holds stops saying so at once.
+    if (s.held) deps.changed(s.companyId)
   }
 
   function view(companyId: string): BrowserRecordingView {
@@ -228,7 +234,7 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
   async function observe(s: Session): Promise<BrowserRecordingResult> {
     const { companyId, surface } = s
     const key = keyOf(s.userId, companyId)
-    const failed = s.held ? W.cannotHold : W.cannotStart
+    const failed = () => (!s.held ? W.cannotStart : surface!.notOpened?.() ? W.notOpened : W.cannotHold)
     s.phase = 'starting'
     let ok = false
     try {
@@ -237,19 +243,19 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
         ended: reason => {
           // The window closed or the connection was lost while recording: nothing is kept.
           if (s.phase === 'review' || s.phase === 'stopping') return
-          discard(s, reason === 'closed' ? W.closed : reason === 'sign-in' ? W.signIn : W.lost)
-          deps.changed(companyId)
+          discard(s, reason === 'closed' ? W.closed : reason === 'sign-in' ? W.signIn : reason === 'not-held' ? W.notHeld : W.lost)
+          if (!s.held) deps.changed(companyId)
         },
       })
     } catch { ok = false }
     if (sessions.get(key) !== s) {
       // Discarded (or signed out) while it was starting: let the window go, or it stays held with nobody listening.
       await surface!.stop().catch(() => {})
-      return { ok: false, message: notes.get(key)?.message ?? failed }
+      return { ok: false, message: notes.get(key)?.message ?? failed() }
     }
     if (!ok || deps.userId() !== s.userId) {
       discard(s, null)
-      return { ok: false, message: failed }
+      return { ok: false, message: failed() }
     }
     s.phase = 'recording'
     return answer(companyId)
@@ -295,7 +301,6 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
         // Once it is observed, its end is told by the recording itself.
         if (s.phase !== 'opening' && s.phase !== 'opened') return
         discard(s, W.closed)
-        deps.changed(companyId)
       }) ?? { ok: false as const, message: W.cannotHold }
       if (!opened.ok) return opened
       s.surface = opened.surface
@@ -336,6 +341,7 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
       s.surface = null
       if (current(companyId) !== s) return answer(companyId)
       s.phase = 'review'
+      if (s.held) deps.changed(companyId)
       const content = s.recorder.content()
       if (content.steps.length === 0) {
         discard(s, W.empty)

@@ -91,12 +91,12 @@ export const SHOW_EXAMPLE_WORDS = Object.freeze({
   intro: 'いつもの作業を、サイトの窓で1回通してやってください。AI が見て、次からは AI がやる手順にします。入力した値・パスワード・ログインの情報は記録しません。',
   testYes: '試験用の区分（試験用の名前やフォルダ）を使ってやってください。',
   testNone: 'このサイトには試験用の区分がないので、見せる作業は本当に送られます（いつもの本番の1件として、やってください）。',
-  testHold: '［申請する］などを押しても、送る前に止めます。止められることを確かめてから、見せてもらいます。ページを開くだけで何かが変わるサイトでは、止められません。',
+  testHold: '［申請する］などを押しても、送る前に止めます。止められることを確かめてから、見せてもらいます。押すとページが移るだけの作りのサイトでは、止められないことがあります。',
   begin: '見せ始める',
   front: '窓を前に出す',
-  /** Said only once the hold was shown to work. */
-  holding: '［申請する］などを押しても送られません。終わったら［見せ終わった］を押してください。',
-  holdAsk: '確認の画面へ進みたいときは、窓に出る［この1回だけ送る］を押してください。',
+  /** Said only once the hold was shown to work. One sentence group, so that the promise is never shown without its limits. */
+  holding: '題に「送る前に止めています」と出ている窓では、［申請する］などを押しても送られません。ほかの窓では、本当に送られます。押すとページが移るだけの作りのサイトでは、止められないことがあります。',
+  holdAsk: '確認の画面へ進みたいときは、窓に出る［この1回だけ送る］を押してください。終わったら［見せ終わった］を押してください。',
   holdNotNow: 'いまは、送る前に止めて見せることができません。AI に、もう一度カードを出すよう頼んでください。',
   missingTitle: 'AI が次からやるために、まだ足りないこと',
   whoYou: 'あなた',
@@ -122,8 +122,15 @@ export const SHOW_EXAMPLE_WORDS = Object.freeze({
 
 /** The question over a held window when the person pressed something that sends (main draws it on that window). */
 export const HELD_SEND_WORDS = Object.freeze({
-  message: '送る前に止めました。まだ送っていません。',
-  detail: '確認の画面へ進むだけのときは［この1回だけ送る］を押してください。申請や注文になるときは［送らない］を押してください。',
+  message: (pressed: string | null) => `${pressed ? `「${pressed}」を押した後の送信を止めています。` : '送る前に止めました。'}まだ送っていません。`,
+  detail: (about: { to: string | null; nth: number }) => [
+    ...(about.to ? [`送り先：${about.to}`] : []),
+    about.nth > 1 ? `この操作で${about.nth}件目の送信です。確認の画面へ進むためではなく、本当の申請かもしれません。` : '確認の画面へ進むだけのときは、［この1回だけ送る］を押してください。',
+    '申請や注文になるとき、分からないときは、［送らない］を押してください。',
+  ].join('\n'),
   stop: '送らない',
   once: 'この1回だけ送る',
 })
+
+/** A held window's title: how the person tells it from their ordinary window of the site. */
+export const HELD_WINDOW_TITLES = Object.freeze({ notYet: 'まだ止めていません', holding: '送る前に止めています' })

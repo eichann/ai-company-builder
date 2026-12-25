@@ -225,7 +225,7 @@ test('a company account screen (「ログインの時に移る先」): no record
 
 // ── 「送る前に止める」: a window that holds every send (electron/browser-send-hold.ts) ──
 
-function heldWorld(opts: { login?: boolean; startOk?: boolean; lookFails?: boolean } = {}) {
+function heldWorld(opts: { login?: boolean; startOk?: boolean; lookFails?: boolean; notOpened?: boolean } = {}) {
   let observer: BrowserRecordingObserver | null = null
   let closed: () => void = () => {}
   const log: string[] = []
@@ -243,13 +243,14 @@ function heldWorld(opts: { login?: boolean; startOk?: boolean; lookFails?: boole
           active: () => observer !== null,
           async needsLogin() { if (opts.lookFails) throw new Error('gone'); return opts.login === true },
           front: () => log.push('front'),
+          notOpened: () => opts.notOpened === true,
         } }
       },
     },
     userId: () => 'u-1', mayRecord: () => true, changed: c => changed.push(c),
     api: { send: async (_c, body) => { sent.push(JSON.parse(JSON.stringify(body))); return { kind: 'ok', draft: null } } },
   })
-  return { recordings, log, sent, changed, observe: (o: Parameters<BrowserRecordingObserver['observe']>[0]) => observer?.observe(o), close: () => closed() }
+  return { recordings, log, sent, changed, end: (reason: 'closed' | 'lost' | 'sign-in') => observer?.ended(reason), observe: (o: Parameters<BrowserRecordingObserver['observe']>[0]) => observer?.observe(o), close: () => closed() }
 }
 
 test('held: a page asking for a login waits for the person, saying nothing is stopped yet; one logged in is held at once', async () => {
@@ -271,6 +272,8 @@ test('held: when it cannot be shown to hold, nothing starts and the person is to
     assert.equal(w.recordings.view(CO).state, 'none')
     assert.deepEqual(w.log, ['hold', 'stop'])
   }
+  // The page only did not open: said as that, not as a site this cannot be used on.
+  assert.deepEqual(await heldWorld({ startOk: false, notOpened: true }).recordings.startHeld(CO, HOST, null), { ok: false, message: W.notOpened })
 })
 
 test('held: a send still waiting at ［見せ終わった］ is in the recording as stopped, and counts as nothing sent', async () => {
@@ -297,4 +300,19 @@ test('held: the window closed before ［見せ始める］ ends it, and the late
   assert.deepEqual(w.changed, [CO])
   for (const r of [await w.recordings.begin(CO), w.recordings.front(CO)]) assert.ok(!r.ok && r.message.startsWith(W.closed))
   assert.deepEqual(w.log, ['stop'])
+})
+
+test('held: however it ends — its window gone, the connection lost, stopped, dropped, signed out — the screens are told at once', async () => {
+  const ends: Array<[string, (w: ReturnType<typeof heldWorld>) => unknown]> = [
+    ['closed', w => w.end('closed')], ['lost', w => w.end('lost')], ['stopped', w => { w.observe({ kind: 'page', url: `https://${HOST}/` }); return w.recordings.stop(CO) }],
+    ['dropped', w => w.recordings.discard(CO)], ['signed out', w => w.recordings.clear()],
+  ]
+  for (const [what, end] of ends) {
+    const w = heldWorld()
+    await w.recordings.startHeld(CO, HOST, null)
+    await end(w)
+    assert.deepEqual(w.changed, [CO], what)
+    const v = w.recordings.view(CO)
+    assert.equal(v.state === 'recording' && v.held, false, what)
+  }
 })

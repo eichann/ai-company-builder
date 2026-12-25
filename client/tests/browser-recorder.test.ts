@@ -10,7 +10,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createBrowserRecorder, createPageDebuggerOwner, type BrowserRecordingObservation } from '../shared/browser-recorder'
 import {
-  browserAddressPattern, browserJsonShape, browserKeyPattern, browserLabel, browserRecordingHide, browserRecordingHideable, browserRecordingProblem,
+  browserAddressPattern, browserJsonShape, browserKeyPattern, browserLabel, browserRecordingLine, browserRecordingHide, browserRecordingHideable, browserRecordingProblem,
   browserRecordingWithout, browserRecordingWithoutHost, BROWSER_RECORDING_LIMITS, type BrowserRecordedSend,
 } from '../../shared/core/browser-recording'
 import { newRecordingDigest } from '../electron/features/browser/recording'
@@ -295,6 +295,7 @@ test('called stopped only when it is sure: the counts agree, in order, and the s
   const unsure = heldRecorder()
   for (const o of [post('a'), post('b'), answered(true)]) unsure.observe(o)
   assert.deepEqual(heldOf(unsure), [false, false], 'one of two, and which is not known')
+  for (const step of unsure.content().steps) assert.deepEqual([browserRecordingLine(step).kind, /分かりません/.test(browserRecordingLine(step).text)], ['送信', true], 'never 「送った」')
   const inOrder = heldRecorder()
   for (const o of [post('a'), answered(false), post('b'), answered(true)]) inOrder.observe(o)
   assert.deepEqual(heldOf(inOrder), [false, true])

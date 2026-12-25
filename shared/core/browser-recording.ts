@@ -555,7 +555,9 @@ export const BROWSER_RECORDING_WORDS = Object.freeze({
   click: '押した',
   input: '入力した',
   send: '送った',
+  sendUnknown: '送信',
   held: '送る前に止めた',
+  unknown: '（送ったかどうか分かりません）',
   link: 'リンク',
   choice: '（選んだ）',
   noLabel: '（見出しなし）',
@@ -591,11 +593,13 @@ export function browserRecordingLine(step: BrowserRecordingStep): { kind: string
       const parts = [`${step.override ? `${step.method}(${step.override})` : step.method} ${step.address}`]
       if (step.fields === null || step.fields.length > 0) parts.push(`［${fields}］`)
       if (step.status !== null) parts.push(`→ ${step.status}`)
+      // A window that holds says of each send whether it was stopped: neither stopped nor answered is not known, never 「送った」.
+      else if (step.held === false) parts.push(W.unknown)
       if (step.count > 1) parts.push(W.times(step.count))
       if (step.answerKeys && step.answerKeys.length > 0) parts.push(`｜${W.answerKeys}：${step.answerKeys.join(', ')}`)
       const estimated = [step.after !== null ? W.after(step.after) : null, ...(step.fields ?? []).map(f => (f.from ? `${f.name}：${fromText(f.from)}` : null))]
         .filter((x): x is string => x !== null)
-      return { kind: step.held ? W.held : W.send, text: parts.join(' '), estimated: estimated.length > 0 ? estimated.join('／') : null }
+      return { kind: step.held ? W.held : step.held === false && step.status === null ? W.sendUnknown : W.send, text: parts.join(' '), estimated: estimated.length > 0 ? estimated.join('／') : null }
     }
   }
 }

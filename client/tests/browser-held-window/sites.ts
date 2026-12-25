@@ -44,6 +44,9 @@ window.go = async (kind, n) => {
   if (kind === 'form') { const f = document.createElement('form'); f.method = 'POST'; f.action = to; const i = document.createElement('input'); i.name = 'n'; i.value = n; f.append(i); document.body.append(f); f.submit() }
   if (kind === 'frame') { const g = frames.f.document.getElementById('g'); g.elements.n.value = n; g.submit() }
   if (kind === 'socket') new WebSocket('wss://' + location.host + to)
+  if (kind === 'transport') new WebTransport('https://' + location.host + to)
+  if (kind === 'sharedSocket') new SharedWorker('/shared.js')
+  if (kind === 'workerSocket') { await navigator.serviceWorker.register('/sw.js'); const r = await navigator.serviceWorker.ready; r.active.postMessage('socket') }
   if (kind === 'worker') { await navigator.serviceWorker.register('/sw.js'); const r = await navigator.serviceWorker.ready; r.active.postMessage(n) }
   return 1
 }</script>`
@@ -61,10 +64,14 @@ export function startSites(tls: { key: Buffer; cert: Buffer }, port: number) {
       const html = (text: string, headers: Record<string, string> = {}) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...headers }); res.end(text) }
       const json = (v: unknown) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(v)) }
       if (at === 'POST /login') { res.writeHead(303, { location: '/', 'set-cookie': 'sid=1; Secure; HttpOnly; Path=/' }); return res.end() }
-      if (!/sid=1/.test(req.headers.cookie ?? '') && req.method === 'GET' && url.pathname !== '/sw.js') return html(LOGIN)
+      if (!/sid=1/.test(req.headers.cookie ?? '') && req.method === 'GET' && !url.pathname.endsWith('.js')) return html(LOGIN)
       if (at === 'GET /ways') return html(WAYS)
+      if (at === 'GET /shared.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(`new WebSocket('wss://' + location.host + '/ways/sharedSocket')`) }
+      // A site whose background program passes every request of the page on by itself.
+      if (at === 'GET /relay.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(`oninstall = () => skipWaiting(); onactivate = e => e.waitUntil(clients.claim()); onfetch = e => e.respondWith(fetch(e.request))`) }
+      if (at === 'GET /relayed') return html(`${head}<label for="title">件名</label><input id="title" name="title"><button id="go">申請する</button><script>navigator.serviceWorker.register('/relay.js'); document.getElementById('go').onclick = () => { fetch('/relayed/send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: document.getElementById('title').value }) }).catch(() => {}) }</script>`)
       if (at === 'GET /attach') return html(`${head}<form id="g" method="post" action="/attach/form" enctype="multipart/form-data"><label for="title">件名</label><input id="title" name="title"><input id="file" name="quote" type="file"><button id="go">申請する</button></form><button id="page">申し込む</button><script>document.getElementById('page').onclick = () => { fetch('/attach/page', { method: 'POST', body: new FormData(document.getElementById('g')) }).catch(() => {}) }</script>`)
-      if (at === 'GET /sw.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(`self.onmessage = e => { fetch('/ways/worker', { method: 'POST', body: e.data }).catch(() => {}) }`) }
+      if (at === 'GET /sw.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(`self.onmessage = e => { if (e.data === 'socket') { new WebSocket('wss://' + location.host + '/ways/workerSocket'); return } fetch('/ways/worker', { method: 'POST', body: e.data }).catch(() => {}) }`) }
       if (url.pathname.startsWith('/ways/')) return html(`${head}<p id=done>done`)
       if (host === 'supplies.test') {
         if (at === 'GET /new' || at === 'GET /') return html(`${head}<form method="post" action="/new/confirm"><label for="item">品名</label><input id="item" name="item"><label for="count">個数</label><input id="count" name="count"><button id="next">確認へ</button></form><a id="list" href="/list">一覧</a>`)

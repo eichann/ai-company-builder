@@ -10,7 +10,7 @@ import { createBrowserRecordings } from '../../electron/features/browser/recordi
 import { SITES } from './sites'
 
 const dir = process.env.HELD_DIR!
-const scenario = JSON.parse(process.env.HELD_SCENARIO!) as { host: string; kind: 'show' | 'login' | 'broken' | 'ways' | 'attach' }
+const scenario = JSON.parse(process.env.HELD_SCENARIO!) as { host: string; kind: 'show' | 'login' | 'broken' | 'ways' | 'attach' | 'relay' | 'other-kind' }
 app.commandLine.appendSwitch('host-rules', `MAP *.test 127.0.0.1:${process.env.HELD_PORT}`)
 app.setPath('userData', path.join(dir, 'userData'))
 const certificate = new crypto.X509Certificate(fs.readFileSync(path.join(dir, 'cert.pem')))
@@ -22,12 +22,14 @@ const finish = (value: unknown, code = 0) => { fs.writeFileSync(path.join(dir, '
 
 async function main() {
   const site = SITES.find(s => s.host === scenario.host)!
-  const answers = scenario.kind === 'attach' ? [] : site.presses.map(p => p.answer === 'pass')
+  const answers = scenario.kind !== 'show' ? [] : site.presses.map(p => p.answer === 'pass')
   let asked = 0
+  const questions: unknown[] = []
   const shell = createBrowserWindowShell({
     show: false, log: { warn() {} },
-    askSend: async (_win, signal) => {
+    askSend: async (_win, about, signal) => {
       asked++
+      questions.push(about)
       if (scenario.kind === 'ways') return new Promise(resolve => signal.addEventListener('abort', () => resolve(true)))
       await wait(400)
       return answers.shift() ?? false
@@ -42,6 +44,11 @@ async function main() {
   })
   const ordinary = session.fromPartition(browserPartition('user-1', 'company-1', site.host))
   if (scenario.kind !== 'login') await ordinary.cookies.set({ url: `https://${site.host}/`, name: 'sid', value: '1', secure: true, httpOnly: true, path: '/' })
+  // Not the site's: never carried along. One the site is sent only under a path is.
+  if (scenario.kind === 'show') {
+    await ordinary.cookies.set({ url: 'https://other.test/', name: 'other', value: '1', secure: true })
+    await ordinary.cookies.set({ url: `https://${site.host}/deep/`, name: 'deep', value: '1', secure: true, path: '/deep' })
+  }
   // A hook that lets everything by: the window must find that out by itself.
   if (scenario.kind === 'broken') app.on('browser-window-created', (_e, w) => { w.webContents.once('did-finish-load', () => w.webContents.session.webRequest.onBeforeRequest((_d, cb) => cb({}))) })
   const state = () => { const v = recordings.view('company-1'); return v.state === 'recording' ? `recording${v.held ? ' held' : ''}` : v.state }
@@ -59,20 +66,36 @@ async function main() {
   }
   // Electron's insertText now and then says the frame is gone though the page did not move: the same typing from inside the page.
   const type = (text: string) => page().insertText(text).catch(() => js(`document.execCommand('insertText', false, ${JSON.stringify(text)})`))
+  const title = () => BrowserWindow.getAllWindows()[0].getTitle()
+  if (scenario.kind === 'other-kind') {
+    await page().loadURL(`https://${site.host}/ways`)
+    await wait(500)
+    js(`go('transport', '')`).catch(() => {})
+    await until(() => state() === 'none')
+    await wait(300)
+    const v = recordings.view('company-1')
+    finish({ first, state: v.state, message: v.state === 'none' ? v.message : null, windows: BrowserWindow.getAllWindows().length })
+    return
+  }
   if (scenario.kind === 'login') {
+    const titles = [title()]
+    // Connections the page would keep from before it is held.
+    await js(`new SharedWorker('/shared.js'); new WebSocket('wss://' + location.host + '/ways/socket'); 0`)
+    await wait(1500)
     await press('pw')
     await type('x')
     await press('in')
     await wait(1500)
     const before = state()
     await recordings.begin('company-1')
-    finish({ first, before, after: state(), text: String(await js('document.body.innerText')) })
+    titles.push(title())
+    finish({ first, before, after: state(), titles, text: String(await js('document.body.innerText')) })
     return
   }
   if (scenario.kind === 'ways') {
     await page().loadURL(`https://${site.host}/ways`)
     await wait(700)
-    for (const way of ['fetch', 'xhr', 'keepalive', 'beacon', 'frame', 'worker', 'socket', 'form']) { js(`go('${way}', '${way}')`).catch(() => {}); await wait(500) }
+    for (const way of ['fetch', 'xhr', 'keepalive', 'beacon', 'frame', 'worker', 'socket', 'sharedSocket', 'workerSocket', 'form']) { js(`go('${way}', '${way}')`).catch(() => {}); await wait(500) }
     // One more, asked about and still waiting as the window goes.
     await page().loadURL(`https://${site.host}/`)
     for (const f of site.fields) { await press(f.id); await type(f.value) }
@@ -100,7 +123,22 @@ async function main() {
     finish({ first, asked, picked, sent: sent[0] })
     return
   }
+  if (scenario.kind === 'relay') {
+    await page().loadURL(`https://${site.host}/relayed`)
+    await wait(1500)
+    await press('title')
+    await type('見積')
+    await press('go')
+    await until(() => asked > 0)
+    await wait(1500)
+    await recordings.stop('company-1')
+    await recordings.send('company-1')
+    finish({ first, asked, sent: sent[0] })
+    return
+  }
   const held = page().session
+  const carried = (await held.cookies.get({})).map(c => c.name).sort()
+  const said = title()
   await page().loadURL(`https://${site.host}${site.start}`)
   await wait(500)
   for (const f of site.fields) { await press(f.id); await type(f.value); await wait(200) }
@@ -111,7 +149,7 @@ async function main() {
   await recordings.send('company-1')
   await wait(500)
   finish({
-    first, asked, lines: view.state === 'review' ? view.lines.map(l => `${l.kind} ${l.text}`) : view, sent: sent[0], windows: BrowserWindow.getAllWindows().length,
+    first, asked, questions, carried, title: said, lines: view.state === 'review' ? view.lines.map(l => `${l.kind} ${l.text}`) : view, sent: sent[0], windows: BrowserWindow.getAllWindows().length,
     heldCookies: (await held.cookies.get({})).length, ordinaryCookies: (await ordinary.cookies.get({})).length,
   })
 }
