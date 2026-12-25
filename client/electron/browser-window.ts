@@ -1643,14 +1643,14 @@ export function createBrowserWindowShell(options: {
         if (outcome.sent && okUnsent) { okUnsent.answered = 'ok'; okUnsent = null }
         return outcome
       }
-      /** The page's viewport as drawn, at most `imageWidth` wide; null: not made, or the gate does not hold the window. */
-      const capture = async (): Promise<{ image: Electron.NativeImage; width: number; height: number } | null> => {
+      /** That page's viewport as drawn, at most `imageWidth` wide; null: not made, or the gate does not hold the window. */
+      const capture = async (on: OperatedPage): Promise<{ image: Electron.NativeImage; width: number; height: number } | null> => {
         if (!browseReady()) return null
         // Through the gate's own DevTools connection (works for a window behind others too, where capturePage may fail),
         // only while the gate holds the window.
         let timer: ReturnType<typeof setTimeout> | undefined
         const answer = await Promise.race([
-          pageDebugger.commandAnswer('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }),
+          on.debugger.commandAnswer('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }),
           new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 5_000) }),
         ]).finally(() => clearTimeout(timer))
         const data = (answer as { data?: unknown } | null)?.data
@@ -1763,8 +1763,11 @@ export function createBrowserWindowShell(options: {
         async screenshot(page) {
           if (!browseReady()) return null
           try {
-            const drawn = await capture()
-            if (!drawn) return null
+            // The marks are of the page last looked at: with another one shown before or after the picture, there is none.
+            const on = operated()
+            if (pageChanged()) return null
+            const drawn = await capture(on)
+            if (!drawn || operated() !== on) return null
             const { image, width, height } = drawn
             const bitmap = image.toBitmap()
             drawScreenMarks(bitmap, width, height, screenMarks(page, width, height))
@@ -2027,7 +2030,7 @@ export function createBrowserWindowShell(options: {
               const answer = await inWorld(browserPointMarkScript(left))
               const [now, shown] = [readBrowserPageWords(answer), readMarkedShown(answer)]
               if (!now || lines.some(line => JSON.stringify(now.lines[line]) !== JSON.stringify(words.lines[line]))) return null
-              const drawn = await capture()
+              const drawn = await capture(first)
               // One line that cannot be shown is a place nobody could confirm.
               if (!drawn || !shown[0]) return null
               pictures.push(`data:image/jpeg;base64,${drawn.image.toJPEG(BROWSER_BROWSE_LIMITS.imageQuality).toString('base64')}`)

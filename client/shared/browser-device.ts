@@ -45,7 +45,6 @@ export const BROWSER_PC_WORDS = {
   unavailable: 'この PC では使えません（安全な保存ができません）。',
   unknown: 'いまはサーバーにつながらないため、この PC の状態を確かめられません。しばらくしてから開き直してください。',
   linesHeading: '使える作業',
-  noLines: '使える作業はまだありません。管理者に使えるようにしてもらってください。',
   readOnly: '（見るだけ）',
   writes: '（書き込む）',
   labelField: 'PC の名前',

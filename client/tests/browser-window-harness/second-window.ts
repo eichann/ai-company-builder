@@ -1,6 +1,6 @@
 // The Electron side of tests/browser-second-window-electron.test.ts: a fictional site that opens windows of its own, worked
 // by the window's own actions with every write held. Writes `<BROWSER_TEST_DIR>/result.json`.
-import { app, BrowserWindow, dialog } from 'electron'
+import { app, BrowserWindow, dialog, nativeImage } from 'electron'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import https from 'node:https'
@@ -185,7 +185,13 @@ app.whenReady().then(async () => {
   const opened = await does('click', '取引先を探す')
   out.opened = { window: opened.window, windows: windows(), focused: BrowserWindow.getFocusedWindow() !== null, onTop: BrowserWindow.getAllWindows().some(w => w.isAlwaysOnTop()), titles: BrowserWindow.getAllWindows().map(w => w.getTitle()).sort(), login: win.browse.inSiteWindow?.() }
   await until(async () => (await see()).elements.some(e => e.name === '名前'))
-  out.screen = (await win.browse.screenshot?.((await win.browse.snapshot())!)) !== null
+  // The picture is of the window shown: its colour, which the page behind it does not have.
+  await BrowserWindow.getAllWindows().find(w => w.webContents !== win.webContents)!.webContents.executeJavaScript(`document.documentElement.style.background='rgb(0,0,255)'`)
+  const shot = await win.browse.screenshot?.((await win.browse.snapshot())!)
+  const pixels = shot ? nativeImage.createFromBuffer(Buffer.from(shot.data, 'base64')).toBitmap() : Buffer.alloc(0)
+  let blue = 0
+  for (let i = 0; i + 3 < pixels.length; i += 4) if (pixels[i] > 200 && pixels[i + 1] < 60 && pixels[i + 2] < 60) blue++
+  out.screen = { drawn: pixels.length > 0, mostlyBlue: blue / (pixels.length / 4) > 0.3 }
   await does('type', '名前', '青空')
   // A key goes to the window shown, never to the page behind it.
   // (Looked at first, as the operator does before each action: a key is for what was seen to have the focus.)
@@ -226,9 +232,12 @@ app.whenReady().then(async () => {
   out.oks = [...oks]
   out.asked = await win.webContents.executeJavaScript(`document.getElementById('asked').textContent`)
   // Its number means nothing on the page shown after it went.
-  const stale = (await see()).elements.find(e => e.name === 'さらに開く')!.ref
+  const staleView = (await win.browse.snapshot())!
+  const stale = staleView.elements.find(e => e.name === 'さらに開く')!.ref
   const secondWindow = BrowserWindow.getAllWindows().find(w => w.webContents !== win.webContents)!
   secondWindow.destroy()
+  // Nor is the page behind it drawn under the numbers of the one that went.
+  out.staleScreen = await win.browse.screenshot?.(staleView)
   out.staleRef = await win.browse.act({ do: 'click', ref: stale }, signal)
   // Back from its first page: the page that opened it.
   await does('click', '7番の詳細')

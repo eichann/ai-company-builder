@@ -10,6 +10,7 @@ import { runInNewContext } from 'node:vm'
 import { test } from 'node:test'
 import { createFakeBridge } from '../src/fake-bridge'
 import { loadPlugin } from '../src/load'
+import { createWorld } from '../src/world'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 import { createRunPlayer, type RunScript, type SheetRequest } from '../src/run-player'
 import { runEventsProblems, type RunEvent } from '../src/contract'
@@ -36,9 +37,10 @@ const SCRIPT: RunScript = {
 /** A step the AI's turn runs by itself (start: ai_turn): never the screen's to start. */
 const AUTO: RunScript = { step: 'reflect_meeting', label: '反映', items: [{ pause: 0, event: { kind: 'said_ai', text: 'x' } }] }
 
-function setup(opts: { player?: boolean; sealed?: boolean; act?: () => Promise<string | null>; sheet?: boolean } = {}) {
+function setup(opts: { app?: number; player?: boolean; sealed?: boolean; act?: () => Promise<string | null>; sheet?: boolean } = {}) {
   const loaded = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
-  const world = loaded.world
+  // `app`: a screen of that `ui.app` (3 on asks for the person's press).
+  const world = opts.app === undefined ? loaded.world : createWorld({ manifest: { ...loaded.check.manifest!, ui: { ...loaded.check.manifest!.ui!, app: opts.app } }, data: loaded.data, types: loaded.world.types })
   let now = 1_000_000
   const sheets: SheetRequest[] = []
   const player = createRunPlayer([{ ...SCRIPT, ...(opts.sealed ? { sealed: true } : {}) }, AUTO], {
@@ -302,4 +304,18 @@ test('acb.runs.watch: 1つずつ順に渡し、知らない種類は notYet、�
   busy.acb.runs.watch('r', () => {})
   await busy.flush()
   assert.equal(busy.timers.length, 1, 'a passing trouble is read again')
+})
+
+test('答える・送る前の確かめを開く、の押しはアプリの入口で確かめ、送られた先では聞き直さない。始める押しは送られた先が確かめる（本物のアプリとサーバーと同じ）', async () => {
+  const { bridge, code, data, waitOf, step } = setup({ app: 3 })
+  const start = { recordId: 'deal-000001', step: 'prepare_proposal', requestId: 'req-00000001' }
+  assert.equal(code({ id: 1, ...await bridge.serverCall('runs.start', start) }), 'NOT_PRESSED')
+  const { runId } = data<{ runId: string }>({ id: 1, ...await bridge.serverCall('runs.start', start, true) })
+  await step(600, 3)
+  const answer = { runId, waitId: waitOf('ask'), choice: 'two' }
+  // From the screen with nobody pressing: stopped before it is sent on.
+  assert.equal(code((await bridge.onFrameMessage({ id: 2, op: 'runs.answer', args: answer }))!), 'NOT_PRESSED')
+  assert.equal(code((await bridge.onFrameMessage({ id: 3, op: 'ui.confirm', args: { runId, waitId: 'w' } }))!), 'NOT_PRESSED')
+  // The app lets a pressed one through and sends it on without the mark, which is the server's ops' alone (bridge-host.ts).
+  assert.equal(code({ id: 4, ...await bridge.serverCall('runs.answer', answer) }), 'ok')
 })

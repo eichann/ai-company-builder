@@ -598,6 +598,11 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
   const notPressed = (needs: boolean, pressed: boolean) => pressFirst && needs && !pressed
   const NOT_PRESSED_ANSWER: PluginBridgeAnswer = { ok: false, error: { code: NOT_PRESSED.code, message: NOT_PRESSED.error } }
   const changes = (op: string) => (BRIDGE_OPS_NEEDING_PRESS as readonly string[]).includes(op)
+  /**
+   * What the app's own end of the frame refuses without a press, before anything is sent on. Its answer is not asked for again
+   * past it: the app marks for the server only what the server decides (`changes`). `documents.make`: whatever the screen's `ui.app`.
+   */
+  const appRefuses = (op: string, pressed: boolean) => (op === 'documents.make' && !pressed) || notPressed(appOpNeedsPress(op), pressed)
   const log: BridgeLogEntry[] = []
   let viewer = opts.viewer ?? world.data.viewer
   /** What a step's run made on a person's PC: userId → recordId → path → text (`kit.madeFile`; the app reads the real file). */
@@ -654,8 +659,8 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
     const refuse = frameAnswer(refused())
     const a = parseRunOpArgs(op, raw)
     if (!granted || !a) return refuse
-    // runs.start is the door's (by its kind); answering, opening the run and its confirm are the app's own.
-    if (notPressed(op === 'runs.start' ? changes(op) : appOpNeedsPress(op), pressed)) return NOT_PRESSED_ANSWER
+    // runs.start is the door's (by its kind); answering, opening the run and its confirm were the app's to refuse (`appRefuses`).
+    if (notPressed(changes(op), pressed)) return NOT_PRESSED_ANSWER
     switch (op) {
       case 'runs.start': {
         const record = readable(a.recordId)
@@ -746,6 +751,7 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
       const args = msg.args === undefined ? {} : msg.args
       const consultOp = CONSULT_OPS.includes(op)
       const answer = !isObj(args) ? frameAnswer(refused())
+        : appRefuses(op, pressed) ? NOT_PRESSED_ANSWER
         : consultOp ? (opts.consult ? consultCall(opts.consult, op, args) : unknown())
           : opts.runs ? await runCall(opts.runs, op, args, pressed) : unknown()
       return { id: msg.id, ...said(answer, op) }
@@ -756,14 +762,12 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
       return envelope.id === null ? null : { id: envelope.id, ok: false, error: { code: envelope.code, message: envelope.message } }
     }
     const c = envelope.call
+    if (appRefuses(c.op, pressed)) return { id: envelope.id, ...said(NOT_PRESSED_ANSWER, c.op) }
     // A document is read on the person's PC (`documents.read`, the app's features/plugins/documents.ts): only a path the
     // door lists for the record now (`records.made_files`, compared exactly), answered in the app's own split. Every
     // refusal is the one answer, as the app's. With no hash handed in (the page's demo), there is nothing to read.
     if (c.to === 'documents') return { id: envelope.id, ...said(await readDocument(c.args), c.op) }
     if (c.to === 'app') {
-      // The app's own ops that open something for the person need their press (`ui.open`, `consult.open`, …), as the app's host.
-      // documents.make asks for the press whatever the screen's ui.app, as the app does.
-      if ((c.op === 'documents.make' && !pressed) || notPressed(appOpNeedsPress(c.op), pressed)) return { id: envelope.id, ...said(NOT_PRESSED_ANSWER, c.op) }
       // screen.context and consult.events are the app's own now (#1473): kept for the consultation and answered from it
       // (with a channel); with no one to keep them, unknown — as the app's host says it.
       if (c.op === 'consult.events') return { id: envelope.id, ...said(opts.consult ? consultCall(opts.consult, 'consult.events', { after: c.args.after, version: c.args.version }) : unknown(), c.op) }
