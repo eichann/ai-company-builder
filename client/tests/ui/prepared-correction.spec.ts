@@ -8,7 +8,7 @@ const card = (page: Page) => page.getByRole('group', { name: 'AI が用意した
 const button = (page: Page, name: string) => card(page).getByRole('button', { name, exact: true })
 /** The card's one line under its title. */
 const line = (page: Page) => card(page).getByRole('status').first()
-type Server = { start: () => void; end: (left: string[]) => void; lack: () => void; unreached: () => void; break: () => void; givenBack: () => void; refuse: (said: string) => void; asked: () => unknown; stops: () => unknown }
+type Server = { start: () => void; end: (left: string[]) => void; lack: () => void; elsewhere: () => void; unreached: () => void; break: () => void; givenBack: () => void; refuse: (said: string) => void; asked: () => unknown; stops: () => unknown }
 const server = (page: Page, call: keyof Server, arg?: unknown) => page.evaluate(([c, a]) => ((window as unknown as { server: Record<string, (x: unknown) => unknown> }).server)[c as string](a), [call, arg] as const)
 const shot = async (page: Page, name: string) => { if (process.env.CORRECTION_SCREENSHOTS) await card(page).screenshot({ path: `${process.env.CORRECTION_SCREENSHOTS}-${name}.png` }) }
 
@@ -42,17 +42,42 @@ test('asked, corrected and shown: before → after with whom and the amount firs
   await expect(rows.nth(2)).toContainText('1,300,000 円')
   await expect(card(page)).toContainText('ほかに変えた記録：架空商事の議事録、（あなたには見えない記録）')
   await expect(card(page).getByRole('note').filter({ hasText: '直っていない所' })).toHaveCount(0)
+  // Which thing each is of; the rows below say none of it twice, and open on a press.
+  await expect(rows.nth(0)).toContainText('サンプルCRM')
+  await expect(rows.nth(1)).toContainText('メール')
+  const [amount, mail] = ['amount', 'thanks'].map(s => card(page).locator(`[data-slot="${s}"] details`).first())
+  await expect(amount).not.toHaveAttribute('open')
+  await expect(mail).not.toHaveAttribute('open')
+  // Never folded: whom it goes to, and what could not be confirmed.
+  await expect(card(page).locator('[data-mail-to]')).toBeVisible()
+  await expect(card(page).getByText('次回の日程').filter({ visible: true })).toHaveCount(1)
+  await expect(card(page).getByText('ほかに変えた記録')).toBeHidden()
   // The quote of before is not what the corrected amount rests on.
   await expect(card(page)).toContainText('根拠：あなたの直し')
   await expect(card(page).getByText('根拠：『')).toHaveCount(0)
   await expect(button(page, '確かめて送る')).toBeVisible()
   await shot(page, '4-corrected')
+  await mail.locator('summary').first().click()
+  await expect(mail.getByText('お見積りは 1,300,000 円で進めます。')).toBeVisible()
+  await mail.locator('summary').first().click()
   expect(await server(page, 'asked')).toEqual([])
   // Corrected once more is offered, and the press says what changed was shown.
   await expect(button(page, 'AI に直してもらう')).toBeVisible()
   await pressMailSend(button(page, '確かめて送る'))
   await expect.poll(async () => JSON.parse((await page.locator('#pressed').textContent()) || 'null')).toMatchObject({ hash: `sha256:${'6'.repeat(64)}`, correctionShown: true })
   expectNoPageErrors(state)
+})
+
+test('a change that is not under 変わった所 (another record) leaves its row open', async ({ page }) => {
+  await openPreview(page, 'prepared-set-card', { case: 'correct' })
+  await ask(page, '架空製作所の案件の方に')
+  await server(page, 'start')
+  await server(page, 'elsewhere')
+  await server(page, 'end', [])
+  await expect(card(page).locator('[data-slot="amount"] details').first()).toHaveAttribute('open')
+  await expect(card(page).locator('[data-slot="amount"]')).toContainText('研修導入（架空製作所）')
+  await expect(card(page).locator('[data-slot="thanks"] details').first()).not.toHaveAttribute('open')
+  await shot(page, '8-open')
 })
 
 test('what could not be corrected is in sight above the changes', async ({ page }) => {

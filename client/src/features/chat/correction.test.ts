@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import type { PreparedChange, PreparedSetView } from '../../../../shared/types/prepared-press'
 import { CORRECTION_NOTHING_LINE, CORRECTION_STOPPED_LINE } from '../../../../shared/core/run-correction'
 import { useAuthStore } from '../../stores/authStore'
-import { changedTextLines, changeRows } from './correctionChanges'
+import { allSaid, changedTextLines, changeRows } from './correctionChanges'
 import { correctedButLacking, correctionAlerts, correctionLine, correctionStage, maySendCorrected } from './correctionStage'
 import { basisSummary } from './approvalCard'
 import { correctionFirstMessage } from '../../../shared/ai-turn-steps/correction'
@@ -67,7 +67,32 @@ void test('nothing that changed goes unsaid: a moved line, a line taken out, a d
   assert.deepEqual(changedTextLines('a\nb\nc', 'b\nc\na'), [{ before: 'a', after: null }, { before: null, after: 'a' }])
   assert.deepEqual(changedTextLines('a\nb', 'a'), [{ before: 'b', after: null }])
   assert.deepEqual(changeRows([change('本文', 'a\nb', 'a\n\nb ')]).map(r => r.after), ['空白や改行だけが変わりました'])
-  assert.deepEqual(changeRows([change('本文', 'a', null)]), [{ label: '本文', before: 'a', after: null }])
+  assert.deepEqual(changeRows([change('本文', 'a', null)]), [{ slot: 's', label: '本文', before: 'a', after: null, weight: 'words' }])
+})
+
+void test('an amount is the largest, a subject, a text and a reason only read', () => {
+  const rows = changeRows([change('金額', '1,500,000円', '1,200,000円', 'operation'), change('件名', '150万円の件', '120万円の件'), change('理由', null, '金額の直し', 'operation'), change('開始日', '1/4', '1/11', 'operation'), change('見積', '150万円', '120万円', 'operation')])
+  assert.deepEqual(Object.fromEntries(rows.map(r => [r.label, r.weight])), { 金額: 'amount', 件名: 'words', 理由: 'words', 開始日: 'value', 見積: 'amount' })
+})
+
+void test('a row starts folded only when every change of it is said above; anything unsure leaves it open', () => {
+  const amount = [change('金額', '1', '2', 'operation')]
+  const now = { target: 'deal-1', more: false }
+  assert.equal(allSaid(amount, now, 'deal-1'), true)
+  assert.equal(allSaid([change('本文', 'a\nb', 'a\nc')], now, 'deal-1'), true)
+  // Nothing said of it, another record, not known what it was about, files or unread content, a text whose change shows nowhere.
+  assert.deepEqual([
+    allSaid([], now, 'deal-1'), allSaid(amount, now, 'deal-2'), allSaid(amount, now, undefined), allSaid(amount, { ...now, more: true }, 'deal-1'), allSaid([change('本文', 'a\nb', 'a\n\nb ')], now, 'deal-1'),
+  ], [false, false, false, false, false])
+})
+
+void test('what each thing was about outlives the words, and going on with one left halfway keeps the first', () => {
+  const co = 'co-targets'
+  askCorrection(co, { of: 'run-a', correction: null, step: 'p__s', title: 't', words: 'w', targets: { amount: 'deal-1' } }, 1)
+  correctionEnded(co, 'fix:run-a', 1, false)
+  askCorrection(co, { of: 'run-a', correction: 'run-b', step: 'p__s', title: 't', words: 'w' }, 2)
+  correctionEnded(co, 'fix:run-a', 2, true)
+  assert.deepEqual(correctionAsks(co).map(a => [a.state, a.words, a.targets]), [['over', '', { amount: 'deal-1' }]])
 })
 
 void test('the words are kept until the correction ended; only a claim that was refused stops the wait', () => {

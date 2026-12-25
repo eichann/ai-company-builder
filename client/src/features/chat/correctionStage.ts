@@ -78,3 +78,9 @@ export function correctionAlerts(set: PreparedSetView, { stage, stopError }: { s
   const left = stage.name === 'none' ? (set.correction?.left ?? []).map(l => (OWN_SENTENCES.includes(l) ? l : `直っていない所：${l}`)) : []
   return [...left, ...(stage.said && stage.name !== 'waiting' && stage.name !== 'working' ? [stage.said] : []), ...(stopError ? [stopError] : [])]
 }
+
+/** The other records the correction wrote, for ［くわしく］; undefined: none. */
+export function otherRecords(set: PreparedSetView, stage: CorrectionStage): string | undefined {
+  const others = stage.name === 'none' ? set.correction?.others ?? [] : []
+  return others.length > 0 ? `ほかに変えた記録：${others.map(o => o.title ?? '（あなたには見えない記録）').join('、')}` : undefined
+}

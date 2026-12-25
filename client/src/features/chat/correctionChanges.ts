@@ -2,7 +2,11 @@
 // last and only its lines that differ. Everything the server said is shown somewhere: nothing is left out silently. Pure.
 import type { PreparedChange } from '../../../../shared/types/prepared-press'
 
-export interface ChangeRow { label: string; before: string | null; after: string | null }
+export interface ChangeRow {
+  slot: string; label: string; before: string | null; after: string | null
+  /** An amount is the largest thing said; a subject, a text and a reason are only read. */
+  weight: 'amount' | 'value' | 'words'
+}
 
 /** A longer comparison than this is not worked out line by line. */
 const CELLS_MAX = 4_000_000
@@ -48,10 +52,25 @@ function rank(c: PreparedChange): number {
   return MONEY.test(says) ? 1 : DATE.test(says) ? 2 : 3
 }
 
+const AMOUNT = /^[¥￥]?\s?[\d,.]+\s?[万千]?\s?円?$/
+const weightOf = (c: PreparedChange): ChangeRow['weight'] =>
+  isText(c) || c.label === '件名' || c.label === '理由' ? 'words' : MONEY.test(c.label) || (AMOUNT.test(c.after ?? '') && MONEY.test(c.after ?? '')) ? 'amount' : 'value'
+
+/**
+ * Whether everything the correction changed of one thing is said by its rows, so its own row may start folded: it changed,
+ * it is still about the very record or mail it was about when the member asked (`was`; not known: no), and nothing of it is
+ * told only by the thing itself (`more`: files, content the viewer does not read). Unsure is no: the row stays open.
+ */
+export function allSaid(changes: readonly PreparedChange[], now: { target: string; more: boolean }, was: string | undefined): boolean {
+  return changes.length > 0 && now.target === was && !now.more
+    && changes.every(c => !isText(c) || c.before === null || c.after === null || changedTextLines(c.before, c.after).length > 0)
+}
+
 export function changeRows(changes: readonly PreparedChange[]): ChangeRow[] {
   return changes.map((c, i) => ({ c, i })).sort((x, y) => rank(x.c) - rank(y.c) || x.i - y.i).flatMap(({ c }) => {
-    if (!isText(c) || c.before === null || c.after === null) return [{ label: c.label, before: c.before, after: c.after }]
+    const at = { slot: c.slot, label: c.label, weight: weightOf(c) }
+    if (!isText(c) || c.before === null || c.after === null) return [{ ...at, before: c.before, after: c.after }]
     const rows = changedTextLines(c.before, c.after)
-    return rows.length > 0 ? rows.map(r => ({ label: c.label, ...r })) : [{ label: c.label, before: null, after: '空白や改行だけが変わりました' }]
+    return rows.length > 0 ? rows.map(r => ({ ...at, ...r })) : [{ ...at, before: null, after: '空白や改行だけが変わりました' }]
   })
 }

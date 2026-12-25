@@ -28,6 +28,8 @@ export interface Correction {
   stage: CorrectionStage
   /** ［頼む］ with what the member wrote. */
   ask: (words: string, left: readonly string[]) => void
+  /** What each slot was about when its correction was asked here (`KeptAsk.targets`); undefined: not known. */
+  was: KeptAsk['targets']
   /** The 案 unticked before the set was corrected, as kept with what was asked. */
   left: readonly string[]
   /** ［直すのをやめる］. */
@@ -38,7 +40,7 @@ export interface Correction {
 }
 
 /** Where ［AI に直してもらう］ stands for the set on the card, and the member's two presses. `set`: null while none is drawn; `reread`: read it again (one that stays the same function). */
-export function useCorrection(companyId: string, set: PreparedSetView | null, title: string, reread: () => void): Correction {
+export function useCorrection(companyId: string, set: PreparedSetView | null, title: string, targets: KeptAsk['targets'], reread: () => void): Correction {
   const asks = useAsks(companyId)
   // What was asked moved on (started, refused, ended): the set read before may no longer be the one to send, so it is read again.
   const moved = useCallback((changed: () => void) => subscribeCorrections(() => { changed(); reread() }), [reread])
@@ -56,8 +58,8 @@ export function useCorrection(companyId: string, set: PreparedSetView | null, ti
   const ask = useCallback((words: string, left: readonly string[]) => {
     if (!set?.step || !stage.of) return
     setStopError(null)
-    askCorrection(companyId, { of: stage.of, correction: stage.run, step: set.step, title, words: words.trim(), left: [...left] })
-  }, [companyId, set?.step, stage.of, stage.run, title])
+    askCorrection(companyId, { of: stage.of, correction: stage.run, step: set.step, title, words: words.trim(), left: [...left], targets })
+  }, [companyId, set?.step, stage.of, stage.run, title, targets])
   const stop = useCallback(() => {
     const { of, run } = stage
     if (!of) return
@@ -71,5 +73,5 @@ export function useCorrection(companyId: string, set: PreparedSetView | null, ti
     })
   }, [companyId, stage, reread])
   const left = asks.find(a => a.of === set?.runId)?.left ?? asks.find(a => a.of === set?.correction?.of)?.left ?? NONE_LEFT
-  return { stage, ask, left, stop, stopping, stopError }
+  return { stage, ask, left, was: asks.find(a => a.of === set?.correction?.of)?.targets, stop, stopping, stopError }
 }

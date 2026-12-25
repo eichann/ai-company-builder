@@ -49,20 +49,15 @@ export function CorrectionField({ correction, left, onClose, onAsked }: { correc
   )
 }
 
-/** 前 → 後 of everything the correction changed, and the other records it wrote. Nothing while it is not over. */
-export function CorrectionChanges({ set, stage }: { set: PreparedSetView; stage: CorrectionStage }) {
+/** 前 → 後 of everything the correction changed, the card's main content then; `nameOf`: which thing of the set a row is of. Nothing while it is not over. */
+export function CorrectionChanges({ set, stage, nameOf }: { nameOf: (slot: string) => string; set: PreparedSetView; stage: CorrectionStage }) {
   const c = stage.name === 'none' ? set.correction : undefined
-  if (!c) return null
-  const rows = changeRows(c.changes).map(r => ({ label: r.label, value: <Change before={r.before ?? '（なし）'} after={r.after ?? '（なし）'} /> }))
+  const rows = changeRows(c?.changes ?? []).map(r => ({ label: r.label, value: <Change before={r.before ?? '（なし）'} after={r.after ?? '（なし）'} note={nameOf(r.slot)} large={r.weight === 'amount'} quiet={r.weight === 'words'} /> }))
+  if (rows.length === 0) return null
   return (
     <>
-      {rows.length > 0 && (
-        <>
-          <p className="mt-3 text-small font-medium text-text-muted">変わった所</p>
-          <Facts label="変わった所" values={rows} />
-        </>
-      )}
-      {c.others.length > 0 && <p className="mt-2 break-words text-body text-text">ほかに変えた記録：{c.others.map(o => o.title ?? '（あなたには見えない記録）').join('、')}</p>}
+      <p className="mt-3 text-small font-medium text-text-muted">変わった所</p>
+      <Facts label="変わった所" values={rows} />
     </>
   )
 }

@@ -64,13 +64,13 @@ export function KeyValues({ values }: { values: readonly [InfoValue] | readonly 
 /** A longer text than this reads as a sentence: not drawn large. */
 const LARGE_MAX = 24
 
-/** The value of a change: before → after, the after standing out (`large`: as one of the card's `keyValues`). */
-export function Change({ before, after, note, large = false }: { before: string; after: string; note?: string | null; large?: boolean }) {
+/** The value of a change: before → after, the after standing out (`large`: as one of the card's `keyValues`; `quiet`: words to read, no larger than the rest). */
+export function Change({ before, after, note, large = false, quiet = false }: { before: string; after: string; note?: string | null; large?: boolean; quiet?: boolean }) {
   return (
     <span className="flex flex-wrap items-baseline gap-x-2 tabular-nums">
       <span className="text-body text-text-muted">{before}</span>
       <ArrowRight size={14} aria-hidden className="shrink-0 self-center text-text-subtle" /><span className="sr-only">から</span>
-      <span className={after.length > LARGE_MAX ? 'text-body font-medium' : large ? 'text-page' : 'text-title'}>{after}</span>
+      <span className={quiet ? 'text-body' : after.length > LARGE_MAX ? 'text-body font-medium' : large ? 'text-page' : 'text-title'}>{after}</span>
       {note && <span className="text-small text-text-muted">{note}</span>}
     </span>
   )

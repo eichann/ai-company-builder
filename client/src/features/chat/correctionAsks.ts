@@ -7,10 +7,12 @@ import { useAuthStore } from '../../stores/authStore'
 import type { AiTurnClaimResult, AiTurnSettleResult } from '../../../shared/ai-turns'
 
 export interface KeptAsk extends CorrectionAsk {
-  /** `waiting`: the runner starts it (`said`: why the last try did not); `started`: the server's correction began here; `refused`: it did not (`said`); `over`: only what was unticked is kept, no words. */
+  /** `waiting`: the runner starts it (`said`: why the last try did not); `started`: the server's correction began here; `refused`: it did not (`said`); `over`: only `left` and `targets` are kept, no words. */
   state: 'waiting' | 'started' | 'refused' | 'over'
   /** The 案 the member had unticked (ids): still unticked on the corrected set, wherever its card is drawn again. */
   left?: string[]
+  /** What each slot was about when the member asked (slot → the record's or mail's id): a corrected one about another is never folded away. */
+  targets?: Readonly<Record<string, string>>
   said?: string
   /** The consultation it started in (the card says what its AI is doing). */
   conversationId?: string
@@ -67,14 +69,16 @@ const change = (companyId: string, of: string, at: number, to: (a: KeptAsk) => K
 }
 
 /** ［頼む］. */
-export function askCorrection(companyId: string, ask: Omit<CorrectionAsk, 'at'> & { left?: string[] }, now = Date.now()): void {
-  save(companyId, [...others(companyId, ask.of), { ...ask, at: now, state: 'waiting' }])
+export function askCorrection(companyId: string, ask: Omit<CorrectionAsk, 'at'> & Pick<KeptAsk, 'left' | 'targets'>, now = Date.now()): void {
+  // Asked to go on with one left halfway: what it was about is what was kept at the first press.
+  const targets = ask.targets ?? correctionAsks(companyId).find(a => a.of === ask.of)?.targets
+  save(companyId, [...others(companyId, ask.of), { ...ask, ...(targets ? { targets } : {}), at: now, state: 'waiting' }])
 }
 
-/** The words go: the correction ended, or the member stopped it. What they unticked stays. */
+/** The words go: the correction ended, or the member stopped it. What they unticked and what it was about stay. */
 export function forgetCorrection(companyId: string, of: string): void {
   const mine = correctionAsks(companyId).find(a => a.of === of)
-  if (mine) save(companyId, [...others(companyId, of), ...(mine.left?.length ? [{ of, correction: null, step: mine.step, title: '', words: '', at: mine.at, state: 'over' as const, left: mine.left }] : [])])
+  if (mine) save(companyId, [...others(companyId, of), ...(mine.left?.length || mine.targets ? [{ of, correction: null, step: mine.step, title: '', words: '', at: mine.at, state: 'over' as const, left: mine.left, targets: mine.targets }] : [])])
 }
 
 /** Whether this very press still waits (not stopped, nor asked again with other words, since the runner chose it). */

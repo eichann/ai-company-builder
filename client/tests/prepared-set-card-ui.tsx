@@ -141,7 +141,9 @@ Object.assign(window, { server: {
   break: () => { corrected = halfway(false); correctionEnded('co-preview', FIX, pressedAt(), false) },
   givenBack: () => { corrected = halfway(false); correctionClaimed('co-preview', FIX, pressedAt(), { claimed: false, reason: 'taken', said: 'まだ届いていません' }) },
   refuse: (said: string) => correctionClaimed('co-preview', FIX, pressedAt(), { claimed: false, reason: 'taken', said }),
-  asked: () => correctionAsks('co-preview').map(a => ({ of: a.of, correction: a.correction, words: a.words, state: a.state })),
+  /** The next correction asks for the change of another record. */
+  elsewhere: () => { Object.assign(approval, { recordId: 'deal-preview09', recordTitle: '研修導入（架空製作所）' }) },
+  asked: () => correctionAsks('co-preview').filter(a => a.state !== 'over').map(a => ({ of: a.of, correction: a.correction, words: a.words, state: a.state })),
   stops: () => stops,
 } })
 let reads = 0
