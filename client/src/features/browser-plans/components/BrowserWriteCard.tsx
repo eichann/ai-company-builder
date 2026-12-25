@@ -6,7 +6,7 @@ import { BROWSER_WRITE_CARD_WORDS as W, type BrowserWriteGetResult, type Browser
 import type { BrowserInspectionView } from '../../../../shared/browser-inspection'
 import { useInterval } from '../../../shared/hooks/useInterval'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
-import { BROWSER_WORK_CARD_WORDS as WW } from '../../../../shared/browser-frame-writes'
+import { BROWSER_WORK_CARD_WORDS as WW, pressMoneyText, writeLineSaid } from '../../../../shared/browser-frame-writes'
 import { CARRIED_WORDS } from '../../../../shared/browser-carried'
 import { BROWSER_WAITING_WORDS } from '../../../../shared/browser-waiting-cards'
 import { cardReminderCalls, type ReminderCalls, allowBrowserWrite, pressBrowserWrite, cancelBrowserWrite, confirmBrowserWrite, confirmBrowserWriteValue, getBrowserWriteCard, openBrowserSite, runBrowserWrite, type BrowserStopDecisions, type BrowserWriteAnswers, type BrowserWriteOutbound, type BrowserWriteReads } from '../api'
@@ -124,7 +124,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   const { result, next } = view
   const mine = view.mine ?? []
   const carried = mine.flatMap((v): InfoValue[] => (v.from ? [{ label: v.label, value: v.value, from: <span className="block">{CARRIED_WORDS.cardFrom(v.from, dayTime(v.from.at))}</span> }] : []))
-  const given = mine.flatMap((v): InfoValue[] => (v.from ? [] : [{ label: v.label, value: <TextValue text={v.value} /> }]))
+  const given = mine.flatMap((v): InfoValue[] => (v.from ? [] : [{ label: v.label, value: <TextValue text={v.money ? pressMoneyText(v.value) : v.value} /> }]))
   const preview = cardId.startsWith('bf_') ? view.values.map((v): InfoValue => ({ label: v.label, value: v.value })) : []
   const ready = view.phase === 'ready' && !!view.contentHash
   // A write task's card names its site by the domain; an opened line's card by a label, with the domain beside it.
@@ -185,7 +185,9 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
     const receipts = result.receipts ?? []
     const rest = receipts.length > 0 && result.headline === WW.doneReceipt(receipts) ? '' : said.rest
     const big = receipts.slice(0, 2).map((r): InfoValue => ({ label: r.label, value: r.value, from: r.asSent ? W.receiptAsSent : W.receiptFrom }))
-    const site = seeHost && !next ? <OpenSiteWindow size="md" variant={state === 'attention' ? 'primary' : undefined} label={BROWSER_WORDS.see} open={() => openBrowserSite(companyId, seeHost)} /> : null
+    // The card's one blue button: what it asks (the draft's mending, the 催促) before a look at the site.
+    const asksElse = view.fixDraft || (result.outcome === 'succeeded' && !!reminders)
+    const site = seeHost && !next ? <OpenSiteWindow size="md" variant={state === 'attention' && !asksElse ? 'primary' : undefined} label={BROWSER_WORDS.see} open={() => openBrowserSite(companyId, seeHost)} /> : null
     const confirm = result.confirm
     // Some went and some did not: which is which stands in sight. Else the addresses are a closer look.
     const split = result.outcome === 'partial' || (result.outcome !== 'succeeded' && result.done.length > 0)
@@ -202,15 +204,17 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
           <Button disabled={busy} onClick={() => settle('not_done')}>{W.confirmNotDone}</Button>
         </> : undefined}
         note={confirm ? (confirm.canNow ? W.confirmUnknown : confirm.from ? W.confirmAt(time(confirm.from)) : undefined) : undefined}
-        more={<>{!split && lists}<List heading={W.unknownList} items={result.unknown} /><List heading={W.byHandList} items={result.byHand} />{plan}{preview.length > 0 && <Headed heading={W.previewValues} values={preview} />}{read}{addresses}{trail}</>}>
+        more={<>{!split && lists}{!confirm && <List heading={W.unknownList} items={result.unknown} />}<List heading={W.byHandList} items={result.byHand} />{plan}{preview.length > 0 && <Headed heading={W.previewValues} values={preview} />}{read}{addresses}{trail}</>}>
         {/* A stopped run: what it asks first (the operator's question with its two answers), then why it stopped, once. */}
         {next && <StopAsk next={next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} blockRef={stopRef} />}
         {asks && <p role="status" className="mt-3 text-body text-text-muted">{result.headline}</p>}
-        {view.fixDraft && <FixDraftAsk say={say} />}
+        {view.fixDraft && <FixDraftAsk say={say} beside={!!next} />}
         {receipts.length > 0 && <KeyValues values={big as [InfoValue]} />}
         {receipts.length > 2 && <Facts values={receipts.slice(2).map(r => ({ label: r.label, value: r.value, from: r.asSent ? W.receiptAsSent : W.receiptFrom }))} />}
         {checks.differs.length > 0 && <Facts label={W.differs} values={checks.differs} />}
         {split && lists}
+        {/* Asked of the member: which write it is about stands with the question. */}
+        {confirm && <List heading={W.unknownList} items={result.unknown.map(writeLineSaid)} />}
         {values}
         {/* The request went: its 催促 as they go on, or what is still missing to entrust them. */}
         {result.outcome === 'succeeded' && reminders && reminderPorts && (

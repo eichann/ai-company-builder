@@ -6,7 +6,7 @@ import { expectNoPageErrors, openPreview } from './helpers'
 const open = (page: Page, q: Record<string, string> = {}) => openPreview(page, 'reminders', process.env.THEME ? { ...q, theme: process.env.THEME } : q)
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { __calls: string[] }).__calls)
 /** The texts, the times and when it stops: filled in, one press away. */
-const look = (page: Page) => page.getByText('文・時間・止まるときを見る').click()
+const look = (page: Page) => page.getByText('ほかの文・時間・止まるときを見る').click()
 const people = (page: Page) => page.locator('[data-reminder-people]')
 /** What was opened pushes the button below the edge: the member scrolls to it (it takes a press only once it is on screen). */
 const toApply = (page: Page) => apply(page).scrollIntoViewIfNeeded()
@@ -18,7 +18,10 @@ test('one press sends the request and entrusts what the row shows; the card then
   await expect(box).toBeChecked()
   // In whose name and to whom before anything is opened; the rest is there to look at.
   await expect(people(page)).toHaveText('柏木さん → 森下さん・野々村さん → 高梨さん')
-  await expect(page.locator('[data-reminder-text="1"]')).toBeHidden()
+  await expect(page.getByText('1人に1日1通、2通まで', { exact: true })).toBeVisible()
+  await expect(page.locator('[data-reminder-text="1"]')).toContainText('の承認をお願いできますでしょうか。')
+  await expect(page.locator('[data-reminder-text="1"]')).toBeVisible()
+  await expect(page.locator('[data-reminder-text="2"]')).toBeHidden()
   await look(page)
   await expect(page.locator('[data-reminder-ask]')).toContainText('番になって半日後から、1人に1日1通、2通まで（12/16（水）〜12/21（月））')
   await expect(page.getByText('この PC で様子を確かめられた時だけ送ります。PC を閉じている間は送りません。')).toBeVisible()
@@ -207,7 +210,8 @@ test('the record says whose turn it is, when the next goes and what went; ［催
   await expect(panel).toContainText('次の催促は 12/18（金）10:00〜12:00、そのとき番の人へ')
   await expect(panel).toContainText('柏木さんから連絡が来たので、その後の催促は送りません。')
   // One that did not go is said before anything is opened.
-  await expect(panel.getByRole('note')).toContainText('送っていません（PC で様子を確かめられなかったため）')
+  await expect(panel.locator('[data-reminder-quiet]')).toContainText('送っていません（PC で様子を確かめられなかったため）')
+  await expect(panel.getByRole('note')).toHaveCount(0)
   await expect(panel.getByRole('button', { name: '催促を止める' })).toBeVisible()
   await panel.getByText('承認する順・送った分・これからの文を見る').click()
   await expect(panel).toContainText('最後に確かめたのは 12/17（木）14:05')

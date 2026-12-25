@@ -13,8 +13,9 @@ export function ReminderPanel({ reminder, ports }: { reminder: ReminderOnRecord;
   const { busy, failure, press } = useReminderCall()
   const { ended, again, steps, turn, letters } = reminder
   const past = reminder.rounds.filter(r => r.over || r.sends.length > 0)
-  // One that did not go, or nobody knows of, is not left for the member to open.
-  const missed = past.filter(r => r.sends.length === 0 || r.sends.some(s => s.state === 'unknown' || s.state === 'not_sent'))
+  // One that failed, or nobody knows of, is not left for the member to open; a time nobody got one is said quietly.
+  const quiet = past.filter(r => r.sends.length === 0).at(-1)
+  const missed = past.filter(r => r.sends.some(s => s.state === 'unknown' || s.state === 'not_sent'))
   const coming = reminder.rounds.filter(r => !r.over && r.sends.length === 0)
   const title = ended ? W.endedTitle : turn ? W.turn(turn, steps) : W.turnUnseen
   return (
@@ -23,6 +24,7 @@ export function ReminderPanel({ reminder, ports }: { reminder: ReminderOnRecord;
       others={ended ? undefined : <Button disabled={busy} onClick={() => press(() => ports.stop(reminder.id))}>{W.stop}</Button>}
       note={failure ? <span role="alert" className="text-danger-text">{failure}</span> : undefined}>
       {!ended && reminder.answered.length > 0 && <p className="mt-2 text-body text-text-muted">{W.answered(reminder.answered)}</p>}
+      {quiet && <p data-reminder-quiet className="mt-2 text-body text-text-muted">{`${reminderTime(quiet)}\u3000${reminderOutcome(quiet)}`}</p>}
       {ended && again && <div className="mt-3"><ReminderEntrust key={again.hash} offer={again} lead={W.againLead} label={W.again} ports={ports} /></div>}
       {ended && !again && coming.length > 0 && <p className="mt-2 text-body text-text">{W.askAgain}</p>}
       <details className="mt-3 text-small text-text-muted">

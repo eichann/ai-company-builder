@@ -258,6 +258,9 @@ export const BROWSER_WRITE_CARD_WORDS = {
   pressNotWritten: (labels: readonly string[]) => `${pressMarked(labels)}は、相談に書いていない値です。合っているか見てください`,
   pressNotWrittenRow: '相談に書いていない値',
   /** The fields sent empty, in one row. */
+  /** A field of a value that was given, sent empty. */
+  pressLeftOut: (labels: readonly string[]) => `${pressMarked(labels)}は、入るはずの値が入っていません（空のまま送ります）`,
+  pressWrongField: '欄が違うかもしれない値があります。色の付いた行を見てください',
   pressEmptyRow: '空のまま',
   /** In ［くわしく］: the characters that go, where the card shows a value in an easier form. */
   pressSent: 'サイトに入れる文字そのまま',
@@ -343,7 +346,13 @@ export interface BrowserWriteResultView {
 }
 
 /** A row of the person's press: `money` stands large; `sent` is the characters sent where `value` shows them otherwise. */
-export interface PressRow { label: string; value: string; byAi: boolean; money?: true; sent?: string }
+export interface PressRow {
+  label: string; value: string; byAi: boolean; money?: true; sent?: string
+  /** Sent empty though a value of this name was given or seen. */
+  leftOut?: true
+  /** The value stands in a field of another name than the one it was given for. */
+  wrongField?: true
+}
 
 export interface BrowserWriteView {
   title: string
@@ -469,7 +478,7 @@ function readMine(v: unknown): NonNullable<BrowserWriteView['mine']> | null {
     if (!i || typeof i !== 'object' || !isStrMax(i.label, 200) || !isStrMax(i.value, 10_000)) return null
     const f = i.from as Record<string, unknown> | undefined
     if (f !== undefined && (!f || !isStrMax(f.site, 300) || !isStrMax(f.at, 40) || !isStrMax(f.line, 400))) return null
-    out.push({ label: i.label, value: i.value, ...(f ? { from: { site: f.site as string, at: f.at as string, line: f.line as string } } : {}) })
+    out.push({ label: i.label, value: i.value, ...(f ? { from: { site: f.site as string, at: f.at as string, line: f.line as string } } : {}), ...(i.money === true ? { money: true as const } : {}) })
   }
   return out
 }
@@ -499,8 +508,9 @@ function readPress(v: unknown): NonNullable<BrowserWriteView['press']> | null {
     const i = raw as Record<string, unknown>
     if (!i || typeof i !== 'object' || !isStrMax(i.label, 200) || !isStrMax(i.value, 1024 * 1024) || typeof i.byAi !== 'boolean') return null
     // Out of shape, the characters sent are not left off: the card would hide that it shows them otherwise.
-    if ((i.money !== undefined && i.money !== true) || (i.sent !== undefined && !isStrMax(i.sent, 1024 * 1024))) return null
-    items.push({ label: i.label, value: i.value, byAi: i.byAi, ...(i.money === true ? { money: true as const } : {}), ...(typeof i.sent === 'string' ? { sent: i.sent } : {}) })
+    if ((i.money !== undefined && i.money !== true) || (i.sent !== undefined && !isStrMax(i.sent, 1024 * 1024))
+      || (i.leftOut !== undefined && i.leftOut !== true) || (i.wrongField !== undefined && i.wrongField !== true)) return null
+    items.push({ label: i.label, value: i.value, byAi: i.byAi, ...(i.money === true ? { money: true as const } : {}), ...(typeof i.sent === 'string' ? { sent: i.sent } : {}), ...(i.leftOut === true ? { leftOut: true as const } : {}), ...(i.wrongField === true ? { wrongField: true as const } : {}) })
   }
   return { seq: p.seq as number, does: p.does, address: p.address, verb: p.verb, items }
 }

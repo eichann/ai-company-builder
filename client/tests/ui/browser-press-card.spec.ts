@@ -161,3 +161,12 @@ test('the second click of a pair that began elsewhere entrusts nothing, and is a
   await expect(page.getByText('まだ進めていません')).toBeVisible()
   expect(await calls(page)).toEqual([])
 })
+
+test('a given value left out and one in another field are said on top before the press, never among the quiet empty ones', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1', rows: 'odd' }))
+  const card = page.locator('[data-press-card]')
+  await expect(card.getByRole('note')).toContainText('「備考」は、入るはずの値が入っていません（空のまま送ります）')
+  await expect(card.getByRole('note')).toContainText('欄が違うかもしれない値があります')
+  await expect(card.locator('[data-press-empty]')).toHaveCount(0)
+  await expect(card.locator('[data-press-item]', { hasText: '備考' })).toBeVisible()
+})

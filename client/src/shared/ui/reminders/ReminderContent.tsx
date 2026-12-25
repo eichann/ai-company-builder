@@ -17,7 +17,7 @@ export function ReminderText({ offer, n, busy, onRevise }: { offer: ReminderOffe
   return (
     <div data-reminder-text={n + 1}>
       <p className="text-small text-text-muted">{W.nth(n + 1)}</p>
-      <InlineText value={text} label={W.editText(n + 1)} fieldLabel={W.nth(n + 1)} multiline busy={busy} note={text.includes('{') ? W.marks : undefined} className="text-body text-text"
+      <InlineText value={text} label={W.editText(n + 1)} fieldLabel={W.nth(n + 1)} multiline busy={busy} note={text.includes('{') ? W.marks : undefined} className="text-body text-text-muted"
         onSave={async draft => (draft.trim() === '' ? W.emptyText : draft === text ? null : onRevise({ texts: offer.texts.map((t, i) => (i === n ? draft : t)) }))}>
         {offer.letters[0]?.texts[n] ?? text}
       </InlineText>
@@ -140,14 +140,16 @@ export function ReminderLetters({ letters, steps }: { letters: ReminderOffer['le
 const Part = ({ title, children }: { title: string; children: ReactNode }) => <div className="space-y-1"><p className="font-strong text-text">{title}</p>{children}</div>
 
 /**
- * To whom, and whatever is out of the ordinary or still to be said, in sight; the texts, the times and when it stops are all
- * filled in and one press away, each put right where it stands.
+ * To whom, how often and the first text whole — it goes in the member's own name —, and whatever is out of the ordinary or
+ * still to be said, in sight; the later texts, the times and when it stops are filled in and one press away.
  */
 export function ReminderContent({ offer, busy, onRevise }: { offer: ReminderOffer; busy: boolean; onRevise: Revise }) {
   const people = offer.steps.flatMap((s, step) => s.people.map((p, person) => ({ step, person, p })))
   return (
     <div className="space-y-2">
       <p data-reminder-people className="break-words text-body text-text">{reminderPeople(offer.steps)}</p>
+      <p className="text-small text-text-muted">{W.often(offer)}</p>
+      <ReminderText offer={offer} n={0} busy={busy} onRevise={onRevise} />
       {offer.warnings.length > 0 && <Callout tone="warning">{offer.warnings.map((w, i) => <p key={i}>{w}</p>)}</Callout>}
       {/* What ACB cannot notice here, unlike elsewhere: never folded. */}
       {offer.stepNamesOnly && <p className="text-small text-text-muted">{W.stepNamesOnly}</p>}
@@ -157,7 +159,7 @@ export function ReminderContent({ offer, busy, onRevise }: { offer: ReminderOffe
       <details>
         <summary className="cursor-pointer text-small text-link hover:underline">{W.open}</summary>
         <div className="mt-2 space-y-3 text-small text-text-muted">
-          {offer.texts.map((_, i) => <ReminderText key={i} offer={offer} n={i} busy={busy} onRevise={onRevise} />)}
+          {offer.texts.map((_, i) => i > 0 && <ReminderText key={i} offer={offer} n={i} busy={busy} onRevise={onRevise} />)}
           {offer.letters.length > 1 && (
             <details data-reminder-letters>
               <summary className="cursor-pointer text-link hover:underline">{W.everyone}</summary>

@@ -19,7 +19,7 @@ export interface CarriedFrom {
 }
 export interface CarriedValue { number: number; label: string; kind: 'number' | 'date' | 'code'; text: string; from: CarriedFrom }
 /** A value of a write task; `from` is set by the app alone, for one it carried there (the tool's input has no such key). */
-export interface WorkValue { label: string; value: string; from?: CarriedFrom }
+export interface WorkValue { label: string; value: string; from?: CarriedFrom; /** Went as an amount (the target's `money` field), as the app saw at the press. */ money?: true }
 
 /** A read value as it is typed into a site; null: nothing to carry (unsure, or a choice, whose id means something to its caller only). */
 export function carriedText(v: PointValue): Pick<CarriedValue, 'kind' | 'text'> | null {

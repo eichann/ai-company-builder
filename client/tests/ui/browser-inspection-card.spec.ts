@@ -267,6 +267,7 @@ test('sent, with a number from the site: the number stands large, said to be the
   const card = ended(page)
   await expect(card.getByText('PY-0312')).toBeVisible()
   await expect(card.getByText('サイトが答えた番号')).toBeVisible()
+  await expect(card.getByText('23,100 円')).toBeVisible()
   await expect(card.getByRole('note')).toHaveCount(0)
   await expect(card.getByText('読み書きするアドレス')).toBeHidden()
   await card.getByText('くわしく', { exact: true }).click()
@@ -284,6 +285,8 @@ test('never quietly done: a value that differs, one nobody read back and a write
   await openPreview(page, 'browser-inspection-card', q({ frame: '1', result: 'unknown' }))
   await expect(ended(page).getByText('届いたか分かりません', { exact: true })).toBeVisible()
   await expect(ended(page).getByRole('note')).toContainText('二重になるおそれがあります')
+  // Which write ［済んでいた］ is about.
+  await expect(ended(page).getByText('送る：/payments', { exact: true })).toBeVisible()
 })
 
 test('a write outside the promise: where it goes and what is written are in sight before ［書いてよい］; ［書かない］ says no', async ({ page }) => {
@@ -297,4 +300,10 @@ test('a write outside the promise: where it goes and what is written are in sigh
     await card.getByRole('button', { name }).click()
     await expect.poll(() => calls(page)).toEqual([call])
   }
+})
+
+test('a write that ended otherwise and asks to mend the draft has one main button', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', result: 'differ', fix: '1' }))
+  await expect(ended(page).locator('[data-fix-draft]')).toBeVisible()
+  await expect(ended(page).locator('button.bg-primary')).toHaveCount(1)
 })

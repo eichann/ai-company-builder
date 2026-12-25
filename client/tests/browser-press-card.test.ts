@@ -503,3 +503,16 @@ test('the last send after one that carried a file: its card names that file too,
   assert.deepEqual(asked[1].items.map(i => i.label), [CW.pressNoFields, CW.pressBeforeField('title'), CW.pressBeforeField('契約書')])
   assert.equal(asked[1].items[2].value, file.value)
 })
+
+test('a field left empty though a value of its name was given is marked, declared or not; one nobody gave a value for is not', () => {
+  const shapeOf = (b: string) => {
+    const r = readHeldWrite({ method: 'POST', url: `https://${HOST}/orders`, host: HOST, contentType: FORM, body: text(b) })
+    if (!r.ok) throw new Error(r.problem)
+    return r.shape
+  }
+  const marks = (items: ReturnType<typeof pressCardItems>) => items?.map(i => [i.label, i.leftOut === true])
+  const known = [{ label: '備考 *', value: '急ぎません' }, { label: '空の値', value: ' ' }]
+  assert.deepEqual(marks(pressCardItems({ path: '/orders', show: { note: '備考', other: 'その他', blank: '空の値' } }, shapeOf('note=&other=&blank='), known)), [['備考', true], ['その他', false], ['空の値', false]])
+  const headings = new Map([['f1', { heading: '備考' }]]) as never
+  assert.deepEqual(marks(pressCardItems({ path: '/orders', showAll: true }, shapeOf('f1=&f2='), known, headings)), [['備考', true], ['f2', false]])
+})

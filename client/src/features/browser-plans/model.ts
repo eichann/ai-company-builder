@@ -57,7 +57,7 @@ export interface PressLayout {
   large: number[]
   /** The others, in main's order. */
   rows: number[]
-  /** Sent empty: named together in one row. */
+  /** Sent empty, and nothing was given for them: named together in one row. */
   empty: number[]
 }
 /** A longer value reads as a sentence: never large. */
@@ -65,8 +65,8 @@ const LARGE_MAX = 24
 /** Where each row of the press stands, by the kind of its value alone; every row is in exactly one of the three. */
 export function pressLayout(items: readonly PressRow[], mine: readonly WorkValue[]): PressLayout {
   const all = items.map((_, i) => i)
-  const empty = all.filter(i => items[i].value === BROWSER_WORK_CARD_WORDS.pressEmpty)
-  const short = (i: number) => !empty.includes(i) && [...items[i].value].length <= LARGE_MAX && !items[i].value.includes('\n')
+  const empty = all.filter(i => items[i].value === BROWSER_WORK_CARD_WORDS.pressEmpty && !items[i].leftOut)
+  const short = (i: number) => !empty.includes(i) && !items[i].leftOut && [...items[i].value].length <= LARGE_MAX && !items[i].value.includes('\n')
   const money = all.filter(i => items[i].money && short(i))
   const carried = all.filter(i => !items[i].money && short(i) && carriedFrom(items[i], mine) !== null)
   const large = [...money.slice(0, 1), ...carried, ...money.slice(1)].slice(0, 2)

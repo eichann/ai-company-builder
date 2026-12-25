@@ -170,7 +170,7 @@ export function InspectionBody({ view, companyId, cardId, say, askRef }: { view:
       more={view.trail ? <OperatorTrail trail={view.trail} asked={next && next.kind !== 'login' ? next.question : null} /> : undefined}>
       {next && <StopAsk next={next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} blockRef={askRef} />}
       {asks && <p role="status" className="mt-3 text-body text-text-muted">{card.headline}</p>}
-      {view.fixDraft && <FixDraftAsk say={say} />}
+      {view.fixDraft && <FixDraftAsk say={say} beside={!!next} />}
       {!empty && <InspectionDetails view={view} />}
     </InfoCard>
   )

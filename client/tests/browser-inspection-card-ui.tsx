@@ -81,7 +81,7 @@ const afterCard: BrowserCard = {
   checks: [{ label: '「前の回」と違う項目があります。意図した変更か確かめてください。', mark: 'ng', fields: ['名前'] }],
   notes: [],
 }
-// `?rows=6` | `30` | `long` | `file` (with `press=1`): how the card holds many rows, a long text and an attached file.
+// `?rows=6` | `30` | `long` | `file` (with `press=1`): how the card holds many rows, a long text and an attached file; `odd`: a given value left out, one in another's field.
 const ROWS = params.get('rows')
 type PressRow = NonNullable<BrowserWriteView['press']>['items'][number]
 function pressRows(kind: string): PressRow[] {
@@ -91,6 +91,7 @@ function pressRows(kind: string): PressRow[] {
   ]
   if (kind === '30') return [...six, ...Array.from({ length: 23 }, (_, i): PressRow => ({ label: `明細 ${i + 1}`, value: `品目 ${i + 1}・見本`, byAi: i === 10 }))]
   if (kind === 'long') return [...six, { label: '申請の理由', value: Array.from({ length: 45 }, (_, i) => `${i + 1}行目：取引先から依頼が来たため、社内報の印刷をお願いします。`).join('\n'), byAi: true }]
+  if (kind === 'odd') return [{ label: '備考', value: '（空）', byAi: true, leftOut: true }, { label: '開始日（サイトの欄：終了日。欄が違うかもしれません）', value: '2027-01-12', byAi: false, wrongField: true }, { label: '件名', value: '研修', byAi: false }]
   if (kind === 'file') return [...six, { label: '付けるファイル', value: '見積書_みほん食品.pdf\n1.2 MB・営業部/見積・12/20 更新', byAi: false }]
   return six
 }
@@ -101,7 +102,7 @@ const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? 
   items: ROWS ? pressRows(ROWS) : [{ label: '金額', value: '12,000 円', byAi: false, money: true, sent: '12000' }, { label: '件名', value: '冬の研修の申し込み', byAi: false }, { label: '承認経路', value: '部長', byAi: true }, ...(params.get('carried') === '1' ? [{ label: '申請番号', value: 'R-1042', byAi: false }] : [])],
 } : undefined)
 // `?result=receipt` | `unread` | `differ` | `unknown` | `running` (with `frame=1`): how a write run ended — a number from the
-// site, nothing read back, an amount read back otherwise, nobody knows — or one still going on.
+// site, nothing read back, an amount read back otherwise, nobody knows — or one still going on. `fix=1`: with the ask to mend the draft.
 const RESULT = params.get('result')
 function endedView(kind: string): BrowserWriteView {
   const base = { title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shiharai.example.test', values: [], sentences: ['支払いを1件頼みます', 'サイトへ書くこと：送る（作る・保存する） 1回まで'], addresses: ['書く先：/payments に送る（作る・保存する）：1回まで'], contentHash: null, message: null }
@@ -112,9 +113,9 @@ function endedView(kind: string): BrowserWriteView {
   const checks = kind === 'differ' ? [{ item: '金額', before: null, after: '231,000円', compared: '23,100円', ok: false }] : []
   const card = workResultCard({ end: unknown ? { kind: 'unknown' } : { kind: 'done', business: 'unconfirmed' }, summary: unknown ? null : '送った後の画面に「受け付けました」と出ました。', writes, afterReads: [], checks, comparedName: null, receipts })
   return {
-    ...base, phase: 'finished', card, readAt: new Date().toISOString(),
+    ...base, phase: 'finished', card, ...(params.get('fix') === '1' ? { fixDraft: true as const } : {}), readAt: new Date().toISOString(),
     result: { outcome: unknown ? 'unknown' : 'succeeded', headline: card.headline, done: unknown ? [] : ['POST /payments'], notDone: [], unknown: unknown ? ['POST /payments'] : [], byHand: unknown ? card.notes.slice() : [], confirm: unknown ? { from: null, canNow: true } : null, ...(receipts.length > 0 ? { receipts } : {}) },
-    mine: [{ label: '稟議の番号', value: 'RG-2043', from: { site: 'ringi.example.test', at: '2026-12-25T01:13:00.000Z', line: '番号 | RG-2043' } }, { label: '支払い先', value: '株式会社みほん電器' }, { label: '金額', value: '23100' }],
+    mine: [{ label: '稟議の番号', value: 'RG-2043', from: { site: 'ringi.example.test', at: '2026-12-25T01:13:00.000Z', line: '番号 | RG-2043' } }, { label: '支払い先', value: '株式会社みほん電器' }, { label: '金額', value: '23100', money: true }],
   }
 }
 const frameView = (): BrowserWriteView => ({

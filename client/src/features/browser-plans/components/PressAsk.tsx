@@ -95,8 +95,10 @@ export function PressAsk({ label, press, site, mine, readAt, written, until, pro
   const { items } = press
   const { large, rows: rest, empty } = pressLayout(items, mine)
   // An empty field says nothing to compare: shown, never coloured.
-  const marked = items.map((item, i) => item.byAi && !empty.includes(i) && !(written && writtenByMember(item.value, written)))
-  const look = items.filter((_, i) => marked[i]).map(item => item.label)
+  const unwritten = items.map((item, i) => item.byAi && !item.leftOut && !empty.includes(i) && !(written && writtenByMember(item.value, written)))
+  const marked = items.map((item, i) => unwritten[i] || item.leftOut === true || item.wrongField === true)
+  const look = items.filter((_, i) => unwritten[i]).map(item => item.label)
+  const leftOut = items.filter(item => item.leftOut).map(item => item.label)
   // A date in its easier form; what is typed stands in ［くわしく］ where the card shows it otherwise.
   const shown = items.map(item => readableDay(item.value) ?? item.value)
   const typed = items.flatMap((item, i) => (item.sent !== undefined || shown[i] !== item.value ? [`${item.label}：${item.sent ?? item.value}`] : []))
@@ -105,15 +107,15 @@ export function PressAsk({ label, press, site, mine, readAt, written, until, pro
     const from = carriedFrom(items[i], mine)
     return {
       label: items[i].label, look: marked[i], long: shown[i].length > LONG || shown[i].includes('\n'),
-      value: <>{marked[i] && <span className="sr-only">{written ? W.pressNotWrittenRow : WW.pressByAi}：</span>}{inPieces(shown[i])}</>,
+      value: <>{unwritten[i] && <span className="sr-only">{written ? W.pressNotWrittenRow : WW.pressByAi}：</span>}{inPieces(shown[i])}</>,
       from: from ? <span className="block">{CARRIED_WORDS.cardFrom(from, readAt(from.at))}</span> : undefined,
-      data: { 'data-press-item': '', 'data-not-written': marked[i] ? 'true' : undefined },
+      data: { 'data-press-item': '', 'data-not-written': unwritten[i] ? 'true' : undefined },
     }
   }
   const carried = mine.filter(v => v.from && !items.some(item => carriedFrom(item, [v])))
   return (
     <InfoCard cardRef={blockRef} label={label} data={{ 'data-press-card': '', 'data-write-phase': 'running' }} state="ask" title={WW.pressHeadline(press.verb)}
-      alerts={[...(problem ? [problem] : []), ...(look.length > 0 ? [<span key="look" data-press-look>{written ? W.pressNotWritten(look) : W.pressNotGiven(look)}</span>] : [])]}
+      alerts={[...(problem ? [problem] : []), ...(leftOut.length > 0 ? [W.pressLeftOut(leftOut)] : []), ...(items.some(item => item.wrongField) ? [W.pressWrongField] : []), ...(look.length > 0 ? [<span key="look" data-press-look>{written ? W.pressNotWritten(look) : W.pressNotGiven(look)}</span>] : [])]}
       // Another content to entrust is a new button: it too stands on screen a moment before a press counts.
       primary={<SendButton key={reminders?.card.is === 'offer' ? reminders.card.offer.hash : ''} disabled={busy} onPress={send} onEarly={() => setEarly(W.pressTooEarly)}>{press.verb}</SendButton>}
       others={<Button disabled={busy} onClick={() => onAnswer(false)}>{WW.pressCancel}</Button>}

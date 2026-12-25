@@ -338,7 +338,16 @@ export interface PressCardItem {
   money?: true
   /** The characters sent, where the card shows them otherwise (an amount grouped). */
   sent?: string
+  /** Sent empty though a value of this name was given or seen: the promise stops it only where the target declared the field (`bind`). */
+  leftOut?: true
+  /** The person's value under another field's name than the one they gave it for. */
+  wrongField?: true
 }
+
+/** A label as two are compared: without a form's marks of a required field. */
+const plainLabel = (label: string) => browserPromiseLabelKey(label.replace(/[\s:：*＊※（(【[]*(?:必須|任意)?[\s:：*＊※）)】\]]*$/u, ''))
+/** Whether a value of this name was given or seen, so an empty field of it is out of the ordinary. */
+const hasValueFor = (known: ReadonlyArray<{ label: string; value: string }>, label: string) => known.some(k => k.value.trim() !== '' && plainLabel(k.label) === plainLabel(label))
 
 /** A whole number of yen as the card shows it (「1,200 円」); anything else as sent. Never through a float. */
 export function pressMoneyText(value: string): string {
@@ -390,11 +399,12 @@ export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' |
     const label = bound ? (frame.bind as Record<string, string>)[k] : (frame.show as Record<string, string>)[k]
     if (!values.every(pressValueShowable)) return null
     const shown = values.map(v => (money.has(k) ? pressMoneyText(v) : v))
-    items.push({ label, value: shown.every(v => v === '') ? BROWSER_WORK_CARD_WORDS.pressEmpty : shown.join('、'), byAi: !bound, ...(money.has(k) ? { money: true as const } : {}), ...(values.join('、') !== shown.join('、') ? { sent: values.join('、') } : {}) })
+    const empty = shown.every(v => v === '')
+    items.push({ label, value: empty ? BROWSER_WORK_CARD_WORDS.pressEmpty : shown.join('、'), byAi: !bound, ...(empty && hasValueFor(known, label) ? { leftOut: true as const } : {}), ...(money.has(k) ? { money: true as const } : {}), ...(values.join('、') !== shown.join('、') ? { sent: values.join('、') } : {}) })
   }
   // What changes from one application to the next first (owner 12-23: the person looks at those): amounts, then the values
   // the person did not give (the record it writes to among them), then the person's own; the page's order within each.
-  const rank = (i: PressCardItem) => (i.money ? 0 : i.byAi ? 1 : 2)
+  const rank = (i: PressCardItem) => (i.money || i.leftOut ? 0 : i.byAi ? 1 : 2)
   return items.map((item, at) => ({ item, at })).sort((a, b) => rank(a.item) - rank(b.item) || a.at - b.at).map(({ item }) => item)
 }
 
@@ -447,21 +457,20 @@ function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, 
     if (heading === null) return name
     return rows.some(o => o.name !== name && headingOf(o.name) === heading) ? `${heading}・${name}` : heading
   }
-  // As two labels are compared: without a form's marks of a required field.
-  const plain = (label: string) => browserPromiseLabelKey(label.replace(/[\s:：*＊※（(【[]*(?:必須|任意)?[\s:：*＊※）)】\]]*$/u, ''))
   const items = rows.map((r) => {
     const field = fieldOf(r.name)
     if ([r.name, headingOf(r.name) ?? ''].some(isSecretFieldName) || headings.get(r.name)?.secret) return { rank: 2, label: field, value: BROWSER_WORK_CARD_WORDS.pressSecret, byAi: true }
     const label = named(r.value)
     if (asked === null && label === null && r.value !== '') return { rank: 2, label: field, value: BROWSER_WORK_CARD_WORDS.pressUnread, byAi: true }
-    const at = plain(headingOf(r.name) ?? r.name)
-    const wrong = label !== null && at !== plain(label) && known.some(k => plain(k.label) === at)
+    const heading = headingOf(r.name) ?? r.name
+    const wrong = label !== null && plainLabel(heading) !== plainLabel(label) && known.some(k => plainLabel(k.label) === plainLabel(heading))
+    const leftOut = r.value === '' && hasValueFor(known, heading)
     const whole = label === null ? field : BROWSER_WORK_CARD_WORDS.pressField(label, field, wrong)
     // Too long for a row's heading: the site's name alone, marked.
     const fits = whole.length <= 200
-    return { rank: wrong ? 0 : label !== null && fits ? 1 : 2, label: fits ? whole : r.name, value: r.value === '' ? BROWSER_WORK_CARD_WORDS.pressEmpty : withoutSecrets(r.value), byAi: label === null || !fits }
+    return { rank: wrong || leftOut ? 0 : label !== null && fits ? 1 : 2, label: fits ? whole : r.name, value: r.value === '' ? BROWSER_WORK_CARD_WORDS.pressEmpty : withoutSecrets(r.value), byAi: label === null || !fits, ...(wrong ? { wrongField: true as const } : {}), ...(leftOut ? { leftOut: true as const } : {}) }
   })
-  return [...target, ...[0, 1, 2].flatMap(rank => items.filter(i => i.rank === rank).map(({ label, value, byAi }) => ({ label, value, byAi })))]
+  return [...target, ...[0, 1, 2].flatMap(rank => items.filter(i => i.rank === rank).map(({ label, value, byAi, wrongField, leftOut }) => ({ label, value, byAi, ...(wrongField ? { wrongField } : {}), ...(leftOut ? { leftOut } : {}) })))]
 }
 
 /**
@@ -1804,6 +1813,10 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
  */
 export const workWriteLine = (method: string, framePath: string | null, frameQuery: string | null = null): string =>
   `${method} ${framePath === null ? '（枠の外）' : frameQuery === null ? framePath : `${framePath}?${browserSkillQueryWords(frameQuery)}`}`
+
+/** A write's kept line without the method's name, for where a member is asked about it. A POST may delete (`_method`), which the line does not tell: only 「送る」. */
+export const writeLineSaid = (line: string): string =>
+  line.replace(/^(POST|PUT|PATCH|DELETE) (?=\/)/, (_, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE') => `${method === 'POST' ? '送る' : browserSkillWriteDoes({ method, fields: {} })}：`)
 
 /**
  * Where a write that waits for the person goes and what it does there: the kind, for the card's top line, in the words the

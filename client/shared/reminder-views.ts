@@ -153,7 +153,7 @@ export const REMINDER_WORDS = {
   picked: (name: string | null) => (name === null ? '' : `（催促は${name}さんへ）`),
   pickMissing: '催促をだれへ送るかを選んでから、もう一度押してください。まだ送っていません。',
   nth: (n: number) => `${n}通目の文`,
-  open: '文・時間・止まるときを見る',
+  open: 'ほかの文・時間・止まるときを見る',
   /** On the record: how it stands and what went. */
   openRecord: '承認する順・送った分・これからの文を見る',
   times: '送る時間',
@@ -162,10 +162,12 @@ export const REMINDER_WORDS = {
   marks: '{相手} は受け取る人の名前に、{段} は承認の段の名前に変わります。',
   everyone: 'ほかの人へ届く文も見る',
   letterTo: (step: string | null, name: string) => `${step ? `${step}・` : ''}${name}さんへ`,
+  /** That it repeats, and up to how many. */
+  often: (o: Pick<ReminderOffer, 'steps' | 'texts'>) => `${onlyPerson(o.steps) ? '' : '1人に'}1日1通、${o.texts.length}通まで`,
   /** All of when, in one line; each time is one press away. */
   pace: (o: Pick<ReminderOffer, 'steps' | 'waitHours' | 'texts' | 'times'>) => {
     const [first, last] = [dayOf(o.times[0].from), dayOf(o.times[o.times.length - 1].from)]
-    return `番になって${waitName(o.waitHours)}後から、${onlyPerson(o.steps) ? '' : '1人に'}1日1通、${o.texts.length}通まで（${first === last ? first : `${first}〜${last}`}）`
+    return `番になって${waitName(o.waitHours)}後から、${REMINDER_WORDS.often(o)}（${first === last ? first : `${first}〜${last}`}）`
   },
   wait: '番になってから最初の1通まで',
   waitChoice: (hours: number) => `${waitName(hours)}後`,
