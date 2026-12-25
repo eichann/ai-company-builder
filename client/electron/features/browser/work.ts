@@ -665,12 +665,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     if (!win || win.closed() || !reader) return refused(noWindowWords(W.noWindow, found))
     const windowKey = `${companyId}\0${host}`
     if (busyWindows.has(windowKey)) return refused(W.busy)
+    // Taken before the server is asked about them: two requests at once for one site would both go on.
+    busyWindows.add(windowKey)
     // Before anything opens: a plan that cannot be entrusted goes back to the AI, and one that cannot be asked about now leaves the row out.
     const reminder = input.remind && !input.trial ? await deps.reminders?.prepare(companyId, input.remind).catch(() => null) ?? null : null
-    if (reminder && 'refused' in reminder) return refused(reminder.refused)
-    if (busyWindows.has(windowKey)) return refused(W.busy)
-    if (!stillCurrent()) return said(W.stoppedBy[input.signal.aborted ? 'stop-button' : 'context-changed'])
-    busyWindows.add(windowKey)
+    if (reminder && 'refused' in reminder) { busyWindows.delete(windowKey); return refused(reminder.refused) }
+    if (!stillCurrent()) { busyWindows.delete(windowKey); return said(W.stoppedBy[input.signal.aborted ? 'stop-button' : 'context-changed']) }
 
     const conversation = input.conversationId ? { conversationId: input.conversationId } : {}
     const cut = new AbortController()

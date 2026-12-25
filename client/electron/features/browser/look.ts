@@ -94,11 +94,11 @@ export function createBrowserLook(deps: BrowserLookDeps) {
     deps.busyWindows.add(key)
     const deadline = now() + LOOK_TIMES.totalMs
     const timer = setTimeout(() => cut.abort(), LOOK_TIMES.totalMs)
-    // The emergency stop ends the AI's step at once, not only after its answer.
-    const watch = setInterval(() => { if (deps.stopped(companyId)) cut.abort() }, 500)
     const current = () => stillCurrent() && !deps.stopped(companyId)
     let runId = ''
     let page: LookPage | null = null
+    // The emergency stop, and the window closed because the person opened the site's, end the AI's step at once, not only after its answer.
+    const watch = setInterval(() => { if (deps.stopped(companyId) || (page as LookPage | null)?.closed()) cut.abort() }, 500)
     let outcome = notRead('failed')
     try {
       outcome = await (async () => {

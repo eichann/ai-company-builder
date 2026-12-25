@@ -256,7 +256,7 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       if (!confirmed && !person) return { kind: 'unsure', why: 'not-confirmed', line }
       const toPress = !confirmed || (person && turnPlace !== null && !turnConfirmed)
       const turn: TurnSeen | null = means !== 'waiting' || !whose ? null
-        : theirs?.kind === 'turn' && (turnConfirmed || toPress) ? { is: 'read', now: theirs.now } : { is: 'unread' }
+        : theirs?.kind === 'turn' && (turnConfirmed || toPress) ? { is: 'read', now: theirs.now } : { is: 'unread', why: theirs?.kind === 'turn' ? 'not-confirmed' : 'not-read' }
       const at = new Date(now()).toISOString()
       const shown: SeenShown = { value, valueLabel: fieldDef.optionLabels?.[value] ?? value, number, site: where.host, at, how, means, turn }
       const held: Held = {

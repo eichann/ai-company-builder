@@ -43,7 +43,7 @@ function world(over: Partial<ReturnType<typeof start>> = {}) {
   const operator: PreviewOperator = {
     model: 'm',
     async resolve() { return { ok: true, cli: { path: '/bin/claude', pathDirs: [] } } },
-    async step(job) { calls.push('ai'); jobs.push(job); w.onStep?.(); return { ok: true, text: w.answer } },
+    async step(job) { calls.push('ai'); jobs.push(job); await w.onStep?.(job.signal); return { ok: true, text: w.answer } },
   }
   let t = 0
   const look = createBrowserLook({
@@ -64,7 +64,7 @@ function start() {
     answer: JSON.stringify({ answers: [{ item: 1, line: 2, words: '承認待ち' }] }), pictures: ['data:image/png;base64,AA'] as string[] | null,
     start: { kind: 'ok', value: { runId: RUN } } as BrowserLinesAnswer, going: { kind: 'ok', value: {} } as BrowserLinesAnswer,
     windowOpen: false, opens: 'page' as 'page' | 'need-login' | 'window-open' | null, stopped: false, on: true, busy: new Set<string>(),
-    onStep: undefined as (() => void) | undefined, onWords: undefined as (() => void) | undefined,
+    onStep: undefined as ((signal: AbortSignal) => unknown) | undefined, onWords: undefined as (() => void) | undefined,
   }
 }
 
@@ -134,6 +134,17 @@ test('the site\'s own window open: nothing is opened; opened meanwhile: said so,
   during.w.onStep = () => { during.w.closed = true; during.w.windowOpen = true }
   assert.deepEqual(await during.run(), { kind: 'not-read', why: 'window-open' })
   assert.equal(during.finished[0].outcome, 'stopped')
+})
+
+test('the window closed because the person opened the site\'s ends the AI\'s step at once', async () => {
+  const { w, run } = world()
+  w.onStep = signal => new Promise<void>((resolve, reject) => {
+    w.closed = true
+    w.windowOpen = true
+    const late = setTimeout(() => reject(new Error('the step went on')), 5_000)
+    signal.addEventListener('abort', () => { clearTimeout(late); resolve() }, { once: true })
+  })
+  assert.deepEqual(await run(), { kind: 'not-read', why: 'window-open' })
 })
 
 test('a stop, a cancel or a server that takes the site away ends it: nothing is read and the window is closed', async () => {

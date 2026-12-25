@@ -2696,6 +2696,25 @@ test('a plan of 催促 that cannot be entrusted goes back to the AI before anyth
   assert.deepEqual(w.calls, [])
 })
 
+test('two requests at once for one site: the second waits its turn while the first asks about its 催促; one refused leaves the site free', async () => {
+  let asked = 0
+  let go = () => {}
+  const { tool } = workWorld({ reminders: { prepare: async () => { asked++; await new Promise<void>(r => { go = r }); return { refused: '直してください' } } } })
+  const ask = () => tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON, remind: REMIND })
+  const until = async (n: number) => { for (let i = 0; i < 500 && asked < n; i++) await new Promise(r => setTimeout(r, 1)); assert.equal(asked, n) }
+  const first = ask()
+  await until(1)
+  const second = await ask()
+  assert.equal(asked, 1)
+  assert.notEqual(second, '直してください')
+  go()
+  assert.equal(await first, '直してください')
+  const again = ask()
+  await until(2)
+  go()
+  assert.equal(await again, '直してください')
+})
+
 // Two unlike pairs: what is asked for, and the member's draft of another job at the same address (which this app never sees).
 for (const [job, person, body, rows] of [
   ['出張（下書きは備品）', [{ label: '行き先', value: '大阪支店' }],
