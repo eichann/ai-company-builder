@@ -36,24 +36,24 @@ export const seenItem = (field: Pick<FieldDef, 'label'>, seen: Declared): Extrac
   ({ label: `${field.label}（見出し「${seen.stateHeading.join('」「')}」の値。途中の1人・1段の状態は答えにしない）`, kind: 'choice', choices: choicesOf(seen) })
 
 /** Without the marks of a link and the letters nobody sees (R-1042, a zero-width space, 7 is R-10427). */
-const bare = (s: string) => s.replace(/[‹›]|\p{Cf}/gu, '').trim()
+export const bare = (s: string) => s.replace(/[‹›]|\p{Cf}/gu, '').trim()
 const unlinked = (s: string) => s.replace(/‹[^›]*›/g, ' ')
 /** Right beside a number these make it a part of a longer one: R-10421, XR-1042, R-1042/2, R-1042.1. */
 const LONGER_BEFORE = /(?:[\p{N}\p{M}\p{Script=Latin}_-]|[\p{N}\p{Script=Latin}][/.])$/u
 const LONGER_AFTER = /^(?:[\p{N}\p{M}\p{Script=Latin}_-]|\/[\p{N}\p{Script=Latin}]|\.\p{N})/u
 const alone = (l: string, from: number, to: number) => !LONGER_BEFORE.test(l.slice(Math.max(0, from - 2), from)) && !LONGER_AFTER.test(l.slice(to, to + 2))
 /** Whether the number is on the line as itself. */
-const names = (line: string, key: string) => { const l = bare(line); return spansOf(l, key).some(s => alone(l, s.from, s.to)) }
+export const names = (line: string, key: string) => { const l = bare(line); return spansOf(l, key).some(s => alone(l, s.from, s.to)) }
 
 /** Every number on `text` written the way `key` is (R-1050 beside R-1042); one of digits alone also needs as many of them. */
-function likeKey(text: string, key: string): string[] {
+export function likeKey(text: string, key: string): string[] {
   const letters = /\p{L}/u.test(key)
   const form = key.replace(/\d+|[A-Za-z]+|[^\dA-Za-z]/g, r => (/\d/.test(r) ? (letters ? String.raw`\d+` : String.raw`\d{${r.length}}`) : /[A-Za-z]/.test(r) ? `[A-Za-z]{${r.length}}` : `\\u{${r.codePointAt(0)!.toString(16)}}`))
   const l = bare(text)
   return [...l.matchAll(new RegExp(form, 'gu'))].filter(m => alone(l, m.index, m.index + m[0].length)).map(m => m[0])
 }
 
-const cellsOf = (line: PointLine) => line.cells ?? line.text.split(CELLS)
+export const cellsOf = (line: PointLine) => line.cells ?? line.text.split(CELLS)
 
 /** A heading and its value within one text (状態: 承認済み), or null. */
 function inText(text: string): [heading: string, value: string] | null {
@@ -61,13 +61,13 @@ function inText(text: string): [heading: string, value: string] | null {
   return h === undefined ? null : [headingSaid(h), v]
 }
 
-interface Pair { heading: string; value: string; inText: boolean }
+export interface Pair { heading: string; value: string; inText: boolean }
 /**
  * The headings and values a line holds side by side (状態 | 承認済み | 申請日 | 12/20, 状態: 承認済み), or null when they do not
  * come out even: something stands there that is neither, and may take back what is beside it (承認済み | 取り消し). A link, a
  * date and the thing's number in a heading's place are passed over; an empty value is kept as one.
  */
-function pairsOf(line: PointLine, key: string): Pair[] | null {
+export function pairsOf(line: PointLine, key: string): Pair[] | null {
   const cells = cellsOf(line)
   const pairs: Pair[] = []
   for (let i = 0; i < cells.length; i++) {
