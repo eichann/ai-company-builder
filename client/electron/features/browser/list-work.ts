@@ -517,14 +517,14 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   async function answer(l: Live, row: number, was: boolean): Promise<string | null> {
     const { run, doubt } = l.kept
     if (run.stop?.kind !== 'unknown' || run.stop.row !== row) return T.notNow
-    let is = was
+    let is: boolean | 'taken' = was
     if (doubt && doubt.row === row) {
       const got = await deps.api.frameGet(l.owner.companyId, doubt.runId).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
       const writes = got.kind === 'ok' ? (got.value as { writes?: unknown } | null)?.writes : null
       if (!Array.isArray(writes)) return T.offline
       // None: the app closed before the site could have got anything of this run.
       const w = (writes as BrowserFrameWriteView[])[0]
-      if (w && (w.state === 'done' || w.state === 'verified')) is = true
+      if (w && (w.state === 'done' || w.state === 'verified')) is = was || w.state === 'verified' || 'taken'
       else if (w && (w.state === 'not_sent' || (w.state === 'refused' && w.checked === true))) is = false
       else if (w?.confirmed) is = w.confirmed.answer === 'done'
       else if (w) {
@@ -535,7 +535,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     set(l, answered(l.kept.run, row, is), { doubt: null })
     drive(l)
     // What is on the record goes before what was seen by eye: said, never quietly put otherwise.
-    return is === was ? null : (is ? W.wasIn : W.wasNotIn)(W.rowName(row))
+    return is === was ? null : (is === 'taken' ? W.wasTaken : is ? W.wasIn : W.wasNotIn)(W.rowName(row))
   }
 
   /** Cells and choices put right on the card, before a press. */

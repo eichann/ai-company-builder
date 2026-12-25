@@ -78,6 +78,7 @@ interface Over {
   register?: () => BrowserLinesAnswer | null
   admit?: (n: number) => BrowserLinesAnswer | null
   confirm?: () => BrowserLinesAnswer
+  recorded?: string
 }
 
 /** The server's applications as far as a list needs them (its own rules are tested in the server). */
@@ -90,7 +91,7 @@ function world(subject: Subject, over: Over = {}) {
   const store: BrowserListStore<KeptList> = { ...real, save: (o, k) => (over.save && !over.save(k) ? false : real.save(o, k)) }
   const onDisk = () => real.all({ server: 's', userId: 'u-1', companyId: COMPANY })[0]?.kept
   const server = createListServer({
-    log, register: over.register, admit: over.admit, confirm: over.confirm,
+    log, register: over.register, admit: over.admit, confirm: over.confirm, recorded: over.recorded,
     // What the disk says at the very moment the row may leave.
     onAdmit: () => ` disk:${Object.values(onDisk()?.run.states ?? {}).filter(s => s.state === 'unknown').length}`,
   })
@@ -418,6 +419,18 @@ describe('what may leave', () => {
 })
 
 describe('what stops it', () => {
+  for (const [recorded, was, unseen] of [['done', false, true], ['done', true, undefined], ['verified', false, undefined]] as const) {
+    it(`a row in doubt, recorded as ${recorded}, the member saw it ${was ? 'in' : 'not in'}: 「入りました」 only when it was read there or they saw it`, async () => {
+      const w = world(FURNITURE, { site: n => (n === 3 ? null : 200), recorded })
+      await w.toRest()
+      await w.pressRest()
+      const v = await w.until(x => x.phase === 'stopped')
+      const row = (v.stop as { row: number }).row
+      await w.act({ do: 'answer', row, was })
+      const end = await w.until(x => x.phase === 'finished')
+      assert.deepEqual([end.states[row].state, end.states[row].unseen], ['done', unseen])
+    })
+  }
   it('a row in doubt: nothing more is sent, the server hears of that very write, and it goes on with the press still good', async () => {
     let early = true
     const w = world(FURNITURE, { site: n => (n === 3 ? null : 200), confirm: () => (early ? { kind: 'refused', code: 'BROWSER_TOO_EARLY', reason: null, retryAfterSec: 60 } : { kind: 'ok', value: {} }) })

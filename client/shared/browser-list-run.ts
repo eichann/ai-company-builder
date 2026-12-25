@@ -151,10 +151,13 @@ export function putBack(run: ListRun, row: number): ListRun {
 /** Stands still: the person, a login, or a reason of its own. What is on its way keeps its own end. */
 export const stopped = (run: ListRun, stop: ListStop): ListRun => ({ ...run, phase: 'stopped', stop })
 
-/** The member looked at the site: the row in doubt was in, or was not (it stays out until pressed again). */
-export function answered(run: ListRun, row: number, was: boolean): ListRun {
+/**
+ * The member looked at the site: the row in doubt was in, or was not (it stays out until pressed again). `taken`: they did
+ * not see it in, and the record says the site took it: never sent again, and never said to be in.
+ */
+export function answered(run: ListRun, row: number, was: boolean | 'taken'): ListRun {
   if (stateOf(run, row) !== 'unknown') return run
-  const states = put(run, row, was ? { state: 'done', byPerson: true } : { state: 'not-sent' })
+  const states = put(run, row, was === 'taken' ? { state: 'done', unseen: true } : was ? { state: 'done', byPerson: true } : { state: 'not-sent' })
   const next = { ...run, states, stop: null, ...(was ? firstIn(run, row) : {}), missed: 0 }
   return onward({ ...next, phase: phaseOf(next) })
 }

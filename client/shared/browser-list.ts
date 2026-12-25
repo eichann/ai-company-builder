@@ -353,6 +353,7 @@ export const LIST_WORDS = Object.freeze({
   noSum: '合計は出せません（金額の列だと言い切れません）',
   leftOutByYou: (v: ListVerb) => `${v.not}ことにした行です`,
   wasIn: (name: string) => `${name}は、サイトに入った記録が残っていたので、入った行にしました。もう送りません。`,
+  wasTaken: (name: string) => `${name}は、サイトが受け取った記録が残っていたので、もう送りません。入ったかは確かめられていません。`,
   wasNotIn: (name: string) => `${name}は、送られていない記録が残っていたので、入っていない行にしました。`,
   tooEarly: 'まだ送っていません。表を見てから、もう一度押してください。',
   running: (done: number, all: number, v: ListVerb) => `${v.going}（${done}／${all} 件）`,
