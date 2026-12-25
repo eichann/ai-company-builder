@@ -1424,7 +1424,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // 任せた催促: a member's reminders to colleagues, sent by itself while an outside matter waits (services/mail/entrusted-reminders.ts).
   const entrustedReminders = wireEntrustedReminders({
     shared, memberships: repos.memberships,
-    roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
+    memberOf: access.memberOf,
     recordOf(member, recordId) {
       const read = records.detailNow(member, recordId)
       return read.ok && !read.value.record.reduced ? read.value.record : null
