@@ -27,65 +27,117 @@ for (const { name, work, titles: [fresh, unsure, waiting, returned], site, conte
   const open = async (kit: Kit) => {
     const f = await kit.open(name)
     await expect(f.getByRole('heading', { name })).toBeVisible()
-    return { f, card: (title: string) => f.locator('li').filter({ hasText: title }), press: (label: string) => f.getByRole('dialog').getByRole('button', { name: label, exact: true }).click() }
+    return {
+      f,
+      line: (title: string) => f.locator('.line').filter({ hasText: title }),
+      show: (title: string) => f.getByRole('button', { name: title, exact: true }).click(),
+      next: f.getByRole('region', { name: '次にすること' }),
+      step: (at: string) => f.locator(`.steps li[data-at="${at}"]`),
+      button: (label: string) => f.getByRole('button', { name: label, exact: true }),
+      // The window that asks (a red one is an `alertdialog`).
+      press: (label: string) => f.locator('dialog').getByRole('button', { name: label, exact: true }).click(),
+    }
   }
   const fine = async (kit: Kit, f: Awaited<ReturnType<typeof open>>['f']) => {
     expect(kit.problems()).toEqual([])
     expect(strayEmptyValues(await f.locator('body').innerText())).toEqual([])
   }
 
-  test(`${name}: 1件ごとに、どこで止まり次に何をするかが1行で出る。番号は出した日と一緒`, async ({ kit }) => {
-    const { f, card } = await open(kit)
-    await expect(card(fresh).locator('.where')).toHaveText(`まだ出していません。次は、「${site}」に出します。`)
-    await expect(card(fresh)).toContainText(content)
-    await expect(card(waiting).locator('.where')).toContainText('番号 R-0012（2026/12/18 に出した物）は、坂井（見本）さんが出し、承認を待っています。最後に見たのは')
-    await expect(card(returned)).toContainText('使う部屋の名前を書いてください')
-    // What may be on its way has no button that sends.
-    await expect(card(unsure).locator('.where')).toContainText('確かめるまで、もう一度は出せません')
-    await expect(card(unsure).getByRole('button')).toHaveText(['届いていた', '届いていなかった'])
+  test(`${name}: 一覧は、自分の番の物が上、待っている物が下。どの行も「次にすること」だけで、状態の言葉は無い`, async ({ kit }) => {
+    const { f, line } = await open(kit)
+    await expect(f.getByRole('list', { name: 'あなたの番' }).locator('.line')).toHaveText([`${returned}あなたが、差し戻しの理由を見て、直す`, `${unsure}あなたが、「${site}」に届いているか確かめる`, `${fresh}あなたが、「${site}」に出す`])
+    await expect(f.getByRole('list', { name: '待っている物' }).locator('.line')).toHaveText([`${waiting}承認を待っています（2026/12/18 から）`])
+    await expect(line(unsure)).not.toContainText('確かめ中')
     await fine(kit, f)
   })
 
-  test(`${name}: AI に入れてもらうと、すぐ「届いたか確かめ中」になり、番号が入ると申請中`, async ({ kit }) => {
-    const { f, card } = await open(kit)
-    await card(fresh).getByRole('button', { name: 'AI に入れてもらう' }).click()
-    await expect(card(fresh).locator('.acb-chip')).toHaveText('届いたか確かめ中')
-    await expect(card(fresh).getByRole('button')).toHaveText(['AIへの相談を開く'])
-    await expect(card(fresh).locator('.where')).toContainText('番号 R-0001（', { timeout: 15_000 })
-    const acts = kit.calls().filter(c => c.op === 'records.act' || c.op === 'runs.start').map(c => [c.op, c.ok])
-    expect(acts).toEqual([['runs.start', true], ['records.act', true]])
+  test(`${name}: 待っている1件は、いつから待っているかと、済んだ段の日付・番号が出る`, async ({ kit }) => {
+    const { f, show, next, step } = await open(kit)
+    await show(waiting)
+    await expect(next.locator('.next-what')).toHaveText('承認を待っています（2026/12/18 から）')
+    await expect(step('done')).toHaveText([/中身を用意する　2026\/12\/17/, /に出す　2026\/12\/18番号 R-0012（坂井（見本）さんが出しました）/])
+    await expect(step('now')).toHaveText(/承認を待つ　今ここ/)
     await fine(kit, f)
   })
 
-  test(`${name}: 差し戻しを直して、自分でサイトで出し直す。前の番号は出した日と一緒に残り、新しい番号と混ざらない`, async ({ kit }) => {
-    const { f, card, press } = await open(kit)
-    await card(waiting).getByRole('button', { name: '差し戻された' }).click()
+  test(`${name}: 届いたか分からない1件には、出すボタンが無い`, async ({ kit }) => {
+    const { f, show, next } = await open(kit)
+    await show(unsure)
+    await expect(next).toContainText('確かめるまで、もう一度は出せません')
+    await expect(next.getByRole('button')).toHaveText(['届いていた', '届いていなかった'])
+    await fine(kit, f)
+  })
+
+  test(`${name}: AI に入れてもらうと、すぐ出すボタンが消え、番号が入ると承認待ちになる`, async ({ kit }) => {
+    const { f, show, next, step, button } = await open(kit)
+    await show(fresh)
+    await expect(f.locator('body')).toContainText(content)
+    await button('AI に入れてもらう').click()
+    await expect(next.getByRole('button')).toHaveText(['AIへの相談を開く'])
+    await expect(next).toContainText('承認を待っています', { timeout: 15_000 })
+    await expect(step('done').nth(1)).toContainText('番号 R-0001')
+    expect(kit.calls().filter(c => c.op === 'records.act' || c.op === 'runs.start').map(c => [c.op, c.ok])).toEqual([['runs.start', true], ['records.act', true]])
+    await fine(kit, f)
+  })
+
+  test(`${name}: 差し戻されると前の段へ戻り、理由が出る。出し直すと、前の番号は残り、新しい番号と混ざらない`, async ({ kit }) => {
+    const { f, show, next, step, button, press } = await open(kit)
+    await show(waiting)
+    await button('差し戻された').click()
     await press('差し戻された')
-    await expect(f.getByRole('dialog')).toContainText('差し戻しの理由: 空のままにはできません')
+    await expect(f.locator('dialog')).toContainText('差し戻しの理由: 空のままにはできません')
     await f.getByLabel('差し戻しの理由').fill('日付が違います')
     await press('差し戻された')
-    await expect(card(waiting)).toContainText('日付が違います')
-    await card(waiting).getByRole('button', { name: '直して出し直す' }).click()
-    await expect(card(waiting)).toContainText('前の番号: R-0012（2026/12/18）')
-    await expect(card(waiting).locator('.where')).not.toContainText('R-0012')
-    await card(waiting).getByRole('button', { name: '自分でサイトで出した' }).click()
+    await expect(step('now')).toContainText('差し戻しを直す')
+    await expect(step('now')).toContainText('理由: 日付が違います')
+    await button('直して出し直す').click()
+    await expect(next).toContainText(`中身を直して、「${site}」に出し直す`)
+    await expect(step('now')).toContainText('理由: 日付が違います')
+    await expect(step('later').first()).toContainText('前に出した番号: R-0012（2026/12/18 に出した物）')
+    await button('自分でサイトで出した').click()
     await f.getByLabel('番号', { exact: true }).fill('R-0020')
     await press('出した')
-    await expect(card(waiting).locator('.where')).toContainText('番号 R-0020（')
-    await expect(card(waiting)).toContainText('前の番号: R-0012（2026/12/18）')
-    await card(waiting).getByRole('button', { name: '承認された' }).click()
-    await f.getByText('終わった申請').click()
-    await expect(card(waiting).locator('.where')).toContainText('が承認されました')
+    await expect(step('done').nth(1)).toContainText('番号 R-0020')
+    await expect(step('done').nth(1)).toContainText('前に出した番号: R-0012（2026/12/18 に出した物）')
+    // The look at the first one is not told as a look at this one.
+    await expect(next).not.toContainText('2026/12/21')
+    await button('承認された').click()
+    await expect(next).toContainText('承認されました')
+    await expect(step('done')).toHaveCount(4)
     await fine(kit, f)
   })
 
-  test(`${name}: 新しく用意した1件が、中身が空のまま始まり、その場で書ける`, async ({ kit }) => {
-    const { f, card } = await open(kit)
-    await f.locator('#new-title').fill('新しい1件')
-    await f.getByRole('button', { name: '用意する' }).click()
-    await expect(card('新しい1件').locator('.acb-chip')).toHaveText('準備中')
-    await expect(card('新しい1件')).toContainText('未記入')
-    await expect(f.locator('#new-title')).toHaveValue('')
+  test(`${name}: 出し直すのをやめた時、前に出した物を取り下げたとは言わない`, async ({ kit }) => {
+    const { f, show, next, button, press } = await open(kit)
+    await show(returned)
+    await button('直して出し直す').click()
+    await button('出すのをやめる').click()
+    await press('出すのをやめる')
+    await expect(next.locator('.next-what')).toHaveText('終わりにしました（最後の番号は R-0009）')
     await fine(kit, f)
+  })
+
+  test(`${name}: 新しく用意した1件は、中身を書くまで AI に渡せない`, async ({ kit }) => {
+    const { f, next, step, button } = await open(kit)
+    await f.locator('#new-title').fill('新しい1件')
+    await button('用意する').click()
+    await expect(next).toContainText('あなたが、申請の中身を書く')
+    await expect(step('now')).toContainText('中身を用意する')
+    await expect(button('AI に入れてもらう')).toHaveCount(0)
+    await fine(kit, f)
+  })
+
+  // The pictures a person judges by: under way, waiting, sent back.
+  test(`${name}: 場面の絵`, async ({ kit, page }) => {
+    test.skip(!process.env.ACB_KIT_SCENES, 'ACB_KIT_SCENES に置き場所を書いた時だけ')
+    const { f, show, button } = await open(kit)
+    const shot = (scene: string) => page.locator('#frame').screenshot({ path: join(process.env.ACB_KIT_SCENES!, `${work.type}-${scene}.png`) })
+    await shot('list')
+    for (const [scene, title] of [['under-way', fresh], ['waiting', waiting], ['sent-back', returned]] as const) {
+      await show(title)
+      await expect(f.locator('.steps')).toBeVisible()
+      await shot(scene)
+      await button('一覧へ').click()
+    }
   })
 }

@@ -1,30 +1,54 @@
-// 1件が今どこで止まっていて、次に何をするか。担当が替わっても、この1行だけで続きができるように書く。
+// 1件が今どこまで進んでいて、次にだれが何をするか。担当が替わっても、見ただけで続きができるように書く。
+// ctx: { me: 見ている人の id, nameOf: 人の id → 名前, sending: この画面から始めた AI がまだ動いているか }
 window.where = (() => {
   const { date } = window.acbUi
-  const day = d => date(d) || '出した日は未記入'
+  const { sentTo, contents } = window.request
   const time = t => new Date(t).toLocaleString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+  const siteOf = f => `「${f.sent_to || sentTo}」`
+  const missing = r => contents.filter(c => r.fields[c.key] == null || r.fields[c.key] === '').map(c => c.label)
+  /** 差し戻されて、まだ出し直していない。 */
+  const cameBack = r => r.state === 'returned' || (r.state === 'preparing' && Boolean(r.fields.numbers_before))
 
-  /** 番号は、いつも出した日と一緒に。 */
-  const numbered = f => `番号 ${f.number}（${day(f.applied_on)} に出した物）`
-  /** 出し直す時に「前の番号」へ残す文。 */
-  const numbersBefore = f => [f.numbers_before, `${f.number}（${day(f.applied_on)}）`].filter(Boolean).join('、')
+  /** 出し直す時に「前の番号」へ残す文。番号は、いつも出した日と一緒に。 */
+  const numbersBefore = f => [f.numbers_before, `${f.number}（${date(f.applied_on)} に出した物）`].filter(Boolean).join('、')
 
-  /** nameOf: 人の id → 名前（分からなければ空）。sending: この画面から始めた AI が、まだ動いている。 */
-  function line(r, nameOf, sending) {
+  /** 次にすることを1つだけ。wait: だれかの返事を待っている。 */
+  function next(r, { me, nameOf, sending }) {
     const f = r.fields
-    const site = f.sent_to || window.request.sentTo
-    const by = nameOf(f.applicant) ? `${nameOf(f.applicant)}さんが出し、` : ''
-    // 出し直している間の number は前の番号なので、ここでは出さない（前の番号は別の行に出る）。
-    if (r.state === 'preparing') return f.numbers_before
-      ? `差し戻しを直しているところです。次は、中身を直して「${site}」に出し直します。`
-      : `まだ出していません。次は、「${site}」に出します。`
+    const site = siteOf(f)
+    const who = f.assignee === me ? 'あなた' : nameOf(f.assignee) ? `${nameOf(f.assignee)}さん` : '担当'
+    const does = (what, detail = '') => ({ what: `${who}が、${what}`, detail, wait: false })
+    if (r.state === 'preparing') {
+      if (missing(r).length) return does('申請の中身を書く', `まだ書いていない所: ${missing(r).join('、')}`)
+      return cameBack(r) ? does(`中身を直して、${site}に出し直す`) : does(`${site}に出す`)
+    }
     if (r.state === 'confirming') return sending
-      ? `AI が「${site}」に入れています。送る前に、確かめるカードが「AIへの相談」に出ます。`
-      : `${day(f.applied_on)} に出しかけて、届いたかをまだ確かめていません。次は、「${site}」を開いて、届いているか見ます。確かめるまで、もう一度は出せません。`
-    if (r.state === 'applied') return `${numbered(f)}は、${by}承認を待っています。${f.seen_at ? `最後に見たのは ${time(f.seen_at)} です。` : 'まだ状況を見ていません。'}次は、「${site}」で状況を見ます。`
-    if (r.state === 'returned') return `${numbered(f)}が差し戻されました。次は、理由を見て、直して出し直します。`
-    if (r.state === 'approved') return `${numbered(f)}が承認されました。`
-    return f.number ? `${numbered(f)}を取り下げました。` : '出さずにやめました。'
+      ? does('「AIへの相談」に出るカードを確かめて押す', `AI が${site}に入れています。送る前に、カードが出ます。`)
+      : does(`${site}に届いているか確かめる`, `${date(f.applied_on)} に出しかけて、届いたか分かっていません。確かめるまで、もう一度は出せません。`)
+    if (r.state === 'returned') return does('差し戻しの理由を見て、直す')
+    if (r.state === 'applied') return {
+      what: `承認を待っています（${date(f.applied_on)} から）`, wait: true,
+      detail: `${f.seen_at ? `最後に見たのは ${time(f.seen_at)} です。` : ''}${who}が${site}で状況を見て、変わっていたら下のボタンで残します。`,
+    }
+    if (r.state === 'approved') return { what: '承認されました', detail: '', wait: false }
+    // 出し直しの途中でやめた時、番号と出した日は前の物かもしれないので、取り下げたとは言わない。
+    return { what: f.numbers_before ? `終わりにしました（最後の番号は ${f.number}）` : f.number ? '取り下げました' : '出さずにやめました', detail: '', wait: false }
   }
-  return { line, numbersBefore }
+
+  /** 段の並び。at: done（済んだ）/ now（今ここ）/ later（これから）。済んだ段には日付と結果。 */
+  function steps(r, nameOf) {
+    const f = r.fields
+    if (r.state === 'withdrawn') return []
+    const back = cameBack(r)
+    const now = back || (r.state === 'preparing' && missing(r).length) ? 0 : { preparing: 1, confirming: 1, applied: 2, approved: 4 }[r.state]
+    const before = r.state === 'returned' ? numbersBefore(f) : f.numbers_before
+    const sent = now > 1
+    return [
+      { label: back ? '差し戻しを直す' : '中身を用意する', date: back ? '' : f.prepared_on, notes: back ? [`差し戻されました（${time(f.seen_at)} に見た時）`, `理由: ${f.return_reason}`] : [] },
+      { label: `${siteOf(f)}に出す`, date: sent ? f.applied_on : '', notes: [sent ? `番号 ${f.number}${nameOf(f.applicant) ? `（${nameOf(f.applicant)}さんが出しました）` : ''}` : '', before ? `前に出した番号: ${before}` : ''] },
+      { label: '承認を待つ', date: '', notes: [] },
+      { label: '承認', date: now === 4 ? f.seen_at : '', notes: [] },
+    ].map((s, i) => ({ ...s, date: !s.date ? '' : i === 3 ? time(s.date) : date(s.date), notes: s.notes.filter(Boolean), at: i < now ? 'done' : i === now ? 'now' : 'later' }))
+  }
+  return { next, steps, missing, cameBack, numbersBefore }
 })()

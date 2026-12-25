@@ -5,5 +5,5 @@ events:
     icon: read
   - activity: 申請のサイトに入れています
     icon: write
-  - act: { action: arrived, args: { number: R-0001 } }
+  - act: { action: arrived, args: { number: R-0001, seen_at: "2026-12-22T01:00:00.000Z" } }
   - run_done: 申請を出しました。番号は R-0001 です

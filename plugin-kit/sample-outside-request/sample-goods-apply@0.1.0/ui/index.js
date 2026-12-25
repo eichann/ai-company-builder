@@ -1,20 +1,20 @@
 // acb-kit ops: me.person, me.roles, people.names, records.query, records.create, records.act
-// 外のサイトに出す申請のタブ。1件ごとに「今どこで止まっていて、次に何をするか」の1行と、次に押す物を出す。
-// 言葉と申請の中身は words.js、1行の文は where.js、サイトで見た状況を入れる所は found.js。
+// 外のサイトに出す申請のタブ。一覧は「次にすること」だけを、自分の番の物から並べる。1件を開くと、次にすることと段の並びが出る。
+// 言葉と申請の中身は words.js、次にすることと段は where.js、サイトで見た状況を入れる所は found.js。
 const { el, draw, ask, edit } = window.acbUi
 const { errorText } = window.acbParts
 const { type, step, heading, title, sentTo, contents } = window.request
-const STATES = { preparing: '準備中', confirming: '届いたか確かめ中', applied: '申請中', returned: '差し戻し', approved: '承認', withdrawn: '取り下げ' }
 const OPEN = ['returned', 'confirming', 'preparing', 'applied']
 const DONE = ['approved', 'withdrawn']
 const NUMBER = { key: 'number', label: '番号', kind: 'text' }
 const APPLIED_ON = { key: 'applied_on', label: '出した日', kind: 'date' }
 
-const now = { me: null, desk: false, names: {}, open: [], done: [], total: 0, problem: '', newKey: 0 }
+const now = { me: null, desk: false, names: {}, open: [], done: [], total: 0, problem: '', newKey: 0, shown: null }
 /** この画面から始めた AI の回: 記録の id → 回の id。 */
 const sending = new Map()
 
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+const seenNow = () => ({ seen_at: new Date().toISOString() })
 async function call(op, args) {
   const answer = await window.acb.call(op, args)
   if (!answer.ok) throw new Error(errorText(answer))
@@ -65,21 +65,22 @@ async function openTalk(r) {
 /** 次に押す物。最初の1つが、ふつうの続き。 */
 const NEXT = {
   preparing: r => [
-    button(r.fields.numbers_before ? 'AI に入れてもらって出し直す' : 'AI に入れてもらう', () => sendByAi(r), true),
+    // 中身がそろうまで、AI には渡さない。
+    window.where.missing(r).length ? null : button(window.where.cameBack(r) ? 'AI に入れてもらって出し直す' : 'AI に入れてもらう', () => sendByAi(r), true),
     button('自分でサイトで出した', async () => {
       const said = await askFor(`${r.title}を、自分でサイトに出しましたか？`, '出した', [NUMBER, APPLIED_ON], { applied_on: today() })
-      if (said) await act(r, 'sent_myself', { ...said, applicant: now.me })
+      if (said) await act(r, 'sent_myself', { ...said, ...seenNow(), applicant: now.me })
     }),
     withdraw(r, '出すのをやめる'),
   ],
   confirming: r => (sending.has(r.id) ? [button('AIへの相談を開く', () => openTalk(r), true)] : [
     button('届いていた', async () => {
       const said = await askFor(`${r.title}は、サイトに届いていましたか？`, '届いていた', [NUMBER])
-      if (said) await act(r, 'arrived', said)
+      if (said) await act(r, 'arrived', { ...said, ...seenNow() })
     }, true),
     button('届いていなかった', () => notArrived(r)),
   ]),
-  applied: r => [...window.found(r, { button, act, askFor }), fixNumber(r), withdraw(r, '取り下げた')],
+  applied: r => [...window.found(r, { button, act, askFor, seenNow }), fixNumber(r), withdraw(r, '取り下げた')],
   returned: r => [button('直して出し直す', () => act(r, 'fix_again', { numbers_before: window.where.numbersBefore(r.fields) }), true), fixNumber(r), withdraw(r, '取り下げた')],
 }
 const withdraw = (r, label) => button(label, async () => {
@@ -92,32 +93,63 @@ const fixNumber = r => button('番号を直す', async () => {
 })
 
 /** 申請の中身。準備中の担当は、見えている値を押してその場で直せる。 */
-const content = (r, f) => el('div', { key: f.key }, el('span', { class: 'acb-muted' }, `${f.label}: `), edit({
+const words = (f, v) => (v == null || v === '' ? '未記入' : f.kind === 'money' ? window.acbUi.money(v) : f.kind === 'date' ? window.acbUi.date(v) : String(v))
+const content = (r, f, editable) => el('div', { key: f.key }, el('span', { class: 'acb-muted' }, `${f.label}: `), editable ? edit({
   id: `${r.id} ${f.key}`, label: `${r.title}の${f.label}`, kind: f.kind, value: r.fields[f.key], empty: '未記入', required: true,
   save: async next => { try { await act(r, 'set_contents', { [f.key]: next }); show() } catch (error) { return error.message } },
-}))
-const words = (r, f) => { const v = r.fields[f.key]; return v == null || v === '' ? '未記入' : f.kind === 'money' ? window.acbUi.money(v) : f.kind === 'date' ? window.acbUi.date(v) : String(v) }
-const fact = (label, value) => (value ? el('div', {}, el('span', { class: 'acb-muted' }, `${label}: `), value) : null)
+}) : words(f, r.fields[f.key]))
 
-function card(r) {
+const ctx = r => ({ me: now.me, nameOf: id => now.names[id], sending: sending.has(r.id) })
+const go = id => { now.shown = id; now.problem = ''; show() }
+
+/** 1件の画面: 次にすることを1つだけ大きく、その下に段の並び。 */
+function one(r) {
   const mine = r.fields.assignee === now.me
-  const editable = mine && r.state === 'preparing'
-  return el('li', { key: r.id, class: 'acb-card', 'data-record': r.id },
-    el('div', { class: 'acb-row' }, el('strong', {}, r.title), el('span', { class: 'acb-chip', 'data-tone': r.state === 'approved' ? 'done' : null }, STATES[r.state]), el('span', { class: 'acb-muted' }, `担当: ${now.names[r.fields.assignee] || '分かりません'}`)),
-    el('p', { class: 'where' }, window.where.line(r, id => now.names[id], sending.has(r.id))),
-    fact('差し戻しの理由', ['returned', 'preparing'].includes(r.state) ? r.fields.return_reason : ''),
-    fact('前の番号', r.fields.numbers_before),
-    el('div', { class: 'acb-row' }, contents.map(f => (editable ? content(r, f) : fact(f.label, words(r, f))))),
-    DONE.includes(r.state) ? null : el('div', { class: 'acb-row' },
-      mine ? NEXT[r.state](r) : now.desk ? button('引き継ぐ', () => act(r, 'take_over', { assignee: now.me }), true) : el('span', { class: 'acb-muted' }, '進めるのは担当です。')))
+  const next = window.where.next(r, ctx(r))
+  return [
+    el('div', { class: 'acb-row' }, el('button', { type: 'button', class: 'acb-button', onclick: () => go(null) }, '一覧へ')),
+    el('h1', { class: 'acb-title' }, r.title),
+    problem(),
+    el('section', { class: 'next', 'data-wait': next.wait, 'aria-label': '次にすること' },
+      el('p', { class: 'next-what' }, next.what), next.detail ? el('p', {}, next.detail) : null,
+      DONE.includes(r.state) ? null : el('div', { class: 'acb-row' },
+        mine ? NEXT[r.state](r) : now.desk ? button('引き継ぐ', () => act(r, 'take_over', { assignee: now.me }), true) : el('span', { class: 'acb-muted' }, '進めるのは担当です。'))),
+    el('ol', { class: 'steps', 'aria-label': '段の並び' }, window.where.steps(r, id => now.names[id]).map((s, i) => el('li', { 'data-at': s.at, 'aria-current': s.at === 'now' ? 'step' : null },
+      el('b', {}, s.at === 'done' ? '✓' : String(i + 1)),
+      el('span', { class: 'step-label' }, s.label, s.date ? el('span', { class: 'acb-muted' }, `　${s.date}`) : null, s.at === 'now' ? el('span', { class: 'acb-muted' }, '　今ここ') : null),
+      s.notes.map(n => el('p', {}, n))))),
+    el('section', { class: 'acb-card' }, el('strong', {}, '申請の中身'), contents.map(f => content(r, f, mine && r.state === 'preparing'))),
+  ]
 }
+
+const line = r => {
+  const next = window.where.next(r, ctx(r))
+  return el('li', { key: r.id, class: 'acb-card line', 'data-record': r.id }, el('button', { type: 'button', 'aria-describedby': `next-${r.id}`, onclick: () => go(r.id) }, r.title), el('span', { id: `next-${r.id}` }, next.what))
+}
+/** 一覧: 自分が動く番の物が上、待っている物はその下。 */
+function all() {
+  const mine = now.open.filter(r => r.fields.assignee === now.me && !window.where.next(r, ctx(r)).wait)
+  const waiting = now.open.filter(r => !mine.includes(r))
+  const group = (label, records) => (records.length ? [el('h2', { class: 'group' }, `${label}（${records.length}件）`), el('ul', { class: 'acb-list', 'aria-label': label }, records.map(line))] : null)
+  return [
+    el('h1', { class: 'acb-title' }, heading),
+    problem(),
+    newOne(),
+    now.total > now.open.length ? el('p', { class: 'acb-muted' }, `${now.total}件のうち ${now.open.length}件を出しています。`) : null,
+    now.open.length ? null : el('p', { class: 'acb-muted' }, `進んでいる申請はありません。${title}を書いて［用意する］を押すと始まります。`),
+    group('あなたの番', mine), group('待っている物', waiting),
+    now.done.length ? el('details', {}, el('summary', {}, '終わった申請'), el('ul', { class: 'acb-list' }, now.done.map(line))) : null,
+  ]
+}
+const problem = () => (now.problem ? el('p', { class: 'acb-error', role: 'alert' }, now.problem) : null)
 
 const newOne = () => el('div', { key: `new ${now.newKey}`, class: 'acb-row' }, el('input', { id: 'new-title', 'aria-label': title, placeholder: title }), button('用意する', async () => {
   const name = document.getElementById('new-title').value.trim()
   if (!name) throw new Error(`${title}を書いてください`)
-  await call('records.create', { type, title: name, requestId: `new-${crypto.randomUUID()}`, fields: { assignee: now.me, sent_to: sentTo } })
+  const { record } = await call('records.create', { type, title: name, requestId: `new-${crypto.randomUUID()}`, fields: { assignee: now.me, prepared_on: today(), sent_to: sentTo } })
   now.newKey += 1
   await load()
+  now.shown = record.id
 }))
 
 async function load() {
@@ -132,13 +164,8 @@ async function load() {
   now.total = open.total
 }
 function show() {
-  draw(document.getElementById('app'),
-    el('h1', { class: 'acb-title' }, heading),
-    now.problem ? el('p', { class: 'acb-error', role: 'alert' }, now.problem) : null,
-    newOne(),
-    now.total > now.open.length ? el('p', { class: 'acb-muted' }, `${now.total}件のうち ${now.open.length}件を出しています。`) : null,
-    now.open.length ? el('ul', { class: 'acb-list' }, now.open.map(card)) : el('p', { class: 'acb-muted' }, `進んでいる申請はありません。${title}を書いて［用意する］を押すと始まります。`),
-    now.done.length ? el('details', {}, el('summary', {}, '終わった申請'), el('ul', { class: 'acb-list' }, now.done.map(card))) : null)
+  const shown = [...now.open, ...now.done].find(r => r.id === now.shown)
+  draw(document.getElementById('app'), el('div', { key: shown ? shown.id : 'all', class: 'acb-page' }, ...(shown ? one(shown) : all())))
 }
 
 window.acb.ready.then(async () => {

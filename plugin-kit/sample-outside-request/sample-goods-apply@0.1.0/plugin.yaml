@@ -14,7 +14,7 @@ roles:
 hands:
   bridge:
     supply_request:
-      create: { fields: [assignee, sent_to, amount, place, reason], place: company }
+      create: { fields: [assignee, prepared_on, sent_to, amount, place, reason], place: company }
 
 steps:
   apply:

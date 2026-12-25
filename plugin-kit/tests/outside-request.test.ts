@@ -59,10 +59,10 @@ for (const [name, work] of WORKS) {
         return (await w.as(who)('POST', `${item}/actions/${action}`, { expectedVersion: version, args })).status
       }
       assert.equal(await act('u-sakai', 'start_sending', { applied_on: '2026-12-22', applicant: w.userIds['u-sakai'] }), 200)
-      assert.equal(await act('u-hara', 'arrived', { number: 'R-0001' }), 403)
+      assert.equal(await act('u-hara', 'arrived', { number: 'R-0001', seen_at: '2026-12-22T01:00:00.000Z' }), 403)
       assert.equal(await act('u-sakai', 'take_over', { assignee: w.userIds['u-sakai'] }), 403)
       assert.equal(await act('u-hara', 'take_over', { assignee: w.userIds['u-hara'] }), 200)
-      assert.equal(await act('u-hara', 'arrived', { number: 'R-0001' }), 200)
+      assert.equal(await act('u-hara', 'arrived', { number: 'R-0001', seen_at: '2026-12-22T01:00:00.000Z' }), 200)
       const { state, fields } = (await w.as('u-hara')('GET', item)).data.record
       // Who sent it stays who sent it, though another has it now.
       assert.deepEqual([state, fields.number, fields.applied_on, fields.applicant, fields.next_actor], ['applied', 'R-0001', '2026-12-22', w.userIds['u-sakai'], w.userIds['u-hara']])

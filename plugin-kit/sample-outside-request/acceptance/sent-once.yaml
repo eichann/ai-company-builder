@@ -4,6 +4,6 @@ why: 途中で止まった申請を、もう一度出して二重にしないこ
 steps:
   - { as: u-sakai, act: start_sending, record: supply_request-000001, args: { applied_on: "2026-12-22" }, expect: { status: 200, state: confirming } }
   - { as: u-sakai, act: start_sending, record: supply_request-000001, args: { applied_on: "2026-12-22" }, expect: { status: 409, code: ACTION_NOT_ALLOWED_IN_STATE } }
-  - { as: u-sakai, act: sent_myself, record: supply_request-000001, args: { number: R-0001, applied_on: "2026-12-22" }, expect: { status: 409, code: ACTION_NOT_ALLOWED_IN_STATE } }
+  - { as: u-sakai, act: sent_myself, record: supply_request-000001, args: { number: R-0001, applied_on: "2026-12-22", seen_at: "2026-12-22T01:00:00.000Z" }, expect: { status: 409, code: ACTION_NOT_ALLOWED_IN_STATE } }
   - { as: u-sakai, act: withdraw, record: supply_request-000001, expect: { status: 409, code: ACTION_NOT_ALLOWED_IN_STATE } }
   - { as: u-sakai, act: not_arrived, record: supply_request-000001, expect: { status: 200, state: preparing } }

@@ -1,0 +1,20 @@
+/* 次にすること（一番上に1つ）と、段の並び。 */
+.next { display: grid; gap: var(--space-3); padding: var(--space-4); border-radius: var(--radius-card); background: var(--color-surface); border: 2px solid var(--color-primary); }
+.next[data-wait] { background: var(--color-awaiting-bg); border-color: var(--color-awaiting-border); }
+.next-what { margin: 0; font-size: var(--font-size-page); font-weight: 600; }
+.next p { margin: 0; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; }
+.steps li { display: grid; grid-template-columns: 1.75rem 1fr; gap: 0 var(--space-2); padding-bottom: var(--space-3); color: var(--color-text-muted); }
+.steps b { display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--color-surface-sunken); font-size: var(--font-size-small); }
+.steps li[data-at="done"] b { background: var(--color-success-bg); color: var(--color-success-text); }
+.steps li[data-at="now"] { color: var(--color-text); }
+.steps li[data-at="now"] b { background: var(--color-primary); color: var(--color-on-primary); }
+.steps li[data-at="now"] .step-label { font-weight: 600; }
+.steps p { margin: 0; grid-column: 2; font-size: var(--font-size-small); }
+.group { margin: var(--space-2) 0 0; font-size: var(--font-size-title); }
+/* 行のどこを押しても開く（押す物は名前のボタン1つ）。 */
+.line { position: relative; }
+.line:hover { background: var(--color-surface-sunken); }
+.line button { all: unset; cursor: pointer; font-weight: 600; }
+.line button::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius-card); }
+.line button:focus-visible::after { outline: 2px solid var(--color-focus-ring); }

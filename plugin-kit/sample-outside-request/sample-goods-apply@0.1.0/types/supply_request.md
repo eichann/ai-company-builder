@@ -15,6 +15,7 @@ fields:
   next_actor:     { label: 次に動く人, kind: person, source: server }
   waiting_on:     { label: 待っている相手, kind: text, source: server }
   due:            { label: いつまでに, kind: date, source: server }
+  prepared_on:    { label: 用意した日, kind: date, source: server }
   sent_to:        { label: 出した先, kind: text, source: server }
   number:         { label: 番号, kind: text, source: server, on_create: refuse }
   applied_on:     { label: 出した日, kind: date, source: server, on_create: refuse }
@@ -31,10 +32,11 @@ actions:
   set_contents:  { label: 申請の中身を直す, from: [preparing], who: [assignee], args: { amount: number, place: text, reason: long_text }, optional: [amount, place, reason], via: [screen, plugin] }
   # 出す: 送る前に「届いたか確かめ中」へ移す。途中で止まっても、確かめるまで次は出せない
   start_sending: { label: サイトに入れ始める, from: [preparing], to: confirming, who: [assignee, ai], args: { applied_on: date, applicant: person }, optional: [applicant], hand_to: assignee, via: [screen, plugin, run] }
-  arrived:       { label: 届いていた, from: [confirming], to: applied, who: [assignee, ai], args: { number: text }, hand_to: assignee, via: [screen, plugin, run] }
+  # 出すたびに seen_at も入れる: 前に出した時の「最後に見た日時」を、今の申請の物として見せない
+  arrived:       { label: 届いていた, from: [confirming], to: applied, who: [assignee, ai], args: { number: text, seen_at: datetime }, hand_to: assignee, via: [screen, plugin, run] }
   # 「届いていない」と言えるのは、サイトを見た人だけ（AI には押せない）
   not_arrived:   { label: 届いていなかった, from: [confirming], to: preparing, who: [assignee], hand_to: assignee, via: [screen, plugin] }
-  sent_myself:   { label: 自分でサイトで出した, from: [preparing], to: applied, who: [assignee], args: { number: text, applied_on: date, applicant: person }, optional: [applicant], hand_to: assignee, via: [screen, plugin] }
+  sent_myself:   { label: 自分でサイトで出した, from: [preparing], to: applied, who: [assignee], args: { number: text, applied_on: date, seen_at: datetime, applicant: person }, optional: [applicant], hand_to: assignee, via: [screen, plugin] }
   # サイトで見た状況: 今は人が見て押す。AI がサイトの状況を記録に入れられるようになったら、変えるのはこの3つと ui/found.js
   still_waiting: { label: まだ待っている, from: [applied], who: [assignee], args: { seen_at: datetime }, via: [screen, plugin] }
   approved:      { label: 承認された, from: [applied], to: approved, who: [assignee], args: { seen_at: datetime }, via: [screen, plugin] }
