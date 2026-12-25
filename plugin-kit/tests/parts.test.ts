@@ -181,7 +181,7 @@ test('部品は橋を呼ばない（呼び出しは画面のファイルにあ�
 })
 
 test('見本の中の部品と色の表は、いまのキットと本体のトークンの写し（本体のトークンを変えたら、見本も acb-kit sync-parts で写し直す）', () => {
-  for (const s of ['sample/sample-corporate-sales@0.1.0', 'sample/sample-team-requests@0.1.0', 'sample-acb-only/sample-time-sheet@0.1.0', 'sample-mentor/sample-mentor-match@0.1.0', 'sample-approval/sample-buying@0.1.0', 'sample-flow/sample-voices@0.1.0']) {
+  for (const s of ['sample/sample-corporate-sales@0.1.0', 'sample/sample-team-requests@0.1.0', 'sample-acb-only/sample-time-sheet@0.1.0', 'sample-mentor/sample-mentor-match@0.1.0', 'sample-approval/sample-buying@0.1.0', 'sample-flow/sample-voices@0.1.0', 'sample-outside-request/sample-goods-apply@0.1.0']) {
     const ui = join(KIT, s, 'ui')
     for (const f of (readdirSync(ui, { recursive: true }) as string[]).filter(x => /^acb(-bridge\.js|-parts\.css|-tokens\.css|\/.*\..*)$/.test(x))) assert.equal(readFileSync(join(ui, f), 'utf8') === stamped(f), true, `${s}/ui/${f}: acb-kit sync-parts で新しくしてください`)
   }

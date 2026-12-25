@@ -1,0 +1,9 @@
+# AI がサイトに入れる回の再生（見本。本物の AI もサイトも動かさない）
+label: 備品の申請をサイトに入れる
+events:
+  - activity: 申請の中身を読んでいます
+    icon: read
+  - activity: 申請のサイトに入れています
+    icon: write
+  - act: { action: arrived, args: { number: R-0001 } }
+  - run_done: 申請を出しました。番号は R-0001 です
