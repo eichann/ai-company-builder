@@ -115,7 +115,6 @@ client/src/features/chat/components/MailDraftCard.tsx opacity-scale=1 palette-co
 client/src/features/chat/components/MarkdownMessage.tsx arbitrary-value=1 opacity-scale=1 palette-color=4
 client/src/features/chat/components/MessageParts.tsx arbitrary-value=1 palette-color=4
 client/src/features/chat/components/MinutesBundleChoiceCard.tsx palette-color=5 type-scale=1
-client/src/features/chat/components/PluginOperationCard.tsx opacity-scale=5 palette-color=48 type-scale=12
 client/src/features/chat/components/PreparedMailCard.tsx palette-color=2
 client/src/features/chat/components/RateLimitMeter.tsx arbitrary-value=2 palette-color=37 radius-scale=1 shadow-scale=1 type-scale=1 white-black=1
 client/src/features/chat/components/ReviewRequestCard.tsx palette-color=26 type-scale=9

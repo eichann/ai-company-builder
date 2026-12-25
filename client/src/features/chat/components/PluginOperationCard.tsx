@@ -1,21 +1,24 @@
 import { memo, useState } from 'react'
-import { ArrowCounterClockwise, ArrowRight, CheckCircle, Question, Robot, Warning, XCircle } from '@phosphor-icons/react'
+import { ArrowCounterClockwise } from '@phosphor-icons/react'
+import { Button } from '../../../shared/ui/primitives'
+import { Change, InfoCard, MoreSection, type InfoCardState, type InfoValue } from '../../../shared/ui/InfoCard'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import {
   CREATE_UNDO_BUTTON_LABEL, RECREATE_BUTTON_LABEL, RECREATE_NEEDS_CONFIRMATION, UNDO_BUTTON_LABEL,
   appliedNotice, reconcileResultView, recreateResultView, shownValue, undoResultView,
   type CardActionView, type PluginCardField, type PluginCardOutcome, type PluginOperationCard as Card,
 } from '../../../../shared/plugin-operations'
+import { readableDay } from '../../../../../shared/core/company-day'
 import { reconcilePluginOperation, recreatePluginOperation, undoPluginOperation } from '../api'
 
-const HEADINGS: Record<PluginCardOutcome, { text: (s: string) => string; tone: 'ok' | 'warn' | 'error' | 'plain' }> = {
-  applied: { text: s => `${s} を更新しました`, tone: 'ok' },
-  unchanged: { text: s => `${s} はすでにこの値でした`, tone: 'plain' },
-  refused: { text: () => '変更しませんでした', tone: 'plain' },
-  'not-sent': { text: s => `${s} に書けませんでした`, tone: 'error' },
-  conflict: { text: () => '先にほかの変更がありました', tone: 'warn' },
-  unknown: { text: s => `${s} に届いたか分かりません`, tone: 'warn' },
-  observed: { text: () => '値は変わっていますが、確かめきれていません', tone: 'warn' },
+const HEADINGS: Record<PluginCardOutcome, { text: (s: string) => string; state: InfoCardState }> = {
+  applied: { text: s => `${s} を更新しました`, state: 'done' },
+  unchanged: { text: s => `${s} はすでにこの値でした`, state: 'plain' },
+  refused: { text: () => '変更しませんでした', state: 'plain' },
+  'not-sent': { text: s => `${s} に書けませんでした`, state: 'failed' },
+  conflict: { text: () => '先にほかの変更がありました', state: 'attention' },
+  unknown: { text: s => `${s} に届いたか分かりません`, state: 'attention' },
+  observed: { text: () => '値は変わっていますが、確かめきれていません', state: 'attention' },
 }
 
 /** A create (milestone 4: a meeting on a deal, a new deal): what was made, not what changed. */
@@ -29,21 +32,22 @@ const CREATE_HEADINGS: Record<PluginCardOutcome, (s: string) => string> = {
   observed: s => `${s} にはありますが、確かめきれていません`,
 }
 
+const readable = (shown: string) => readableDay(shown) ?? shown
+
 /** A create's time (ISO) in the member's own clock. */
 function shownField(card: Card, f: PluginCardField, v: PluginCardField['after']): string {
   if (card.kind === 'create' && f.field === 'at' && typeof v === 'string' && !Number.isNaN(Date.parse(v))) {
     return new Date(v).toLocaleString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
   }
-  return shownValue(v)
+  return readable(shownValue(v))
 }
 
-const TONE_CLASS = STATE_BOX
-
-function ToneIcon({ tone }: { tone: 'ok' | 'warn' | 'error' | 'plain' }) {
-  if (tone === 'ok') return <CheckCircle size={15} weight="bold" aria-hidden className="text-success-icon" />
-  if (tone === 'error') return <XCircle size={15} weight="bold" aria-hidden className="text-danger-icon" />
-  if (tone === 'warn') return <Warning size={15} weight="bold" aria-hidden className="text-warning-icon" />
-  return <Question size={15} weight="bold" aria-hidden className="text-text-muted" />
+/** One field's row: before → after; where nothing was written, the value that was meant and the one there now. */
+function rowOf(card: Card, f: PluginCardField): InfoValue {
+  const now = f.current !== undefined ? `いまの値：${readable(shownValue(f.current, f.valueLabels))}` : undefined
+  if (f.before !== undefined) return { label: f.label, value: <Change before={readable(shownValue(f.before, f.valueLabels))} after={readable(shownValue(f.after, f.valueLabels))} />, from: now }
+  const written = card.outcome === 'unchanged' || card.kind === 'create'
+  return { label: f.label, value: `${written ? '' : '変えようとした値：'}${shownField(card, f, f.after)}`, from: now }
 }
 
 /**
@@ -55,7 +59,7 @@ export const PluginOperationCard = memo(function PluginOperationCard({ card }: {
   const [busy, setBusy] = useState(false)
   const [action, setAction] = useState<CardActionView | null>(null)
   const created = card.kind === 'create'
-  const heading = created ? { text: CREATE_HEADINGS[card.outcome], tone: HEADINGS[card.outcome].tone } : HEADINGS[card.outcome]
+  const heading = created ? { text: CREATE_HEADINGS[card.outcome], state: HEADINGS[card.outcome].state } : HEADINGS[card.outcome]
   const canUndo = card.outcome === 'applied' && card.undoable && !!card.operationId && !action?.done
   const canReconcile = card.outcome === 'unknown' && !!card.operationId && !action?.done
   // 「もう一度作る」: only after the server said reconciling found nothing; its warning is confirmed first.
@@ -88,61 +92,39 @@ export const PluginOperationCard = memo(function PluginOperationCard({ card }: {
     }
   }
 
+  // What the title already says is not said twice; whatever more there is to say stays in sight.
+  const title = heading.text(card.systemLabel)
+  const said = card.message.startsWith(`${title}。`) ? card.message.slice(title.length + 1) : card.message
+  const alerting = heading.state === 'attention' || heading.state === 'failed'
+  const undoLabel = busy ? (created ? '取り消しています…' : '書き戻しています…') : card.undoLabel ?? (created ? CREATE_UNDO_BUTTON_LABEL : UNDO_BUTTON_LABEL)
   return (
-    <div role="group" aria-label={heading.text(card.systemLabel)} data-outcome={card.outcome} className={`my-2 rounded-card border p-3 ${TONE_CLASS[heading.tone]}`}>
-      <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-gray-900 dark:text-zinc-100">
-        <ToneIcon tone={heading.tone} />
-        {heading.text(card.systemLabel)}
-        {card.byAi && <span className="ml-auto flex items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 text-caption font-normal text-gray-600 dark:bg-zinc-800 dark:text-zinc-300" title="この変更は、AI があなたの代わりに行い、そのように記録されています">
-          <Robot size={12} aria-hidden />AI が記録
-        </span>}
-      </div>
-      {card.recordTitle && <p className="mt-1 text-sm text-gray-800 dark:text-zinc-200">{card.recordTitle}</p>}
-      {card.fields.length > 0 && <ul aria-label={created ? '作ったもの' : '変更した欄'} className="mt-2 space-y-1">
-        {card.fields.map(f => <li key={f.field} className="flex flex-wrap items-center gap-1.5 text-xs text-gray-800 dark:text-zinc-200">
-          <span className="text-gray-500 dark:text-zinc-400">{f.label}</span>
-          {f.before !== undefined
-            ? <><span>{shownValue(f.before, f.valueLabels)}</span><ArrowRight size={11} aria-hidden /><span className="sr-only">から</span><span className="font-medium">{shownValue(f.after, f.valueLabels)}</span></>
-            : <span>{card.outcome === 'unchanged' || created ? '' : '変えようとした値：'}<span className="font-medium">{shownField(card, f, f.after)}</span></span>}
-          {f.current !== undefined && <span className="text-amber-700 dark:text-amber-400">（いまの値：{shownValue(f.current, f.valueLabels)}）</span>}
-        </li>)}
-      </ul>}
-      <p className="mt-2 text-xs text-gray-700 dark:text-zinc-300">{card.message}</p>
-      {card.reason && <p className="mt-1 text-xs text-gray-500 dark:text-zinc-400">理由：{card.reason}</p>}
-      {card.outcome === 'applied' && <p className="mt-1 text-caption font-normal text-gray-500 dark:text-zinc-400">{appliedNotice(card)}</p>}
-      {action && <div role="status" className={`mt-2 rounded-control border px-2 py-1.5 text-xs ${TONE_CLASS[action.tone]}`}>
+    <InfoCard label={title} data={{ 'data-outcome': card.outcome }} state={heading.state} title={title}
+      where={[card.recordTitle, card.byAi ? 'AI が記録' : null].filter(Boolean).join('・')}
+      line={alerting ? undefined : said || undefined} alerts={alerting && said ? [said] : []}
+      values={card.fields.map(f => rowOf(card, f))}
+      others={canUndo || canReconcile || canRecreate ? <>
+        {canUndo && <Button disabled={busy} onClick={() => void run('undo')}><ArrowCounterClockwise size={13} aria-hidden />{undoLabel}</Button>}
+        {canReconcile && <Button disabled={busy} onClick={() => void run('reconcile')}>{busy ? '確かめています…' : 'もう一度確かめる'}</Button>}
+        {canRecreate && <Button disabled={busy} onClick={() => void recreate(false)}>{RECREATE_BUTTON_LABEL}</Button>}
+      </> : undefined}
+      note={canUndo ? appliedNotice(card) : undefined}
+      more={card.reason || card.byAi ? <>
+        {card.reason && <MoreSection title="理由">{card.reason}</MoreSection>}
+        {card.byAi && <MoreSection title="記録">AI があなたの代わりに行い、そのように記録されています。</MoreSection>}
+      </> : undefined}>
+      {action && <div role="status" className={`mt-3 rounded-control border px-3 py-2 text-body text-text ${STATE_BOX[action.tone]}`}>
         {action.message}
         {action.current && action.current.length > 0 && <ul className="mt-1">
           {action.current.map(c => <li key={c.label}>いまの {c.label}：{shownValue(c.value)}</li>)}
         </ul>}
       </div>}
-      {warning !== null && <div role="alertdialog" aria-label={RECREATE_BUTTON_LABEL} className={`mt-2 rounded-control border px-2 py-1.5 text-xs ${TONE_CLASS.warn}`}>
+      {warning !== null && <div role="alertdialog" aria-label={RECREATE_BUTTON_LABEL} className={`mt-3 rounded-control border px-3 py-2 text-body text-text ${STATE_BOX.warn}`}>
         <p>{warning}</p>
-        <div className="mt-1.5 flex gap-2">
-          <button type="button" disabled={busy} onClick={() => void recreate(true)}
-            className="rounded-control border border-amber-500/60 px-3 py-1 text-xs text-amber-800 hover:bg-amber-500/10 disabled:opacity-50 dark:text-amber-300">
-            {busy ? '作っています…' : '確かめたので作る'}
-          </button>
-          <button type="button" disabled={busy} onClick={() => setWarning(null)}
-            className="rounded-control border border-gray-300 px-3 py-1 text-xs text-gray-700 hover:bg-gray-100 disabled:opacity-50 dark:border-zinc-600 dark:text-zinc-200 dark:hover:bg-zinc-800">
-            やめる
-          </button>
+        <div className="mt-2 flex gap-2">
+          <Button size="sm" disabled={busy} onClick={() => void recreate(true)}>{busy ? '作っています…' : '確かめたので作る'}</Button>
+          <Button size="sm" disabled={busy} onClick={() => setWarning(null)}>やめる</Button>
         </div>
       </div>}
-      {(canUndo || canReconcile || canRecreate) && <div className="mt-2 flex flex-wrap items-center gap-2">
-        {canUndo && <button type="button" disabled={busy} onClick={() => void run('undo')}
-          className="flex items-center gap-1 rounded-control border border-gray-300 px-3 py-1.5 text-xs text-gray-700 hover:bg-gray-100 disabled:opacity-50 dark:border-zinc-600 dark:text-zinc-200 dark:hover:bg-zinc-800">
-          <ArrowCounterClockwise size={13} aria-hidden />{busy ? (created ? '取り消しています…' : '書き戻しています…') : card.undoLabel ?? (created ? CREATE_UNDO_BUTTON_LABEL : UNDO_BUTTON_LABEL)}
-        </button>}
-        {canReconcile && <button type="button" disabled={busy} onClick={() => void run('reconcile')}
-          className="rounded-control border border-gray-300 px-3 py-1.5 text-xs text-gray-700 hover:bg-gray-100 disabled:opacity-50 dark:border-zinc-600 dark:text-zinc-200 dark:hover:bg-zinc-800">
-          {busy ? '確かめています…' : 'もう一度確かめる'}
-        </button>}
-        {canRecreate && <button type="button" disabled={busy} onClick={() => void recreate(false)}
-          className="rounded-control border border-gray-300 px-3 py-1.5 text-xs text-gray-700 hover:bg-gray-100 disabled:opacity-50 dark:border-zinc-600 dark:text-zinc-200 dark:hover:bg-zinc-800">
-          {RECREATE_BUTTON_LABEL}
-        </button>}
-      </div>}
-    </div>
+    </InfoCard>
   )
 }, (prev, next) => prev.card.id === next.card.id)

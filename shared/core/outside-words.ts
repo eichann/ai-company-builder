@@ -16,9 +16,9 @@
 export const OUTSIDE_FALLBACK = 'つなぎ先'
 
 /** Next to an applied write: what the outside system did afterwards is not undone (review §5.4). */
-export const undoNoticeText = (s: string) => `${s} のワークフローや通知など、変更のあとに ${s} 側で起きたことは元に戻りません。`
+export const undoNoticeText = (s: string) => `通知など、${s} の側で起きたことは元に戻りません。`
 /** Next to a create ACB made: its undo moves it to the outside system's bin. */
-export const createUndoNoticeText = (s: string) => `${s} のごみ箱に移します。作ったあとに ${s} 側で起きたこと（ワークフローや通知など）は元に戻りません。`
+export const createUndoNoticeText = (s: string) => `${s} のごみ箱に移します。通知など、${s} の側で起きたことは元に戻りません。`
 
 export const outsideWords = (s: string) => ({
   // ── the undo, the create's undo and 「もう一度作る」 (review §5.4, design §4-4) ──
