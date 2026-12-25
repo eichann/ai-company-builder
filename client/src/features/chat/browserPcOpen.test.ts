@@ -25,36 +25,36 @@ const reopened = (messages: UIMessage[]) => messages.map(m => sessionMessageToUI
 /** Which card may be pressed: while the consultation is open, and once it was stored and opened again. */
 const open = (...messages: UIMessage[]) => [openBrowserPcCardOf(messages), openBrowserPcCardOf(reopened(messages))]
 
-test('the card of the reply at the end is pressed; once anything was said after it, no more', () => {
+void test('the card of the reply at the end is pressed; once anything was said after it, no more', () => {
   const stopped = reply(text('見てみます'), card(), call(AI.register), text('カードを見てください'))
   assert.deepEqual(open(person('見て'), stopped), ['a', 'a'])
   assert.deepEqual(open(person('見て'), stopped, person(BROWSER_PC_CARD_WORDS.resume)), [undefined, undefined])
   assert.deepEqual(open(person('見て'), stopped, person('やっぱりいいです'), reply(text('わかりました'))), [undefined, undefined])
 })
 
-test('two cards in one consultation: only the last one', () => {
+void test('two cards in one consultation: only the last one', () => {
   assert.deepEqual(open(reply(card('a'), call(AI.agent)), person('続き'), reply(card('b'), call(AI.register))), ['b', 'b'])
 })
 
-test('said while the reply was still being written: after the stop it went on, before it it did not', () => {
+void test('said while the reply was still being written: after the stop it went on, before it it did not', () => {
   assert.deepEqual(open(reply(card(), call(AI.register), steer(BROWSER_PC_CARD_WORDS.resume), text('続けます'))), [undefined, undefined])
   assert.deepEqual(open(reply(text('はい'), steer('サイトも見て'), card(), call(AI.register))), ['a', 'a'])
   // Stopped a second time in the same reply (the card keeps its first place): it is asked for again.
   assert.deepEqual(open(reply(card(), call(AI.register), steer('登録した'), call(AI.waiting))), ['a', 'a'])
 })
 
-test('the card is there a moment before its call\'s answer: it is not called past; a call that runs again after that is', () => {
+void test('the card is there a moment before its call\'s answer: it is not called past; a call that runs again after that is', () => {
   const running = () => call(undefined, 'browser_browse', 'input-available')
   assert.equal(openBrowserPcCardOf([reply(running(), card())]), 'a')
   assert.equal(openBrowserPcCardOf([reply(card(), call(AI.register), steer('登録した'), running())]), undefined)
 })
 
-test('a browser call that ran after the stop: the work went on in the same reply', () => {
+void test('a browser call that ran after the stop: the work went on in the same reply', () => {
   assert.deepEqual(open(reply(card(), call(AI.register), call('一覧です'))), [undefined, undefined])
   assert.deepEqual(open(reply(card(), call(AI.register), call('送りました', 'browser_work'))), [undefined, undefined])
 })
 
-test('a call that opened nothing says so, live, reopened and stored twice; Codex\'s answer too', () => {
+void test('a call that opened nothing says so, live, reopened and stored twice; Codex\'s answer too', () => {
   const label = 'サイトは開いていません（準備がまだです）'
   const mcp = { content: [{ type: 'text', text: AI.register }], structuredContent: null }
   for (const output of [AI.register, mcp]) {
@@ -71,13 +71,13 @@ test('a call that opened nothing says so, live, reopened and stored twice; Codex
   assert.equal(toolRowOf({ ...call(AI.register), toolName: 'Read' } as Part)!.line.label, 'ファイルを読みました')
 })
 
-test('a site was opened and a later call of the same tool stopped: reopened, the row never says no site was opened', () => {
+void test('a site was opened and a later call of the same tool stopped: reopened, the row never says no site was opened', () => {
   const m = reply(call('一覧です'), card(), call(AI.again))
   assert.deepEqual(open(m), ['a', undefined], 'one label a tool is stored: not sure, so not pressable')
   assert.deepEqual(reopened([m])[0].parts.map(toolRowOf).filter(Boolean).map(r => r!.line.label), ['サイトを見ました', 'サイトを見ました'])
 })
 
-test('stopped and done calls of one tool never share a row', () => {
+void test('stopped and done calls of one tool never share a row', () => {
   const run = planParts([call(AI.register), call(AI.register), call('一覧です')])[0] as RunItem
   assert.deepEqual(run.items.map(i => [i.kind, i.row.line.label]), [['same', 'サイトは開いていません（準備がまだです）'], ['tool', 'サイトを見ました']])
 })
