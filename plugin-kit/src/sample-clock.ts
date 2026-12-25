@@ -21,14 +21,14 @@ export const sampleNow = (today: string | undefined): string => (today ? openedA
 
 /**
  * Put before a screen's own scripts: its `Date` starts at that day and goes on. What is given a time (`new Date(x)`)
- * is as ever. `Intl` formatting with no date given still tells the real one.
+ * is as ever. `still`: it stays at that moment, so that the same screen is the same picture. `Intl` formatting with no date given still tells the real one.
  */
-export const clockScript = (today: string): string => {
+export const clockScript = (today: string, still = false): string => {
   const [y, m, d] = today.split('-').map(Number)
   return `(() => {
   const Real = Date
   const ahead = new Real(${y}, ${m - 1}, ${d}, 10).getTime() - Real.now()
-  const now = () => Real.now() + ahead
+  const now = () => ${still ? `new Real(${y}, ${m - 1}, ${d}, 10).getTime()` : 'Real.now() + ahead'}
   const Sample = new Proxy(Real, {
     construct: (t, args, target) => Reflect.construct(t, args.length ? args : [now()], target),
     apply: () => new Real(now()).toString(),

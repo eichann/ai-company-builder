@@ -8,8 +8,8 @@ import { createHash } from 'node:crypto'
 import { KINDS, isKind, readStandard, type Kind } from './standard'
 
 export interface Finding { kind: Kind; where: string; fix: string }
-/** One question about one picture (PNG) → the JSON object it answered. Throws when there is no answer to read. */
-export type AskAi = (question: { model: string; text: string; schema: object; png: Buffer }) => Promise<Record<string, unknown>>
+/** One question about one picture (PNG), answered before `until` (ms) → the JSON object it answered. Throws when there is no answer to read. */
+export type AskAi = (question: { model: string; text: string; schema: object; png: Buffer; until?: number }) => Promise<Record<string, unknown>>
 export interface Judge {
   id: string
   /** What a person calls it. */
@@ -61,15 +61,15 @@ export const markOf = (judge: Pick<Judge, 'id' | 'finder' | 'confirmer'>, standa
 
 const text = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 300) : '')
 
-export async function lookAt(judge: Judge, png: Buffer, standard = readStandard()): Promise<Finding[]> {
-  const found = (await judge.ask({ model: judge.finder, text: FIND(standard), schema: FOUND, png })).findings
+export async function lookAt(judge: Judge, png: Buffer, until?: number, standard = readStandard()): Promise<Finding[]> {
+  const found = (await judge.ask({ model: judge.finder, text: FIND(standard), schema: FOUND, png, until })).findings
   if (!Array.isArray(found)) throw new Error('AI の答えが読めません')
   const claims = found.map((f: Record<string, unknown> | null) => ({ kind: f?.kind, where: text(f?.where), fix: text(f?.fix) }))
   // A kind outside the list is an answer that cannot be read, not a finding to drop quietly.
   if (!claims.every((c): c is Finding => isKind(c.kind))) throw new Error('AI の答えが読めません')
   const few = claims.slice(0, MOST)
   if (few.length === 0) return []
-  const real = (await judge.ask({ model: judge.confirmer, text: CONFIRM(standard, few), schema: REAL, png })).real
+  const real = (await judge.ask({ model: judge.confirmer, text: CONFIRM(standard, few), schema: REAL, png, until })).real
   if (!Array.isArray(real) || real.length !== few.length || !real.every(r => typeof r === 'boolean')) throw new Error('確かめ役の AI の答えが読めません')
   return few.filter((_, i) => real[i])
 }

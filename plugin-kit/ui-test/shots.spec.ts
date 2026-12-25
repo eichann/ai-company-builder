@@ -84,7 +84,7 @@ test('画面の写真を残す', async ({ kit, page }) => {
         await add(row, width, `screen-${seen.size}-${width}`, `幅 ${width}`)
         if (width === WIDTHS[0]) {
           const body = page.frameLocator('#frame').locator('body')
-          const typed = await body.evaluate(b => Array.from(b.querySelectorAll('input, textarea')).map(f => (f as HTMLInputElement).value).join('\n'))
+          const typed = await body.evaluate(b => Array.from(b.querySelectorAll('input, textarea')).flatMap(f => { const i = f as HTMLInputElement; return [i.value, i.placeholder] }).join('\n'))
           screens.push({ file: row.shots.at(-1)!.file, title: slot.label, text: `${await body.innerText()}\n${typed}`, notes: lookNotes(await body.evaluate(readScreen), stateNames) })
         }
       }

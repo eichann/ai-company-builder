@@ -232,16 +232,16 @@ async function finish(dir: string, flags: Record<string, string | true>): Promis
   const screens = await run(['test-ui', dir, ...data, ...demo, '--shots', SHOTS, ...(existsSync(specs) ? ['--specs', specs] : [])])
   console.log('\n--- 受け入れのケース（テスト会社）')
   const cases = await run(['test', dir, ...data])
-  // Last, and only once the screens work: an AI is not asked about a screen that has to change anyway.
-  if (screens + cases === 0) {
-    console.log('\n--- 見た目')
-    await lookCommand(dir, dataFor(dir, flags.data), { shots: SHOTS, skip: flags['no-look'] === true })
-  }
   console.log([
     '', `画面の試験: ${screens === 0 ? '通りました' : '直すところがあります'} / 受け入れのケース: ${cases === 0 ? '落ちた物はありません' : '直すところがあります'}`,
     ...(screens === 0 ? [`写真は ${join(SHOTS, 'index.html')} にあります。グラフの線や、押したあとの画面は、1枚ずつ見てください`] : []),
     ...(screens + cases === 0 ? [] : ['直している間は acb-kit try で確かめ、直し終えたらもう一度 acb-kit finish']),
   ].join('\n'))
+  // Last (what took minutes to learn is told by now), and only once the screens work: an AI is not asked about a screen that has to change anyway.
+  if (screens + cases === 0) {
+    console.log('\n--- 見た目')
+    await lookCommand(dir, dataFor(dir, flags.data), { shots: SHOTS, skip: flags['no-look'] === true })
+  }
   return screens || cases
 }
 
