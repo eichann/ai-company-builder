@@ -44,16 +44,31 @@ export function Facts({ values, label }: { values: readonly InfoValue[]; label?:
   )
 }
 
+/** The one or two values that matter most, large. */
+export function KeyValues({ values }: { values: readonly [InfoValue] | readonly [InfoValue, InfoValue] }) {
+  return (
+    <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-2">
+      {values.map((v, i) => (
+        <div key={i} data-fact data-key-value className="min-w-0">
+          <dt className="text-small text-text-muted">{v.label}</dt>
+          <dd className="break-words text-page tabular-nums text-text"><span className={v.look ? LOOK : ''}>{v.value}</span></dd>
+          {v.from && <dd className="text-small text-text-muted">{v.from}</dd>}
+        </div>
+      ))}
+    </dl>
+  )
+}
+
 /** A longer text than this reads as a sentence: not drawn large. */
 const LARGE_MAX = 24
 
-/** The value of a change: before → after, the after large. */
-export function Change({ before, after, note }: { before: string; after: string; note?: string | null }) {
+/** The value of a change: before → after, the after standing out (`large`: as one of the card's `keyValues`). */
+export function Change({ before, after, note, large = false }: { before: string; after: string; note?: string | null; large?: boolean }) {
   return (
     <span className="flex flex-wrap items-baseline gap-x-2 tabular-nums">
-      <span className="text-text-muted">{before}</span>
+      <span className="text-body text-text-muted">{before}</span>
       <ArrowRight size={14} aria-hidden className="shrink-0 self-center text-text-subtle" /><span className="sr-only">から</span>
-      <span className={after.length <= LARGE_MAX ? 'text-title' : 'font-medium'}>{after}</span>
+      <span className={after.length > LARGE_MAX ? 'text-body font-medium' : large ? 'text-page' : 'text-title'}>{after}</span>
       {note && <span className="text-small text-text-muted">{note}</span>}
     </span>
   )
@@ -113,17 +128,7 @@ export function InfoCard({ state, title, where, line, alerts = [], keyValues, va
           <div className="min-w-0 space-y-1 break-words">{alerts.map((a, i) => <p key={i}>{a}</p>)}</div>
         </div>
       )}
-      {keyValues && (
-        <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-2">
-          {keyValues.map((v, i) => (
-            <div key={i} data-fact className="min-w-0">
-              <dt className="text-small text-text-muted">{v.label}</dt>
-              <dd className="break-words text-page tabular-nums text-text"><span className={v.look ? LOOK : ''}>{v.value}</span></dd>
-              {v.from && <dd className="text-small text-text-muted">{v.from}</dd>}
-            </div>
-          ))}
-        </dl>
-      )}
+      {keyValues && <KeyValues values={keyValues} />}
       {values.length > 0 && <Facts values={values} />}
       {children}
       {(primary || others || note) && (

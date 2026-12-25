@@ -1,7 +1,7 @@
 // The approval card's words and decisions that need no React (approvals.md "The app", owner decision 2026-11-28 12番 案A):
 // what the folded rows say, why the approve button cannot be pressed yet, and when a press finished the request.
-import { APPROVE_HASH_NOTE, STATE_UNNAMED, type ApprovalFieldView, type ApprovalJoin, type ApprovalState, type ApprovalView } from '../../../../shared/types/approvals'
-import { GLANCE_ORDER } from '../../../../shared/core/approval-glance'
+import { STATE_UNNAMED, type ApprovalFieldView, type ApprovalJoin, type ApprovalState, type ApprovalView } from '../../../../shared/types/approvals'
+import { GLANCE_ORDER, isStateChange } from '../../../../shared/core/approval-glance'
 import { stateWord } from '../../../shared/thing-words'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
 import { meetingLinkSentence } from '../../../shared/minutes-app'
@@ -57,12 +57,12 @@ export function joinText(join: Pick<ApprovalJoin, 'meeting' | 'typeLabel' | 'vie
   return pending ? `承認すると、会議もつなぎます。${meetingLinkSentence(join.typeLabel, join.viewers)}` : `会議はまだ、作った${join.typeLabel}につながっていません。`
 }
 
-/** The line beside the buttons: what the approver still has to do, else what pressing 「承認する」 checks. */
-export function answerHint(o: { mustChoose: boolean; reasonEmpty: boolean; rulesChanged?: boolean }): string {
+/** The line beside the buttons: what the approver still has to do before 「承認する」; null when it can be pressed. */
+export function answerHint(o: { mustChoose: boolean; reasonEmpty: boolean; rulesChanged?: boolean }): string | null {
   if (o.rulesChanged) return '決まりが書き換わったので、承認できません（差し戻せます）'
   if (o.mustChoose) return '先に「同じかどうか」を選ぶと承認できます'
   if (o.reasonEmpty) return '理由を書くと押せます'
-  return APPROVE_HASH_NOTE
+  return null
 }
 
 /**
@@ -75,6 +75,14 @@ export function glanceSplit(changes: readonly ApprovalFieldView[], fold: boolean
   const sorted = changes.map((c, i) => ({ c, i })).sort((x, y) => rank(x.c) - rank(y.c) || x.i - y.i).map(x => x.c)
   const top = sorted.filter(c => c.mark)
   return !fold || top.length === 0 ? { top: sorted, rest: [] } : { top, rest: sorted.filter(c => !c.mark) }
+}
+
+/**
+ * The one change drawn large: money when there is any (`diffShown` tells it where a rule's mark took money's place), else
+ * the state, else the only change there is; null when none stands out. By the kind of value, never by whose request it is.
+ */
+export function mainChange(changes: readonly ApprovalFieldView[]): ApprovalFieldView | null {
+  return changes.find(c => c.mark === 'money' || !!c.diffShown) ?? changes.find(c => c.mark === 'state' || isStateChange(c.field)) ?? (changes.length === 1 ? changes[0] : null)
 }
 
 /**

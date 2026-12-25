@@ -11,7 +11,7 @@ import { useCloudRunner } from '../hooks/useCloudRunner'
 export function CloudRunnerSection({ companyId }: { companyId: string }) {
   const { loadRef, data, error, unanswered, message, busy, waiting, connect, disconnect, reload } = useCloudRunner(companyId)
   const [confirming, setConfirming] = useState(false)
-  const cut = <Button size="sm" variant="danger" disabled={busy} onClick={() => setConfirming(true)}>{CLOUD_RUNNER_DISCONNECT.button}</Button>
+  const cut = <Button size="sm" disabled={busy} onClick={() => setConfirming(true)}>{CLOUD_RUNNER_DISCONNECT.button}</Button>
   const view = data ? cloudRunnerSectionView(data, Date.now()) : null
 
   return (
@@ -49,7 +49,7 @@ export function CloudRunnerSection({ companyId }: { companyId: string }) {
       )}
       <ConfirmDialog
         isOpen={confirming}
-        danger
+        confirmOnEnter={false}
         title={CLOUD_RUNNER_DISCONNECT.title}
         message={CLOUD_RUNNER_DISCONNECT.message}
         confirmText={CLOUD_RUNNER_DISCONNECT.button}

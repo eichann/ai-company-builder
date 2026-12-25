@@ -3,38 +3,40 @@
 import type { ReactNode } from 'react'
 import { CaretRight, CheckCircle } from '@phosphor-icons/react'
 import { Button, StatusBadge } from '../../../shared/ui/primitives'
-import { Change, Facts, type InfoValue } from '../../../shared/ui/InfoCard'
+import { Change, Facts, KeyValues, type InfoValue } from '../../../shared/ui/InfoCard'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
-import { nameOf, percentText } from '../../../../shared/approvals'
+import { nameOf } from '../../../../shared/approvals'
 import type { ApprovalFieldView, ApprovalJoin, ApprovalView, SimilarRecord } from '../../../../../shared/types/approvals'
 import { runCommand, useCommandAvailable } from '../../../shared/commands/commands'
-import { basisSummary, changeAlerts, changeShown, dayText, foldsRest, glanceSplit, joinText } from '../approvalCard'
+import { basisSummary, changeAlerts, changeShown, dayText, foldsRest, glanceSplit, joinText, mainChange } from '../approvalCard'
 
-/** One change: before → after with, for money, the difference (else the change in percent). */
-const changeFact = (c: ApprovalFieldView): InfoValue => ({ label: c.label, value: <Change {...changeShown(c)} note={c.diffShown ?? percentText(c.changePercent)} /> })
+/** One change: before → after with, for money, the difference. No percentage: beside a rate (10 → 18) it reads as the value. */
+const changeFact = (c: ApprovalFieldView, large = false): InfoValue => ({ label: c.label, value: <Change {...changeShown(c)} note={c.diffShown} large={large} /> })
 
 /**
- * ① What changes. What the approver must look at is on top (承認疲れを減らす, owner 2026-12-23): what the rules asking for
- * the OK speak of, money, the state and the links; the other changes stand in one line of what they become, and
- * `RestChanges` behind ［くわしく］ has each from its value before. Nothing the request changes is left unnamed.
- * `unfolded`: every change in full, with what the card says on top (`changeAlerts`) — a set one press sends shows all of
- * what goes, and has no ［くわしく］ of its own.
+ * ① What changes: the one change that matters most large (`mainChange`), then what the approver must look at (承認疲れを
+ * 減らす, owner 2026-12-23): what the rules asking for the OK speak of, money, the state and the links; the others stand in
+ * one line of what they become, and `RestChanges` behind ［くわしく］ has each from its value before. Nothing the request
+ * changes is left unnamed. `unfolded`: every change in full, with what the card says on top (`changeAlerts`) — a set one
+ * press sends shows all of what goes, and has no ［くわしく］ of its own.
  */
 export function ChangeSection({ view, unfolded = false }: { view: ApprovalView; unfolded?: boolean }) {
   const { top, rest } = glanceSplit(view.changes, !unfolded && foldsRest(view))
   const alerts = unfolded ? changeAlerts(view) : []
+  const main = mainChange(top)
+  const others = top.filter(c => c !== main)
   return (
-    <section aria-label="何がどう変わるか" className="mt-2">
-      {alerts.length > 0 && <div role="note" className={`space-y-1 rounded-control border px-2 py-1.5 text-small text-text ${STATE_BOX.warn}`}>{alerts.map(a => <p key={a}>{a}</p>)}</div>}
-      {view.recordTitle && <p className="text-body text-text">{view.recordTitle}</p>}
-      {top.length > 0 && <Facts label="変える項目" values={top.map(changeFact)} />}
+    <section aria-label="何がどう変わるか">
+      {alerts.length > 0 && <div role="note" className={`mt-2 space-y-1 rounded-control border px-2 py-1.5 text-small text-text ${STATE_BOX.warn}`}>{alerts.map(a => <p key={a}>{a}</p>)}</div>}
+      {unfolded && view.recordTitle && <p className="mt-2 text-body text-text">{view.recordTitle}</p>}
+      {main && <KeyValues values={[changeFact(main, true)]} />}
+      {others.length > 0 && <Facts label="変える項目" values={others.map(c => changeFact(c))} />}
       {unfolded && <SteadyFields view={view} />}
-      {rest.length > 0 && <p data-other-changes className="mt-2 line-clamp-3 break-words text-body text-text">
+      {rest.length > 0 && <p data-other-changes className="mt-3 line-clamp-3 break-words text-body text-text">
         <span className="text-text-muted">ほかに変わる {rest.length} 件：</span>{rest.map(c => `${c.label} → ${changeShown(c).after}`).join('、')}
       </p>}
       {view.create && <>
-        <p className="mt-1 text-small text-text-muted">新しく作る{view.similar?.typeLabel ?? 'もの'}</p>
-        <p className="break-words text-title text-text">{view.create.title}</p>
+        <KeyValues values={[{ label: `新しく作る${view.similar?.typeLabel ?? 'もの'}`, value: view.create.title }]} />
         {view.create.fields.length > 0 && <Facts label="作るものの中身" values={view.create.fields.map(f => ({ label: f.label, value: f.shown }))} />}
       </>}
     </section>
@@ -51,7 +53,7 @@ function SteadyFields({ view }: { view: ApprovalView }) {
 export function RestChanges({ view }: { view: ApprovalView }) {
   const { rest } = glanceSplit(view.changes, foldsRest(view))
   return <>
-    {rest.length > 0 && <div><p className="font-strong text-text">ほかに変わる項目</p><Facts label="ほかに変わる項目" values={rest.map(changeFact)} /></div>}
+    {rest.length > 0 && <div><p className="font-strong text-text">ほかに変わる項目</p><Facts label="ほかに変わる項目" values={rest.map(c => changeFact(c))} /></div>}
     <SteadyFields view={view} />
   </>
 }
@@ -160,7 +162,7 @@ export function DuplicateCheck({ view, names, chosen, actable, locked, linkMeeti
   // Always said, whatever was found: records the person cannot read are left out of this list (and of its count).
   const outsideNote = <>
     {similar.outside === 'unavailable' && <p className="mt-1 text-caption text-text-muted">{view.systemLabel} にはいま聞けませんでした（ACB にあるものだけを出しています）</p>}
-    <p className="mt-1 text-caption text-text-muted">{SIMILAR_UNREADABLE_LEFT_OUT}</p>
+    <p className="mt-1 text-caption text-text-subtle">{SIMILAR_UNREADABLE_LEFT_OUT}</p>
   </>
   if (items.length === 0) return <div className="mt-2 text-small text-text-muted"><p>似ているもの（すでにある{similar.typeLabel}）：見つかりませんでした</p>{outsideNote}</div>
   const list = (
@@ -184,7 +186,7 @@ export function DuplicateCheck({ view, names, chosen, actable, locked, linkMeeti
           <button type="button" disabled={locked} onClick={onChooseAgain} className="ml-auto text-small text-link hover:underline disabled:opacity-disabled">選び直す</button>
         </p>
       ) : <>
-        <p className="text-small font-strong text-text">まず確かめてください：すでにある{similar.typeLabel}と同じではありませんか？</p>
+        <p className="text-small font-strong text-text">同じ{similar.typeLabel}ではありませんか？</p>
         {list}
         <div className="mt-1.5 flex flex-wrap items-center gap-3">
           <Button size="sm" variant="secondary" disabled={locked} onClick={onDistinct}>別の{similar.typeLabel}として作る</Button>

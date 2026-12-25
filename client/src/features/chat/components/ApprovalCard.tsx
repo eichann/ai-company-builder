@@ -183,10 +183,11 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
   const mustChoose = canAnswer && similarItems.length > 0 && !distinct
   const answering = canAnswer && !unknown.unsure
   const reasonEmpty = reason.trim() === ''
+  const hint = answering ? answerHint({ mustChoose, reasonEmpty, rulesChanged: !approvable(view) }) : null
   const skillView = view.skill ? { ...view, skill: view.skill } : null
   const press = skillView
-    ? <Button variant="primary" aria-describedby={hintId} disabled={busy || reasonEmpty} onClick={() => void placeSkill(view)}>{busy ? '置いています…' : '承認して置く'}</Button>
-    : <Button variant="primary" aria-describedby={hintId} disabled={busy || reasonEmpty || mustChoose || !approvable(view)} onClick={() => void act('approve', view)}>{busy ? '承認しています…' : '承認する'}</Button>
+    ? <Button variant="primary" aria-describedby={hint ? hintId : undefined} disabled={busy || reasonEmpty} onClick={() => void placeSkill(view)}>{busy ? '置いています…' : '承認して置く'}</Button>
+    : <Button variant="primary" aria-describedby={hint ? hintId : undefined} disabled={busy || reasonEmpty || mustChoose || !approvable(view)} onClick={() => void act('approve', view)}>{busy ? '承認しています…' : '承認する'}</Button>
   const placeAgain = skillView?.skill.viewerMayPlace && !unknown.unsure
   return (
     <InfoCard label="承認のお願い" data={{ 'data-state': view.state }} state={CARD_STATE[view.state]}
@@ -197,13 +198,13 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
           <ArrowsOut size={12} aria-hidden />大きく開く（タブ）
         </Button>}
       </span>}
-      line={<>{stateLine(view, names)}{!pending && view.state !== 'sent_back' && view.outcome && <span className="ml-2 text-small text-text-subtle">{outcomeByText(view.outcome, names)}・{dayText(view.outcome.at)}</span>}</>}
+      line={<>{view.recordTitle && <span className="mr-2 text-text">{view.recordTitle}</span>}{stateLine(view, names)}{!pending && view.state !== 'sent_back' && view.outcome && <span className="ml-2 text-small text-text-subtle">{outcomeByText(view.outcome, names)}・{dayText(view.outcome.at)}</span>}</>}
       alerts={changeAlerts(view)}
       primary={answering ? press : placeAgain ? <Button variant="primary" disabled={locked} onClick={() => void placeSkill(view)}>もう一度置く</Button> : undefined}
       others={answering
-        ? <Button aria-describedby={hintId} disabled={busy || reasonEmpty} onClick={() => void act('send-back', view)}>{skillView ? '断る' : '差し戻す'}</Button>
+        ? <Button aria-describedby={hint ? hintId : undefined} disabled={busy || reasonEmpty} onClick={() => void act('send-back', view)}>{skillView ? '断る' : '差し戻す'}</Button>
         : canWithdraw && !canAnswer ? <Button disabled={locked} onClick={() => void act('withdraw', view)}>取り下げる</Button> : undefined}
-      note={answering ? <span id={hintId}>{answerHint({ mustChoose, reasonEmpty, rulesChanged: !approvable(view) })}</span> : undefined}
+      note={hint ? <span id={hintId}>{hint}</span> : undefined}
       actionsStay={answering}
       more={skillView ? undefined : <>
         <RestChanges view={view} />

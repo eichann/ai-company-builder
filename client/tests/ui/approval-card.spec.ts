@@ -81,7 +81,8 @@ test('the approver sees the change, basis, precedents and materials; 「承認�
   const change = card.getByRole('region', { name: '何がどう変わるか' })
   await expect(change).toContainText('1,200,000')
   await expect(change).toContainText('1,500,000')
-  await expect(change).toContainText('+25%')
+  // No percentage: beside a rate it reads as the value itself.
+  await expect(change).not.toContainText('%')
   // Behind ［くわしく］ (owner 2026-12-25) the basis is one line with the quote's first words (owner decision 2026-11-28).
   await expect(card.getByText('根拠：『チャット窓口も最初から入れたい』（材料 2）')).toBeHidden()
   await card.getByText('くわしく', { exact: true }).click()
@@ -92,7 +93,6 @@ test('the approver sees the change, basis, precedents and materials; 「承認�
   await card.getByText('前例（同じ部署・同じ欄の承認）：1 件').click()
   await expect(card.getByRole('list', { name: '前例' })).toContainText('対象部署が増えたため')
   await expect(card).toContainText('山田さんの承認待ち')
-  await expect(card).toContainText('中身が変わっていないことを確かめて承認します')
   const reason = card.getByRole('textbox')
   await expect(reason).toHaveValue('先方が対象を広げたいと言ったため')
   await expect(card).toContainText('AI の下書き。直せます')
@@ -111,18 +111,20 @@ test('the approver sees the change, basis, precedents and materials; 「承認�
 // 承認疲れを減らす (owner 2026-12-23): what the approver must look at is on top — what the rule asking the OK speaks of,
 // money with its difference, the state in words — with the rule's own words; a field the rule speaks of that does not
 // change shows its value; the other changes fold under one line and open to all of them. Approving sends the same hash.
-test('an OK for an action: the rule\'s field, money and the state on top with the rule\'s words; the rest named in sight, their values before one press away', async ({ page }) => {
+test('an OK for an action: money large, the rule\'s field and the state under it with the rule\'s words; the rest named in sight, their values before one press away', async ({ page }) => {
   const state = await openPreview(page, 'approval-card', { kind: 'ok' })
   const card = page.getByRole('group', { name: '承認のお願い' })
   const top = card.locator('[aria-label="変える項目"] [data-fact]')
-  await expect(top).toHaveCount(3)
-  await expect(top.nth(0)).toContainText('割引')
-  await expect(top.nth(0)).toContainText('18')
-  await expect(top.nth(1)).toContainText('金額')
-  await expect(top.nth(1)).toContainText('−150,000円')
-  await expect(top.nth(2)).toContainText('状態')
-  await expect(top.nth(2)).toContainText('進めている')
-  await expect(top.nth(2)).toContainText('受注')
+  const main = card.locator('[data-key-value]')
+  await expect(main).toHaveCount(1)
+  await expect(main).toContainText('1,350,000円')
+  await expect(main).toContainText('−150,000円')
+  await expect(top).toHaveCount(2)
+  await expect(top.nth(0)).toHaveText(/割引.*10.*18$/)
+  await expect(top.nth(1)).toContainText('進めている')
+  await expect(top.nth(1)).toContainText('受注')
+  const size = (text: string) => card.getByText(text, { exact: true }).evaluate(el => parseFloat(getComputedStyle(el).fontSize))
+  expect(await size('1,350,000円')).toBeGreaterThan(await size('受注'))
   await expect(card).not.toContainText('open')
   await expect(card.getByRole('note')).toHaveText('割引が 15% を超えるので、営業の責任者の OK が要ります')
   // The other changes are named in sight with what they become; from which value is one press away.

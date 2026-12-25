@@ -50,12 +50,6 @@ export type ApprovalResult =
 export const nameOf = (names: Record<string, string>, userId: string | null | undefined) =>
   (userId && names[userId]) || 'メンバー'
 
-/** 「+25%」「-12.5%」 */
-export function percentText(p: number | null): string | null {
-  if (p === null) return null
-  return `${p > 0 ? '+' : ''}${p}%`
-}
-
 /** The card's status line for each state (names from the app's member list). */
 export function stateLine(v: ApprovalView, names: Record<string, string>): string {
   const first = v.changes[0]

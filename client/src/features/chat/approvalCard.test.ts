@@ -2,8 +2,7 @@
 // first words, the line beside the buttons says what is missing, and only a press that finished the request moves a list on.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { APPROVE_HASH_NOTE } from '../../../../shared/types/approvals'
-import { answerHint, basisSummary, changeAlerts, foldsRest, hiddenText, pressFinished, quotePeek, QUOTE_PEEK_MAX } from './approvalCard'
+import { answerHint, basisSummary, changeAlerts, foldsRest, hiddenText, mainChange, pressFinished, quotePeek, QUOTE_PEEK_MAX } from './approvalCard'
 
 test('the folded basis row shows the quote\'s first line, cut where it is long and marked when more follows', () => {
   assert.equal(quotePeek('受講者を 40 名から 60 名に増やしたい'), '受講者を 40 名から 60 名に増やしたい')
@@ -24,10 +23,10 @@ test('the basis row: the quote first, else the materials; nothing to unfold → 
   assert.equal(basisSummary({ basis: basis('  '), materials: [] }), null)
 })
 
-test('the line beside the buttons: choose first, then the reason, then what 「承認する」 checks', () => {
+test('the line beside the buttons: choose first, then the reason, then nothing', () => {
   assert.equal(answerHint({ mustChoose: true, reasonEmpty: true }), '先に「同じかどうか」を選ぶと承認できます')
   assert.equal(answerHint({ mustChoose: false, reasonEmpty: true }), '理由を書くと押せます')
-  assert.equal(answerHint({ mustChoose: false, reasonEmpty: false }), APPROVE_HASH_NOTE)
+  assert.equal(answerHint({ mustChoose: false, reasonEmpty: false }), null)
 })
 
 test('a press finished the request only in the state it meant: a failed or stale write stays on the card', () => {
@@ -69,7 +68,7 @@ void test('a request whose rule was written otherwise since cannot be approved f
   assert.equal(approvable({ state: 'pending', glance }), false)
   assert.equal(approvable({ state: 'pending', glance: { ...glance, rulesChanged: false } }), true)
   assert.equal(approvable({ state: 'pending', glance: undefined }), true)
-  assert.match(answerHint({ mustChoose: false, reasonEmpty: false, rulesChanged: true }), /承認できません/)
+  assert.match(answerHint({ mustChoose: false, reasonEmpty: false, rulesChanged: true }) ?? '', /承認できません/)
   assert.match(rulesChangedText(true), /もう一度お願いしてください/)
   assert.match(rulesChangedText(false), /お願いした人に/)
 })
@@ -99,4 +98,16 @@ test('what is out of the ordinary stands on top: the reasons only while the OK i
   assert.deepEqual(changeAlerts(view), ['割引が 15% を超えるので', '似ているお願いが、ほかに 2 件承認を待っています'])
   assert.deepEqual(changeAlerts({ ...view, state: 'approved' }), [])
   assert.match(changeAlerts({ ...view, glance: { reasons: [], rulesChanged: true, steady: [] } })[0], /決まりが書き換わりました/)
+})
+
+test('the change drawn large: money (also where a rule asks about it), else the state, else the only change; never a guess among several', () => {
+  const row = (field: string, more: object = {}) => ({ field, label: field, before: 1, after: 2, beforeShown: '1', afterShown: '2', changePercent: null, ...more })
+  const discount = row('discount', { mark: 'rule' })
+  const state = row('state', { mark: 'state' })
+  const ruledMoney = row('amount', { mark: 'rule', diffShown: '−150,000円' })
+  assert.equal(mainChange([discount, state, ruledMoney]), ruledMoney)
+  assert.equal(mainChange([discount, state]), state)
+  assert.equal(mainChange([discount]), discount)
+  assert.equal(mainChange([discount, row('memo')]), null)
+  assert.equal(mainChange([]), null)
 })
