@@ -86,6 +86,8 @@ interface World {
 function world(o: World) {
   const calls: string[] = []
   const sent: string[] = []
+  /** The windows a work was through with for certain (`finished`): one of them may be closed for a look. */
+  const sure: string[] = []
   const told: string[] = []
   /** Told each step's material. */
   const heard: { material: (m: unknown) => void } = { material: () => {} }
@@ -107,7 +109,7 @@ function world(o: World) {
       },
     }
     return {
-      async enter(_stopped, h) { hooks = h; return true }, async leave() {},
+      async enter(_stopped, h) { hooks = h; return true }, async leave() {}, finished() { sure.push(host) },
       async snapshot() {
         return readBrowserPageSnapshot(JSON.stringify({ address: `https://${host}/items/new`, title: '登録', text: '登録', truncated: false, elements: [{ ref: 1, role: 'button', name: '保存', logLabel: '保存' }] }), host)
       },
@@ -168,7 +170,7 @@ function world(o: World) {
     window: (_c, host) => surfaces.get(host) ?? null, reader: () => ({ async read() { return { status: 404, body: '' } }, closed: () => false }), registered: () => true,
     api: api as never, operator: () => operator, cliPath: () => '/bin/operator', parentEnv: () => ({}), now, writeStartMs: 1, pressGapMs: 1, log: { info() {} }, onWaiting: c => told.push(c), ...(o.decisionMs ? { decisionMs: o.decisionMs } : {}),
   })
-  return { calls, sent, told, heard, state, context, wire, wiring: wire() }
+  return { calls, sent, sure, told, heard, state, context, wire, wiring: wire() }
 }
 
 type Wiring = ReturnType<typeof world>['wiring']
@@ -689,4 +691,24 @@ test('the newest hundred cards are kept: an older one is gone from every screen,
   assert.equal(p.wiring.previewCard('u-2', COMPANY, id('bo', 2)), undefined, 'another member\'s')
   p.wiring.clear()
   assert.equal(p.wiring.previewCard('u-1', COMPANY, id('bo', 101)), undefined, 'gone with the sign-out')
+})
+
+test('a window is given up for a look only by a work that ended for certain: not in doubt, not a trial, not stopped, not waiting', async () => {
+  const host = SKILLS.coupons.host
+  const whole = world({})
+  await request(whole).words
+  assert.deepEqual([whole.sent, whole.sure], [[host], [host]])
+  const doubt = world({ noSiteAnswer: true })
+  await request(doubt).words
+  assert.deepEqual([doubt.sent, doubt.sure], [[host], []], 'nobody knows whether it was sent')
+  const trial = world({})
+  await request(trial, { trial: true }).words
+  assert.deepEqual(trial.sure, [], 'a trial\'s form stays to be looked at')
+  const waits = world({ card: 'press' })
+  const r = request(waits)
+  await cardUp(waits, 'press')
+  assert.deepEqual(waits.sure, [], 'it waits for the person')
+  r.stop()
+  await r.words
+  assert.deepEqual(waits.sure, [], 'stopped')
 })
