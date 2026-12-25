@@ -49,7 +49,9 @@ export interface DocPrintPort {
  */
 export const SETTLE_CODE = `(async () => {
   for (const image of document.images) if (image.loading === 'lazy') image.loading = 'eager'
-  const frame = () => new Promise(resolve => { requestAnimationFrame(() => setTimeout(resolve)); setTimeout(resolve, 100) })
+  // Never passed over: what comes into view appears only once that place is drawn (a busy computer took 100 to 430 ms for
+  // it, and a part was missing). Never drawn: the printing's own limit ends it, with no PDF.
+  const frame = () => new Promise(resolve => { requestAnimationFrame(() => setTimeout(resolve)) })
   const page = document.scrollingElement
   const scrolled = [...document.querySelectorAll('*')].filter(e => e === page || (e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)))
   for (const e of scrolled) {
@@ -118,7 +120,7 @@ const HOSTS_NAMED_MAX = 3
 const WHY_WORDS: Readonly<Record<Extract<DocPrintOutcome, { ok: false }>['why'], string>> = {
   unavailable: 'いまは PDF にできません。もう一度お試しください。',
   unsettled: 'ページの中身が動き続けているため、PDF にできませんでした。動きを止めたページにしてください。',
-  timeout: 'ページの用意に時間がかかりすぎたため、PDF にできませんでした。',
+  timeout: 'ページの用意に時間がかかりすぎたため、PDF にできませんでした。少し待ってから、もう一度お試しください。',
   failed: 'PDF にできませんでした。もう一度お試しください。',
 }
 
