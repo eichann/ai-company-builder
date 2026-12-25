@@ -12,11 +12,13 @@ import type { ActionDef, TypeDefinition } from './contract'
 /** Why a person should press it, in words; empty = nothing to say. */
 function reasons(t: TypeDefinition, a: ActionDef, own: readonly string[]): string[] {
   const label = (field: string) => `「${t.fields[field]?.label ?? field}」`
-  const told = a.notify.filter(f => !own.includes(f))
+  // Someone else for at least one of those who may ask: two fields that may ask are two people.
+  const other = (field: string) => own.some(o => o !== field)
+  const told = a.notify.filter(other)
   return [
     ...(a.decision ? ['判断として残る操作です（decision）'] : []),
     ...(a.approval === 'prior' ? ['あとで元に戻せない印が付いています（approval: prior）'] : []),
-    ...(a.handTo !== null && !own.includes(a.handTo) ? [`${label(a.handTo)}の人に番が移ります（hand_to。ほかの人に移る時は、頼まれた AI は断られます）`] : []),
+    ...(a.handTo !== null && other(a.handTo) ? [`${label(a.handTo)}の人に番が移ります（hand_to。ほかの人に移る時は、頼まれた AI は断られます）`] : []),
     ...(told.length > 0 ? [`${told.map(label).join('・')}の人に知らせが届きます（notify）`] : []),
   ]
 }

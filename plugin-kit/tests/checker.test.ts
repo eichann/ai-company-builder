@@ -353,7 +353,7 @@ states: [open, closed]
 initial: open
 final: [closed]
 actions:
-  finish: { label: 済ませる, from: [open], to: closed, who: [assignee], ${action} }
+  finish: { label: 済ませる, from: [open], to: closed, who: [assignee, requested_by], ${action} }
 ---
 `
   const said = (action: string) => {
@@ -371,6 +371,9 @@ actions:
     // Without `ai_on_request` the AI never runs it: nothing to say.
     assert.deepEqual(said(more), [], more)
   }
+  // Two who may ask: the other one is someone else.
+  assert.equal(said('ai_on_request: [assignee, requested_by], hand_to: assignee').length, 1)
+  assert.equal(said('ai_on_request: [assignee, requested_by], notify: assignee').length, 1)
   // And the check itself says it.
   const r = variant({ 'types/deal.md': [[/^(  [a-z_]+: +\{ label: [^\n]*?)who: \[assignee\],/m, '$1who: [assignee], ai_on_request: [assignee], decision: true,']] })
   assert.equal(warnings(r.findings, 'asked-ai-judges').length, 1, JSON.stringify(r.findings))
