@@ -48,7 +48,8 @@ const PAGES: Record<string, string> = {
   'chart.html': page(`<div style="height: 3000px"></div><canvas id="c" width="300" height="200"></canvas><script>${'const g = document.getElementById("c").getContext("2d"); const draw = v => { g.clearRect(0, 0, 300, 200); g.fillRect(20, 200 - v, 60, v) }'}
     addEventListener('load', () => { const from = performance.now(); const step = () => { const t = Math.min(1, (performance.now() - from) / 1000); draw(Math.round(180 * t)); if (t < 1) requestAnimationFrame(step) }; step() })</script>`),
   'chart-still.html': page('<div style="height: 3000px"></div><canvas id="c" width="300" height="200"></canvas><script>const g = document.getElementById("c").getContext("2d"); g.fillRect(20, 20, 60, 180)</script>'),
-  'chart-endless.html': page('<canvas id="c" width="300" height="200"></canvas><script>const g = document.getElementById("c").getContext("2d"); setInterval(() => { g.fillStyle = `hsl(${Math.random() * 360} 80% 50%)`; g.fillRect(0, 0, 300, 200) }, 50)</script>'),
+  // Each drawing in a colour not used before (all 16,777,216 come before one returns): two alike by chance would be a page at rest.
+  'chart-endless.html': page('<canvas id="c" width="300" height="200"></canvas><script>const g = document.getElementById("c").getContext("2d"); let n = 0; setInterval(() => { n = (n + 4801) % 0x1000000; g.fillStyle = "#" + n.toString(16).padStart(6, "0"); g.fillRect(0, 0, 300, 200) }, 50)</script>'),
   'broken-image.html': page('<img src="broken.png">'),
   'broken-data.html': page('<img src="data:image/png;base64,AAAA">'),
   'broken-later.html': page('<script>addEventListener("load", () => setTimeout(() => { const i = new Image(); i.src = "broken.png"; document.body.append(i) }, 300))</script>'),
