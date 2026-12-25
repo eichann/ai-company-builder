@@ -919,7 +919,7 @@ describe('順番に何人も通る物', () => {
     expect(shown.content.people.map(p => p.member)).toEqual(['u-kashiwagi'])
     const id = await made(plan)
     round(0)
-    for (const name of [undefined, M]) expect(await look(id, turn([[1, '回覧'], name]))).toEqual({ is: 'held', why: 'not_asked' })
+    for (const name of [undefined, M, 'ほか の人']) expect(await look(id, turn([[1, '回覧'], name]))).toEqual({ is: 'held', why: 'not_asked' })
     now = ms(plan.times[0].until)
     svc.sweep(CO)
     expect(told).toEqual([])
@@ -948,7 +948,12 @@ describe('順番に何人も通る物', () => {
     round(2)
     expect(await look(id, { is: 'unsure' })).toEqual({ is: 'held', why: 'unsure' })
     expect(await look(id, missing)).toEqual({ is: 'held', why: 'not_found' })
+    // Seen waiting again, outside any round: the count begins anew.
+    now += 3 * H
+    await look(id, turn(['1次', K]))
     round(3)
+    expect(await look(id, missing)).toEqual({ is: 'held', why: 'not_found' })
+    round(4)
     expect(await look(id, missing)).toEqual({ is: 'ended', why: 'not_found' })
     expect([posted.length, told]).toEqual([1, [{ of: 'end', why: 'not_found' }]])
   })
