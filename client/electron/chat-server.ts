@@ -287,6 +287,8 @@ export interface ChatServerConfig extends AgentHost {
    * is asked live before each tool call. Unknown → nothing is stopped.
    */
   prepareAgentStop?: (companyId: string) => Promise<{ refused?: string; toolStopped: ToolStopCheck }>
+  /** Whether the site is one the company set and ACB's browser opens here for this member, as this app knows it now (shared/company-site-tools.ts). */
+  isCompanySite?: (companyId: string, host: string) => boolean
   /** False while an administrator has stopped the AI: titles are not generated (the renderer keeps its own). */
   oneShotAiAllowed?: () => boolean
   /**
@@ -749,6 +751,8 @@ export async function startChatServer(config: ChatServerConfig) {
     const browserStandIn = !aiTurnStep && connection.ownsConversation && !can.browserOperator && companyId
       ? config.createBrowserStandIn?.({ companyId, conversationId: appSessionId || null, agent: authMode, pc: browserPc })
       : undefined
+    // The company's sites are kept to ACB's browser only in a turn that has it: a refusal always leaves a way on.
+    const companySite = companyId && config.isCompanySite && (browserInspect || browserStandIn) ? (host: string) => config.isCompanySite!(companyId, host) : undefined
     // 「確認をお願いする」 (review/tools.ts): the AI hands its work to the member and
     // stops; the accepted request becomes a part of the reply (the card, stored with it).
     const review = !aiTurnStep && connection.ownsConversation && workingDirectory
@@ -1026,7 +1030,7 @@ export async function startChatServer(config: ChatServerConfig) {
     // settings off) and the API key keep everything in the system message as before.
     const standingSlot = connection.ownsConversation && !aiTurnStep
     const turnSystem = standingSlot ? turnPrompt.trim() : `${finalSystemPrompt || ''}${turnPrompt}`
-    const modelRequest = { ...(standingSlot && finalSystemPrompt ? { standingInstructions: finalSystemPrompt } : {}), workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references, companyFiles: companyFiles?.tools, review, appCommands, records: turnRecords, webResearch: webResearch?.tools, browserRequest, browserInspect, browserStandIn, secondOpinion, writeGuard, privateReads, askUser, onEvent, steering: turn?.steering, onPromptSuggestion: turn?.onPromptSuggestion, toolEventContext, sandbox, turnEnv, toolStop: turnStop?.toolStopped, ...(skillFolders?.length ? { skillFolders } : {}), ...(stepConsultation ? { appMcpOnly: true } : {}), ...(shelf?.rootMarker ? { projectRootMarker: shelf.rootMarker } : {}), ...(aiTurnStep ? { unattended: { builtinTools: aiTurnStep.builtinTools, ...(stepArea && typeof stepArea === 'object' && stepArea.readOutside ? { readDirs: [stepArea.readOutside] } : {}) } } : {}) }
+    const modelRequest = { ...(standingSlot && finalSystemPrompt ? { standingInstructions: finalSystemPrompt } : {}), workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references, companyFiles: companyFiles?.tools, review, appCommands, records: turnRecords, webResearch: webResearch?.tools, browserRequest, browserInspect, browserStandIn, secondOpinion, writeGuard, privateReads, askUser, onEvent, steering: turn?.steering, onPromptSuggestion: turn?.onPromptSuggestion, toolEventContext, sandbox, turnEnv, toolStop: turnStop?.toolStopped, companySite, ...(skillFolders?.length ? { skillFolders } : {}), ...(stepConsultation ? { appMcpOnly: true } : {}), ...(shelf?.rootMarker ? { projectRootMarker: shelf.rootMarker } : {}), ...(aiTurnStep ? { unattended: { builtinTools: aiTurnStep.builtinTools, ...(stepArea && typeof stepArea === 'object' && stepArea.readOutside ? { readDirs: [stepArea.readOutside] } : {}) } } : {}) }
     let usedMemo = false
     const recoveryEvent = (status: HandoffRecovery['status']) => {
       if (companyId && appSessionId) config.onRecovery?.(companyId, appSessionId, { status, usedMemo, at: new Date().toISOString() })

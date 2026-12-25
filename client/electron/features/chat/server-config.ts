@@ -404,6 +404,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       const [stop] = await Promise.all([deps.agentStop?.prepareTurn(companyId), deps.browserFreshBeforeTurn?.(companyId).catch(() => undefined)])
       return stop ?? { toolStopped: () => null }
     } : undefined,
+    isCompanySite: (companyId, host) => deps.browserPc.opensHere(companyId, host),
     oneShotAiAllowed: deps.agentStop ? () => deps.agentStop!.oneShotAiAllowed() : undefined,
     onToolEvent: event => deps.agentEvents.record(event),
     toolEventPaths: () => deps.agentEvents.paths(),

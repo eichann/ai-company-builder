@@ -70,6 +70,7 @@ import { DANGEROUS_COMMANDS } from '../../shared/dangerous-commands'
 import { claudeManagedSandboxPresent } from './claude-managed-settings'
 import { CLAUDE_READER_BUILTIN_TOOLS, CLAUDE_SUBAGENT_TOOLS, claudeReaderAgent, CONSULTATION_SUBAGENTS, readOnlySubagentRefusal, SUBAGENT_CAP_REFUSAL, subagentLaunchInput, toolResultIds } from './claude-subagents'
 import { READER_SUBAGENT } from '../../shared/agents/subagents'
+import { COMPANY_SITE_WORDS, opensCompanySite } from '../../shared/company-site-tools'
 import { BLOCKED_READ_MESSAGE, CLAUDE_SANDBOX_UNAVAILABLE_RE, SANDBOX_MESSAGES, claudeSandboxOptions, deniedFileToolPlace, parseSandboxViolation, skillWriteRefusalContext, sandboxConcern, sandboxRefusalContext } from '../../shared/agents/sandbox-policy'
 
 type StreamPart = Awaited<ReturnType<ReturnType<typeof claudeCode>['doStream']>>['stream'] extends ReadableStream<infer P> ? P : never
@@ -319,7 +320,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       return CLAUDE_LOGIN_REJECTED_WORDS
     },
     signInAccepted: turn => config.claudeLogin?.accepted(turn.startedAt),
-    createChatModel({ workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references: givenReferences, companyFiles: givenCompanyFiles, review: givenReview, appCommands: givenAppCommands, records, webResearch: givenWebResearch, browserRequest: givenBrowserRequest, browserInspect: givenBrowserInspect, secondOpinion: givenSecondOpinion, writeGuard, privateReads, askUser: givenAskUser, onEvent, steering: givenSteering, onPromptSuggestion: givenSuggestion, toolEventContext, sandbox, turnEnv, toolStop, unattended, standingInstructions, contextCompaction: givenCompaction, ownTools, skillFolders, appMcpOnly }) {
+    createChatModel({ workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references: givenReferences, companyFiles: givenCompanyFiles, review: givenReview, appCommands: givenAppCommands, records, webResearch: givenWebResearch, browserRequest: givenBrowserRequest, browserInspect: givenBrowserInspect, secondOpinion: givenSecondOpinion, writeGuard, privateReads, askUser: givenAskUser, onEvent, steering: givenSteering, onPromptSuggestion: givenSuggestion, toolEventContext, sandbox, turnEnv, toolStop, companySite, unattended, standingInstructions, contextCompaction: givenCompaction, ownTools, skillFolders, appMcpOnly }) {
       // An unattended step (ai-turns.md) gets only its record tools: nothing else the app adds, nobody to ask.
       const references = unattended ? undefined : givenReferences
       const companyFiles = unattended ? undefined : givenCompanyFiles
@@ -384,6 +385,10 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         }
         const stopped = stoppedVerdict(String(input.tool_name))
         if (stopped) return stopped
+        if (opensCompanySite(String(input.tool_name), input.tool_input, companySite)) {
+          logInfo('hooks', 'refused another tool on a site the company registered', { tool: logCode(String(input.tool_name)) })
+          return verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: COMPANY_SITE_WORDS.refused } }, 'guard-denied')
+        }
         // A read-only turn's sub-agents: only its read-only helper, and only read tools inside it (claude-subagents.ts).
         const subagentRefused = readerTools ? readOnlySubagentRefusal(input, readerTools) : undefined
         if (subagentRefused) {

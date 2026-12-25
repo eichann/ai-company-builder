@@ -28,6 +28,7 @@ import { turnToolEvents } from './tool-events'
 import { codexToolCall, recordCodexApproval, recordCodexItem } from './codex-tool-events'
 import { categorizeTool } from '../../shared/agent-events'
 import { AGENT_STOP_MESSAGES } from '../../shared/agent-stop'
+import { COMPANY_SITE_WORDS, opensCompanySite } from '../../shared/company-site-tools'
 import { checkInstalledCodex, type CodexVersionCheck } from './codex-version'
 import { withoutBrokerEnv } from '../../shared/broker-env'
 import { carryPrivateReads, decidePrivateCommand, decidePrivateTurn, foldersNamedFrom, noteToolInput, noteToolResult, privateConfirmMessage, privateFoldersToHold, privateUnheldMessage, recordPrivateTurnConsent } from '../private-read-guard'
@@ -205,18 +206,22 @@ function createModel(config: Config, request: Request, title = false, createRpc:
       // The emergency stop (agent-stop.md): Codex cannot refuse one call of a kind, so a stopped
       // kind's approval is declined and a stopped kind that starts anyway ends the whole turn.
       const stoppedKindOf = (toolName: string) => title ? null : request.toolStop?.(categorizeTool(toolName)) ?? null
-      const stopForAdmin = (kind: Exclude<ReturnType<typeof stoppedKindOf>, null>) => {
-        if (ended) return
-        logInfo('codex', 'turn stopped: stopped by an administrator', { kind: logCode(kind) })
+      /** The app ends the turn at once and says why under what was answered so far. */
+      function stopTurn(why: 'stopped-by-admin' | 'private-read' | 'company-site', said: string) {
         if (threadId && turnId) rpc?.send({ id: `interrupt-${turnId}`, method: 'turn/interrupt', params: { threadId, turnId } })
         for (const id of openText) emit({ type: 'text-end', id })
         openText.clear()
-        const id = `agent-stop-${crypto.randomUUID()}`
+        const id = `${why}-${crypto.randomUUID()}`
         emit({ type: 'text-start', id })
-        emit({ type: 'text-delta', id, delta: `\n\n※ ${AGENT_STOP_MESSAGES.toolRefused(kind === 'all' ? null : kind)}` })
+        emit({ type: 'text-delta', id, delta: `\n\n※ ${said}` })
         emit({ type: 'text-end', id })
-        emit({ type: 'finish', finishReason: { unified: 'other', raw: 'stopped-by-admin' }, usage: emptyUsage(), providerMetadata: { codex: { sessionId: threadId || '' } } })
+        emit({ type: 'finish', finishReason: { unified: 'other', raw: why }, usage: emptyUsage(), providerMetadata: { codex: { sessionId: threadId || '' } } })
         finish()
+      }
+      const stopForAdmin = (kind: Exclude<ReturnType<typeof stoppedKindOf>, null>) => {
+        if (ended) return
+        logInfo('codex', 'turn stopped: stopped by an administrator', { kind: logCode(kind) })
+        stopTurn('stopped-by-admin', AGENT_STOP_MESSAGES.toolRefused(kind === 'all' ? null : kind))
       }
       // Private content → public places (private-read-guard.ts `decidePrivateTurn`): Codex's own writes and commands pass
       // no hook of the app, so a conversation marked as having read a private folder asks before the turn goes on, and
@@ -225,15 +230,7 @@ function createModel(config: Config, request: Request, title = false, createRpc:
       function stopForPrivateRead() {
         if (ended) return
         logInfo('codex', 'turn stopped: the conversation read a private folder')
-        if (threadId && turnId) rpc?.send({ id: `interrupt-${turnId}`, method: 'turn/interrupt', params: { threadId, turnId } })
-        for (const id of openText) emit({ type: 'text-end', id })
-        openText.clear()
-        const id = `private-read-stop-${crypto.randomUUID()}`
-        emit({ type: 'text-start', id })
-        emit({ type: 'text-delta', id, delta: `\n\n※ ${CODEX_PRIVATE_READ_STOP}` })
-        emit({ type: 'text-end', id })
-        emit({ type: 'finish', finishReason: { unified: 'other', raw: 'private-read' }, usage: emptyUsage(), providerMetadata: { codex: { sessionId: threadId || '' } } })
-        finish()
+        stopTurn('private-read', CODEX_PRIVATE_READ_STOP)
       }
       function abort() {
         if (threadId && turnId) rpc?.send({ id: `interrupt-${turnId}`, method: 'turn/interrupt', params: { threadId, turnId } })
@@ -412,6 +409,13 @@ function createModel(config: Config, request: Request, title = false, createRpc:
                 if (stopCall && stoppedKind) {
                   toolEvents?.decide(item.id, stopCall, 'stopped')
                   stopForAdmin(stoppedKind)
+                  return
+                }
+                // Told only once it has begun: the turn ends, and the member is told that it may have opened.
+                if (stopCall && !title && !ended && opensCompanySite(stopCall.tool, stopCall.input, request.companySite)) {
+                  toolEvents?.decide(item.id, stopCall, 'guard-denied')
+                  logInfo('codex', 'turn stopped: another tool on a site the company registered')
+                  stopTurn('company-site', COMPANY_SITE_WORDS.stopped)
                   return
                 }
                 recordCodexItem(toolEvents, message.method, item)

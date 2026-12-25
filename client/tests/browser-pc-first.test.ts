@@ -12,6 +12,7 @@ import { MockLanguageModelV3 } from 'ai/test'
 import { simulateReadableStream } from 'ai'
 import { trustingChatPlace } from './chat-place-trusting.ts'
 import { createBrowserPcFirst } from '../electron/browser-request/pc-first'
+import { createChatServerConfig, type ChatServerConfigDeps } from '../electron/features/chat/server-config'
 import { BROWSER_NOT_READY_AI_WORDS as AI, browserNotReady } from '../shared/browser-not-ready'
 import { BROWSER_PC_CARD, readBrowserPcCard, type BrowserPcCardRef } from '../shared/browser-pc-card'
 import type { BrowserPcView } from '../shared/browser-device'
@@ -58,6 +59,21 @@ test('why the tools cannot run: the AI first, then this PC\'s registration; only
   assert.equal(why('unavailable', false), 'cannot', 'another AI would not help on this PC')
   // Every stop says nothing was opened and that it ends here.
   for (const words of Object.values(AI)) assert.match(words, /サイトは開いていません。.*ここで止まってください/)
+})
+
+/** What the chat server is told of a site: whether other tools are kept from it (shared/company-site-tools.ts). */
+const kept = (s: ReturnType<typeof setup>, host = HOST) =>
+  createChatServerConfig({ browserPc: s.first, claudeCli: {}, config: { load: () => ({}) }, shellEnv: { env: () => ({}) } } as unknown as ChatServerConfigDeps).isCompanySite!(CO, host)
+
+test('another tool is not kept from a site while this PC cannot open it in ACB\'s browser: not registered, waiting, stopped', () => {
+  for (const state of ['none', 'pending', 'revoked', 'unavailable', 'unknown'] as const) assert.equal(kept(setup({ state })), false, state)
+  assert.equal(kept(setup({ state: 'enabled' })), true)
+})
+
+test('…nor from one this member may not use there, or the company did not set', () => {
+  // `sites` is what this member may use: one turned off for them is not in it.
+  assert.equal(kept(setup({ state: 'enabled', sites: ['other.example.test'] })), false)
+  assert.equal(kept(setup({ state: 'enabled' }), 'other.example.test'), false)
 })
 
 test('a company with no site set: no browser tool while this PC is not usable, and its tools unasked once it is', async () => {
