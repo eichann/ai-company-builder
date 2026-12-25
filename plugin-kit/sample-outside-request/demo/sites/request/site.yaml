@@ -1,0 +1,20 @@
+# A fictional request site (no real service), imagined from a hearing: what the demo shows until someone shows the real one.
+label: 備品の申請サイト
+host: request.acb-twin.test
+from: hearing
+login: shared
+pages:
+  - path: /requests/new
+    title: 備品を申請する
+    fields:
+      - { name: item, label: 品名, kind: text }
+      - { name: price, label: 金額（円）, kind: number }
+      - { name: place, label: 受け取る場所, kind: select, options: [本社の受付, 倉庫] }
+      - { name: reason, label: 使う理由, kind: textarea }
+    submit: { label: 申請する, method: POST, path: /requests }
+    done: { title: 申請を受け付けました, number: "R-{n}" }
+  - path: /requests/detail
+    title: 申請の詳細
+    shows:
+      - { name: number, label: 受付番号 }
+      - { name: state, label: 状態 }

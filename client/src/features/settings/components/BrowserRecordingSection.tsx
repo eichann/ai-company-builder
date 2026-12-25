@@ -29,6 +29,12 @@ export function BrowserRecordingSection({ companyId, sites }: { companyId: strin
             {view?.message && <p role="status" className="text-small text-text-muted">{view.message}</p>}
           </>
         )}
+        {view?.state === 'opened' && (
+          <>
+            <div role="status"><Notes notes={view.notes} /></div>
+            <Button size="sm" variant="ghost" disabled={rec.busy} onClick={() => void rec.discard()}>{W.discard}</Button>
+          </>
+        )}
         {view?.state === 'recording' && (
           <>
             <div role="status"><Notes notes={view.notes} /></div>

@@ -27,10 +27,13 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { BrowserWindow, dialog, nativeImage, net as electronNet, screen, session, type Session, type WebContents, type WebFrameMain } from 'electron'
 import { SITE_WINDOW_MIN, SITE_WINDOW_SIZE, siteWindowPlace, type Rect } from './browser-window-place'
 import { windowShowing } from './browser-window-show'
+import { HELD_WINDOW_TITLES } from '../shared/browser-show/example-card'
+import { HELD_WINDOW_LOGIN_SCRIPT, heldWindow, type HeldQuestion, type SendHold } from './browser-send-hold'
 import { normalizeBrowserHost, type BrowserSiteSetting } from '../../shared/core/browser-operation'
 import type { BrowserSignInProvider } from '../../shared/core/browser-sign-ins'
 import { exploreAddressProblem, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
@@ -143,6 +146,13 @@ const RECORDING_BODY_MAX = 64 * 1024
 const RECORDING_START_MS = 20_000
 /** The empty page `openAfresh` goes through. */
 const EMPTY_PAGE = 'about:blank'
+/** A held window's one send made on purpose: how long it may take to fail. */
+const HELD_SAMPLE_MS = 5_000
+/** The page is asked whether a press is still on its way at most this long (one waiting for its own send answers nothing). */
+const HELD_HEARD_MS = 500
+/** A page that draws its login a moment after it loaded is still seen as one. */
+const HELD_LOGIN_LOOK_MS = 1_000
+const HELD_LOGIN_WORLD = 1_207
 /** Said when the site's page could not be opened again and its window was closed. */
 const PAGE_NOT_REOPENED = 'サイトのページを開き直せなかったため、サイトの窓を閉じました。もう一度開いて、ページを確かめてください。'
 /** Said before it when the site was sending the window to its sign-in page. */
@@ -224,6 +234,13 @@ function uploadBody(data: Electron.UploadData[] | undefined): string | undefined
   return Buffer.concat(data.map(d => d.bytes)).toString('utf8')
 }
 
+/** A body carrying a file, the file left out: a held window's recording reads the names of its fields from it. */
+function bodyAroundFiles(data: Electron.UploadData[] | undefined): string | undefined {
+  if (!data?.some(d => d.file !== undefined || d.blobUUID !== undefined)) return undefined
+  const text = Buffer.concat(data.map(d => (d.file === undefined && d.blobUUID === undefined ? d.bytes ?? Buffer.alloc(0) : Buffer.alloc(0))))
+  return text.length <= RECORDING_BODY_MAX ? text.toString('utf8') : undefined
+}
+
 interface SessionState extends BrowserWindowState {
   /** The webContents of the window showing this session now (null: none). */
   contentsId: number | null
@@ -235,6 +252,13 @@ interface SessionState extends BrowserWindowState {
   onBlocked: ((found: BrowserBlockedLoad[]) => void) | null
   /** Told each refusal while the operator has the window (null: it has not), to tell it what the app stopped. */
   onRefused: ((reason: string, resourceType?: string) => void) | null
+  /** The hold of a window opened to show work without sending it (browser-send-hold.ts); null: an ordinary window. */
+  hold: SendHold | null
+  /**
+   * False from the opening of a held window on: it lets out only what the request hook is asked about, and a connection kept
+   * open is no request, from the page or a worker. Here and not a caller's to pass, so no way of making the route forgets it.
+   */
+  sockets: boolean
 }
 
 const REFUSAL_LOG_MS = 10_000
@@ -312,6 +336,8 @@ export function createBrowserWindowShell(options: {
   appWindow?: () => BrowserWindow | null
   /** Tells the person without taking the front (a notification): what a window has to say while they are not in it. */
   notify?: (title: string, words: string) => void
+  /** Asks the person, over a held window, whether one stopped send goes (true). Absent: every one is stopped. */
+  askSend?: (win: BrowserWindow, about: HeldQuestion, signal: AbortSignal) => Promise<boolean>
   /** Login helpers for a site that does not carry its own (`BrowserWindowSite.loginHelpers`); none = none. */
   loginHelpers?: (host: string) => readonly BrowserLoginHelper[]
   /**
@@ -359,8 +385,28 @@ export function createBrowserWindowShell(options: {
   async function routeOnly(ses: Session, site: BrowserSiteSetting, state?: SessionState) {
     refusingProxy ??= startRefusingProxy()
     const port = await refusingProxy
-    const script = browserProxyScript(site, port, state ? proxyHelperHosts(state) : [])
+    const script = browserProxyScript(site, port, state ? proxyHelperHosts(state) : [], state?.sockets)
     await ses.setProxy({ mode: 'pac_script', pacScript: `data:application/x-ns-proxy-autoconfig;base64,${Buffer.from(script).toString('base64')}` })
+  }
+
+  /** Every connection of the session to the refusing proxy, the site's own included; the open ones are closed. */
+  async function routeNowhere(ses: Session) {
+    refusingProxy ??= startRefusingProxy()
+    await ses.setProxy({ mode: 'fixed_servers', proxyRules: `127.0.0.1:${await refusingProxy}`, proxyBypassRules: '<-loopback>' })
+    await ses.closeAllConnections()
+  }
+
+  /** The login of the member's ordinary window, copied into a held window's own session: the cookies the site itself is sent. */
+  async function carryLogin(from: string, to: Session, site: string) {
+    for (const c of await guarded(from).ses.cookies.get({})) {
+      const host = (c.domain ?? '').replace(/^\./, '')
+      if (!(site === host || (!c.hostOnly && site.endsWith(`.${host}`)))) continue
+      await to.cookies.set({
+        url: `${c.secure ? 'https' : 'http'}://${host}${c.path ?? '/'}`, name: c.name, value: c.value, path: c.path,
+        ...(c.hostOnly ? {} : { domain: c.domain }), secure: c.secure, httpOnly: c.httpOnly,
+        ...(c.expirationDate ? { expirationDate: c.expirationDate } : {}), sameSite: c.sameSite,
+      }).catch(() => { /* one that cannot be copied: the person logs in again */ })
+    }
   }
 
   /** The partition's session with its guards, installed once per session (also one only cleared). */
@@ -370,7 +416,7 @@ export function createBrowserWindowShell(options: {
     if (state) return { ses, state }
     const created: SessionState = {
       site: null, mode: 'human', aiGateReady: false, helpers: [], signIns: [], contentsId: null, tally: createRefusalTally(), flushTimer: null,
-      blocked: createBlockedCollector(), onBlocked: null, onRefused: null,
+      blocked: createBlockedCollector(), onBlocked: null, onRefused: null, hold: null, sockets: true,
     }
     states.set(partition, created)
     state = created
@@ -391,6 +437,7 @@ export function createBrowserWindowShell(options: {
         if (found) created.blocked.add(found)
         refuse(created, hostForLog(details.url), decision.reason, details.resourceType)
       }
+      if (decision.allow && created.hold?.take({ ...request, body: bodyAroundFiles(details.uploadData) }, goes => callback({ cancel: !goes }))) return
       callback({ cancel: !decision.allow })
     })
     // The one response header hook: no reporting endpoints, no DNS prefetch of a page's links.
@@ -532,7 +579,7 @@ export function createBrowserWindowShell(options: {
     const parking = new Set<string>()
     /** A parking Chromium refused since the connection was made (the connection may be going: its original may have gone). */
     let parkingFailed = false
-    const endRecording = (reason: 'closed' | 'lost' | 'sign-in') => {
+    const endRecording = (reason: 'closed' | 'lost' | 'sign-in' | 'not-held') => {
       const r = recorder
       if (!r) return
       recorder = null
@@ -578,6 +625,10 @@ export function createBrowserWindowShell(options: {
         }
         case 'Page.navigatedWithinDocument':
           if (params.frameId === mainFrameId && typeof params.url === 'string') observe({ kind: 'page', url: params.url })
+          return
+        // A held window's requests are only of the kinds its hook is asked about: a page using another kind ends the showing.
+        case 'Network.webTransportCreated':
+          if (state.hold) endRecording('not-held')
           return
         case 'Network.requestWillBeSent': {
           const request = params.request as { url: string; method: string; headers?: Record<string, string>; postData?: string; hasPostData?: boolean; postDataEntries?: Array<{ bytes?: string }> }
@@ -887,6 +938,8 @@ export function createBrowserWindowShell(options: {
           mainFrameId = tree.frameTree?.frame?.id ?? null
           await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: BROWSER_RECORDING_SCRIPT, worldName: BROWSER_RECORDING_WORLD, runImmediately: true })
           await dbg.sendCommand('Network.enable', { maxPostDataSize: RECORDING_BODY_MAX })
+          // A held window's sends are the page's own, never passed on by the site's background program: held and recorded as one.
+          if (state.hold) await dbg.sendCommand('Network.setBypassServiceWorker', { bypass: true })
           if (recorder !== observer) return false
           // The page the window shows now is the first step.
           observer.observe({ kind: 'page', url: contents.getURL() })
@@ -909,6 +962,8 @@ export function createBrowserWindowShell(options: {
     }
     /** The same, saying only whether it was done. */
     const command = async (method: string, params: Record<string, unknown>): Promise<boolean> => (await commandAnswer(method, params)) !== null
+    /** What the page reported before now has been heard: its answer comes by the same connection, after them. */
+    const heard = async (): Promise<void> => { try { await contents.debugger.sendCommand('Runtime.evaluate', { expression: '0' }) } catch { /* gone */ } }
     /** The page's first load (the one an `ai` gate waits for before attaching): true once it happened, false at `ms` or the signal. */
     const firstLoaded = (signal: AbortSignal, ms: number): Promise<boolean> => new Promise(resolve => {
       if (loaded) { resolve(true); return }
@@ -927,7 +982,7 @@ export function createBrowserWindowShell(options: {
       contents.once('destroyed', onAbort)
       firstLoad.push(() => done(true))
     })
-    return { setMode, record, command, commandAnswer, firstLoaded, windowClosed: () => endRecording('closed'), endForSignIn }
+    return { setMode, record, command, commandAnswer, heard, firstLoaded, windowClosed: () => endRecording('closed'), endForSignIn }
   }
 
   return {
@@ -939,6 +994,7 @@ export function createBrowserWindowShell(options: {
       state.blocked.drain()
       state.onBlocked = spec.onBlocked ?? null
       state.onRefused = null
+      state.hold = null
       state.mode = 'human'
       state.aiGateReady = false
       const win = new BrowserWindow({
@@ -971,6 +1027,8 @@ export function createBrowserWindowShell(options: {
           disableBlinkFeatures: 'FetchLaterAPI',
         },
       })
+      // From its opening on: one made while the person logs in would still be there afterwards.
+      state.sockets = !spec.loginFrom
       const showing = windowShowing(win, { openedBy: spec.openedBy, place: () => placeBeside(options.appWindow?.()) })
       const contents = win.webContents
       const contentsId = contents.id
@@ -1011,6 +1069,7 @@ export function createBrowserWindowShell(options: {
       const writes = pageless(writeKey, ses, state, 'ai-write-session')
       const revoke = () => {
         if (state.contentsId !== contentsId) return
+        state.hold?.end()
         state.site = null
         state.mode = 'human'
         state.aiGateReady = false
@@ -1136,7 +1195,7 @@ export function createBrowserWindowShell(options: {
         spec.onClosed()
       })
       // Nothing loads before the session's connections are routed: the site's hosts or the refusing proxy.
-      void routeOnly(ses, spec.site, state).then(
+      void (spec.loginFrom ? carryLogin(spec.loginFrom, ses, spec.site.host) : Promise.resolve()).then(() => routeOnly(ses, spec.site, state)).then(
         () => { if (!win.isDestroyed() && state.contentsId === contentsId) return win.loadURL(`https://${spec.site.host}/`) },
         error => {
           log.warn(`[browser] the window's connections could not be limited; not opened (${error instanceof Error ? error.message : 'unknown'})`)
@@ -1674,13 +1733,14 @@ export function createBrowserWindowShell(options: {
         signingIn,
         closed,
       }
-      const title = `${BROWSER_WORDS.section} — ${spec.site.host}`
+      const title = spec.loginFrom ? `${HELD_WINDOW_TITLES.notYet} — ${spec.site.host}` : `${BROWSER_WORDS.section} — ${spec.site.host}`
+      if (spec.loginFrom) win.setTitle(title)
       // The title says while the window records (the page cannot change it: page-title-updated is refused).
       const record: BrowserRecordSurface = {
         async start(observer) {
           if (closed()) return false
           const ok = await pageDebugger.record.start(observer)
-          if (ok && !win.isDestroyed()) win.setTitle(`${title}${BROWSER_RECORDING_WINDOW_TITLE}`)
+          if (ok && !spec.loginFrom && !win.isDestroyed()) win.setTitle(`${title}${BROWSER_RECORDING_WINDOW_TITLE}`)
           return ok
         },
         async stop() {
@@ -1689,6 +1749,47 @@ export function createBrowserWindowShell(options: {
         },
         active: () => pageDebugger.record.active(),
         signingIn,
+      }
+      // A held window (browser-send-hold.ts): what a recording observes it through starts the hold and ends with the window.
+      const holding = (): BrowserRecordSurface => {
+        const settled = () => AbortSignal.timeout(BROWSER_BROWSE_LIMITS.settleMs)
+        const held = heldWindow(record, {
+          site: spec.site.host,
+          sample: () => `https://${spec.site.host}/?acb=${randomUUID()}`,
+          empty: async () => (await withoutWorker(settled())) && (await loadDocument(EMPTY_PAGE, settled())),
+          cutOff: () => routeNowhere(ses),
+          trySend: async url => {
+            await Promise.race([
+              contents.executeJavaScript(`fetch(${JSON.stringify(url)}, { method: 'POST', mode: 'no-cors' }).then(() => {}, () => {})`),
+              new Promise(resolve => setTimeout(resolve, HELD_SAMPLE_MS)),
+            ])
+          },
+          connect: () => routeOnly(ses, spec.site, state),
+          open: () => loadDocument(`https://${spec.site.host}/`, settled()),
+          stay: () => contents.stop(),
+          heard: () => Promise.race([pageDebugger.heard(), new Promise<void>(resolve => setTimeout(resolve, HELD_HEARD_MS))]),
+          ask: (about, signal) => options.askSend?.(win, about, signal) ?? Promise.resolve(false),
+          // Not inside the page's own event that ended it.
+          close: () => { setImmediate(() => { revoke(); if (!win.isDestroyed()) win.destroy() }) },
+        })
+        state.hold = held.hold
+        return {
+          ...held.record,
+          async start(observer) {
+            const ok = await held.record.start(observer)
+            // Its title is how the person tells it from their ordinary window of the site, where a press really sends.
+            if (ok && !win.isDestroyed()) win.setTitle(`${HELD_WINDOW_TITLES.holding} — ${spec.site.host}`)
+            return ok
+          },
+          // Not known (the page did not open): asked for, never taken as logged in.
+          needsLogin: async () => {
+            if (!(await pageDebugger.firstLoaded(AbortSignal.timeout(RUN_WINDOW_LOAD_MS), RUN_WINDOW_LOAD_MS))) return true
+            await new Promise(resolve => setTimeout(resolve, HELD_LOGIN_LOOK_MS))
+            if (closed() || signingIn() || offSite(state, contents.getURL())) return true
+            return contents.executeJavaScriptInIsolatedWorld(HELD_LOGIN_WORLD, [{ code: HELD_WINDOW_LOGIN_SCRIPT }]).then(r => r !== false, () => true)
+          },
+          front: () => showing.toFront(),
+        }
       }
       return {
         webContents: contents,
@@ -1718,7 +1819,7 @@ export function createBrowserWindowShell(options: {
         setMode,
         run,
         preview,
-        record,
+        record: spec.loginFrom ? holding() : record,
         browse,
         // A run that opened the window again waits for its page before entering it (agent-browser.md "The window a run needs").
         whenLoaded: signal => pageDebugger.firstLoaded(signal, RUN_WINDOW_LOAD_MS),

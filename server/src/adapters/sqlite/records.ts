@@ -560,9 +560,9 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
     },
 
     typeVersions() {
-      return (conn.prepare('SELECT name, version, definition, source, commit_sha, created_at FROM record_types WHERE company_id = ? ORDER BY name, version')
-        .all(companyId) as Array<{ name: string; version: number; definition: string; source: 'file' | 'core' | 'plugin'; commit_sha: string | null; created_at: string }>)
-        .map(r => ({ name: r.name, version: r.version, definition: r.definition, source: r.source, commitSha: r.commit_sha, createdAt: r.created_at }))
+      return (conn.prepare('SELECT name, version, definition, source, commit_sha, created_at, plugin_id FROM record_types WHERE company_id = ? ORDER BY name, version')
+        .all(companyId) as Array<{ name: string; version: number; definition: string; source: 'file' | 'core' | 'plugin'; commit_sha: string | null; created_at: string; plugin_id: string | null }>)
+        .map(r => ({ name: r.name, version: r.version, definition: r.definition, source: r.source, commitSha: r.commit_sha, createdAt: r.created_at, ...(r.plugin_id ? { pluginId: r.plugin_id } : {}) }))
     },
     typeCounts() {
       return conn.prepare('SELECT type, COUNT(*) AS count FROM records WHERE company_id = ? AND removed_at IS NULL GROUP BY type ORDER BY type')
@@ -945,11 +945,11 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
     arrivals(ids) {
       if (ids.length === 0) return []
       // The newest row whose state differs from the one before it (a create comes from none): one indexed read per record.
-      const one = conn.prepare(`SELECT record_id, version, actor_id, actor_kind, via, asked_by FROM record_ledger
+      const one = conn.prepare(`SELECT record_id, version, actor_id, actor_kind, via, asked_by, at FROM record_ledger
           WHERE company_id = ? AND record_id = ? AND from_state IS NOT to_state ORDER BY version DESC LIMIT 1`)
       return ids.flatMap(id => {
-        const r = one.get(companyId, id) as { record_id: string; version: number; actor_id: string; actor_kind: LedgerEntry['actorKind']; via: string | null; asked_by: string | null } | undefined
-        return r ? [{ recordId: r.record_id, version: r.version, actorId: r.actor_id, actorKind: r.actor_kind, via: r.via ? parseLedgerVia(r.via) : null, askedBy: r.asked_by }] : []
+        const r = one.get(companyId, id) as { record_id: string; version: number; actor_id: string; actor_kind: LedgerEntry['actorKind']; via: string | null; asked_by: string | null; at: string } | undefined
+        return r ? [{ recordId: r.record_id, version: r.version, actorId: r.actor_id, actorKind: r.actor_kind, via: r.via ? parseLedgerVia(r.via) : null, askedBy: r.asked_by, at: r.at }] : []
       })
     },
     newestEntries(ids, actions) {

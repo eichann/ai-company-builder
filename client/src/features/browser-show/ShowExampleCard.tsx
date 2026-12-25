@@ -4,7 +4,8 @@ import { Button } from '../../shared/ui/primitives'
 import { STATE_BOX } from '../../shared/ui/stateStyles'
 import { useWhenVisible } from '../../shared/hooks/useWhenVisible'
 import { Review } from '../settings/components/BrowserRecordingSection'
-import { openBrowserSite, showExample, type ShowExamplePort } from './api'
+import { useIpcEvent } from '../../shared/hooks/useIpcEvent'
+import { onRecordingChanged, openBrowserSite, showExample, type ShowExamplePort } from './api'
 import { OpenSiteWindow } from '../../shared/ui/OpenSiteWindow'
 import { BROWSER_SIGN_IN_PLACE } from '../../../shared/browser-operation'
 import type { BrowserRecordingEdit, BrowserRecordingResult, BrowserRecordingView } from '../../../shared/browser-recorder'
@@ -67,6 +68,17 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
       .catch(() => { /* drawn with its button: the press says what happened */ })
   })
 
+  // The recording ended by itself (its window closed, the connection was lost): what the card says of it goes at once.
+  useIpcEvent(onRecordingChanged, change => {
+    // A press under way answers for itself.
+    if (change.companyId !== card.companyId || !asked.current || ended || busy) return
+    void showExample(card.companyId, card.conversationId, { kind: 'get', cardId: card.id }, port).then(r => {
+      if (!r.ok) return
+      setView(r.view)
+      if (r.view.state === 'none' && view && view.state !== 'none') setMessage(r.view.message ?? W.gone)
+    }).catch(() => { /* the next press says what happened */ })
+  })
+
   const state = view?.state ?? 'none'
   return (
     <div ref={visibleRef} role="group" aria-label={W.heading(card.host)} data-browser-show-example className={`my-2 rounded-card border p-3 ${STATE_BOX.plain}`}>
@@ -76,8 +88,8 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
       </div>
       <p className="mt-2 text-small text-text">{W.intro}</p>
       <p className="mt-1 text-small text-text">{BROWSER_SIGN_IN_PLACE}</p>
-      <p className={`mt-2 rounded-control border px-2 py-1.5 text-small ${card.test === 'none' ? STATE_BOX.warn : STATE_BOX.info}`}>
-        {card.test === 'none' ? W.testNone : W.testYes}
+      <p className={`mt-2 rounded-control border px-2 py-1.5 text-small ${card.test === 'none' && !card.hold ? STATE_BOX.warn : STATE_BOX.info}`}>
+        {card.hold ? W.testHold : card.test === 'none' ? W.testNone : W.testYes}
       </p>
       {card.lines.length > 0 && (
         <div className="mt-2">
@@ -91,17 +103,31 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
       {ended && <div role="status" className={`mt-2 rounded-control border px-2 py-1.5 text-small ${ended === 'sent' ? STATE_BOX.ok : STATE_BOX.plain}`}>{ended === 'sent' ? W.sentAi : ended === 'declined' ? W.declined : W.dropped(ended.writes)}</div>}
       {!ended && state === 'none' && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="primary" disabled={busy} onClick={() => void run({ kind: 'start', host: card.host, cardId: card.id })}>{W.start}</Button>
+          <Button size="sm" variant="primary" disabled={busy} onClick={() => void run({ kind: 'start', host: card.host, cardId: card.id, ...(card.hold ? { hold: true as const } : {}) })}>{W.start}</Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ kind: 'decline', cardId: card.id }, () => setEnded('declined'))}>{W.discard}</Button>
         </div>
       )}
-      {!ended && state === 'recording' && (
+      {!ended && view?.state === 'opened' && (
         <div className="mt-2 space-y-2">
-          <p role="status" className="text-small text-text-muted">{W.recording}</p>
+          <p role="status" className={`rounded-control border px-2 py-1.5 text-small ${STATE_BOX.warn}`}>{view.notes[0]}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => void run({ kind: 'begin', cardId: card.id })}>{W.begin}</Button>
+            <Button size="sm" disabled={busy} onClick={() => void run({ kind: 'front', cardId: card.id })}>{W.front}</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ kind: 'discard', cardId: card.id }, discarded)}>{W.discard}</Button>
+          </div>
+        </div>
+      )}
+      {!ended && view?.state === 'recording' && (
+        <div className="mt-2 space-y-2">
+          {view.held
+            ? <><p role="status" className={`rounded-control border px-2 py-1.5 text-small ${STATE_BOX.ok}`}>{W.holding}</p><p className="text-small text-text">{W.holdAsk}</p></>
+            : <p role="status" className="text-small text-text-muted">{W.recording}</p>}
+          {/* The first is how many lines so far; the others say what the person should know of this showing. */}
+          {view.notes.slice(1).map(n => <p key={n} role="status" className={`rounded-control border px-2 py-1.5 text-small ${STATE_BOX.warn}`}>{n}</p>)}
           <p className="text-small text-text-muted">{W.talk}</p>
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="primary" disabled={busy} onClick={() => void run({ kind: 'stop', cardId: card.id })}>{W.stop}</Button>
-            <OpenSiteWindow open={openWindow} />
+            {view.held ? <Button size="sm" disabled={busy} onClick={() => void run({ kind: 'front', cardId: card.id })}>{W.front}</Button> : <OpenSiteWindow open={openWindow} />}
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ kind: 'discard', cardId: card.id }, discarded)}>{W.discard}</Button>
           </div>
         </div>
