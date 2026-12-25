@@ -63,7 +63,7 @@ export interface TurnOnSite {
  * steps' states do not follow each other; `no-turn`: none waits, and they are not all done; `no-name`: whose turn is not
  * written, or not all of them.
  */
-export type TurnUnsure = Extract<SeenUnsure, 'not-there' | 'cut-short' | 'not-its-own' | 'other-words' | 'several'> | 'no-heading' | 'torn' | 'out-of-order' | 'no-turn' | 'no-name'
+export type TurnUnsure = Extract<SeenUnsure, 'not-its-own' | 'other-words' | 'several'> | 'no-heading' | 'torn' | 'out-of-order' | 'no-turn' | 'no-name'
 /**
  * How it was read, the same on pages made alike: no number, no name. Kept apart from how the state was read: this goes when
  * it is nobody's turn any more, and the state must still be read then. `layout`: the page's own words, to compare, never to
@@ -103,11 +103,9 @@ export function readSeenAndTurn(answer: string, seen: Pick<SeenOnSite, 'words' |
   return { state, turn: state?.kind === 'seen' && turn.while.includes(state.value) ? readTurn(turn, page, key) : null }
 }
 
+/** Of a page `readSeen` took the state from: whole, and with the number on it. */
 function readTurn(turn: TurnOnSite, page: PointPage, key: string): Turn {
   const k = plain(key)
-  // What would make it doubtful may be in what is missing.
-  if (page.truncated) return unsure('cut-short')
-  if (k === '' || !page.lines.some(l => standsOn(l.text, k))) return unsure('not-there')
   return turn.steps ? fromSteps(turn, turn.steps, page, k) : fromField(turn, page, k)
 }
 
@@ -248,7 +246,7 @@ function fromSteps(turn: TurnOnSite, declared: NonNullable<TurnOnSite['steps']>,
 
   const cells = rowsBelow(page.lines, top)
   const end = top + cells.length
-  if (cells.length === 0 || !closedBelow(turn, page, end)) return unsure('torn')
+  if (!closedBelow(turn, page, end)) return unsure('torn')
   if (page.lines.slice(end + 1).some(l => l.cells?.length === heads.length && sayOf(l.cells[state]) !== null)) return unsure('torn')
   const above = own.at.filter(i => i < top).at(-1)
   if (above === undefined || page.lines.slice(above, end + 1).some(l => cellsOf(l).some(c => !saysWhen(c) && likeKey(c, k).some(n => n !== k)))) return unsure('not-its-own')

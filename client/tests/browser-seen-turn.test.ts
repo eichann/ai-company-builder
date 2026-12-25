@@ -190,6 +190,18 @@ test('a table that cannot be read whole says nothing, not even that all is done'
   for (const name of NAMES) for (const how of [{}, null]) assert.equal(brief(read(name, table('1次|佐倉 花|<W>'), how, true)), 'state: cut-short')
 })
 
+test('a year is no number of another thing, however short the thing\'s own', () => {
+  for (const name of NAMES) {
+    const page = (day: string) => {
+      const lines = fill(name, `WHOLE|<O>\nNO|2041\n申請日|${day}\n${HEAD}#1次|佐倉 花|<W>`).split('\n').map(l => ({ row: l.startsWith('#'), places: l.replace(/^#/, '').split('|') }))
+      return pointPage({ lines, truncated: false })
+    }
+    const read = (day: string) => readSeenAndTurn('{"answers":[{"item":1,"line":1,"words":"回っています"}]}', SEEN(name), declared(name, {}), page(day), '2041').turn
+    assert.equal(brief(read('2026年12月24日')!), '1次 佐倉 花')
+    assert.equal(brief(read('2040')!), 'not-its-own')
+  }
+})
+
 test('a table whose steps have no heading of their own: each row is a step, without a name', () => {
   for (const name of NAMES) {
     const turn = { ...declared(name, {}), step: undefined }
@@ -220,6 +232,7 @@ test('a site that only says who has it now: beside its heading, or in the thing\
   ['nothing written, so the next heading moved up', 'NO|KEY\nNOW|申請日|件名|机', 'no-name'],
   ['below its heading', 'NO|KEY\nNOW\n佐倉 花\n件名|机', '- 佐倉 花'],
   ['two below its heading', 'NO|KEY\nNOW\n佐倉 花\n木村 直', 'torn'],
+  ['two side by side below its heading', 'NO|KEY\nNOW\n佐倉 花|木村 直\n件名|机', 'torn'],
   ['nothing below its heading but the next', 'NO|KEY\nNOW\n申請日\n件名', 'no-name'],
   ['its heading in a value\'s place', 'NO|KEY\n前回|NOW|佐倉 花|件名', 'torn'],
   ['a list, and another table right below it', '#NO|件名|NOW\n#OTHER|机|森下 葵\n#番号|件名|作成者\n#KEY|いす|原 望\nNO|KEY', 'torn'],
@@ -227,6 +240,7 @@ test('a site that only says who has it now: beside its heading, or in the thing\
   ['a remark that writes it like the heading', 'NO|KEY\nNOW：佐倉 花', 'no-heading'],
   ['such a remark against the page', 'NO|KEY\nNOW|佐倉 花\nNOW：木村 直', 'several'],
   ['each heading and value in one text', 'NO：KEY\nNOW：佐倉 花', '- 佐倉 花'],
+  ['the same, and a second name below', 'NO：KEY\nNOW：佐倉 花\n木村 直', 'torn'],
   ['another thing\'s page', 'NO|OTHER\nNOW|佐倉 花\n前の物|KEY', 'state: not-its-own'],
   ['a page of two things', 'NO|KEY\nNO|OTHER\nNOW|佐倉 花', 'state: not-its-own'],
   ['its row of a list', '#NO|WHOLE|NOW\n#OTHER|<O>|森下 葵\n#KEY|<O>|佐倉 花', '- 佐倉 花'],
