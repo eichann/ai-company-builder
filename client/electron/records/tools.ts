@@ -808,6 +808,8 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
     for (const [name, a] of Object.entries(t.actions)) {
       // Only the server's own services run it (`who: [system]`, interaction 8's 「受信トレイから外れた」).
       if (isSystemOnly(a.who)) continue
+      // What a site showed is kept by the app's own look alone (features/browser/seen.ts): an AI asked in words would only claim it.
+      if (Object.values(t.fields).some(f => f.seenOnSite?.action === name)) continue
       // A narrowed turn (とまり design §5-2, D19): an action the AI may run only at the member's request, or one that ends the record
       // (its `to` a final state: 完了・中止・AI が判断して終わりにする …), is the member's own press on a card.
       if (!actionsAtRequest && (!a.who.includes('ai') || (a.to !== null && t.final.includes(a.to)))) continue

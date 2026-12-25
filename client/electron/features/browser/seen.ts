@@ -1,0 +1,191 @@
+// What a site shows of a record's thing, kept in the record (`seen_on_site`, shared/core/seen-on-site.ts): the one place that
+// writes it. The caller names a record and a field, nothing else: which page, which number and which words are the record's and
+// its type's, so nobody can point a look at another page. The look itself (a window, an AI that points) is a port: this file
+// knows no window, and a service's API could stand behind the same port.
+//
+// What always holds:
+// - only what the app read for certain is kept; anything else is an answer with a reason, and the record stays as it is;
+// - the first time for this number and this page, a person sees the place first (`to-confirm`, then `keep`). That it was done
+//   is read off the record's own history each time: no second mark that could disagree with it;
+// - the record is written at the version it had before the look: changed meanwhile = `changed`, never overwritten;
+// - with nobody there (`person: false`) an unconfirmed thing is never kept, and nothing waits for a press.
+import { randomUUID } from 'node:crypto'
+import { carriedNote, splitCarriedNote } from '../../../shared/browser-carried'
+import type { PointItem, PointPage } from '../../../shared/browser-point'
+import { sameDomainPath } from '../../../shared/browser-browse'
+import { readSeen, seenItem, type Seen, type SeenUnsure } from '../../../shared/browser-seen-state'
+import type { LedgerEntry } from '../../../../shared/core/record-ledger'
+import type { FieldDef, TypeDefinition } from '../../../../shared/core/record-types'
+import type { SeenOnSite } from '../../../../shared/core/seen-on-site'
+import type { RecordDetail, RecordTypeView } from '../../../../shared/types/records'
+import type { RecordsApi, RecordTurnAccess } from '../../records/api'
+
+export const SEEN_LIMITS = Object.freeze({ confirmMs: 10 * 60_000, waiting: 20 })
+
+/** One page to look at, read only. `read`: what the AI's answer comes to on the app's own copy of the page. */
+export interface PageLook {
+  companyId: string
+  host: string
+  /** The page's address on the site (`/…`). */
+  path: string
+  /** The thing's number: a page without it is not the page asked for. */
+  target: string
+  item: PointItem
+  read: (answer: string, page: PointPage) => Seen | null
+  signal?: AbortSignal
+}
+/** `picture`: the page with the place marked (a data address), for the person's press alone; never kept. */
+export type PageLooked<Why extends string = string> = { kind: 'read'; value: Seen; picture: string | null } | { kind: 'not-read'; why: Why }
+
+export type SeenWhyNot =
+  | SeenUnsure
+  /** Nobody has confirmed this number on this page yet, and nobody is here to. */
+  | 'not-confirmed'
+export interface SeenShown { value: string; valueLabel: string; number: string; site: string; at: string }
+export type SeenOutcome<Why extends string = string> =
+  | ({ kind: 'kept' } & SeenShown)
+  /** The person looks at the place, then `keep(id)`. */
+  | ({ kind: 'to-confirm'; id: string; line: string; picture: string | null } & SeenShown)
+  /** Looked, and it cannot be said: the record stays as it is. */
+  | { kind: 'unsure'; why: SeenWhyNot; line: string | null }
+  /** Not looked. `no-page`: the record has no number or no address of a page yet; `not-now`: the record is where nothing is looked at. */
+  | { kind: 'not-looked'; why: Why | 'no-page' | 'not-now' | 'no-record' | 'offline' }
+  /** The record changed while it was looked at. */
+  | { kind: 'changed' }
+  /** Sent, and no answer came: it may be kept or not. */
+  | { kind: 'unknown' }
+  /** The server did not keep it. `gone`: nothing waits under that id (too long ago, pressed already, signed out). */
+  | { kind: 'not-kept'; why: 'refused' | 'gone' }
+
+export interface SeenDeps<Why extends string> {
+  records: Pick<RecordsApi, 'openTurn'>
+  look: (ask: PageLook) => Promise<PageLooked<Why>>
+  /** The AI agent that points (its id goes into the ledger). */
+  agent: () => string
+  /** "Still the same person, company and switch?" from now on (features/browser/context.ts). */
+  capture: (scope: { companyId: string }) => () => boolean
+  now?: () => number
+}
+
+interface Held extends SeenShown { companyId: string; recordId: string; action: string; args: Record<string, string>; note: string; version: number }
+
+const codeOf = (error: unknown) => (error as { code?: unknown } | null)?.code
+const enc = encodeURIComponent
+
+/** The site and the path of the record's own address, or null (`sameDomainPath`: `https` on its usual port, nobody's name in it). */
+function pageOf(url: unknown): { host: string; path: string } | null {
+  if (typeof url !== 'string' || !URL.canParse(url)) return null
+  const host = new URL(url).hostname
+  const path = sameDomainPath(url, host)
+  return path === null ? null : { host, path }
+}
+
+/**
+ * Whether what was seen of this number on this page was kept before, and so confirmed by a person the first time: the newest
+ * such entry stands (nobody took it back) and neither the number nor the page changed after it.
+ */
+export function confirmedBefore(entries: readonly LedgerEntry[], seen: Pick<SeenOnSite, 'action' | 'key' | 'page'>, label: string, site: string): boolean {
+  const last = entries.filter(e => e.actorKind === 'ai' && e.action === seen.action
+    && splitCarriedNote(e.note).carried.some(c => c.label === label.replace(/\s+/g, ' ') && c.site === site))
+    .reduce<LedgerEntry | null>((a, e) => (a && a.version > e.version ? a : e), null)
+  return last !== null && !entries.some(e => e.version > last.version
+    && (e.reversesVersion === last.version || e.changes.some(c => c.field === seen.key || c.field === seen.page)))
+}
+
+export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
+  const now = deps.now ?? Date.now
+  const waiting = new Map<string, Held & { until: number; same: () => boolean }>()
+
+  /** With the AI's own credential, a new one each time (two looks at once do not end each other's): what a look keeps is the AI's in the ledger, never the person's. */
+  async function withRecords<T>(companyId: string, scope: 'read' | 'act', run: (access: RecordTurnAccess) => Promise<T>): Promise<T | null> {
+    const access = await deps.records.openTurn(companyId, { conversationId: `seen-on-site-${randomUUID()}`, agent: deps.agent(), scope })
+    if (!access) return null
+    try { return access.scope === scope ? await run(access) : null } finally { await access.close() }
+  }
+
+  async function write(held: Held): Promise<SeenOutcome<Why>> {
+    let sent = false
+    try {
+      const done = await withRecords(held.companyId, 'act', async access => {
+        sent = true
+        await access.call('POST', `/item/${enc(held.recordId)}/actions/${enc(held.action)}`, { expectedVersion: held.version, args: held.args, note: held.note })
+        return true
+      })
+      if (!done) return { kind: 'not-kept', why: 'refused' }
+    } catch (error) {
+      const code = codeOf(error)
+      if (code === 'VERSION_CONFLICT') return { kind: 'changed' }
+      return sent && (code === undefined || code === 'OFFLINE' || code === 'SERVER_ERROR') ? { kind: 'unknown' } : { kind: 'not-kept', why: 'refused' }
+    }
+    const { value, valueLabel, number, site, at } = held
+    return { kind: 'kept', value, valueLabel, number, site, at }
+  }
+
+  /** The record, what its type says of the field, and whether a person confirmed this number and page before. */
+  async function asked(access: RecordTurnAccess, recordId: string, field: string) {
+    const [{ record }, { types }, { entries }] = await Promise.all([
+      access.call('GET', `/item/${enc(recordId)}`) as Promise<RecordDetail>,
+      access.call('GET', '/types') as Promise<{ types: RecordTypeView[] }>,
+      access.call('GET', `/item/${enc(recordId)}/history`) as Promise<{ entries: LedgerEntry[] }>,
+    ])
+    const def: TypeDefinition | undefined = types.find(t => t.definition.name === record.type)?.definition
+    const fieldDef: FieldDef | undefined = def && Object.prototype.hasOwnProperty.call(def.fields, field) ? def.fields[field] : undefined
+    return { record, entries, def, fieldDef }
+  }
+
+  return {
+    /**
+     * Look at the page of a record's thing and keep what it shows. The door for a press and for a time of day alike:
+     * `person` is the only difference (whether somebody is there to confirm the first time).
+     */
+    async look({ companyId, recordId, field, person, signal }: { companyId: string; recordId: string; field: string; person: boolean; signal?: AbortSignal }): Promise<SeenOutcome<Why>> {
+      const same = deps.capture({ companyId })
+      let read
+      try {
+        read = await withRecords(companyId, 'read', access => asked(access, recordId, field))
+      } catch (error) {
+        return { kind: 'not-looked', why: codeOf(error) === 'OFFLINE' ? 'offline' : 'no-record' }
+      }
+      if (!read) return { kind: 'not-looked', why: 'offline' }
+      const { record, entries, def, fieldDef } = read
+      const seen = fieldDef?.seenOnSite
+      if (!def || !fieldDef || !seen) return { kind: 'not-looked', why: 'no-record' }
+      const { from } = def.actions[seen.action]
+      if (record.fromOldConnection || (from && (record.state === null || !from.includes(record.state)))) return { kind: 'not-looked', why: 'not-now' }
+      const key = record.fields[seen.key]
+      const page = pageOf(record.fields[seen.page])
+      if (typeof key !== 'string' || key.trim() === '' || !page) return { kind: 'not-looked', why: 'no-page' }
+      const confirmed = confirmedBefore(entries, seen, fieldDef.label, page.host)
+      if (!confirmed && !person) return { kind: 'unsure', why: 'not-confirmed', line: null }
+
+      const looked = await deps.look({
+        companyId, ...page, target: key, item: seenItem(fieldDef, seen), read: (answer, words) => readSeen(answer, seen, words, key), ...(signal ? { signal } : {}),
+      })
+      if (looked.kind === 'not-read') return { kind: 'not-looked', why: looked.why }
+      if (looked.value.kind === 'unsure') return looked.value
+      if (!same() || signal?.aborted) return { kind: 'not-kept', why: 'gone' }
+      const { value, number, line } = looked.value
+      const at = new Date(now()).toISOString()
+      const shown: SeenShown = { value, valueLabel: fieldDef.optionLabels?.[value] ?? value, number, site: page.host, at }
+      const held: Held = {
+        ...shown, companyId, recordId, action: seen.action, args: { [field]: value, [seen.at]: at }, version: record.version,
+        note: carriedNote([{ label: fieldDef.label, value: { from: { site: page.host, at } } }]),
+      }
+      if (confirmed) return write(held)
+      for (const [id, w] of waiting) if (w.until <= now() || (w.companyId === companyId && w.recordId === recordId && w.action === seen.action)) waiting.delete(id)
+      if (waiting.size >= SEEN_LIMITS.waiting) waiting.delete(waiting.keys().next().value!)
+      const id = randomUUID()
+      waiting.set(id, { ...held, until: now() + SEEN_LIMITS.confirmMs, same })
+      return { kind: 'to-confirm', id, ...shown, line, picture: looked.picture }
+    },
+
+    /** The person saw the place and pressed: kept once, as it was shown to them. */
+    async keep(companyId: string, id: string): Promise<SeenOutcome<Why>> {
+      const w = waiting.get(id)
+      if (!w || w.companyId !== companyId) return { kind: 'not-kept', why: 'gone' }
+      waiting.delete(id)
+      if (w.until <= now() || !w.same()) return { kind: 'not-kept', why: 'gone' }
+      return write(w)
+    },
+  }
+}

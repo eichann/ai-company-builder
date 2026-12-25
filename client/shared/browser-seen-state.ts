@@ -25,7 +25,8 @@ import { CELLS, choiceSaid, evidence, headingSaid, pointedPlaces, said, saysWhen
 /** Why nothing is recorded: the number is not on the page; nothing (or two places) pointed at; the page was too long to see whole; the place is not this thing's own state; its words are none of the declared ones; the page says two things. */
 export type SeenUnsure = 'not-there' | 'not-pointed' | 'cut-short' | 'not-its-own' | 'other-words' | 'several'
 export type Seen =
-  | { kind: 'seen'; value: string; line: string }
+  /** `number`: the thing's number as it stands on the page (the page's own, found there letter for letter). */
+  | { kind: 'seen'; value: string; number: string; line: string }
   | { kind: 'unsure'; why: SeenUnsure; line: string | null }
 
 type Declared = Pick<SeenOnSite, 'words' | 'stateHeading' | 'keyHeading'>
@@ -103,7 +104,7 @@ export function readSeen(answer: string, seen: Declared, page: PointPage, key: s
     const [value] = values
     if (value === undefined) return unsure('not-its-own')
     if (values.includes(null)) return unsure('other-words')
-    return new Set(values).size === 1 ? { kind: 'seen', value: value!, line: line! } : unsure('several')
+    return new Set(values).size === 1 ? { kind: 'seen', value: value!, number: k, line: line! } : unsure('several')
   }
 
   // A table's headings: a row with the state's heading and no state or date on it.
