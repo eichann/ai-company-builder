@@ -1021,6 +1021,15 @@ describe('「直す」: a new run corrects what the step prepared, and only its 
     expect(started.status, JSON.stringify(started.body)).toBe(201)
     const b = started.body.data.run
     expect(b).toMatchObject({ corrects: a.runId, state: 'running' })
+    // What the app runs it with, whatever state the record is in by now.
+    expect(started.body.data.step).toMatchObject({ pluginId: 'sample-sales', step: 'prepare', tools: expect.arrayContaining(['plugin_operations']) })
+    // An AI at work on it, or one left halfway (its claim ran out): told apart.
+    const working = async () => (await view(b.id)).data.prepared.correction.working
+    expect(await working()).toBe(true)
+    const until = (at: string) => db.prepare('UPDATE ai_runs SET claim_expires_at = ? WHERE company_id = ? AND id = ?').run(at, CO, b.id)
+    until(new Date(Date.now() - 1000).toISOString())
+    expect(await working()).toBe(false)
+    until(b.claimExpiresAt)
     // Pressed again: the same correction, never a second one.
     expect(await correct(a.runId)).toMatchObject({ status: 200, body: { data: { run: { id: b.id } } } })
 
@@ -1084,6 +1093,28 @@ describe('「直す」: a new run corrects what the step prepared, and only its 
     expect(await press(a.runId)).toMatchObject({ status: 409, body: { code: 'SET_CORRECTED' } })
     expect((await press(b.id, { correctionShown: true })).status).toBe(200)
     expect(stateOf(a.approvalId)).toBe('approved')
+  })
+
+  it('corrected twice before it is sent: the second correction is of the first one\'s set, compared with it, and it alone is pressed', async () => {
+    const a = await prepared('見積りの確かめ')
+    // What the app shows its button by, and starts the correction with.
+    expect((await view(a.runId)).data.prepared.step).toBe('sample-sales__prepare')
+    const once = async (of: string, next: string) => {
+      const started = await correct(of)
+      expect(started.status, JSON.stringify(started.body)).toBe(201)
+      const id = started.body.data.run.id as string
+      expect((await ask(id, next)).status).toBeLessThan(300)
+      expect((await finish(id, { left: [] })).status).toBe(200)
+      await new Promise(r => setTimeout(r, 5))
+      return id
+    }
+    const b = await once(a.runId, '見積りを送る')
+    const c = await once(b, '見積りを届ける')
+    const { correction, readiness } = (await view(c)).data.prepared
+    expect(readiness).toBe('ready')
+    expect(correction).toMatchObject({ of: b, working: false, left: [], changes: [{ before: '見積りを送る', after: '見積りを届ける' }] })
+    expect(await press(b, { correctionShown: true })).toMatchObject({ status: 409, body: { code: 'SET_CORRECTED' } })
+    expect(await press(c, { correctionShown: true })).toMatchObject({ status: 200, body: { data: { press: { outcome: 'done' } } } })
   })
 
   it('what was decided meanwhile is not asked again, and nothing is made', async () => {

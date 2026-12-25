@@ -17,6 +17,8 @@ import {
   closesWhenRunEnds, jobOutcome, mayStartAiTurns, nextAiTurn, recordOutcome, recordStarted, resumed, retitledConsultation, retried, usageLimitReached, usagePause, usagePauseLifted,
   type AiTurnLog, type AiTurnOutcome,
 } from '../aiTurns'
+import { correctedRunOf } from '../../../../shared/ai-turn-steps/correction'
+import { correctionClaimed, correctionEnded, noteCorrectionWait } from '../correctionAsks'
 import type { ChatInputRequest } from '../components/ChatConversation'
 
 /** How often the runner looks (cheap: no server call unless something starts or ends). */
@@ -118,6 +120,7 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
         : recordOutcome(loadLog(now), run.recordId, outcome, settings.current.value, usagePause(snapshot, now), run.version, run.state))
     }
     running.current = null
+    correctionEnded(o.companyId, run.recordId, result.outcome === 'done')
     // Ended well and nothing of the member's there: the consultation closes like a member's close
     // (「終わったもの」, history kept; owner FB #28). A review, a failure or the member's words keep it open.
     // Still remembered afterwards: should it stay as the last tab (closeTab keeps one), the record's end closes it later.
@@ -151,7 +154,9 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
       title,
       ...(step?.linksMinutes ? { minutesId: notice.id } : {}),
       claim: async (conversationId: string) => {
-        const result: AiTurnClaimResult = await claimAiTurn(o.companyId, notice.id, notice.version, conversationId, o.companyRoot).catch(() => ({ claimed: false as const, reason: 'unavailable' as const }))
+        const result: AiTurnClaimResult = await claimAiTurn(o.companyId, notice.id, notice.version, conversationId, o.companyRoot, notice.correction).catch(() => ({ claimed: false as const, reason: 'unavailable' as const }))
+        // The set's card says what became of the press (correctionAsks.ts), and the ask leaves the queue: never tried again by itself.
+        if (notice.correction) correctionClaimed(o.companyId, notice.id, result)
         // The hidden consultation never ran: closed, and its empty stored copy deleted (none pile up).
         const discard = () => {
           latest.current.closeTab(tabId)
@@ -160,7 +165,7 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
         if (running.current !== run) {
           // Given up on while the claim was on its way (START_TIMEOUT_MS): a claim that won holds a run nobody runs —
           // settle it now (put back / finished as unfinished) instead of leaving it held until its lease runs out.
-          if (result.claimed) void settleAiTurn(o.companyId, notice.id).catch(() => undefined)
+          if (result.claimed) void settleAiTurn(o.companyId, notice.id).catch(() => undefined).then(() => correctionEnded(o.companyId, notice.id, false))
           void deleteChatSession(o.companyId, conversationId).catch(() => undefined)
           return null
         }
@@ -271,6 +276,8 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
       const canResume = canResumeAiTurns(wait)
       setNotice(prev => prev.text === text && prev.canResume === canResume ? prev : { text, canResume })
       const items = aiTurnItems({ queue, log, wait, noticeText: text, running: current && { id: current.recordId, needsYou: current.needsYou }, autoOff: settings.current ? !settings.current.value.enabled : false })
+      const correction = items.find(i => correctedRunOf(i.recordId) !== null)
+      noteCorrectionWait(correction?.state === 'not-allowed' || (correction && wait !== null && wait !== 'busy' && wait !== 'pass-cap') ? correction.reason : null)
       const serialized = JSON.stringify(items)
       if (serialized !== published.current) { published.current = serialized; o.onItems?.({ items, retry, handOver }) }
       if ('run' in decision) {

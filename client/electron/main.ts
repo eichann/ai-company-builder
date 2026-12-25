@@ -1923,6 +1923,7 @@ app.whenReady().then(async () => {
       // A scheduled job's run reports its one やること here (jobs.md).
       jobReport: conversationId => aiTurnClaims.jobReporter(conversationId),
       jobStep: conversationId => aiTurnClaims.jobStepper(conversationId),
+      correctionTools: conversationId => aiTurnClaims.correctionTools(conversationId),
       // An outside work's run: the work its two tools reach (outside-works.md).
       outsideWork: conversationId => aiTurnClaims.outsideWorkOf(conversationId),
       // …and the only place its drive_put may read a file from (its deliverable area).

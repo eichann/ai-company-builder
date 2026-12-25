@@ -37,7 +37,7 @@ import { storedWriteOutcome, type SendState } from '../../shared/core/send-outco
 import type { ApprovalView } from '../../shared/types/approvals'
 import type { AiRunView } from '../../shared/types/ai-runs'
 import type { MailSendAnswer, OutboundMailView } from '../../shared/types/outbound-mail'
-import type { PluginOperationRecordView } from '../../shared/types/plugins'
+import type { PluginOperationRecordView, PluginStepOnRecord } from '../../shared/types/plugins'
 import type { PreparedChange, PreparedCorrection, PreparedProposalView, PreparedSetView, PreparedSlotView, PressAnswer, PressProposalResult, PressSlotResult } from '../../shared/types/prepared-press'
 import type { AiRunOperationRow, AiRunRow } from '../ports/ai-runs'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
@@ -107,6 +107,8 @@ export interface PreparedPressDeps {
   approvals: PressApprovals
   mail: PressMail
   plugin: PressPlugin
+  /** What a correction runs (services/plugins/plugin-steps.ts): the app cannot ask for it by the record's state, which went on. */
+  stepToCorrect?: (member: Member, recordId: string, runStep: string) => PluginStepOnRecord | null
   /** Absent: no 案 are offered beside a set (`proposals` is never answered). */
   records?: PressRecords
   now?: () => Date
@@ -322,7 +324,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
   type Step = { pluginId: string; slots: PluginStepSend[] }
   /** What fills each slot of a run, and whether something of it fits no slot or has no known result. */
   type Fill = { filled: Filled[]; incomplete: boolean }
-  type SetRead = { readiness: PreparedSetView['readiness']; hash: string; filled: Filled[] }
+  type SetRead = { step: string; readiness: PreparedSetView['readiness']; hash: string; filled: Filled[] }
 
   /**
    * What fills each slot of the run's step: what the run made itself, then — a correction (`revises`) — what the set it
@@ -395,7 +397,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       // A correction's press is of what it is said not to have corrected too.
       ...(run.revises ? { corrects: run.revises, left: leftOf(member, run.id) } : {}),
     }))
-    return ok({ readiness, hash, filled })
+    return ok({ step: run.step, readiness, hash, filled })
   }
 
   const leftOf = (member: Member, runId: string): string[] => correctionLeftLines(deps.companyData.forCompany(member.companyId).aiRuns.correctionLeft(runId))
@@ -424,7 +426,8 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     // Ended, and nothing to show for it, whatever the reason (the AI asked the same again, a change this comparison does
     // not know): said, never a set that looks corrected.
     if (run.closedAt !== null && changes.length === 0 && others.length === 0 && left.length === 0) left.push(CORRECTION_NOTHING_LINE)
-    return ok({ of: corrected.id, changes, others, left })
+    const working = run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > now().getTime()
+    return ok({ of: corrected.id, working, changes, others, left })
   }
 
   /** What a slot's content says, line by line (label → words): a request's fields after it, a mail's words, recipients and files. */
@@ -753,7 +756,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       const correction = await correctionOf(member, runId, set.value.filled)
       if (!correction.ok) return correction
       const correctedBy = deps.companyData.forCompany(member.companyId).aiRuns.correctionOf(runId)?.id
-      return ok({ prepared: { ...(correction.value ? { correction: correction.value } : {}), ...(correctedBy ? { correctedBy } : {}), runId, readiness: set.value.readiness, hash: set.value.hash, slots: slotViews(member, set.value.filled), pressing: pressingNow(member, runId), ...(deps.records ? { proposals } : {}) } })
+      return ok({ prepared: { ...(correction.value ? { correction: correction.value } : {}), ...(correctedBy ? { correctedBy } : {}), runId, step: set.value.step, readiness: set.value.readiness, hash: set.value.hash, slots: slotViews(member, set.value.filled), pressing: pressingNow(member, runId), ...(deps.records ? { proposals } : {}) } })
     },
 
     /**
@@ -761,7 +764,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
      * (or goes on with the correction already open). From then on this set is never pressed, whatever becomes of the
      * correction. Only the record's newest set, with something in it still open; nothing of it may be on its way outside.
      */
-    async startCorrection(member: Member, runId: string, body: unknown, appBuild?: string | null): Promise<Outcome<{ run: AiRunView; created: boolean }>> {
+    async startCorrection(member: Member, runId: string, body: unknown, appBuild?: string | null): Promise<Outcome<{ run: AiRunView; created: boolean; step: PluginStepOnRecord | null }>> {
       const set = await readSet(member, runId)
       if (!set.ok) return set
       const handle = deps.companyData.forCompany(member.companyId)
@@ -778,7 +781,8 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         ? handle.records.states([i.id])[0]?.state === 'pending' && handle.plugins.startedOperationOf(i.id) !== null
         : handle.outbound.lastSend(i.id)?.outcome === 'sending'))
         ? refuse('conflict', PRESS_IN_PROGRESS.error, { code: PRESS_IN_PROGRESS.code }) : null)
-      return runs.claimCorrection(member, runId, body, leaving, appBuild)
+      const claimed = await runs.claimCorrection(member, runId, body, leaving, appBuild)
+      return claimed.ok ? ok({ ...claimed.value, step: deps.stepToCorrect?.(member, claimed.value.run.recordId, claimed.value.run.step) ?? null }) : claimed
     },
 
     /**

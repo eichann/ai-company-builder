@@ -1,0 +1,93 @@
+// ［AI に直してもらう］ on a prepared set (PreparedCorrection.tsx, tests/prepared-correction-ui.tsx). Protects: while it waits, runs
+// or was left halfway there is nothing to send; what is not corrected is in sight, never folded; the member's words are
+// not lost; one blue button at a time.
+import { test, expect, type Page } from '@playwright/test'
+import { expectNoPageErrors, openPreview } from './helpers'
+
+const card = (page: Page) => page.getByRole('group', { name: 'お礼と案件の更新' })
+const button = (page: Page, name: string) => card(page).getByRole('button', { name, exact: true })
+type Server = { start: () => void; end: (left: string[]) => void; break: () => void; refuse: (said: string) => void; asked: () => unknown; stops: () => unknown }
+const server = (page: Page, call: keyof Server, arg?: unknown) => page.evaluate(([c, a]) => ((window as unknown as { server: Record<string, (x: unknown) => unknown> }).server)[c as string](a), [call, arg] as const)
+const shot = async (page: Page, name: string) => { if (process.env.CORRECTION_SCREENSHOTS) await card(page).screenshot({ path: `${process.env.CORRECTION_SCREENSHOTS}-${name}.png` }) }
+
+const ask = async (page: Page, words: string) => {
+  await button(page, 'AI に直してもらう').click()
+  await card(page).getByLabel('どこを直しますか').fill(words)
+  await button(page, '頼む').click()
+}
+
+test('asked, corrected and shown: before → after with whom and the amount first, what is left above them, then one press', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-correction')
+  await shot(page, '1-before')
+  await button(page, 'AI に直してもらう').click()
+  await expect(button(page, '確かめて送る')).toHaveCount(0)
+  await expect(button(page, '頼む')).toBeDisabled()
+  await expect(card(page)).toContainText('直し始めると、いまの内容は送れなくなります')
+  await card(page).getByLabel('どこを直しますか').fill('4名分の120万円に直して')
+  await shot(page, '2-field')
+  await button(page, '頼む').click()
+  await expect(card(page).getByRole('status')).toHaveText('ほかの作業が終わったら、AI が直し始めます')
+  await expect(button(page, '確かめて送る')).toHaveCount(0)
+  expect(await server(page, 'asked')).toEqual([{ of: 'run-a', correction: null, words: '4名分の120万円に直して', state: 'waiting' }])
+  await server(page, 'start')
+  await expect(card(page).getByRole('status')).toHaveText('AI が直しています')
+  await expect(button(page, '確かめて送る')).toHaveCount(0)
+  await shot(page, '3-working')
+  await server(page, 'end', [])
+  await expect(card(page).getByRole('status')).toHaveText('直しました。変わった所を確かめてください')
+  const rows = card(page).getByLabel('変わった所').locator('[data-fact]')
+  await expect(rows.locator('dt')).toHaveText(['宛先', '金額', '件名', '本文', '本文'])
+  await expect(rows.nth(0)).toContainText('（なし）')
+  await expect(rows.nth(3)).toContainText('120万円')
+  await expect(card(page)).toContainText('ほかに変えた記録：架空製作所の議事録、（あなたには見えない記録）')
+  await expect(card(page).getByRole('note')).toHaveCount(0)
+  await expect(button(page, '確かめて送る')).toBeVisible()
+  await shot(page, '4-corrected')
+  expect(await server(page, 'asked')).toEqual([])
+  expectNoPageErrors(state)
+})
+
+test('what could not be corrected is in sight above the changes', async ({ page }) => {
+  await openPreview(page, 'prepared-correction')
+  await ask(page, '120万円にして、表紙の写真も替えて')
+  await server(page, 'start')
+  await server(page, 'end', ['資料の表紙の写真は、替えられませんでした'])
+  await expect(card(page).getByRole('note')).toHaveText('直っていない所：資料の表紙の写真は、替えられませんでした')
+  await expect(card(page).getByRole('note')).toBeVisible()
+  await shot(page, '5-left')
+})
+
+test('left halfway: nothing to send, the words are still there to go on with, and it can be stopped', async ({ page }) => {
+  await openPreview(page, 'prepared-correction')
+  await ask(page, '120万円にして')
+  await server(page, 'start')
+  await server(page, 'break')
+  await expect(card(page).getByRole('status')).toHaveText('直しが途中で止まっています。前の内容は送れません')
+  await expect(button(page, '確かめて送る')).toHaveCount(0)
+  await button(page, '続きを直してもらう').click()
+  await expect(card(page).getByLabel('どこを直しますか')).toHaveValue('120万円にして')
+  await shot(page, '6-halted')
+  await button(page, '頼む').click()
+  // The same correction goes on.
+  expect(await server(page, 'asked')).toEqual([{ of: 'run-a', correction: 'run-b', words: '120万円にして', state: 'waiting' }])
+  await button(page, '直すのをやめる').click()
+  await expect(card(page).getByRole('note')).toContainText('途中で止めました')
+  expect(await server(page, 'stops')).toEqual([['co-preview', 'fix:run-a', 'run-b']])
+  await expect(button(page, '確かめて送る')).toBeVisible()
+})
+
+test('refused: the server\'s words, the member\'s own words kept, and the set still there to send', async ({ page }) => {
+  await openPreview(page, 'prepared-correction')
+  await ask(page, '120万円にして')
+  await server(page, 'refuse', 'いま送っているものがあります。終わってから、もう一度押してください')
+  await expect(card(page).getByRole('note')).toContainText('いま送っているものがあります')
+  await expect(button(page, '確かめて送る')).toBeVisible()
+  await button(page, 'AI に直してもらう').click()
+  await expect(card(page).getByLabel('どこを直しますか')).toHaveValue('120万円にして')
+})
+
+test('left halfway elsewhere: said, with an empty field', async ({ page }) => {
+  await openPreview(page, 'prepared-correction', { case: 'halted' })
+  await button(page, '続きを直してもらう').click()
+  await expect(card(page).getByLabel('どこを直しますか')).toHaveValue('')
+})

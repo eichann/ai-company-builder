@@ -579,6 +579,8 @@ export type AutoTurnSettingsReads = ElectronPort<'getAutoTurnSettings'>
  * the claim; an unfinished one goes back to 「AI の番」), with the AI's token or the session in main.
  */
 export type AiTurnWrites = ElectronPort<'claimAiTurn' | 'settleAiTurn' | 'retryAiTurn'>
+/** ［直すのをやめる］ of ［AI に直してもらう］: the server ends the correction, its AI stops. */
+export type StopCorrectionPort = ElectronPort<'stopCorrection'>
 
 export function getAutoTurnSettings(companyId: string, reads: AutoTurnSettingsReads = window.electronAPI) {
   return reads.getAutoTurnSettings(companyId)
@@ -592,8 +594,12 @@ export function getAiTurnStopConfirmed(companyId: string, reads: AiTurnStopReads
 }
 
 /** `companyRoot`: the company folder, where a company Skill pinned as a plugin step's procedure is read (plugin-steps.md). */
-export function claimAiTurn(companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string, writes: AiTurnWrites = window.electronAPI) {
-  return writes.claimAiTurn(companyId, recordId, expectedVersion, conversationId, companyRoot)
+export function claimAiTurn(companyId: string, recordId: string, expectedVersion: number, conversationId: string, companyRoot?: string, correction?: { words: string; run: string | null }, writes: AiTurnWrites = window.electronAPI) {
+  return writes.claimAiTurn(companyId, recordId, expectedVersion, conversationId, companyRoot, correction)
+}
+
+export function stopCorrection(companyId: string, key: string, runId: string | null, port: StopCorrectionPort = window.electronAPI) {
+  return port.stopCorrection(companyId, key, runId)
 }
 
 export function settleAiTurn(companyId: string, recordId: string, writes: AiTurnWrites = window.electronAPI) {

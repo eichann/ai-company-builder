@@ -146,6 +146,7 @@ function isPressInput(v: unknown): v is PreparedPressInput {
     && (o.recipientsShown === undefined || isShownRecipients(o.recipientsShown))
     && (o.earlierShown === undefined || isShownEarlier(o.earlierShown))
     && (o.awaitReply === undefined || isAwaitReply(o.awaitReply))
+    && (o.correctionShown === undefined || o.correctionShown === true)
 }
 /** At most this many records get their まとまり looked up per read (the rest show without it). */
 const BUNDLE_LOOKUPS = 150
@@ -699,6 +700,7 @@ export function createTasksApi(deps: TasksDeps) {
         ...(input.recipientsShown ? { recipientsShown: [...input.recipientsShown] } : {}),
         ...(input.earlierShown !== undefined ? { earlierShown: input.earlierShown } : {}),
         ...(input.awaitReply ? { awaitReply: { until: input.awaitReply.until } } : {}),
+        ...(input.correctionShown ? { correctionShown: true } : {}),
       })
       const press = a?.status === 200 ? (a.json?.data as { press?: PressAnswer } | undefined)?.press : undefined
       return press ? { success: true, press } : failure('press prepared set', a)

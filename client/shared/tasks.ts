@@ -681,5 +681,7 @@ export interface PreparedPressInput {
   earlierShown?: string | null
   /** 「返事を待つ」 for the set's mail, as its card's default shows it (the server checks the day). */
   awaitReply?: { until: string }
+  /** The card showed what a correction changed and what is said not to be corrected: the server sends a corrected set only then. */
+  correctionShown?: true
 }
 export type PreparedPressResult = { success: true; press: PressAnswer } | { success: false; offline: boolean; code: string | null; error: string }

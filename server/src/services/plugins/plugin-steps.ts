@@ -701,6 +701,18 @@ export function createPluginStepService(deps: PluginStepDeps) {
     },
 
     /**
+     * The step a correction (「直す」) runs, as `stepsOn` answers it — but whatever state the record is in now: the run it
+     * corrects took it on. Null: not installed, or not the member's to read.
+     */
+    stepToCorrect(member: Member, recordId: string, runStep: string): PluginStepOnRecord | null {
+      const bound = parsePluginRunStep(runStep)
+      const inst = bound && readable(member, recordId) ? installedStep(member.companyId, bound.pluginId, bound.step) : null
+      if (!bound || !inst) return null
+      const on = pinnedOn(member.companyId, recordId, bound.pluginId, bound.step, inst.step)
+      return { ...stepView(member.companyId, bound.pluginId, bound.step, on.step), pin: on.pin }
+    },
+
+    /**
      * POST /me/plugin-steps/records/:recordId/:pluginId/:step/start — a
      * person starts a `start: person` step: the record must be readable and
      * at the step's state. Pins the work's procedure (its first run) and
