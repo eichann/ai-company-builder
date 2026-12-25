@@ -15,9 +15,10 @@ import { appCardMirroredElement } from '../src/features/chat/appCardViews'
 import { MailDraftCard as Card } from '../src/features/chat/components/MailDraftCard'
 import { PreparedMailCard } from '../src/features/chat/components/PreparedMailCard'
 import { useAppStore } from '../src/stores/appStore'
-import { MAIL_DRAFT_PART_TYPE, type MailDraftCard } from '../shared/outbound-mail'
+import { MAIL_DRAFT_PART_TYPE, SEND_RESULT_LOST, SEND_RESULT_LOST_TEXT, type MailDraftCard } from '../shared/outbound-mail'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import { installElectronAPI } from './ui/fixtures/electron-api'
+import { commands } from '../src/shared/commands/commands'
 
 useAppStore.setState({ currentCompany: { id: 'co-preview', name: 'プレビュー株式会社', rootPath: '/preview', departments: [], createdAt: new Date() } })
 
@@ -101,7 +102,9 @@ const unfilled: OutboundMailView = {
 }
 // `?follow=1`: cards left open while the draft changes on the server (`window.change(fields)`, with the signal that follows):
 // the consultation's, a reply box (`?follow=reply`), or a prepared one that can be put away (`?follow=prepared`).
+// `&lost=draft|sent|unknown`: the first send's answer never comes, and the server then holds the draft in that state.
 const FOLLOW = new URLSearchParams(location.search).get('follow')
+let lostTo = new URLSearchParams(location.search).get('lost') as 'draft' | 'sent' | 'unknown' | null
 let followed: OutboundMailView = { ...draft, id: 'outbound_message-f0f0f0f0f0f0f0f0', subject: '見積の件', cc: [], linkCount: 0, awaitReply: undefined, basis: undefined, body: '鈴木様\n\n合計は（要確認：金額）です。\n' }
 // To someone written to before, so its one press sends.
 if (FOLLOW === 'reply') followed = { ...followed, to: [{ ...draft.to[0], firstTime: false }], body: '鈴木様\n\n承知しました。\n' }
@@ -183,7 +186,32 @@ if (new URLSearchParams(location.search).get('long') === '1') Object.assign(draf
 
 let report: (hash: string, awaitReply: string, shown?: string, reason?: string) => void = () => {}
 let opened: (sha256: string) => void = () => {}
-if (FOLLOW) installElectronAPI({
+// `?slack=consent` / `off`: a reply in a Slack thread whose permission is missing / turned off by the member; the settings opened from the card are counted.
+// `start` / `noone` / `startsent` / `others`: a first message to one colleague — as the server sends it, with nobody readable
+// in it, sent and its text removed, and a colleague's own one read by this member. What the send named is in 「受け取ったファイル」.
+const SLACK = new URLSearchParams(location.search).get('slack')
+const START = SLACK !== null && SLACK !== 'consent' && SLACK !== 'off'
+const slackDraft: OutboundMailView = {
+  ...draft, id: 'outbound_message-51ac51ac51ac51ac', channel: 'slack', subject: '', to: [], cc: [], linkCount: 0, meetingId: null, awaitReply: undefined, basis: undefined,
+  interactionId: 'interaction-51ac51ac51ac51ac', body: '承知しました。明日までにお送りします。',
+  ...(START ? {
+    interactionId: null, body: 'お疲れさまです。架空商事の契約書の申請が、承認待ちになっています。\n木曜までに確認をお願いできますか。',
+    to: SLACK === 'noone' ? [] : [{ ref: `r${'7'.repeat(24)}`, email: 'moriya@div.example', name: '森谷 舞', source: 'member' as const, firstTime: false }],
+  } : {}),
+  ...(SLACK === 'startsent' ? { state: 'sent' as const, to: [], body: null, bodyDeleted: true, sentAt: '2026-11-05T06:52:00Z' } : {}),
+  ...(SLACK === 'others' ? { state: 'unknown' as const, byMe: false } : {}),
+}
+if (SLACK) commands.register('settings.openSlack', () => { document.body.dataset.slackSettings = 'opened' })
+if (SLACK) installElectronAPI({
+  getOutboundMail: async () => ({ success: true, draft: slackDraft }),
+  sendOutboundMail: async (_companyId, _messageId, hash, _awaitReply, _files, _reason, _leave, _asOf, recipientsShown) => {
+    report(hash, 'null', JSON.stringify(recipientsShown ?? null))
+    if (SLACK === 'consent') return { success: false, offline: false, code: 'SLACK_CONSENT_NEEDED', error: 'Slack で送るには、Slack の「返事を送る許可」が要ります（設定 → Slack）。何も送っていません。' }
+    if (SLACK === 'off') return { success: false, offline: false, code: 'SLACK_FEATURE_OFF', error: 'Slack の「返事を送る」の許可をオフにしています。アプリの「設定」→「Slack」でオンにしてから、もう一度押してください。何も送っていません。' }
+    return { success: true, outcome: 'sent', draft: { ...slackDraft, state: 'sent', sentAt: '2026-11-05T06:52:00Z', providerMessageId: '1.2' } }
+  },
+})
+else if (FOLLOW) installElectronAPI({
   onRecordsChanged: callback => { heard.add(callback); return () => { heard.delete(callback) } },
   getOutboundMail: async () => { followReads++; const read = followed; if (held) await held; return { success: true, draft: read } },
   getOutboundMailRecipients: async () => ({ success: true, draft: followed, recipients: { recipients: followed.to, unreadable: [] } }),
@@ -194,6 +222,11 @@ if (FOLLOW) installElectronAPI({
   },
   sendOutboundMail: async (_companyId, _messageId, hash) => {
     report(hash, 'null')
+    if (lostTo) {
+      followed = { ...followed, state: lostTo }
+      lostTo = null
+      return { success: false, offline: true, code: SEND_RESULT_LOST, error: SEND_RESULT_LOST_TEXT }
+    }
     return { success: true, outcome: 'sent', draft: { ...followed, state: 'sent', sentAt: '2026-11-05T06:52:00Z', providerMessageId: 'gm-f' } }
   },
 })
@@ -282,7 +315,7 @@ const storedUnknownCard: MailDraftCard = { ...card, id: 'card-stored-unknown', d
 
 const message: UIMessage = {
   id: 'm', role: 'assistant',
-  parts: UNFILLED ? [{ type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-u', data: { ...card, id: 'card-u', draft: unfilled } }] as UIMessage['parts'] : [
+  parts: SLACK ? [{ type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-sl', data: { ...card, id: 'card-sl', draft: slackDraft } }] as UIMessage['parts'] : UNFILLED ? [{ type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-u', data: { ...card, id: 'card-u', draft: unfilled } }] as UIMessage['parts'] : [
     { type: 'text', text: 'お礼メールの下書きを作りました。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-1', data: card },
     { type: 'text', text: 'お見積りのメールも用意しました。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-2', data: askingCard },
     { type: 'text', text: '提案書を付けたメールです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-3', data: filesCard },

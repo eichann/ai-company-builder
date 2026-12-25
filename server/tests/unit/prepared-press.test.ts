@@ -138,6 +138,7 @@ function world(o: {
   correctionBegan?: string
 }) {
   const calls: string[] = []
+  const mailBodies: unknown[] = []
   const seenByApprove: { id: string; hash: string; showsOkReasons: boolean }[] = []
   const approvals = new Map([...o.approvals, ...(o.elsewhere ?? [])].map(a => [a.id, a]))
   const drafts = new Map(o.drafts.map(d => [d.id, d]))
@@ -153,7 +154,8 @@ function world(o: {
     closedOnRecordsSince: () => o.closed ?? [],
     openOf: () => (o.closed ?? []).map(run => ({ ...run, state: 'running', claimExpiresAt: '2026-12-23T10:05:00.000Z', createdAt: '2026-12-23T09:59:00.000Z' })),
     newestRunsOf: () => [...(o.runsOf ?? [])].reverse(),
-    byId: (id: string) => ({ ...(o.correctionBegan && id === 'run-1' ? { revises: 'run-0' } : {}), id, step: 'p__after_meeting', state: o.runState ?? 'done', updatedAt: '2026-12-20T09:00:00.000Z', createdAt: (id === 'run-1' && o.correctionBegan) || '2026-12-20T08:00:00.000Z', subject: { kind: 'record', id: 'deal-1' } }),
+    byId: (id: string) => ({ ...(o.correctionBegan && id === 'run-1' ? { revises: 'run-0' } : {}), id, userId: o.runsOf?.find(r => r.id === id)?.userId ?? 'u1', step: 'p__after_meeting', state: o.runState ?? 'done', updatedAt: '2026-12-20T09:00:00.000Z', createdAt: (id === 'run-1' && o.correctionBegan) || '2026-12-20T08:00:00.000Z', subject: { kind: 'record', id: 'deal-abc123' } }),
+    runsThatMade: (_kind: string, id: string) => (ops.some(x => x.refId === id) ? ['run-1'] : []),
     press: () => press,
     correctionOf: () => null,
     correctionLeft: () => null,
@@ -178,7 +180,7 @@ function world(o: {
     // A record's ledger (the set's run reads who made each item).
     ledger: () => [{ runId: 'run-1' }],
     writtenByRun: () => [],
-    linksTo: (ids: string[]) => ids.flatMap(id => id === 'deal-1'
+    linksTo: (ids: string[]) => ids.flatMap(id => id === 'deal-abc123'
       ? [...meetings.keys()].map(m => ({ sourceId: m, name: 'bundle', targetId: id }))
       : [...props.values()].filter(p => p.meeting === id).map(p => ({ sourceId: p.id, name: 'meeting', targetId: id }))),
     byIds: (ids: string[]) => ids.flatMap(id => meetings.has(id) ? [{ id, type: 'meeting', removedAt: null, createdAt: 'x' }]
@@ -229,8 +231,9 @@ function world(o: {
       const d = drafts.get(id as string)
       return d && !o.unreadable?.includes(id as string) ? ok({ draft: d }) : refuse('not-found', 'ありません')
     },
-    async send(_m, id) {
+    async send(_m, id, body) {
       calls.push(`send:${id as string}`)
+      mailBodies.push(body)
       if (o.send) return o.send(id as string)
       const d = { ...drafts.get(id as string)!, state: 'sent' as const }
       drafts.set(id as string, d)
@@ -248,7 +251,9 @@ function world(o: {
   const hash = async () => { const v = await service.view(member, 'run-1'); if (!v.ok) throw new Error(JSON.stringify(v)); return { hash: v.value.prepared.hash, slots: v.value.prepared.slots.map(x => ({ slot: x.slot, hash: x.hash })) } }
   return {
     service, calls, cards, hash, approvals, drafts, seenByApprove, adopts, props,
-    pressNow: async () => service.press(member, 'run-1', await hash()),
+    /** What each mail's own send was given. */
+    mailBodies,
+    pressNow: async (more: Record<string, unknown> = {}) => service.press(member, 'run-1', { ...await hash(), ...more }),
     /** A crash: a press took the claim and the process died (its finally never ran). */
     leftClaim: () => { press = { state: 'pressing', hash: 'h', claim: 'claim-dead', by: 'u1', at: new Date(clock).toISOString(), leaseUntil: new Date(clock + PRESS_LEASE_MS).toISOString() } },
     advance: (ms: number) => { clock += ms },
@@ -516,6 +521,33 @@ describe('the record\'s set is found from the record, for its own person only', 
   })
 })
 
+describe('a message sent on its own card keeps its set\'s order (openBefore)', () => {
+  const mine = [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }]
+  const before = (o: Partial<Parameters<typeof world>[0]>) => world({ sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1')], runsOf: mine, ...o }).service.openBefore(member, 'mail-1')
+
+  it('something it rests on still to be looked at, by the member or by someone else, comes first', async () => {
+    expect(await before({})).toEqual({ recordId: 'deal-abc123' })
+    expect(await before({ approvals: [approval('apr-1', { viewerMayApprove: false })] })).toEqual({ recordId: 'deal-abc123' })
+  })
+
+  it('nothing before it: declared first, or resting on nothing', async () => {
+    expect(await before({ sends: [MAIL, AMOUNT] })).toBeNull()
+    expect(await before({ sends: [AMOUNT, { ...MAIL, restsOn: [] }] })).toBeNull()
+  })
+
+  it('what was before it is settled, whichever way: its own card is the way on', async () => {
+    expect(await before({ approvals: [approval('apr-1', { state: 'approved', outcome: decidedByMe })] })).toBeNull()
+    expect(await before({ approvals: [approval('apr-1', { state: 'withdrawn' })] })).toBeNull()
+  })
+
+  it('a set that cannot be pressed holds nothing back: not finished, no longer the record\'s newest, another member\'s, or none', async () => {
+    expect(await before({ runState: 'failed' })).toBeNull()
+    expect(await before({ runsOf: [...mine, { id: 'run-2', userId: 'u1', step: 'p__after_meeting' }] })).toBeNull()
+    expect(await before({ runsOf: [{ ...mine[0], userId: 'u2' }] })).toBeNull()
+    expect(await world({ sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [], runsOf: mine }).service.openBefore(member, 'mail-9')).toBeNull()
+  })
+})
+
 describe('the sets still to press, for 決めること (one job, one row)', () => {
   const onDeal = [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting', subject: { kind: 'record' as const, id: 'deal-abc123' } }]
   it('the newest set of each record with its items ready to press; one waiting for someone else\'s OK is not among them', async () => {
@@ -598,14 +630,42 @@ describe('a mail still marked 「要確認」 refuses the whole set before anyth
   })
 })
 
-describe('a first Slack message is sent on its own card, never inside the set', () => {
-  it('the whole set is refused before anything starts: its send must name whom it was shown to', async () => {
+describe('a first Slack message goes with the set only when the press names the colleague it shows', () => {
+  const START = { channel: 'slack', interactionId: null, subject: '', body: '確認をお願いできますか', to: [{ ref: 'r1', email: 'moriya@example.com', name: '森谷 舞', source: 'member', firstTime: false }], cc: [] }
+  const setOf = (more: Record<string, unknown> = {}) => world({ sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1', { ...START, ...more } as never)] })
+
+  it('not named, another person, or nobody readable in it: refused before anything of the set starts', async () => {
+    for (const recipientsShown of [undefined, [], ['someone@example.com'], ['moriya@example.com', 'someone@example.com'], 'moriya@example.com']) {
+      const w = setOf()
+      const r = await w.pressNow({ recipientsShown })
+      expect(!r.ok && r.body.code).toBe('RECIPIENT_NOT_SHOWN')
+      expect(w.calls).toEqual([])
+    }
+    const gone = setOf({ to: [] })
+    const r = await gone.pressNow({ recipientsShown: [] })
+    expect(!r.ok && r.body.code).toBe('RECIPIENT_NOT_SHOWN')
+    expect(gone.calls).toEqual([])
+  })
+
+  it('waiting for its turn, it asks for no name: what the presser may approve goes, and the rest waits for the other person\'s OK', async () => {
     const w = world({
-      sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1', { channel: 'slack', interactionId: null, subject: '', body: '見積もりを送りました' })],
+      sends: [AMOUNT, NOTE, MAIL], drafts: [draft('mail-1', START as never)],
+      approvals: [approval('apr-1'), approval('apr-2', { operation: 'add_note', viewerMayApprove: false })],
     })
     const r = await w.pressNow()
-    expect(!r.ok && r.body.code).toBe('CHAT_START_ALONE')
-    expect(w.calls).toEqual([])
+    expect(r.ok && r.value.press.slots.map(x => x.state)).toEqual(['sent', 'waiting', 'waiting'])
+    expect(w.calls).toEqual(['claim', `approve:apr-1:${PRESSED_REASON}`])
+    // The other person gave theirs: it is the message's turn, and now its colleague has to be shown.
+    w.approvals.set('apr-2', { ...w.approvals.get('apr-2')!, state: 'approved', outcome: { ...decidedByMe, by: 'u2' } } as ApprovalView)
+    const next = await w.pressNow()
+    expect(!next.ok && next.body.code).toBe('RECIPIENT_NOT_SHOWN')
+  })
+
+  it('named: it goes in its turn, and its own send is told who was shown', async () => {
+    const w = setOf()
+    const r = await w.pressNow({ recipientsShown: ['moriya@example.com'] })
+    expect(r.ok && r.value.press.outcome).toBe('done')
+    expect(w.mailBodies.map(b => (b as { recipientsShown?: unknown }).recipientsShown)).toEqual([['moriya@example.com']])
   })
 
   it('a Slack reply in a thread still goes with the set', async () => {

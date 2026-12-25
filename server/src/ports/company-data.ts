@@ -30,6 +30,7 @@ import type { DepartmentRepository } from './departments'
 import type { GoogleDriveRepository } from './google-drive'
 import type { FixedPayloadRepository } from './fixed-payloads'
 import type { SheetCopyRepository } from './sheet-copies'
+import type { EntrustedReminderRepository } from './entrusted-reminders'
 import type { OkWaiverRepository } from './ok-waivers'
 import type { GroupRepository, PermissionHistoryRepository } from './groups'
 import type { HoldingItemRepository, HoldingTicketRepository } from './holding'
@@ -113,6 +114,8 @@ export interface CompanyData {
   readonly sheetCopies: SheetCopyRepository
   /** 「OK を省く」: waivers given, the writes through them, who declined (ports/ok-waivers.ts). */
   readonly okWaivers: OkWaiverRepository
+  /** 「任せた催促」: what a member entrusted, and what became of each round (ports/entrusted-reminders.ts). */
+  readonly entrustedReminders: EntrustedReminderRepository
   /** Notices per member, their read state and kind switches (ports/notifications.ts). */
   readonly notifications: NotificationRepository
   /** Task settings (task list departments, reply 目安, auto-run) and department membership (ports/task-settings.ts). */

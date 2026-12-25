@@ -10,7 +10,7 @@ import type { TypeDefinition } from '../../shared/core/record-types'
 import type { RecordDetail } from '../../shared/types/records'
 import { cardFields } from './record-views'
 import { TOPIC_RECORD_RE } from './task-consult'
-import { stateWord, thingName } from './thing-words'
+import { channelLabelOf, stateWord, thingName } from './thing-words'
 import { implementsInterface } from '../../shared/core/record-types'
 
 /** A dropped record as the member's message keeps it (its bubble says it went to the AI). */
@@ -50,9 +50,9 @@ const MAX_CONSULTATIONS = 5
 const MAX_SUMMARY = 400
 
 type Types = ReadonlyMap<string, TypeDefinition>
-const thingOf = (r: { type: string; state: string | null }, types: Types) => {
+const thingOf = (r: { type: string; state: string | null; fields: Record<string, unknown> }, types: Types) => {
   const def = types.get(r.type)
-  return thingName({ type: r.type, typeLabel: def?.label, implements: def?.implements, state: r.state })
+  return thingName({ type: r.type, typeLabel: def?.label, implements: def?.implements, state: r.state, channelLabel: channelLabelOf(r.fields, def) })
 }
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null)
 

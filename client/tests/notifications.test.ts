@@ -411,7 +411,7 @@ test('「あなたの番」 by kind, each with what to do; the same kind once, i
   assert.deepEqual(groups.map(g => [g.line, g.items.map(i => i.id)]), [
     ['承認のお願い 2件 — 承認してください', ['approval-a', 'approval-b']],
     ['やること 1件', ['task-a']],
-    ['送るメールの下書き 1件 — 確かめて送ってください', ['outbound_message-a']],
+    ['送る文の下書き 1件 — 確かめて送ってください', ['outbound_message-a']],
   ])
 })
 

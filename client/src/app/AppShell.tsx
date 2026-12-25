@@ -272,7 +272,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   const [showFileSearch, setShowFileSearch] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   // Settings opened on 「自分の鍵」 for one service (the chat's "no key" card); null = the usual first page.
-  const [settingsFocus, setSettingsFocus] = useState<{ service?: string; tab?: 'ownkeys' | 'jobs' | 'google'; at: number } | null>(null)
+  const [settingsFocus, setSettingsFocus] = useState<{ service?: string; tab?: 'ownkeys' | 'jobs' | 'google' | 'slack'; at: number } | null>(null)
   const [showBackupHistory, setShowBackupHistory] = useState(false)
 
   // ← → over the files and records the middle showed (design §7-4): both are tabs.
@@ -358,12 +358,14 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     setSettingsFocus({ service, at: Date.now() })
     setShowSettings(true)
   })
-  useCommandHandler('settings.openGoogle', () => {
+  const openServiceSettings = (tab: 'google' | 'slack') => {
     // Already open: stay where the member is, as 「自分の鍵」.
     if (showSettings) return
-    setSettingsFocus({ tab: 'google', at: Date.now() })
+    setSettingsFocus({ tab, at: Date.now() })
     setShowSettings(true)
-  })
+  }
+  useCommandHandler('settings.openGoogle', () => openServiceSettings('google'))
+  useCommandHandler('settings.openSlack', () => openServiceSettings('slack'))
 
   // 今日のフォルダ (client/shared/today-folder.ts): which department holds it, opening it, a task's new file in it.
   const today = useTodayFolder(currentCompany?.id, rootPath, departments, isDownloaded)

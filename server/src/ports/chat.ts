@@ -58,10 +58,10 @@ export interface ChatReader {
 
 /**
  * A reply's outcome (never retried: `unknown` may have been posted). `ts`: the posted message's id; `channelId`: for a
- * first message, the one-to-one conversation it went into (null: the service did not name one).
+ * first message, the one-to-one conversation it went into (an answer that names none is `unknown`, never `ok`).
  */
 export type ChatSendResult =
-  | { ok: true; ts: string | null; channelId?: string | null }
+  | { ok: true; ts: string | null; channelId?: string }
   | { ok: false; kind: SendFailureKind; reason: string; status?: number }
 
 /** Whether the member can reply now, and as which account (the address their grant is for). */
