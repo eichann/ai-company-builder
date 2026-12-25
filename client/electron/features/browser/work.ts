@@ -762,16 +762,19 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (entry) { entry.phase = 'failed'; entry.inDoubt = null; entry.result = resultOf({ kind: 'stopped', why }, [], null) }
         return said(workWordsForAi({ kind: 'stopped', why }, input.items, [], [], false, [], entry ? workCardButtons(viewOf(entry)) : undefined))
       }
+      // A write the person sends from ACB: this app knows the press, so it asks again saying so, only after the server's
+      // refusal (an older server refuses the key; an older app never says it). 2: a write that shows every field too.
+      const startSayingPress = async (start: (press: { press?: 1 | 2 }) => ReturnType<typeof deps.api.frameStart>) => {
+        const started = await start({})
+        if (started.kind !== 'refused' || !deps.api.framePressRegister || !deps.api.framePress) return started
+        return started.code === 'BROWSER_SKILL_PERSON_PRESS_WHOLE' ? start({ press: 2 }) : started.code === 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' ? start({ press: 1 }) : started
+      }
       // [a Skill] the server builds the frames from the approved declaration it reads itself, and says which Skill a name
       // means (its path: the company's or a department's; a name two Skills share is refused, never guessed).
       if (input.skill !== null) {
         const asTrial = trial ? { trial: 1 as const } : {}
-        let started = await deps.api.frameStart(companyId, { skill: input.skill, ...conversation, ...asTrial })
-        // A Skill whose write the person sends from ACB: this app knows the press, so it asks again saying so (`press: 1`),
-        // only after the server's refusal (an older server refuses the key; an older app never says it).
-        if (started.kind === 'refused' && started.code === 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' && deps.api.framePressRegister && deps.api.framePress) {
-          started = await deps.api.frameStart(companyId, { skill: input.skill, ...conversation, press: 1, ...asTrial })
-        }
+        const skill = input.skill
+        const started = await startSayingPress(press => deps.api.frameStart(companyId, { skill, ...conversation, ...press, ...asTrial }))
         // The server's own no: no run was made. Without an answer one may have been.
         if (started.kind !== 'ok') return (started.kind === 'refused' ? refused : said)(refusedWords(started, now()))
         frameRun = frameStartOf(started.value)
@@ -783,10 +786,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // [the member's own draft] the server builds the frames from the draft's declaration it reads itself (the member's own,
       // at exactly this version); never pre-approved: the preview, then ［任せる］ on the card, then the work.
       if (draft !== null) {
-        let started = await deps.api.frameStart(companyId, { draft, ...conversation })
-        if (started.kind === 'refused' && started.code === 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' && deps.api.framePressRegister && deps.api.framePress) {
-          started = await deps.api.frameStart(companyId, { draft, ...conversation, press: 1 })
-        }
+        const started = await startSayingPress(press => deps.api.frameStart(companyId, { draft, ...conversation, ...press }))
         if (started.kind !== 'ok') return (started.kind === 'refused' ? refused : said)(refusedWords(started, now()))
         frameRun = frameStartOf(started.value)
         // Exactly the draft asked for, never pre-approved, never under test (an older server only tried a draft).

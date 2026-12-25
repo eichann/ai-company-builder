@@ -4,6 +4,9 @@
  */
 import type { Role } from '../../shared/core/roles'
 
+/** What a member's own recordings say of one write's place: the app stopped a write of it, nobody can tell, or nothing (null). */
+export type BrowserStoppedAnswer = 'stopped' | 'unknown' | null
+
 export interface BrowserSkillRequestRow {
   id: string
   userId: string
@@ -20,6 +23,8 @@ export interface BrowserSkillRequestRow {
   decidedAt: string | null
   mode: 'per_run' | 'pre_approved' | null
   closedAt: string | null
+  /** Per write of `declaration`, as it stood when it was asked (null: nothing to say, or a server before 2026-12-25). */
+  stopped: BrowserStoppedAnswer[] | null
 }
 
 export interface BrowserSkillRequestRepository {

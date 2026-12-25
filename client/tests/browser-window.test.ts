@@ -151,6 +151,7 @@ const on = (sites: BrowserSiteSetting[] = [site]) => ({ mode: 'on', sites, sourc
 function world(options: { clearFails?: boolean; slow?: boolean; developerAssetHosts?: boolean } = {}) {
   const opened: Array<BrowserWindowSpec & { closed: boolean; site: BrowserSiteSetting; close: () => void }> = []
   const loaded: string[] = []
+  const fronted: string[] = []
   const cleared: string[] = []
   let releaseClear: () => void = () => {}
   const shell: BrowserShell = {
@@ -158,7 +159,7 @@ function world(options: { clearFails?: boolean; slow?: boolean; developerAssetHo
       const entry = { ...spec, closed: false, close() { entry.closed = true; spec.onClosed() } }
       opened.push(entry)
       return {
-        focus() {},
+        focus() { fronted.push(spec.partition) },
         close: () => entry.close(),
         updateSite(next) { entry.site = next },
         run: { enterAi: async () => true, leaveAi: async () => {}, pageClean: () => true, request: async () => ({ status: 200, body: '' }), closed: () => entry.closed },
@@ -174,7 +175,7 @@ function world(options: { clearFails?: boolean; slow?: boolean; developerAssetHo
   }
   let user: string | null = 'user-1'
   const browser = createBrowserController({ shell, userId: () => user, developerAssetHosts: options.developerAssetHosts, log: { warn() {} } })
-  return { browser, opened, cleared, loaded, setUser: (u: string | null) => { user = u }, release: () => releaseClear() }
+  return { browser, opened, fronted, cleared, loaded, setUser: (u: string | null) => { user = u }, release: () => releaseClear() }
 }
 
 test('a run finds only the signed-in member\'s open window of a site their current valid policy lists', () => {
@@ -225,6 +226,7 @@ test('the host the renderer names opens only when the current policy lists it ex
   assert.equal(w.opened.length, 1)
   assert.doesNotMatch(w.opened[0].partition, /^persist:/, 'the login lives in memory only')
   assert.equal(w.browser.open('c1', site.host).ok, true, 'a second press focuses the same window')
+  assert.equal(w.fronted.length, 1)
   assert.equal(w.opened.length, 1)
 })
 
@@ -271,8 +273,9 @@ test('a run reopens the window of a site whose login this app run holds, through
   assert.deepEqual(await w.browser.windowForRun('c1', site.host, signal), { kind: 'opened' })
   assert.equal(w.opened.length, 2)
   assert.equal(w.opened[1].partition, browserPartition('user-1', 'c1', site.host), 'the same login, in memory')
-  assert.equal(w.opened[0].inactive, undefined, '「開いてログインする」 takes the keyboard')
-  assert.equal(w.opened[1].inactive, true, 'a window a run opened leaves the member\'s typing where it was')
+  assert.equal(w.opened[0].openedBy, 'person', '「開いてログインする」 takes the keyboard')
+  assert.equal(w.opened[1].openedBy, 'ai', 'a window a run opened leaves the member\'s typing where it was')
+  assert.deepEqual(w.fronted, [], 'a run never brings a window forward, open already or not')
   assert.ok(w.browser.runWindow('c1', site.host))
   assert.equal(w.loaded.length, 2, 'waits for the page each time a run asks')
 })

@@ -169,6 +169,12 @@ export interface BrowserSkillWrite {
    */
   show?: Readonly<Record<string, string>>
   /**
+   * `show: all`: the card shows **every** field the write carries, by the page's own heading or the site's name, whatever
+   * they are, so nothing goes unseen and no field stops it (a form showing its send whole needs no list of its fields: an
+   * unchecked box, a row more). Only on a `confirm: person` target, instead of `body` / `bind` / `show` / `money`.
+   */
+  showAll?: true
+  /**
    * The words on the button the person presses to send it (`button: 注文する`), one clean line of 1–8 characters. Only on a
    * `confirm: person` target. Absent: 「申請する」.
    */
@@ -269,7 +275,7 @@ export const BROWSER_SKILL_PROBLEM_WORDS: Readonly<Record<BrowserSkillProblem, s
   'bad-override': '_method は POST の書き込み先にだけ、PUT・PATCH・DELETE のどれかで書けます。',
   'bad-body': '書き込み先の body（ほかに送ってよい項目の名前の一覧）は、英字で始まる項目の名前を 32 個まで、重ねずに書いてください。決まった項目・_method・ログインや合言葉にかかわる名前は書けません。',
   'bad-bind': '書き込み先の bind（約束した値を入れる項目）は、「項目の名前: 値の呼び名（40文字まで）」を 8 個まで書いてください。決まった項目・_method・ログインや合言葉にかかわる項目は書けず、body を書いたときは body にある項目だけです。',
-  'bad-confirm': '書き込み先の confirm は person だけが書けます。confirm: person の書き込み先には body を書き、body のどの項目も bind（約束した値）か show（見せる見出し）のどちらかに入れてください（送る前に、送る中身を全部見せるためです）。',
+  'bad-confirm': '書き込み先の confirm は person だけが書けます。confirm: person の書き込み先には body を書き、body のどの項目も bind（約束した値）か show（見せる見出し）のどちらかに入れてください（送る前に、送る中身を全部見せるためです）。body を書かずに show: all とすると、送る欄を全部、名前と値のまま見せます。',
   'bad-show': '書き込み先の show（送る前に見せる項目）は、confirm: person の書き込み先にだけ、「項目の名前: 見出し（40文字まで）」を 16 個まで書けます。body にある項目だけで、決まった項目・bind の項目・ログインや合言葉にかかわる項目は書けません。',
   'bad-button': '書き込み先の button（人が押すボタンの言葉）は、confirm: person の書き込み先にだけ、8文字までの1行で書けます（例: 注文する）。',
   'bad-money': '書き込み先の money（金額として「1,200 円」と見せる項目）は、confirm: person の書き込み先にだけ、bind か show にある項目の名前を並べて書けます。',
@@ -478,7 +484,9 @@ function writeOf(v: unknown): { id: string | null; write: BrowserSkillWrite } | 
   if (bind === false) return 'bad-bind'
   if (v.confirm !== undefined && !(BROWSER_SKILL_CONFIRMS as readonly unknown[]).includes(v.confirm)) return 'bad-confirm'
   const confirm = v.confirm === 'person'
-  const show = showOf(v.show, fields, body, bind)
+  const showAll = v.show === 'all'
+  if (showAll && (!confirm || body !== undefined || bind !== undefined || v.money !== undefined)) return 'bad-show'
+  const show = showAll ? undefined : showOf(v.show, fields, body, bind)
   if (show === false || (show !== undefined && !confirm)) return 'bad-show'
   if (v.button !== undefined && (!confirm || !isCleanLabel(v.button, BROWSER_SKILL_LIMITS.button))) return 'bad-button'
   const money = moneyOf(v.money, bind, show)
@@ -486,10 +494,10 @@ function writeOf(v: unknown): { id: string | null; write: BrowserSkillWrite } | 
   const files = filesOf(v.files, fields, body, bind, show)
   if (files === false || (files !== undefined && !confirm)) return 'bad-files'
   const receipt = v.receipt === undefined ? undefined : receiptOf(v.receipt)
-  // Kept with the write's promise (body / bind), so only a write that declares `body` (a confirm: person one always does).
-  if (receipt === null || (receipt !== undefined && body === undefined)) return 'bad-receipt'
+  // Kept with the write's promise (body / bind / show: all), so only a write that declares one.
+  if (receipt === null || (receipt !== undefined && body === undefined && !showAll)) return 'bad-receipt'
   // A write the person sends: every field it may carry is explained on the card (bound, shown or fixed).
-  if (confirm && (body === undefined || body.some(k => !Object.prototype.hasOwnProperty.call(bind ?? {}, k) && !Object.prototype.hasOwnProperty.call(show ?? {}, k)))) {
+  if (confirm && !showAll && (body === undefined || body.some(k => !Object.prototype.hasOwnProperty.call(bind ?? {}, k) && !Object.prototype.hasOwnProperty.call(show ?? {}, k)))) {
     return 'bad-confirm'
   }
   return {
@@ -497,7 +505,7 @@ function writeOf(v: unknown): { id: string | null; write: BrowserSkillWrite } | 
     write: {
       method, path: v.path, query, max: v.max, fields: Object.freeze(fields),
       ...(body ? { body: Object.freeze(body) } : {}), ...(bind ? { bind: Object.freeze(bind) } : {}),
-      ...(confirm ? { confirm: 'person' as const } : {}), ...(show ? { show: Object.freeze(show) } : {}),
+      ...(confirm ? { confirm: 'person' as const } : {}), ...(show ? { show: Object.freeze(show) } : {}), ...(showAll ? { showAll: true as const } : {}),
       ...(v.button !== undefined ? { button: v.button as string } : {}), ...(money ? { money: Object.freeze(money) } : {}),
       ...(files ? { files: Object.freeze(files) } : {}), ...(receipt ? { receipt } : {}),
     },
@@ -763,13 +771,16 @@ function patternCovers(other: string, made: string): boolean {
   })
 }
 
+/** What says where a write goes (`_method` among its fixed fields, when there is one). */
+export type BrowserSkillTarget = { method: string; path: string; fields: { readonly _method?: string } }
+
 /**
  * Could two write targets address one thing? The same method the site acts on (`_method` when there is one), and paths of
  * as many segments (A–Z folded, a trailing `/` dropped) that agree wherever both are literal (any placeholder meets
  * anything); the query is not looked at. Wider than
  * `browserFramesMayMeet` on purpose (the safe side, and no import of the match from here).
  */
-export function writesMayMeet(a: BrowserSkillWrite, b: BrowserSkillWrite): boolean {
+export function writesMayMeet(a: BrowserSkillTarget, b: BrowserSkillTarget): boolean {
   // The method the site acts on (a POST with `_method: PUT` is a PUT to it).
   if ((a.fields._method ?? a.method) !== (b.fields._method ?? b.method)) return false
   // A–Z folded and a trailing `/` dropped: a site may read `/Requests/submit/` as `/requests/submit`.
@@ -814,7 +825,7 @@ export function browserSkillFrames(declaration: BrowserSkillDeclaration): Browse
     writes: Object.freeze(declaration.writes.map(w => Object.freeze({
       method: w.method, path: w.path, query: w.query, max: w.max, fields: Object.freeze({ ...w.fields }),
       ...(w.body ? { body: Object.freeze([...w.body]) } : {}), ...(w.bind ? { bind: Object.freeze({ ...w.bind }) } : {}),
-      ...(w.confirm ? { confirm: w.confirm } : {}), ...(w.show ? { show: Object.freeze({ ...w.show }) } : {}),
+      ...(w.confirm ? { confirm: w.confirm } : {}), ...(w.show ? { show: Object.freeze({ ...w.show }) } : {}), ...(w.showAll ? { showAll: true as const } : {}),
       ...(w.button !== undefined ? { button: w.button } : {}), ...(w.money ? { money: Object.freeze([...w.money]) } : {}),
       ...(w.files ? { files: Object.freeze({ ...w.files }) } : {}), ...(w.receipt ? { receipt: Object.freeze({ ...w.receipt }) } : {}),
     }))),
@@ -854,7 +865,7 @@ export function browserSkillWriteLine(write: BrowserSkillWrite): string {
   const showing = Object.entries(write.show ?? {}).map(([k, label]) => `${k}＝「${label}」`)
   const attaching = Object.entries(write.files ?? {}).map(([k, label]) => `${k}＝「${label}」`)
   const person = write.confirm === 'person'
-    ? `（送る前に、ACB で人が中身を見て［${write.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT}］を押す形です${write.money ? `。金額として見せる項目：${write.money.join('、')}` : ''}）` : ''
+    ? `（送る前に、ACB で人が中身を見て［${write.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT}］を押す形です${write.showAll ? '。送る欄は、書いていないものも全部カードに出します' : ''}${write.money ? `。金額として見せる項目：${write.money.join('、')}` : ''}）` : ''
   return `${write.path}${query} に${what}：${write.max}回まで${only}${person}${fixed.length > 0 ? `（決まった項目：${fixed.join('、')}）` : ''}`
     + `${bound.length > 0 ? `（約束した値を入れる項目：${bound.join('、')}）` : ''}${showing.length > 0 ? `（送る前に見せる項目：${showing.join('、')}）` : ''}`
     + `${write.body ? `（ほかに送ってよい項目：${write.body.join('、')}）` : ''}`
