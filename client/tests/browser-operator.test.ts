@@ -275,10 +275,11 @@ test('a stream message out of order is refused before init, and only Claude Code
 test('a stopped step takes every process the CLI started with it (its own process group)', async () => {
   const cli = await resolved()
   const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
-  for (const [s, code] of [[{ lines: ['$INIT'], sleepMs: 60_000, grandchild: true }, 'timeout'], [{ lines: ['$INIT', { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash' }] } }], sleepMs: 60_000, grandchild: true }, 'tool-asked']] as const) {
+  // Only the step meant to run out of time is given little: a busy computer took longer than that to read the tool's asking.
+  for (const [s, code, limitMs] of [[{ lines: ['$INIT'], sleepMs: 60_000, grandchild: true }, 'timeout', 1500], [{ lines: ['$INIT', { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash' }] } }], sleepMs: 60_000, grandchild: true }, 'tool-asked', 20_000]] as const) {
     scenario(s)
     fs.rmSync(path.join(dir, 'bin', 'grandchild.pid'), { force: true })
-    assert.deepEqual(await step(cli, {}, 1500), { ok: false, code })
+    assert.deepEqual(await step(cli, {}, limitMs), { ok: false, code })
     const pidFile = path.join(dir, 'bin', 'grandchild.pid')
     for (let i = 0; i < 50 && !fs.existsSync(pidFile); i++) await new Promise(r => setTimeout(r, 20))
     const pid = Number(fs.readFileSync(pidFile, 'utf8'))
