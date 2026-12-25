@@ -7,6 +7,7 @@ import type { MyScopesResponse } from '../../../shared/types/private-folders'
 import type { PathCheckResult } from './path-check'
 import type { SkillSharing } from '../../shared/skill-leftovers'
 import type { OfficeLockProbe } from './open-files'
+import type { AskComputer } from './live-git'
 import type { SafeLog } from '../app-log'
 
 /** The questions sync asks the member. */
@@ -91,6 +92,8 @@ export interface SyncDeps {
   log: SyncLogger
   /** The app's long git outside sync's lock (download choices, private-folder setup) or an AI turn is running: a lock on disk may be theirs. `ownActivity`: the caller runs inside that activity, so only the AI counts. */
   otherGitRunning?(options?: { ownActivity?: boolean }): boolean
+  /** How the computer is asked which git processes run and where (./live-git.ts). Default: ps and lsof. */
+  askComputer?: AskComputer
   /** Tells a live office lock file from one a crash left (./open-files.ts). Default: boot time only. */
   officeLockProbe?: OfficeLockProbe
   /** Bytes above which a file is auto-ignored (step 4). Default 100 MB; tests lower it. */
