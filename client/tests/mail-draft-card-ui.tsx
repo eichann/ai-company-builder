@@ -15,7 +15,7 @@ import { appCardMirroredElement } from '../src/features/chat/appCardViews'
 import { MailDraftCard as Card } from '../src/features/chat/components/MailDraftCard'
 import { PreparedMailCard } from '../src/features/chat/components/PreparedMailCard'
 import { useAppStore } from '../src/stores/appStore'
-import { MAIL_DRAFT_PART_TYPE, type MailDraftCard } from '../shared/outbound-mail'
+import { MAIL_DRAFT_PART_TYPE, SEND_RESULT_LOST, SEND_RESULT_LOST_TEXT, type MailDraftCard } from '../shared/outbound-mail'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import { installElectronAPI } from './ui/fixtures/electron-api'
 import { commands } from '../src/shared/commands/commands'
@@ -102,7 +102,9 @@ const unfilled: OutboundMailView = {
 }
 // `?follow=1`: cards left open while the draft changes on the server (`window.change(fields)`, with the signal that follows):
 // the consultation's, a reply box (`?follow=reply`), or a prepared one that can be put away (`?follow=prepared`).
+// `&lost=draft|sent|unknown`: the first send's answer never comes, and the server then holds the draft in that state.
 const FOLLOW = new URLSearchParams(location.search).get('follow')
+let lostTo = new URLSearchParams(location.search).get('lost') as 'draft' | 'sent' | 'unknown' | null
 let followed: OutboundMailView = { ...draft, id: 'outbound_message-f0f0f0f0f0f0f0f0', subject: '見積の件', cc: [], linkCount: 0, awaitReply: undefined, basis: undefined, body: '鈴木様\n\n合計は（要確認：金額）です。\n' }
 // To someone written to before, so its one press sends.
 if (FOLLOW === 'reply') followed = { ...followed, to: [{ ...draft.to[0], firstTime: false }], body: '鈴木様\n\n承知しました。\n' }
@@ -220,6 +222,11 @@ else if (FOLLOW) installElectronAPI({
   },
   sendOutboundMail: async (_companyId, _messageId, hash) => {
     report(hash, 'null')
+    if (lostTo) {
+      followed = { ...followed, state: lostTo }
+      lostTo = null
+      return { success: false, offline: true, code: SEND_RESULT_LOST, error: SEND_RESULT_LOST_TEXT }
+    }
     return { success: true, outcome: 'sent', draft: { ...followed, state: 'sent', sentAt: '2026-11-05T06:52:00Z', providerMessageId: 'gm-f' } }
   },
 })

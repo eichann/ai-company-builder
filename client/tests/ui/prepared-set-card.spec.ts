@@ -373,3 +373,14 @@ test('a message\'s own page: one that may not have arrived can be answered; one 
   }
   expectNoPageErrors(state)
 })
+
+test('a message with something to look at before it: its own page has the way to the set where the send button was', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { page: 'first' })
+  await expect(page.locator('[data-send-held="first"]')).toContainText('先に確かめる物があります。')
+  await expect(page.getByRole('button', { name: 'この内容で送る' })).toHaveCount(0)
+  // What the set cannot settle (a place marked 要確認) is still put right here.
+  await expect(page.getByRole('button', { name: '直す' })).toBeEnabled()
+  await page.getByRole('button', { name: 'まとめて確かめる' }).click()
+  await expect(page.getByLabel('開いたカード')).toHaveText('record:deal-preview01')
+  expectNoPageErrors(state)
+})

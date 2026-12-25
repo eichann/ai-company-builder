@@ -126,6 +126,12 @@ export const MAIL_WORDS = {
   consent: 'メールを送る許可',
   consentNote: 'メールを送るには、Google で「メールを送る許可」が要ります。',
   openSlackSettings: 'Slack の設定を開く',
+  setFirst: '先に確かめる物があります。一緒に用意されたものが決まってから送れます。',
+  openSet: 'まとめて確かめる',
+  readAgain: '読み直す',
+  sendingNow: 'いま送っている途中です。少し待ってから［読み直す］を押すと、送れたか分かります。',
+  lostStill: 'まだ送れたか確かめられません。少し待ってから、もう一度［読み直す］を押してください。',
+  lostNotSent: '読み直しました。送った記録はありません。送るときは、もう一度送るボタンを押してください。',
   byAi: 'AI が下書き',
   awaitReply: (day: string) => `返事を待つ（来なければ ${day}の朝に知らせる）`,
   awaitReplyDay: '知らせる日',
@@ -365,6 +371,10 @@ const recordChangedForAi = (digest: string) => `もとの記録が変わって�
 
 /** A version without `schedule` settles nothing: the one field an update gives again although it did not change. */
 const SCHEDULE_AGAIN = ' This reply settles the meeting time in `schedule`: whenever you change it with mail_draft_update, give schedule again — the time the reply accepts now (the same one unless the member changed it); leave it out only when the reply no longer accepts a time (a version without it settles none).'
+
+/** A send that left this app and whose answer never came (or was no answer): it may have gone. Told by code, never as 「操作できません」. */
+export const SEND_RESULT_LOST = 'SEND_RESULT_LOST'
+export const SEND_RESULT_LOST_TEXT = '送れたか分かりません。送信済みを確かめてください。'
 
 export const OUTBOUND_MAIL_OFFLINE_TEXT = 'サーバーに接続できないため、いまは操作できません（オフラインの可能性があります）。'
 

@@ -167,6 +167,7 @@ export type MailPayloadStore = FixedPayloadService
 const PERSON_WORDS_KEPT_TEXT =
   'この下書きの件名・本文・宛先は本人が直したものなので、何も変えていません。今回のファイルも付けていません。ファイルや調べたことを付けるときは、件名・本文・宛先を渡さず、添付と調べたことだけで、もう一度呼んでください。直したいところは、本人に伝えてください。 / The subject, body and recipients of this draft were written by the person: nothing was changed, and this call\'s files were not attached either. To attach files or a basis, call again with only those (no subject, body or recipients). Tell the person what you would change.'
 const KIND = 'outbound_message' as const
+const SET_FIRST_TEXT = '先に確かめる物があります。一緒に用意されたものを、もとのやることや案件の「AI が用意したものを、まとめて送ります」から確かめてください。何も送っていません。'
 
 /** One answer for a record not there, not theirs to read, and a plugin turned off: none of them is told apart. */
 const NO_DOCUMENT = () => refuse('not-found', 'この記録から作れる資料が見つかりません。記録と、資料を作る道具が使えるかを確かめてください。', { code: 'DOCUMENT_NOT_FOUND' })
@@ -181,6 +182,8 @@ export interface OutboundMailDeps {
     /** The request that stands for this one now (a correction asks anew in its place). */
     standsFor(companyId: string, approvalId: string): string
   }
+  /** The record whose set has something to be looked at before this message (prepared-press.ts `openBefore`); null: none. */
+  openBefore?: (member: Member, messageId: string) => Promise<{ recordId: string } | null>
   companyData: CompanyDataSource
   clock: Clock
   /**
@@ -668,6 +671,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       interactionId: interactionOf(companyId, mail.messageId),
       from: mail.fromEmail,
       byMe: mail.authorId === member.userId,
+      ...(s.state === 'draft' && mail.authorId === member.userId && handle.outbound.lastSend(mail.messageId)?.outcome === 'sending' ? { sending: true as const } : {}),
       // A first chat message's colleague: kept in its fixed content (gone with the body), not among the mail's addresses —
       // a chat is no mail to their domain (`sentDomains`), and nobody reads the record for being its recipient.
       to: start ? [{ ref: refOf(`chat|${mail.messageId}`, 'member', start.email), email: start.email, name: start.name, source: 'member', firstTime: false }] : v.to.map(shown),
@@ -1052,6 +1056,12 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const shown = approveShown(deps.payloads, member.companyId, KIND, d.mail.messageId, body.hash)
     if (!shown.ok || shown.approved.version !== version) return refuse('conflict', '内容が変わりました。もう一度確かめてください。', { code: 'CONTENT_CHANGED' })
     const approved = shown.approved
+    // Mail and chat alike, before anything is looked up outside.
+    const first = await deps.openBefore?.(member, d.mail.messageId)
+    if (first) {
+      const view = viewOf(member, d.mail, d.mail.messageId)
+      return refuse('conflict', SET_FIRST_TEXT, { code: 'SET_FIRST', ...(view ? { draft: { ...view, first } } : {}) })
+    }
     if (d.fields.channel === 'slack') return chatSendStep(member, d, approved, resendReason, body)
     let content: { from: string; to: string[]; cc: string[]; subject: string; body: string; reply?: MailReplyHeaders; attachments?: MailAttachment[] }
     try { content = JSON.parse(approvedText(approved, member.companyId)) as typeof content } catch { return notFound() }
@@ -2111,6 +2121,14 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (off) return off
       const d = openable(member, messageId)
       return d ? draftAnswer(member, d.mail) : notFound()
+    },
+
+    /** The same for a screen, saying too what its own card must wait for (`first`): the send's own rule (`sendStep`). */
+    async shown(member: Member, messageId: unknown): Promise<Outcome<{ draft: OutboundMailView }>> {
+      const r = service.get(member, messageId)
+      if (!r.ok || r.value.draft.state !== 'draft' || r.value.draft.byMe === false) return r
+      const first = await deps.openBefore?.(member, r.value.draft.id)
+      return first ? ok({ draft: { ...r.value.draft, first } }) : r
     },
 
     /**

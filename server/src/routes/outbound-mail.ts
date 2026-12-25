@@ -51,7 +51,7 @@ outboundMailRoute.post('/outbound', companyMember, serviceBody, async (c) => {
 
 outboundMailRoute.get('/outbound/:messageId', companyMember, async (c) => {
   const m = c.var.member
-  return answer(c, outboundMail.get(m, c.req.param('messageId')))
+  return answer(c, await outboundMail.shown(m, c.req.param('messageId')))
 })
 
 outboundMailRoute.put('/outbound/:messageId', companyMember, serviceBody, async (c) => {

@@ -57,7 +57,7 @@ const SET_HASH = H('5')
 const many = CASE === 'many'
 /** The record's page part (RecordPrepared) with the AI's preparation: of this set (`own`, `slow`, `none`), of another (`other`), or not read (`unread` once). */
 const POINTS = params.get('points')
-/** `?page=draft|unknown|sent|others`: the message's own page part instead, the message in that state (`others`: someone else's). */
+/** `?page=draft|unknown|sent|others|first`: the message's own page part instead, the message in that state (`others`: someone else's; `first`: something in its set comes before it). */
 const PAGE = params.get('page')
 let pointsRead = 0
 const FILE = ['file', 'nofile', 'otherfile'].includes(CASE)
@@ -117,6 +117,7 @@ const log = (input: PreparedPressInput) => {
 }
 
 commands.register('settings.openSlack', () => { document.getElementById('opened')!.textContent += 'slack-settings' })
+commands.register('record.open', args => { document.getElementById('opened')!.textContent += `record:${args.recordId}\n` })
 commands.register('card.open', args => { const el = document.getElementById('opened')!; el.textContent = `${el.textContent ?? ''}${args.kind}:${args.id}\n` })
 
 let recordsListener: ((c: { companyId: string }) => void) | null = null
@@ -145,7 +146,7 @@ installElectronAPI({
     document.getElementById('pressed')!.textContent += `${JSON.stringify({ id, hash, recipientsShown: rest[5] })}\n`
     return { success: true, outcome: 'sent', draft: { ...draft, state: 'sent' } as OutboundMailView }
   },
-  getOutboundMail: async () => { if (PAGE) return { success: true, draft: { ...draft, ...(PAGE === 'others' ? { byMe: false } : { state: PAGE }) } as OutboundMailView }; mailReads++; document.getElementById('mail-reads')!.textContent = String(mailReads); return { success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : { ...draft, state: states.thanks === 'unknown' ? 'unknown' : states.thanks === 'sent' ? 'sent' : 'draft' } as OutboundMailView } },
+  getOutboundMail: async () => { if (PAGE) return { success: true, draft: { ...draft, ...(PAGE === 'others' ? { byMe: false } : PAGE === 'first' ? { first: { recordId: 'deal-preview01' } } : { state: PAGE }) } as OutboundMailView }; mailReads++; document.getElementById('mail-reads')!.textContent = String(mailReads); return { success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : { ...draft, state: states.thanks === 'unknown' ? 'unknown' : states.thanks === 'sent' ? 'sent' : 'draft' } as OutboundMailView } },
   readOutboundMailAttachmentPages: async (_c: string, _id: string, sha256: string) => {
     if (sha256 !== PROPOSAL) throw new Error('another file')
     pagesRead++
