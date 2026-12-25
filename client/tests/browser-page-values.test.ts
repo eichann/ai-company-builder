@@ -16,6 +16,7 @@ import { createSentPages, oneValuePerLabel, readPageValues } from '../electron/f
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { safeLogText, type SafeLog } from '../electron/app-log'
 import type { BrowserBrowseSurface, BrowserPageWords } from '../shared/browser-browse'
+import { CARRIED_WORDS } from '../shared/browser-carried'
 import { pointPage } from '../shared/browser-point'
 
 type Step = Awaited<ReturnType<PreviewOperator['step']>>
@@ -38,7 +39,7 @@ function world(o: { steps: Step[]; pages: Array<string[][] | null>; labels: stri
     if (!o.sends) return null
     let shown: string[][] | null = null
     const sent = createSentPages({ async words() { return shown && pageOf(shown) } } as unknown as BrowserBrowseSurface)
-    for (const [before, after] of o.sends) { shown = before; await sent.before(); shown = after; await sent.keep() }
+    for (const [before, after] of o.sends) { shown = before; await sent.looked(false); shown = after; await sent.looked(true) }
     return sent
   }
   const run = async () => readPageValues({
@@ -195,33 +196,35 @@ test('an error or 「もう一度送りますか」 right after the send makes n
   }
 })
 
-test('the pages around a send: a sign-in page or one cut short is not used, too many are none, and a page that does not answer holds no send up', async () => {
+test('a value that stood before the send, still on the page it ended on, is taken and said to have stood there; a new one is not', async () => {
+  for (const p of PAGES) {
+    for (const [before, stood] of [[p.lines, true], [FORM, false]] as const) {
+      const w = world({ steps: [answer(p.line, p.words)], pages: [p.lines], sends: [[before.map(l => [...l]), p.lines]], labels: [p.label] })
+      const [read] = await w.run()
+      assert.deepEqual([read.value, read.line?.endsWith(CARRIED_WORDS.stoodBefore)], [{ kind: 'code', value: p.words }, stood])
+    }
+  }
+})
+
+test('the page after a send counts only when the page the send was made on is known whole; a sign-in page is never kept', async () => {
   const [p] = PAGES
-  const window = () => {
-    const at = { signingIn: false, truncated: false, lines: FORM as string[][], stuck: false }
-    const sent = createSentPages({ words: () => (at.stuck ? new Promise(() => {}) : Promise.resolve({ ...pageOf(at.lines), truncated: at.truncated })), signingIn: () => at.signingIn } as unknown as BrowserBrowseSurface)
-    return { at, sent }
+  for (const [spoil, used] of [[{}, true], [{ truncated: true }, false], [{ signingIn: true }, false], [{ words: null }, false]] as const) {
+    const at: { signingIn: boolean; truncated: boolean; words: string[][] | null } = { signingIn: false, truncated: false, words: FORM }
+    const sent = createSentPages({ words: async () => at.words && { ...pageOf(at.words), truncated: at.truncated }, signingIn: () => at.signingIn } as unknown as BrowserBrowseSurface)
+    await sent.looked(false)
+    Object.assign(at, spoil)
+    await sent.looked(false)
+    Object.assign(at, { signingIn: false, truncated: false, words: p.lines })
+    await sent.looked(true)
+    assert.deepEqual(sent.last().page, used ? pointPage(pageOf(p.lines)) : null, JSON.stringify(spoil))
+    // Looks after the send are of no send yet; the next send's page is.
+    at.words = LIST
+    await sent.looked(false)
+    assert.deepEqual(sent.last().page, used ? pointPage(pageOf(p.lines)) : null)
+    at.signingIn = true
+    await sent.looked(true)
+    assert.equal(sent.last().page, null)
   }
-  const ok = window()
-  await ok.sent.before()
-  ok.at.lines = p.lines
-  await ok.sent.keep()
-  assert.deepEqual(ok.sent.last(), { page: pointPage(pageOf(p.lines)), earlier: [pointPage(pageOf(FORM))] })
-  ok.at.signingIn = true
-  await ok.sent.keep()
-  assert.equal(ok.sent.last(), null)
-  for (const spoil of [{ truncated: true }, { stuck: true }]) {
-    const w = window()
-    Object.assign(w.at, spoil)
-    await w.sent.before()
-    Object.assign(w.at, { truncated: false, stuck: false })
-    await w.sent.keep()
-    assert.equal(w.sent.last(), null, JSON.stringify(spoil))
-  }
-  const many = window()
-  for (let i = 0; i < 9; i++) { many.at.lines = [[`${i} 件目`]]; await many.sent.before() }
-  await many.sent.keep()
-  assert.equal(many.sent.last(), null)
 })
 
 test('the site\'s answer and its page under one heading: the same value goes on once, two that differ not at all (two unlike subjects)', () => {

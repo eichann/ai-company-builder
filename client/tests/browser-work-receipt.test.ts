@@ -53,5 +53,6 @@ test('a number the write itself carried (one given at the draft, sent back to se
   }
   // A short number that happens to be a quantity sent: nothing is said of it.
   const short = workFrameOf({ ...VIEW, receipt: { label: '受付番号', number: '{n}' } } as unknown as BrowserFrameView)
-  assert.deepEqual(workReceipts([{ ...done('<b>3</b>'), sent: { count: '3' } }], [short]), [{ label: '受付番号', value: '3' }])
+  assert.deepEqual(workReceipts([{ ...done('<b>30</b>'), sent: { count: '30' } }], [short]), [{ label: '受付番号', value: '30' }])
+  assert.deepEqual(workReceipts([{ ...done('<b>300</b>'), sent: { count: '300' } }], [short]), [{ label: '受付番号', value: '300', asSent: true }])
 })

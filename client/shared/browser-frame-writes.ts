@@ -282,8 +282,8 @@ export const workPersonButtons = (frames: readonly Pick<WorkFrame, 'confirm' | '
  * what was entered): handed on, and never called a number the site has just given.
  */
 export interface WorkReceipt { label: string; value: string; asSent?: true }
-/** A short run of digits is as likely a quantity that happens to be the same: nothing is said of it. */
-const tellsAsSent = (value: string): boolean => /\D/.test(value) || value.length >= 5
+/** One or two digits are as likely a quantity that happens to be the same: nothing is said of them. */
+const tellsAsSent = (value: string): boolean => /\D/.test(value) || value.length >= 3
 const MAX_RECEIPTS = 4
 
 /**

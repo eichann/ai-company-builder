@@ -6,7 +6,7 @@
 // its last send are kept too (`createSentPages`) and read by themselves. A wrong number is worse than none: what stood on a
 // page before that send is not taken from it, and a value two pages say differently is not chosen between.
 import { BROWSER_BROWSE_LIMITS as L, type BrowserBrowseSurface } from '../../../shared/browser-browse'
-import { carriedText } from '../../../shared/browser-carried'
+import { CARRIED_WORDS, carriedText } from '../../../shared/browser-carried'
 import type { WorkReceipt } from '../../../shared/browser-frame-writes'
 import { pointMaterial, pointPage, readPointed, said, type PointItem, type PointPage, type PointValue, type Pointed } from '../../../shared/browser-point'
 import { logCode, logId, safeLog, type SafeLog } from '../../app-log'
@@ -26,44 +26,35 @@ const FINAL: readonly NotRead[] = ['no-time', 'stopped']
 
 const UNREAD: Pointed = { value: { kind: 'unsure' }, line: null }
 
-/** So many different pages before the last send's are held to compare with; past it the page after a send is not used. */
-const MAX_EARLIER_PAGES = 8
-/** A page that cannot answer now (it may wait for the very send that is held) is not waited for. */
-const PAGE_WORDS_MS = 1_000
-
-/** The page right after the run's last send, and every page seen before that send. */
-export interface AfterLastSend { page: PointPage; earlier: readonly PointPage[] }
-/** The words of the pages around a run's sends, in this run's memory only (never a file, never the log). */
+/**
+ * The page right after the run's last send (null: none that can be read with what stood before it known), and every page the
+ * operator saw before that send.
+ */
+export interface AfterLastSend { page: PointPage | null; earlier: readonly PointPage[] }
+/** The words of the pages the operator looked at, in this run's memory only (never a file, never the log). */
 export interface SentPages {
-  /** The page as it is now, a send of it held and not gone yet. */
-  before(): Promise<void>
-  /** The page as it is now, right after a send the site took and before the AI acts on it again. */
-  keep(): Promise<void>
-  /** Null when there is none, or when what stood before the last send is not known whole. */
-  last(): AfterLastSend | null
+  /**
+   * The operator looks at the page. `afterSend`: the first look since a send the site took. What stood before a send is what
+   * the looks before it saw: while a form's send is held its page is loading, and the window answers nothing about it.
+   */
+  looked(afterSend: boolean): Promise<void>
+  last(): AfterLastSend
 }
-/** `words()` itself is bounded (a page too long gives null) and reads the run's own site only. */
+/** `words()` itself is bounded (a page too long gives null) and reads the run's own site only; the looks are the run's steps. */
 export function createSentPages(win: Pick<BrowserBrowseSurface, 'words' | 'signingIn'>): SentPages {
-  const earlier = new Map<string, PointPage>()
-  let last: PointPage | null = null
-  let known = true
-  const read = async (): Promise<PointPage | null> => {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const seen = await Promise.race([win.words?.().catch(() => null), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), PAGE_WORDS_MS) })])
-    clearTimeout(timer)
-    return seen && !win.signingIn?.() ? pointPage(seen) : null
-  }
-  const stood = (page: PointPage) => { earlier.set(JSON.stringify(page), page) }
+  const seen = new Map<string, PointPage>()
+  let before: PointPage | null = null
+  let last: AfterLastSend = { page: null, earlier: [] }
   return {
-    async before() {
-      const page = await read()
-      if (page) stood(page)
-      if (last) stood(last)
-      // Not known whole (cut short, too many): a number that stood there could pass for a new one.
-      if (!page || page.truncated || earlier.size > MAX_EARLIER_PAGES) known = false
+    async looked(afterSend) {
+      const words = await win.words?.().catch(() => null)
+      const page = words && !win.signingIn?.() ? pointPage(words) : null
+      // The page the send was made on must be known whole: a number that stood there could pass for a new one.
+      if (afterSend) last = { page: before && !before.truncated ? page : null, earlier: [...seen.values()] }
+      if (page) seen.set(JSON.stringify(page), page)
+      before = page
     },
-    async keep() { last = await read() },
-    last: () => (last && known && earlier.size > 0 ? { page: last, earlier: [...earlier.values()] } : null),
+    last: () => last,
   }
 }
 
@@ -183,14 +174,15 @@ export async function readPageValues(o: {
   // What stood on a page before that send is of something earlier (a page not changed yet, 「前回の番号」 on an error): not taken.
   const all = o.labels.map((_, i) => i)
   const differs = new Set<number>()
-  const after = o.sent?.last() ?? null
+  const { page: after, earlier } = o.sent?.last() ?? { page: null, earlier: [] }
+  const stoodBefore = (p: Pointed) => earlier.some(page => standsOn(page, p.value))
   // The page it ended on is that very page: read above, and what the operator said is not there is not asked again.
-  if (after && JSON.stringify(after.page) !== (asked || JSON.stringify(await pageNow()))) {
+  if (after && JSON.stringify(after) !== (asked || JSON.stringify(await pageNow()))) {
     for (const n of [1, 2]) {
-      const read = await mayGoOn() ?? await ask(after.page, all)
+      const read = await mayGoOn() ?? await ask(after, all)
       if (typeof read !== 'string') {
         read.forEach((p, i) => {
-          if (p.value.kind === 'unsure' || after.earlier.some(page => standsOn(page, p.value))) return
+          if (p.value.kind === 'unsure' || stoodBefore(p)) return
           if (out[i].value.kind === 'unsure') out[i] = p
           else if (JSON.stringify(out[i].value) !== JSON.stringify(p.value)) differs.add(i)
         })
@@ -201,6 +193,9 @@ export async function readPageValues(o: {
     }
   }
   if (differs.size > 0) tell('after-send', 1, 'differs', differs.size)
+  // Off the page it ended on, a value that stood there before the send too is taken (what is asked for may never change), and
+  // the person is told so where it came from.
+  const told = (p: Pointed): Pointed => (p.line !== null && stoodBefore(p) ? { ...p, line: `${p.line}${CARRIED_WORDS.stoodBefore}` } : p)
   // Stopped meanwhile: nothing of it is used, as before.
-  return o.current() ? out.map((p, i) => (differs.has(i) ? UNREAD : p)) : o.labels.map(() => UNREAD)
+  return o.current() ? out.map((p, i) => (differs.has(i) ? UNREAD : told(p))) : o.labels.map(() => UNREAD)
 }

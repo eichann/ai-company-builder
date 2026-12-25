@@ -367,10 +367,10 @@ type WorkAttach = PageAttach & { labels: readonly string[] }
 /** What the page after a send shows (`FrameWriter.look`): the site's sign-in page, a company account's screen too, is no success. */
 const afterSendLook = (win: BrowserBrowseSurface, page: BrowserPageSnapshot | null): AfterSendLook =>
   win.signingIn?.() || (page && browserPageAsksSignIn(page)) ? 'sign-in' : page ? 'page' : 'unread'
-/** The same, a page of the site keeping its words for the values asked for (page-values.ts). */
-const lookAfterSend = async (win: BrowserBrowseSurface, page: BrowserPageSnapshot | null, sentPages: SentPages | null | undefined): Promise<AfterSendLook> => {
+/** The same, telling the reader of the values asked for (page-values.ts) that a page of the site is looked at. */
+const lookAt = async (win: BrowserBrowseSurface, page: BrowserPageSnapshot | null, sentPages: SentPages | null | undefined, afterSend: boolean): Promise<AfterSendLook> => {
   const look = afterSendLook(win, page)
-  if (look === 'page') await sentPages?.keep()
+  if (look === 'page') await sentPages?.looked(afterSend)
   return look
 }
 /**
@@ -1096,10 +1096,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const writer = createFrameWriter({
         companyId, runId: run.runId, host, frames: workFrames(run.frames), api: deps.api,
         going: current, stepsSoFar: () => workLog.length, actionsSoFar: () => actions.n, now, ...(deps.monoMs ? { monoMs: deps.monoMs } : {}),
-        lookedAfter: async () => lookAfterSend(win, await win.snapshot(), sentPages),
+        lookedAfter: async () => lookAt(win, await win.snapshot(), sentPages, true),
         // A pattern after-read address the held write fits is read right before it (its "before").
         readBefore: async (heldPath) => {
-          await sentPages?.before()
           lastBefore.delete(heldPath)
           for (const p of afterReads) {
             const a = beforeReadAddress(p, heldPath)
@@ -1353,7 +1352,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     finished?: { ok: boolean }
     /** The work only: filled with the headings' values off the page it ended on, once it wrote and was done; absent: none read. */
     pageValues?: Map<number, Pointed>
-    /** Beside `pageValues`: the pages around this work's sends. */
+    /** Beside `pageValues`: the pages this work's operator looked at. */
     sentPages?: SentPages | null
     /** Set to the operator run's id once the server gave it (a stopped preview's card is named by it). */
     ran?: { runId: string | null }
@@ -1430,7 +1429,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           settle: afterAction => settleWrites(writer, o.win, afterAction, o.cut.signal),
           unknown: () => writer.locked(), sending: () => writer.sending() + (writer.unlooked() ? 1 : 0), heldCount: () => writer.heldCount(),
           cameLate: (since, at) => writeCameLate(writer, since, at, o.cut.signal),
-          look: () => { const told = writer.look(); return async page => told(await lookAfterSend(o.win, page, writer.unlooked() ? o.sentPages : null)) },
+          look: () => { const told = writer.look(); return async page => told(await lookAt(o.win, page, o.sentPages, writer.unlooked())) },
           acting: n => { if (o.actions) o.actions.n = n },
         } : NO_PAGE_WRITES,
         going: {
