@@ -372,3 +372,35 @@ test('「開いて確かめる」: the bytes asked for, fetched with the session
     fs.rmSync(filesDir, { recursive: true, force: true })
   }
 })
+
+test('the send names whom the card showed (one address, last argument); anything else never leaves main', async () => {
+  const bodies: unknown[] = []
+  const fetch = (async (_url: string, init: RequestInit) => { bodies.push(JSON.parse(init.body as string)); return new Response(JSON.stringify({ data: { outcome: 'sent', draft: draft({ state: 'sent' }) } }), { status: 200 }) }) as unknown as typeof globalThis.fetch
+  const api = createOutboundMailApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], fetch, log: { warn: () => {} } })
+  const send = (shown?: unknown) => api.send('co', MAIL, HASH, null, null, null, false, null, shown as string[])
+  await send(['moriya@div.example'])
+  await send(null)
+  assert.deepEqual(bodies, [{ hash: HASH, recipientsShown: ['moriya@div.example'] }, { hash: HASH }])
+  for (const bad of [[], ['a@x.example', 'b@x.example'], 'a@x.example', [{ email: 'a@x.example' }]]) assert.equal((await send(bad)).success, false)
+  assert.equal(bodies.length, 2)
+})
+
+test('a send whose answer never came is told as not known; one that surely never left, and every other call, as before', async () => {
+  const cut = (code?: string) => Object.assign(new TypeError('fetch failed'), code ? { cause: { code } } : {})
+  let answer: () => Response = () => { throw cut() }
+  const api = createOutboundMailApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], fetch: (async () => answer()) as unknown as typeof globalThis.fetch, log: { warn: () => {} } })
+  const code = async (r: Promise<{ success: boolean; code?: string | null }>) => { const a = await r; return a.success ? 'ok' : a.code }
+  const send = () => code(api.send('co', MAIL, HASH, null))
+  for (const lost of [
+    () => { throw cut() }, () => { throw cut('ECONNRESET') }, () => { throw new DOMException('timed out', 'TimeoutError') },
+    () => new Response('<html>', { status: 502 }), () => new Response('{"data":', { status: 200 }),
+  ]) { answer = lost; assert.equal(await send(), 'SEND_RESULT_LOST', String(lost)) }
+  // Refused by the server in its own words, or never connected: known not to have gone.
+  answer = () => new Response(JSON.stringify({ error: '内容が変わりました。', code: 'CONTENT_CHANGED' }), { status: 409 })
+  assert.equal(await send(), 'CONTENT_CHANGED')
+  answer = () => { throw cut('ECONNREFUSED') }
+  assert.equal(await send(), null)
+  // Nothing but a send says so.
+  answer = () => { throw cut() }
+  assert.equal(await code(api.discard('co', MAIL)), null)
+})

@@ -566,3 +566,97 @@ for (const [where, follow] of [['a filled place', '1'], ['the reply box', 'reply
     expectNoPageErrors(state)
   })
 }
+
+for (const [why, says] of [['consent', '「返事を送る許可」が要ります'], ['off', '許可をオフにしています']] as const) test(`a Slack send whose permission is missing or off (${why}): nothing sent, said with the way to Slack's settings beside it`, async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { slack: why })
+  const card = page.locator('[role="group"][data-state="draft"]')
+  await expect(card.getByRole('button', { name: 'Slack の設定を開く' })).toHaveCount(0)
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
+  await expect(card).toContainText(says)
+  await card.getByRole('button', { name: 'Slack の設定を開く' }).click()
+  await expect(page.locator('body')).toHaveAttribute('data-slack-settings', 'opened')
+  expectNoPageErrors(state)
+})
+
+test('a first Slack message to a colleague: whom it goes to is shown, no thread is named, and one press sends it naming them', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { slack: 'start' })
+  const card = page.getByRole('group', { name: 'Slack で送る文の下書き' })
+  await expect(card.getByRole('list', { name: '宛先' })).toContainText('森谷 舞 <moriya@div.example>')
+  await expect(card.locator('[data-mail-to]')).toHaveText('送る相手：森谷 舞 <moriya@div.example>')
+  await expect(card).not.toContainText('スレッド')
+  await expect(card).not.toContainText('返')
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
+  await expect(page.getByLabel('受け取ったファイル')).toHaveText('["moriya@div.example"]')
+  await expect(page.locator('[role="group"][data-state="sent"]')).toContainText('Slack で送りました。')
+  expectNoPageErrors(state)
+})
+
+test('a first Slack message whose colleague cannot be read: said, and it cannot be sent', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { slack: 'noone' })
+  const card = page.getByRole('group', { name: 'Slack で送る文の下書き' })
+  await expect(card).toContainText('だれに送るかを読めないため、ここからは送れません。')
+  // The button itself, not only not yet settled (aria-disabled).
+  await expect(card.getByRole('button', { name: 'この内容で送る' })).toHaveJSProperty('disabled', true)
+  expectNoPageErrors(state)
+})
+
+test('a first Slack message sent long ago, or a colleague\'s own: neither says it answers a thread, nor that this member sends it', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { slack: 'startsent' })
+  await expect(page.locator('[role="group"][data-state="sent"]')).toContainText('Slack のやりとりには残っています')
+  await openPreview(page, 'mail-draft-card', { slack: 'others' })
+  const theirs = page.locator('[role="group"][data-state="unknown"]')
+  await expect(theirs).toContainText('ほかの人が Slack で送った文です。')
+  await expect(theirs).not.toContainText('あなたとして')
+  expectNoPageErrors(state)
+})
+
+test('a Slack reply still says its thread, and its send names nobody', async ({ page }) => {
+  await openPreview(page, 'mail-draft-card', { slack: 'consent' })
+  const card = page.getByRole('group', { name: 'Slack の返事の下書き' })
+  await expect(card.locator('[data-mail-to]')).toHaveText('送る相手：元の Slack のスレッド')
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
+  await expect(page.getByLabel('受け取ったファイル')).toHaveText('null')
+})
+
+for (const where of ['the card', 'the reply box'] as const) {
+  test(`${where}: a send whose answer never came says it is not known, and nothing can be sent until the draft is read again`, async ({ page }) => {
+    const state = await openPreview(page, 'mail-draft-card', { follow: where === 'the card' ? '1' : 'reply', lost: 'draft' })
+    const card = page.getByRole('group', { name: 'メール：見積の件' })
+    if (where === 'the card') { await change(page, NEW_BODY); await expect(card).toContainText('AI が書き直した本文です。') }
+    const send = card.getByRole('button', { name: where === 'the card' ? 'この内容で送る' : '送る', exact: true })
+    await pressMailSend(send)
+    const held = card.locator('[data-send-held="lost"]')
+    await expect(held).toHaveText('送れたか分かりません。送信済みを確かめてください。')
+    await expect(card).not.toContainText('接続できない')
+    await expect(send).toHaveCount(0)
+    // Heard of a change, or read while it is still on its way: not settled by that.
+    await change(page, { sending: true })
+    await expect(send).toHaveCount(0)
+    await card.getByRole('button', { name: '読み直す' }).click()
+    await expect(card).toContainText('まだ送れたか確かめられません。')
+    await expect(send).toHaveCount(0)
+    // Read again and nothing went: it can be sent.
+    await change(page, { sending: undefined }, false)
+    await card.getByRole('button', { name: '読み直す' }).click()
+    await expect(card).toContainText('送った記録はありません。')
+    await expect(held).toHaveCount(0)
+    await expect(send).toBeVisible()
+    expectNoPageErrors(state)
+  })
+}
+
+test('a send whose answer never came, read back: sent says so, and one not known asks what became of it', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { follow: 'reply', lost: 'sent' })
+  const card = page.getByRole('group', { name: 'メール：見積の件' })
+  const send = card.getByRole('button', { name: '送る', exact: true })
+  await pressMailSend(send)
+  await expect(page.locator('[role="group"][data-state="sent"]')).toContainText('送りました。')
+  await expect(page.locator('[data-send-held]')).toHaveCount(0)
+  await openPreview(page, 'mail-draft-card', { follow: 'reply', lost: 'unknown' })
+  await pressMailSend(send)
+  const unknown = page.locator('[role="group"][data-state="unknown"]')
+  await expect(unknown).toContainText('届いたか分かりません')
+  await expect(unknown.getByRole('button', { name: '読み直す' })).toHaveCount(0)
+  await expect(send).toHaveCount(0)
+  expectNoPageErrors(state)
+})

@@ -1048,6 +1048,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // Outbound mail (milestone 4 G8, outbound-mail.md; composition/outbound-mail.ts).
   const { outboundMail } = wireOutboundMail({
     corrections: approvals.corrections,
+    openBefore: (member, messageId) => preparedPress.openBefore(member, messageId),
     shared, companies: repos.companies, memberships: repos.memberships, memberOf: access.memberOf,
     sourceSlots, serviceRecords, fixedPayloads, minutes, pluginImport, taskSettings,
     roleProviders: coreConnectors.roleProviders,

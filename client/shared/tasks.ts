@@ -675,6 +675,8 @@ export interface PreparedPressInput {
   slots: Array<{ slot: string; hash: string | null }>
   /** The files the card showed with its mail (their sha256): the server sends a mail with files only when it gets them. */
   attachmentsShown?: string[]
+  /** Whom the card showed for a first Slack message (`whomShown`): the server sends it only when it is named. */
+  recipientsShown?: string[]
   /** 「返事を待つ」 for the set's mail, as its card's default shows it (the server checks the day). */
   awaitReply?: { until: string }
 }
