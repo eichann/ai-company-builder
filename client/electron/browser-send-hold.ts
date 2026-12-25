@@ -39,6 +39,8 @@ export interface SendHoldDeps {
   answered: (send: HeldSend, stopped: boolean) => void
   /** Stops the page's own move first, so that the page stays where the person was instead of an error page. */
   stay: () => void
+  /** The page asked for a connection kept open, and was refused. */
+  socketRefused?: () => void
   now?: () => number
   /** Calls `fn` after `ms`; answers how to cancel it. */
   after?: (ms: number, fn: () => void) => () => void
@@ -87,7 +89,7 @@ export function createSendHold(deps: SendHoldDeps): SendHold {
     take(request, answer) {
       if (state === 'off') return false
       // A connection kept open carries what no hook sees: never in a held window, though it starts as a read.
-      if (request.resourceType === 'webSocket' || /^wss?:/i.test(request.url)) { answer(false); return true }
+      if (request.resourceType === 'webSocket' || /^wss?:/i.test(request.url)) { answer(false); if (state === 'on') deps.socketRefused?.(); return true }
       if (isReadMethod(request.method)) return false
       if (state === 'proving' && request.fromWindow && request.url === sample) proved = true
       // A page's program in the background has no person in front of it.
@@ -126,10 +128,11 @@ export interface HeldQuestion {
 }
 
 const PRESSED_WORDS_MAX = 40
-/** The words of a press as the recording's script reports it; undefined: not a press. */
+/** The words of a press as the recording's script reports it (`press`: on nothing it knows, so without words); undefined: not a press. */
 function pressedWords(payload: string): string | null | undefined {
   let a: { type?: unknown; label?: unknown } | null
   try { a = JSON.parse(payload) as typeof a } catch { return undefined }
+  if (a?.type === 'press') return null
   if (a?.type !== 'click') return undefined
   return typeof a.label === 'string' ? a.label.replace(/\s+/g, ' ').trim().slice(0, PRESSED_WORDS_MAX) || null : null
 }
@@ -168,8 +171,11 @@ export function heldWindow(record: BrowserRecordSurface, w: HeldWindowSteps): { 
   let press: { words: string | null; sends: number } = { words: null, sends: 0 }
   /** It holds, and only the site's page did not open. */
   let notOpened = false
+  let socketTold = false
   const hold = createSendHold({
     stay: w.stay,
+    // Told once: a page tries again and again.
+    socketRefused() { if (!socketTold) { socketTold = true; observer?.socketRefused?.() } },
     waiting(send) {
       const gone = new AbortController()
       questions.set(send.id, gone)
@@ -200,6 +206,7 @@ export function heldWindow(record: BrowserRecordSurface, w: HeldWindowSteps): { 
         if (words !== undefined) { press = { words, sends: 0 }; hold.acted() }
         to.observe(o)
       },
+      socketRefused: () => to.socketRefused?.(),
       ended(reason) {
         hold.end()
         to.ended(reason)

@@ -34,7 +34,10 @@ export const SITES: SiteDeclaration[] = [
 const head = '<!doctype html><meta charset="utf-8"><body style="font:16px sans-serif">'
 const esc = (s: string) => s.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
 const LOGIN = `${head}<form method="post" action="/login"><label for="pw">合言葉</label><input id="pw" name="pw" type="password"><button id="in">ログイン</button></form>`
-const WAYS = `${head}<p>ways<iframe name="f" srcdoc="<form id=g method=post action=/ways/frame><input name=n></form>"></iframe><script>
+const WAYS = `${head}<button id="tab">日程を見る</button> <span id="plain" onclick="fetch('/ways/plain', { method: 'POST' }).catch(() => {})">保存</span><p>ways<iframe name="f" srcdoc="<form id=g method=post action=/ways/frame><input name=n></form>"></iframe><script>
+window.tried = []
+const says = m => { window.tried.push(m.data) }
+navigator.serviceWorker.onmessage = says
 window.go = async (kind, n) => {
   const to = '/ways/' + kind
   if (kind === 'fetch') fetch(to, { method: 'POST', body: n }).catch(() => {})
@@ -45,7 +48,7 @@ window.go = async (kind, n) => {
   if (kind === 'frame') { const g = frames.f.document.getElementById('g'); g.elements.n.value = n; g.submit() }
   if (kind === 'socket') new WebSocket('wss://' + location.host + to)
   if (kind === 'transport') new WebTransport('https://' + location.host + to)
-  if (kind === 'sharedSocket') new SharedWorker('/shared.js')
+  if (kind === 'sharedSocket') new SharedWorker('/shared.js').port.onmessage = says
   if (kind === 'workerSocket') { await navigator.serviceWorker.register('/sw.js'); const r = await navigator.serviceWorker.ready; r.active.postMessage('socket') }
   if (kind === 'worker') { await navigator.serviceWorker.register('/sw.js'); const r = await navigator.serviceWorker.ready; r.active.postMessage(n) }
   return 1
@@ -66,12 +69,12 @@ export function startSites(tls: { key: Buffer; cert: Buffer }, port: number) {
       if (at === 'POST /login') { res.writeHead(303, { location: '/', 'set-cookie': 'sid=1; Secure; HttpOnly; Path=/' }); return res.end() }
       if (!/sid=1/.test(req.headers.cookie ?? '') && req.method === 'GET' && !url.pathname.endsWith('.js')) return html(LOGIN)
       if (at === 'GET /ways') return html(WAYS)
-      if (at === 'GET /shared.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(`new WebSocket('wss://' + location.host + '/ways/sharedSocket')`) }
+      if (at === 'GET /shared.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(`onconnect = e => { new WebSocket('wss://' + location.host + '/ways/sharedSocket').onerror = () => e.ports[0].postMessage('sharedSocket') }`) }
       // A site whose background program passes every request of the page on by itself.
       if (at === 'GET /relay.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(`oninstall = () => skipWaiting(); onactivate = e => e.waitUntil(clients.claim()); onfetch = e => e.respondWith(fetch(e.request))`) }
       if (at === 'GET /relayed') return html(`${head}<label for="title">件名</label><input id="title" name="title"><button id="go">申請する</button><script>navigator.serviceWorker.register('/relay.js'); document.getElementById('go').onclick = () => { fetch('/relayed/send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: document.getElementById('title').value }) }).catch(() => {}) }</script>`)
       if (at === 'GET /attach') return html(`${head}<form id="g" method="post" action="/attach/form" enctype="multipart/form-data"><label for="title">件名</label><input id="title" name="title"><input id="file" name="quote" type="file"><button id="go">申請する</button></form><button id="page">申し込む</button><script>document.getElementById('page').onclick = () => { fetch('/attach/page', { method: 'POST', body: new FormData(document.getElementById('g')) }).catch(() => {}) }</script>`)
-      if (at === 'GET /sw.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(`self.onmessage = e => { if (e.data === 'socket') { new WebSocket('wss://' + location.host + '/ways/workerSocket'); return } fetch('/ways/worker', { method: 'POST', body: e.data }).catch(() => {}) }`) }
+      if (at === 'GET /sw.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(`self.onmessage = e => { if (e.data === 'socket') { new WebSocket('wss://' + location.host + '/ways/workerSocket').onerror = () => e.source.postMessage('workerSocket'); return } fetch('/ways/worker', { method: 'POST', body: e.data }).catch(() => e.source.postMessage('worker')) }`) }
       if (url.pathname.startsWith('/ways/')) return html(`${head}<p id=done>done`)
       if (host === 'supplies.test') {
         if (at === 'GET /new' || at === 'GET /') return html(`${head}<form method="post" action="/new/confirm"><label for="item">品名</label><input id="item" name="item"><label for="count">個数</label><input id="count" name="count"><button id="next">確認へ</button></form><a id="list" href="/list">一覧</a>`)

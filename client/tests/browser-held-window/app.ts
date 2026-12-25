@@ -30,12 +30,13 @@ async function main() {
     askSend: async (_win, about, signal) => {
       asked++
       questions.push(about)
-      if (scenario.kind === 'ways') return new Promise(resolve => signal.addEventListener('abort', () => resolve(true)))
+      if (scenario.kind === 'ways' && questions.length > 1) return new Promise(resolve => signal.addEventListener('abort', () => resolve(true)))
       await wait(400)
       return answers.shift() ?? false
     },
   })
-  const controller = createBrowserController({ shell, userId: () => 'user-1', log: { warn() {} } })
+  let handle: ReturnType<typeof shell.open> | null = null
+  const controller = createBrowserController({ shell: { ...shell, open: spec => (handle = shell.open(spec)) }, userId: () => 'user-1', log: { warn() {} } })
   controller.policyAnswered('company-1', { browser: { mode: 'on', sites: [{ host: site.host, level: 'write', assetHosts: [] }] }, sandbox: { mode: 'off' } } as never)
   const sent: unknown[] = []
   const recordings = createBrowserRecordings({
@@ -95,7 +96,19 @@ async function main() {
   if (scenario.kind === 'ways') {
     await page().loadURL(`https://${site.host}/ways`)
     await wait(700)
+    // The site's setting read again on the way: the route made anew keeps what the window lets out.
+    handle!.updateSite({ host: site.host, level: 'write', assetHosts: ['other.test'] })
+    await wait(300)
     for (const way of ['fetch', 'xhr', 'keepalive', 'beacon', 'frame', 'worker', 'socket', 'sharedSocket', 'workerSocket', 'form']) { js(`go('${way}', '${way}')`).catch(() => {}); await wait(500) }
+    let tried: string[] = []
+    for (const end = Date.now() + 8000; tried.length < 3 && Date.now() < end; await wait(100)) tried = (await js('window.tried') as string[]).sort()
+    const noted = recordings.view('company-1').notes
+    // A part the recording knows nothing of, right after a named button: asked about without that button's words.
+    await press('tab')
+    await press('plain')
+    await until(() => asked > 0)
+    const elsewhere = questions[0]
+    asked = 0
     // One more, asked about and still waiting as the window goes.
     await page().loadURL(`https://${site.host}/`)
     for (const f of site.fields) { await press(f.id); await type(f.value) }
@@ -103,7 +116,7 @@ async function main() {
     const waiting = await until(() => asked > 0)
     BrowserWindow.getAllWindows()[0].destroy()
     await wait(1500)
-    finish({ first, waiting, state: state() })
+    finish({ first, waiting, tried, noted, elsewhere, state: state() })
     return
   }
   if (scenario.kind === 'attach') {

@@ -59,6 +59,8 @@ export const BROWSER_RECORDING_MAIN_WORDS = {
   notOpened: 'サイトのページが開かなかったので、始めませんでした。窓は閉じました。通信を確かめてから、もう一度押してください。',
   /** The site's page uses a kind of connection a held window does not have. */
   notHeld: 'このサイトの作りでは、送る前に止められません。窓を閉じ、記録は捨てました。',
+  /** A held window refused its page a connection kept open: a site using it only for its news goes on as usual. */
+  socketRefused: 'この窓では、サイトの通信の一部を止めています。画面が途中で進まなくなるときは、このサイトの作りでは使えません。［捨てる］を押してください。',
   empty: '記録する行がなかったので、記録を捨てました。',
   noPc: '記録するには、この PC を使えるようにしてもらう必要があります（下の「この PC」）。',
   notAllowed: 'このサイトは、いまは記録できません。会社の設定が変わった可能性があります。',
@@ -160,6 +162,8 @@ interface Session {
   phase: 'opening' | 'opened' | 'starting' | 'recording' | 'stopping' | 'review'
   /** Its window holds every send. */
   held: boolean
+  /** Its page was refused a connection kept open. */
+  socketRefused?: true
   recorder: BrowserRecorder
   surface: BrowserRecordSurface | null
   content: BrowserRecordingContent | null
@@ -214,7 +218,7 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
     }
     if (s.phase === 'opening' || s.phase === 'opened') return { state: 'opened', host: s.host, notes: [s.phase === 'opened' ? W.opened : W.opening] }
     const full = s.recorder.full() ? [W.full] : []
-    if (s.phase !== 'review' || !s.content) return { state: 'recording', host: s.host, lines: s.recorder.lines(), notes: [W.recording(s.host, s.recorder.lines()), ...full], ...(s.held && s.phase !== 'starting' ? { held: true as const } : {}) }
+    if (s.phase !== 'review' || !s.content) return { state: 'recording', host: s.host, lines: s.recorder.lines(), notes: [W.recording(s.host, s.recorder.lines()), ...full, ...(s.socketRefused ? [W.socketRefused] : [])], ...(s.held && s.phase !== 'starting' ? { held: true as const } : {}) }
     return {
       state: 'review', host: s.host, message: s.message, notes: [W.namesWarning, W.reviewNote, ...full],
       titles: { lines: W.reviewTitle(s.host), words: W.wordsTitle, hosts: W.hostsTitle },
@@ -240,6 +244,7 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
     try {
       ok = await surface!.start({
         observe: o => { if (s.phase === 'recording' || s.phase === 'starting' || (s.phase === 'stopping' && o.kind === 'held')) s.recorder.observe(o) },
+        socketRefused: () => { s.socketRefused = true; deps.changed(companyId) },
         ended: reason => {
           // The window closed or the connection was lost while recording: nothing is kept.
           if (s.phase === 'review' || s.phase === 'stopping') return

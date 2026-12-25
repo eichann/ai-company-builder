@@ -102,6 +102,10 @@ for (const site of SITES) {
 test('no way of sending gets out of a held window, nor one still waiting as it closes', { skip }, async () => {
   const { result, reached } = await run({ host: SITES[0].host, kind: 'ways' })
   assert.deepEqual([result.first, result.waiting, result.state], ['recording held', true, 'none'], JSON.stringify(result))
+  // Started, and refused there: not merely never tried.
+  assert.deepEqual(result.tried, ['sharedSocket', 'worker', 'workerSocket'])
+  assert.deepEqual(result.elsewhere, { pressed: null, to: '/ways/plain', nth: 1 })
+  assert.ok((result.noted as string[]).includes(BROWSER_RECORDING_MAIN_WORDS.socketRefused), 'the window stays, and the card says why the page may stand still')
   assert.deepEqual(reached, [])
 })
 

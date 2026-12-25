@@ -317,6 +317,8 @@ export const BROWSER_RECORDING_WINDOW_TITLE = '（記録中）'
 export interface BrowserRecordingObserver {
   observe(o: BrowserRecordingObservation): void
   ended(reason: 'closed' | 'lost' | 'sign-in' | 'not-held'): void
+  /** A held window refused its page a connection kept open (once): the recording goes on, and a site that needs it stands still. */
+  socketRefused?(): void
 }
 
 /** What a window offers a recording (the shell's window: its debugger owner attaches, never the recording). */
@@ -376,6 +378,9 @@ export const BROWSER_RECORDING_SCRIPT = `(() => {
     if (button) send({ type: 'click', role: 'button', label: controlLabel(button) });
     else if (choice) send({ type: 'click', role: 'choice', label: controlLabel(choice) });
     else if (link) send({ type: 'click', role: 'link', href: link.href });
+    // Not a line of the recording: a held window asks about what follows without the words of an earlier press. A place to
+    // type in is no press (the page's own save while typing is not asked about).
+    else if (!t.closest('input, textarea, select, label') && !t.isContentEditable) send({ type: 'press' });
   }, true);
   document.addEventListener('change', (e) => {
     if (!e.isTrusted) return;

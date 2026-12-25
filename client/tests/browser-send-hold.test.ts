@@ -171,10 +171,12 @@ function shown(over: Partial<HeldWindowSteps> & { recordStarts?: boolean } = {})
   })
   const heard: BrowserRecordingObservation[] = []
   const ends: string[] = []
-  const to: BrowserRecordingObserver = { observe: o => heard.push(o), ended: r => ends.push(r) }
+  let refused = 0
+  const to: BrowserRecordingObserver = { observe: o => heard.push(o), ended: r => ends.push(r), socketRefused: () => { refused++ } }
   const sends = (url = `${SITE}/requests`) => { const got: boolean[] = []; w.hold.take({ url, method: 'POST', resourceType: 'xhr', fromWindow: true }, g => got.push(g)); return got }
   const press = (label: string | null = '申請する') => observer?.observe({ kind: 'action', payload: JSON.stringify({ type: 'click', role: 'button', label }) })
-  return { ...w, log, heard, ends, to, sends, press, answers, asked, lose: () => observer?.ended('lost') }
+  const pressElsewhere = () => observer?.observe({ kind: 'action', payload: JSON.stringify({ type: 'press' }) })
+  return { ...w, log, heard, ends, to, sends, press, pressElsewhere, refused: () => refused, answers, asked, lose: () => observer?.ended('lost') }
 }
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
@@ -260,11 +262,27 @@ test('the question says what was pressed, where it goes without its values, and 
   s.press(null)
   s.sends()
   await tick(); await tick()
+  // Nor does one on a part the recording knows nothing of borrow the words of the press before it.
+  s.answers[2](false)
+  s.press('確認へ')
+  s.pressElsewhere()
+  s.sends()
+  await tick(); await tick()
   await s.record.stop()
   assert.deepEqual(s.asked, [
-    { pressed: '確認へ', to: '/orders/{n}/confirm', nth: 1 }, { pressed: '確認へ', to: '/orders', nth: 2 }, { pressed: null, to: '/requests', nth: 1 },
+    { pressed: '確認へ', to: '/orders/{n}/confirm', nth: 1 }, { pressed: '確認へ', to: '/orders', nth: 2 }, { pressed: null, to: '/requests', nth: 1 }, { pressed: null, to: '/requests', nth: 1 },
   ])
   assert.match(HELD_SEND_WORDS.message('確認へ'), /「確認へ」/)
+  assert.doesNotMatch(HELD_SEND_WORDS.message(null), /「/)
   assert.doesNotMatch(HELD_SEND_WORDS.detail({ to: '/orders', nth: 1 }), /本当の申請かもしれません/)
   assert.match(HELD_SEND_WORDS.detail({ to: '/orders', nth: 2 }), /送り先：\/orders\n.*2件目.*本当の申請かもしれません/)
+})
+
+test('a connection kept open is refused and told once, and the showing goes on', async () => {
+  const s = shown()
+  const socket = () => { const got: boolean[] = []; s.hold.take({ url: 'wss://parts.example.test/live', method: 'GET', resourceType: 'webSocket', fromWindow: true }, g => got.push(g)); return got }
+  await s.record.start(s.to)
+  assert.deepEqual([socket(), socket()], [[false], [false]])
+  assert.equal(s.refused(), 1)
+  assert.deepEqual([s.ends, s.log.includes('close')], [[], false])
 })

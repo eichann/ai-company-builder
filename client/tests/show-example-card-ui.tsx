@@ -65,8 +65,8 @@ const message: UIMessage = {
 
 if (new URLSearchParams(location.search).get('theme') === 'dark') document.documentElement.classList.add('dark')
 
-// The spec's: the site's window goes by itself, and main says so.
-Object.assign(window, { windowGone: () => { view = { state: 'none', message: 'サイトの窓が閉じたので、記録を捨てました。', notes: [] }; changed({ companyId: 'co-preview' }) } })
+// The spec's: main tells something of the showing under way; the site's window goes by itself, and main says so.
+Object.assign(window, { told: (note: string) => { if (view.state === 'recording') view = { ...view, notes: ['1行', note] }; changed({ companyId: 'co-preview' }) }, windowGone: () => { view = { state: 'none', message: 'サイトの窓が閉じたので、記録を捨てました。', notes: [] }; changed({ companyId: 'co-preview' }) } })
 
 function Preview() {
   const [presses, setPresses] = useState<string[]>([])

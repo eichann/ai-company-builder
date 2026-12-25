@@ -250,7 +250,7 @@ function heldWorld(opts: { login?: boolean; startOk?: boolean; lookFails?: boole
     userId: () => 'u-1', mayRecord: () => true, changed: c => changed.push(c),
     api: { send: async (_c, body) => { sent.push(JSON.parse(JSON.stringify(body))); return { kind: 'ok', draft: null } } },
   })
-  return { recordings, log, sent, changed, end: (reason: 'closed' | 'lost' | 'sign-in') => observer?.ended(reason), observe: (o: Parameters<BrowserRecordingObserver['observe']>[0]) => observer?.observe(o), close: () => closed() }
+  return { recordings, log, sent, changed, end: (reason: 'closed' | 'lost' | 'sign-in') => observer?.ended(reason), observe: (o: Parameters<BrowserRecordingObserver['observe']>[0]) => observer?.observe(o), socketRefused: () => observer?.socketRefused?.(), close: () => closed() }
 }
 
 test('held: a page asking for a login waits for the person, saying nothing is stopped yet; one logged in is held at once', async () => {
@@ -315,4 +315,15 @@ test('held: however it ends — its window gone, the connection lost, stopped, d
     const v = w.recordings.view(CO)
     assert.equal(v.state === 'recording' && v.held, false, what)
   }
+})
+
+test('held: a page refused a connection kept open goes on being shown, and the card is told at once why it may stand still', async () => {
+  const w = heldWorld()
+  await w.recordings.startHeld(CO, HOST, null)
+  assert.equal(w.recordings.view(CO).notes.includes(W.socketRefused), false)
+  w.socketRefused()
+  assert.deepEqual(w.changed, [CO])
+  const v = w.recordings.view(CO)
+  assert.ok(v.state === 'recording' && v.held === true && v.notes.includes(W.socketRefused))
+  assert.deepEqual(w.log, ['hold'])
 })

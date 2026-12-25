@@ -102,6 +102,11 @@ test('a window that stops every send: said not to be stopping while logging in, 
   await card.getByRole('button', { name: '窓を前に出す' }).click()
   await expect(card.getByRole('button', { name: 'サイトの窓を開く' })).toHaveCount(0)
   await expect(presses).toHaveText([/"get"/, /"kind":"start".*"hold":true/, /"begin"/, /"front"/])
+  // What main tells meanwhile is shown, and the showing goes on.
+  await page.evaluate(() => (window as unknown as { told(n: string): void }).told('通信の一部を止めています。'))
+  await expect(card.getByText('通信の一部を止めています。')).toBeVisible()
+  await card.screenshot({ path: test.info().outputPath('held-told.png') })
+  await expect(card.getByRole('button', { name: '見せ終わった' })).toBeEnabled()
   // The window went by itself: the promise goes with it, with no press.
   await page.evaluate(() => (window as unknown as { windowGone(): void }).windowGone())
   await expect(card).not.toContainText('押しても送られません')

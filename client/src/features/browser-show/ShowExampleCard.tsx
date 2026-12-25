@@ -122,6 +122,8 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
           {view.held
             ? <><p role="status" className={`rounded-control border px-2 py-1.5 text-small ${STATE_BOX.ok}`}>{W.holding}</p><p className="text-small text-text">{W.holdAsk}</p></>
             : <p role="status" className="text-small text-text-muted">{W.recording}</p>}
+          {/* The first is how many lines so far; the others say what the person should know of this showing. */}
+          {view.notes.slice(1).map(n => <p key={n} role="status" className={`rounded-control border px-2 py-1.5 text-small ${STATE_BOX.warn}`}>{n}</p>)}
           <p className="text-small text-text-muted">{W.talk}</p>
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="primary" disabled={busy} onClick={() => void run({ kind: 'stop', cardId: card.id })}>{W.stop}</Button>

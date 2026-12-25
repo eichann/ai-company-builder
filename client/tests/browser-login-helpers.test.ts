@@ -238,8 +238,8 @@ test('helpers come only from a declaration this build carries and the approved l
 })
 
 test('a window that lets out only requests refuses a connection kept open, to the site itself too; an ordinary one does not', () => {
-  const find = (options?: { sockets?: false }) => new Function(`${browserProxyScript(site, 4321, [], options)}; return FindProxyForURL`)() as (url: string, host: string) => string
-  for (const scheme of ['ws', 'wss', 'WSS']) assert.equal(find({ sockets: false })(`${scheme}://${site.host}/`, site.host), 'PROXY 127.0.0.1:4321')
-  assert.equal(find({ sockets: false })(`https://${site.host}/`, site.host), 'DIRECT')
+  const find = (sockets?: boolean) => new Function(`${browserProxyScript(site, 4321, [], sockets)}; return FindProxyForURL`)() as (url: string, host: string) => string
+  for (const scheme of ['ws', 'wss', 'WSS']) assert.equal(find(false)(`${scheme}://${site.host}/`, site.host), 'PROXY 127.0.0.1:4321')
+  assert.equal(find(false)(`https://${site.host}/`, site.host), 'DIRECT')
   assert.equal(find()(`wss://${site.host}/`, site.host), 'DIRECT')
 })

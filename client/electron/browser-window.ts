@@ -252,6 +252,11 @@ interface SessionState extends BrowserWindowState {
   onRefused: ((reason: string, resourceType?: string) => void) | null
   /** The hold of a window opened to show work without sending it (browser-send-hold.ts); null: an ordinary window. */
   hold: SendHold | null
+  /**
+   * False from the opening of a held window on: it lets out only what the request hook is asked about, and a connection kept
+   * open is no request, from the page or a worker. Here and not a caller's to pass, so no way of making the route forgets it.
+   */
+  sockets: boolean
 }
 
 const REFUSAL_LOG_MS = 10_000
@@ -375,10 +380,10 @@ export function createBrowserWindowShell(options: {
    * window's own session (`state` given) also sends its login helpers DIRECT, in `human` mode only, as
    * the mode is when the script is made (after the wait for the port); a page-less session never.
    */
-  async function routeOnly(ses: Session, site: BrowserSiteSetting, state?: SessionState, options: { sockets?: false } = {}) {
+  async function routeOnly(ses: Session, site: BrowserSiteSetting, state?: SessionState) {
     refusingProxy ??= startRefusingProxy()
     const port = await refusingProxy
-    const script = browserProxyScript(site, port, state ? proxyHelperHosts(state) : [], options)
+    const script = browserProxyScript(site, port, state ? proxyHelperHosts(state) : [], state?.sockets)
     await ses.setProxy({ mode: 'pac_script', pacScript: `data:application/x-ns-proxy-autoconfig;base64,${Buffer.from(script).toString('base64')}` })
   }
 
@@ -409,7 +414,7 @@ export function createBrowserWindowShell(options: {
     if (state) return { ses, state }
     const created: SessionState = {
       site: null, mode: 'human', aiGateReady: false, helpers: [], signIns: [], contentsId: null, tally: createRefusalTally(), flushTimer: null,
-      blocked: createBlockedCollector(), onBlocked: null, onRefused: null, hold: null,
+      blocked: createBlockedCollector(), onBlocked: null, onRefused: null, hold: null, sockets: true,
     }
     states.set(partition, created)
     state = created
@@ -1018,9 +1023,8 @@ export function createBrowserWindowShell(options: {
           disableBlinkFeatures: 'FetchLaterAPI',
         },
       })
-      // A held window lets out only what the request hook is asked about, from its opening on: a connection kept open is no
-      // request, from the page or a worker, and one made while the person logs in would still be there afterwards.
-      const reach = spec.loginFrom ? { sockets: false as const } : {}
+      // From its opening on: one made while the person logs in would still be there afterwards.
+      state.sockets = !spec.loginFrom
       const showing = windowShowing(win, { openedBy: spec.openedBy, place: () => placeBeside(options.appWindow?.()) })
       const contents = win.webContents
       const contentsId = contents.id
@@ -1187,7 +1191,7 @@ export function createBrowserWindowShell(options: {
         spec.onClosed()
       })
       // Nothing loads before the session's connections are routed: the site's hosts or the refusing proxy.
-      void (spec.loginFrom ? carryLogin(spec.loginFrom, ses, spec.site.host) : Promise.resolve()).then(() => routeOnly(ses, spec.site, state, reach)).then(
+      void (spec.loginFrom ? carryLogin(spec.loginFrom, ses, spec.site.host) : Promise.resolve()).then(() => routeOnly(ses, spec.site, state)).then(
         () => { if (!win.isDestroyed() && state.contentsId === contentsId) return win.loadURL(`https://${spec.site.host}/`) },
         error => {
           log.warn(`[browser] the window's connections could not be limited; not opened (${error instanceof Error ? error.message : 'unknown'})`)
@@ -1756,7 +1760,7 @@ export function createBrowserWindowShell(options: {
               new Promise(resolve => setTimeout(resolve, HELD_SAMPLE_MS)),
             ])
           },
-          connect: () => routeOnly(ses, spec.site, state, reach),
+          connect: () => routeOnly(ses, spec.site, state),
           open: () => loadDocument(`https://${spec.site.host}/`, settled()),
           stay: () => contents.stop(),
           ask: (about, signal) => options.askSend?.(win, about, signal) ?? Promise.resolve(false),
