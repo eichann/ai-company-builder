@@ -24,6 +24,7 @@ import type { CompanyDataSource } from '../../src/ports/company-data'
 import type { NotificationRow } from '../../src/ports/notifications'
 import type { Member } from '../../src/services/access'
 import { createNotificationService, NOTIFICATION_KEEP_DAYS, type NotificationService } from '../../src/services/notifications'
+import { createSlackNotices } from '../../src/services/slack-notices'
 import { storeBusinessTypes } from '../../src/services/plugins/plugin-service-common'
 import { createRecordEngine, type RecordEngine } from '../../src/services/record-engine'
 import { applyRecordChanges, currentTypes, ensureCoreTypes } from '../../src/services/record-index'
@@ -294,6 +295,25 @@ it('counted in business days, what came in outside working hours counts from whe
   for (const since of ['2026-12-25T20:00', '2026-12-26T10:00', '2026-12-28T07:00']) {
     expect([passed(since, '2026-12-28T20:00'), passed(since, '2026-12-29T08:59'), passed(since, '2026-12-29T09:00')], since).toEqual([false, false, true])
   }
+})
+
+it('25 people whose waits pass at the same time: a Slack message to each, one by one, none dropped for being past the twentieth', async () => {
+  const people = Array.from({ length: 25 }, (_, i) => `u-many${i}`)
+  USERS.push(...people)
+  try {
+    for (const p of people) await applied(`${p} の申請`, p)
+    at('2026-12-28T12:00'); expect(sweep()).toBe(25)
+    const sent: string[] = []
+    const pauses: number[] = []
+    const slack = createSlackNotices({
+      companyData: source, sendNoticeDm: async (_co, userId) => { sent.push(userId); return { ok: true, json: {} } as never },
+      pause: async ms => { pauses.push(ms) },
+    })
+    expect(await slack.deliver(CO, outside)).toBe(25)
+    expect([...sent].sort()).toEqual([...people].sort())
+    expect(pauses).toHaveLength(24)
+    expect(Math.min(...pauses)).toBeGreaterThanOrEqual(1_000)
+  } finally { USERS.splice(-people.length) }
 })
 
 describe('who is told', () => {

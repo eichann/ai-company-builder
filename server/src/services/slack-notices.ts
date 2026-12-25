@@ -13,7 +13,8 @@
  * through `sendNoticeDm` (active grant, 知らせの DM not turned off, the
  * company's Slack on). A passed wait (`state_waiting`, shared/core/type-waits.ts) is not the member's turn and is said in
  * its own words: the title, the state's label and what the type says it waits for — one message a member for all the waits
- * of a batch, put together before the cap, so none is dropped for being many. Like the Mac notification (E-27), it follows
+ * of a batch. They are outside the batch's cap (they often pass together, as a business day begins, and nothing would
+ * send a dropped one later) and go one by one with a pause between. Like the Mac notification (E-27), it follows
  * 「あなたの番」, not the bell's kind switches (being handed a task is the
  * bell's `others`, off by default); the member's own switch is the Slack
  * permission's `notices` feature. A notice about no record is sent only when
@@ -29,8 +30,10 @@ import { currentTypes } from './record-index'
 import type { SlackResult } from './slack-client'
 import { logCode, logId, safeLog, type SafeLog } from '../lib/error-log'
 
-/** At most this many DMs per batch of notices (one engine write or one clock run of a company). */
+/** At most this many DMs per batch of notices (one engine write or one clock run of a company); passed waits are not counted. */
 export const NOTICE_DMS_PER_BATCH = 20
+/** Between a passed wait's DM and the one before it: a DM opens its conversation first, which Slack allows about 50 times a minute. */
+const WAIT_DM_PAUSE_MS = 1_200
 const TITLE_MAX = 120
 
 export interface SlackNoticesDeps {
@@ -38,8 +41,12 @@ export interface SlackNoticesDeps {
   sendNoticeDm(companyId: string, userId: string, text: string): Promise<SlackResult>
   /** The whole DM for a notice about no record, or null (no DM). Absent: none is sent. */
   recordlessText?: (companyId: string, row: NotificationRow) => string | null
+  /** Tests only: waits `ms`. */
+  pause?: (ms: number) => Promise<void>
   log?: Pick<SafeLog, 'warn'>
 }
+
+interface Dm { userId: string; text: string; paced?: true }
 
 const shortTitle = (title: string) => (title.length > TITLE_MAX ? `${title.slice(0, TITLE_MAX)}…` : title)
 
@@ -66,16 +73,17 @@ const QUIET = new Set(['no-grant', 'feature-off', 'not-member', 'not-configured'
 
 export function createSlackNotices(deps: SlackNoticesDeps) {
   const log = deps.log ?? safeLog
+  const pause = deps.pause ?? ((ms: number) => new Promise<void>(done => { setTimeout(done, ms) }))
 
   /** The notices (of one company) whose record now waits for their member: one per member and record. */
-  function turnNotices(companyId: string, rows: NotificationRow[]): Array<{ userId: string; text: string }> {
+  function turnNotices(companyId: string, rows: NotificationRow[]): Dm[] {
     if (rows.length === 0) return []
     const records = deps.companyData.forCompany(companyId).records
     const types = currentTypes(records)
     const ids = [...new Set(rows.map(r => r.recordId))]
     const recs = new Map(records.byIds(ids).map(r => [r.id, r]))
     const states = new Map(records.states(ids).map(s => [s.recordId, s]))
-    const out: Array<{ userId: string; text: string }> = []
+    const out: Dm[] = []
     const seen = new Set<string>()
     const waits = new Map<string, { one: PassedOne[]; before: string[] }>()
     for (const row of rows) {
@@ -111,8 +119,8 @@ export function createSlackNotices(deps: SlackNoticesDeps) {
       seen.add(key)
       out.push({ userId: row.userId, text: noticeDmText(rec.title, who !== row.userId) })
     }
-    for (const [userId, w] of waits) out.push({ userId, text: `ACB：${[...waitsTogether(w.one), ...w.before].join('\n')}\nACB のアプリで開いてください。` })
-    return out.slice(0, NOTICE_DMS_PER_BATCH)
+    return [...out.slice(0, NOTICE_DMS_PER_BATCH), ...[...waits].map(([userId, w]): Dm =>
+      ({ userId, text: `ACB：${[...waitsTogether(w.one), ...w.before].join('\n')}\nACB のアプリで開いてください。`, paced: true }))]
   }
 
   /** Sends the DMs of these notices; the number sent. Never throws. */
@@ -125,8 +133,9 @@ export function createSlackNotices(deps: SlackNoticesDeps) {
       log.warn('slack', 'notice DMs could not be prepared', { company: logId(companyId) })
       return 0
     }
-    for (const n of todo) {
+    for (const [i, n] of todo.entries()) {
       try {
+        if (n.paced && i > 0) await pause(WAIT_DM_PAUSE_MS)
         const r = await deps.sendNoticeDm(companyId, n.userId, n.text)
         if (r.ok) sent++
         else if (!QUIET.has(r.reason)) log.warn('slack', 'notice DM not sent', { company: logId(companyId), reason: logCode(r.reason), slack: r.slackError ? logCode(r.slackError) : null })
