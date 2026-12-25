@@ -550,17 +550,20 @@ for (const name of NAMES) {
   })
 }
 
-test('with nobody there, a turn whose place nobody confirmed is not told, and the state still is', async () => {
+test('with nobody there, a turn whose place nobody confirmed is not told, and nothing is written at each look', async () => {
   const first = waits('request')
   first.page(null)
   const none = await first.look()
   assert.ok(none.kind === 'to-confirm')
-  assert.deepEqual(none.turn, { is: 'unread', why: 'not-read' })
+  assert.deepEqual(none.turn, { is: 'unread' })
   await first.seen.keep('co', none.id)
   first.page('森口')
-  const alone = await first.look(false)
-  assert.ok(alone.kind === 'kept')
-  assert.deepEqual([alone.means, alone.turn], ['waiting', { is: 'unread', why: 'not-confirmed' }])
+  const kept = first.w.record.version
+  for (let i = 0; i < 2; i++) {
+    const alone = await first.look(false)
+    assert.deepEqual([alone.kind, 'why' in alone && alone.why], ['unsure', 'not-confirmed'])
+  }
+  assert.equal(first.w.record.version, kept, 'the history does not grow with each look')
   // A person is there: shown to them, and good from then on.
   const asked = await first.look()
   assert.ok(asked.kind === 'to-confirm')
@@ -738,8 +741,7 @@ for (const name of NAMES) {
     moved.w.record.fields.url = `https://${SITE}/old/items/R-10`
     moved.w.pages['/old/items/R-10'] = moved.w.pages[moved.own]
     const elsewhere = await moved.look(false)
-    assert.ok(elsewhere.kind === 'kept')
-    assert.deepEqual(elsewhere.turn, { is: 'unread', why: 'not-confirmed' })
+    assert.ok(elsewhere.kind === 'unsure' && elsewhere.why === 'not-confirmed')
 
     list(CASES[name].shown)
     w.looks.length = 0
@@ -752,8 +754,8 @@ for (const name of NAMES) {
 test('the table not read: the state is kept, and what the list says of the step is never told in its place', async () => {
   const { w, look, confirmed, steps, own } = stepped('request')
   await confirmed()
-  const unread = { is: 'unread', why: 'not-read' }
-  for (const [what, page] of [['no table', tableOf('!番号 | R-2041')], ['another\'s page', tableOf('!番号 | R-1') + tableOf('!進み | !担当 | !印', '二番目 | 森口 | まだ')], ['not there', ABSENT], ['not drawn', UNREAD]] as const) {
+  const unread = { is: 'unread' }
+  for (const [what, page] of [['no table', tableOf('!番号 | R-2041')], ['another\'s page', tableOf('!番号 | R-1') + tableOf('!進み | !担当 | !印', '二番目 | 森口 | まだ')], ['not there', ABSENT], ['not drawn', UNREAD], ['over since the list was read', `<p>承認済み</p>${tableOf('!番号 | R-2041') + tableOf('!進み | !担当 | !印', '二番目 | 森口 | まだ')}`]] as const) {
     w.pages[own] = page
     const r = await look(false)
     assert.ok(r.kind === 'kept', what)
@@ -784,8 +786,7 @@ test('the table not read: the state is kept, and what the list says of the step 
   steps('まだ')
   w.pages[own] = String(w.pages[own]).replace('<th>印</th>', '<th>印</th><th>メモ</th>').replaceAll(/<\/td><\/tr>/g, '</td><td></td></tr>')
   const changed = await look(false)
-  assert.ok(changed.kind === 'kept')
-  assert.deepEqual(changed.turn, { is: 'unread', why: 'not-confirmed' })
+  assert.ok(changed.kind === 'unsure' && changed.why === 'not-confirmed')
 })
 
 test('with no picture of the table there is nothing to press', async () => {

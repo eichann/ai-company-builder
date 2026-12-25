@@ -37,12 +37,13 @@ const tr = (r: string) => `<tr>${r.split('|').map(c => {
 }).join('')}</tr>`
 const table = (...rows: string[]) => `<table>${rows.map(tr).join('')}</table>`
 const HEAD = '!NO|!STEP|!WHO|!STATE|!NOTE'
+const OWN_GOODS = '<table><tr><th>受付番号</th><td>R-2041</td></tr></table>'
 const OWN = '<table><tr><th>NUMBER</th><td>KEY</td></tr></table>'
 
-function read(site: Site, html: string, turn: Partial<StepsTurnOnSite> = {}): Turn {
+function read(site: Site, html: string, turn: Partial<StepsTurnOnSite> = {}, over: readonly string[] = []): Turn {
   const words = readHtml(fill(site, html))
   assert.ok(words)
-  return readTurnOfSteps({ ...TURNS[site], ...turn }, pointPage(words), SITES[site].KEY)
+  return readTurnOfSteps({ ...TURNS[site], ...turn }, over, pointPage(words), SITES[site].KEY)
 }
 /** Names without their titles, spaces as one; the steps' names as they stand. */
 const brief = (t: Turn) => (t.kind === 'turn' ? `${t.now.map(n => `${n.number} ${n.step}: ${n.people?.join(' + ')}`).join(' / ')} of ${t.route?.map(s => `${s.number} ${s.step}`).join(' ')}` : `${t.kind}: ${t.why}`)
@@ -72,6 +73,7 @@ test('of two people in one step, only those who still wait, by the name that sta
   ['both in one cell with one state: who is done is not told', table(HEAD, '1|S1|P1|DONE|', '2|S2|<div>P2</div><div>P3</div>|WAITS|', '3|S3|P4||'), 'unsure: several'],
   ['one state over the two of them', table(HEAD, '1~2|S1~2|P1|WAITS~2|', 'P2|'), 'unsure: several'],
   ['the same person twice, done and not', table(HEAD, '1~2|S1~2|P1|DONE|', 'P1|WAITS|'), 'unsure: several'],
+  ['another person in the brackets', TWO('DONE', 'WAITS').replace('P3', 'P3（代理：高梨）'), 'unsure: no-name'],
   ['more people, in brackets', TWO('DONE', 'WAITS').replace('P3', 'P3（+2）'), 'unsure: no-name'],
   ['more people than are written', TWO('DONE', 'WAITS').replace('P3', 'P3 ほか2名'), 'unsure: no-name'],
   ['anyone was enough, and one is done: the next step waits', table(HEAD, '1~2|S1 ANY~2|P1|DONE|', 'P2|WAITS|', '2|S2|P3|WAITS|'), '2 S2: P3 of 1 S1 2 S2'],
@@ -159,4 +161,12 @@ test('one of several tables is another place than the only one', () => {
   const now = TWO('DONE', 'WAITS'), of = (html: string) => { const t = read('goods', OWN + html); assert.ok(t.kind === 'turn'); return t.read }
   assert.deepEqual(of(now), of(TWO('WAITS', 'WAITS')))
   assert.notDeepEqual(of(now), of(now + now))
+})
+
+test('the page says that the thing waits no more, though a list said so a moment before: unsure', () => {
+  const now = TWO('DONE', 'WAITS'), of = (html: string) => brief(read('goods', html + now, {}, ['取り下げ', '承認済み']))
+  const own = (state: string) => `<table><tr><th>受付番号</th><td>R-2041</td></tr><tr><th>様子</th><td>${state}</td></tr></table>`
+  for (const html of [own('取り下げ'), `${OWN_GOODS}<p>取り下げ</p>`, `${OWN_GOODS}<p>様子：取り下げ</p>`]) assert.equal(of(html), 'unsure: several', html)
+  // The steps' own word for done, a link to another list, a sentence with the word in it.
+  for (const html of [own('申請中'), `<a href="/done">承認済み</a>${OWN_GOODS}`, `${OWN_GOODS}<p>取り下げはこちらから</p>`]) assert.match(of(html), /^2 部長: 柏木 みのり/, html)
 })

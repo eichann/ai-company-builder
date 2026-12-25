@@ -1400,7 +1400,7 @@ contract.type IpcInvokeChannels.'outboundMail:recipients' = 'outboundMail:recipi
 contract.type IpcInvokeChannels.'outboundMail:removeAttachment' = 'outboundMail:removeAttachment': { args: [companyId: string, messageId: string, sha256: string, expectedVersion: number]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'outboundMail:replyRecipients' = 'outboundMail:replyRecipients': { args: [companyId: string, interactionId: string]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'outboundMail:resolve' = 'outboundMail:resolve': { args: [companyId: string, messageId: string, sent: boolean]; result: OutboundMailResult }
-contract.type IpcInvokeChannels.'outboundMail:send' = 'outboundMail:send': { args: [companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean, asOfShown?: string[] | null, recipientsShown?: string[] | null]; result: OutboundMailResult }
+contract.type IpcInvokeChannels.'outboundMail:send' = 'outboundMail:send': { args: [companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean, asOfShown?: string[] | null, recipientsShown?: string[] | null, earlierShown?: string | null]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'outboundMail:update' = 'outboundMail:update': { args: [companyId: string, messageId: string, edit: MailDraftEdit, conversationId?: string]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'pluginOperations:reconcile' = 'pluginOperations:reconcile': { args: [companyId: string, pluginId: string, operationId: string]; result: PluginOperationResult }
 contract.type IpcInvokeChannels.'pluginOperations:recreate' = 'pluginOperations:recreate': { args: [companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string]; result: PluginOperationResult }
@@ -1884,7 +1884,7 @@ main.handle outboundMail:recipients @ features/outbound-mail/ipc.ts (companyId, 
 main.handle outboundMail:removeAttachment @ features/outbound-mail/ipc.ts (companyId, messageId, sha256, expectedVersion)
 main.handle outboundMail:replyRecipients @ features/outbound-mail/ipc.ts (companyId, interactionId)
 main.handle outboundMail:resolve @ features/outbound-mail/ipc.ts (companyId, messageId, sent)
-main.handle outboundMail:send @ features/outbound-mail/ipc.ts (companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown, recipientsShown)
+main.handle outboundMail:send @ features/outbound-mail/ipc.ts (companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown, recipientsShown, earlierShown)
 main.handle outboundMail:update @ features/outbound-mail/ipc.ts (companyId, messageId, edit, conversationId)
 main.handle pluginOperations:reconcile @ features/plugin-operations/ipc.ts (companyId, pluginId, operationId)
 main.handle pluginOperations:recreate @ features/plugin-operations/ipc.ts (companyId, pluginId, operationId, confirm, conversationId)
@@ -2791,8 +2791,8 @@ preload sendJobFeedback -> invoke jobs:feedback($0, $1, $2)
 preload sendJobFeedback : (companyId: string, occurrenceId: string, kind: string) => Promise<JobFeedbackResult>
 preload sendNudge -> invoke notifications:nudge($0, $1, $2)
 preload sendNudge : (companyId: string, recordId: string, to: string) => Promise<NudgeOutcome>
-preload sendOutboundMail -> invoke outboundMail:send($0, $1, $2, $3, $4, $5, $6, $7, $8)
-preload sendOutboundMail : (companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null | undefined, attachmentsShown?: string[] | null | undefined, resendReason?: string | null | undefined, leaveUnfilled?: boolean | undefined, asOfShown?: string[] | null | undefined, recipientsShown?: string[] | null | undefined) => Promise<OutboundMailResult>
+preload sendOutboundMail -> invoke outboundMail:send($0, $1, $2, $3, $4, $5, $6, $7, $8, $9)
+preload sendOutboundMail : (companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null | undefined, attachmentsShown?: string[] | null | undefined, resendReason?: string | null | undefined, leaveUnfilled?: boolean | undefined, asOfShown?: string[] | null | undefined, recipientsShown?: string[] | null | undefined, earlierShown?: string | null | undefined) => Promise<OutboundMailResult>
 preload setAgentEnvPassthrough -> invoke config:setAgentEnvPassthrough($0)
 preload setAgentEnvPassthrough : (names: string[]) => Promise<{ names: string[]; invalid: string[]; denied: string[]; }>
 preload setApiKey -> invoke config:setApiKey($0)

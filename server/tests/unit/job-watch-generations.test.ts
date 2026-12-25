@@ -85,7 +85,7 @@ describe('watch generations are additive', () => {
       // identity.md "The mark": whether a member joined carrying the mark.
       identity_members: [', marked INTEGER CHECK (marked IS NULL OR marked IN (0, 1))'],
       // outbound-mail.md "Who reads a sent mail": a sent mail's 「やりとり」.
-      outbound_mails: [', receipt_id TEXT'],
+      outbound_mails: [', receipt_id TEXT', ', to_member TEXT'],
       // 「返事の下調べ」: what the AI looked up for a draft, per version.
       outbound_mail_versions: [', basis_json TEXT'],
       // The outside object an update is still open on (services/plugins/plugin-operation-sending.ts); the approval that

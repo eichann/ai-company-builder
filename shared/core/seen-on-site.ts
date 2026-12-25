@@ -158,6 +158,7 @@ function parseStepsTurn(raw: Record<string, YamlValue>, headings: readonly strin
   if (!once((Object.values(said) as string[][]).flat())) return 'の waiting・done・later・skipped・returned には、同じ言葉を2度書けません'
   return { ...table, state, says: said as SeenStepsTurn['says'], ...(empty ? { empty } : {}), ...(latest ? { latest } : {}) }
 }
+const HOW = ['all', 'any', 'look'] as const
 /** `route` as written, or the problem with it. `more`: what else may be written beside it. */
 function parseRoute(raw: YamlValue, more: readonly string[] = []): SeenRouteTable | string {
   if (!isYamlMap(raw)) return 'は { step, who } の形で書いてください'
@@ -212,6 +213,8 @@ export function parseSeenOnSite(name: string, raw: YamlValue | undefined, field:
   if (whose && (!keyHeading || !Object.values(means ?? {}).includes('waiting'))) return no('の turn を書く時は、key_heading と、waiting になる選択肢のある means も要ります')
   const steps = route === undefined ? undefined : parseRoute(route)
   if (typeof steps === 'string') return no(`の route ${steps}`)
+  // A step's name is compared between the two tables: read by two rules, one step would have two names or two numbers.
+  if (whose && 'says' in whose && steps && (whose.sameName !== steps.sameName || HOW.some(k => String(whose.how?.words[k]) !== String(steps.how?.words[k])))) return no('の turn（段の表）と route には、same_name と、決まり方の言葉（all・any・look）を同じように書いてください')
   const text = (v: YamlValue | undefined) => (typeof v === 'string' ? v : '')
   return { key: text(raw.key), page: text(raw.page), at: text(raw.at), action: text(raw.action), words, stateHeading, ...(keyHeading ? { keyHeading } : {}), ...(lists ? { lists: lists as string[] } : {}), ...(means ? { means: means as Record<string, SeenMeaning> } : {}), ...(whose ? { turn: whose } : {}), ...(steps ? { route: steps } : {}) }
 }

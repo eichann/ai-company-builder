@@ -20,6 +20,7 @@ import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
 const LOSE_SIGHT_CODE = 'WOULD_LOSE_SIGHT'
 import { actOnRecord, shareRecord, undoRecordChange, unlinkRecord } from '../api'
 import { ShareWider } from '../../../shared/ui/ShareWider'
+import { lazyPart } from '../../../shared/ui/lazyPart'
 import { ownOnlyLinked, shareWithLinked, type ShareFolder, type ShareTarget } from '../../../../shared/share-wider'
 import { useRecordCard } from '../hooks/useRecordCard'
 import { AiBand, BundleBody, type BundleTileEdit, type BundleWork } from './BundleBody'
@@ -28,7 +29,6 @@ import { linkRows, meetingOpenRows, type NotDownloadedFolderOf } from './linkRow
 import { IncomingActions, IncomingBody, IncomingLine, MeetingLine, MeetingOutputs, MeetingSummary, OpenButton, ReplyRequestActions } from './RecordDetails'
 import { RecordMarks } from './RecordRows'
 import { SiteStates } from './SiteStates'
-import { RecordReminders } from './RecordReminders'
 import { commandArea } from '../../../shared/commands/commands'
 import { useWorkThrough } from '../../../shared/hooks/useWorkThrough'
 import { orderOf, placeOf } from '../../../shared/lib/workThrough'
@@ -41,6 +41,8 @@ import { droppedText, driveFilesNote, mayCarryLink } from '../../../../shared/dr
 import type { TaskDriveLinkOptions } from '../../../../shared/tasks'
 import type { LinkedGroupExtra, LinkedRow } from '../../../shared/ui/LinkedColumn'
 
+// Only on the records that have a request to follow.
+const RecordReminders = lazyPart(() => import('./RecordReminders').then(m => m.RecordReminders))
 // Read when 「非公開にする」 is pressed.
 const MakePrivateDialog = lazy(() => import('./MakePrivateDialog').then(m => ({ default: m.MakePrivateDialog })))
 

@@ -37,7 +37,7 @@ export interface StepInTable { number: number; step: string; how: How | null; ro
 const STEPS = 30
 
 /** The page's tables with all of these headings, one that cannot be laid out too (`rows` null): which of two counts is not said. */
-export const stepTables = (headings: ReadonlyArray<readonly string[]>, page: PointPage): Array<{ rows: MarkedRow[] | null }> => {
+export const stepTables = (headings: ReadonlyArray<readonly string[]>, page: PointPage): Array<{ at: number[]; rows: MarkedRow[] | null }> => {
   const are = headings.map(under)
   return (page.marks?.tables ?? []).filter(({ at, rows }) => (rows
     ? rows.some(row => are.every(is => row.cells.some((_, i) => is(textOf(row, i)))))

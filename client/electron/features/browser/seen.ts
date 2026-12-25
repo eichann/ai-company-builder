@@ -251,10 +251,11 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       // Its own page is opened for the table, and what else the list's page shows is not taken for it.
       if (whose && inStepsTable(whose) && listed && own && means === 'waiting') {
         theirTurn.read = null
+        const over = Object.entries(seen.words).flatMap(([option, said]) => (seen.means?.[option] === 'waiting' ? [] : said))
         const looked = await deps.look({
           companyId, host: where.host, path: own.path, target: key, item: null, pictures: person, ...(signal ? { signal } : {}),
           read: (_answer, words) => {
-            const turn = theirTurn.read = readTurnOfSteps(whose, words, key)
+            const turn = theirTurn.read = readTurnOfSteps(whose, over, words, key)
             return turn.kind === 'turn' ? { seen: found.seen, lines: turn.at.map(i => words.lines[i].at) } : { seen: { kind: 'unsure', why: 'not-its-own', line: null }, lines: [] }
           },
         })
@@ -276,9 +277,11 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       const turnConfirmed = turnPlace !== null && !asksAgain && await stillConfirmed(companyId, turnPlace)
       if (!same()) return { kind: 'not-kept', why: 'gone' }
       if (!confirmed && !person) return { kind: 'unsure', why: 'not-confirmed', line }
+      // Nothing is kept either: it would be written again at every look until somebody presses, and nobody is told whose turn it is.
+      if (!person && means === 'waiting' && turnPlace !== null && !turnConfirmed) return { kind: 'unsure', why: 'not-confirmed', line }
       const toPress = !confirmed || (person && turnPlace !== null && !turnConfirmed)
       const turn: TurnSeen | null = means !== 'waiting' || !whose ? null
-        : theirs?.kind === 'turn' && (turnConfirmed || toPress) ? { is: 'read', now: theirs.now, route: theirs.route } : { is: 'unread', why: theirs?.kind === 'turn' ? 'not-confirmed' : 'not-read' }
+        : theirs?.kind === 'turn' ? { is: 'read', now: theirs.now, route: theirs.route } : { is: 'unread' }
       const at = new Date(now()).toISOString()
       const shown: SeenShown = { value, valueLabel: fieldDef.optionLabels?.[value] ?? value, number, site: where.host, at, how, means, turn }
       const held: Held = {

@@ -12,7 +12,7 @@ import type {
 
 type MailRow = {
   message_id: string; author_id: string; from_email: string; minutes_id: string | null; deal_id: string | null
-  created_at: string; finished_at: string | null; body_deleted_at: string | null
+  created_at: string; finished_at: string | null; body_deleted_at: string | null; to_member: string | null
 }
 type VersionRow = { message_id: string; version: number; to_json: string; cc_json: string; attachments_json: string | null; basis_json: string | null; actor_kind: string; created_at: string }
 type AttachmentRow = { message_id: string; sha256: string; name: string; size: number; bytes: Buffer | null; added_by: string; added_at: string; bytes_deleted_at: string | null }
@@ -23,12 +23,12 @@ type SendRow = {
 }
 type TypedRow = { ref: string; email: string; name: string | null }
 
-const MAIL_COLUMNS = 'message_id, author_id, from_email, minutes_id, deal_id, created_at, finished_at, body_deleted_at'
+const MAIL_COLUMNS = 'message_id, author_id, from_email, minutes_id, deal_id, created_at, finished_at, body_deleted_at, to_member'
 const SEND_COLUMNS = 'id, message_id, version, hash, by_user, started_at, outcome, reason, provider_message_id, finished_at, source_key, resend_reason'
 
 const toMail = (r: MailRow): OutboundMailRow => ({
   messageId: r.message_id, authorId: r.author_id, fromEmail: r.from_email, meetingId: r.minutes_id, bundleId: r.deal_id,
-  createdAt: r.created_at, finishedAt: r.finished_at, bodyDeletedAt: r.body_deleted_at,
+  createdAt: r.created_at, finishedAt: r.finished_at, bodyDeletedAt: r.body_deleted_at, toMember: r.to_member,
 })
 const SOURCES: readonly string[] = RECIPIENT_SOURCES
 function recipientsOf(text: string): OutboundRecipientRow[] {
@@ -90,8 +90,8 @@ function storedOutcome(o: SendOutcome): Exclude<OutboundSendOutcome, 'sending'> 
 export function sqliteOutboundMailRepository(conn: Database.Database, companyId: string): OutboundMailRepository {
   return {
     insertMail(row) {
-      conn.prepare(`INSERT INTO outbound_mails (company_id, ${MAIL_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(companyId, row.messageId, row.authorId, row.fromEmail, row.meetingId, row.bundleId, row.createdAt, row.finishedAt, row.bodyDeletedAt)
+      conn.prepare(`INSERT INTO outbound_mails (company_id, ${MAIL_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(companyId, row.messageId, row.authorId, row.fromEmail, row.meetingId, row.bundleId, row.createdAt, row.finishedAt, row.bodyDeletedAt, row.toMember ?? null)
     },
     mail(messageId) {
       const r = conn.prepare(`SELECT ${MAIL_COLUMNS} FROM outbound_mails WHERE company_id = ? AND message_id = ?`).get(companyId, messageId) as MailRow | undefined

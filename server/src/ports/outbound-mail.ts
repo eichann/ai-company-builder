@@ -31,6 +31,8 @@ export interface OutboundMailRow {
   finishedAt: string | null
   /** When the body was deleted (retention). */
   bodyDeletedAt: string | null
+  /** A first chat message: the colleague's member id (kept after the body is gone). Null: a mail, a reply, or made before it was kept. */
+  toMember?: string | null
 }
 
 /** The recipients of one content version (the canonical text holds the rest). */

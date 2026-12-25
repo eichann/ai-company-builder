@@ -111,6 +111,16 @@ export function migrateOutboundBasis(conn: Database.Database): void {
 }
 
 /**
+ * A first chat message's colleague (`outbound_mails.to_member`: a member's id, never an address or an account of the chat
+ * service), kept after the body is erased: what tells that this やること was already written about to them. Nullable and
+ * additive: rows from before have none, and an older build ignores the column.
+ */
+export function migrateOutboundToMember(conn: Database.Database): void {
+  const cols = new Set((conn.prepare('PRAGMA table_info(outbound_mails)').all() as Array<{ name: string }>).map(c => c.name))
+  if (!cols.has('to_member')) conn.exec('ALTER TABLE outbound_mails ADD COLUMN to_member TEXT')
+}
+
+/**
  * One send per source (outbound-mail.md "One send per source", owner decision 2026-11-06): each
  * send row keeps the draft's source at the send (`source_key`) and, when an earlier send on it was
  * shown, the person's reason (`resend_reason`). Nullable and additive: rows from before have no

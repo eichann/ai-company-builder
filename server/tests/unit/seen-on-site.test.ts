@@ -117,6 +117,12 @@ describe('what a site shows of a record (`seen_on_site`)', () => {
     ]) expect(turn(`{ ${t} }`), t).toContain(says)
   })
 
+  it('reads the steps by one rule before it is sent and while it waits', () => {
+    const steps = 'step: [段階], who: [承認者]', both = (a: string, b: string) => errors({ seen: more(`${MEANS}, turn: { ${steps}, state: [結果], waiting: [承認待ち], done: [承認済み]${a} }, route: { ${steps}${b} }`) })
+    for (const how of ['', ', same_name: one_step', ', all: [全員], any: [1人]']) expect(both(how, how), how).toBe('')
+    for (const [a, b] of [[', same_name: one_step', ''], ['', ', same_name: one_step'], [', all: [全員]', ''], [', all: [全員]', ', all: [みんな]']]) expect(both(a, b), a + b).toContain('同じように')
+  })
+
   it('needs the number\'s heading and a choice that waits to read whose turn it is', () => {
     const one = 'turn: { only_one: true }'
     for (const seen of [more(one), more(`means: { done: done }, ${one}`), more(`${MEANS}, ${one}`).replace(', key_heading: [申請番号]', '')]) expect(errors({ seen }), seen).toContain('key_heading と')

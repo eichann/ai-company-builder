@@ -95,9 +95,16 @@ export function readSeenAndTurn(answer: string, seen: Pick<SeenOnSite, 'words' |
 
 /**
  * Whose turn it is by the table of the steps on the thing's own page, its state read a moment before on another page of the
- * site (a list of the things): the page must be the thing's own by its number all the same.
+ * site (a list of the things): the page must be the thing's own by its number all the same. `over`: the site's words for a
+ * thing that waits no more; one of them outside the tables of the steps, and not in a link, and the list was of before it.
  */
-export const readTurnOfSteps = (turn: StepsTurnOnSite, page: PointPage, key: string): Turn => (page.truncated ? { kind: 'unsure', why: 'torn' } : readTurn(turn, page, bare(said(key))))
+export function readTurnOfSteps(turn: StepsTurnOnSite, over: readonly string[], page: PointPage, key: string): Turn {
+  if (page.truncated) return { kind: 'unsure', why: 'torn' }
+  const inTable = new Set(stepTables([turn.step, turn.who, turn.state], page).flatMap(t => [...t.at, ...(t.rows ?? []).flatMap(r => r.at)]))
+  const isOver = (s: string) => choiceSaid([{ value: 'over', words: [...over] }], s) !== null
+  const ended = page.lines.some((l, i) => !inTable.has(i) && (cellsOf(l).some(isOver) || (pairsOf(l, bare(said(key))) ?? []).some(p => isOver(p.value))))
+  return ended ? { kind: 'unsure', why: 'several' } : readTurn(turn, page, bare(said(key)))
+}
 
 /** What stands under or beside a heading: its pieces, one per block, or why they are not certain. */
 interface FoundPlace { heading: string; pieces: string[]; at: number[]; layout: string[] }

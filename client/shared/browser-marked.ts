@@ -21,11 +21,13 @@ export const plain = (s: string) => bare(said(s)).replace(/\s+/g, ' ')
 export const NAME = { chars: 60, people: 20 }
 /** 佐倉 ほか2名, 佐倉（+2）, 佐倉（他2）: there are more of them than are written. */
 export const AND_OTHERS = /(?:ほか|他|外) ?(?:\d|[名人])|[+＋] ?\d/u
+/** 佐倉（代理：高梨）: what is in the brackets is no title but says of another person. */
+const OF_ANOTHER = /[（(][^（()）]*[:：]/
 /** Without the titles in brackets after a name: 佐倉 花（部長,購買担当）. */
 const untitled = (s: string) => s.replace(/[（(][^（()）]*[)）]/g, ' ')
 /** The names in the pieces, without their titles, or null when they are not all there (none, a dash, 「ほか2名」, +2). */
 export function namesIn(pieces: readonly string[], none: ReadonlySet<string>): [string, ...string[]] | null {
-  if (pieces.some(p => AND_OTHERS.test(p))) return null
+  if (pieces.some(p => AND_OTHERS.test(p) || OF_ANOTHER.test(p))) return null
   const [first, ...rest] = pieces.flatMap(p => untitled(p).split(/[、,/;]/)).map(plain)
   const all = [first, ...rest]
   return first !== undefined && all.length <= NAME.people && all.every(n => /\p{L}/u.test(n) && n.length <= NAME.chars && !/[（()）]/.test(n) && !none.has(n)) ? [first, ...rest] : null

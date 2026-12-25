@@ -14,7 +14,7 @@
  *                                           { ask: { recordId, document?, plugin? } } → { draft, page: RecordDocument } (nothing attached yet)
  *   DELETE /outbound/:messageId/attachments/:sha256?expectedVersion=N → { draft } (a new version without it)
  *   GET  /outbound/:messageId/attachments/:sha256 → the PDF's bytes (a person only: what will be sent)
- *   POST /outbound/:messageId/send          { hash, awaitReply?, attachmentsShown?, recipientsShown? } → MailSendAnswer (a person only)
+ *   POST /outbound/:messageId/send          { hash, awaitReply?, attachmentsShown?, recipientsShown?, earlierShown? } → MailSendAnswer (a person only)
  *   POST /outbound/:messageId/resolve       { sent: boolean } → { draft }    (after an unknown send; a person only)
  *   POST /outbound/:messageId/discard       {} → { draft }                   (a person only)
  *
@@ -58,7 +58,7 @@
 import type { AttachmentOrigin, AttachmentRecord, RecipientSource, VerifiedRecipient } from '../core/mail'
 import type { SourceKind } from '../core/source-slots'
 import type { DraftBasisView } from '../core/reply-context'
-import type { OutboundChannel, OutboundMailState } from '../core/outbound-words'
+import type { EarlierToSame, OutboundChannel, OutboundMailState } from '../core/outbound-words'
 
 /** The states and where it goes (a mail, or a reply in a Slack thread): one list with their words, `core/outbound-words.ts`. */
 export type { OutboundChannel, OutboundMailState }
@@ -147,6 +147,13 @@ export interface OutboundMailView {
    * the card then never promises the calendar.
    */
   scheduleOnCalendar?: boolean
+  /**
+   * The author's own draft of a first message to a colleague, about a やること: the newest message on it that already went
+   * (or may have gone) to that colleague, among the member's own and the ones they read in full. Absent: none they may be
+   * told of. The send says which it was shown (`earlierShown`: its `sendId`, null for none); another one by then: 409
+   * `EARLIER_SEND_NOT_SHOWN` with the draft as it is now, nothing sent.
+   */
+  earlierToSame?: EarlierToSame
 }
 
 /** A PDF attached to a version (the fixed content names it; `bytesDeleted` after retention). */

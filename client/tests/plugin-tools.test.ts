@@ -235,14 +235,14 @@ test('「もう一度作る」 goes with the person\'s session, never a record t
   assert.equal(reconcileResultView({ systemLabel: 'HubSpot', kind: 'create' }, { success: true, operation: meetingView({ state: 'sent-unknown', reason: 'too-early', recreatable: false }) }).recreatable, undefined)
 })
 
-test('the note under an applied write names the card\'s own outside system (word for word as before for HubSpot), never another', () => {
-  assert.equal(appliedNotice({ systemLabel: 'HubSpot' }), 'HubSpot のワークフローや通知など、変更のあとに HubSpot 側で起きたことは元に戻りません。')
-  assert.equal(appliedNotice({ systemLabel: 'HubSpot', kind: 'create' }), 'HubSpot のごみ箱に移します。作ったあとに HubSpot 側で起きたこと（ワークフローや通知など）は元に戻りません。')
+test('the note under an applied write names the card\'s own outside system, never another', () => {
+  assert.equal(appliedNotice({ systemLabel: 'HubSpot' }), '通知など、HubSpot の側で起きたことは元に戻りません。')
+  assert.equal(appliedNotice({ systemLabel: 'HubSpot', kind: 'create' }), 'HubSpot のごみ箱に移します。通知など、HubSpot の側で起きたことは元に戻りません。')
   for (const kind of ['update', 'create'] as const) {
     const text = appliedNotice({ systemLabel: '見本のポータル', kind })
     assert.match(text, /見本のポータル/)
     assert.doesNotMatch(text, /hubspot/i)
-    assert.match(appliedNotice({ systemLabel: '', kind }), /^つなぎ先/)
+    assert.match(appliedNotice({ systemLabel: '', kind }), /つなぎ先/)
   }
 })
 

@@ -269,7 +269,8 @@ const LATER_COLUMNS: Record<string, string[]> = {
   // identity.md "The mark": whether a member joined carrying the mark (NULL: from before, reads as marked).
   identity_members: ['marked INTEGER CHECK (marked IS NULL OR marked IN (0, 1))'],
   // outbound-mail.md "Who reads a sent mail": a sent mail's 「やりとり」.
-  outbound_mails: ['receipt_id TEXT'],
+  // A first chat message to a colleague: whom it is to (services/mail/outbound-mail.ts, `earlierToSame`).
+  outbound_mails: ['receipt_id TEXT', 'to_member TEXT'],
   // 「返事の下調べ」: what the AI looked up for a draft, per version (never sent).
   outbound_mail_versions: ['basis_json TEXT'],
   // inbox.md "A meeting time settled by her reply": who wrote each mail that came in.

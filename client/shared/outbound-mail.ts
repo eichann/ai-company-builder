@@ -2,6 +2,7 @@ import { appCardKind } from './app-card'
 import { DRAFT_BASIS_LIMITS, REPLY_CONTEXT_KINDS, type DraftBasisView } from '../../shared/core/reply-context'
 import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
 import { ATTACHMENT_LIMITS, attachmentRecordOf, isAttachmentOrigin, RECIPIENT_SOURCE_LABELS, RECIPIENT_SOURCES, RESEND_REASON_MAX, replySubject, resendReasonOf, sanitizeAttachmentName, SHA256_HEX_RE, type RecipientSource } from '../../shared/core/mail'
+import { RECORD_ID_RE } from '../../shared/core/records'
 import { SOURCE_KINDS }
  from '../../shared/core/source-slots'
 import { mailToAiText, sendNamesWhomShown } from '../../shared/core/outbound-words'
@@ -269,7 +270,16 @@ export function readMailDraft(data: unknown): OutboundMailView | undefined {
     ...readSchedule(d.schedule),
     ...(typeof d.scheduleOnCalendar === 'boolean' ? { scheduleOnCalendar: d.scheduleOnCalendar } : {}),
     ...readBasis(d.basis),
+    ...readEarlierToSame(d.earlierToSame),
   }
+}
+
+/** An earlier message to the same colleague on the same やること; `messageId`: the record ［開く］ opens — that message, or the やること for a 任せた催促 (absent or malformed: none shown, and the server refuses a send that did not show one). */
+function readEarlierToSame(v: unknown): Pick<OutboundMailView, 'earlierToSame'> {
+  if (!v || typeof v !== 'object') return {}
+  const e = v as Record<string, unknown>
+  if (!str(e.sendId, 80) || e.sendId === '' || !str(e.messageId, 80) || !RECORD_ID_RE.test(e.messageId) || !str(e.message, 300)) return {}
+  return { earlierToSame: { sendId: e.sendId, messageId: e.messageId, message: e.message } }
 }
 
 /**
@@ -364,6 +374,7 @@ export function aiMailSummary(draft: OutboundMailView, shown = false): Record<st
       ...(a.record ? { record: a.record.id, document: a.record.document } : {}), ...(a.record?.now ?? a.record?.changed ? { changed: recordChangedForAi(a.record.now ?? a.record.digest) } : {}) })),
     // The meeting time this reply settles (audit H05): shown so the AI can give it again with a change.
     ...(draft.schedule ? { schedule: draft.schedule } : {}),
+    ...(draft.earlierToSame ? { alreadySent: `${draft.earlierToSame.message}（カードにも出ています。送るかはメンバーが決めます）` } : {}),
     instruction: mailToAiText(draft, shown ? 'shown' : 'made') + (draft.state === 'draft' && draft.schedule ? SCHEDULE_AGAIN : ''),
   }
 }
@@ -458,6 +469,10 @@ export const MESSAGE_ID_RE = /^outbound_message-[0-9a-z]{6,32}$/
 /** Whom the person was shown (a first Slack message: one colleague's address), as the send names them. */
 export function isShownRecipients(v: unknown): v is string[] {
   return Array.isArray(v) && v.length === 1 && str(v[0], 254)
+}
+/** The earlier message the person was shown (`earlierShown`: its send's id, or null for none). */
+export function isShownEarlier(v: unknown): v is string | null {
+  return v === null || (str(v, 80) && v !== '')
 }
 export function isAttachmentId(v: unknown): v is string {
   return typeof v === 'string' && SHA256_HEX_RE.test(v)

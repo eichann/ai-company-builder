@@ -1,4 +1,4 @@
-/* acb-kit part: parts.css 1.4.0 */
+/* acb-kit part: parts.css 1.5.0 */
 /* How the parts in ui/acb/ look. Every size, colour and width comes from a value in acb-look.css (the app's design
    tokens when that file is not loaded), so change them there. */
 .acb-ui-table { overflow: auto; position: relative; max-height: var(--acb-table-height, 70vh); border: var(--border-width) solid var(--acb-line, var(--color-border)); border-radius: var(--acb-corner, var(--radius-card)); background: var(--acb-ground, var(--color-surface-raised)); font-size: var(--acb-text, var(--font-size-body)); }
@@ -59,3 +59,49 @@
 .acb-ui-batch-aside { justify-self: start; }
 .acb-ui-copy { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .acb-ui-copy textarea { flex: 1 0 100%; box-sizing: border-box; font: inherit; padding: var(--space-1) var(--space-2); border: var(--border-width) solid var(--color-border-control); border-radius: var(--radius-control); background: var(--color-surface); color: inherit; }
+/* card.js: the app's InfoCard, in the same spaces and letters. */
+.acb-ui-card, .acb-ui-rows { box-sizing: border-box; width: 100%; max-width: var(--acb-card-width, 48rem); }
+.acb-ui-card { min-width: 0; padding: var(--space-4); border: var(--border-width) solid var(--acb-line, var(--color-border)); border-radius: var(--acb-corner, var(--radius-card)); background: var(--acb-ground, var(--color-surface-raised)); box-shadow: var(--shadow-card); font-size: var(--acb-text, var(--font-size-body)); overflow-wrap: anywhere; }
+.acb-ui-card :where(dl, dd, p, h2) { margin: 0; }
+.acb-ui-card > * + * { margin-top: var(--space-3); }
+.acb-ui-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+.acb-ui-card-head h2 { min-width: 0; font-size: var(--font-size-title); font-weight: var(--weight-title); line-height: var(--line-height-title); }
+.acb-ui-card-where { margin-inline-start: auto; color: var(--color-text-muted); font-size: var(--acb-text-small, var(--font-size-small)); }
+.acb-ui-card-mark { flex: none; display: grid; place-items: center; box-sizing: border-box; width: 1.125rem; height: 1.125rem; border-radius: var(--radius-pill); background: var(--color-primary); color: var(--color-on-primary); font-size: var(--font-size-small); font-weight: var(--weight-strong); line-height: 1; }
+.acb-ui-card-mark::before { content: '›'; }
+.acb-ui-card-mark[data-state="running"] { border: var(--border-width-strong) dotted var(--color-primary); background: none; }
+.acb-ui-card-mark[data-state="running"]::before { content: none; }
+.acb-ui-card-mark[data-state="done"] { background: var(--color-success-icon); }
+.acb-ui-card-mark[data-state="done"]::before { content: '✓'; }
+.acb-ui-card-mark[data-state="attention"] { background: var(--color-warning-icon); }
+.acb-ui-card-mark[data-state="attention"]::before { content: '!'; }
+.acb-ui-card-mark[data-state="awaiting"] { background: var(--color-awaiting-icon); }
+.acb-ui-card-mark[data-state="awaiting"]::before { content: '…'; }
+.acb-ui-card-mark[data-state="failed"] { background: var(--color-failed-icon); }
+.acb-ui-card-mark[data-state="failed"]::before { content: '×'; }
+.acb-ui-card-alert { display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--color-warning-bg); color: var(--color-warning-text); font-weight: var(--weight-medium); }
+.acb-ui-card-big { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-8); }
+.acb-ui-card-big dt, .acb-ui-card-from { color: var(--color-text-muted); font-size: var(--acb-text-small, var(--font-size-small)); }
+.acb-ui-card-big dd:not(.acb-ui-card-from) { font-size: var(--font-size-page); font-weight: var(--weight-page); line-height: var(--line-height-page); font-variant-numeric: tabular-nums; }
+.acb-ui-card-values { display: grid; gap: var(--space-1-5); }
+.acb-ui-card-values > div:not([data-long]) { display: flex; align-items: baseline; gap: var(--space-3); }
+.acb-ui-card-values dt { flex: none; width: 6rem; color: var(--color-text-muted); }
+.acb-ui-card-values dd { flex: 1 1 auto; min-width: 0; white-space: pre-wrap; }
+.acb-ui-card-values [data-look] { padding: 0 var(--space-1); border-radius: var(--radius-small); background: var(--color-warning-bg); color: var(--color-warning-text); font-weight: var(--weight-medium); }
+.acb-ui-card-values .acb-ui-card-from { margin-inline-start: var(--space-2); }
+.acb-ui-card-press { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.acb-ui-card > * + .acb-ui-card-press { margin-top: var(--space-4); }
+.acb-ui-card-more { padding-top: var(--space-2); border-top: var(--border-width) solid var(--acb-line, var(--color-border)); color: var(--color-text-muted); font-size: var(--acb-text-small, var(--font-size-small)); }
+.acb-ui-card-more summary { cursor: pointer; }
+.acb-ui-card-more > div { display: grid; gap: var(--space-2); margin-top: var(--space-2); padding-inline-start: var(--space-4); }
+:is(.acb-ui-card, .acb-ui-rows) .acb-button[data-danger] { background: var(--color-danger); border-color: var(--color-danger); color: var(--color-on-danger); }
+.acb-ui-rows { list-style: none; margin: 0; padding: 0; border: var(--border-width) solid var(--acb-line, var(--color-border)); border-radius: var(--acb-corner, var(--radius-card)); background: var(--acb-ground, var(--color-surface-raised)); font-size: var(--acb-text, var(--font-size-body)); overflow-wrap: anywhere; }
+.acb-ui-rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--space-4); }
+.acb-ui-rows > li + li { border-top: var(--border-width) solid var(--acb-line, var(--color-border)); }
+.acb-ui-rows-what { flex: 1 1 12rem; min-width: 0; display: grid; }
+.acb-ui-rows-what > span { color: var(--color-text-muted); font-size: var(--acb-text-small, var(--font-size-small)); }
+.acb-ui-rows-open { justify-self: start; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: var(--weight-strong); text-align: start; cursor: pointer; }
+.acb-ui-rows-open:hover { text-decoration: underline; }
+.acb-ui-rows-value { font-weight: var(--weight-strong); font-variant-numeric: tabular-nums; }
+.acb-ui-input { font: inherit; box-sizing: border-box; width: 100%; max-width: 28rem; padding: var(--space-1) var(--space-2); border: var(--border-width) solid var(--color-border-control); border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-text); }
+.acb-ui-card :is(.acb-ui-input, summary, button):focus-visible, .acb-ui-rows button:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus-ring); }

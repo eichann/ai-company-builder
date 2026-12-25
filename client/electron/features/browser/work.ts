@@ -1241,8 +1241,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           : landed && worked.kind === 'end' && worked.end.kind === 'unknown' ? { kind: 'stopped', why: 'read-back' }
           : workEndAfterRefusals(worked.kind === 'end' ? worked.end
             : worked.answer.do === 'done' ? { kind: 'done', business, ...(notReached.length > 0 ? { notReached } : {}) } : { kind: 'stopped', why: worked.answer.do === 'stop' ? worked.answer.why : 'blocked' }, records.map(r => r.outcome)), records.length, writer.gaveUp() || writer.locked())
-      // Nothing of the request can have reached the site: its 催促 go with it.
-      if (reminder && !records.some(r => r.outcome === 'done' || r.outcome === 'unknown')) await reminder.notSent()
+      // The 催促 went with the person's press: where nothing pressed can have reached the site they go too, also with a draft
+      // kept before it, which needed no press.
+      const pressed = records.filter(r => r.pressed)
+      if (reminder && !(pressed.length > 0 ? pressed : records).some(r => r.outcome === 'done' || r.outcome === 'unknown')) await reminder.notSent()
       const answer = worked.kind === 'answer' ? worked.answer : null
       const checks = answer?.do === 'done' ? answer.checks : []
       // The numbers the site answered for what the run made, of the approved Skill's shape only (gap 20, 12/23).

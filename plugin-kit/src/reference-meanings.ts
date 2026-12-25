@@ -302,7 +302,7 @@ export const STEP_TOOL_MEANINGS: Record<string, { means: string; tools: readonly
   },
   plugin_operations: { means: 'plugin.yaml の operations を <プラグインの id>__<操作> で頼む。承認が要る物はお願いまで', tools: [] },
   approvals: { means: '承認のお願いを見る。OK は出せない', tools: ['approvals_list', 'approvals_show'] },
-  outbound_draft: { means: '送るメールの下書きを作る。送れない', tools: ['mail_recipients', 'mail_draft_create', 'mail_draft_update', 'mail_draft_show'] },
+  outbound_draft: { means: '送るメールや、社内の1人へ直接送る文の下書きを作る。送れない', tools: ['mail_recipients', 'mail_draft_create', 'mail_draft_update', 'mail_draft_show', 'colleague_message_draft'] },
   web_research: { means: 'Web で調べる', tools: ['WebSearch', 'WebFetch'] },
   files_read: { means: '会社のフォルダのファイルを読む（本人が読める範囲）', tools: ['Read', 'Glob', 'Grep'] },
   files_write: { means: 'ファイルを書く。自動の手順では、その手順の個人フォルダの中だけ', tools: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'MultiEdit'] },

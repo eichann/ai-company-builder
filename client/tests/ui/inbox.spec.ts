@@ -348,6 +348,7 @@ test('an approval whose outside write failed stays on its card (never 「片づ�
   await card.getByRole('button', { name: '承認する', exact: true }).click()
   await expect(page.locator('#acted')).toHaveText('approve approval-more0001')
   await expect(card.getByRole('group', { name: '承認のお願い' })).toHaveAttribute('data-state', 'failed')
+  await expect(card.getByRole('note')).toContainText('書けたか確かめられませんでした')
   await expect(page.locator('[data-inbox-row="record:approval-more0001"]')).toHaveAttribute('data-inbox-current', '')
   await expect(page.locator('[data-work-notice]')).toHaveCount(0)
 })

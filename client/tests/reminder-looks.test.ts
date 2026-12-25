@@ -11,7 +11,7 @@ const T0 = Date.parse('2026-12-28T00:00:00Z'), MIN = 60_000, HOUR = 60 * MIN
 const shown = { value: 'waiting', valueLabel: '待ち', number: 'R-7', site: 'site.example', at: '', how: { where: 'list' as const, headings: { state: '状態', number: '番号' }, address: '/list' } }
 const now1 = [{ number: null, step: '2次', people: null }]
 const WAITS: SeenOutcome = { kind: 'kept', ...shown, means: 'waiting', turn: { is: 'read', now: now1, route: null } }
-const TURN_UNCONFIRMED: SeenOutcome = { ...WAITS, turn: { is: 'unread', why: 'not-confirmed' } }
+const UNCONFIRMED: SeenOutcome = { kind: 'unsure', why: 'not-confirmed', line: null }
 const OPEN: SeenOutcome = { kind: 'not-looked', why: 'window-open' }
 
 function world(over: Partial<EntrustedReminder> = {}) {
@@ -55,8 +55,16 @@ test('nothing certain is never told as waiting', () => {
   assert.deepEqual(of({ kind: 'not-looked', why: 'not-found' }), { is: 'not_found' })
   for (const r of [
     { kind: 'kept', ...shown, means: null, turn: null }, { kind: 'to-confirm', id: 'x', line: '', pictures: [], ...shown, means: 'waiting', turn: null }, { kind: 'unsure', why: 'several', line: null },
-    TURN_UNCONFIRMED, { kind: 'not-looked', why: 'cannot-see' }, { kind: 'changed' }, { kind: 'unknown' }, { kind: 'not-kept', why: 'refused' },
+    UNCONFIRMED, { kind: 'not-looked', why: 'cannot-see' }, { kind: 'changed' }, { kind: 'unknown' }, { kind: 'not-kept', why: 'refused' },
   ] as SeenOutcome[]) assert.deepEqual(of(r), { is: 'unsure' }, r.kind)
+})
+
+for (const [why, looked] of [['interrupted', 3], ['busy', 5]] as const) test(`a look that came to nothing (${why}) is not answered, and tried again ${why === 'busy' ? 'at the next tick' : 'after ten minutes: a slow site is not opened every minute'}`, async t => {
+  const { w, at, stop } = world()
+  t.after(stop)
+  w.seen = { kind: 'not-looked', why }
+  for (const m of [0, 5, 10, 19, 20]) await at(HOUR + m * MIN)
+  assert.deepEqual([w.looks.length, w.answers.length], [looked, 0])
 })
 
 test('what could not be read is tried again within the round, every ten minutes', async t => {
@@ -66,6 +74,17 @@ test('what could not be read is tried again within the round, every ten minutes'
   for (const m of [0, 5, 10, 19, 20]) await at(HOUR + m * MIN)
   assert.equal(w.looks.length, 3)
   assert.ok(w.answers.every(a => a.standing.is === 'unsure'))
+})
+
+test('it waits, but whose turn it is could not be read: looked at again within the round, until it is read', async t => {
+  const { w, at, stop } = world()
+  t.after(stop)
+  w.seen = { ...WAITS, turn: { is: 'unread' } }
+  for (const m of [0, 5, 10]) await at(HOUR + m * MIN)
+  assert.equal(w.looks.length, 2)
+  w.seen = WAITS
+  for (const m of [20, 30, 40]) await at(HOUR + m * MIN)
+  assert.equal(w.looks.length, 3)
 })
 
 test('while the site\'s window is open nothing is answered; closed, it looks; open to the end, the member is told once', async t => {
@@ -86,7 +105,7 @@ test('while the site\'s window is open nothing is answered; closed, it looks; op
 })
 
 test('a login that ran out and a place nobody confirmed are each told once, with what to do', async t => {
-  for (const [seen, words] of [[{ kind: 'not-looked', why: 'need-login' }, REMINDER_LOOK_WORDS.needLogin], [{ kind: 'unsure', why: 'not-confirmed', line: null }, REMINDER_LOOK_WORDS.notConfirmed], [TURN_UNCONFIRMED, REMINDER_LOOK_WORDS.notConfirmed]] as const) {
+  for (const [seen, words] of [[{ kind: 'not-looked', why: 'need-login' }, REMINDER_LOOK_WORDS.needLogin], [UNCONFIRMED, REMINDER_LOOK_WORDS.notConfirmed]] as const) {
     const { w, at, stop } = world()
     t.after(stop)
     w.seen = seen
@@ -95,15 +114,15 @@ test('a login that ran out and a place nobody confirmed are each told once, with
   }
 })
 
-test('the place of whose turn it is confirmed meanwhile: read again in the same round; in the way another time, it is said again', async t => {
+test('a place confirmed meanwhile: read again in the same round; in the way another time, it is said again', async t => {
   const { w, at, stop } = world({ rounds: [1, 3].map((h, i) => ({ round: i + 1, from: T0 + h * HOUR, until: T0 + (h + 1) * HOUR, over: false })) })
   t.after(stop)
-  w.seen = TURN_UNCONFIRMED
+  w.seen = UNCONFIRMED
   await at(HOUR)
   w.seen = WAITS
   await at(HOUR + 10 * MIN)
   assert.deepEqual(w.answers.map(a => a.standing.is), ['unsure', 'waiting'])
-  w.seen = TURN_UNCONFIRMED
+  w.seen = UNCONFIRMED
   await at(3 * HOUR)
   assert.deepEqual(w.told, [REMINDER_LOOK_WORDS.notConfirmed, REMINDER_LOOK_WORDS.notConfirmed])
 })

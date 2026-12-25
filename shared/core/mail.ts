@@ -428,6 +428,16 @@ export function triedToSendText(kind: SourceKind, who: string | null, at: string
 }
 
 /**
+ * A colleague already written to about the same やること: 「12/24 10:05 に、この件で同じ相手へ送っています」. `who` as in
+ * `alreadySentText`, but nothing is said for the person asking (it is their own card).
+ */
+export function earlierToSameText(who: string | null, at: string, unknown: boolean): string {
+  const by = who === null ? '' : who === '' ? 'ほかの人が ' : `${who}さんが `
+  const when = shortJapanTime(at)
+  return `${by}${when ? `${when} に、` : ''}この件で同じ相手へ${unknown ? '送ろうとしました（届いたか分かりません）' : '送っています'}`
+}
+
+/**
  * The sentence when the earlier send is its parties' alone (当事者だけ, `mail-visibility.ts`; outbound-mail.md "Who reads a
  * sent mail"): enough not to send twice — that a mail on this source already exists — and nothing else: not who, not
  * when, not what, not whether it surely went (a send whose result is unknown reads the same: the safe reading).

@@ -1,7 +1,7 @@
 // The approval card's words and decisions that need no React (approvals.md "The app", owner decision 2026-11-28 12番 案A):
 // what the folded rows say, why the approve button cannot be pressed yet, and when a press finished the request.
-import { APPROVE_HASH_NOTE, STATE_UNNAMED, type ApprovalFieldView, type ApprovalJoin, type ApprovalState, type ApprovalView } from '../../../../shared/types/approvals'
-import { GLANCE_ORDER } from '../../../../shared/core/approval-glance'
+import { STATE_UNNAMED, type ApprovalFieldView, type ApprovalJoin, type ApprovalState, type ApprovalView } from '../../../../shared/types/approvals'
+import { GLANCE_ORDER, isStateChange } from '../../../../shared/core/approval-glance'
 import { stateWord } from '../../../shared/thing-words'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
 import { meetingLinkSentence } from '../../../shared/minutes-app'
@@ -57,12 +57,12 @@ export function joinText(join: Pick<ApprovalJoin, 'meeting' | 'typeLabel' | 'vie
   return pending ? `承認すると、会議もつなぎます。${meetingLinkSentence(join.typeLabel, join.viewers)}` : `会議はまだ、作った${join.typeLabel}につながっていません。`
 }
 
-/** The line beside the buttons: what the approver still has to do, else what pressing 「承認する」 checks. */
-export function answerHint(o: { mustChoose: boolean; reasonEmpty: boolean; rulesChanged?: boolean }): string {
+/** The line beside the buttons: what the approver still has to do before 「承認する」; null when it can be pressed. */
+export function answerHint(o: { mustChoose: boolean; reasonEmpty: boolean; rulesChanged?: boolean }): string | null {
   if (o.rulesChanged) return '決まりが書き換わったので、承認できません（差し戻せます）'
   if (o.mustChoose) return '先に「同じかどうか」を選ぶと承認できます'
   if (o.reasonEmpty) return '理由を書くと押せます'
-  return APPROVE_HASH_NOTE
+  return null
 }
 
 /**
@@ -78,10 +78,22 @@ export function glanceSplit(changes: readonly ApprovalFieldView[], fold: boolean
 }
 
 /**
+ * The one change drawn large: money when there is any (`diffShown` tells it where a rule's mark took money's place), else
+ * the state, else the only change there is; null when none stands out. By the kind of value, never by whose request it is.
+ */
+export function mainChange(changes: readonly ApprovalFieldView[]): ApprovalFieldView | null {
+  return changes.find(c => c.mark === 'money' || !!c.diffShown) ?? changes.find(c => c.mark === 'state' || isStateChange(c.field)) ?? (changes.length === 1 ? changes[0] : null)
+}
+
+/**
  * Whether the card folds the unmarked changes: only for an OK asked for an action on a record of ACB (it has `glance`).
  * A write to an outside system (a connector's operation) keeps every change in sight: money goes first, nothing folds.
  */
 export const foldsRest = (view: Pick<ApprovalView, 'glance'>): boolean => !!view.glance && view.glance.fold !== false
+
+/** Whether ［くわしく］ has anything to open to. */
+export const hasDetails = (view: ApprovalView): boolean => glanceSplit(view.changes, foldsRest(view)).rest.length > 0
+  || basisSummary(view) !== null || view.precedents.total > 0 || (view.similarRequests?.length ?? 0) > 0
 
 /** The approve button: not while a rule the OK was asked under has been written otherwise since (the server refuses it). */
 export const approvable = (view: Pick<ApprovalView, 'glance' | 'state'>): boolean => !(view.state === 'pending' && view.glance?.rulesChanged)
@@ -95,4 +107,23 @@ export const rulesChangedText = (viewerIsRequester: boolean): string => viewerIs
 export function changeShown(c: ApprovalFieldView): { before: string; after: string } {
   const word = (shown: string, raw: unknown) => (shown === STATE_UNNAMED && typeof raw === 'string' ? stateWord(raw) ?? STATE_UNNAMED : shown)
   return { before: word(c.beforeShown, c.before), after: word(c.afterShown, c.after) }
+}
+
+/** The press did not end as meant, and the member looks into it: the state is said on top, not in the muted line. */
+export const endedAstray = (state: ApprovalState): boolean => state === 'failed' || state === 'stale'
+
+/**
+ * What the card says on top, before the change itself: why it shows no content, the rules' own words for why the OK is
+ * needed (while it still is), a rule written otherwise since, and requests like this one still waiting.
+ */
+export function changeAlerts(view: ApprovalView): string[] {
+  const hidden = hiddenText(view)
+  const pending = view.state === 'pending'
+  const waiting = view.similarRequests?.length ?? 0
+  return [
+    ...(hidden ? [hidden] : []),
+    ...(pending ? view.glance?.reasons ?? [] : []),
+    ...(pending && view.glance?.rulesChanged ? [rulesChangedText(view.viewerIsRequester)] : []),
+    ...(pending && waiting > 0 ? [`似ているお願いが、ほかに ${waiting} 件承認を待っています`] : []),
+  ]
 }
