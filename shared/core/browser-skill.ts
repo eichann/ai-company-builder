@@ -763,13 +763,16 @@ function patternCovers(other: string, made: string): boolean {
   })
 }
 
+/** What says where a write goes (`_method` among its fixed fields, when there is one). */
+export type BrowserSkillTarget = { method: string; path: string; fields: { readonly _method?: string } }
+
 /**
  * Could two write targets address one thing? The same method the site acts on (`_method` when there is one), and paths of
  * as many segments (A–Z folded, a trailing `/` dropped) that agree wherever both are literal (any placeholder meets
  * anything); the query is not looked at. Wider than
  * `browserFramesMayMeet` on purpose (the safe side, and no import of the match from here).
  */
-export function writesMayMeet(a: BrowserSkillWrite, b: BrowserSkillWrite): boolean {
+export function writesMayMeet(a: BrowserSkillTarget, b: BrowserSkillTarget): boolean {
   // The method the site acts on (a POST with `_method: PUT` is a PUT to it).
   if ((a.fields._method ?? a.method) !== (b.fields._method ?? b.method)) return false
   // A–Z folded and a trailing `/` dropped: a site may read `/Requests/submit/` as `/requests/submit`.
