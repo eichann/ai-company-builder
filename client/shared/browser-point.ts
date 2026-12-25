@@ -191,6 +191,23 @@ const pointScript = (mark: readonly number[] | null) => `(() => {
     if (lines.has(first)) lines.get(first).places.push(p.text)
     else lines.set(first, { row: false, places: [p.text] })
   }
+  // A cell's pictures (an icon for a state): the words the page keeps for each, '' for none. A cell without any words may also
+  // have one drawn by the page's style alone, so that it is never taken for an empty one.
+  const PICTURE = 'img,svg,canvas,object,input[type=image],[role=img]'
+  const picturesOf = cell => {
+    const all = Array.from(cell.el.querySelectorAll('*'))
+    const seen = e => getComputedStyle(e).visibility === 'visible' && (!e.checkVisibility || e.checkVisibility())
+    const wordsOf = e => {
+      const svg = e.querySelector('title')
+      let text = e.getAttribute('alt') || e.getAttribute('aria-label') || (svg && svg.textContent) || ''
+      for (let at = e; !text.trim() && cell.el.contains(at); at = at.parentNode) text = at.getAttribute('title') || ''
+      return text.replace(/\\s+/g, ' ').trim().slice(0, 100)
+    }
+    const found = all.filter(e => e.matches(PICTURE) && !e.parentElement.closest(PICTURE) && seen(e))
+    if (found.length > 0 || cell.places.length > 0) return found.slice(0, PIECES).map(wordsOf)
+    const inks = (e, which) => { const s = getComputedStyle(e, which); return [s.backgroundImage, s.maskImage, s.webkitMaskImage].some(v => String(v).includes('url(')) || (which && !/^(none|normal|["'\\s]*)$/.test(s.content)) }
+    return [cell.el, ...all].filter(e => seen(e) && (inks(e) || inks(e, '::before') || inks(e, '::after'))).slice(0, PIECES).map(wordsOf)
+  }
   // What belongs together.
   const lineAt = new Map(Array.from(lines.keys()).map((key, i) => [key, i]))
   const linesOf = ps => Array.from(new Set(ps.map(p => lineAt.get(rowOf(p) || lineOf(p))))).sort((a, b) => a - b)
@@ -212,17 +229,17 @@ const pointScript = (mark: readonly number[] | null) => `(() => {
         const rowSpan = over('rowSpan', 'aria-rowspan'), across = over('colSpan', 'aria-colspan')
         const down = rowSpan === 0 ? end - r : rowSpan
         if (!(down >= 1 && across >= 1) || r + down > end || at + across > COLUMNS) return null
-        const pieces = c.places.map(p => p.text)
-        laid += (pieces.join(' ').length + 1) * down * across
+        const pieces = c.places.map(p => p.text), pictures = picturesOf(c)
+        laid += (pieces.join(' ').length + pictures.join(' ').length + 1) * down * across
         if (laid > MAX) return null
         for (let y = r; y < r + down; y++) for (let x = at; x < at + across; x++) {
           if (grid[y][x]) return null
-          grid[y][x] = { pieces, from: y > r ? 'above' : x > at ? 'left' : 'own', head: c.el.matches(HEAD), more: c.more }
+          grid[y][x] = { pieces, from: y > r ? 'above' : x > at ? 'left' : 'own', head: c.el.matches(HEAD), more: c.more, pictures }
         }
       }
     }
     if (!grid.every(cells => cells.length === grid[0].length && !Array.from(cells).includes(undefined))) return null
-    return grid.map((cells, r) => ({ at: linesOf(rows[r].cells.flatMap(c => c.places)), cells: cells.map(c => c.pieces), from: cells.map(c => c.from), head: cells.map(c => c.head), more: cells.map(c => c.more) }))
+    return grid.map((cells, r) => ({ at: linesOf(rows[r].cells.flatMap(c => c.places)), cells: cells.map(c => c.pieces), from: cells.map(c => c.from), head: cells.map(c => c.head), more: cells.map(c => c.more), pictures: cells.map(c => c.pictures) }))
   }
   const itemsOf = parts => {
     const items = []
@@ -305,7 +322,7 @@ function readMarks(v: unknown, lines: number): PageMarks | null {
   const at = (x: unknown) => list(x, (i: number) => Number.isSafeInteger(i) && i >= 0 && i < lines)
   const row = (r: MarkedRow | null, width: number) => at(r?.at) && list(r!.cells, c => list(c, text)) && r!.cells.length === width
     && list(r!.from, f => FROM.has(f)) && r!.from.length === width && list(r!.head, h => typeof h === 'boolean') && r!.head.length === width
-    && list(r!.more, h => typeof h === 'boolean') && r!.more.length === width
+    && list(r!.more, h => typeof h === 'boolean') && r!.more.length === width && list(r!.pictures, p => list(p, text)) && r!.pictures.length === width
   const m = v as PageMarks | null
   const ok = list(m?.tables, (t: PageMarks['tables'][number] | null) => at(t?.at) && (t!.rows === null || list(t!.rows, (r: MarkedRow | null) => row(r, t!.rows![0]?.cells?.length))))
     && list(m!.lists, (l: PageMarks['lists'][number] | null) => at(l?.at) && (l!.items === null || list(l!.items, (i: MarkedItem | null) => at(i?.at) && list(i!.names, text) && list(i!.values, text) && typeof i!.more === 'boolean')))

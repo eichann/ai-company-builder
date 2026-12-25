@@ -1,6 +1,7 @@
 /**
- * A value read off a site, carried to where it is used (a write on another site): the app keeps the value with where it came
- * from, and the consultation AI names it by its number (`<<読んだ値N>>`), never by writing it. One shape for every source to
+ * A value read off a site, or a 業務の関数's answer, carried to where it is used (a write on another site): the app keeps the
+ * value with where it came from, and the consultation AI names it by its number (`<<読んだ値N>>`, `<<計算の答えN>>`: one
+ * numbering), never by writing it. One shape for every source to
  * come (a file's cell, a number a write made): a reader puts one in, and whoever uses one gets the value and its source.
  *
  * The consultation AI is told a number and a date; of an identifier only that there is one, and the page's line never
@@ -8,18 +9,45 @@
  */
 import type { PointValue } from './browser-point'
 import { NOTE_MAX } from '../../shared/core/record-values'
+import { COMPUTE_LIMITS } from '../../shared/core/plugin-compute-declaration'
+import { emptyComputeInputs, type AiCompute } from '../../shared/core/plugin-compute-tools'
+import { pressValueShowable } from './shown-value'
 
-/** Where a carried value came from: the person's card only (`line` is outside text). */
-export interface CarriedFrom {
+/** The longest 「入れた値」 a card shows whole. */
+const GIVEN_MAX = 300
+
+/** Read off a site: the person's card only (`line` is outside text). */
+export interface SiteFrom {
   site: string
   /** When it was read (ISO). */
   at: string
   /** What it was read from: the page's own line, or the app's word for the site's answer to a write (`CARRIED_WORDS.answered`). */
   line: string
 }
-export interface CarriedValue { number: number; label: string; kind: 'number' | 'date' | 'code'; text: string; from: CarriedFrom }
+/** Answered by a 業務の関数, by the names a person knows it by: which value of its answer (null: it has the one), on which values. */
+export interface CalcFrom {
+  calc: string; answer: string | null; at: string; given: ReadonlyArray<{ label: string; value: string }>
+  /** It read the company's records: the answer is of that moment. */
+  reads: boolean
+}
+export type CarriedFrom = SiteFrom | CalcFrom
+export interface CarriedValue<F extends CarriedFrom = CarriedFrom> { number: number; label: string; kind: 'number' | 'date' | 'code' | 'text'; text: string; from: F }
 /** A value of a write task; `from` is set by the app alone, for one it carried there (the tool's input has no such key). */
 export interface WorkValue { label: string; value: string; from?: CarriedFrom; /** Went as an amount (the target's `money` field), as the app saw at the press. */ money?: true }
+
+/** Where a value came from in its exact shape (main → the card), else null. */
+export function readCarriedFrom(v: unknown): CarriedFrom | null {
+  const f = v as Record<string, unknown> | null
+  const str = (x: unknown, max: number): x is string => typeof x === 'string' && x.length <= max
+  if (typeof f !== 'object' || f === null || !str(f.at, 40)) return null
+  if ('calc' in f) {
+    const given = Array.isArray(f.given) ? f.given as Array<Record<string, unknown> | null> : null
+    if (!str(f.calc, 200) || f.calc === '' || !(f.answer === null || (str(f.answer, 200) && f.answer !== '')) || typeof f.reads !== 'boolean') return null
+    if (!given || given.length > COMPUTE_LIMITS.inputs || !given.every(g => g && str(g.label, 200) && str(g.value, GIVEN_MAX))) return null
+    return { calc: f.calc, answer: f.answer, at: f.at, given: given.map(g => ({ label: g!.label as string, value: g!.value as string })), reads: f.reads }
+  }
+  return str(f.site, 300) && str(f.line, 400) ? { site: f.site, at: f.at, line: f.line } : null
+}
 
 /** A read value as it is typed into a site; null: nothing to carry (unsure, or a choice, whose id means something to its caller only). */
 export function carriedText(v: PointValue): Pick<CarriedValue, 'kind' | 'text'> | null {
@@ -31,10 +59,17 @@ export function carriedText(v: PointValue): Pick<CarriedValue, 'kind' | 'text'> 
   }
 }
 
-const refOf = (n: number) => `<<読んだ値${n}>>`
-const REF_RE = /^<<読んだ値(\d{1,15})>>$/
+const HEADS = { site: '読んだ値', calc: '計算の答え' } as const
+const headOf = (from: CarriedFrom) => ('calc' in from ? HEADS.calc : HEADS.site)
+const refOf = (v: Pick<CarriedValue, 'number' | 'from'>) => `<<${headOf(v.from)}${v.number}>>`
+const REF_RE = /^<<(読んだ値|計算の答え)(\d{1,15})>>$/
+/** The value a whole reference names; its word must be the value's own (a computed one is never taken for one read). */
+function named(m: RegExpExecArray, find: (n: number) => CarriedValue | null): CarriedValue | null {
+  const v = find(Number(m[2]))
+  return v && headOf(v.from) === m[1] ? v : null
+}
 /** Anything that looks like a reference, wherever it stands and however its width and spaces are. */
-const looksLikeRef = (text: string) => /<<読んだ値/.test(text.normalize('NFKC').replace(/[\s\p{Cf}]+/gu, ''))
+const looksLikeRef = (text: string) => /<<(?:読んだ値|計算の答え)/.test(text.normalize('NFKC').replace(/[\s\p{Cf}]+/gu, ''))
 /** `test` holds for one of the texts in a tool's input, each looked at by itself (its keys too), at any depth. */
 const anyText = (v: unknown, test: (text: string) => boolean): boolean =>
   typeof v === 'string' ? test(v) : Array.isArray(v) ? v.some(x => anyText(x, test))
@@ -60,6 +95,12 @@ export const CARRIED_WORDS = {
   missing: (labels: readonly string[]) => `次のサイトへ渡せる値として読めなかったもの：${labels.map(l => `「${l}」`).join('、')}。値を推測して書かないでください。`,
   misplaced: '<<読んだ値N>> は、browser_work の values の value に、それだけを書いてください（ほかの文字と混ぜない・task や said や items や label には書かない）。サイトには何も書いていません。直して、もう一度呼んでください。',
   gone: (n: number) => `読んだ値${n} は、もう使えません（この相談で読んだ値ではないか、読んでから時間がたっています）。サイトには何も書いていません。元のサイトをもう一度読んでから、新しい番号で頼み直してください。`,
+  calcIntro: 'この答えをサイトに入れるときは、browser_work の values の value に、次の <<計算の答えN>> とだけ書いてください（アプリが答えに置き換え、どの計算の答えかを送る前のカードに出します）。答えを自分で書き写さないでください。',
+  calcGone: (n: number) => `計算の答え${n} は、もう使えません（この相談の計算の答えではないか、計算してから時間がたっています）。サイトには何も書いていません。もう一度計算してから、新しい番号で頼み直してください。`,
+  /** More than one value answers and no word says which is which: the person could not check it on the card. */
+  calcUnnamed: (names: readonly string[]) => `次の答えには番号がありません：${names.join('、')}。答えが2つ以上あるのに日本語の見出しが無く、送る前のカードでどれか分からないためです。サイトに入れる必要があるときは、どの答えの値かをユーザーに伝えて確かめてください。番号を付けるには、この計算を作った人が、宣言の output に label（見出し）を書きます。`,
+  /** A record's field takes no computed answer by its number yet: written as it was answered. */
+  calcInRecord: '<<計算の答えN>> は、サイトに入れるときだけ使えます。会社の記録には、計算の答えをそのまま書いてください。何も残していません。',
   /** The same two for a tool of the company's records: nothing was recorded. */
   recordMisplaced: '<<読んだ値N>> は、記録の操作の「文字」の欄に、それだけを書いてください（ほかの文字と混ぜない・メモや件名、新しく作る記録、ほかの道具には書かない）。何も残していません。直して、もう一度呼んでください。',
   recordGone: (n: number) => `読んだ値${n} は、もう使えません（この相談で読んだ値ではないか、読んでから時間がたっています）。何も残していません。元のサイトを読むだけでもう一度読み、新しい番号で呼び直してください。その欄を省ける操作なら、省いて先に進めてもかまいません。値を推測して書かないでください。`,
@@ -69,12 +110,20 @@ export const CARRIED_WORDS = {
   /** 経緯's and the consultation's line of a value the app put into a record. */
   recorded: (label: string, value: string | null, site: string, when: string) => `「${label}」${value === null ? '' : `の「${value}」`}は、アプリが ${site} で ${when} に読んで、記録に入れた値です`,
   /** A Skill that writes with no card to look at first, given a carried value: what the person can do next. */
-  noCard: 'この手順は、送る前のカードを出さずに書く設定なので、サイトで読んだ値を入れる前に止めました。サイトには何も書いていません。続けるには、skill を入れずに同じ作業を頼み直してください。係の AI が下見をして、ユーザーがカードで値を確かめて［任せる］を押すと書きます。そうしてよいか、ユーザーに聞いてください。',
+  noCard: 'この手順は、送る前のカードを出さずに書く設定なので、アプリが運ぶ値（サイトで読んだ値・計算の答え）を入れる前に止めました。サイトには何も書いていません。続けるには、skill を入れずに同じ作業を頼み直してください。係の AI が下見をして、ユーザーがカードで値を確かめて［任せる］を押すと書きます。そうしてよいか、ユーザーに聞いてください。',
   /** The write card. */
   cardHeading: 'サイトで読んだ値（送る前に、元の文と合っているか見てください）',
   /** The same values once the run ended: nothing is left to check before sending. */
   cardHeadingAfter: 'ほかのサイトで読んだ値',
-  cardFrom: (from: CarriedFrom, when: string) => `${from.site} で ${when} に読んだ値（元の文：「${from.line}」）`,
+  cardCalcHeading: '計算の答え（送る前に、計算に入れた値が合っているか見てください）',
+  cardCalcHeadingAfter: '計算の答え',
+  cardCalcTimes: '計算した時刻',
+  /** An input its maker gave no heading: never its machine name on the card. */
+  calcNoLabel: '（名前の無い値）',
+  /** `absent`: whether a value stands nowhere in what the member wrote (the AI put it there). */
+  cardFrom: (from: CarriedFrom, when: string, absent: (value: string) => boolean = () => false) => ('calc' in from
+    ? `${from.reads ? `会社の記録を読んで ${when} に計算。` : ''}計算「${from.calc}」の${from.answer === null ? '答え' : `「${from.answer}」`}（入れた値：${from.given.map(g => `${g.label} ${g.value}${absent(g.value) ? '（相談に書いていない値）' : ''}`).join('、') || 'なし'}）`
+    : `${from.site} で ${when} に読んだ値（元の文：「${from.line}」）`),
   /** In place of a line, for a number the site answered to a write: its answer is no line of a page anyone saw. */
   answered: '送った時に、サイトが答えた番号',
   /** Added to a line of the page it ended on: the value stood on a page before the send too. */
@@ -82,12 +131,71 @@ export const CARRIED_WORDS = {
   answeredAsSent: '送った時に、サイトが答えた番号（送った値と同じ番号です）',
 } as const
 
+/** When each computed value was answered, a line each, for the card's ［くわしく］ (one read on a site, or worked out from the company's records, says its time where it stands); '' for none. */
+export const computedTimes = (values: readonly WorkValue[], readAt: (iso: string) => string): string =>
+  values.flatMap(v => (v.from && 'calc' in v.from && !v.from.reads ? [`${v.label}：${readAt(v.from.at)}`] : [])).join('\n')
+
 /** What the consultation AI is told of the values just read, and of the asked headings (`missing`) no value was read for; '' for neither. */
 export function carriedWordsForAi(values: readonly CarriedValue[], missing: readonly string[] = []): string {
   return [
-    ...(values.length > 0 ? [CARRIED_WORDS.intro, ...values.map(v => `・${refOf(v.number)}「${v.label}」：${v.kind === 'code' ? CARRIED_WORDS.code : v.text}`)] : []),
+    ...(values.length > 0 ? [CARRIED_WORDS.intro, ...values.map(v => `・${refOf(v)}「${v.label}」：${v.kind === 'code' ? CARRIED_WORDS.code : v.text}`)] : []),
     ...(missing.length > 0 ? [CARRIED_WORDS.missing(missing)] : []),
   ].join('\n')
+}
+
+/** The values a 業務の関数 was given, in the words a person knows them by; null: more than the card shows whole. Their spaces and
+ * line breaks stay as they are (the card keeps them): the function may tell them apart. */
+function givenOf(c: Pick<AiCompute, 'inputs'>, input: Readonly<Record<string, unknown>>): CalcFrom['given'] | null {
+  const given = c.inputs.map(i => {
+    const v = input[i.name]
+    return { label: i.label ?? CARRIED_WORDS.calcNoLabel, value: v === true ? 'はい' : v === false ? 'いいえ' : String(v) }
+  })
+  return given.reduce((n, g) => n + g.label.length + g.value.length + 2, 0) <= GIVEN_MAX ? given : null
+}
+
+/** A value of an answer that may be carried. */
+export type CalcAnswer = Pick<CarriedValue, 'label' | 'kind' | 'text'> & { from: Omit<CalcFrom, 'at'> }
+
+/**
+ * What of a 業務の関数's answer may be carried, with what it was given. Nothing of one on an empty value (it is not the company's
+ * answer). A number, a date or a text by its declared kind; a text only when the server says no record was read (else it may
+ * be outside text); a list, yes / no and an empty value are not carried. The AI chose what it was asked on and which value
+ * goes, so the person is shown all of it: nothing is carried that the card could not show whole and as it is, and of an answer
+ * of several values only those with a heading of their own (`unnamed`: the others, for the AI to say why).
+ */
+export function answersToCarry(served: unknown, c: Pick<AiCompute, 'label' | 'inputs' | 'outputs' | 'readsRecords'>, input: Readonly<Record<string, unknown>>): { answers: CalcAnswer[]; unnamed: string[] } {
+  const none = { answers: [], unnamed: [] }
+  const answer = (served as { answer?: Record<string, unknown> } | null)?.answer
+  if (typeof answer !== 'object' || answer === null || emptyComputeInputs(c.inputs, input).length > 0) return none
+  const given = givenOf(c, input)
+  if (given === null || c.label === '' || c.label.length > 200 || ![c.label, ...given.flatMap(g => [g.label, g.value])].every(pressValueShowable)) return none
+  const found = c.outputs.flatMap(({ name, kind }): Array<Omit<CalcAnswer, 'from'>> => {
+    const v = Object.prototype.hasOwnProperty.call(answer, name) ? answer[name] : undefined
+    if (kind === 'number') return typeof v === 'number' && Number.isFinite(v) && !/e/.test(String(v)) ? [{ label: name, kind, text: String(v) }] : []
+    if (kind !== 'date' && !(kind === 'text' && c.readsRecords === false)) return []
+    return typeof v === 'string' && v.trim() !== '' && pressValueShowable(v) ? [{ label: name, kind, text: v }] : []
+  })
+  const headings = c.outputs.map(o => o.label)
+  const headingOf = (name: string): string | undefined => {
+    const h = c.outputs.find(o => o.name === name)?.label
+    return h !== undefined && h.length <= 200 && pressValueShowable(h) && headings.filter(x => x === h).length === 1 ? h : undefined
+  }
+  const one = c.outputs.length === 1
+  const from = (heading: string | null) => ({ calc: c.label, answer: heading, given, reads: c.readsRecords !== false })
+  return {
+    answers: found.flatMap((a): CalcAnswer[] => { const h = headingOf(a.label); return h !== undefined || one ? [{ ...a, from: from(h ?? null) }] : [] }),
+    unnamed: one ? [] : found.map(a => a.label).filter(name => headingOf(name) === undefined),
+  }
+}
+
+/** Keeps the values of an answer for a consultation, each with its number. */
+export type KeepAnswers = (answers: readonly CalcAnswer[]) => Array<CarriedValue<CalcFrom>>
+
+/** What the consultation AI is told beside an answer: the number of each value of it that may be carried, and why another has none; undefined: nothing to say. */
+export function calcWordsForAi(values: ReadonlyArray<CarriedValue<CalcFrom>>, unnamed: readonly string[]): { carryNote: string; carry?: Record<string, string> } | undefined {
+  const notes = [...(values.length > 0 ? [CARRIED_WORDS.calcIntro] : []), ...(unnamed.length > 0 ? [CARRIED_WORDS.calcUnnamed(unnamed)] : [])]
+  if (notes.length === 0) return undefined
+  return { carryNote: notes.join('\n'), ...(values.length > 0 ? { carry: Object.fromEntries(values.map(v => [v.label, refOf(v)])) } : {}) }
 }
 
 /** A write task's values with each reference replaced by the value it names, or why the task does not start. */
@@ -108,16 +216,16 @@ export function withCarriedValues(
     }
     const m = REF_RE.exec(v.value.trim())
     if (!m) return { refused: CARRIED_WORDS.misplaced }
-    const carried = find(Number(m[1]))
-    if (!carried) return { refused: CARRIED_WORDS.gone(Number(m[1])) }
+    const carried = named(m, find)
+    if (!carried) return { refused: (m[1] === HEADS.calc ? CARRIED_WORDS.calcGone : CARRIED_WORDS.gone)(Number(m[2])) }
     values.push({ label: v.label, value: carried.text, from: { ...carried.from } })
   }
   return { values }
 }
 
 /** A value the app put into a record: the argument's own label, and what was read. */
-export interface RecordedCarried { label: string; value: CarriedValue }
-interface NotedCarried { label: string; value: { from: Pick<CarriedFrom, 'site' | 'at'> } }
+export interface RecordedCarried { label: string; value: CarriedValue<SiteFrom> }
+interface NotedCarried { label: string; value: { from: Pick<SiteFrom, 'site' | 'at'> } }
 
 /**
  * Where a recorded value came from, in the entry's note: the one form the app writes and 経緯 reads (`splitCarriedNote`), a
@@ -161,10 +269,11 @@ export function recordInputWithCarried(
     const v = input[f]
     const m = typeof v === 'string' ? REF_RE.exec(v.trim()) : null
     if (!m) continue
-    const value = find(Number(m[1]))
-    if (!value) return { refused: CARRIED_WORDS.recordGone(Number(m[1])) }
+    if (m[1] === HEADS.calc) return { refused: CARRIED_WORDS.calcInRecord }
+    const value = named(m, find)
+    if (!value || 'calc' in value.from) return { refused: CARRIED_WORDS.recordGone(Number(m[2])) }
     out[f] = value.text
-    carried.push({ label, value })
+    carried.push({ label, value: { ...value, from: value.from } })
   }
   const misuse = carriedMisuse(out)
   if (misuse) return { refused: misuse }

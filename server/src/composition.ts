@@ -738,7 +738,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // After a ledger entry: a copy into a company spreadsheet as the entry's actor (services/sheet-copies.ts `follow`),
   // reached once that service is built below (called only after construction).
   let followSheets: ((companyId: string, entry: RecordChange['entry']) => void) | null = null
-  const recordWritten = (companyId: string, change: RecordChange) => followSheets?.(companyId, change.entry)
+  // What a sent mail finishes may have waited for this entry (mail/outbound-mail.ts `recordWritten`; built below too).
+  let followSentMails: ((companyId: string, change: RecordChange) => void) | null = null
+  const recordWritten = (companyId: string, change: RecordChange) => {
+    followSheets?.(companyId, change.entry)
+    followSentMails?.(companyId, change)
+  }
   // Acceptance (引き受け, records.md "Acceptance"): the company's setting decides when a request waits.
   const taskAcceptance = createTaskAcceptance({ ...shared, settingsOf: companyId => taskSettings.settingsOf(companyId) })
   // Which app builds members run (built here: the record engine's 全社 gate asks it; records.md "全社 is a choice").
@@ -1207,6 +1212,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // built below; called only after construction) moves the 返事のお願い as for any reply of ours.
   // A reply that settled a meeting time its AI chose from her free time carries it (inbox.md "A meeting time the AI chose
   // for a reply"): the inbox decides whether it counts.
+  followSentMails = outboundMail.recordWritten
   outboundMail.onReplySent(reply => { inboxLane.inbox.receiveOwnReply(reply.companyId, reply.userId, replyAsIncoming(reply), reply.schedule) })
   // A new mail sent with 「返事を待つ」 (outbound-mail.md "Waiting for their answer"): the inbox waits for their answer.
   outboundMail.onAwaitingReply(a => { inboxLane.inbox.awaitOwnMessage({ ...a, channel: 'email' }) })

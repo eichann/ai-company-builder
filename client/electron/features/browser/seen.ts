@@ -12,13 +12,15 @@
 //   is checked every time by its number (`readSeen`), pressed or not;
 // - whose turn it is comes with the state and has a place of its own to confirm, by the same press; unread, unconfirmed or
 //   not all of them is `unread`, never a part of the people and never the ones of an earlier look;
+// - where the type tells the turn by the table of the steps, only the thing's own page tells it: a list may say the state, and
+//   then its own page is opened too, but what the list says of the step is never taken in its place;
 // - the record is written at the version it had before the look: changed meanwhile = `changed`, never overwritten;
 // - with nobody there (`person: false`) an unconfirmed thing is never kept, and nothing waits for a press.
 import { randomUUID } from 'node:crypto'
 import { carriedNote } from '../../../shared/browser-carried'
 import type { PointItem, PointPage } from '../../../shared/browser-point'
 import { sameDomainPath } from '../../../shared/browser-browse'
-import { readSeenAndTurn, type Turn } from '../../../shared/browser-seen-turn'
+import { inStepsTable, readSeenAndTurn, readTurnOfSteps, type Turn } from '../../../shared/browser-seen-turn'
 import { readSeen, seenItem, type Seen } from '../../../shared/browser-seen-state'
 import type { HowSeen, SeenOutcome, SeenShown, TurnSeen } from '../../../shared/seen-on-site'
 import type { LedgerEntry } from '../../../../shared/core/record-ledger'
@@ -37,7 +39,8 @@ export interface PageLook {
   path: string
   /** The thing's number: a page without it is not the page asked for. */
   target: string
-  item: PointItem
+  /** What the AI is asked to point at; null: nothing, the app reads the page by its marks alone. */
+  item: PointItem | null
   read: (answer: string, page: PointPage) => ReadOff | null
   /** Somebody is there to look: pictures of the places come with it. */
   pictures: boolean
@@ -239,16 +242,36 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
         else { found = { seen: looked.seen, pictures: looked.pictures, path, listed }; break }
       }
       if (!found) return (unread ?? absent)!
-      const { seen: { value, number, line, read: { where: stands, headings, layout } }, path, listed, pictures } = found
-      const theirs = theirTurn.read
+      const { seen: { value, number, line, read: { where: stands, headings, layout } }, path, listed } = found
       const means = seen.means?.[value] ?? null
-      const how: HowSeen = { where: stands, headings, address: addressForm(path, key) }
+      const own = where.pages.find(p => !p.listed)
       // The type's own lists, made alike, are one place: a thing that went on to the next list asks for no other press.
       const form = listed ? 'listed' : addressForm(path, key, true)
-      const placeOf = (what: unknown) => JSON.stringify([def.name, def.version, field, where.host, form, what])
-      const place = placeOf([stands, headings, layout])
+      let turnForm = form, { pictures } = found
+      // Its own page is opened for the table, and what else the list's page shows is not taken for it.
+      if (whose && inStepsTable(whose) && listed && own && means === 'waiting') {
+        theirTurn.read = null
+        const over = Object.entries(seen.words).flatMap(([option, said]) => (seen.means?.[option] === 'waiting' ? [] : said))
+        const looked = await deps.look({
+          companyId, host: where.host, path: own.path, target: key, item: null, pictures: person, ...(signal ? { signal } : {}),
+          read: (_answer, words) => {
+            const turn = theirTurn.read = readTurnOfSteps(whose, over, words, key)
+            return turn.kind === 'turn' ? { seen: found.seen, lines: turn.at.map(i => words.lines[i].at) } : { seen: { kind: 'unsure', why: 'not-its-own', line: null }, lines: [] }
+          },
+        })
+        if (!same()) return { kind: 'not-kept', why: 'gone' }
+        // Signed out, the site's window open: told as for every page. What only this page did not give leaves the state as read.
+        if (looked.kind === 'not-read' && !looked.here) return { kind: 'not-looked', why: looked.why, site: where.host }
+        turnForm = addressForm(own.path, key, true)
+        // One press is for both places, so both are shown.
+        if (looked.kind === 'read' && looked.seen.kind === 'seen') pictures = pictures && looked.pictures && [...pictures, ...looked.pictures]
+      }
+      const theirs = theirTurn.read
+      const how: HowSeen = { where: stands, headings, address: addressForm(path, key) }
+      const placeOf = (at: string, what: unknown) => JSON.stringify([def.name, def.version, field, where.host, at, what])
+      const place = placeOf(form, [stands, headings, layout])
       // The place of whose turn it is, apart: it goes when it is nobody's any more, and the state is still kept with nobody there.
-      const turnPlace = theirs?.kind === 'turn' ? placeOf(theirs.read) : null
+      const turnPlace = theirs?.kind === 'turn' ? placeOf(turnForm, theirs.read) : null
       // Where no heading says which number the page is of, a person looks every time.
       const confirmed = !asksAgain && headings.number !== null && await stillConfirmed(companyId, place)
       const turnConfirmed = turnPlace !== null && !asksAgain && await stillConfirmed(companyId, turnPlace)
@@ -258,7 +281,7 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       if (!person && means === 'waiting' && turnPlace !== null && !turnConfirmed) return { kind: 'unsure', why: 'not-confirmed', line }
       const toPress = !confirmed || (person && turnPlace !== null && !turnConfirmed)
       const turn: TurnSeen | null = means !== 'waiting' || !whose ? null
-        : theirs?.kind === 'turn' ? { is: 'read', now: theirs.now } : { is: 'unread' }
+        : theirs?.kind === 'turn' ? { is: 'read', now: theirs.now, route: theirs.route } : { is: 'unread' }
       const at = new Date(now()).toISOString()
       const shown: SeenShown = { value, valueLabel: fieldDef.optionLabels?.[value] ?? value, number, site: where.host, at, how, means, turn }
       const held: Held = {

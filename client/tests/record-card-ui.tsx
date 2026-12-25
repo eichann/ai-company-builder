@@ -164,7 +164,7 @@ let unreached = params.get('unreached') === '1'
 // `&sites=confirm|kept|unsure|login`: its site can be asked (［状況を見る］), and what a look comes to.
 const SITES = params.get('sites')
 let siteSeen: string | null = null
-const seenShown = { value: 'approved', valueLabel: '承認済み', number: 'R-2041', site: 'request.example', at: '2026-12-25T02:40:00Z', how: { where: 'page' as const, headings: { state: '状態', number: '申請番号' }, address: '/items/#' }, means: 'waiting' as const, turn: { is: 'read' as const, now: [{ number: null, step: '2次承認', people: ['森下 葵'] }] } }
+const seenShown = { value: 'approved', valueLabel: '承認済み', number: 'R-2041', site: 'request.example', at: '2026-12-25T02:40:00Z', how: { where: 'page' as const, headings: { state: '状態', number: '申請番号' }, address: '/items/#' }, means: 'waiting' as const, turn: { is: 'read' as const, now: [{ number: null, step: '2次承認', people: ['森下 葵'] }], route: null } }
 const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 installElectronAPI({
   getRecordCard: async () => {

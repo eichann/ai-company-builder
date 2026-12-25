@@ -47,7 +47,7 @@ import { BUNDLE_PROPOSAL_DESCRIPTOR, BUNDLE_PROPOSAL_INSTRUCTIONS, BUNDLE_PROPOS
 import { MAIL_DRAFT_CARD, aiMailSummary, readAlreadySent, readMailDraft } from '../../shared/outbound-mail'
 import { MEETING_OUTPUT_REUSED_NOTE } from '../../../shared/core/meeting-outputs'
 import { startLoopbackMcp } from '../agents/loopback-mcp'
-import { carriedMisuse, recordInputWithCarried, type CarriedValue, type RecordedCarried } from '../../shared/browser-carried'
+import { answersToCarry, calcWordsForAi, carriedMisuse, recordInputWithCarried, type CarriedValue, type KeepAnswers, type RecordedCarried } from '../../shared/browser-carried'
 import { CARRIED_RECORDED_CARD } from '../../shared/carried-recorded-card'
 import { shortText, type ToolDisplay } from '../../shared/tool-display'
 import { actionToolDisplay, pluginComputeDisplay, pluginOperationDisplay, recordToolDisplay } from '../../shared/acb-tool-displays'
@@ -1302,6 +1302,8 @@ export interface RecordToolsOptions {
   pagePdf?: PdfOfPage
   /** A value the app read off a site in this consultation, by its number (shared/browser-carried.ts); absent = none. */
   carriedValue?: (n: number) => CarriedValue | null
+  /** Keeps a 業務の関数's answer for this consultation's write on a site, each value with its number; absent = none is carried. */
+  keepAnswers?: KeepAnswers
   /** Card ids (default: random). */
   newId?: () => string
   now?: () => Date
@@ -1466,7 +1468,9 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         const asked = computing.then(() => access.call(req.method, req.path, req.body, signal))
         computing = asked.catch(() => undefined)
         try {
-          return JSON.stringify(computeAnswerForAi(await asked, c, parsed.data))
+          const served = await asked
+          const kept = options.keepAnswers ? answersToCarry(served, c, parsed.data) : null
+          return JSON.stringify({ ...(computeAnswerForAi(served, c, parsed.data) as object), ...(kept ? calcWordsForAi(options.keepAnswers!(kept.answers), kept.unnamed) : {}) })
         } catch (error) {
           if (error instanceof RecordsApiError) return JSON.stringify(computeRefusalForAi(error.code, error.message, c.readsRecords))
           throw error
