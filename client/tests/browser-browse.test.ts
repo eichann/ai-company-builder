@@ -762,6 +762,10 @@ test('a sign-in page (a password field) stops the reading before its screen is t
   assert.deepEqual(signIn.prompts, [])
   assert.equal(r.kind, 'card')
   assert.deepEqual(signIn.w.finished.map(f => [f.outcome, f.reason]), [['stopped', 'need-login']])
+  // In a window the site opened, which goes with the reading: not a login to come back from.
+  const inSite = world()
+  Object.assign(inSite.w.window as BrowserBrowseSurface, { snapshot: async () => page(undefined, undefined, true), inSiteWindow: () => true })
+  assert.deepEqual(await inSite.run(), { kind: 'refused', words: W.siteWindowLogin })
 })
 
 test('an answer typing into a password field acts on nothing, also behind the sign-in stop (the parser\'s own refusal)', () => {

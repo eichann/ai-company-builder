@@ -11,20 +11,20 @@ import { browserPartition } from '../../electron/features/browser/controller'
 
 const dir = process.env.BROWSER_TEST_DIR!
 const port = Number(process.env.BROWSER_TEST_PORT)
-app.commandLine.appendSwitch('host-rules', `MAP op.test 127.0.0.1:${port}`)
+app.commandLine.appendSwitch('host-rules', `MAP op.test 127.0.0.1:${port}, MAP other.test 127.0.0.1:${port}`)
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 app.setPath('userData', path.join(dir, 'userData'))
-// Only this harness trusts its own certificate, for the test host only (production code never sets a certificate check).
+// Only this harness trusts its own certificate, for the test's two hosts only (production code never sets a certificate check).
 const certificate = new crypto.X509Certificate(fs.readFileSync(path.join(dir, 'cert.pem')))
 const fingerprint = `sha256/${crypto.createHash('sha256').update(certificate.raw).digest('base64')}`
-app.on('session-created', s => s.setCertificateVerifyProc((r, cb) => cb(r.hostname === 'op.test' && r.certificate.fingerprint === fingerprint ? 0 : -3)))
+app.on('session-created', s => s.setCertificateVerifyProc((r, cb) => cb(['op.test', 'other.test'].includes(r.hostname) && r.certificate.fingerprint === fingerprint ? 0 : -3)))
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 const writeResult = (value: unknown) => {
   const file = path.join(dir, 'result.json')
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(value))
   fs.renameSync(`${file}.tmp`, file)
 }
-setTimeout(() => { writeResult({ error: 'the harness timed out' }); app.exit(1) }, 240_000)
+setTimeout(() => { writeResult({ error: 'the harness timed out' }); app.exit(1) }, 300_000)
 
 const html = (body: string) => `<!doctype html><meta charset="utf-8">${body}`
 /** A supplier picked in a window of its own (searched there; the row writes into the page that opened it, then closes). */
@@ -42,19 +42,24 @@ const FORM = html(`<title>架空の注文</title><h1>注文</h1>
 <button onclick="window.open('/pick');setTimeout(()=>fetch('/from-first',{method:'POST',body:'1'}).catch(()=>{}),3000)">開いてから元で送る</button></p>
 <p><button onclick="window.addEventListener('afterprint',()=>{document.title='印刷の後'});print()">印刷する</button> <button onclick="document.execCommand('print')">命令で印刷する</button>
 <button onclick="const w=window.open('','slip');w.document.write('<h1>控え</h1>');w.print();w.close()">控えを印刷する</button></p>
+<p><button onclick="const x=new XMLHttpRequest();x.open('POST','/while-stuck',false);try{x.send('a=1')}catch{}">止まって送る</button> <button onclick="fetch('/moved-on',{method:'POST',body:'a=1',keepalive:true}).catch(()=>{});location='/detail/8'">送って移る</button> <span id="asked"></span></p>
 <script>function into(method,to){const f=document.createElement('form');f.method=method;f.action=to;f.target=method==='post'?'into':'read';f.innerHTML='<input name="a" value="1">';document.body.append(f);f.submit()}</script>`)
 const PICK = html(`<title>選ぶ</title><p><label>名前 <input id="q" onkeydown="if(event.key==='Enter')find()"></label> <button onclick="find()">さがす</button></p><ul id="list"></ul>
 <p><button onclick="fetch('/in-second',{method:'POST',body:'keep=1'}).then(r=>r.text(),()=>'x').then(t=>{document.getElementById('said').textContent='答え '+t})">よく使う先に入れる</button> <span id="said"></span></p>
-<p><button onclick="print()">一覧を印刷する</button> <button onclick="window.open('/pick?deeper')">さらに開く</button> <button onclick="navigator.sendBeacon('/closing-beacon','1');fetch('/closing-keepalive',{method:'POST',body:'1',keepalive:true}).catch(()=>{});window.close()">決めて閉じる</button> <button onclick="fetch('https://other.test/a').catch(()=>{})">よそを読む</button> <a href="/file.csv" download>保存する</a></p>
+<p><label>暗証 <input type="password" name="pin"></label> <input type="file" id="file"> <button onclick="document.getElementById('file').click()">ファイルを選ぶ</button> <button onclick="location='https://other.test/moved'">よそへ移る</button> <button onclick="location='/away'">よそへ送られる</button>
+<button onclick="const s=new WebSocket('wss://op.test/live');s.onopen=()=>{told.textContent='つながった'};s.onerror=()=>{told.textContent='つながらない'}">つなぐ</button> <button onclick="Notification.requestPermission().then(a=>{told.textContent='許可 '+a})">許可を求める</button>
+<button onclick="told.textContent='窓の答え '+confirm('この窓で')">この窓で聞く</button> <button onclick="opener.setTimeout(()=>{opener.document.getElementById('asked').textContent='元の答え '+opener.confirm('元の窓で')},50)">元の窓で聞く</button> <span id="told"></span></p>
+<p><button onclick="print()">一覧を印刷する</button> <button onclick="window.open('/pick?deeper')">さらに開く</button> <button onclick="navigator.sendBeacon('/closing-beacon','1');fetch('/closing-keepalive',{method:'POST',body:'1',keepalive:true}).catch(()=>{});window.close()">決めて閉じる</button> <button onclick="fetch('/closing-soon',{method:'POST',body:'keep=1'}).catch(()=>{});setTimeout(()=>window.close(),700)">送って少しで閉じる</button> <button onclick="fetch('https://other.test/a').catch(()=>{})">よそを読む</button> <a href="/file.csv" download>保存する</a></p>
 <script>fetch('/on-load',{method:'POST',body:'1'}).catch(()=>{});
 function find(){const q=document.getElementById('q').value;document.getElementById('list').innerHTML=['青葉紙業','青空文具','川辺印刷'].filter(n=>n.includes(q)).map(n=>'<li><button onclick="opener.document.getElementById(\\'who\\').value=\\''+n+'\\';window.close()">'+n+'</button></li>').join('')}</script>`)
 const got: string[] = []
 https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')) }, (req, res) => {
-  got.push(`${req.method} ${req.url}`)
+  got.push(`${req.method} ${req.headers.host === 'op.test' ? '' : req.headers.host}${req.url}`)
   const at = String(req.url)
+  if (at === '/away') { res.writeHead(302, { location: 'https://other.test/sent-on' }); res.end(); return }
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-  res.end(at.startsWith('/pick') ? PICK : at.startsWith('/detail') ? html('<h1>7番</h1><p>届け先 みほん倉庫</p>') : at === '/order' ? FORM : html('ok'))
-}).listen(port, '127.0.0.1')
+  res.end(at.startsWith('/pick') ? PICK : at.startsWith('/detail') ? html('<h1>7番</h1><p>届け先 みほん倉庫</p><label>別の欄 <input id="who"></label>') : at === '/order' ? FORM : html('ok'))
+}).on('upgrade', (req, socket) => { got.push(`UPGRADE ${req.url}`); socket.destroy() }).listen(port, '127.0.0.1')
 
 app.on('window-all-closed', () => {})
 
@@ -112,6 +117,12 @@ async function front(work: BrowserWorkHooks) {
         prints.push([name, did?.appStopped, did?.dialogs, left])
         if (name === '印刷する') prints.push(win.webContents.getTitle())
       }
+      // The person asks for the site while its second window is still empty: that one stays where it is.
+      await win.browse.act({ do: 'back' }, signal)
+      await press('あとで行き先を決める')
+      win.focus()
+      await wait(500)
+      answer.empty = { behind: second()?.isAlwaysOnTop(), keyboard: BrowserWindow.getFocusedWindow()?.webContents === win.webContents }
     }
     await win.browse.leave()
     win.close()
@@ -135,14 +146,16 @@ app.whenReady().then(async () => {
   const detached: boolean[] = []
   // What each held write's own page answers: its fields' names, and whether the operator is shown another window.
   const from: Record<string, unknown> = {}
+  const oks: string[] = []
   const work = {
+    confirmed: (text: string) => { oks.push(text) },
     detached: (mayHaveGone: boolean) => { detached.push(mayHaveGone) },
     async holdWrite(h: HeldPageWrite) {
       const at = new URL(h.url).pathname
       held.push(`${h.method} ${at}`)
       await wait(answersAfter)
       const headings = await h.page?.headings()
-      from[at in from ? `${at} later` : at] = { fields: headings && [...headings.keys()], behind: h.page?.behind(), shows: (await h.page?.snapshot().catch(() => null))?.elements.some(e => e.name === '取引先を探す') }
+      from[at in from ? `${at} later` : at] = { fields: headings && [...headings].map(([k, v]) => `${k}:${v.heading}${v.secret ? '*' : ''}`), site: h.page?.siteWindow, gone: h.page?.gone(), behind: h.page?.behind(), shows: (await h.page?.snapshot().catch(() => null))?.elements.some(e => e.name === '取引先を探す') }
       return answer === 'fail' ? { kind: 'fail' } : { kind: 'fulfill', status: 200, headers: [['content-type', 'text/plain']], body: new TextEncoder().encode('kept') }
     },
     neverRead: (at: string) => at.startsWith('/changes'),
@@ -168,7 +181,7 @@ app.whenReady().then(async () => {
   // Picked in the site's own window, with the same actions as on the page.
   out.entered = await enter()
   const opened = await does('click', '取引先を探す')
-  out.opened = { window: opened.window, windows: windows(), focused: BrowserWindow.getFocusedWindow() !== null, onTop: BrowserWindow.getAllWindows().some(w => w.isAlwaysOnTop()) }
+  out.opened = { window: opened.window, windows: windows(), focused: BrowserWindow.getFocusedWindow() !== null, onTop: BrowserWindow.getAllWindows().some(w => w.isAlwaysOnTop()), titles: BrowserWindow.getAllWindows().map(w => w.getTitle()).sort(), login: win.browse.inSiteWindow?.() }
   await until(async () => (await see()).elements.some(e => e.name === '名前'))
   out.screen = (await win.browse.screenshot?.((await win.browse.snapshot())!)) !== null
   await does('type', '名前', '青空')
@@ -194,8 +207,22 @@ app.whenReady().then(async () => {
   answer = 'fail'
   await does('click', 'さらに開く')
   out.deeper = windows()
-  await does('click', '保存する')
-  await does('click', 'よそを読む')
+  // What the first window stops is stopped in it too, and told: where it is afterwards, and what the page made of it.
+  const stops: Record<string, unknown> = {}
+  const inSecond = () => BrowserWindow.getAllWindows().find(w => w.webContents !== win.webContents)
+  for (const name of ['保存する', 'よそを読む', 'よそへ移る', 'よそへ送られる', 'ファイルを選ぶ', 'つなぐ', '許可を求める', 'この窓で聞く', '元の窓で聞く']) {
+    const did = await does('click', name)
+    await wait(700)
+    const later = await win.browse.act({ do: 'wait', seconds: 0 }, signal)
+    const at = inSecond()
+    stops[name] = {
+      told: [...('appStopped' in did ? did.appStopped ?? [] : []), ...(later.appStopped ?? [])], at: at?.webContents.getURL(), windows: windows(),
+      page: at && await at.webContents.executeJavaScript(`document.getElementById('told')?.textContent ?? 'gone'`),
+    }
+  }
+  out.stops = stops
+  out.oks = [...oks]
+  out.asked = await win.webContents.executeJavaScript(`document.getElementById('asked').textContent`)
   // Its number means nothing on the page shown after it went.
   const stale = (await see()).elements.find(e => e.name === 'さらに開く')!.ref
   const secondWindow = BrowserWindow.getAllWindows().find(w => w.webContents !== win.webContents)!
@@ -215,6 +242,11 @@ app.whenReady().then(async () => {
   answersAfter = 2000
   await does('click', '決めて閉じる')
   await wait(3000)
+  // It sends, and closes itself a moment later: the card is made once it is gone.
+  await does('click', '取引先を探す')
+  await until(async () => (await see()).elements.some(e => e.name === '送って少しで閉じる'))
+  await does('click', '送って少しで閉じる')
+  await until(() => '/closing-soon' in from)
   // It goes while the run decides on what it sent: the run's sending goes on.
   await does('click', '取引先を探す')
   await until(async () => (await see()).elements.some(e => e.name === 'よく使う先に入れる'))
@@ -274,6 +306,16 @@ app.whenReady().then(async () => {
   await does('click', '開いてから元で送る')
   await until(() => '/from-first' in from)
   out.from = from
+
+  // Two writes whose page cannot be asked any more: it is stuck on the write itself; it went on to another page.
+  await win.browse.act({ do: 'go', path: '/order' }, signal)
+  await does('click', '止まって送る')
+  await until(() => '/while-stuck' in from)
+  await win.browse.act({ do: 'go', path: '/order' }, signal)
+  answersAfter = 2000
+  await does('click', '送って移る')
+  await until(() => '/moved-on' in from)
+  answersAfter = 0
 
   // Let go of while a second window is open: it goes too. The person's own press opens none.
   await win.browse.act({ do: 'go', path: '/order' }, signal)

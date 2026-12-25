@@ -27,7 +27,7 @@
 // page's own retry is a new hold that needs a new unit. A write held when the run stops or the window goes is failed,
 // never sent. No Electron; the HTTP client and the clocks are injected.
 import {
-  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, pressCardItems, pressValueShowable, pressWithEarlier, type PressCardItem, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workBrokenWriteLine, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
+  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, pressCardItems, pressHidesValue, pressValueShowable, pressWithEarlier, type PressCardItem, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workBrokenWriteLine, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type HeldWritePage, type HeldWriteShape, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
 } from '../../../shared/browser-frame-writes'
 import type { BrowserFieldHeading } from '../../../shared/browser-browse'
@@ -204,6 +204,8 @@ const sentCarries = (shape: HeldWriteShape, value: string): boolean =>
   shape.path.split('/').includes(value) || (shape.query !== null && shape.query.split(/[&=]/).includes(value))
   || [...shape.fields.values()].some(values => values.includes(value))
 const REPORT_TRIES = 3
+/** An answer that is a page with a password field. */
+const ASKS_PASSWORD_RE = /<input\b[^>]*\btype\s*=\s*["']?password\b/i
 const isPermit = (v: unknown): v is BrowserFramePermit => {
   const p = v as Record<string, unknown> | null
   return !!p && Number.isSafeInteger(p.write) && (p.write as number) > 0 && Number.isSafeInteger(p.frame) && typeof p.validMs === 'number' && Number.isFinite(p.validMs)
@@ -403,6 +405,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
           return fail
         }
         const items = [
+          ...(held.page?.siteWindow ? [CW.askFromSiteWindow] : []),
           // The person's card only: names and values of the page's own write (never the consultation AI, a log or the server).
           ...verdict.fields.map(CW.askField),
           ...verdict.targets.map(i => CW.askTarget(segments[i] ?? '')),
@@ -461,8 +464,9 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       const rows = fields === null || fileRows.some(r => r === null) ? null : [...fields, ...(fileRows as PressCardItem[])]
       attached = fileRows.flatMap(x => (x === null ? [] : [x]))
       const items = rows !== null && frame.showAll ? pressWithEarlier(rows, lastSent) : rows
-      if (rows !== null && items === null) {
-        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'nothing-to-show' }, 'refused')
+      // Nothing to show, or a value the person would not see: never pressed.
+      if (rows !== null && (items === null || pressHidesValue(items))) {
+        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: items === null ? 'nothing-to-show' : 'not-all-shown' }, 'refused')
         return fail
       }
       // Without the run's promise nothing checked that every field is explained (the card would leave some out): refused,
@@ -473,7 +477,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       }
       h.asking = true
       asking++
-      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint })
+      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), items: held.page?.siteWindow ? [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...items] : items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint })
         .catch(() => ({ kind: 'failed' as const }))
       asking--
       askEnded = performance.now()
@@ -603,9 +607,11 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       pending.delete(h)
       unseenHeld = h
       unseen = shown => {
-        if (shown === 'page' || shown === 'none') return tell('done')
+        // Its window went with the send: the page looked at is another one, so a login asked for shows in the site's answer only.
+        const signIn = shown === 'sign-in' || (shown === 'page' && held.page?.gone() === true && ASKS_PASSWORD_RE.test(answer.body))
+        if (!signIn && shown !== 'unread') return tell('done')
         locked = true
-        return tell('unknown', shown === 'sign-in')
+        return tell('unknown', signIn)
       }
     } else await tell(kind)
     // The page gets the site's answer (its Set-Cookie never: the window drops it too), so its flow goes on.

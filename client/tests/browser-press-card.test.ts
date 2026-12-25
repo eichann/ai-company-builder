@@ -40,7 +40,7 @@ function held(sent: string[], body: string, onReady?: () => void): HeldPageWrite
   return h
 }
 
-function world(o: { press?: WriterPress | null; permit?: () => BrowserLinesAnswer; frames?: WorkFrame[]; noPromise?: boolean; going?: () => boolean; known?: ReadonlyArray<{ label: string; value: string }> } = {}) {
+function world(o: { press?: WriterPress | null; permit?: () => BrowserLinesAnswer; frames?: WorkFrame[]; noPromise?: boolean; going?: () => boolean; asks?: string[][]; known?: ReadonlyArray<{ label: string; value: string }> } = {}) {
   const permits: Array<{ press?: { seq: number; fingerprint: string } }> = []
   const api: FrameWritesApi = {
     async framePermit(_c, _r, body) {
@@ -53,7 +53,7 @@ function world(o: { press?: WriterPress | null; permit?: () => BrowserLinesAnswe
     companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: HOST, frames: (o.frames ?? [ORDER]).map(f => ({ ...f })), api, going: o.going ?? (() => true), ...(o.known ? { known: o.known } : {}), stepsSoFar: () => 0,
     promise: () => (o.noPromise ? null : {
       state: () => browserPromiseState({ values: [{ digest: digest('コピー用紙'), source: 'person' }], binds: [{ frame: 1, field: 'item', digest: digest('コピー用紙') }], decisions: [] }, []),
-      digest, ask: async () => 'denied',
+      digest, ask: async (q) => { o.asks?.push(q.items); return 'denied' },
     }),
     ...(o.press !== undefined ? { press: () => o.press ?? null } : {}),
   })
@@ -204,6 +204,7 @@ const fileParts = (field = 'contract'): Array<{ kind: 'bytes'; bytes: Uint8Array
 function heldParts(sent: Uint8Array[], path = '/apply', field = 'contract'): HeldPageWrite {
   return {
     method: 'POST', url: `https://${HOST}${path}`, contentType: MCT, body: { kind: 'parts', parts: fileParts(field) },
+    page: { headings: async () => new Map(), behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null },
     async send(steps: BrowserWriteSteps, built?: Uint8Array) {
       if (!(await steps.ready())) return { sent: false, stage: 'ready' }
       if (!steps.beforeSend()) return { sent: false, stage: 'before-send' }
@@ -403,19 +404,24 @@ test('the page\'s own heading of a field stands on the card: read off a label, a
   for (const bad of [null, '', '{}', '[1,["a"],["b",2]]']) assert.equal(readBrowserFieldHeadings(bad).size, 0)
 })
 
-test('the headings are read right before the card of such a write, off the page that made it; a page that cannot be asked leaves the site\'s own names and only the values the person gave; a run stopped meanwhile asks nothing and sends nothing', async () => {
+test('the headings are read right before the card of such a write, off the page that made it; a page whose fields are not known asks for no press while a value would be left out; a run stopped meanwhile asks nothing and sends nothing', async () => {
   const ALL: WorkFrame = { ...ORDER, body: undefined, bind: undefined, show: undefined, money: undefined, showAll: true }
-  const run = async (headings: (() => Promise<ReadonlyMap<string, { heading: string | null; secret: boolean }> | null>) | null, going = () => true) => {
+  const run = async (headings: (() => Promise<ReadonlyMap<string, { heading: string | null; secret: boolean }> | null>) | null, going = () => true, body = 'item=x1&pin2=4412&memo=') => {
     const asked: string[][][] = []
     const sent: string[] = []
     const { writer } = world({ frames: [ALL], known: [{ label: '品名', value: 'x1' }], going, press: { ask: async (a) => { asked.push(a.items.map(i => [i.label, i.value])); return { kind: 'denied' as const } }, sha256Hex: digest } })
-    await writer.hold({ ...held(sent, 'item=x1&pin2=4412&memo='), ...(headings ? { page: { headings, behind: () => false, snapshot: async () => null } } : {}) })
+    await writer.hold({ ...held(sent, body), ...(headings ? { page: { headings, behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null } } : {}) })
     assert.deepEqual(sent, [])
     return { asked, record: writer.records()[0] }
   }
+  // A password is no value left out: its row says what it is, and the press is asked.
+  assert.deepEqual((await run(async () => new Map([['pin2', { heading: '暗証', secret: true }]]))).asked, [[['品名（サイトの欄：item）', 'x1'], ['暗証', CW.pressSecret], ['memo', CW.pressEmpty]]])
   assert.deepEqual((await run(async () => new Map([['item', { heading: '品名', secret: false }], ['pin2', { heading: null, secret: false }]]))).asked, [[['品名（サイトの欄：品名）', 'x1'], ['pin2', '4412'], ['memo', CW.pressEmpty]]])
   for (const gone of [async () => { throw new Error('gone') }, async () => null, null]) {
-    assert.deepEqual((await run(gone)).asked, [[['品名（サイトの欄：item）', 'x1'], ['pin2', CW.pressUnread], ['memo', CW.pressEmpty]]])
+    const hidden = await run(gone)
+    assert.deepEqual([hidden.asked, hidden.record.outcome, hidden.record.why], [[], 'refused', 'not-all-shown'])
+    // Only values the person gave: all of them are seen, so it is asked.
+    assert.deepEqual((await run(gone, () => true, 'item=x1&memo=')).asked, [[['品名（サイトの欄：item）', 'x1'], ['memo', CW.pressEmpty]]])
   }
   let on = true
   const cut = await run(async () => { on = false; return new Map() }, () => on)
@@ -423,10 +429,37 @@ test('the headings are read right before the card of such a write, off the page 
   assert.deepEqual([cut.record.outcome, cut.record.why], ['not-sent', 'run-over'])
 })
 
+test('a write from a window the site opened says so on its card, once; one of the page itself says nothing more', async () => {
+  const cardOf = async (siteWindow: boolean) => {
+    const asked: PressAsk[] = []
+    const { writer } = world({ press: { ask: async (q) => { asked.push(q); return { kind: 'denied' } }, sha256Hex: sha } })
+    await writer.hold({ ...held([], BODY), page: { headings: async () => new Map(), behind: () => false, gone: () => false, siteWindow, snapshot: async () => null } })
+    return asked[0].items
+  }
+  const page = await cardOf(false)
+  assert.ok(page.length > 0)
+  assert.deepEqual(await cardOf(true), [{ label: CW.pressFrom, value: CW.pressFromSiteWindow, byAi: false }, ...page])
+  // So does the question before a write outside the run's promise.
+  const asks: string[][] = []
+  for (const siteWindow of [false, true]) {
+    const { writer } = world({ asks, frames: [{ ...ORDER, confirm: undefined, show: undefined, money: undefined, body: ['item'] }] })
+    await writer.hold({ ...held([], BODY), page: { headings: async () => new Map(), behind: () => false, gone: () => false, siteWindow, snapshot: async () => null } })
+  }
+  assert.ok(asks[0].length > 0)
+  assert.deepEqual(asks[1], [CW.askFromSiteWindow, ...asks[0]])
+})
+
+test('two looks at one page: the later words, and a field once seen as a password stays one', async () => {
+  const { joinFieldHeadings } = await import('../shared/browser-browse')
+  const at = (heading: string | null, secret = false) => ({ heading, secret })
+  assert.deepEqual([...joinFieldHeadings(new Map([['a', at('前')], ['pin', at('暗証', true)], ['gone', at('消えた')]]), new Map([['a', at('後')], ['pin', at(null)]]))],
+    [['a', at('後')], ['pin', at(null, true)], ['gone', at('消えた')]])
+})
+
 test('a last send that carries only a hidden token: the card says so and tells what this run sent right before it; nothing sent before, no card and no send', async () => {
   const CHECK: WorkFrame = { frame: 1, method: 'POST', path: '/orders/check', query: null, fields: {}, max: 2, left: 2, body: ['item', 'gift'] }
   const LAST: WorkFrame = { frame: 2, method: 'POST', path: '/orders/submit', query: null, fields: {}, max: 1, left: 1, confirm: 'person', showAll: true }
-  const open = { headings: async () => new Map([['item', { heading: '品名', secret: false }]]), behind: () => false, snapshot: async () => null }
+  const open = { headings: async () => new Map([['item', { heading: '品名', secret: false }]]), behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null }
   const run = async (writes: Array<[string, string]>, page: HeldPageWrite['page'] | null = open) => {
     const asked: PressAsk[] = []
     const sent: string[] = []
@@ -442,7 +475,9 @@ test('a last send that carries only a hidden token: the card says so and tells w
   const alone = await run([['/orders/submit', '_token=b2']])
   assert.deepEqual([alone.cards, alone.sent, alone.why], [[], [], ['nothing-to-show']])
   // Only values nobody could look up (the page that made the write is gone): not pressed blind either.
-  assert.deepEqual((await run([['/orders/submit', 'mode=complete']], null)).why, ['nothing-to-show'])
+  assert.deepEqual((await run([['/orders/submit', 'mode=complete']], null)).why, ['not-all-shown'])
+  // Nor beside a value of the send before it that nobody could look up.
+  assert.deepEqual((await run([['/orders/check', 'item=ink'], ['/orders/submit', '_token=b2']], null)).why, ['done', 'not-all-shown'])
   // A token under a name of the site's own is named, never shown nor taken for a framework's; a field of its own needs no more.
   const own = await run([['/orders/check', 'item=ink'], ['/orders/submit', 'order_secret=b2']])
   assert.deepEqual(own.cards[0].slice(0, 3), [[CW.pressNoFields, CW.pressBefore, false], ['order_secret', CW.pressSecret, true], before('品名', 'ink')])

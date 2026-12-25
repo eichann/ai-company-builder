@@ -52,7 +52,7 @@ before(async () => {
     // On a timeout the child is killed and its end awaited before failing, so the folder it writes in can be
     // removed after it (`shared/testing/temp-dirs.ts`).
     let timedOut = false
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, 270_000)
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, 330_000)
     child.on('close', () => { clearTimeout(timer); if (timedOut) reject(new Error(`the Electron harness did not finish:\n${out.slice(-4000)}`)); else resolve(out.slice(-4000)) })
   })
   const file = path.join(dir, 'result.json')
@@ -63,11 +63,12 @@ before(async () => {
   assert.equal(result.error, undefined, result.error)
 })
 
+const PICKER = ['q:名前', 'pin:暗証*']
 const POSTS = () => result.got.filter(g => !g.startsWith('GET') && !g.startsWith('HEAD'))
 
 test('the operator picks in the site\'s own window with its ordinary actions, and the page has the value', { skip }, () => {
   assert.equal(result.entered, true)
-  assert.deepEqual(result.opened, { window: 'site-opened-new-window-now-shown', windows: 2, focused: false, onTop: false })
+  assert.deepEqual(result.opened, { window: 'site-opened-new-window-now-shown', windows: 2, focused: false, onTop: false, login: true, titles: ['ブラウザ操作 — op.test', 'ブラウザ操作 — op.test（サイトが開いた小窓）'] })
   assert.equal(result.screen, true)
   assert.equal(result.secondSeen, false, `the site's own window was on the screen (the first one: ${result.firstSeen})`)
   assert.equal(result.key, 'ok')
@@ -94,11 +95,31 @@ test('a form sent into a window the site opened empty is stopped, told and never
   assert.equal(result.readInto, true)
 })
 
-test('a held write\'s card and the look after it are read from the page that made it, whichever is shown; one that is gone says nothing', { skip }, () => {
+test('a held write\'s card and the look after it are read from the page that made it, whichever is shown; one that is gone, stuck or on another page by now is known as the operator last saw it, a password field as one', { skip }, () => {
   const from = result.from as Record<string, unknown>
-  assert.deepEqual(from['/in-second'], { fields: ['q'], behind: false, shows: false })
-  assert.deepEqual(from['/from-first'], { fields: ['who'], behind: true, shows: true })
-  assert.deepEqual(from['/in-second later'], { fields: null, behind: false })
+  assert.deepEqual(from['/in-second'], { fields: PICKER, site: true, gone: false, behind: false, shows: false })
+  assert.deepEqual(from['/from-first'], { fields: ['who:取引先'], site: false, gone: false, behind: true, shows: true })
+  assert.deepEqual(from['/in-second later'], { fields: PICKER, site: true, gone: true, behind: false })
+  // It sent, and closed itself a moment later.
+  assert.deepEqual(from['/closing-soon'], { fields: PICKER, site: true, gone: true, behind: false })
+  assert.deepEqual((from['/while-stuck'] as { fields: unknown }).fields, ['who:取引先'])
+  assert.deepEqual((from['/moved-on'] as { fields: unknown }).fields, ['who:取引先'])
+})
+
+test('the second window saves no file, moves to no other site, keeps no connection open, opens no file dialog and is given no permission: each stopped and told, the window where it was, nothing at the other site', { skip }, () => {
+  const at = 'https://op.test/pick'
+  const stopped = (told: string[], page = '') => ({ told, at, windows: 2, page })
+  assert.deepEqual({ ...(result.stops as object), この窓で聞く: 0, 元の窓で聞く: 0 }, {
+    保存する: stopped(['download-not-saved']), よそを読む: stopped(['data-from-other-site-stopped']),
+    よそへ移る: stopped(['move-to-other-site-stopped']), よそへ送られる: stopped(['move-to-other-site-stopped']), ファイルを選ぶ: stopped(['file-dialog-not-opened']),
+    つなぐ: stopped([], 'つながらない'), 許可を求める: stopped([], '許可 denied'), この窓で聞く: 0, 元の窓で聞く: 0,
+  })
+  assert.ok(!result.got.some(g => g.startsWith('UPGRADE') || g.includes('other.test')), String(result.got))
+})
+
+test('a confirm is answered OK only in the window the operator pressed in: one that comes up in the other is cancelled', { skip }, () => {
+  assert.equal((result.stops as Record<string, { page: string }>)['この窓で聞く'].page, '窓の答え true')
+  assert.deepEqual([result.oks, result.asked], [['この窓で'], '元の答え false'])
 })
 
 test('no box of a second window ever comes up: cancelled, its gate on or not', { skip }, () => {
@@ -136,4 +157,5 @@ test('while the AI works, the site\'s own window lies behind every app\'s window
   }
   const { typing, ai, person } = result.front as Record<string, unknown>
   assert.deepEqual([typing, ai, person], [true, each, each])
+  assert.deepEqual((result.front as Record<string, unknown>).empty, { behind, keyboard: true }, 'one still empty is not brought')
 })

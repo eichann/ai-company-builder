@@ -223,7 +223,7 @@ interface Site { requests: string[]; answer: (n: number) => { status: number; bo
 /** A held write as the window gives it: `send` asks the permit, then the last check, then "reaches the site". */
 function held(site: Site, method: string, path: string, contentType: string, body: string, onReady?: () => Promise<void>): HeldPageWrite {
   return {
-    page: { headings: async () => new Map(), behind: () => false, snapshot: async () => null },
+    page: { headings: async () => new Map(), behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null },
     method, url: `https://${HOST}${path}`, contentType, body: text(body),
     async send(steps: BrowserWriteSteps) {
       if (!(await steps.ready())) return { sent: false, stage: 'ready' }
@@ -2577,6 +2577,15 @@ test('the page after a send speaks only for a send answered before the look bega
     await on.save()
     await on.save()
     assert.deepEqual([on.calls, on.site.requests.length], [['done'], 2], now)
+  }
+  // The window that sent is gone, and the site's answer to the send is its login: no success, whatever the other page shows.
+  for (const [gone, body, result] of [[true, '<form><input name="p" type="password"></form>', 'unknown'], [true, '<p>受け付けました</p>', 'done'], [false, '<input type=password>', 'done']] as const) {
+    const w = world()
+    w.site.answer = () => ({ status: 200, body })
+    const write = held(w.site, 'POST', '/coupons', FORM, 'name=a')
+    await w.writer.hold({ ...write, page: { ...write.page!, gone: () => gone } })
+    await w.writer.look()('page')
+    assert.deepEqual([w.calls, w.writer.records()[0].signedOut ?? false], [[result], result === 'unknown'], body)
   }
   for (const [shown, result] of [['unread', 'unknown'], ['none', 'done'], ['page', 'done']] as const) {
     const w = world()

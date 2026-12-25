@@ -98,10 +98,17 @@ export type HeldBody = { kind: 'none' } | { kind: 'text'; text: string } | { kin
 
 /** The page a held write came from, asked while its window is there. */
 export interface HeldWritePage {
-  /** What it calls its forms' fields now, for the person's card only (no value is read); null when it cannot be asked: its window is gone, or it does not answer. */
+  /**
+   * What it calls its forms' fields, for the person's card only (no value is read): as it answers now, else as it was when
+   * the operator last looked at that same page. Null: neither is known.
+   */
   headings(): Promise<ReadonlyMap<string, BrowserFieldHeading> | null>
   /** Its window is open while the operator is shown another one: the page shown says nothing of this write. */
   behind(): boolean
+  /** Its window is gone: what the site did with the write can be told from no page of it. */
+  gone(): boolean
+  /** In a window the site opened beside its page: the card says so. */
+  siteWindow: boolean
   /** The page as it is now; null when it cannot be read. */
   snapshot(): Promise<BrowserPageSnapshot | null>
 }
@@ -451,13 +458,16 @@ function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, 
  */
 export function pressWithEarlier(items: readonly PressCardItem[], earlier: readonly PressCardItem[] | null): PressCardItem[] | null {
   const W = BROWSER_WORK_CARD_WORDS
-  const field = (i: PressCardItem) => i.label !== W.pressTarget && i.value !== W.pressSecret && i.value !== W.pressUnread
+  const field = (i: PressCardItem) => i.label !== W.pressTarget && i.value !== W.pressSecret
   const own = items.some(field)
   const more = earlier?.filter(field).some(e => !items.some(i => i.label === e.label && i.value === e.value)) ? earlier : null
   if (more === null) return own || items.some(i => i.label === W.pressTarget) ? [...items] : null
   const below = more.map(i => ({ ...i, label: W.pressBeforeField(i.label) }))
   return own ? [...items, { label: W.pressBeforeTitle, value: W.pressBefore, byAi: false }, ...below] : [{ label: W.pressNoFields, value: W.pressBefore, byAi: false }, ...items, ...below]
 }
+
+/** A card with a value it can only say is not shown (`pressUnread`): never offered to press. A password's row is not one. */
+export const pressHidesValue = (items: readonly PressCardItem[]): boolean => items.some(i => i.value === BROWSER_WORK_CARD_WORDS.pressUnread)
 
 /**
  * What a permit carries for the run's promise (agent-browser.md "The run's promise"; the core's `browserPromiseVerdict`
@@ -1027,6 +1037,7 @@ export const WORK_WRITE_WHY_WORDS = {
   'not-allowed': '約束にない書き込みを、本人が「書かない」と答えました（送っていません）',
   'not-pressed': '人が ACB で押して送る書き込みを、本人が［やめる］を押したか、押す時間が過ぎました（送っていません）',
   'nothing-to-show': '人が ACB で押して送る書き込みに、カードで見せられる物がありませんでした（送っていません）',
+  'not-all-shown': '人が ACB で押して送る書き込みに、元の画面で確かめられず、カードで見せられない欄がありました（送っていません）',
   'other-account': 'サイトに入っている人を確かめられないか、作業を始めたときと違いました（送っていません）',
   trial: '事前テストなので、送る直前で止めました（送っていません）。作業はここで終わりです',
 } as const
@@ -1170,11 +1181,12 @@ export function workWriteLogStep(input: { after: number; frame: number | null; m
  * (agent-browser.md "The write ledger across requests"): an earlier write in doubt the person answered 「済んでいた」
  * (`earlier-done`: this request may be that same write again, so nothing is written) or left unanswered (`earlier-unknown`);
  * and a write whose answer was lost — the work stopped there — that the app's read-back then found landed (`read-back`).
+ * `site-window-login`: the site asks for a login in a window it opened, which goes with the run: no login card leads back to it.
  */
 export const WORK_STOP_REASONS = [
   'not-found', 'need-login', 'need-person', 'blocked', 'refused', 'not-approved', 'network', 'stop-button', 'ai-stopped', 'timeout',
   'rounds', 'window-closed', 'context-changed', 'operator', 'server-refused', 'earlier-done', 'earlier-unknown', 'read-back',
-  'steps-unsealed', 'steps-too-large', 'steps-missing', 'steps-changed', 'draft-steps-missing', 'draft-steps-changed',
+  'steps-unsealed', 'steps-too-large', 'steps-missing', 'steps-changed', 'draft-steps-missing', 'draft-steps-changed', 'site-window-login',
 ] as const
 export type WorkStopReason = typeof WORK_STOP_REASONS[number]
 
@@ -1359,6 +1371,7 @@ export const BROWSER_WORK_WORDS = {
     // A run of the member's own draft: its steps are read from the server, never from a folder or a sync.
     'draft-steps-missing': '始めませんでした：手順の下書きを読めませんでした（サーバーに届かなかった、または下書きが消えた）。サイトには何も書いていません。少しあとで、もう一度頼んでください。',
     'draft-steps-changed': '始めませんでした：頼んだあとで、手順の下書きが直されました。サイトには何も書いていません。今の下書きを読んで、その版でもう一度頼んでください。',
+    'site-window-login': '止まりました：サイトが開いた小窓での確認（ログインなど）が要るため、この仕事は AI ではできません。もう一度は頼まず、いつものブラウザでそのサイトを開いて、続きを進めてください。',
   } satisfies Record<WorkStopReason, string>,
   /** Beside the operator's own reason (`refusedWrite`), on the card and to the AI. */
   alsoRefused: 'その前に、承認した範囲に合わない書き込みがあり、送らずに止めています。',
@@ -1503,6 +1516,10 @@ export const BROWSER_WORK_CARD_WORDS = {
   pressSecret: '（パスワードなどの欄なので、表示しません）',
   /** In place of a value the person did not give, when the page can no longer say which field is a password's. */
   pressUnread: '（元の画面で確かめられない欄なので、表示しません）',
+  /** Which window sends, said only of one the site opened: on the ［申請する］ card and on the question before a write outside the promise. */
+  pressFrom: '送る窓',
+  pressFromSiteWindow: 'サイトが開いた小窓',
+  askFromSiteWindow: 'サイトが開いた小窓からの送信です',
   /** What this run sent right before the write (below its own rows), and a write with no field to show. */
   pressBeforeTitle: '直前に送った中身',
   pressNoFields: 'この送信に、見せられる欄はありません',

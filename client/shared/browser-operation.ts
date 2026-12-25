@@ -56,6 +56,8 @@ export const BROWSER_SIGN_IN_PLACE = 'ID とパスワードは、相談に書か
 
 export const BROWSER_WORDS = {
   section: 'ブラウザ操作',
+  /** After the title of a window the site opened beside its page. */
+  siteWindowTitle: '（サイトが開いた小窓）',
   intro: '会社が許可したサイトを、アプリの中の窓で開けます。ログインはご自分でしてください。AI に頼んだときに窓が閉じていれば、ログインが残っている間は自動で開きます。',
   loginNotKept: 'ログインはアプリを閉じるまで覚えています。アプリを開き直すと、もう一度ログインが必要です。',
   /** Not kept because the member's 「AI の囲い」 is not 囲う (agent-browser.md "Keeping a login on disk"). */

@@ -556,6 +556,8 @@ export interface BrowserBrowseSurface {
   accountMarker?(meta: string): Promise<string | null>
   /** No frame the write gate does not see (as a run's `pageClean`). */
   pageClean(): boolean
+  /** The operator is shown a window the site opened, not the window's own page: it goes with the operator's use, a login in it too. */
+  inSiteWindow?(): boolean
   /** On a company account screen or moving there (as a run's `signingIn`): `enter` then refuses. */
   signingIn?(): boolean
   closed(): boolean
@@ -644,6 +646,13 @@ export function readBrowserFieldHeadings(text: unknown): ReadonlyMap<string, Bro
     const had = out.get(row[0])
     out.set(row[0], { heading: had && had.heading !== heading ? null : heading, secret: row[2] === true || had?.secret === true })
   }
+  return out
+}
+
+/** What a page's fields were called at two looks at the same page: the later look's words; a password field stays one. */
+export function joinFieldHeadings(earlier: ReadonlyMap<string, BrowserFieldHeading> | null, later: ReadonlyMap<string, BrowserFieldHeading>): ReadonlyMap<string, BrowserFieldHeading> {
+  const out = new Map(earlier ?? [])
+  for (const [name, h] of later) out.set(name, { heading: h.heading, secret: h.secret || out.get(name)?.secret === true })
   return out
 }
 
@@ -1056,6 +1065,8 @@ export const BROWSER_BROWSE_WORDS = {
     'need-person': '止まりました：人の判断が要る画面になったので、ブラウザ操作の係の AI が止まりました。',
     blocked: '止まりました：画面が先に進めませんでした。',
   } satisfies Record<BrowserBrowseStop, string>,
+  /** The site asks for a login in a window it opened (`BrowserBrowseSurface.inSiteWindow`). */
+  siteWindowLogin: '止まりました：サイトが開いた小窓での確認（ログインなど）が要るため、この仕事は AI ではできません。サイトは読んだだけで、何も変えていません。もう一度は頼まず、ユーザーに、いつものブラウザでそのサイトを開いて進めるよう伝えてください。',
   stoppedFooter: 'サイトは何も変えていません。ユーザーにカードを見て、サイトの画面で確かめてもらってください。',
   unread: (headings: readonly string[]) => `読めなかったもの：${headings.map(h => `「${h}」`).join('、')}`,
 } as const
