@@ -171,7 +171,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   docker-api-proxy:
-    image: haproxy:3.2.26-alpine3.24@sha256:5893840576071e6217cd52ebdcc14f454c6f7a631056fa6f4e0f40d3cac4215b
+    image: haproxy:3.5.0-alpine3.24@sha256:3d582482834d79c27172e8fcfb4ca8d1e5b083bb13ad0381a4015d4e4ec05ad9
     restart: unless-stopped
     # root only to open the socket (root:docker 0660; the gid differs per
     # host); no capabilities, read-only filesystem, no published port.
