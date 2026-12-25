@@ -32,8 +32,8 @@ describe('what a site shows of a record (`seen_on_site`)', () => {
     for (const words of ['{}', '{ waiting: [] }', '{ gone: [無し] }', '{ waiting: 承認待ち }', '{ waiting: [承認], done: [承認] }', '{ waiting: [ＯＫ], done: [OK] }', '{ waiting: [" "] }']) {
       expect(errors({ seen: SEEN.replace(/words: \{.*?\}/, `words: ${words}`) }), words).toContain('words')
     }
-    expect(errors({ seen: SEEN.replace('key: no, ', '') })).toContain('全部')
-    expect(errors({ seen: SEEN.replace('{ key', '{ line: 3, key') })).toContain('全部')
+    expect(errors({ seen: SEEN.replace('key: no, ', '') })).toContain('key を書いてください')
+    expect(errors({ seen: SEEN.replace('{ key', '{ line: 3, key') })).toContain('知らない項目「line」')
   })
 
   it('names the heading of the state, and may name the number\'s', () => {

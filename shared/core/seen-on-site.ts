@@ -47,6 +47,7 @@ export interface SeenOnSite {
 export const SEEN_ON_SITE_LIMITS = Object.freeze({ words: 10, chars: 40 })
 const L = SEEN_ON_SITE_LIMITS
 const KEYS = ['key', 'page', 'at', 'action', 'words', 'state_heading'] as const
+const ALLOWED: readonly string[] = [...KEYS, 'key_heading']
 
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 /** Two spellings a page's reader takes for one (width, spaces). */
@@ -58,7 +59,11 @@ export function parseSeenOnSite(name: string, raw: YamlValue | undefined, field:
   const at = `欄「${name}」の seen_on_site`
   const no = (m: string) => { err(`${at} ${m}`); return undefined }
   if (field.kind !== 'choice' || field.source !== 'server') return no('は kind: choice, source: server の欄だけに書けます')
-  if (!isYamlMap(raw) || KEYS.some(k => !own(raw, k)) || Object.keys(raw).some(k => k !== 'key_heading' && !(KEYS as readonly string[]).includes(k))) return no(`は { ${KEYS.join(', ')} } の全部を書いてください（ほかに書けるのは key_heading だけです）`)
+  if (!isYamlMap(raw)) return no(`は { ${KEYS.join(', ')} } の形で書いてください`)
+  const missing = KEYS.find(k => !own(raw, k))
+  if (missing) return no(`の ${missing} を書いてください（${KEYS.join('・')} は全部要ります）`)
+  const unknown = Object.keys(raw).find(k => !ALLOWED.includes(k))
+  if (unknown !== undefined) return no(`に知らない項目「${unknown}」があります（書けるのは ${ALLOWED.join('・')}）`)
   const listed = (v: YamlValue | undefined): v is string[] => Array.isArray(v) && v.length > 0 && v.length <= L.words && v.every(w => typeof w === 'string' && same(w) !== '' && w.length <= L.chars)
   const words: Record<string, string[]> = {}
   for (const [option, given] of isYamlMap(raw.words) ? Object.entries(raw.words) : []) {
