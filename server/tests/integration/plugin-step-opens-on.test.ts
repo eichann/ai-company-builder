@@ -7,7 +7,9 @@
  * - which of the two a meeting starts is one rule: with a まとまり, 「まとまりはない」 said, nobody from outside, or it not being
  *   known who was there, nothing opens — and what was opened stops being the AI's turn once the meeting has its まとまり, at the
  *   list, at the claim and, for a run already going, at everything but closing its own record;
- * - only for one who may make the record (`create_who`), read by that person only, run by that person's AI only;
+ * - only for one who may make the record (`create_who`), run by that person's AI only, and read by that person alone — no
+ *   owner, admin or department manager — until they press what it brought; then by whom its type says, as any other of it;
+ * - which it is is the record's, not the step's: a second step going on from it is as little asked for as the first;
  * - a plugin without the line does as before;
  * - a declaration that would show the meeting to others, or could never run, is refused.
  */
@@ -20,7 +22,7 @@ import { validatePluginPackage } from '../../../shared/core/plugins'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 vi.mock('../../src/lib/auth', () => ({
-  getUserFromRequest: vi.fn().mockResolvedValue(null), getUsersByIds: vi.fn().mockReturnValue(new Map()),
+  getUserFromRequest: vi.fn().mockResolvedValue({ id: 'oo-member', email: 'oo-member@example.test', name: 'oo-member' }), getUsersByIds: vi.fn().mockReturnValue(new Map()),
   auth: { handler: vi.fn(), api: { getSession: vi.fn().mockResolvedValue(null) } },
 }))
 
@@ -31,6 +33,10 @@ const ts = () => new Date().toISOString()
 const owner = { companyId: CO, userId: 'oo-owner', role: 'owner' }
 const member = { companyId: CO, userId: 'oo-member', role: 'member' }
 const other = { companyId: CO, userId: 'oo-other', role: 'member' }
+const manager = { companyId: CO, userId: 'oo-manager', role: 'member' }
+const admin = { companyId: CO, userId: 'oo-admin', role: 'admin' }
+const EVERYONE = [owner, member, other, manager, admin]
+const OTHERS = [['a colleague of the department', other], ['the department’s manager', manager], ['the company’s admin', admin], ['its owner', owner]] as const
 
 const OPENS = 'opens_on: { minutes_read: { field: meeting } }'
 const manifest = (id: string, label: string, type: string, opens = OPENS) => `id: ${id}
@@ -48,7 +54,13 @@ steps:
     tools: [records, approvals]
     actions: [${type}.finish, task.set_due]
     creates: [task]
-${opens === '' ? '' : `    ${opens}\n`}`
+${opens === '' ? '' : `    ${opens}\n`}  again:
+    label: ${label}の続き
+    for: { type: ${type}, state: going }
+    start: ai_turn
+    procedure: { default: steps/look.md }
+    tools: [records, approvals]
+`
 const typeFile = (label: string, extra = 'audience: [{ field: assignee }]') => `---
 label: ${label}
 version: 1
@@ -57,12 +69,13 @@ fields:
   title:    { label: 件名, kind: text, source: file }
   assignee: { label: 担当, kind: person, source: server }
   meeting:  { label: もとの会議, kind: record, target: meeting, source: server }
-states: [fresh, looked]
+states: [fresh, going, looked]
 initial: fresh
 final: [looked]
 ${extra}
 actions:
-  finish: { label: 終わり, from: [fresh], to: looked, who: [ai] }
+  finish: { label: 終わり, from: [fresh, going], to: looked, who: [ai] }
+  go_on: { label: 続ける, from: [fresh], to: going, who: [ai] }
 ---
 # ${label}
 `
@@ -96,9 +109,10 @@ beforeAll(async () => {
   db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, owner.userId, ts(), ts())
   ensureCompanyScope(db, CO)
   db.prepare('INSERT INTO record_settings (company_id, enabled, updated_at, updated_by) VALUES (?, 1, ?, ?)').run(CO, ts(), 'x')
-  for (const m of [owner, member, other]) db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${m.userId}`, m.userId, CO, m.role, ts(), ts())
+  for (const m of EVERYONE) db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${m.userId}`, m.userId, CO, m.role, ts(), ts())
   db.prepare('INSERT INTO departments (id, company_id, name, folder, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('oo-d', CO, '現場', '現場', ts(), ts())
-  for (const m of [owner, member, other]) db.prepare('INSERT INTO department_members (department_id, user_id, company_id, created_at) VALUES (?, ?, ?, ?)').run('oo-d', m.userId, CO, ts())
+  for (const m of EVERYONE) db.prepare('INSERT INTO department_members (department_id, user_id, company_id, created_at) VALUES (?, ?, ?, ?)').run('oo-d', m.userId, CO, ts())
+  db.prepare('INSERT INTO department_managers (department_id, user_id, company_id, created_at) VALUES (?, ?, ?, ?)').run('oo-d', manager.userId, CO, ts())
   ensureCoreTypes(handle.records, ts())
   for (const id of ['sample-hiring', 'sample-repairs', 'sample-plain']) {
     const i = await services.plugins.install(owner, id, { version: '0.1.0', keyId: null })
@@ -122,6 +136,15 @@ const ai = (who: Json, runId: string | null = null) => ({ kind: 'ai' as const, s
 const finish = async (who: Json, id: string) => expect(await services.recordEngine.act(who, ai(who), id, 'finish_reading', { expectedVersion: 1, args: { summary_text: '要約' } })).toMatchObject({ ok: true })
 /** What was opened for a meeting: `<type>` → its record's row. */
 const opened = (id: string): Json[] => db.prepare("SELECT r.id, r.type, s.fields, s.version FROM records r JOIN record_state s ON s.company_id = r.company_id AND s.record_id = r.id WHERE r.company_id = ? AND r.type <> 'task' AND json_extract(s.fields, '$.meeting') = ? ORDER BY r.type").all(CO, id)
+/** Where `who` reads the record: by its id, in a list, in what the AI's tools and a file are made from. */
+function met(who: Json, id: string): string[] {
+  const { records } = services
+  const type = handle.records.byIds([id])[0].type
+  const has = (x: unknown) => JSON.stringify(x).includes(id)
+  const on: Record<string, boolean> = { detail: records.detailNow(who, id).ok, query: has(records.query(who, { type, limit: 200 })), 'query all': has(records.queryAll(who, { type })) }
+  return Object.keys(on).filter(k => on[k])
+}
+const claim = (id: string, step = 'sample-hiring__look') => services.aiRuns.claim(member, { recordId: id, step, deviceId: `device-oo-${++n}`, conversationId: `conv-oo-${member.userId}` })
 const turnsOf = (who: Json) => (services.pluginSteps.turns(who).value.turns as Json[]).map(t => t.recordId)
 let project: string
 function bundle(): string {
@@ -147,7 +170,8 @@ describe('a meeting read without a まとまり opens the step that says so', ()
     expect(turnsOf(member)).toContain(rows[0].id)
     // Not another member's turn, nor theirs to read.
     expect(turnsOf(other)).not.toContain(rows[0].id)
-    expect(services.records.detail?.(other, rows[0].id) ?? { ok: false }).toMatchObject({ ok: false })
+    expect(met(member, rows[0].id)).toEqual(['detail', 'query', 'query all'])
+    for (const [who, m] of OTHERS) expect(met(m, rows[0].id), who).toEqual([])
 
     const boss = meeting(2, owner)
     await finish(owner, boss)
@@ -190,8 +214,6 @@ describe('a meeting read without a まとまり opens the step that says so', ()
 })
 
 describe('a まとまり chosen after the step was opened: only one of the two goes on', () => {
-  const claim = (id: string, step = 'sample-hiring__look') => services.aiRuns.claim(member, { recordId: id, step, deviceId: `device-oo-${++n}`, conversationId: `conv-oo-${member.userId}` })
-
   it('before its run: no longer a turn, and a claim is refused', async () => {
     const id = meeting(1)
     await finish(member, id)
@@ -227,6 +249,83 @@ describe('a まとまり chosen after the step was opened: only one of the two g
   })
 })
 
+describe('until its person presses what it brought, the record is theirs alone', () => {
+  const place = (id: string) => { const { folder, personalOwner } = handle.records.byIds([id])[0]; return { folder, personalOwner } }
+  const ALONE = { folder: null, personalOwner: member.userId }
+  async function begun(): Promise<{ meeting: string; id: string; run: string }> {
+    const m = meeting(1)
+    await finish(member, m)
+    const [one] = opened(m)
+    const run = await claim(one.id)
+    expect(run.ok, JSON.stringify(run)).toBe(true)
+    return { meeting: m, id: one.id, run: run.value.run.id }
+  }
+
+  it('pressed by them: read by whom its type says from then on; by anyone else, or closed by the AI with nothing pressed: as before', async () => {
+    const { id, run } = await begun()
+    expect(place(id)).toEqual(ALONE)
+    for (const [, m] of OTHERS) services.pluginSteps.pressed(m, run)
+    expect(place(id)).toEqual(ALONE)
+    const { version } = handle.records.states([id])[0]
+    expect((await services.recordEngine.act(member, ai(member, run), id, 'finish', { expectedVersion: version })).ok).toBe(true)
+    for (const [who, m] of OTHERS) expect(met(m, id), who).toEqual([])
+
+    services.pluginSteps.pressed(member, run)
+    expect(place(id)).toEqual({ folder: '現場', personalOwner: null })
+    // As one of the type a person made themselves is.
+    const made = services.recordEngine.create(member, { kind: 'human', source: null }, { type: 'applicant_look', title: '本人が作った', folder: '現場', fields: { assignee: member.userId } })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    for (const [who, m] of OTHERS) expect(met(m, id), who).toEqual(met(m, made.value.record.id))
+    expect(met(admin, id)).toContain('detail')
+    // Pressed twice: nothing more is written.
+    const entries = handle.records.ledger(id).length
+    services.pluginSteps.pressed(member, run)
+    expect(handle.records.ledger(id)).toHaveLength(entries)
+  })
+
+  it('stopped inside the press: nothing of it stays, the record is theirs alone', async () => {
+    const { id, run } = await begun()
+    const entries = handle.records.ledger(id).length
+    expect(() => db.transaction(() => { services.pluginSteps.pressed(member, run); expect(place(id).personalOwner).toBeNull(); throw new Error('stopped') })()).toThrow('stopped')
+    expect(place(id)).toEqual(ALONE)
+    expect(handle.records.ledger(id)).toHaveLength(entries)
+  })
+
+  it('what its AI makes on the way is theirs alone too, wherever the AI said; what they ask for in a consultation goes there', async () => {
+    const { app } = await import('../../src/app')
+    const post = async (path: string, body: unknown, token?: string) => {
+      const res = await app.request(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': `oo-${++n}`, ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) })
+      return { status: res.status, body: await res.json() as Json }
+    }
+    const make = async (runId: string | null) => {
+      const conversationId = runId ? `conv-oo-${member.userId}` : 'conv-oo-talk'
+      const t = await post(`/api/companies/${CO}/me/record-tokens`, { conversationId, agent: 'claude-code', scope: 'act', ...(runId ? { run: { id: runId, generation: 1 } } : {}) })
+      expect(t.status, JSON.stringify(t.body)).toBe(201)
+      const made = await post('/api/records-ai/item', { type: 'task', title: `応募の返事 ${++n}`, folder: '現場' }, t.body.data.token)
+      expect(made.status, JSON.stringify(made.body)).toBe(201)
+      return made.body.data.record.id as string
+    }
+    const { run } = await begun()
+    expect(place(await make(run))).toEqual(ALONE)
+    expect(place(await make(null))).toEqual({ folder: '現場', personalOwner: null })
+  })
+
+  it('a second step going on from it is as little asked for, and stops with the first when the meeting has its まとまり', async () => {
+    const { meeting: m, id, run } = await begun()
+    expect((await services.recordEngine.act(member, ai(member, run), id, 'go_on', { expectedVersion: handle.records.states([id])[0].version })).ok).toBe(true)
+    expect(services.aiRuns.finish(member, run, { generation: handle.aiRuns.byId(run).generation, outcome: 'done' })).toMatchObject({ ok: true })
+    expect(turnsOf(member)).toContain(id)
+    const second = await claim(id, 'sample-hiring__again')
+    expect(second.ok, JSON.stringify(second)).toBe(true)
+    expect(services.pluginSteps.nobodyAsked(member, ai(member, second.value.run.id))).toBe('opened')
+    link(m)
+    expect(turnsOf(member)).not.toContain(id)
+    expect(await services.pluginSteps.stepOfRun(CO, handle.aiRuns.byId(second.value.run.id))).toMatchObject({ tools: ['records'], creates: [] })
+    services.pluginSteps.pressed(member, second.value.run.id)
+    expect(services.pluginSteps.nobodyAsked(member, ai(member, second.value.run.id))).toBe('continued')
+  })
+})
+
 describe('what a declaration may say', () => {
   const T = 'applicant_look'
   const say = (m: string, t = typeFile('応募の下調べ')) => { const r = pkg(m, T, t); return r.ok ? '' : r.errors.join('\n') }
@@ -243,7 +342,7 @@ describe('what a declaration may say', () => {
     expect(say(M.replace('start: ai_turn', 'start: person'))).toMatch(/for と start: ai_turn の手順だけ/)
     for (const bad of ['opens_on: minutes_read', 'opens_on: { mail_arrived: { field: meeting } }', 'opens_on: { minutes_read: { field: meeting, always: true } }']) expect(say(M.replace(OPENS, bad)), bad).toMatch(/の形で書いてください/)
     expect(say(M.replace('field: meeting', 'field: assignee'))).toMatch(/会議を入れる欄「assignee」/)
-    expect(say(M, typeFile('x').replace('states: [fresh, looked]', 'states: [early, fresh, looked]').replace('initial: fresh', 'initial: early'))).toMatch(/for の state は initial/)
+    expect(say(M, typeFile('x').replace('states: [fresh, going, looked]', 'states: [early, fresh, going, looked]').replace('initial: fresh', 'initial: early'))).toMatch(/for の state は initial/)
     expect(say(M, typeFile('x').replace(/ {2}assignee: .*\n/, '  asker: { label: 頼んだ人, kind: person, source: server }\n').replace('field: assignee', 'field: asker'))).toMatch(/担当（assignee）の欄がない/)
     expect(say(M, typeFile('x', ''))).toMatch(/audience（見られる人）に、人の欄だけ/)
     expect(say(`${M}roles:\n  crew: { label: 係 }\n`, typeFile('x', 'audience: [{ field: assignee }, { role: crew }]'))).toMatch(/audience（見られる人）に、人の欄だけ/)

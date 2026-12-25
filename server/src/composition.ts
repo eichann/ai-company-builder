@@ -1327,7 +1327,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     foldersOf: (companyId, pluginId) => { const p = plugins.businessPlugin(companyId, pluginId); return p.ok ? p.value.folders : [] },
   })
   // lanes ▲
-  approvals.useNobodyAsked((member, actor) => pluginsLane.pluginSteps.nobodyAsked(member, actor))
+  approvals.useSteps({ nobodyAsked: (member, actor) => pluginsLane.pluginSteps.nobodyAsked(member, actor), pressed: (member, runId) => pluginsLane.pluginSteps.pressed(member, runId) })
   plugins.useComputeGate((member, actor, pluginId) => pluginsLane.pluginRunGate.mayCompute(member, actor, pluginId))
   // 「見込みの金額はまとめて承認」: the company's setting per money field (plugins area) read by the batch cards (approvals area).
   // A business plugin's step started by `when:` (schema 7): its one job, its responsible person chosen by an owner / admin.

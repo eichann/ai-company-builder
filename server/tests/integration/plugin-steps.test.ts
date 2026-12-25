@@ -870,7 +870,8 @@ describe('a create from a meeting that was settled: a run nobody asked for never
 
     it('not on one road, by a colleague, the department’s manager or an admin — whom the same request asked by the person reaches', async () => {
       const asked = await ask(meetingOf(), '本人が頼んだ案', null, 'conv-ps-talk')
-      const alone = await ask(meetingOf(), '自動で出た案', running())
+      const aloneRun = running()
+      const alone = await ask(meetingOf(), '自動で出た案', aloneRun)
       expect([asked, alone], JSON.stringify(alone)).toMatchObject([NEW, NEW])
       for (const [who, m] of OTHERS) {
         const before = await met(m, asked.value.approval.id)
@@ -901,7 +902,11 @@ describe('a create from a meeting that was settled: a run nobody asked for never
 
       // Pressed: seen by whom a request the person asked is.
       const pressedAsked = await ask(meetingOf(), '本人が頼んで押す案', null, 'conv-ps-talk')
+      // The step hears of the press by its run, once, inside the request's own write.
+      const pressed = vi.spyOn(services.pluginSteps, 'pressed').mockImplementation(() => { expect(db.inTransaction).toBe(true) })
       for (const a of [pressedAsked.value.approval, alone.value.approval]) await services.approvals.approve(member, a.id, { hash: a.hash, reason: '確かめました' })
+      expect(pressed.mock.calls).toEqual([[expect.objectContaining({ userId: member.userId }), aloneRun]])
+      pressed.mockRestore()
       const { folder, personalOwner } = companyData.forCompany(CO).records.byIds([id])[0]
       expect({ folder, personalOwner }).toEqual({ folder: '営業部', personalOwner: null })
       for (const [who, m] of OTHERS) expect(await met(m, id), who).toEqual(await met(m, pressedAsked.value.approval.id))

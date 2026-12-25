@@ -279,16 +279,16 @@ export function creating(ctx: EngineContext) {
     /**
      * The member's AI (`POST /api/records-ai/item`, tool records_create): `create` after the
      * AI's defaults (`aiPlacement`, and a due for what comes from a message: `messageDue`). The
-     * answer says where it went (`placed`), for the AI to tell.
+     * answer says where it went (`placed`), for the AI to tell. `alone`: made by a run on a record that began by itself.
      */
-    createByAi(member: Member, actor: ActorInput, body: unknown, held?: HeldInWrite<Refusal>) {
+    createByAi(member: Member, actor: ActorInput, body: unknown, held?: HeldInWrite<Refusal>, alone = false) {
       const outsideStep = builtInStepRefusal(member, actor, body)
       if (outsideStep) return outsideStep
       const others = othersNamedRefusal(member, body)
       if (others) return others
       const off = deps.ownAiMakes?.(member, actor, madeOf(body)) ?? null
       if (off) return off
-      return api.create(member, actor, messageDue(member, aiDefaults(member, body)), undefined, held)
+      return api.create(member, actor, messageDue(member, aiDefaults(member, body)), alone ? { alone } : undefined, held)
     },
 
     /**
@@ -298,8 +298,11 @@ export function creating(ctx: EngineContext) {
      * `chosen.id` (a plugin screen's declared create, services/operations): the record's id, derived from the screen's
      * own request id so that the same request again finds this record instead of making a second one. An id already
      * taken makes nothing (`ID_TAKEN`): the write's transaction refuses it.
+     *
+     * `chosen.alone` (what a plugin's step that began by itself makes, plugin-steps.ts): checked as made in the folder
+     * given, and stored as the member's alone — no owner or admin reads it — until `share` places it.
      */
-    create(member: Member, actor: ActorInput, body: unknown, chosen?: { id: string }, held?: HeldInWrite<Refusal>): Outcome<{ record: RecordSummary; entry: LedgerEntry | null; reused?: true; note?: string; similar?: { id: string; title: string }; placed?: { personal: boolean; folder: string | null; membersOnly?: true } }> {
+    create(member: Member, actor: ActorInput, body: unknown, chosen?: { id?: string; alone?: true }, held?: HeldInWrite<Refusal>): Outcome<{ record: RecordSummary; entry: LedgerEntry | null; reused?: true; note?: string; similar?: { id: string; title: string }; placed?: { personal: boolean; folder: string | null; membersOnly?: true } }> {
       const opened = open(member)
       if (!opened) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const { records, reader } = opened
@@ -413,11 +416,11 @@ export function creating(ctx: EngineContext) {
       const links: RecordLinkRow[] = []
       const rawLinks = (b.links ?? {}) as Record<string, unknown>
       if (typeof rawLinks !== 'object' || rawLinks === null || Array.isArray(rawLinks)) return bad('links must be an object')
-      if (chosen !== undefined && !(RECORD_ID_RE.test(chosen.id) && chosen.id.startsWith(`${def.name}-`))) return bad('id: a record id of this type', 'BAD_ID')
+      if (chosen?.id !== undefined && !(RECORD_ID_RE.test(chosen.id) && chosen.id.startsWith(`${def.name}-`))) return bad('id: a record id of this type', 'BAD_ID')
       let id = chosen?.id ?? newRecordId(def.name, deps.ids.newToken().slice(0, 16))
       // A chosen id already there (removed or not, whoever's): nothing is made. Nothing here awaits, so no second create
       // can come between this check and the write.
-      if (chosen !== undefined && records.find(id) !== null) return bad('This record was already made', 'ID_TAKEN')
+      if (chosen?.id !== undefined && records.find(id) !== null) return bad('This record was already made', 'ID_TAKEN')
       for (const [name, value] of Object.entries(rawLinks)) {
         const l = def.links[name]
         if (!l) return bad(`${name} is not a link of ${def.name}`)
@@ -558,15 +561,18 @@ export function creating(ctx: EngineContext) {
         ({ folder, personalOwner, members } = writtenPlaceOf(fromMessage, member))
         memberSets = []
       }
+      // Where it was asked for: what the two checks of a folder below look at, also of one kept its maker's alone.
+      const askedFolder = folder
+      if (chosen?.alone) { personalOwner = member.userId; folder = null; members = null; memberSets = [] }
       // Owner-only in the end (the AI's default, an owner-only meeting): its owner's alone, outside any audience.
       const audience = personalOwner === null ? ruled : null
       const place = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience, typeAudience: null }
       // A business plugin's record, wherever its folder came from (given, its parent's, a message's): never a private one.
-      if (isPluginType && folder !== null && findPrivateScope(companyData.forCompany(member.companyId).scopes.listWithRules(), folder)) {
+      if (isPluginType && askedFolder !== null && findPrivateScope(companyData.forCompany(member.companyId).scopes.listWithRules(), askedFolder)) {
         return bad(PRIVATE_NOT_FOR_TYPE.error, PRIVATE_NOT_FOR_TYPE.code)
       }
       // Who may make one (`create_who`, type-create.ts), now that its place is known: an action's who, the record not made yet.
-      if (def.createWho && !mayCreate(def.name, def.createWho, member, actor, folder, links)) {
+      if (def.createWho && !mayCreate(def.name, def.createWho, member, actor, askedFolder, links)) {
         return refuse('forbidden', actor.kind === 'ai' ? CREATE_NOT_ALLOWED.ai : CREATE_NOT_ALLOWED.person, { code: CREATE_NOT_ALLOWED.code })
       }
       if (typeof fields.assignee === 'string' && !canRead(member.companyId, fields.assignee, place)) {

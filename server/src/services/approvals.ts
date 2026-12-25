@@ -293,6 +293,13 @@ export interface ApprovalGlance {
   outcome: { by: string; resultOperationId: string | null } | null
 }
 
+/** The plugins' steps, as a request asks them (`useSteps`). */
+export interface ApprovalSteps {
+  nobodyAsked(member: Member, actor: ActorInput): false | 'opened' | 'continued'
+  /** Inside the press's transaction. */
+  pressed(member: Member, runId: string): void
+}
+
 export function createApprovalService(deps: ApprovalDeps) {
   const { companyData, writer, fixed, operations } = deps
   const slots = deps.slots ?? createSourceSlots({ companyData })
@@ -303,8 +310,11 @@ export function createApprovalService(deps: ApprovalDeps) {
   const corrections = createRunCorrections({ companyData, reads: (m, row) => readsRecordNow(companyData.forCompany(m.companyId), m, row.id, deps.roleOf, concerned) })
   /** Bound once by composition (`useMeetings`); without it neither 「同じ」 nor an approved create links the meeting. */
   let meetings: MeetingJoinPort | null = null
-  /** Bound once by composition (`useNobodyAsked`, plugin-steps.ts `nobodyAsked`); without it, a call in a run is one nobody asked for. */
-  let nobodyAsked: (member: Member, actor: ActorInput) => false | 'opened' | 'continued' = (_m, actor) => (actor.kind === 'ai' && !!actor.runId ? 'opened' : false)
+  /**
+   * What the plugins' steps tell (bound once by composition, `useSteps`, plugin-steps.ts): whether an AI's call is of a run
+   * nobody asked for, and that a person pressed what a run brought. Without it, a call in a run is one nobody asked for.
+   */
+  let steps: ApprovalSteps = { nobodyAsked: (_m, actor) => (actor.kind === 'ai' && !!actor.runId ? 'opened' : false), pressed: () => {} }
   const locks = new Map<string, Promise<unknown>>()
 
   /** One approve / send back / withdraw of a request at a time inside this server. */
@@ -1042,8 +1052,8 @@ export function createApprovalService(deps: ApprovalDeps) {
     useRoles(r: ApprovalRoleHolders): void { access.useRoles(r) },
     /** Bound once by composition: a meeting's まとまり, as a member may choose it (minutes.ts). */
     useMeetings(p: MeetingJoinPort): void { meetings = p },
-    /** Bound once by composition: whether an AI's call is of a run nobody asked for (plugin-steps.ts). */
-    useNobodyAsked(f: typeof nobodyAsked): void { nobodyAsked = f },
+    /** Bound once by composition: the plugins' steps (plugin-steps.ts). */
+    useSteps(p: ApprovalSteps): void { steps = p },
 
     /**
      * A plugin operation through the person's or AI's route: run it; when its
@@ -1120,7 +1130,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         // What a run nobody asked for never files: what someone else would have to approve, of a step that began by itself
         // (they would see it before its person did), and a source already decided.
         unasked: approver => {
-          const by = nobodyAsked(member, actor)
+          const by = steps.nobodyAsked(member, actor)
           if (by === 'opened' && approver !== member.userId) return refuse('conflict', NOT_THEIRS_TO_CONFIRM.error, { code: NOT_THEIRS_TO_CONFIRM.code })
           return by && source && requestsOnSource(member, opName, source, SETTLED_STATES, []).length > 0 ? refuse('conflict', SOURCE_SETTLED.error, { code: SOURCE_SETTLED.code }) : null
         },
@@ -1583,9 +1593,15 @@ export function createApprovalService(deps: ApprovalDeps) {
         const settle = (action: 'approve' | 'mark_stale' | 'mark_failed', fields: Record<string, LedgerValue>, note: string, decision: boolean) => {
           const next = approvalNext(a.state, action)
           if (!next.ok) return { ok: false as const, reason: 'stale' as const }
-          return writer.transition(member.companyId, {
+          const move = () => writer.transition(member.companyId, {
             recordId: a.row.id, action, expectedVersion: a.version, to: next.to,
             fields: { next_actor: null, ...fields }, actor, note, showIn: shownWhenPressed(handle, payload, pluginNow), ...(decision ? { decisionReason: note } : {}), notify: [a.requestedBy],
+          })
+          // Pressed: the request and the record its run began by itself are shown together, or neither.
+          return deps.transactions.run(() => {
+            const moved = move()
+            if (moved.ok && first?.runId) steps.pressed(member, first.runId)
+            return moved
           })
         }
         // The card after the send: built for the approver as they are now (the role read again), never the role of before.
@@ -1850,7 +1866,7 @@ export function createApprovalService(deps: ApprovalDeps) {
    * yet either. One another person approves stands where they read it, as before.
    */
   function standsAt(member: Member, actor: ActorInput, place: RecordAccessRow, approver: string, replaced: readonly { id: string }[]): { personalOwner: string } | { folder: string | null } {
-    const alone = approver === member.userId && (nobodyAsked(member, actor) !== false
+    const alone = approver === member.userId && (steps.nobodyAsked(member, actor) !== false
       || companyData.forCompany(member.companyId).records.byIds(replaced.map(x => x.id)).some(x => x.personalOwner === member.userId))
     return alone ? { personalOwner: member.userId } : { folder: place.folder || null }
   }

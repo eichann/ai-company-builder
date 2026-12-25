@@ -46,7 +46,8 @@ export interface PluginsLaneDeps {
   recordEngine: {
     useRoles(r: RoleHolders): void
     useAfterAction(f: AfterActionListener): void
-    create(member: Member, actor: ActorInput, body: unknown, chosen?: { id: string }): Outcome<unknown>
+    create(member: Member, actor: ActorInput, body: unknown, chosen?: { id: string; alone?: true }): Outcome<unknown>
+    share(member: Member, actor: ActorInput, recordId: string, body: unknown): Outcome<unknown>
     act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown): Promise<Outcome<unknown>>
   }
   approvals: { useRoles(r: ApprovalRoleHolders): void }
@@ -78,6 +79,7 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
     act: (member, actor, recordId, action, body) => deps.recordEngine.act(member, actor, recordId, action, body),
     opening: {
       create: (member, actor, body, chosen) => deps.recordEngine.create(member, actor, body, chosen),
+      share: (member, actor, recordId, body) => deps.recordEngine.share(member, actor, recordId, body),
       sha256: text => sha256TokenDigest.digest(text), foldersOf: deps.foldersOf,
     },
     // 4b-4 §3 ④: the Skills a set watch takes over (job-set-watch.ts, the one copy of which they are).
