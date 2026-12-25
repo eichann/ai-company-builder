@@ -484,12 +484,12 @@ test('what an action answers comes back marked as outside text, as a look-up\'s 
     const id = `${t.type}-abcdef12`
     const record = await recordTools(t, carried, {}, body => ({
       record: { id, type: t.type, title: '見本', summary: '', state: 'applying', fields: { [t.field]: 'R-2041' } },
-      entry: { recordId: id, version: 4, action: t.action, note: (body as { note: string }).note, changes: [{ field: t.field, before: null, after: 'R-2041' }, { field: 'links.x', before: null, after: 'task-1' }] },
+      entry: { recordId: id, version: 4, action: t.action, note: (body as { note: string }).note, changes: [{ field: t.field, before: null, after: 'R-2041' }, { field: 'links.x', before: null, after: 'task-1' }, { field: 'state', before: 'applying', after: 'paying' }] },
     }))
     const answer = await record.act({ [t.field]: '<<読んだ値1>>' }) as unknown as { outsideNote: string; record: { fields: Record<string, unknown> }; entry: { note: unknown; changes: Array<{ before: unknown; after: unknown }> } }
     assert.ok(answer.outsideNote)
     assert.deepEqual(answer.record.fields[t.field], { outside: 'R-2041' })
-    assert.deepEqual(answer.entry.changes.map(c => [c.before, c.after]), [[null, { outside: 'R-2041' }], [null, 'task-1']])
+    assert.deepEqual(answer.entry.changes.map(c => [c.before, c.after]), [[null, { outside: 'R-2041' }], [null, 'task-1'], ['applying', 'paying']])
     assert.ok(typeof answer.entry.note === 'object')
   }
 })
@@ -505,15 +505,20 @@ test('a value written out in the AI\'s words keeps its source on the next site; 
   assert.equal(await ask('R-2041'), 'a.example.test')
   assert.equal(await ask('Ｒ-2041 '), 'a.example.test')
   assert.equal(await ask('R-2042'), undefined)
+  // A plain number may be the same by chance: not taken for the one read.
+  carried.keep({ userId: 'u-1', companyId: 'co-1', conversationId: 'c-1' }, 'a.example.test', ['数'], [{ value: { kind: 'number', value: 12 }, line: '数 | 12' }])
+  assert.equal(await ask('12'), undefined)
   assert.equal(await ask('R-2041', ['番号は R-2041 で進めて']), undefined)
 })
 
 test('what is named a secret, or shaped like a key, is never held: neither a record nor a site can get it', () => {
   for (const [label, value, line] of [
     ['仮パスワード', 'abc-123', undefined], ['番号', 'abc-123', '初回パスワード | abc-123'], ['確認コード', '481920', undefined], ['APIキー', 'k-12345', undefined],
-    ['アクセストークン', 't-12345', undefined], ['番号', `AKIA${'A1'.repeat(8)}`, undefined],
+    ['アクセストークン', 't-12345', undefined], ['認証番号', '481920-1', undefined], ['番号', 'a-1', '予備コード | a-1'], ['番号', 'a-1', 'PIN: a-1'], ['番号', `AKIA${'A1'.repeat(8)}`, undefined],
   ] as const) assert.deepEqual(held(label, value, line).kept, [], `${label} ${line ?? ''}`)
-  assert.equal(held('申請番号', 'R-2041').kept.length, 1)
+  for (const [value, line] of [
+    ['R-2041', undefined], ['R-PW-123', undefined], ['OTP-0012', undefined], ['R-2041', '申請番号 R-2041 | パスワード変更'], ['SPIN-1', 'spin | SPIN-1'],
+  ] as const) assert.equal(held('申請番号', value, line).kept.length, 1, line ?? value)
 })
 
 test('a reference is refused by a connector\'s tool too, before it runs', async () => {

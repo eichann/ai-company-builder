@@ -27,7 +27,7 @@ export function markRecordOutside(answer: unknown, kindOf: FieldKindOf): unknown
   const texts: string[] = []
   const mark = (text: string) => { texts.push(text); return outsideValue(text) }
   const change = (recordId: string, c: unknown): unknown => {
-    if (!isObject(c) || typeof c.field !== 'string' || c.field.startsWith('links.')) return c
+    if (!isObject(c) || typeof c.field !== 'string' || c.field === 'state' || c.field.startsWith('links.')) return c
     const kind = kindOf(recordId.slice(0, recordId.lastIndexOf('-')), c.field)
     const side = (x: unknown) => (typeof x === 'string' && x !== '' && (kind === undefined || !PLAIN_KINDS.has(kind)) ? mark(x) : x)
     return { ...c, before: side(c.before), after: side(c.after) }
