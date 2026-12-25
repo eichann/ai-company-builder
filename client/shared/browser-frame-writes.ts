@@ -428,15 +428,20 @@ function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, 
 }
 
 /**
- * The card of a `show: all` write whose own rows tell the person nothing of what they send (a check page's last button often
- * carries only a hidden token): said so, then what this run sent the site right before it (`earlier`: that write's own rows,
- * as the app sent them — never the AI's words). Null when there is nothing to show at all: refused, never pressed blind.
+ * The card of a `show: all` write, with what this run sent the site right before it below its own rows (`earlier`: that
+ * write's own rows, as the app sent them — never the AI's words): a check page's last button often carries only a hidden
+ * token, its own name or a step's word, and nobody can tell those from a field that says something. Left out only when the
+ * write's own rows already say every one of them. A write with no field to show says so. Null when there is nothing to show
+ * at all: refused, never pressed blind.
  */
 export function pressWithEarlier(items: readonly PressCardItem[], earlier: readonly PressCardItem[] | null): PressCardItem[] | null {
   const W = BROWSER_WORK_CARD_WORDS
-  if (items.some(i => i.label !== W.pressTarget && i.value !== W.pressSecret)) return [...items]
-  if (!earlier?.some(i => i.label !== W.pressTarget && i.value !== W.pressSecret)) return items.some(i => i.label === W.pressTarget) ? [...items] : null
-  return [{ label: W.pressNoFields, value: W.pressBefore, byAi: false }, ...items, ...earlier.map(i => ({ ...i, label: W.pressBeforeField(i.label) }))]
+  const field = (i: PressCardItem) => i.label !== W.pressTarget && i.value !== W.pressSecret
+  const own = items.some(field)
+  const more = earlier?.filter(field).some(e => !items.some(i => i.label === e.label && i.value === e.value)) ? earlier : null
+  if (more === null) return own || items.some(i => i.label === W.pressTarget) ? [...items] : null
+  const below = more.map(i => ({ ...i, label: W.pressBeforeField(i.label) }))
+  return own ? [...items, { label: W.pressBeforeTitle, value: W.pressBefore, byAi: false }, ...below] : [{ label: W.pressNoFields, value: W.pressBefore, byAi: false }, ...items, ...below]
 }
 
 /**
@@ -1452,9 +1457,10 @@ export const BROWSER_WORK_CARD_WORDS = {
   pressField: (label: string, field: string, wrong: boolean) => `${label}（サイトの欄：${field}${wrong ? '。欄が違うかもしれません' : ''}）`,
   /** In place of the value of a password, token or session field on that card. */
   pressSecret: '（パスワードなどの欄なので、表示しません）',
-  /** A write with no field to show, and what this run sent right before it. */
+  /** What this run sent right before the write (below its own rows), and a write with no field to show. */
+  pressBeforeTitle: '直前に送った中身',
   pressNoFields: 'この送信に、見せられる欄はありません',
-  pressBefore: 'この作業がサイトへ直前に送った中身を、下に出します',
+  pressBefore: 'この作業がサイトへ直前に送った分を、下に出します。それより前に送った分は出ていません',
   pressBeforeField: (label: string) => `直前に送った中身・${label}`,
   pressCancel: 'やめる',
   pressGone: 'この申請は、もう押せません（中身が変わったか、作業が終わったか、時間が過ぎました）。',

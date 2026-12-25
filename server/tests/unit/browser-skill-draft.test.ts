@@ -750,6 +750,12 @@ describe('a write the app stopped before it left (`held`, format 3)', () => {
     // The press and every file field stay what was shown; a value of its own is never fixed in it.
     expect(change('confirm: person, show: all, files: { paper: 申込書, other: ほか }')).toEqual(['body', false])
     expect(change('confirm: person, show: all, fields: { kind: b }')).toEqual(['body', false])
+    // A base made before `show: all` lists its fields (`body`, `show`, `files`): unchanged or narrower, it still saves and runs.
+    const older = parseBrowserSkillDeclaration(text('body: [purpose, until], confirm: person, show: { purpose: purpose, until: until }, files: { paper: paper }'))
+    if (!older.ok) throw new Error(older.problem)
+    expect(browserSkillDraftCoveredProblem(older.declaration, older.declaration)).toBeNull()
+    const more = parseBrowserSkillDeclaration(text('body: [purpose, until], confirm: person, show: { purpose: purpose, until: until }, files: { paper: paper, other: ほか }'))
+    expect(more.ok && browserSkillDraftCoveredProblem(more.declaration, older.declaration)?.problem).toBe('body')
     const without = parseBrowserSkillDeclaration(drafted(held3(DESK, [send(1, 'POST', '/notes', { fields: [f('memo')] })])).text)
     expect(without.ok && browserSkillDraftConfirmDropped(base, without.declaration, base)).toBe(true)
   })

@@ -477,7 +477,7 @@ function writeWithin(ctx: Within, draft: BrowserSkillWrite, base: BrowserSkillWr
 }
 
 /**
- * Every body name the draft write may send is one the recording carried (`recorded`, the base's `body`): its own `body`
+ * Every body name the draft write may send is one the recording carried (`recorded`, the base's `body` and `files`): its own `body`
  * (required), its fixed `fields` (but `_method`, kept equal to the base's), its `bind` and its `files` — a name added
  * anywhere would send a field the person never sent (review of #1652).
  */
@@ -576,7 +576,7 @@ export function browserSkillDraftCoveredProblem(draft: BrowserSkillDeclaration, 
     // The recorded body (the fields the write carried) stays: required, and only fewer fields; a person's send stays theirs.
     for (const j of covering) {
       const b = base.writes[j]
-      if (b.body !== undefined && !namesWithinBody(w, b.body)) return { problem: 'body', write }
+      if (b.body !== undefined && !namesWithinBody(w, [...b.body, ...Object.keys(b.files ?? {})])) return { problem: 'body', write }
       // No recorded body: no field name is known to be one the person sent, so no fixed field is added (a fixed value is
       // sent unasked; Codex review of #1652). The base's own fixed fields stay as they are.
       if (b.body === undefined && Object.keys(w.fields).some(k => !Object.prototype.hasOwnProperty.call(b.fields, k))) return { problem: 'body', write }

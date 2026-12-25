@@ -442,5 +442,24 @@ test('a last send that carries only a hidden token: the card says so and tells w
   const own = await run([['/orders/check', 'item=ink'], ['/orders/submit', 'order_secret=b2']])
   assert.deepEqual(own.cards[0].slice(0, 3), [[CW.pressNoFields, CW.pressBefore, false], ['order_secret', CW.pressSecret, true], before('品名', 'ink')])
   const said = await run([['/orders/check', 'item=ink'], ['/orders/submit', 'author=mori&startDate=2027-01-05']])
-  assert.deepEqual(said.cards, [[['author', 'mori', true], ['startDate', '2027-01-05', true]]])
+  const below = [CW.pressBeforeTitle, CW.pressBefore, false]
+  assert.deepEqual(said.cards, [[['author', 'mori', true], ['startDate', '2027-01-05', true], below, before('品名', 'ink')]])
+  // A button with a name, a step's word, a hidden number, an empty value: none of them hides what was sent before.
+  for (const [body, name, value] of [['form%5Bsubmit%5D=&_token=b2', 'form[submit]', CW.pressEmpty], ['submit=%E9%80%81%E4%BF%A1', 'submit', '送信'], ['mode=complete', 'mode', 'complete'], ['ticket=4821', 'ticket', '4821']]) {
+    assert.deepEqual((await run([['/orders/check', 'item=ink'], ['/orders/submit', body]])).cards, [[[name, value, true], below, before('品名', 'ink')]], body)
+  }
+  // The same fields sent whole again: said once.
+  assert.deepEqual((await run([['/orders/check', 'item=ink'], ['/orders/submit', 'item=ink&step=2']])).cards, [[['品名', 'ink', true], ['step', '2', true]]])
+})
+
+test('the last send after one that carried a file: its card names that file too, as its own card did', async () => {
+  const LAST: WorkFrame = { frame: 2, method: 'POST', path: '/apply/submit', query: null, fields: {}, max: 1, left: 1, confirm: 'person', showAll: true }
+  const { writer, asked } = fileWorld({ frames: [CONTRACT, LAST] })
+  const sent: Uint8Array[] = []
+  assert.equal((await writer.hold(heldParts(sent))).kind, 'fulfill')
+  await writer.hold({ ...held([], '_token=b2'), url: `https://${HOST}/apply/submit` })
+  const file = asked[0].items.find(i => i.label === '契約書')
+  assert.ok(file?.value.includes(COPY.name))
+  assert.deepEqual(asked[1].items.map(i => i.label), [CW.pressNoFields, CW.pressBeforeField('title'), CW.pressBeforeField('契約書')])
+  assert.equal(asked[1].items[2].value, file.value)
 })
