@@ -82,6 +82,7 @@ import type {
 import type { BrowserRunSend } from '../../shared/types/browser-runs'
 import type { TokenDigest } from '../ports/key-broker'
 import { BROWSER_REQUEST_MAX_PAGES } from '../../shared/core/browser-request'
+import { createBrowserFamiliarService } from './browser-familiar'
 import { createBrowserRequests } from './browser-requests'
 import type { BrowserRequestPress, BrowserRequestPressRegistered, BrowserRequestView } from '../../shared/types/browser-requests'
 import type { BrowserFrameRepository, FramePressRow, FrameRunRow, FrameWriteRow } from '../ports/browser-frames'
@@ -398,6 +399,8 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     pc: (member, deviceKey) => deps.devices.check(member, deviceKey, null),
     approvalMode: (member, skill, hash, approval) => deps.skills.approvalMode(member, skill, hash, approval),
   })
+  // Sends that may leave without the person's press (services/browser-familiar.ts): it answers this service's permit.
+  const familiar = createBrowserFamiliarService({ companyData: deps.companyData, transactions, clock, ids, skills: deps.skills, devices: deps.devices })
 
   /** Permit + 5 s + 30 s on both clocks, from this write's permit (a restart counts from the start). */
   function pastWindow(w: FrameWriteRow, now: number): boolean {
@@ -779,6 +782,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
 
   const frames = {
     pastWindow,
+    familiar,
 
     /**
      * 「ブラウザ操作」's 準備の1枚: the facts this gate asks before a write, told apart, and the one next thing to do.

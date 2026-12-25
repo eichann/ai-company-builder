@@ -58,6 +58,7 @@ import { browserSkillDraftRecordingsSchema, browserSkillDraftSchema, migrateBrow
 import { browserSkillRequestSchema, migrateBrowserSkillRequestStopped } from './schema/browser-skill-requests'
 import { browserSkillSchema, migrateBrowserSkillTextVersions } from './schema/browser-skills'
 import { browserRunSchema, migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
+import { migrateBrowserFamiliar } from './schema/browser-familiar'
 import { browserFrameSchema, migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserFrameDraftRuns, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
 import { migrateOutsideWorkEvents, outsideWorkSchema } from './schema/outside-works'
 // lane C ▲
@@ -298,6 +299,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateBrowserFrameTrials(conn)
   // A real run of the member's own draft (after the trial's tables: its triggers name them).
   migrateBrowserFrameDraftRuns(conn)
+  // Sends that may leave without the person's press (after the runs', writes' and presses' tables: its triggers name them).
+  migrateBrowserFamiliar(conn)
   // Drafts made before the recordings table: their recordings (after SCHEMA made the table).
   migrateBrowserSkillDraftRecordings(conn)
   // Who changed a Skill's steps and what each member saw (services/browser-skills.ts): additive columns and tables.

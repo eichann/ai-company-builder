@@ -24,3 +24,4 @@ entrance mail +1  # 理由: 同じ機能で、入口の名前が上の1つ増え
 entry approvals approved-content#reminderToSend  # 理由: 同じ「任せた催促」で、送る1通を、任せた文・相手のままかを確かめてから作る入口。送る物を作る場所を承認の1か所（approved-content）に保つ 期限: 2027-03-31 承認: オーナー 2026-12-25
 entrance approvals +1  # 理由: 同じ機能で、承認の区画の入口の名前が上の1つ増える（17→18） 期限: 2027-03-31 承認: オーナー 2026-12-25
 edge mail→approvals +1  # 理由: 同じ機能で、上の入口を任せた催促の本体から呼ぶ（区画をまたぐ import が1つ増える） 期限: 2027-03-31 承認: オーナー 2026-12-25
+edge browser→foundation +2  # 理由: 新しい本体の機能「慣れた送信は押さずに任せる」：browser-familiar が、決める人（Member）と答えの形（outcome）を共通の土台からそのまま使う（送信の本体と同じ） 期限: 2027-03-31 承認: 未

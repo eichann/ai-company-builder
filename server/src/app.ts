@@ -96,6 +96,7 @@ import { browserRecordingsRoute } from './routes/browser-recordings'
 import { browserSkillDraftsRoute } from './routes/browser-skill-drafts'
 import { browserSkillRequestsRoute } from './routes/browser-skill-requests'
 import { browserSkillsRoute } from './routes/browser-skills'
+import { browserFamiliarRoute } from './routes/browser-familiar'
 import { browserFramesRoute } from './routes/browser-frames'
 import { browserReadinessRoute } from './routes/browser-readiness'
 import { outsideWorksRoute, recordsAiOutsideWorksRoute } from './routes/outside-works'
@@ -362,6 +363,7 @@ app.route('/api/companies/:companyId', browserSkillsRoute)
 app.route('/api', browserLineReportRoute)
 app.route('/api/companies/:companyId', browserRunsRoute)
 app.route('/api/companies/:companyId', browserFramesRoute)
+app.route('/api/companies/:companyId', browserFamiliarRoute)
 app.route('/api/companies/:companyId', browserReadinessRoute)
 // 任せた催促: a member entrusts, sees and stops their own.
 app.route('/api/companies/:companyId', entrustedRemindersRoute)
