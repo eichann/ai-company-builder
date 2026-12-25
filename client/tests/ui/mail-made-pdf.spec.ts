@@ -53,7 +53,7 @@ test('a PDF of a record that changed after the mail was written: the card says s
   await page.evaluate(() => (window as unknown as { answer: () => void }).answer())
   await expect(card).toContainText('この下書きを書いたあとに記録が変わり、PDF を作り直しました。本文は前に書いたままです。')
   // What the AI could not confirm stands on the card with it.
-  await expect(card.getByText('お支払いの時期')).toBeVisible()
+  await expect(card.getByRole('list', { name: '確かめられなかったこと' })).toContainText('お支払いの時期')
   await send(card)
   await expect(page.getByLabel('送った版')).toHaveText(`sha256:${'2'.repeat(64)}`)
   await expect(page.getByRole('dialog')).toHaveCount(0)

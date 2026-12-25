@@ -90,7 +90,7 @@ export function MoreSection({ title, children }: { title: string; children: Reac
  *   Never put such a thing in `more`.
  * - `primary` is the card's one main button; the others stand beside it. (`client/tests/info-card.test.ts`)
  */
-export function InfoCard({ state, title, where, line, alerts = [], keyValues, values = [], children, primary, others, note, more, actionsStay = false, label, className = '', cardRef, data }: {
+export function InfoCard({ state, title, where, line, alerts = [], keyValues, values = [], children, primary, others, note, more, actionsStay = false, part = false, label, className = '', cardRef, data }: {
   state: InfoCardState
   title: ReactNode
   /** Small, at the right of the title: the site, who asks, the record. */
@@ -109,6 +109,8 @@ export function InfoCard({ state, title, where, line, alerts = [], keyValues, va
   more?: ReactNode
   /** The buttons stay in reach at the bottom of the view while a long card is on it. */
   actionsStay?: boolean
+  /** Drawn inside a row of another card, which says its title and state: no frame, no title line. */
+  part?: boolean
   /** The card's name for assistive tools. */
   label: string
   className?: string
@@ -117,12 +119,12 @@ export function InfoCard({ state, title, where, line, alerts = [], keyValues, va
 }) {
   const { icon: Mark, colour } = MARK[state]
   return (
-    <section ref={cardRef} role="group" aria-label={label} {...data} className={`my-2 rounded-card border border-[color:var(--color-border)] bg-surface-raised p-4 shadow-card ${className}`}>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+    <section ref={cardRef} role="group" aria-label={label} {...data} className={`${part ? '' : 'my-2 rounded-card border border-[color:var(--color-border)] bg-surface-raised p-4 shadow-card'} ${className}`}>
+      {!part && <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <Mark size={18} weight={state === 'running' ? 'bold' : 'fill'} aria-hidden className={`shrink-0 ${colour} ${state === 'running' ? 'motion-safe:animate-spin' : ''}`} />
         <span className="min-w-0 break-words text-title text-text">{title}</span>
         {where && <span className="ml-auto min-w-0 break-words text-small text-text-muted">{where}</span>}
-      </div>
+      </div>}
       {line && <p role="status" className="mt-2 break-words text-body text-text-muted">{line}</p>}
       {alerts.length > 0 && (
         <div role="note" className="mt-3 flex items-start gap-1.5 rounded-control bg-warning-bg px-3 py-2 text-body font-medium text-warning-text">

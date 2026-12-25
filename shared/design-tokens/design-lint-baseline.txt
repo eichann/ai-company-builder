@@ -110,8 +110,6 @@ client/src/features/chat/components/ConsultationReference.tsx type-scale=1
 client/src/features/chat/components/DriveOverwriteCard.tsx opacity-scale=2 palette-color=29 type-scale=8
 client/src/features/chat/components/HandoffControl.tsx arbitrary-value=4 palette-color=10 type-scale=7
 client/src/features/chat/components/LegacyTextareaChatInput.tsx arbitrary-value=2
-client/src/features/chat/components/MailBody.tsx palette-color=4 type-scale=1
-client/src/features/chat/components/MailDraftCard.tsx opacity-scale=1 palette-color=94 type-scale=17
 client/src/features/chat/components/MarkdownMessage.tsx arbitrary-value=1 opacity-scale=1 palette-color=4
 client/src/features/chat/components/MessageParts.tsx arbitrary-value=1 palette-color=4
 client/src/features/chat/components/MinutesBundleChoiceCard.tsx palette-color=5 type-scale=1

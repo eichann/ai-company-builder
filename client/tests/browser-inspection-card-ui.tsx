@@ -20,7 +20,7 @@ import type { BrowserCard, BrowserCardValue } from '../../shared/core/browser-ca
 import { installElectronAPI } from './ui/fixtures/electron-api'
 import { CardWaitContext, type CardWait } from '../src/features/chat/cardWait'
 import { ReviewActionsContext, type ReviewActions } from '../src/features/chat/review-context'
-import { workCardButtons, workPreviewStoppedCard, workResultCard } from '../shared/browser-frame-writes'
+import { BROWSER_WORK_CARD_WORDS, workCardButtons, workPreviewStoppedCard, workResultCard } from '../shared/browser-frame-writes'
 import { BROWSER_STOP_WORDS, type BrowserOperatorTrail, type BrowserStopNext } from '../shared/browser-operator-trail'
 
 const params = new URLSearchParams(location.search)
@@ -113,6 +113,8 @@ const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? 
 const RESULT = params.get('result')
 function endedView(kind: string): BrowserWriteView {
   const base = { title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shiharai.example.test', values: [], sentences: ['支払いを1件頼みます', 'サイトへ書くこと：送る（作る・保存する） 1回まで'], addresses: ['書く先：/payments に送る（作る・保存する）：1回まで'], contentHash: null, message: null }
+  // ［済んでいた］ was pressed for one of two writes in doubt.
+  if (kind === 'answered') return { ...base, phase: 'finished', card: null, readAt: null, result: { outcome: 'unknown', headline: BROWSER_WORK_CARD_WORDS.confirmedDone, done: ['POST /payments'], notDone: [], unknown: ['POST /payments'], byHand: [], confirm: null } }
   if (kind === 'running') return { ...base, phase: 'running', card: null, readAt: null, result: null }
   const receipts = kind === 'receipt' || kind === 'differ' ? [{ label: '受付番号', value: 'PY-0312' }] : []
   const unknown = kind === 'unknown'
@@ -121,8 +123,8 @@ function endedView(kind: string): BrowserWriteView {
   const card = workResultCard({ end: unknown ? { kind: 'unknown' } : { kind: 'done', business: 'unconfirmed' }, summary: unknown ? null : '送った後の画面に「受け付けました」と出ました。', writes, afterReads: [], checks, comparedName: null, receipts })
   return {
     ...base, phase: 'finished', card, ...(params.get('fix') === '1' ? { fixDraft: true as const } : {}), readAt: new Date().toISOString(),
-    result: { outcome: unknown ? 'unknown' : 'succeeded', headline: card.headline, done: unknown ? [] : ['POST /payments'], notDone: [], unknown: unknown ? ['POST /payments'] : [], byHand: unknown ? card.notes.slice() : [], confirm: unknown ? { from: null, canNow: true } : null, ...(receipts.length > 0 ? { receipts } : {}) },
-    mine: params.get('carried') === 'calc' ? CALC_MINE : [{ label: '稟議の番号', value: 'RG-2043', from: { site: 'ringi.example.test', at: '2026-12-25T01:13:00.000Z', line: '番号 | RG-2043' } }, { label: '支払い先', value: '株式会社みほん電器' }, { label: '金額', value: '23100', money: true }],
+    result: { outcome: unknown ? 'unknown' : 'succeeded', headline: card.headline, done: unknown ? [] : ['POST /payments'], notDone: [], unknown: unknown ? ['POST /payments', ...(params.has('two') ? ['POST /receipts', 'POST /payments'] : [])] : [], byHand: unknown ? card.notes.slice() : [], confirm: unknown ? { from: null, canNow: true, line: 'POST /payments' } : null, ...(receipts.length > 0 ? { receipts } : {}) },
+    mine: params.get('carried') === 'calc' ? CALC_MINE : [{ label: '稟議の番号', value: 'RG-2043', from: { site: 'ringi.example.test', at: '2026-12-25T01:13:00.000Z', line: '番号 | RG-2043' } }, ...(params.get('carried') === 'money' ? [{ label: '見積の金額', value: '88000', money: true as const, from: { site: 'ringi.example.test', at: '2026-12-25T01:13:00.000Z', line: '金額 | 88,000' } }] : []), { label: '支払い先', value: '株式会社みほん電器' }, { label: '金額', value: '23100', money: true }],
   }
 }
 const frameView = (): BrowserWriteView => ({

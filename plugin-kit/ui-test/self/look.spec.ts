@@ -93,13 +93,13 @@ test('Codex が使えない時・Codex の囲いの中で動かない時は、�
 
 test('AI が無い・失敗する・CI・本物らしい宛先のある見本では、「確かめていません」と理由を言って進む', () => {
   test.setTimeout(120_000)
-  expect(copied({}).run(['look', PLUGIN])).toMatchObject({ status: 0, said: expect.stringMatching(/確かめていません（Claude Code か Codex がこの PC に見つかりません）/) })
+  expect(copied({}).run(['look', PLUGIN])).toMatchObject({ status: 0, said: expect.stringMatching(/確かめていません（Claude Code か Codex が、この PC に使える形で見つかりません）/) })
   const failing = copied({ claude: 'process.exit(3)', codex: 'process.exit(4)' })
   expect(failing.run(['look', PLUGIN])).toMatchObject({ status: 0, said: expect.stringMatching(/確かめていません（.*終了コード 3.*終了コード 4/) })
   expect(failing.run(['look', PLUGIN], { CODEX_SANDBOX: 'seatbelt' })).toMatchObject({ status: 0, said: expect.stringMatching(/確かめていません（.*終了コード 4[\s\S]*囲いの外で動かす許可/) })
   const d = copied({ claude: CLAUDE })
   expect(d.run(['look', PLUGIN], { CI: 'true' })).toMatchObject({ status: 0, said: expect.stringContaining('CI では AI を使いません') })
-  expect(d.run(['look', PLUGIN], { ACB_KIT_LOOK_WITHOUT: 'claude' })).toMatchObject({ status: 0, said: expect.stringContaining('Codex がこの PC に見つかりません') })
+  expect(d.run(['look', PLUGIN], { ACB_KIT_LOOK_WITHOUT: 'claude' })).toMatchObject({ status: 0, said: expect.stringContaining('Codex が、この PC に使える形で見つかりません') })
   // Written in the screen's own program, not in the sample: what counts is what the picture shows.
   const screen = join(d.root, PLUGIN, 'ui', 'index.js')
   // The thin example in an empty field is in the picture too.

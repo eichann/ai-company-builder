@@ -31,13 +31,19 @@
 //   file       a proposal is attached: its pages (three) are shown in the card; the press waits for them (`window.givePages()`)
 //   nofile     … its pages cannot be shown: ［開いて確かめる］ only, as before
 //   otherfile  … what was read is not that file: nothing shown, no press; ［読み直す］ reads it again, and it is
+//   homework   … and 案 of the meeting are offered beside it; the press adds the ticked ones, one of them refused
 //   nomail     the run prepared no mail (an optional slot left empty): said plainly, only the change is pressed
 //   (any)      ［…のカードを開く］ writes the card it opened into `#opened` (`card.open`)
+//   correct    ［AI に直してもらう］: `window.server` is the runner and the server — `start()` answers the runner's claim,
+//              `end(left)` ends the correction, `break()` leaves it halfway, `givenBack()` started on the server and could
+//              not go on here, `refuse(words)` refuses the start; `halted`: one left halfway elsewhere (no words here)
 // `?theme=dark` for dark mode. Fictional data only.
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
 import '../src/index.css'
 import { PreparedSetCard } from '../src/features/chat/components/PreparedSetCard'
+import { publishConsultationStatus } from '../src/features/chat/consultationStatusStore'
+import { correctionAsks, correctionClaimed, correctionEnded } from '../src/features/chat/correctionAsks'
 import { useAppStore } from '../src/stores/appStore'
 import type { ApprovalView } from '../../shared/types/approvals'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
@@ -61,7 +67,8 @@ const POINTS = params.get('points')
 /** `?page=draft|unknown|sent|others|first`: the message's own page part instead, the message in that state (`others`: someone else's; `first`: something in its set comes before it). */
 const PAGE = params.get('page')
 let pointsRead = 0
-const FILE = ['file', 'nofile', 'otherfile'].includes(CASE)
+const HOMEWORK = CASE === 'homework'
+const FILE = ['homework', 'file', 'nofile', 'otherfile'].includes(CASE)
 const PROPOSAL = 'e'.repeat(64)
 /** A page as main draws it (a picture; here a made-up one). */
 const pageOf = (n: number, title: string, lines: string[]) => ({ width: 1280, height: 720, src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" font-family="sans-serif"><rect width="1280" height="720" fill="#fff"/><rect width="24" height="720" fill="#1d4f91"/><text x="90" y="150" font-size="54" font-weight="700">${title}</text>${lines.map((l, i) => `<text x="90" y="${260 + i * 70}" font-size="34" fill="#333">${l}</text>`).join('')}<text x="1180" y="680" font-size="24" fill="#777">${n}</text></svg>`)}` })
@@ -76,14 +83,14 @@ const approval: ApprovalView = {
   id: 'approval-preview0101', state: 'pending', recordVersion: 1, pluginId: 'sample-crm', operation: 'update_deal',
   operationLabel: '案件の欄を書き換える', systemLabel: 'サンプルCRM', recordId: 'deal-preview01', recordTitle: '研修導入（架空商事）',
   changes: [
-    { field: 'amount', label: '金額', before: 1200000, after: 1500000, beforeShown: '1,200,000', afterShown: '1,500,000', changePercent: 25, ...(many ? { mark: 'money' } : {}) },
+    { field: 'amount', label: '金額', before: 1200000, after: 1500000, beforeShown: '1,200,000円', afterShown: '1,500,000円', changePercent: 25, mark: 'money', diffShown: '+300,000円' },
     ...(many ? ['担当', '次の打ち合わせ', 'メモ', '確度', '導入時期', '人数'].map((label, i) => ({ field: `f${i}`, label, before: 'まえ', after: 'あと', beforeShown: 'まえ', afterShown: `あと${i}` })) : []),
   ],
   // `many`: the money first and the rest folded, as the approval card draws it.
   ...(many ? { glance: { reasons: [], rulesChanged: false, steady: [] } } : {}),
   create: null, similar: null, precedents: { total: 0, items: [] }, proposedReason: '商談で金額が決まったため',
-  basis: { meetingId: 'meeting-preview01', meetingTitle: '研修導入のお打ち合わせ', quote: '金額は 150 万円で進めることになりました' },
-  materials: [{ kind: 'meeting', recordId: 'meeting-preview01', title: '研修導入のお打ち合わせ', version: 3 }],
+  basis: { meetingId: 'meeting-preview01', meetingTitle: '研修導入のお打ち合わせ', quote: params.has('nobasis') ? null : params.has('longquote') ? '金額は 150 万円で進めることになりました。月2回の研修を、半年のあいだ続けることを前提にした金額で、会場の費用は別に見積もることも、その場で確かめています' : '金額は 150 万円で進めることになりました' },
+  materials: params.has('nobasis') ? [] : [{ kind: 'meeting', recordId: 'meeting-preview01', title: '研修導入のお打ち合わせ', version: 3 }],
   requestedBy: 'u-sato', requestedByAi: true, approver: 'u-sato', approverRule: 'requester', approverRuleLabel: '頼んだ人',
   ...(CASE === 'similar' ? { create: { title: '架空商事 研修', fields: [] }, similar: { items: [{ recordId: 'deal-preview02', title: '架空商事 研修（昨年）' }], typeLabel: '案件', outside: 'checked' } } : {}),
   hash: H('a'), version: 1, createdAt: '2026-12-24T01:00:00.000Z', viewerMayApprove: true, viewerIsRequester: true, outcome: null,
@@ -102,15 +109,49 @@ type Slot = PreparedSetView['slots'][number]
 let states: { amount: Slot['state']; thanks: Slot['state'] } = CASE === 'over' ? { amount: 'sent', thanks: 'sent' } : CASE === 'broken' ? { amount: 'not-sent', thanks: 'absent' } : CASE === 'allwait' ? { amount: 'waiting', thanks: 'waiting' } : CASE === 'unknown' ? { amount: 'sent', thanks: 'unknown' } : { amount: 'ready', thanks: 'ready' }
 const noMail = CASE === 'nomail'
 if (noMail) states = { ...states, thanks: 'absent' }
+let homework: NonNullable<PreparedSetView['proposals']> = HOMEWORK ? [
+  { id: 'task-homework001', version: 2, title: '1/8 までに見積を送る', assignee: 'u-sato', due: '2027-01-08' },
+  { id: 'task-homework002', version: 1, title: '研修の会場を仮で押さえる', ...(params.has('unnamed') ? { assignee: 'u-gone', due: '2027-01-08T17:00' } : { assignee: null, due: null }) },
+  { id: 'task-homework003', version: 4, title: '受講者の名簿をもらう', assignee: 'u-sato', due: '2027-01-15' },
+] : []
+/** `correct` / `halted`: the set the record has now. */
+let corrected: Partial<PreparedSetView> | null = CASE === 'correct' ? {} : CASE === 'halted' ? halfway(false) : null
+function halfway(working: boolean): Partial<PreparedSetView> {
+  return { runId: 'run-preview02', readiness: 'preparing', correction: { of: 'run-preview01', working, changes: [], others: [], left: [] } }
+}
+const stops: unknown[] = []
+const pressedAt = () => correctionAsks('co-preview')[0]?.at ?? 0
+const FIX = 'fix:run-preview01'
+Object.assign(window, { server: {
+  start: () => { corrected = halfway(true); correctionClaimed('co-preview', FIX, pressedAt(), { claimed: true, version: 1, message: '' }, 'conv-fix-1'); publishConsultationStatus('tab-1', { state: 'working', line: 'メールの下書きを直しています' }, 'conv-fix-1') },
+  end: (left: string[]) => {
+    const before = draft.body ?? ''
+    Object.assign(draft, { hash: H('e'), version: 2, subject: '本日のお礼と費用のご案内', body: before.replace('1,500,000 円', '1,300,000 円') })
+    Object.assign(approval, { hash: H('f'), changes: [{ ...approval.changes![0], after: 1300000, before: 1200000, beforeShown: '1,200,000円', afterShown: '1,300,000円', changePercent: 8, diffShown: '+100,000円' }] })
+    corrected = { runId: 'run-preview02', hash: H('6'), correction: { of: 'run-preview01', working: false, left, others: [{ title: '架空商事の議事録' }, { title: null }], changes: [
+      { slot: 'thanks', kind: 'mail', label: '件名', before: '本日はありがとうございました', after: draft.subject }, { slot: 'thanks', kind: 'mail', label: '本文', before, after: draft.body },
+      { slot: 'amount', kind: 'operation', label: '金額', before: '1,500,000円', after: '1,300,000円' },
+    ] } }
+    correctionEnded('co-preview', FIX, pressedAt(), true)
+  },
+  break: () => { corrected = halfway(false); correctionEnded('co-preview', FIX, pressedAt(), false) },
+  givenBack: () => { corrected = halfway(false); correctionClaimed('co-preview', FIX, pressedAt(), { claimed: false, reason: 'taken', said: 'まだ届いていません' }) },
+  refuse: (said: string) => correctionClaimed('co-preview', FIX, pressedAt(), { claimed: false, reason: 'taken', said }),
+  asked: () => correctionAsks('co-preview').map(a => ({ of: a.of, correction: a.correction, words: a.words, state: a.state })),
+  stops: () => stops,
+} })
 let reads = 0
 let presses = 0
 const set = (): PreparedSetView => ({
   runId: 'run-preview01', readiness: CASE === 'broken' ? 'incomplete' : 'ready', hash: SET_HASH, pressing: CASE === 'pressing' && reads === 1 ? { pressAgainAt: '2099-01-01T01:10:00.000Z' } : null,
+  ...(HOMEWORK ? { proposals: homework } : {}),
+  ...(corrected ? { step: 'sample-crm__prepare' } : {}),
   slots: [
     { slot: 'amount', kind: 'operation', id: approval.id, hash: approval.hash, state: states.amount },
     noMail ? { slot: 'thanks', kind: 'mail', id: null, hash: null, state: 'absent' }
       : { slot: 'thanks', kind: 'mail', id: draft.id, hash: draft.hash, state: states.thanks },
   ],
+  ...corrected,
 })
 const log = (input: PreparedPressInput) => {
   const el = document.getElementById('pressed')!
@@ -130,7 +171,7 @@ installElectronAPI({
     if (CASE === 'noanswer') throw new Error('no answer')
     reads++
     if (CASE === 'pressing' && reads > 1) states = { amount: 'sent', thanks: 'sent' }
-    return { success: true, prepared: set() }
+    return { success: true, prepared: set(), names: { 'u-sato': '佐藤 花' } }
   },
   readStepDeliverables: async () => {
     if (PAGE) return null
@@ -141,6 +182,11 @@ installElectronAPI({
       taskId: 'task-preview09', title: 'お礼と金額を確かめる', files: [], questions: POINTS === 'none' ? '確かめる点はありません' : '・人数は30名としました。合っていますか',
       prepared: [{ id: POINTS === 'other' ? 'outbound_message-other' : draft.id, type: 'outbound_message', state: 'draft', title: 'お礼のメール', version: 1, updatedAt: '2026-12-24T01:00:00Z' }],
     } as unknown as StepDeliverablesView
+  },
+  stopCorrection: async (...args: unknown[]) => {
+    stops.push(args)
+    corrected = { runId: 'run-preview02', hash: H('6'), correction: { of: 'run-preview01', working: false, changes: [], others: [], left: ['途中で止めました。全部は直っていないかもしれません'] } }
+    return { ok: true }
   },
   getApproval: async () => { const el = document.getElementById('approval-reads')!; el.textContent = String(Number(el.textContent) + 1); return { success: true, approval, names: {} } },
   sendOutboundMail: async (_c: string, id: string, hash: string, ...rest: unknown[]) => {
@@ -163,6 +209,7 @@ installElectronAPI({
   pressPreparedSet: async (_c: string, _r: string, input: PreparedPressInput): Promise<PreparedPressResult> => {
     log(input)
     presses++
+    if (CASE === 'changed' && params.has('newtext') && presses === 1) Object.assign(draft, { hash: H('e'), version: 2, body: '山田様\n\n金額を直した新しい本文です。' })
     if (CASE === 'changed' && presses === 1) return { success: true, press: { outcome: 'changed', slots: [] } }
     if (CASE === 'consent' || CASE === 'off') {
       states = { amount: 'sent', thanks: 'ready' }
@@ -190,7 +237,9 @@ installElectronAPI({
     if (CASE === 'lost') { states = { amount: 'sent', thanks: 'unknown' }; return { success: false, offline: true, code: null, error: 'つながりませんでした' } }
     const went = CASE === 'waiting' ? { amount: 'waiting', thanks: 'waiting' } as const : { amount: 'sent', thanks: 'sent' } as const
     states = went
-    return { success: true, press: { outcome: CASE === 'waiting' ? 'waiting' : 'done', slots: [
+    const adopted = input.adopt?.map(p => (params.has('already') && p.id === 'task-homework002' ? { id: p.id, state: 'already' as const } : p.id === 'task-homework003' ? { id: p.id, state: 'not-added' as const, error: params.has('gone') ? 'この案は、もう足せない状態になっていました。やることの一覧で確かめてください' : 'ほかの人が内容を変えました。' } : { id: p.id, state: 'added' as const }))
+    homework = homework.filter(p => !adopted?.some(a => a.id === p.id && (a.state === 'added' || params.has('gone'))))
+    return { success: true, press: { outcome: CASE === 'waiting' ? 'waiting' : 'done', ...(adopted ? { adopted } : {}), slots: [
       { slot: 'amount', kind: 'operation', id: approval.id, state: went.amount, code: null },
       { slot: 'thanks', kind: 'mail', id: draft.id, state: went.thanks, code: null },
     ] } }

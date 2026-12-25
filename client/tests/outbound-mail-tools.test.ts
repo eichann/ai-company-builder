@@ -17,7 +17,7 @@ import assert from 'node:assert/strict'
 import { createRecordsApi } from '../electron/records/api'
 import { createRecordTools, MAIL_ACTION_TOOLS } from '../electron/records/tools'
 import { createOutboundMailApi } from '../electron/features/outbound-mail/ipc'
-import { aiMailSummary, MAIL_DRAFT_PART_TYPE, MAIL_WORDS, readMailDraft, readMailDraftCard, type MailDraftCard } from '../shared/outbound-mail'
+import { aiMailSummary, MAIL_DRAFT_PART_TYPE, MAIL_WORDS, readMailDraft, readMailDraftCard, whomTitled, type MailDraftCard } from '../shared/outbound-mail'
 import { sessionMessageToUIMessage, uiMessageToSessionMessage } from '../src/features/chat/chatSessionMessages'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import type { TypeDefinition } from '../../shared/core/record-types'
@@ -310,4 +310,12 @@ test('the AI is told who wrote the words as they are: a person\'s words stay the
   assert.equal(aiMailSummary(read).lastChangedBy, 'human')
   // An older server says no more than the latest version's author.
   assert.equal(aiMailSummary(readMailDraft(draft({ lastChangedBy: 'ai' }))!).lastChangedBy, 'ai')
+})
+
+test('a card\'s title names the first of 宛先 as a person is spoken of, and counts everyone else it goes to', () => {
+  const r = (email: string, name: string | null = null) => ({ ref: email, email, name, source: 'typed', firstTime: false }) as OutboundMailView['to'][number]
+  assert.equal(whomTitled({ to: [r('suzuki@a-corp.example', '鈴木 一郎')], cc: [] }), '鈴木 一郎さん')
+  assert.equal(whomTitled({ to: [r('suzuki@a-corp.example', '鈴木 様'), r('b@a-corp.example')], cc: [r('c@a-corp.example')] }), '鈴木 様 ほか2人')
+  assert.equal(whomTitled({ to: [r('x@a-corp.example')], cc: [] }), 'x@a-corp.example')
+  assert.equal(whomTitled({ to: [], cc: [r('c@a-corp.example')] }), null)
 })

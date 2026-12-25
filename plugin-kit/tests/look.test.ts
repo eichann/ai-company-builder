@@ -1,19 +1,25 @@
 /** The look by another AI (src/look/): what it is told, what it says, what it keeps, and that it never stops nor stays silent. No AI is asked here. */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { lookCommand } from '../src/look/command'
 import { notFit, takenAll } from '../src/look/exam/result'
 import { SCREENS } from '../src/look/exam/screens'
 import { SENT_BACK, TIMES, differs, score, type Seen } from '../src/look/exam/score'
 import { lookAt, markOf, type AskAi, type Finding, type Judge } from '../src/look/judge'
 import { JUDGES, WITHOUT, inOrder } from '../src/look/judges'
-import { MOST_PICTURES, look, type Picture } from '../src/look/look'
+import { MOST_PICTURES, look as lookNow, type LookOptions, type Picture } from '../src/look/look'
 import { readRecord, writeRecord, type LookRecord } from '../src/look/record'
 import { runAi } from '../src/run-ai'
 import { KINDS, numbered, readStandard, type Kind } from '../src/look/standard'
 
+/** The look with all it told. */
+const look = async (name: string, pictures: Picture[], judges: Judge[], record: LookRecord, opts: LookOptions & { tell?: (line: string) => void } = {}) => {
+  const lines: string[] = []
+  return { ...await lookNow(name, pictures, judges, record, l => { lines.push(l); opts.tell?.(l) }, opts), lines }
+}
 const NONE: LookRecord = { plugins: {}, said: {} }
 const finding = (kind: Kind, where = '見本の値'): Finding => ({ kind, where, fix: '直す' })
 /** Finds these on every picture; the second AI says yes to all but the ones it is told to refuse. */
@@ -108,7 +114,7 @@ test('先の AI が使えない・読めない答えの時だけ、次の AI に
     let tries = 0
     const [first, next]: [Judge, ReturnType<typeof judge>] = [{ ...judge([]), id: 'first', name: '先の AI', ask: q => { tries += 1; return bad(q) } }, judge([finding('large')])]
     const told: Array<[string, number, number]> = []
-    const r = await look('p@0.1.0', ['a', 'b', 'c', 'd', 'e'].map(w => picture(w)), [first, next], NONE, { tell: l => told.push([l, tries, next.asked.length]) })
+    const r = await look('p@0.1.0', ['a', 'b', 'c', 'd', 'e'].map(w => picture(w)), [first, next], NONE, { tell: l => { if (l.includes('渡します')) told.push([l, tries, next.asked.length]) } })
     assert.equal(told.length, 2)
     assert.match(told[0][0], /^・ 画面の絵を 先の AI に渡します。見本に本物の人名・会社名があると、外の AI に渡ります$/)
     assert.match(told[1][0], /^・ 先の AI は使えませんでした（(ログインが 必要です|AI の答えが読めません)）。画面の絵を 見本の AI に渡します/)
@@ -160,6 +166,46 @@ test('全体の時間が過ぎたら、残りの枚数を「確かめていま�
   assert.match(r.lines.join('\n'), /確かめていません（4枚のうち、残り 3枚。時間切れです）/)
   assert.match(r.lines.join('\n'), /一番大事な値/)
   assert.deepEqual(Object.values(saved[0].plugins['p@0.1.0'].seen), [['large']])
+})
+
+test('指摘は、1枚見るごとにその場で出す。機械が見つけた所は、AI に渡す前に出す', async () => {
+  const j = judge([finding('large')])
+  const lines: string[] = []
+  let then: string[] = []
+  // What is out when the second picture is asked about is what a look stopped there leaves.
+  const slow: Judge = { ...j, ask: async q => {
+    if (q.png.toString() !== 'a') for (let n = 0; n < 100 && !lines.some(l => l.includes('一番大事な値')); n++) await new Promise(ok => setTimeout(ok, 10))
+    if (q.png.toString() !== 'a' && then.length === 0) then = [...lines]
+    return j.ask(q)
+  } }
+  const before: LookRecord = { ...NONE, plugins: { 'p@0.1.0': { fixes: 2, seen: {} } } }
+  await lookNow('p@0.1.0', [picture('a', ['青いボタンが 2つあります']), picture('b')], [slow], before, l => lines.push(l))
+  assert.deepEqual(then.map(l => /青いボタン|渡します|指示ではありません|一番大事な値.*見本の値 → 直す/.exec(l)?.[0]), ['青いボタン', '渡します', '指示ではありません', '一番大事な値が、大きく出ていない。見本の値 → 直す'])
+})
+
+test('写真を撮るだけで時間を使い切ったら、「時間切れ」と言う', { timeout: 60_000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'acb-kit-look-'))
+  const { env } = process
+  const log = console.log
+  const said: string[] = []
+  try {
+    writeFileSync(join(root, process.platform === 'win32' ? 'claude.exe' : 'claude'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    process.env = { ...env, PATH: root, CI: '', CODEX_SANDBOX: '', [WITHOUT]: '' }
+    console.log = (l: string) => { said.push(l) }
+    const kit = join(import.meta.dirname, '..', 'sample-acb-only')
+    await lookCommand(join(kit, 'sample-time-sheet@0.1.0'), join(kit, 'sample-time-sheet.sample.json'), { longestMs: 1 })
+  } finally { console.log = log; process.env = env; rmSync(root, { recursive: true, force: true }) }
+  assert.match(said.join('\n'), /^・ 見た目は確かめていません（時間切れです。画面の写真を/)
+})
+
+test('片付けに失敗しても、AI の答えはそのまま返す', { skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'no folder can be kept from being removed here' : false }, async () => {
+  const at: string[] = []
+  // A folder nothing may be removed from.
+  const code = "const fs = require('fs'); fs.mkdirSync('x'); fs.writeFileSync('x/y', ''); fs.chmodSync('x', 0o500); console.log('答え')"
+  const ran = await runAi({ command: process.execPath, name: '見本の AI', args: dir => { at.push(dir); return ['-e', code] }, input: '', timeoutMs: 20_000 })
+  assert.deepEqual([ran.lines[0], ran.failed], ['答え', null])
+  chmodSync(join(at[0], 'empty', 'x'), 0o700)
+  rmSync(at[0], { recursive: true, force: true })
 })
 
 test('時間が来た AI は、自分で始めた物ごと止めて、終わりの知らせを待たずに返す', { timeout: 30_000 }, async () => {
