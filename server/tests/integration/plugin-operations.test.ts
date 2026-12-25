@@ -1835,8 +1835,10 @@ describe('access taken away while the outside system answers (second authorizati
     expect(rows()).toEqual(before)
     expect(linked(outsideId)).toBeUndefined()
     const card = await services.approvals.get(opMember, id)
-    const { id: cid, state, pluginId, operation, hash, viewerMayApprove } = card.value.approval
-    expect(glance).toEqual({ id: cid, state, pluginId, operation, hash, viewerMayApprove, outcome: null })
+    const { id: cid, state, pluginId, operation, hash, viewerMayApprove, approver } = card.value.approval
+    // Whom it waits for is told by both alike: the list names nobody the card does not.
+    expect(approver).toEqual(expect.any(String))
+    expect(glance).toEqual({ id: cid, state, pluginId, operation, hash, viewerMayApprove, approver, outcome: null })
     // What the list was kept from: the card did look outside.
     expect(fake.requests.length).toBeGreaterThan(outside)
     // Someone who may not read it gets nothing, as from the card.

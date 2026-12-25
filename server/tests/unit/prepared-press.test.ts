@@ -527,7 +527,12 @@ describe('a message sent on its own card keeps its set\'s order (openBefore)', (
 
   it('something it rests on still to be looked at, by the member or by someone else, comes first', async () => {
     expect(await before({})).toEqual({ recordId: 'deal-abc123' })
-    expect(await before({ approvals: [approval('apr-1', { viewerMayApprove: false })] })).toEqual({ recordId: 'deal-abc123' })
+    // Only others' OK is left: whose, or null when no one person is asked.
+    const theirs = (id: string, approver: string | null) => approval(id, { viewerMayApprove: false, approver })
+    expect(await before({ approvals: [theirs('apr-1', 'u2')] })).toEqual({ recordId: 'deal-abc123', approver: 'u2' })
+    expect(await before({ approvals: [theirs('apr-1', null)] })).toEqual({ recordId: 'deal-abc123', approver: null })
+    // Something of the member's own is left too: that comes first.
+    expect(await before({ sends: [AMOUNT, NOTE, MAIL], approvals: [approval('apr-1'), { ...theirs('apr-2', 'u2'), operation: 'add_note' }] })).toEqual({ recordId: 'deal-abc123' })
   })
 
   it('nothing before it: declared first, or resting on nothing', async () => {

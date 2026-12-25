@@ -127,10 +127,12 @@ export const MAIL_WORDS = {
   consentNote: 'メールを送るには、Google で「メールを送る許可」が要ります。',
   openSlackSettings: 'Slack の設定を開く',
   setFirst: '先に確かめる物があります。一緒に用意されたものが決まってから送れます。',
+  setWaits: (name: string | null) => `${name ? `${name}さん` : 'ほかの人'}の承認を待っています。承認されたら送れます。`,
   openSet: 'まとめて確かめる',
   readAgain: '読み直す',
   sendingNow: 'いま送っている途中です。少し待ってから［読み直す］を押すと、送れたか分かります。',
   lostStill: 'まだ送れたか確かめられません。少し待ってから、もう一度［読み直す］を押してください。',
+  lostTooSoon: 'まだ記録がありません。少し待ってから、もう一度確かめてください。',
   lostNotSent: '読み直しました。送った記録はありません。送るときは、もう一度送るボタンを押してください。',
   byAi: 'AI が下書き',
   awaitReply: (day: string) => `返事を待つ（来なければ ${day}の朝に知らせる）`,
@@ -374,6 +376,8 @@ const SCHEDULE_AGAIN = ' This reply settles the meeting time in `schedule`: when
 
 /** A send that left this app and whose answer never came (or was no answer): it may have gone. Told by code, never as 「操作できません」. */
 export const SEND_RESULT_LOST = 'SEND_RESULT_LOST'
+/** How long after a lost answer 「送った記録はありません」 is not said yet: the send may still be reaching the server. */
+export const SEND_SETTLES_MS = 15_000
 export const SEND_RESULT_LOST_TEXT = '送れたか分かりません。送信済みを確かめてください。'
 
 export const OUTBOUND_MAIL_OFFLINE_TEXT = 'サーバーに接続できないため、いまは操作できません（オフラインの可能性があります）。'

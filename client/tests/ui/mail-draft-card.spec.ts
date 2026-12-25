@@ -635,8 +635,13 @@ for (const where of ['the card', 'the reply box'] as const) {
     await card.getByRole('button', { name: '読み直す' }).click()
     await expect(card).toContainText('まだ送れたか確かめられません。')
     await expect(send).toHaveCount(0)
-    // Read again and nothing went: it can be sent.
+    // No record yet, right after: the send may still be on its way there.
     await change(page, { sending: undefined }, false)
+    await card.getByRole('button', { name: '読み直す' }).click()
+    await expect(card).toContainText('まだ記録がありません。少し待ってから')
+    await expect(send).toHaveCount(0)
+    // Read again a while later and nothing went: it can be sent.
+    await page.evaluate(() => { const now = Date.now.bind(Date); Date.now = () => now() + 20_000 })
     await card.getByRole('button', { name: '読み直す' }).click()
     await expect(card).toContainText('送った記録はありません。')
     await expect(held).toHaveCount(0)
