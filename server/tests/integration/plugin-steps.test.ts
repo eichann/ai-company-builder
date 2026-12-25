@@ -807,7 +807,7 @@ describe('a create from a meeting that was settled: a run nobody asked for never
   const ask = (meetingId: string, title: string, runId: string | null, conversationId: string | null = null) =>
     services.approvals.createOrRequest(member, { kind: 'ai', source: 'claude-code', runId, conversationId }, 'sample-sales', 'create_deal',
       { title, fields: { next_step: '提案書を送る' }, note: '新しい相談があったため', basis: { meetingId, quote: '新しい研修も相談したい' } })
-  const SETTLED = { ok: false, kind: 'conflict', body: { code: 'SOURCE_SETTLED' } }
+  const SETTLED = { ok: false, kind: 'conflict', body: { code: 'SOURCE_SETTLED', error: expect.stringContaining('別の話なら、その題を結果に書いて本人に知らせて') } }
   const NEW = { ok: true, value: { existing: false } }
   const withdraw = async (r: Json) => expect(await services.approvals.withdraw(member, r.value.approval.id)).toMatchObject({ ok: true })
 

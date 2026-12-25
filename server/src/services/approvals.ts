@@ -102,7 +102,7 @@ const SCAN_MAX = 2000
  */
 const SETTLED_STATES: readonly ApprovalState[] = ['approved', 'failed', 'sent_back', 'withdrawn']
 const SOURCE_SETTLED = {
-  error: '同じ会議からの案は、もう決まっています。自動では出し直しません。何も作っていません。出し直すのは、本人に頼まれた時だけです', code: 'SOURCE_SETTLED',
+  error: '同じ会議からの案は、もう決まっています。自動では出し直しません。何も作っていません。出し直すのは、本人に頼まれた時だけです。別の話なら、その題を結果に書いて本人に知らせてください', code: 'SOURCE_SETTLED',
 } as const
 /** Rows per page of the lookup by a Skill's destination (read to the end). */
 const DESTINATION_PAGE = 200
