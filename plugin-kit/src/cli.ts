@@ -364,7 +364,7 @@ async function run(argv: string[]): Promise<number> {
         throw err
       }
       console.log(`デモを書き出しました: ${out}（中身の指紋 ${demoMark(html)?.demo.slice(0, 12)}）\nブラウザでも、アプリの HTML の表示でも、開くだけで動きます（どこにもつながりません）。台本: ${script}`)
-      await lookCommand(pos[0], data, { skip: flags['no-look'] === true })
+      await lookCommand(pos[0], data, { script, skip: flags['no-look'] === true })
       return 0
     }
     case 'ui': {

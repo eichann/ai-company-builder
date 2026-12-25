@@ -19,23 +19,29 @@ import { KIT } from './standard'
 const RECORD = join('.acb-kit', 'look.json')
 /** What `test-ui --shots` leaves for this: each place once, at the width an app's window has. */
 export const SCREENS_FILE = 'screens.json'
+/** `text`: every word in the picture, to be checked before it leaves this PC. */
+export interface PicturedScreen { file: string; title: string; text: string; notes: string[] }
 
 /** Pictures alone (no smoke test, no demo script): the shots project of the kit's screen tests. */
-function takePictures(dir: string, data: string, out: string): boolean {
+function takePictures(dir: string, data: string, out: string, script: string | null): boolean {
   const cli = createRequire(join(KIT, 'package.json')).resolve('@playwright/test/cli')
-  // Its AI's runs (a screen that shows them has nothing to show without), not played.
-  const script = demoScriptFor(dir, existsSync)
   const r = spawnSync(process.execPath, [cli, 'test', '--config', join(KIT, 'ui-test', 'playwright.config.ts'), '--project', 'shots', '--output', join(out, 'results')], {
-    stdio: 'ignore', env: { ...process.env, ACB_KIT_PLUGIN: resolve(dir), ACB_KIT_DATA: resolve(data), ACB_KIT_SPECS: '', ACB_KIT_DEMO: script ? resolve(script) : '', ACB_KIT_SHOTS: out, ACB_KIT_SHOTS_SCREENS: '1' },
+    stdio: 'ignore', env: { ...process.env, ACB_KIT_PLUGIN: resolve(dir), ACB_KIT_DATA: resolve(data), ACB_KIT_SPECS: '', 
+      // The AI's runs a screen shows come with the demo's script; the script itself is not played.
+      ACB_KIT_DEMO: script ? resolve(script) : '', ACB_KIT_SHOTS: out, ACB_KIT_SHOTS_SCREENS: '1' },
   })
   return r.status === 0
 }
 
-const readPictures = (from: string): Picture[] => (JSON.parse(readFileSync(join(from, SCREENS_FILE), 'utf8')) as Array<{ file: string; title: string; notes: string[] }>)
-  .map(s => ({ title: s.title, notes: s.notes, png: readFileSync(join(from, s.file)) }))
+/** Why these pictures must stay on this PC: the exported demo's rule (guard.ts), on the words the pictures show, wherever they came from. */
+function realOnScreen(screens: readonly PicturedScreen[], sample: string): string | undefined {
+  const sources = screens.map(s => ({ where: s.title, text: s.text }))
+  // An address counts as real even when the sample holds it (only example domains do not); a number, when the sample does not.
+  return [...strayContacts('', sources).filter(p => p.includes('メールアドレス')), ...strayContacts(sample, sources)][0]
+}
 
 /** Prints what the look says. Never throws and gives nothing back: it must not change how the asking command ends. */
-export async function lookCommand(dir: string, data: string | null, opts: { shots?: string; skip?: boolean } = {}): Promise<void> {
+export async function lookCommand(dir: string, data: string | null, opts: { shots?: string; script?: string; skip?: boolean } = {}): Promise<void> {
   const say = (line: string) => console.log(line)
   if (opts.skip) return say(`・ 見た目はまだ確かめていません。人に見せる前に: acb-kit look ${dir}`)
   if (process.env.CI) return say(notLooked('CI では AI を使いません'))
@@ -44,9 +50,9 @@ export async function lookCommand(dir: string, data: string | null, opts: { shot
   let made: string | null = null
   try {
     if (!data) return say(notLooked('見本データがありません'))
-    // What leaves this PC is a picture of the sample: the same rule as an exported demo (guard.ts), its own addresses too.
-    const real = dataSourceProblem(data) ?? strayContacts('', [{ where: '見本データ', text: readFileSync(data, 'utf8') }]).find(p => p.includes('メールアドレス'))
-    if (real) return say(notLooked(`本物の人や会社の情報かもしれないので、AI に渡しませんでした。${real}`))
+    const refuse = (why: string) => say(notLooked(`本物の人や会社の情報かもしれないので、AI に渡しませんでした。${why}`))
+    const notSample = dataSourceProblem(data)
+    if (notSample) return refuse(notSample)
     const here = JUDGES.filter(onThisPc)
     if (here.length === 0) return say(notLooked(`${JUDGES.map(j => j.name).join(' か ')} がこの PC に見つかりません`))
     const judge = here.find(j => notFit(j) === null)
@@ -54,10 +60,14 @@ export async function lookCommand(dir: string, data: string | null, opts: { shot
     let from = opts.shots
     if (!from || !existsSync(join(from, SCREENS_FILE))) {
       from = made = mkdtempSync(join(tmpdir(), 'acb-kit-look-'))
-      if (!takePictures(dir, data, made)) return say(notLooked('画面の写真を撮れませんでした。acb-kit test-ui で画面を確かめてください'))
+      if (!takePictures(dir, data, made, opts.script ?? demoScriptFor(dir, existsSync))) return say(notLooked('画面の写真を撮れませんでした。acb-kit test-ui で画面を確かめてください'))
     }
-    const pictures = readPictures(from)
-    if (pictures.length === 0) return
+    const shots = from
+    const screens = JSON.parse(readFileSync(join(shots, SCREENS_FILE), 'utf8')) as PicturedScreen[]
+    if (screens.length === 0) return
+    const real = realOnScreen(screens, readFileSync(data, 'utf8'))
+    if (real) return refuse(real)
+    const pictures: Picture[] = screens.map(s => ({ title: s.title, notes: s.notes, png: readFileSync(join(shots, s.file)) }))
     say(`別の AI（${judge.name}）が、画面の絵だけを見て確かめています…`)
     const r = await look(resolve(dir).split(sep).pop()!, pictures, judge, readRecord(RECORD))
     for (const l of r.lines) say(l)

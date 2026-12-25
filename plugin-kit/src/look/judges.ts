@@ -6,6 +6,7 @@
 import { spawnSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { CODEX_TEXT_OVERRIDES } from '../../../client/electron/agents/codex-overrides'
 import { runAi, type AiRan } from '../run-ai'
 import type { AskAi, Judge } from './judge'
 
@@ -37,7 +38,10 @@ const codex: AskAi = async q => read(await runAi({
     writeFileSync(schema, JSON.stringify(q.schema))
     writeFileSync(picture, q.png)
     return ['exec', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--ignore-rules', '-s', 'read-only', '--color', 'never', '--json',
-      '--output-schema', schema, '-m', q.model, '-c', 'model_reasoning_effort=low', '-i', picture, '-']
+      '--output-schema', schema, '-m', q.model,
+      // Read-only still reads: a text on the screen could ask it to. The app's own list for an AI that only answers.
+      ...CODEX_TEXT_OVERRIDES.flatMap(o => ['-c', o]),
+      '-c', 'model_reasoning_effort=low', '-i', picture, '-']
   },
   input: q.text,
 }), e => { const item = e.item as { type?: unknown; text?: unknown } | undefined; return e.type === 'item.completed' && item?.type === 'agent_message' ? item.text : undefined })

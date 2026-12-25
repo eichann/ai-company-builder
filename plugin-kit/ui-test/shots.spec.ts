@@ -11,7 +11,7 @@ import type { Page } from '@playwright/test'
 import { buildDemo } from '../src/demo/export'
 import { guideNow } from '../src/demo/guide-now'
 import { loadPlugin } from '../src/load'
-import { SCREENS_FILE } from '../src/look/command'
+import { SCREENS_FILE, type PicturedScreen } from '../src/look/command'
 import { lookNotes, readScreen } from '../src/screen-look'
 import { expect, pluginUnderTest, test } from './fixtures'
 
@@ -53,7 +53,7 @@ test('画面の写真を残す', async ({ kit, page }) => {
   mkdirSync(out, { recursive: true })
   const rows: Row[] = []
   /** For the look (src/look/command.ts): each place once, as the app's window shows it, with what a machine sees on it. */
-  const screens: Array<{ file: string; title: string; notes: string[] }> = []
+  const screens: PicturedScreen[] = []
   const add = async (row: Row, width: number, name: string, caption: string) => {
     const file = `${name}.png`
     row.shots.push({ file, caption, cut: await shoot(page, width, join(out, file)) })
@@ -82,7 +82,11 @@ test('画面の写真を残す', async ({ kit, page }) => {
         await page.locator('button.slot[aria-current=true]').evaluate(b => (b as HTMLButtonElement).click())
         await kit.settle()
         await add(row, width, `screen-${seen.size}-${width}`, `幅 ${width}`)
-        if (width === WIDTHS[0]) screens.push({ file: row.shots.at(-1)!.file, title: slot.label, notes: lookNotes(await page.frameLocator('#frame').locator('body').evaluate(readScreen), stateNames) })
+        if (width === WIDTHS[0]) {
+          const body = page.frameLocator('#frame').locator('body')
+          const typed = await body.evaluate(b => Array.from(b.querySelectorAll('input, textarea')).map(f => (f as HTMLInputElement).value).join('\n'))
+          screens.push({ file: row.shots.at(-1)!.file, title: slot.label, text: `${await body.innerText()}\n${typed}`, notes: lookNotes(await body.evaluate(readScreen), stateNames) })
+        }
       }
     }
     writeFileSync(join(out, SCREENS_FILE), JSON.stringify(screens))

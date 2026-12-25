@@ -13,7 +13,7 @@ const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const roots: string[] = []
 test.afterAll(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }) })
 
-function copied(ai: string | null) {
+function copied(ai: string | null, command: 'claude' | 'codex' = 'claude') {
   const root = mkdtempSync(join(tmpdir(), 'acb-kit-look-test-'))
   roots.push(root)
   cpSync(join(KIT, 'sample-acb-only'), root, { recursive: true })
@@ -22,16 +22,16 @@ function copied(ai: string | null) {
   // Alone, not with what lies beside it: on a developer's Mac that is a real `codex`.
   for (const own of ['node', 'npx']) symlinkSync(join(dirname(process.execPath), own), join(bin, own))
   if (ai !== null) {
-    writeFileSync(join(bin, 'claude'), `#!${process.execPath}
+    writeFileSync(join(bin, command), `#!${process.execPath}
 if (process.argv.includes('--version')) process.exit(0)
 let asked = ''
 process.stdin.on('data', d => { asked += d }).on('end', () => {
-  require('fs').appendFileSync(${JSON.stringify(join(root, 'asked.jsonl'))}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), files: require('fs').readdirSync('.'), message: JSON.parse(asked).message }) + '\\n')
+  require('fs').appendFileSync(${JSON.stringify(join(root, 'asked.jsonl'))}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), files: require('fs').readdirSync('.'), message: asked.startsWith('{') ? JSON.parse(asked).message : asked }) + '\\n')
   const answer = asked.includes('# 指摘') ? { real: [true] } : { findings: [{ kind: 'large', where: '合計の時間', fix: '大きくする' }] }
   ${ai}
 })
 `)
-    chmodSync(join(bin, 'claude'), 0o755)
+    chmodSync(join(bin, command), 0o755)
   }
   const run = (args: string[], env: Record<string, string> = {}) => {
     const r = spawnSync(process.execPath, [join(KIT, 'bin', 'acb-kit.mjs'), ...args], {
@@ -66,6 +66,19 @@ test('look は画面の絵と基準だけを、道具も設定もない AI に�
   expect(d.asked()).toHaveLength(2)
 })
 
+test('Codex しか無い PC では Codex が見る。渡すのは絵と文だけで、道具は切ってある', () => {
+  test.setTimeout(120_000)
+  const d = copied("console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify(answer) } }))", 'codex')
+  const r = d.run(['look', PLUGIN])
+  expect(r.said).toContain('一番大事な値が、大きく出ていない。合計の時間 → 大きくする')
+  const asked = d.asked()
+  expect(asked).toHaveLength(2)
+  for (const a of asked) {
+    expect(a.files).toEqual([])
+    expect(a.args).toEqual(expect.arrayContaining(['--ephemeral', '--ignore-user-config', '--ignore-rules', 'read-only', '-i', 'features.shell_tool=false', 'features.view_image=false', 'web_search="disabled"']))
+  }
+})
+
 test('AI が無い・失敗する・CI・本物らしい宛先のある見本では、「確かめていません」と理由を言って進む', () => {
   test.setTimeout(120_000)
   expect(copied(null).run(['look', PLUGIN])).toMatchObject({ status: 0, said: expect.stringMatching(/確かめていません（Claude Code か Codex がこの PC に見つかりません）/) })
@@ -74,8 +87,9 @@ test('AI が無い・失敗する・CI・本物らしい宛先のある見本で
   const d = copied(ANSWERS)
   expect(d.run(['look', PLUGIN], { CI: 'true' })).toMatchObject({ status: 0, said: expect.stringContaining('CI では AI を使いません') })
   expect(d.run(['look', PLUGIN], { CODEX_SANDBOX: 'seatbelt' })).toMatchObject({ status: 0, said: expect.stringContaining('囲いの外で動かす許可') })
-  const data = join(d.root, 'sample-time-sheet.sample.json')
-  writeFileSync(data, JSON.stringify({ ...JSON.parse(readFileSync(data, 'utf8')), note: 'hanako@real-company.co.jp' }))
+  // Written in the screen's own program, not in the sample: what counts is what the picture shows.
+  const screen = join(d.root, PLUGIN, 'ui', 'index.js')
+  writeFileSync(screen, readFileSync(screen, 'utf8').replace("}, '作業時間')", "}, '作業時間 hanako@real-company.co.jp')"))
   expect(d.run(['look', PLUGIN])).toMatchObject({ status: 0, said: expect.stringContaining('AI に渡しませんでした') })
   expect(d.asked()).toHaveLength(0)
 })

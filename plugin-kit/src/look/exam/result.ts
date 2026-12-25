@@ -1,6 +1,8 @@
 /**
  * What each judge answered in its last exam, committed (result.json: kinds only). A judge asks for its result by its own
  * mark: another prompt, standard, model or set of pictures has no result yet, and a judge without one is not used.
+ * The kit's colours and parts the pictures are drawn with are not in the mark: they are changed for other reasons, by people
+ * who then could not merge without an AI at hand; the faults put in stay the same faults.
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
