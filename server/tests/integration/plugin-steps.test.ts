@@ -914,10 +914,10 @@ describe('a create from a meeting that was settled: a run nobody asked for never
 
       // Pressed: seen by whom a request the person asked is.
       const pressedAsked = await ask(meetingOf(), '本人が頼んで押す案', null, 'conv-ps-talk')
-      // The step hears of the press once, inside the request's own write: by its run, or — asked in a consultation — by its meeting.
+      // The step hears of the press once, inside the request's own write: its run, else only the record it names (a create names none; never by its meeting).
       const pressed = vi.spyOn(services.pluginSteps, 'pressed').mockImplementation(() => { expect(db.inTransaction).toBe(true) })
       for (const a of [pressedAsked.value.approval, alone.value.approval]) await services.approvals.approve(member, a.id, { hash: a.hash, reason: '確かめました' })
-      const of = (runId: string | null) => [expect.objectContaining({ userId: member.userId }), { runId, pluginId: 'sample-sales', recordId: null, meetingId: expect.stringMatching(/^meeting-settled/) }]
+      const of = (runId: string | null) => [expect.objectContaining({ userId: member.userId }), { runId, pluginId: 'sample-sales', recordId: null }]
       expect(pressed.mock.calls).toEqual([of(null), of(aloneRun)])
       pressed.mockRestore()
       const { folder, personalOwner } = companyData.forCompany(CO).records.byIds([id])[0]

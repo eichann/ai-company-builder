@@ -9,9 +9,8 @@
  *   list, at the claim and, for a run already going, at everything but closing its own record;
  * - only for one who may make the record (`create_who`), run by that person's AI only, and read by that person alone — no
  *   owner, admin or department manager — until they press what it brought; then by whom its type says, as any other of it;
- * - what counts as the press: an approval of theirs (by its run, or by its meeting when asked again in a consultation) or a mail
- *   of its run sent by them — never a send-back, a withdrawal or a request gone stale (plugin-steps.test.ts); what its runs made
- *   goes with it, except what names something fewer people read;
+ * - what counts as the press: an approval of theirs (of a request its run made, or that names it) or a mail of its run sent by them —
+ *   never a send-back, a withdrawal or a request gone stale (plugin-steps.test.ts); that record alone moves, nothing made on the way;
  * - which it is is the record's, not the step's: a second step going on from it is as little asked for as the first;
  * - a plugin without the line does as before;
  * - a declaration that would show the meeting to others, or could never run, is refused.
@@ -99,8 +98,6 @@ beforeAll(async () => {
   }
   put('sample-hiring', manifest('sample-hiring', '応募の面談', 'applicant_look'), 'applicant_look', typeFile('応募の下調べ'))
   put('sample-repairs', manifest('sample-repairs', '機械の修理', 'repair_look'), 'repair_look', typeFile('修理の下調べ', 'create_who: [dept_manager, admin, ai]\naudience: [{ field: assignee }]'))
-  // Two works of one business, each begun by the same meeting (turned on by its own test).
-  put('sample-twins', manifest('sample-twins', '現場の相談', 'site_look').replace('  again:', `${/ {2}look:\n[\s\S]*?(?= {2}again:)/.exec(manifest('sample-twins', '現場の相談', 'site_look'))![0].replace('look:', 'price:')}  again:`), 'site_look', typeFile('現場の下調べ'))
   put('sample-plain', manifest('sample-plain', '行がない手順', 'plain_look', ''), 'plain_look', typeFile('行がない'))
   process.env.PLUGINS_DIR = shelf
   for (const k of ['log', 'warn', 'error'] as const) vi.spyOn(console, k).mockImplementation(() => {})
@@ -325,41 +322,31 @@ describe('until its person presses what it brought, the record is theirs alone',
     expect(services.pluginSteps.callOf(member, ai(member, fixing))).toEqual({ asked: true, unpressed: true })
     const task = await make(fixing, {}, 'conv-oo-fix')
     expect(place(task)).toEqual(ALONE)
-    // Pressed on what the correction brought: the record, and what each of its runs made.
+    // Pressed on what the correction brought: the record it was on.
     services.pluginSteps.pressed(member, { runId: fixing })
-    expect([place(id), place(task)]).toEqual([{ folder: '現場', personalOwner: null }, { folder: '現場', personalOwner: null }])
+    expect([place(id), place(task)]).toEqual([{ folder: '現場', personalOwner: null }, ALONE])
   })
 
-  it('pressed: what its run made goes with it, not what names something fewer people read, nor what they made elsewhere', async () => {
-    const { meeting: m, id, run } = await begun()
-    const [plain, ofMeeting] = [await make(run), await make(run, { folder: undefined, links: { meeting: [m] } })]
-    const own = services.recordEngine.create(member, { kind: 'human', source: null }, { type: 'task', title: '自分の覚え書き', personal: true }).value.record.id
+  it('pressed: that record alone. What its run made stays theirs alone, a place said or not, or said to be theirs', async () => {
+    const { id, run } = await begun()
+    const made = [await make(run), await make(run, { folder: undefined }), await make(run, { folder: undefined, personal: true })]
     services.pluginSteps.pressed(member, { runId: run })
-    expect([id, plain, ofMeeting, own].map(x => place(x).personalOwner)).toEqual([null, null, member.userId, member.userId])
-  })
-
-  it('asked again in a consultation and pressed: found by its meeting, for its own plugin and its person only', async () => {
-    const { meeting: m, id } = await begun()
-    for (const [who, pluginId] of [[member, 'sample-plain'], [member, 'sample-repairs'], [admin, 'sample-hiring']] as const) services.pluginSteps.pressed(who, { runId: null, pluginId, meetingId: m })
-    services.pluginSteps.pressed(member, { runId: null, pluginId: 'sample-hiring', meetingId: meeting(1) })
-    expect(place(id)).toEqual(ALONE)
-    services.pluginSteps.pressed(member, { runId: null, pluginId: 'sample-hiring', meetingId: m })
     expect(place(id)).toEqual({ folder: '現場', personalOwner: null })
+    for (const t of made) expect(place(t)).toEqual(ALONE)
+    // …and each is shown from its own card.
+    expect(services.recordEngine.share(member, { kind: 'human' }, made[1], { folder: '現場', expectedVersion: handle.records.states([made[1]])[0].version }).ok).toBe(true)
+    for (const [who, m] of OTHERS) expect(met(m, made[1]), who).toContain('detail')
   })
 
-  it('two works begun by one meeting, asked again in a consultation: neither is shown by a guess, the one named is', async () => {
-    const i = await services.plugins.install(owner, 'sample-twins', { version: '0.1.0', keyId: null })
-    expect(i.ok, JSON.stringify(i)).toBe(true)
-    expect((await services.plugins.setEnabled(owner, 'sample-twins', { enabled: true })).ok).toBe(true)
-    try {
-      const m = meeting(1)
-      await finish(member, m)
-      const [a, b] = opened(m).filter(r => r.type === 'site_look').map(r => r.id)
-      services.pluginSteps.pressed(member, { runId: null, pluginId: 'sample-twins', meetingId: m })
-      expect([place(a), place(b)]).toEqual([ALONE, ALONE])
-      services.pluginSteps.pressed(member, { runId: null, pluginId: 'sample-twins', meetingId: m, recordId: b })
-      expect([place(a), place(b)]).toEqual([ALONE, { folder: '現場', personalOwner: null }])
-    } finally { await services.plugins.setEnabled(owner, 'sample-twins', { enabled: false }) }
+  it('pressed without a run of a step (a consultation): the record the request names, and no other of the same business', async () => {
+    const [a, b] = [await begun(), await begun()]
+    const press = (who: Json, recordId: string | null) => services.pluginSteps.pressed(who, { runId: null, pluginId: 'sample-hiring', recordId })
+    press(member, null)
+    press(member, bundle())
+    press(admin, a.id)
+    expect([place(a.id), place(b.id)]).toEqual([ALONE, ALONE])
+    press(member, b.id)
+    expect([place(a.id), place(b.id)]).toEqual([ALONE, { folder: '現場', personalOwner: null }])
   })
 
   it('only a mail or a reply was prepared: sent by them is the press; not sent, or thrown away, is not', async () => {

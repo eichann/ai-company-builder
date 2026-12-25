@@ -589,7 +589,20 @@ test('a plugin’s record of the member alone: shown to a department from its ca
   await expect(form).toContainText('「営業部」に出します。そこで、この種類の記録を見られる人に見えるようになります。')
   await form.getByRole('button', { name: 'この部署に出す' }).click()
   await expect(page.locator('#opened')).toHaveText('share sample_look-0000k1 営業部@3')
+  await expect(page.getByTestId('record-card').getByRole('status')).toHaveText(/に出しました/)
+  await expect(page.getByText('AI が一緒に作った物は')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /^あなただけ（/ })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('…with something the AI made still theirs alone: it says that one is shown from its own card', async ({ page }) => {
+  const state = await openPreview(page, 'record-card', { record: 'looked', made: '1' })
+  await page.getByRole('button', { name: 'あなただけ（部署に出す）' }).click()
+  const form = page.getByRole('dialog', { name: '部署に出す' })
+  await form.getByLabel('出す先').selectOption({ label: '営業部' })
+  await form.getByRole('button', { name: 'この部署に出す' }).click()
+  await expect(page.getByTestId('record-card').getByRole('status')).toContainText('「営業部」に出しました。AI が一緒に作った物は、それぞれのカードから出せます')
+  await expect(page.locator('#opened')).toHaveText('share sample_look-0000k1 営業部@3')
   expectNoPageErrors(state)
 })
 

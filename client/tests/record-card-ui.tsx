@@ -105,7 +105,7 @@ const projectCard = () => {
 }
 // `?record=looked`: a business plugin's record that began by itself, the member's alone until shown.
 let looked: RecordSummary = { ...rec('sample_look-0000k1', 'sample_look', '応募の下調べ', 'looked', { assignee: ME }), personal: true }
-const lookedCard = () => ({ record: { ...view(looked), typeLabel: '応募の下調べ', kind: 'other' as const }, version: looked.version, fields: [], history: [], links: [], viewers: { kind: 'only-you' as const, text: 'あなただけ', count: 1 } })
+const lookedCard = () => ({ record: { ...view(looked), typeLabel: '応募の下調べ', kind: 'other' as const }, version: looked.version, fields: [], history: [], links: params.get('made') === '1' ? [{ label: 'もとの下調べ', record: { ...view(rec('task-0000k2', 'task', '応募の返事を書く', 'todo', { assignee: ME })), personal: true as const }, recordVersion: 3 }] : [], viewers: { kind: 'only-you' as const, text: 'あなただけ', count: 1 } })
 const replyCard = () => ({ record: view(reply), version: reply.version, detail: recordDetailOf(reply, people, ME, replyDef) ?? undefined, fields: [], history: [], links: [], viewers: { kind: 'only-you' as const, text: 'あなただけ', count: 1 } })
 
 const realField = params.get('field') === 'real'

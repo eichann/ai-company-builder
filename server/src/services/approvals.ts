@@ -297,7 +297,7 @@ export interface ApprovalGlance {
 export interface ApprovalSteps {
   callOf(member: Member, actor: ActorInput): { asked: boolean; unpressed: boolean }
   /** Inside the press's transaction. */
-  pressed(member: Member, by: { runId: string | null; pluginId: string; recordId: string | null; meetingId: string | null }): void
+  pressed(member: Member, by: { runId: string | null; pluginId: string; recordId: string | null }): void
 }
 
 export function createApprovalService(deps: ApprovalDeps) {
@@ -1599,10 +1599,11 @@ export function createApprovalService(deps: ApprovalDeps) {
             recordId: a.row.id, action, expectedVersion: a.version, to: next.to,
             fields: { next_actor: null, ...fields }, actor, note, showIn: sent ? shownWhenPressed(handle, payload, pluginNow) : undefined, ...(decision ? { decisionReason: note } : {}), notify: [a.requestedBy],
           })
-          // Sent (also when refused there): the request and the record that began by itself are shown together, or neither.
+          // Sent (also when refused there): the request is shown and, with it, the record that began by itself whose run made
+          // it or that it names — when that one cannot be placed it stays its person's alone, the request is shown all the same.
           return deps.transactions.run(() => {
             const moved = move()
-            if (moved.ok && sent) steps.pressed(member, { runId: first?.runId ?? null, pluginId: payload.plugin.id, recordId: payload.record?.id ?? null, meetingId: payload.basis.meetingId })
+            if (moved.ok && sent) steps.pressed(member, { runId: first?.runId ?? null, pluginId: payload.plugin.id, recordId: payload.record?.id ?? null })
             return moved
           })
         }

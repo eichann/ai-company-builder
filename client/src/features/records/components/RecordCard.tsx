@@ -318,6 +318,7 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   // 「部署・全社に出す」 from the 「あなただけ」 badge (records.md "Owner-only records"): a まとまり, a 決めたこと or a plugin's record
   // the AI made for the member alone (`widensOnCard`). Its linked records of the member's alone follow only when chosen (off at first); each is its own share.
   const linkedOwn = ownOnlyLinked(card.links, card.record.id)
+  const widens = !viewOnly && card.version !== undefined ? widensOnCard(card.record) : null
   const widen = async (target: ShareTarget, alsoLinked: boolean): Promise<string | null> => {
     if (card.version === undefined) return null
     setBusy(true)
@@ -330,10 +331,11 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
     const where = 'company' in target ? '全社' : `「${target.name}」`
     const more = r.shown > 0 ? `（つながっている${r.shown}件も）` : ''
     const refused = r.refused > 0 ? `。つながっている${r.refused}件は出せませんでした：${r.firstRefusal ?? ''}` : ''
-    changed(`${where}に出しました${more}${refused}`, null)
+    // A plugin's record: what the AI made with it and still is the member's alone does not follow by itself.
+    const rest = widens === 'department' && linkedOwn.length > r.shown + r.refused ? '。AI が一緒に作った物は、それぞれのカードから出せます' : ''
+    changed(`${where}に出しました${more}${refused}${rest}`, null)
     return null
   }
-  const widens = !viewOnly && card.version !== undefined ? widensOnCard(card.record) : null
   const widenTo = { folders: shareFolders, company: widens === 'company', byType: widens === 'department', busy, linked: linkedOwn.length, onShare: widen }
   const seenBy = widens ? <ShareWider {...widenTo} /> : null
   // …and the same chooser as a plain button beside the title (usability memo 70): the badge alone was not seen as one.
