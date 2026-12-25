@@ -6,18 +6,19 @@
  * What is waited for stands on an outside site (a request to be approved, a thing lent out): somebody looks and answers
  * with a `Standing`. No site, no service and no line of business is named here. Pure.
  */
-import { inWorkingHours, WORKING_HOURS } from './business-days'
+import { inWorkingHours, isBusinessDay, WORKING_HOURS } from './business-days'
 import { companyNow, companyTimeMs } from './calendar'
 import { CHAT_REPLY_LIMITS, canonicalMailText, chatReplyProblems } from './mail'
 import { canonicalJson } from './fixed-content'
+import type { LedgerValue } from './record-ledger'
 import { marksLeft } from './unfilled-marks'
 
-/** What was seen of the thing waited for. `waiting.on`: the member whose turn it is (null: not known). Only `waiting` lets a reminder leave. */
+/** What was seen of the thing waited for. `waiting.on`: the member whose turn it is (null: not known). Only `waiting` lets a reminder leave.
+ * `done`: it came to its end; `cannot_go_on`: it will not, as it is. `said`: how the business calls that, for the member's notice. */
 export type Standing =
   | { is: 'waiting'; on: string | null }
-  | { is: 'done' }
-  | { is: 'returned' }
-  | { is: 'withdrawn' }
+  | { is: 'done'; said?: string }
+  | { is: 'cannot_go_on'; said?: string }
   | { is: 'unsure' }
 
 export interface ReminderRound {
@@ -35,8 +36,13 @@ export interface ReminderContent {
   recordId: string
   /** What is looked at outside (the thing's number there); null: not known yet, and the screen says so. */
   subject: string | null
-  /** Members of the company, by id: an address has no place here. */
-  recipients: Array<{ member: string; name: string | null }>
+  /**
+   * Members of the company, by id: an address has no place here. `destination`: where the sender would reach them, in its
+   * own terms (opaque, not on the screen); it is asked again before a round leaves.
+   */
+  recipients: Array<{ member: string; name: string | null; destination: string }>
+  /** The record's fields the texts were written from (a due date…), as they were: changed, the texts are no longer true. */
+  basis: Record<string, LedgerValue>
   /** The company's time zone at the press: the rounds' times are of it. */
   timeZone: string
   /** All there will ever be: no more of them, and none after the last one's end. */
@@ -44,7 +50,7 @@ export interface ReminderContent {
 }
 
 export const REMINDER_LIMITS = Object.freeze({
-  title: 200, subject: 200, body: CHAT_REPLY_LIMITS.body, recipients: 5, rounds: 6,
+  title: 200, subject: 200, body: CHAT_REPLY_LIMITS.body, said: 40, recipients: 5, basis: 10, rounds: 6,
   windowMinMs: 10 * 60_000,
   /** Between one round's end and the next one's start: two never leave back to back. */
   gapMs: 2 * 3_600_000,
@@ -54,10 +60,12 @@ export const REMINDER_LIMITS = Object.freeze({
 /** What was seen is acted on only this long after the look began, by the server's clock. */
 export const LOOK_FRESH_MS = 10 * 60_000
 
+const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
+
 export function reminderCanonical(c: ReminderContent): string {
   return canonicalJson({
     v: 1, kind: 'entrusted_reminder', title: c.title, recordId: c.recordId, subject: c.subject,
-    recipients: c.recipients.map(r => ({ member: r.member, name: r.name })), timeZone: c.timeZone,
+    recipients: c.recipients.map(r => ({ member: r.member, name: r.name, destination: r.destination })), basis: c.basis, timeZone: c.timeZone,
     rounds: c.rounds.map(r => ({ from: r.from, until: r.until, body: canonicalMailText(r.body) })),
   })
 }
@@ -77,13 +85,23 @@ export function reminderTimeMs(local: unknown, timeZone: string): number {
 }
 const line = (s: unknown, max: number): s is string => typeof s === 'string' && s.trim() !== '' && s.length <= max && !/[\u0000-\u001f\u007f]/.test(s)
 
+/** Whether this can be the name of what is looked at outside: one rule, at the press and when it is known only later. */
+export const isReminderSubject = (s: unknown): s is string => line(s, REMINDER_LIMITS.subject)
+
+/** The record's fields of these names, as a content keeps them (null: empty or not there). */
+export const reminderBasis = (names: readonly string[], fields: Readonly<Record<string, LedgerValue>>): Record<string, LedgerValue> =>
+  Object.fromEntries(names.map(n => [n, own(fields, n) ? fields[n] ?? null : null]))
+const sameBasis = (basis: Record<string, LedgerValue>, fields: Readonly<Record<string, LedgerValue>>): boolean =>
+  canonicalJson(basis) === canonicalJson(reminderBasis(Object.keys(basis), fields))
+
 /** Why a plan cannot be entrusted (for the member), or null. Whether its people are members is the server's to ask. */
 export function reminderContentProblem(c: ReminderContent, nowMs: number, holidays: Iterable<string> = []): string | null {
   const L = REMINDER_LIMITS
   if (!line(c.title, L.title)) return `何についての催促かを、${L.title} 文字までで書いてください。`
-  if (c.subject !== null && !line(c.subject, L.subject)) return 'どの申し込みや品物についてかを、確かめられませんでした。'
+  if (c.subject !== null && !isReminderSubject(c.subject)) return 'どの申し込みや品物についてかを、確かめられませんでした。'
   if (c.recipients.length === 0 || c.recipients.length > L.recipients) return `催促する相手は、1人から ${L.recipients} 人までです。`
   if (new Set(c.recipients.map(r => r.member)).size !== c.recipients.length) return '同じ相手が2回入っています。'
+  if (Object.keys(c.basis).length > L.basis) return '文のもとにした欄が多すぎます。'
   if (c.rounds.length === 0 || c.rounds.length > L.rounds) return `催促は、1回から ${L.rounds} 回までです。`
   const off = [...holidays]
   let before = -Infinity
@@ -109,12 +127,16 @@ export function reminderContentProblem(c: ReminderContent, nowMs: number, holida
 /** Why the member's request was not done. */
 export const REMINDER_REFUSALS = {
   not_found: '任せた催促が見つかりません。',
+  basis_changed: '文のもとにした内容（期限など）が変わったので、催促を止めました。続けるときは、新しい文で任せてください。',
   cannot_hear: '相手の返事を ACB が受け取れないため、催促は任せられません。催促は、ご自分で送ってください。',
   not_colleague: '催促できるのは、会社のほかのメンバーだけです。',
+  cannot_check: 'いまは確かめられません。少し待ってから、もう一度押してください。',
+  unreachable: '相手に送る先が見つからないため、催促は任せられません。',
   bad_press: 'もう一度押してください。',
   changed: '内容が変わりました。もう一度確かめてください。',
   // Of whom is not said: it may be a member this one knows nothing of.
   in_force: 'この件の催促は、もう任されています。',
+  bad_subject: '番号を確かめられませんでした。1行で、200 文字までの番号を入れてください。',
   subject_fixed: '催促する物は、任せたあとで別の物に変えられません。',
   sending: 'いま催促を送っているところです。少し待ってから、もう一度確かめてください。',
   look_over: 'この確かめは、もう新しいものに替わっています。',
@@ -122,18 +144,33 @@ export const REMINDER_REFUSALS = {
 
 /** Why nothing more is sent. A word this build does not know is an end all the same. */
 export const REMINDER_END_REASONS = [
-  'person', 'done', 'returned', 'withdrawn', 'replied', 'unsure_sent', 'owner_gone', 'record_gone', 'cannot_hear', 'not_allowed', 'restored', 'rounds_over',
+  'person', 'done', 'cannot_go_on', 'replied', 'unsure_sent', 'owner_gone', 'record_gone', 'basis_changed', 'cannot_hear', 'not_allowed', 'restored', 'rounds_over',
 ] as const
 export type ReminderEndReason = typeof REMINDER_END_REASONS[number]
 
 /** Why nothing was sent this time; the next look may still send. */
 export type ReminderHold =
   | 'not_looked' | 'not_now' | 'stale' | 'unsure' | 'no_subject' | 'other_subject' | 'who_unknown' | 'not_shown' | 'recipient_gone' | 'unavailable'
+  | 'day_off' | 'cannot_check' | 'destination_changed' | 'too_soon'
+
+/**
+ * The member who entrusted it, now: still a member; the record as they read it (`gone`: not theirs to read any more);
+ * whether ACB would hear an answer to them. `unsure`: it cannot be told now, which ends nothing and sends nothing; it lasts
+ * until the round's own end at the most.
+ */
+export interface ReminderOwnerNow {
+  member: boolean
+  record: { is: 'read'; fields: Readonly<Record<string, LedgerValue>> } | { is: 'gone' } | { is: 'unsure' }
+  hears: 'yes' | 'no' | 'unsure'
+  basis: Record<string, LedgerValue>
+}
 
 export interface ReminderFacts {
   nowMs: number
-  /** The member who entrusted it is a member now, reads the record now, and ACB hears an answer to them now. */
-  owner: { member: boolean; readsRecord: boolean; hears: boolean }
+  /** The company's own days off. */
+  holidays: readonly string[]
+  timeZone: string
+  owner: ReminderOwnerNow
   subject: string | null
   /** The people the member was shown. */
   recipients: readonly string[]
@@ -150,8 +187,9 @@ const stop = (why: ReminderEndReason): ReminderVerdict => ({ is: 'stop', why })
 const hold = (why: ReminderHold): ReminderVerdict => ({ is: 'hold', why })
 
 /** Whether the owner's side still stands; asked without a look too (the clock's sweep). */
-export function ownerStop(o: ReminderFacts['owner']): ReminderEndReason | null {
-  return !o.member ? 'owner_gone' : !o.readsRecord ? 'record_gone' : !o.hears ? 'cannot_hear' : null
+export function ownerStop(o: ReminderOwnerNow): ReminderEndReason | null {
+  return !o.member ? 'owner_gone' : o.record.is === 'gone' ? 'record_gone' : o.hears === 'no' ? 'cannot_hear'
+    : o.record.is === 'read' && !sameBasis(o.basis, o.record.fields) ? 'basis_changed' : null
 }
 
 /** May a reminder leave now, and to whom? Only a fresh look at the very thing, still waiting on one who was shown, lets it. */
@@ -165,11 +203,13 @@ export function judgeReminder(f: ReminderFacts): ReminderVerdict {
   if (f.look.subject !== f.subject) return hold('other_subject')
   const s = f.look.standing
   switch (s.is) {
-    case 'done': case 'returned': case 'withdrawn': return stop(s.is)
+    case 'done': case 'cannot_go_on': return stop(s.is)
     case 'waiting': break
     default: return hold('unsure')
   }
   if (!f.round || !(f.nowMs >= Date.parse(f.round.from) && f.nowMs < Date.parse(f.round.until))) return hold('not_now')
+  if (!isBusinessDay(companyNow(f.nowMs, f.timeZone).slice(0, 10), f.holidays)) return hold('day_off')
+  if (f.owner.record.is !== 'read' || f.owner.hears !== 'yes') return hold('cannot_check')
   if (s.on === null) return hold('who_unknown')
   if (!f.recipients.includes(s.on)) return hold('not_shown')
   if (!f.isMember(s.on)) return hold('recipient_gone')
@@ -179,10 +219,10 @@ export function judgeReminder(f: ReminderFacts): ReminderVerdict {
 /** What the member is told: a round that did not go out, or the end. Never told of what they stopped themselves. */
 export type ReminderNotice =
   | { of: 'round'; round: number; what: 'skipped' | 'not_sent'; why: string; last: boolean }
-  | { of: 'end'; why: ReminderEndReason }
+  | { of: 'end'; why: ReminderEndReason; said?: string }
 
 const HOLD_WORDS: Record<ReminderHold, string> = {
-  not_looked: 'その時間に、あなたの PC で様子を見に行けなかったため',
+  not_looked: 'その時間に、様子を見に行けなかったため',
   not_now: '送る時間に、様子を確かめられなかったため',
   stale: '様子を見てから時間がたっていたため',
   unsure: '画面から、いまの様子を読み取れなかったため',
@@ -192,24 +232,32 @@ const HOLD_WORDS: Record<ReminderHold, string> = {
   not_shown: 'いまの番の人が、任せたときの相手に入っていないため',
   recipient_gone: '相手が、会社のメンバーでなくなったため',
   unavailable: '送る先につながらなかったため',
+  day_off: '会社の休みの日になったため',
+  cannot_check: '送ってよいかを確かめられなかったため',
+  destination_changed: '相手に届く先が、任せたときと変わっていたため',
+  too_soon: '同じ件の催促が、少し前に同じ人へ届いているため',
 }
 const END_WORDS: Record<Exclude<ReminderEndReason, 'person' | 'owner_gone'>, string> = {
   done: '済んだことを確かめたので、催促を止めました。',
-  returned: '差し戻されていたので、催促を止めました。中身を確かめてください。',
-  withdrawn: '取り下げられていたので、催促を止めました。',
+  cannot_go_on: 'このままでは進まないことを確かめたので、催促を止めました。様子を確かめてください。',
   replied: '相手から連絡が来たので、催促を止めました。',
   unsure_sent: '催促が届いたか分からないので、続きを止めました。相手とのやりとりを確かめてください。もう一度は送っていません。',
   record_gone: 'もとの記録を見られなくなったので、任せていた催促を1つ止めました。',
+  basis_changed: '文のもとにした内容（期限など）が変わったので、催促を止めました。続けるときは、新しい文で任せてください。',
   cannot_hear: '相手の返事を受け取れなくなったので、催促を止めました。',
   not_allowed: 'あなたの名前で送る許可がなくなったので、催促を止めました。',
   restored: '会社のデータを前の状態に戻したので、催促を止めました。続けるときは、もう一度任せてください。',
   rounds_over: '任された回が終わったので、これより後の催促は送りません。まだ済んでいないかもしれません。',
 }
-const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
+
+/** How the business calls an end, when it is one short line; anything else is left out. */
+export const reminderSaid = (s: unknown): string | null => (line(s, REMINDER_LIMITS.said) ? s : null)
 
 /** The notice in the member's words. `title`: null once it may not be named (its record is not theirs to read). */
 export function reminderNoticeText(n: ReminderNotice, title: string | null): string {
   const about = title === null || (n.of === 'end' && n.why === 'record_gone') ? '' : `「${title}」：`
+  const said = n.of === 'end' && (n.why === 'done' || n.why === 'cannot_go_on') ? reminderSaid(n.said) : null
+  if (said !== null) return `${about}「${said}」になっていたので、催促を止めました。`
   if (n.of === 'end') return `${about}${own(END_WORDS, n.why) ? END_WORDS[n.why as keyof typeof END_WORDS] : '催促を止めました。'}`
   const why = n.what === 'not_sent' ? '相手に送れなかったため' : own(HOLD_WORDS, n.why) ? HOLD_WORDS[n.why as ReminderHold] : '様子を確かめられなかったため'
   return `${about}${why}、${n.round}回目の催促は送っていません。${n.last ? 'これが最後の回でした。' : '次の回は、その時間にもう一度確かめます。'}`

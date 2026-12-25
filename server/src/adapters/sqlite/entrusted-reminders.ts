@@ -8,11 +8,11 @@ import type { EntrustedReminderRepository, EntrustedReminderRow, ReminderRoundRo
 
 type RRow = {
   id: string; user_id: string; press_id: string; record_id: string; content: string | null; content_hash: string; round_count: number; subject: string | null
-  entrusted_at: string; look_id: string | null; look_started_at: string | null; look_answered: number; ended_at: string | null; end_reason: string | null
+  entrusted_at: string; look_id: string | null; look_started_at: string | null; look_answered: number; ended_at: string | null; end_reason: string | null; end_said: string | null
 }
 const toReminder = (r: RRow): EntrustedReminderRow => ({
   id: r.id, userId: r.user_id, pressId: r.press_id, recordId: r.record_id, content: r.content, hash: r.content_hash, rounds: r.round_count, subject: r.subject,
-  entrustedAt: r.entrusted_at, lookId: r.look_id, lookStartedAt: r.look_started_at, lookAnswered: r.look_answered === 1, endedAt: r.ended_at, endReason: r.end_reason,
+  entrustedAt: r.entrusted_at, lookId: r.look_id, lookStartedAt: r.look_started_at, lookAnswered: r.look_answered === 1, endedAt: r.ended_at, endReason: r.end_reason, endSaid: r.end_said,
 })
 type TRow = {
   round: number; from_at: string; until_at: string; state: string; reason: string | null; to_user: string | null; look_id: string | null
@@ -22,7 +22,7 @@ const toRound = (r: TRow): ReminderRoundRow => ({
   round: r.round, from: r.from_at, until: r.until_at, state: r.state as ReminderRoundState, reason: r.reason, to: r.to_user, lookId: r.look_id,
   claimedAt: r.claimed_at, settledAt: r.settled_at, sentRef: r.sent_ref,
 })
-const COLUMNS = 'id, user_id, press_id, record_id, content, content_hash, round_count, subject, entrusted_at, look_id, look_started_at, look_answered, ended_at, end_reason'
+const COLUMNS = 'id, user_id, press_id, record_id, content, content_hash, round_count, subject, entrusted_at, look_id, look_started_at, look_answered, ended_at, end_reason, end_said'
 
 export function sqliteEntrustedReminderRepository(conn: Database.Database, companyId: string): EntrustedReminderRepository {
   const one = (r: unknown) => (r ? toReminder(r as RRow) : null)
@@ -89,17 +89,22 @@ export function sqliteEntrustedReminderRepository(conn: Database.Database, compa
           WHERE company_id = ? AND reminder_id = ? AND round = ? AND state = 'waiting'`)
         .run(reason, at, companyId, id, round).changes === 1
     },
-    end(id, reason, at) {
-      return conn.prepare('UPDATE entrusted_reminders SET ended_at = ?, end_reason = ? WHERE company_id = ? AND id = ? AND ended_at IS NULL')
-        .run(at, reason, companyId, id).changes === 1
+    end(id, reason, said, at) {
+      return conn.prepare('UPDATE entrusted_reminders SET ended_at = ?, end_reason = ?, end_said = ? WHERE company_id = ? AND id = ? AND ended_at IS NULL')
+        .run(at, reason, said, companyId, id).changes === 1
     },
     sendingBefore(before, limit) {
       return conn.prepare(`SELECT reminder_id AS id, round FROM entrusted_reminder_rounds
           WHERE company_id = ? AND state = 'sending' AND claimed_at <= ? ORDER BY claimed_at, reminder_id, round LIMIT ?`)
         .all(companyId, before, limit) as Array<{ id: string; round: number }>
     },
+    remindedSince(about, to, since) {
+      return conn.prepare(`SELECT 1 FROM entrusted_reminder_rounds t JOIN entrusted_reminders r ON r.company_id = t.company_id AND r.id = t.reminder_id
+          WHERE t.company_id = ? AND t.to_user = ? AND t.state IN ('sending', 'sent', 'unknown') AND t.claimed_at >= ? AND (r.record_id = ? OR r.subject = ?) LIMIT 1`)
+        .get(companyId, to, since, about.recordId, about.subject) !== undefined
+    },
     clearContent(before, at) {
-      return conn.prepare('UPDATE entrusted_reminders SET content = NULL, content_cleared_at = ? WHERE company_id = ? AND ended_at < ? AND content IS NOT NULL')
+      return conn.prepare('UPDATE entrusted_reminders SET content = NULL, subject = NULL, end_said = NULL, content_cleared_at = ? WHERE company_id = ? AND ended_at < ? AND content IS NOT NULL')
         .run(at, companyId, before).changes
     },
   }

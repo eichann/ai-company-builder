@@ -7,8 +7,9 @@ import type Database from 'better-sqlite3'
  */
 export const entrustedReminderSchema = `
     -- One press of the member: content is all they were shown (canonical JSON: title, people, times, texts) and
-    -- content_hash its fingerprint; never rewritten, only cleared after the end. press_id: the app's id of that press,
-    -- kept for good, so the same press arriving again makes nothing. subject: what is looked at outside, set once.
+    -- content_hash its fingerprint; never rewritten, only cleared after the end, with
+    -- subject and end_said. press_id: the app's id of that press,
+    -- kept for good, so the same press arriving again makes nothing. subject: what is looked at outside, set once. end_said: how the business called the end.
     -- look_*: the newest look and whether its one answer was taken. At most one in force per record.
     CREATE TABLE IF NOT EXISTS entrusted_reminders (
       id TEXT PRIMARY KEY,
@@ -26,6 +27,7 @@ export const entrustedReminderSchema = `
       look_answered INTEGER NOT NULL DEFAULT 0,
       ended_at TEXT,
       end_reason TEXT,
+      end_said TEXT,
       content_cleared_at TEXT,
       UNIQUE (company_id, user_id, press_id),
       CHECK ((ended_at IS NULL) = (end_reason IS NULL)),
@@ -63,8 +65,9 @@ export function migrateEntrustedReminders(conn: Database.Database): void {
         OR NEW.record_id IS NOT OLD.record_id OR NEW.content_hash IS NOT OLD.content_hash OR NEW.round_count IS NOT OLD.round_count
         OR NEW.entrusted_at IS NOT OLD.entrusted_at
         OR (NEW.content IS NOT OLD.content AND NEW.content IS NOT NULL)
-        OR (OLD.subject IS NOT NULL AND NEW.subject IS NOT OLD.subject)
-        OR (OLD.ended_at IS NOT NULL AND (NEW.ended_at IS NOT OLD.ended_at OR NEW.end_reason IS NOT OLD.end_reason OR NEW.subject IS NOT OLD.subject OR NEW.look_id IS NOT OLD.look_id))
+        OR (NEW.subject IS NOT OLD.subject AND (OLD.subject IS NOT NULL OR OLD.ended_at IS NOT NULL) AND NOT (NEW.subject IS NULL AND NEW.content IS NULL))
+        OR (OLD.ended_at IS NOT NULL AND (NEW.ended_at IS NOT OLD.ended_at OR NEW.end_reason IS NOT OLD.end_reason
+          OR (NEW.end_said IS NOT OLD.end_said AND NOT (NEW.end_said IS NULL AND NEW.content IS NULL)) OR NEW.look_id IS NOT OLD.look_id))
       BEGIN SELECT RAISE(ABORT, 'an entrusted reminder is never rewritten (only ended, once)'); END;
 
       -- Not a word about the state it is made in: a company put back from its archive brings rounds that were sent.

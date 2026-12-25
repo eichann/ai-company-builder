@@ -23,6 +23,8 @@ export interface EntrustedReminderRow {
   lookAnswered: boolean
   endedAt: string | null
   endReason: string | null
+  /** How the business called that end; null once the texts were cleared. */
+  endSaid: string | null
 }
 
 /** `waiting` → `sending` (the one right to send it, taken once) → `sent` / `not_sent` / `unknown`; or `waiting` → `skipped`. */
@@ -67,10 +69,12 @@ export interface EntrustedReminderRepository {
   settleRound(id: string, round: number, end: { state: 'sent' | 'not_sent' | 'unknown'; reason: string | null; sentRef: string | null; at: string }): boolean
   skipRound(id: string, round: number, reason: string, at: string): boolean
   /** Ends it, once. */
-  end(id: string, reason: string, at: string): boolean
+  end(id: string, reason: string, said: string | null, at: string): boolean
   /** Rounds still `sending` since before `before`, their reminder ended or not. */
   sendingBefore(before: string, limit: number): Array<{ id: string; round: number }>
-  /** Clears the texts of those ended before `before`; how many. */
+  /** A round about this record, or about the same thing outside, went or may have gone to `to` at or after `since`. */
+  remindedSince(about: { recordId: string; subject: string | null }, to: string, since: string): boolean
+  /** Clears the texts, and what was looked at, of those ended before `before`; how many. */
   clearContent(before: string, at: string): number
 }
 
@@ -78,6 +82,8 @@ export interface EntrustedReminderRepository {
 export interface ReminderSender {
   /** May it send for this member now? `not-allowed`: they took the permission back. */
   ready(companyId: string, userId: string): Promise<'ready' | 'not-allowed' | 'unavailable'>
-  /** Once, never retried. `beforeSend`: asked right before it leaves, no await in between; false → nothing leaves (`not-sent`). */
-  send(message: { companyId: string; from: string; to: string; body: string }, options: { beforeSend: () => boolean }): Promise<{ ok: true; ref: string | null } | { ok: false; kind: SendFailureKind; reason: string }>
+  /** Where it would reach this member, in its own terms: the same words as long as it is the same place. `none`: nowhere. */
+  destination(companyId: string, from: string, to: string): Promise<{ is: 'found'; destination: string } | { is: 'none' } | { is: 'unsure' }>
+  /** To that very destination and nowhere else, once, never retried. `beforeSend`: asked right before it leaves, no await in between; false → nothing leaves (`not-sent`). */
+  send(message: { companyId: string; from: string; to: string; destination: string; body: string }, options: { beforeSend: () => boolean }): Promise<{ ok: true; ref: string | null } | { ok: false; kind: SendFailureKind; reason: string }>
 }
