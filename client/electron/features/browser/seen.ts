@@ -7,8 +7,9 @@
 // - only what the app read for certain is kept; anything else is an answer with a reason, and the record stays as it is;
 // - the first time in a business, each person sees the place first (`to-confirm`, then `keep`). Which places they confirmed is
 //   kept on this PC (seen-confirmed.ts) with all that made the place what it was: the type and its version, the site, the
-//   address's form, how the page is made. Any of it changed = asked again, and always where no heading names the number. That the page is this record's own thing is
-//   checked every time by its number (`readSeen`), pressed or not;
+//   address's form, how the page is made. Any of it changed = asked again, and always where no heading names the number. So is
+//   it when a person took back what was kept from there, on this record or another. That the page is this record's own thing
+//   is checked every time by its number (`readSeen`), pressed or not;
 // - the record is written at the version it had before the look: changed meanwhile = `changed`, never overwritten;
 // - with nobody there (`person: false`) an unconfirmed thing is never kept, and nothing waits for a press.
 import { randomUUID } from 'node:crypto'
@@ -114,7 +115,19 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
     try { return access.scope === scope ? await run(access) : null } finally { await access.close() }
   }
 
-  async function write(held: Held): Promise<SeenOutcome<Why>> {
+  /** The person confirmed the place, and nothing kept from it was taken back since; what cannot be read counts as taken back. */
+  async function stillConfirmed(companyId: string, place: string): Promise<boolean> {
+    const kept = deps.confirmed.kept(companyId, place)
+    if (!kept) return false
+    try {
+      return await withRecords(companyId, 'read', async access => {
+        const histories = await Promise.all(kept.map(k => access.call('GET', `/item/${enc(k.recordId)}/history`) as Promise<{ entries: LedgerEntry[] }>))
+        return histories.every(({ entries }, i) => !entries.some(e => e.reversesVersion === kept[i].version))
+      }) === true
+    } catch { return false }
+  }
+
+  async function write(held: Held, pressed: boolean): Promise<SeenOutcome<Why>> {
     let sent = false
     try {
       const done = await withRecords(held.companyId, 'act', async access => {
@@ -133,7 +146,7 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
     // Another person may be signed in by now: this one's place is not theirs, nor is what was read.
     if (!held.same()) return { kind: 'unknown' }
     // Kept first: a place counts as confirmed only once what was read there is in the record.
-    deps.confirmed.add(held.companyId, held.place)
+    deps.confirmed.add(held.companyId, held.place, { recordId: held.recordId, version: held.version + 1 }, pressed)
     const { value, valueLabel, number, site, at, how } = held
     return { kind: 'kept', value, valueLabel, number, site, at, how }
   }
@@ -185,7 +198,8 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       const how: HowSeen = { where, headings: { ...headings, turn: null }, address: addressForm(page.path, key) }
       const place = JSON.stringify([def.name, def.version, field, page.host, how, layout])
       // Where no heading says which number the page is of, a person looks every time.
-      const confirmed = !asksAgain && headings.number !== null && deps.confirmed.has(companyId, place)
+      const confirmed = !asksAgain && headings.number !== null && await stillConfirmed(companyId, place)
+      if (!same()) return { kind: 'not-kept', why: 'gone' }
       if (!confirmed && !person) return { kind: 'unsure', why: 'not-confirmed', line }
       const at = new Date(now()).toISOString()
       const shown: SeenShown = { value, valueLabel: fieldDef.optionLabels?.[value] ?? value, number, site: page.host, at, how }
@@ -193,7 +207,7 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
         ...shown, same, place, companyId, recordId, action: seen.action, args: { [field]: value, [seen.at]: at }, version: record.version,
         note: carriedNote([{ label: fieldDef.label, value: { from: { site: page.host, at } } }]),
       }
-      if (confirmed) return write(held)
+      if (confirmed) return write(held, false)
       const { picture } = looked
       if (!picture) return { kind: 'unsure', why: 'no-picture', line }
       for (const [id, w] of waiting) if (w.until <= now() || (w.companyId === companyId && w.recordId === recordId && w.action === seen.action)) waiting.delete(id)
@@ -209,7 +223,7 @@ export function createSeenOnSite<Why extends string>(deps: SeenDeps<Why>) {
       if (!w || w.companyId !== companyId) return { kind: 'not-kept', why: 'gone' }
       waiting.delete(id)
       if (w.until <= now()) return { kind: 'not-kept', why: 'gone' }
-      return write(w)
+      return write(w, true)
     },
   }
 }
