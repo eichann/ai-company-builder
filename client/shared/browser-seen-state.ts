@@ -66,7 +66,7 @@ export function likeKey(text: string, key: string): string[] {
 export const cellsOf = (line: PointLine) => line.cells ?? line.text.split(CELLS)
 
 /** A heading and its value within one text (状態: 承認済み), or null. */
-function inText(text: string): [heading: string, value: string] | null {
+export function inText(text: string): [heading: string, value: string] | null {
   const [, h, v] = /^([^:]{1,40}?) ?: ?(.+)$/.exec(text) ?? []
   return h === undefined ? null : [headingSaid(h), v]
 }
