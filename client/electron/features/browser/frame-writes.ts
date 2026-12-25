@@ -48,7 +48,7 @@ export interface FrameWritesApi {
 }
 
 /** What the card asks before a write outside the run's promise is sent: its line and each item in plain words (the person's card only). */
-export interface PromiseAsk { frame: number; line: string; items: string[]; addition: BrowserRunPromiseAddition }
+export interface PromiseAsk { frame: number; does: string; address: string; items: string[]; addition: BrowserRunPromiseAddition }
 
 /**
  * The run's promise as the writer uses it (the work wiring holds it): the promise in force, the run's keyed digest, and the
@@ -66,7 +66,7 @@ export interface WriterPromise {
  * What the person's card shows before a write they send from ACB (`confirm: person`; browser design 12-22 §2): the
  * write's line, each row as sent, the button's words and the held write's fingerprint (what the press is registered for).
  */
-export interface PressAsk { frame: number; line: string; items: PressCardItem[]; verb: string; fingerprint: string }
+export interface PressAsk { frame: number; does: string; address: string; items: PressCardItem[]; verb: string; fingerprint: string }
 
 /**
  * The person's press as the writer uses it (the work wiring holds it): it registers the held write with the server, shows
@@ -414,7 +414,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         }
         h.asking = true
         asking++
-        const answer = await promise.ask({ frame: frame.frame, line: workWaitingLine(frame), items, addition }).catch(() => 'failed' as const)
+        const answer = await promise.ask({ frame: frame.frame, ...workWaitingLine(frame), items, addition }).catch(() => 'failed' as const)
         const allowed = answer === 'allowed'
         asking--
         askEnded = performance.now()
@@ -473,7 +473,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       }
       h.asking = true
       asking++
-      const answer = await pressPort.ask({ frame: frame.frame, line: workWaitingLine(frame), items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint })
+      const answer = await pressPort.ask({ frame: frame.frame, ...workWaitingLine(frame), items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint })
         .catch(() => ({ kind: 'failed' as const }))
       asking--
       askEnded = performance.now()
