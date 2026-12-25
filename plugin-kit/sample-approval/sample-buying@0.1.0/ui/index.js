@@ -35,12 +35,13 @@ function newPurchase(rule) {
   return el('details', { key: requestId }, el('summary', {}, '買いたい物を登録する'), el('div', { class: 'acb-row' },
     el('input', { id: 'new-title', class: 'acb-ui-input', 'aria-label': '買う物', placeholder: '買う物' }),
     el('input', { id: 'new-amount', class: 'acb-ui-input', 'aria-label': '金額（円）', placeholder: '金額（円）', type: 'number', min: '1' }), button('登録する', async () => {
+    const id = requestId // 計算を待つ間にもう一度押されても、同じ登録のまま
     const title = typed('new-title')
     if (!title || !(Number(typed('new-amount')) > 0)) throw new Error('買う物と金額を入れてください')
     const input = { amount: Number(typed('new-amount')) }
     const { answer } = await ask('compute.run', { name: 'amount_check', input })
     const { coordinator, approver } = rule.fields
-    await ask('records.create', { type: 'purchase', title, requestId, fields: { ...input, level: answer.level, assignee: coordinator, approver }, computed: { name: 'amount_check', input, answer } })
+    await ask('records.create', { type: 'purchase', title, requestId: id, fields: { ...input, level: answer.level, assignee: coordinator, approver }, computed: { name: 'amount_check', input, answer } })
     requestId = `buy-${crypto.randomUUID()}`
     await load()
   })))

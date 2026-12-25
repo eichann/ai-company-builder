@@ -26,7 +26,8 @@ async function load() {
       more: first.fields.purpose ? el('p', {}, `なんのため：${first.fields.purpose}`) : null,
     }) : el('p', { class: 'acb-muted' }, 'いま、あなたが進める案件はありません'),
     rest.length ? el('span', { class: 'acb-muted' }, `ほかに ${total - (first ? 1 : 0)}件`) : null,
-    rest.length ? rows(rest.map(r => ({ key: r.id, record: r.id, title: r.title, next: next(r), value: yen(r.fields.amount), open: open(r).onclick })), { label: 'ほかの案件' }) : null)
+    rest.length ? rows(rest.map(r => ({ key: r.id, record: r.id, title: r.title, next: next(r), value: yen(r.fields.amount), open: open(r).onclick,
+      action: r.state === 'open' ? { label: '打ち合わせをした', onclick: () => meetingHeld(r) } : null })), { label: 'ほかの案件' }) : null)
 }
 
 async function meetingHeld(r) {
