@@ -1328,7 +1328,7 @@ export const BROWSER_WORK_WORDS = {
   attachPickedRefused: (n: number, why: keyof typeof WORK_ATTACH_REFUSED) => `picked の ${n} 番目のファイルは添付できません：${WORK_ATTACH_REFUSED[why]}サイトには何も書いていません。`,
   skill: 'その Skill は、いまブラウザ操作に使えません（承認されていない・直されて承認待ち・見つからないなど）。ユーザーに管理者へ確かめてもらってください。',
   /** The Skill's site is not one of the company's browser sites yet (trial 12/23: the Skill was put in before the site). */
-  skillSiteNotRegistered: 'その Skill のサイトが、会社のブラウザ操作にまだ登録されていないため、この Skill はまだ使えません。サイトには何も書いていません。ユーザーに、管理者に頼んで、管理画面の「詳しい設定 › AI の安全 › ブラウザ操作」でこのサイトを登録してもらい、そのあと「Skill の承認」で Skill を承認してもらうよう伝えてください（登録だけでは使えるようになりません）。',
+  skillSiteNotRegistered: 'その Skill のサイトが、会社のブラウザ操作にまだ登録されていないため、この Skill はまだ使えません。サイトには何も書いていません。browser_site_ask があれば、ユーザーが管理者に頼むカードを出してください。無ければ、管理者に頼んで、管理画面の「詳しい設定 › AI の安全 › ブラウザ操作」でこのサイトを登録してもらうよう伝えてください。どちらでも、そのあと管理者に「Skill の承認」で Skill を承認してもらうよう伝えてください（登録だけでは使えるようになりません）。',
   /** The Skill (or its newest version) is not approved yet. */
   skillNotApproved: 'その Skill は、まだ管理者に承認されていないため使えません（直した版も、承認されるまで使えません）。サイトには何も書いていません。ユーザーに、管理者に頼んで、管理画面の「詳しい設定 › AI の安全 › ブラウザ操作」の「Skill の承認」で承認してもらうよう伝えてください。',
   /** A draft run's start refused: the member's own draft changed, gone or past its days (the AI reads it again). */

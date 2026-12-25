@@ -20,6 +20,7 @@ vi.mock('../../src/lib/auth', () => ({
 
 import { Hono } from 'hono'
 import { BROWSER_DEVICE_HEADER } from '../../../shared/core/browser-device'
+import { NOTIFICATION_LIST_MAX } from '../../../shared/types/notifications'
 import type { BrowserAccessAsk, BrowserAccessCard, BrowserAccessRequestView } from '../../../shared/types/browser-access-requests'
 import { db, initDatabase } from '../../src/db'
 import { browserAccessRequestsRoute } from '../../src/routes/browser-access-requests'
@@ -152,7 +153,7 @@ describe('who', () => {
     join(hana.userId, 'member', new Date(Date.now() + 1000).toISOString())
     expect(code(svc().approve(admin, id, { seen }))).toBe('BROWSER_ACCESS_NOT_FOUND')
     expect(svc().list(admin).requests).toEqual([])
-    expect(services.browserAccessRequests.noticeText(admin, `${BROWSER_ACCESS_NOTICE_PREFIX}${id}`)).toBeNull()
+    expect(svc().notice(admin, `${BROWSER_ACCESS_NOTICE_PREFIX}${id}`)).toBeNull()
   })
 
   it('owners and admins are told once, while it waits; then the asker is told what was decided', () => {
@@ -161,15 +162,39 @@ describe('who', () => {
     const key = `${BROWSER_ACCESS_NOTICE_PREFIX}${id}`
     const done = `${BROWSER_ACCESS_NOTICE_PREFIX}done:${id}`
     expect([notices(owner), notices(admin), notices(hana)]).toEqual([[key], [key], []])
-    expect(svc().noticeText(admin, key)).toContain('Name bar-hana')
-    expect(svc().noticeText(hana, key)).toBeNull()
+    expect(svc().notice(admin, key)).toMatchObject({ requestId: id, state: 'pending', text: expect.stringMatching(/Name bar-hana.*supplies\.midori\.example ほか1件/) })
+    expect(svc().notice(hana, key)).toBeNull()
     value(svc().decline(admin, id))
-    expect(svc().noticeText(owner, key)).toBeNull()
+    expect(svc().notice(owner, key)).toBeNull()
     expect(notices(hana)).toEqual([done])
-    expect(svc().noticeText(hana, done)).toContain('見送りました')
-    expect(svc().noticeText(owner, done)).toBeNull()
+    expect(svc().notice(hana, done)).toMatchObject({ requestId: id, state: 'declined', text: expect.stringContaining('見送りました') })
+    expect(svc().notice(owner, done)).toBeNull()
     expect(may(hana, SUPPLIES, 'read')).toBe(false)
   })
+})
+
+it('the inbox says which request a notice is of; once decided, the others who could decide are told to read again', () => {
+  const id = value(send(hana)).id
+  const mineOf = (m: Member) => value(services.notifications.list(m)).items.flatMap(i => (i.browserAccess ? [i.browserAccess] : []))
+  expect([mineOf(owner), mineOf(admin), mineOf(hana)]).toEqual([[{ requestId: id, state: 'pending' }], [{ requestId: id, state: 'pending' }], []])
+  // Newer notices, more than a list holds, never push a waiting one off; with the company's records on too.
+  const row = db.prepare("SELECT * FROM notifications WHERE user_id = ? AND dedupe_key = ?").get(owner.userId, `browser_access_request:${id}`) as Record<string, unknown>
+  const later = new Date(Date.parse(String(row.created_at)) + 60_000).toISOString()
+  const cols = Object.keys(row)
+  for (let i = 0; i < NOTIFICATION_LIST_MAX + 5; i++) {
+    db.prepare(`INSERT INTO notifications (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+      .run(...cols.map(c => (c === 'id' ? `n-later${i}` : c === 'kind' ? 'company_restored' : c === 'dedupe_key' ? `later:${i}` : c === 'created_at' ? later : row[c])))
+  }
+  expect(value(services.notifications.list(owner)).items.length).toBe(NOTIFICATION_LIST_MAX + 1)
+  expect(mineOf(owner)).toEqual([{ requestId: id, state: 'pending' }])
+  db.prepare('INSERT INTO record_settings (company_id, enabled, updated_at, updated_by) VALUES (?, 1, ?, ?)').run(CO, later, owner.userId)
+  expect([mineOf(owner), mineOf(admin), mineOf(hana)]).toEqual([[{ requestId: id, state: 'pending' }], [{ requestId: id, state: 'pending' }], []])
+  const heard: string[] = []
+  const open = services.push.open(CO, owner.userId, { send: e => { heard.push(e.kind) }, close: () => {} } as never)
+  value(press(admin, id))
+  expect(heard).toContain('notifications')
+  if (open.ok) open.close()
+  expect([mineOf(owner), mineOf(admin), mineOf(hana)]).toEqual([[], [], [{ requestId: id, state: 'applied' }]])
 })
 
 describe('what is pressed is what was read', () => {
@@ -216,6 +241,16 @@ describe('what is pressed is what was read', () => {
     setting([{ host: 'unrelated.umi.test', level: 'read' }])
     expect(code(svc().approve(admin, id, { seen }))).toBe('ok')
   })
+})
+
+it('a press read as only asking never decides: made an admin meanwhile, the asker reads the card again', () => {
+  const read = value(svc().preview(hana, KEY('a'), { sites: BOTH }))
+  expect(read.decides).toBe(false)
+  const before = state()
+  const promoted: Member = { ...hana, role: 'admin' }
+  expect(code(svc().ask(promoted, KEY('a'), { sites: BOTH, seen: read.seen }))).toBe('BROWSER_ACCESS_CHANGED')
+  expect(state()).toEqual(before)
+  expect(value(svc().preview(promoted, KEY('a'), { sites: BOTH })).decides).toBe(true)
 })
 
 describe('all or nothing, once', () => {
@@ -285,7 +320,7 @@ describe('what the press cannot settle', () => {
     expect(stopsOf(hana, [ask(SUPPLIES)])).toEqual([])
     const id = value(send(hana)).id
     const before = state()
-    expect(read(admin, id).card!.stops).toEqual([expect.stringContaining('50件まで')])
+    expect(read(admin, id).card!.stops).toEqual([{ code: 'site-limit', words: expect.stringContaining('50件まで') }])
     expect(code(press(admin, id))).toBe('BROWSER_ACCESS_STOPPED')
     expect(state()).toEqual(before)
   })

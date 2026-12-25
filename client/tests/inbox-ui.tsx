@@ -42,6 +42,8 @@ import type { ApprovalView } from '../../shared/types/approvals'
 import type { ContactFinishAnswer, ContactFinishRequest, ContactUndoAnswer, ContactUndoRequest, ContactView } from '../shared/contact-card'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
 import { useKeybindings } from '../src/shared/commands/commands'
+import { BrowserAccessDecideCard } from '../src/features/browser-access/BrowserAccessDecideCard'
+import { ACCESS_ID, accessRequest, accessSite, appliedBy } from './ui/fixtures/browser-access'
 import { endCompanyEra } from '../src/shared/lib/companyEra'
 
 const params = new URLSearchParams(location.search)
@@ -110,6 +112,23 @@ let state: NoticesState = MANUAL ? manualState : {
 }
 // `?empty=1`: a first day — nothing waits and nothing is new (owner decision 2026-11-28, 20番-8).
 if (params.get('empty') === '1') state = { available: true, myTurn: { total: 0, items: [], resting: 0 }, notices: { available: true, unread: 0, items: [] } }
+// `?access=1`: 山田さん asked for two sites (「サイトを使えるようにする」) and the reader may decide; `&odd=1`: with something out of
+// the ordinary; `&stop=1`: nobody can decide it as things are. `?access=mine`: the reader's own, decided (`&here=1`: asked on
+// this PC). `window.__acbInbox.accessDecidedElsewhere()`: another admin decided it.
+const ACCESS = params.get('access')
+const accessNote = (over: Partial<NotificationItem>): NotificationItem => ({ ...note('n-access', 'browser_shape_changed', '', '', '', '', at(0, 9)), ...over })
+let access = accessRequest([0, 1])
+if (ACCESS === '1' && params.get('odd') === '1') access = { ...access, card: { ...access.card!, sites: [accessSite(0, { personLevel: 'none', alike: [{ host: 'supplies.midorl.example', registered: true }] }), accessSite(1)] } }
+if (ACCESS === '1' && params.get('stop') === '1') access = { ...access, card: { ...access.card!, stops: [{ code: 'site-limit', words: '登録できるサイトは50件までです。使っていないサイトを外してください。' }] } }
+if (ACCESS === 'mine') access = accessRequest([0, 1], { mine: true, ...appliedBy('佐藤 管理') })
+if (ACCESS) {
+  const items = [accessNote({
+    text: ACCESS === '1' ? '山田 花さんが、supplies.midori.example ほか1件を AI のブラウザ操作で使いたいと頼んでいます。確かめて決めてください' : 'supplies.midori.example ほか1件を、AI のブラウザ操作で使えるようになりました',
+    browserAccess: { requestId: ACCESS_ID, state: ACCESS === '1' ? 'pending' : 'applied' },
+  })]
+  state = { available: true, myTurn: { total: 0, items: [], resting: 0 }, notices: { available: true, unread: 1, items } }
+}
+const accessGone = () => { state = { ...state, notices: { ...state.notices, unread: 0, items: [] } }; changed.emit({ companyId: 'co-preview' }) }
 // A fixed clock for the rows added below (never the real date: a test must not change with the day it runs).
 const FIXED = (minute: number) => new Date(Date.UTC(2026, 10, 27, 0, 0) + minute * 60_000).toISOString()
 const MANY = Number(params.get('many') ?? 0)
@@ -330,6 +349,14 @@ function Preview() {
       setTimeout(() => changed.emit({ companyId }), 0)
       return { success: true, approval: { ...view, id, state: 'approved', viewerMayApprove: false, outcome: { at: FIXED(1), by: 'u-me', onBehalfOf: null, note: '承認します', resultOperationId: 'op-2' } } } as never
     },
+    decideBrowserAccess: async (_companyId, requestId, press) => {
+      if (press.kind === 'read') return { ok: true, request: access }
+      setActed(a => [a, `${press.kind} ${requestId}${press.kind === 'approve' ? ` ${press.seen}` : ''}`].filter(Boolean).join('|'))
+      if (access.state !== 'pending') return { ok: false, said: 'このお願いは、もう決まっています。', request: access }
+      access = { ...access, ...appliedBy('あなた'), state: press.kind === 'approve' ? 'applied' : 'declined' }
+      setTimeout(accessGone, 0)
+      return { ok: true, request: access }
+    },
     onRecordsChanged: mailsChanged.subscribe,
     getOutboundMail: async (_companyId, id) => (mails.some(m => m.id === id) ? { success: true, draft: mails.find(m => m.id === id)! } : CONTACT && (id === CONTACT_DRAFT_ID || id === draftOnServer.id)
       ? { success: true, draft: id === draftOnServer.id ? draftOnServer : contactDraft }
@@ -410,6 +437,8 @@ function Preview() {
     renderMailDraft: (id, onDone) => CONTACT === 'draft'
       ? <button type="button" onClick={onDone}>（見本）送った</button>
       : <PreparedMailCard key={id} companyId="co-preview" messageId={id} onDone={onDone} />,
+    renderBrowserAccess: (id, onDone) => <BrowserAccessDecideCard key={id} companyId="co-preview" requestId={id} onDone={onDone} />,
+    onOpenAskedBrowserAccess: async id => { if (params.get('here') === '1') setOpened(`consultation of ${id}`); return params.get('here') === '1' },
     // As AppShell composes 「連絡」1枚: the message that came on top, the draft as the reply box.
     renderContactMessage: id => <ContactMessage key={id} companyId="co-preview" interactionId={id} />,
     renderContactReply: (id, box, onSent) => <ContactReply key={id} companyId="co-preview" interactionId={id} draftId={box.draftId} preparing={box.preparing} onDone={onSent}
@@ -455,6 +484,11 @@ Object.assign(window, {
       approved = true
       state = { ...state, myTurn: { ...state.myTurn, total: state.myTurn.total - 1, items: state.myTurn.items.filter(i => i.type !== 'approval') } }
       changed.emit({ companyId: 'co-preview' })
+    },
+    /** Another owner / admin decided the 「サイトを使えるようにする」 request. */
+    accessDecidedElsewhere() {
+      access = { ...access, ...appliedBy('佐藤 管理') }
+      accessGone()
     },
     /** Another company opened (or a sign-out): what was started before answers into an era that has ended. */
     leaveCompany() {

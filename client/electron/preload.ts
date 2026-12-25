@@ -59,6 +59,7 @@ import type { BrowserConfirmResult } from '../shared/browser-plans'
 import type { ReminderCardAct, ReminderChoice } from '../shared/reminder-views'
 import type { BrowserRecordingEdit } from '../shared/browser-recorder'
 import type { ShowExampleCall } from '../shared/browser-show/example-card'
+import type { BrowserAccessAskCall } from '../shared/browser-access'
 // lane C ▲
 // Use require for CommonJS compatibility in Electron preload
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -690,6 +691,9 @@ const api: ElectronAPI = {
   makeCompanySkill: (companyId: string, draftId: string, version: string, conversationId?: string | null) => invoke('browserShow:makeCompanySkill', companyId, draftId, version, conversationId ?? null),
   companySkillState: (companyId: string, draftId: string, version: string, conversationId?: string | null) => invoke('browserShow:companySkillState', companyId, draftId, version, conversationId ?? null),
   showExample: (companyId: string, conversationId: string | null, call: ShowExampleCall) => invoke('browserShow:example', companyId, conversationId, call),
+  myBrowserAccess: (companyId: string, conversationId: string | null, call: BrowserAccessAskCall) => invoke('browserAccess:mine', companyId, conversationId, call),
+  decideBrowserAccess: (companyId: string, requestId: string, press: { kind: 'read' } | { kind: 'approve'; seen: string } | { kind: 'decline' }) => invoke('browserAccess:decide', companyId, requestId, press),
+  browserAccessConsultation: (companyId: string, requestId: string) => invoke('browserAccess:consultation', companyId, requestId),
   listPluginStepTurns: (companyId: string) => invoke('aiTurns:pluginTurns', companyId),
   listPersonSteps: (companyId: string, recordId: string) => invoke('pluginSteps:onRecord', companyId, recordId),
   startPersonStep: (companyId: string, recordId: string, pluginId: string, step: string, companyRoot?: string) => invoke('pluginSteps:start', companyId, recordId, pluginId, step, companyRoot),

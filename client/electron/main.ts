@@ -216,6 +216,7 @@ import { createBrowserSkillDraftsHttp } from './features/browser/skill-drafts'
 import { registerBrowserRecordingIpc } from './features/browser/recording-ipc'
 import { createCompanySkill, registerCompanySkillIpc } from './features/browser/show/company-skill'
 import { createShowExample, registerShowExampleIpc } from './features/browser/show/example'
+import { createBrowserAccess, fileAskedCards, registerBrowserAccessIpc } from './features/browser/access'
 import { HELD_SEND_WORDS } from '../shared/browser-show/example-card'
 import { lstepConnector } from '../connectors/lstep'
 import { lstepReadLines } from '../connector-maps/lstep'
@@ -1295,6 +1296,17 @@ const showExample = createShowExample({
 })
 recordingSettled = (companyId, outcome, startedBy) => showExample.settled(companyId, outcome, startedBy)
 cardsChanged = registerShowExampleIpc(ipc, { showExample, showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId) }).changed
+// 「サイトを使えるようにする」 (features/browser/access.ts): the AI draws the card, the person asks, an owner / admin decides.
+const browserAccess = createBrowserAccess({
+  baseUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, deviceKey: browserDeviceKey.header, pc: browserDevice,
+  usable: companyId => Promise.all([agentControl.policy.refresh(companyId, { timeoutMs: 5_000 }), browserDevice.view(companyId)]),
+  kept: fileAskedCards(() => path.join(userDataDir(), 'browser-access-asked.json')),
+  newId: () => randomUUID(), now: () => new Date().toISOString(),
+})
+registerBrowserAccessIpc(ipc, {
+  access: browserAccess, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
+  showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId),
+})
 const browserPlans = wireBrowserPlans(ipc, {
   aiSwitch: browserAiSwitch,
   fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
@@ -1905,6 +1917,7 @@ app.whenReady().then(async () => {
       // The member's own Skill drafts from their own recordings (agent-browser.md "A Skill's draft from a recording"):
       // the session only, beside `browser_work`.
       browserSkillDrafts: { available: browserWorks.available, ...browserSkillDraftsHttp, offer: input => companySkill.offer(input), askExample: input => showExample.offer(input) },
+      browserSiteAsk: { available: companyId => agentControl.policy.get(companyId)?.browser?.mode === 'on', offer: input => browserAccess.offer(input) },
       browserWrites,
       agentStop: agentControl.stop,
       // This PC made usable while the app was open: the next turn has the browser tools (gap 22 of 12/23).

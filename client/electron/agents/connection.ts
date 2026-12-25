@@ -7,6 +7,7 @@ import type { WebResearchTools } from '../web-research/tools'
 import type { BrowserRequestTools } from '../browser-request/tools'
 import type { BrowserInspectTools } from '../browser-request/inspect-tool'
 import type { BrowserStandInTool } from '../browser-request/pc-first'
+import type { BrowserSiteAskTool } from '../browser-request/site-ask-tool'
 import type { SecondOpinionTools } from './second-opinion'
 import type { AgentInteraction, AgentInteractionResponse } from '../../shared/agent-interaction'
 import type { LanguageModel, UIMessage } from 'ai'
@@ -137,6 +138,8 @@ export interface AgentConnection {
      * `browserRequest`. Given → offered as `acb_browser` / `browser_inspect`; it answers marks, never a site's value.
      */
     browserInspect?: BrowserInspectTools
+    /** Asking for a site not registered yet (browser-request/site-ask-tool.ts): a card only. Given → `acb_browser` / `browser_site_ask`. */
+    browserSiteAsk?: BrowserSiteAskTool
     /**
      * The one browser tool of an agent without `capabilities.browserOperator` (browser-request/pc-first.ts): it opens nothing
      * and tells the AI and the person which AI can. Given → offered as `acb_browser` / `browser_browse`.

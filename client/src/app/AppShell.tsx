@@ -117,6 +117,7 @@ import { useWaitingBrowserCards } from '../features/browser-plans/hooks/useWaiti
 import { BROWSER_FRAME_RUN_REF_RE } from '../../shared/browser-inspection'
 import { BROWSER_LIST_REF_RE } from '../../shared/browser-list-card'
 import { listBrowserPlans } from '../features/browser-plans/api'
+import { browserAccessConsultation } from '../features/browser-access/api'
 import { planStatesVersion, subscribePlanStates } from '../features/browser-plans/planStore'
 import { FileLinkRow, RecordRow } from '../features/records/components/RecordRows'
 import type { RecordViewSummary } from '../../shared/record-views'
@@ -140,6 +141,7 @@ import { Tray } from '@phosphor-icons/react'
 // The member's outside works under 決めること (usability memo 67): loaded only when drawn (the startup bundle).
 const OutsideWorks = lazy(() => import('../features/jobs/components/OutsideWorks'))
 // Loaded when the 受け箱 opens its card (the startup bundle stays as it was).
+const BrowserAccessDecideCard = lazy(() => import('../features/browser-access/BrowserAccessDecideCard').then(m => ({ default: m.BrowserAccessDecideCard })))
 const JobAcceptCard = lazy(() => import('../features/jobs/components/JobAcceptCard'))
 
 // The destination frame's one tab for the inbox's card (a screen tab: never kept across a restart).
@@ -868,6 +870,13 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     renderJobAccept: readKey => currentCompany ? <Suspense fallback={null}><JobAcceptCard key={readKey} companyId={currentCompany.id} /></Suspense> : null,
     renderOkWaivers: onClose => currentCompany ? <OkWaiversDialog companyId={currentCompany.id} onClose={onClose} /> : null,
     renderMailDraft: (id, onDone) => currentCompany ? <PreparedMailCard key={id} companyId={currentCompany.id} messageId={id} onDone={onDone} /> : null,
+    // 「サイトを使えるようにする」: an owner / admin decides on the card; the asker's own decided one leads back to its consultation.
+    renderBrowserAccess: (id, onDone) => currentCompany ? <Suspense fallback={null}><BrowserAccessDecideCard key={id} companyId={currentCompany.id} requestId={id} onDone={onDone} /></Suspense> : null,
+    onOpenAskedBrowserAccess: async id => {
+      const sessionId = currentCompany ? await browserAccessConsultation(currentCompany.id, id) : null
+      if (sessionId) openConsultation(sessionId)
+      return sessionId !== null
+    },
     // 「連絡」1枚 (small-fix memo 51): the message that came at its top, read now with the member's own connection and
     // never kept, and the reply box under it (`renderContactReply`, above).
     renderContactMessage: id => currentCompany ? <ContactMessage key={id} companyId={currentCompany.id} interactionId={id} /> : null,

@@ -26,7 +26,8 @@ import { browserHostOfAddress, hasOtherLetters, lookalikeBrowserHosts } from '..
 import { BROWSER_OPERATION_LIMITS, BROWSER_PERSON_LEVELS, levelAllows, type BrowserOperationSettings, type BrowserPersonLevel } from '../../shared/core/browser-operation'
 import {
   BROWSER_ACCESS_LEVELS,
-  type BrowserAccessCard, type BrowserAccessLevel, type BrowserAccessRequestsView, type BrowserAccessRequestView, type BrowserAccessSite,
+  type BrowserAccessCard, type BrowserAccessLevel, type BrowserAccessPreview, type BrowserAccessRequestsView, type BrowserAccessRequestState,
+  type BrowserAccessRequestView, type BrowserAccessSite, type BrowserAccessStop,
 } from '../../shared/types/browser-access-requests'
 import type { AccountDirectory } from '../ports/accounts'
 import type { BrowserAccessRequestRepository, BrowserAccessRequestRow } from '../ports/browser-access-requests'
@@ -93,10 +94,10 @@ export const BROWSER_ACCESS_REQUEST_WORDS = Object.freeze({
   notYours: 'お願いを取り下げられるのは、頼んだ本人だけです。',
   siteProblem: (host: string, words: string) => `${host}：${words}`,
   someone: '以前のメンバー',
-  notice: (who: string, count: number) =>
-    `ブラウザ操作：${who}さんが、サイト${count}件を使えるようにしてほしいと頼んでいます。管理画面の「ブラウザ操作」で中身を確かめて、決めてください`,
-  appliedNotice: (count: number) => `ブラウザ操作：お願いしたサイト${count}件が使えるようになりました`,
-  declinedNotice: (count: number, who: string) => `ブラウザ操作：お願いしたサイト${count}件は、${who}さんが見送りました。理由は${who}さんに聞いてください`,
+  sites: (hosts: string[]) => (hosts.length > 1 ? `${hosts[0]} ほか${hosts.length - 1}件` : hosts[0]),
+  notice: (who: string, sites: string) => `${who}さんが、${sites}を AI のブラウザ操作で使いたいと頼んでいます。確かめて決めてください`,
+  appliedNotice: (sites: string) => `${sites}を、AI のブラウザ操作で使えるようになりました`,
+  declinedNotice: (sites: string, who: string) => `${sites}は、${who}さんが見送りました。理由は${who}さんに聞いてください`,
 })
 const W = BROWSER_ACCESS_REQUEST_WORDS
 
@@ -119,7 +120,7 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
   const bad = (words: string): Refusal => refuse('bad-request', words, { code: 'BROWSER_ACCESS_BAD' })
   const changed = (): Refusal => refuse('conflict', W.changed, { code: 'BROWSER_ACCESS_CHANGED' })
   const decided = (): Refusal => refuse('conflict', W.decided, { code: 'BROWSER_ACCESS_DECIDED' })
-  const stopped = (stops: string[]): Refusal => refuse('conflict', stops.join('\n'), { code: 'BROWSER_ACCESS_STOPPED' })
+  const stopped = (stops: BrowserAccessStop[]): Refusal => refuse('conflict', stops.map(s => s.words).join('\n'), { code: 'BROWSER_ACCESS_STOPPED' })
 
   function parseSites(raw: unknown): Outcome<Asked> {
     if (!Array.isArray(raw) || raw.length === 0 || raw.length > L.sites) return bad(W.badSites)
@@ -141,18 +142,19 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
   function cardOf(asker: Asker, sites: Asked, pc: Pc | null): BrowserAccessCard {
     const policy: BrowserOperationSettings = deps.sites.policyFor(asker)
     const registered = policy.sites.map(s => s.host)
-    const stops: string[] = []
-    if (policy.mode !== 'on') stops.push(W.off)
-    if (!pc) stops.push(W.noPc)
-    else if (pc.state === 'revoked') stops.push(W.pcStopped)
-    else if (pc.stoppedBefore) stops.push(W.pcStoppedBefore)
-    if (registered.length + sites.filter(s => !registered.includes(s.host)).length > BROWSER_OPERATION_LIMITS.sites) stops.push(W.siteLimit)
+    const stops: BrowserAccessStop[] = []
+    const stop = (code: BrowserAccessStop['code'], words: string) => { stops.push({ code, words }) }
+    if (policy.mode !== 'on') stop('off', W.off)
+    if (!pc) stop('no-pc', W.noPc)
+    else if (pc.state === 'revoked') stop('pc-stopped', W.pcStopped)
+    else if (pc.stoppedBefore) stop('pc-stopped-before', W.pcStoppedBefore)
+    if (registered.length + sites.filter(s => !registered.includes(s.host)).length > BROWSER_OPERATION_LIMITS.sites) stop('site-limit', W.siteLimit)
     const shown = sites.map((want): BrowserAccessSite => {
       const siteLevel = policy.sites.find(s => s.host === want.host)?.level ?? null
       const personLevel = deps.people.levelOf(asker, want.host)
       if (siteLevel === null) {
         const problem = deps.sites.newSiteProblem(asker.companyId, want.host)
-        if (problem) stops.push(W.siteProblem(want.host, problem.words))
+        if (problem) stop('site', W.siteProblem(want.host, problem.words))
       }
       return {
         ...want, siteLevel, personLevel,
@@ -166,6 +168,13 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
     })
     const said = { sites: shown, pc: { label: pc?.label ?? null, state: pc?.state ?? 'none' as const, stoppedBefore: pc?.stoppedBefore ?? null }, stops }
     return { ...said, ready: stops.length === 0 && pc?.state === 'enabled' && shown.every(s => s.ready), seen: digest([asker.userId, pc?.id ?? null, said]) }
+  }
+
+  /** What the asker reads before asking: whether their press only asks or decides is part of what they read. */
+  function previewOf(member: Member, sites: Asked, pc: Pc | null): { preview: BrowserAccessPreview; card: BrowserAccessCard } {
+    const card = cardOf(member, sites, pc)
+    const decides = hasFullAccess(member.role)
+    return { preview: { ...card, decides, seen: digest([card.seen, decides]) }, card }
   }
 
   /** This PC of the member (its key), or null when it is not registered. */
@@ -240,6 +249,9 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
       logError('browser-access-requests', 'Writing a notice failed', err, { company: logId(companyId) })
     }
   }
+  /** Decided: the notice of everyone who could decide shows nothing now, so their apps (the decider's other PCs too) read again. */
+  const decidersReadAgain = (companyId: string) =>
+    deps.noticesChanged?.(companyId, deps.memberships.listByCompany(companyId).filter(m => hasFullAccess(m.role)).map(m => m.user_id))
   const tellAsker = (row: BrowserAccessRequestRow, companyId: string, by: string) => {
     if (row.userId !== by) tell(companyId, [row.userId], `${BROWSER_ACCESS_NOTICE_PREFIX}done:${row.id}`, by)
   }
@@ -272,12 +284,12 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
 
   return {
     /** POST /browser-access-preview: the card for these sites on this PC, for the member to read before they ask. */
-    preview(member: Member, deviceKey: string | undefined, body: unknown): Outcome<BrowserAccessCard> {
+    preview(member: Member, deviceKey: string | undefined, body: unknown): Outcome<BrowserAccessPreview> {
       if (!isMap(body) || !exactKeys(body, ['sites'])) return bad(W.badBody)
       const sites = parseSites(body.sites)
       if (!sites.ok) return sites
       const pc = pcOf(member, deviceKey)
-      return pc.ok ? ok(cardOf(member, sites.value, pc.value)) : pc
+      return pc.ok ? ok(previewOf(member, sites.value, pc.value).preview) : pc
     },
 
     /**
@@ -293,8 +305,8 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
       const out = whole((): Outcome<{ row: BrowserAccessRequestRow; fresh: boolean }> => {
         const pc = pcOf(member, deviceKey)
         if (!pc.ok) return pc
-        const card = cardOf(member, sites.value, pc.value)
-        if (card.seen !== seen) return changed()
+        const { preview, card } = previewOf(member, sites.value, pc.value)
+        if (preview.seen !== seen) return changed()
         if (card.ready) return refuse('conflict', W.nothing, { code: 'BROWSER_ACCESS_NOTHING' })
         // What only the admin can settle about a site is still theirs to be asked; the rest an answer would not help.
         if (!pc.value || pc.value.state === 'revoked' || deps.sites.policyFor(member).mode !== 'on') return stopped(card.stops)
@@ -308,12 +320,15 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
           state: 'pending', requestedAt: deps.clock.now(), decidedBy: null, decidedAt: null,
         }
         if (!same) r.insert(row)
-        if (decides) apply(member, row, seen)
+        if (decides) apply(member, row, card.seen)
         return ok({ row, fresh: !same })
       })
       if (!out.ok) return out
       const { row, fresh } = out.value
-      if (decides) deps.policyChanged(member.companyId)
+      if (decides) {
+        deps.policyChanged(member.companyId)
+        if (!fresh) decidersReadAgain(member.companyId)
+      }
       else if (fresh) {
         const admins = deps.memberships.listByCompany(member.companyId).filter(m => hasFullAccess(m.role)).map(m => m.user_id)
         tell(member.companyId, admins, `${BROWSER_ACCESS_NOTICE_PREFIX}${row.id}`, null)
@@ -344,6 +359,7 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
       if (!out.ok) return out
       deps.policyChanged(member.companyId)
       tellAsker(found, member.companyId, member.userId)
+      decidersReadAgain(member.companyId)
       return ok(viewOne(member, found.id))
     },
 
@@ -354,6 +370,7 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
       if (!hasFullAccess(member.role)) return refuse('forbidden', W.forbidden, { code: 'BROWSER_ACCESS_FORBIDDEN' })
       if (!repo(member.companyId).decide(found.id, 'declined', member.userId, deps.clock.now())) return decided()
       tellAsker(found, member.companyId, member.userId)
+      decidersReadAgain(member.companyId)
       return ok(viewOne(member, found.id))
     },
 
@@ -372,18 +389,20 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
     },
 
     /**
-     * The inbox's text of a request's notice, built when read (null: not this service's, or not shown): the owners' and
+     * The inbox's notice of a request (its text, and which request a screen opens), built when read (null: not this service's, or not shown): the owners' and
      * admins' only while it waits; the asker's own once it is decided.
      */
-    noticeText(member: Member, dedupeKey: string | null): string | null {
+    notice(member: Member, dedupeKey: string | null): { text: string; requestId: string; state: BrowserAccessRequestState } | null {
       const m = dedupeKey ? NOTICE_RE.exec(dedupeKey) : null
       const row = m ? visible(member, m[2]) : null
       if (!m || !row) return null
       const nameOf = (id: string) => namesOf(member.companyId, [id])(id) ?? W.someone
-      if (!m[1]) return row.state === 'pending' && hasFullAccess(member.role) ? W.notice(nameOf(row.userId), row.sites.length) : null
+      const sites = W.sites(row.sites.map(s => s.host))
+      const say = (text: string) => ({ text, requestId: row.id, state: row.state })
+      if (!m[1]) return row.state === 'pending' && hasFullAccess(member.role) ? say(W.notice(nameOf(row.userId), sites)) : null
       if (row.userId !== member.userId || !row.decidedBy) return null
-      if (row.state === 'applied') return W.appliedNotice(row.sites.length)
-      return row.state === 'declined' ? W.declinedNotice(row.sites.length, nameOf(row.decidedBy)) : null
+      if (row.state === 'applied') return say(W.appliedNotice(sites))
+      return row.state === 'declined' ? say(W.declinedNotice(sites, nameOf(row.decidedBy))) : null
     },
   }
 }

@@ -23,6 +23,7 @@ import { COMPANY_SKILL_CARD, type CompanySkillCardRef } from '../../../shared/br
 import { SHOW_EXAMPLE_CARD, type ShowExampleCardRef } from '../../../shared/browser-show/example-card'
 import { CARRIED_RECORDED_CARD, type CarriedRecordedCard } from '../../../shared/carried-recorded-card'
 import { BROWSER_PC_CARD } from '../../../shared/browser-pc-card'
+import { BROWSER_ACCESS_CARD, type BrowserAccessCardRef } from '../../../shared/browser-access'
 import type { BrowserInspectionRef } from '../../../shared/browser-inspection'
 import type { BrowserPcCardRef } from '../../../shared/browser-pc-card'
 import type { BrowserPlanCardRef } from '../../../shared/browser-plans'
@@ -73,6 +74,7 @@ const CarriedRecordedCardView = lazyCard<CarriedRecordedCard>(() => import('./co
 const BrowserPlanCardView = lazyCard<BrowserPlanCardRef>(() => import('./components/BrowserCardViews').then(m => m.BrowserPlanCardView))
 const BrowserInspectionCardView = lazyCard<BrowserInspectionRef>(() => import('./components/BrowserCardViews').then(m => m.BrowserInspectionCardView))
 const BrowserPcCardView = lazyCard<BrowserPcCardRef>(() => import('./components/BrowserCardViews').then(m => m.BrowserPcCardView))
+const BrowserAccessCardView = lazyCard<BrowserAccessCardRef>(() => import('./components/BrowserCardViews').then(m => m.BrowserAccessCardView))
 
 function view<Card extends AppCard>(kind: AppCardKind<Card>, View: ComponentType<{ card: Card }>, Mirrored?: ComponentType<{ card: Card }>): AppCardView {
   return {
@@ -104,6 +106,7 @@ export const APP_CARD_VIEWS: readonly AppCardView[] = [
   view(SHOW_EXAMPLE_CARD, ShowExampleCard),
   view(CARRIED_RECORDED_CARD, CarriedRecordedCardView),
   view(BROWSER_PC_CARD, BrowserPcCardView),
+  view(BROWSER_ACCESS_CARD, BrowserAccessCardView),
 ]
 
 const byPartType: ReadonlyMap<string, AppCardView> = new Map(APP_CARD_VIEWS.map(v => [v.kind.partType, v]))

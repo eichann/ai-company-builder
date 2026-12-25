@@ -56,6 +56,7 @@ import type { BrowserRequestPlans } from '../../browser-request/tools'
 import type { BrowserBrowsePlans, BrowserInspectPlans, BrowserWorkPlans, BrowserWritePlans } from '../../browser-request/inspect-tool'
 import type { BrowserSkillDraftPlans } from '../../browser-request/skill-draft-tool'
 import type { BrowserPcFirst } from '../../browser-request/pc-first'
+import { createBrowserSiteAskTool, type BrowserSiteAskOffer } from '../../browser-request/site-ask-tool'
 import type { HeldOutsideWork } from '../../../shared/ai-turn-steps/outside-work'
 import { narrowedConnection, narrowedReadOnly, turnToolsOf, type TurnNarrowing } from './narrowed-turn'
 import { logId, logWarn } from '../../app-log'
@@ -103,6 +104,8 @@ export interface ChatServerConfigDeps {
   }
   /** The member's own Skill drafts (features/browser/skill-drafts.ts): `browser_skill_draft` exists only beside `browser_work`. */
   browserSkillDrafts?: BrowserSkillDraftPlans
+  /** 「サイトを使えるようにする」 (features/browser/access.ts): offered while the company uses 「ブラウザ操作」, with no site yet too. */
+  browserSiteAsk?: { available(companyId: string): boolean; offer: BrowserSiteAskOffer }
   /** Cancel a conversation's pending choice cards (agent-interactions.ts). */
   cancelChoicePrompts: (appSessionId: string) => void
   /** The AI action log (services/agent-events.ts). */
@@ -398,6 +401,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
     createBrowserInspect: turn => (!toolsOf(turn.conversationId).browser ? undefined : deps.browserPc.inspect({
       inspections: deps.browserInspections, writes: deps.browserWrites, browses: deps.browserBrowses, works: deps.browserWorks, drafts: deps.browserSkillDrafts,
     }, turn)),
+    createBrowserSiteAsk: turn => (toolsOf(turn.conversationId).browser && deps.browserSiteAsk?.available(turn.companyId) ? createBrowserSiteAskTool(deps.browserSiteAsk.offer, turn) : undefined),
     createBrowserStandIn: turn => (toolsOf(turn.conversationId).browser ? deps.browserPc.standIn(turn) : undefined),
     requestToolApproval: (toolName, toolInput, toolUseId, appSessionId, reason) => deps.toolApprovals.request(toolName, toolInput, toolUseId, appSessionId, reason),
     // The API key's file tools open only what the app lets this member open (chat-tools.ts `ToolPlaces`).

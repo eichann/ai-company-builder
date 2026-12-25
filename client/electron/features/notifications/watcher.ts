@@ -12,6 +12,8 @@
 // answered, never from a signal; each notice once per PC (`shownNotices`).
 
 import { RECORDLESS_NOTIFICATION_KINDS, type NotificationItem, type NotificationList } from '../../../../shared/types/notifications'
+import { BROWSER_ACCESS_REQUEST_STATES } from '../../../../shared/types/browser-access-requests'
+import { BROWSER_ACCESS_REQUEST_ID_RE } from '../../../shared/browser-access'
 import type { DesktopNotice, DesktopTarget, NoticesActionResult, NoticesState, TurnItem } from '../../../shared/notifications-app'
 import { desktopNoticesOf, NO_NOTICES, NOTICES_OFFLINE_TEXT, thisWeeksTurn, turnItemKey } from '../../../shared/notifications-app'
 import { dayWindow, DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
@@ -106,6 +108,13 @@ function noticeOf(i: NotificationItem): NotificationItem | null {
   delete out.desktop
   delete out.aiChange
   delete out.aiTurnOver
+  delete out.browserAccess
+  // The 「サイトを使えるようにする」 request it is of: which one and how it stands, or nothing (the text alone, as before).
+  const access = i.browserAccess as { requestId?: unknown; state?: unknown } | undefined
+  if (typeof access === 'object' && access !== null && typeof access.requestId === 'string' && BROWSER_ACCESS_REQUEST_ID_RE.test(access.requestId)) {
+    const state = BROWSER_ACCESS_REQUEST_STATES.find(s => s === access.state)
+    if (state) out.browserAccess = { requestId: access.requestId, state }
+  }
   if (i.aiTurnOver === true) out.aiTurnOver = true
   if (typeof d === 'object' && d !== null && typeof d.title === 'string' && typeof d.body === 'string') {
     out.desktop = { title: d.title.slice(0, 200), body: d.body.slice(0, 200) }
