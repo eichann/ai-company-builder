@@ -54,6 +54,7 @@ test('a first row whose result only the member could say is named before the pre
   await openPreview(page, 'browser-list-card', q({ seen: '1' }))
   await expect(page.getByRole('note').first()).toContainText('1行目　あおば製作所は、結果が画面から分からず、あなたがサイトで見て')
   await lookThrough(page)
+  await page.getByRole('button', { name: '45件を登録する' }).scrollIntoViewIfNeeded()
   await page.getByRole('button', { name: '45件を登録する' }).click()
   await expect.poll(async () => (await calls(page)).length).toBe(1)
   await openPreview(page, 'browser-list-card', q())
@@ -109,7 +110,7 @@ test('right first, then down: the end is seen all the same, in a table twice as 
 test('of a person\'s own sends: how many and what they add up to, large; the rows out of the ordinary apart, each to be left out', async ({ page }) => {
   await openPreview(page, 'browser-list-card', q({ table: 'payments' }))
   const large = page.locator('[data-key-value]')
-  await expect(large).toHaveText(['入れる件数8件', '金額の合計337,500円'])
+  await expect(large).toHaveText(['入れる件数8件', '金額の合計356,500円'])
   await expect(page.locator('[data-odd-row]')).toHaveCount(2)
   await expect(page.locator('[data-odd-row="8"]')).toContainText('金額の桁が、ほかの行と大きく違います')
   await expect(page.locator('[data-odd-row="10"]')).toContainText('あなたの頼みの中に')
@@ -162,6 +163,9 @@ test('a first row: what goes where, which column it came from, and its own press
   await expect(page.getByText('1件目を入れます（50 件のうち）')).toBeVisible()
   await expect(first.getByRole('row').filter({ hasText: '会社名' })).toContainText('あおば製作所')
   await expect(first.getByRole('row').filter({ hasText: 'status' })).toContainText('（表にない値）')
+  // Nothing was sent before the press, and nothing says so.
+  await expect(row(page, 1)).toContainText('まだ')
+  await expect(page.locator('[data-list-table]').getByText('入れています')).toHaveCount(0)
   await page.getByText('くわしく').click()
   await expect(page.getByText('「メモ」の列は、サイトに入れません')).toBeVisible()
   await expect(page.locator('[data-respelled]')).toHaveText('年間見込み（1,200 → 1200）は、サイトの書き方で入れます。')

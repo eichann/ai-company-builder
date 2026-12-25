@@ -147,7 +147,8 @@ const PHASE_STATE: Record<BrowserListView['phase'], InfoCardState> = { first: 'a
  * Draws what it is given: the rules are shared/browser-list.ts, what may be sent is the server's.
  */
 export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel, verb, table, edits, states, phase, person, ended, stop, first, beside = [], respelled = [], leftOut = [], file, leaving, message, busy = false, onFirst, onSkip, onTakeBefore, onEdits, onPress, onCancel, onPause, onAnswer, onOpenSite, onGoOn, onOpenFile }: BrowserListCardProps) {
-  const view = listTableView(table, edits, states, person)
+  // A first row held for the member's press has gone nowhere yet, whatever the run calls it.
+  const view = listTableView(table, edits, first?.places ? { ...states, [first.row]: { state: 'todo' } } : states, person)
   const [unseen] = useState<Unseen>(() => new Set(['below', 'right']))
   const box = useRef<HTMLDivElement>(null)
   const nameOf = (row: number) => W.rowName(row, view.rows[row]?.cells[view.nameColumn]?.text)

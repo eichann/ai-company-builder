@@ -665,7 +665,7 @@ describe('a write that is the person\'s own to send', () => {
       const onTheWay = w.site.length
       assert.equal(presses() - before, t.going > 0 ? 1 : 0)
       await w.act({ do: 'skip', row: card.first!.row })
-      for (const _ of alone.slice(1)) await w.first()
+      for (let i = 1; i < alone.length; i++) await w.first()
       await w.until(x => x.phase === 'finished')
       assert.equal(w.site.length, onTheWay + alone.length - 1)
     })
