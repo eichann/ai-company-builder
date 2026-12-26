@@ -9,19 +9,13 @@
 // - The answer's meaning (an older server, a refusal, a failure) is `nextDecideState`'s.
 
 import { DECIDE_NONE, nextDecideState, setsToPress, type DecideState } from '../../../shared/decide-inbox'
-import { DESKTOP_NOTICES_PER_CHECK } from '../../../shared/notifications-app'
+import type { SetToPress } from '../../../shared/notifications-app'
 import type { DecideReads } from '../../services/decide-reads'
 
 export interface DecideWatchDeps {
   reads: DecideReads
   /** The company's state changed: main tells the window (`inbox:decideChanged`). */
   onChanged: (companyId: string) => void
-  /**
-   * A set became ready to press since the watch began, with the record it was prepared on and its items: each set once, at most
-   * `DESKTOP_NOTICES_PER_CHECK` an answer (the PC opened in the morning: the others wait in 受け箱). What the first
-   * answer already holds is not news (as the title bar's turn).
-   */
-  onSetReady?: (companyId: string, recordId: string, itemIds: string[]) => void
   /** This PC's clock (tests): the time a read answered, said as 「最後に確かめた時刻」. */
   now?: () => Date
 }
@@ -35,23 +29,15 @@ export function createDecideWatch(deps: DecideWatchDeps) {
   let handed = false
   let era = 0
   const known = new Map<string, DecideState>()
-  /** The sets seen in this watch (null: no answer yet). */
-  let seenSets: Set<string> | null = null
+  /** The sets of the watch's first answer (null: none yet): they waited before it. */
+  let firstSets: ReadonlySet<string> | null = null
   const running = new Map<string, { again: boolean; done: Promise<void> }>()
 
   function publish(companyId: string, next: DecideState) {
     const before = known.get(companyId) ?? DECIDE_NONE
     known.set(companyId, next)
     if (JSON.stringify(before) !== JSON.stringify(next)) deps.onChanged(companyId)
-    if (next.status !== 'ready') return
-    const first = seenSets === null
-    seenSets ??= new Set()
-    let told = 0
-    for (const [key, { recordId, itemIds }] of setsToPress(next)) {
-      if (seenSets.has(key)) continue
-      seenSets.add(key)
-      if (!first && told++ < DESKTOP_NOTICES_PER_CHECK) deps.onSetReady?.(companyId, recordId, itemIds)
-    }
+    if (next.status === 'ready') firstSets ??= new Set(setsToPress(next).map(s => s.key))
   }
 
   async function loop(companyId: string, state: { again: boolean }): Promise<void> {
@@ -92,7 +78,7 @@ export function createDecideWatch(deps: DecideWatchDeps) {
       handed = withHanded
       era++
       known.clear()
-      seenSets = null
+      firstSets = null
       if (companyId === null) return Promise.resolve()
       return look(companyId)
     },
@@ -101,12 +87,17 @@ export function createDecideWatch(deps: DecideWatchDeps) {
     state(companyId: string): DecideState {
       return companyId === watching ? known.get(companyId) ?? DECIDE_NONE : DECIDE_NONE
     },
+    /** The sets to press now, for the Mac notifications (features/notifications/gather.ts); null: not read, or not lately. */
+    sets(companyId: string): SetToPress[] | null {
+      const state = known.get(companyId)
+      return companyId === watching && state?.status === 'ready' && !state.failed ? setsToPress(state).map(s => (firstSets?.has(s.key) ? { ...s, waited: true as const } : s)) : null
+    },
     /** Sign-out / quit: forget everything; answers on their way are dropped. */
     stop(): void {
       watching = null
       era++
       known.clear()
-      seenSets = null
+      firstSets = null
     },
   }
 }

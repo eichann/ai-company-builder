@@ -24,7 +24,13 @@ export interface TurnItem {
    * this week (`later`) or with no due (`someday`). Absent = this week's turn (counted).
    */
   timing?: 'later' | 'someday'
+  /** An approval request: whether what it holds up can wait for the next gathering, as the server says; absent: not known. */
+  tellNow?: boolean
 }
+
+/** 「確かめて送る」: what a run prepared, pressed at once. `itemIds`: its requests, or its record when it holds only a draft.
+ * `waited`: it did when this app first read them. */
+export interface SetToPress { key: string; recordId: string; itemIds: string[]; tellNow?: boolean; waited?: true }
 
 /**
  * The title bar's 「あなたの番」 from the server's whole turn: only this week's items, counted (the
@@ -121,14 +127,16 @@ export interface DesktopNotice {
   target: DesktopTarget
 }
 
-/** At most this many Mac notifications of one kind per check. */
-export const DESKTOP_NOTICES_PER_CHECK = 3
-
 /** Several things told together, by their plain names: how many and what they are, never a name, a title or an amount. */
 export function gatheredNotice(names: readonly string[]): { title: string; body: string } {
+  return { title: `確かめてほしいことが ${names.length} 件あります`, body: countedNames(names) }
+}
+
+/** 「承認のお願い 2件・AI からの質問 1件」. */
+export function countedNames(names: readonly string[]): string {
   const counts = new Map<string, number>()
   for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1)
-  return { title: `確かめてほしいことが ${names.length} 件あります`, body: [...counts].map(([name, n]) => `${name} ${n}件`).join('・') }
+  return [...counts].map(([name, n]) => `${name} ${n}件`).join('・')
 }
 
 /**
