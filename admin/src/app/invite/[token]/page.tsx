@@ -63,7 +63,7 @@ function AppButtons({ downloadUrl }: { downloadUrl: string | null }) {
           </a>
         </Button>
       ) : (
-        <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+        <p className="rounded-md border px-3 py-2 text-body text-muted-foreground">
           アプリは、招待した方から受け取ってください。
         </p>
       )}
