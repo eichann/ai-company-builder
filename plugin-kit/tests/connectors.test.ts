@@ -4,6 +4,7 @@
  * rule here fits only one of them.
  */
 import { strict as assert } from 'node:assert'
+import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -122,6 +123,16 @@ test('写すのは宣言だけ。同じ版で中身の違う連携がもうあ�
   writeFileSync(join(src, 'plugin.yaml'), `${readFileSync(join(src, 'plugin.yaml'), 'utf8')}\n# changed\n`)
   assert.throws(() => createPluginWith('kit-two', '試し', into, { ...hub, dir: src }), /中身の違う連携/)
   assert.deepEqual([existsSync(join(into, 'kit-two@0.1.0')), existsSync(join(into, 'connectors', 'sample-hub@0.1.0'))], [false, true])
+})
+
+test('打つ命令のままで、一覧が出て、選んだ連携でプラグインができる', () => {
+  const kit = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, '..', 'bin', 'acb-kit.mjs'), ...args], { cwd: home, encoding: 'utf8' })
+  const listed = JSON.parse(kit('connectors', '--connectors', 'shelf', '--json').stdout) as { found: Array<{ id: string }> }
+  assert.deepEqual(listed.found.map(c => c.id), ['sample-hub', 'sample-portal'])
+  assert.equal(kit('connectors', 'nobody', '--connectors', 'shelf').status, 1)
+  const made = kit('create', 'kit-typed', '--with', 'sample-portal', '--connectors', 'shelf', '--label', '試し', '--dir', 'typed')
+  assert.equal(made.status, 0, made.stderr)
+  assert.ok(existsSync(join(home, 'typed', 'kit-typed@0.1.0', 'plugin.yaml')))
 })
 
 test('途中でだめになったら、何も残さない', () => {
