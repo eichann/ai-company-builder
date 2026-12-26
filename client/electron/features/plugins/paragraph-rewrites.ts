@@ -147,8 +147,8 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
       const moved = await fsp.readFile(aside).catch(() => null)
       if (!moved || !moved.equals(expected)) {
         // Saved since the check: put back as it is; a newer save already at the name stays, the moved one kept first.
-        if (await putBack(aside, real)) await take(aside)
-        else await dropAside(root, real, aside, [])
+        const back = await putBack(aside, real)
+        await dropAside(root, real, aside, back && moved ? [moved] : [])
         return false
       }
       deps.onMovedAside?.()
@@ -157,7 +157,8 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
       } catch (error) {
         // A file at the name again (a save right now): it stays. Any other reason: the document goes back to its name.
         if (!isTaken(error)) {
-          if (await putBack(aside, real)) await take(aside)
+          await putBack(aside, real)
+          await dropAside(root, real, aside, [expected])
           throw error
         }
         await dropAside(root, real, aside, [expected])
@@ -170,7 +171,7 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
     }
   }
 
-  /** The document back at its name, never over a file there; false: it is not back (another is there, or it cannot be made). */
+  /** The document back at its name, never over a file there; false: it is not back (another is there, or it cannot be made). The one aside stays (`dropAside`). */
   async function putBack(aside: string, real: string): Promise<boolean> {
     try { await fsp.link(aside, real); return true } catch (error) { if (isTaken(error)) return false }
     // A disk without hard links.
@@ -189,9 +190,15 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
    */
   async function dropAside(root: string, real: string, aside: string, known: readonly Buffer[]): Promise<void> {
     if (!(await isPlainFile(real)) || !(await isPlainFile(aside))) return
-    const last = await fsp.readFile(aside).catch(() => null)
-    if (!last || (!known.some(k => last.equals(k)) && !(await keep(root, real, last)))) return
-    await take(aside)
+    const safe = [...known]
+    // Read again after each keep: the editor may have written once more meanwhile.
+    for (let look = 0; look < 5; look++) {
+      const last = await fsp.readFile(aside).catch(() => null)
+      if (!last) return
+      if (safe.some(k => last.equals(k))) return take(aside)
+      if (!(await keep(root, real, last))) return
+      safe.push(last)
+    }
   }
 
   /**

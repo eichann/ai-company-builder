@@ -292,12 +292,15 @@ test('the app ended halfway, the document only in the file beside it: that file 
 test('a disk that makes no second name for a file: the document is back as it was, and nothing says done', async t => {
   const w = world(); t.after(w.done)
   const p = await w.propose(1, '書き換えた段落')
-  const link = fs.promises.link
+  const { link, copyFile } = fs.promises
   fs.promises.link = async () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }) }
+  // An editor that still holds the one moved aside saves right after the copy.
+  fs.promises.copyFile = async (from, to, mode) => { await copyFile(from, to, mode); fs.writeFileSync(from, TEXT + '遅れた保存\n') }
   try {
     assert.deepEqual(await w.rewrites.apply('c1', (p as { card: ParagraphProposalCardRef }).card.id), { kind: 'failed' })
-  } finally { fs.promises.link = link }
+  } finally { Object.assign(fs.promises, { link, copyFile }) }
   assert.equal(fs.readFileSync(w.file, 'utf8'), TEXT)
+  assert.ok(w.kept().includes(TEXT + '遅れた保存\n'), 'the late save is in the backup history')
   assert.deepEqual(fs.readdirSync(path.dirname(w.file)), ['提案書.md'])
 })
 
