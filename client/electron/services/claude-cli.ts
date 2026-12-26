@@ -38,6 +38,23 @@ export function windowsClaudePaths(home: string): string[] {
   ]
 }
 
+/**
+ * Whether Windows shows no sign at all of Git for Windows, whose bash Claude Code runs commands with. Claude Code does the
+ * real search; this only answers yes when there is nothing to find: not in a usual place, no git on PATH, no bash of the
+ * member's own choosing. A Git it cannot place counts as there, so the member is never told a false 「入っていない」.
+ */
+export function windowsGitMissing(env: NodeJS.ProcessEnv, isFile: (file: string) => boolean = isProgramFile): boolean {
+  const { join } = path.win32
+  const value = (name: string) => Object.entries(env).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1] ?? ''
+  if (value('CLAUDE_CODE_GIT_BASH_PATH')) return false
+  const programs = [value('ProgramFiles'), value('ProgramW6432'), value('ProgramFiles(x86)'), value('LOCALAPPDATA') && join(value('LOCALAPPDATA'), 'Programs')]
+  const places = [
+    ...['C:\\Program Files', 'C:\\Program Files (x86)', ...programs].filter(Boolean).map(dir => join(dir, 'Git', 'bin', 'bash.exe')),
+    ...value('PATH').split(';').map(dir => dir.trim().replace(/^"|"$/g, '')).filter(Boolean).flatMap(dir => [join(dir, 'git.exe'), join(dir, 'git.cmd')]),
+  ]
+  return !places.some(isFile)
+}
+
 const CLAUDE_STATUS_TTL = 30_000 // Re-check every 30 seconds
 
 /**
@@ -131,6 +148,7 @@ export function createClaudeCli(): ClaudeCli {
     // Actual auth errors will surface at API call time with a clear message.
     result.available = true
     result.version = 'installed'
+    if (process.platform === 'win32' && windowsGitMissing(process.env)) result.gitMissing = true
 
     cachedClaudeCodeStatus = result
     return result
