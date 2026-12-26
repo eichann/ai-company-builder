@@ -40,7 +40,8 @@ interface Result {
   shown: { bounds: Record<string, number>; visible: boolean; muted: boolean; visibility: string; keyboard: { app: boolean; doc: boolean } }
   otherWindowPlace: Record<string, number>
   focusAfterClick: { app: boolean; doc: boolean }
-  fullScreen: { before: boolean; after: boolean; pageFullScreen: boolean; keyboard: { app: boolean; doc: boolean } }
+  /** `told`: what the window and its page were told of it, and when (ms). */
+  fullScreen: { told: string[]; before: boolean; after: boolean; pageFullScreen: boolean; keyboard: { app: boolean; doc: boolean } }
   hiddenAgain: { focusedBefore: boolean; visible: boolean; muted: boolean; visibility: string; keyboard: { app: boolean; doc: boolean } }
   reloaded: { zoom: number; scrollY: number; keyboard: { app: boolean; doc: boolean } }
   lateAutofocus: { shown: { scrollY: number; focused: string }; hiddenTwice: number }
@@ -199,9 +200,11 @@ test('hidden again (an overlay, another tab): hidden, muted, and the keyboard th
   assert.deepEqual({ ...result.hiddenAgain, focusedBefore: undefined }, { focusedBefore: undefined, visible: false, muted: true, visibility: 'hidden', keyboard: { app: true, doc: false } })
 })
 
-test('Escape in a document shown full screen leaves full screen and gives the keyboard back to the app', { skip }, () => {
-  assert.equal(result.fullScreen.before, true, 'control: the app page went full screen')
-  assert.deepEqual({ after: result.fullScreen.after, page: result.fullScreen.pageFullScreen, keyboard: result.fullScreen.keyboard }, { after: false, page: false, keyboard: { app: true, doc: false } })
+test('Escape in a document shown full screen leaves full screen and gives the keyboard back to the app', { skip }, t => {
+  const told = result.fullScreen.told.join(' / ')
+  t.diagnostic(told)
+  assert.equal(result.fullScreen.before, true, `control: the app page went full screen (${told})`)
+  assert.deepEqual({ after: result.fullScreen.after, page: result.fullScreen.pageFullScreen, keyboard: result.fullScreen.keyboard }, { after: false, page: false, keyboard: { app: true, doc: false } }, told)
 })
 
 test('reloading after the file changed keeps the document\'s zoom and scroll position', { skip }, () => {
