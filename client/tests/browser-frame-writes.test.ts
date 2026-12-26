@@ -1528,6 +1528,24 @@ test('a run whose write the site left refused is never told as taken, on the car
   }
 })
 
+test('what a stopped run did is told write by write: one the site took stays done, one it refused is not known though another went through elsewhere', async () => {
+  const run = async (answers: string[], statuses: number[]) => {
+    const frames = [1, 2].map(n => ({ frame: n, method: 'POST', path: n === 1 ? '/coupons' : '/autosave', fields: {}, max: 1, used: 0, left: 1 }))
+    const { w, wiring, tool } = workWorld({
+      answers, site: { requests: [], answer: n => ({ status: statuses[n - 1], body: '{"id":7}' }) },
+      frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: false }), frames } }),
+    })
+    await tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+    const r = (wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: BrowserWriteView }).view.result
+    return { sent: w.site.requests.length, outcome: r?.outcome, done: r?.done, notDone: r?.notDone, unknown: r?.unknown, asks: r?.confirm?.line ?? null }
+  }
+  const OTHER = '{"do":"click","ref":2}'
+  const STOP = '{"do":"stop","why":"blocked","unread":[]}'
+  assert.deepEqual(await run([CLICK_SAVE, STOP], [201]), { sent: 1, outcome: 'partial', done: ['POST /coupons'], notDone: [], unknown: [], asks: null })
+  assert.deepEqual(await run([CLICK_SAVE, OTHER, STOP], [422, 201]), { sent: 2, outcome: 'partial', done: ['POST /autosave'], notDone: [], unknown: ['POST /coupons'], asks: 'POST /coupons' })
+  assert.deepEqual(await run([CLICK_SAVE, OTHER, DONE_PLAIN], [422, 201]), { sent: 2, outcome: 'unknown', done: ['POST /autosave'], notDone: [], unknown: ['POST /coupons'], asks: 'POST /coupons' })
+})
+
 test('an older server (no `refused`): the refused report is not recorded → kept unknown and locked; a run log it refuses as bad is sent once more with those steps unknown', async () => {
   const site: Site = { requests: [], answer: () => ({ status: 422, body: '{}' }) }
   const { writer } = writerWorld([frame({ max: 2, left: 2 })], { report: async () => ({ kind: 'refused', code: 'BROWSER_FRAME_BAD_REQUEST' }) })
