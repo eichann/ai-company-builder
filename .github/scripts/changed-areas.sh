@@ -47,7 +47,7 @@ COMMON=(
 # for types are not followed: they cannot change what the tests run, and
 # Typecheck covers them.)
 SYNC=(
-  client/electron/sync/ client/electron/app-log.ts client/electron/protected-config.ts client/electron/write-guard.ts
+  client/electron/sync/ client/electron/app-log.ts client/electron/protected-config.ts client/electron/write-guard.ts client/electron/pc-place.ts
   client/shared/auto-sync.ts client/shared/sparse-paths.ts client/shared/temp-save-file.ts client/shared/office-lock-files.ts
   client/shared/skill-leftovers.ts client/shared/skill-shelf.ts client/shared/write-access.ts client/shared/sync-notice-text.ts
   client/shared/large-file-limit.ts client/shared/git-pathspec.ts client/shared/pc-path.ts
