@@ -174,14 +174,13 @@ describe('a service that refuses the key', () => {
     expect(await refused()).toEqual([undefined, undefined])
   })
 
-  it('a late answer to a key replaced meanwhile neither ends the new one’s refusal nor uses up its notice', async () => {
-    // An answer to another value than the one in use.
-    services.plugins.keyAnswered(CO, 'sample-hub', `${keyId}.before`, false)
+  it('a late answer to a key replaced meanwhile says nothing of the new one, whichever it is', async () => {
     refusing = true
     await run()
-    expect(told(owner)).toHaveLength(1)
-    services.plugins.keyAnswered(CO, 'sample-hub', `${keyId}.before`, true)
-    expect(await refused()).toEqual([true, true])
+    for (const accepted of [true, false]) {
+      services.plugins.keyAnswered(CO, 'sample-hub', `${keyId}.before`, accepted)
+      expect(await refused()).toEqual([true, true])
+    }
   })
 
   it('what was said of the key cannot be kept: the call it answered goes on', async () => {
