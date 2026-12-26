@@ -60,6 +60,7 @@ import { decidePrivateWrite, noteToolInput, noteToolResult, privateConfirmMessag
 import { answerAskUserQuestion } from './choice-tools'
 import { CLAUDE_CHOICE_TOOL } from '../../shared/choice-prompt'
 import { createClaudeSteer, tapQuery } from './steering'
+import { osAbilities } from '../os-abilities'
 import { AGENTS, claudeCliEffort, claudeCliModel, claudeContextTokens, type AgentEffort } from '../../shared/agents/registry'
 import { claudeCompactionReport, compactionTokens, type CompactionSettingReport, type TurnContextCompaction } from '../../shared/agents/context-compaction'
 import { turnToolEvents } from './tool-events'
@@ -99,14 +100,33 @@ export const CLAUDE_UNATTENDED_DENIED_TOOLS: readonly string[] = [
 ]
 /**
  * Taken off every turn: a command is given to the AI through Bash alone, whose calls the app reads (a long one goes on in
- * the background there too: `run_in_background`).
+ * the background there too: `run_in_background`). And nothing that goes on or starts after the reply, when the app's
+ * Claude Code has ended: the AI would promise the member what does not happen. Nor a schedule in the cloud
+ * (`RemoteTrigger`), which the app can neither show nor stop: a job at a set time is ACB's own 「自動の仕事」.
  */
-export const CLAUDE_NEVER_GIVEN_TOOLS: readonly string[] = ['Monitor']
+export const CLAUDE_NEVER_GIVEN_TOOLS: readonly string[] = ['Monitor', 'Workflow', 'CronCreate', 'CronList', 'CronDelete', 'ScheduleWakeup', 'RemoteTrigger']
 /** Built-in tools whose `command` is Bash's own, or a Skill's name (an older CLI). Another one's is not run: a newer CLI's too. */
 const COMMAND_READ_HERE: readonly string[] = ['Bash', 'Skill']
-const ONLY_BASH_REFUSAL = 'この道具は ACB では使えません。コマンドは Bash の道具で実行してください（時間のかかるものは run_in_background で）。'
+const ONLY_BASH_REFUSAL = 'この道具は ACB では使えません。コマンドは Bash の道具で実行してください（時間のかかるものは run_in_background で）。後でやる約束はせず、決まった時間に動く仕事は、ACB の「自動の仕事」の案（job_proposal_create）にしてください。job_proposal_create が無ければ、できないと伝えてください。'
 const refusedTool = (tool: string, input: unknown): boolean => CLAUDE_NEVER_GIVEN_TOOLS.includes(tool)
   || (!tool.startsWith('mcp__') && !COMMAND_READ_HERE.includes(tool) && (input as { command?: unknown } | null | undefined)?.command !== undefined)
+/**
+ * The built-in tools of a turn where a command may run in another shell than sh (`commandsRunInShAlone`: Windows, whose
+ * PowerShell tool is on by default). Only what the app's guards read, and what neither runs a command, writes a file nor
+ * sends one out: a tool that is not here — a newer CLI's too — is not given (`tools`) and is refused if called (the hook).
+ */
+export const CLAUDE_TOOLS_OF_SH: readonly string[] = [
+  // Read by the guards.
+  'Bash', 'BashOutput', 'KillShell', 'Read', 'Glob', 'Grep', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'WebFetch', 'WebSearch',
+  // Their own calls come to the hook one by one; a sub-agent hands its report back with the last (auto mode).
+  'Task', 'Agent', 'Skill', 'SubagentHandback',
+  // The conversation's own.
+  'AskUserQuestion', 'ToolSearch', 'EnterPlanMode', 'ExitPlanMode', 'TodoWrite', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate', 'TaskStop', 'TaskOutput',
+  'ListMcpResourcesTool', 'ReadMcpResourceTool', 'ReadMcpResourceDirTool', 'WaitForMcpServers',
+]
+/** Claude Code has Bash on Windows only where Git for Windows is: what to tell the member when it is missing. Only for a turn that is given Bash. */
+const WITHOUT_BASH = 'この PC（Windows）では、コマンドは Bash の道具だけで実行します。Bash の道具が無い時は、「この PC に Git for Windows が入っていないため、コマンドを使う作業ができません。管理者に相談して入れてもらい、アプリを開き直してください」とユーザーに伝えてください。'
+const NOT_READ_REFUSAL = 'この PC では、この道具は使えません（アプリが中身を確かめられないため）。コマンドは Bash の道具で実行してください。それでもできない時は、別の方法を試さず、できないことをユーザーに伝えてください。'
 /**
  * A turn with only its own read tools (`ownTools: 'read'`, client/shared/turn-tools.ts; とまり's): the built-in tools it
  * has, as an allowlist (`tools`), so a tool a newer CLI adds is not given by default. ToolSearch loads the app's
@@ -119,8 +139,7 @@ export const CLAUDE_READ_ONLY_TOOLS: readonly string[] = ['Read', 'Glob', 'Grep'
  * never for a files-only one.
  */
 export const CLAUDE_READ_ONLY_DENIED: readonly string[] = [
-  ...CLAUDE_UNATTENDED_DENIED_TOOLS, 'PowerShell', 'Monitor', 'Skill', 'EnterWorktree', 'ExitWorktree',
-  'CronCreate', 'CronDelete', 'ScheduleWakeup', 'RemoteTrigger', 'Workflow',
+  ...CLAUDE_UNATTENDED_DENIED_TOOLS, ...CLAUDE_NEVER_GIVEN_TOOLS, 'PowerShell', 'Skill', 'EnterWorktree', 'ExitWorktree',
 ]
 /**
  * A turn with its own read and file-writing tools only (`ownTools: 'files'`): the writes the app's write guard judges
@@ -384,6 +403,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         const reason = stopReason(toolName)
         return reason ? verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }, 'stopped') : undefined
       }
+      // Another shell than sh is here: only the tools the guards read (CLAUDE_TOOLS_OF_SH).
+      const readToolsOnly = !osAbilities().commandsRunInShAlone
       // This consultation's running sub-agents (claude-subagents.ts `CONSULTATION_SUBAGENTS`, one for the app: a
       // connection is made per request); a launch's slot is freed when its call ends (the hooks below, or its result
       // in the messages), and whatever this turn held when its query ends.
@@ -404,9 +425,12 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         }
         const stopped = stoppedVerdict(String(input.tool_name))
         if (stopped) return stopped
-        if (refusedTool(String(input.tool_name), input.tool_input)) {
-          logInfo('hooks', 'refused a command tool other than Bash', { tool: logCode(String(input.tool_name)) })
-          return verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: ONLY_BASH_REFUSAL } }, 'guard-denied')
+        const toolName = String(input.tool_name)
+        const refusal = readToolsOnly && !toolName.startsWith('mcp__') && !CLAUDE_TOOLS_OF_SH.includes(toolName) ? NOT_READ_REFUSAL
+          : refusedTool(toolName, input.tool_input) ? ONLY_BASH_REFUSAL : undefined
+        if (refusal) {
+          logInfo('hooks', 'refused a tool this PC\'s AI is not given', { tool: logCode(toolName) })
+          return verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: refusal } }, 'guard-denied')
         }
         if (opensCompanySite(String(input.tool_name), input.tool_input, companySite)) {
           logInfo('hooks', 'refused another tool on a site the company registered', { tool: logCode(String(input.tool_name)) })
@@ -783,9 +807,10 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           // (measured 2026-11-26: 136 characters). `snapshot: false`: rendered fresh every request, so a company's
           // change (a feature, the sandbox, a delivered instruction) reaches a conversation already going.
           // An unattended step stays without it (no member settings, its own fixed first message: ai-turns.md).
-          ...(withPreset ? { systemPrompt: { type: 'preset' as const, preset: 'claude_code' as const, append: standingInstructions, snapshot: false } } : {}),
+          ...(withPreset ? { systemPrompt: { type: 'preset' as const, preset: 'claude_code' as const, append: readToolsOnly && !readOnly && !filesOnly ? `${standingInstructions}\n\n${WITHOUT_BASH}` : standingInstructions, snapshot: false } } : {}),
           // Unattended: none of the member's own settings, MCP servers, hooks or plugins (like the hand-off agent).
           settingSources: unattended ? [] : ['user', 'project'],
+          ...(readToolsOnly ? { tools: [...CLAUDE_TOOLS_OF_SH] } : {}),
           ...(unattended ? { strictMcpConfig: true, tools: [...unattended.builtinTools] } : {}),
           // Only its own read tools (とまり): an allowlist, and no MCP server but the app's (the member's connectors,
           // `.mcp.json`, a plugin's — strictMcpConfig), the member's settings and CLAUDE.md still loaded.
