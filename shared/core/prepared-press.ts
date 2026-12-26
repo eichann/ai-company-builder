@@ -10,7 +10,9 @@
  *   names no `rests_on` rests on every earlier slot, so a quote attached to it never leaves before the OK on its amount
  *   (whole-picture check 12/24; it replaces the 12/23 exception). A mail that must not wait says `rests_on: []`.
  * - **What happened, in one word** (`pressOutcome`): done, waiting for someone's OK, or stopped (which slot, and why, is
- *   in each slot's own result). `changed` is answered only when the press started nothing.
+ *   in each slot's own result). `changed` is answered only when the press started nothing. A change not sent because the
+ *   presser had put their own values there already (`settled`) leaves nothing to do, so it stops nothing by itself; what
+ *   rests on it is held all the same.
  *
  * Pure: no I/O.
  */
@@ -43,9 +45,12 @@ export function slotGate(slots: readonly PluginStepSend[], i: number, before: re
 
 export type PreparedPressOutcome = 'done' | 'waiting' | 'stopped' | 'changed'
 
-/** The press in one word, from what each slot became (`changed` is decided before anything starts). */
-export function pressOutcome(states: readonly SlotState[]): Exclude<PreparedPressOutcome, 'changed'> {
-  if (states.some(s => s === 'not-sent' || s === 'unknown' || s === 'held')) return 'stopped'
+/**
+ * The press in one word, from what each slot became (`changed` is decided before anything starts). `settled[i]`: slot `i`
+ * was not sent and nothing of it is left to do; it is only ever read of a `not-sent` one.
+ */
+export function pressOutcome(states: readonly SlotState[], settled: readonly boolean[] = []): Exclude<PreparedPressOutcome, 'changed'> {
+  if (states.some((s, i) => (s === 'not-sent' && settled[i] !== true) || s === 'unknown' || s === 'held')) return 'stopped'
   if (states.some(s => s === 'waiting')) return 'waiting'
   return 'done'
 }

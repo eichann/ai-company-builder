@@ -118,6 +118,18 @@ export interface PressSlotResult {
   code: string | null
   /** When it did not go (`not-sent`): the refusal's own words for the member (the mail's or the request's). Added later. */
   error?: string
+  /** Only of a change not sent because its fields had changed since it was prepared, by the presser or to the same values. Added later. */
+  overtaken?: PressOvertaken
+}
+
+/** What became of each field of a change overtaken since it was prepared, by label: nothing of the change itself was sent. */
+export interface PressOvertaken {
+  /** The presser's own later value is there. */
+  mine: string[]
+  /** The very value the change would have written is there already. */
+  same: string[]
+  /** Neither: still to be decided. Empty: nothing is left of the change. */
+  left: string[]
 }
 
 export interface PressAnswer {
