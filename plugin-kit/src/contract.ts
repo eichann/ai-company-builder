@@ -69,6 +69,8 @@ export type { PluginStepToolAccess, QueuedPluginStep } from '../../client/shared
 export { computeAnswerForAi, computeInputNote, computeOfTool, computeRefusalForAi, computeRequest, computeToolDescription, computeToolName } from '../../shared/core/plugin-compute-tools'
 export type { PluginAiCompute, PluginAiOperation, PluginAiTools } from '../../shared/types/plugins'
 export { isSystemOnly } from '../../shared/core/record-types'
+// When the member's AI may make a record: the server asks the same one.
+export { aiMayPlace, type AiMade } from '../../shared/core/bundle-place'
 export { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES, SLOT_FIELDS } from '../../shared/core/core-types'
 export { featuresFrom, toolAllowed } from '../../shared/core/features'
 export { recordTypeViewOnly, typeRetirementsFrom } from '../../shared/core/type-retirement'

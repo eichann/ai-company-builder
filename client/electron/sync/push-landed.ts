@@ -55,3 +55,19 @@ export async function pushLandedDespiteError(git: SimpleGit, log: SyncLogger, pu
   log.warn('Git sync: Push reported an error, but the server already has every local commit — treating it as pushed', { error: logErrorKind(pushError) })
   return true
 }
+
+/**
+ * git's own lines when another push got to the branch first: the client's refusal (theirs is not in our history), and
+ * the server's when both arrived at once (it names both commits). Whole lines, as git writes them: a lock that is only
+ * held (`File exists`), a hook's refusal and a dropped connection say something else and are not this.
+ */
+const OVERTAKEN = [
+  /^!\s+\S*refs\/heads\/main\s+\[rejected\] \((?:fetch first|non-fast-forward)\)/m,
+  /^remote: error: cannot lock ref 'refs\/heads\/main': is at [0-9a-f]{40,64} but expected [0-9a-f]{40,64}\s*$/m,
+]
+
+/** Did this push fail because a teammate's arrived first? Only when git says so: anything unclear is `false`, and nothing was changed on the server. */
+export function overtakenByTeammate(pushError: unknown): boolean {
+  const message = pushError instanceof Error ? pushError.message : String(pushError)
+  return OVERTAKEN.some(line => line.test(message))
+}
