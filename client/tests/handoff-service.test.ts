@@ -6,6 +6,7 @@ import { ChatHistoryStore } from '../electron/chat-history-store'
 import { HandoffStore, fingerprint } from '../electron/handoff/store'
 import { HandoffService, handoffChunk } from '../electron/handoff/service'
 import { HANDOFF_HEADINGS, type HandoffRequest, type HandoffMetrics } from '../electron/handoff/contract'
+import { CLAUDE_NOT_STARTED_WORDS } from '../shared/claude-sign-in'
 import type { ChatSession } from '../shared/chat-history'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 const memo = HANDOFF_HEADINGS.map(h => `## ${h}\n- 未確認`).join('\n\n')
@@ -78,6 +79,13 @@ test('normal chat pauses generation; failed model completion cannot publish stag
   service.setBusy('chat', false); await tick(); assert.equal(calls, 1)
   assert.equal(service.view('company', 'chat').status, 'error'); assert.equal(service.view('company', 'chat').markdown, undefined)
   await tick(); assert.equal(calls, 1)
+})
+test('an AI that cannot be started here is said as that, not as a memo to try again', async t => {
+  const f = fixture(t)
+  const service = new HandoffService(f.history, f.store, async () => { throw new Error(CLAUDE_NOT_STARTED_WORDS) }, () => {}, { idleMs: 1, turns: 1 })
+  t.after(() => service.dispose())
+  service.complete('company', 'chat', f.add('chat', 1)); await tick()
+  assert.equal(f.store.read('company', 'chat').error, `${CLAUDE_NOT_STARTED_WORDS}履歴と以前のメモは保持しています。`)
 })
 test('global limit persists after restart; API mode does not fall back to another provider', async t => {
   const f = fixture(t); let calls = 0

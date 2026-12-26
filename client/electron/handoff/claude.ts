@@ -1,8 +1,9 @@
 import { query, createSdkMcpServer, tool, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
-import { spawnAgentProcess } from '../agents/process'
+import { sdkAgentNeverRan, spawnAgentProcess } from '../agents/process'
 import { HANDOFF_SYSTEM, HANDOFF_TOOL, HANDOFF_TOOL_DESCRIPTION, HANDOFF_TIMEOUT_MS, handoffInputText, saveHandoffArguments, type HandoffRequest, type HandoffMetrics } from './contract'
 import { AGENTS } from '../../shared/agents/registry'
+import { CLAUDE_NOT_STARTED_WORDS } from '../../shared/claude-sign-in'
 
 const HANDOFF_MODEL = AGENTS['claude-code'].tasks.handoff!
 
@@ -62,6 +63,8 @@ export async function writeClaudeHandoff(request: HandoffRequest & { cli: string
     }
     if (!completed || metrics.toolCalls !== 1 || !metrics.saveMs) throw new Error('専用ツールによる保存を確認できませんでした')
     return { ...metrics, totalMs: Date.now() - startedAt }
+  } catch (error) {
+    throw sdkAgentNeverRan(error) ? new Error(CLAUDE_NOT_STARTED_WORDS) : error
   } finally {
     clearTimeout(timer)
     request.signal.removeEventListener('abort', cancel)

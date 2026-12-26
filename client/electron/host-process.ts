@@ -10,7 +10,7 @@
  * Arguments stay positional: nothing a caller hands over is shell source. Windows has no such problem and no /bin/sh.
  */
 import { ChildProcess, spawn, spawnSync, type ChildProcessWithoutNullStreams, type SpawnOptions } from 'node:child_process'
-import { fstatSync, openSync } from 'node:fs'
+import { accessSync, constants, fstatSync, openSync, statSync } from 'node:fs'
 import { posix, win32 } from 'node:path'
 import { logErrorKind, logWarn } from './app-log'
 
@@ -39,6 +39,28 @@ export interface HostProcessStart {
  */
 export function isFullPath(file: string, platform: NodeJS.Platform = process.platform): boolean {
   return platform === 'win32' ? win32.isAbsolute(file) && win32.parse(file).root.length > 1 : posix.isAbsolute(file)
+}
+
+/**
+ * Whether this names a program that may be started: a full path to a file that can be executed. Found is not started:
+ * a file that passes may still not run (`neverRan`).
+ */
+export function isProgramFile(file: string): boolean {
+  if (!isFullPath(file)) return false
+  try { accessSync(file, constants.X_OK) } catch { return false }
+  // Windows keeps some programs' names as links it will not describe: what is there and cannot be read counts.
+  try { return statSync(file).isFile() } catch { return process.platform === 'win32' }
+}
+
+/**
+ * Whether what a start threw, a child's `error` or its exit code says that the program never ran, so that installing it
+ * again is what helps. On a Mac /bin/sh is what starts, so there it is the shell's own answer: 126 (the file cannot be
+ * executed) or 127 (it, or the `env` program its first line asks for, is not there). A first line naming a full path
+ * that is gone ends with 1, as any failure of the program itself: not told apart.
+ */
+export function neverRan(said: unknown): boolean {
+  if (typeof said === 'number') return process.platform !== 'win32' && (said === 126 || said === 127)
+  return said instanceof Error && String((said as NodeJS.ErrnoException).syscall).startsWith('spawn')
 }
 
 const CLOSE_INHERITED_THEN_EXEC =
@@ -81,7 +103,7 @@ function windowsSystemProgram(name: string): string {
 }
 
 /** The start was refused before anything ran; `code` reads like a system error's (a file that is not there: ENOENT). */
-const notStarted = (code: 'ENOENT' | 'EINVAL', why: string) => Object.assign(new Error(`not started: ${why}`), { code })
+const notStarted = (code: 'ENOENT' | 'EINVAL', why: string) => Object.assign(new Error(`not started: ${why}`), { code, syscall: 'spawn' })
 
 /**
  * Not `detached`: on Windows that opens a console window, and the program would outlive the app. The program is always
