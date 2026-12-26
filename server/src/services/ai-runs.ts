@@ -413,8 +413,9 @@ export function createAiRunService(deps: AiRunDeps) {
         return ok({ run: view(r, run, member), created: true, ...asks(run) })
       }
       // A run that waited goes on with what came, or not at all: an app that would not hand it to the AI does not take it.
-      const goesOn = waits.hasGoneOn(member.companyId, open.id)
-      if (goesOn && !handsOn) return refuse('conflict', RUN_NEEDS_NEWER_APP.error, { code: RUN_NEEDS_NEWER_APP.code })
+      // So does one whose answer came when it waited no more: it is kept for this turn.
+      const came = handsOn ? null : deps.continuationOf?.(member, open.id)
+      if (!handsOn && (waits.hasGoneOn(member.companyId, open.id) || (came && came.answers.length + came.withheld > 0))) return refuse('conflict', RUN_NEEDS_NEWER_APP.error, { code: RUN_NEEDS_NEWER_APP.code })
       // Stopped for another member who took back what it waited for: the one who takes the work up now is not held by that.
       if (open.userId !== member.userId) open = waits.passOn(member.companyId, open.id) ?? open
       // An operation in flight counts as unsettled: taking the run over makes it unknown (below).

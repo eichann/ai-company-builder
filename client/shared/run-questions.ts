@@ -140,7 +140,7 @@ export const RUN_QUESTION_WORDS = {
   // Done.
   answered: '答えを入れました',
   answeredLine: '仕事の続きに使います。',
-  unusedLine: '仕事はもう先へ進んでいたので、使われません。',
+  unusedLine: '仕事はもう先へ進んでいたので、今は使われません。',
   handedBack: (from: string) => `${from}に戻しました`,
   tookBack: '取り下げました',
   stopped: '聞くのをやめました',

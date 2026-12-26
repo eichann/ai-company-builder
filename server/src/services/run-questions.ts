@@ -161,13 +161,13 @@ export function createRunQuestions(deps: RunQuestionDeps) {
     } catch { return null }
   }
 
-  /** A question and its wait, for the work's person while it waits; else refused. */
-  function forPerson(member: Member, id: unknown): { q: RunQuestionRow; wait: RunWaitRow } {
+  /** A question and its wait, for the work's person while it waits (`late`: also once it waits no more); else refused. */
+  function forPerson(member: Member, id: unknown, late = false): { q: RunQuestionRow; wait: RunWaitRow } {
     const handle = companyData.forCompany(member.companyId)
     const q = typeof id === 'string' ? handle.runQuestions.byId(id) : null
     const wait = q ? handle.runWaits.byId(q.waitId) : null
     if (!q || !wait || !handles(member, wait)) throw new Refused(missing())
-    if (wait.state !== 'waiting' || q.state === 'answered' || handle.runQuestions.ofWait(wait.id)?.id !== q.id) throw new Refused(over())
+    if ((wait.state !== 'waiting' && !late) || q.state === 'answered' || handle.runQuestions.ofWait(wait.id)?.id !== q.id) throw new Refused(over())
     return { q, wait }
   }
 
@@ -380,14 +380,15 @@ export function createRunQuestions(deps: RunQuestionDeps) {
 
     /**
      * ［自分で答える］: the work's person puts the answer in; the work goes on. `heard`: they asked by themselves, and it is
-     * what the one asked told them; else their own words, or what they found out.
+     * what the one asked told them; else their own words, or what they found out. `used` false, as in `answer`: the work
+     * went on while they wrote.
      */
     answerSelf(member: Member, by: By, id: unknown, body: unknown): Outcome<{ used: boolean }> {
       const text = plainWords((body as { text?: unknown } | null)?.text, RUN_ANSWER_MAX)
       const heard = (body as { heard?: unknown } | null)?.heard ?? false
       if (text === null || typeof heard !== 'boolean') return refuse('bad-request', `答えは1〜${RUN_ANSWER_MAX}文字で書いてください`, { code: 'ANSWER_INVALID' })
       const done = byHand(by, () => {
-        const found = forPerson(member, id)
+        const found = forPerson(member, id, true)
         if (textFor(member, found.q, found.wait) === null) throw new Refused(withheld())
         // Nobody was named, or the work is the one asked's by now: there is no other to have heard it from.
         const told = heard && found.q.asked !== null && memberAsked(found.q.asked) !== member.userId
@@ -413,6 +414,14 @@ export function createRunQuestions(deps: RunQuestionDeps) {
       if (!done.ok) return done
       deps.changed(member.companyId, done.value)
       return ok({ takenBack: true })
+    },
+
+    /** After an entry of a record is written: the question of a turn the work has left is with nobody any more. */
+    workMoved(companyId: string, entry: Parameters<RunWaits['workMoved']>[1]): void {
+      const wait = transactions.run(() => waits.workMoved(companyId, entry))
+      const q = wait && companyData.forCompany(companyId).runQuestions.ofWait(wait.id)
+      // The work's readers hear of the entry itself; the one asked may not be one.
+      if (q && withAsked(q).length > 0) deps.changed(companyId, withAsked(q))
     },
 
     /** What a work waits for, for its person; null: nothing, or not theirs. */

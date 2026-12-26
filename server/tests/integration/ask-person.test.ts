@@ -380,11 +380,11 @@ describe('the turn after an answer ends short of the end', () => {
       const q = await waitingOf(id)
       if (outcome === 'done') { expect(q).toBeUndefined(); continue }
       expect(q.question).toContain('続きは済ませましたが、仕事はまだ終わっていません')
-      // Nothing is missing: its person moves the work on, and what they still write starts nothing.
+      // Nothing is missing: its person moves the work on; the question goes with it, and what they still write starts nothing.
       const moved = await http('ap-sato', 'POST', `/records/item/${id}/actions/close`, { expectedVersion: 1 })
       expect(moved.status, JSON.stringify(moved.body)).toBe(200)
-      await http('ap-sato', 'POST', `/run-questions/${q.id}/answer-self`, { text: '足りています' })
       expect(await waitingOf(id)).toBeUndefined()
+      expect((await http('ap-sato', 'POST', `/run-questions/${q.id}/answer-self`, { text: '足りています' })).body.data).toMatchObject({ used: false })
       expect(await at.queued(id)).toBeUndefined()
       expect((await at.start(id)).claimed.claimed).toBe(false)
     }
