@@ -48,10 +48,14 @@ test('the scan for large files: gone is left out, a size that cannot be read is 
   execFileSync('git', ['init', '-q'], { cwd: repo })
   for (const f of ['gone.md', 'shut/new.bin', 'big.bin']) { fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }); fs.writeFileSync(path.join(repo, f), 'x'.repeat(50)) }
   fs.symlinkSync('loop', path.join(repo, 'loop'))
+  const closed = path.join(repo, 'own-repo', 'closed') // a repository of its own is walked by the scan, not by git
   execFileSync('git', ['add', '.'], { cwd: repo })
   fs.rmSync(path.join(repo, 'gone.md'))
+  fs.mkdirSync(closed, { recursive: true })
+  execFileSync('git', ['init', '-q'], { cwd: path.dirname(closed) })
   fs.chmodSync(path.join(repo, 'shut'), 0o444) // named by git, not reachable
-  t.after(() => fs.chmodSync(path.join(repo, 'shut'), 0o755))
+  fs.chmodSync(closed, 0o000)
+  t.after(() => { for (const d of [path.join(repo, 'shut'), closed]) fs.chmodSync(d, 0o755) })
   const g = createConfiguredGit(repo, { binary: 'git', askPassPath: '', token: '', appGitDir: path.join(dir, 'app') })
-  assert.deepEqual(await findLargeFiles(g, repo, { threshold: 10 }), { large: ['big.bin'], unread: ['shut/new.bin'], tracked: 4, untracked: 0 })
+  assert.deepEqual(await findLargeFiles(g, repo, { threshold: 10 }), { large: ['big.bin'], unread: ['own-repo/closed', 'shut/new.bin'], tracked: 4, untracked: 1 })
 })

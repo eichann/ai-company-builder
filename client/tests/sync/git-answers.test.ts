@@ -118,6 +118,58 @@ describe('git:sync acts only on whole answers of git', { concurrency: CONCURRENC
     await settleAndCheck(world)
   })
 
+  scenario('a private folder made public: edits recorded here and not sent count too, and none is replaced while git cannot name them', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }] })
+    const folder = world.createPrivateFolder('人事', { viewers: ['a', 'b'], editors: ['a', 'b'], files: { 'x.md': 'v1\n' } })
+    const [m] = world.members
+    ok(await m.sync())
+    const text = `${privateMarker(folder)}\n${EDIT}`
+    m.write('人事/x.md', text).git(['-C', '人事', 'commit', '-qam', 'recorded, not sent'])
+    world.makePublic('人事')
+    m.failNextRaw(args => args.includes('origin/main') && args.includes('HEAD') && args.includes('diff'), 'unreadable')
+    assert.equal((await m.sync()).result.error, madePublicWaitingMessage('人事'))
+    assert.equal(m.readText('人事/x.md'), text, 'still as the member left it')
+    ok(await m.sync())
+    assert.ok(kept(m, 'x.md').includes(text), 'a copy is kept')
+    await settleAndCheck(world)
+  })
+
+  scenario('a private folder made public, not handed over: whether the server has it in its tree is never guessed', async t => {
+    const { world, m, file } = await REPLACING['a private folder made public'](t)
+    m.failNextRaw(args => args.includes('status'), 'unreadable')
+    m.failNextRaw(args => args.includes('ls-tree') && args.includes('-z') && args.some(arg => arg.includes('人事')), 'unreadable')
+    assert.equal((await m.sync()).result.success, false)
+    assert.ok(m.readText(file).endsWith(EDIT), 'still as the member left it')
+    ok(await m.sync())
+    assert.ok(kept(m, path.basename(file)).some(text => text.endsWith(EDIT)), 'a copy is kept')
+    await settleAndCheck(world)
+  })
+
+  scenario('a read-only private folder whose copy here stopped before its first commit is completed by the next sync', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }] })
+    world.createPrivateFolder('役員', { viewers: ['a', 'b'], editors: ['b'], files: { 'x.md': 'v1\n' } })
+    const [m] = world.members
+    ok(await m.sync())
+    m.git(['-C', '役員', 'update-ref', '-d', 'HEAD'])
+    for (const f of ['.git/index', 'x.md', '.gitignore']) fs.rmSync(m.path(`役員/${f}`))
+    ok(await m.sync())
+    assert.equal(m.readText('役員/x.md'), 'v1\n')
+    await settleAndCheck(world)
+  })
+
+  scenario('another app\'s lock file that was staged is not sent while git cannot say whether it is new', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }], seed: { 'x.md': 'x\n' } })
+    const [a] = world.members
+    a.write('~$表.xlsx', 'lock').write('new.md', 'n\n').git(['add', '-f', '~$表.xlsx'])
+    a.failNextRaw(args => args.includes('--diff-filter=A'), 'unreadable')
+    assert.equal((await a.sync()).result.success, false)
+    assert.equal(world.serverFile('new.md'), null)
+    ok(await a.sync())
+    assert.equal(world.serverFile('new.md')?.toString(), 'n\n')
+    assert.equal(world.serverFile('~$表.xlsx'), null)
+    await settleAndCheck(world)
+  })
+
   for (const [name, create] of Object.entries(REPLACING)) {
     scenario(`${name}: the unsent edit is kept when git's answers come late`, async t => {
       const { world, m, file } = await create(t)

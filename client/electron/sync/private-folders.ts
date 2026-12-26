@@ -305,9 +305,10 @@ export async function localChangesInClone(git: SimpleGit, dir: string): Promise<
     files.add(rec.slice(3))
     if (xy[0] === 'R' || xy[0] === 'C') i++
   }
-  // Not there (it ends quietly): nothing was ever fetched.
-  const hasUpstream = (await git.raw(['rev-parse', '--verify', '--quiet', 'origin/main'])).trim()
-  if (hasUpstream) {
+  // Not there (it ends quietly): nothing was ever fetched, or no commit was ever made here (a clone that stopped
+  // half-way) and the status above named every file there is.
+  const exists = async (rev: string) => (await git.raw(['rev-parse', '--verify', '--quiet', rev])).trim() !== ''
+  if (await exists('origin/main') && await exists('HEAD')) {
     const diff = await git.raw(['diff', '--name-only', '-z', '--no-renames', 'origin/main', 'HEAD'])
     for (const f of diff.split('\0')) if (f) files.add(f)
   }
