@@ -12,7 +12,7 @@ export interface OsAbilities {
   enclosesCommands: boolean
   /** The app can run Codex: consultations, its text jobs and the hand-over memo. */
   runsCodex: boolean
-  /** An AI's commands run in sh alone, the one shell the app's guards read. Elsewhere a tool that runs them another way is not given. */
+  /** Bash is an AI's one way in to run a command, and the app reads it. Elsewhere a tool that runs one another way is not given. */
   commandsRunInShAlone: boolean
   /** The app's own speech recognition runs. */
   recognizesSpeech: boolean

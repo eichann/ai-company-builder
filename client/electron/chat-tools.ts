@@ -141,7 +141,7 @@ const listDirectorySchema = z.object({
 })
 
 /** The commands here are written for sh; Windows would run them in another shell. */
-export const NO_COMMANDS_HERE = 'Windows では、APIキーでの相談からコマンドを実行できません（ファイルの読み書きはできます）。コマンドが必要な仕事は、設定で Claude Code を選ぶとできます。別の方法を試さず、このことをユーザーに伝えてください。'
+export const NO_COMMANDS_HERE = 'Windows では、APIキーでの相談からコマンドを実行できません（ファイルの読み書きはできます）。コマンドが必要な仕事は、この PC に Git for Windows が入っていれば、設定で Claude Code を選ぶとできます。別の方法を試さず、このことをユーザーに伝えてください。'
 
 const executeCommandSchema = z.object({
   command: z.string().describe('Shell command to execute'),
@@ -230,8 +230,10 @@ export function createFileSystemTools(workingDirectory: string, requestApproval?
     }),
 
     executeCommand: tool({
-      description:
-        'Execute a shell command in the working directory. Use for build, test, or inspection tasks. Dangerous commands are blocked.',
+      // Said before a call too: a refused one takes one of the turn's steps.
+      description: osAbilities().commandsRunInShAlone
+        ? 'Execute a shell command in the working directory. Use for build, test, or inspection tasks. Dangerous commands are blocked.'
+        : `Not available on this PC: do not call it. ${NO_COMMANDS_HERE}`,
       inputSchema: executeCommandSchema,
       execute: async ({ command }) => {
         const log = logCall(events, 'executeCommand', { command }, undefined, toolStop)

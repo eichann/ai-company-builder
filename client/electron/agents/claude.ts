@@ -122,7 +122,7 @@ export const CLAUDE_TOOLS_OF_SH: readonly string[] = [
   'AskUserQuestion', 'ToolSearch', 'EnterPlanMode', 'ExitPlanMode', 'TodoWrite', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate', 'TaskStop', 'TaskOutput',
   'ListMcpResourcesTool', 'ReadMcpResourceTool', 'ReadMcpResourceDirTool', 'WaitForMcpServers',
 ]
-/** Claude Code has Bash on Windows only where Git for Windows is: what to tell the member when it is missing. */
+/** Claude Code has Bash on Windows only where Git for Windows is: what to tell the member when it is missing. Only for a turn that is given Bash. */
 const WITHOUT_BASH = 'この PC（Windows）では、コマンドは Bash の道具だけで実行します。Bash の道具が無い時は、「この PC に Git for Windows が入っていないため、コマンドを使う作業ができません。管理者に相談して入れてもらい、アプリを開き直してください」とユーザーに伝えてください。'
 const NOT_READ_REFUSAL = 'この PC では、この道具は使えません（アプリが中身を確かめられないため）。コマンドは Bash の道具で実行してください。それでもできない時は、別の方法を試さず、できないことをユーザーに伝えてください。'
 /**
@@ -803,7 +803,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           // (measured 2026-11-26: 136 characters). `snapshot: false`: rendered fresh every request, so a company's
           // change (a feature, the sandbox, a delivered instruction) reaches a conversation already going.
           // An unattended step stays without it (no member settings, its own fixed first message: ai-turns.md).
-          ...(withPreset ? { systemPrompt: { type: 'preset' as const, preset: 'claude_code' as const, append: readToolsOnly ? `${standingInstructions}\n\n${WITHOUT_BASH}` : standingInstructions, snapshot: false } } : {}),
+          ...(withPreset ? { systemPrompt: { type: 'preset' as const, preset: 'claude_code' as const, append: readToolsOnly && !readOnly && !filesOnly ? `${standingInstructions}\n\n${WITHOUT_BASH}` : standingInstructions, snapshot: false } } : {}),
           // Unattended: none of the member's own settings, MCP servers, hooks or plugins (like the hand-off agent).
           settingSources: unattended ? [] : ['user', 'project'],
           ...(readToolsOnly ? { tools: [...CLAUDE_TOOLS_OF_SH] } : {}),

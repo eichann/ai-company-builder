@@ -55,9 +55,13 @@ test('where a command may run in another shell, Claude Code has only the tools t
   for (const name of ['PowerShell', 'Monitor', 'ToolOfTomorrow']) assert.equal(await refused(name), true, name)
   assert.equal(await refused('Bash', { command: 'ls' }), false)
   assert.equal(await refused('mcp__acb_records__list', {}), false, 'an app\'s or a member\'s own server is not a built-in tool')
-  await on('win32', async () => { connection.createChatModel({ workingDirectory: '/co', ownTools: 'read' }) })
+  await on('win32', async () => { connection.createChatModel({ workingDirectory: '/co', standingInstructions: 'x', ownTools: 'read' }) })
   assert.deepEqual(options.tools.slice(0, CLAUDE_READ_ONLY_TOOLS.length), CLAUDE_READ_ONLY_TOOLS)
   assert.ok(!options.tools.includes('Bash') && !options.tools.includes('Write'), 'a narrower turn stays narrower')
+  assert.equal(options.systemPrompt.append, 'x', 'a turn that is not given Bash is not told that Git is missing')
+  await on('win32', async () => { connection.createChatModel({ workingDirectory: '/co', standingInstructions: 'x', ownTools: 'files' }) })
+  assert.ok(!options.tools.includes('Bash') && options.tools.includes('Write'))
+  assert.equal(options.systemPrompt.append, 'x', '…nor one that only writes files')
 
   await on('darwin', async () => { connection.createChatModel({ workingDirectory: '/co', standingInstructions: 'x' }) })
   assert.equal(options.systemPrompt.append, 'x')
@@ -71,6 +75,8 @@ test('…and an API key\'s consultation runs no command, says so, and still read
     let asked = 0
     const tools = createFileSystemTools(dir, async () => { asked++; return { approved: true } })
     const call = { toolCallId: 'c', messages: [] }
+    assert.match(tools.executeCommand.description!, process.platform === 'win32' ? /Not available/ : /^Execute a shell command/)
+    assert.match(await on('win32', async () => createFileSystemTools(dir).executeCommand.description!), /^Not available on this PC/)
     const run = async () => tools.executeCommand.execute!({ command: 'echo hi > made.txt' }, call)
     await assert.rejects(on('win32', run), (why: Error) => why.message === NO_COMMANDS_HERE)
     assert.deepEqual([asked, fs.readdirSync(dir)], [0, []], 'nobody is asked for what cannot run')
