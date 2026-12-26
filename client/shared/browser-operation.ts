@@ -212,6 +212,17 @@ export function navigationAllowed(site: BrowserSiteSetting, url: string, mainFra
   return normalizeBrowserHost(parsed.hostname) === site.host
 }
 
+/** An https page of a host other than the window's site (an error page or an empty document is not). */
+export function offSite(state: Pick<BrowserWindowState, 'site'>, url: string): boolean {
+  if (!state.site) return false
+  try {
+    const u = new URL(url)
+    return u.protocol === 'https:' && normalizeBrowserHost(u.hostname) !== state.site.host
+  } catch {
+    return false
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Login helpers (agent-browser.md "Login helpers")
 // ---------------------------------------------------------------------------

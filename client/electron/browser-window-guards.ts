@@ -16,13 +16,12 @@ import {
   type BrowserWindowMode, type BrowserWindowState,
 } from '../shared/browser-operation'
 import type { BrowserSessionRequest, BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
+import { BROWSER_RECORDING_BODY_MAX } from '../shared/browser-recorder'
 import type { SendHold } from './browser-send-hold'
 import { BrowserNotSentError, createSessionLanes, throughSession, writeThroughSession, type PagelessSession, type SessionAnswer, type SessionRequest } from './features/browser/read-session'
 
 const RUN_REQUEST_MS = 30_000
 const RUN_ANSWER_MAX = 5 * 1024 * 1024
-/** A request body's field names are read (by a recording) only up to this size. */
-export const RECORDING_BODY_MAX = 64 * 1024
 
 /** The answer's headers as pairs, `Set-Cookie` left out (what the site sets is never handed back to a page or a window). */
 function answerHeaders(headers: Record<string, string | string[]>): Array<[string, string]> {
@@ -102,12 +101,12 @@ function uploadBody(data: Electron.UploadData[] | undefined): string | undefined
 function bodyAroundFiles(data: Electron.UploadData[] | undefined): string | undefined {
   if (!data?.some(d => d.file !== undefined || d.blobUUID !== undefined)) return undefined
   const text = Buffer.concat(data.map(d => (d.file === undefined && d.blobUUID === undefined ? d.bytes ?? Buffer.alloc(0) : Buffer.alloc(0))))
-  return text.length <= RECORDING_BODY_MAX ? text.toString('utf8') : undefined
+  return text.length <= BROWSER_RECORDING_BODY_MAX ? text.toString('utf8') : undefined
 }
 
 export interface SessionState extends BrowserWindowState {
-  /** The webContents of the window showing this session now (null: none). */
-  contentsId: number | null
+  /** The webContents of the window showing this session now (null: none). Given and taken here alone (`window`, `shut`). */
+  readonly contentsId: number | null
   tally: ReturnType<typeof createRefusalTally>
   flushTimer: ReturnType<typeof setTimeout> | null
   /** 「外部の読み込み先」 refused since the last flush (`blockedLoadOf`). */
@@ -131,6 +130,8 @@ export interface SessionState extends BrowserWindowState {
   /** The writes the site has not answered yet, by the request's id. */
   sending: Set<number>
 }
+/** The state as this file keeps it: which window has the session is written here alone. */
+type OwnedState = { -readonly [K in keyof SessionState]: SessionState[K] }
 /** The state of a window the site opened (`openSecond`). */
 export interface SecondWindowState extends SessionState {
   /** A move of it began before its gate was on, and its request has not come yet (kept here alone). */
@@ -245,7 +246,7 @@ export interface SiteGuards {
 }
 
 export function createSiteGuards(log: Pick<Console, 'warn'>) {
-  const states = new Map<string, SessionState>()
+  const states = new Map<string, OwnedState>()
   let refusingProxy: Promise<number> | null = null
   /** One lane per page-less session name, for the whole app run (a reopened window's too). */
   const lanes = createSessionLanes()
@@ -298,11 +299,11 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
   }
 
   /** The partition's session with its guards, installed once per session (also one only cleared). */
-  function guarded(partition: string): { ses: Session; state: SessionState } {
+  function guarded(partition: string): { ses: Session; state: OwnedState } {
     const ses = session.fromPartition(partition)
     let state = states.get(partition)
     if (state) return { ses, state }
-    const created: SessionState = {
+    const created: OwnedState = {
       site: null, mode: 'human', aiGateReady: false, helpers: [], signIns: [], contentsId: null, tally: createRefusalTally(), flushTimer: null,
       blocked: createBlockedCollector(), onBlocked: null, onRefused: null, second: null, hold: null, sockets: true, sending: new Set(),
     }

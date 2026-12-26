@@ -18,14 +18,14 @@ export class FakeSession extends EventEmitter {
   readonly webRequest = Object.fromEntries(['onBeforeRequest', 'onBeforeSendHeaders', 'onHeadersReceived', 'onCompleted', 'onErrorOccurred']
     .map(name => [name, (hook: RequestHook) => { this.hooks[name] = hook }]))
   readonly permissions: Record<'request' | 'check' | 'device', ((...args: unknown[]) => unknown) | null> = { request: null, check: null, device: null }
-  readonly proxies: Array<{ mode: string; script: string; rules: string }> = []
+  readonly proxies: Array<{ mode: string; script: string; rules: string; bypass: string }> = []
   jar: FakeCookie[] = []
   constructor(readonly name: string) { super() }
   setPermissionRequestHandler(f: (...args: unknown[]) => unknown) { this.permissions.request = f }
   setPermissionCheckHandler(f: (...args: unknown[]) => unknown) { this.permissions.check = f }
   setDevicePermissionHandler(f: (...args: unknown[]) => unknown) { this.permissions.device = f }
-  async setProxy(p: { mode: string; pacScript?: string; proxyRules?: string }) {
-    this.proxies.push({ mode: p.mode, script: Buffer.from((p.pacScript ?? '').split('base64,')[1] ?? '', 'base64').toString(), rules: p.proxyRules ?? '' })
+  async setProxy(p: { mode: string; pacScript?: string; proxyRules?: string; proxyBypassRules?: string }) {
+    this.proxies.push({ mode: p.mode, script: Buffer.from((p.pacScript ?? '').split('base64,')[1] ?? '', 'base64').toString(), rules: p.proxyRules ?? '', bypass: p.proxyBypassRules ?? '' })
     happened.push(`${this.name} proxy`)
   }
   async closeAllConnections() { happened.push(`${this.name} connections closed`) }
@@ -68,10 +68,17 @@ export const session = {
 export class FakeDebugger extends EventEmitter {
   attached = false
   readonly commands: string[] = []
+  readonly sent: Array<{ method: string; params: Record<string, unknown> }> = []
+  /** What a command answers (a rejection too); none: at once, with nothing. */
+  answers: (method: string, params: Record<string, unknown>) => unknown = () => ({})
   isAttached() { return this.attached }
   attach() { this.attached = true }
   detach() { this.attached = false }
-  async sendCommand(method: string) { this.commands.push(method); return {} }
+  async sendCommand(method: string, params: Record<string, unknown> = {}) { this.commands.push(method); this.sent.push({ method, params }); return this.answers(method, params) }
+  /** What Chromium tells whoever listens. */
+  tells(method: string, params: Record<string, unknown>) { this.emit('message', {}, method, params) }
+  /** The connection goes, by itself. */
+  goes() { this.attached = false; this.emit('detach', {}, 'target closed') }
 }
 
 export class FakeContents extends EventEmitter {
@@ -85,7 +92,9 @@ export class FakeContents extends EventEmitter {
   opens: ((details: Record<string, unknown>) => { action: string; overrideBrowserWindowOptions?: Record<string, unknown>; createWindow?: (options: Record<string, unknown>) => FakeContents }) | null = null
   readonly mainFrame = { processId: 7, origin: 'https://op.test', url: '', framesInSubtree: [] as unknown[] }
   readonly navigationHistory = { getActiveIndex: () => 0, getEntryAtIndex: () => null, removeEntryAtIndex: () => false, canGoBack: () => false, goBack() {} }
-  constructor(readonly session: FakeSession) { super() }
+  /** The boxes Electron itself put up for the page (its own listener, there before the shell's code). */
+  boxes = 0
+  constructor(readonly session: FakeSession) { super(); this.on('-run-dialog', () => { this.boxes++ }) }
   setWebRTCIPHandlingPolicy(policy: string) { this.webrtc = policy }
   setWindowOpenHandler(f: NonNullable<FakeContents['opens']>) { this.opens = f }
   isDestroyed() { return this.destroyed }
@@ -95,6 +104,9 @@ export class FakeContents extends EventEmitter {
   print() {}
   sendInputEvent() {}
   async executeJavaScriptInIsolatedWorld() { return null }
+  /** What the page does when main has it run a script (nothing, unless a test says). */
+  runs: (code: string) => unknown = () => undefined
+  async executeJavaScript(code: string) { return this.runs(code) }
   async loadURL(url: string) {
     happened.push(`${this.session.name} load ${url}`)
     this.loads.push(url)
@@ -140,16 +152,17 @@ export class BrowserWindow extends EventEmitter {
 }
 
 /** A request of main's own: `answers` is told of each as it is ended, and gives the site's answer. */
-export interface FakeRequest { url: string; method: string; session: FakeSession; redirect: string; credentials: string }
+export interface FakeRequest { url: string; method: string; session: FakeSession; redirect: string; credentials: string; headers: Record<string, string> }
 interface FakeAnswer { status: number; headers: Record<string, string | string[]>; body: string }
 export const network: { answers: (request: FakeRequest) => FakeAnswer } = { answers: () => ({ status: 200, headers: {}, body: '' }) }
 export const net = {
-  request(options: FakeRequest) {
+  request(options: Omit<FakeRequest, 'headers'>) {
+    const headers: Record<string, string> = {}
     const made = new EventEmitter() as EventEmitter & Record<string, Listener>
-    made.setHeader = () => {}
+    made.setHeader = (name: string, value: string) => { headers[name] = value }
     made.abort = () => {}
     made.end = () => {
-      void Promise.resolve(network.answers(options)).then(answer => {
+      void Promise.resolve(network.answers({ ...options, headers })).then(answer => {
         const response = Object.assign(new EventEmitter(), { statusCode: answer.status, headers: answer.headers })
         made.emit('response', response)
         response.emit('data', Buffer.from(answer.body))
