@@ -115,7 +115,27 @@ test('the site’s own table stands in the place of what the AI read; what it do
   assert.deepEqual(w.kept[0].content?.steps.map(s => s.number), [1, 2, 3, 4])
 })
 
-test('a page not read whole changes nothing; one that names no colleague takes the AI’s own list away', async () => {
+test('where the site’s own table cannot be read, what the AI read is not taken for it: the card says so and the box is off, for this request alone', async () => {
+  const w = world(), r = await prepared(w), first = offerOf(r)
+  assert.deepEqual([first.on, first.warnings.includes(W.notSeen)], [true, false])
+  await r.page(null)
+  assert.deepEqual([offerOf(r).hash, offerOf(r).on, offerOf(r).warnings[0]], [first.hash, false, W.notSeen])
+  // Left off: nothing is entrusted, and the next one comes with its box on as ever.
+  assert.equal(await r.press(null), null)
+  assert.equal(w.kept.length, 0)
+  const next = await prepared(w)
+  assert.equal(offerOf(next).on, true)
+  // Ticked by the member, who has seen the people: entrusted. Read after all: as ever.
+  await next.page(null)
+  assert.equal(await next.press({ hash: offerOf(next).hash }), null)
+  assert.equal(w.kept.length, 1)
+  const read = await prepared(world())
+  await read.page(null)
+  await read.page(drawn(['1次承認', '森下 葵']))
+  assert.deepEqual([offerOf(read).on, offerOf(read).warnings.includes(W.notSeen)], [true, false])
+})
+
+test('a page not read whole changes no one in it; one that names no colleague takes the AI’s own list away', async () => {
   const r = await prepared(world()), before = offerOf(r).hash
   for (const page of [null, { ...drawn(['1次承認', '森下 葵']), frames: true }, { ...drawn(['1次承認', '森下 葵']), truncated: true }]) await r.page(page)
   assert.equal(offerOf(r).hash, before)

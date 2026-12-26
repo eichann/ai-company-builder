@@ -11,6 +11,9 @@ import path from 'node:path'
 import { createBrowserWindowShell } from '../../electron/browser-window'
 import { browserPartition } from '../../electron/features/browser/controller'
 import { createFrameWriter } from '../../electron/features/browser/frame-writes'
+import type { HeldPageWrite } from '../../shared/browser-frame-writes'
+import { pointPage } from '../../shared/browser-point'
+import { readSeenRoute } from '../../shared/browser-seen-route'
 import type { BrowserSiteSetting } from '../../../shared/core/browser-operation'
 import type { BrowserLinesAnswer } from '../../electron/features/browser/lines-api'
 
@@ -44,6 +47,23 @@ window.keep = name => { fetch('/w/save', { method: 'POST', keepalive: true, head
 window.form = (name, to = '/w/save') => { const f = document.createElement('form'); f.method = 'POST'; f.action = to; const i = document.createElement('input'); i.name = 'name'; i.value = name; f.appendChild(i); document.body.appendChild(f); f.submit(); return 'sent' }
 </script>`
 
+/**
+ * A form to be sent, with its fields' names, the login in a `<meta>` and the table of whom it goes through. The page counts
+ * every use of what it has changed for itself (`touched`), what is changed in it and what is new among its globals.
+ */
+const ASK_PAGE = (who: string | null) => `<!doctype html><meta charset="utf-8">${who === null ? '' : `<meta name="login" content="${who}">`}<title>ask</title>
+<form method="post" action="/w/save"><label for="n">件名</label><input id="n" name="name" value="見本"></form>
+<table><tr><th>段</th><th>承認する人</th></tr><tr><td>1次承認</td><td>見本 花子</td></tr><tr><td>2次承認</td><td>見本 太郎</td></tr></table><script>
+window.touched = []; window.changed = 0
+for (const [of, name] of [[Document.prototype, 'querySelectorAll'], [Document.prototype, 'querySelector'], [Document.prototype, 'getElementById'], [Element.prototype, 'getAttribute'], [Element.prototype, 'querySelectorAll'], [Node.prototype, 'cloneNode'], [JSON, 'stringify']]) {
+  const was = of[name]
+  of[name] = function (...a) { window.touched.push(name); return was.apply(this, a) }
+}
+new MutationObserver(m => { window.changed += m.length }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true })
+window.mine = 'its own'
+window.had = Object.getOwnPropertyNames(window).length + 1
+</script>`
+
 function startSite() {
   const tls = { key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')) }
   https.createServer(tls, (req, res) => {
@@ -51,6 +71,7 @@ function startSite() {
     req.on('data', chunk => { body += chunk })
     req.on('end', () => {
       if (req.method === 'GET' && req.url === '/w/done') { res.setHeader('content-type', 'text/plain'); res.end('done page'); return }
+      if (req.method === 'GET' && req.url?.startsWith('/ask')) { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(ASK_PAGE(new URL(req.url, 'https://op.test').searchParams.get('who'))); return }
       if (req.method === 'GET') { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(PAGE); return }
       let name = '?'
       try { name = String(req.headers['content-type']?.startsWith('application/json') ? JSON.parse(body).name : new URLSearchParams(body).get('name')) } catch { /* ? */ }
@@ -197,6 +218,43 @@ async function lost(i: number, how: Lost, kind: Kind) {
   return { how, kind, entered, reached, answers, attached, alive, handed, before, after: originals(), told }
 }
 
+/**
+ * What is asked of the page while its write is held: a form's (the page counts as loading until it is answered) or a
+ * fetch's, with the login's mark in the page or without one.
+ */
+async function heldReads(i: number, kind: 'form' | 'fetch', who: string | null) {
+  const win = shell.open({ partition: browserPartition(`user-${i}`, 'company-1', 'op.test'), site, openedBy: 'ai', onClosed: () => {} })
+  const page = win.webContents
+  await new Promise<void>(resolve => { if (!page.isLoading() && page.getURL()) resolve(); else page.once('did-stop-loading', () => resolve()) })
+  await page.loadURL(`https://op.test/ask${who === null ? '' : `?who=${who}`}`)
+  let holds: (h: HeldPageWrite) => void = () => {}
+  const isHeld = new Promise<HeldPageWrite>(resolve => { holds = resolve })
+  let answer = () => {}
+  const entered = await win.browse.enter(() => false, {
+    holdWrite: h => { holds(h); return new Promise(resolve => { answer = () => resolve({ kind: 'fail' }) }) }, neverRead: () => false,
+  })
+  const first = await win.browse.accountMarker!('login')
+  await win.browse.snapshot()
+  // Asked of the page itself by its own means: it is what the page can see.
+  const seen = async () => await page.debugger.sendCommand('Runtime.evaluate', { expression: `({ touched: window.touched.join(), changed: window.changed, more: Object.getOwnPropertyNames(window).length - window.had, mine: window.mine })`, returnByValue: true }).then(r => (r as { result?: { value?: unknown } }).result?.value ?? null, () => null)
+  await page.debugger.sendCommand('Runtime.evaluate', { expression: `window.touched = []; window.changed = 0; window.had = Object.getOwnPropertyNames(window).length` })
+  void page.executeJavaScript(kind === 'form' ? `document.forms[0].submit(); 1` : `fetch('/w/save', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'name=a' }).catch(() => {}); 1`, true).catch(() => {})
+  const held = await Promise.race([isHeld, wait(10_000).then(() => null)])
+  const loading = page.isLoadingMainFrame()
+  const from = Date.now()
+  const headings = held?.page ? await held.page.headings() : null
+  const words = held?.page ? await held.page.words() : null
+  const snapshot = held?.page ? await held.page.snapshot() : null
+  const again = await win.browse.accountMarker!('login')
+  const ms = Date.now() - from
+  const route = words ? readSeenRoute({ step: ['段'], who: ['承認する人'] }, pointPage(words)) : null
+  const page_ = await seen()
+  answer()
+  await wait(300)
+  win.close()
+  return { kind, who, entered, held: held !== null, loading, ms, field: headings?.get('name')?.heading ?? null, address: snapshot?.address ?? null, route: route?.is === 'read' ? route.steps.map(s => [s.step, ...s.people]) : null, sameLogin: first !== null && first === again, login: again !== null, page: page_ }
+}
+
 /** The same window and page, nothing cut: the page still gets the site's answer through the held write (its flow goes on). */
 async function uncut(i: number) {
   const win = shell.open({ partition: browserPartition(`user-${i}`, 'company-1', 'op.test'), site, openedBy: 'ai', onClosed: () => {} })
@@ -249,6 +307,8 @@ app.whenReady().then(async () => {
   let i = 0
   for (const [when, how, kind] of cases) out.push(await one(i++, when, how, kind))
   const whole = await uncut(i++)
+  const reads: unknown[] = []
+  for (const kind of ['form', 'fetch'] as const) for (const who of ['u1', null]) reads.push(await heldReads(i++, kind, who))
   const gone: unknown[] = []
   const losses: Array<[Lost, Kind]> = [
     ['gives-up', 'fetch'], ['gives-up', 'keepalive'], ['reload', 'fetch'], ['reload', 'keepalive'], ['empty', 'fetch'], ['empty', 'keepalive'],
@@ -256,6 +316,6 @@ app.whenReady().then(async () => {
     ['frame-goes', 'fetch'], ['frame-goes', 'keepalive'], ['second-closes', 'fetch'], ['second-closes', 'keepalive'], ['detach', 'fetch'],
   ]
   for (const [how, kind] of losses) gone.push(await lost(i++, how, kind))
-  writeResult({ cases: out, gone, uncut: whole })
+  writeResult({ cases: out, reads, gone, uncut: whole })
   app.exit(0)
 }).catch(error => { writeResult({ error: error instanceof Error ? error.stack : String(error) }); app.exit(1) })

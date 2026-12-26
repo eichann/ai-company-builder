@@ -74,7 +74,18 @@ export class FakeDebugger extends EventEmitter {
   isAttached() { return this.attached }
   attach() { this.attached = true }
   detach() { this.attached = false }
-  async sendCommand(method: string, params: Record<string, unknown> = {}) { this.commands.push(method); this.sent.push({ method, params }); return this.answers(method, params) }
+  async sendCommand(method: string, params: Record<string, unknown> = {}) {
+    this.commands.push(method)
+    this.sent.push({ method, params })
+    const answer = await this.answers(method, params) as Record<string, unknown> | undefined
+    if (method === 'Page.getFrameTree' && !answer?.frameTree) return { frameTree: { frame: { id: 'main' } } }
+    if (method === 'Page.createIsolatedWorld' && answer?.executionContextId === undefined) return { executionContextId: 71 }
+    // In the page at once, loading or not.
+    if (method === 'Runtime.evaluate' && params.contextId === 71 && answer?.result === undefined) return { result: { value: await this.apart(String(params.expression)) } }
+    return answer
+  }
+  /** What the page answers a script the connection runs in a place of its own (as one of main's own world, unless a test says). */
+  apart: (code: string) => unknown = () => null
   /** What Chromium tells whoever listens. */
   tells(method: string, params: Record<string, unknown>) { this.emit('message', {}, method, params) }
   /** The connection goes, by itself. */
@@ -94,7 +105,7 @@ export class FakeContents extends EventEmitter {
   readonly navigationHistory = { getActiveIndex: () => 0, getEntryAtIndex: () => null, removeEntryAtIndex: () => false, canGoBack: () => false, goBack() {} }
   /** The boxes Electron itself put up for the page (its own listener, there before the shell's code). */
   boxes = 0
-  constructor(readonly session: FakeSession) { super(); this.on('-run-dialog', () => { this.boxes++ }) }
+  constructor(readonly session: FakeSession) { super(); this.debugger.apart = code => this.world(code); this.on('-run-dialog', () => { this.boxes++ }) }
   setWebRTCIPHandlingPolicy(policy: string) { this.webrtc = policy }
   setWindowOpenHandler(f: NonNullable<FakeContents['opens']>) { this.opens = f }
   isDestroyed() { return this.destroyed }

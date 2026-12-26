@@ -34,6 +34,8 @@ export const REMINDER_DESK_WORDS = {
   // To the member.
   changed: '内容が変わりました。もう一度確かめて、押してください。まだ送っていません。',
   unsure: '催促を任せられたかを確かめられませんでした。もう一度押してください。催促なしで進めるときは、チェックを外してください。まだ送っていません。',
+  /** On the offer, when the site's own table of whom it goes through could not be read. */
+  notSeen: 'だれを通るかを、サイトの画面で確かめられませんでした。相手が合っているときだけ、チェックを入れてください。',
   gone: 'この内容は、もう新しいものに替わっています。もう一度確かめてください。',
   failed: 'うまくいきませんでした。少し待ってから、もう一度押してください。',
 } as const
@@ -216,6 +218,8 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
       let declined = false
       /** The site itself names nobody of the company: nothing is offered for this request. */
       let nobody = false
+      /** The site says whom it goes through, and it could not be read right before the request: what stands here is what the AI read. */
+      let notSeen = false
       /** A press went whose answer never came. */
       let unsure = false
       let askedAt = 0
@@ -264,17 +268,22 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
         card() {
           if (!mine() || declined) return undefined
           if (on) { const reminder = onRecordOf(on, { via: deps.service.name, again: null }); return reminder ? { is: 'on', reminder } : undefined }
-          if (here) return { is: 'offer', offer: offerOf(here.preview, { via: deps.service.name, on: !turnedOff.has(box), members, ownTexts: ask.texts === null, namesNoOne }) }
+          if (here) {
+            const offer = offerOf(here.preview, { via: deps.service.name, on: !notSeen && !turnedOff.has(box), members, ownTexts: ask.texts === null, namesNoOne })
+            return { is: 'offer', offer: notSeen ? { ...offer, warnings: [REMINDER_DESK_WORDS.notSeen, ...offer.warnings] } : offer }
+          }
           if (!needs) return { is: 'none' }
           // The member may have allowed it in the browser meanwhile: the card is read again and again while it is up.
           if (!asking && now() - askedAt >= PERMIT_AGAIN_MS) asking = show(plan).catch(() => null).finally(() => { asking = null })
           return { is: 'permit', via: deps.service.name, needs }
         },
         async page(words) {
+          if (!mine() || on || unsure || declined || nobody || !route) return
           // A frame's words are not in it: its table may be another's.
-          if (!mine() || on || unsure || declined || nobody || !route || !words || words.frames) return
-          const read = readSeenRoute(route, pointPage(words))
-          if (read.is !== 'read') return
+          const read = words && !words.frames ? readSeenRoute(route, pointPage(words)) : null
+          // Not read is not "as the AI read it": the member is told, and nothing is entrusted unless they tick it.
+          if (read?.is !== 'read') { notSeen = true; return }
+          notSeen = false
           const steps = planSteps(stepsOnPage(read.steps, ask.steps), everybody, me)
           // The site itself says so: what the AI read of others is not offered.
           if (!steps.some(s => s.asks !== 'nobody' && s.people.some(p => p.member !== null))) { here = null; needs = null; nobody = true; return }
@@ -295,7 +304,8 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
           // Nothing to choose is no 「no」: what must be allowed first may still be, and entrusted after the press.
           if (choice === undefined) return null
           declined = true
-          turnedOff.add(box)
+          // Off because the site could not be read is not the member's own habit.
+          if (!notSeen) turnedOff.add(box)
           return null
         },
         async notSent() { if (await takeBack() !== null) leftOver.add(recordKey(companyId, plan.recordId)); declined = true },

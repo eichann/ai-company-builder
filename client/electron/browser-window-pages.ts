@@ -7,7 +7,7 @@ import { joinFieldHeadings, readBrowserFieldHeadings, readBrowserPageSnapshot, t
 import type { HeldWritePage } from '../shared/browser-frame-writes'
 import { isReadMethod, navigationAllowed } from '../shared/browser-operation'
 import { BROWSER_POINT_SCRIPT, readBrowserPageWords } from '../shared/browser-point'
-import { createPageDebugger, type GatedPage, type PageDebugger, type PageGate } from './browser-window-gate'
+import { createPageDebugger, type GatedPage, type PageDebugger, type PageGate, type ReadApart } from './browser-window-gate'
 import type { SecondWindowState, SessionState } from './browser-window-guards'
 import { windowShowing, type ShowableWindow, type WindowShowing } from './browser-window-show'
 
@@ -238,23 +238,24 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     })
     return on.isDestroyed() || !on.isLoadingMainFrame()
   }
-  const readFields = async (on: Page) => {
-    const text = await inWorld(BROWSER_FIELD_HEADINGS_SCRIPT, on)
+  const readFields = async (read: ReadApart) => {
+    const text = await read(BROWSER_FIELD_HEADINGS_SCRIPT)
     return typeof text === 'string' ? readBrowserFieldHeadings(text) : null
   }
-  const heldPage = (on: Page): HeldWritePage => {
+  /** The page a held write came from. Read by the gate's own way alone: a page whose write is held may count as loading. */
+  const heldPage = (on: Page, read: ReadApart): HeldWritePage => {
     const at = documentOf(on)
     return {
       async headings() {
-        const now = await readFields(on)
+        const now = await readFields(read)
         // Gone, not answering, or another page by now: as that page was last seen.
         return now === null || documents.get(on) !== at ? at.headings : joinFieldHeadings(at.headings, now)
       },
       behind: () => !on.isDestroyed() && operated().contents !== on,
       gone: () => on.isDestroyed(),
       siteWindow: on !== contents,
-      snapshot: async () => { const text = await inWorld(BROWSER_SNAPSHOT_SCRIPT, on); return state.site ? readBrowserPageSnapshot(text, state.site.host) : null },
-      words: async () => readBrowserPageWords(await inWorld(BROWSER_POINT_SCRIPT, on)),
+      snapshot: async () => { const text = await read(BROWSER_SNAPSHOT_SCRIPT); return state.site ? readBrowserPageSnapshot(text, state.site.host) : null },
+      words: async () => readBrowserPageWords(await read(BROWSER_POINT_SCRIPT)),
       window: on,
     }
   }
@@ -293,7 +294,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
       const read = async () => {
         const page = operated().contents
         const at = documentOf(page)
-        return { page, at, seen: await Promise.all([inWorld(BROWSER_SNAPSHOT_SCRIPT, page), readFields(page)]) }
+        return { page, at, seen: await Promise.all([inWorld(BROWSER_SNAPSHOT_SCRIPT, page), readFields(code => inWorld(code, page))]) }
       }
       let { page, at, seen } = await read()
       // Another page came while this one was read: which of them the words are of is not known, so once more.

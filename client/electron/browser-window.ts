@@ -647,9 +647,9 @@ export function createBrowserWindowShell(options: {
         // The page's words row by row, read as the snapshot is (the isolated world): nothing of the page is changed or allowed by it.
         words: async () => readBrowserPageWords(await inWorld(BROWSER_POINT_SCRIPT)),
         shownWindow: () => operated().contents,
-        // The account marker's content, digested here (never kept, logged or sent as itself).
+        // The account marker's content, digested here (never kept, logged or sent as itself); asked while a write is held too.
         async accountMarker(meta: string) {
-          const v = await inWorld(browserAccountMarkerScript(meta), contents)
+          const v = browseReady() ? await pageDebugger.readApart(browserAccountMarkerScript(meta)) : null
           return typeof v === 'string' && v !== '' && v.length <= 512 ? createHash('sha256').update(v, 'utf8').digest('hex') : null
         },
         snapshot: () => pages.look(),

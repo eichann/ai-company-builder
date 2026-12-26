@@ -13,7 +13,8 @@ import { withoutComments } from '../../shared/testing/module-imports'
 import type * as Fake from './browser-window-fake/electron'
 import { engine, newPartition, opened, operated, until } from './browser-window-fake/window'
 import { BROWSE_CLICKED_SCRIPT, BROWSE_DATE_KIND_SCRIPT, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browsePointScript, browsePutDateScript, browseScrollScript, browseSelectScript } from '../shared/browser-browse-script'
-import { browserPointMarkScript } from '../shared/browser-point'
+import { BROWSER_POINT_SCRIPT, browserPointMarkScript } from '../shared/browser-point'
+import { browserAccountMarkerScript } from '../shared/browser-browse'
 import type { HeldPageWrite } from '../shared/browser-frame-writes'
 
 const go = () => new AbortController().signal
@@ -553,6 +554,47 @@ void test('a held write names its fields as its own page did when last looked at
   await w.window.browse.snapshot()
   s.win.destroy()
   assert.deepEqual([second.gone(), await heading(second), reading, await heading(last)], [true, '選ぶ', 2, undefined])
+  w.window.close()
+})
+
+void test('while a form\'s write is held its page counts as loading, and all that is asked of it is answered at once: the fields\' names, its words, how it stands, whose login it is', { timeout: 4_000 }, async () => {
+  const held: HeldPageWrite[] = []
+  const w = await operated({ holdWrite: h => { held.push(h); return new Promise(() => {}) }, neverRead: () => false })
+  const marked = (who: string | null) => {
+    page(w.contents, '/')
+    const { world } = w.contents
+    const words = { lines: [{ row: true, places: ['合計', '1,200'] }], truncated: false, frames: false }
+    w.contents.world = code => (code === browserAccountMarkerScript('login') ? who : code === BROWSER_POINT_SCRIPT ? JSON.stringify(words) : world(code))
+  }
+  marked('u1')
+  await w.window.browse.snapshot()
+  const before = await w.window.browse.accountMarker!('login')
+  w.contents.debugger.tells('Fetch.requestPaused', { requestId: 'f', request: { url: 'https://op.test/save', method: 'POST', headers: {}, postData: 'title=a' }, resourceType: 'Document' })
+  w.contents.debugger.tells('Fetch.requestPaused', { requestId: 'f', request: {}, responseErrorReason: 'UnsafePort' })
+  await until(() => held.length === 1)
+  // As Electron has it: no script of its own runs until the form's answer is there.
+  w.contents.loading = true
+  const from = held[0].page!
+  assert.deepEqual(Object.keys(from).sort(), ['behind', 'gone', 'headings', 'siteWindow', 'snapshot', 'window', 'words'], 'a new reading is asked here too')
+  assert.equal((await from.headings())?.get('title')?.heading, '件名')
+  assert.equal((await from.snapshot())?.address, '/')
+  assert.equal((await from.words())?.lines.length, 1)
+  assert.equal(typeof before, 'string')
+  assert.equal(await w.window.browse.accountMarker!('login'), before)
+  marked('u2')
+  assert.notEqual(await w.window.browse.accountMarker!('login'), before)
+
+  // Not read: none, never what was read before. A script that failed, no answer, and the gate gone are all that.
+  for (const breaks of ['Page.getFrameTree', 'Page.createIsolatedWorld', 'Runtime.evaluate']) {
+    w.contents.debugger.answers = method => { if (method === breaks) throw new Error('gone'); return {} }
+    assert.deepEqual([await w.window.browse.accountMarker!('login'), await from.words()], [null, null], breaks)
+  }
+  w.contents.debugger.answers = method => (method === 'Runtime.evaluate' ? { result: { value: 'u1' }, exceptionDetails: {} } : {})
+  assert.equal(await w.window.browse.accountMarker!('login'), null)
+  // Read in a place of its own, never among the page's own globals.
+  const ran = w.contents.debugger.sent.filter(c => c.method === 'Runtime.evaluate')
+  assert.ok(ran.length > 0 && ran.every(c => c.params.contextId === 71), 'each in that place')
+  assert.ok(w.contents.debugger.sent.filter(c => c.method === 'Page.createIsolatedWorld').every(c => c.params.grantUniveralAccess !== true))
   w.window.close()
 })
 
