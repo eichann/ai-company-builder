@@ -265,6 +265,8 @@ async function run(argv: string[]): Promise<number> {
       }
       const made = createPlugin(pos[0], typeof flags.label === 'string' ? flags.label : pos[0], typeof flags.dir === 'string' ? flags.dir : '.', kind as PluginKind)
       console.log(`作りました: ${made.dir}\n見本の会社: ${made.data}\n次は acb-kit try ${made.dir}`)
+      // The one moment before anything is written: an AI that skipped the sheet is told here.
+      console.log('型を書き換える前に、仕事の流れの1枚（きっかけ → AI が終わらせる → 人が確かめる）を、頼んだ人に見せてください。まだなら、先に見せます')
       return 0
     }
     case 'try':
@@ -282,7 +284,7 @@ async function run(argv: string[]): Promise<number> {
       const data = dataFor(pos[0], flags.data)
       const r = checkFolder(pos[0], data)
       // Screens written with the kit's parts: the source's own rules, and whether ui/ is what it builds into.
-      for (const p of await (await import('./ui-build')).uiBuildFindings(pos[0])) r.findings.push({ rule: 'ui-build', severity: 'error', where: p.where, message: p.message })
+      for (const p of await (await import('./ui-build')).uiBuildFindings(pos[0])) r.findings.push({ rule: p.severity ? 'ui-class' : 'ui-build', severity: p.severity ?? 'error', where: p.where, message: p.message })
       r.findings.push(...demoNotYetFindings(pos[0], data))
       const waiverPath = typeof flags.waivers === 'string' ? flags.waivers : waiversPathFor(pos[0])
       let findings = r.findings
@@ -410,6 +412,7 @@ async function run(argv: string[]): Promise<number> {
       if (!pos[0]) { console.error('使い方: acb-kit build-ui <版のフォルダ>'); return 2 }
       const r = await (await import('./ui-build')).writeUi(pos[0])
       if (r.problems.length) { for (const p of r.problems) console.error(`・ ${p.where}\n    ${p.message}`); return 1 }
+      for (const n of r.notices ?? []) console.log(`! ${n.where}\n    ${n.message}`)
       console.log(`画面を組み立てました: ${r.written.join('・')}\n画面のソース（ui-src）と、組み立てた ui/ の両方を残してください（check が、同じかを確かめます）`)
       return 0
     }
