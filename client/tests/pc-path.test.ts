@@ -18,9 +18,9 @@ const ROOT = 'C:\\Users\\yamada-taro\\Documents\\AI Company Builder\\acme'
 const at = (written: string, cwd?: string) => { const p = placeInCompany(ROOT, written, cwd); return p.kind === 'inside' ? p.rel : `(${p.kind})` }
 
 const IN = 'Users/yamada-taro/Documents/AI Company Builder/acme/営業/a.md'
-const SAME = [`C:/${IN}`, `C:\\${IN.replaceAll('/', '\\')}`, `c:/${IN}`, `/c/${IN}`, `/C/${IN}`, `/cygdrive/c/${IN}`, `\\\\?\\C:\\${IN.replaceAll('/', '\\')}`,
-  `//?/C:/${IN}`, `\\\\.\\C:\\${IN}`, `/${IN}`, `\\${IN}`, `C:/${IN.toUpperCase()}`,
-  `C:/../${IN}`, `C:/Users/x/../../${IN}`, `C:/${IN.normalize('NFD')}`, `///c/${IN}`, '営業/a.md', '.\\営業\\a.md']
+const SAME = [`C:/${IN}`, `C:\\${IN.replaceAll('/', '\\')}`, `c:/${IN}`, `/c/${IN}`, `/C/${IN}`, `\\\\?\\C:\\${IN.replaceAll('/', '\\')}`,
+  `//?/C:/${IN}`, `\\\\.\\C:\\${IN}`, `\\${IN}`, `C:/${IN.toUpperCase()}`,
+  `C:/Users/x/../../${IN}`, `/c/Users/x/../../${IN}`, `C:/${IN.normalize('NFD')}`, '営業/a.md', '.\\営業\\a.md']
 
 test('every spelling of one file is that file', () => {
   for (const written of SAME) assert.equal(at(written).toLowerCase(), '営業/a.md', written)
@@ -36,10 +36,75 @@ test('outside is said only of what is surely elsewhere', () => {
 
 test('a spelling not read is unknown, never outside', () => {
   for (const written of [`C:/${IN}.`, `C:/${IN} . `, `C:/${IN.replace('営業/', '営業. /')}`, '~', '~/a.md', '~\\a.md', 'C:a.md', 'C:', '営業/a.md:x', '営業/a.md::$DATA', '\\\\?\\Volume{0a}\\a.md', '//localhost/share/a.md', '//127.0.0.1/c$/a.md', '//pc/C$/a.md',
-    '/proc/cygdrive/c/a.md', '/cygdrive/a.md', '//server', '営業/.../a.md', 'C:/Users/YAMADA~1/Documents/AI Company Builder/acme/a.md', 'C:/Users/yamada-taro/DOCUME~1/AICOMP~1/acme', '営業/REPORT~1.MD']) {
+    '/proc/cygdrive/c/a.md', '/cygdrive/a.md', '/cygdrive/d/a.md', `/${IN}`, `C:/../${IN}`, `///c/${IN}`, '/d', '/d\\a.md', '../../../../../../a.md', '//server', '営業/.../a.md', 'C:/Users/YAMADA~1/Documents/AI Company Builder/acme/a.md', 'C:/Users/yamada-taro/DOCUME~1/AICOMP~1/acme', '営業/REPORT~1.MD']) {
     assert.equal(at(written), '(unknown)', written)
   }
   assert.equal(windowsFullPath('~/a', ROOT), null)
+})
+
+/**
+ * Where each spelling led, used in `Q:\r\会社`: [written, Claude Code 2.1.354's Read / Write / Edit / Glob / Grep, Git Bash's `cat`,
+ * what we read]. '' = no such file; '?' = not read. Measured on Windows 11 with `Q:` and `R:` two folders, 2026-12-27.
+ */
+const AS_TOOLS_READ: Array<[written: string, fileTools: string, gitBash: string, read: string]> = [
+  ['/r/会社/a', 'R:/会社/a', 'R:/会社/a', 'R:/会社/a'],
+  ['/R/会社/a', 'R:/会社/a', 'R:/会社/a', 'R:/会社/a'],
+  ['/r//会社/a', 'R:/会社/a', 'R:/会社/a', 'R:/会社/a'],
+  ['/r/./会社/a', 'R:/会社/a', 'R:/会社/a', 'R:/会社/a'],
+  ['/r/会社\\a', 'R:/会社/a', 'R:/会社/a', 'R:/会社/a'],
+  ['R:/会社/a', 'R:/会社/a', 'R:/会社/a', 'R:/会社/a'],
+  ['R:/会社\\a', 'R:/会社/a', 'R:/会社/a', 'R:/会社/a'],
+  ['R://会社/a', 'R:/会社/a', 'R:/会社/a', 'R:/会社/a'],
+  ['\\r\\会社\\a', 'Q:/r/会社/a', 'Q:/r/会社/a', 'Q:/r/会社/a'],
+  ['\\R\\会社\\a', 'Q:/r/会社/a', 'Q:/r/会社/a', 'Q:/R/会社/a'],
+  ['\\r/会社/a', 'Q:/r/会社/a', 'Q:/r/会社/a', 'Q:/r/会社/a'],
+  ['\\r\\会社/a', 'Q:/r/会社/a', 'Q:/r/会社/a', 'Q:/r/会社/a'],
+  ['\\会社\\a', 'Q:/会社/a', 'Q:/会社/a', 'Q:/会社/a'],
+  ['./r/会社/a', 'Q:/r/会社/r/会社/a', 'Q:/r/会社/r/会社/a', 'Q:/r/会社/r/会社/a'],
+  // The two do not agree, or one finds nothing.
+  ['/r\\会社\\a', 'Q:/r/会社/a', 'R:/会社/a', '?'],
+  ['/r\\会社/a', 'Q:/r/会社/a', 'R:/会社/a', '?'],
+  ['///r/会社/a', 'Q:/r/会社/a', 'R:/会社/a', '?'],
+  ['/./r/会社/a', 'Q:/r/会社/a', 'R:/会社/a', '?'],
+  ['/q/../r/会社/a', 'Q:/r/会社/a', 'R:/会社/a', '?'],
+  ['/tmp/../r/会社/a', 'Q:/r/会社/a', 'R:/会社/a', '?'],
+  ['/../r/会社/a', 'Q:/r/会社/a', 'R:/会社/a', '?'],
+  ['/r/../r/会社/a', 'R:/r/会社/a', 'R:/会社/a', '?'],
+  ['/r/../会社/a', 'R:/会社/a', '', '?'],
+  ['/cygdrive/r/会社/a', 'Q:/cygdrive/r/会社/a', '', '?'],
+  ['\\cygdrive\\r\\会社\\a', 'Q:/cygdrive/r/会社/a', 'Q:/cygdrive/r/会社/a', '?'],
+  // From the drive's own current folder, which nobody here knows.
+  ['r:会社\\a', 'R:/会社/a', 'R:/会社/a', '?'],
+  ['r:会社/a', 'R:/会社/a', '', '?'],
+  ['q:a', 'Q:/r/会社/a', '', '?'],
+  ['/r:/会社/a', '', '', '?'],
+  [' /r/会社/a', 'R:/会社/a', '', '?'],
+]
+
+test('a Windows path is read as the file tools and Git Bash read it, and not read where they do not agree', () => {
+  for (const [written, fileTools, gitBash, read] of AS_TOOLS_READ) {
+    assert.equal(windowsFullPath(written, 'Q:\\r\\会社') ?? '?', read, written)
+    if (read !== '?') assert.deepEqual([fileTools, gitBash].map(p => p.toLowerCase()), [read, read].map(p => p.toLowerCase()), written)
+  }
+  // `/r` alone, a folder searched: `Q:\r` to a file tool, `R:\` to Git Bash.
+  for (const written of ['/r', '/r\\', '///r']) assert.equal(windowsFullPath(written, 'Q:\\r\\会社'), null, written)
+  assert.equal(windowsFullPath('/r/', 'Q:\\r\\会社'), 'R:/')
+  // Two slashes of any kind before a name are a share to a file tool.
+  for (const written of ['//r/会社/a', '/\\r/会社/a', '\\/r/会社/a']) assert.equal(windowsFullPath(written, 'Q:\\r\\会社'), '//r/会社/a', written)
+})
+
+test('a path without its drive is on the drive it is used from', () => {
+  const acme = (written: string, cwd?: string) => { const p = placeInCompany('D:\\w\\acme', written, cwd); return p.kind === 'inside' ? p.rel : `(${p.kind})` }
+  assert.deepEqual(['\\w\\acme\\a.md', '\\w/acme/a.md', '\\acme\\a.md', '/w/acme/a.md', '/d/w/acme/a.md', '/w\\acme\\a.md', '/w'].map(w => acme(w, 'D:\\w\\acme')),
+    ['a.md', 'a.md', '(outside)', '(outside)', 'a.md', '(unknown)', '(unknown)'])
+  assert.deepEqual(['\\w\\acme\\a.md', '/w\\acme\\a.md'].map(w => acme(w, 'E:\\x')), ['(outside)', '(unknown)'])
+  // From a folder that is not read, only a path that names its drive has a place.
+  for (const cwd of ['~/x', '/w', 'D:']) assert.deepEqual(['\\w\\acme\\a.md', '\\x\\a.md', '/tmp/a.md', 'a.md', 'D:/w/acme/a.md', 'E:/a.md'].map(w => acme(w, cwd)), ['(unknown)', '(unknown)', '(unknown)', '(unknown)', 'a.md', '(outside)'], cwd)
+  // `/…` below no drive: a file tool's own drive, Git Bash's own folder. The two agree only that it is elsewhere.
+  assert.deepEqual(['/acme/a.md', '\\acme\\a.md', '/tmp/a.md'].map(w => placeInCompany('C:\\acme', w).kind), ['unknown', 'inside', 'outside'])
+  assert.equal(placeInCompany('C:\\acme', 'a.md', '/acme').kind, 'unknown')
+  assert.equal(writtenFrom('E:\\x', '\\w\\acme'), 'E:\\w\\acme')
+  assert.equal(writtenFrom('E:\\x', '\\\\server\\share'), '\\\\server\\share')
 })
 
 test('a folder on a share, and a folder known by its short name', () => {
@@ -55,6 +120,12 @@ test('on a Mac a path is read as it always was', () => {
   const inside = (rel: string) => ({ kind: 'inside', rel })
   for (const [written, rel] of [['a.md.', 'a.md.'], ['a:b.md', 'a:b.md'], ['~/a.md', '~/a.md'], ['REPORT~1.MD', 'REPORT~1.MD'], ['/USERS/m/会社/a.md', 'a.md'], ['/Users/m/会社/x/../a.md', 'a.md']]) assert.deepEqual(mac(written), inside(rel), written)
   for (const written of ['/c/Users/m/会社/a.md', '/Users/m/a.md', '../a.md', '/../a.md', 'C:/a.md', '/proc/x']) assert.deepEqual(mac(written), { kind: 'outside' }, written)
+  // Of the Windows table, only what is not written from the top is in the folder.
+  const below: Record<string, string> = { './r/会社/a': 'r/会社/a', 'r:会社\\a': 'r:会社/a', 'r:会社/a': 'r:会社/a', 'q:a': 'q:a', ' /r/会社/a': ' /r/会社/a' }
+  for (const [written] of AS_TOOLS_READ) {
+    assert.deepEqual(mac(written), written in below ? inside(below[written]) : { kind: 'outside' }, written)
+    assert.equal(writtenFrom('/Users/m', written), written.startsWith('/') ? written : `/Users/m/${written}`, written)
+  }
   assert.equal(writtenFrom('/Users/m', 'C:/a'), '/Users/m/C:/a')
   assert.deepEqual(bashWriteTargets('echo x > "C:\\a\\b.md"'), [])
 })
@@ -100,7 +171,7 @@ test('a rule for one file holds for its every spelling, and an unread one is sen
       assert.equal(d.deny && d.code, 'instruction-file', `${tool} ${file}`)
     }
   }
-  for (const written of ['~/a.md', 'C:a.md', '営業/a.md:x', '営業/REPORT~1.MD']) {
+  for (const written of ['~/a.md', 'C:a.md', '営業/a.md:x', '営業/REPORT~1.MD', '/c\\a.md', '/cygdrive/c/a.md']) {
     for (const [tool, input] of [['Write', { file_path: written }], ['Bash', { command: asked(written) }]] as const) {
       const d = decideToolWrite(guard(), tool, input, ROOT)
       assert.ok(d.deny && d.message === unreadPathMessage(written), `${tool} ${written}`)
@@ -124,6 +195,7 @@ test('a rule for one file holds for its every spelling, and an unread one is sen
   assert.equal(decideToolWrite(guard(), 'Bash', { command: 'git clone https://example.com/x.git ~/x' }, ROOT).deny, false, 'the shell\'s own ~ is not a literal word')
   const personal = personalWriteTargets(guard(), 'Bash', { command: `rm "${ROOT}\\営業\\.personal\\a.md"` }, ROOT)
   assert.equal(personal.length, 1)
+  assert.equal(personalWriteTargets({ root: 'D:\\w\\acme' }, 'Bash', { command: "rm '\\w\\acme\\営業\\.personal\\a.md'" }, 'D:\\w\\acme').length, 1)
 })
 
 test('a read is judged by the file it names, however it is spelled', () => {

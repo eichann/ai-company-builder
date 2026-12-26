@@ -56,7 +56,7 @@
  * (sync/reserved-path.ts) stays the safety net.
  */
 import { evaluateWrite, readOnlyMessage, type WriteAccess } from '../shared/write-access'
-import { isWindowsFolder, isWrittenFromTop, placeInCompany, windowsFullPath, writtenFrom } from '../shared/pc-path'
+import { isOwnPlace, isWindowsFolder, isWrittenFromTop, placeInCompany, windowsFullPath, writtenFrom } from '../shared/pc-path'
 import { excludedFolderOf, notDownloadedAgentMessage } from '../shared/sparse-paths'
 import { reservedPathMessage } from '../../shared/types/private-folders'
 import { isInstructionFile, mayChangeInstructionFile } from '../../shared/core/instruction-files'
@@ -431,8 +431,9 @@ function personalWords(command: string, windows: boolean): string[] {
   const out: string[] = []
   for (const m of command.matchAll(/"([^"]*)"|'([^']*)'|([^\s;&|<>()"']+)/g)) {
     const said = m[1] ?? m[2] ?? m[3] ?? ''
-    const word = windows ? said.replace(/\\+/g, '/') : said
-    if (isPersonalFolderPath(word)) out.push(word)
+    // Kept as it is written: `\a` and `/a` may name two files (shared/pc-path.ts).
+    const word = windows && m[1] !== undefined ? said.replace(/\\\\/g, '\\') : said
+    if (isPersonalFolderPath(windows ? word.replace(/\\+/g, '/') : word)) out.push(word)
   }
   return out
 }
@@ -766,7 +767,7 @@ export function checkReadArea(guard: WriteGuard, toolName: string, toolInput: Re
   const target = toolInput?.[key]
   if (typeof target !== 'string' || target === '') return refused('')
   // A Glob pattern that climbs out or is absolute reads outside whatever its path says.
-  if (toolName === 'Glob' && typeof toolInput?.pattern === 'string' && (writtenFrom(guard.root, toolInput.pattern) === toolInput.pattern || toolInput.pattern.split(/[\\/]/).includes('..'))) return refused(target)
+  if (toolName === 'Glob' && typeof toolInput?.pattern === 'string' && (isOwnPlace(guard.root, toolInput.pattern) || toolInput.pattern.split(/[\\/]/).includes('..'))) return refused(target)
   // A set watch's pinned copy (4b-4 PR5): the one folder outside the company folder it may read, as written and where it resolves.
   const outside = guard.writeArea?.readOutside
   if (outside !== undefined && insideReadOutside(outside, target, cwd)) return { deny: false }
