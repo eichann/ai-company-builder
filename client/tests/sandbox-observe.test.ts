@@ -133,14 +133,15 @@ test('observe marks a relative read from the tool\'s working folder, and the Ski
 
 // Codex audit #6 (2026-12-13): the API key's commands run as the member's OS user with no sandbox of their own, and
 // its turns never asked the company's 「AI の囲い」 at all — 「囲う」 with 「AI を使えなくする」 did not stop them.
-test('an API-key turn follows the company sandbox: enforce + stop refuses it, record-only runs it marked as observe', async () => {
+// The same for Claude Code on a system that cannot enclose its commands (Windows): the member is not told it is enclosed.
+test('a turn that cannot be enclosed (an API key; Claude Code on Windows) follows the company: enforce + stop refuses it, record-only runs it marked as observe', async t => {
   const { startChatServer } = await import('../electron/chat-server')
   const { SANDBOX_MESSAGES } = await import('../shared/agents/sandbox-policy')
-  const turnOf = async (onUnavailable: 'stop' | 'record-only') => {
+  const turnOf = async (authMode: 'api-key' | 'claude-code', onUnavailable: 'stop' | 'record-only') => {
     const seen: Array<{ sandbox?: { mode: string } }> = []
     const server = await startChatServer({ chatPlace: trustingChatPlace,
-      getAuthMode: () => 'api-key', getApiKey: () => 'sk-ant-test', buildSystemPrompt: () => '', getShellEnv: () => ({}),
-      getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => false, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
+      getAuthMode: () => authMode, getApiKey: () => 'sk-ant-test', buildSystemPrompt: () => '', getShellEnv: () => ({}),
+      getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
       getAgentSandbox: async (_c, root) => ({ settings: { mode: 'enforce', allowedDomains: [], deniedReadPaths: [], onUnavailable }, host: { home: HOME, companyRoot: root } }),
       beforeAiTurn: async turn => { seen.push(turn); return false },
     })
@@ -155,12 +156,21 @@ test('an API-key turn follows the company sandbox: enforce + stop refuses it, re
       server.server.close()
     }
   }
-  const stopped = await turnOf('stop')
-  assert.equal(stopped.status, 403)
-  assert.equal(stopped.body?.error, SANDBOX_MESSAGES.unavailableStop)
-  assert.equal(stopped.seen.length, 0)
-  const recorded = await turnOf('record-only')
-  assert.equal(recorded.seen[0]?.sandbox?.mode, 'observe')
+  const follows = async (authMode: 'api-key' | 'claude-code') => {
+    const stopped = await turnOf(authMode, 'stop')
+    assert.equal(stopped.status, 403)
+    assert.equal(stopped.body?.error, SANDBOX_MESSAGES.unavailableStop)
+    assert.equal(stopped.seen.length, 0)
+    const recorded = await turnOf(authMode, 'record-only')
+    assert.equal(recorded.seen[0]?.sandbox?.mode, 'observe')
+  }
+  await follows('api-key')
+  const own = Object.getOwnPropertyDescriptor(process, 'platform')!
+  t.after(() => Object.defineProperty(process, 'platform', own))
+  Object.defineProperty(process, 'platform', { ...own, value: 'win32' })
+  await follows('claude-code')
+  Object.defineProperty(process, 'platform', { ...own, value: 'darwin' })
+  assert.equal((await turnOf('claude-code', 'stop')).seen[0]?.sandbox?.mode, 'enforce', 'a Mac encloses it')
 })
 
 test('the policy: fetched per company with its version; a failed refresh keeps the last one, none = unknown', async () => {

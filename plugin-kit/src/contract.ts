@@ -14,9 +14,12 @@
 export {
   validatePluginPackage, parsePluginManifest, settingValueProblem, PLUGIN_PACKAGE_DIR_RE, isPluginPackagePath,
 } from '../../shared/core/plugins'
-export type { PluginManifest, PluginPackage, PluginSetting, OperationUse } from '../../shared/core/plugin-declaration'
-export { roleOfWho, PLUGIN_ACTORS, isTriggeredStep } from '../../shared/core/plugin-declaration'
+export type { PluginCallRequest, PluginManifest, PluginPackage, PluginReturn, PluginSetting, OperationUse } from '../../shared/core/plugin-declaration'
+export { asksFirst, comparePluginVersions, roleOfWho, PLUGIN_ACTORS, isTriggeredStep } from '../../shared/core/plugin-declaration'
 export { combineUse } from '../../shared/core/plugin-package'
+export { approverFor } from '../../shared/core/plugin-policies'
+export { DEFAULT_APPROVERS, parsePluginMapping, type PluginMapping } from '../../shared/core/plugin-mapping'
+export { APPROVER_LABELS, type ApproverSpec } from '../../shared/core/approvals'
 export { stepRunNameProblems } from '../../shared/core/plugin-run-step-name'
 export { OK_REASONS_APP_VERSION } from '../../shared/core/approvals'
 export { PLUGIN_STEP_TOOLS, PLUGIN_BRIDGE_VERSIONS } from '../../shared/core/plugin-flow-declaration'
@@ -66,6 +69,8 @@ export type { PluginStepToolAccess, QueuedPluginStep } from '../../client/shared
 export { computeAnswerForAi, computeInputNote, computeOfTool, computeRefusalForAi, computeRequest, computeToolDescription, computeToolName } from '../../shared/core/plugin-compute-tools'
 export type { PluginAiCompute, PluginAiOperation, PluginAiTools } from '../../shared/types/plugins'
 export { isSystemOnly } from '../../shared/core/record-types'
+// When the member's AI may make a record: the server asks the same one.
+export { aiMayPlace, type AiMade } from '../../shared/core/bundle-place'
 export { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES, SLOT_FIELDS } from '../../shared/core/core-types'
 export { featuresFrom, toolAllowed } from '../../shared/core/features'
 export { recordTypeViewOnly, typeRetirementsFrom } from '../../shared/core/type-retirement'
@@ -79,5 +84,9 @@ export {
   RUN_EVENTS_VERSION, RUN_EVENT_KINDS, RUN_EVENT_ENVELOPE, RUN_OPS, CONFIRM_ACTIONS, mayWrite, parseRunEvent, parseRunOpArgs, runEventForScreen, runEventKindSpec, runEventKindsFor, runEventsContract, runEventsProblems,
 } from '../../shared/core/run-events'
 export type { RunEvent, RunEventKind, RunEventOf, RunEventKindSpec, RunEventWriter, ParsedRunEvent, RunOp } from '../../shared/core/run-events'
+// Which of those the app really sends today: the demo says so where it plays another.
+export { APP_KINDS_AFTER_CONFIRM, APP_RUN_EVENT_KINDS } from '../../client/shared/run-events-sent'
+// What the app calls its own AI tools: `acb-kit connectors` lists them beside a connector's operations.
+export { ACB_TOOL_DISPLAYS } from '../../client/shared/acb-tool-displays'
 /** A value as the record engine keeps it (the demo's outside window reads the practice company's writes in it). */
 export type { LedgerValue } from '../../shared/core/record-ledger'

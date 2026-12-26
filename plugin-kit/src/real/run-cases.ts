@@ -57,6 +57,20 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
     companyId: w.companyId, pluginId: w.pluginId, userIds: w.userIds, outsideIds: w.outsideIds,
     recordIds: { ...w.recordIds, ...Object.fromEntries([...saved].flatMap(([name, s]) => (s.record ? [[name, s.record]] : []))) },
   })
+  /**
+   * A computation's answer with the test company's ids said as the sample's, so a case may write `deal-1` as it does for
+   * `acb-kit compute`, or {record:deal-1}. This way round, since the company's ids are random: a word of an answer that
+   * happens to be a sample's id is never taken for one. A record the case made itself is said as {record:<its save>}, not
+   * as the bare name, which may be its title too.
+   */
+  const inSampleIds = (answer: string): string => {
+    const { userIds, recordIds } = names()
+    const known = [...Object.entries(recordIds).map(([name, id]) => [`{record:${name}}`, id]), ...Object.entries(userIds), ...Object.entries(w.recordIds)]
+    const sampleOf = new Map(known.map(([sample, id]) => [id, sample]))
+    let text = answer
+    for (const [id, sample] of sampleOf) text = text.replaceAll(JSON.stringify(id).slice(1, -1), () => JSON.stringify(sample).slice(1, -1))
+    return canonicalJson(JSON.parse(text))
+  }
   const savedId = (name: unknown, kind: 'approval' | 'operation') => {
     const id = saved.get(String(name))?.[kind]
     if (!id) throw new Error(`「${String(name)}」に${kind === 'approval' ? '承認のお願い' : '操作'}は保存されていません`)
@@ -135,11 +149,11 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
     // A request that names no status must succeed (2xx), whatever else its expect says.
     const expected = { ...(a && !(isObj(s.raw.expect) && 'status' in s.raw.expect) ? { status: '2xx' } : {}), ...(isObj(s.raw.expect) ? s.raw.expect : {}) } as Record<string, unknown>
     const got = observed(a ?? { status: 0, data: null, body: null }, 'writes' in expected ? await writes() : 0)
+    if (typeof got.answer === 'string') got.answer = inSampleIds(got.answer)
     const bad = Object.entries(expected).filter(([k, want]) => {
       const v = got[k]
       if (k === 'status' && want === '2xx') return !(typeof v === 'number' && v >= 200 && v < 300)
-      // Record ids in an answer are written as {record:<sample id>}, the test company's ids put in here.
-      if (k === 'answer') return v !== canonicalJson(fill(want, names()))
+      if (k === 'answer') return v !== inSampleIds(canonicalJson(fill(want, names())))
       return Array.isArray(want) ? !want.includes(v) : v !== want
     })
     if (bad.length) {

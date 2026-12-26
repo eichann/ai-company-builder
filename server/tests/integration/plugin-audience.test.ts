@@ -73,8 +73,8 @@ async function call(opts: { user?: string; token?: string; method: string; path:
 const A = `/api/companies/${CO}/approvals`
 const person = (user: string, method: string, path: string, body?: unknown) => call({ user, method, path: `${A}${path}`, body })
 
-async function tokenFor(user: string): Promise<string> {
-  const r = await call({ user, method: 'POST', path: `/api/companies/${CO}/me/record-tokens`, body: { conversationId: 'conv-ap', agent: 'claude-code', scope: 'act' } })
+async function tokenFor(user: string, turn: { memberTurn?: true } = {}): Promise<string> {
+  const r = await call({ user, method: 'POST', path: `/api/companies/${CO}/me/record-tokens`, body: { conversationId: 'conv-ap', agent: 'claude-code', scope: 'act', ...turn } })
   if (r.status !== 201) throw new Error(JSON.stringify(r.body))
   return r.body.data.token
 }
@@ -636,6 +636,53 @@ describe('the company deleted', () => {
       expect(db.prepare('SELECT COUNT(*) n FROM plugin_audiences').get()).toEqual({ n: 0 })
       throw new Back()
     })()).toThrow(Back)
+  })
+})
+
+describe('what a member asks their AI to make (owner decision 2026-12-27)', () => {
+  const make = async (user: string, said: Json = {}, turn: { memberTurn?: true } = { memberTurn: true }) =>
+    call({ token: await tokenFor(user, turn), method: 'POST', path: '/api/records-ai/item', body: { type: 'deal', title: 'AI に頼んだ案件', ...said } })
+  const byHand = async (said: Json) => (await call({ user: 'pa-member', method: 'POST', path: `/api/companies/${CO}/records/item`, body: { type: 'deal', title: '画面から', ...said } })).body.data.record.id as string
+  const readersOf = async (id: string) => Promise.all(['pa-owner', 'pa-member', 'pa-boss', 'pa-reader'].map(u => reads(u, id, u === 'pa-owner' ? 'owner' : 'member')))
+  const folderOf = (id: string) => (db.prepare('SELECT folder FROM records WHERE company_id = ? AND id = ?').get(CO, id) as Json).folder
+
+  it('nobody chose → refused; some chose → made where the business’s records are put, read by exactly their people, also when the choice is widened later', async () => {
+    expect(await make('pa-member')).toMatchObject({ status: 400, body: { code: 'PLACE_REQUIRED' } })
+    expect(save(people('pa-member', 'pa-reader')).ok).toBe(true)
+    const made: string[] = []
+    // Told the whole company too: the mapping's department all the same.
+    for (const said of [{}, { place: 'company' }]) {
+      const r = await make('pa-member', said)
+      expect(r.status, JSON.stringify(r.body)).toBe(201)
+      made.push(r.body.data.record.id)
+    }
+    const ids = [...made, await byHand({ folder: '営業部' }), dealNow()]
+    expect(ids.map(folderOf)).toEqual(ids.map(() => '営業部'))
+    expect(ids.map(audienceOf)).toEqual(ids.map(() => chosenId()))
+    // pa-reader was chosen, but does not read 営業部.
+    for (const id of ids) expect(await readersOf(id)).toEqual([true, true, false, false])
+    expect(save(EVERYONE).ok).toBe(true)
+    for (const id of ids) expect(await readersOf(id)).toEqual([true, true, true, false])
+  })
+
+  it('refused: someone who does not read that department, and a token that is not of the member’s own turn', async () => {
+    expect(save(people('pa-member', 'pa-reader')).ok).toBe(true)
+    expect(await make('pa-reader')).toMatchObject({ status: 400, body: { code: 'PLACE_REQUIRED' } })
+    expect(await make('pa-member', {}, {})).toMatchObject({ status: 400, body: { code: 'PLACE_REQUIRED' } })
+  })
+
+  it('where a type goes, as the mapping says it: its object’s folder, the one the others share, none, or not told', () => {
+    const place = (text: string) => {
+      const row = db.prepare('SELECT m.version v, m.text t FROM plugin_installs i JOIN plugin_mappings m ON m.company_id = i.company_id AND m.plugin_id = i.plugin_id AND m.version = i.mapping_version WHERE i.company_id = ? AND i.plugin_id = ?').get(CO, P) as Json
+      const write = (t: string) => db.prepare('UPDATE plugin_mappings SET text = ? WHERE company_id = ? AND plugin_id = ? AND version = ?').run(t, CO, P, row.v)
+      write(text)
+      try { return services.plugins.typePlace(CO, 'deal') } finally { write(row.t) }
+    }
+    expect(services.plugins.typePlace(CO, 'deal')).toEqual({ folder: '営業部' })
+    expect(place('deal:\n  visible_to_folder: null\n')).toEqual({ folder: null })
+    expect(place('company:\n  visible_to_folder: 開発部\n')).toEqual({ folder: '開発部' })
+    expect(place('company:\n  visible_to_folder: 開発部\nnote:\n  visible_to_folder: 営業部\n')).toBeNull()
+    expect(services.plugins.typePlace(CO, 'task')).toBeNull()
   })
 })
 

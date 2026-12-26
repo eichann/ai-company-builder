@@ -25,7 +25,7 @@ test('switching while a sync runs never opens the other company before that sync
     whenSyncIdle: async () => { log.push('wait-sync'); syncing = false; return true },
   })
   assert.equal(await switchCompany(deps), 'opened')
-  assert.deepEqual(log, ['ask-sync', 'wait-sync', 'save', 'check', 'open'])
+  assert.deepEqual(log, ['ask-sync', 'wait-sync', 'check', 'save', 'open'])
 })
 
 test('a sync that starts while the tabs are saved or the company is checked is waited for too', async () => {
@@ -40,7 +40,7 @@ test('a sync that starts while the tabs are saved or the company is checked is w
     whenSyncIdle: async () => { log.push('wait-sync'); syncing = false; return true },
   })
   assert.equal(await switchCompany(deps), 'opened')
-  assert.deepEqual(log, ['save', 'check', 'ask-sync', 'wait-sync', 'save', 'check', 'open'])
+  assert.deepEqual(log, ['check', 'ask-sync', 'wait-sync', 'check', 'save', 'open'])
 })
 
 test('not waiting for the sync, or giving up the wait, keeps the company open as it was', async () => {
@@ -60,11 +60,31 @@ test('an AI at work is asked about first: no means nothing is saved or opened, y
 
   const go = world({ aiWorking: () => true })
   assert.equal(await switchCompany(go.deps), 'opened')
-  assert.deepEqual(go.log, ['ask-ai', 'save', 'check', 'open'])
+  assert.deepEqual(go.log, ['ask-ai', 'check', 'save', 'open'])
 })
 
 test('tabs that could not be saved and the member staying: the other company is not opened', async () => {
   const { deps, log } = world({ saveTabs: async () => { log.push('save'); return false } })
   assert.equal(await switchCompany(deps), 'cancelled')
-  assert.deepEqual(log, ['save'])
+  assert.deepEqual(log, ['check', 'save'])
+})
+
+test('what is typed while the other company is checked is saved before it opens', async () => {
+  let typed = 0, saved = 0
+  const { deps } = world({
+    prepareOpen: async () => { typed++; return () => { assert.equal(saved, typed, 'opened with something unsaved') } },
+    saveTabs: async () => { saved = typed; return true },
+  })
+  assert.equal(await switchCompany(deps), 'opened')
+})
+
+test('a sync that starts while the tabs are saved is waited for', async () => {
+  let syncing = false
+  const { deps, log } = world({
+    syncing: () => syncing,
+    saveTabs: async () => { log.push('save'); if (!log.includes('wait-sync')) syncing = true; return true },
+    whenSyncIdle: async () => { log.push('wait-sync'); syncing = false; return true },
+  })
+  assert.equal(await switchCompany(deps), 'opened')
+  assert.deepEqual(log, ['check', 'save', 'ask-sync', 'wait-sync', 'check', 'save', 'open'])
 })

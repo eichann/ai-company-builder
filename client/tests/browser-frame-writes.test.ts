@@ -1643,6 +1643,16 @@ test('an older server (no `refused`): the refused report is not recorded → kep
   assert.match(sent[1], /"outcome":"unknown"/)
 })
 
+test('a write run\'s log is cut to what its server keeps, the rest counted, its write still standing after a step that was sent', async () => {
+  const w = workWorld({
+    answers: ['{"do":"wait","seconds":1}', '{"do":"wait","seconds":1}', CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+    runStart: () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000, logSteps: 2 } }),
+  })
+  await w.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+  const body = JSON.parse((w.w.calls.filter(c => c.startsWith('runFinish')).pop() ?? '').slice('runFinish '.length)) as { steps: unknown[]; stepsLeftOut?: number; writes?: Array<{ after: number }> }
+  assert.deepEqual([body.steps.length, body.stepsLeftOut, body.writes?.map(x => x.after)], [2, 1, [2]])
+})
+
 test('the card follows the server: its time for the answer, an answer it already holds, a late answer of the site — never a loop of もう一度', async () => {
   const t = Date.parse('2026-11-25T10:00:00.000Z')
   const at = new Date(t + 40_000).toISOString()

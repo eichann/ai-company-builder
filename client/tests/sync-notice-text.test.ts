@@ -131,7 +131,9 @@ test('a notice whose work did not reach the server says it is kept here and to p
   assert.match(notices.PUSH_FAILED_MESSAGE, /このPCには保存しましたが、サーバーに届けられませんでした/)
   assert.match(notices.SERVER_UNREACHABLE_MESSAGE, /サーバーにつながらなかったため、同期できませんでした/)
   assert.doesNotMatch(notices.SERVER_UNREACHABLE_MESSAGE, /完了/)
-  for (const text of [notices.PUSH_FAILED_MESSAGE, notices.SERVER_UNREACHABLE_MESSAGE, notices.refusedThenPushFailedMessage('管理者だけが変更できる', true)]) {
+  assert.match(notices.PUSH_OVERTAKEN_MESSAGE, /このPCには保存しましたが、ほかの人の同期と重なったため/)
+  assert.doesNotMatch(notices.PUSH_OVERTAKEN_MESSAGE, /インターネット/)
+  for (const text of [notices.PUSH_FAILED_MESSAGE, notices.PUSH_OVERTAKEN_MESSAGE, notices.SERVER_UNREACHABLE_MESSAGE, notices.refusedThenPushFailedMessage('管理者だけが変更できる', true, notices.PUSH_FAILED_MESSAGE)]) {
     assert.match(text, /もう一度［サーバーと同期］を押してください/)
   }
 })

@@ -31,7 +31,7 @@ import {
   secondOpinionMessage, secondOpinionToolId, secondOpinionToolName, validateSecondOpinionInput, visibleConversation,
   type ConversationMessage, type SecondOpinionErrorCode, type SecondOpinionRecord, type ShownFile,
 } from '../../shared/agents/second-opinion'
-import { repoRelativePath } from '../../shared/write-access'
+import { placeInCompany } from '../../shared/pc-path'
 import { excludedFolderOf } from '../../shared/sparse-paths'
 import { decidePrivateWrite, privateConfirmMessage, privateFolderOfPath, recordPrivateConsent, type PrivateReadContext, type PrivateReadState } from '../private-read-guard'
 import { startLoopbackMcp } from './loopback-mcp'
@@ -135,8 +135,9 @@ type FileCheck = { ok: true; file: ShownFile; privateFolder: string | null; byte
 async function readShownFile(options: SecondOpinionToolsOptions, given: string, budgetLeft: number): Promise<FileCheck> {
   const refuse = (why: string): FileCheck => ({ ok: false, message: `「${given.slice(0, 120)}」は見せられません（${why}）。` })
   if (given.startsWith('~')) return refuse('会社のフォルダの外です')
-  const rel = repoRelativePath(options.root, given)
-  if (rel === null || rel === '') return refuse('会社のフォルダの外です')
+  const place = placeInCompany(options.root, given)
+  if (place.kind !== 'inside' || place.rel === '') return refuse('会社のフォルダの外です')
+  const rel = place.rel
   const segments = rel.split('/')
   if (segments.some(s => s.toLowerCase() === '.git')) return refuse('アプリの管理用の場所です')
   if (SECRET_NAME.test(segments.at(-1) ?? '')) return refuse('鍵やパスワードが入っていそうなファイルです')
@@ -147,7 +148,7 @@ async function readShownFile(options: SecondOpinionToolsOptions, given: string, 
   let real: string
   try {
     const [realRoot, realFile] = await Promise.all([realpath(options.root), realpath(absolute)])
-    if (repoRelativePath(realRoot, realFile) === null) return refuse('会社のフォルダの外を指しています')
+    if (placeInCompany(realRoot, realFile).kind !== 'inside') return refuse('会社のフォルダの外を指しています')
     real = realFile
     const info = await lstat(real)
     if (!info.isFile()) return refuse('ファイルではありません')

@@ -193,10 +193,6 @@ jobs:
       - name: Install headless Chromium
         working-directory: client
         run: npx playwright install --with-deps --only-shell chromium
-      - name: Type-check the UI tests and preview pages
-        if: matrix.shard == 1
-        working-directory: client
-        run: npx tsc -p tests/ui
       - name: Run the UI tests
         working-directory: client
         run: npx playwright test --shard="$SHARD"
@@ -229,6 +225,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup
+      # Here and not in a UI test shard: it made the longest of the three longer (same area, both under Merge gate).
+      - name: Type-check the UI tests and preview pages
+        working-directory: client
+        run: npx tsc -p tests/ui
       - name: Build the renderer and the preloads
         working-directory: client
         run: npx vite build
@@ -280,9 +280,10 @@ jobs:
           exit 1
 
   test-server-shard:
-    name: Server tests ${{ matrix.shard }}/2
-    # The server's vitest suite over two runners (vitest --shard splits the test files). One runner
-    # reached the 15-minute limit with every test passed and was cancelled (2026-12-23, run 51126670213).
+    name: Server tests ${{ matrix.shard }}/${{ strategy.job-total }}
+    # The server's vitest suite over three runners (vitest --shard splits the test files, and the number of shards is
+    # the matrix's own, so no file can be left out). One runner reached the 15-minute limit with every test passed and
+    # was cancelled (2026-12-23, run 51126670213); two took 9 to 12 minutes and decided how long main waits (2026-12-27).
     # The aggregate check is `test-server` below; Merge gate (Linux) counts this job.
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.server != 'false' }}
@@ -291,19 +292,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup
       - env:
-          SHARD: ${{ matrix.shard }}
-        run: npx vitest run --shard="$SHARD/2"
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: npx vitest run --shard="$SHARD"
         working-directory: server
 
   test-server:
     name: Server tests
     # The aggregate check, under the name the check had before the split (old pull requests, settings
-    # and scripts that name it still get an answer): green when both shards passed, or when they were
+    # and scripts that name it still get an answer): green when every shard passed, or when they were
     # skipped because the run did not ask for them; red for a failed or cancelled shard. On ubuntu.
     needs: [changes, test-server-shard]
     if: ${{ always() }}
@@ -360,9 +361,12 @@ jobs:
       - run: pnpm test
         if: matrix.part == 'checks'
         working-directory: plugin-kit
+      # One worker took 5.5 minutes and was the last job of about half the pull requests (2026-12-27).
       - run: pnpm test:ui:kit
         if: matrix.part == 'kit screens'
         working-directory: plugin-kit
+        env:
+          ACB_KIT_TEST_WORKERS: '3'
       - run: pnpm test:ui:samples
         if: matrix.part == 'sample screens'
         working-directory: plugin-kit

@@ -1,8 +1,8 @@
 // When 「自動で受け取る」 / 「自動で送る」 run, and what the member is told about
 // them (.claude/rules/sync.md "Automatic sync"). Pure: the timer
 // (hooks/useAutoSync.ts) feeds it the clock and the stored state.
-import type { AutoSyncMode, ReceiveResult } from '../../../shared/auto-sync'
-import { receiveNoticeFor, type SyncNotice } from './model'
+import type { AutoSyncMode, ReceiveResult, ReceiveWait } from '../../../shared/auto-sync'
+import { receiveNoticeFor, receiveWaitTitle, sameWait, type SyncNotice } from './model'
 import { NEEDS_MEMBER_ERROR } from '../../../shared/auto-sync'
 import { parseTimeOfDay, type AutoSyncSettings } from '../../shared/lib/autoSyncSettings'
 
@@ -14,18 +14,16 @@ const MINUTE = 60_000
 export interface AutoSyncState {
   receive: { lastRunAt: number | null; lastSkipAt: number | null }
   send: { lastRunAt: number | null; lastSkipAt: number | null }
-  /** Last automatic run that did its work (shown in the sync button's tooltip). */
+  /** When an automatic run last brought or sent changes (shown in the sync button's tooltip): a run that brought nothing is not one. */
   lastAutoSyncAt: number | null
   /** The last sync stopped at something only the member can resolve: no automatic run until a sync succeeds. */
   needsMember: boolean
   /** Failure kinds already shown since the last successful sync (one notice per kind). */
   notified: string[]
-  /**
-   * 「受け取る」 is waiting for files open in another app (Excel…): the set
-   * already told (its key, `receiveNoticeFor`), kept across restarts so it is
-   * said once; null when nothing waits.
-   */
-  openFilesHeld: string | null
+  /** What kept teammates' changes from arriving at the last 「受け取る」. */
+  receiveWaits: ReceiveWait[]
+  /** The waits already told and not known to be over; kept across restarts so each is said once. */
+  receiveTold: ReceiveWait[]
 }
 
 export const EMPTY_AUTO_SYNC_STATE: AutoSyncState = {
@@ -34,7 +32,8 @@ export const EMPTY_AUTO_SYNC_STATE: AutoSyncState = {
   lastAutoSyncAt: null,
   needsMember: false,
   notified: [],
-  openFilesHeld: null,
+  receiveWaits: [],
+  receiveTold: [],
 }
 
 /** The first time slot (local time of day) strictly after `after`. */
@@ -142,8 +141,8 @@ function failureKind(result: SyncOutcomeView): string {
  * without repeating its notice).
  */
 export function afterSync(state: AutoSyncState, result: SyncOutcomeView, options: { manual: boolean }): { state: AutoSyncState; showFailure: boolean } {
-  // A success took the colleagues' changes too: nothing waits for an open file any more.
-  if (result.success) return { state: { ...state, needsMember: false, notified: [], openFilesHeld: null }, showFailure: false }
+  // A success took the colleagues' changes too: nothing waits any more.
+  if (result.success) return { state: { ...state, needsMember: false, notified: [], receiveWaits: [], receiveTold: [] }, showFailure: false }
   if (options.manual && isMemberCancel(result)) return { state: { ...state, needsMember: false }, showFailure: true }
   const kind = failureKind(result)
   const seen = state.notified.includes(kind)
@@ -165,23 +164,30 @@ export function syncWaitsForMember(state: AutoSyncState, settings: AutoSyncSetti
 export function syncButtonTitle(state: AutoSyncState, settings: AutoSyncSettings): string {
   if (!settings.receive.enabled && !settings.send.enabled) return 'サーバーと同期'
   if (syncWaitsForMember(state, settings)) return 'サーバーと同期\n自動同期は止まっています（このボタンで同期すると再開します）'
-  if (state.openFilesHeld !== null && settings.receive.enabled) return 'サーバーと同期\nほかのアプリで開いているファイルがあるため、ほかの人の変更の受け取りを待っています'
+  const waiting = settings.receive.enabled ? receiveWaitTitle(state.receiveWaits) : null
+  if (waiting) return `サーバーと同期\n${waiting}`
   if (state.lastAutoSyncAt === null) return 'サーバーと同期'
   const at = new Date(state.lastAutoSyncAt)
   const time = `${at.getMonth() + 1}/${at.getDate()} ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
-  return `サーバーと同期\n最後の自動同期: ${time}`
+  return `サーバーと同期\n最後に自動で変更をやり取りした時刻: ${time}`
 }
 
 /**
- * The state after a 「受け取る」 run and the notice to show. Held for a file
- * open in another app: said once per set of files (`openFilesHeld`, kept across
- * restarts), and the run is not "the last automatic sync" of the tooltip,
- * which says it waits instead.
+ * The state after a 「受け取る」 run and the notice to show. While git is busy in a
+ * folder, what that folder waited for before is not known to be over: it stays told.
  */
 export function afterReceive(state: AutoSyncState, result: ReceiveResult, now: number): { state: AutoSyncState; notice: SyncNotice | null } {
-  const { notice, key } = receiveNoticeFor(result, state.openFilesHeld)
+  const waits = result.waits ?? []
+  const { notice, said } = receiveNoticeFor(waits, state.receiveTold)
+  const stillTold = state.receiveTold.filter(t => !said.some(w => sameWait(t, w)) &&
+    waits.some(w => sameWait(t, w) || (w.reason === 'repository-busy' && w.folder === t.folder)))
   return {
-    state: { ...recordRun(state, 'receive', 'ran', now), openFilesHeld: key, ...(key === null ? { lastAutoSyncAt: now } : {}) },
+    state: {
+      ...recordRun(state, 'receive', 'ran', now),
+      receiveWaits: waits,
+      receiveTold: [...said, ...stillTold],
+      ...(result.received > 0 ? { lastAutoSyncAt: now } : {}),
+    },
     notice,
   }
 }

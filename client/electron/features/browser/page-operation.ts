@@ -14,7 +14,7 @@ import { workRetrySentence, workValueNamed, type WorkAnswer } from '../../../sha
 import type { WorkEnd, WorkStopReason, WriterHalt } from '../../../shared/browser-work-outcome'
 import { answerProblemOf, type BrowserTrailFill, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import { readToolsetAnswer, readToolsetFill, toolsetHistory, type BrowserFillField, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
-import { BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep } from '../../../../shared/core/browser-run-log'
+import type { BrowserRunEndReason, BrowserRunLogStep } from '../../../../shared/core/browser-run-log'
 
 /** The operator AI: asked for one step at a time, told and read in one tool set (agent-browser.md "The operator's tool sets"). */
 export interface PageOperator {
@@ -188,7 +188,6 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     }
     return { action }
   }
-  const keepStep = (step: BrowserRunLogStep) => { if (o.record.log.length < BROWSER_RUN_LIMITS.steps) o.record.log.push(step) }
   /**
    * Many fields in one answer, each through the same `act` as a single one. No wait between them: a write the page makes
    * meanwhile is held like any other, and the fields after it are left. It stops at the first field that is refused, or that
@@ -216,7 +215,7 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
         at = browseLogStep(action, page, o.task.host)
         seen = { do: 'fill', ref: action.ref, outcome: 'stopped' }
         if (!o.going.current() || o.going.timeLeft() <= 0 || o.writes.halted() || !o.win.pageClean()) break
-        keepStep(at)
+        o.record.log.push(at)
         // Not known to be in until the window says so (also when it throws).
         seen.outcome = 'failed'
         last = 'unknown'
@@ -354,7 +353,7 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     const aimed = aimedAction(action) ? (await o.win.aim?.(action)) ?? { ok: false as const, why: 'nothing' as const } : undefined
     if (aimed && !aimed.ok) { history.push({ do: action.do, outcome: 'refused', why: aimed.why }); continue }
     const logStep = browseLogStep(action, page, o.task.host, aimed)
-    keepStep(logStep)
+    o.record.log.push(logStep)
     o.record.trail.step(logStep, parsed.reason, action.do)
     // A write names the last action that could have made it: set before a press, typing, choice or back is done (a write
     // held during a wait, a read or a refused action names the press before it).

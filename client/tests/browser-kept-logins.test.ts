@@ -20,7 +20,7 @@ import type { AgentPolicy, BrowserSiteLevel } from '../../shared/types/agent-san
 import { browserLoginStorage } from '../../shared/core/browser-operation'
 import { browserReadPartition, browserWritePartition } from '../shared/browser-operation'
 import { managedSettingsTouchSandbox, resolveSandbox, sandboxKeepsPlaceUnread, type ResolvedSandbox } from '../shared/agents/sandbox-policy'
-import { claudeManagedSandboxPresent } from '../electron/agents/claude-managed-settings'
+import { claudeManagedSandboxPresent, claudeManagedSources } from '../electron/agents/claude-managed-settings'
 import { createClaudeConnection } from '../electron/agents/claude'
 import { createBrowserController, type BrowserShell, type BrowserWindowSpec } from '../electron/features/browser/controller'
 import {
@@ -576,6 +576,7 @@ test('a managed `sandbox` (or a managed file that cannot be read) counts as "may
   fs.mkdirSync(folder)
   fs.writeFileSync(path.join(folder, '10-mdm.json'), '{"sandbox":{"enabled":false}}')
   assert.equal(claudeManagedSandboxPresent(sources), true, 'a drop-in file')
+  assert.equal(claudeManagedSandboxPresent(claudeManagedSources('win32')), true, 'where they lie on Windows is not read: not known is not "none"')
 
   const connection = (present: boolean) => createClaudeConnection({
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude',

@@ -65,12 +65,14 @@ function originOf(url: string): string | null {
  * other origin pass through untouched, and headers a caller set explicitly
  * are kept. The server's refusal of this build (426 APP_UPDATE_REQUIRED,
  * server.md "The minimum app version") is also handed to `onUpdateRequired`,
- * whichever call met it; the caller still reads the answer as before.
+ * whichever call met it; the caller still reads the answer as before. So is
+ * every 401 to a call that carried cookies (`onRefused`, with those cookies).
  */
 export function installServerFetchIdentity(
   getServerUrl: () => string,
   target: { fetch: typeof fetch } = globalThis,
   onUpdateRequired?: (info: AppUpdateRequired, origin: string) => void,
+  onRefused?: (cookie: string) => void,
 ): void {
   const original = target.fetch
   if ((original as { acbIdentity?: boolean }).acbIdentity) return
@@ -83,9 +85,11 @@ export function installServerFetchIdentity(
       if (!headers.has(name)) headers.set(name, value)
     }
     const answer = original(input, { ...init, headers })
-    if (!onUpdateRequired) return answer
+    if (!onUpdateRequired && !onRefused) return answer
     return answer.then(res => {
-      if (res.status === APP_UPDATE_REQUIRED_STATUS) {
+      const cookie = headers.get('Cookie')
+      if (res.status === 401 && cookie) onRefused?.(cookie)
+      if (onUpdateRequired && res.status === APP_UPDATE_REQUIRED_STATUS) {
         res.clone().json()
           .then(body => { const info = appUpdateRequiredFrom(res.status, body); if (info) onUpdateRequired(info, serverOrigin) })
           .catch(() => {})

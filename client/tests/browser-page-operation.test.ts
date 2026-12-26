@@ -31,6 +31,8 @@ const FRAME_RUN = `bf_${'b'.repeat(32)}`
 const FIELD = (i: number) => `欄${String.fromCodePoint(0x4e00 + i)}`
 
 interface World {
+  /** How many log steps the server says it keeps (absent: a server from before it told). */
+  logSteps?: number
   answers: string[]
   /** Told every call as it is made (its name and which time this is), before it answers. */
   on?: (call: string, w: { stopAi(): void; endTurn(): void; hooks: BrowserWorkHooks }) => void
@@ -104,7 +106,7 @@ function world(o: World) {
   }
   const ok = (value: unknown): BrowserLinesAnswer => ({ kind: 'ok', value })
   const api = {
-    async runStart() { return ok({ runId: RUN, leaseMs: 120_000, ...(o.operateMs !== undefined ? { operateMs: o.operateMs } : {}) }) },
+    async runStart() { return ok({ runId: RUN, leaseMs: 120_000, ...(o.operateMs !== undefined ? { operateMs: o.operateMs } : {}), ...(o.logSteps !== undefined ? { logSteps: o.logSteps } : {}) }) },
     async runContinue() { const n = call('continue'); return o.continued?.(n) ?? ok({}) },
     async runFinish(_c: string, _r: string, body: never) { logged.push(body); return ok({}) },
     async frameStart() {
@@ -423,6 +425,17 @@ test('fill: forty fields and a choice go in on one answer, in order, each throug
   assert.deepEqual(trailOf(w), [{ action: 'fill', page: '/items/new?from', label: null, reason: '全部入れる', fill: { names: ['色', ...fields(39).map((_, i) => FIELD(i))], of: 40 } }])
   assert.equal(w.trail()?.notes, '入れた')
   assert.equal(w.logged[0].steps.length, 40, 'the stored log keeps each field as the typing it is')
+})
+
+test('fill: a run of more than 60 steps is told whole to a server that keeps them, and only its first 60 to one from before', async () => {
+  const answers = [FILL(fields(40)), FILL(fields(40, i => `次${i}`)), DONE]
+  for (const [logSteps, sent] of [[300, 80], [undefined, 60]] as const) {
+    const w = await filled({ fields: 40, answers, ...(logSteps ? { logSteps } : {}) })
+    assert.equal(w.typed, 80)
+    const [body] = w.logged as Array<{ steps: Array<{ label: string }>; stepsLeftOut?: number }>
+    assert.deepEqual(body.steps.map(s => s.label), Array.from({ length: sent }, (_, i) => FIELD(i % 40)), String(logSteps))
+    assert.equal('stepsLeftOut' in body, false)
+  }
 })
 
 test('fill: a slip in the answer enters nothing at all, and the rule it broke is told', async () => {

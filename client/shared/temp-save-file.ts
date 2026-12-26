@@ -4,6 +4,7 @@
 // sits in a company folder. Sync never commits one: it is ignored through a
 // managed block of .git/info/exclude (local, never shared) and unstaged if it
 // reached the index anyway (sync-guards.md).
+import { isWindowsFolder } from './pc-path'
 
 const MARK = '.acb-tmp-'
 
@@ -14,7 +15,8 @@ export function tempSaveFileName(name: string, random: string): string {
 
 /** A repository-relative or absolute path whose last segment is such a temporary file. */
 export function isTempSaveFile(p: string): boolean {
-  const name = p.slice(p.lastIndexOf('/') + 1)
+  const at = isWindowsFolder(p) ? p.replace(/\\/g, '/') : p
+  const name = at.slice(at.lastIndexOf('/') + 1)
   return name.startsWith('.') && name.indexOf(MARK, 1) > 1
 }
 

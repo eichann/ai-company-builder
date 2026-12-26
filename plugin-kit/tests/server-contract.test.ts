@@ -54,6 +54,7 @@ function realGate(hands?: PluginHands, bridge?: number, compute?: Record<string,
     cursors: createTextSealer('the-contract-test-secret-0123456789', 'changes.since cursor'),
     names: (mem, ids) => world.names(mem, ids),
     // The sample's records come from no connection: the core finds no page for any (plugin-pages.ts).
+    listOutside: () => null,
     outsidePage: async () => null,
     holdsRole: (companyId, pluginId, role, userId) => world.holdsRole(companyId, pluginId, role, userId),
     roleHolders: (_c, _p, role) => [...(world.data.roles?.[role] ?? [])],

@@ -32,3 +32,24 @@ test('another company, a sign-out or a company added and shown ends the era; the
   store.chooseCompany('D')
   assert.equal(inEra(inC), false, 'choosing another company')
 })
+
+test('a member who chose to pick a company is not moved to the last one when its answer comes late', () => {
+  const store = useAppStore
+  const last = company('last')
+  store.setState({ currentCompany: null, notReopenedWhy: null })
+  store.getState().startReopening()
+  store.getState().stopReopening()
+  store.getState().finishReopening(last, null)
+  assert.equal(store.getState().currentCompany, null)
+
+  store.getState().startReopening()
+  store.getState().finishReopening(last, null)
+  assert.equal(store.getState().currentCompany?.id, 'last')
+  assert.equal(store.getState().reopening, false)
+
+  store.setState({ currentCompany: null })
+  store.getState().startReopening()
+  store.getState().finishReopening(null, 'なぜ開けなかったか')
+  assert.equal(store.getState().notReopenedWhy, 'なぜ開けなかったか')
+  assert.equal(store.getState().reopening, false, 'the selector shows')
+})

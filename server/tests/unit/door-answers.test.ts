@@ -56,7 +56,7 @@ const MAIL_VIEW = {
 
 function world() {
   const log: string[] = []
-  const state = { listed: true, member: true, shelved: true, stale: false, endGrantAfterCheck: false, revokeOnWrite: false, demoteOnWrite: false, unshelveOnWrite: false, demoteOnPage: false, pageMoved: false, uiApp: 3, wordsByHuman: false }
+  const state = { listed: true, member: true, shelved: true, stale: false, endGrantAfterCheck: false, revokeOnWrite: false, demoteOnWrite: false, unshelveOnWrite: false, demoteOnPage: false, pageMoved: false, uiApp: 3, wordsByHuman: false, outside: false }
   const records = new Map<string, RecordSummary>([
     ['deal-000001', rec('deal-000001', 'deal', { stage: 'a', amount: 300, score: 2, owner: 'u-me', secret: 's1' })],
     ['deal-000002', rec('deal-000002', 'deal', { stage: 'b', amount: 500, score: 5, owner: 'u-other', secret: 's2' })],
@@ -125,6 +125,12 @@ function world() {
         return { ok: true, value: { records: [...records.values()].filter(r => r.type === type), cursor: 7, more: afterSeq < 3 } }
       },
       typeOf: (_m, type) => (fresh('type'), type === 'deal' ? DEAL : type === 'task' ? TASK : type === 'memo' ? MEMO : null),
+    },
+    listOutside: (_m, type, opts) => {
+      fresh('list')
+      if (!state.outside) return null
+      log.push(`listOutside ${type} ${JSON.stringify(opts)}`)
+      return { name: '外の道具', state: opts.start ? 'reading' : 'read', readAt: '2026-01-02T03:04:05.000Z' }
     },
     // The page of the deals the plugin brought in (the core's building of it is tested on the real one).
     // Any record's: the door's own checks (its type, the reading, the screen's app part) are what refuse.
@@ -440,6 +446,23 @@ describe('画面が読むのは、本人のメールの見せる欄だけ（v3 �
       expect(answer, JSON.stringify(args) + version).toEqual({ ok: false, kind: 'forbidden', body: { error: 'この画面からはできない操作です', code: 'PLUGIN_BRIDGE_REFUSED' } })
       expect(log).toEqual([])
     }
+  })
+})
+
+describe('外の道具の写しの一覧（plugin-list-read.ts）', () => {
+  it('一覧・件数・合計を画面が読むと、裏の読みを始め、答えに「いつの内容か」を添える。渡していない型では何も始めない', async () => {
+    const outside = { name: '外の道具', state: 'reading', readAt: '2026-01-02T03:04:05.000Z' }
+    for (const [op, args] of [['records.query', { type: 'deal' }], ['records.count', { type: 'deal' }], ['records.sum', { type: 'deal', field: 'amount' }]] as const) {
+      const w = world()
+      w.state.outside = true
+      const answer = await w.door.bridge(w.me, { pluginId: 'p', version: '1.0.0', op, args })
+      expect(answer, op).toMatchObject({ ok: true, value: { value: { outside } } })
+      expect(w.log, op).toEqual(['listOutside deal {"start":true,"reads":true}'])
+    }
+    const w = world()
+    w.state.outside = true
+    expect((await w.door.bridge(w.me, { pluginId: 'p', version: '1.0.0', op: 'records.query', args: { type: 'memo' } })).ok).toBe(false)
+    expect(w.log).toEqual([])
   })
 })
 

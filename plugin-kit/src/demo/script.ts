@@ -39,6 +39,9 @@
  * place on view). A demo plays only what ACB has (design 「FDE の流れ全体」 2-2): there is no `world:` of operations
  * ACB does not have. `script: 1` at the top is the form of this file (DEMO_SCRIPT_FORM).
  *
+ * A step that plays what today's app does not do yet carries the mark 「これから使えるようになります」 in the guide
+ * (not-yet.ts); `already: 理由` takes it off, with the reason the FDE has.
+ *
  * `in` narrows to the card (li, tr, article, section, [data-record], .acb-card) holding that text; a text is
  * also found in a field's value. A recorded AI output (`ai:`, relative to the script) is a JSON file the FDE copies
  * from the test company (`preview --real`) or writes by hand; the demo marks it 「AI の出力（記録）」:
@@ -109,6 +112,8 @@ export interface DemoStep {
   clock?: DemoClock
   /** A sample record whose 「外のサービスでの見え方」 is shown beside the step (its type has a look in `outside:`). */
   outside?: string
+  /** Why this step carries no 「これから使えるようになります」 though it plays what the app does not do yet (not-yet.ts). */
+  already?: string
   /** The AI's work in a site, played on the site's sample page (site/play.ts; never in the app host's data). */
   browser?: SitePlay
 }
@@ -257,7 +262,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
   y.steps.forEach((s, i) => {
     const where = `手順 ${i + 1}`
     if (!isObj(s)) { out.push(`${where}: title・say・screen などを持つ形で書いてください`); return }
-    for (const k of Object.keys(s)) if (!['title', 'say', 'as', 'screen', 'ai', 'ai_shows', 'shows', 'press', 'then', 'consult', 'at', 'go', 'app', 'open', 'clock', 'run', 'outside', 'browser'].includes(k)) out.push(`${where}: 「${k}」は台本の項目にありません（title・say・as・at・app・screen・go・ai・ai_shows・shows・press・then・consult・clock・run・outside・browser）`)
+    for (const k of Object.keys(s)) if (!['title', 'say', 'as', 'screen', 'ai', 'ai_shows', 'shows', 'press', 'then', 'consult', 'at', 'go', 'app', 'open', 'clock', 'run', 'outside', 'already', 'browser'].includes(k)) out.push(`${where}: 「${k}」は台本の項目にありません（title・say・as・at・app・screen・go・ai・ai_shows・shows・press・then・consult・clock・run・outside・already・browser）`)
     const stepTitle = str(s.title)
     if (!stepTitle) out.push(`${where}: title（「会議が終わる」のような一言）を書いてください`)
     if (s.as !== undefined) {
@@ -333,6 +338,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
       const beside = ['press', 'then', 'consult', 'outside'].filter(k => s[k] !== undefined)
       if (beside.length > 0) out.push(`${where}: browser の手順には ${beside.join('・')} を書けません（前か後の手順に分けてください）`)
     }
+    if (s.already !== undefined && !str(s.already)) out.push(`${where}: already には、「これから使えるようになります」の印を外す理由を文で書きます`)
     const person = loaded.data.people.find(p => p.id === as)!
     steps.push({
       title: stepTitle ?? '', say: typeof s.say === 'string' ? s.say : '', as, asName: person.name,
@@ -340,7 +346,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
       ...(s.app === 'tasks' || s.app === 'inbox' ? { app: s.app } : {}), ...(typeof s.open === 'string' ? { open: s.open } : {}),
       ...(typeof s.at === 'string' ? { at: s.at } : {}), ...(Array.isArray(s.go) ? { go: s.go as string[] } : {}),
       ...(ai ? { ai } : {}), shows: checksOf(s.shows, where, out), ...(press ? { press } : {}), then,
-      ...(consulted ? { consult: consulted } : {}), ...(clock ? { clock } : {}), ...(outside ? { outside } : {}), ...(browser ? { browser } : {}),
+      ...(consulted ? { consult: consulted } : {}), ...(clock ? { clock } : {}), ...(outside ? { outside } : {}), ...(str(s.already) ? { already: str(s.already)! } : {}), ...(browser ? { browser } : {}),
     })
   })
   return out.length > 0 ? { ok: false, problems: out } : { ok: true, script: { title: title!, plugin: manifest.id, steps, sources, runs: runParts.runs, consult: runParts.consult, outside: looks, sites } }
