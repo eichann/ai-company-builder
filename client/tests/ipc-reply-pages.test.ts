@@ -101,11 +101,15 @@ test('a link put in place of the page folder while it is being made is refused, 
   const shared = path.join(root, '営業部', '共有')
   const before = fs.readdirSync(shared)
   const mkdir = fs.promises.mkdir
+  let swapped = 0
   fs.promises.mkdir = (async (target: fs.PathLike, options?: fs.MakeDirectoryOptions) => {
     const made = await mkdir(target, options)
-    if (String(target).endsWith(path.join('2026-11-29', 'ページ'))) {
+    // The app may write the path with either separator on Windows.
+    if (path.normalize(String(target)).endsWith(path.join('2026-11-29', 'ページ'))) {
       fs.rmSync(String(target), { recursive: true })
-      fs.symlinkSync(shared, String(target))
+      // A folder's link as a Windows member's account can make one ('junction' means nothing on a Mac).
+      fs.symlinkSync(shared, String(target), 'junction')
+      swapped++
     }
     return made
   }) as typeof fs.promises.mkdir
@@ -114,6 +118,7 @@ test('a link put in place of the page folder while it is being made is refused, 
   } finally {
     fs.promises.mkdir = mkdir
   }
+  assert.equal(swapped, 1, 'the check was really tried')
   assert.deepEqual(fs.readdirSync(shared), before)
 })
 
