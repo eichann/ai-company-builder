@@ -177,8 +177,12 @@ export function createRunQuestions(deps: RunQuestionDeps) {
     }
   }
 
-  /** Shown to the one asked once it was sent, and only to them. */
+  /**
+   * Shown to the one asked once it was sent, and only to them — while it names no folder closed to them since. Its person
+   * goes on seeing it with them, and answers or takes it back.
+   */
   const shownToAsked = (member: Member, q: RunQuestionRow): boolean => memberAsked(q.asked) === member.userId && q.question !== null && q.pressedBy !== null
+    && !namesHidden(member.companyId, deps.memberOf(member.companyId, q.askedBy), member, q.question)
 
   /** The questions with the member now. */
   function askedOf(member: Member): AskedQuestionView[] {

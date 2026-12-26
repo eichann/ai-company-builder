@@ -37,11 +37,17 @@ export function RunQuestionCard({ companyId, questionId, onOpenRecord, className
   const [heard, setHeard] = useState<boolean | null>(null)
   const running = useRef(false)
   const readAfter = useRef(false)
+  /** Pressed while the card was only being read again: goes right after it, never dropped. */
+  const pressAfter = useRef<(() => void) | null>(null)
 
   const run = async (press: RunQuestionPress, after?: (used?: boolean) => Done) => {
-    if (running.current) { readAfter.current ||= press.kind === 'read'; return }
+    if (running.current) {
+      if (press.kind === 'read') readAfter.current = true
+      else if (!busy) { setBusy(true); pressAfter.current = () => { void run(press, after) } }
+      return
+    }
     running.current = true
-    setBusy(press.kind !== 'read')
+    if (press.kind !== 'read') setBusy(true)
     try {
       const r = await runQuestion(companyId, questionId, press)
       if (r.now !== undefined) setShown(r.now)
@@ -55,8 +61,11 @@ export function RunQuestionCard({ companyId, questionId, onOpenRecord, className
       setSaid(W.failed)
     } finally {
       running.current = false
-      setBusy(false)
-      if (readAfter.current) { readAfter.current = false; void run({ kind: 'read' }) }
+      const pressed = pressAfter.current
+      pressAfter.current = null
+      if (!pressed) setBusy(false)
+      if (pressed) pressed()
+      else if (readAfter.current) { readAfter.current = false; void run({ kind: 'read' }) }
     }
   }
   const visibleRef = useWhenVisible<HTMLDivElement>(() => { if (shown === undefined) void run({ kind: 'read' }) })

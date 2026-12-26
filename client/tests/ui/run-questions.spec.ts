@@ -18,7 +18,7 @@ const press = async (page: Page, name: string) => {
 }
 const calls = async (page: Page) => (await page.locator('#calls li').allInnerTexts()).map(t => (t.startsWith('{') ? JSON.parse(t) as unknown : t))
 const names = (page: Page) => card(page).getByRole('button').allInnerTexts()
-type Hooks = { refuse(said: string): void; elsewhere(): void; back(state: 'unknown' | 'not_mine'): void }
+type Hooks = { refuse(said: string): void; elsewhere(): void; slowRead(): void; readsGo(): void; back(state: 'unknown' | 'not_mine'): void }
 const hook = <K extends keyof Hooks>(page: Page, name: K, ...args: Parameters<Hooks[K]>) =>
   page.evaluate(([n, a]) => { (window as unknown as { __acbQuestion: Record<string, (...x: unknown[]) => void> }).__acbQuestion[n as string](...(a as unknown[])) }, [name, args] as const)
 const QUESTION = '前回の研修で問題になったことは何でしたか？ 今回、気をつけることがあれば教えてください。'
@@ -129,6 +129,18 @@ test('a click that was on its way when the card came up sends nothing, and says 
     await expect(card(page).getByRole('alert')).toContainText('まだ送っていません')
     expect(await calls(page), name).toEqual([])
   }
+})
+
+test('a press while the card is being read again goes, once, after it', async ({ page }) => {
+  await openPreview(page, 'run-questions', { case: 'asked' })
+  await card(page).getByRole('textbox').fill('音が出ませんでした')
+  await hook(page, 'slowRead')
+  await button(page, '答える').click()
+  await expect(card(page).getByRole('button', { name: '送っています…' })).toBeDisabled()
+  expect(await calls(page)).toEqual([])
+  await hook(page, 'readsGo')
+  await expect(card(page)).toContainText('答えを入れました')
+  expect(await calls(page)).toEqual([{ kind: 'answer', text: '音が出ませんでした' }])
 })
 
 test('refused, or answered elsewhere while it was being written: it says so, and what was written stays', async ({ page }) => {

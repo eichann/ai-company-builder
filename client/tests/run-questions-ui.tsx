@@ -1,7 +1,8 @@
 /* eslint-disable react-refresh/only-export-components -- standalone preview page entry, never hot-reloaded as a module */
 // Preview page for one question of 「人に聞いて続ける」 (src/features/run-questions; client/shared/run-questions.ts) over a fake main.
 // `?case=` picks the question, `?long=1` the longest words there can be, `?width=` the pane's width in px, `?theme=dark`. What reached main
-// shows in `#calls`. `window.__acbQuestion`: `refuse(words)` the next press is refused, `elsewhere()` the question is gone, `back(state)` handed back.
+// shows in `#calls`. `window.__acbQuestion`: `refuse(words)` the next press is refused, `elsewhere()` the question is gone, `back(state)` handed back,
+// `slowRead()` / `readsGo()` a read on its way.
 // Fictional data only.
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -37,6 +38,7 @@ const changed = emitter<{ companyId: string }>()
 let report: (line: string) => void = () => {}
 const world = questionsWorld(mine, press => report(JSON.stringify(press)))
 let refusal: string | null = null
+let held: Array<() => void> | null = null
 installElectronAPI({
   onDecideChanged: changed.subscribe,
   runQuestion: async (companyId, questionId, press) => {
@@ -45,6 +47,7 @@ installElectronAPI({
       refusal = null
       return { ok: false, said, now: mine.waiting[0] ? { side: 'waiting', q: mine.waiting[0] } : null }
     }
+    if (press.kind === 'read' && held) await new Promise<void>(go => held!.push(go))
     return world.card(companyId, questionId, press)
   },
 })
@@ -53,7 +56,9 @@ Object.assign(window, { __acbQuestion: {
   refuse: (said: string) => { refusal = said },
   elsewhere: () => { mine.asked = []; mine.waiting = []; tell() },
   back: (state: 'unknown' | 'not_mine') => { mine.waiting = mine.waiting.map(q => ({ ...q, state })); tell() },
-  now: () => ({ ...mine }),
+  /** The card is told to read again, and that read waits until `readsGo`. */
+  slowRead: () => { held = []; tell() },
+  readsGo: () => { held?.forEach(go => go()); held = null },
 } })
 
 function Preview() {

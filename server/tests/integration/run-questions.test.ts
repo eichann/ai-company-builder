@@ -695,6 +695,24 @@ describe('the database keeps it too', () => {
   })
 })
 
+describe('the one asked, later', () => {
+  it('reads and answers it no more once a folder it names is closed to them; its person still ends it', async () => {
+    const naming = '特別な相談の件はどうなりましたか？'
+    for (const m of [ito, mori]) db.prepare("INSERT INTO scope_rules (id, scope_id, subject_type, subject_id, can_read, created_at) VALUES (?, 'rq-priv', 'user', ?, 1, ?)").run(`rq-r-${m.userId}`, m.userId, ts())
+    try {
+      const id = visit()
+      const q = (await turn(ito, id)).ask(mori, { question: naming }).value.id
+      expect(press(ito, q, { question: naming })).toMatchObject({ ok: true })
+      expect(askedOf(mori)).toContain(q)
+      db.prepare("DELETE FROM scope_rules WHERE id = 'rq-r-rq-mori'").run()
+      expect(askedOf(mori)).not.toContain(q)
+      for (const r of [Q().answer(mori, HAND, q, { text: 'x' }), Q().handBack(mori, HAND, q, 'unknown')]) expect(r).toMatchObject({ ok: false, body: { code: 'QUESTION_NOT_FOUND' } })
+      expect(Q().waitedOn(ito, id)).toMatchObject({ state: 'open', question: naming })
+      expect(Q().takeBack(ito, HAND, q)).toMatchObject({ ok: true })
+    } finally { db.prepare("DELETE FROM scope_rules WHERE id IN ('rq-r-rq-ito', 'rq-r-rq-mori')").run() }
+  })
+})
+
 describe('over HTTP', () => {
   let app: Json
   beforeAll(async () => { app = (await import('../../src/app')).app })
