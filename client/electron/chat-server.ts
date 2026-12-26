@@ -517,6 +517,8 @@ export async function startChatServer(config: ChatServerConfig) {
   // POST /api/chat
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the request body as parsed, read field by field below
   const chatTurn = async (c: Context, requested: any) => {
+    // Its person may leave while it is prepared: it does not run then (chat-turns.ts `abortAll`).
+    const arrived = chatTurns.arrived()
     // Where this turn's AI works is main's decision, before anything of the turn starts (marks, the agent, the sandbox).
     const place = config.chatPlace && requested && typeof requested === 'object' ? await config.chatPlace(requested).catch(() => null) : null
     if (!place) return c.json({ error: config.chatPlaceRefused ?? 'この相談の会社フォルダを確かめられませんでした。', code: CHAT_PLACE_REFUSED_CODE }, 403)
@@ -1156,7 +1158,7 @@ export async function startChatServer(config: ChatServerConfig) {
 
     const activityToken = crypto.randomUUID()
     // The renderer's stop (the request's signal) or the main process's (chat-turns abort).
-    const running = chatTurns.track({ appSessionId, companyId }, c.req.raw.signal, injector)
+    const running = chatTurns.track({ appSessionId, companyId }, c.req.raw.signal, injector, arrived)
     if (running.signal.aborted) stopSecondOpinion(); else running.signal.addEventListener('abort', stopSecondOpinion, { once: true })
     if (running.signal.aborted) stopBrowserRequest(); else running.signal.addEventListener('abort', stopBrowserRequest, { once: true })
     let released = false

@@ -359,7 +359,7 @@ receiveAppLinks(APP_LINK_SCHEME, raw => { appLinks.offer(raw); mainWindowHost.fo
 // Chat server info (shared between app.whenReady and IPC handler)
 let chatServerInfo: { port: number; authToken: string } | null = null
 // Running chat turns (automatic sync waits while the AI works); set once the server started.
-let chatTurns: ({ runningCount(): number; isBusy(appSessionId: string): boolean; steerRelay: ChatTurns['steerRelay'] } & StoppableTurns) | null = null
+let chatTurns: ({ runningCount(): number; isBusy(appSessionId: string): boolean; steerRelay: ChatTurns['steerRelay']; abortAll: ChatTurns['abortAll'] } & StoppableTurns) | null = null
 
 // No page may make the resolver look up a name (DNS prefetch), app-wide; before the first renderer
 // (electron-adapter.ts applyBlinkSettings, plugin-frame.md "What leaves the computer").
@@ -1594,11 +1594,17 @@ async function beforeOpening(companyId: string | null, folder: string): Promise<
   return session.generation() === at
 }
 
+/** How long a sign-out that stopped an AI waits for the page to save the reply (a save on this PC takes a few ms). */
+const STOPPED_REPLY_SAVE_MS = 500
 const auth = registerAuthIpc(ipc, {
   session,
   signInEnded,
   serverUrl: getServerApiUrl,
+  // Its pages save a stopped reply, with the words that say why, only while this sign-in holds.
+  onLeaving: async () => { if (chatTurns?.abortAll('signed-out')) await new Promise(resolve => setTimeout(resolve, STOPPED_REPLY_SAVE_MS)) },
   onSignedOut: () => {
+    // One that began while the server was being told, or whose person was replaced without a sign-out.
+    chatTurns?.abortAll('signed-out')
     // No company folder stays reachable through the file IPC (features/fs/company-roots.ts).
     allowedRoots.clear()
     rootsOwner = null
@@ -1646,7 +1652,8 @@ const auth = registerAuthIpc(ipc, {
     accountFolders.claimUpdate(owner)
     chatHistory.signedIn(owner)
     // Another account than the folders were opened for: none of them stays reachable.
-    if (rootsOwner !== owner) { allowedRoots.clear(); rootsOwner = owner }
+    // Nor does an AI of the person before go on; the same person signing in again keeps theirs.
+    if (rootsOwner !== owner) { chatTurns?.abortAll('signed-out'); allowedRoots.clear(); rootsOwner = owner }
     myAffiliation.forget()
     tomariGate.forget()
     writingStyles.signedOut()

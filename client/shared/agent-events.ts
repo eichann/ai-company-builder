@@ -52,8 +52,9 @@ export const TURN_STOPPED_PART_TYPE = 'data-turn-stopped'
  * consultation とまり handed work to whose AI began too late (the queue had given up on it, chat-and-agents.md).
  * `run-stopped`: a business plugin's run its person stopped from the screen, or whose question went unanswered
  * (features/plugin-steps/runs.ts). `asked-person`: an automatic run whose AI wrote a question to a colleague (features/ai-turns/ask-person.ts).
+ * `signed-out`: the person it worked for signed out, or another person signed in (main.ts).
  */
-export type TurnStopReason = 'stopped-by-admin' | 'app-quit' | 'job-ended' | 'handoff-given-up' | 'run-stopped' | 'asked-person'
+export type TurnStopReason = 'stopped-by-admin' | 'app-quit' | 'job-ended' | 'handoff-given-up' | 'run-stopped' | 'asked-person' | 'signed-out'
 
 // ---------------------------------------------------------------------------
 // Categories
