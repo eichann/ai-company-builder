@@ -13,6 +13,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn as startProgram } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -30,7 +31,6 @@ import { createPrivateReadState, decidePrivateWrite } from '../electron/private-
 import { acbToolDisplay } from '../shared/acb-tool-displays'
 import { sessionMessageToUIMessage, uiMessageToSessionMessage } from '../src/features/chat/chatSessionMessages'
 import type { UIMessage } from 'ai'
-import { startHostProcess } from '../electron/host-process'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { writeFakeProgram } from './fake-program'
 
@@ -59,8 +59,9 @@ process.stdout.write(${JSON.stringify(lines.map(line => `${JSON.stringify(line)}
 ${close ? '' : 'setInterval(() => {}, 1000)'}
 `)
   const spawn = (({ args, cwd, env }) => {
-    // The folder the job names is looked at below, not made.
-    const child = startHostProcess({ command, args, env })
+    // Straight, not through host-process.ts: Linux's /bin/sh cannot run its line (client-tests.mjs, MACOS), and how a
+    // program is started is not asked here. The folder the job names is looked at below, not made.
+    const child = startProgram(command, args, { env, stdio: 'pipe' })
     const ended = new Promise<NodeJS.Signals | null>(resolve => { child.once('exit', (_, signal) => { resolve(signal) }) })
     calls.push({ args: [...args], options: { cwd, env }, stdin: () => readFileSync(read, 'utf8'), ended })
     return child
