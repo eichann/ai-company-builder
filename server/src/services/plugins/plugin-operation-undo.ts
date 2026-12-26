@@ -244,7 +244,7 @@ export function createOperationUndo(
       const outside = await sending.readBeforeWrite(member.companyId, plugin, op.accountId, op.object, externalId, props, precheck)
       if (!outside) return open() ?? refuse('unavailable', words(member.companyId, pluginId).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
       outside.settle()
-      importer.applyOne(member.companyId, plugin, op.accountId, op.object, outside, {}, null)
+      importer.applyOne(member.companyId, plugin, op.accountId, op.object, outside, {}, null, null)
       if (!sending.sameOutside(plugin, op.object, written, rawOf(outside.properties, props))) {
         const now = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, outside.properties).values
         return conflict(words(member.companyId, pluginId).changedSinceNoUndo, 'CHANGED_OUTSIDE', { current: Object.fromEntries(names.map(n => [n, now[n] ?? null])) })

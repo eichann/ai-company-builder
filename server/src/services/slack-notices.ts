@@ -21,17 +21,25 @@
  * its owner gives its fixed words (`recordlessText`: 「ブラウザ操作」 waiting for
  * a sign-in, services/browser-runs.ts `loginWaits`). Nothing is stored; nothing of the text is
  * logged.
+ *
+ * One run that brought in many records hands its notices in together (`ToldTogether`): from `TURNS_TOLD_AS_ONE` records on,
+ * a member gets one message with how many and the first titles, not one each. Whose turn it is and whether they read the
+ * record are asked member by member, right before theirs is sent (a long run, and others' messages, came in between); a
+ * record they no longer read is in neither the count nor the titles. None is dropped to the batch's cap: a pause instead.
  */
 import { implementsInterface, noTurnStates } from '../../shared/core/record-types'
 import { isWaitsBeforeKey, waitOfRoundKey, waitsBeforeText, waitStateLabel, waitText } from '../../shared/core/type-waits'
 import type { CompanyDataSource } from '../ports/company-data'
-import type { NotificationRow } from '../ports/notifications'
+import type { NotificationRow, ToldTogether } from '../ports/notifications'
 import { currentTypes } from './record-index'
 import type { SlackResult } from './slack-client'
 import { logCode, logId, safeLog, type SafeLog } from '../lib/error-log'
 
 /** At most this many DMs per batch of notices (one engine write or one clock run of a company); passed waits are not counted. */
 export const NOTICE_DMS_PER_BATCH = 20
+/** From this many records of one run on, a member is told of them in one message. */
+export const TURNS_TOLD_AS_ONE = 4
+const TURNS_NAMED = 3
 /** Between a passed wait's DM and the one before it: a DM opens its conversation first, which Slack allows about 50 times a minute. */
 const WAIT_DM_PAUSE_MS = 1_200
 const TITLE_MAX = 120
@@ -46,7 +54,9 @@ export interface SlackNoticesDeps {
   log?: Pick<SafeLog, 'warn'>
 }
 
-interface Dm { userId: string; text: string; paced?: true }
+/** `delegate`: theirs in an absent member's place. */
+interface Turn { title: string; delegate: boolean }
+interface Dm { userId: string; text: string; paced?: true; /** The record whose turn it says. */ turn?: Turn }
 
 const shortTitle = (title: string) => (title.length > TITLE_MAX ? `${title.slice(0, TITLE_MAX)}…` : title)
 
@@ -54,6 +64,15 @@ const shortTitle = (title: string) => (title.length > TITLE_MAX ? `${title.slice
 export function noticeDmText(title: string, delegate: boolean): string {
   const t = shortTitle(title)
   return `ACB：あなたの番です。「${t}」${delegate ? '（不在の人の代わりとして）' : ''}\nACB のアプリで開いてください。`
+}
+
+/** One message for many turns of one run: how many, which of them in an absent member's place, the first titles (short) and how many more. */
+export function turnsTogetherText(turns: Turn[]): string {
+  const forOthers = turns.filter(t => t.delegate).length
+  const why = forOthers === 0 ? '' : forOthers === turns.length ? '（不在の人の代わりとして）' : `（うち ${forOthers} 件は、不在の人の代わりとして）`
+  const named = turns.slice(0, TURNS_NAMED).map(t => `「${shortTitle(t.title)}」`).join('')
+  const more = turns.length - TURNS_NAMED
+  return `ACB：新しくあなたの番になったものが ${turns.length} 件あります${why}。${named}${more > 0 ? `ほか ${more} 件` : ''}\nACB のアプリで開いてください。`
 }
 
 interface PassedOne { recordId: string; title: string; label: string | null; text: string }
@@ -76,7 +95,7 @@ export function createSlackNotices(deps: SlackNoticesDeps) {
   const pause = deps.pause ?? ((ms: number) => new Promise<void>(done => { setTimeout(done, ms) }))
 
   /** The notices (of one company) whose record now waits for their member: one per member and record. */
-  function turnNotices(companyId: string, rows: NotificationRow[]): Dm[] {
+  function turnNotices(companyId: string, rows: NotificationRow[], cap = NOTICE_DMS_PER_BATCH): Dm[] {
     if (rows.length === 0) return []
     const records = deps.companyData.forCompany(companyId).records
     const types = currentTypes(records)
@@ -117,40 +136,66 @@ export function createSlackNotices(deps: SlackNoticesDeps) {
       const key = `${row.userId}\n${row.recordId}`
       if (seen.has(key)) continue
       seen.add(key)
-      out.push({ userId: row.userId, text: noticeDmText(rec.title, who !== row.userId) })
+      out.push({ userId: row.userId, text: noticeDmText(rec.title, who !== row.userId), turn: { title: rec.title, delegate: who !== row.userId } })
     }
-    return [...out.slice(0, NOTICE_DMS_PER_BATCH), ...[...waits].map(([userId, w]): Dm =>
+    return [...out.slice(0, cap), ...[...waits].map(([userId, w]): Dm =>
       ({ userId, text: `ACB：${[...waitsTogether(w.one), ...w.before].join('\n')}\nACB のアプリで開いてください。`, paced: true }))]
   }
 
+  /** One member's messages of a run, as things stand now. */
+  function memberTurns(companyId: string, rows: NotificationRow[], together: ToldTogether): Dm[] {
+    const dms = turnNotices(companyId, rows.filter(together.readsNow), Infinity)
+    const turns = dms.flatMap(d => (d.turn === undefined ? [] : [d.turn]))
+    if (turns.length < TURNS_TOLD_AS_ONE) return dms
+    return [{ userId: rows[0].userId, text: turnsTogetherText(turns) }, ...dms.filter(d => d.turn === undefined)]
+  }
+
   /** Sends the DMs of these notices; the number sent. Never throws. */
-  async function deliver(companyId: string, rows: NotificationRow[]): Promise<number> {
+  async function deliver(companyId: string, rows: NotificationRow[], together?: ToldTogether): Promise<number> {
+    if (!together) return (await send(companyId, () => turnNotices(companyId, rows))).sent
+    const byMember = new Map<string, NotificationRow[]>()
+    for (const row of rows) byMember.set(row.userId, [...(byMember.get(row.userId) ?? []), row])
     let sent = 0
-    let todo: ReturnType<typeof turnNotices>
+    let asked = 0
+    for (const mine of byMember.values()) {
+      if (asked > 0) await pause(WAIT_DM_PAUSE_MS * asked)
+      const done = await send(companyId, () => memberTurns(companyId, mine, together))
+      asked = done.asked
+      sent += done.sent
+    }
+    return sent
+  }
+
+  /** `asked`: the messages Slack was asked for, taken or not. */
+  async function send(companyId: string, prepare: () => Dm[]): Promise<{ sent: number; asked: number }> {
+    const done = { sent: 0, asked: 0 }
+    let todo: Dm[]
     try {
-      todo = turnNotices(companyId, rows)
+      todo = prepare()
     } catch {
       log.warn('slack', 'notice DMs could not be prepared', { company: logId(companyId) })
-      return 0
+      return done
     }
     for (const [i, n] of todo.entries()) {
       try {
         if (n.paced && i > 0) await pause(WAIT_DM_PAUSE_MS)
         const r = await deps.sendNoticeDm(companyId, n.userId, n.text)
-        if (r.ok) sent++
+        if (r.ok || !QUIET.has(r.reason)) done.asked++
+        if (r.ok) done.sent++
         else if (!QUIET.has(r.reason)) log.warn('slack', 'notice DM not sent', { company: logId(companyId), reason: logCode(r.reason), slack: r.slackError ? logCode(r.slackError) : null })
       } catch {
+        done.asked++
         log.warn('slack', 'notice DM failed', { company: logId(companyId) })
       }
     }
-    return sent
+    return done
   }
 
   return {
     deliver,
     /** The notices service's `outside` hook: fire and forget (the engine's write never waits for Slack). */
-    outside(companyId: string, rows: NotificationRow[]): void {
-      void deliver(companyId, rows)
+    outside(companyId: string, rows: NotificationRow[], together?: ToldTogether): void {
+      void deliver(companyId, rows, together)
     },
   }
 }

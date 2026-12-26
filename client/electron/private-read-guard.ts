@@ -20,9 +20,11 @@
  * it tool calls and results; tests drive it directly.
  */
 import { foldAsciiCase } from '../shared/write-access'
-import { isWindowsFolder, placeInCompany } from '../shared/pc-path'
+import { isWindowsFolder } from '../shared/pc-path'
+import { placeInCompany } from './pc-place'
 import { excludedFolderOf } from '../shared/sparse-paths'
 import { bashWriteTargets } from './write-guard'
+import { inputAsToolReads } from '../shared/agents/claude-tool-input'
 import { WEB_RESEARCH_TOOL_ID } from '../shared/web-research'
 import { secondOpinionTargetOf } from '../shared/agents/second-opinion'
 import { agentShortLabel } from '../shared/agents/registry'
@@ -269,7 +271,7 @@ export function seedFromMessages(ctx: PrivateReadContext | undefined, state: Pri
       if (!toolName) continue
       let input = part.input as Record<string, unknown> | undefined
       if (typeof input === 'string') { try { input = JSON.parse(input) } catch { input = undefined } }
-      noteToolInput(ctx, state, toolName, input, cwd)
+      noteToolInput(ctx, state, toolName, inputAsToolReads(toolName, input), cwd)
       const company = /^mcp__acb_company_files__(company_\w+)$/.exec(toolName)
       if (company && part.output !== undefined) {
         const out = part.output

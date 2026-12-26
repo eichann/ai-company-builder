@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { inputAsToolReads } from '../electron/agents/claude-tool-events'
+import { inputAsToolReads } from '../shared/agents/claude-tool-input'
 import {
   createPrivateReadState,
   decidePrivateWrite,
@@ -167,6 +167,10 @@ test('per-conversation state survives turns, is forgotten on demand, and is re-s
   ], ROOT)
   assert.deepEqual([...t.folders], ['役員会'])
   seedFromMessages(ctx(), t, 'garbage', ROOT)
+  // The place as the tool reads it, here too.
+  const ends = createPrivateReadState()
+  seedFromMessages(ctx(), ends, [{ role: 'assistant', parts: [{ type: 'tool-Grep', input: { pattern: 'x', path: `${ROOT}/人事/評価/a.md ` } }, { type: 'tool-Grep', input: { pattern: 'x', path: ` ${ROOT}/役員会` } }] }], ROOT)
+  assert.deepEqual([...ends.folders].sort(), ['人事/評価', '役員会'])
 })
 
 // --- through the Claude Code hooks --------------------------------------

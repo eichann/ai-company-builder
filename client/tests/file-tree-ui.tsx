@@ -17,6 +17,7 @@ import { useAppStore } from '../src/stores/appStore'
 import { useAuthStore } from '../src/stores/authStore'
 import { FileTreePanel } from '../src/features/files/components/FileTreePanel'
 import { installElectronAPI } from './ui/fixtures/electron-api'
+import { diskListing } from './ui/fixtures/screen-files'
 import type { MyPrivateFolder } from '../shared/private-folder-ui'
 
 if (new URLSearchParams(location.search).get('theme') === 'dark') document.documentElement.classList.add('dark')
@@ -71,10 +72,7 @@ const add = (p: string, isDirectory: boolean) => {
   if (isDirectory) DISK[p] ??= []
 }
 const remove = (p: string) => { const [dir, name] = split(p); DISK[dir] = (DISK[dir] ?? []).filter(e => e.name !== name) }
-const listDir = (dir: string) => (DISK[dir] ?? []).map(e => ({ ...e, path: `${dir}/${e.name}` }))
-type TreeNode = { name: string; isDirectory: boolean; path: string; children?: TreeNode[] }
-const tree = (dir: string, depth: number, max: number): TreeNode[] =>
-  listDir(dir).map(e => (e.isDirectory && depth < max ? { ...e, children: tree(e.path, depth + 1, max) } : e))
+const { listDir, tree } = diskListing(DISK)
 const move = (from: string, to: string) => {
   const entry = find(from)
   if (!entry) return { success: false, error: 'not found' }

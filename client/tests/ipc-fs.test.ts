@@ -19,6 +19,7 @@ import { writePrivateScopesCache } from '../electron/sync/private-folders'
 import { notDownloadedUserMessage } from '../shared/sparse-paths'
 import { localFileUrl } from '../shared/local-file-url'
 import { localVideoUrl } from '../shared/video-files'
+import { screenPath } from '../shared/pc-path'
 import type { ChatSession } from '../shared/chat-history'
 
 let h: MainHarness
@@ -34,7 +35,7 @@ before(async () => {
   writeFiles(`${root}-other`, { 'x.txt': 'sibling' })
   h.fake.openDialogResults.push({ canceled: false, filePaths: [root] })
   // The folder picker is one of the two ways a root becomes allowed.
-  assert.equal(await h.invoke('dialog:selectDirectory'), root)
+  assert.equal(await h.invoke('dialog:selectDirectory'), screenPath(root))
   assert.equal(await h.invoke('dialog:selectDirectory'), null) // cancelled
 })
 after(() => h.shutdown())
@@ -299,10 +300,10 @@ test('symbolic links: judged by their real location — a link leading out of th
   // The tree lists links without descending into them (a Dirent is not followed).
   type Node = { name: string; isDirectory: boolean; children?: unknown[] }
   const tree = await h.invoke<Node[]>('fs:readDirectoryTree', company, 3)
-  assert.deepEqual(tree.find(n => n.name === 'link-out'), { name: 'link-out', isDirectory: false, path: at('link-out') })
+  assert.deepEqual(tree.find(n => n.name === 'link-out'), { name: 'link-out', isDirectory: false, path: screenPath(at('link-out')) })
 
   // The link itself lives inside: it can be renamed and deleted, and deleting never touches the target.
-  assert.deepEqual(await h.invoke('fs:rename', at('link-out'), at('link-out-2')), { success: true, newPath: at('link-out-2') })
+  assert.deepEqual(await h.invoke('fs:rename', at('link-out'), at('link-out-2')), { success: true, newPath: screenPath(at('link-out-2')) })
   assert.deepEqual(await h.invoke('fs:delete', at('link-out-2')), { success: true })
   assert.deepEqual(await h.invoke('fs:delete', at('secret-link.md')), { success: true })
   assert.deepEqual(await h.invoke('fs:delete', at('link-sibling')), { success: true })
@@ -463,12 +464,12 @@ test('a new file, rename, move, copy or Finder drop never replaces what is alrea
   // A free name works; a case-only rename is the same file, not a taken name.
   assert.deepEqual(await h.invoke('fs:createFile', at('new.md'), 'hello'), { success: true })
   assert.equal(fs.readFileSync(at('new.md'), 'utf-8'), 'hello')
-  assert.deepEqual(await h.invoke('fs:rename', at('new.md'), at('New.md')), { success: true, newPath: at('New.md') })
+  assert.deepEqual(await h.invoke('fs:rename', at('new.md'), at('New.md')), { success: true, newPath: screenPath(at('New.md')) })
   assert.deepEqual(fs.readdirSync(dir).filter(n => n.toLowerCase() === 'new.md'), ['New.md'])
   // Saving replaces on purpose: the editor, and the review's temporary file renamed over its sidecar.
   assert.equal(await h.invoke('fs:writeFile', at('keep.md'), 'saved'), true)
   fs.writeFileSync(at('.keep.md.acb-tmp-0a1b'), 'atomic')
-  assert.deepEqual(await h.invoke('fs:rename', at('.keep.md.acb-tmp-0a1b'), at('keep.md')), { success: true, newPath: at('keep.md') })
+  assert.deepEqual(await h.invoke('fs:rename', at('.keep.md.acb-tmp-0a1b'), at('keep.md')), { success: true, newPath: screenPath(at('keep.md')) })
   assert.equal(fs.readFileSync(at('keep.md'), 'utf-8'), 'atomic')
   // Only over its own target: a temporary file of another name is refused like any rename.
   fs.writeFileSync(at('.other.md.acb-tmp-0a1b'), 'x')
@@ -789,7 +790,7 @@ test('fs:watch sends the watcher batches to the window as fs:changes; fs:unwatch
   const file = path.join(company, 'new.md')
   const deadline = Date.now() + 15_000
   // Live file events; retried, since a loaded machine can be slow to report.
-  while (!window.sentOn('fs:changes').flat(2).some(c => (c as { path: string }).path === file)) {
+  while (!window.sentOn('fs:changes').flat(2).some(c => (c as { path: string }).path === screenPath(file))) {
     if (Date.now() > deadline) assert.fail(`no fs:changes for ${file}: ${JSON.stringify(window.sent)}`)
     fs.writeFileSync(file, String(Date.now()))
     await new Promise(resolve => setTimeout(resolve, 300))

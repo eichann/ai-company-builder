@@ -6,6 +6,7 @@ import { pendingReviewOf } from './reviewRequest'
 import { REVIEW_TOOL_ID } from '../../../shared/review-request'
 import { parsedInput, toolLineOf, type ToolLine } from '../../../shared/tool-display'
 import { approvalWordsOf } from '../../../shared/tool-approval-words'
+import { isWindowsFolder, placeInCompany } from '../../../shared/pc-path'
 
 /**
  * Whose turn a conversation is and what its AI is doing (the 「AIへの相談」
@@ -54,9 +55,11 @@ const WEB = new Set(['WebFetch', 'WebSearch', 'mcp__acb_web__web_research'])
 
 /** A path shown relative to the company folder (else its last two parts). */
 export function shortPath(value: string, rootPath?: string): string {
+  const place = rootPath && isWindowsFolder(rootPath) ? placeInCompany(rootPath, value) : null
+  if (place?.kind === 'inside' && place.rel) return place.rel
   const root = rootPath?.replace(/\/+$/, '')
   if (root && value.startsWith(`${root}/`)) return value.slice(root.length + 1)
-  const parts = value.split('/').filter(Boolean)
+  const parts = value.split(place ? /[\\/]/ : '/').filter(Boolean)
   return parts.length > 2 ? parts.slice(-2).join('/') : value
 }
 

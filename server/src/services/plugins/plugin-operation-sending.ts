@@ -149,7 +149,7 @@ export function createOperationSending(
    */
   function settleRead(companyId: string, plugin: ActivePlugin, op: PluginOperationRow, outside: { id: string; properties: ExternalProperties }): PluginOperationRow {
     const repo = companyData.forCompany(companyId).plugins
-    const copied = importer.applyOne(companyId, plugin, op.accountId, op.object, outside, {}, null) !== null
+    const copied = importer.applyOne(companyId, plugin, op.accountId, op.object, outside, {}, null, null) !== null
     const standing = unsettledWrite(op.state)
     if (standing === null) return op
     const written = JSON.parse(op.written) as Record<string, string>

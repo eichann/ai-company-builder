@@ -25,6 +25,7 @@ import net from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { BrowserWindow, app, detachedSender, fake, type FakeIpcEvent, type FakeWebContents } from './fake-electron.ts'
 import { makeTempDir } from '../../../shared/testing/temp-dirs'
+import { screenPath } from '../../shared/pc-path'
 
 export const SERVER_URL = 'http://acb-server.test'
 
@@ -201,7 +202,7 @@ export async function loadMain(options: { config?: Record<string, unknown> } = {
     async allowRoot(dir: string) {
       fake.openDialogResults.push({ canceled: false, filePaths: [dir] })
       const picked = await this.invoke('dialog:selectDirectory')
-      if (picked !== dir) throw new Error(`the folder dialog answered ${String(picked)}`)
+      if (picked !== screenPath(dir)) throw new Error(`the folder dialog answered ${String(picked)}`)
     },
     companyDir(name: string) {
       const dir = path.join(base, 'companies', name)

@@ -12,6 +12,7 @@ import { ONTOLOGY_NAME_RE } from '../../shared/core/record-types'
 import type { RUN_OPS } from '../../shared/core/run-events'
 import { NOT_PRESSED, PRESS_NEEDS_UI_APP } from '../../shared/types/plugin-bridge'
 import { readConsultEventsArgs } from './screen-events'
+import type { FullPath } from './pc-path'
 
 /**
  * The envelope's version a frame is told in the hello (`{ type: 'acb-bridge', bridge }`): the message shape. Which ops a
@@ -134,7 +135,7 @@ export type PluginBridgeAnswer =
   | { ok: false; error: { code: string; message: string } }
 
 /** A document made for a screen (`plugins:makeDocument`): where it is on this PC, for the app to open it. */
-export type PluginDocumentMade = { ok: true; data: { path: string; name: string } } | Extract<PluginBridgeAnswer, { ok: false }>
+export type PluginDocumentMade = { ok: true; data: { path: FullPath; name: string } } | Extract<PluginBridgeAnswer, { ok: false }>
 
 /** Codes the app itself answers with (the server's own codes, `PLUGIN_BRIDGE_REFUSED` first, pass through). */
 export const BRIDGE_ERROR = {
