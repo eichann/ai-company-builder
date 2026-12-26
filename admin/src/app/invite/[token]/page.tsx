@@ -51,6 +51,32 @@ function Steps({ current }: { current: 1 | 2 | 3 }) {
   )
 }
 
+/** Where the app comes from, and the link that opens it on this server (lib/app-link.ts). */
+function AppButtons({ downloadUrl }: { downloadUrl: string | null }) {
+  return (
+    <>
+      {downloadUrl ? (
+        <Button asChild>
+          <a href={downloadUrl}>
+            <DownloadSimple />
+            アプリをダウンロード（Mac）
+          </a>
+        </Button>
+      ) : (
+        <p className="rounded-md border px-3 py-2 text-body text-muted-foreground">
+          アプリは、招待した方から受け取ってください。
+        </p>
+      )}
+      <Button asChild variant="outline">
+        <a href={appOpenLink(window.location.href)}>
+          <AppWindow />
+          アプリを開く
+        </a>
+      </Button>
+    </>
+  )
+}
+
 /** 「営業部」 / 「営業部・サポート部」 */
 const joinNames = (names: string[]) => names.join('・')
 
@@ -108,11 +134,12 @@ export default function InvitePage({ params }: { params: Promise<{ token: string
     }
   }
 
-  if (authLoading || invitation.loading) return <FullPageLoading />
+  const downloadUrl = config.data?.appDownloadUrl ?? null
+
+  if (authLoading || invitation.loading || config.loading) return <FullPageLoading />
 
   // 3. アプリ
   if (joined) {
-    const downloadUrl = config.data?.appDownloadUrl ?? null
     const departments = invitation.data?.departmentNames ?? []
     const isAdminRole = joined.role === 'owner' || joined.role === 'admin'
     return (
@@ -124,24 +151,7 @@ export default function InvitePage({ params }: { params: Promise<{ token: string
             <CardDescription>{joined.companyName} に参加しました。</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4">
-            {downloadUrl ? (
-              <Button asChild>
-                <a href={downloadUrl}>
-                  <DownloadSimple />
-                  アプリをダウンロード（Mac）
-                </a>
-              </Button>
-            ) : (
-              <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
-                アプリは、招待した方から受け取ってください。
-              </p>
-            )}
-            <Button asChild variant="outline">
-              <a href={appOpenLink(window.location.href)}>
-                <AppWindow />
-                アプリを開く
-              </a>
-            </Button>
+            <AppButtons downloadUrl={downloadUrl} />
             <ul className="grid gap-1.5 text-sm text-muted-foreground">
               <li>アプリを入れたら［アプリを開く］を押してください。{joined.companyName} にそのまま入ります（サーバーや会社を選ぶ必要はありません）。</li>
               <li>
@@ -163,6 +173,8 @@ export default function InvitePage({ params }: { params: Promise<{ token: string
     )
   }
 
+  // A link is used once, so this is also what someone who joined finds when they open it again: their next step stays
+  // here. The page does not know who is reading, so it tells it to anyone, and nothing of the company.
   if (invitation.error || !invitation.data) {
     return (
       <AuthLayout>
@@ -171,12 +183,18 @@ export default function InvitePage({ params }: { params: Promise<{ token: string
             <LinkBreak size={32} className="mb-1 text-muted-foreground" />
             <CardTitle className="text-base">この招待リンクは使えません</CardTitle>
             <CardDescription>
-              有効期限が切れたか、すでに使われた可能性があります。招待した方に新しいリンクを依頼してください。
+              期限が切れたか、もう使われています。まだ参加していない方は、招待した方に新しいリンクを頼んでください。
             </CardDescription>
           </CardHeader>
-          <CardContent className="mt-2 flex justify-center">
-            <Button asChild variant="outline">
-              <Link href="/login">ログイン画面へ</Link>
+          <CardContent className="mt-2 grid gap-4">
+            <p className="text-sm">
+              <span className="font-semibold">もう参加した方へ</span>
+              <br />
+              アプリを入れてから［アプリを開く］を押し、参加した時のメールアドレスとパスワードでログインしてください。
+            </p>
+            <AppButtons downloadUrl={downloadUrl} />
+            <Button asChild variant="ghost" size="sm">
+              <Link href="/login">管理画面にログイン</Link>
             </Button>
           </CardContent>
         </Card>
