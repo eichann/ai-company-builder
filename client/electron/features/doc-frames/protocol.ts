@@ -14,7 +14,7 @@
  * - the file type is one `DOC_FILE_TYPES` serves;
  * - the path is not in a folder this computer did not download;
  * - no step below the folder is a link (each one `lstat`ed; the file is
- *   opened with `O_NOFOLLOW` where the system has it) and no folder below it
+ *   opened as it is, `openItself`) and no folder below it
  *   holds a `.git` — another repository: a private folder's clone, which the
  *   document's author may not be able to read (refused for readers too);
  * - the file is a regular file of at most `DOC_MAX_FILE_BYTES`, one hard link;
@@ -29,7 +29,7 @@
  * `no-referrer`, `X-DNS-Prefetch-Control: off`.
  */
 import fs from 'node:fs/promises'
-import { constants as fsConstants, type Stats } from 'node:fs'
+import type { Stats } from 'node:fs'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { excludedFolderOf } from '../../../shared/sparse-paths'
@@ -39,6 +39,7 @@ import {
 } from '../../../shared/doc-frame'
 import { lookalikeKey } from '../../../../shared/core/paths'
 import { safeLog, type SafeLog } from '../../app-log'
+import { openItself } from '../../verified-files'
 
 export interface DocFramePaths {
   /** The path inside a company folder by name and by real location (`AllowedRoots.validate`); throws otherwise. */
@@ -92,8 +93,6 @@ const BASE_HEADERS = {
   'Referrer-Policy': 'no-referrer',
   'X-DNS-Prefetch-Control': 'off',
 }
-const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0
-const O_NONBLOCK = fsConstants.O_NONBLOCK ?? 0
 
 export const refuseDoc = (reason: DocFrameRefusal): DocFrameRefused => REFUSALS[reason]
 const refuse = refuseDoc
@@ -146,9 +145,9 @@ export function createDocFrames(deps: DocFrameDeps) {
         // Another repository (a private folder's clone, a nested repository): never entered.
         if (await exists(path.join(dir, '.git'))) return null
       }
-      // A link as the file itself fails to open (where the system has O_NOFOLLOW); a named pipe
-      // opens without waiting for a writer (O_NONBLOCK) and is then refused as not a file.
-      const handle = await fs.open(target, fsConstants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+      // A link as the file itself fails to open; a named pipe opens without
+      // waiting for a writer and is then refused as not a file.
+      const handle = await openItself(target)
       try {
         const opened = await handle.stat()
         if (!opened.isFile() || opened.nlink > 1 || opened.size > DOC_MAX_FILE_BYTES) return null

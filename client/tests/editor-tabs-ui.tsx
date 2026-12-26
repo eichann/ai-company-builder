@@ -12,7 +12,8 @@
 // the bottom panel's under it; the left one drags) — window.__acbDocCalls lists every docView call, __acbDocEvent(e) sends a docView:event,
 // __acbOpened the links handed to the browser; 「メニューを出す」 draws a menu over the document;
 // under the editor, the AI's tool rows of a reply (the chat's ［見る］, A3) — files.open and
-// chat.insertText are handled as the app does, __acbInserted lists what reached the chat's input).
+// chat.insertText are handled as the app does, __acbInserted lists what reached the chat's input;
+// __acbEndSignIn() ends 山田 太郎's sign-in as main tells it).
 import { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
@@ -28,6 +29,8 @@ import { MarkdownMessage } from '../src/features/chat/components/MarkdownMessage
 import type { UIMessage } from 'ai'
 import { hasUnsavedEdits } from '../src/shared/lib/unsavedEdits'
 import { WindowCloseGuard } from '../src/app/WindowCloseGuard'
+import { SignInEndedBanner } from '../src/app/SignInEndedBanner'
+import { useAuthStore } from '../src/stores/authStore'
 import { ResizeHandle } from '../src/features/workspace/components/ResizeHandle'
 
 const params = new URLSearchParams(location.search)
@@ -113,6 +116,8 @@ Object.assign(window, {
       writes.push([p, content])
       return true
     },
+    isSignInEnded: async () => false,
+    onSignInEnded: (cb: (ended: boolean) => void) => { Object.assign(window, { __acbEndSignIn: () => cb(true) }); return () => {} },
     onCloseRequested: (cb: () => void) => { requestClose = cb; return () => { requestClose = null } },
     answerCloseRequest: async (answer: string) => { closeAnswers.push(answer); writesAtAnswer.push(writes.length) },
     createDirectory: async () => true,
@@ -279,7 +284,9 @@ export function Preview() {
         </section>
       )}
       <WindowCloseGuard />
+      {htmlView && <SignInEndedBanner />}
     </main>
   )
 }
+if (htmlView) useAuthStore.setState({ user: { id: 'u1', email: 'yamada@example.com', name: '山田 太郎' } as never })
 createRoot(document.getElementById('root')!).render(<Preview />)

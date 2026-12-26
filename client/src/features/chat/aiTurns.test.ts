@@ -220,9 +220,12 @@ test('every waiting record has a state and a reason; anything stopped offers 「
   for (const wait of ['needs-claude', 'not-ready'] as const) {
     for (const item of items({ wait })) assert.deepEqual([item.state, item.reason, item.canRetry, item.canHand], ['not-allowed', '理由', true, true])
   }
-  for (const wait of ['paused-usage', 'stopped', 'daily-limit'] as const) {
+  for (const wait of ['paused-usage', 'stopped'] as const) {
     for (const item of items({ wait })) assert.deepEqual([item.state, item.reason, item.canRetry, item.canHand], ['waiting', '理由', true, true])
   }
+  // Today's limit: 「もう一度」 would start nothing, so it is not offered; the reason says when it goes on.
+  for (const item of items({ wait: 'daily-limit' })) assert.deepEqual([item.state, item.reason, item.canRetry, item.canHand], ['waiting', '理由', false, true])
+  assert.match(aiTurnNoticeText('daily-limit', { log, settings: { ...ON, dailyLimit: 20 } }) ?? '', /20 回.*明日また/)
   for (const item of items({})) assert.ok(item.reason.length > 0, 'a waiting record says why')
   // The AI waits for the member's answer (lacking information): handed early, with the reason.
   const [, asked] = items({ running: { id: A.id, needsYou: true } })

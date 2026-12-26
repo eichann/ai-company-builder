@@ -38,7 +38,7 @@ export function recordRow(record: RecordViewSummary, linkLabel?: string): Linked
 
 /**
  * `here`: for a file inside a `.personal/` folder (never synced, so the server always calls it
- * broken) whether it is on this computer — 「あなたの Mac だけにあるファイル」, else
+ * broken) whether it is on this computer — 「あなたの PC だけにあるファイル」, else
  * that it was not found; absent = not looked for, nothing is said.
  */
 /** What else a file link's row says: a folder, left out on this computer, how many cannot open it. */
@@ -46,7 +46,7 @@ export interface PathFacts { folder?: boolean; notDownloaded?: boolean; cannotOp
 
 /** 「2人はこのファイルを開けません」: only a count — never who, nor which private folder. */
 export const cannotOpenWords = (n: number, folder: boolean) => `${n}人はこの${folder ? 'フォルダ' : 'ファイル'}を開けません`
-export const NOT_DOWNLOADED_WORDS = 'この Mac には未ダウンロード'
+export const NOT_DOWNLOADED_WORDS = 'この PC には未ダウンロード'
 
 export function fileRow(rootPath: string, path: string, broken?: boolean, here?: boolean, facts: PathFacts = {}): LinkedRow {
   if (facts.folder) return folderRow(rootPath, path, broken, facts)

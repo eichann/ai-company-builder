@@ -11,12 +11,13 @@
 // from its content, so a screen sees what changed by comparing ids; nothing else of the PC (no absolute path).
 
 import { createHash } from 'node:crypto'
-import { constants as fsc, promises as fsp } from 'node:fs'
+import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { isPersonalPath } from '../../../../shared/core/records'
 import type { PluginPackageRef } from '../../../shared/plugin-bridge'
 import { BRIDGE_ERROR, type BridgeDocumentsReadArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import { DOCUMENT_MAX_BYTES, DOCUMENT_NOT_READ_TEXT, DOCUMENT_TEXT_KINDS, documentVersionWith, paragraphSpansWith, paragraphsWith, type DocumentAnswer, type DocumentParagraph, type ParagraphSpan } from '../../../shared/document-paragraphs'
+import { openItself } from '../../verified-files'
 
 export { DOCUMENT_MAX_BYTES } from '../../../shared/document-paragraphs'
 const TEXT_KINDS = DOCUMENT_TEXT_KINDS
@@ -67,7 +68,7 @@ export async function readPersonalDocument(root: string, rel: string): Promise<P
   if (!real) return null
   try {
     // Not through a link put there since (the last name is opened as it is).
-    const handle = await fsp.open(real, fsc.O_RDONLY | fsc.O_NOFOLLOW)
+    const handle = await openItself(real)
     try {
       const stat = await handle.stat()
       // A hard link is another name of some other file (made there by anything on this PC): not read either.

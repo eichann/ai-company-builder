@@ -5,8 +5,7 @@
  */
 import { strict as assert } from 'node:assert'
 import { createHash } from 'node:crypto'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { after, test } from 'node:test'
 import vm from 'node:vm'
@@ -14,6 +13,7 @@ import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 import { buildDemo } from '../src/demo/export'
 import { pageFunctions } from '../src/demo/page-functions'
 import type { PluginCompute } from '../src/contract'
+import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const roots: string[] = []
 after(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }) })
@@ -29,7 +29,7 @@ const RULE: PluginCompute = { label: 'いちばん大きい数', reads: ['deal']
 const ROWS = { deal: [{ id: 'deal-1', title: 'A', state: 'open', fields: {} }, { id: 'deal-2', title: 'B', state: 'open', fields: {} }] }
 
 test('書き出したデモのページの中で、業務の関数が本当に計算する（決めた形でない答えは断る）', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'acb-kit-demo-fn-'))
+  const root = makeTempDir('acb-kit-demo-fn-')
   roots.push(root)
   const dir = join(root, basename(SAMPLE_DIR))
   cpSync(SAMPLE_DIR, dir, { recursive: true })

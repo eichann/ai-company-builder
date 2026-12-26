@@ -36,6 +36,7 @@ import { registerDocViewsIpc } from './features/doc-frames/ipc'
 import { createManualSite } from './features/manual/site'
 import { registerManualIpc } from './features/manual/ipc'
 import { readSparseConfig } from './sync/sparse'
+import { originRefusal } from './sync/remote'
 import { diskFiles, registerChatWindowsIpc } from './features/chat-windows/ipc'
 import { registerHiddenStarts, type HiddenStarts } from './features/chat/hidden-starts'
 import type { ChatWindowStatus } from '../shared/chat-windows'
@@ -46,6 +47,7 @@ import { createPushSignalFanout } from './services/push-signal-fanout'
 import { createTurnReads } from './services/turn-reads'
 import { createCalendarTodayReads } from './services/calendar-today-reads'
 import { registerAuthIpc } from './features/auth/ipc'
+import { createSignInEnded } from './features/auth/sign-in-ended'
 import { wireChatHistory } from './features/chat-history/wire'
 import type { ConsultationUse } from './features/chat-history/auto-archive'
 import { tomariConsultationUse } from './features/tomari/archive-use'
@@ -500,10 +502,13 @@ const getServerApiUrl = (): string => config.serverUrl()
 // X-ACB-Client-Platform, so the server knows which build each member runs.
 // A refusal of this build as too old (features/app-update) reaches the window once, from whichever call met it.
 const appUpdate = registerAppUpdateIpc(ipc, getServerApiUrl)
-installServerFetchIdentity(getServerApiUrl, globalThis, (info, origin) => appUpdate.required(info, origin, shown => appWindow.send('appUpdate:required', shown)))
-logInfo('client-identity', 'build', { version: logId(BUILD_INFO.version), built: logId(BUILD_INFO.builtAt) })
 // The member's session with the server (cookies, in memory only).
 const session = createSession()
+// The server ended this sign-in while the app is open: 「ログインが切れました」 over the screen (features/auth).
+const signInEnded = createSignInEnded({ session, serverUrl: getServerApiUrl, tell: ended => appWindow.send('auth:ended', ended) })
+installServerFetchIdentity(getServerApiUrl, globalThis, (info, origin) => appUpdate.required(info, origin, shown => appWindow.send('appUpdate:required', shown)),
+  cookie => void signInEnded.refused(cookie))
+logInfo('client-identity', 'build', { version: logId(BUILD_INFO.version), built: logId(BUILD_INFO.builtAt) })
 
 // Reads asked at the same moment share one request (services/in-flight-reads.ts; ipc-and-main-process.md
 // "Shared reads"): per server × session (a sign-in or sign-out is another one) × company × question.
@@ -1183,7 +1188,7 @@ registerAgentInteractionsIpc(ipc, { interactions: agentInteractions, approvals: 
 const cloneFacts = {
   originOf: async folder => (await appGit.create(folder).raw(['config', '--local', '--get', 'remote.origin.url']).catch(() => '')).trim() || null,
   serverUrl: getServerApiUrl,
-  onOtherServer: folder => appGit.originVerdict(folder) === 'other-server',
+  originRefusal: folder => originRefusal(appGit.originVerdict(folder)),
 } satisfies Partial<CompanyRootCheckDeps>
 const companyRootOf = (companyId: string) => companyCloneAmong(cloneFacts, companyId, allowedRoots)
 const pluginDocuments = createPluginDocuments({
@@ -1591,6 +1596,7 @@ async function beforeOpening(companyId: string | null, folder: string): Promise<
 
 const auth = registerAuthIpc(ipc, {
   session,
+  signInEnded,
   serverUrl: getServerApiUrl,
   onSignedOut: () => {
     // No company folder stays reachable through the file IPC (features/fs/company-roots.ts).
@@ -1939,7 +1945,7 @@ app.whenReady().then(async () => {
       writingStyle: companyId => writingStyles.forTurn(companyId),
       paths: allowedRoots,
       // Where each turn works: a registered root that is this account's folder of the company (features/chat/place.ts).
-      companyFolderRefusal: (companyId, folder) => companyRootRefusal(companyRoots, companyId, folder),
+      companyFolderRefusal: (companyId, folder) => companyRootRefusal(companyRoots, companyId, folder).then(refusal => refusal?.error ?? null),
       generation: () => session.generation(),
       // A run's question is shown on its plugin's screen too (features/plugin-steps/runs.ts); the chat's card is the same one.
       requestInteraction: (request, appSessionId, signal) => pluginRuns.interaction(request, appSessionId, signal,

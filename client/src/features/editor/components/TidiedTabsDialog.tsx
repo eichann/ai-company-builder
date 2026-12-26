@@ -117,7 +117,7 @@ export function TidiedTabsDialog({ groups, onClose: close, onRestore, onRemoveIt
           })}
         </div>
         <div className="border-t border-[color:var(--color-border)] px-4 py-1.5 text-caption font-normal text-text-subtle">
-          この Mac にだけ残ります。直近 {TIDY_LIMITS.groups} 回・{TIDY_LIMITS.items} 件まで（それより古いものは自動で消えます）。開き直したものは一覧から外れます。
+          この PC にだけ残ります。直近 {TIDY_LIMITS.groups} 回・{TIDY_LIMITS.items} 件まで（それより古いものは自動で消えます）。開き直したものは一覧から外れます。
         </div>
       </div>
     </Dialog>

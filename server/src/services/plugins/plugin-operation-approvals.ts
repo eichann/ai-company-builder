@@ -7,7 +7,7 @@
  * values (never re-translated through the mapping).
  */
 import { approvalReasonProblem, type ApprovalFieldChange, type ApproverSpec, type PluginApprovalPayload } from '../../../shared/core/approvals'
-import { acbToExternal, approverFor, closingFieldsOf, effectiveFieldPolicy, externalToAcb, moneyNotWholeYen, notAuto, type AcbValue } from '../../../shared/core/plugins'
+import { acbToExternal, approverFor, closingFieldsOf, effectiveFieldPolicy, externalToAcb, moneyNotWholeYen, notAuto, peopleGone, type AcbValue } from '../../../shared/core/plugins'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../../shared/core/agent-stop'
 import type { Member } from '../access'
 import type { PluginOperationRow } from '../../ports/plugins'
@@ -171,7 +171,7 @@ export function createOperationApprovals(
         if (!outside) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadable, { code: 'OUTSIDE_UNAVAILABLE' })
         // The precheck again before the answer is written into the record (Codex follow-up round 3).
         if (precheck.now?.()) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadable, { code: 'OUTSIDE_UNAVAILABLE' })
-        const seen = importer.applyOne(member.companyId, plugin, link.accountId, link.object, outside, {}, null)
+        const seen = importer.applyOne(member.companyId, plugin, link.accountId, link.object, outside, {}, null, null)
         if (seen?.changed) {
           const now = externalToAcb(pkg, plugin.mapping, link.object, outside.properties).values
           return conflict(words(member.companyId, pluginId).changedFirst, 'VERSION_CONFLICT', {
@@ -216,7 +216,8 @@ export function createOperationApprovals(
      * decision with the approver's reason, the approver on the receipt and the
      * operation record. Never re-sent on a lost answer. `rulesAsAsked` (synchronous): the `ok_by` rules the write needs
      * are still those recorded in the request; when not — at the start, after the outside was read, or right before the
-     * request leaves — nothing is sent and the request is stale (APPROVAL_STALE). `newLinks`: what a new record is linked to.
+     * request leaves — nothing is sent and the request is stale (APPROVAL_STALE); so too when someone the values name has
+     * left the company since. `newLinks`: what a new record is linked to.
      */
     async executeApproved(
       approver: Member, requestedFor: RequestedFor,
@@ -247,10 +248,20 @@ export function createOperationApprovals(
       // Stopped before it left by the approver's re-check (`asApproved`'s own reason): nothing was sent, so the request
       // stays pending rather than failed (Codex follow-up rounds 1–2; an outside refusal is not this).
       const stoppedForApprover = (o: { state: string; reason: string | null }) => o.state === 'failed' && o.reason === 'approver-changed'
-      const asApproved = (p: Precheck): Precheck => withNow(p, () => p.now?.() ?? (!approverNow() ? 'approver-changed' : rulesAsAsked() ? null : 'rules-changed'))
+      const asApproved = (p: Precheck): Precheck => withNow(p, () => p.now?.() ?? (!approverNow() ? 'approver-changed' : staleNow()))
       // The rules the write needs changed since it was asked (an OK the card did not show, or one it showed no longer so).
       const rulesChanged = () => conflict('お願いのあとで、OK が要る決まりが変わったため、送っていません。もう一度お願いしてください', 'APPROVAL_STALE')
-      const stoppedForRules = (o: { state: string; reason: string | null }) => o.state === 'failed' && o.reason === 'rules-changed'
+      const personLeft = () => conflict('お願いに入っている人が会社からいなくなったため、送っていません。もう一度お願いしてください', 'APPROVAL_STALE')
+      /** Why the request may not go out as it was asked any more, read now: asked wherever something was awaited, and last right before the send. */
+      const staleNow = (): keyof typeof STALE | null => {
+        if (!rulesAsAsked()) return 'rules-changed'
+        const raw = payload.create?.properties ?? Object.fromEntries((payload.changes ?? []).map(c => [c.property, c.rawAfter]))
+        return peopleGone(plugin.mapping, payload.object, raw, id => deps.roleOf(companyId, id) !== null).length > 0 ? 'person-left' : null
+      }
+      const STALE = { 'rules-changed': rulesChanged, 'person-left': personLeft }
+      const stale = () => { const why = staleNow(); return why ? STALE[why]() : null }
+      const stoppedStale = (o: { state: string; reason: string | null }) =>
+        (o.state === 'failed' && (o.reason === 'rules-changed' || o.reason === 'person-left') ? STALE[o.reason]() : null)
       const reasonProblem = approvalReasonProblem(reason)
       if (reasonProblem) return refuse('bad-request', reasonProblem, { code: 'REASON_REQUIRED' })
       if (!isObj(payload) || payload.v !== 1 || payload.kind !== 'plugin_operation' || !isObj(payload.plugin)) return refuse('bad-request', 'payload: a plugin operation (v1)')
@@ -291,7 +302,7 @@ export function createOperationApprovals(
         || plugin.connectionId !== payload.connectionId || (plugin.accountId !== null && plugin.accountId !== payload.accountId)) {
         return conflict('承認のあとで設定（プラグインの版・読み替え表・つなぎ先）が変わったため、送っていません。もう一度お願いしてください', 'APPROVAL_STALE')
       }
-      if (!rulesAsAsked()) return rulesChanged()
+      { const no = stale(); if (no) return no }
       // The requester's AI stopped (now, or while the account or the outside values were read, or right before the send):
       // nothing is sent and the request stays pending (never stale or failed for it), as for an approver who changed.
       const aiStopped = () => actor.kind === 'ai' && aiStopCovers(deps.aiStops(member), 'plugin-operation')
@@ -318,12 +329,15 @@ export function createOperationApprovals(
         const precheck = asApproved(precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) !== 'off', { creates: op.object }))
         const asked = { title: payload.create.title, ...stripTitle(externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, payload.create.properties).values) }
         const sent = await sending.sendNewRecord(member, actor, plugin, operation, op, { fields: asked, properties: payload.create.properties }, precheck, { ...decided, approvedBy: approver.userId, author: () => approverWrites(place), approvalId: requestedFor.approvalId ?? null, newLinks }, payload.accountId)
-        if (sent.ok && sent.value.operation && stoppedForApprover(sent.value.operation)) return approverGone()
-        if (sent.ok && sent.value.operation && stoppedForRules(sent.value.operation)) return rulesChanged()
+        // A new record's failed write is already answered as a refusal (`answerFor`), which would use the request up: why it
+        // stopped is read from there.
+        const settled = sent.ok ? sent.value.operation : sent.body.code === 'WRITE_FAILED' ? { state: 'failed', reason: typeof sent.body.reason === 'string' ? sent.body.reason : null } : null
+        if (settled && stoppedForApprover(settled)) return approverGone()
+        { const no = settled && stoppedStale(settled); if (no) return no }
         // The requester's AI stopped while the account was read or right before the send: nothing left, still pending.
         if (!sent.ok && aiStopped()) return aiStoppedRefusal()
-        if (sent.ok && sent.value.operation && stoppedForAi(sent.value.operation)) return aiStoppedRefusal()
-        // A new record's failed write is already answered as a refusal, which would use the request up.
+        if (settled && stoppedForAi(settled)) return aiStoppedRefusal()
+        // Also when the key store was busy while the account was read (another refusal than a failed write).
         if (!sent.ok && sent.body.reason === VAULT_UNAVAILABLE) return notSentVault()
         return sent.ok ? (sent.value.operation ? ok(sent.value.operation) : refuse('conflict', words(companyId, payload.plugin.id).notSent, { code: 'WRITE_FAILED' })) : sent
       }
@@ -348,7 +362,7 @@ export function createOperationApprovals(
         const account = await importer.verifyAccount(companyId, plugin, precheck)
         if (!approverNow()) return approverGone()
         if (aiStopped()) return aiStoppedRefusal()
-        if (!rulesAsAsked()) return rulesChanged()
+        { const no = stale(); if (no) return no }
         if (!account.ok || account.accountId !== payload.accountId) return accountRefused(account, words(companyId, payload.plugin.id).accountOfApproval)
         // The ACB words of what is sent, from the payload's raw content (for the operation record and card).
         const fields: Record<string, AcbValue> = {}
@@ -364,7 +378,7 @@ export function createOperationApprovals(
         if (start !== null) return start
         const settled = await sending.sendCreate(companyId, plugin, row0, link.externalId, precheck, decided)
         if (stoppedForApprover(settled)) return approverGone()
-        if (stoppedForRules(settled)) return rulesChanged()
+        { const no = stoppedStale(settled); if (no) return no }
         if (stoppedForAi(settled)) return aiStoppedRefusal()
         if (stoppedForVault(settled)) return notSentVault()
         return settled.state === 'failed'
@@ -388,19 +402,19 @@ export function createOperationApprovals(
         const account = await importer.verifyAccount(companyId, plugin, precheck)
         if (!approverNow()) return approverGone()
         if (aiStopped()) return aiStoppedRefusal()
-        if (!rulesAsAsked()) return rulesChanged()
+        { const no = stale(); if (no) return no }
         if (!account.ok) { const held = open(); if (held) return held } // The request stays pending.
         if (!account.ok || account.accountId !== payload.accountId) return accountRefused(account, words(companyId, payload.plugin.id).accountOfApproval)
         const props = payload.changes.map(c => c.property)
         const outside = await sending.readBeforeWrite(companyId, plugin, link.accountId, link.object, externalId, props, precheck)
         if (!approverNow()) return approverGone()
         if (aiStopped()) return aiStoppedRefusal()
-        if (!rulesAsAsked()) return rulesChanged()
+        { const no = stale(); if (no) return no }
         // The whole precheck again before the answer is written into the record (the plugin off, a renewed connection).
         if (outside && precheck.now?.()) return refuse('unavailable', words(companyId, payload.plugin.id).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
         if (!outside) return open() ?? refuse('unavailable', words(companyId, payload.plugin.id).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
         outside.settle()
-        importer.applyOne(companyId, plugin, link.accountId, link.object, outside, {}, null)
+        importer.applyOne(companyId, plugin, link.accountId, link.object, outside, {}, null, null)
         const now = rawOf(outside.properties, props)
         if (payload.changes.some(c => (c.rawBefore ?? '') !== now[c.property])) {
           return conflict(words(companyId, payload.plugin.id).changedAfterApproval, 'CHANGED_OUTSIDE', {
@@ -418,7 +432,7 @@ export function createOperationApprovals(
         const refused = unmet()
         if (refused) return refused
         // The record now holds what the outside holds: the rules its write needs, judged again on it.
-        if (!rulesAsAsked()) return rulesChanged()
+        { const no = stale(); if (no) return no }
         const row0 = records.newRow(member, actor, plugin, {
           operation, accountId: payload.accountId, object: link.object, externalId, recordId,
           fields: JSON.stringify(asked), written: JSON.stringify(written), previous: JSON.stringify(Object.fromEntries(props.map(p => [p, now[p]]))), approvedBy: approver.userId,
@@ -433,7 +447,7 @@ export function createOperationApprovals(
         } })
         // Stopped before it left because the approver changed: nothing was sent, the request stays pending (not failed).
         if (stoppedForApprover(settled)) return approverGone()
-        if (stoppedForRules(settled)) return rulesChanged()
+        { const no = stoppedStale(settled); if (no) return no }
         if (stoppedForAi(settled)) return aiStoppedRefusal()
         if (stoppedForVault(settled)) return notSentVault()
         const stopped = refusedByRules(settled, unmet)

@@ -253,6 +253,13 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
         JSON.stringify([...ls].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).map(l => [l.name, l.targetId]))
       const linksChanged = Object.keys(input.links).length > 0
         && inOneOrder(records.linksFrom([row.id]).filter(l => l.name in input.links)) !== inOneOrder(wanted)
+      // What a member's create linked is said in its entry here too (the object was read in before its create's answer).
+      if (input.actor && linksChanged) {
+        for (const name of Object.keys(input.links)) {
+          const after = wanted.filter(l => l.name === name).map(l => l.targetId).join(',')
+          if (after) changes.push({ field: `links.${name}`, before: null, after })
+        }
+      }
       const sideEffects = () => {
         if (titleChanged) records.upsert({ ...row, title: title as string, updatedAt: at })
         if (linksChanged) records.replaceLinks(row.id, [...records.linksFrom([row.id]).filter(l => !(l.name in input.links)), ...wanted])

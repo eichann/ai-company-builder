@@ -556,8 +556,13 @@ describe('two roles: a connector is a shared part, a business plugin uses it (ow
     expect(types()).toEqual([{ name: 'customer', source: 'plugin' }, { name: 'deal', source: 'plugin' }])
     expect((await services.plugins.setEnabled(third, 'crm-sales', { enabled: true })).value.plugin.install).toMatchObject({ enabled: true, managedSince: null })
     expect(types()).toEqual([{ name: 'customer', source: 'plugin' }, { name: 'deal', source: 'plugin' }])
-    // The recommended mapping names members of another company: the use does not run until it is fixed.
+    // The recommended mapping names members of another company: the use does not run until it is fixed (nobody ever checked
+    // it, so they are not known to have left) — or until it is known to have been in use, by a record it brought in.
     expect(await services.plugins.active(THIRD, 'crm-sales')).toEqual({ ok: false, problem: 'mapping-invalid' })
+    const made = services.recordEngine.create(third, { kind: 'human' }, { type: 'deal', title: '取り込んだ案件' }).value.record.id
+    db.prepare("INSERT INTO plugin_external_links (company_id, plugin_id, connection_id, account_id, object, external_id, record_id, external_updated_at, seen_at) VALUES (?, 'crm-sales', 'c', 'a', 'deal', '1', ?, NULL, ?)").run(THIRD, made, new Date().toISOString())
+    expect(await services.plugins.active(THIRD, 'crm-sales')).toEqual({ ok: false, problem: 'auto-not-acknowledged' })
+    db.prepare('DELETE FROM plugin_external_links WHERE company_id = ? AND record_id = ?').run(THIRD, made)
     expect((await services.plugins.saveMapping(third, 'crm-sales', { text: MAPPING(third.userId), acknowledgeAuto: ['confidence', 'next_step'] })).ok).toBe(true)
     expect(await services.plugins.active(THIRD, 'crm-sales')).toMatchObject({ ok: true, plugin: { pluginId: 'crm-sales', connectorId: 'crm-hub' } })
     // The connector off: the business plugin stays on, its use of the connector stops and says so.

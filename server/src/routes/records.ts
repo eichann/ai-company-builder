@@ -97,7 +97,11 @@ recordsRoute.get('/records/bundle-kinds', companyMember, async (c) => {
 
 recordsRoute.post('/records/query', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answer(c, records.query(member, c.var.body))
+  const got = records.query(member, c.var.body)
+  // A list copied from an outside system: what changed there is read behind this answer (plugin-list-read.ts).
+  const { type } = (c.var.body ?? {}) as { type?: unknown }
+  const outside = got.ok && typeof type === 'string' ? pluginImport.listOnUse(member, type, { start: true, reads: got.value.total > 0 }) : null
+  return answer(c, got.ok && outside ? { ...got, value: { ...got.value, outside } } : got)
 })
 
 recordsRoute.post('/records/find', companyMember, serviceBody, async (c) => {

@@ -9,7 +9,7 @@
  * screen that lists the record; only `fields` is narrowed. Without a narrowing (`null`: the bridge without `hands`)
  * every field is copied, so a plugin that declares nothing reads what it read before.
  */
-import type { RecordFieldValue, RecordLinkView, RecordSummary } from '../../../shared/types/records'
+import type { OutsideListRead, RecordFieldValue, RecordLinkView, RecordSummary } from '../../../shared/types/records'
 
 declare const handedMark: unique symbol
 /** A record built from the handed fields only (made by `handedRecord` alone). */
@@ -18,7 +18,7 @@ export type HandedRecord = RecordSummary & { readonly [handedMark]: true }
 /** The handed fields of a type: a set, or null for every field. */
 export type HandedFields = ReadonlySet<string> | null
 
-export interface HandedQueryResult { total: number; records: HandedRecord[]; more?: true }
+export interface HandedQueryResult { total: number; records: HandedRecord[]; more?: true; outside?: OutsideListRead }
 export interface HandedLink { name: string; direction: RecordLinkView['direction']; record: HandedRecord; fixed?: true; origin?: true }
 export interface HandedDetail { record: HandedRecord; links: HandedLink[] }
 

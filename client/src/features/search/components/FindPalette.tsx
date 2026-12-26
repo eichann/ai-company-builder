@@ -7,6 +7,7 @@ import { getFileIcon } from '../../../shared/ui/fileIcon'
 import { RecordIcon, ThingIcon } from '../../../shared/ui/ThingIcon'
 import { listCompanyFiles, searchRecords } from '../api'
 import { paletteItems, type PaletteConsultation, type PaletteAction, type PaletteItem, type PaletteRecent, type PaletteSkill } from '../model'
+import { keyHints } from '../../../i18n/keyHints'
 
 interface Props {
   onClose: () => void
@@ -129,7 +130,7 @@ export function FindPalette({ onClose, rootPath, companyId, recent, onSelectFile
           })}
         </ul>
         <div className="flex gap-3 border-t border-[color:var(--color-border)] px-4 py-1.5 text-caption font-normal text-text-subtle">
-          <span>↑↓ で選ぶ</span><span>Enter で開く</span><span className="ml-auto">⌘K でいつでも</span>
+          <span>↑↓ で選ぶ</span><span>Enter で開く</span><span className="ml-auto">{keyHints('⌘K でいつでも')}</span>
         </div>
       </div>
     </div>

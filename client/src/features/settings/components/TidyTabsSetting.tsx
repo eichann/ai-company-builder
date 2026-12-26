@@ -13,7 +13,7 @@ export function TidyTabsSetting({ on, onChange }: { on: boolean; onChange: (on: 
         <div className="min-w-0 flex-1">
           <p className="text-body font-medium">前の日のタブを自動で片づける</p>
           <p id={descriptionId} className="mt-0.5 text-small leading-relaxed text-zinc-500 dark:text-zinc-400">
-            その日はじめてアプリを開いたとき、前の日までに開いていたタブ（固定したもの以外）を「片づけたタブ」にしまいます。タブの右の「…」からいつでも開き直せます。この Mac だけの設定です。
+            その日はじめてアプリを開いたとき、前の日までに開いていたタブ（固定したもの以外）を「片づけたタブ」にしまいます。タブの右の「…」からいつでも開き直せます。この PC だけの設定です。
           </p>
         </div>
         <Switch on={on} onToggle={() => onChange(!on)} label="前の日のタブを自動で片づける" describedBy={descriptionId} />

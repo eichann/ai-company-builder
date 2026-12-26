@@ -30,3 +30,6 @@ export const WORKING_FOLDER_NOTE = 'この会社では、ファイルはこの P
  * kept nowhere else, while records are on the server.
  */
 export const WORKING_FOLDER_BACKUP_NOTE = '作業フォルダのファイルはこの PC の中だけにあり、サーバーには残りません。PC のバックアップ機能で守ってください。やること・決めたことなどの記録はサーバーに残ります。'
+
+/** A company folder git could not tell anything about is asked about again after this long (the answer before is kept for less). */
+export const ASK_FOLDER_AGAIN_MS = 6_000
