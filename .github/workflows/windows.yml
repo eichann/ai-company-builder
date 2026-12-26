@@ -35,7 +35,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/setup
+      # Not .github/actions/setup: the server's SQLite would be compiled here. The same tools, the app's packages alone,
+      # and no install script (these tests load none of what they build).
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter "./client..."
       # The oldest version the operator accepts (shared/agents/registry.ts, browserOperatorCli.min), with no login.
       - name: The real Claude Code
         shell: bash
