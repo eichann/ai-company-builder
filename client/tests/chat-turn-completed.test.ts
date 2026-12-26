@@ -15,6 +15,7 @@ const finish = (unified: string) => ({ type: 'finish', finishReason: { unified, 
 
 async function reply(chunks: unknown[], limit?: string, before?: string): Promise<Array<[string, string | null]>> {
   const ended: Array<[string, string | null]> = []
+  let awake = 0, awakeSeen = false
   const { startChatServer } = await import('../electron/chat-server')
   const { createClaudeConnection } = await import('../electron/agents/claude')
   const host = {
@@ -23,6 +24,7 @@ async function reply(chunks: unknown[], limit?: string, before?: string): Promis
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),
     turnEnded: (id: string, words: string | null) => ended.push([id, words]),
+    keepAwake: () => { awake++; return () => { awake-- } },
   }
   let limitNow = limit
   const server = await startChatServer({
@@ -33,7 +35,7 @@ async function reply(chunks: unknown[], limit?: string, before?: string): Promis
       createChatModel: (request: { onEvent?: (e: unknown) => void }) => {
         const status = limitNow
         if (status) request.onEvent?.({ type: 'rate-limits', update: () => ({ status, updatedAt: 1 }) })
-        return new MockLanguageModelV3({ doStream: async () => ({ stream: simulateReadableStream({ chunks: chunks as never }) }) })
+        return new MockLanguageModelV3({ doStream: async () => { assert.equal(awake, 1, 'the PC is kept awake while the AI works'); awakeSeen = true; return { stream: simulateReadableStream({ chunks: chunks as never }) } } })
       },
     }),
   } as never)
@@ -50,6 +52,7 @@ async function reply(chunks: unknown[], limit?: string, before?: string): Promis
       limitNow = limit
     }
     await send('conv-ended-01')
+    assert.deepEqual([awakeSeen, awake], [true, 0], 'and may sleep once the reply is over, however it ended')
     return ended
   } finally { server.server.close() }
 }
@@ -74,4 +77,26 @@ test('…nor one that was stopped, whatever is said when it is over', () => {
   turn.end('終わりました')
   turns.track({ appSessionId: 'c' }, new AbortController().signal).end()
   assert.deepEqual(ended, [null, null])
+})
+
+test('the PC is kept awake until the last running reply is over: stopped, ended twice or side by side', () => {
+  let awake = 0
+  const turns = createChatTurns(undefined, { keepAwake: () => { awake++; return () => { awake-- } } })
+  const track = (id: string) => turns.track({ appSessionId: id }, new AbortController().signal)
+  assert.equal(awake, 0)
+  const a = track('a'), b = track('b')
+  turns.abort(info => info.appSessionId === 'a')
+  a.end()
+  a.end()
+  assert.equal(awake, 1, 'the other one still works')
+  b.end('できました')
+  assert.equal(awake, 0)
+})
+
+test('a PC that cannot be kept awake does not stop the AI', () => {
+  const turns = createChatTurns(undefined, { keepAwake: () => { throw new Error('refused') } })
+  const turn = turns.track({ appSessionId: 'a' }, new AbortController().signal)
+  assert.equal(turns.isRunning('a'), true)
+  turn.end()
+  assert.equal(turns.runningCount(), 0)
 })

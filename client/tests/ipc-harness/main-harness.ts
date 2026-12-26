@@ -67,6 +67,8 @@ export class FakeServer {
   }
 
   async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    // As the real one: a call already given up sends nothing.
+    init?.signal?.throwIfAborted()
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
     if ((url.origin !== SERVER_URL && !this.otherOrigins.has(url.origin)) || this.offline) throw new TypeError('fetch failed')
     const body = init?.body == null ? null : String(init.body)

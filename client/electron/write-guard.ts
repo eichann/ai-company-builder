@@ -56,7 +56,7 @@
  * (sync/reserved-path.ts) stays the safety net.
  */
 import { evaluateWrite, readOnlyMessage, type WriteAccess } from '../shared/write-access'
-import { isWindowsFolder, isWrittenFromTop, placeInCompany, windowsFullPath, writtenFrom } from '../shared/pc-path'
+import { isOwnPlace, isUnreadFromTop, isWindowsFolder, isWrittenFromTop, placeInCompany, windowsFullPath, writtenFrom } from '../shared/pc-path'
 import { excludedFolderOf, notDownloadedAgentMessage } from '../shared/sparse-paths'
 import { reservedPathMessage } from '../../shared/types/private-folders'
 import { isInstructionFile, mayChangeInstructionFile } from '../../shared/core/instruction-files'
@@ -431,10 +431,21 @@ function personalWords(command: string, windows: boolean): string[] {
   const out: string[] = []
   for (const m of command.matchAll(/"([^"]*)"|'([^']*)'|([^\s;&|<>()"']+)/g)) {
     const said = m[1] ?? m[2] ?? m[3] ?? ''
-    const word = windows ? said.replace(/\\+/g, '/') : said
-    if (isPersonalFolderPath(word)) out.push(word)
+    // The slashes stay as they are written: `\a` and `/a` may name two files (shared/pc-path.ts). The shell reads `\\` as `\`, but not in '…' ($'…' it does).
+    const word = windows && (m[2] === undefined || command[m.index - 1] === '$') ? said.replace(/\\\\/g, '\\') : said
+    if (isPersonalFolderPath(windows ? word.replace(/\\+/g, '/') : word)) out.push(word)
   }
   return out
+}
+
+/**
+ * The first word of a command that names a `.personal` file from the top in a spelling not read (Windows): the file it
+ * would change is not known. Any other word not read may be code or text, and is left as it is.
+ */
+function unreadPersonalWord(root: string, command: string, cwd?: string): GuardDecision {
+  if (!isWindowsFolder(root)) return { deny: false }
+  const word = personalWords(command, true).find(said => isUnreadFromTop(root, said, cwd))
+  return word === undefined ? { deny: false } : refuseUnread(root, word, cwd)
 }
 
 /** After a call that may have changed `.personal` files: tell the keeper what is on disk now is the AI's. */
@@ -458,6 +469,10 @@ export function notKeptMessage(rel: string): string {
  */
 export async function keepBeforePersonalWrite(guard: WriteGuard | undefined, toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): Promise<GuardDecision> {
   if (!guard?.keepBeforeWrite) return { deny: false }
+  if (toolName === 'Bash' && typeof toolInput?.command === 'string') {
+    const unread = unreadPersonalWord(guard.root, toolInput.command, cwd)
+    if (unread.deny) return unread
+  }
   for (const file of personalWriteTargets(guard, toolName, toolInput, cwd)) {
     const kept = await guard.keepBeforeWrite(file).catch(() => false)
     if (kept) continue
@@ -766,7 +781,7 @@ export function checkReadArea(guard: WriteGuard, toolName: string, toolInput: Re
   const target = toolInput?.[key]
   if (typeof target !== 'string' || target === '') return refused('')
   // A Glob pattern that climbs out or is absolute reads outside whatever its path says.
-  if (toolName === 'Glob' && typeof toolInput?.pattern === 'string' && (writtenFrom(guard.root, toolInput.pattern) === toolInput.pattern || toolInput.pattern.split(/[\\/]/).includes('..'))) return refused(target)
+  if (toolName === 'Glob' && typeof toolInput?.pattern === 'string' && (isOwnPlace(guard.root, toolInput.pattern) || toolInput.pattern.split(/[\\/]/).includes('..'))) return refused(target)
   // A set watch's pinned copy (4b-4 PR5): the one folder outside the company folder it may read, as written and where it resolves.
   const outside = guard.writeArea?.readOutside
   if (outside !== undefined && insideReadOutside(outside, target, cwd)) return { deny: false }

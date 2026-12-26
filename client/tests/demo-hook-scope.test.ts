@@ -7,6 +7,7 @@ import { strict as assert } from 'node:assert'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { test } from 'node:test'
+import { slashed } from '../../shared/testing/paths'
 
 const CLIENT = resolve(import.meta.dirname, '..')
 /** The files that carry the hook from AppShell down to the frame host, and nothing else. */
@@ -29,7 +30,7 @@ function files(dir: string): string[] {
 test('the demo hook (pluginPreview / demoStandIns) appears in the app only in the files that carry it to the frame host', () => {
   const found = ['src', 'electron', 'shared'].flatMap(d => files(join(CLIENT, d)))
     .filter(f => /\b(pluginPreview|demoStandIns)\b/.test(readFileSync(f, 'utf8')))
-    .map(f => relative(CLIENT, f))
+    .map(f => slashed(relative(CLIENT, f)))
   assert.deepEqual(found.filter(f => !CARRIERS.has(f)), [])
 })
 
