@@ -132,3 +132,29 @@ test('a newer link while the member types: the new address is said, and what was
   await expect(page.getByLabel('パスワード')).toHaveValue('')
   expect(await callsOf(page, 'acceptAppLinkServer')).toEqual([])
 })
+
+test('the whole app: a sign-in that fails leaves the form as typed and says why', async ({ page }) => {
+  await openPreview(page, 'sign-in', { screen: 'app' })
+  await signInWith(page)
+  await expect(page.getByRole('alert')).toHaveText('メールアドレスかパスワードが違います')
+  await expect(page.getByLabel('メールアドレス')).toHaveValue('yamada@example.com')
+})
+
+test('the address last signed in with is there next time, the cursor at the password; emptied, it is gone', async ({ page }) => {
+  await openPreview(page, 'sign-in')
+  await signInWith(page)
+  await expect(page.getByRole('alert')).toBeVisible()
+  // A sign-in that failed keeps nothing.
+  await openPreview(page, 'sign-in', { signin: 'ok' })
+  await expect(page.getByLabel('メールアドレス')).toHaveValue('')
+  await signInWith(page)
+  await expect.poll(() => page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.startsWith('lastSignInEmail:'))))
+    .toEqual([['lastSignInEmail:https://acb.example.com', 'yamada@example.com']])
+  await openPreview(page, 'sign-in')
+  await expect(page.getByLabel('メールアドレス')).toHaveValue('yamada@example.com')
+  await expect(page.getByLabel('パスワード')).toBeFocused()
+  await page.getByLabel('メールアドレス').fill('')
+  await openPreview(page, 'sign-in')
+  await expect(page.getByLabel('メールアドレス')).toHaveValue('')
+  await expect(page.getByLabel('メールアドレス')).toBeFocused()
+})

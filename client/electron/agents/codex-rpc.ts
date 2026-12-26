@@ -2,7 +2,7 @@ import { createInterface } from 'node:readline'
 import path from 'node:path'
 import os from 'node:os'
 import { CODEX_NOT_FOUND_WORDS, CODEX_NOT_STARTED_WORDS } from '../../shared/agent'
-import { isProgramFile, neverRan, stopHostProcess } from '../host-process'
+import { isProgramFile, neverRan, onInputRefused, stopHostProcess } from '../host-process'
 import { spawnAgentProcess } from './process'
 
 // Only the JSON-RPC envelope is shared here; provider payloads stay in codex.ts.
@@ -14,6 +14,8 @@ export function findCodex(env: Record<string, string>): string {
   if (!found) throw new Error(CODEX_NOT_FOUND_WORDS)
   return found
 }
+
+const CODEX_CONNECTION_ENDED = 'Codexとの接続が終了しました。'
 
 /** A request that was sent but never answered (timed out, or the connection closed under it): Codex may have taken it. */
 export class CodexRpcUnanswered extends Error {}
@@ -46,8 +48,8 @@ export class CodexRpc {
       } catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))) }
     })
     this.child.on('error', error => this.fail(neverRan(error) ? new Error(CODEX_NOT_STARTED_WORDS) : error))
-    this.child.on('exit', code => this.fail(new Error(neverRan(code) ? CODEX_NOT_STARTED_WORDS : 'Codexとの接続が終了しました。')))
-    this.child.stdin!.on('error', error => this.fail(error))
+    this.child.on('exit', code => this.fail(new Error(neverRan(code) ? CODEX_NOT_STARTED_WORDS : CODEX_CONNECTION_ENDED)))
+    onInputRefused(this.child, () => this.fail(new Error(CODEX_CONNECTION_ENDED)))
   }
   async initialize(experimentalApi = false) {
     await this.request('initialize', { clientInfo: { name: 'ai_company_builder', title: 'AI Company Builder', version: '0.0.1' }, ...(experimentalApi ? { capabilities: { experimentalApi: true } } : {}) })

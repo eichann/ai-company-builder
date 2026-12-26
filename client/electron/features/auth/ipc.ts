@@ -11,6 +11,7 @@ import type { IpcRegistrar } from '../../ipc/registrar'
 import type { Session } from '../../services/session'
 import { pinAccount, stillCurrent, type AccountPin } from '../../account-scope'
 import { logError, logWarn } from '../../app-log'
+import { SIGN_IN_WORDS, signInRefusalText } from '../../../shared/sign-in-words'
 
 export interface AuthDeps {
   session: Session
@@ -137,19 +138,21 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
 
       const { json, nonJsonError } = await parseJsonResponseSafe(response)
       if (nonJsonError) {
-        return { success: false, error: nonJsonError }
+        // The answer's own text stays here: it is a proxy's page, not words for the member.
+        logWarn('auth', 'sign-in answered with something other than JSON', { status: response.status })
+        return { success: false, error: SIGN_IN_WORDS.serverTrouble }
       }
 
       const data = json as Record<string, unknown> | null
       if (!response.ok) {
-        return { success: false, error: extractResponseMessageFromJson(data) || 'Sign in failed' }
+        return { success: false, error: signInRefusalText(response.status, data?.code) }
       }
       // Nothing of the answer crosses: better-auth's body carries the session
       // token (`token`), which stays in main with the cookies.
       return { success: true }
     } catch (error) {
       logError('auth', 'sign-in failed', error)
-      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+      return { success: false, error: SIGN_IN_WORDS.offline }
     }
   })
 

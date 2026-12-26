@@ -1,4 +1,4 @@
-import { neverRan, startHostProcess, stopHostProcess } from './host-process'
+import { neverRan, onInputRefused, startHostProcess, stopHostProcess } from './host-process'
 import { agentEnv } from './agents/agent-env'
 
 /**
@@ -56,7 +56,7 @@ export function runClaudeOneShot(request: ClaudeOneShotRequest): Promise<string>
     timeout = setTimeout(() => finish(new Error(messages.timedOut)), timeoutMs)
     signal.addEventListener('abort', cancel, { once: true })
     child.on('error', () => finish(new Error(messages.spawnFailed)))
-    child.stdin.on('error', () => finish(new Error(messages.stdinFailed)))
+    onInputRefused(child, () => finish(new Error(messages.stdinFailed)))
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
       output += chunk
       if (output.length > 100_000) finish(new Error(messages.tooLong))

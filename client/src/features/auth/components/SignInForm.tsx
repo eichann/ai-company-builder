@@ -3,6 +3,7 @@
 // (UX review 20, owner decision 2026-11-28: ［つなぐ］ is part of ［ログイン］). No company name
 // is shown here: before sign-in the app knows only the address (decision 6).
 import { useState, type ReactNode } from 'react'
+import { keepLastEmail, readLastEmail } from '../lastEmail'
 import { ArrowRight, Buildings, EnvelopeSimple, Key, ShieldCheck, SpinnerGap, WarningCircle } from '@phosphor-icons/react'
 
 function hostOf(server: string): string {
@@ -23,7 +24,9 @@ export function SignInForm({ server, title, note, notice, aside, busy, onSignIn 
   /** Resolves with the message to show, or null when signed in. */
   onSignIn: (email: string, password: string) => Promise<string | null>
 }) {
-  const [email, setEmail] = useState('')
+  // Read once: what the member types from here on is theirs.
+  const [lastEmail] = useState(() => readLastEmail(server))
+  const [email, setEmail] = useState(lastEmail)
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
 
@@ -34,7 +37,9 @@ export function SignInForm({ server, title, note, notice, aside, busy, onSignIn 
       setError('メールアドレスとパスワードを入れてください')
       return
     }
-    setError(await onSignIn(email, password))
+    const failed = await onSignIn(email, password)
+    if (failed === null) keepLastEmail(server, email)
+    setError(failed)
   }
 
   return (
@@ -68,10 +73,13 @@ export function SignInForm({ server, title, note, notice, aside, busy, onSignIn 
             <input
               type="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value)
+                if (e.target.value === '') keepLastEmail(server, '')
+              }}
               placeholder="example@company.com"
               className="w-full bg-bg border border-border-control rounded-control pl-10 pr-4 py-3 text-text placeholder:text-text-subtle focus:outline-none focus:border-focus-border"
-              autoFocus
+              autoFocus={!lastEmail}
             />
           </span>
         </label>
@@ -84,6 +92,7 @@ export function SignInForm({ server, title, note, notice, aside, busy, onSignIn 
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              autoFocus={!!lastEmail}
               placeholder="••••••••"
               className="w-full bg-bg border border-border-control rounded-control pl-10 pr-4 py-3 text-text placeholder:text-text-subtle focus:outline-none focus:border-focus-border"
             />
