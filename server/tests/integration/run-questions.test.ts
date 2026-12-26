@@ -712,18 +712,18 @@ describe('when it does not come to an answer', () => {
 
 describe('the app of its person goes on with it', () => {
   // The app's own claim and settle, against the server's own rules, as over HTTP.
-  async function appOn(m: Json, deviceId = `app-${m.userId}-${++n}`) {
+  async function appOn(m: Json, renewEveryMs = 3_600_000) {
     const app = (await import('../../src/app')).app
     const { createAiTurnClaims } = await import('../../../client/electron/features/ai-turns/claims')
     const { createRunRegistry } = await import('../../../client/electron/records/runs')
     const fetch = (async (url: string, init: RequestInit) => app.request(new URL(url).pathname, { ...init, headers: { ...init.headers, 'x-test-user': m.userId } })) as never
     return createAiTurnClaims({
-      baseUrl: () => 'https://acb.example', cookies: () => ['s=1'], fetch, deviceId, runs: createRunRegistry(), records: {} as never, renewEveryMs: 3_600_000,
+      baseUrl: () => 'https://acb.example', cookies: () => ['s=1'], fetch, deviceId: `app-${m.userId}-${++n}`, runs: createRunRegistry(), records: {} as never, renewEveryMs,
       agent: () => 'claude-code', windowOpen: () => true, aiAllowed: () => true, stopPolicyConfirmed: async () => true, readProcedure: async () => '# 下調べ', log: { warn: () => {} },
     } as never)
   }
   const queued = async (app: Json, id: string) => { const t = (await app.pluginTurns(CO)).find((x: Json) => x.recordId === id); return t && pluginTurnCandidate(t) }
-  const start = async (app: Json, id: string) => { await app.pluginTurns(CO); return app.claim(CO, id, 1, `conv-app-${String(++n).padStart(8, '0')}`) }
+  const start = async (app: Json, id: string) => { await app.pluginTurns(CO); app.lastConversation = `conv-app-${String(++n).padStart(8, '0')}`; return app.claim(CO, id, 1, app.lastConversation) }
   const runOf = (id: string) => handle.aiRuns.openRun({ kind: 'record', id }, STEP)
 
   it('a run that asked ended to wait, which is no failure; its answer makes a new turn of the same record, and the AI is told what came', async () => {
@@ -753,6 +753,16 @@ describe('the app of its person goes on with it', () => {
     // The same turn after that PC gave it back.
     expect(await other.settle(CO, id)).toMatchObject({ outcome: 'put-back' })
     expect((await queued(app, id)).attemptKey).toBe(now.attemptKey)
+  })
+
+  it('…also when this app had learnt before the turn was over that it holds the run no more (a renewal refused)', async () => {
+    const id = visit()
+    const app = await appOn(ito, 20)
+    await start(app, id)
+    const run = runOf(id)
+    expect(Q().ask(ito, { id: run.id, generation: run.generation }, { to: null, question: QUESTION })).toMatchObject({ ok: true })
+    await vi.waitFor(() => expect(app.pluginStepWriteArea(app.lastConversation)).toBeNull())
+    expect(await app.settle(CO, id)).toMatchObject({ outcome: 'waits' })
   })
 
   it('one taken back is a new turn only once its person has it go on (「もう一度」, wherever it was pressed)', async () => {
