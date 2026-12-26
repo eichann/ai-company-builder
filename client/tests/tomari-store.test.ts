@@ -25,6 +25,7 @@ import path from 'node:path'
 import { makeTempDir, removeTempDir } from '../../shared/testing/temp-dirs'
 import { createTomariStore, type TomariRequestPut } from '../electron/features/tomari/store'
 import type { TomariMessage } from '../shared/tomari-file'
+import { slashed } from '../../shared/testing/paths'
 
 const roots: string[] = []
 after(() => { for (const r of roots) removeTempDir(r) })
@@ -63,7 +64,7 @@ const pick = (r: { state: string; since: number }) => ({ state: r.state, since: 
 
 function filesUnder(dir: string): string[] {
   if (!fs.existsSync(dir)) return []
-  return fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter(d => d.isFile()).map(d => path.relative(dir, path.join(d.parentPath, d.name))).sort()
+  return fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter(d => d.isFile()).map(d => slashed(path.relative(dir, path.join(d.parentPath, d.name)))).sort()
 }
 
 test('another account, another company or nobody signed in never reads or writes this member\'s とまり', () => {

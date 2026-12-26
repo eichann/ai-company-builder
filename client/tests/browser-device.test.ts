@@ -77,7 +77,8 @@ test('the key is made once and kept only encrypted: no plain key on disk, read b
     assert.equal(k.ensure(), key, 'made once')
     const onDisk = fs.readFileSync(file)
     assert.ok(!onDisk.toString().includes(key.slice(3)), 'the key is never written in the clear')
-    assert.equal(fs.statSync(file).mode & 0o077, 0, 'only the member can read the sealed file')
+    // Windows has no such permissions; the app's folder there is the account's own (%APPDATA%).
+    if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o077, 0, 'only the member can read the sealed file')
     assert.equal(b.sealed, 1)
     // A restart: the same key back from the keychain.
     assert.equal(createBrowserDeviceKey({ box: box(), dir: () => dir, server: () => SERVER }).header(), key)
