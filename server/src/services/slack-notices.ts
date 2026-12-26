@@ -54,7 +54,9 @@ export interface SlackNoticesDeps {
   log?: Pick<SafeLog, 'warn'>
 }
 
-interface Dm { userId: string; text: string; paced?: true; /** The record whose turn it says, by its title. */ turn?: string }
+/** `delegate`: theirs in an absent member's place. */
+interface Turn { title: string; delegate: boolean }
+interface Dm { userId: string; text: string; paced?: true; /** The record whose turn it says. */ turn?: Turn }
 
 const shortTitle = (title: string) => (title.length > TITLE_MAX ? `${title.slice(0, TITLE_MAX)}…` : title)
 
@@ -64,11 +66,13 @@ export function noticeDmText(title: string, delegate: boolean): string {
   return `ACB：あなたの番です。「${t}」${delegate ? '（不在の人の代わりとして）' : ''}\nACB のアプリで開いてください。`
 }
 
-/** One message for many turns of one run: how many, the first titles (short) and how many more. */
-export function turnsTogetherText(titles: string[]): string {
-  const named = titles.slice(0, TURNS_NAMED).map(t => `「${shortTitle(t)}」`).join('')
-  const more = titles.length - TURNS_NAMED
-  return `ACB：新しくあなたの番になったものが ${titles.length} 件あります。${named}${more > 0 ? `ほか ${more} 件` : ''}\nACB のアプリで開いてください。`
+/** One message for many turns of one run: how many, which of them in an absent member's place, the first titles (short) and how many more. */
+export function turnsTogetherText(turns: Turn[]): string {
+  const forOthers = turns.filter(t => t.delegate).length
+  const why = forOthers === 0 ? '' : forOthers === turns.length ? '（不在の人の代わりとして）' : `（うち ${forOthers} 件は、不在の人の代わりとして）`
+  const named = turns.slice(0, TURNS_NAMED).map(t => `「${shortTitle(t.title)}」`).join('')
+  const more = turns.length - TURNS_NAMED
+  return `ACB：新しくあなたの番になったものが ${turns.length} 件あります${why}。${named}${more > 0 ? `ほか ${more} 件` : ''}\nACB のアプリで開いてください。`
 }
 
 interface PassedOne { recordId: string; title: string; label: string | null; text: string }
@@ -132,7 +136,7 @@ export function createSlackNotices(deps: SlackNoticesDeps) {
       const key = `${row.userId}\n${row.recordId}`
       if (seen.has(key)) continue
       seen.add(key)
-      out.push({ userId: row.userId, text: noticeDmText(rec.title, who !== row.userId), turn: rec.title })
+      out.push({ userId: row.userId, text: noticeDmText(rec.title, who !== row.userId), turn: { title: rec.title, delegate: who !== row.userId } })
     }
     return [...out.slice(0, cap), ...[...waits].map(([userId, w]): Dm =>
       ({ userId, text: `ACB：${[...waitsTogether(w.one), ...w.before].join('\n')}\nACB のアプリで開いてください。`, paced: true }))]

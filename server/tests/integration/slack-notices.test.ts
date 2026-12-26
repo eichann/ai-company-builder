@@ -59,6 +59,8 @@ let pending: Array<Promise<number>>
 let notices: ReturnType<typeof createNotificationService>
 let outside: ReturnType<typeof createExternalRecordWriter>
 let members: string[]
+/** Who is absent today, and who takes their turns. */
+let covers: Record<string, string>
 /** Asked during a pause between two members' messages. */
 let onPause: ((ms: number) => void) | null
 let warnings: string[]
@@ -94,6 +96,7 @@ beforeEach(async () => {
   }
   members = [...MEMBERS]
   onPause = null
+  covers = {}
   const isMember = (co: string, userId: string) => co === 'c1' && members.includes(userId)
   const roleOf = (co: string, userId: string) => (isMember(co, userId) ? (userId === 'u-admin' ? 'admin' : 'member') : null)
   const operatorStopped = async () => false
@@ -119,7 +122,7 @@ beforeEach(async () => {
     outside: (co, rows) => { pending.push(slackNotices.deliver(co, rows)) },
   }).loginWaits
   notices = createNotificationService({
-    ...shared, roleOf, accounts, push: () => {},
+    ...shared, roleOf, accounts, push: () => {}, coverOf: (_co, userId) => (covers[userId] ? { kind: 'delegate', delegateId: covers[userId] } : null),
     // composition.ts: the outside hook (fire and forget there; awaited here).
     outside: (co, rows, together) => { pending.push(slackNotices.deliver(co, rows, together)) },
   })
@@ -286,6 +289,7 @@ describe('many brought in by one run (an import)', () => {
     return r.recordId
   }
   const run = (titles: string[], to = 'u-bob') => notices.tellTogether('c1', async together => { for (const t of titles) { bring(t, to, together); await Promise.resolve() } })
+  const own = (titles: string[]) => titles.map(title => ({ title, delegate: false }))
   const texts = async () => (await dms()).map(d => [d.channel, d.text])
 
   it('from four on, one message: how many, three titles and how many more; nothing before the run is over', async () => {
@@ -295,6 +299,21 @@ describe('many brought in by one run (an import)', () => {
       expect(source.forCompany('c1').notifications.list('u-bob', 10).length, 'the bell has them at once').toBe(5)
     })
     expect(await texts()).toEqual([['D0ONE', 'ACB：新しくあなたの番になったものが 5 件あります。「一」「二」「三」ほか 2 件\nACB のアプリで開いてください。']])
+  })
+
+  it('all of them in an absent member\'s place: said so, as one alone says it', async () => {
+    covers = { 'u-alice': 'u-bob' }
+    await run(['一', '二', '三', '四', '五'], 'u-alice')
+    expect((await texts()).filter(t => t[0] === 'D0ONE')).toEqual([['D0ONE', 'ACB：新しくあなたの番になったものが 5 件あります（不在の人の代わりとして）。「一」「二」「三」ほか 2 件\nACB のアプリで開いてください。']])
+  })
+
+  it('some of them in an absent member\'s place: said how many', async () => {
+    covers = { 'u-alice': 'u-bob' }
+    await notices.tellTogether('c1', async together => {
+      for (const t of ['一', '二', '三']) bring(t, 'u-bob', together)
+      for (const t of ['あ', 'い']) bring(t, 'u-alice', together)
+    })
+    expect((await texts()).filter(t => t[0] === 'D0ONE')).toEqual([['D0ONE', 'ACB：新しくあなたの番になったものが 5 件あります（うち 2 件は、不在の人の代わりとして）。「一」「二」「三」ほか 2 件\nACB のアプリで開いてください。']])
   })
 
   it('a great many: the count is all of them, not the cap of a batch', async () => {
@@ -307,14 +326,14 @@ describe('many brought in by one run (an import)', () => {
       for (const t of ['一', '二', '三']) bring(t, 'u-bob', together)
       for (const t of ['あ', 'い', 'う', 'え']) bring(t, 'u-alice', together)
     })
-    expect(await texts()).toEqual([...['一', '二', '三'].map(t => ['D0ONE', noticeDmText(t, false)]), ['D0TWO', turnsTogetherText(['あ', 'い', 'う', 'え'])]])
+    expect(await texts()).toEqual([...['一', '二', '三'].map(t => ['D0ONE', noticeDmText(t, false)]), ['D0TWO', turnsTogetherText(own(['あ', 'い', 'う', 'え']))]])
   })
 
   it('one outside a run, and a run after another, are not mixed: nothing is sent twice', async () => {
     await run(['一', '二', '三', '四'])
     bring('ひとつ', 'u-bob')
     await run(['五'])
-    expect((await texts()).map(t => t[1])).toEqual([turnsTogetherText(['一', '二', '三', '四']), noticeDmText('ひとつ', false), noticeDmText('五', false)])
+    expect((await texts()).map(t => t[1])).toEqual([turnsTogetherText(own(['一', '二', '三', '四'])), noticeDmText('ひとつ', false), noticeDmText('五', false)])
   })
 
   it('a run that fails halfway still tells what it brought in, once', async () => {
@@ -332,7 +351,7 @@ describe('many brought in by one run (an import)', () => {
       bring('秘密の案件', 'u-alice', together, '営業部')
       for (const t of ['あ', 'い', 'う', 'え']) bring(t, 'u-alice', together)
     })
-    expect((await texts())[1]).toEqual(['D0TWO', turnsTogetherText(['あ', 'い', 'う', 'え'])])
+    expect((await texts())[1]).toEqual(['D0TWO', turnsTogetherText(own(['あ', 'い', 'う', 'え']))])
   })
 
   it('who left the company, or turned the messages off, gets none; the ones after them still do', async () => {
