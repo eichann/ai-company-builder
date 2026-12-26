@@ -28,7 +28,7 @@
  * - `role:<name>` in an operation's `who` is held through C3's assignment (the
  *   company's, a まとまり's override, an absent holder's delegate).
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CORRECTION_NOTHING_LINE, OTHERS_REQUEST_LINE } from '../../../shared/core/run-correction'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
@@ -1250,6 +1250,92 @@ describe('「直す」: a new run corrects what the step prepared, and only its 
     aiRuns.finishPress(a.runId, 'c1', 'released')
     expect((await correct(a.runId)).status).toBe(201)
     expect((await as('POST', `/ai-runs/${aiRuns.correctionOf(a.runId).id}/stop-correcting`, {})).status).toBe(200)
+  })
+
+  /** The state the step's own work leaves the deal in once it is done (a real step moves its record on as its last act). */
+  const moveOn = (state: string) => db.prepare('UPDATE record_state SET state = ? WHERE company_id = ? AND record_id = ?').run(state, CO, recordOf('1000000001'))
+
+  describe('once the record left the step\'s state', () => {
+    let was: string
+    beforeEach(() => { was = stateOf(recordOf('1000000001')) })
+    afterEach(() => { moveOn(was) })
+
+    it('what the step prepared is still corrected, and one press sends it as corrected', async () => {
+      const a = await prepared('見積りの確かめ')
+      moveOn('won')
+      const started = await correct(a.runId)
+      expect(started.status, JSON.stringify(started.body)).toBe(201)
+      const b = started.body.data.run
+      expect(b).toMatchObject({ corrects: a.runId, state: 'running' })
+      const asked = await ask(b.id, '見積りを送る')
+      expect(asked.status, JSON.stringify(asked.body)).toBeLessThan(300)
+      expect((await finish(b.id, { left: [] })).status).toBe(200)
+      const pressed = await press(b.id, { correctionShown: true })
+      expect(pressed.body.data.press, JSON.stringify(pressed.body)).toMatchObject({ outcome: 'done' })
+      expect(fake.deal('1000000001')?.properties.hs_next_step).toBe('見積りを送る')
+      expect(stateOf(a.approvalId)).toBe('withdrawn')
+    })
+
+    // Only the state is not asked: whose work it is, and every stop, hold as for any claim — and nothing is made.
+    it('it is refused to one who may not work on the record now, and while the AI or the records are stopped', async () => {
+      const a = await prepared('見積りの確かめ')
+      moveOn('won')
+      const deal = recordOf('1000000001')
+      const refused = async (status: number, code: string) => {
+        expect(await correct(a.runId)).toMatchObject({ status, body: { code } })
+        expect(companyData.forCompany(CO).aiRuns.correctionOf(a.runId)).toBeNull()
+      }
+      // The run is another member's.
+      expect(await correct(a.runId, member.userId)).toMatchObject({ status: 404, body: { code: 'RUN_NOT_FOUND' } })
+
+      // The deal was handed to someone else since.
+      const { fields } = db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, deal) as Json
+      const setFields = (text: string) => db.prepare('UPDATE record_state SET fields = ? WHERE company_id = ? AND record_id = ?').run(text, CO, deal)
+      setFields(JSON.stringify({ ...JSON.parse(fields), assignee: member.userId }))
+      try { await refused(409, 'NOT_AI_TURN') } finally { setFields(fields) }
+
+      // The deal is another member's alone now: as if it were not there.
+      const setOwner = (userId: string | null) => db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run(userId, CO, deal)
+      setOwner(member.userId)
+      try { await refused(404, 'RUN_NOT_FOUND') } finally { setOwner(null) }
+
+      const stopped = services.agentStops.stop(owner, {})
+      try { await refused(503, 'AI_STOPPED') } finally { for (const x of stopped.value.active) services.agentStops.release(owner, x.id) }
+
+      const records = (on: number) => db.prepare('UPDATE record_settings SET enabled = ? WHERE company_id = ?').run(on, CO)
+      records(0)
+      try { await refused(404, 'RUN_NOT_FOUND') } finally { records(1) }
+
+      // The step's own turn still asks for the state, whatever the claim's body says.
+      expect(await as('POST', '/ai-run-claims', { recordId: deal, step: 'sample-sales__prepare', deviceId: 'device-rg-0001', conversationId: 'conv-own', correcting: true }))
+        .toMatchObject({ status: 409, body: { code: 'NOT_AI_TURN' } })
+      // The control: with all of it back, it starts.
+      expect((await correct(a.runId)).status).toBe(201)
+    })
+
+    it('its AI does what the step declares and nothing more', async () => {
+      const a = await prepared('見積りの確かめ')
+      moveOn('won')
+      const b = (await correct(a.runId)).body.data.run
+      const run = companyData.forCompany(CO).aiRuns.byId(b.id)
+      const t = await as('POST', '/me/record-tokens', { conversationId: run.conversationId, agent: 'claude-code', scope: 'act', run: { id: b.id, generation: run.generation } })
+      expect(t.status, JSON.stringify(t.body)).toBe(201)
+      const aiSends = async (path: string, body: Json) => {
+        currentUser.id = null
+        const res: Response = await app.request(`/api/records-ai${path}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t.body.data.token}`, 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify(body),
+        })
+        return { status: res.status, body: await res.json() as Json }
+      }
+      const refused = { status: 403, body: { code: 'NOT_IN_STEP' } }
+      expect(await aiSends('/item', { type: 'task', title: '手順にない記録', folder: '営業部' })).toMatchObject(refused)
+      expect(await aiSends('/plugins/sample-leads/records/deal-000000000000/operations/refresh_deal', {})).toMatchObject(refused)
+      expect(await services.pluginRunGate.allowsConnectorRole(owner, b.id, 'mail.send')).toBe(false)
+      // The control: the declared one is asked for as ever, and still only asked for.
+      const before = fake.deal('1000000001')?.properties.hs_next_step
+      expect(await ask(b.id, '見積りを送る')).toMatchObject({ body: { data: { approval: { state: 'pending' } } } })
+      expect(fake.deal('1000000001')?.properties.hs_next_step).toBe(before)
+    })
   })
 
   it('the step\'s own next turn waits for a correction at work, and ends one left where it stopped, saying so', async () => {
