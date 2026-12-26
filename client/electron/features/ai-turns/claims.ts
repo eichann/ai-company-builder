@@ -177,7 +177,11 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     return r
   }
 
+  /** Raised at each sign-out: what was asked for the person before is not taken as the next one's. */
+  let era = 0
+
   async function session(companyId: string, method: 'GET' | 'POST', path: string, body?: unknown, timeoutMs = 20_000): Promise<{ status: number; data: unknown; code?: string; error?: string; run?: unknown } | null> {
+    const asked = era
     const base = deps.baseUrl().replace(/\/+$/, '')
     const cookies = deps.cookies()
     if (!base || cookies.length === 0) return null
@@ -188,6 +192,8 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       })
       const json = await res.json().catch(() => null) as { data?: unknown; code?: unknown; error?: unknown; run?: unknown } | null
+      // A claim answered after its person signed out is held by nobody: the server gives it out again once it runs out.
+      if (era !== asked) return null
       // A refusal's code (short, A–Z and _ only): what some callers decide on (a job's claim, jobs.md).
       const code = typeof json?.code === 'string' && /^[A-Z_]{1,60}$/.test(json.code) ? json.code : undefined
       // …and its words for the member (shown only where a person waits for the answer: a correction).
@@ -440,6 +446,16 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
   }) : null
 
   return {
+    /** The person signed out: nothing they held is renewed here any more, and the lists read for them go. */
+    signedOut(): void {
+      era++
+      for (const [key, entry] of [...held]) {
+        const [companyId, recordId] = key.split('\n')
+        lose(companyId, recordId, entry)
+      }
+      pluginTurns.clear()
+      pluginStarts.clear()
+    },
     /** The one tool of the consultation's own run: `correction_report` of a correction, `ask_person` of a plugin step's; null for any other. */
     runTools(conversationId: string) {
       return corrections?.reportTools(conversationId) ?? asking?.toolsOf(conversationId) ?? null
