@@ -6,7 +6,10 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { withoutComments } from '../../shared/testing/module-imports'
 import { engine, opened, until } from './browser-window-fake/window'
+import { createPageDebugger, type GatedPage } from '../electron/browser-window-gate'
 import { BROWSER_PRINT_SIGN } from '../shared/browser-browse-script'
 import type { BrowserAiGate } from '../electron/browser-window'
 import type { BrowserWorkHooks, HeldPageWrite, HeldPageWriteAnswer } from '../shared/browser-frame-writes'
@@ -62,10 +65,11 @@ void test('a write of the page waits for a yes: without a step, a no, a decider 
 
 void test('a write run\'s page: its write is parked at an address that never connects before anything is awaited, handed over whole, sent once as the page made it, and answered with the site\'s answer without its cookies', async () => {
   const held: HeldPageWrite[] = []
-  const out: Array<{ url: string; method: string }> = []
-  engine.network.answers = r => { out.push({ url: r.url, method: r.method }); return { status: 303, headers: { Location: '/done', 'Set-Cookie': 'sid=2', 'content-type': 'text/plain' }, body: 'ok' } }
+  const out: Array<{ url: string; method: string; headers: Record<string, string> }> = []
+  engine.network.answers = r => { out.push({ url: r.url, method: r.method, headers: r.headers }); return { status: 303, headers: { Location: '/done', 'Set-Cookie': 'sid=2', 'content-type': 'text/plain' }, body: 'ok' } }
   const w = await working(async h => {
     held.push(h)
+    assert.deepEqual(await h.send(STEPS, new Uint8Array([1])), { sent: false, stage: 'prepare' }, 'nothing goes in place of what the page made')
     const o = await h.send(STEPS)
     assert.ok(o.sent && o.answer)
     return { kind: 'fulfill', status: o.answer.status, headers: [...o.answer.headers ?? [], ['Set-Cookie', 'x=1']], body: o.answer.bytes ?? new Uint8Array() }
@@ -76,7 +80,8 @@ void test('a write run\'s page: its write is parked at an address that never con
   comesBack(w, 'w1')
   await until(() => w.contents.debugger.commands.includes('Fetch.fulfillRequest'))
   assert.deepEqual([held[0].method, held[0].url, held[0].contentType, held[0].body], ['POST', SAVE.url, 'application/json', { kind: 'text', text: SAVE.postData }])
-  assert.deepEqual(out, [{ url: SAVE.url, method: 'POST' }])
+  // Its own headers go along; the login is the session's to add, and what belongs to the connection stays behind.
+  assert.deepEqual(out, [{ url: SAVE.url, method: 'POST', headers: { 'content-type': 'application/json', 'X-CSRF': 'c' } }])
   const answer = w.contents.debugger.sent.find(c => c.method === 'Fetch.fulfillRequest')!.params
   assert.equal(answer.responseCode, 303)
   assert.deepEqual(answer.responseHeaders, [{ name: 'Location', value: 'https://op.test/done' }, { name: 'content-type', value: 'text/plain' }])
@@ -228,4 +233,26 @@ void test('one holder at a time: no recording while the AI has the window, no AI
   assert.equal(await w.window.record.start(observer), true)
   w.window.close()
   assert.deepEqual(ended, ['sign-in', 'closed'])
+})
+
+void test('only the gate speaks to a page\'s DevTools connection: whoever else needs it asks the gate, which answers only while the AI has the page', () => {
+  const dir = new URL('../electron/', import.meta.url)
+  const speaking = fs.readdirSync(dir).filter(f => /^browser-.*\.ts$/.test(f)).filter(f => /\bsendCommand\b|\bisAttached\b/.test(withoutComments(fs.readFileSync(new URL(f, dir), 'utf8'), f)))
+  assert.deepEqual(speaking, ['browser-window-gate.ts'])
+})
+
+void test('a command of the operator\'s reaches the page only while the gate holds it for the AI', async () => {
+  const page = new engine.FakeContents(engine.session.fromPartition('gate alone'))
+  const state = { site: { host: 'op.test', level: 'all', assetHosts: [] }, mode: 'human', aiGateReady: false, signIns: [], hold: null } as unknown as Parameters<typeof createPageDebugger>[1]
+  const gate = createPageDebugger(page as unknown as GatedPage, state, () => {}, { alive: true })
+  const may = () => gate.command('Input.insertText', { text: 'a' })
+  assert.equal(await may(), false, 'the person has it')
+  assert.equal(await gate.record.start({ observe() {}, ended() {} }), true)
+  assert.equal(await may(), false, 'a recording has it')
+  await gate.record.stop()
+  await gate.setMode('ai', { stopped: () => false })
+  assert.equal(await may(), true)
+  page.debugger.goes()
+  assert.equal(await may(), false, 'the connection is gone')
+  assert.equal(page.debugger.commands.filter(c => c === 'Input.insertText').length, 1)
 })

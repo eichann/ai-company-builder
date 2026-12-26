@@ -16,13 +16,12 @@ import {
   type BrowserWindowMode, type BrowserWindowState,
 } from '../shared/browser-operation'
 import type { BrowserSessionRequest, BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
+import { BROWSER_RECORDING_BODY_MAX } from '../shared/browser-recorder'
 import type { SendHold } from './browser-send-hold'
 import { BrowserNotSentError, createSessionLanes, throughSession, writeThroughSession, type PagelessSession, type SessionAnswer, type SessionRequest } from './features/browser/read-session'
 
 const RUN_REQUEST_MS = 30_000
 const RUN_ANSWER_MAX = 5 * 1024 * 1024
-/** A request body's field names are read (by a recording) only up to this size. */
-export const RECORDING_BODY_MAX = 64 * 1024
 
 /** The answer's headers as pairs, `Set-Cookie` left out (what the site sets is never handed back to a page or a window). */
 function answerHeaders(headers: Record<string, string | string[]>): Array<[string, string]> {
@@ -102,7 +101,7 @@ function uploadBody(data: Electron.UploadData[] | undefined): string | undefined
 function bodyAroundFiles(data: Electron.UploadData[] | undefined): string | undefined {
   if (!data?.some(d => d.file !== undefined || d.blobUUID !== undefined)) return undefined
   const text = Buffer.concat(data.map(d => (d.file === undefined && d.blobUUID === undefined ? d.bytes ?? Buffer.alloc(0) : Buffer.alloc(0))))
-  return text.length <= RECORDING_BODY_MAX ? text.toString('utf8') : undefined
+  return text.length <= BROWSER_RECORDING_BODY_MAX ? text.toString('utf8') : undefined
 }
 
 export interface SessionState extends BrowserWindowState {

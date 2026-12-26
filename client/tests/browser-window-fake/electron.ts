@@ -149,16 +149,17 @@ export class BrowserWindow extends EventEmitter {
 }
 
 /** A request of main's own: `answers` is told of each as it is ended, and gives the site's answer. */
-export interface FakeRequest { url: string; method: string; session: FakeSession; redirect: string; credentials: string }
+export interface FakeRequest { url: string; method: string; session: FakeSession; redirect: string; credentials: string; headers: Record<string, string> }
 interface FakeAnswer { status: number; headers: Record<string, string | string[]>; body: string }
 export const network: { answers: (request: FakeRequest) => FakeAnswer } = { answers: () => ({ status: 200, headers: {}, body: '' }) }
 export const net = {
-  request(options: FakeRequest) {
+  request(options: Omit<FakeRequest, 'headers'>) {
+    const headers: Record<string, string> = {}
     const made = new EventEmitter() as EventEmitter & Record<string, Listener>
-    made.setHeader = () => {}
+    made.setHeader = (name: string, value: string) => { headers[name] = value }
     made.abort = () => {}
     made.end = () => {
-      void Promise.resolve(network.answers(options)).then(answer => {
+      void Promise.resolve(network.answers({ ...options, headers })).then(answer => {
         const response = Object.assign(new EventEmitter(), { statusCode: answer.status, headers: answer.headers })
         made.emit('response', response)
         response.emit('data', Buffer.from(answer.body))

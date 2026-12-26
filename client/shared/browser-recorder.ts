@@ -48,6 +48,9 @@ const SEND_TYPES_FOR_READS = new Set(['XHR', 'Fetch'])
 const isRead = (m: string) => m === 'GET' || m === 'HEAD'
 const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])
 
+/** A request body's field names are read only up to this size. */
+export const BROWSER_RECORDING_BODY_MAX = 64 * 1024
+
 export interface BrowserRecorderDeps {
   /** The operated host. */
   domain: string
