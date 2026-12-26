@@ -99,7 +99,7 @@ export interface PluginServicesWiringDeps {
   recordChanged: ExternalWriterDeps['recordChanged']
   recordWritten: ExternalWriterDeps['recordWritten']
   /** Built later; called only after construction. */
-  records: () => Pick<ReturnType<typeof createRecordService>, 'settings' | 'updateSettings'>
+  records: () => Pick<ReturnType<typeof createRecordService>, 'settings' | 'updateSettings' | 'query'>
   identities: () => Pick<ReturnType<typeof createIdentityService>, 'sameActor'>
   aiRuns: () => Pick<AiRunService, 'claimOutsideWork' | 'writeFence'>
 }
@@ -175,6 +175,10 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
   const pluginImport = createPluginImportService({
     ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire, retiredType: typeRetired,
     roleOf,
+    readsSome: (member, type) => {
+      const some = deps.records().query(member, { type, countOnly: true })
+      return some.ok && some.value.total > 0
+    },
   })
 
   const pluginOperations = createPluginOperationService({

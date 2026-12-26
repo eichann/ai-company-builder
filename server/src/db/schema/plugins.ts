@@ -109,6 +109,21 @@ export const pluginSchema = `
       FOREIGN KEY (company_id, record_id) REFERENCES records(company_id, id)
     );
 
+    -- How far the outside system's changes of an object have been read into ACB (plugin-list-read.ts): one row
+    -- per object of a business plugin's connection and outside account. through is the outside system's own time
+    -- of the newest change read (null: it had none), moved on only by a read that reached its end.
+    CREATE TABLE IF NOT EXISTS plugin_read_marks (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      plugin_id TEXT NOT NULL,
+      connection_id TEXT NOT NULL,
+      account_id TEXT NOT NULL,
+      object TEXT NOT NULL,
+      through TEXT,
+      read_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, plugin_id, connection_id, account_id, object),
+      FOREIGN KEY (company_id, plugin_id) REFERENCES plugin_installs(company_id, plugin_id)
+    );
+
     -- Who sees a business plugin's records (plugins.md "Who sees its records"): the record audience
     -- (record_audiences, records.md "Audiences") an owner / admin chose. No row = none chosen: its records
     -- carry none. Chosen once; later only who the audience names changes (the trigger).
