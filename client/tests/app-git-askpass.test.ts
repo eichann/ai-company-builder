@@ -12,17 +12,15 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, lstatSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { createAppGit, ensureAskPass } from '../electron/services/app-git'
+import { createAppGit, ensureAskPass, findSystemGit } from '../electron/services/app-git'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const posix = process.platform !== 'win32'
-// POSIX: the pass only for this computer's server (git-token-server.test.ts tries it against real servers).
-const EXPECTED = posix
-  ? '#!/bin/sh\nfor server in $GIT_TOKEN_SERVERS; do\n  case "$1" in\n    *" for \'$server\': "|*" for \'${server%%://*}://"*"@${server#*://}\': ")\n      printf \'%s\\n\' "$GIT_TOKEN"\n      exit 0 ;;\n  esac\ndone\nexit 1\n'
-  : '@echo %GIT_TOKEN%\r\n'
+// The pass only for this computer's server, on every system (git-token-server.test.ts tries it against real servers).
+const EXPECTED = '#!/bin/sh\nfor server in $GIT_TOKEN_SERVERS; do\n  case "$1" in\n    *" for \'$server\': "|*" for \'${server%%://*}://"*"@${server#*://}\': ")\n      printf \'%s\\n\' "$GIT_TOKEN"\n      exit 0 ;;\n  esac\ndone\nexit 1\n'
 
 function withDir(run: (appGitDir: string) => void | Promise<void>) {
   const base = makeTempDir('acb-askpass-')
@@ -78,5 +76,33 @@ test('the app\'s git is given the checked helper', () => withDir(async appGitDir
     await git.init()
   } finally {
     rmSync(repo, { recursive: true, force: true })
+  }
+}))
+
+test('the computer\'s own git is given as the full path of a file', () => withDir(base => {
+  const name = posix ? 'git' : 'git.exe'
+  const bin = path.join(base, 'bin')
+  mkdirSync(path.join(bin, 'folder', name), { recursive: true })
+  writeFileSync(path.join(bin, name), '', { mode: 0o755 })
+  const search = (...dirs: string[]) => findSystemGit(dirs.join(path.delimiter), [])
+  const cwd = process.cwd()
+  process.chdir(bin)
+  try {
+    assert.equal(search('', '.', path.join('..', 'bin'), path.join(bin, 'folder')), undefined)
+    assert.equal(search('', '.', path.join('..', 'bin'), bin), path.join(bin, name))
+  } finally { process.chdir(cwd) }
+}))
+
+test('Windows: with no git to run at all, the app still names one by its full path', { skip: posix ? 'a Mac and Linux have /usr/bin/git' : false }, () => withDir(appGitDir => {
+  const status = () => createAppGit({ token: () => '', serverUrl: () => '', appGitDir: () => appGitDir }).binaryStatus()
+  assert.equal(status().bundled, true, 'the app brings its own (npm run download-git in dugite)')
+  const kept = { PATH: process.env.PATH, LOCAL_GIT_DIRECTORY: process.env.LOCAL_GIT_DIRECTORY }
+  Object.assign(process.env, { PATH: '.', LOCAL_GIT_DIRECTORY: path.join(appGitDir, 'none') })
+  try {
+    const { bundled, binary } = status()
+    assert.equal(bundled, false)
+    assert.ok(path.isAbsolute(binary), binary)
+  } finally {
+    for (const [key, value] of Object.entries(kept)) if (value === undefined) delete process.env[key]; else process.env[key] = value
   }
 }))
