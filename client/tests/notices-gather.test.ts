@@ -27,7 +27,7 @@ const notice = (id: string, kind: string, recordId = '', more: object = {}) => (
 /** One PC of one member over a server the test moves along. */
 function pc(o: { memory?: Parameters<typeof createNotificationsWatcher>[0]['gathered']; userId?: () => string } = {}) {
   const w = {
-    now: '2026-12-21T09:05', turn: [] as Turn[], notices: [] as unknown[], holidays: [] as string[], absent: false, offline: false, onDayRead: () => {},
+    now: '2026-12-21T09:05', turn: [] as Turn[], notices: [] as unknown[], holidays: [] as string[], absent: false, offline: false, more: 0, onDayRead: () => {},
     shown: [] as Array<{ at: string; title: string; body: string; target: unknown }>,
   }
   const kept = { memory: null as unknown, ids: [] as string[] }
@@ -42,7 +42,7 @@ function pc(o: { memory?: Parameters<typeof createNotificationsWatcher>[0]['gath
     fetch: (async (url: string) => {
       if (w.offline) throw new Error('offline')
       if (url.endsWith('/absences')) w.onDayRead()
-      const data = url.endsWith('/my-turn') ? { total: w.turn.length, records: w.turn }
+      const data = url.endsWith('/my-turn') ? { total: w.turn.length + w.more, records: w.turn }
         : url.endsWith('/me/notifications') ? { available: true, unread: 0, items: w.notices }
           : url.endsWith('/task-settings') ? { settings: { companyHolidays: w.holidays.map(date => ({ date })) } }
             : url.endsWith('/absences') ? { absences: [{ active: w.absent }] } : null
@@ -222,13 +222,16 @@ test('a day off or away: nothing is gathered; what cannot wait is told on a day 
   await away.open()
   away.w.turn = [work('task-aaaaaa01'), work('task-aaaaaa02', '2026-12-21T12:00')]
   assert.equal(await away.at('09:30'), 0)
+  // An approval too: it is with who stands in for them.
+  away.w.turn = [...away.w.turn, approval('approval-aaaa03')]
+  assert.equal(await away.at('09:35'), 0)
   away.w.notices = [notice('n-back', 'company_restored')]
   await away.at('11:00')
   assert.deepEqual(away.w.shown.map(s => s.title), ['company_restored の知らせ'])
   // Back at work: what still waits is told.
   away.w.absent = false
   await away.at('2026-12-22T09:00')
-  assert.equal(away.w.shown.at(-1)!.title, '確かめてほしいことが 2 件あります')
+  assert.equal(away.w.shown.at(-1)!.title, '確かめてほしいことが 3 件あります')
 })
 
 test('the morning\'s summary is the gathering of what it counts; what it does not say waits for the next', async () => {
@@ -241,6 +244,34 @@ test('the morning\'s summary is the gathering of what it counts; what it does no
   assert.deepEqual(p.w.shown.map(s => s.title), ['morning_summary の知らせ'])
   await p.at('16:00')
   assert.equal(p.w.shown.at(-1)!.title, '確かめてほしいことが 2 件あります')
+})
+
+test('a nudge of the evening is told the next day though the server no longer calls it fresh; once its record is done, not', async () => {
+  const p = await opened()
+  p.w.turn = [work('task-aaaaaa01')]
+  await p.at('16:00')
+  const evening = notice('n-nudged', 'nudged', 'task-aaaaaa01')
+  p.w.notices = [evening]
+  assert.equal(await p.at('16:30'), 1)
+  p.w.notices = [{ ...evening, desktop: undefined }]
+  assert.equal(await p.at('2026-12-22T09:00'), 2)
+  p.w.turn = []
+  p.w.notices = [notice('n-old', 'nudged', 'task-aaaaaa01', { desktop: undefined })]
+  assert.equal(await p.at('11:00'), 2)
+})
+
+test('a turn cut short does not say that someone asked is no longer asked', async () => {
+  const p = await opened()
+  p.w.more = 1
+  p.w.notices = [notice('n-asked', 'asked', 'task-aaaaaa01')]
+  assert.equal(await p.at('11:00'), 1)
+  // Nor that what was told has left: seen again, it is no news.
+  p.w.turn = [work('task-bbbbbb01', '2026-12-21T14:00')]
+  assert.equal(await p.at('12:30'), 2)
+  p.w.turn = []
+  await p.at('12:35')
+  p.w.turn = [work('task-bbbbbb01', '2026-12-21T14:00')]
+  assert.equal(await p.at('12:40'), 2)
 })
 
 test('what a set ready to press told of is not gathered again', async () => {

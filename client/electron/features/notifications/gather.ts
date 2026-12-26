@@ -72,8 +72,8 @@ interface Thing {
   turnKey: string | null
 }
 
-/** What waits for the member and was not told, one thing per record. */
-function untold(turn: readonly TurnItem[], notices: readonly NotificationItem[], shown: ReadonlySet<string>, told: ReadonlySet<string>): Thing[] {
+/** What waits for the member and was not told, one thing per record. `whole`: the turn is all of it, not cut short. */
+function untold(turn: readonly TurnItem[], whole: boolean, notices: readonly NotificationItem[], shown: ReadonlySet<string>, told: ReadonlySet<string>): Thing[] {
   const items = new Map(turn.map(i => [i.id, i]))
   const things = new Map<string, Thing>()
   const thing = (key: string, item: TurnItem | undefined, r: { recordId: string; type: string }, notice: DesktopNotice): Thing => {
@@ -86,14 +86,15 @@ function untold(turn: readonly TurnItem[], notices: readonly NotificationItem[],
     things.set(key, made)
     return made
   }
-  // The asker's words first: they speak for the record.
-  const fresh = notices.filter(n => n.desktop && !n.read && !shown.has(n.id) && n.kind !== 'morning_summary' && !toldAtOnce(n.kind))
+  // The asker's words first: they speak for the record. A nudge stays one while its record waits: the server's own mark of a
+  // fresh one is over before the next morning.
+  const fresh = notices.filter(n => (n.desktop || (n.kind === 'nudged' && items.has(n.recordId))) && !n.read && !shown.has(n.id) && n.kind !== 'morning_summary' && !toldAtOnce(n.kind))
   for (const n of [...fresh].sort((a, b) => Number(b.kind === 'asked') - Number(a.kind === 'asked'))) {
     const item = items.get(n.recordId)
     // Asked of the member, and not theirs any more.
-    if (n.kind === 'asked' && !item) continue
+    if (n.kind === 'asked' && !item && whole) continue
     thing(n.recordId || n.id, item, { recordId: n.recordId, type: n.recordType }, {
-      key: n.id, title: n.desktop!.title, body: n.desktop!.body, target: n.recordId ? { recordId: n.recordId } : 'app',
+      key: n.id, title: n.desktop?.title ?? n.text, body: n.desktop?.body ?? '', target: n.recordId ? { recordId: n.recordId } : 'app',
     }).notices.push({ id: n.id, kind: n.kind })
   }
   for (const item of turn) {
@@ -128,8 +129,9 @@ export function createGather(deps: GatherDeps) {
       const known = all[who]
       const turn = l.turn?.items ?? []
       const present = new Set(turn.map(turnItemKey))
+      const whole = !l.turn || l.turn.total <= turn.length
       // An item that left the turn and comes back is news again (a list cut short says nothing of the rest).
-      const told = new Set((known?.told ?? []).filter(key => !l.turn || present.has(key) || l.turn.total > turn.length))
+      const told = new Set((known?.told ?? []).filter(key => !l.turn || !whole || present.has(key)))
       // A clock set back by a day or more starts from now; within the day, no gathering comes twice.
       let at = known && known.at.slice(0, 10) <= l.now.slice(0, 10) ? known.at : known ? l.now : ''
 
@@ -137,7 +139,7 @@ export function createGather(deps: GatherDeps) {
         for (const n of t.notices) if (n.kind !== except) ids.add(n.id)
         if (t.turnKey) told.add(t.turnKey)
       }
-      let things = untold(turn, l.notices, ids, told).filter(t => {
+      let things = untold(turn, whole, l.notices, ids, told).filter(t => {
         if (!t.recordId || !deps.spokenFor?.(l.companyId, t.recordId)) return true
         mark(t)
         return false
@@ -145,7 +147,7 @@ export function createGather(deps: GatherDeps) {
       // This PC knows nothing of the member yet: what waited before is not news.
       if (!known && l.turn) for (const t of things) if (t.notices.length === 0) mark(t)
       if (l.turn && !late.has(who)) late.set(who, new Set(things.flatMap(t => (!t.dueKnown && t.turnKey ? [t.turnKey] : []))))
-      const again = () => { things = untold(turn, l.notices, ids, told) }
+      const again = () => { things = untold(turn, whole, l.notices, ids, told) }
       again()
 
       const day = things.length > 0 ? await deps.day(l.companyId) : { holidays: [], absent: false }
@@ -172,8 +174,8 @@ export function createGather(deps: GatherDeps) {
       const together = gathering !== null && gathering > at
       if (together) at = gathering
       const waited = late.get(who)
-      const tellNow = things.filter(t => (together && !day.absent)
-        || (t.dueKnown ? !day.absent && cannotWait(t.due, l.now, day.holidays) : !(t.turnKey && waited?.has(t.turnKey))))
+      const tellNow = day.absent ? [] : things.filter(t => together
+        || (t.dueKnown ? cannotWait(t.due, l.now, day.holidays) : !(t.turnKey && waited?.has(t.turnKey))))
       for (const t of tellNow) mark(t)
       const news = tellNow.filter(t => !t.recordId || (deps.mayTell?.(l.companyId, t.recordId) ?? true))
       if (news.length > 0) out.push(news.length === 1 && !together ? news[0].notice : { key: 'gathered', ...gatheredNotice(news.map(t => t.name)), target: 'first' })
