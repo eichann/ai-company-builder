@@ -290,6 +290,8 @@ export interface ChatServerConfig extends AgentHost {
   cancelInteractions?: (appSessionId: string) => void
   /** A response of the conversation ended (finished, failed or stopped): no turn of it runs now unless another began. `said`: a reply the AI ended by itself, else null. */
   turnEnded?: (appSessionId: string, said: string | null) => void
+  /** Keeps this PC from sleeping while a turn runs (chat-turns.ts `keepAwake`). Required: a host that forgot it would not be noticed. */
+  keepAwake: () => () => void
   /**
    * The emergency stop before a turn in this company (services/agent-stop.ts):
    * `refused` = the AI is stopped (the turn is not started); `toolStopped`
@@ -493,7 +495,7 @@ export async function startChatServer(config: ChatServerConfig) {
   /** When each consultation began, for those whose first message this app run saw. */
   const beganAt = new Map<string, number>()
   // Running turns: steering (extra instructions), next-prompt suggestions, abort handles.
-  const chatTurns = createChatTurns(undefined, { cancelInteractions: config.cancelInteractions, responseEnded: config.turnEnded })
+  const chatTurns = createChatTurns(undefined, { cancelInteractions: config.cancelInteractions, responseEnded: config.turnEnded, keepAwake: config.keepAwake })
   // 「もう一方の AI に聞く」: calls per conversation, for the app's lifetime.
   const secondOpinionBudget = createSecondOpinionBudget()
 
