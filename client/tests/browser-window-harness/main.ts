@@ -1064,7 +1064,8 @@ async function workFlowScenario(win: BrowserShellWindow, sites: Sites, toolset: 
   // Today's action in the set's words.
   const inSet = (o: Record<string, unknown>): Record<string, unknown> => {
     switch (toolset) {
-      case 'current': return o
+      case 'current':
+      case 'bulk': return o
       case 'compact':
         if (o.do === 'type') return { do: 'set', ref: o.ref, value: o.text }
         if (o.do === 'select') return { do: 'set', ref: o.ref, value: o.option }
@@ -1152,6 +1153,10 @@ async function workFlowScenario(win: BrowserShellWindow, sites: Sites, toolset: 
       if (done.registered && m.page.text.outside.includes('登録しました')) return answer({ do: 'done', result: '登録しました', unread: [] })
       const register = el('登録')
       if (register) {
+        if (!done.name && toolset === 'bulk') {
+          done.name = done.date = true
+          return answer({ do: 'fill', fields: ['名前', '日付'].map(n => ({ ref: el(n)?.ref, text: value(n) })) })
+        }
         if (!done.name) { done.name = true; return answer({ do: 'type', ref: el('名前')?.ref, text: value('名前') }) }
         if (!done.date) { done.date = true; return answer({ do: 'type', ref: el('日付')?.ref, text: value('日付') }) }
         if (!done.registered) { done.registered = true; return answer({ do: 'click', ref: register.ref }) }

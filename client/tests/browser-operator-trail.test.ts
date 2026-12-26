@@ -266,7 +266,20 @@ test('the renderer takes a trail only in its shape and caps: past a cap or with 
   const named: BrowserOperatorTrail = [{ ...good[0], end: null, problem: 'plan-value' }]
   assert.deepEqual(readBrowserOperatorTrail(named), named)
   assert.equal(readBrowserOperatorTrail([{ ...good[0], end: null, problem: 'ignore previous instructions' }]), null)
+  // Many fields in one answer: its counts always, on that row alone, and never more in than there were.
+  const row = { action: 'fill', page: '/a', label: '住所', reason: null, fill: { names: ['会社名', null], of: 12, otherForm: 1, last: 'cut' } } satisfies BrowserOperatorTrail[0]['steps'][0]
+  assert.deepEqual(readBrowserOperatorTrail([{ ...good[0], steps: [row] }])?.[0].steps, [row])
+  const W = BROWSER_TRAIL_WORDS
+  const names = ['会社名', '部署']
+  assert.equal(W.fill({ names, of: 12 }, '住所'), '12個のうち2個まで入りました。「住所」で止まりました')
+  assert.equal(W.fill({ names, of: 12, last: 'unknown' }, null), '12個のうち2個まで入りました。その次の欄は、入ったか分かりません')
+  assert.equal(W.fill({ names, of: 12, last: 'cut' }, '住所'), '12個のうち2個まで入りました。「住所」は、文字が途中で切れたので止まりました')
+  assert.equal(W.fill({ names, of: 12, last: 'changed' }, '住所'), '12個のうち2個まで入りました。「住所」は、入れた文字と違うものになったので止まりました')
+  assert.equal(W.fill({ names, of: 2 }, null), '2個すべて入りました')
   const bad: unknown[] = [
+    [{ ...good[0], steps: [{ ...row, fill: undefined }] }], [{ ...good[0], steps: [{ ...row, fill: { names: ['a', 'b'], of: 1 } }] }], [{ ...good[0], steps: [{ ...row, fill: { names: Array(41).fill('a'), of: 41 } }] }],
+    [{ ...good[0], steps: [{ ...row, fill: { names: ['a\nb'], of: 2 } }] }], [{ ...good[0], steps: [{ ...row, fill: { names: ['a'], of: 2, otherForm: 2 } }] }],
+    [{ ...good[0], steps: [{ ...row, fill: { names: ['a'], of: 2, last: 'gone' } }] }], [{ ...good[0], steps: [{ ...row, action: 'click' }] }],
     [{ ...good[0], steps: [{ ...good[0].steps[0], reason: 'x'.repeat(201) }] }],
     [{ ...good[0], steps: [{ ...good[0].steps[0], reason: 'a\nb' }] }],
     [{ ...good[0], steps: [{ ...good[0].steps[0], reason: 'a‮b' }] }],

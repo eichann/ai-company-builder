@@ -66,6 +66,8 @@ const MACOS = {
   'tests/browser-held-reads-electron.test.ts': 'launches the real Electron app, which needs a display',
   // What the app stops while the AI operates a page is told to it: same reason.
   'tests/browser-app-stopped-electron.test.ts': 'launches the real Electron app, which needs a display',
+  // Many fields in one answer, typed into a page's own form: same reason.
+  'tests/browser-fill-electron.test.ts': 'launches the real Electron app, which needs a display',
   // The page opened afresh when the AI takes the window and when it gives it back: same reason.
   'tests/browser-fresh-page-electron.test.ts': 'launches the real Electron app, which needs a display',
   // A look's window sends nothing and is never seen; which window is left over: same reason.

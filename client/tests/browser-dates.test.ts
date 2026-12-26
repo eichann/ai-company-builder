@@ -32,6 +32,24 @@ test('the window\'s answer about the field is read strictly, and a date is judge
   assert.deepEqual(typedResult('2027-01-20', ''), { result: 'value-empty' })
 })
 
+test('in the window: a field that is no text field any more once it has the focus is not typed into; a hint shown on focus changes nothing', async () => {
+  const { JSDOM } = await import('jsdom')
+  const { BROWSER_SNAPSHOT_SCRIPT, browseFocusScript } = await import('../shared/browser-browse-script')
+  const { readBrowserPageSnapshot } = await import('../shared/browser-browse')
+  const dom = new JSDOM(`<!doctype html><body>
+    <input aria-label="会社名" onfocus="this.setAttribute('aria-describedby','h');document.getElementById('h').hidden=false"><p id="h" hidden>正式な名前で</p>
+    <input aria-label="部署" onfocus="this.type='password'"><input aria-label="役職" onfocus="this.readOnly=true"></body>`, { runScripts: 'dangerously', url: 'https://forms.example.test/' })
+  const w = dom.window as unknown as { eval(s: string): unknown; Element: { prototype: Record<string, unknown> }; document: { elementFromPoint?: unknown } }
+  const box = { x: 10, y: 10, left: 10, top: 10, right: 20, bottom: 20, width: 10, height: 10 }
+  w.Element.prototype.getClientRects = function () { return [box] }
+  w.Element.prototype.getBoundingClientRect = function () { return box }
+  w.Element.prototype.scrollIntoView = function () {}
+  w.document.elementFromPoint = () => null
+  const snap = readBrowserPageSnapshot(w.eval(BROWSER_SNAPSHOT_SCRIPT), 'forms.example.test')!
+  const focus = (name: string) => w.eval(browseFocusScript(snap.elements.find(e => e.name === name)!.ref))
+  assert.deepEqual(['会社名', '部署', '役職'].map(focus), [true, 'password', 'not-editable'])
+})
+
 test('in the window: a date field gets its value as a person\'s choice is (the page hears it); a read-only or disabled one is never set', async () => {
   const { JSDOM } = await import('jsdom')
   const { BROWSER_SNAPSHOT_SCRIPT, BROWSE_DATE_KIND_SCRIPT, browseFocusScript, browsePutDateScript } = await import('../shared/browser-browse-script')

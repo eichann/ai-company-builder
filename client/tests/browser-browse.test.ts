@@ -26,7 +26,7 @@ import type { BrowserLinesAnswer, BrowserRunsApi } from '../electron/features/br
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { browserInspectForTurn, browserBrowseDescription } from '../electron/browser-request/inspect-tool'
 import {
-  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, browseHistoryEntry, browseLogStep, browserPageAsksSignIn, pageMaterial, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, typedResult,
+  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, browseHistoryEntry, browseLogStep, browserPageAsksSignIn, pageMaterial, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, sameButForm, typedResult,
   type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserPageSnapshot,
 } from '../shared/browser-browse'
 import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT } from '../shared/browser-frame-writes'
@@ -377,7 +377,7 @@ test('typing is judged against what the field holds afterwards: only the very te
   assert.deepEqual(typedResult('a b', 'a b\n'), { result: 'value-same' })
   assert.deepEqual(typedResult('ABCDEFGHIJ', 'ABCDE'), { result: 'value-cut', value: 'ABCDE' })
   assert.deepEqual(typedResult('2026-12-03', ''), { result: 'value-empty' })
-  assert.deepEqual(typedResult('03-1234-5678', '0312345678'), { result: 'value-changed', value: '0312345678' })
+  assert.deepEqual(typedResult('03-1234-5678', '0312345678'), { result: 'value-changed', value: '0312345678', formOnly: true })
   assert.deepEqual(typedResult('x', null), { result: 'value-unknown' })
 })
 
@@ -481,7 +481,7 @@ test('answers that would act outside what is offered act on nothing; the operato
 })
 
 // The tool sets (agent-browser.md "The operator's tool sets"): every set's words reach the window as today's actions, so the
-// window, the log and every refusal are the same in all five. The run presses a field by position, types into it without
+// window, the log and every refusal are the same in all of them. The run presses a field by position, types into it without
 // naming it, chooses, presses by ref, goes, goes back and waits — each set saying it in its own words.
 const URL_OF = (path: string) => `https://${HOST}${path}`
 const SAME_RUN: Record<BrowserOperatorToolset, string[]> = {
@@ -489,6 +489,7 @@ const SAME_RUN: Record<BrowserOperatorToolset, string[]> = {
     '{"do":"click","x":100,"y":50}', '{"do":"type","text":"山田花子"}', '{"do":"select","ref":4,"option":"古い順"}', '{"do":"click","ref":1}',
     '{"do":"go","path":"/events?page=3"}', '{"do":"back"}', '{"do":"wait","seconds":2}', done('済み'),
   ],
+  get bulk() { return this.current },
   compact: [
     '{"do":"click","x":100,"y":50}', '{"do":"set","value":"山田花子"}', '{"do":"set","ref":4,"value":"古い順"}', '{"do":"click","ref":1}',
     '{"do":"go","path":"/events?page=3"}', '{"do":"go","path":"back"}', '{"do":"wait","seconds":2}', done('済み'),
@@ -519,9 +520,10 @@ function fieldWorld(toolset: BrowserOperatorToolset, answers: string[]) {
   return t
 }
 
-test('all five tool sets: the same run does the same actions in the window and logs them in today\'s words; each operator is started with its set and shown its history in its own words', async () => {
+test('every tool set: the same run does the same actions in the window and logs them in today\'s words; each operator is started with its set and shown its history in its own words', async () => {
   const shownAs: Record<BrowserOperatorToolset, unknown[]> = {
     current: ['click', 'type', 'select', 'click', 'go', 'back', 'wait'],
+    bulk: ['click', 'type', 'select', 'click', 'go', 'back', 'wait'],
     compact: ['click', 'set', 'set', 'click', 'go', 'go', 'wait'],
     playwright: ['browser_mouse_click_xy', 'browser_type', 'browser_select_option', 'browser_click', 'browser_navigate', 'browser_navigate_back', 'browser_wait_for'],
     openai: ['type:click', 'type:type', 'select', 'click', 'go', 'back', 'type:wait'],
@@ -545,12 +547,17 @@ test('all five tool sets: the same run does the same actions in the window and l
   ])
 })
 
-test('all five tool sets refuse the same answers with nothing done: a password field, a wrong role, an option not offered, another site, extra keys, typing with no field pressed — and each refuses the other sets\' words and the actions the app cannot do', async () => {
+test('every tool set refuses the same answers with nothing done: a password field, a wrong role, an option not offered, another site, extra keys, typing with no field pressed — and each refuses the other sets\' words and the actions the app cannot do', async () => {
   const bad: Record<BrowserOperatorToolset, string[]> = {
     current: [
       '{"do":"type","ref":3,"text":"x"}', '{"do":"type","ref":1,"text":"x"}', '{"do":"select","ref":4,"option":"ほかの順"}',
       '{"do":"go","path":"//evil.example/x"}', '{"do":"click","ref":1,"extra":1}', '{"do":"back","path":"/x"}',
       '{"do":"set","ref":0,"value":"x"}', '{"do":"browser_click","target":1}', '{"type":"click","x":1,"y":1}',
+    ],
+    bulk: [
+      '{"do":"type","ref":3,"text":"x"}', '{"do":"set","ref":0,"value":"x"}', '{"do":"fill"}', '{"do":"fill","fields":[]}',
+      '{"do":"fill","fields":[{"ref":0,"text":"山田"},{"ref":3,"text":"x"}]}', '{"do":"fill","fields":[{"ref":0,"text":"山田"},{"ref":4,"option":"ほかの順"}]}',
+      '{"do":"fill","fields":[{"ref":0,"text":"山田"},{"ref":0,"text":"鈴木"}]}',
     ],
     compact: [
       '{"do":"set","ref":3,"value":"x"}', '{"do":"set","ref":1,"value":"x"}', '{"do":"set","ref":4,"value":"ほかの順"}',
@@ -1002,4 +1009,14 @@ test('two unlike subjects go through the same parts, nothing of either known to 
     })
     assert.deepEqual(got, s.fields.map((label, i) => [label, s.typed[i], HOST]))
   }
+})
+
+test('another form of what was typed is told from another value: only the listed ways of writing the same count', () => {
+  const same = [['1500', '1,500'], ['1500000', '￥1,500,000'], ['1500', '1,500円'], ['1500', '1500.00'], ['ＡＢＣ商事', 'abc商事'], ['山田 花子', '山田　花子'], ['山田 花子', '山田花子'], ['0312345678', '03-1234-5678'], ['0312345678', '(03)1234-5678'], ['１２３－４５６７', '1234567'], ['09012345678', '090-1234-5678'], ['¥ 1500', '1,500 円'], ['１０ ２０', '10 20'], ['ﾔﾏﾀﾞ', 'ヤマダ']]
+  const other = [['1500', '900'], ['1500', '15,000'], ['1500', '-1500'], ['1.5', '15'], ['1,5', '15'], ['007', '7'], ['1-2', '12'], ['2027-1-11', '2027-11-1'], ['山田花子', '山田太郎'], ['東京都', '東京都（自動）'], ['a@example.com', 'aexample.com'], ['1500', '前の値'],
+    // Marks and spaces that part two numbers, and signs that only look like a digit, say something.
+    ['1000-2000', '10002000'], ['1234567', '(1234567)'], ['1234567', '1234567-'], ['10 20', '1020'], ['10 -20', '10-20'], ['2027-1-11', '2027111'], ['2027-1-111', '20271111'], ['10²', '102'], ['①', '1'],
+    ['1234567', '12-34567'], ['1234567890', '12-3456-7890'], ['0312345678', '0-3123-45678'], ['0312345678', '03(1234)5678'], ['1234,567', '1234567'], ['1,234,567', '123-4567']]
+  for (const [a, b] of same) assert.equal(sameButForm(a, b), true, `${a} ${b}`)
+  for (const [a, b] of other) for (const [x, y] of [[a, b], [b, a]]) assert.equal(sameButForm(x, y), false, `${x} ${y}`)
 })
