@@ -265,6 +265,25 @@ test('dropped for a reload that failed, the reading behind the table goes on', a
   assert.deepEqual(ids(), ['a', 'b'])
 })
 
+test('the kind gone, or records turned off, meanwhile: no longer said to be read, and not asked again', async () => {
+  const gone = await openedReading(['a'])
+  const p = followOutside('c1', gone.reads)
+  gone.asked[1].answer(ok('decision', ['x']))
+  await p
+  const { page } = useRecordsTableState.getState()
+  assert.deepEqual([ids(), page?.kind, page?.stopped, page?.outside], [['a'], 'task', 'kindGone', undefined])
+
+  resetRecordsTable()
+  const off = await openedReading(['a'])
+  const q = followOutside('c1', off.reads)
+  const none = { ...ok('task', []), available: false }
+  off.asked[1].answer(none)
+  await new Promise(r => setImmediate(r))
+  off.asked[2].answer(none)
+  await q
+  assert.deepEqual([useRecordsTableState.getState().page?.available, ids(), useRecordsTableState.getState().page?.outside], [false, [], undefined])
+})
+
 for (const [how, second] of [['a record comes twice', ok('task', ['b', 'c'], 4)], ['another total', ok('task', ['c', 'd'], 5)]] as const) {
   test(`the list moves while its pages are read again (${how}): nothing half-read is shown, it is read again later`, async () => {
     const { reads, asked } = await openedReading(['a', 'b'], 4)

@@ -137,7 +137,11 @@ async function readBehind(companyId: string, s: TableState, from: NonNullable<Ta
   for (;;) {
     const answer = await readRecordsTablePage(companyId, { kind, openOnly, offset: consumed }, reads).catch(() => null)
     if (!still()) return
-    if (!answer?.success || !answer.available || answer.kind !== kind || answer.outside?.state === 'reading') return askAgain()
+    if (!answer?.success) return askAgain()
+    // Not a read under way any more: records are off (the table says so), or the kind is gone (as for the next page).
+    if (!answer.available) return load(companyId, 'replace', reads)
+    if (answer.kind !== kind) { useRecordsTableState.setState({ page: { ...from, outside: undefined, stopped: 'kindGone' } }); return }
+    if (answer.outside?.state === 'reading') return askAgain()
     for (const r of answer.rows) rows.set(r.id, r)
     consumed += answer.rows.length
     if (rows.size < consumed || (whole ??= answer.total) !== answer.total) return askAgain()
