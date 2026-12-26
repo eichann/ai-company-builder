@@ -27,7 +27,7 @@ import {
   type BrowserOperatorFailure, type BrowserOperatorImage, type BrowserOperatorPrompt,
 } from '../../shared/browser-operator'
 import type { BrowserOperatorToolset } from '../../shared/browser-operator-toolsets'
-import { startHostProcess, stopHostProcess } from '../host-process'
+import { isFullPath, startHostProcess, stopHostProcess } from '../host-process'
 
 /** The CLI fixed for one request: its real path and the folders its PATH needs. */
 export interface BrowserOperatorCli {
@@ -75,6 +75,10 @@ export type BrowserOperatorStepResult = { ok: true; text: string } | { ok: false
 type Start = typeof startHostProcess
 
 const VERSION_TIMEOUT_MS = 10_000
+const WINDOWS = process.platform === 'win32'
+
+/** A step's folder goes with it. Windows refuses to remove one a program is still ending in, so it is tried again for a while. */
+const removeFolder = (dir: string) => fs.rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 }).catch(() => {})
 
 async function executableFile(path: string): Promise<boolean> {
   try {
@@ -117,7 +121,7 @@ function readVersion(cli: BrowserOperatorCli, parentEnv: BrowserOperatorStepJob[
     let out = ''
     let settled = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    const env = browserOperatorEnv(parentEnv, { pathDirs: cli.pathDirs, tmpdir: cwd })
+    const env = browserOperatorEnv(parentEnv, { pathDirs: cli.pathDirs, tmpdir: cwd, windows: WINDOWS })
     let child: ReturnType<Start>
     try { child = start({ command: cli.path, args: ['--version'], cwd, env, ownGroup: true }) } catch { resolve(''); return }
     const done = () => { if (!settled) { settled = true; clearTimeout(timer); resolve(out) } }
@@ -133,16 +137,18 @@ function readVersion(cli: BrowserOperatorCli, parentEnv: BrowserOperatorStepJob[
 /**
  * The CLI for one request (design memo §33 1-2, 1-5): the app's `claude` resolved to its real path,
  * a regular executable file (else `cli-missing`), at least the floor (`--version` unreadable or
- * older: `cli-too-old`).
+ * older: `cli-too-old`). On Windows a program itself (`.exe`) only: a `.cmd` needs cmd.exe, which would read the
+ * operator's fixed prompt as its own words (`start-failed`).
  */
 export async function resolveClaudeBrowserOperatorCli(
   cliPath: string, floor: string, parentEnv: BrowserOperatorStepJob['parentEnv'], start: Start = startHostProcess,
 ): Promise<BrowserOperatorResolved> {
-  if (!cliPath.startsWith('/')) return { ok: false, code: 'cli-missing' }
+  if (!isFullPath(cliPath)) return { ok: false, code: 'cli-missing' }
   let real: string
   try { real = await fs.realpath(cliPath) } catch { return { ok: false, code: 'cli-missing' } }
   if (!(await executableFile(real))) return { ok: false, code: 'cli-missing' }
-  const nodeDir = await nodeDirFor(real, cliPath, parentEnv.PATH)
+  if (WINDOWS && !/\.exe$/i.test(real)) return { ok: false, code: 'start-failed' }
+  const nodeDir = WINDOWS ? undefined : await nodeDirFor(real, cliPath, parentEnv.PATH)
   if (nodeDir === null) return { ok: false, code: 'start-failed' }
   const cli: BrowserOperatorCli = { path: real, pathDirs: [dirname(real), ...(nodeDir ? [nodeDir] : [])] }
   const minimum = parseCliVersion(floor)
@@ -151,7 +157,7 @@ export async function resolveClaudeBrowserOperatorCli(
     const version = parseCliVersion(await readVersion(cli, parentEnv, dir, start))
     if (!minimum || !version || compareCliVersions(version, minimum) < 0) return { ok: false, code: 'cli-too-old' }
   } finally {
-    await fs.rm(dir, { recursive: true, force: true }).catch(() => {})
+    await removeFolder(dir)
   }
   return { ok: true, cli }
 }
@@ -193,12 +199,12 @@ export async function runClaudeBrowserOperatorStep(job: BrowserOperatorStepJob, 
   try {
     tmp = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'acb-operator-tmp-')))
   } catch {
-    await fs.rm(cwd, { recursive: true, force: true }).catch(() => {})
+    await removeFolder(cwd)
     return { ok: false, code: 'start-failed' }
   }
   try {
     return await new Promise<BrowserOperatorStepResult>(resolve => {
-      const env = browserOperatorEnv(job.parentEnv, { pathDirs: job.cli.pathDirs, tmpdir: tmp })
+      const env = browserOperatorEnv(job.parentEnv, { pathDirs: job.cli.pathDirs, tmpdir: tmp, windows: WINDOWS })
       let child: ReturnType<Start>
       try {
         child = start({ command: job.cli.path, args: browserOperatorArgs(job.model, job.prompt, job.toolset), cwd, env, ownGroup: true })
@@ -250,7 +256,7 @@ export async function runClaudeBrowserOperatorStep(job: BrowserOperatorStepJob, 
       child.stdin.end(operatorInput(job.material, job.image))
     })
   } finally {
-    await fs.rm(cwd, { recursive: true, force: true }).catch(() => {})
-    await fs.rm(tmp, { recursive: true, force: true }).catch(() => {})
+    await removeFolder(cwd)
+    await removeFolder(tmp)
   }
 }
