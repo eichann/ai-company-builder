@@ -50,7 +50,7 @@ SYNC=(
   client/electron/sync/ client/electron/app-log.ts client/electron/protected-config.ts client/electron/write-guard.ts
   client/shared/auto-sync.ts client/shared/sparse-paths.ts client/shared/temp-save-file.ts client/shared/office-lock-files.ts
   client/shared/skill-leftovers.ts client/shared/skill-shelf.ts client/shared/write-access.ts client/shared/sync-notice-text.ts
-  client/shared/large-file-limit.ts client/shared/git-pathspec.ts
+  client/shared/large-file-limit.ts client/shared/git-pathspec.ts client/shared/pc-path.ts
   client/tests/sync/ client/tests/sync-harness/
   client/package.json ':(glob)client/tsconfig*.json'
   server/src/lib/push-check/ server/src/lib/git-exec.ts server/src/lib/git-server/
@@ -135,7 +135,7 @@ UI=(
 PERF=(
   client/tests/perf/ client/electron/app-log.ts client/electron/company-watcher.ts client/electron/git-search.ts
   client/electron/chat-history-store.ts client/electron/chat-history-archive.ts client/electron/features/chat-history/auto-archive.ts client/electron/sync/
-  client/shared/agents/ client/shared/chat-history-summary.ts client/shared/consultation-links.ts client/shared/sparse-paths.ts client/shared/git-pathspec.ts client/shared/task-consult.ts
+  client/shared/agents/ client/shared/chat-history-summary.ts client/shared/consultation-links.ts client/shared/sparse-paths.ts client/shared/git-pathspec.ts client/shared/pc-path.ts client/shared/task-consult.ts
   client/shared/own-words.ts client/shared/relay.ts client/shared/automatic-start.ts
   client/src/features/chat/ client/src/features/files/ client/src/shared/lib/
   ':(glob)client/tsconfig*.json' client/package.json shared/core/paths.ts
@@ -193,7 +193,7 @@ KIT=(
   plugin-kit/ shared/
   client/shared/ client/electron/ client/src/ client/tests/plugin-demo/
   server/src/ admin/src/ admin/app/
-  server/tests/fakes/hubspot/ server/tests/fixtures/plugins/sample-hub/
+  server/tests/fakes/hubspot/ server/tests/fixtures/plugins/sample-hub/ server/tests/helpers/concerned.ts
 )
 
 pathspecs() {

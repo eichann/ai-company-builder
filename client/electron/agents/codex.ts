@@ -1,4 +1,5 @@
 import { logCode, logErrorName, logInfo, logWarn } from '../app-log'
+import { osAbilities } from '../os-abilities'
 import { startReferenceMcp } from '../consultations/mcp'
 import { COMPANY_FILES_SERVER, startCompanyFilesMcp } from '../company-files/tools'
 import { REVIEW_SERVER, startReviewMcp } from '../review/tools'
@@ -79,8 +80,8 @@ export async function requireChatGPT(rpc: CodexTransport) {
   const result = await rpc.request<{ account: { type: string } | null }>('account/read', { refreshToken: false })
   if (result.account?.type !== 'chatgpt') throw new Error('CodexにChatGPTアカウントでログインしてください。ターミナルで codex login を実行後、再確認してください。')
 }
-export async function getCodexStatus(env: Record<string, string>, platform: NodeJS.Platform = process.platform, checkVersion: CodexVersionCheck = checkInstalledCodex): Promise<CodexStatus> {
-  if (platform === 'win32') return { unsupported: true, available: false, authenticated: false, models: [], error: CODEX_WINDOWS_UNSUPPORTED }
+export async function getCodexStatus(env: Record<string, string>, platform?: NodeJS.Platform, checkVersion: CodexVersionCheck = checkInstalledCodex): Promise<CodexStatus> {
+  if (!osAbilities(platform).runsCodex) return { unsupported: true, available: false, authenticated: false, models: [], error: CODEX_WINDOWS_UNSUPPORTED }
   let rpc: CodexRpc | undefined
   let authenticated = false
   try {
@@ -115,7 +116,7 @@ function createModel(config: Config, request: Request, title = false, createRpc:
       return { content: [{ type: 'text', text }], warnings: [], usage: finish.usage, finishReason: finish.finishReason, providerMetadata: finish.providerMetadata }
     },
     async doStream(options) {
-      if (process.platform === 'win32') throw new Error(CODEX_WINDOWS_UNSUPPORTED)
+      if (!osAbilities().runsCodex) throw new Error(CODEX_WINDOWS_UNSUPPORTED)
       let referenceMcp: Awaited<ReturnType<typeof startReferenceMcp>> | undefined
       let companyFilesMcp: Awaited<ReturnType<typeof startCompanyFilesMcp>> | undefined
       let reviewMcp: Awaited<ReturnType<typeof startReviewMcp>> | undefined
@@ -595,7 +596,7 @@ function holdingPrivate(config: Record<string, unknown>, held: readonly string[]
 
 export function createCodexConnection(config: Config, createRpc: RpcFactory = defaultRpc, checkVersion: CodexVersionCheck = versionCheckFor(createRpc)): AgentConnection {
   return {
-    id: 'codex', ownsConversation: true, authenticationError: () => process.platform === 'win32' ? CODEX_WINDOWS_UNSUPPORTED : undefined,
+    id: 'codex', ownsConversation: true, authenticationError: () => osAbilities().runsCodex ? undefined : CODEX_WINDOWS_UNSUPPORTED,
     isMissingSession: (error, id) => error instanceof MissingAgentSession && error.sessionId === id,
     // An unattended step needs the restrictions it names; Codex has none of them built (ai-turns.md).
     createChatModel: request => {

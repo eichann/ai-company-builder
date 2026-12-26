@@ -3,6 +3,7 @@
 // screen or the front — on a Mac it lies behind every app's windows — until the person asks for it (`toFront`) or clicks it.
 import type { Rect } from './browser-window-place'
 import type { BrowserWindowOpener } from './features/browser/controller'
+import { osAbilities } from './os-abilities'
 
 /** What is used of the shell's window. */
 export interface ShowableWindow {
@@ -26,8 +27,7 @@ export interface WindowShowing {
 
 /** `place`: where it goes when the person first asks for a window the AI opened (null: it stays where it is). */
 export function windowShowing(win: ShowableWindow, how: { openedBy: BrowserWindowOpener; place: () => Rect | null; platform?: NodeJS.Platform }): WindowShowing {
-  // Only a Mac has a level below the ordinary windows (elsewhere the call would keep the window on top of them all).
-  const mac = (how.platform ?? process.platform) === 'darwin'
+  const { keepsWindowBehind } = osAbilities(how.platform)
   /** Not yet asked for by the person. */
   let unasked = how.openedBy === 'ai'
   let lowered = false
@@ -43,7 +43,7 @@ export function windowShowing(win: ShowableWindow, how: { openedBy: BrowserWindo
       if (how.openedBy === 'person') { win.show(); return }
       // Asked for before its page was there: it is in front already.
       if (!unasked) return
-      if (mac) {
+      if (keepsWindowBehind) {
         lowered = true
         win.setAlwaysOnTop(true, 'normal', -1)
         // They clicked it themselves, where nothing covered it: an ordinary window from then on.

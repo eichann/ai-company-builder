@@ -4,12 +4,12 @@
  * one of the allowed roots (company folders the member opened), exactly as
  * before the query was introduced.
  */
-import fs from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { localFilePathFromUrl } from '../shared/local-file-url'
 import { isVideoFileName, localVideoPathFromUrl } from '../shared/video-files'
+import { openItself } from './verified-files'
 
 export type LocalFileTarget =
   | { ok: true; path: string }
@@ -69,14 +69,12 @@ export function localVideoTarget(url: string, allowedRoots: Iterable<string>): L
   return insideRoots(filePath, allowedRoots)
 }
 
-const O_NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0
-const O_NONBLOCK = fs.constants.O_NONBLOCK ?? 0
 const VIDEO_TYPES: Record<string, string> = { '.mp4': 'video/mp4', '.mov': 'video/quicktime' }
 
 /**
  * A checked video file, streamed from disk: the whole file (200), only the
  * bytes a `Range` header asks for (206), or 416. Never cached. 404 when it is
- * gone, is a link (opened with `O_NOFOLLOW` where the system has it) or is not
+ * gone, is a link (`openItself`) or is not
  * a regular file. Opened once and read from that handle, so a link swapped in
  * after the checks leads nowhere.
  */
@@ -84,7 +82,7 @@ export async function videoFileResponse(filePath: string, rangeHeader: string | 
   let handle: FileHandle
   let size: number
   try {
-    handle = await fs.promises.open(filePath, fs.constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    handle = await openItself(filePath)
   } catch {
     return new Response('Not found', { status: 404 })
   }

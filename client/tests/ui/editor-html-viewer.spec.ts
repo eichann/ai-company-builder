@@ -258,6 +258,27 @@ test('全画面 covers the window with the document; 全画面を終える puts 
   expectNoPageErrors(state)
 })
 
+// The app's smallest window, and a wide one.
+for (const width of [1000, 1440]) {
+  test(`ログインが切れました over a full-screen document (${width} wide): made small it covers neither the document nor 全画面を終える`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 })
+    const state = await open(page)
+    await page.getByRole('button', { name: '全画面' }).click()
+    const banner = page.getByTestId('sign-in-ended-banner')
+    await page.evaluate(() => (window as unknown as { __acbEndSignIn: () => void }).__acbEndSignIn())
+    await expect(banner).toContainText('いまの内容は古いかもしれません')
+    await expect.poll(() => lastBounds(page)).toBeNull()
+    await banner.getByRole('button', { name: '小さくする' }).click()
+    await expect.poll(() => lastBounds(page)).toBeTruthy()
+    const small = (await banner.getByRole('button').boundingBox())!
+    expect(small.y + small.height).toBeLessThanOrEqual((await lastBounds(page))!.y)
+    await page.getByRole('button', { name: '全画面を終える' }).click({ trial: true })
+    await banner.getByRole('button', { name: 'ログインが切れました' }).click()
+    await expect(banner.getByRole('button', { name: 'ログインし直す' })).toBeVisible()
+    expectNoPageErrors(state)
+  })
+}
+
 const SLIDES = `${ROOT}/営業部/報告/提案スライド.html`
 const inserted = (page: Page) => page.evaluate(() => (window as unknown as { __acbInserted: string[] }).__acbInserted)
 const band = (page: Page) => page.getByTestId('blocked-parts-band')

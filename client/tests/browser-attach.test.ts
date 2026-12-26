@@ -16,12 +16,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { assembleHeldParts, attachCardItem, builtBodySendable, heldPartsOf, HELD_PARTS_LIMITS, BROWSER_ATTACH_LIMITS, type AttachedFile, type HeldPart } from '../shared/browser-attach'
 import { readHeldWrite } from '../shared/browser-frame-writes'
 import { createRunAttachments, isStandIn, type PickedCopy } from '../electron/features/browser/attach-files'
+import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const B = 'WebKitFormBoundaryX1'
 const CT = `multipart/form-data; boundary=${B}`
@@ -111,7 +111,7 @@ test('the card row tells the file by name, size, folder and day', () => {
 })
 
 function company(): { root: string; temp: string } {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-attach-'))
+  const base = makeTempDir('acb-attach-')
   const root = path.join(base, 'company')
   fs.mkdirSync(path.join(root, '営業', '契約書'), { recursive: true })
   fs.writeFileSync(path.join(root, '営業', '契約書', 'a.pdf'), Buffer.from(pdf))

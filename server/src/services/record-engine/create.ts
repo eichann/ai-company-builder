@@ -34,7 +34,7 @@ import { inheritedAudience } from './audience'
 import { inAudience } from '../record-access'
 import { placeOfRow } from './service-writer'
 import { coreStepCreateTypes } from '../../../shared/core/ai-runs'
-import { aiMayPlace, defaultBundleFolder, type MadePlace } from '../../../shared/core/bundle-place'
+import { aiMayPlace, chosenReaders, defaultBundleFolder, type MadePlace } from '../../../shared/core/bundle-place'
 import { followLinkMisses, followLinkName, followLinkRefusal, followWords, linkedParent, PLACE_NOT_FOR_TYPE, placeWithin, PRIVATE_NOT_FOR_TYPE, WIDER_THAN_BUNDLE } from './bundle-place'
 import { notInStep } from '../not-in-step'
 
@@ -279,16 +279,18 @@ export function creating(ctx: EngineContext) {
     /**
      * The member's AI (`POST /api/records-ai/item`, tool records_create): `create` after the
      * AI's defaults (`aiPlacement`, and a due for what comes from a message: `messageDue`). The
-     * answer says where it went (`placed`), for the AI to tell. `alone`: made by a run on a record that began by itself.
+     * answer says where it went (`placed`), for the AI to tell. `call` (plugin-steps.ts `callOf`; not said: nobody asked) —
+     * `unpressed`: made by a run on a record that began by itself, its member's alone. The member asked for it (`aiMayPlace`)
+     * only in their own turn (`askedTurn`, their words in this very turn), never in a run, whoever's press began the run.
      */
-    createByAi(member: Member, actor: ActorInput, body: unknown, held?: HeldInWrite<Refusal>, alone = false) {
+    createByAi(member: Member, actor: ActorInput, body: unknown, held?: HeldInWrite<Refusal>, call: { asked: boolean; inRun: boolean; unpressed: boolean } = { asked: false, inRun: true, unpressed: false }) {
       const outsideStep = builtInStepRefusal(member, actor, body)
       if (outsideStep) return outsideStep
       const others = othersNamedRefusal(member, body)
       if (others) return others
       const off = deps.ownAiMakes?.(member, actor, madeOf(body)) ?? null
       if (off) return off
-      return api.create(member, actor, messageDue(member, aiDefaults(member, body)), alone ? { alone } : undefined, held)
+      return api.create(member, actor, messageDue(member, aiDefaults(member, body)), { ...(call.unpressed ? { alone: true as const } : {}), asked: call.asked && !call.inRun && !!actor.askedTurn && !actor.runId }, held)
     },
 
     /**
@@ -301,8 +303,10 @@ export function creating(ctx: EngineContext) {
      *
      * `chosen.alone` (what a plugin's step that began by itself makes, plugin-steps.ts): checked as made in the folder
      * given, and stored as the member's alone — no owner or admin reads it — until `share` places it.
+     *
+     * `chosen.asked`: a member asked their AI for it (`aiMayPlace`; left out: nobody did).
      */
-    create(member: Member, actor: ActorInput, body: unknown, chosen?: { id?: string; alone?: true }, held?: HeldInWrite<Refusal>): Outcome<{ record: RecordSummary; entry: LedgerEntry | null; reused?: true; note?: string; similar?: { id: string; title: string }; placed?: { personal: boolean; folder: string | null; membersOnly?: true } }> {
+    create(member: Member, actor: ActorInput, body: unknown, chosen?: { id?: string; alone?: true; asked?: boolean }, held?: HeldInWrite<Refusal>): Outcome<{ record: RecordSummary; entry: LedgerEntry | null; reused?: true; note?: string; similar?: { id: string; title: string }; placed?: { personal: boolean; folder: string | null; membersOnly?: true } }> {
       const opened = open(member)
       if (!opened) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const { records, reader } = opened
@@ -549,9 +553,23 @@ export function creating(ctx: EngineContext) {
       if (actor.kind === 'ai') {
         const fromMeeting = meetingFolder(records, links)
         const from = source ?? (fromMeeting && 'folder' in fromMeeting ? { folder: fromMeeting.folder, personalOwner: null, members: null } : null)
-        // A business plugin's 「見られる人」 set to the whole company (`ofType`, read above for this write; plugins.md "Who sees its records").
-        const forEveryone = ofType !== null && ofType.subjects.length > 0 && ofType.subjects.every(s => s.type === 'everyone')
-        if (!aiMayPlace({ folder, personalOwner, members }, from, forEveryone)) {
+        // Of the links themselves, not of the place they gave: a meeting or a parent that gives none is still what it is made from.
+        const targets = links.flatMap(l => (l.targetId === null ? [] : [{ link: l.name, id: l.targetId }]))
+        // A type that follows a parent is made for one, also when none is named: without it nothing says who may read it.
+        const fromRecord = followLinkName(def) !== null || records.byIds(targets.map(t => t.id)).some(r => r.type === 'meeting')
+        // A business plugin's 「見られる人」 (`ofType`) as read above for this write (plugins.md "Who sees its records").
+        const made = { readers: isPluginType ? chosenReaders(ofType) : null, asked: chosen?.asked === true, fromRecord }
+        // Allowed for those chosen readers alone: it stands in the department the business's records are put in, when they
+        // are (`typePlace`), else the readers of the rest would be fewer than its own. One it cannot be put in: refused.
+        const ownPlace = aiMayPlace({ folder, personalOwner, members }, from, { ...made, asked: false })
+        let placed = ownPlace || aiMayPlace({ folder, personalOwner, members }, from, made)
+        if (placed && !ownPlace) {
+          const its = deps.typePlace ? deps.typePlace(member.companyId, def.name) : { folder: null }
+          const at = its?.folder ? placeFolder(member, def.name, its.folder, reader) : null
+          placed = its !== null && (its.folder === null || typeof at === 'string')
+          if (typeof at === 'string') folder = at
+        }
+        if (!placed) {
           const r = isPluginType ? AI_PLUGIN_PLACE_REQUIRED : AI_PLACE_REQUIRED
           return bad(r.error, r.code)
         }
@@ -667,7 +685,11 @@ export function creating(ctx: EngineContext) {
       if (initial === null || !noTurnStates(def).has(initial)) tell(member, [fields.next_actor, fields.assignee], { type: def.name, entry, fields })
       else quietly(member.companyId, { type: def.name, entry, fields })
       return ok({
-        record: summaryOf(records, id, reader), entry, placed: { personal: personalOwner !== null, folder, ...(members !== null ? { membersOnly: true as const } : {}) },
+        record: summaryOf(records, id, reader), entry, placed: {
+          personal: personalOwner !== null, folder,
+          // Some people only: a list, or — with no folder — an audience naming less than the whole company (never told 「会社全体」).
+          ...(members !== null || (folder === null && chosenReaders(audience) === 'some') ? { membersOnly: true as const } : {}),
+        },
         ...(similar ? { similar, ...(slotNote ? { note: slotNote } : {}) } : {}),
       })
     },

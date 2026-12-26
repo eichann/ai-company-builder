@@ -4,7 +4,7 @@
 //   node .github/scripts/sync-shard.mjs <shard 1..4>          # run it
 //   node .github/scripts/sync-shard.mjs <shard 1..4> --list   # print its files
 //
-// The groups are balanced by measured duration (CI logs of 2026-10-24): node's
+// The groups are balanced by measured duration (CI logs of 2026-12-26): node's
 // own `--test-shard` splits by file index, which leaves the longest file
 // (private-folders, ~260 s alone) on one runner. That file is split in two
 // with SYNC_HARNESS_PART (`<file>#k/n`; see the file). The LAST shard also
@@ -18,15 +18,18 @@ import { fileURLToPath } from 'node:url'
 
 // `soak.test.ts@<worlds>` runs only those soak worlds (plain, mixed, private):
 // the others get their seed list set to `none`, the rest of the soak settings
-// come from the workflow. Measured on main (full soak, 2026-10-24): plain ~70 s,
-// mixed ~120 s, private ~112 s — so plain moves to shard 2.
+// come from the workflow. The seconds are each file's own on main (full soak, GitHub's Intel
+// Mac, 2026-12-26); a shard runs about three files side by side, so it takes a third of its sum
+// or its longest file, whichever is more. No sum is far above the others.
 const GROUPS = [
-  ['private-folders.test.ts#1/2', 'folder-exclusions.test.ts', 'characterization.test.ts'],
-  ['private-folders.test.ts#2/2', 'scenarios.test.ts', 'findings.test.ts', 'soak.test.ts@plain'],
-  ['partial-clone.test.ts', 'outside-checkout.test.ts', 'write-denied.test.ts', 'large-files.test.ts'],
-  // + every file not listed above (harness self-test, user hooks, new files).
-  // The two heavier soak worlds run one after another, so nothing else long
-  // goes here.
+  // 377 + 368 + 141 + 181
+  ['private-folders.test.ts#1/2', 'folder-exclusions.test.ts', 'characterization.test.ts', 'soak.test.ts@plain'],
+  // 373 + 505 + 83 (scenarios alone is the longest file: nothing more here)
+  ['private-folders.test.ts#2/2', 'scenarios.test.ts', 'findings.test.ts'],
+  // 216 + 176 + 123 + 110 + 324
+  ['partial-clone.test.ts', 'outside-checkout.test.ts', 'write-denied.test.ts', 'large-files.test.ts', 'interrupted.test.ts'],
+  // 256, + every file not listed above (about 660 together; new files land here, so look again when this
+  // shard is the slowest).
   ['soak.test.ts@mixed,private'],
 ]
 const SOAK_WORLD_SEEDS = { plain: 'SYNC_SOAK_SEEDS', mixed: 'SYNC_SOAK_MIXED_SEEDS', private: 'SYNC_SOAK_PRIVATE_SEEDS' }

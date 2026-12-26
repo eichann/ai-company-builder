@@ -14,13 +14,13 @@ state_labels: { open: 受けた, doing: やっている, done: 終えた, droppe
 initial: open
 final: [done, dropped]
 actions:
-  take:         { label: 引き受ける, from: [open], to: doing, who: [assignee, role:desk_lead, admin], via: [screen, plugin] }
-  finish:       { label: 終えた, from: [doing], to: done, who: [assignee, role:desk_lead, admin], via: [screen, plugin] }
-  back_to_open: { label: 受けた状態に戻す, from: [doing], to: open, who: [assignee, role:desk_lead, admin], note: required, via: [screen, plugin] }
-  drop:         { label: 取りやめる, from: [open, doing], to: dropped, who: [requester, role:desk_lead, admin], note: required, via: [screen, plugin] }
+  take:         { label: 引き受ける, from: [open], to: doing, who: [assignee, role:desk_lead, admin], ai_on_request: [assignee], via: [screen, plugin] }
+  finish:       { label: 終えた, from: [doing], to: done, who: [assignee, role:desk_lead, admin], ai_on_request: [assignee], via: [screen, plugin] }
+  back_to_open: { label: 受けた状態に戻す, from: [doing], to: open, who: [assignee, role:desk_lead, admin], ai_on_request: [assignee], note: required, via: [screen, plugin] }
+  drop:         { label: 取りやめる, from: [open, doing], to: dropped, who: [requester, role:desk_lead, admin], ai_on_request: [requester], note: required, via: [screen, plugin] }
   reopen:       { label: 開き直す, from: [done, dropped], to: open, who: [role:desk_lead, admin], note: required, via: [screen, plugin] }
-  set_due:      { label: 期日を決める, from: [open, doing], who: [assignee, role:desk_lead, admin], args: { due: date }, via: [screen, plugin, run] }
-  set_hours:    { label: かかった時間を直す, from: [doing, done], who: [assignee, role:desk_lead, admin], args: { hours: number }, via: [screen, plugin, run] }
+  set_due:      { label: 期日を決める, from: [open, doing], who: [assignee, role:desk_lead, admin], ai_on_request: [assignee], args: { due: date }, via: [screen, plugin, run] }
+  set_hours:    { label: かかった時間を直す, from: [doing, done], who: [assignee, role:desk_lead, admin], ai_on_request: [assignee], args: { hours: number }, via: [screen, plugin, run] }
 ---
 # 頼みごと
 
