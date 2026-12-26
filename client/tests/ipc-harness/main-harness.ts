@@ -121,10 +121,13 @@ export async function loadMain(options: { config?: Record<string, unknown> } = {
   const base = fs.realpathSync(makeTempDir('acb-ipc-', { keep: !!process.env.IPC_HARNESS_KEEP }))
   const userData = path.join(base, 'userData')
   const documents = path.join(base, 'Documents')
+  const downloads = path.join(base, 'Downloads')
   fs.mkdirSync(userData, { recursive: true })
   fs.mkdirSync(documents, { recursive: true })
+  fs.mkdirSync(downloads, { recursive: true })
   fake.paths.userData = userData
   fake.paths.documents = documents
+  fake.paths.downloads = downloads
   fake.paths.appPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
   fs.writeFileSync(path.join(userData, 'config.json'), JSON.stringify({ serverUrl: SERVER_URL, ...options.config }, null, 2))
   // Not the first start after the update (services/account-folders.ts): no account inherits; a test about the update
