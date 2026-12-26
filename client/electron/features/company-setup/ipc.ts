@@ -18,6 +18,7 @@ import type { AppGit } from '../../services/app-git'
 import type { Session } from '../../services/session'
 import { decideCompanyFolder, inspectLocalFolder, sameCompanyRemote, watchPackBytes, type CompanyFolderDecision } from '../../sync/company-folder'
 import { checkoutSelectedDepartments } from '../../sync/first-setup'
+import { keepLineEndingsIfNew } from '../../sync/line-endings'
 import { configureOrigin, explicitRemoteAllowed, OTHER_SERVER_MESSAGE } from '../../sync/remote'
 import { isDownloadFailure } from '../../sync/sparse'
 import type { PathGuard } from '../ports'
@@ -336,6 +337,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
       if (!fs.existsSync(path.join(repoPath, '.git'))) {
         await git.init()
       }
+      await keepLineEndingsIfNew(git)
       stopProgress = watchPackBytes(repoPath, receivedBytes => {
         if (!event.sender.isDestroyed()) event.sender.send('setup:progress', { repoPath, receivedBytes })
       })

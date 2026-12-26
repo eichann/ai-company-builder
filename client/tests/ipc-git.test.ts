@@ -322,6 +322,36 @@ test('git:setupCompanyRemote offline on this company\'s clone: settled before th
   await h.allowRoot(root)
 })
 
+test('git:setupCompanyRemote where git asks for CRLF by itself (Windows): a new folder keeps line endings, an existing one is left as it is', async t => {
+  const url = serverRepo('endings', { '営業/run.sh': '#!/bin/sh\necho a\n', '営業/windows.txt': 'a\r\n' })
+  h.server.on('GET', '/api/git/repos/co-e', { json: { success: true, data: { companyId: 'co-e', httpsUrl: url } } })
+  h.server.on('GET', '/api/me', { json: { success: true, data: { email: 'me@example.com', name: 'Me' } } })
+  h.server.on('GET', '/api/companies/co-e/departments', { json: { success: true, data: [{ folder: '営業' }] } })
+  // One of the places git reads a computer's settings from.
+  const settings = path.join(h.base, 'windows-settings')
+  writeFiles(settings, { 'git/config': '[core]\n\tautocrlf = true\n' })
+  const before = process.env.XDG_CONFIG_HOME
+  process.env.XDG_CONFIG_HOME = settings
+  t.after(() => { if (before === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = before })
+  const setup = async (dir: string, selected?: string[]) => {
+    await h.allowRoot(dir)
+    assert.equal((await h.invoke<{ success: boolean }>('git:setupCompanyRemote', dir, 'co-e', selected)).success, true)
+  }
+  const read = (dir: string, name: string) => fs.readFileSync(path.join(dir, '営業', name), 'utf-8')
+
+  for (const [name, selected] of [['endings-full', undefined], ['endings-picked', ['営業']]] as const) {
+    const dir = h.companyDir(name)
+    await setup(dir, selected && [...selected])
+    assert.deepEqual([read(dir, 'run.sh'), read(dir, 'windows.txt')], ['#!/bin/sh\necho a\n', 'a\r\n'], name)
+  }
+
+  const old = h.companyDir('endings-old')
+  git(h.base, h.base, ['-c', 'core.autocrlf=true', 'clone', '-q', url, old])
+  await setup(old)
+  assert.equal(read(old, 'run.sh'), '#!/bin/sh\r\necho a\r\n')
+  assert.throws(() => git(h.base, old, ['config', '--local', '--get', 'core.autocrlf']))
+})
+
 test('git:setupCompanyRemote: join (full or picked departments), owner first push, refusals', async () => {
   const url = serverRepo('setup', { '営業/a.md': 'a', '開発/b.md': 'b', 'README.md': 'r' })
   h.server.on('GET', '/api/git/repos/co-x', { json: { success: true, data: { companyId: 'co-x', httpsUrl: url } } })
