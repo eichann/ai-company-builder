@@ -10,44 +10,32 @@
  * - neither the file's name nor its id is logged.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { chmodSync, rmSync, writeFileSync } from 'fs'
-import { join } from 'path'
 import { createHash, randomBytes } from 'crypto'
-import type { AddressInfo } from 'net'
-import { serve, type ServerType } from '@hono/node-server'
-import { createFakeGoogle, type FakeGoogle } from '../fakes/google/fake-google'
+import type { FakeGoogle } from '../fakes/google/fake-google'
 import { GOOGLE_SEED } from '../fakes/google/seed'
 import { keepDrivePicks } from '../helpers/drive-picks'
-import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { startPracticeGoogle } from '../helpers/practice-google'
+import { addCompany, turnOnRecords } from '../helpers/company-rows'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
 const EMAILS: Record<string, string> = { 'm-owner': 'owner@div.example', 'm-sato': GOOGLE_SEED.member, 'm-tanaka': GOOGLE_SEED.colleague }
 const currentUser = vi.hoisted(() => ({ id: null as string | null }))
-vi.mock('../../src/lib/auth', () => ({
-  getUserFromRequest: vi.fn().mockImplementation(async () =>
-    currentUser.id ? { id: currentUser.id, email: `${currentUser.id}@x`, name: currentUser.id, image: null, emailVerified: true } : null),
-  getUsersByIds: vi.fn().mockImplementation((ids: string[]) =>
-    new Map(ids.filter(id => EMAILS[id]).map(id => [id, { email: EMAILS[id], name: id }]))),
-  auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
-}))
+vi.mock('../../src/lib/auth', async () => (await import('../helpers/fake-auth')).fakeAuth(currentUser, id => EMAILS[id] ? { email: EMAILS[id], name: id } : undefined))
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
 const CO = 'linked-co'
 const PUBLIC = 'http://localhost:13017'
-const REDIRECT = `${PUBLIC}/api/oauth/google/callback`
 const CLIENT_ID = '123456789012-linkedclient.apps.googleusercontent.com'
 const C = `/api/companies/${CO}`
 const QUOTE = GOOGLE_SEED.handNotesPdf
-const ts = () => new Date().toISOString()
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let app: any, db: any, services: any
 let google: FakeGoogle
-let googleServer: ServerType
-let kekDir: string
+let stopGoogle: () => Promise<void>
 const logLines: string[] = []
 /** Told of each answer of Google's right before it leaves for the app. */
 const answering: { on: ((url: URL) => void | Promise<void>) | null } = { on: null }
@@ -102,21 +90,10 @@ const attach = (d: Json, linked: unknown, expectedVersion = d.version) => ai('PO
 const now = async (d: Json) => (await person('m-sato', 'GET', `/outbound/${d.id}`)).body.data.draft
 
 beforeAll(async () => {
-  google = createFakeGoogle({})
-  google.addClient({ clientId: CLIENT_ID, clientSecret: 'fake-google-secret-NOT-REAL-linked-012345', redirectUris: [REDIRECT] })
-  googleServer = serve({ fetch: async (req: Request, ...rest: unknown[]) => {
-    const answer = await (google.app.fetch as (...a: unknown[]) => Response | Promise<Response>)(req, ...rest)
-    await answering.on?.(new URL(req.url))
-    return answer
-  }, port: 0, hostname: '127.0.0.1' })
-  await new Promise(r => setTimeout(r, 50))
-  kekDir = makeTempDir('acb-linked-kek-')
-  writeFileSync(join(kekDir, 'kek'), randomBytes(32).toString('base64'))
-  chmodSync(join(kekDir, 'kek'), 0o600)
-  Object.assign(process.env, {
-    BROKER_KEK_FILE: join(kekDir, 'kek'), PUBLIC_URL: PUBLIC, ACB_ALLOW_FAKE_UPSTREAMS: '1',
-    ACB_FAKE_GOOGLE_URL: `http://127.0.0.1:${(googleServer.address() as AddressInfo).port}`,
-  })
+  ;({ google, stop: stopGoogle } = await startPracticeGoogle({
+    publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: 'fake-google-secret-NOT-REAL-linked-012345' }],
+    around: async (req, answer) => { const r = await answer(); await answering.on?.(new URL(req.url)); return r },
+  }))
   for (const level of ['log', 'warn', 'error', 'info'] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logLines.push(args.map(String).join(' ')) })
   }
@@ -136,16 +113,8 @@ beforeAll(async () => {
   app.route('/api/companies/:companyId', drive.googleDriveRoute)
   app.route('/api/google-picker', drive.googlePickerPageRoute)
   app.route('/api/oauth', (await import('../../src/routes/oauth')).oauthRoute)
-  db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, 'm-owner', ts(), ts())
-  for (const [u, role] of [['m-owner', 'owner'], ['m-sato', 'member'], ['m-tanaka', 'member']]) {
-    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${u}`, u, CO, role, ts(), ts())
-  }
-  const { ensureCompanyScope } = await import('../../src/adapters/sqlite/permission-store')
-  const { ensureCoreTypes } = await import('../../src/services/record-index')
-  const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
-  ensureCompanyScope(db, CO)
-  db.prepare('INSERT INTO record_settings (company_id, enabled, updated_at, updated_by) VALUES (?, 1, ?, ?)').run(CO, ts(), 'x')
-  ensureCoreTypes(sqliteCompanyData(db).forCompany(CO).records, ts())
+  addCompany(db, CO, { 'm-owner': 'owner', 'm-sato': 'member', 'm-tanaka': 'member' })
+  await turnOnRecords(db, CO)
   expect((await person('m-owner', 'PUT', '/google/client', { clientId: CLIENT_ID, clientSecret: 'fake-google-secret-NOT-REAL-linked-012345', domain: GOOGLE_SEED.internalDomain })).status).toBe(200)
   expect((await person('m-owner', 'PUT', '/google/picker', { apiKey: 'fake-picker-key-NOT-REAL-0123456789abcd', appId: '123456789012' })).status).toBe(200)
   await allowDrive('m-sato')
@@ -156,12 +125,7 @@ beforeAll(async () => {
   token = t.body.data.token
 })
 
-afterAll(async () => {
-  google.close()
-  await new Promise(r => googleServer.close(r))
-  rmSync(kekDir, { recursive: true, force: true })
-  for (const k of ['BROKER_KEK_FILE', 'PUBLIC_URL', 'ACB_ALLOW_FAKE_UPSTREAMS', 'ACB_FAKE_GOOGLE_URL']) delete process.env[k]
-})
+afterAll(() => stopGoogle())
 
 describe('a PDF linked to a mail\'s case in Drive', () => {
   it('is attached as Drive gives it now: the card opens those bytes under the mail\'s sha256, though the file changes in Drive afterwards; again, nothing changes', async () => {

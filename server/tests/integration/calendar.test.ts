@@ -22,14 +22,11 @@
  * - nothing kept, no address or attendee name, `no-store`.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { chmodSync, rmSync, writeFileSync } from 'fs'
-import { join } from 'path'
-import { randomBytes } from 'crypto'
-import type { AddressInfo } from 'net'
-import { serve, type ServerType } from '@hono/node-server'
-import { createFakeGoogle, type FakeGoogle } from '../fakes/google/fake-google'
+import type { FakeGoogle } from '../fakes/google/fake-google'
 import { defaultGoogleSeed, GOOGLE_SEED } from '../fakes/google/seed'
-import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { jsonRequest } from '../helpers/json-request'
+import { startPracticeGoogle } from '../helpers/practice-google'
+import { addCompany, addMembers } from '../helpers/company-rows'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
@@ -41,21 +38,13 @@ const EMAILS: Record<string, { email: string; name: string }> = {
   'cal-other-owner': { email: 'boss@other.example', name: '他社 社長' },
 }
 const currentUser = vi.hoisted(() => ({ id: null as string | null }))
-vi.mock('../../src/lib/auth', () => ({
-  getUserFromRequest: vi.fn().mockImplementation(async () =>
-    currentUser.id ? { id: currentUser.id, email: `${currentUser.id}@x`, name: currentUser.id, image: null, emailVerified: true } : null),
-  getUsersByIds: vi.fn().mockImplementation((ids: string[]) =>
-    new Map(ids.filter(id => EMAILS[id]).map(id => [id, EMAILS[id]]))),
-  auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
-}))
+vi.mock('../../src/lib/auth', async () => (await import('../helpers/fake-auth')).fakeAuth(currentUser, id => EMAILS[id]))
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
 const PUBLIC = 'http://localhost:13003'
-const REDIRECT = `${PUBLIC}/api/oauth/google/callback`
 const CLIENT_ID = '123456789012-calendar.apps.googleusercontent.com'
 const SECRET = 'fake-google-secret-NOT-REAL-calendar-0123456789'
-const ts = () => new Date().toISOString()
 const SALES_TITLE = '研修導入のご相談（株式会社サンプル）'
 const INTERNAL_TITLE = '営業定例（社内）'
 const FOLLOW_UP_TITLE = '研修導入のご相談 2回目（株式会社サンプル）'
@@ -69,21 +58,14 @@ const LAST_DAY_EVENT = 'l0last0da0sato01'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let app: any, services: any, db: any
 let google: FakeGoogle
-let googleServer: ServerType
-let kekDir: string
+let stopGoogle: () => Promise<void>
 let CO: string
 const OTHER = 'cal-other'
 const logLines: string[] = []
 
-async function call(user: string | null, method: string, path: string, body?: unknown): Promise<{ status: number; body: Json; text: string; headers: Headers }> {
+async function call(user: string | null, method: string, path: string, body?: unknown) {
   currentUser.id = user
-  const res: Response = await app.request(`${PUBLIC}${path}`, {
-    method, headers: { 'Content-Type': 'application/json' }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-  })
-  const text = await res.text()
-  let json: Json = null
-  try { json = JSON.parse(text) } catch { /* a page */ }
-  return { status: res.status, body: json, text, headers: res.headers }
+  return jsonRequest(app, `${PUBLIC}${path}`, { method, body })
 }
 const C = (co = CO) => `/api/companies/${co}`
 const today = (user: string, co = CO) => call(user, 'GET', `${C(co)}/me/calendar/today`)
@@ -104,12 +86,6 @@ async function allow(user: string, email: string) {
   expect(page.status, page.text).toBe(200)
 }
 
-function listen(fetchFn: (req: Request) => Response | Promise<Response>): Promise<ServerType> {
-  return new Promise(resolve => {
-    const s = serve({ fetch: fetchFn, port: 0, hostname: '127.0.0.1' }, () => resolve(s))
-  })
-}
-
 /** Every text cell of every table of the app database. */
 function everyStoredText(): string {
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>
@@ -127,17 +103,7 @@ beforeAll(async () => {
     { id: LAST_DAY_EVENT, summary: LAST_DAY_TITLE, start: '2026-11-18T23:00:00+09:00', end: '2026-11-18T23:30:00+09:00', organizer: GOOGLE_SEED.member, attendees: [] },
     { id: 't0toofar0sato001', summary: TOO_FAR_TITLE, start: '2026-11-19T00:00:00+09:00', end: '2026-11-19T00:30:00+09:00', organizer: GOOGLE_SEED.member, attendees: [] },
   )
-  google = createFakeGoogle({ seed })
-  google.addClient({ clientId: CLIENT_ID, clientSecret: SECRET, redirectUris: [REDIRECT] })
-  googleServer = await listen(google.app.fetch)
-
-  kekDir = makeTempDir('acb-cal-kek-')
-  writeFileSync(join(kekDir, 'kek'), randomBytes(32).toString('base64'))
-  chmodSync(join(kekDir, 'kek'), 0o600)
-  Object.assign(process.env, {
-    BROKER_KEK_FILE: join(kekDir, 'kek'), PUBLIC_URL: PUBLIC, ACB_ALLOW_FAKE_UPSTREAMS: '1',
-    ACB_FAKE_GOOGLE_URL: `http://127.0.0.1:${(googleServer.address() as AddressInfo).port}`,
-  })
+  ;({ google, stop: stopGoogle } = await startPracticeGoogle({ publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], seed }))
   for (const level of ['log', 'warn', 'error', 'info'] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logLines.push(args.map(String).join(' ')) })
   }
@@ -155,13 +121,9 @@ beforeAll(async () => {
 
   const company = await services.companies.create('cal-owner', 'Calendar', 'calendar-co')
   CO = company.id
-  for (const u of ['cal-sato', 'cal-tanaka', 'cal-yamada']) {
-    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${u}`, u, CO, 'member', ts(), ts())
-  }
+  addMembers(db, CO, { 'cal-sato': 'member', 'cal-tanaka': 'member', 'cal-yamada': 'member' })
   // Another company: its owner, and 佐藤 is a member there too (no Google set up there).
-  db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(OTHER, OTHER, OTHER, 'cal-other-owner', ts(), ts())
-  db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-cal-other', 'cal-other-owner', OTHER, 'owner', ts(), ts())
-  db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-cal-sato-other', 'cal-sato', OTHER, 'member', ts(), ts())
+  addCompany(db, OTHER, { 'cal-other-owner': 'owner', 'cal-sato': 'member' })
 
   expect((await call('cal-owner', 'PUT', `${C()}/google/client`, { clientId: CLIENT_ID, clientSecret: SECRET, domain: GOOGLE_SEED.internalDomain })).status).toBe(200)
   await allow('cal-sato', GOOGLE_SEED.member)
@@ -171,10 +133,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   vi.useRealTimers()
-  google.close()
-  await new Promise(r => googleServer.close(r))
-  rmSync(kekDir, { recursive: true, force: true })
-  for (const k of ['BROKER_KEK_FILE', 'PUBLIC_URL', 'ACB_ALLOW_FAKE_UPSTREAMS', 'ACB_FAKE_GOOGLE_URL']) delete process.env[k]
+  await stopGoogle()
 })
 
 describe('GET /me/calendar/upcoming (とまり, N10)', () => {

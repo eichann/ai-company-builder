@@ -20,14 +20,13 @@
  *   (Runs last: inbox records keep the subject and addresses by design.)
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { chmodSync, rmSync, writeFileSync } from 'fs'
-import { join } from 'path'
-import { randomBytes } from 'crypto'
-import type { AddressInfo } from 'net'
-import { serve, type ServerType } from '@hono/node-server'
-import { createFakeGoogle, type FakeGoogle } from '../fakes/google/fake-google'
+import { rmSync } from 'fs'
+import type { FakeGoogle } from '../fakes/google/fake-google'
 import { GOOGLE_SEED } from '../fakes/google/seed'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { jsonRequest } from '../helpers/json-request'
+import { startPracticeGoogle } from '../helpers/practice-google'
+import { addCompany } from '../helpers/company-rows'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -41,20 +40,13 @@ const EMAILS: Record<string, string> = {
   'g-other-member': GOOGLE_SEED.member,
 }
 const currentUser = vi.hoisted(() => ({ id: null as string | null }))
-vi.mock('../../src/lib/auth', () => ({
-  getUserFromRequest: vi.fn().mockImplementation(async () =>
-    currentUser.id ? { id: currentUser.id, email: `${currentUser.id}@x`, name: currentUser.id, image: null, emailVerified: true } : null),
-  getUsersByIds: vi.fn().mockImplementation((ids: string[]) =>
-    new Map(ids.filter(id => EMAILS[id]).map(id => [id, { email: EMAILS[id], name: id }]))),
-  auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
-}))
+vi.mock('../../src/lib/auth', async () => (await import('../helpers/fake-auth')).fakeAuth(currentUser, id => EMAILS[id] ? { email: EMAILS[id], name: id } : undefined))
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
 const CO = 'gi-co'
 const OTHER = 'gi-other'
 const PUBLIC = 'http://localhost:13001'
-const REDIRECT = `${PUBLIC}/api/oauth/google/callback`
 const CLIENT_ID = '123456789012-fakeclient.apps.googleusercontent.com'
 const SECRET = 'fake-google-secret-NOT-REAL-co-0123456789'
 const OTHER_CLIENT_ID = '210987654321-otherclient.apps.googleusercontent.com'
@@ -67,8 +59,8 @@ const ts = () => new Date().toISOString()
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let app: any, services: any, db: any
 let fake: FakeGoogle
-let server: ServerType
-let kekDir: string, shelfDir: string
+let stopGoogle: () => Promise<void>
+let shelfDir: string
 /** Every console line written while the tests ran. */
 const logLines: string[] = []
 /** Every HTTP answer body the app gave (and every authorize URL's text). */
@@ -76,16 +68,11 @@ const answers: string[] = []
 /** Values that must never appear anywhere: verifiers (opened from the vault while pending). */
 const secrets: string[] = [SECRET, OTHER_SECRET]
 
-async function call(user: string | null, method: string, path: string, body?: unknown): Promise<{ status: number; body: Json; text: string }> {
+async function call(user: string | null, method: string, path: string, body?: unknown) {
   currentUser.id = user
-  const res: Response = await app.request(`${PUBLIC}${path}`, {
-    method, headers: { 'Content-Type': 'application/json' }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-  })
-  const text = await res.text()
-  answers.push(text)
-  let json: Json = null
-  try { json = JSON.parse(text) } catch { /* the callback's page */ }
-  return { status: res.status, body: json, text }
+  const r = await jsonRequest(app, `${PUBLIC}${path}`, { method, body })
+  answers.push(r.text)
+  return r
 }
 const C = (co = CO) => `/api/companies/${co}`
 
@@ -114,20 +101,11 @@ async function allow(user: string, features: string[], email: string, co = CO) {
 }
 
 beforeAll(async () => {
-  fake = createFakeGoogle()
-  fake.addClient({ clientId: CLIENT_ID, clientSecret: SECRET, redirectUris: [REDIRECT] })
-  fake.addClient({ clientId: OTHER_CLIENT_ID, clientSecret: OTHER_SECRET, redirectUris: [REDIRECT] })
-  server = serve({ fetch: fake.app.fetch, port: 0, hostname: '127.0.0.1' })
-  await new Promise(r => setTimeout(r, 50))
-  const port = (server.address() as AddressInfo).port
-  kekDir = makeTempDir('acb-gi-kek-')
-  writeFileSync(join(kekDir, 'kek'), randomBytes(32).toString('base64'))
-  chmodSync(join(kekDir, 'kek'), 0o600)
   shelfDir = makeTempDir('acb-gi-shelf-')
-  Object.assign(process.env, {
-    BROKER_KEK_FILE: join(kekDir, 'kek'), PLUGINS_DIR: shelfDir, PUBLIC_URL: PUBLIC,
-    ACB_ALLOW_FAKE_UPSTREAMS: '1', ACB_FAKE_GOOGLE_URL: `http://127.0.0.1:${port}`,
-  })
+  ;({ google: fake, stop: stopGoogle } = await startPracticeGoogle({
+    publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }, { clientId: OTHER_CLIENT_ID, clientSecret: OTHER_SECRET }],
+    env: { PLUGINS_DIR: shelfDir },
+  }))
   for (const level of ['log', 'warn', 'error', 'info'] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logLines.push(args.map(String).join(' ')) })
   }
@@ -144,21 +122,13 @@ beforeAll(async () => {
   app.route('/api/oauth', (await import('../../src/routes/oauth')).oauthRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/core-connectors')).coreConnectorsRoute)
 
-  for (const [co, owner] of [[CO, 'g-owner'], [OTHER, 'g-other-owner']]) {
-    db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(co, co, co, owner, ts(), ts())
-  }
-  for (const [u, co, role] of [['g-owner', CO, 'owner'], ['g-admin', CO, 'admin'], ['g-sato', CO, 'member'], ['g-tanaka', CO, 'member'],
-    ['g-other-owner', OTHER, 'owner'], ['g-other-member', OTHER, 'member']]) {
-    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${u}`, u, co, role, ts(), ts())
-  }
+  addCompany(db, CO, { 'g-owner': 'owner', 'g-admin': 'admin', 'g-sato': 'member', 'g-tanaka': 'member' })
+  addCompany(db, OTHER, { 'g-other-owner': 'owner', 'g-other-member': 'member' })
 })
 
 afterAll(async () => {
-  fake.close()
-  await new Promise(r => server.close(r))
-  rmSync(kekDir, { recursive: true, force: true })
+  await stopGoogle()
   rmSync(shelfDir, { recursive: true, force: true })
-  for (const k of ['BROKER_KEK_FILE', 'PLUGINS_DIR', 'PUBLIC_URL', 'ACB_ALLOW_FAKE_UPSTREAMS', 'ACB_FAKE_GOOGLE_URL']) delete process.env[k]
 })
 
 const READ = 'https://www.googleapis.com/auth/gmail.readonly'

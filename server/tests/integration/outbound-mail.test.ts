@@ -21,12 +21,11 @@
  */
 import { openChatReplyToSend, openMailToSend, type ChatReplyToSend, type MailToSend } from '../../src/services/approved-content'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { chmodSync, rmSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { rmSync } from 'fs'
 import { createHash, randomBytes } from 'crypto'
 import type { AddressInfo } from 'net'
 import { serve, type ServerType } from '@hono/node-server'
-import { createFakeGoogle, type FakeGoogle } from '../fakes/google/fake-google'
+import type { FakeGoogle } from '../fakes/google/fake-google'
 import { GOOGLE_SEED, defaultGoogleSeed } from '../fakes/google/seed'
 import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubspot'
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
@@ -37,6 +36,9 @@ import { KekUnavailableError } from '../../src/ports/secret-cipher'
 import { sendOutcomeOf } from '../../../shared/core/send-outcome'
 import { ALREADY_SENT_OLD_APP_TEXT, awaitReplyDefault } from '../../../shared/core/mail'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { jsonRequest } from '../helpers/json-request'
+import { startPracticeGoogle } from '../helpers/practice-google'
+import { addCompany, turnOnRecords } from '../helpers/company-rows'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -66,7 +68,6 @@ type Json = any
 const CO = 'mail-co'
 const OTHER = 'mail-other'
 const PUBLIC = 'http://localhost:13002'
-const REDIRECT = `${PUBLIC}/api/oauth/google/callback`
 const CLIENT_ID = '123456789012-mailclient.apps.googleusercontent.com'
 const SECRET = 'fake-google-secret-NOT-REAL-mail-0123456789'
 const HUB_KEY = 'pat-fake-NOT-REAL-mail-0123456789'
@@ -87,8 +88,9 @@ const ts = () => new Date().toISOString()
 let app: any, services: any, db: any
 let google: FakeGoogle
 let hub: FakeHubSpot
-let googleServer: ServerType, hubServer: ServerType
-let kekDir: string, shelfDir: string
+let stopGoogle: () => Promise<void>
+let hubServer: ServerType
+let shelfDir: string
 const logLines: string[] = []
 const answers: string[] = []
 const owner = { companyId: CO, userId: 'm-owner', role: 'owner' }
@@ -97,14 +99,9 @@ let meetingId: string
 
 async function call(opts: { user?: string | null; token?: string; method: string; path: string; body?: unknown }) {
   currentUser.id = opts.user ?? null
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (opts.token) headers.Authorization = `Bearer ${opts.token}`
-  const res: Response = await app.request(`${PUBLIC}${opts.path}`, { method: opts.method, headers, ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}) })
-  const text = await res.text()
-  answers.push(text)
-  let body: Json = null
-  try { body = JSON.parse(text) } catch { /* a page */ }
-  return { status: res.status, body, text }
+  const r = await jsonRequest(app, `${PUBLIC}${opts.path}`, opts)
+  answers.push(r.text)
+  return r
 }
 const C = (co = CO) => `/api/companies/${co}`
 const person = (user: string, method: string, path: string, body?: unknown) => call({ user, method, path: `${C()}${path}`, body })
@@ -135,23 +132,16 @@ beforeAll(async () => {
   const seed = defaultGoogleSeed()
   // 加藤: a third member of the meeting (who reads a sent mail).
   seed.users.push({ email: 'kato@div.example', sub: '110000000000000000009', name: '加藤', givenName: '', familyName: '加藤', hd: 'div.example' })
-  google = createFakeGoogle({ seed })
-  google.addClient({ clientId: CLIENT_ID, clientSecret: SECRET, redirectUris: [REDIRECT] })
-  googleServer = serve({ fetch: google.app.fetch, port: 0, hostname: '127.0.0.1' })
   hub = createFakeHubSpot()
   hub.addKey(HUB_KEY)
   hubServer = serve({ fetch: hub.app.fetch, port: 0, hostname: '127.0.0.1' })
   await new Promise(r => setTimeout(r, 50))
-  kekDir = makeTempDir('acb-mail-kek-')
-  writeFileSync(join(kekDir, 'kek'), randomBytes(32).toString('base64'))
-  chmodSync(join(kekDir, 'kek'), 0o600)
   shelfDir = makeTempDir('acb-mail-shelf-')
   putSampleHub(shelfDir)
-  Object.assign(process.env, {
-    BROKER_KEK_FILE: join(kekDir, 'kek'), PLUGINS_DIR: shelfDir, PUBLIC_URL: PUBLIC, ACB_ALLOW_FAKE_UPSTREAMS: '1',
-    ACB_FAKE_GOOGLE_URL: `http://127.0.0.1:${(googleServer.address() as AddressInfo).port}`,
-    ACB_FAKE_HUBSPOT_URL: `http://127.0.0.1:${(hubServer.address() as AddressInfo).port}`,
-  })
+  ;({ google, stop: stopGoogle } = await startPracticeGoogle({
+    publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], seed,
+    env: { PLUGINS_DIR: shelfDir, ACB_FAKE_HUBSPOT_URL: `http://127.0.0.1:${(hubServer.address() as AddressInfo).port}` },
+  }))
   for (const level of ['log', 'warn', 'error', 'info'] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logLines.push(args.map(String).join(' ')) })
   }
@@ -171,20 +161,11 @@ beforeAll(async () => {
   app.route('/api/oauth', (await import('../../src/routes/oauth')).oauthRoute)
   await services.pluginShelf.load()
 
-  for (const [co, o] of [[CO, 'm-owner'], [OTHER, 'm-other-owner']]) {
-    db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(co, co, co, o, ts(), ts())
-  }
-  for (const [u, co, role] of [['m-owner', CO, 'owner'], ['m-sato', CO, 'member'], ['m-tanaka', CO, 'member'], ['m-other-owner', OTHER, 'owner']]) {
-    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${u}`, u, co, role, ts(), ts())
-  }
-  const { ensureCompanyScope } = await import('../../src/adapters/sqlite/permission-store')
-  const { ensureCoreTypes } = await import('../../src/services/record-index')
+  addCompany(db, CO, { 'm-owner': 'owner', 'm-sato': 'member', 'm-tanaka': 'member' })
+  addCompany(db, OTHER, { 'm-other-owner': 'owner' })
   const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
   for (const co of [CO, OTHER]) {
-    ensureCompanyScope(db, co)
-    db.prepare('INSERT INTO record_settings (company_id, enabled, updated_at, updated_by) VALUES (?, 1, ?, ?)').run(co, ts(), 'x')
-    // What turning the switch on does first (record-index.ts).
-    ensureCoreTypes(sqliteCompanyData(db).forCompany(co).records, ts())
+    await turnOnRecords(db, co)
   }
   // Google: the company's client, on.
   expect((await person('m-owner', 'PUT', '/google/client', { clientId: CLIENT_ID, clientSecret: SECRET, domain: GOOGLE_SEED.internalDomain })).status).toBe(200)
@@ -217,13 +198,10 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  google.close()
+  await stopGoogle()
   hub.close()
-  await new Promise(r => googleServer.close(r))
   await new Promise(r => hubServer.close(r))
-  rmSync(kekDir, { recursive: true, force: true })
   rmSync(shelfDir, { recursive: true, force: true })
-  for (const k of ['BROKER_KEK_FILE', 'PLUGINS_DIR', 'PUBLIC_URL', 'ACB_ALLOW_FAKE_UPSTREAMS', 'ACB_FAKE_GOOGLE_URL', 'ACB_FAKE_HUBSPOT_URL']) delete process.env[k]
 })
 
 describe('outbound mail', () => {

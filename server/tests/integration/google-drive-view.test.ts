@@ -13,34 +13,24 @@
  * - the other purposes are unchanged.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { chmodSync, rmSync, writeFileSync } from 'fs'
-import { join } from 'path'
-import { randomBytes } from 'crypto'
 import { runInNewContext } from 'vm'
-import type { AddressInfo } from 'net'
-import { serve, type ServerType } from '@hono/node-server'
-import { createFakeGoogle, type FakeGoogle } from '../fakes/google/fake-google'
+import type { FakeGoogle } from '../fakes/google/fake-google'
 import { defaultGoogleSeed, GOOGLE_SEED } from '../fakes/google/seed'
 import { DRIVE_PICKABLE_MIMES, DRIVE_VIEW_MIMES, DRIVE_VIEW_PICK_TTL_MS } from '../../shared/core/google-drive'
-import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { jsonRequest } from '../helpers/json-request'
+import { startPracticeGoogle } from '../helpers/practice-google'
+import { addCompany, turnOnRecords } from '../helpers/company-rows'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
 const EMAILS: Record<string, string> = { 'm-owner': 'owner@div.example', 'm-sato': GOOGLE_SEED.member, 'm-tanaka': GOOGLE_SEED.colleague }
 const currentUser = vi.hoisted(() => ({ id: null as string | null }))
-vi.mock('../../src/lib/auth', () => ({
-  getUserFromRequest: vi.fn().mockImplementation(async () =>
-    currentUser.id ? { id: currentUser.id, email: `${currentUser.id}@x`, name: currentUser.id, image: null, emailVerified: true } : null),
-  getUsersByIds: vi.fn().mockImplementation((ids: string[]) =>
-    new Map(ids.filter(id => EMAILS[id]).map(id => [id, { email: EMAILS[id], name: id }]))),
-  auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
-}))
+vi.mock('../../src/lib/auth', async () => (await import('../helpers/fake-auth')).fakeAuth(currentUser, id => EMAILS[id] ? { email: EMAILS[id], name: id } : undefined))
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
 const CO = 'drive-view-co'
 const PUBLIC = 'http://localhost:13006'
-const REDIRECT = `${PUBLIC}/api/oauth/google/callback`
 const CLIENT_ID = '123456789012-driveviewclient.apps.googleusercontent.com'
 const SECRET = 'fake-google-secret-NOT-REAL-driveview-0123456789'
 const PICKER_KEY = 'fake-picker-key-NOT-REAL-0123456789abcd'
@@ -53,18 +43,11 @@ const ts = () => new Date().toISOString()
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let app: any, db: any, services: any
 let google: FakeGoogle
-let googleServer: ServerType
-let kekDir: string
+let stopGoogle: () => Promise<void>
 
 async function call(opts: { user?: string | null; token?: string; method: string; path: string; body?: unknown }) {
   currentUser.id = opts.user ?? null
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (opts.token) headers.Authorization = `Bearer ${opts.token}`
-  const res: Response = await app.request(`${PUBLIC}${opts.path}`, { method: opts.method, headers, ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}) })
-  const text = await res.text()
-  let body: Json = null
-  try { body = JSON.parse(text) } catch { /* a page */ }
-  return { status: res.status, body, text }
+  return jsonRequest(app, `${PUBLIC}${opts.path}`, opts)
 }
 const C = `/api/companies/${CO}`
 const person = (user: string, method: string, path: string, body?: unknown) => call({ user, method, path: `${C}${path}`, body })
@@ -111,17 +94,7 @@ beforeAll(async () => {
     permissions: [{ type: 'user' as const, role: 'owner', emailAddress: GOOGLE_SEED.member }],
   })
   seed.driveFiles = [...(seed.driveFiles ?? []), video(VIDEO, '研修動画.mp4'), video(OTHER_VIDEO, '別の動画.mp4')]
-  google = createFakeGoogle({ seed })
-  google.addClient({ clientId: CLIENT_ID, clientSecret: SECRET, redirectUris: [REDIRECT] })
-  googleServer = serve({ fetch: google.app.fetch, port: 0, hostname: '127.0.0.1' })
-  await new Promise(r => setTimeout(r, 50))
-  kekDir = makeTempDir('acb-drive-view-kek-')
-  writeFileSync(join(kekDir, 'kek'), randomBytes(32).toString('base64'))
-  chmodSync(join(kekDir, 'kek'), 0o600)
-  Object.assign(process.env, {
-    BROKER_KEK_FILE: join(kekDir, 'kek'), PUBLIC_URL: PUBLIC, ACB_ALLOW_FAKE_UPSTREAMS: '1',
-    ACB_FAKE_GOOGLE_URL: `http://127.0.0.1:${(googleServer.address() as AddressInfo).port}`,
-  })
+  ;({ google, stop: stopGoogle } = await startPracticeGoogle({ publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], seed }))
   for (const level of ['log', 'warn', 'error', 'info'] as const) vi.spyOn(console, level).mockImplementation(() => {})
   const dbModule = await import('../../src/db')
   dbModule.initDatabase()
@@ -137,16 +110,8 @@ beforeAll(async () => {
   app.route('/api/google-picker', drive.googlePickerPageRoute)
   app.route('/api/oauth', (await import('../../src/routes/oauth')).oauthRoute)
 
-  db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, 'm-owner', ts(), ts())
-  for (const [u, role] of [['m-owner', 'owner'], ['m-sato', 'member'], ['m-tanaka', 'member']]) {
-    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`mv-${u}`, u, CO, role, ts(), ts())
-  }
-  const { ensureCompanyScope } = await import('../../src/adapters/sqlite/permission-store')
-  const { ensureCoreTypes } = await import('../../src/services/record-index')
-  const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
-  ensureCompanyScope(db, CO)
-  db.prepare('INSERT INTO record_settings (company_id, enabled, updated_at, updated_by) VALUES (?, 1, ?, ?)').run(CO, ts(), 'x')
-  ensureCoreTypes(sqliteCompanyData(db).forCompany(CO).records, ts())
+  addCompany(db, CO, { 'm-owner': 'owner', 'm-sato': 'member', 'm-tanaka': 'member' })
+  await turnOnRecords(db, CO)
   expect((await person('m-owner', 'PUT', '/google/client', { clientId: CLIENT_ID, clientSecret: SECRET, domain: GOOGLE_SEED.internalDomain })).status).toBe(200)
   expect((await person('m-owner', 'PUT', '/google/picker', { apiKey: PICKER_KEY, appId: APP_ID })).status).toBe(200)
   await allow('m-sato', ['drive'])
@@ -156,12 +121,7 @@ beforeAll(async () => {
   google.pick(CLIENT_ID, GOOGLE_SEED.colleague, [VIDEO])
 })
 
-afterAll(async () => {
-  google.close()
-  await new Promise(r => googleServer.close(r))
-  rmSync(kekDir, { recursive: true, force: true })
-  for (const k of ['BROKER_KEK_FILE', 'PUBLIC_URL', 'ACB_ALLOW_FAKE_UPSTREAMS', 'ACB_FAKE_GOOGLE_URL']) delete process.env[k]
-})
+afterAll(() => stopGoogle())
 
 describe('the view ticket', () => {
   it('needs files mode and exactly one Drive id, and is bound to it; it never becomes another purpose', async () => {
