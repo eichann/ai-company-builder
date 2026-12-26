@@ -104,13 +104,31 @@ test('Claude Code: a read-only turn has only its read and question tools (an all
   assert.equal(tomari.strictMcpConfig, true, 'the member\'s connectors, .mcp.json and plugins\' MCP servers are not loaded')
   const deny: string[] = tomari.settings.permissions.deny
   for (const name of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'PowerShell', 'Monitor', 'WebFetch', 'WebSearch', 'Skill']) assert.ok(deny.includes(name), name)
-  // An ordinary turn keeps everything.
+  // An ordinary turn keeps everything but the tool no turn is given.
   connection.createChatModel({ workingDirectory: '/p', standingInstructions: 'x' })
   const ordinary = options()
   assert.equal(ordinary.tools, undefined)
   assert.equal(ordinary.strictMcpConfig, undefined)
   const ordinaryDeny: string[] = ordinary.settings.permissions?.deny ?? []
-  for (const name of ['Write', 'Edit', 'Bash', 'WebFetch', 'Monitor']) assert.ok(!ordinaryDeny.includes(name), name)
+  assert.deepEqual(ordinaryDeny, ['Monitor'])
+})
+
+test('Claude Code: a command is given through Bash alone, in every turn and permission mode; another tool with one, a newer CLI\'s too, is not run', async () => {
+  const { connection, options } = claudeCapture()
+  for (const request of [{}, { ownTools: 'read' }, { ownTools: 'files' }] as const) {
+    connection.createChatModel({ workingDirectory: '/p', standingInstructions: 'x', ...request })
+    assert.ok(options().settings.permissions.deny.includes('Monitor'), JSON.stringify(request))
+  }
+  connection.createChatModel({ workingDirectory: '/p', standingInstructions: 'x' })
+  const decided = async (tool_name: string, tool_input: object, more: object = {}) =>
+    (await options().hooks.PreToolUse[0].hooks[0]({ hook_event_name: 'PreToolUse', tool_name, tool_input, tool_use_id: tool_name, cwd: '/p', permission_mode: 'bypassPermissions', ...more })).hookSpecificOutput?.permissionDecision
+  for (const [name, input] of [['Monitor', { command: 'ls' }], ['Monitor', { ws: { url: 'wss://example.com' } }], ['PowerShell', { command: 'ls' }], ['ToolOfTomorrow', { command: 'ls' }], ['ToolOfTomorrow', { command: ['ls'] }]] as const) {
+    assert.equal(await decided(name, input), 'deny', name)
+    assert.equal(await decided(name, input, { agent_type: 'general-purpose' }), 'deny', `${name} of a sub-agent`)
+  }
+  for (const [name, input] of [['Bash', { command: 'ls', run_in_background: true }], ['Skill', { command: 'a-skill' }], ['Read', { file_path: '/p/a.md' }], ['mcp__a-members-own__run', { command: 'ls' }]] as const) {
+    assert.equal(await decided(name, input), undefined, name)
+  }
 })
 
 test('Claude Code: a files-only turn (a finishing held to its folder, D-N5) writes files but has no shell, web, subagent or Skill', () => {
