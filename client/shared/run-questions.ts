@@ -102,7 +102,7 @@ export const RUN_QUESTION_WORDS = {
   ask: (to: string) => `${to}に聞きたいことがあります`,
   askYourself: (to: string) => `${to}に聞いて、答えを入れてください`,
   askInOwnWords: (to: string) => `${to}に自分の言葉で聞いて、答えを入れてください`,
-  findOut: '調べて、分かったら入れてください',
+  findOut: '確かめて、分かったことを入れてください',
   asking: (to: string) => `${to}に聞いています`,
   since: (day: string) => `${day} から待っています`,
   unknown: (to: string) => `${to}は分からないとのことです`,

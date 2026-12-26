@@ -7,6 +7,8 @@
  *   one press; the answer starts the same work once, on its person's side, with what was done and what came;
  * - from the question on, the run changes nothing;
  * - it can only be told for certain: no answer to the request never lets the AI go on as if nothing was asked, or asked;
+ * - the turn after an answer that its AI ended short of the end goes to its person at once, with its last words; one cut off is
+ *   tried again, and a turn nobody was asked before is judged as ever;
  * - an AI that may not ask is not shown the tool (an older server, no app that shows a question, asked three times).
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -59,6 +61,13 @@ steps:
     procedure: { default: steps/prepare.md }
     tools: [records]
     creates: [task]
+  guide:
+    label: 案内の用意
+    for: { type: training, state: guiding }
+    start: person
+    procedure: { default: steps/prepare.md }
+    tools: [records]
+    creates: [task]
 `)
   writeFileSync(join(dir, 'types', 'training.md'), `---
 label: 研修
@@ -75,11 +84,12 @@ fields:
   owner:        { label: 責任者, kind: person, source: server }
   purpose:      { label: 目的, kind: text, source: server }
   minutes:      { label: 議事録, kind: text, source: server }
-states: [preparing, ready]
+states: [preparing, guiding, ready]
 initial: preparing
 final: [ready]
 actions:
   finish: { label: 準備を終える, from: [preparing], to: ready, who: [ai] }
+  close: { label: 自分で終える, from: [preparing, guiding], to: ready, who: [assignee] }
 ---
 # 研修
 `)
@@ -103,15 +113,18 @@ actions:
   const i = await services.plugins.install(boss, 'sample-training', { version: '0.1.0', keyId: null })
   expect(i.ok, JSON.stringify(i)).toBe(true)
   expect((await services.plugins.setEnabled(boss, 'sample-training', { enabled: true })).ok).toBe(true)
+  expect(services.pluginSteps.setStepSettings(boss, 'sample-training', 'guide', { autoStart: true }).ok).toBe(true)
   for (const id of Object.keys(NAMES)) db.prepare('INSERT INTO client_activity (user_id, company_id, client_version, updated_at) VALUES (?, ?, ?, ?)').run(id, CO, '0.9.0', ts())
 })
 afterAll(() => { delete process.env.PLUGINS_DIR })
 beforeEach(() => { version.now = '0.9.0' })
 
-function training(): string {
+function training(state = 'preparing'): string {
   const id = `training-ap${String(++n).padStart(8, '0')}`
   handle.records.upsert({ id, type: 'training', typeVersion: 1, scopeId: null, path: null, folder: null, personalOwner: null, members: null, title: `新人研修 ${n}`, summary: '', createdAt: ts(), updatedAt: ts(), removedAt: null })
-  handle.records.writeState({ recordId: id, state: 'preparing', fields: JSON.stringify({ assignee: 'ap-sato', minutes: '前回の研修で問題になった件は、今回は必ず対応してください。前回の担当は田中さん。' }), version: 1, updatedAt: ts() }, 0)
+  handle.records.writeState({ recordId: id, state, fields: JSON.stringify({ assignee: 'ap-sato', minutes: '前回の研修で問題になった件は、今回は必ず対応してください。前回の担当は田中さん。' }), version: 1, updatedAt: ts() }, 0)
+  // A person's step the company starts by itself: asked for, as a meeting would.
+  if (state === 'guiding') db.prepare("INSERT INTO plugin_step_requests (company_id, record_id, plugin_id, step, requested_at) VALUES (?, ?, 'sample-training', 'guide', ?)").run(CO, id, ts())
   return id
 }
 const http = async (user: string, method: string, path: string, body?: unknown): Promise<Json> => {
@@ -154,7 +167,7 @@ async function pc(user: string, lost: (method: string, path: string) => 'before'
       const conversationId = `conv-ap-${String(++n).padStart(8, '0')}`
       const claimed = await claims.claim(CO, id, 1, conversationId)
       if (!claimed.claimed) return { claimed, conversationId }
-      const ceiling = claims.pluginStepTools(conversationId, 'sample-training__prepare')
+      const ceiling = (claims.pluginStepTools(conversationId, 'sample-training__prepare') ?? claims.pluginStepTools(conversationId, 'sample-training__guide'))
       const access = await records.openTurn(CO, { conversationId, agent: 'claude-code', scope: 'act' })
       const providers = recordToolProviders({ privateFolders: { readable: () => [] }, runTools: (c: string) => claims.runTools(c) } as Json, { companyId: CO, companyRoot: null, conversationId })
       const tools = await createRecordTools(access!, undefined, { companyId: CO, conversationId, toolProviders: providers } as Json) as Json
@@ -174,7 +187,7 @@ async function pc(user: string, lost: (method: string, path: string) => 'before'
 }
 const QUESTION = '前回の研修では、何が問題になりましたか？'
 const ASKED = { to: '田中さん', question: QUESTION, looked: '前回の研修の記録と議事録を見たが、中身が書かれていなかった', done: '研修の内容を整理し、教材のたたき台を作った' }
-const runOf = (id: string) => handle.aiRuns.openRun({ kind: 'record', id }, 'sample-training__prepare')
+const runOf = (id: string) => handle.aiRuns.openRun({ kind: 'record', id }, 'sample-training__prepare') ?? handle.aiRuns.openRun({ kind: 'record', id }, 'sample-training__guide')
 const tasksOf = async (id: string) => {
   const tasks = db.prepare("SELECT r.id FROM records r JOIN record_links l ON l.company_id = r.company_id AND l.source_id = r.id WHERE r.company_id = ? AND l.target_id = ? AND r.type = 'task'").all(CO, id) as Json[]
   return (await Promise.all(tasks.map(async t => (await http('ap-sato', 'GET', `/records/item/${t.id}`)).body.data.record.title))).sort()
@@ -202,7 +215,7 @@ describe('a training whose minutes name something nobody wrote down', () => {
     expect(ai.ceiling.over()).toContain('もう何もしないで')
     await ai.use('records_create', task(id, '勝手に作ったやること')).catch(() => '')
     expect(await tasksOf(id)).toEqual(['教材のたたき台を見る'])
-    sato.claims.turnEnded(ai.conversationId, false)
+    sato.claims.turnEnded(ai.conversationId, null)
     expect(await sato.claims.settle(CO, id)).toMatchObject({ outcome: 'waits' })
     expect(await sato.queued(id)).toBeUndefined()
 
@@ -224,7 +237,7 @@ describe('a training whose minutes name something nobody wrote down', () => {
     for (const said of [ASKED.done, QUESTION, '会場の回線が細く、動画が止まりました', '続きの回']) expect(on.message).toContain(said)
     expect(JSON.parse(await on.use('records_create', task(id, '会場の回線を頼む'))).error).toBeUndefined()
     expect(JSON.parse(await on.use('training__finish', { id, expectedVersion: 1 })).error).toBeUndefined()
-    at.claims.turnEnded(on.conversationId, true)
+    at.claims.turnEnded(on.conversationId, '終わりました')
     expect(await at.claims.settle(CO, id)).toMatchObject({ outcome: 'done' })
     expect(await tasksOf(id)).toEqual(['会場の回線を頼む', '教材のたたき台を見る'].sort())
     // The same work all along.
@@ -323,5 +336,92 @@ describe('a training whose minutes name something nobody wrote down', () => {
     const core = await http('ap-sato', 'POST', '/ai-run-claims', { recordId: meeting, step: 'minutes-reading', deviceId: 'device-ap-core', conversationId: 'conv-ap-core1', continues: true })
     expect(core.status, JSON.stringify(core.body)).toBe(201)
     expect(core.body.data.questionsLeft).toBeUndefined()
+  })
+})
+
+describe('the turn after an answer ends short of the end', () => {
+  const STUCK = '人数が分からないので進められません。先方には「何名ですか」と聞いてください。'
+  /** A run whose AI asked once and has its answer; `on` is the turn that goes on from it. */
+  async function answered(state?: string, lost?: Parameters<typeof pc>[1]) {
+    const id = training(state)
+    const first = await pc('ap-sato')
+    const ai = await first.start(id) as Json
+    await ai.use('records_create', task(id, '先に作ったやること'))
+    await ai.use('ask_person', { ...ASKED, to: null })
+    await http('ap-sato', 'POST', `/run-questions/${(await waitingOf(id)).id}/answer-self`, { text: '分かりません' })
+    const at = await pc('ap-sato', lost)
+    return { id, at, on: await at.start(id) as Json }
+  }
+  const waitingOf = async (id: string) => (await mine('ap-sato')).waiting.find((w: Json) => w.recordId === id)
+  /** What it made is told by its time: a turn as long as a real one. */
+  const later = () => new Promise(resolve => setTimeout(resolve, 5))
+
+  it.each(['preparing', 'guiding'])('%s: ended by its AI with nothing made, its person has it at once, with the AI\'s last words; the answer goes on once', async state => {
+    const { id, at, on } = await answered(state)
+    at.claims.turnEnded(on.conversationId, STUCK)
+    expect(await at.claims.settle(CO, id)).toMatchObject({ outcome: 'waits' })
+    const q = await waitingOf(id)
+    expect(q).toMatchObject({ to: null, question: '続きの回は終わりましたが、仕事が終わったかは確かめられませんでした。仕事のようすを確かめて、足りないことがあれば書いてください' })
+    expect(q.soFar).toContain(STUCK)
+    expect(q.soFar).toContain(ASKED.done)
+    expect(await at.queued(id)).toBeUndefined()
+    await http('ap-sato', 'POST', `/run-questions/${q.id}/answer-self`, { text: '20名です' })
+    const next = await at.start(id) as Json
+    for (const said of ['20名です', STUCK]) expect(next.message).toContain(said)
+  })
+
+  it('it made something: a step of the AI is not over and says so; a person\'s step run by itself is done', async () => {
+    for (const [state, outcome] of [['preparing', 'waits'], ['guiding', 'done']] as const) {
+      const { id, at, on } = await answered(state)
+      await later()
+      expect(JSON.parse(await on.use('records_create', task(id, '続きで作ったやること'))).error).toBeUndefined()
+      at.claims.turnEnded(on.conversationId, '作りました')
+      expect(await at.claims.settle(CO, id)).toMatchObject({ outcome })
+      const q = await waitingOf(id)
+      if (outcome === 'done') { expect(q).toBeUndefined(); continue }
+      expect(q.question).toContain('続きは済ませましたが、仕事はまだ終わっていません')
+      // Nothing is missing: its person moves the work on, and what they still write starts nothing.
+      const moved = await http('ap-sato', 'POST', `/records/item/${id}/actions/close`, { expectedVersion: 1 })
+      expect(moved.status, JSON.stringify(moved.body)).toBe(200)
+      await http('ap-sato', 'POST', `/run-questions/${q.id}/answer-self`, { text: '足りています' })
+      expect(await waitingOf(id)).toBeUndefined()
+      expect(await at.queued(id)).toBeUndefined()
+      expect((await at.start(id)).claimed.claimed).toBe(false)
+    }
+  })
+
+  it('cut off, or a turn nobody was asked before: tried again by itself, as ever', async () => {
+    const { id, at, on } = await answered()
+    at.claims.turnEnded(on.conversationId, null)
+    expect(await at.claims.settle(CO, id)).toMatchObject({ outcome: 'put-back' })
+    expect([await waitingOf(id), runOf(id).state]).toEqual([undefined, 'retry_later'])
+    const plain = training()
+    const first = await pc('ap-sato')
+    first.claims.turnEnded((await first.start(plain)).conversationId, STUCK)
+    expect(await first.claims.settle(CO, plain)).toMatchObject({ outcome: 'put-back' })
+    expect([await waitingOf(plain), runOf(plain).state]).toEqual([undefined, 'retry_later'])
+  })
+
+  it('no question left: it stops with its person all the same, and is not tried again', async () => {
+    const { id, at, on } = await answered()
+    let turn = on
+    for (let i = 0; i < 2; i++) {
+      at.claims.turnEnded(turn.conversationId, STUCK)
+      expect(await at.claims.settle(CO, id)).toMatchObject({ outcome: 'waits' })
+      await http('ap-sato', 'POST', `/run-questions/${(await waitingOf(id)).id}/answer-self`, { text: '分かりません' })
+      turn = await at.start(id) as Json
+    }
+    at.claims.turnEnded(turn.conversationId, STUCK)
+    expect(await at.claims.settle(CO, id)).toMatchObject({ outcome: 'put-back' })
+    expect(await waitingOf(id)).toBeUndefined()
+    expect((await http('ap-sato', 'GET', `/ai-runs/${runOf(id).id}`)).body.data.run).toMatchObject({ state: 'waiting_person', failure: { code: 'STUCK_AFTER_ANSWER' } })
+    expect((await at.start(id)).claimed).toMatchObject({ claimed: false, reason: 'taken' })
+  })
+
+  it('the question\'s own answer lost: the run is read, and one question is what its person has', async () => {
+    const { id, at, on } = await answered(undefined, (_m, p) => (p.endsWith('/question') ? 'after' : null))
+    at.claims.turnEnded(on.conversationId, STUCK)
+    expect(await at.claims.settle(CO, id)).toMatchObject({ outcome: 'waits' })
+    expect((await mine('ap-sato')).waiting.filter((w: Json) => w.recordId === id)).toHaveLength(1)
   })
 })
