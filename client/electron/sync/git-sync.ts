@@ -55,6 +55,7 @@ import {
   writeNestedRepoExcludes,
   type NestedRepoOverwriteResult,
 } from './nested-repos'
+import { ensureSkillScriptsLf } from './local-attributes'
 import { findLargeFiles, LARGE_FILE_THRESHOLD } from './large-files'
 import { moveOwnLinesToLocal, readLocalLargeFiles, writeLocalLargeFiles } from './local-ignores'
 import { ensureGitignoreUnionMerge, tidyMergedGitignores } from './gitignore-merge'
@@ -381,9 +382,10 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
     // repository-local .git/info/attributes (never committed), before any
     // rebase can run. See ./gitignore-merge.ts.
     try {
+      ensureSkillScriptsLf(gitDir)
       if (ensureGitignoreUnionMerge(gitDir)) log.log('Git sync: Declared .gitignore merge=union in .git/info/attributes')
     } catch (attributesError) {
-      log.warn('Git sync: Could not declare .gitignore merge=union', { error: logErrorKind(attributesError) })
+      log.warn('Git sync: Could not write .git/info/attributes', { error: logErrorKind(attributesError) })
     }
 
     // Retry pending push from previous failed sync
