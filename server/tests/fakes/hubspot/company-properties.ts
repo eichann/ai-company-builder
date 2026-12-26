@@ -52,6 +52,7 @@ export function companyDeals(defaults: { properties: readonly PropertyDef[]; pip
 
   const stages = asked.properties.find(p => p.name === 'dealstage')?.options ?? []
   const has = (p: Pipeline) => stages.every(id => p.stages.some(s => s.id === id))
+  // Nor does it say which pipeline a stage is of: with several, each has them all.
   // Which stage is won or lost the mapping does not say: a stage it names is an open one, except HubSpot's own two.
   const own = (id: string): Pipeline => ({
     id, label: id, stages: stages.length === 0 ? defaults.pipeline.stages : stages.map(s => defaults.pipeline.stages.find(d => d.id === s) ?? { id: s, label: s, probability: '0.5', isClosed: false }),
@@ -71,5 +72,8 @@ export function companyDeals(defaults: { properties: readonly PropertyDef[]; pip
 /** A day is midnight UTC (epoch milliseconds, or ISO 8601), a time any instant: what HubSpot takes for the two. */
 export function dateRefused(type: 'date' | 'datetime', value: string): boolean {
   const t = /^-?\d+$/.test(value) ? Number(value) : /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2}))?$/.test(value) ? Date.parse(value) : NaN
+  const day = /^(\d{4})-(\d{2})-(\d{2})/.exec(value)
+  // A day there is not (February 30th) would be read as the one after.
+  if (day && new Date(Date.UTC(+day[1], +day[2] - 1, +day[3])).getUTCDate() !== +day[3]) return true
   return Number.isNaN(t) || (type === 'date' && t % 86_400_000 !== 0)
 }

@@ -39,7 +39,7 @@ const BUSINESSES = [
     name: '採用', fixture: company({ stage: 'met', rank: 'top', start: '2027-04-01', wage: 280000 }, '見本 花子'),
     type: type({ stage: field('choice', ['met', 'offered']), rank: field('choice', ['top', 'next']), start: field('date'), wage: field('number') }),
     mapping: 'deal:\n  import:\n    pipelines: [hiring]\n  fields:\n    title: { from: dealname, write: false }\n    stage: { from: dealstage, write: true, values: { first_meeting: met, offer: offered } }\n    rank: { from: hiring_rank, write: true, values: { S: top, A: next } }\n    start: { from: start_day, write: true }\n    wage: { from: monthly_wage, write: true }\n',
-    choice: ['hiring_rank', 'A', 'B'], stage: ['offer', 'appointmentscheduled'], pipeline: 'hiring', bad: [{ start_day: '来春' }, { start_day: '2027-04-01T09:00:00Z' }, { monthly_wage: '28万円' }],
+    choice: ['hiring_rank', 'A', 'B'], stage: ['offer', 'appointmentscheduled'], pipeline: 'hiring', bad: [{ start_day: '来春' }, { start_day: '2027-04-01T09:00:00Z' }, { start_day: '2027-02-30' }, { monthly_wage: '28万円' }, { pipeline: 'default' }],
   },
   {
     name: '設備の修理', fixture: company({ urgency: 'today', keeper: 'u-a', paid: true }, '空調 3階'),

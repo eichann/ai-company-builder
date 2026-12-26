@@ -445,6 +445,11 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
       }
       out[name] = value
     }
+    // Moved to another pipeline with its old stage: that stage must be one of the new pipeline's.
+    const kept = deal?.properties.dealstage
+    if (out.pipeline && !('dealstage' in out) && kept && !stagesOf(out.pipeline).some(x => x.id === kept) && !problems.some(p => p.name === 'dealstage')) {
+      problems.push({ isValid: false, message: `${kept} is not a valid pipeline stage`, error: 'INVALID_OPTION', name: 'dealstage' })
+    }
     if (problems.length > 0) throw propertyValuesInvalid(problems)
     return out
   }
