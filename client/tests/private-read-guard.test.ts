@@ -13,6 +13,7 @@ import {
   seedFromMessages,
   type PrivateReadContext,
 } from '../electron/private-read-guard'
+import { inputAsToolReads } from '../electron/agents/claude-tool-events'
 import { createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
 import type { claudeCode } from 'ai-sdk-provider-claude-code'
 
@@ -226,6 +227,24 @@ test('without an approval handler the write after a private read is denied, not 
   await pre({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: `${ROOT}/役員会/a.md` } })
   const d = await pre({ hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: `${ROOT}/a.md` } })
   assert.equal(d.hookSpecificOutput.permissionDecision, 'deny')
+})
+
+test('the place of a search is read as the tool reads it', async () => {
+  // As Claude Code reads them (measured on 2.1.354 on Windows and 2.1.358 on a Mac): the ends dropped, and what stays.
+  for (const end of ['\t', '\n', '\r', ' ', '\u2002', '\u3000', '\u00a0', '\ufeff']) for (const place of ['Grep', 'Glob', 'LS'])
+    assert.deepEqual(inputAsToolReads(place, { path: `${end}/a b/c${end}`, pattern: ` x${end}` }), { path: '/a b/c', pattern: ` x${end}` })
+  for (const kept of ['/a/b\u200b', '\u0085/a/b', '/a /b', '/a/\u3000b/c']) assert.deepEqual(inputAsToolReads('Grep', { path: kept }), { path: kept })
+  assert.deepEqual(inputAsToolReads('NotebookRead', { notebook_path: ' /a.ipynb' }), { notebook_path: '/a.ipynb' })
+  assert.deepEqual(inputAsToolReads('mcp__x__y', { path: ' a ' }), { path: ' a ' })
+  assert.equal(inputAsToolReads('Grep', undefined), undefined)
+
+  for (const path of [`${ROOT}/人事/評価\t`, ` ${ROOT}/人事/評価/a.md`, '人事/評価\u3000']) {
+    const { connection, read } = capture({})
+    const state = createPrivateReadState()
+    connection.createChatModel({ workingDirectory: ROOT, privateReads: { context: ctx(), state } })
+    await read().hooks.PreToolUse[0].hooks[0]({ hook_event_name: 'PreToolUse', tool_name: 'Grep', tool_input: { pattern: 'x', path } })
+    assert.equal(hasReadPrivate(state), true, JSON.stringify(path))
+  }
 })
 
 // --- 「Web で調べる」 (web-research.md) ------------------------------------
