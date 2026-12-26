@@ -19,7 +19,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadMain, writeFiles, type MainHarness } from './ipc-harness/main-harness.ts'
-import { staticMainChannels } from './ipc-harness/inventory.ts'
+import { contractFromSource, staticMainChannels } from './ipc-harness/inventory.ts'
 import { AllowedRoots } from '../electron/allowed-roots.ts'
 import { BrowserWindow } from './ipc-harness/fake-electron.ts'
 
@@ -265,7 +265,7 @@ test('a path main reads outside the company folders comes only from a dropped Fi
     assert.ok(EXEMPT[channel]?.[param], `${channel} '${param}' reads outside the roots: it stays EXEMPT, with this reason`)
     const callers = inventory.filter(line => line.startsWith('preload ') && line.split(' -> ')[1]?.split(' ; ').some(call => call.startsWith(`invoke ${channel}(`)))
     assert.deepEqual(callers.map(line => line.split(' ')[1]), [preload], `${channel}: only ${preload} may call it`)
-    const type = inventory.find(line => line.startsWith(`preload ${preload} : `))
-    assert.match(type ?? '', /^preload \S+ : \([^:,()]+: File,/, `${preload} takes the dropped File, never a path the page names`)
+    const type = contractFromSource().types[`ElectronAPI.${preload}`]
+    assert.match(type ?? '', /^\w+: \([^:,()]+: File,/, `${preload} takes the dropped File, never a path the page names`)
   }
 })
