@@ -6,7 +6,9 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import { register } from 'node:module'
+import { withoutComments } from '../../shared/testing/module-imports'
 import type * as Fake from './browser-window-fake/electron'
 import type { BrowserShellWindow } from '../electron/browser-window'
 import type { BrowserWindowSpec } from '../electron/features/browser/controller'
@@ -268,4 +270,17 @@ void test('a login cleared leaves nothing: the window\'s session guarded, its pa
   const never = `acb-browser-t${++made}`
   await w.shell.clearPartition(never)
   assert.equal((await engine.sessions.get(never)!.asks({ url: 'https://op.test/' })).cancel, true, 'a session only cleared is guarded all the same')
+})
+
+void test('a site\'s session and window are made in one file: the rest of the shell takes nothing from Electron it could make one with, nor reaches a page\'s session', () => {
+  const dir = new URL('../electron/', import.meta.url)
+  const code = (file: string) => withoutComments(fs.readFileSync(new URL(file, dir), 'utf8'), file)
+  const others = fs.readdirSync(dir).filter(f => /^browser-.*\.ts$/.test(f) && f !== 'browser-window-guards.ts')
+  assert.ok(others.includes('browser-window.ts'), 'they are found (self-test)')
+  const taken = others.flatMap(f => [...code(f).matchAll(/^import\s+(type\s+)?([^;'"]*?)\s*from\s*['"]electron(?:\/[^'"]*)?['"]/gm)]
+    .filter(m => !m[1]).flatMap(m => m[2].replace(/[{}]/g, '').split(',').map(n => n.trim()).filter(n => n && !n.startsWith('type '))))
+  assert.deepEqual(taken.sort(), ['dialog', 'nativeImage', 'screen'], 'make it in browser-window-guards.ts')
+  for (const f of others) {
+    assert.deepEqual(code(f).match(/(?<!-)\bsession\b|\bfromPartition\b|\bwebRequest\b|\bsetProxy\b|\bset\w*Permission\w*\b|\bsetWindowOpenHandler\b|will-download|\brequire\s*\(|\bimport\s*\(/g) ?? [], [], f)
+  }
 })

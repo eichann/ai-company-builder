@@ -141,7 +141,8 @@ export class BrowserWindow extends EventEmitter {
 
 /** A request of main's own: `answers` is told of each as it is ended, and gives the site's answer. */
 export interface FakeRequest { url: string; method: string; session: FakeSession; redirect: string; credentials: string }
-export const network = { answers: (_request: FakeRequest): { status: number; headers: Record<string, string | string[]>; body: string } => ({ status: 200, headers: {}, body: '' }) }
+interface FakeAnswer { status: number; headers: Record<string, string | string[]>; body: string }
+export const network: { answers: (request: FakeRequest) => FakeAnswer } = { answers: () => ({ status: 200, headers: {}, body: '' }) }
 export const net = {
   request(options: FakeRequest) {
     const made = new EventEmitter() as EventEmitter & Record<string, Listener>

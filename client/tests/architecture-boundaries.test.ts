@@ -264,7 +264,7 @@ test('the browser operator\'s loop knows no permission, card, server or window s
 })
 
 /** The shell: the only files that name Electron, so another desktop shell replaces these alone. */
-const ELECTRON_SHELL = ['browser-window', 'doc-view', 'electron-adapter', 'main', 'preload', 'voice-input'].map(f => `electron/${f}.ts`)
+const ELECTRON_SHELL = ['browser-window-guards', 'browser-window', 'doc-view', 'electron-adapter', 'main', 'preload', 'voice-input'].map(f => `electron/${f}.ts`)
 
 test('only the shell layer imports Electron (types too)', () => {
   const files = ['electron', 'src', 'shared', 'connectors', 'connector-maps', 'browser-lines'].flatMap(d => sourceFiles(join(CLIENT, d)))
@@ -274,7 +274,7 @@ test('only the shell layer imports Electron (types too)', () => {
 
 const SHELL_AND_HOST = [
   /^pkg:electron(\/|$)/,
-  /^electron\/(main|preload|electron-adapter|voice-input|browser-window|doc-view|chat-server)$/,
+  /^electron\/(main|preload|electron-adapter|voice-input|browser-window(-[a-z]+)*|doc-view|chat-server)$/,
   /^electron\/(features|services|ipc|sync)\//,
 ]
 

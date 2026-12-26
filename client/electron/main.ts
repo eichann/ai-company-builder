@@ -200,7 +200,8 @@ import { createPrivateMarkBook } from './private-mark'
 import { lastAnswerOf } from './features/tomari/handed-results-tool'
 // lane B ▲
 // lane C ▼
-import { createBrowserWindowShell, startRefusingProxy } from './browser-window'
+import { createBrowserWindowShell } from './browser-window'
+import { startRefusingProxy } from './browser-window-guards'
 import { createBrowserController } from './features/browser/controller'
 import { createKeptLogins, turnEnclosesKeptLogins } from './features/browser/kept-logins'
 import { sandboxPlatform } from '../shared/agents/sandbox-policy'
