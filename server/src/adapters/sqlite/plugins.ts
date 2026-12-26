@@ -242,6 +242,14 @@ export function sqlitePluginRepository(conn: Database.Database, companyId: strin
     prunePaced(beforeHour) {
       conn.prepare('DELETE FROM plugin_call_paced WHERE company_id = ? AND hour < ?').run(companyId, beforeHour)
     },
+    keyRefusal(pluginId) {
+      return (conn.prepare('SELECT key_stamp FROM plugin_key_refusals WHERE company_id = ? AND plugin_id = ?').get(companyId, pluginId) as { key_stamp: string } | undefined)?.key_stamp ?? null
+    },
+    setKeyRefusal(pluginId, refused) {
+      if (!refused) conn.prepare('DELETE FROM plugin_key_refusals WHERE company_id = ? AND plugin_id = ?').run(companyId, pluginId)
+      else conn.prepare(`INSERT INTO plugin_key_refusals (company_id, plugin_id, key_stamp, at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(company_id, plugin_id) DO UPDATE SET key_stamp = excluded.key_stamp, at = excluded.at`).run(companyId, pluginId, refused.stamp, refused.at)
+    },
     accessLog(pluginId, limit, before) {
       return (conn.prepare(`SELECT id, plugin_id, call, user_id, actor_kind, conversation_id, run_id, refs, status, dropped, at FROM plugin_access_log WHERE company_id = ? AND plugin_id = ?${before ? ' AND (at < ? OR (at = ? AND id < ?))' : ''} ORDER BY at DESC, id DESC LIMIT ?`)
         .all(companyId, pluginId, ...(before ? [before.at, before.at, before.id] : []), limit) as Array<{ id: string; plugin_id: string; call: string; user_id: string; actor_kind: 'human' | 'ai'; conversation_id: string | null; run_id: string | null; refs: string; status: string; dropped: number; at: string }>)

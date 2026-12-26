@@ -68,6 +68,16 @@ export const pluginSchema = `
       PRIMARY KEY (company_id, plugin_id, user_id, hour)
     );
 
+    -- A connector whose key the service does not accept (services/plugins/plugin-key-refusals.ts): which value of
+    -- the key (its id and when it was last set, never the value). Gone once that value is accepted.
+    CREATE TABLE IF NOT EXISTS plugin_key_refusals (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      plugin_id TEXT NOT NULL,
+      key_stamp TEXT NOT NULL,
+      at TEXT NOT NULL,
+      PRIMARY KEY (company_id, plugin_id)
+    );
+
     -- The company's mapping (読み替え表), every version kept (restorable).
     CREATE TABLE IF NOT EXISTS plugin_mappings (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,

@@ -27,7 +27,7 @@ import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Switch } from '@/components/ui/switch'
 import { companiesApi, departmentsApi, keyBrokerApi, pluginsApi, type BrokerView, type Department, type Member, type PluginDetail, type PluginListItem } from '@/lib/api'
 import { useCompany } from '@/lib/company-context'
-import { PROBLEM_TEXT } from '@/lib/integrations'
+import { KEY_REFUSED_HELP, KEY_REFUSED_WORD, PROBLEM_TEXT } from '@/lib/integrations'
 import { CHECK_RESULT_TEXT } from '@/lib/key-broker'
 import { useQuery } from '@/lib/use-query'
 import { ReadScopeSection } from './read-scope'
@@ -155,6 +155,10 @@ export function ConnectorDetail({ item, usedBy = [], broker, onBrokerChanged, na
         <Callout variant="warning" role="status" title={`練習用の ${service.label} につながっています（このサーバーは検証用です。本物の ${service.label} には届きません）`} />
       )}
       {pkg?.stopped && <Callout variant="paused" role="status">運用担当者が全社で止めています。止めている間は何も送りません。</Callout>}
+
+      {install?.keyRefused && install.problem === null && (
+        <Callout variant="warning" role="status" title={`${labelOf(current)} に${KEY_REFUSED_WORD}`}>{KEY_REFUSED_HELP}</Callout>
+      )}
 
       {tab === 'overview' && (
         <>

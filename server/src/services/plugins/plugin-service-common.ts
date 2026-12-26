@@ -203,6 +203,8 @@ export interface PluginServiceDeps {
   /** An install's change re-reads and writes in one synchronous transaction after its awaits (SERVERCORE-4). */
   transactions: Transactions
   shelf: PluginShelf
+  /** Does this connector's service refuse the key it uses now (`plugin-key-refusals.ts`)? Absent = no. */
+  keyRefused?: (companyId: string, connector: PluginInstallRow) => boolean
   /** The company's broker key `keyId`, or null (another company's key id finds nothing). */
   companyKey: (companyId: string, keyId: string) => PluginKeyInfo | null
   isMember: (companyId: string, userId: string) => boolean

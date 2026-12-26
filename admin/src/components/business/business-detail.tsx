@@ -27,7 +27,7 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { ApiError, pluginsApi, type ImportReport, type Member, type PluginListItem, type PluginPackageView } from '@/lib/api'
 import { useCompany } from '@/lib/company-context'
-import { CONNECTOR_PROBLEMS, IMPORT_STATUS_TEXT, PROBLEM_TEXT, connectionLineTone, connectionStopped } from '@/lib/integrations'
+import { CONNECTOR_PROBLEMS, IMPORT_STATUS_TEXT, KEY_REFUSED_WORD, PROBLEM_TEXT, connectionLineTone, connectionStopped } from '@/lib/integrations'
 import type { ReadersDraft } from '@/lib/place-readers'
 import { useQuery } from '@/lib/use-query'
 import { everyWords } from '@/lib/integrations'
@@ -62,6 +62,13 @@ export function ConnectionStatus({ item, pkg }: { item: PluginListItem; pkg: Plu
         {exchangesRecords(connector)
           ? `使い始めると、すぐに案件や顧客などの記録が使えます。${connector.label} との行き来（取り込みと書き戻し）には、「${connector.label}」（${connector.minVersion} 以上）も使い始めて、オンにしてください。`
           : `${connector.label} を読むには、「${connector.label}」（${connector.minVersion} 以上）も使い始めて、オンにしてください。`}
+      </p>
+    )
+  }
+  if (problem === null && item.install.keyRefused) {
+    return (
+      <p role="status" data-connection-stopped="key-refused" className="text-body text-warning-text">
+        {connectionStopped(connector.label)}：{KEY_REFUSED_WORD}。記録はそのまま使えます。
       </p>
     )
   }

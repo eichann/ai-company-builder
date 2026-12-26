@@ -32,7 +32,7 @@ import { createOutsidePolls } from '../services/outside-polls'
 import { createOutsideWorkCounts } from '../services/outside-work-counts'
 import { createOutsideWorks } from '../services/outside-works'
 import {
-  createPluginAudienceService, createPluginCalls, createPluginConnector, createPluginImportService, createPluginMappingCheckService,
+  createPluginAudienceService, createPluginCalls, createPluginConnector, createPluginImportService, createPluginKeyRefusals, createPluginMappingCheckService,
   createPluginMoneyBatches, createPluginOperationService, createPluginService, createPluginShelf, createPluginUse, createPluginUsersService,
 } from '../services/plugins'
 import type { ConcernedReading } from '../services/record-access'
@@ -41,6 +41,7 @@ import type { createRecordService } from '../services/records'
 import type { TaskSettingsService } from '../services/task-settings'
 import type { WorkSwitches } from '../services/work-switches'
 import type { CompositionShared } from './shared'
+import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
 import type { CompanyDataSource } from '../ports/company-data'
 import { sha256TokenDigest } from '../adapters/system'
 import { companySkillTree } from '../lib/skill-trees'
@@ -98,6 +99,8 @@ export interface PluginServicesWiringDeps {
   notify: ExternalWriterDeps['notify']
   recordChanged: ExternalWriterDeps['recordChanged']
   recordWritten: ExternalWriterDeps['recordWritten']
+  /** Tells these members' apps to read their notices again. */
+  noticesChanged: (companyId: string, userIds: string[]) => void
   /** Built later; called only after construction. */
   records: () => Pick<ReturnType<typeof createRecordService>, 'settings' | 'updateSettings'>
   identities: () => Pick<ReturnType<typeof createIdentityService>, 'sameActor'>
@@ -124,10 +127,16 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
   const pluginShelf = createPluginShelf(diskPluginShelf(deps.pluginsDir))
   // The operator's stop list kept fresh for the synchronous checks (`stoppedNow`; unwatched, they fail closed once it ages).
   pluginShelf.watchStops()
+  const keyStamp = (companyId: string, keyId: string) => {
+    const key = brokerKeys.find(companyId, keyId)
+    return key ? `${key.id}.${key.secretUpdatedAt}` : null
+  }
+  const pluginKeyRefusals = createPluginKeyRefusals({ ...shared, memberships, keyStamp, timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE, noticesChanged: deps.noticesChanged })
   const pluginUse = createPluginUse({ companyData: shared.companyData, shelf: pluginShelf })
   const plugins = createPluginService({
     ...shared,
     shelf: pluginShelf,
+    keyRefused: pluginKeyRefusals.standing,
     retiredType: typeRetired,
     usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
     companyKey: (companyId, keyId) => {
@@ -161,6 +170,8 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
     },
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     nowMs: () => shared.clock.nowMs(),
+    keyStamp,
+    keyAnswered: pluginKeyRefusals.answered,
   })
   const externalRecords = createExternalRecordWriter({
     ...shared,
@@ -189,10 +200,7 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
   const pluginCalls = createPluginCalls({
     ...shared, plugins, connector: pluginConnector, gate: pluginOperations.gate,
     aiStops: member => agentStops.policyFor(member),
-    keyStamp: (companyId, keyId) => {
-      const key = brokerKeys.find(companyId, keyId)
-      return key ? `${key.id}.${key.secretUpdatedAt}` : null
-    },
+    keyStamp,
     companyIds: () => companies.allIds(),
     recordAiRead: (companyId, userId, e) => {
       try {
@@ -228,7 +236,7 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
   return {
     pluginConnector,
     pluginShelf, plugins, pluginImport, pluginAudiences, pluginUse, pluginUsers, pluginOperations, pluginCalls, outsideWorks, outsideWorkCounts,
-    outsidePolls,
+    outsidePolls, pluginKeyRefusals,
   }
 }
 

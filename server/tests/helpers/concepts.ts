@@ -204,7 +204,7 @@ export const CONCEPTS: readonly Concept[] = [
   {
     id: 'plugins', label: '業務プラグイン', area: 'plugins', definition: '会社に入れた業務プラグインと、その使い手・見え方・つなぎ方。',
     tables: ['plugin_installs', 'plugin_users', 'plugin_audiences', 'plugin_mappings', 'plugin_read_scopes', 'plugin_external_links',
-      'plugin_access_log', 'plugin_call_paced', 'plugin_history', 'plugin_policy_acks', 'plugin_money_batches'],
+      'plugin_access_log', 'plugin_call_paced', 'plugin_key_refusals', 'plugin_history', 'plugin_policy_acks', 'plugin_money_batches'],
   },
   {
     id: 'plugin-operations', label: 'プラグインの操作', area: 'plugins', tables: ['plugin_operations'],
