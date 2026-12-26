@@ -290,6 +290,8 @@ describe('someone opens the list (the practice CRM)', () => {
     answered.on = async (method, path) => {
       if (method !== 'POST' || !path.endsWith('/deals')) return
       answered.on = null
+      // Someone corrects it there at once: the list's read brings that value.
+      fake.changeDealOutside(fake.withOperationId(db.prepare("SELECT id FROM plugin_operations WHERE company_id = ? AND operation = 'create_deal'").get(CO).id)[0].id, { hs_next_step: '外ですぐ直した' })
       services.pluginImport.listOnUse(member, 'deal', { start: true, reads: true })
       await readOver()
       broughtIn = dealsOf() - before
@@ -298,6 +300,7 @@ describe('someone opens the list (the practice CRM)', () => {
     expect(done, JSON.stringify(done)).toMatchObject({ ok: true, value: { kind: 'create', state: 'applied' } })
     expect([broughtIn, dealsOf() - before]).toEqual([1, 1])
     const { recordId, id } = done.value
+    expect(dealTitled(await list(), '作成と重なった案件').fields.next_step).toBe('外ですぐ直した')
     expect(services.recordEngine.history(member, recordId).value.entries.find((e: Json) => e.receipt?.operationId === id)).toMatchObject({ actorId: 'lr-member', isDecision: true })
     const customers = () => db.prepare("SELECT target_id AS id FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'customer'").all(CO, recordId).map((l: Json) => l.id)
     expect(customers()).toEqual([customer])
