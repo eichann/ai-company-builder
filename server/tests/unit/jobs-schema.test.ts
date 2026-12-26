@@ -2,8 +2,9 @@
  * The scheduled jobs' tables (B PR 3a, db/schema/jobs.ts) on the frozen database from before them
  * (tests/fixtures/app-schema-before-jobs.sql, origin/main d973d9bf). Guards (each mutation-checked):
  * - additive: upgrading changes no object that was there (every table, index and trigger the same
- *   text) and only adds the four job tables with their indexes and triggers; a second run changes
- *   nothing; a new database gets exactly the same;
+ *   text) and adds every table of the concept registry (tests/helpers/concepts.ts) that was not there,
+ *   with their indexes and triggers, and no other; a second run changes nothing; a new database gets
+ *   exactly the same;
  * - one occurrence per job and due slot; an occurrence id must have its own shape (never a record id's),
  *   and so must a job id;
  * - a version's definition is never rewritten, and approved / accepted are set once.
@@ -13,208 +14,11 @@ import { describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
 import { initDatabase } from '../../src/db'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
+import { tableOwners } from '../helpers/concepts'
 
 const BEFORE = readFileSync(new URL('../fixtures/app-schema-before-jobs.sql', import.meta.url), 'utf8')
 const TS = '2026-11-11T00:00:00.000Z'
 const JOB = `job.${'1'.repeat(32)}`
-const NEW_TABLES = ['ai_jobs', 'ai_job_versions', 'ai_job_occurrences', 'ai_job_settings']
-/** Tables later builds add (each its own additive `CREATE TABLE IF NOT EXISTS`): expected beside the job tables. */
-const LATER_TABLES = [
-  // 事前テスト (db/schema/browser-frames.ts `migrateBrowserFrameTrials`): a run under test and its one result.
-  'browser_frame_trials',
-  'browser_frame_trial_results',
-  // 送らない試し of a draft (the same `migrateBrowserFrameTrials`): which draft a run under test came from, and its one result.
-  'browser_frame_run_drafts',
-  'browser_draft_trial_results',
-  // A real run of the member's own draft (`migrateBrowserFrameDraftRuns`): which draft its frames came from.
-  'browser_frame_draft_runs',
-  // 業務の関数 (ports/compute.ts): confirmed answers, kept with what they were confirmed for.
-  'compute_confirmations',
-  // google-drive.md "Picker and its token": the one-time pick tickets.
-  'google_drive_pick_tickets',
-  // google-drive.md "Continuing a document people edited": what the AI read, and an overwrite waiting for the member's press.
-  'google_drive_doc_reads',
-  'google_drive_overwrite_confirmations',
-  'google_drive_folder_trust',
-  // google-drive.md "Viewing a video": a member's choice of one Drive video to play, apart from every other pick.
-  'google_drive_view_picks',
-  // records.md "Delivery order": the per-company counter of the ledger's delivery numbers.
-  'record_ledger_seq',
-  // jobs.md "Event-triggered jobs" (stage 4a): each job's cursor and watch target, and the stretches nothing runs in.
-  'ai_job_event_cursors',
-  'ai_job_event_gaps',
-  // jobs.md "Member proposals": a member's candidates (24 h) and the permanent records of the submitted ones.
-  'ai_job_candidates',
-  'ai_job_proposals',
-  // jobs.md "The set watch (schema 5)" (4b-4 PR2): the 「使った」 mark, one per record.
-  'ai_job_meeting_reviews',
-  // 4b-4 PR3: a set watch's judgement (fixed kinds) and the corrections of it.
-  'ai_job_set_reports',
-  'ai_job_set_feedback',
-  // 「きっかけで動く手順」: a business plugin's step started by when: and the one job the server made for it.
-  'ai_job_plugin_steps',
-  // クラウド実行 Level 1: a cloud job's deliveries to its member's own runner, and members waiting for their quota.
-  'ai_cloud_deliveries',
-  'ai_cloud_quota_waits',
-  // クラウド実行 Level 2–3: a company's cloud limits, and a run's confirmed steps.
-  'ai_cloud_limits',
-  // Each member's runner number, and the runner records to remove when they leave.
-  'ai_cloud_member_runners',
-  'ai_cloud_member_disconnects',
-  'ai_cloud_runner_removals',
-  'ai_job_run_steps',
-  // agent-browser.md 「ブラウザ操作」: the company setting, members' own modes and the history.
-  'agent_browser_settings',
-  'agent_browser_overrides',
-  'agent_browser_history',
-  // agent-browser.md "A domain's parts and login helpers" (redesign step ②): each registered domain's 詳しい設定.
-  'agent_browser_site_parts',
-  // 「外部の読み込み先」 a registered domain's pages tried to load and a member's window refused, for an admin to decide.
-  'browser_blocked_hosts',
-  // A registered domain's sign-in providers (「ログインの時に移る先」, shared/core/browser-sign-ins.ts).
-  'agent_browser_sign_ins',
-  // agent-browser.md "Plans, executions, permits and locks": plans, executions, reports, target locks, type grants.
-  'browser_plans',
-  'browser_executions',
-  'browser_execution_reports',
-  'browser_target_locks',
-  'browser_type_grants',
-  // agent-browser.md "Plans of opened lines on the server": line plans, write executions and their writes, reports, locks,
-  // per-line grants, the strict read's notices and their daily counts.
-  'browser_line_plans',
-  'browser_line_executions',
-  'browser_execution_steps',
-  'browser_line_reports',
-  'browser_line_locks',
-  'browser_line_grants',
-  'browser_site_grants',
-  'browser_site_grant_history',
-  // Which writes of a pre-approved Skill, the person's own to send, may go from a list with one press (services/send-list-marks).
-  'browser_send_list_marks',
-  'browser_shape_notices',
-  'browser_shape_report_counts',
-  // agent-browser.md "This PC's registration": PC registrations, their history, each plan's PC.
-  'browser_devices',
-  'browser_device_history',
-  'browser_device_asked',
-  'browser_plan_devices',
-  // agent-browser.md "Recording": the recordings members sent.
-  'browser_recordings',
-  'browser_skill_drafts',
-  // Which drafts are one line of work, for an admin's decision on a request (kept after a draft goes).
-  'browser_skill_draft_recordings',
-  'browser_skill_requests',
-  // 「サイトを使えるようにする」: a member's sites, level and PC asked for at once.
-  'browser_access_requests',
-  // agent-browser.md "A Skill's browser declaration and its approval": which version of a Skill's declaration is approved.
-  'browser_skill_approvals',
-  // Who changed a Skill's steps, what each member saw, the steps an approval saw (`migrateBrowserSkillTextVersions`).
-  'browser_skill_text_editors',
-  'browser_skill_text_seen',
-  'browser_skill_approval_steps',
-  // agent-browser.md "The operator's window tools": the operator's runs and their log.
-  'browser_runs',
-  'browser_run_log',
-  // step ⑤b: a write run's page writes (no value).
-  'browser_run_writes',
-  // F20: the work a company marked as required (record-switch-work.ts).
-  'required_work',
-  // agent-browser.md "Writes within frames": a run's frames and the writes permitted.
-  'browser_frame_runs',
-  'browser_frames',
-  'browser_frame_writes',
-  // agent-browser.md "Recovering from a failed write": the person's answer about a write in doubt.
-  'browser_frame_write_confirms',
-  'browser_frame_made',
-  // agent-browser.md "The write ledger across requests": each permitted write's target, kept across runs.
-  'browser_write_ledger',
-  // agent-browser.md "The run's promise" and "Sent is not done": a run's promise and its additions, a refusal found unchanged.
-  'browser_frame_promises',
-  'browser_frame_promise_adds',
-  'browser_frame_refusal_checks',
-  // browser design 12-22 §2 (`confirm: person`): a held write registered for the person's press.
-  'browser_frame_presses',
-  // 申請の1回の土台 (shared/core/browser-request.ts): one application as one operation.
-  'browser_requests',
-  'browser_request_writes',
-  'browser_request_cards',
-  // private-folders.md "Access removed: holding tickets": who stopped reading which private folder.
-  'holding_tickets',
-  // private-folders.md "Holding: the member's upload": what members handed over with their tickets.
-  'holding_items',
-  'holding_files',
-  // minutes.md 「届いた議事録を AI が自動で読む」: a series' 読まない, and each member's setting.
-  'meeting_series_off',
-  'meeting_auto_read',
-  // 「会議で分かったこと」 (services/minutes.ts `createMeetingFindings`).
-  'meeting_findings',
-  // notifications.md "気づき": each member's marks on insights, and their reviews.
-  'insight_marks',
-  'insight_surfaces',
-  // notifications.md "気づき" (stage 0 PR 0-3): the admin's per-kind day figures (no user column), and who already counts in a day's row.
-  'insight_daily_counts',
-  'insight_daily_members',
-  // notifications.md "とまりの数" (T16): per-metric day totals (no user column), and who already reported a day.
-  'tomari_daily_counts',
-  'tomari_daily_reports',
-  // webhooks.md: webhook endpoints and the events they took.
-  'webhook_endpoints',
-  'outside_events',
-  // outside-works.md: the server's cursor of a connector's events list; outside works and their writes.
-  'outside_poll_cursors',
-  'outside_poll_runs',
-  'outside_works',
-  'outside_work_writes',
-  'outside_work_routes',
-  // outside-works.md "Reading around a work": the ids a work's later reads may take.
-  'outside_work_context_ids',
-  // records.md "Audiences": the sets of people records point at.
-  'record_audiences',
-  'record_audience_subjects',
-  // plugins.md "Who sees its records": the audience a company chose for a business plugin.
-  'plugin_audiences',
-  // tasks.md "Each member's record switches".
-  'company_record_switches',
-  'member_record_switches',
-  // plugins.md "Who uses it".
-  'plugin_users',
-  // records.md "Moving records to new types": a move's runs, the records made per group, where each old record went.
-  'record_migration_runs',
-  'record_migration_made',
-  'record_migration_destinations',
-  // outbound-mail.md "Who reads a sent mail".
-  'mail_visibility_settings',
-  // outbound-mail.md "Who reads a sent mail": who a received message on a sent mail's 「やりとり」 reached.
-  'inbox_message_reached',
-  // inbox.md "A meeting time settled by her reply": the calendar event a reply's time became.
-  'inbox_schedules',
-  // 「任せた仕事」 (shared/core/works.ts): the one record a task cut out of a consultation lives in.
-  'ai_works',
-  // クラウド実行 付録F: a 任せた仕事's turns (［続けて頼む］).
-  'ai_work_turns',
-  'ai_work_conversations',
-  // 「見込みの金額はまとめて承認」: a company's threshold and window per money field (services/plugins/plugin-money-batches.ts).
-  'plugin_money_batches',
-  // A plugin type's `unique` keys (shared/core/type-create.ts), one per type, key and values.
-  'record_unique_keys',
-  // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts).
-  'sheet_destinations',
-  'sheet_copies',
-  // Whether such a place also takes the records only the business's viewers read (an admin's choice).
-  'sheet_viewer_choices',
-  // 「OK を省く」 (services/ok-waivers.ts): the waivers given, the writes through them, who declined.
-  'ok_waivers',
-  'ok_waiver_uses',
-  'ok_waiver_declines',
-  // 「人に聞いて続ける」 (services/run-questions.ts): a run that waits, its question.
-  'run_waits',
-  'run_questions',
-  // 「任せた催促」 (services/mail/entrusted-reminders.ts): what was entrusted, and its rounds.
-  'entrusted_reminders',
-  'entrusted_reminder_rounds',
-  'entrusted_reminder_people',
-  'entrusted_reminder_sends',
-]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [
   // shared/core/approval-machine.ts: an approval request's state moves only as its machine allows.
@@ -308,8 +112,8 @@ const occurrence = (conn: Database.Database, id: string, slot: string) => conn.p
   (company_id, id, job_id, job_version, due_slot, time_zone, due_at, expires_at, state, created_at, updated_at)
   VALUES ('co-a', ?, ?, 1, ?, 'Asia/Tokyo', ?, ?, 'due', ?, ?)`).run(id, JOB, slot, TS, TS, TS, TS)
 
-describe('the job tables are additive', () => {
-  it('upgrading keeps every object there was, adds only the job tables, and a second run changes nothing', () => {
+describe('the tables since then are additive', () => {
+  it('upgrading keeps every object there was, adds the registered tables that were missing, and a second run changes nothing', () => {
     const conn = frozen()
     const before = objects(conn)
     initDatabase(conn)
@@ -318,7 +122,9 @@ describe('the job tables are additive', () => {
     expect(objects(conn)).toEqual(once)
     for (const o of before) expect(once, o.name).toContainEqual(o)
     const added = once.filter(o => !before.some(b => b.name === o.name) && !LATER_INDEXES.includes(o.name))
-    expect([...new Set(added.map(o => o.tbl_name))].sort()).toEqual([...NEW_TABLES, ...LATER_TABLES].sort())
+    const had = new Set(before.filter(o => o.type === 'table').map(o => o.name))
+    // A registered table missing here is not made on an update (or is made only on a new database).
+    expect([...new Set(added.map(o => o.tbl_name))].sort()).toEqual([...tableOwners().keys()].filter(t => !had.has(t)).sort())
     // A new database: the same objects.
     const fresh = new Database(':memory:')
     initDatabase(fresh)
