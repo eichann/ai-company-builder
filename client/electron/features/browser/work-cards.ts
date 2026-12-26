@@ -38,6 +38,8 @@ export interface WorkCardsDeps {
 
 /** The request a card is of: whose, where, what it follows (a Skill, or a draft by its id) and its words. */
 export interface WorkRequest {
+  /** Taken with `userId`, as the request begins (`WorkCards.signIn`). */
+  signIn: number
   userId: string; companyId: string; host: string; conversationId: string | null
   follows: string | null; trial: boolean; task: string
 }
@@ -210,6 +212,11 @@ export const doubtAskedAt = (doubt: { from: string | null; line: string }, at: n
 export function createWorkCards(deps: WorkCardsDeps) {
   const now = deps.now ?? Date.now
   const entries = new Map<string, Entry>()
+  /**
+   * The sign-in the cards kept now belong to; every sign-out (also the one before another server is saved) begins the next.
+   * A run still on its way then ends without leaving a card of it to whoever is signed in after.
+   */
+  let signIn = 0
   const key = (userId: string, companyId: string, runId: string) => `${userId}|${companyId}|${runId}`
   const keep = (e: Entry) => {
     const k = key(e.userId, e.companyId, e.runId)
@@ -277,7 +284,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
   /** A stopped card whose answer can continue the request: its question, or the login (`stopAsks`). Anything else keeps nothing. */
   const keepDecidable = (of: WorkRequest, cardId: string, next: BrowserStopNext | null, signInAt: string | null | undefined, account: string | null) => {
     const asks = stopAsks(next)
-    if (asks === false) return
+    if (asks === false || of.signIn !== signIn) return
     const { userId, companyId, host, follows, conversationId, trial, task } = of
     const k = key(userId, companyId, cardId)
     decidables.delete(k)
@@ -382,7 +389,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
       userId: of.userId, companyId: of.companyId, host: of.host, conversationId: of.conversationId,
       card: null, readAt: null, message: null, result: null, decide: null, inDoubt: null, doubtSettled: null, pressing: null, next: null, screen: null,
     }
-    keep(e)
+    if (of.signIn === signIn) keep(e)
     return {
       /** The labels of the buttons on it now (what the consultation AI is told stands there). */
       buttons: (): WorkCardButtons => workCardButtons(viewOf(e)),
@@ -535,7 +542,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
   /** A preview that ended without a plan: its card says why, what it asks of the member first and what the operator tried. */
   function previewStopped(of: WorkRequest, runId: string, got: { end: WorkEnd; next: BrowserStopNext | null; trail: OperatorTrailRecorder; screen: BrowserOperatorImage | null | undefined; signInAt: string | null | undefined; account: string | null; fromDraft: boolean }): { buttons: WorkCardButtons } {
     const view = previewStoppedView(of.host, got.end, now(), got.trail, got.next, stopScreen(got.screen), got.fromDraft)
-    keepPreview(of.userId, of.companyId, runId, view)
+    if (of.signIn === signIn) keepPreview(of.userId, of.companyId, runId, view)
     keepDecidable(of, runId, got.next, got.signInAt, got.account)
     return { buttons: workCardButtons(view) }
   }
@@ -749,10 +756,10 @@ export function createWorkCards(deps: WorkCardsDeps) {
     previewCard(userId: string, companyId: string, runId: string): BrowserInspectionView | undefined {
       return previews.get(key(userId, companyId, runId))
     },
-    clear: () => { entries.clear(); previews.clear(); decidables.clear() },
+    clear: () => { signIn++; entries.clear(); previews.clear(); decidables.clear() },
   }
 
-  return { open, continued, previewStopped, memberSide }
+  return { signIn: () => signIn, open, continued, previewStopped, memberSide }
 }
 
 export type WorkCards = ReturnType<typeof createWorkCards>

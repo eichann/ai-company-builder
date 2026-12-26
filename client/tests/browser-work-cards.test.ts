@@ -83,6 +83,8 @@ interface World {
   noSiteAnswer?: true
   /** The server's start of the operator's run fails in a way nobody expects. */
   startThrows?: true
+  /** Told before each call to the server, while the run waits for its answer. */
+  onCall?: () => void
   /** An earlier request's write in doubt, which the server's start names for this run. */
   earlier?: true
   /** The server's id of the run made n-th for this Skill (default: always the Skill's own). */
@@ -175,7 +177,7 @@ function world(o: World) {
   const wire = () => wireBrowserWork({
     aiSwitch: () => true, userId: () => state.member, context, stopped: () => state.stopped,
     window: (_c, host) => surfaces.get(host) ?? null, reader: () => ({ async read() { return { status: 404, body: '' } }, closed: () => false }), registered: () => true,
-    api: api as never, operator: () => operator, cliPath: () => '/bin/operator', parentEnv: () => ({}), now, writeStartMs: 1, pressGapMs: 1, log: { info() {} }, onWaiting: c => told.push(c), ...(o.decisionMs ? { decisionMs: o.decisionMs } : {}),
+    api: new Proxy(api, { get: (all, name) => { o.onCall?.(); return Reflect.get(all, name) } }) as never, operator: () => operator, cliPath: () => '/bin/operator', parentEnv: () => ({}), now, writeStartMs: 1, pressGapMs: 1, log: { info() {} }, onWaiting: c => told.push(c), ...(o.decisionMs ? { decisionMs: o.decisionMs } : {}),
   })
   return { calls, sent, sure, told, heard, state, context, wire, wiring: wire() }
 }
@@ -523,6 +525,30 @@ test('another member, another company or the app started again has none of the c
     stop()
     await words
     assert.deepEqual(w.sent, [], kind)
+  }
+})
+
+test('signed out while the run waits for the server, at any of its calls: nothing of it is left once signed in again, also as the same member', async () => {
+  const cases: Array<[string, Partial<World>]> = [...KINDS.map((k): [string, Partial<World>] => [k, { card: k }]),
+    ['a question', { answers: [ASKS] }], ['a login', { answers: [LOGIN] }], ['a preview that asks', { card: 'approve', answers: [ASKS] }], ['a write in doubt', { noSiteAnswer: true }], ['an earlier one', { earlier: true }]]
+  for (const [what, over] of cases) {
+    let calls = 0
+    for (let at = 1; calls === at - 1; at++) {
+      calls = 0
+      const w: ReturnType<typeof world> = world({ card: 'none', ...over, onCall: () => {
+        if (++calls !== at) return
+        // …and signed in again at once, as the same member: nobody can tell the old run by who it is of.
+        w.context.advance()
+        w.wiring.clear()
+      } })
+      const { words, stop } = request(w)
+      if (!await Promise.race([words.then(() => true), pause(30)])) { for (const kind of KINDS) await yes[kind](w.wiring); await w.wiring.confirm(COMPANY, RUN, 'not_done'); await pause(30) }
+      stop()
+      await words
+      calls = Math.min(calls, at)
+      if (calls === at) assert.deepEqual([w.wiring.waiting(COMPANY), w.wiring.card(COMPANY, RUN), w.wiring.previewCard('u-1', COMPANY, SKILLS.coupons.preview)], [[], null, undefined], `${what}, call ${at}`)
+    }
+    assert.ok(calls >= 5, `${what}: ${calls}`)
   }
 })
 
