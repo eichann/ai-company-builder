@@ -30,6 +30,47 @@ export const verifiedFileHooks: { beforeOpen?: (real: string) => void } = {}
 
 const sameFile = (a: fs.Stats, b: fs.Stats) => a.dev === b.dev && a.ino === b.ino
 
+/** Opened for reading; a named pipe opens without waiting for a writer (the caller refuses what is not a file). */
+const READ_ITSELF = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0)
+const isALink = (file: string): Error => Object.assign(new Error(`ELOOP: a link, not the file itself: ${path.basename(file)}`), { code: 'ELOOP' })
+const sameEntry = (a: fs.BigIntStats, b: fs.BigIntStats) => a.dev === b.dev && a.ino === b.ino
+
+/**
+ * Opens `file` for reading, the last name as it is: a link there fails with ELOOP. Where the system has no O_NOFOLLOW
+ * (Windows), the name is looked at first and the opened file must be the one looked at. The folders above are the
+ * caller's to check. `nofollow` is given by tests only.
+ */
+export async function openItself(file: string, nofollow: number = NOFOLLOW): Promise<fs.promises.FileHandle> {
+  if (nofollow) return fs.promises.open(file, READ_ITSELF | nofollow)
+  const seen = await fs.promises.lstat(file, { bigint: true })
+  if (seen.isSymbolicLink()) throw isALink(file)
+  verifiedFileHooks.beforeOpen?.(file)
+  const handle = await fs.promises.open(file, READ_ITSELF)
+  try {
+    if (!sameEntry(await handle.stat({ bigint: true }), seen)) throw isALink(file)
+    return handle
+  } catch (error) {
+    await handle.close()
+    throw error
+  }
+}
+
+/** `openItself` for a caller that cannot wait: the descriptor, the caller's to close. */
+export function openItselfSync(file: string, nofollow: number = NOFOLLOW): number {
+  if (nofollow) return fs.openSync(file, READ_ITSELF | nofollow)
+  const seen = fs.lstatSync(file, { bigint: true })
+  if (seen.isSymbolicLink()) throw isALink(file)
+  verifiedFileHooks.beforeOpen?.(file)
+  const fd = fs.openSync(file, READ_ITSELF)
+  try {
+    if (!sameEntry(fs.fstatSync(fd, { bigint: true }), seen)) throw isALink(file)
+    return fd
+  } catch (error) {
+    fs.closeSync(fd)
+    throw error
+  }
+}
+
 function realAgain(p: string, real: string): void {
   let now: string
   try { now = realLocation(p) } catch { throw new Error(MOVED_MESSAGE) }
