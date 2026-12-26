@@ -28,6 +28,8 @@ import { commandArea, useCommandHandler } from '../../../shared/commands/command
 import type { WorkUndoAnswer } from '../../../shared/lib/workThrough'
 import { finishBeside, INBOX_WORK_KEY, openBeside, type Beside } from '../besideDone'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
+import { currentCompanyEra, inEra } from '../../../shared/lib/companyEra'
+import { BROWSER_ACCESS_WORDS } from '../../../../shared/browser-access'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
 
 interface InboxSlotInput {
@@ -62,6 +64,10 @@ interface InboxSlotInput {
   /** 「OK を省いている決まり」 (a digest's or a stop's row opens it); absent: the row opens nothing. */
   renderOkWaivers?: (onClose: () => void) => ReactNode
   renderMailDraft: (messageId: string, onDone: () => void) => ReactNode
+  /** A 「サイトを使えるようにする」 request's card (features/browser-access), composed by AppShell. */
+  renderBrowserAccess: (requestId: string, onDone: () => void) => ReactNode
+  /** The member's own such request, decided: shows the consultation it was asked from; false = not known on this PC. */
+  onOpenAskedBrowserAccess: (requestId: string) => Promise<boolean>
   /**
    * 「連絡」1枚's top and its reply box (small-fix memo 51), composed by AppShell: the message that came, read now and never
    * kept (features/threads), and the reply box (features/chat) — the draft as an editable box whose ［送る］ sends it, or an
@@ -175,6 +181,7 @@ const BESIDE_WORDS: Record<BesideCard['kind'], { title: string; note: string }> 
   contact: { title: CONTACT_NAME, note: '来た連絡と、その返事・生まれたやることを一緒に見られます。' },
   mail: { title: THING_NAMES.outbound, note: '一覧からは送れません。宛先と中身を確かめてから送ってください。' },
   job: { title: '自動の仕事を引き受けてください', note: '内容を確かめて［引き受ける］を押してください。引き受けるまで動きません。' },
+  browserAccess: { title: BROWSER_ACCESS_WORDS.label, note: '一覧からは決められません。どのサイトを何に使うかを、カードで確かめてから押してください。' },
 }
 
 const NO_MEETINGS: readonly MeetingNewsRow[] = []
@@ -188,7 +195,7 @@ const NOTICE_FILTERS: readonly InboxFilter[] = ['new', 'seen']
  * has no notices (no place, no button, ⌘J declined: never an empty frame). The chosen chip lives here, so moving between
  * the places keeps it.
  */
-export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, meetingQuestion, features = DEFAULT_FEATURES, onOpenRecord, onOpenPluginScreen, onOpenTasks, onOpenJobs, renderApprovalCard, renderJobAccept, renderOkWaivers, renderMailDraft, renderContactMessage, renderContactReply, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false, decideCount, shows = showsEvery }: InboxSlotInput):
+export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, meetingQuestion, features = DEFAULT_FEATURES, onOpenRecord, onOpenPluginScreen, onOpenTasks, onOpenJobs, renderApprovalCard, renderJobAccept, renderOkWaivers, renderMailDraft, renderBrowserAccess, onOpenAskedBrowserAccess, renderContactMessage, renderContactReply, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false, decideCount, shows = showsEvery }: InboxSlotInput):
   InboxSlot | undefined {
   // Which of the inbox's places is on screen (none: another destination), and whether its list shows.
   const available = !!companyId && notices.available
@@ -329,7 +336,15 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
       case 'openJobs': onOpenJobs(); break
       case 'openOkWaivers': setOkWaiversOpen(true); break
       // Beside the list (`besideCardOf`): only the card's own buttons act.
-      case 'openApprovalCard': case 'openMailDraft': case 'openBrowserPlan': case 'openContact': case 'openJobAccept': break
+      case 'openApprovalCard': case 'openMailDraft': case 'openBrowserPlan': case 'openContact': case 'openJobAccept': case 'openBrowserAccess': break
+      case 'openAskedBrowserAccess': {
+        // Asked on another PC: how it ended, on its card (unless the company on screen changed meanwhile).
+        const era = currentCompanyEra()
+        void onOpenAskedBrowserAccess(a.requestId).then(opened => {
+          if (!opened && inEra(era)) putBeside(openBeside({ kind: 'browserAccess', id: a.requestId }, { rowKey: item.key, title: item.title, readKey: `open${Date.now()}`, at: Math.max(0, order.indexOf(item.key)) }))
+        })
+        break
+      }
       case 'none': break
       // Every kind is handled here; a new one (never an approve or a send: model.ts) must be added on purpose.
       default: { const unhandled: never = a; return unhandled }
@@ -404,6 +419,8 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
     ? renderApprovalCard(card.id, () => onDone())
     : card.kind === 'job'
     ? renderJobAccept(card.readKey)
+    : card.kind === 'browserAccess'
+    ? renderBrowserAccess(card.id, () => onDone())
     : card.kind === 'browser'
     ? browserPlans?.renderCard(card.id, () => onDone())
     : card.kind === 'contact'

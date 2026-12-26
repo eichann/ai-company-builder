@@ -17,6 +17,7 @@ import { appCardPart, type AppCardSink } from '../shared/app-card'
 import type { BrowserRequestTools } from './browser-request/tools'
 import type { BrowserInspectTools } from './browser-request/inspect-tool'
 import type { BrowserPcTurn, BrowserStandInTool } from './browser-request/pc-first'
+import type { BrowserSiteAskTool } from './browser-request/site-ask-tool'
 import { BROWSER_INSPECTION_CARD, type BrowserInspectionRef } from '../shared/browser-inspection'
 import type { WebResearchTools } from './web-research/tools'
 import { createSecondOpinionBudget, createSecondOpinionTools, secondOpinionTurn } from './agents/second-opinion'
@@ -227,6 +228,8 @@ export interface ChatServerConfig extends AgentHost {
   /** `files`: what the member put into this message; `began`: when this app run first saw the consultation, at its first message (null: it began before). */
   createBrowserInspect?: (input: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null; onAppCard?: AppCardSink; files?: readonly string[]; began?: number | null; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult>; pc: BrowserPcTurn }) => BrowserInspectTools | undefined
   /** The one browser tool of an agent without the operator, where the company set sites (browser-request/pc-first.ts). */
+  /** The card to ask the admins for a site with (browser-request/site-ask-tool.ts): undefined while the company does not use 「ブラウザ操作」. */
+  createBrowserSiteAsk?: (input: { companyId: string; conversationId: string | null; onAppCard: AppCardSink }) => BrowserSiteAskTool | undefined
   createBrowserStandIn?: (input: { companyId: string; conversationId: string | null; agent: AuthMode; pc: BrowserPcTurn }) => BrowserStandInTool | undefined
   prepareRecovery?: (company: string, id: string, messages: UIMessage[]) => { context: string; usedMemo: boolean }
   onRecovery?: (company: string, id: string, recovery: HandoffRecovery) => void
@@ -757,6 +760,10 @@ export async function startChatServer(config: ChatServerConfig) {
         ...(browserValueAsk ? { askPerson: (questions: ChoiceQuestion[], signal: AbortSignal) => browserValueAsk(questions, undefined, signal) } : {}),
       })
       : undefined
+    // Asking for a site the company has not registered: the same gates; it opens nothing.
+    const browserSiteAsk = !aiTurnStep && connection.ownsConversation && can.browserOperator && companyId
+      ? config.createBrowserSiteAsk?.({ companyId, conversationId: appSessionId || null, onAppCard: part => injector.push(part) })
+      : undefined
     const browserStandIn = !aiTurnStep && connection.ownsConversation && !can.browserOperator && companyId
       ? config.createBrowserStandIn?.({ companyId, conversationId: appSessionId || null, agent: authMode, pc: browserPc })
       : undefined
@@ -1039,7 +1046,7 @@ export async function startChatServer(config: ChatServerConfig) {
     // settings off) and the API key keep everything in the system message as before.
     const standingSlot = connection.ownsConversation && !aiTurnStep
     const turnSystem = standingSlot ? turnPrompt.trim() : `${finalSystemPrompt || ''}${turnPrompt}`
-    const modelRequest = { ...(standingSlot && finalSystemPrompt ? { standingInstructions: finalSystemPrompt } : {}), workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references, companyFiles: companyFiles?.tools, review, appCommands, records: turnRecords, webResearch: webResearch?.tools, browserRequest, browserInspect, browserStandIn, secondOpinion, writeGuard, privateReads, askUser, onEvent, steering: turn?.steering, onPromptSuggestion: turn?.onPromptSuggestion, toolEventContext, sandbox, turnEnv, toolStop: turnStop?.toolStopped, companySite, ...(skillFolders?.length ? { skillFolders } : {}), ...(stepConsultation ? { appMcpOnly: true } : {}), ...(shelf?.rootMarker ? { projectRootMarker: shelf.rootMarker } : {}), ...(aiTurnStep ? { unattended: { builtinTools: aiTurnStep.builtinTools, ...(stepArea && typeof stepArea === 'object' && stepArea.readOutside ? { readDirs: [stepArea.readOutside] } : {}) } } : {}) }
+    const modelRequest = { ...(standingSlot && finalSystemPrompt ? { standingInstructions: finalSystemPrompt } : {}), workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references, companyFiles: companyFiles?.tools, review, appCommands, records: turnRecords, webResearch: webResearch?.tools, browserRequest, browserInspect, browserSiteAsk, browserStandIn, secondOpinion, writeGuard, privateReads, askUser, onEvent, steering: turn?.steering, onPromptSuggestion: turn?.onPromptSuggestion, toolEventContext, sandbox, turnEnv, toolStop: turnStop?.toolStopped, companySite, ...(skillFolders?.length ? { skillFolders } : {}), ...(stepConsultation ? { appMcpOnly: true } : {}), ...(shelf?.rootMarker ? { projectRootMarker: shelf.rootMarker } : {}), ...(aiTurnStep ? { unattended: { builtinTools: aiTurnStep.builtinTools, ...(stepArea && typeof stepArea === 'object' && stepArea.readOutside ? { readDirs: [stepArea.readOutside] } : {}) } } : {}) }
     let usedMemo = false
     const recoveryEvent = (status: HandoffRecovery['status']) => {
       if (companyId && appSessionId) config.onRecovery?.(companyId, appSessionId, { status, usedMemo, at: new Date().toISOString() })

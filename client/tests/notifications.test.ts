@@ -275,6 +275,22 @@ test('the server’s fresh notices are Mac notifications once per PC — also on
   watcher.stop()
 })
 
+test('a 「サイトを使えるようにする」 notice says which request a screen opens only as a plain id and a known state; else its text alone', async () => {
+  const requestId = `bar_${'a'.repeat(32)}`
+  const base = { kind: 'browser_shape_changed', recordId: '', recordType: '', recordTitle: '', version: 0, text: '確かめて決めてください', createdAt: '2026-12-26T01:00:00Z', read: false }
+  const of = (id: string, browserAccess: unknown) => ({ ...base, id, browserAccess })
+  const items = [of('n-1', { requestId, state: 'pending', extra: 1, words: 'カードのあるアプリの文' }), of('n-2', { requestId: '../approvals/x', state: 'pending' }), of('n-3', { requestId, state: 'later' }), of('n-4', 'x')]
+  const server: Server = { turn: [], notices: { available: true, unread: 4, items: items as never }, calls: [] }
+  const watcher = createNotificationsWatcher({
+    baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], onChanged: () => {},
+    fetch: fakeServer(server), log: quiet, setInterval: () => 0, clearInterval: () => {},
+  })
+  await watcher.watch('co')
+  assert.deepEqual(watcher.state('co').notices.items.map(i => i.text), ['カードのあるアプリの文', base.text, base.text, base.text])
+  assert.deepEqual(watcher.state('co').notices.items.map(i => [i.id, i.browserAccess ?? null]), [['n-1', { requestId, state: 'pending' }], ['n-2', null], ['n-3', null], ['n-4', null]])
+  watcher.stop()
+})
+
 test('an AI change notice keeps the operation ［元に戻す］ sends only when it is plain ids; anything else is dropped from it', async () => {
   const base = { kind: 'ai_changed', recordId: 'deal-cccccc03', recordType: 'deal', recordTitle: '研修導入', version: 4, text: 'AliceさんのAIが「研修導入」を自動で変えました', createdAt: '2026-11-06T01:00:00Z', read: false }
   const good = { ...base, id: 'n-ai1', aiChange: { pluginId: 'corporate-sales', operationId: 'op-0123abcd', undone: false } }

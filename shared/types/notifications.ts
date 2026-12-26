@@ -7,6 +7,8 @@
  * is read, and only for a record the member can read now.
  */
 
+import type { BrowserAccessRequestState } from './browser-access-requests'
+
 /**
  * The kinds of notice. A member turns each on or off; `NOTIFICATION_DEFAULTS`
  * is the owner's first setting (E-25: completion of what you asked, approval
@@ -351,6 +353,12 @@ export interface NotificationItem {
    * inbox counts it out of あなた待ち; an app released before it ignores it (counted as before).
    */
   settled?: true
+  /**
+   * `browser_shape_changed` only: the notice is of a 「サイトを使えるようにする」 request (types/browser-access-requests.ts).
+   * `pending`: the reader may decide it; else it is the reader's own, decided. An app released before it shows the text;
+   * `words`: the text for an app that has the card (absent: the text).
+   */
+  browserAccess?: { requestId: string; state: BrowserAccessRequestState; words?: string }
   createdAt: string
   read: boolean
 }

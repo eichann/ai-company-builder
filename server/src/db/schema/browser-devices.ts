@@ -8,6 +8,7 @@
  *   company × member × key (partial unique index); a stopped one stays (the history), and registering again makes a new
  *   row with a new id. The trigger keeps the fixed columns and allows only pending → enabled → revoked (revoked final).
  * - `browser_device_history`: append-only (who, when, which registration, what). No key, no hash.
+ * - `browser_device_asked`: the registrations made with a 「サイトを使えるようにする」 press, which end with their request.
  * - `browser_plan_devices`: a plan (old path `type`, new path `line`) and the registration that made it; written once
  *   when the plan is made, never changed or removed while its company exists. A plan without a row was made under the
  *   owner's transition exception (or before this build).
@@ -74,6 +75,13 @@ export const browserDeviceSchema = `
     BEGIN
       SELECT RAISE(ABORT, 'browser PC history is append-only');
     END;
+
+    CREATE TABLE IF NOT EXISTS browser_device_asked (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      device_id TEXT NOT NULL,
+      PRIMARY KEY (company_id, device_id),
+      FOREIGN KEY (company_id, device_id) REFERENCES browser_devices(company_id, id) ON DELETE CASCADE
+    );
 
     CREATE TABLE IF NOT EXISTS browser_plan_devices (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,

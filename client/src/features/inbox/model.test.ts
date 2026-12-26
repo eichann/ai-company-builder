@@ -5,7 +5,7 @@ import type { NotificationItem } from '../../../../shared/types/notifications'
 import type { MeetingNews, NoticesState, TurnItem } from '../../../shared/notifications-app'
 import type { BrowserInboxPlans } from '../../../shared/browser-plans'
 import type { ContactView } from '../../../shared/contact-card'
-import { besideCardOf } from './workModel'
+import { besideCardOf, kindOf } from './workModel'
 import { contactsToRead, countText, inboxView, INBOX_NEWS_SINCE, noticeKindsForRole, settingsAfterSwitch, type InboxAction } from './model'
 
 // Type-level guard (`pnpm typecheck`): no row action may approve, send, run or confirm (a browser plan's ［任せる］ and
@@ -202,6 +202,26 @@ test('a returned proposal\'s notice shows its words and opens 「自動の仕事
   assert.equal(row(returned.id)?.line, returned.text)
   assert.deepEqual(row(returned.id)?.action, { kind: 'openJobs' })
   assert.deepEqual(row(arrived.id)?.action, { kind: 'none' })
+})
+
+test('「サイトを使えるようにする」: a waiting request stays あなた待ち until it is decided (read or not) and opens its card; the asker\'s own, decided, is news', () => {
+  const requestId = `bar_${'a'.repeat(32)}`
+  const pending = notice('browser_shape_changed', '', AFTER, false, { browserAccess: { requestId, state: 'pending' } })
+  for (const read of [false, true]) {
+    const [row] = inboxView(state([], [{ ...pending, read }])).waiting
+    assert.deepEqual([row.action, row.actionLabel, besideCardOf(row), kindOf(row)], [{ kind: 'openBrowserAccess', requestId }, '確かめて決める…', { kind: 'browserAccess', id: requestId }, 'approval'])
+    assert.equal(row.stop, undefined, 'no ［済んだ］: only deciding ends it')
+  }
+  // 決めること shows it: not here too; while it does not, it stays.
+  const here = (ids: string[]) => inboxView(state([], [pending]), [], undefined, INBOX_NEWS_SINCE, undefined, new Set(ids)).waiting.length
+  assert.deepEqual([here([requestId]), here(['task-aaa111'])], [0, 1])
+  for (const s of ['applied', 'declined'] as const) {
+    const v = inboxView(state([], [{ ...pending, browserAccess: { requestId, state: s } }]))
+    assert.equal(v.waiting.length, 0)
+    assert.deepEqual(v.news[0].action, { kind: 'openAskedBrowserAccess', requestId })
+  }
+  // Another notice of the kind (a site's shape changed), or a server that names no request: a stop, as before.
+  assert.equal(inboxView(state([], [{ ...pending, browserAccess: undefined }])).waiting[0].stop, true)
 })
 
 test('知らせの設定: the owner / admin-only kinds are offered to owners / admins only, never when the role is not known; a switch keeps that', () => {

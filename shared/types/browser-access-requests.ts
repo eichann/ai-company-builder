@@ -3,7 +3,7 @@
  * admin with one press. Rules: server/src/services/browser-access-requests.ts. A person's session only.
  *
  * Mounted at /api/companies/:companyId, `X-ACB-Browser-Device` = this PC's key:
- *   POST /browser-access-preview    { sites: BrowserAccessAsk[] } + the key → BrowserAccessCard (nothing is stored)
+ *   POST /browser-access-preview    { sites: BrowserAccessAsk[] } + the key → BrowserAccessPreview (nothing is stored)
  *   POST /browser-access-requests            { sites, seen } + the key → BrowserAccessRequestView
  *        A member's press sends one request (`pending`); an owner / admin's own press is the decision (`applied`).
  *   GET  /browser-access-requests            → BrowserAccessRequestsView (owners / admins: every request; others: their own)
@@ -54,6 +54,14 @@ export interface BrowserAccessSite {
   otherLetters: boolean
 }
 
+/** Why a request cannot be decided as things are: a screen chooses by `code`, never by the words. */
+export const BROWSER_ACCESS_STOPS = ['off', 'no-pc', 'pc-stopped', 'pc-stopped-before', 'site-limit', 'site'] as const
+export interface BrowserAccessStop {
+  code: typeof BROWSER_ACCESS_STOPS[number]
+  /** For the person who can change it. */
+  words: string
+}
+
 export interface BrowserAccessCard {
   sites: BrowserAccessSite[]
   /** The asker's PC; `none`: this PC is not registered yet. */
@@ -63,12 +71,18 @@ export interface BrowserAccessCard {
     /** It waits now, but someone else stopped the same PC and no one made it usable since: decided on the PCs' own screen. */
     stoppedBefore: { at: string; by: { userId: string; name: string | null } } | null
   }
-  /** Why it cannot be decided as it is now, in words for the person who can change that; empty: it can. */
-  stops: string[]
+  /** Why it cannot be decided as it is now; empty: it can. */
+  stops: BrowserAccessStop[]
   /** Everything asked is there already. */
   ready: boolean
   /** What this card says, digested: passed back with the press, so a card read before a change decides nothing. */
   seen: string
+}
+
+/** The card before asking, for the reader. */
+export interface BrowserAccessPreview extends BrowserAccessCard {
+  /** The reader is an owner / admin: their press on it is the decision (part of `seen`: it never becomes one unseen). */
+  decides: boolean
 }
 
 export const BROWSER_ACCESS_REQUEST_STATES = ['pending', 'applied', 'declined', 'withdrawn'] as const

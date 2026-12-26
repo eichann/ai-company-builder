@@ -8,6 +8,7 @@ import { UNDOABLE_NOTIFICATION_KINDS, type NotificationItem, type NotificationKi
 import { STOP_LOOK, type StopMeaning } from '../../../../shared/design-tokens/stop-meaning'
 import type { MeetingNews, NoticesState, TurnItem } from '../../../shared/notifications-app'
 import { jobNoticeTarget } from '../../../shared/jobs'
+import { BROWSER_ACCESS_WORDS } from '../../../shared/browser-access'
 import { CALM, CONTACT_NAME, thingKindOf, thingName, type ThingKind } from '../../../shared/thing-words'
 import type { BrowserInboxPlans } from '../../../shared/browser-plans'
 import { BROWSER_WAITING_WORDS, browserWaitingText } from '../../../shared/browser-waiting-cards'
@@ -45,6 +46,10 @@ export type InboxAction =
   | { kind: 'openJobAccept' }
   /** 「OK を省く」's digest or stop (`ok_waiver`): the list 「OK を省いている決まり」, where each can be taken back. */
   | { kind: 'openOkWaivers' }
+  /** Someone's 「サイトを使えるようにする」 request (`browserAccess` of its notice): the card where an owner / admin decides. */
+  | { kind: 'openBrowserAccess'; requestId: string }
+  /** The member's own such request, decided: the consultation it was asked from (not known on this PC: its card). */
+  | { kind: 'openAskedBrowserAccess'; requestId: string }
   /** A notice about nothing that can be opened: its text says it all. */
   | { kind: 'none' }
 
@@ -188,7 +193,9 @@ const NO_ROW_NOTICES: ReadonlySet<NotificationKind> = new Set(['morning_summary'
 export const NOTICES_HIDDEN_KINDS: ReadonlySet<NotificationKind> = new Set(['due_tomorrow', 'morning_summary'])
 
 /** Is this notice a stop that still waits for the member (あなた待ち)? A settled one is news that it is over. */
-export const isWaitingStop = (n: Pick<NotificationItem, 'kind' | 'settled' | 'read'>) => !n.read && n.settled !== true && STOP_NOTICES[n.kind] !== undefined
+export const isWaitingStop = (n: Pick<NotificationItem, 'kind' | 'settled' | 'read' | 'browserAccess'>) => !n.read && n.settled !== true && STOP_NOTICES[n.kind] !== undefined
+  // The member's own request, decided: news of how it ended, nothing stopped.
+  && (n.browserAccess === undefined || n.browserAccess.state === 'pending')
 
 const RANK = { stopped: 0, unsure: 1, approval: 2, mail: 3, other: 5 } as const
 
@@ -269,6 +276,7 @@ function meetingRow(m: MeetingNews): InboxItem {
 
 function noticeAction(n: NotificationItem): InboxAction {
   if (n.recordId === '') {
+    if (n.browserAccess) return { kind: n.browserAccess.state === 'pending' ? 'openBrowserAccess' : 'openAskedBrowserAccess', requestId: n.browserAccess.requestId }
     if (n.kind === 'job_accept_needed') return { kind: 'openJobAccept' }
     if (n.kind === 'ok_waiver') return { kind: 'openOkWaivers' }
     if (n.kind === 'browser_pc_ready' || n.kind === 'browser_login_waiting' || n.kind === 'entrusted_reminder') return { kind: 'none' }
@@ -322,9 +330,9 @@ function noticeRow(n: NotificationItem, section: InboxSection, badge: InboxItem[
   const row: InboxItem = {
     key: n.recordId ? `record:${n.recordId}` : `notice:${n.id}`, section, rank: section === 'waiting' ? RANK.stopped : RANK.other,
     thing: n.recordId ? thingKindOf({ type: n.recordType }) : 'notice',
-    title: n.recordTitle || (n.kind.startsWith('job_') ? '自動の仕事' : n.kind === 'ok_waiver' ? 'OK を省いている決まり' : '知らせ'),
+    title: n.recordTitle || (n.kind.startsWith('job_') ? '自動の仕事' : n.kind === 'ok_waiver' ? 'OK を省いている決まり' : n.browserAccess ? BROWSER_ACCESS_WORDS.label : '知らせ'),
     line: n.text, badge, source: '知らせ', due: null, at: n.createdAt, unreadNoticeIds: n.read ? [] : [n.id],
-    action, actionLabel: action.kind === 'none' ? '確認した' : action.kind === 'openJobAccept' ? '引き受ける…' : '開く',
+    action, actionLabel: action.kind === 'none' ? '確認した' : action.kind === 'openJobAccept' ? '引き受ける…' : action.kind === 'openBrowserAccess' ? '確かめて決める…' : '開く',
     ...(undo ? { undo } : {}),
   }
   setLine(row, n)
@@ -456,6 +464,11 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
       else if (row.section === 'seen' && !row.meetingId && fresh(n.createdAt)) { row.section = 'new'; setLine(row, n); row.at = n.createdAt }
       continue
     }
+    // It waits for the member's decision on its card: read or not, and with no ［済んだ］ — only deciding ends it.
+    if (n.browserAccess?.state === 'pending') {
+      rows.set(key, { ...noticeRow(n, 'waiting', { tone: 'awaitingApproval', word: STOP_LOOK.awaitingApproval.word }), rank: RANK.approval, thing: 'approval' })
+      continue
+    }
     if (stop) { rows.set(key, asContact({ ...noticeRow(n, 'waiting', { tone: stop, word: STOP_LOOK[stop].word }), stop: true }, contact)); continue }
     const badge = n.settled === true && !n.read ? SETTLED_WORDS : n.aiTurnOver === true ? AI_TURN_OVER_WORDS : n.aiWaiting === true ? AI_WAITING_WORDS : n.aiToStart === true ? AI_TO_START_WORDS : NEWS_WORDS[n.kind] ?? NEWS_DEFAULT
     rows.set(key, asContact(noticeRow(n, !n.read && fresh(n.createdAt) ? 'new' : 'seen', badge), contact))
@@ -506,12 +519,13 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
     if (finished) row.meetingNews = true
   }
 
-  const elsewhereShown = (key: string) => {
+  const elsewhereShown = ({ key, action }: InboxItem) => {
     if (!shownElsewhere) return false
+    if (action.kind === 'openBrowserAccess') return shownElsewhere.has(action.requestId)
     const id = key.startsWith('record:') ? key.slice('record:'.length) : key.startsWith('contact:') ? key.slice('contact:'.length) : null
     return id !== null && shownElsewhere.has(id)
   }
-  const all = [...rows.values(), ...(browser ? browserRows(browser) : [])].filter(r => !elsewhereShown(r.key))
+  const all = [...rows.values(), ...(browser ? browserRows(browser) : [])].filter(r => !elsewhereShown(r))
   const pick = (s: InboxSection) => all.filter(r => r.section === s)
   const waiting = pick('waiting').sort(byNeed)
   // A task of the turn that a stop made a row of あなた待ち is that row (red), never also told beside it.

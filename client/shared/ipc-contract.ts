@@ -117,6 +117,7 @@ import type { BrowserAskResult, BrowserPcResult, BrowserSiteReadinessView } from
 import type { BrowserRecordingEdit, BrowserRecordingResult } from './browser-recorder'
 import type { CompanySkillPressResult, CompanySkillState } from './browser-show/company-skill-card'
 import type { ShowExampleCall } from './browser-show/example-card'
+import type { BrowserAccessAskCall, BrowserAccessDecideResult, BrowserAccessPressResult } from './browser-access'
 import type { SkillShelfMark, SkillShelfRequestInfo, SkillShelfRestoreResult, SkillShelfSendResult } from './skill-shelf'
 import type { SkillAskResult, SkillAskState, SkillPlaceResult } from './skill-asks'
 import type { PluginStepButton, PluginStepContinuation, PluginStepContinueResult, PluginStepStartResult, QueuedPluginStep } from './ai-turn-steps/plugin'
@@ -1222,6 +1223,12 @@ export interface IpcInvokeChannels {
   'browserShow:companySkillState': { args: [companyId: string, draftId: string, version: string, conversationId?: string | null]; result: CompanySkillState }
   /** 「やって見せてください」's presses: the member's recording in this company, from the window showing that consultation. */
   'browserShow:example': { args: [companyId: string, conversationId: string | null, call: ShowExampleCall]; result: BrowserRecordingResult }
+  /** 「サイトを使えるようにする」 (shared/browser-access.ts): the asker's card, from the window showing that consultation. */
+  'browserAccess:mine': { args: [companyId: string, conversationId: string | null, call: BrowserAccessAskCall]; result: BrowserAccessPressResult }
+  /** An owner / admin's card of a request: read, or pressed on what they read (the main window only; the server decides who may). */
+  'browserAccess:decide': { args: [companyId: string, requestId: string, press: { kind: 'read' } | { kind: 'approve'; seen: string } | { kind: 'decline' }]; result: BrowserAccessDecideResult }
+  /** The consultation a request was asked from on this PC (null: not known here). */
+  'browserAccess:consultation': { args: [companyId: string, requestId: string]; result: string | null }
   /** The member's records at a business plugin's ai_turn step (C5, plugin-steps.md); main remembers them for the claim. */
   'aiTurns:pluginTurns': { args: [companyId: string]; result: QueuedPluginStep[] }
   /** The `start: person` steps at a record's state (its card's buttons). */
@@ -1860,6 +1867,9 @@ export interface ElectronAPI {
   makeCompanySkill: Invoke<'browserShow:makeCompanySkill'>
   companySkillState: Invoke<'browserShow:companySkillState'>
   showExample: Invoke<'browserShow:example'>
+  myBrowserAccess: Invoke<'browserAccess:mine'>
+  decideBrowserAccess: Invoke<'browserAccess:decide'>
+  browserAccessConsultation: Invoke<'browserAccess:consultation'>
   listPluginStepTurns: Invoke<'aiTurns:pluginTurns'>
   listPersonSteps: Invoke<'pluginSteps:onRecord'>
   startPersonStep: Invoke<'pluginSteps:start'>

@@ -98,6 +98,7 @@ import { MANUAL_JOB_CANDIDATE, MANUAL_JOB_DEFINITION, MANUAL_JOB_FINGERPRINT } f
 import { builtinToolDisplay } from '../shared/tool-display'
 import { NO_INSIGHTS, type InsightItem, type InsightMarkInput, type InsightsState } from '../shared/insights'
 import { insightWords } from '../../shared/core/insight-words'
+import { ACCESS_ID, accessRequest, appliedBy } from './ui/fixtures/browser-access'
 import { aiDoneStateOf, DECIDE_NONE, nextDecideState } from '../shared/decide-inbox'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { recordDetailOf } from '../shared/record-details'
@@ -697,6 +698,12 @@ if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
     { id: 'n-soon', kind: 'ai_started' as const, recordId: 'deal-soon0001', recordType: 'deal', recordTitle: 'あおば工業 研修導入', version: 2, createdAt: new Date().toISOString(), text: 'AI が「あおば工業 研修導入」の反映をこれから始めます', aiToStart: true } as unknown as (typeof more)[number],
     { id: 'n-began', kind: 'ai_started' as const, recordId: 'deal-began001', recordType: 'deal', recordTitle: 'ひかり物産 更新', version: 2, createdAt: new Date().toISOString(), text: 'AI が「ひかり物産 更新」の反映を始めました' } as unknown as (typeof more)[number],
   )
+  // &siteask=1: 山田さん asked for two sites (「サイトを使えるようにする」); the reader decides on its card.
+  let siteAsk = accessRequest([0, 1])
+  if (params.get('siteask') === '1') more.push({
+    id: 'n-access', kind: 'browser_shape_changed' as const, recordId: '', recordType: '', recordTitle: '', version: 0, createdAt: new Date().toISOString(),
+    text: '山田 花さんが、supplies.midori.example ほか1件を AI のブラウザ操作で使いたいと頼んでいます。確かめて決めてください', browserAccess: { requestId: ACCESS_ID, state: 'pending' },
+  } as unknown as (typeof more)[number])
   // Looked at already (確認したもの): where it stays put however the list reads it.
   const moreRead = new Set<string>(aiChange ? ['n-ai'] : [])
   // `__acbLayout.noticeAgain()`: another notice about 見積書の確認 (unread) comes while its row is on screen.
@@ -722,6 +729,13 @@ if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
       return { success: true, approval: approvalView(id) } as never
     },
     watchNotifications: async () => {},
+    decideBrowserAccess: async (_companyId, _requestId, press) => {
+      if (press.kind === 'read') return { ok: true, request: siteAsk }
+      siteAsk = accessRequest([0, 1], appliedBy('あなた', { state: press.kind === 'approve' ? 'applied' : 'declined' }))
+      more.splice(more.findIndex(n => n.id === 'n-access'), 1)
+      setTimeout(() => notices.emit({ companyId: COMPANY }), 0)
+      return { ok: true, request: siteAsk }
+    },
     onNotificationsChanged: notices.subscribe,
     getNotificationsState: async () => ({
       available: true,

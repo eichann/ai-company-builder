@@ -76,6 +76,9 @@ contract.invoke brokerKeys:save
 contract.invoke browser:clearLogin
 contract.invoke browser:open
 contract.invoke browser:sites
+contract.invoke browserAccess:consultation
+contract.invoke browserAccess:decide
+contract.invoke browserAccess:mine
 contract.invoke browserDevice:ask
 contract.invoke browserDevice:get
 contract.invoke browserDevice:readiness
@@ -571,6 +574,7 @@ contract.type ElectronAPI.backupList = backupList: Invoke<'backup:list'>
 contract.type ElectronAPI.backupOpenFolder = backupOpenFolder: Invoke<'backup:openFolder'>
 contract.type ElectronAPI.backupRestore = backupRestore: Invoke<'backup:restore'>
 contract.type ElectronAPI.beginRelay = beginRelay: Invoke<'relay:begin'>
+contract.type ElectronAPI.browserAccessConsultation = browserAccessConsultation: Invoke<'browserAccess:consultation'>
 contract.type ElectronAPI.callPluginBridge = callPluginBridge: Invoke<'plugins:bridge'>
 contract.type ElectronAPI.canMembersOpen = canMembersOpen: Invoke<'viewers:canOpen'>
 contract.type ElectronAPI.cancelBrowserPlan = cancelBrowserPlan: Invoke<'browserPlans:cancel'>
@@ -605,6 +609,7 @@ contract.type ElectronAPI.createReplyDraft = createReplyDraft: Invoke<'outboundM
 contract.type ElectronAPI.createSetWatchCandidate = createSetWatchCandidate: Invoke<'jobProposals:createSetWatch'>
 contract.type ElectronAPI.createTask = createTask: Invoke<'tasks:create'>
 contract.type ElectronAPI.createWork = createWork: Invoke<'works:create'>
+contract.type ElectronAPI.decideBrowserAccess = decideBrowserAccess: Invoke<'browserAccess:decide'>
 contract.type ElectronAPI.decideBrowserStop = decideBrowserStop: Invoke<'browserLines:decide'>
 contract.type ElectronAPI.decideDriveOverwrite = decideDriveOverwrite: Invoke<'google:decideDriveOverwrite'>
 contract.type ElectronAPI.declineMinutesBundle = declineMinutesBundle: Invoke<'minutes:noBundle'>
@@ -792,6 +797,7 @@ contract.type ElectronAPI.markSlackSeen = markSlackSeen: Invoke<'slack:markSeen'
 contract.type ElectronAPI.meetingAfter = meetingAfter: Invoke<'minutes:after'>
 contract.type ElectronAPI.moveEnvKeyToServer = moveEnvKeyToServer: Invoke<'brokerKeys:moveFromEnv'>
 contract.type ElectronAPI.moveItem = moveItem: Invoke<'fs:move'>
+contract.type ElectronAPI.myBrowserAccess = myBrowserAccess: Invoke<'browserAccess:mine'>
 contract.type ElectronAPI.noteAfterMeeting = noteAfterMeeting: Invoke<'afterMeeting:note'>
 contract.type ElectronAPI.observeTomariHandoff = observeTomariHandoff: Invoke<'tomari:observeHandoff'>
 contract.type ElectronAPI.onAgentInteraction = onAgentInteraction: Subscribe<'agent-interaction:request'>
@@ -1175,6 +1181,9 @@ contract.type IpcInvokeChannels.'brokerKeys:save' = 'brokerKeys:save': { args: [
 contract.type IpcInvokeChannels.'browser:clearLogin' = 'browser:clearLogin': { args: [companyId: string, host: string]; result: BrowserActionResult }
 contract.type IpcInvokeChannels.'browser:open' = 'browser:open': { args: [companyId: string, host: string]; result: BrowserActionResult }
 contract.type IpcInvokeChannels.'browser:sites' = 'browser:sites': { args: [companyId: string]; result: BrowserSitesResult }
+contract.type IpcInvokeChannels.'browserAccess:consultation' = 'browserAccess:consultation': { args: [companyId: string, requestId: string]; result: string | null }
+contract.type IpcInvokeChannels.'browserAccess:decide' = 'browserAccess:decide': { args: [companyId: string, requestId: string, press: { kind: 'read' } | { kind: 'approve'; seen: string } | { kind: 'decline' }]; result: BrowserAccessDecideResult }
+contract.type IpcInvokeChannels.'browserAccess:mine' = 'browserAccess:mine': { args: [companyId: string, conversationId: string | null, call: BrowserAccessAskCall]; result: BrowserAccessPressResult }
 contract.type IpcInvokeChannels.'browserDevice:ask' = 'browserDevice:ask': { args: [companyId: string, host: string]; result: BrowserAskResult }
 contract.type IpcInvokeChannels.'browserDevice:get' = 'browserDevice:get': { args: [companyId: string]; result: BrowserPcResult }
 contract.type IpcInvokeChannels.'browserDevice:readiness' = 'browserDevice:readiness': { args: [companyId: string, host: string]; result: BrowserSiteReadinessView }
@@ -1662,6 +1671,9 @@ main.handle brokerKeys:save @ features/broker/ipc.ts (companyId: string, service
 main.handle browser:clearLogin @ features/browser/ipc.ts (companyId, host)
 main.handle browser:open @ features/browser/ipc.ts (companyId, host)
 main.handle browser:sites @ features/browser/ipc.ts (companyId)
+main.handle browserAccess:consultation @ features/browser/access.ts (companyId, requestId)
+main.handle browserAccess:decide @ features/browser/access.ts (companyId, requestId, press)
+main.handle browserAccess:mine @ features/browser/access.ts (companyId, conversationId, call)
 main.handle browserDevice:ask @ features/browser/device-ipc.ts (companyId, host)
 main.handle browserDevice:get @ features/browser/device-ipc.ts (companyId)
 main.handle browserDevice:readiness @ features/browser/device-ipc.ts (companyId, host)
@@ -2119,6 +2131,8 @@ preload backupRestore -> invoke backup:restore($0, $1, $2)
 preload backupRestore : (repoPath: string, backupId: string, filePath: string) => Promise<BackupRestoreResult>
 preload beginRelay -> invoke relay:begin($0, $1, $2)
 preload beginRelay : (relayId: string, companyId: string, sessionId: string) => Promise<{ ok: boolean; wait?: true | undefined; }>
+preload browserAccessConsultation -> invoke browserAccess:consultation($0, $1)
+preload browserAccessConsultation : (companyId: string, requestId: string) => Promise<string | null>
 preload callPluginBridge -> invoke plugins:bridge($0, $1, $2, $3, $4)
 preload callPluginBridge : (companyId: string, plugin: PluginPackageRef, op: string, args: unknown, pressed?: true | undefined) => Promise<PluginBridgeAnswer>
 preload canMembersOpen -> invoke viewers:canOpen($0, $1, $2)
@@ -2187,6 +2201,8 @@ preload createTask -> invoke tasks:create($0, $1)
 preload createTask : (companyId: string, input: TaskCreateInput) => Promise<TaskWriteResult>
 preload createWork -> invoke works:create($0, $1)
 preload createWork : (companyId: string, input: unknown) => Promise<WorkCreateResult>
+preload decideBrowserAccess -> invoke browserAccess:decide($0, $1, $2)
+preload decideBrowserAccess : (companyId: string, requestId: string, press: { kind: "read"; } | { kind: "approve"; seen: string; } | { kind: "decline"; }) => Promise<BrowserAccessDecideResult>
 preload decideBrowserStop -> invoke browserLines:decide($0, $1, $2)
 preload decideBrowserStop : (companyId: string, cardId: string, choice: "stop" | "proceed" | "login" | "returned" | "signedIn") => Promise<{ ok: true; } | { ok: false; message: string; waiting?: true | undefined; }>
 preload decideDriveOverwrite -> invoke google:decideDriveOverwrite($0, $1, $2, $3)
@@ -2561,6 +2577,8 @@ preload moveEnvKeyToServer -> invoke brokerKeys:moveFromEnv($0, $1, $2)
 preload moveEnvKeyToServer : (companyId: string, rootPath: string, name: string) => Promise<OwnKeyMoveResult>
 preload moveItem -> invoke fs:move($0, $1)
 preload moveItem : (sourcePath: string, destPath: string) => Promise<FileOpResult>
+preload myBrowserAccess -> invoke browserAccess:mine($0, $1, $2)
+preload myBrowserAccess : (companyId: string, conversationId: string | null, call: BrowserAccessAskCall) => Promise<BrowserAccessPressResult>
 preload noteAfterMeeting -> invoke afterMeeting:note($0, $1, $2, $3)
 preload noteAfterMeeting : (companyId: string, rootPath: string, occurrenceId: string, change: AfterMeetingChange) => Promise<AfterMeetingNoteResult>
 preload observeTomariHandoff -> invoke tomari:observeHandoff($0, $1, $2)

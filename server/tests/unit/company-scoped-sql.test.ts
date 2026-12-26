@@ -235,6 +235,7 @@ const HANDLE_TABLES: Record<string, string[]> = {
   browser_shape_report_counts: ['adapters/sqlite/browser-lines.ts'],
   // The PCs used for 「ブラウザ操作」 (agent-browser.md "This PC's registration").
   browser_devices: ['adapters/sqlite/browser-devices.ts'],
+  browser_device_asked: ['adapters/sqlite/browser-devices.ts'],
   browser_device_history: ['adapters/sqlite/browser-devices.ts'],
   browser_plan_devices: ['adapters/sqlite/browser-devices.ts'],
   browser_recordings: ['adapters/sqlite/browser-recordings.ts'],

@@ -108,7 +108,7 @@ export function InboxRow({ item, buttons = [], ask, current, onOpen, onSeen, onB
   const isNew = item.section === 'new' && !item.seenHere
   const dim = !item.asks && (item.section === 'seen' || item.section === 'moving' || !!item.seenHere)
   // The one blue button is what あなた待ち asks for (approve, check and send); news only opens.
-  const primary = item.section === 'waiting' && (item.action.kind === 'openApprovalCard' || item.action.kind === 'openMailDraft' || item.action.kind === 'openBrowserPlan')
+  const primary = item.section === 'waiting' && (item.action.kind === 'openApprovalCard' || item.action.kind === 'openMailDraft' || item.action.kind === 'openBrowserPlan' || item.action.kind === 'openBrowserAccess')
   // A stop about nothing to open is dealt with elsewhere: its only button is ［済んだ］.
   const opens = !(item.stop && item.action.kind === 'none')
   // In a narrow column (the destination frame's list) the buttons go under the words instead of squeezing them: the

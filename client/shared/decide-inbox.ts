@@ -2,6 +2,7 @@
 // (`shared/types/decide-list.ts`), used by main (the read), the 受け箱 (features/decide) and the やること list (⑦'s mark).
 import { AI_DONE_DAYS, AI_DONE_MAX, AI_DONE_WHYS, COME_BACKS, DECIDE_DETAILS, DECIDE_KINDS, DECIDE_MAX, type AiDoneWhy, type ComeBack } from '../../shared/core/decide-list'
 import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer, DecideSetRef } from '../../shared/types/decide-list'
+import type { NoticesState } from './notifications-app'
 import type { InboxNeedsReplyResult } from '../../shared/types/inbox'
 
 /**
@@ -15,6 +16,12 @@ export interface RowMark {
 }
 
 /**
+ * A row of 決めること as the app draws it. `accessRequestId`: not a record of the server's list but a 「サイトを使えるようにする」
+ * request still waiting for the member's decision (`withAccessRows`); `recordId` is '' then.
+ */
+export type DecideRow = DecideItemView & { accessRequestId?: string }
+
+/**
  * What main holds of the company's 決めること for the screen (never a session or a path).
  * - `none`: nothing read yet (the switch just came on). `unreachable`: no answer yet — off line, the server failing.
  * - `ready`: the last answer the server gave, with this PC's time it came (`checkedAt`); `failed` = the reads after it did
@@ -25,7 +32,7 @@ export interface RowMark {
  */
 export type DecideState =
   | { status: 'none' | 'unreachable' | 'denied' | 'off' | 'unsupported' }
-  | { status: 'ready'; answer: DecideListAnswer; checkedAt: string; failed?: true }
+  | { status: 'ready'; answer: Omit<DecideListAnswer, 'items'> & { items: DecideRow[] }; checkedAt: string; failed?: true }
 
 export const DECIDE_NONE: DecideState = { status: 'none' }
 
@@ -102,7 +109,7 @@ export function withSetRows(state: DecideState): DecideState {
   if (state.status !== 'ready') return state
   const items = state.answer.items
   if (!items.some(i => i.set)) return state
-  const out: DecideItemView[] = []
+  const out: DecideRow[] = []
   const placed = new Set<string>()
   for (const i of items) {
     if (!i.set) { out.push(i); continue }
@@ -112,6 +119,34 @@ export function withSetRows(state: DecideState): DecideState {
   }
   const folded = items.length - out.length
   return { ...state, answer: { ...state.answer, items: out, total: Math.max(out.length, state.answer.total - folded) } }
+}
+
+/** The 「サイトを使えるようにする」 requests the member may decide now, each once (a server's word on its notice: `browserAccess`). */
+function waitingAccess(notices: NoticesState): Array<{ requestId: string; text: string; at: string }> {
+  const seen = new Set<string>()
+  return (notices.available ? notices.notices.items : []).flatMap(n => {
+    const a = n.browserAccess
+    if (a?.state !== 'pending' || seen.has(a.requestId)) return []
+    seen.add(a.requestId)
+    return [{ requestId: a.requestId, text: n.text, at: n.createdAt }]
+  })
+}
+
+/**
+ * The requests as rows of 決めること, counted: they wait for a person like an approval, but are kept as their own table and
+ * told by a notice, not a record — so the app joins the two lists it already has. In the list's order (stopped, then due,
+ * then newest). Nothing to join while there is no list on screen: お知らせ keeps the row then (`decideRecordIds`).
+ */
+export function withAccessRows(state: DecideState, notices: NoticesState): DecideState {
+  const waiting = state.status === 'ready' ? waitingAccess(notices) : []
+  if (state.status !== 'ready' || waiting.length === 0) return state
+  const items = [...state.answer.items]
+  for (const w of waiting) {
+    const row: DecideRow = { key: `access:${w.requestId}`, kind: 'approval', recordId: '', recordType: '', title: w.text, at: w.at, due: null, accessRequestId: w.requestId }
+    const later = items.findIndex(i => i.back !== 'stopped' && i.due === null && i.at < w.at)
+    items.splice(later < 0 ? items.length : later, 0, row)
+  }
+  return { ...state, answer: { ...state.answer, items, total: state.answer.total + waiting.length } }
 }
 
 /** The server's answer read strictly (null: not the shape of an answer at all). */
@@ -163,6 +198,7 @@ export function decideRecordIds(state: DecideState): ReadonlySet<string> | undef
   if (state.status !== 'ready') return undefined
   const ids = new Set<string>()
   for (const i of state.answer.items) {
+    if (i.accessRequestId) { ids.add(i.accessRequestId); continue }
     // A set's own row (a mail draft only, on its 案件) shows the set, not the 案件: the 案件's notices stay in お知らせ.
     // (The 案件's own 「止まりました」, of the same correction, is the 案件's row as before.)
     if (i.set && i.set.recordId === i.recordId && i.back !== 'stopped') continue
@@ -195,7 +231,8 @@ export function rowMarksOf(state: DecideState): Map<string, RowMark> {
 }
 
 /** The 決めること line of a row: what to decide, in the member's words. */
-export function decideLine(i: DecideItemView): string {
+export function decideLine(i: DecideRow): string {
+  if (i.accessRequestId) return '確かめて決める'
   if (i.set?.correcting) return i.set.correcting === 'working' ? 'AI が直しています' : '直しが途中で止まっています'
   if (i.set) return `確かめて送る（${i.set.count}件）`
   const base = (() => {
@@ -305,7 +342,7 @@ export function needsReplyMadeWords(state: InboxNeedsReplyResult['state']): stri
 }
 
 /** Where a row opens: the inbox's own card (an approval, a 連絡) or the record's card in the middle. */
-export type DecideOpen = { card: 'approval' | 'contact'; id: string } | { record: string }
+export type DecideOpen = { card: 'approval' | 'contact' | 'browserAccess'; id: string } | { record: string }
 
 /** What a clicked Mac notification about a record opens: what 決めること has for it now (its set, its meeting), else its own card. */
 export function noticeOpenOf(state: DecideState, recordId: string): DecideOpen {
@@ -332,7 +369,8 @@ export function setsToPress(state: DecideState): ReadonlyMap<string, { recordId:
 /** The Mac notification of a set made ready: never a name or an amount (the lock screen shows it). */
 export const SET_READY_NOTICE = { title: '確かめて送るものができました', body: '押すと、内容を確かめられます' } as const
 
-export function decideOpenOf(i: DecideItemView): DecideOpen {
+export function decideOpenOf(i: DecideRow): DecideOpen {
+  if (i.accessRequestId) return { card: 'browserAccess', id: i.accessRequestId }
   // A set's row: the record it was prepared on, where its one press is (never one item's own card).
   if (i.set) return { record: i.set.recordId }
   // Its meeting still asks which 〇〇 it is of: the meeting's own card, which holds the question, its thanks and the same 案.

@@ -691,6 +691,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     jobNoticeOf: (member, jobId) => jobs.noticeJob(member, jobId),
     // 「OK を省く」's digest and stop (services/ok-waivers.ts); bound late: built below.
     okWaiverNoticeOf: (member, dedupeKey) => okWaivers.noticeText(member, dedupeKey),
+    browserAccessNoticeOf: (member, dedupeKey) => browserAccessRequests.notice(member, dedupeKey),
+    browserAccessNoticesFor: member => browserAccessRequests.noticesFor(member),
     browserPcReadyNoticeOf: (member, dedupeKey) => browserDevices.readyNoticeText(member, dedupeKey),
     reminderNoticeOf: (member, dedupeKey) => entrustedReminders.noticeText(member, dedupeKey),
     browserLoginWaitNoticeOf: (member, dedupeKey) => browserRuns.loginWaits.noticeText(member, dedupeKey),
@@ -699,7 +701,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey)
       : browserSkillRequests.ownsNotice(dedupeKey) ? browserSkillRequests.noticeText(member, dedupeKey)
       // Each answers only its own key's shape (null otherwise), so the next one is asked.
-      : browserBlockedHosts.noticeText(member, dedupeKey) ?? browserFrames.askNoticeText(member, dedupeKey) ?? browserDevices.noticeText(member, dedupeKey) ?? browserAccessRequests.noticeText(member, dedupeKey) ?? browserLines.noticeText(member, dedupeKey)),
+      : browserBlockedHosts.noticeText(member, dedupeKey) ?? browserFrames.askNoticeText(member, dedupeKey) ?? browserDevices.noticeText(member, dedupeKey) ?? browserAccessRequests.notice(member, dedupeKey)?.text ?? browserLines.noticeText(member, dedupeKey)),
     jobOccurrenceNoticeOf: (member, jobId, occurrenceId) => jobs.occurrenceNotice(member, jobId, occurrenceId),
     jobChainStoppedOf: (member, jobId, at) => jobs.chainStopNotice(member, jobId, at),
     jobDayLimitOf: (member, jobId) => jobs.dayLimitNotice(member, jobId),

@@ -96,6 +96,7 @@ const LATER_TABLES = [
   // agent-browser.md "This PC's registration": PC registrations, their history, each plan's PC.
   'browser_devices',
   'browser_device_history',
+  'browser_device_asked',
   'browser_plan_devices',
   // agent-browser.md "Recording": the recordings members sent.
   'browser_recordings',

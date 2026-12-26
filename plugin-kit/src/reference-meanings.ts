@@ -314,7 +314,7 @@ export const STEP_TOOL_MEANINGS: Record<string, { means: string; tools: readonly
  * tests/procedure-tools.test.ts). A procedure of an `ai_turn` step naming one is refused (procedure-tools.ts).
  */
 export const CONSULTATION_TOOLS: readonly string[] = [
-  'ask_user', 'browser_browse', 'browser_inspect', 'browser_request', 'browser_skill_draft', 'browser_work', 'browser_write', 'calendar_free_slots',
+  'ask_user', 'browser_browse', 'browser_inspect', 'browser_request', 'browser_site_ask', 'browser_skill_draft', 'browser_work', 'browser_write', 'calendar_free_slots',
   'company_list', 'company_read_file', 'company_search', 'correction_report', 'drive_pick_files', 'drive_pick_folder', 'drive_picked',
   'drive_put', 'drive_put_check', 'drive_read', 'inbox_judge', 'inbox_read', 'inbox_reply_check',
   'job_proposal_create', 'job_proposal_places', 'job_report', 'job_step', 'minutes_link_bundle',

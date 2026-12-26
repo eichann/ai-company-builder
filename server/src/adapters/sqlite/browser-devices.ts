@@ -29,6 +29,12 @@ export function sqliteBrowserDeviceRepository(conn: Database.Database, companyId
       const r = conn.prepare(`SELECT ${COLUMNS} FROM browser_devices WHERE company_id = ? AND id = ?`).get(companyId, id) as DbRow | undefined
       return r ? toRow(r) : null
     },
+    noteAsked(id) {
+      conn.prepare('INSERT INTO browser_device_asked (company_id, device_id) VALUES (?, ?)').run(companyId, id)
+    },
+    wasAsked(id) {
+      return conn.prepare('SELECT 1 FROM browser_device_asked WHERE company_id = ? AND device_id = ?').get(companyId, id) !== undefined
+    },
     forKey(userId, keyHash) {
       const r = conn.prepare(`SELECT ${COLUMNS} FROM browser_devices WHERE company_id = ? AND user_id = ? AND key_hash = ?
         ORDER BY (state <> 'revoked') DESC, requested_at DESC, rowid DESC LIMIT 1`).get(companyId, userId, keyHash) as DbRow | undefined

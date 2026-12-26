@@ -1,7 +1,9 @@
 import { useContext } from 'react'
 import type { BrowserInspectionRef } from '../../../../shared/browser-inspection'
+import type { BrowserAccessCardRef } from '../../../../shared/browser-access'
 import type { BrowserPcCardRef } from '../../../../shared/browser-pc-card'
 import type { BrowserPlanCardRef } from '../../../../shared/browser-plans'
+import { BrowserAccessAskCard } from '../../browser-access/BrowserAccessAskCard'
 import { BrowserInspectionCard } from '../../browser-plans/components/BrowserInspectionCard'
 import { BrowserPlanCard } from '../../browser-plans/components/BrowserPlanCard'
 import { BrowserPcCard } from '../../settings/components/BrowserPcCard'
@@ -25,4 +27,10 @@ export function BrowserInspectionCardView({ card }: { card: BrowserInspectionRef
 export function BrowserPcCardView({ card }: { card: BrowserPcCardRef }) {
   const { say, openBrowserPcCard } = useContext(ReviewActionsContext)
   return <BrowserPcCard card={card} say={say} wentOn={!!say && openBrowserPcCard !== card.id} />
+}
+
+/** 「サイトを使えるようにするお願い」: once decided, the asked work goes on through the conversation's ordinary send. */
+export function BrowserAccessCardView({ card }: { card: BrowserAccessCardRef }) {
+  const { say } = useContext(ReviewActionsContext)
+  return <BrowserAccessAskCard card={card} say={say} />
 }

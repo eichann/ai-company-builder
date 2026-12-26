@@ -125,6 +125,8 @@ export type BesideCard =
   | { kind: 'contact'; id: string }
   /** The member's jobs waiting for their 「受け取る」 (one card for every such notice: the notice names no job). */
   | { kind: 'job'; id: string }
+  /** A 「サイトを使えるようにする」 request: an owner / admin decides on it. */
+  | { kind: 'browserAccess'; id: string }
 
 export function besideCardOf(item: InboxItem): BesideCard | null {
   const a = item.action
@@ -132,6 +134,7 @@ export function besideCardOf(item: InboxItem): BesideCard | null {
   if (a.kind === 'openMailDraft') return { kind: 'mail', id: a.messageId }
   if (a.kind === 'openBrowserPlan') return { kind: 'browser', id: a.planId }
   if (a.kind === 'openContact') return { kind: 'contact', id: a.contactId }
+  if (a.kind === 'openBrowserAccess') return { kind: 'browserAccess', id: a.requestId }
   if (a.kind === 'openJobAccept') return { kind: 'job', id: 'waiting' }
   return null
 }

@@ -130,7 +130,7 @@ export function createBrowserDeviceKey(deps: { box: SecretBox; dir: () => string
 }
 
 /** One answer from the server (the plan clients' three kinds). */
-type Answer = { kind: 'ok'; value: unknown } | { kind: 'refused'; code: string | null; error: string | null } | { kind: 'no-answer' }
+export type BrowserPcAnswer = { kind: 'ok'; value: unknown } | { kind: 'refused'; code: string | null; error: string | null } | { kind: 'no-answer' }
 
 const CODE_RE = /^[A-Z][A-Z0-9_]{0,63}$/
 /** A site's name as the company registers it (only such a name is ever put in an address). */
@@ -153,8 +153,14 @@ export interface BrowserDeviceDeps {
 export interface BrowserDevice {
   /** The screen's view: this PC's state in that company and the member's usable combinations (asks the server). */
   view(companyId: string): Promise<BrowserPcView>
-  register(companyId: string, label: unknown): Promise<BrowserPcResult>
+  /** `asking`: with a 「サイトを使えるようにする」 press, whose request tells the admins of this PC too. */
+  register(companyId: string, label: unknown, asking?: boolean): Promise<BrowserPcResult>
   withdraw(companyId: string): Promise<BrowserPcResult>
+  /**
+   * The two steps of 「サイトを使えるようにする」 that say which PC it is for (features/browser/access.ts): what the card says,
+   * and the ask. Sent from here, so the key stays in this module.
+   */
+  siteAccess(companyId: string, step: 'preview' | 'requests', body: unknown): Promise<BrowserPcAnswer>
   /** One site's 準備の1枚 for AI writes from this PC (`GET /browser-readiness?host=`), as Settings shows it. */
   readiness(companyId: string, host: string): Promise<BrowserSiteReadinessView>
   /**
@@ -188,7 +194,7 @@ export function createBrowserDevice(deps: BrowserDeviceDeps): BrowserDevice {
     return user && server ? `${server}\n${user}\n${companyId}` : null
   }
 
-  async function call(method: 'GET' | 'POST' | 'DELETE', companyId: string, route: string, opts: { key?: string; body?: unknown } = {}): Promise<Answer> {
+  async function call(method: 'GET' | 'POST' | 'DELETE', companyId: string, route: string, opts: { key?: string; body?: unknown } = {}): Promise<BrowserPcAnswer> {
     const server = base()
     const cookies = deps.cookies()
     if (!server || cookies.length === 0 || !BROWSER_COMPANY_ID_RE.test(companyId)) return { kind: 'no-answer' }
@@ -266,7 +272,7 @@ export function createBrowserDevice(deps: BrowserDeviceDeps): BrowserDevice {
   }
 
   /** A refusal's plain sentence: the server's own when it gave one (released words), else ours. */
-  const refusalText = (r: Answer): string => {
+  const refusalText = (r: BrowserPcAnswer): string => {
     if (r.kind === 'refused') {
       const words = BROWSER_DEVICE_WORDS as unknown as { refusals: Record<string, string> }
       if (r.code && words.refusals[r.code]) return words.refusals[r.code]
@@ -318,15 +324,19 @@ export function createBrowserDevice(deps: BrowserDeviceDeps): BrowserDevice {
       }
       return { ok: false, message: r.kind === 'refused' && r.error ? r.error : BROWSER_PC_WORDS.askFailed }
     },
-    async register(companyId, label) {
+    async register(companyId, label, asking = false) {
       const name = normalizeBrowserDeviceLabel(label)
       if (!name) return { ok: false, message: BROWSER_DEVICE_WORDS.badLabel }
       if (!deps.key.available()) return { ok: false, message: BROWSER_PC_WORDS.unavailable }
       const key = deps.key.ensure()
       if (!key) return { ok: false, message: BROWSER_PC_WORDS.unavailable }
-      const r = await call('POST', companyId, '/browser-devices', { key, body: { label: name } })
+      const r = await call('POST', companyId, '/browser-devices', { key, body: { label: name, ...(asking ? { asking: true } : {}) } })
       if (r.kind !== 'ok') return { ok: false, message: refusalText(r) }
       return { ok: true, view: await view(companyId) }
+    },
+    siteAccess(companyId, step, body) {
+      const key = deps.key.header()
+      return call('POST', companyId, `/browser-access-${step}`, { ...(key ? { key } : {}), body })
     },
     async withdraw(companyId) {
       const key = deps.key.header()

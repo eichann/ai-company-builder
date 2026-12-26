@@ -20,6 +20,7 @@ vi.mock('../../src/lib/auth', () => ({
 
 import { Hono } from 'hono'
 import { BROWSER_DEVICE_HEADER } from '../../../shared/core/browser-device'
+import { NOTIFICATION_LIST_MAX } from '../../../shared/types/notifications'
 import type { BrowserAccessAsk, BrowserAccessCard, BrowserAccessRequestView } from '../../../shared/types/browser-access-requests'
 import { db, initDatabase } from '../../src/db'
 import { browserAccessRequestsRoute } from '../../src/routes/browser-access-requests'
@@ -152,7 +153,7 @@ describe('who', () => {
     join(hana.userId, 'member', new Date(Date.now() + 1000).toISOString())
     expect(code(svc().approve(admin, id, { seen }))).toBe('BROWSER_ACCESS_NOT_FOUND')
     expect(svc().list(admin).requests).toEqual([])
-    expect(services.browserAccessRequests.noticeText(admin, `${BROWSER_ACCESS_NOTICE_PREFIX}${id}`)).toBeNull()
+    expect(svc().notice(admin, `${BROWSER_ACCESS_NOTICE_PREFIX}${id}`)).toBeNull()
   })
 
   it('owners and admins are told once, while it waits; then the asker is told what was decided', () => {
@@ -161,14 +162,186 @@ describe('who', () => {
     const key = `${BROWSER_ACCESS_NOTICE_PREFIX}${id}`
     const done = `${BROWSER_ACCESS_NOTICE_PREFIX}done:${id}`
     expect([notices(owner), notices(admin), notices(hana)]).toEqual([[key], [key], []])
-    expect(svc().noticeText(admin, key)).toContain('Name bar-hana')
-    expect(svc().noticeText(hana, key)).toBeNull()
+    expect(svc().notice(admin, key)).toMatchObject({ requestId: id, state: 'pending', text: expect.stringMatching(/Name bar-hana.*supplies\.midori\.example ほか1件/) })
+    expect(svc().notice(hana, key)).toBeNull()
     value(svc().decline(admin, id))
-    expect(svc().noticeText(owner, key)).toBeNull()
+    expect(svc().notice(owner, key)).toBeNull()
     expect(notices(hana)).toEqual([done])
-    expect(svc().noticeText(hana, done)).toContain('見送りました')
-    expect(svc().noticeText(owner, done)).toBeNull()
+    expect(svc().notice(hana, done)).toMatchObject({ requestId: id, state: 'declined', text: expect.stringContaining('見送りました') })
+    expect(svc().notice(owner, done)).toBeNull()
     expect(may(hana, SUPPLIES, 'read')).toBe(false)
+  })
+})
+
+it('the inbox says which request a notice is of; once decided, the others who could decide are told to read again', () => {
+  const id = value(send(hana)).id
+  const mineOf = (m: Member) => value(services.notifications.list(m)).items.flatMap(i => (i.browserAccess ? [{ requestId: i.browserAccess.requestId, state: i.browserAccess.state }] : []))
+  expect([mineOf(owner), mineOf(admin), mineOf(hana)]).toEqual([[{ requestId: id, state: 'pending' }], [{ requestId: id, state: 'pending' }], []])
+  // Newer notices, more than a list holds, never push a waiting one off; with the company's records on too.
+  const row = db.prepare("SELECT * FROM notifications WHERE user_id = ? AND dedupe_key = ?").get(owner.userId, `browser_access_request:${id}`) as Record<string, unknown>
+  const later = new Date(Date.parse(String(row.created_at)) + 60_000).toISOString()
+  const cols = Object.keys(row)
+  for (let i = 0; i < NOTIFICATION_LIST_MAX + 5; i++) {
+    db.prepare(`INSERT INTO notifications (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+      .run(...cols.map(c => (c === 'id' ? `n-later${i}` : c === 'kind' ? 'company_restored' : c === 'dedupe_key' ? `later:${i}` : c === 'created_at' ? later : row[c])))
+  }
+  expect(value(services.notifications.list(owner)).items.length).toBe(NOTIFICATION_LIST_MAX + 1)
+  expect(mineOf(owner)).toEqual([{ requestId: id, state: 'pending' }])
+  db.prepare('INSERT INTO record_settings (company_id, enabled, updated_at, updated_by) VALUES (?, 1, ?, ?)').run(CO, later, owner.userId)
+  expect([mineOf(owner), mineOf(admin), mineOf(hana)]).toEqual([[{ requestId: id, state: 'pending' }], [{ requestId: id, state: 'pending' }], []])
+  const heard: string[] = []
+  const open = services.push.open(CO, owner.userId, { send: e => { heard.push(e.kind) }, close: () => {} } as never)
+  value(press(admin, id))
+  expect(heard).toContain('notifications')
+  if (open.ok) open.close()
+  expect([mineOf(owner), mineOf(admin), mineOf(hana)]).toEqual([[], [], [{ requestId: id, state: 'applied' }]])
+})
+
+describe('one thing to decide, one row', () => {
+  // Every row the member's inbox shows, of whatever kind: a second notice of the same ask must not hide behind a filter.
+  const rows = (m: Member) => value(services.notifications.list(m)).items
+  // Records on: with them off the inbox shows no PC's notice at all, and these would pass for nothing.
+  beforeEach(() => { db.prepare('INSERT INTO record_settings (company_id, enabled, updated_at, updated_by) VALUES (?, 1, ?, ?)').run(CO, new Date().toISOString(), owner.userId) })
+  const own = (host: string, purpose = '別の理由') => [ask(host, 'write', purpose)]
+  /** As the app's one press on a PC not registered yet. */
+  const firstPress = (m: Member, key: string, sites = BOTH) => {
+    value(services.browserDevices.register(m, key, { label: 'はじめての PC', asking: true }))
+    return value(send(m, sites, key)).id
+  }
+
+  it.each<[string, (id: string) => void, number]>([
+    ['decided', id => value(press(admin, id)), 1],
+    ['turned down', id => value(svc().decline(admin, id)), 1],
+    ['taken back', id => value(svc().withdraw(ken, id)), 0],
+  ])('a first-time asker is one row to the admins, none once %s, and hears of it once', (_, end, told) => {
+    const before = rows(admin).length
+    const id = firstPress(ken, KEY('k'))
+    expect([rows(admin).length - before, rows(owner).length - before]).toEqual([1, 1])
+    end(id)
+    expect([rows(admin).length, rows(owner).length]).toEqual([before, before])
+    expect(rows(ken)).toHaveLength(told)
+  })
+
+  it('a PC the member registers themself is told as before; an admin\'s that waits too, the press being no request', () => {
+    const before = rows(owner).length
+    register(ken, KEY('k'))
+    expect(rows(owner)).toHaveLength(before + 1)
+    register(admin, KEY('d'))
+    value(services.browserDevices.revoke(owner, value(services.browserDevices.list(owner)).items.find(d => d.userId === admin.userId)!.id))
+    value(services.browserDevices.register(admin, KEY('d'), { label: 'PC', asking: true }))
+    expect(rows(owner)).toHaveLength(before + 2)
+  })
+
+  describe('ended without a yes, a PC registered with the press', () => {
+    const KEN = KEY('k')
+    const ends: Array<[string, (id: string) => unknown]> = [
+      ['turned down', id => value(svc().decline(admin, id))], ['taken back', id => value(svc().withdraw(ken, id))]]
+    const pc = (m: Member = ken) => value(services.browserDevices.mine(m, KEN))
+    beforeEach(() => { setting([{ host: SUPPLIES, level: 'read' }]) })
+
+    it.each(ends)('%s: it ends too, so for a site registered already they register it again, which reaches the admins, or ask again', (_, end) => {
+      const before = rows(admin).length
+      end(firstPress(ken, KEN))
+      expect(pc().state).toBe('revoked')
+      // The site is registered: no request is needed, only the PC, from Settings.
+      register(ken, KEN)
+      expect(pc().state).toBe('pending')
+      expect(rows(admin)).toHaveLength(before + 1)
+      value(services.browserDevices.withdraw(ken, KEN))
+      // …and no stop is remembered against it: the next request is one press, as the first.
+      const again = firstPress(ken, KEN)
+      expect(read(admin, again).card).toMatchObject({ stops: [], pc: { state: 'pending', stoppedBefore: null } })
+      expect(rows(admin)).toHaveLength(before + 1)
+      value(press(admin, again))
+      expect(services.browserDevices.gate.check(ken, KEN, null).ok).toBe(true)
+    })
+
+    it.each(ends)('%s: one they registered themself, one usable by now and one an admin stopped stay as they are', (_, end) => {
+      register(ken, KEN)
+      end(value(send(ken, BOTH, KEN)).id)
+      expect(pc().state).toBe('pending')
+      value(services.browserDevices.withdraw(ken, KEN))
+      const second = firstPress(ken, KEN)
+      const mine = pc()
+      value(services.browserDevices.enable(admin, mine.state === 'none' ? '' : mine.id))
+      end(second)
+      expect(pc().state).toBe('enabled')
+      value(services.browserDevices.withdraw(ken, KEN))
+      const third = firstPress(ken, KEN)
+      const now = pc()
+      value(services.browserDevices.revoke(owner, now.state === 'none' ? '' : now.id))
+      end(third)
+      expect(pc()).toMatchObject({ state: 'revoked', revokeReason: 'admin', revokedBy: owner.userId })
+    })
+
+    it.each(ends)('%s: it stays while another request waits for it, and ends with the last one', (_, end) => {
+      const first = firstPress(ken, KEN)
+      const other = value(send(ken, own('other.example.net'), KEN)).id
+      end(first)
+      expect(pc().state).toBe('pending')
+      end(other)
+      expect(pc().state).toBe('revoked')
+    })
+
+    it('the ask itself never arrived: pressed again it is told, or taken back in Settings and registered there', () => {
+      const before = rows(admin).length
+      value(services.browserDevices.register(ken, KEN, { label: 'PC', asking: true }))
+      const id = firstPress(ken, KEN)
+      expect(rows(admin)).toHaveLength(before + 1)
+      value(svc().withdraw(ken, id))
+      value(services.browserDevices.register(ken, KEN, { label: 'PC', asking: true }))
+      value(services.browserDevices.withdraw(ken, KEN))
+      register(ken, KEN)
+      expect(rows(admin)).toHaveLength(before + 1)
+    })
+  })
+
+  it('asked again for another reason, or for part of it, it is the request that waits; another level, site or PC is another', () => {
+    const id = value(send(hana)).id
+    expect(value(send(hana, own(SUPPLIES))).id).toBe(id)
+    expect(value(send(hana, [BOTH[1], BOTH[0]])).id).toBe(id)
+    expect(notices(admin)).toHaveLength(1)
+    register(hana, KEY('b'))
+    for (const again of [send(hana, [ask(SUPPLIES, 'read')]), send(hana, own('other.example.net')), send(hana, BOTH, KEY('b'))]) expect(value(again).id).not.toBe(id)
+  })
+
+  it('an admin\'s own press decides only what they read, never more that they asked for before', () => {
+    const id = value(send(hana)).id
+    const promoted: Member = { ...hana, role: 'admin' }
+    db.prepare("UPDATE memberships SET role = 'admin' WHERE company_id = ? AND user_id = ?").run(CO, hana.userId)
+    expect(value(send(promoted, own(SUPPLIES)))).toMatchObject({ state: 'applied', asks: [{ host: SUPPLIES }] })
+    expect(services.agentBrowser.policyFor(owner).sites.map(s => s.host)).toEqual([SUPPLIES])
+    expect(read(owner, id).state).toBe('pending')
+  })
+
+  it('all of it there already, by another way: no row, not counted among the member\'s waiting, and its card says so', () => {
+    const ids = Array.from({ length: 5 }, (_, i) => value(send(hana, own(`site${i}.example.net`))).id)
+    expect(code(send(hana))).toBe('BROWSER_ACCESS_LIMIT')
+    setting([{ host: 'site0.example.net', level: 'write' }])
+    value(services.browserSiteGrants.set(owner, hana.userId, { host: 'site0.example.net', level: 'write' }))
+    expect(svc().notice(admin, `${BROWSER_ACCESS_NOTICE_PREFIX}${ids[0]}`)).not.toBeNull()
+    value(press(admin, ids[1]))
+    // The PC came with that one: nothing is left of the first either.
+    expect(read(hana, ids[0])).toMatchObject({ state: 'pending', card: { ready: true } })
+    expect(rows(admin).flatMap(r => r.browserAccess?.requestId ?? []).sort()).toEqual(ids.slice(2).sort())
+    expect(code(send(hana))).toBe('ok')
+  })
+
+  it('made an admin after it was sent, they have its row too, once', () => {
+    const id = value(send(hana)).id
+    expect(rows(ken).filter(r => r.browserAccess)).toEqual([])
+    const promoted: Member = { ...ken, role: 'admin' }
+    db.prepare("UPDATE memberships SET role = 'admin' WHERE company_id = ? AND user_id = ?").run(CO, ken.userId)
+    for (let i = 0; i < 2; i++) expect(rows(promoted).flatMap(r => r.browserAccess?.requestId ?? [])).toEqual([id])
+    value(press(promoted, id))
+    expect(rows(promoted).filter(r => r.browserAccess)).toEqual([])
+  })
+
+  it('an app without the card is told what to do next; one with it gets the text without that', () => {
+    value(send(hana))
+    const row = rows(admin).find(r => r.browserAccess)!
+    expect(row.text).toMatch(/ACB アプリを新しい版に/)
+    expect(row.browserAccess!.words).toMatch(/確かめて決めてください$/)
   })
 })
 
@@ -216,6 +389,16 @@ describe('what is pressed is what was read', () => {
     setting([{ host: 'unrelated.umi.test', level: 'read' }])
     expect(code(svc().approve(admin, id, { seen }))).toBe('ok')
   })
+})
+
+it('a press read as only asking never decides: made an admin meanwhile, the asker reads the card again', () => {
+  const read = value(svc().preview(hana, KEY('a'), { sites: BOTH }))
+  expect(read.decides).toBe(false)
+  const before = state()
+  const promoted: Member = { ...hana, role: 'admin' }
+  expect(code(svc().ask(promoted, KEY('a'), { sites: BOTH, seen: read.seen }))).toBe('BROWSER_ACCESS_CHANGED')
+  expect(state()).toEqual(before)
+  expect(value(svc().preview(promoted, KEY('a'), { sites: BOTH })).decides).toBe(true)
 })
 
 describe('all or nothing, once', () => {
@@ -285,7 +468,7 @@ describe('what the press cannot settle', () => {
     expect(stopsOf(hana, [ask(SUPPLIES)])).toEqual([])
     const id = value(send(hana)).id
     const before = state()
-    expect(read(admin, id).card!.stops).toEqual([expect.stringContaining('50件まで')])
+    expect(read(admin, id).card!.stops).toEqual([{ code: 'site-limit', words: expect.stringContaining('50件まで') }])
     expect(code(press(admin, id))).toBe('BROWSER_ACCESS_STOPPED')
     expect(state()).toEqual(before)
   })

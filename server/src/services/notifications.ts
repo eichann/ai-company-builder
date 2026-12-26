@@ -129,6 +129,10 @@ export interface NotificationServiceDeps {
    * 「ブラウザ操作」: the member's registered PC was made usable (`browser_pc_ready`, services/browser-devices.ts
    * `readyNoticeText`): its words for the member now, or null (not shown). Absent → never shown.
    */
+  /** 「サイトを使えるようにする」 (`browser_shape_changed`, services/browser-access-requests.ts `notice`): the request a screen opens from it. Absent → none. */
+  browserAccessNoticeOf?: (member: Member, dedupeKey: string | null) => NotificationItem['browserAccess'] | null
+  /** Before the member's notices are read: the waiting requests they may decide have one (`noticesFor`). Absent → nothing. */
+  browserAccessNoticesFor?: (member: Member) => void
   browserPcReadyNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
   /** 「ブラウザ操作」 waits for the member's sign-in (`browser_login_waiting`, services/browser-runs.ts `loginWaits`), or null (not shown). Absent → never shown. */
   browserLoginWaitNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
@@ -1172,16 +1176,28 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     /** `GET /me/notifications`: the member's notices they may see now, newest first. */
     list(member: Member): Outcome<NotificationList> {
       const handle = companyData.forCompany(member.companyId)
-      // Records off: only the company's own notices (a restore: deployment.md "After a restore"), never a record's.
+      deps.browserAccessNoticesFor?.(member)
+      // A 「サイトを使えるようにする」 request's notice: which request, or null (another notice, or not this member's to see).
+      const accessOf = (r: NotificationRow) => (r.kind === 'browser_shape_changed' ? deps.browserAccessNoticeOf?.(member, r.dedupeKey) ?? null : null)
+      const shapeItem = (r: NotificationRow): NotificationItem => {
+        const access = accessOf(r)
+        return { id: r.id, kind: 'browser_shape_changed', recordId: '', recordType: '', recordTitle: '', version: 0, text: deps.browserShapeNoticeOf?.(member, r.dedupeKey) as string, createdAt: r.createdAt, read: r.readAt !== null,
+          ...(access ? { browserAccess: { requestId: access.requestId, state: access.state, words: access.words } } : {}) }
+      }
+      // The newest, and every request still waiting for this member's decision: newer notices never push one off.
+      const listed = (rows: NotificationRow[]) => rows.filter((r, i) => i < NOTIFICATION_LIST_MAX || accessOf(r)?.state === 'pending')
+      // Records off: only the company's own notices (a restore: deployment.md "After a restore") and a request for a site
+      // (「ブラウザ操作」 works without records), never a record's.
       if (!handle.records.settings().enabled) {
         // Kept 90 days, as below: a push refused every day while records are off must not pile up.
         handle.notifications.prune(member.userId, new Date(clock.nowMs() - NOTIFICATION_KEEP_DAYS * 86_400_000).toISOString())
         const kinds = kindsOf(handle, member.userId)
         const rows = handle.notifications.list(member.userId, ROWS_READ)
-          .filter(r => isNotificationKind(r.kind) && kinds[r.kind] && (r.kind === 'company_restored' || r.kind === 'push_refused') && r.recordId === '' && hasFullAccess(member.role))
-        const shown = rows.slice(0, NOTIFICATION_LIST_MAX)
+          .filter(r => isNotificationKind(r.kind) && kinds[r.kind] && r.recordId === ''
+            && (accessOf(r) !== null || ((r.kind === 'company_restored' || r.kind === 'push_refused') && hasFullAccess(member.role))))
+        const shown = listed(rows)
         const names = deps.accounts.byIds([...new Set(shown.flatMap(r => (r.kind === 'push_refused' && r.actorId ? [r.actorId] : [])))])
-        const items = shown.map(r => (r.kind === 'push_refused' ? pushRefusedItem(r, personText(r.actorId, names)) : restoredItem(r, member.companyId)))
+        const items = shown.map(r => (r.kind === 'browser_shape_changed' ? shapeItem(r) : r.kind === 'push_refused' ? pushRefusedItem(r, personText(r.actorId, names)) : restoredItem(r, member.companyId)))
         return ok({ available: false, unread: rows.filter(r => r.readAt === null).length, items })
       }
       const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
@@ -1296,7 +1312,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         const rec = recs.get(r.recordId)
         return rec !== undefined && rec.removedAt === null && readable(rec)
       })
-      const shown = visible.slice(0, NOTIFICATION_LIST_MAX)
+      const shown = listed(visible)
       const types = currentTypes(handle.records)
       const names = deps.accounts.byIds([...new Set(shown.flatMap(r => [
         ...(r.actorId && r.actorKind !== 'external' ? [r.actorId] : []), ...(r.forUserId ? [r.forUserId] : []), ...(turns.get(r.id)?.waitingOn ?? []),
@@ -1383,7 +1399,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: waiverNotice(r) as string, createdAt: r.createdAt, read }
         }
         if (r.kind === 'browser_shape_changed') {
-          return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: shapeNotice(r) as string, createdAt: r.createdAt, read }
+          return shapeItem(r)
         }
         if (r.kind === 'browser_login_waiting') {
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: loginWaitNotice(r) as string, createdAt: r.createdAt, read }

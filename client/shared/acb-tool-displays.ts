@@ -213,6 +213,8 @@ export const ACB_TOOL_DISPLAYS: Readonly<Record<string, ToolDisplay>> = {
   mcp__acb_browser__browser_work: say('サイトで作業しました', 'サイトを操作しています', 'サイトで {n} 回作業しました', input => shortText(input.site)),
   // The member's own Skill draft from their own recordings (agent-browser.md "A Skill's draft from a recording").
   mcp__acb_browser__browser_skill_draft: say('Skill の下書きを読み書きしました', 'Skill の下書きを読み書きしています', 'Skill の下書きを {n} 回読み書きしました'),
+  // The card to ask the admins for a site with (shared/browser-access.ts): nothing is asked by the call.
+  mcp__acb_browser__browser_site_ask: say('サイトを頼むカードを出しました', 'サイトを頼むカードを作っています', 'サイトを頼むカードを {n} 回出しました'),
   mcp__acb_ask__ask_user: say('質問しました', '質問しています', '{n} 回質問しました'),
   ...SECOND_OPINION_DISPLAYS,
 }
