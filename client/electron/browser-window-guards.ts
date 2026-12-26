@@ -130,8 +130,17 @@ export interface SessionState extends BrowserWindowState {
   /** The writes the site has not answered yet, by the request's id. */
   sending: Set<number>
 }
-/** The state as this file keeps it: which window has the session is written here alone. */
+/** The state as this file keeps it: which window has the session, and whether its page's gate is on, are written here alone. */
 type OwnedState = { -readonly [K in keyof SessionState]: SessionState[K] }
+
+/**
+ * The page's gate is on (from here on it sees what the page asks for), or it is not any more. The one place this is
+ * written, for the site's own second window too: what may only last as long as the gate ends here.
+ */
+export function gateIsOn(state: SessionState, on: boolean): void {
+  (state as OwnedState).aiGateReady = on
+}
+
 /** The state of a window the site opened (`openSecond`). */
 export interface SecondWindowState extends SessionState {
   /** A move of it began before its gate was on, and its request has not come yet (kept here alone). */
@@ -505,6 +514,7 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
       state,
       window(options, signIn, beside) {
         const win = new BrowserWindow({ ...options, webPreferences: sitePreferences(ses) })
+        gateIsOn(state, false)
         state.contentsId = win.webContents.id
         guardContents(win.webContents, state, signIn, details => {
           const may = beside(details)
@@ -518,7 +528,7 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
         state.hold?.end()
         state.site = null
         state.mode = 'human'
-        state.aiGateReady = false
+        gateIsOn(state, false)
         state.contentsId = null
         return true
       },

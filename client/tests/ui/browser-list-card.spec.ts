@@ -221,6 +221,20 @@ test('another account than the list\'s: why it stands still, and the site one pr
   expect(await calls(page)).toEqual(['open'])
 })
 
+test('the account could not be read: the words send the member to the site, and it is one press away beside the one main button', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ at: 'account-unread' }))
+  await expect(page.getByText(/読み取れませんでした（違うアカウントとは限りません）/)).toBeVisible()
+  await page.getByRole('button', { name: 'サイトを開く' }).click()
+  expect(await calls(page)).toEqual(['open'])
+  await expect(page.locator('button.bg-primary')).toHaveCount(1)
+})
+
+test('a list that stopped for a reason the site says nothing of offers no way there', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ at: 'refusals' }))
+  await expect(page.getByText(/サイトに続けて断られました/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'サイトを開く' })).toHaveCount(0)
+})
+
 test('stopped while a row is out: when nobody knows whether it went in, the card asks by itself', async ({ page }) => {
   await openPreview(page, 'browser-list-card', q({ at: 'live-pausing' }))
   await page.locator('[data-list-phase="running"]').getByRole('button', { name: '' }).first().click()
