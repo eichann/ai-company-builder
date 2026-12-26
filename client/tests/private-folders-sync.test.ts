@@ -11,7 +11,8 @@ import { readNestedRepoExcludes, writeNestedRepoExcludes } from '../electron/syn
 import { createPathChecker, pathPrefixes } from '../electron/sync/path-check'
 import { parseReservedPathRejection } from '../electron/sync/reserved-path'
 import { simpleGit } from 'simple-git'
-import { excludedCloneMessage, removeExcludedClone } from '../electron/sync/private-sync'
+import { PRIVATE_FOLDER_NOT_PLACED_MESSAGE } from '../shared/sync-notice-text'
+import { excludedCloneMessage, placePrivateFolders, removeExcludedClone } from '../electron/sync/private-sync'
 import type { SyncDeps } from '../electron/sync/types'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
@@ -178,7 +179,7 @@ test('a left-out private folder\'s clone is not removed when git cannot say what
   fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(path.join(dir, 'draft.md'), 'unsynced\n')
   // status fails (a broken index); every other question answers "nothing".
-  const repo = { raw: async (args: string[]) => { if (args[0] === 'status') throw new Error('index file corrupt'); return args[0] === 'rev-list' ? '0' : '' } }
+  const repo = { raw: async (args: string[]) => { if (args.includes('status')) throw new Error('index file corrupt'); return args[0] === 'rev-list' ? '0' : '' } }
   const deps = { createGit: () => repo, log: { log() {}, warn() {}, error() {} }, now: () => new Date() } as unknown as SyncDeps
   await assert.rejects(removeExcludedClone(deps, root, dir, '人事/評価'))
   assert.equal(fs.readFileSync(path.join(dir, 'draft.md'), 'utf-8'), 'unsynced\n')
@@ -264,6 +265,17 @@ test('a left-out private folder: a full disk while saving is said as such, and w
   assert.deepEqual(inBackups(), removal.saved ? ['only note\n'] : [])
 })
 
+test('another repository at a private folder\'s place, which cannot be moved aside: it stays, nothing of it is removed', async t => {
+  const { root, dir, deps } = await excludedCloneWorld(t)
+  const backups = privateBackupsDir(root)
+  fs.mkdirSync(path.dirname(backups), { recursive: true })
+  fs.writeFileSync(backups, 'in the way\n')
+  const scope = { scopeId: 's', path: '人事/評価', cloneUrl: 'https://example.com/scope.git', clonePath: '/scope.git' } as unknown as MyPrivateScope
+  const [placement] = await placePrivateFolders(deps, root, [scope])
+  assert.equal(placement.kind === 'failed' && placement.error, PRIVATE_FOLDER_NOT_PLACED_MESSAGE, 'no download was tried')
+  assert.equal(fs.readFileSync(path.join(dir, '表.md'), 'utf-8'), 'shared\n')
+})
+
 test('a left-out private folder: a deletion recorded here and not sent keeps the clone, also when git cannot count what was not sent', async t => {
   const { root, dir, deps } = await excludedCloneWorld(t)
   await simpleGit(dir).raw(['rm', '-q', '表.md'])
@@ -285,7 +297,7 @@ test('a left-out private folder: when the check right before the removal fails, 
   const flaky = (d: string) => {
     const real = simpleGit(d)
     return { raw: async (args: string[]) => {
-      if (args[0] === 'status' && ++statusCalls === 2) throw new Error('index file corrupt')
+      if (args.includes('status') && ++statusCalls === 2) throw new Error('index file corrupt')
       return real.raw(args)
     } }
   }

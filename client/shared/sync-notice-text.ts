@@ -71,3 +71,9 @@ export function madePublicWaitingMessage(folder: string): string {
 /** New files whose size could not be read (the computer was busy): the next sync looks at them again. */
 export const unreadFilesNote = (count: number): string =>
   `${count}件の新しいファイルは大きさを読み取れなかったため、まだ共有していません（このPCに残っています）。次の同期でもう一度確かめます。`
+
+/** After 「非公開フォルダ『…』を同期できませんでした。」. Git could not say what is there: nothing was tried and nothing changed. */
+export const PRIVATE_FOLDER_UNKNOWN_MESSAGE = 'このフォルダの今の状態を確かめられなかったため、何も変えずに残してあります。もう一度同期しても直らないときは、管理者に連絡してください。'
+
+/** The same place. What is there could not be moved aside: the download was never tried. */
+export const PRIVATE_FOLDER_NOT_PLACED_MESSAGE = 'このフォルダを置く場所を用意できなかったため、ダウンロードしていません。もう一度同期しても直らないときは、管理者に連絡してください。'

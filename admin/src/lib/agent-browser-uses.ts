@@ -24,6 +24,9 @@ export const STEPS_NOTE = '番号や名前は残していないので、その�
 export const STEPS_NONE = 'この回の手順は残っていません。'
 export const STEPS_RUNNING = 'まだ動いています。手順は、終わってから届きます。'
 
+/** Where the log ran out of room; what the AI sent is a list of its own and still follows. */
+export const stepsLeftOutWords = (n: number) => `手順が多かったため、ここから先の${n}手は記録していません`
+
 export const USE_PERIODS = ['all', ...PERIODS] as const
 export type UsePeriod = 'all' | Period
 export const USE_PERIOD_LABELS: Record<UsePeriod, string> = { all: 'すべての期間', ...PERIOD_LABELS }
@@ -147,9 +150,12 @@ const WRITE_WORDS: Record<BrowserRunWriteStep['outcome'], string> = {
   'site-refused': '送った（サイトが受け付けませんでした）',
 }
 
-/** The run's steps with its sends where they came, in order. */
-export function runLines(run: Pick<BrowserRunView, 'steps' | 'writes'>): Array<{ text: string; page: string; send: boolean }> {
+/** The run's steps with its sends where they came, in order; where the log ran out of room, a line says so. */
+export function runLines(run: Pick<BrowserRunView, 'steps' | 'stepsLeftOut' | 'writes'>): Array<{ text: string; page: string; send: boolean }> {
   const sendsAfter = (n: number) => (run.writes ?? []).filter((w) => w.after === n)
     .map((w) => ({ text: `${w.method === 'DELETE' ? '消す操作を' : ''}${WRITE_WORDS[w.outcome]}`, page: masked(w.page), send: true }))
-  return [...sendsAfter(0), ...run.steps.flatMap((s, i) => [{ text: stepWords(s), page: masked(s.page), send: false }, ...sendsAfter(i + 1)])]
+  // The sends told after the last step kept may have come later still: they stand after the line that says so.
+  const cut = run.stepsLeftOut ? [{ text: stepsLeftOutWords(run.stepsLeftOut), page: '', send: false }] : []
+  const cutAfter = (n: number) => (n === run.steps.length ? cut : [])
+  return [...cutAfter(0), ...sendsAfter(0), ...run.steps.flatMap((s, i) => [{ text: stepWords(s), page: masked(s.page), send: false }, ...cutAfter(i + 1), ...sendsAfter(i + 1)])]
 }

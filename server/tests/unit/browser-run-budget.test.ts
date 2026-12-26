@@ -70,8 +70,14 @@ describe('the times agree', () => {
     expect(browserFrameApproveMs('adhoc')).toBe(BROWSER_FRAME_RUN_TIMES.approve)
   })
 
-  it('the run log keeps every step a budget allows', () => {
+  it('the run log keeps every step a budget allows, and on this server room for six pages of 40 fields filled at once', () => {
     for (const b of Object.values(BROWSER_RUN_BUDGETS)) expect(b.steps).toBeLessThanOrEqual(BROWSER_RUN_LIMITS.steps)
+    const most = Math.max(...Object.values(BROWSER_RUN_BUDGETS).map(b => b.steps))
+    expect(BROWSER_RUN_LIMITS.stepsKept).toBeGreaterThanOrEqual(most - 6 + 6 * 40)
+  })
+
+  it('what an app sends without being told more stays 60: servers already running refuse a longer log whole', () => {
+    expect(BROWSER_RUN_LIMITS.steps).toBe(60)
   })
 
   it('today\'s numbers (stated in the PR): standard 20 steps / 5 min / 6 min, skill 60 / 15 / 17, skill_preview 40 / 10 / 11, frames 10 (a Skill\'s 21) / 40 min', () => {

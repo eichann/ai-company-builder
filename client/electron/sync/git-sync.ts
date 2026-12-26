@@ -2070,7 +2070,7 @@ export function createGitSync(deps: SyncDeps): GitSync {
     for (const placement of await placePrivateFolders(d, repoPath, scopes)) {
       const { scope } = placement
       if (placement.kind === 'failed') {
-        reports.push({ path: scope.path, success: false, errorType: 'network', error: `非公開フォルダをダウンロードできませんでした。\n${placement.error}` })
+        reports.push({ path: scope.path, success: false, errorType: 'network', error: placement.error })
         continue
       }
       if (placement.movedAside) movedAside.push({ folder: scope.path, backupPath: placement.movedAside })
