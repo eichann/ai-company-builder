@@ -27,7 +27,7 @@ import {
   type BrowserOperatorFailure, type BrowserOperatorImage, type BrowserOperatorRefusal, type BrowserOperatorPrompt,
 } from '../../shared/browser-operator'
 import type { BrowserOperatorToolset } from '../../shared/browser-operator-toolsets'
-import { isFullPath, isProgramFile, neverRan, startHostProcess, stopHostProcess } from '../host-process'
+import { isFullPath, isProgramFile, neverRan, onInputRefused, startHostProcess, stopHostProcess } from '../host-process'
 
 /** The CLI fixed for one request: its real path and the folders its PATH needs. */
 export interface BrowserOperatorCli {
@@ -224,7 +224,7 @@ export async function runClaudeBrowserOperatorStep(job: BrowserOperatorStepJob, 
       timer = setTimeout(() => finish({ ok: false, code: 'timeout' }), job.timeoutMs)
       job.signal.addEventListener('abort', cancel, { once: true })
       child.on('error', () => finish({ ok: false, code: 'start-failed' }))
-      child.stdin.on('error', () => finish({ ok: false, code: 'start-failed' }))
+      onInputRefused(child, () => finish({ ok: false, code: 'start-failed' }))
       child.stdout.on('data', (chunk: Buffer) => {
         bytes += chunk.length
         if (bytes > BROWSER_OPERATOR_LIMITS.outputBytes) finish({ ok: false, code: 'bad-answer' })
