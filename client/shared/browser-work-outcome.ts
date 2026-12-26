@@ -231,6 +231,11 @@ export interface WorkOutcome<W extends WorkWrite> {
   done: W[]
   inDoubt: W[]
   notDone: W[]
+  /**
+   * The run as one thing, for whoever goes on after it (a list's next row): in doubt while anything of it is — a write, or
+   * one that may have left unrecorded —, whatever else of it is known to be done; `done`: the site took a write of it.
+   */
+  standing: WriteStanding
   /** The run as a whole, as the card's result says it. */
   result: 'succeeded' | 'partial' | 'unknown' | 'stopped'
   /** A held write may have reached the site (taken, refused by it, or in doubt). A window lost with no write held is told by `end`. */
@@ -244,6 +249,8 @@ export interface WorkOutcome<W extends WorkWrite> {
   request: { is: 'taken' | 'not-taken' } | { is: 'in-doubt'; writes: number[] | null }
   /** A write may have gone out that nobody recorded: what is known of the recorded ones says nothing of it, now or later. */
   unrecorded: boolean
+  /** Every write that may have gone out has its number at the server, so its record there can settle the run; else only a person can. */
+  onRecord: boolean
   /** `workSettled`. */
   settled: boolean
 }
@@ -277,27 +284,34 @@ export function workOutcomeOf<W extends WorkWrite>(input: WorkOutcomeInput<W>): 
   const numbered = inDoubt.filter(w => typeof w.write === 'number')
   return {
     end, done: by('done'), inDoubt, notDone: by('not-done'),
+    standing: end.kind === 'unknown' || inDoubt.length > 0 ? 'in-doubt' : outcomes.includes('done') ? 'done' : 'not-done',
     // A done run with a write still refused is no success: not known while that write is open, else by what was done.
     result: end.kind === 'done' && end.business !== 'refused' ? (end.business === 'nothing-sent' ? 'stopped' : 'succeeded')
       : end.kind === 'unknown' || (end.kind === 'done' && inDoubt.length > 0) ? 'unknown' : outcomes.includes('done') ? 'partial' : 'stopped',
     reached: reached > 0,
     ask: numbered.find(w => w.outcome === 'unknown') ?? numbered[0] ?? null,
     request: asked.some(t => t.is === 'done') ? { is: 'taken' } : unseen ? { is: 'in-doubt', writes: null } : askedInDoubt.length === 0 ? { is: 'not-taken' } : { is: 'in-doubt', writes: numbers.length === askedInDoubt.length ? numbers : null },
-    unrecorded: unseen, settled: workSettled(end, outcomes),
+    unrecorded: unseen, onRecord: !unseen && numbered.length === inDoubt.length, settled: workSettled(end, outcomes),
   }
 }
 
 /**
  * What the server's own copy of a write in doubt says now (`writes[]` of `GET /browser-frame-runs/:runId`): settled by the
- * person's answer or by the site (a late sure answer, or a refusal read again and found unchanged), or still open until
- * `from`. Null: it says nothing, so the write stays in doubt as it was.
+ * person's answer (nothing the server hears later changes it), by the site (a late sure answer, or a refusal read again
+ * and found unchanged), by the app's reading it back there, or by the app's word that it never left; or still open until
+ * `from`. Null: it says nothing, so the write stays in doubt as it was. The one reader: a single request's card and a list
+ * both take it from here.
  */
-export function doubtNow(write: Readonly<Record<string, unknown>>): { is: 'done' | 'not_done'; by: 'person' | 'site' } | { is: 'open'; from: string } | null {
+export type DoubtNow = { is: 'done'; by: 'person' | 'site' | 'read-back' } | { is: 'not_done'; by: 'person' | 'site' | 'app' } | { is: 'open'; from: string }
+
+export function doubtNow(write: Readonly<Record<string, unknown>>): DoubtNow | null {
   const answer = (write.confirmed as { answer?: unknown } | null | undefined)?.answer
   if (answer === 'done' || answer === 'not_done') return { is: answer, by: 'person' }
-  if (write.state === 'done' || write.state === 'verified') return { is: 'done', by: 'site' }
-  // Read again and found unchanged (or an older server, which says nothing of it): not saved.
-  if (write.state === 'refused' && write.checked !== false) return { is: 'not_done', by: 'site' }
+  if (write.state === 'done') return { is: 'done', by: 'site' }
+  if (write.state === 'verified') return { is: 'done', by: 'read-back' }
+  if (write.state === 'not_sent') return { is: 'not_done', by: 'app' }
+  // Read again and found unchanged. A refusal without that word (an older server says nothing of it) is no proof: in doubt.
+  if (write.state === 'refused' && write.checked === true) return { is: 'not_done', by: 'site' }
   if ((write.state === 'unknown' || write.state === 'refused') && typeof write.confirmableAt === 'string' && Number.isFinite(Date.parse(write.confirmableAt))) return { is: 'open', from: write.confirmableAt }
   return null
 }

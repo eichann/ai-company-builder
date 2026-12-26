@@ -5,6 +5,7 @@
  * here. Pure.
  */
 import { browserPageAsksSignIn, sameDomainPath, type BrowserPageSnapshot, type BrowserPageWords } from './browser-browse'
+import type { BrowserOperatorRefusal } from './browser-operator'
 import { pointPage, said, spansOf } from './browser-point'
 
 /** Why nothing was read. `need-login` is told apart so the person can be asked to sign in. */
@@ -20,7 +21,8 @@ export const BROWSER_LOOK_WHYS = [
   'window-open',
   'busy', 'not-allowed', 'interrupted', 'failed',
 ] as const
-export type BrowserLookWhy = typeof BROWSER_LOOK_WHYS[number]
+/** The rest: the AI of this PC could not be started, and why (the member can put it right). */
+export type BrowserLookWhy = typeof BROWSER_LOOK_WHYS[number] | BrowserOperatorRefusal
 
 /** A look's window on its one page (`BrowserWindowHandle.look`): it reads, and nothing in it can write to the site. */
 export interface LookPage {

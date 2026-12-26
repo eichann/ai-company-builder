@@ -10,6 +10,8 @@ import type { BrowserLinesAnswer, BrowserRunsApi } from '../electron/features/br
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { readBrowserPageSnapshot } from '../shared/browser-browse'
 import { lookTargetOn, sameLookPage, type LookPage } from '../shared/browser-look'
+import { BROWSER_OPERATOR_REFUSED_WORDS, type BrowserOperatorRefusal } from '../shared/browser-operator'
+import { seenWords } from '../shared/seen-on-site'
 import { readSeen, seenItem } from '../shared/browser-seen-state'
 import { browserRunLogProblem } from '../../shared/core/browser-run-log'
 
@@ -42,7 +44,7 @@ function world(over: Partial<ReturnType<typeof start>> = {}) {
   }
   const operator: PreviewOperator = {
     model: 'm',
-    async resolve() { return { ok: true, cli: { path: '/bin/claude', pathDirs: [] } } },
+    async resolve() { return w.refusedCli ? { ok: false, code: w.refusedCli } : { ok: true, cli: { path: '/bin/claude', pathDirs: [] } } },
     async step(job) { calls.push('ai'); jobs.push(job); await w.onStep?.(job.signal); return { ok: true, text: w.answer } },
   }
   let t = 0
@@ -63,7 +65,7 @@ function start() {
     text: WAITING, address: PATH, password: false, truncated: false, frames: false, writes: 0, signIn: false, clean: true, closed: false,
     answer: JSON.stringify({ answers: [{ item: 1, line: 2, words: '承認待ち' }] }), pictures: ['data:image/png;base64,AA'] as string[] | null,
     start: { kind: 'ok', value: { runId: RUN } } as BrowserLinesAnswer, going: { kind: 'ok', value: {} } as BrowserLinesAnswer,
-    windowOpen: false, opens: 'page' as 'page' | 'need-login' | 'window-open' | null, stopped: false, on: true, busy: new Set<string>(),
+    windowOpen: false, opens: 'page' as 'page' | 'need-login' | 'window-open' | null, stopped: false, on: true, busy: new Set<string>(), refusedCli: undefined as BrowserOperatorRefusal | undefined,
     onStep: undefined as ((signal: AbortSignal) => unknown) | undefined, onWords: undefined as (() => void) | undefined,
   }
 }
@@ -115,6 +117,19 @@ test('another page, a login, a frame, a page that did not draw and a missing num
     assert.ok(!calls.includes('ai'), what)
     assert.equal(finished[0].outcome, 'stopped', what)
     if (!('opens' in over)) assert.equal(calls.at(-1), 'close', what)
+  }
+})
+
+test('a Claude Code of this PC that cannot be used is said by its own reason, in the member\'s words, and no page is opened', async () => {
+  const told = new Set([seenWords({ kind: 'not-looked', why: 'failed' }).text])
+  for (const refusedCli of Object.keys(BROWSER_OPERATOR_REFUSED_WORDS) as BrowserOperatorRefusal[]) {
+    const { run, calls, finished } = world({ refusedCli })
+    assert.deepEqual(await run(), { kind: 'not-read', why: refusedCli })
+    assert.ok(!calls.some(c => c.startsWith('open') || c === 'ai'))
+    assert.deepEqual([finished[0].outcome, finished[0].reason], ['stopped', 'operator-failed'])
+    const { text } = seenWords({ kind: 'not-looked', why: refusedCli })
+    assert.ok(!told.has(text) && !/ユーザー/.test(text), text)
+    told.add(text)
   }
 })
 

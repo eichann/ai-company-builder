@@ -3231,6 +3231,23 @@ test('a Skill\'s account marker: a write goes only to the account the approved p
     return world.w.site.requests.length
   }
   assert.deepEqual([await goesOnAs('d-1'), await goesOnAs('d-2')], [1, 0])
+  // The same, stopped already in the preview: its card keeps the account too, for the new preview's plan.
+  const goesOnFromPreview = async (who: string) => {
+    const accounts = ['d-1']
+    const world = workWorld({ promise: true, accounts, answers: [STOP_LOGIN, SKILL_PLAN, CLICK_SAVE, DONE], frameStart: () => ({ kind: 'ok', value: MARKED }) })
+    const cards: string[] = []
+    const ask = (decision?: string) => world.wiring.work({ companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: 'タグを作って', skill: 'coupons', items: [], ...(decision ? { decision } : {}), signal: new AbortController().signal, onCard: (id) => { cards.push(id) } })
+    await ask()
+    assert.deepEqual(world.wiring.decide(COMPANY, cards[0], 'login'), { ok: true })
+    assert.deepEqual(world.wiring.decide(COMPANY, cards[0], 'returned'), { ok: true })
+    accounts[0] = who
+    const going = ask(cards[0])
+    for (let i = 0; i < 200 && viewOf(world.wiring)?.phase !== 'ready'; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+    await going
+    return world.w.site.requests.length
+  }
+  assert.deepEqual([await goesOnFromPreview('d-1'), await goesOnFromPreview('d-2')], [1, 0])
 })
 
 test('a card waiting for the person is listed for 受け箱 and the business screen — its site, its button word and its time, none of what is sent — and leaves the list once pressed; the window is told each time', async () => {

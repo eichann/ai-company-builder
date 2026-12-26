@@ -32,6 +32,7 @@ test('however the run ended, a write that may have been saved is in doubt: the r
         assert.notEqual(o.result, 'succeeded', where)
         assert.deepEqual(o.request, beside.length ? { is: 'taken' } : { is: 'in-doubt', writes: [1] }, where)
         assert.ok(!('nothingWritten' in o.end), where)
+        assert.equal(o.standing, 'in-doubt', where)
         if (outcome === 'unknown') { assert.equal(o.end.kind, 'unknown', where); assert.equal(o.result, 'unknown', where) }
       }
     }
@@ -47,6 +48,9 @@ test('no write is known, and one may have left unseen (the window lost, whatever
   for (const outcome of BROWSER_RUN_WRITE_OUTCOMES) {
     const o = of([write(outcome)], { ran: stop, leftUnrecorded: true })
     assert.deepEqual([o.end.kind, o.result, o.settled, o.request], ['unknown', 'unknown', false, outcome === 'done' ? { is: 'taken' } : { is: 'in-doubt', writes: null }], outcome)
+  }
+  for (const writes of [[], [write('done')], [write('not-sent')], [write('site-refused', { refusal: 'unchanged' })]]) {
+    for (const ran of [done, stop]) assert.equal(of(writes, { ran, leftUnrecorded: true }).standing, 'in-doubt')
   }
   assert.deepEqual(of([]).request, { is: 'not-taken' })
   // A write nobody heard of is enough by itself, whatever else is told of the writer.
@@ -66,7 +70,9 @@ test('the site\'s error is settled only by reading it again unchanged, or by a l
   assert.equal(standing([refused, write('done', { path: '/b', write: 2 })]), 'in doubt', 'another address')
   assert.equal(standing([refused, write('done', { line: 'PUT /a', write: 2 })]), 'in doubt', 'another line at the address')
   assert.equal(standing([refused, write('site-refused', { refusal: 'unchanged', write: 2 })]), 'in doubt')
-  assert.deepEqual(of([write('site-refused', { refusal: 'unchanged' })], { ran: stop }).request, { is: 'not-taken' })
+  const settled = of([write('site-refused', { refusal: 'unchanged' })], { ran: stop })
+  assert.deepEqual([settled.request, settled.standing], [{ is: 'not-taken' }, 'not-done'])
+  assert.equal(of([refused, write('done', { write: 2 })], { ran: stop }).standing, 'done')
 })
 
 test('the 催促 hang on what the person pressed for; one of those without a number can be asked of nobody, so nothing is decided', () => {
@@ -78,15 +84,19 @@ test('the 催促 hang on what the person pressed for; one of those without a num
   const [refused, unknown] = [write('site-refused', { write: 1 }), write('unknown', { write: 2 })]
   assert.equal(of([refused, unknown]).ask, unknown)
   assert.equal(of([refused, write('unknown', { write: null })]).ask, refused)
+  assert.deepEqual([of([refused, unknown]), of([refused, write('unknown', { write: null })]), of([refused], { leftUnrecorded: true })].map(o => o.onRecord), [true, false, false])
 })
 
 test('a write in doubt is settled by the server\'s copy only on the person\'s answer or a sure one of the site; anything else leaves it in doubt', () => {
   const at = '2027-01-15T10:00:00.000Z'
   assert.deepEqual(doubtNow({ state: 'unknown', confirmed: { answer: 'not_done' } }), { is: 'not_done', by: 'person' })
   assert.deepEqual(doubtNow({ state: 'refused', confirmed: { answer: 'done' } }), { is: 'done', by: 'person' })
-  for (const state of ['done', 'verified']) assert.deepEqual(doubtNow({ state }), { is: 'done', by: 'site' })
+  assert.deepEqual(doubtNow({ state: 'done' }), { is: 'done', by: 'site' })
+  assert.deepEqual(doubtNow({ state: 'verified' }), { is: 'done', by: 'read-back' })
+  assert.deepEqual(doubtNow({ state: 'not_sent' }), { is: 'not_done', by: 'app' })
   assert.deepEqual(doubtNow({ state: 'refused', checked: true }), { is: 'not_done', by: 'site' })
-  assert.deepEqual(doubtNow({ state: 'refused' }), { is: 'not_done', by: 'site' }, 'an older server says nothing of it')
+  assert.equal(doubtNow({ state: 'refused' }), null, 'an older server says nothing of it: no proof that it is not there')
+  assert.deepEqual(doubtNow({ state: 'refused', confirmableAt: at }), { is: 'open', from: at })
   assert.deepEqual(doubtNow({ state: 'refused', checked: false, confirmableAt: at }), { is: 'open', from: at })
   assert.deepEqual(doubtNow({ state: 'unknown', confirmableAt: at }), { is: 'open', from: at })
   for (const w of [{ state: 'refused', checked: false }, { state: 'unknown', confirmableAt: 'soon' }, { state: 'sending' }, { confirmed: { answer: 'maybe' } }, {}]) assert.equal(doubtNow(w), null)

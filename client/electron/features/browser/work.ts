@@ -264,7 +264,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const host = input.site
     if (!deps.registered(companyId, host)) return refused(W.notAllowed)
     if (deps.stopped(companyId)) return said(W.stopped)
-    const request: WorkRequest = { userId, companyId, host, conversationId: input.conversationId, follows, trial, task: input.task }
+    const request: WorkRequest = { signIn: cards.signIn(), userId, companyId, host, conversationId: input.conversationId, follows, trial, task: input.task }
     // A stopped card this request continues, used once the run really starts (below): a refusal before that (no window,
     // busy, the Skill) keeps the member's answer.
     const goesOn = cards.continued(request, input.decision ?? null, input.row !== undefined)

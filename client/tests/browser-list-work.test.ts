@@ -75,6 +75,8 @@ interface Over {
   end?: (n: number) => WorkEnd | null
   /** The n-th run's window lost the page after its write: another may have left with no record. */
   strays?: (n: number) => boolean
+  /** The n-th run's page tried once more and was lost while the app held that write: it has no number at the server. */
+  heldAsLost?: (n: number) => boolean
   /** The n-th run is lost right after its write, its end told to nobody. */
   lost?: (n: number) => boolean
   /** A refused write read again: found as it was before. */
@@ -87,7 +89,10 @@ interface Over {
   register?: () => BrowserLinesAnswer | null
   admit?: (n: number) => BrowserLinesAnswer | null
   confirm?: () => BrowserLinesAnswer
+  /** The n-th run's page is gone once its write was let in: it does not go. */
+  late?: (n: number) => boolean
   recorded?: string
+  older?: true
 }
 
 /** The server's applications as far as a list needs them (its own rules are tested in the server). */
@@ -100,7 +105,7 @@ function world(subject: Subject, over: Over = {}) {
   const store: BrowserListStore<KeptList> = { ...real, save: (o, k) => (over.save && !over.save(k) ? false : real.save(o, k)) }
   const onDisk = () => real.all({ server: 's', userId: 'u-1', companyId: COMPANY })[0]?.kept
   const server = createListServer({
-    log, register: over.register, admit: over.admit, confirm: over.confirm, recorded: over.recorded,
+    log, register: over.register, admit: over.admit, confirm: over.confirm, recorded: over.recorded, older: over.older,
     // What the disk says at the very moment the row may leave.
     onAdmit: () => ` disk:${Object.values(onDisk()?.run.states ?? {}).filter(s => s.state === 'unknown').length}`,
   })
@@ -137,7 +142,7 @@ function world(subject: Subject, over: Over = {}) {
         method: 'POST', url: `https://${subject.site}${subject.path}`, contentType: 'application/x-www-form-urlencoded', body: { kind: 'text', text: body },
         ...(over.headings ? { page: { headings: async () => over.headings!(), behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null } as unknown as HeldPageWrite['page'] } : {}),
         async send(steps) {
-          if (!(await steps.ready()) || !steps.beforeSend()) return { sent: false, stage: 'ready' }
+          if (!(await steps.ready()) || over.late?.(n) || !steps.beforeSend()) return { sent: false, stage: 'ready' }
           site.push(Object.fromEntries(new URLSearchParams(body)))
           const status = over.site ? over.site(site.length) : 200
           log.push(`site ${status}`)
@@ -146,6 +151,7 @@ function world(subject: Subject, over: Over = {}) {
       }
       const chosen = over.end?.(n) ?? null
       if (chosen === null || chosen.kind === 'done') await writer.hold(held)
+      if (over.heldAsLost?.(n)) { void writer.hold(held); writer.abandon('detached') }
       if (over.lost?.(n)) throw new Error('lost')
       writer.close()
       const records = writer.records()
@@ -443,10 +449,10 @@ describe('what stops it', () => {
       assert.deepEqual([end.states[row].state, end.states[row].unseen], ['done', unseen])
     })
   }
-  for (const reopened of [false, true]) {
+  for (const how of [{ strays: (n: number) => n === 3 }, { heldAsLost: (n: number) => n === 3 }]) for (const reopened of [false, true]) {
     for (const was of [true, false]) {
-      it(`refused by the site and found unchanged, but another try may have left${reopened ? ', the app opened again' : ''}: the member saw it ${was ? 'in, so it is in and never sent again' : 'not in, so it goes again only by a new press'}`, async () => {
-        const w = world(FURNITURE, { site: n => (n === 3 ? 422 : 200), unchanged: true, strays: n => n === 3 })
+      it(`refused by the site and found unchanged, but another try may have left${'heldAsLost' in how ? ' (held as the page was lost)' : ''}${reopened ? ', the app opened again' : ''}: the member saw it ${was ? 'in, so it is in and never sent again' : 'not in, so it goes again only by a new press'}`, async () => {
+        const w = world(FURNITURE, { site: n => (n === 3 ? 422 : 200), unchanged: true, ...how })
         await w.toRest()
         await w.pressRest()
         const v = await w.until(x => x.phase === 'stopped')
@@ -468,6 +474,44 @@ describe('what stops it', () => {
         assert.equal(w.site.filter(s => s.nm === name).length, was ? 1 : 2)
       })
     }
+  }
+  for (const reopened of [false, true]) {
+    for (const was of [true, false]) {
+      it(`a row the site took, whose page was lost with another write perhaps out${reopened ? ', the app opened again' : ''}: asked about before the next row goes, never passed as in; the member saw it ${was ? 'in' : 'not in'}`, async () => {
+        const w = world(FURNITURE, { strays: n => n === 3 })
+        await w.toRest()
+        await w.pressRest()
+        const v = await w.until(x => x.phase !== 'running')
+        assert.deepEqual([v.phase, v.stop?.kind, w.site.length], ['stopped', 'unknown', 3])
+        const { row } = v.stop as { row: number }
+        assert.equal(states(v)[row], 'unknown')
+        assert.equal(w.onDisk()?.doubt?.row, row, 'kept for the app opened again')
+        if (reopened) { w.lists().clear(); w.reopen() }
+        await w.act({ do: 'answer', row, was })
+        // The record says one is there: the row never goes again, whatever was seen.
+        assert.deepEqual([states(w.view())[row], w.view().message ?? null], ['done', was ? null : W.wasTaken(W.rowName(row))])
+        for (let i = 0; i < 6 && w.view().phase !== 'finished'; i++) {
+          const at = await w.until(x => x.phase !== 'running')
+          if (at.phase === 'rest') await w.pressRest()
+          else if (at.phase === 'stopped') await w.act({ do: 'go-on' })
+        }
+        const end = await w.until(x => x.phase === 'finished')
+        assert.ok(states(end).every(s => s === 'done'), JSON.stringify(states(end)))
+        assert.equal(w.site.length, FURNITURE.table.rows.length)
+      })
+    }
+  }
+  for (const older of [undefined, true] as const) {
+    it(`refused by the site and never read again${older ? ', on a server that does not say so' : ''}: what the member saw stands, and a row they saw in never goes again`, async () => {
+      const w = world(FURNITURE, { site: n => (n === 3 ? 422 : 200), older })
+      await w.toRest()
+      await w.pressRest()
+      const { row } = (await w.until(x => x.phase === 'stopped')).stop as { row: number }
+      await w.act({ do: 'answer', row, was: true })
+      const end = await w.until(x => x.phase === 'finished')
+      assert.deepEqual([states(end)[row], w.view().message ?? null, w.log.filter(l => l === 'confirm done').length], ['done', null, 1])
+      assert.equal(w.site.length, FURNITURE.table.rows.length)
+    })
   }
   it('every write is on the record, and the late answer says it was not sent: the record goes before what the member saw', async () => {
     const w = world(FURNITURE, { site: n => (n === 3 ? null : 200), recorded: 'not_sent' })
@@ -617,6 +661,28 @@ describe('what stops it', () => {
     await w.until(v => v.phase === 'finished')
     assert.equal(w.site.length, FURNITURE.table.rows.length)
   })
+  for (const [how, over] of [
+    ['the server did not let it in', { admit: (n: number) => (n === 1 ? { kind: 'refused', code: 'BROWSER_AI_STOPPED', reason: null, retryAfterSec: null } as const : null) }],
+    ['it was let in, and did not go', { late: (n: number) => n === 1 }],
+  ] as const) {
+    it(`the first row did not leave (${how}): its account is not the list's, and the member may still change it`, async () => {
+      const w = world(FURNITURE, { account: n => (n === 2 ? 'mark-b' : 'mark-a'), ...over })
+      const kept: Array<string | undefined> = []
+      w.start()
+      await w.first()
+      const v = await w.until(x => (x.phase === 'stopped' && x.stop?.kind !== 'login') || !!x.first?.places)
+      kept.push(w.onDisk()?.account)
+      if (v.phase === 'stopped') await w.act({ do: 'go-on' })
+      // The next one goes, as the other account; that is the list's from here on.
+      await w.first()
+      const next = await w.until(x => !!x.first?.places || x.phase === 'stopped')
+      kept.push(w.onDisk()?.account)
+      if (next.first?.places) await w.act({ do: 'first', row: next.first.row, pressed: true })
+      const other = await w.until(x => x.phase === 'stopped')
+      assert.deepEqual([other.stop, w.site.length], [{ kind: 'could-not', why: T.otherAccount, account: true }, 1])
+      assert.deepEqual([kept[0], typeof kept[1]], [undefined, 'string'])
+    })
+  }
   it('stopped for another account and asked again: a new list with its own first presses, and no row twice', async () => {
     let who = 'mark-a'
     const w = world(FURNITURE, { account: () => who })
