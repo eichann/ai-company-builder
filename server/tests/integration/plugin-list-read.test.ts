@@ -403,6 +403,20 @@ describe('someone opens the list (the practice CRM)', () => {
     }
   })
 
+  it('fifty deals newly in charge of one person, brought in by one read: their notices hold none by default, as after an import', async () => {
+    const noticesOf = () => services.notifications.list({ companyId: CO, userId: 'lr-member', role: 'member' }).value.items as Json[]
+    const written = () => db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE company_id = ? AND user_id = 'lr-member' AND kind = 'others'").get(CO).n as number
+    // The admin's imports before told of their deals in the same way.
+    expect([written() > 0, noticesOf()]).toEqual([true, []])
+    const before = written()
+    for (let i = 0; i < 50; i++) await makeOutside(`休みの間の案件 ${i}`, { hubspot_owner_id: '75123001' })
+    // More than ten seconds' worth of reads: the clock goes on meanwhile, as the connector's pace waits on it.
+    const clock = setInterval(() => later(1_000), 20)
+    try { await openAndRead() } finally { clearInterval(clock) }
+    expect(written() - before).toBe(50)
+    expect(noticesOf()).toEqual([])
+  })
+
   it('the AI in a consultation waits a little and answers with the change; a run nobody is there for starts nothing', async () => {
     fake.changeDealOutside('1000000009', { amount: '901' })
     const token = (await call({ user: 'lr-member', path: `/api/companies/${CO}/me/record-tokens`, body: { conversationId: 'conv-lr', agent: 'claude-code', scope: 'read' } }))

@@ -184,6 +184,19 @@ test('a set ready to press is one thing with its requests: gathered, or told at 
   assert.equal(await p.at('11:00'), 2)
 })
 
+test('fifty works handed to one person from outside, a few at a time as a list is read after a long break, are one notification', async () => {
+  const p = await opened()
+  const ids = Array.from({ length: 50 }, (_, i) => `task-out${String(i).padStart(3, '0')}`)
+  for (const [i, time] of ['09:10', '09:11', '09:12', '09:13', '09:14'].entries()) {
+    const come = ids.slice(0, (i + 1) * 10)
+    p.w.turn = come.map(id => work(id))
+    p.w.notices = come.map(id => notice(`n-${id}`, 'asked', id))
+    await p.at(time)
+  }
+  for (const t of ['11:02', '16:01']) await p.at(t)
+  assert.deepEqual(p.w.shown.map(s => [s.at, s.title]), [['11:02', '確かめてほしいことが 50 件あります']])
+})
+
 test('a gathering tells once, only what still waits, and never a title; nothing new, no notification', async () => {
   const p = await opened()
   p.w.turn = [work('task-aaaaaa01'), work('task-aaaaaa02')]
