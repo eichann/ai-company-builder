@@ -8,8 +8,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { managedSettingsTouchSandbox } from '../../shared/agents/sandbox-policy'
 
-/** Where Claude Code reads managed settings, per platform (the file, its drop-in folder, macOS managed preferences). */
-export function claudeManagedSources(platform: string, user = os.userInfo().username): Array<{ kind: 'json' | 'plist'; path: string; folder?: boolean }> {
+/**
+ * Where Claude Code reads managed settings, per platform (the file, its drop-in folder, macOS managed preferences).
+ * Null: not known here. On Windows they can lie in the registry too, which nothing here reads yet.
+ */
+export function claudeManagedSources(platform: string, user = os.userInfo().username): Array<{ kind: 'json' | 'plist'; path: string; folder?: boolean }> | null {
   if (platform === 'darwin') {
     return [
       { kind: 'json', path: '/Library/Application Support/ClaudeCode/managed-settings.json' },
@@ -24,11 +27,12 @@ export function claudeManagedSources(platform: string, user = os.userInfo().user
       { kind: 'json', path: '/etc/claude-code/managed-settings.d', folder: true },
     ]
   }
-  return []
+  return null
 }
 
-/** Does any managed source on this PC name `sandbox`? A source that exists but cannot be read counts. */
+/** Does any managed source on this PC name `sandbox`? A source that exists but cannot be read counts, and so do places not known. */
 export function claudeManagedSandboxPresent(sources = claudeManagedSources(process.platform)): boolean {
+  if (!sources) return true
   const read = (file: string): string | null => {
     try { return fs.readFileSync(file, 'latin1') } catch (error) {
       return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? null : '\u0000unreadable sandbox'

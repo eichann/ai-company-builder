@@ -1,4 +1,5 @@
 import { CODEX_LOGIN_HELP, CODEX_WINDOWS_UNSUPPORTED, type CodexModel } from '../../shared/agent'
+import { osAbilities } from '../os-abilities'
 import { CodexRpc } from './codex-rpc'
 import { readCodexModels, requireChatGPT, type CodexTransport } from './codex'
 import { AGENTS } from '../../shared/agents/registry'
@@ -77,7 +78,7 @@ export interface CodexTextRequest {
 export function generateCodexText(request: CodexTextRequest, createRpc: (env: Record<string, string>, overrides: string[]) => CodexTransport = (env, overrides) => new CodexRpc(env, overrides)): Promise<string> {
   const job = request.job ?? CODEX_VOICE_JOB
   const words = job.messages
-  if (process.platform === 'win32') return Promise.reject(new Error(CODEX_WINDOWS_UNSUPPORTED))
+  if (!osAbilities().runsCodex) return Promise.reject(new Error(CODEX_WINDOWS_UNSUPPORTED))
   if (request.signal.aborted) return Promise.reject(new Error(words.cancelled))
   return new Promise((resolve, reject) => {
     const startedAt = Date.now()
