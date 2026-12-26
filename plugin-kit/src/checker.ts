@@ -59,7 +59,7 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  APP_UI_VERSION, PRESS_NEEDS_UI_APP, BRIDGE_OPS, RUN_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches,
+  APP_UI_VERSION, PRESS_NEEDS_UI_APP, BRIDGE_OPS, RUN_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches, handedTypes,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { basename, posix } from 'node:path'
@@ -576,6 +576,7 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
   }
   const scripts = pkg.files.filter(f => /^ui\/.*\.m?js$/.test(f.path)).map(f => ({ path: f.path, text: Buffer.from(f.bytes).toString('utf8') }))
   const ownNames = new Set(SILENT_PATTERNS.flatMap(p => (p.name && scripts.some(s => !isLibrary(s.path, s.text) && definedForAll(withoutComments(s.text), p.name!)) ? [p.name] : [])))
+  const creatable = new Set([...handedTypes(manifest, 'bridge')].flatMap(([type, h]) => (h.create ? [type] : [])))
   /** Once each, however many pages load the script. */
   const clashes = new Map<string, NameClash>()
   for (const f of pkg.files) {
@@ -655,6 +656,10 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
         const extra = /(?:^|[\s{,])['"]?(implements|linkedToFile|contains|finishedSince|files)['"]?\s*:/.exec(c.args)?.[1]
         if (extra) out.push({ rule: 'ui-op', severity: 'error', where, message: `records.query の「${extra}」は画面からは使えません（使えるのは type / state / fields / linkedTo / link / sort / text / limit / offset / countOnly）` })
         if (type !== null && !Object.prototype.hasOwnProperty.call(types, type)) out.push({ rule: 'ui-op', severity: 'error', where, message: `型「${type}」はこのプラグインの型ではありません。画面から探せるのは ${Object.keys(types).join(' / ')} だけです` })
+      }
+      if (c.op === 'records.create') {
+        const type = lit('type')
+        if (type === null ? creatable.size === 0 : !creatable.has(type)) out.push({ rule: 'ui-op', severity: 'error', where, message: `画面から${type === null ? '記録' : `「${type}」`}を作るには、plugin.yaml の hands.bridge.<型>.create に、入れる欄（fields）と置き場所（place）を書いてください。書くまで、作る呼び出しはいつも断られます。hands.bridge を書くと、書いていない型と欄は画面に渡らなくなります（見せる型も全部書く）` })
       }
       if (c.op === 'records.act') {
         const action = lit('action')

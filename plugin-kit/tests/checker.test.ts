@@ -237,6 +237,17 @@ test('ui-network: fetch and an outside script', () => {
 /** The sample with this code in its screen. */
 const withCode = (code: string) => variant({ 'ui/index.js': [['async function load() {', `${code}\nasync function load() {`]] })
 
+test('ui-op: 画面から記録を作る呼び出しは、hands に作り方が無ければ、断られる前に書き方と一緒に言う', () => {
+  const found = (r: ReturnType<typeof variant>) => errors(r.findings, 'ui-op').filter(f => f.message.includes('hands.bridge')).length
+  const making = (type: string) => `const make = type => acb.call('records.create', { type${type}, title: 'x', requestId: 'r' })`
+  assert.equal(found(withCode(making(": 'deal'"))), 1)
+  assert.equal(found(withCode(making(''))), 1)
+  const handed = (code: string) => variant({ 'ui/index.js': [['async function load() {', `${code}\nasync function load() {`]], 'plugin.yaml': [[/^ui:/m, 'hands:\n  bridge:\n    deal: { create: { fields: [assignee], place: company } }\nui:']] })
+  assert.equal(found(handed(making(": 'deal'"))), 0)
+  assert.equal(found(handed(making(''))), 0)
+  assert.equal(found(handed(making(": 'customer'"))), 1)
+})
+
 test('ui-names: 一番外側で、ブラウザの決まった名前や、先に読んだファイルの名前を作ると、画面が白くなる前に言う', () => {
   const at = (r: ReturnType<typeof variant>) => errors(r.findings, 'ui-names').map(f => [f.where, /「(\w+)」/.exec(f.message)?.[1]])
   // The sample's own screens, and the kit's parts they load, clash nowhere.
