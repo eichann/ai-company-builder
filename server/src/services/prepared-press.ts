@@ -42,9 +42,10 @@ import type { AiRunView } from '../../shared/types/ai-runs'
 import type { DecideSetRef } from '../../shared/types/decide-list'
 import type { MailSendAnswer, OutboundMailView } from '../../shared/types/outbound-mail'
 import type { PluginOperationRecordView, PluginStepOnRecord } from '../../shared/types/plugins'
-import type { PreparedChange, PreparedCorrection, PreparedProposalView, PreparedSetView, PreparedSlotView, PressAnswer, PressProposalResult, PressSlotResult } from '../../shared/types/prepared-press'
+import type { PreparedChange, PreparedCorrection, PreparedProposalView, PreparedSetView, PreparedSlotView, PressAnswer, PressOvertaken, PressProposalResult, PressSlotResult } from '../../shared/types/prepared-press'
 import type { AiRunOperationRow, AiRunRow } from '../ports/ai-runs'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
+import type { PluginOperationRow } from '../ports/plugins'
 import type { RecordRow } from '../ports/records'
 import type { LedgerEntry } from '../../shared/core/record-ledger'
 import { proposalOf } from '../../shared/core/core-types'
@@ -125,8 +126,13 @@ export interface PreparedPressDeps {
 
 export const PREPARED_UNREADABLE = { error: 'この中に、あなたが見られないものが入っています。管理者に相談してください', code: 'PREPARED_UNREADABLE' } as const
 export const PREPARED_NOTHING = { error: 'この回で準備したものはありません', code: 'PREPARED_NOTHING' } as const
-/** Refusals of an approve that leave a write possibly gone (never said to be not sent). */
+/**
+ * Refusals of an approve that leave a write possibly gone (never said to be not sent) — a value changed outside only when
+ * the request may have been what changed it (`provenUnstarted`).
+ */
 const MAY_HAVE_GONE = new Set(['WRITE_UNSETTLED', 'CHANGED_OUTSIDE'])
+/** How many of a record's newest writes are looked through for what a request became; more since it was made: not known. */
+const WRITES_LOOKED = 200
 /** Requests closed before anything of them was sent. */
 const CLOSED_UNSENT = new Set<ApprovalView['state']>(['withdrawn', 'sent_back', 'stale'])
 
@@ -165,7 +171,16 @@ export const PRESS_LEASE_MS = 10 * 60_000
 const PREPARING = new Set(['plugin-operation', 'plugin-create', 'mail-draft', 'mail-draft-version'])
 const STILL_WORKING = new Set(['running', 'open', 'retry_later'])
 
+/** What a person reads of a change they overtook (an app that does not draw `overtaken`). */
+const overtakenWords = (o: PressOvertaken): string => (o.left.length === 0
+  ? o.mine.length > 0 ? 'あなたが先に変えた内容のままにしました' : 'もう同じ内容になっています'
+  : `${o.mine.join('・')}は、あなたが先に変えた内容のままです。${o.left.join('・')}は変えていません。要るときは、もう一度頼んでください`)
+
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+const parsed = (text: string | undefined): Record<string, unknown> | null => {
+  try { const v: unknown = JSON.parse(text ?? ''); return isObj(v) ? v : null } catch { return null }
+}
 
 export interface SetItem { kind: 'approval' | 'mail'; id: string }
 
@@ -480,7 +495,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
   const itemHash = (f: Filled): string | null => f.approval?.hash ?? f.draft?.hash ?? null
 
   /** One slot tried: its state, the refusal's code, and — only when it did not go — the refusal's own words for the member. */
-  type SlotTry = { state: SlotState; code: string | null; error?: string | null }
+  type SlotTry = { state: SlotState; code: string | null; error?: string | null; overtaken?: PressOvertaken }
   const wordsOf = (body: Record<string, unknown>): string | null => (typeof body.error === 'string' ? body.error : null)
 
   /** A request the presser approves themselves: pending and theirs, or decided by them. Else it waits for someone else. */
@@ -544,12 +559,57 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     }
     // A write that may have gone but is not settled (an earlier one still open, the outside holding another value after
     // our own write): never said to be not sent.
-    if (code !== null && MAY_HAVE_GONE.has(code)) return { state: 'unknown', code }
+    if (code !== null && MAY_HAVE_GONE.has(code) && code !== 'CHANGED_OUTSIDE') return { state: 'unknown', code }
     // Any other refusal (NOT_PENDING after another press, CONTENT_CHANGED…): the request as it is now.
     const again = await approvals.get(member, v.id)
     if (!again.ok) return { state: 'unknown', code }
-    const state = again.value.approval.state === 'pending' ? 'not-sent' : decided(member, again.value.approval)
-    return { state, code, error: state === 'not-sent' ? wordsOf(answer.body) : null }
+    const now = again.value.approval
+    const writes = code === 'CHANGED_OUTSIDE' ? writesSince(member, now) : null
+    if (code === 'CHANGED_OUTSIDE' && !(writes && provenUnstarted(member, now, writes))) return { state: 'unknown', code }
+    const state = now.state === 'pending' ? 'not-sent' : decided(member, now)
+    if (state !== 'not-sent') return { state, code, error: null }
+    const overtaken = writes && overtakenOf(member, now, writes)
+    return overtaken ? { state, code, error: overtakenWords(overtaken), overtaken } : { state, code, error: wordsOf(answer.body) }
+  }
+
+  /** The writes started on a request's record since it was made, newest first; null when they cannot all be seen. */
+  function writesSince(member: Member, v: ApprovalView): PluginOperationRow[] | null {
+    if (!v.recordId) return null
+    const rows = deps.companyData.forCompany(member.companyId).plugins.operationsOn(v.pluginId, v.recordId, WRITES_LOOKED)
+    const since = rows.filter(o => o.createdAt >= v.createdAt)
+    return since.length === WRITES_LOOKED ? null : since
+  }
+
+  /**
+   * Whether the value that is not what the request was made on is surely not the request's own doing: no write was ever
+   * started for it — not by its id, nor an approved one that does not say for which request (a row from before they did).
+   */
+  function provenUnstarted(member: Member, v: ApprovalView, writes: readonly PluginOperationRow[]): boolean {
+    return deps.companyData.forCompany(member.companyId).plugins.startedOperationOf(v.id) === null
+      && !writes.some(o => o.state !== 'failed' && !!o.approvedBy && !o.approvalId)
+  }
+
+  /**
+   * The fields of a request overtaken since: the presser changed the record themselves (their own write, or one they gave
+   * the OK to) and it holds that, or it holds what the request would write. Null when neither explains the refusal (someone
+   * else's change), or the request's content is not read.
+   */
+  function overtakenOf(member: Member, v: ApprovalView, writes: readonly PluginOperationRow[]): PressOvertaken | null {
+    const text = v.recordId ? deps.companyData.forCompany(member.companyId).records.states([v.recordId])[0]?.fields : undefined
+    const now = parsed(text)
+    if (now === null || v.changes.length === 0) return null
+    const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+    const own = (field: string) => {
+      const last = writes.find(o => o.state !== 'failed' && Object.prototype.hasOwnProperty.call(parsed(o.fields) ?? {}, field))
+      return !!last && last.state === 'applied' && ((last.actorKind === 'human' && last.actorId === member.userId) || last.approvedBy === member.userId)
+        && same(parsed(last.fields)![field], now[field])
+    }
+    const mine = v.changes.filter(c => own(c.field))
+    const rest = v.changes.filter(c => !mine.includes(c))
+    const left = rest.filter(c => !same(now[c.field], c.after))
+    if (mine.length === 0 && left.length > 0) return null
+    const labels = (list: typeof rest) => list.map(c => c.label)
+    return { mine: labels(mine), same: labels(rest.filter(c => !left.includes(c))), left: labels(left) }
   }
 
   async function pressMail(member: Member, v: OutboundMailView, seen: string, given: Record<string, unknown>): Promise<SlotTry> {
@@ -911,11 +971,13 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         if (set.value.readiness !== 'ready' || set.value.hash !== b.hash || !sameAsSeen(set.value)) return changed(set.value)
         const slots = set.value.filled.map(f => f.slot)
         const states: SlotState[] = []
+        const settled: boolean[] = []
         const results: PressSlotResult[] = []
         for (const [i, f] of set.value.filled.entries()) {
           let state = readBack(member, f)
           let code: string | null = null
           let error: string | null | undefined = null
+          let overtaken: PressOvertaken | undefined
           if (state === null) {
             const gate = slotGate(slots, i, states)
             if (gate === 'hold') state = 'held'
@@ -923,14 +985,15 @@ export function createPreparedPress(deps: PreparedPressDeps) {
             else {
               // A slot that throws is that slot's unknown (it may have gone); the answer still lists the others.
               try {
-                ({ state, code, error } = f.approval ? await pressRequest(member, f.approval, itemHash(f)!, route.showsOkReasons === true) : await pressMail(member, f.draft!, itemHash(f)!, b))
+                ({ state, code, error, overtaken } = f.approval ? await pressRequest(member, f.approval, itemHash(f)!, route.showsOkReasons === true) : await pressMail(member, f.draft!, itemHash(f)!, b))
               } catch { state = 'unknown'; code = null }
             }
           }
           states.push(state)
-          results.push({ slot: f.slot.slot, kind: f.slot.kind, id: idOf(f), state, code, ...(error ? { error } : {}) })
+          settled.push(overtaken?.left.length === 0)
+          results.push({ slot: f.slot.slot, kind: f.slot.kind, id: idOf(f), state, code, ...(error ? { error } : {}), ...(overtaken ? { overtaken } : {}) })
         }
-        const outcome = pressOutcome(states)
+        const outcome = pressOutcome(states, settled)
         ending = outcome === 'waiting' ? 'waiting' : 'pressed'
         const adopted = await adoptAll(member, runId, [...new Map(adopt.map(x => [x!.id, x!])).values()])
         return ok({ press: { outcome, slots: results, ...(adopt.length > 0 ? { adopted } : {}) } })
