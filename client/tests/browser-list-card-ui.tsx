@@ -9,7 +9,7 @@ import '../src/i18n'
 import '../src/index.css'
 import { BrowserListCard } from '../src/features/browser-plans/components/BrowserListCard'
 import { BrowserListWork } from '../src/features/browser-plans/components/BrowserListWork'
-import type { BrowserListAction, BrowserListView } from '../shared/browser-list-card'
+import { BROWSER_LIST_TOOL_WORDS, type BrowserListAction, type BrowserListView } from '../shared/browser-list-card'
 import { LIST_WORDS, NO_LIST_EDITS, type ListRowNow, type ListStop, type ListTable } from '../shared/browser-list'
 
 const params = new URLSearchParams(location.search)
@@ -61,7 +61,7 @@ if (at === 'finished') states[20] = { state: 'done', unseen: true }
 if (at === 'running') states[22] = { state: 'sending' }
 if (at === 'unknown') states[22] = { state: 'unknown' }
 if (at === 'refusals') { states[20] = { state: 'refused' }; states[21] = { state: 'refused' } }
-const stop: ListStop | undefined = at === 'unknown' ? { kind: 'unknown', row: 22 } : at === 'login' ? { kind: 'login', row: 22 } : at === 'refusals' ? { kind: 'could-not', why: 'サイトに続けて断られました' } : undefined
+const stop: ListStop | undefined = at === 'unknown' ? { kind: 'unknown', row: 22 } : at === 'login' ? { kind: 'login', row: 22 } : at === 'refusals' ? { kind: 'could-not', why: 'サイトに続けて断られました' } : at === 'other-account' ? { kind: 'could-not', why: BROWSER_LIST_TOOL_WORDS.otherAccount, account: true } : undefined
 if (demo) {
   for (const k of Object.keys(states)) delete states[Number(k)]
   if (at === 'first') states[demo.firsts[0]] = { state: 'sending' }
@@ -81,7 +81,7 @@ let live: BrowserListView = {
   title: TRAINING ? '研修の席を予約する' : '取引先を登録する', siteLabel: 'daicho.example.test', verb: '入れる', table, edits: NO_LIST_EDITS, states: { 0: { state: 'sending' } }, phase: 'first', busy: false, file: { path: '取引先/一覧.csv', byAi: true }, leftOut: ['メモ'], respelled: [{ column: '年間見込み', from: '1,200', to: '1200' }],
   first: { row: 0, nth: 1, places: [...table.columns.map((c, i) => ({ column: c, name: c, value: table.rows[0][i] })), { column: null, name: 'status', value: 'open' }] },
 }
-if (at === 'live-login') live = { ...live, first: undefined, phase: 'stopped', stop: { kind: 'login', row: 22 }, states }
+if (at === 'live-login') live = { ...live, first: undefined, phase: 'stopped', stop: { kind: 'login', row: 22 }, accountUnchecked: true, states }
 if (at === 'live-pausing') live = { ...live, first: undefined, phase: 'running', states: { ...states, 22: { state: 'sending' } } }
 const port = {
   async getBrowserList() { return { ok: true as const, view: live } },

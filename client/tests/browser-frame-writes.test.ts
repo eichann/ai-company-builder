@@ -3197,6 +3197,42 @@ test('a Skill\'s account marker: a write is sent only while the site has the acc
   }
 })
 
+test('a Skill\'s account marker: a write goes only to the account the approved preview, or the stopped request it goes on from, was made with', async () => {
+  const MARKED = { ...started({ needsApproval: true }), accountMarker: 'acct-id' }
+  // Another account while the card waited for ［任せる］.
+  const accounts = ['d-1']
+  const waited = workWorld({ promise: true, answers: [SKILL_PLAN, CLICK_SAVE, DONE], accounts, frameStart: () => ({ kind: 'ok', value: MARKED }) })
+  const running = waited.tool.execute({ site: HOST, task: 'タグを作って', skill: 'coupons' })
+  for (let i = 0; i < 200 && viewOf(waited.wiring)?.phase !== 'ready'; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  accounts[0] = 'd-2'
+  await waited.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  await running
+  assert.equal(waited.w.site.requests.length, 0)
+  // The page the preview opened on shows no account: the one it ended on, or the work's own.
+  for (const [accounts, sent] of [[[null, 'd-1'], 1], [[null, 'd-1', 'd-2'], 0], [[null, null, 'd-1'], 1]] as const) {
+    const later = workWorld({ promise: true, answers: [SKILL_PLAN, CLICK_SAVE, DONE], accounts: [...accounts], frameStart: () => ({ kind: 'ok', value: MARKED }) })
+    const going = later.tool.execute({ site: HOST, task: 'タグを作って', skill: 'coupons' })
+    for (let i = 0; i < 200 && viewOf(later.wiring)?.phase !== 'ready'; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    await later.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+    await going
+    assert.equal(later.w.site.requests.length, sent)
+  }
+  // The login ran out in the work, before any write; the member came back signed in as somebody.
+  const goesOnAs = async (who: string) => {
+    const t = 1_000_000
+    const accounts = ['d-1']
+    const world = workWorld({ now: () => t, promise: true, accounts, answers: [STOP_LOGIN, CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: false }), accountMarker: 'acct-id' } }) })
+    const ask = (decision?: string) => world.wiring.work({ companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: 'タグを作って', skill: 'coupons', items: [], ...(decision ? { decision } : {}), signal: new AbortController().signal, onCard: () => {} })
+    await ask()
+    assert.deepEqual(world.wiring.decide(COMPANY, FRAME_RUN, 'login'), { ok: true })
+    assert.deepEqual(world.wiring.decide(COMPANY, FRAME_RUN, 'returned'), { ok: true })
+    accounts[0] = who
+    await ask(FRAME_RUN)
+    return world.w.site.requests.length
+  }
+  assert.deepEqual([await goesOnAs('d-1'), await goesOnAs('d-2')], [1, 0])
+})
+
 test('a card waiting for the person is listed for 受け箱 and the business screen — its site, its button word and its time, none of what is sent — and leaves the list once pressed; the window is told each time', async () => {
   const PERSON_FRAME = { confirm: 'person', body: ['title'], show: {} }
   const told: string[] = []
@@ -3959,7 +3995,7 @@ const rowRun = (row: Partial<BrowserWorkRow>, over: Partial<WorkWorld> = {}, sig
   const ends = () => t.w.calls.filter(c => c.startsWith('frameEnd')).length
   const run = t.wiring.work({
     companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: HOST, task: '一覧の1行', skill: 'coupons', said: [], values: PERSON, items: [], signal, onCard: () => {},
-    row: { unfit: () => null, let: async () => ({ id: 'br_1', part: 'p' }), ask: async () => 'denied', ended: e => { seen.push({ ...e, ends: ends() }) }, ...row },
+    row: { unfit: () => null, sameAccount: () => true, let: async () => ({ id: 'br_1', part: 'p' }), ask: async () => 'denied', ended: e => { seen.push({ ...e, ends: ends() }) }, ...row },
   })
   return { ...t, run, seen, ends }
 }
@@ -4014,6 +4050,18 @@ for (const [how, cut] of [
     assert.deepEqual([told(asked), back], [IN_DOUBT, 0], 'the 催促 wait for the person to say')
   })
 }
+
+test('a list\'s row is asked with the site\'s account before it is let go, and not sent when it is not the list\'s', async () => {
+  const run = async (mine: boolean) => {
+    const heard: string[] = []
+    let lets = 0
+    const t = rowRun({ sameAccount: (m) => { heard.push(m); return mine }, let: async () => { lets++; return { id: 'br_1', part: 'p' } } }, { accounts: ['d-1'], frameStart: () => ({ kind: 'ok', value: { ...BOUND({ max: 1, left: 1 }), accountMarker: 'acct-id' } }) })
+    await t.run
+    assert.deepEqual([...new Set(heard)], ['d-1'])
+    return [lets, t.w.site.requests.length]
+  }
+  assert.deepEqual([await run(true), await run(false)], [[1, 1], [0, 0]])
+})
 
 test('a list\'s row the list does not let go: no permit, nothing sent; without the run\'s promise nothing is let go either', async () => {
   const no = rowRun({ let: async () => ({ why: 'outside-promise' }) })

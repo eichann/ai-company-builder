@@ -117,6 +117,11 @@ export interface BrowserWorkDeps extends OperatorDeps, WorkCardsDeps {
 export interface BrowserWorkRow extends WriterApplication, Pick<WriterPromise, 'ask'> {
   /** Why this Skill's run cannot send a row, in words, or null. */
   unfit(run: BrowserFrameRunStart): string | null
+  /**
+   * Whether this account of the site (the digest of a Skill's `account_marker`) is the one the row's list goes on with: asked
+   * right before its write is let go and again before the permit. False: nothing is sent.
+   */
+  sameAccount(mark: string): boolean
   /** What became of the run once it got that far (never called: the answer's words say why it did not). */
   ended(outcome: WorkOutcome<FrameWriteRecord>): void
 }
@@ -464,6 +469,20 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // The operator's trails (the preview's, the work's): on the member's card only (agent-browser.md "The operator's trail on the card").
       const previewTrail = createOperatorTrail('preview', toolset)
       const workTrail = createOperatorTrail('work', toolset)
+      // The Skill's account marker: read when the task first enters the window (the preview, whose plan the person approves for
+      // that account, else the work), then before each permit; a write is sent only while it reads the same (a window without
+      // the reader, a page without the marker: nothing is sent). A stopped card's request goes on with that card's account.
+      const marker = () => (typeof frameRun?.accountMarker === 'string' && frameRun.accountMarker !== '' ? frameRun.accountMarker : null)
+      const account: { first: string | null | undefined } = { first: goesOn?.account ?? undefined }
+      const readAccount = async () => {
+        const meta = marker()
+        return meta !== null && win.accountMarker ? await win.accountMarker(meta).catch(() => null) : null
+      }
+      const seeAccount = async () => {
+        await win.settled?.(cut.signal).catch(() => {})
+        if (account.first === undefined) account.first = await readAccount()
+      }
+      const seeAccountInPreview = async () => { if (marker()) { await seeAccount(); account.first ??= undefined } }
       // The preview (read only): unless a pre-approved Skill version whose text nobody changed since.
       let plan: Extract<WorkAnswer, { do: 'plan' }> | null = null
       if (!frameRun || frameRun.needsApproval) {
@@ -473,6 +492,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           phase: 'preview', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps, files: labelled.map(l => l.label), ...(typesLabel ? { typesLabel } : {}),
           adhoc: frameRun === null, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
           cut, current, whyNot, conversation, neverReadFits, writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
+          onEntered: seeAccountInPreview,
         })
         if (previewed.kind === 'refused') return said(previewed.words)
         // A preview that ended without a plan still leaves the member a card: why it stopped (the fixed words) and what the
@@ -487,7 +507,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         let buttons: WorkCardButtons | undefined
         if (previewEnd && previewRan.runId && deps.userId() === userId) {
           const { screen, signInAt } = previewed.kind === 'answer' ? previewed : { screen: null, signInAt: null }
-          buttons = cards.previewStopped(request, previewRan.runId, { end: previewEnd, next: previewNext, trail: previewTrail, screen, signInAt, fromDraft: draft !== null }).buttons
+          buttons = cards.previewStopped(request, previewRan.runId, { end: previewEnd, next: previewNext, trail: previewTrail, screen, signInAt, account: account.first ?? null, fromDraft: draft !== null }).buttons
           input.onCard(previewRan.runId)
           asked = stopAsks(previewNext)
         }
@@ -497,6 +517,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (previewed.answer.do === 'stop') return said(workWordsForAi({ kind: 'stopped', why: previewed.answer.why }, input.items, previewed.answer.unread, [], asked, [], buttons))
         if (previewed.answer.do !== 'plan') return said(W.failed)
         plan = previewed.answer
+        // The page it opened on showed no account: the one it ended on. Neither does: the work's own first reading decides.
+        if (account.first === undefined) await seeAccountInPreview()
         // [ad hoc] the frames from the plan, checked by the server with the declaration's rules; never pre-approvable.
         if (!frameRun) {
           frameAskedAt = now()
@@ -627,11 +649,6 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       /** The headings' values off the page after its last send and the one the work ended on, by the heading's place. */
       const pageValues = new Map<number, Pointed>()
       const sentPages = deps.carried && input.conversationId && !trial && input.items.length > 0 ? createSentPages(win) : null
-      // The Skill's account marker: read when the work enters the window, then before each permit; a write is sent only
-      // while it reads the same (a window without the reader, a page without the marker: nothing is sent).
-      const marker = typeof run.accountMarker === 'string' && run.accountMarker !== '' ? run.accountMarker : null
-      const account: { first: string | null | undefined } = { first: undefined }
-      const readAccount = async () => (marker && win.accountMarker ? await win.accountMarker(marker).catch(() => null) : null)
       const writer = createFrameWriter({
         companyId, runId: run.runId, host, frames: workFrames(run.frames), api: deps.api,
         going: current, stepsSoFar: () => workLog.length, actionsSoFar: () => actions.n, now, ...(deps.monoMs ? { monoMs: deps.monoMs } : {}),
@@ -677,7 +694,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
             cut.abort()
           },
         } : {}),
-        ...(marker ? { sameAccount: async () => { const now = await readAccount(); return now !== null && account.first !== undefined && now === account.first } } : {}),
+        ...(marker() ? { sameAccount: async () => { const now = await readAccount(); return now !== null && now === account.first && (input.row?.sameAccount(now) ?? true) } } : {}),
       })
       // The plan the person approved on the card goes to the work as its material; none → no preview (a pre-approved Skill).
       const approvedPlan: WorkApprovedPlan | null = plan ? { summary: plan.summary, affects: plan.affects, values: plan.values } : null
@@ -693,7 +710,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         ...(runFiles && prepared.length > 0 ? { attach: attachOf(win, runFiles, prepared) } : {}),
         ...(typesLabel ? { typesLabel } : {}),
         // Read once the entered page has settled (a page still loading reads as none, and none sends nothing in this run).
-        ...(marker ? { onEntered: async () => { await win.settled?.(cut.signal).catch(() => {}); if (account.first === undefined) account.first = await readAccount() } } : {}),
+        ...(marker() ? { onEntered: seeAccount } : {}),
       })
       if (trial) {
         // The test's one result: the server's judgment of the first fitting write, or how the run ended before one.
@@ -767,7 +784,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       await up.finished({
         // Said once on the card, so the person knows the app (not the site's answer) found it done.
         outcome, card: landed ? { ...told, headline: `${told.headline}${CW.readBackDone}` } : told, receipts, next, fromDraft: draft !== null,
-        screen: worked.kind === 'answer' ? worked.screen : null, signInAt: worked.kind === 'answer' ? worked.signInAt : null,
+        screen: worked.kind === 'answer' ? worked.screen : null, signInAt: worked.kind === 'answer' ? worked.signInAt : null, account: account.first ?? null,
       })
       // A heading the page it ended on no longer shows, read off the one right after the send, was read.
       const unread = answer && answer.do !== 'plan' ? answer.unread.filter(n => (pageValues.get(n - 1)?.value.kind ?? 'unsure') === 'unsure') : []

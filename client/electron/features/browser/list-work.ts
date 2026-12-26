@@ -7,6 +7,7 @@
 // - What leaves is what was pressed: a first row, the very write its card showed; one of the rest, the row's own values in
 //   the places the first rows showed (browser-list-places.ts), compared here and by the server (digests under a key made
 //   anew for every press, never on the disk).
+// - Every row goes to the one account of the site the first row left under, where the Skill lets the app see it.
 // - One row of one list at a time, and none while one is in doubt (browser-list-run.ts holds the states).
 // - Only the member's own presses reach `act`; the AI hears that the card is up, and never a value or a result.
 //
@@ -65,6 +66,11 @@ export interface KeptList extends ListKept {
    */
   doubt: { row: number; runId: string; recorded?: true } | null
   since: string
+  /**
+   * The site's account the list's first row left under, where the Skill has a marker (`account_marker`): every other row
+   * leaves under the same one. Digested under this list's own name, so it says whose it is to nobody. Absent: not known.
+   */
+  account?: string
   /** Columns rewritten the way the site writes them, by column: one cell before and after. */
   respelled?: Readonly<Record<number, { from: string; to: string }>>
 }
@@ -282,7 +288,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     return both.length === 0 ? { all: [], sent: [] } : { all: among(new Set(rows.map(r => r.key))), sent: among(new Set(rows.filter(r => r.sent).map(r => r.key))) }
   }
   /** May it still send a row without the member asking for another list? One they stopped themselves may not. */
-  const goesOn = ({ kept: { run } }: Live) => run.phase !== 'finished' && run.stop?.kind !== 'each' && run.stop?.kind !== 'person'
+  const goesOn = ({ kept: { run } }: Live) => run.phase !== 'finished' && run.stop?.kind !== 'each' && run.stop?.kind !== 'person' && !(run.stop?.kind === 'could-not' && run.stop.account)
     && run.table.rows.some((_, row) => waits(run, row) || run.states[row]?.state === 'unknown' || run.states[row]?.state === 'sending')
 
   async function draft(l: Live, row: number, sent: ListSent): Promise<{ ref: Ref } | { stop: ListStop }> {
@@ -367,6 +373,14 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     // Stopped by the member, or signed out.
     const halted = () => l.kept.run.phase === 'stopped' || going.cut.signal.aborted
     let respelling: ReturnType<typeof respell> = null
+    /** The site's account as it was right before the write was let go. */
+    let account: string | null = null
+    const sameAccount = (mark: string): boolean => {
+      account = crypto.createHmac('sha256', l.kept.run.origin).update(mark, 'utf8').digest('hex')
+      if (l.kept.account === undefined || l.kept.account === account) return true
+      got.stop = { kind: 'could-not', why: T.otherAccount, account: true }
+      return false
+    }
 
     const letGo: WriterApplication['let'] = async ({ frame, shape, headings }) => {
       if (going.let || got.stop || skip || halted()) return { why: 'run-over' }
@@ -391,7 +405,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       if (halted()) return { why: 'run-over' }
       // On the disk first: a row that leaves is one this PC knows was on its way.
       going.let = true
-      if (!set(l, l.kept.run, { seen, doubt: { row, runId } })) {
+      if (!set(l, l.kept.run, { seen, doubt: { row, runId }, ...(account === null ? {} : { account }) })) {
         going.let = false
         got.stop = { kind: 'could-not', why: T.notKept }
         return { why: 'no-permit' }
@@ -411,6 +425,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
         values: Object.entries(values).map(([label, value]) => ({ label, value })), items: [], signal: going.cut.signal, onCard: () => {},
         row: {
           let: letGo,
+          sameAccount,
           broke: ({ frame, shape }) => {
             if (phase !== 'first' || going.let || got.stop || halted()) return
             respelling = respell(l, row, listSent(frame, shape))
@@ -574,7 +589,10 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const places = l.ask && l.ask.row === row
       ? Object.entries(l.ask.sent).map(([key, p]) => ({ column: task.columns.find(c => c.label === p.label)?.column ?? null, name: p.name, value: listShown(key, p) })) : null
     const beside = besideOf(l)
+    // The login ran out with rows already in, and the app cannot see whose the next one is.
+    const accountUnchecked = run.stop?.kind === 'login' && l.kept.account === undefined && Object.values(run.states).some(s => s.state === 'done' || s.state === 'unknown')
     return {
+      ...(accountUnchecked ? { accountUnchecked: true as const } : {}),
       ...(beside.length > 0 ? { beside } : {}), ...(task.file ? { file: task.file } : {}),
       title: task.task, siteLabel: task.site, verb: run.person?.verb ?? LIST_VERB, table: run.table, edits: run.edits, states: run.states, phase: run.phase, ...(run.person ? { person: run.person } : {}), ...(run.ended ? { ended: true as const } : {}), busy: l.acting, leftOut: [...task.leftOut],
       ...(run.stop ? { stop: run.stop } : {}), ...(l.message ? { message: l.message } : {}), ...(l.leaving ? { leaving: true as const } : {}),
