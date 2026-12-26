@@ -9,30 +9,13 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { withoutComments } from '../../shared/testing/module-imports'
 import type * as Fake from './browser-window-fake/electron'
-import { engine, newPartition, opened, SITE, until } from './browser-window-fake/window'
+import { engine, newPartition, opened, operated, SITE, until } from './browser-window-fake/window'
 import type { BrowserShellWindow } from '../electron/browser-window'
 import type { BrowserWindowSpec } from '../electron/features/browser/controller'
 import { BROWSER_RECORDING_BINDING, BROWSER_RECORDING_WORLD } from '../shared/browser-recorder'
 
 /** What was refused since the window opened, as its log says it once it is closed. */
 const refusals = (w: { window: BrowserShellWindow; log: string[] }) => { w.window.close(); return w.log.join('\n') }
-
-/** The operator's use of the window, and the site's own second window asked for by a real press. */
-async function operated() {
-  const w = await opened()
-  assert.equal(await w.window.browse.enter(() => false), true, 'the operator has the window')
-  const press = () => w.contents.emit('input-event', {}, { type: 'mouseDown' })
-  const second = (url: string, asked: Record<string, unknown> = {}) => {
-    press()
-    const answer = w.contents.opens!({ url, referrer: '' })
-    assert.equal(answer.action, 'allow')
-    const own = new engine.FakeContents(w.ses)
-    // Electron hands back what it was told to make the page with, and what the site asked for.
-    assert.equal(answer.createWindow!({ ...asked, ...answer.overrideBrowserWindowOptions, webContents: own }), own)
-    return { contents: own, win: engine.BrowserWindow.made.find(x => x.webContents === own)! }
-  }
-  return { ...w, press, second }
-}
 
 /** What a site's window is made with, all of it: a setting added or left out is a decision about what a page can reach. */
 const PREFERENCES = {
