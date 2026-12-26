@@ -59,7 +59,8 @@ describe('a slot goes only when what it rests on went (slotGate)', () => {
     expect(pressOutcome(['sent', 'absent'])).toBe('done')
     // Settled is only ever read of what was surely not sent.
     expect(pressOutcome(['not-sent', 'sent'], [true, false])).toBe('done')
-    expect(pressOutcome(['unknown', 'held'], [true, true])).toBe('stopped')
+    expect(pressOutcome(['unknown'], [true])).toBe('stopped')
+    expect(pressOutcome(['held'], [true])).toBe('stopped')
   })
 })
 
