@@ -17,6 +17,7 @@ import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { slashed } from '../../../shared/testing/paths'
 import { World, type SyncOutcome } from '../sync-harness/world'
 import { settleAndCheck } from '../sync-harness/invariants'
 
@@ -55,7 +56,7 @@ describe('git:sync ignores the member\'s own git hooks and templates', { concurr
     const marker = path.join(world.root, 'hooks-ran.log')
     const template = path.join(world.root, 'user-template')
     failingHooks(path.join(template, 'hooks'), marker)
-    world.appendGlobalConfig(`[init]\n\ttemplateDir = ${template}\n`)
+    world.appendGlobalConfig(`[init]\n\ttemplateDir = ${slashed(template)}\n`)
 
     // The fixture works: a plain `git init` with this global config installs the hooks.
     // (Its failing reference-transaction hook makes that init itself fail.)
@@ -94,7 +95,7 @@ describe('git:sync ignores the member\'s own git hooks and templates', { concurr
     // transport runs the server's receive-pack with the member's global
     // config too, which a real server never reads: pin the server's own.
     world.git(world.bare, ['config', 'core.hooksPath', path.join(world.bare, 'hooks')])
-    world.appendGlobalConfig(`[core]\n\thooksPath = ${failingHooks(path.join(world.root, 'global-hooks'), marker)}\n`)
+    world.appendGlobalConfig(`[core]\n\thooksPath = ${slashed(failingHooks(path.join(world.root, 'global-hooks'), marker))}\n`)
 
     b.write('x.md', 'b\n').write('b.md', 'b\n')
     ok(await b.sync(), 'b')
