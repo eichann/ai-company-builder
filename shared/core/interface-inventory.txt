@@ -116,6 +116,7 @@ work	code	server/src/services/decide-list.ts	list	# 決めること: candidates 
 work	code	server/src/services/notifications.ts	askedOf	# 「頼まれました」 notice: only for a request whose assignee became the member
 work	code	server/src/services/notifications.ts	fromMessageOf	# 「連絡から来たやること」 notice: only for a request
 work	code	server/src/services/notifications.ts	requestTypes	# the server clock's turn notices read the types claiming request
+work	code	server/src/services/notifications.ts	writeStuckTurns	# a stuck AI's turn of a request someone else made is told to them (dueRowsOf), so not to its assignee too
 work	code	server/src/services/record-engine/act.ts	prepare	# an action's hand_to copies the person into next_actor (whose turn)
 work	code	server/src/services/record-engine/create.ts	aiPlacement	# the AI's create of a request is placed for the member (owner-only or a department) and assigned
 work	code	server/src/services/record-engine/create.ts	create	# a new request gets requested_by = the creator and next_actor = its assignee

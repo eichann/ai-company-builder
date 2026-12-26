@@ -384,6 +384,35 @@ describe('a business record’s AI turn that is stuck and that nobody else asked
     expect(stuck('u-bob')).toEqual([])
   })
 
+  it('one that stopped at the very hour of the morning is told once, not on two mornings', async () => {
+    at('2026-11-04T09:00')
+    await handed('ちょうどの案件')
+    for (const later of ['2026-11-05T09:30', '2026-11-06T09:30']) { at(later); notices.sweep('a', 500) }
+    expect(stuck('u-bob')).toHaveLength(1)
+  })
+
+  it('not what no app takes up any more (its business turned off, its outside connection replaced), nor the core’s own types', async () => {
+    at('2026-11-04T10:00')
+    await handed('動いている案件')
+    const cut = await handed('つなぎ先が替わった案件')
+    conn.prepare("INSERT INTO plugin_external_links (company_id, plugin_id, connection_id, account_id, object, external_id, record_id, seen_at) VALUES ('a', 'biz', 'gone', 'x', 'deal', '1', ?, ?)").run(cut, TS)
+    const meeting = writer.create('a', { type: 'meeting', title: '読まれていない会議', folder: null, state: 'received', fields: { assignee: 'u-bob' }, actor: { id: 'u-bob', kind: 'human', source: null } })
+    if (!meeting.ok) throw new Error(meeting.reason)
+    const records = source.forCompany('a').records
+    const def = parseTypeFile('case', CASE)
+    if (!def.ok) throw new Error(def.errors.join())
+    records.insertTypeVersion({ name: 'case2', version: 1, definition: canonicalTypeJson({ ...def.definition, name: 'case2' }), source: 'plugin', commitSha: null, createdAt: TS, pluginId: 'biz' })
+    const install = conn.prepare("INSERT INTO plugin_installs (company_id, plugin_id, version, fingerprint, service, connection_id, enabled, updated_at, updated_by) VALUES ('a', 'biz', '1.0.0', 'x', '', 'c', ?, ?, 'u-owner')")
+    install.run(1, TS)
+    const off = ok(engine.create(m('u-carol'), HUMAN, { type: 'case2', title: '止めた業務の案件', fields: { assignee: 'u-carol' }, place: 'company' })).record
+    ok(await engine.act(m('u-carol'), HUMAN, off.id, 'hand', { expectedVersion: 1 }))
+    conn.prepare("UPDATE plugin_installs SET enabled = 0 WHERE plugin_id = 'biz'").run()
+    at('2026-11-06T09:30')
+    notices.sweep('a', 500)
+    expect(stuck('u-bob')).toEqual(['「動いている案件」で、AI の番が 24 時間以上進んでいません。開いて確かめてください'])
+    expect(rowsOf('ai_turn_stuck')).toHaveLength(1)
+  })
+
   it('nothing to someone who cannot read it now', async () => {
     at('2026-11-04T10:00')
     await handed('見えない案件', 'u-bob', '経理')
