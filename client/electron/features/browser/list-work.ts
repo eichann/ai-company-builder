@@ -545,6 +545,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const { run, doubt } = l.kept
     if (run.stop?.kind !== 'unknown' || run.stop.row !== row) return T.notNow
     let is: boolean | 'taken' = was
+    // Their own earlier answer, kept though its reply was lost, when this one is another.
+    let saidBefore = false
     if (doubt && doubt.row === row) {
       const got = await deps.api.frameGet(l.owner.companyId, doubt.runId).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
       const writes = got.kind === 'ok' ? (got.value as { writes?: unknown } | null)?.writes : null
@@ -552,10 +554,12 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       // None: the app closed before the site could have got anything of this run.
       const w = (writes as BrowserFrameWriteView[])[0]
       const now = w ? doubtNow({ ...w }) : null
+      saidBefore = (now?.is === 'done' || now?.is === 'not_done') && now.by === 'person' && (now.is === 'done') !== was
       // The site took it, and neither the app nor the member saw it there: in, and said so.
       if (now?.is === 'done') is = was || now.by !== 'site' || 'taken'
-      // This write is not there; one nobody recorded may be, and then what the member saw stands.
-      else if (now?.is === 'not_done') is = was && doubt.recorded !== true
+      // This write is not there; one nobody recorded may be, and then what the member saw stands. So does what they see now
+      // against their own earlier 「入っていなかった」: a row seen in is never one to send again.
+      else if (now?.is === 'not_done') is = was && (now.by === 'person' || doubt.recorded !== true)
       else if (w) {
         const a = await deps.api.frameConfirm(l.owner.companyId, doubt.runId, { write: w.write, answer: was ? 'done' : 'not_done' }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         if (a.kind !== 'ok') return a.kind === 'refused' && a.code === 'BROWSER_TOO_EARLY' ? T.tooEarly : T.offline
@@ -564,6 +568,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     set(l, answered(l.kept.run, row, is), { doubt: null })
     drive(l)
     // What is on the record goes before what was seen by eye: said, never quietly put otherwise.
+    if (saidBefore) return (was ? W.saidNotIn : W.saidIn)(W.rowName(row))
     return is === was ? null : (is === 'taken' ? W.wasTaken : is ? W.wasIn : W.wasNotIn)(W.rowName(row))
   }
 
