@@ -2884,6 +2884,22 @@ test('the window lost its hold on the page and a write may have left with no rec
   }
 })
 
+test('a write may have left with no record beside one the site refused: the refused one found not saved, by the site or the person, never makes the card say the request was not saved', async () => {
+  for (const losesHold of [2, undefined]) {
+    for (const by of ['site', 'person']) {
+      const { w, wiring, tool } = workWorld({
+        losesHold, answers: [CLICK_SAVE, ...(losesHold ? ['{"do":"click","ref":2}'] : []), DONE_PLAIN], now: () => Date.now() + 600_000,
+        site: { requests: [], answer: () => ({ status: 422, body: '{}' }) }, frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+        frameGet: async () => (by === 'site' ? { kind: 'ok', value: { writes: [{ write: 1, state: 'refused', checked: true }] } } : { kind: 'no-answer' }),
+      })
+      await tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+      if (by === 'person') assert.equal((await wiring.confirm(COMPANY, FRAME_RUN, 'not_done'))?.ok, true)
+      const r = viewOf(wiring)?.result
+      assert.deepEqual([w.site.requests.length, r?.notDone, r?.headline], [1, ['POST /coupons'], losesHold ? CW.unknown : by === 'site' ? CW.lateRefused : CW.confirmedNotDone])
+    }
+  }
+})
+
 test('a press with nothing to choose on the card is told to the 催促 before the request goes; ［やめる］ is not', async () => {
   for (const yes of [true, false]) {
     const calls: string[] = []

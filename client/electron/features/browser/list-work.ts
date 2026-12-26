@@ -58,8 +58,12 @@ export interface KeptList extends ListKept {
   task: ListTask
   /** The first rows as they went, by row (since the Skill last changed). */
   seen: Readonly<Record<number, ListSeen>>
-  /** The run whose write nobody knows the end of. */
-  doubt: { row: number; runId: string } | null
+  /**
+   * The run whose write nobody knows the end of. `recorded`: it ended here, and every write it may have made is one the
+   * server has. Without it (a write may have left with no record, the app closed meanwhile, an older app's list) the
+   * server's 「送っていない」 is not the whole of it, and never overrules the member who saw the row in.
+   */
+  doubt: { row: number; runId: string; recorded?: true } | null
   since: string
   /** Columns rewritten the way the site writes them, by column: one cell before and after. */
   respelled?: Readonly<Record<number, { from: string; to: string }>>
@@ -187,7 +191,7 @@ interface RowRun {
   stop: ListStop | null
   /** The place that held another value than the table. */
   differs: string | null
-  ended: { end: WorkEnd; records: readonly FrameWriteRecord[] } | null
+  ended: { end: WorkEnd; records: readonly FrameWriteRecord[]; unrecorded: boolean } | null
   words: string
 }
 
@@ -343,7 +347,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   }
 
   /** One row, as one run of the Skill. */
-  async function sendRow(l: Live, row: number): Promise<ReturnType<typeof outcomeOf> & { respell?: ReturnType<typeof respell>; skip?: true }> {
+  async function sendRow(l: Live, row: number): Promise<ReturnType<typeof outcomeOf> & { respell?: ReturnType<typeof respell>; skip?: true; recorded?: true }> {
     const { task } = l.kept
     const values = rowOf(l, row)
     if (!rowOk(values)) return { now: { state: 'not-sent', why: W.badValue }, stop: null }
@@ -432,7 +436,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       ;(deps.log ?? safeLog).warn('[browser] a row of a list ended without its end', { error: logErrorKind(e) })
     }
     if (skip) return { now: null, stop: null, skip: true }
-    return { ...outcomeOf({ row, let: going.let, halted: halted(), ...got, words }), respell: respelling }
+    return { ...outcomeOf({ row, let: going.let, halted: halted(), ...got, words }), respell: respelling, ...(got.ended && !got.ended.unrecorded ? { recorded: true as const } : {}) }
   }
 
   /** Why one press cannot stand for the rows left, as the first rows' writes show it, or null. */
@@ -477,7 +481,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
         // Written another way only before anything of this row left.
         const site = got.now === null ? got.respell : null
         if (site) run = { ...run, edits: site.edits }
-        set(l, run, { ...(got.now?.state === 'unknown' ? {} : { doubt: null }), ...(site ? { respelled: site.respelled } : {}) })
+        set(l, run, { ...(got.now?.state !== 'unknown' ? { doubt: null } : got.recorded && l.kept.doubt ? { doubt: { ...l.kept.doubt, recorded: true as const } } : {}), ...(site ? { respelled: site.respelled } : {}) })
         const open = run.phase === 'rest' ? openPlace(l) : null
         if (open !== null) set(l, stopped(run, { kind: 'each', why: open }))
       }
@@ -525,9 +529,10 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       if (!Array.isArray(writes)) return T.offline
       // None: the app closed before the site could have got anything of this run.
       const w = (writes as BrowserFrameWriteView[])[0]
+      const seen = was && doubt.recorded !== true
       if (w && (w.state === 'done' || w.state === 'verified')) is = was || w.state === 'verified' || 'taken'
-      else if (w && (w.state === 'not_sent' || (w.state === 'refused' && w.checked === true))) is = false
-      else if (w?.confirmed) is = w.confirmed.answer === 'done'
+      else if (w && (w.state === 'not_sent' || (w.state === 'refused' && w.checked === true))) is = seen
+      else if (w?.confirmed) is = w.confirmed.answer === 'done' || seen
       else if (w) {
         const a = await deps.api.frameConfirm(l.owner.companyId, doubt.runId, { write: w.write, answer: was ? 'done' : 'not_done' }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         if (a.kind !== 'ok') return a.kind === 'refused' && a.code === 'BROWSER_TOO_EARLY' ? T.tooEarly : T.offline

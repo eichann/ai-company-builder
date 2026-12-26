@@ -142,7 +142,7 @@ export interface BrowserWorkRow extends WriterApplication, Pick<WriterPromise, '
   /** Why this Skill's run cannot send a row, in words, or null. */
   unfit(run: BrowserFrameRunStart): string | null
   /** What became of the run once it got that far (never called: the answer's words say why it did not). */
-  ended(got: { end: WorkEnd; records: readonly FrameWriteRecord[] }): void
+  ended(got: { end: WorkEnd; records: readonly FrameWriteRecord[]; unrecorded: boolean }): void
 }
 
 export interface BrowserWorkInput {
@@ -238,6 +238,8 @@ interface Entry {
   inDoubt: { write: number; from: string | null; line: string; runId?: string } | null
   /** How the last write in doubt was settled: the person's answer or the site's (done / not_done), or `gone` (answered elsewhere). */
   doubtSettled: 'done' | 'not_done' | 'gone' | null
+  /** A write may have gone out with no record: a recorded one found not saved never makes this card say so of the run. */
+  unrecorded?: boolean
   /** The consultation the card was made in: the windows that may press it are the ones that show it. */
   conversationId: string | null
   /** A press on its way (［任せる］ or the answer): a second one from another window waits for it, never asks again. */
@@ -812,7 +814,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         return null
       }
       const stoppedBefore = (why: WorkStopReason) => {
-        input.row?.ended({ end: { kind: 'stopped', why }, records: [] })
+        input.row?.ended({ end: { kind: 'stopped', why }, records: [], unrecorded: false })
         if (entry) { entry.phase = 'failed'; entry.inDoubt = null; entry.result = stoppedResult(why) }
         return said(workWordsForAi({ kind: 'stopped', why }, input.items, [], [], false, [], entry ? workCardButtons(viewOf(entry)) : undefined))
       }
@@ -1263,12 +1265,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // What became of the run, said once (browser-work-outcome.ts): the card, the AI's words and the 催促 below only read it.
       const outcome = workOutcomeOf({ writes: records, ran: worked, locked: writer.locked(), leftUnrecorded: writer.leftUnrecorded(), landed: landed !== undefined, reads, personButtons: workPersonButtons(run.frames) })
       const { end } = outcome
+      e.unrecorded = outcome.unrecorded
       // The 催促 went with the person's press: where nothing pressed can have reached the site they go too, also with a draft
       // kept before it, which needed no press. In doubt, they wait (nothing goes without a number) until the person says of
       // each such write whether it was saved.
       if (reminder && outcome.request.is === 'not-taken') await reminder.notSent()
       else if (reminder && outcome.request.is === 'in-doubt' && outcome.request.writes) e.reminderHangsOn = new Set(outcome.request.writes)
-      input.row?.ended({ end, records })
+      input.row?.ended({ end, records, unrecorded: outcome.unrecorded })
       const answer = worked.kind === 'answer' ? worked.answer : null
       const checks = answer?.do === 'done' ? answer.checks : []
       // The numbers the site answered for what the run made, of the approved Skill's shape only (gap 20, 12/23).
@@ -1563,7 +1566,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const at = e.result.unknown.indexOf(doubt.line)
     const unknown = e.result.unknown.filter((_, i) => i !== at)
     e.result = {
-      ...e.result, headline, unknown,
+      ...e.result, headline: to === 'not_done' && e.unrecorded ? e.result.headline : headline, unknown,
       done: to === 'done' ? [...e.result.done, doubt.line] : e.result.done,
       notDone: to === 'not_done' ? [...e.result.notDone, doubt.line] : e.result.notDone,
       byHand: unknown.map(CW.byHand), confirm: null,

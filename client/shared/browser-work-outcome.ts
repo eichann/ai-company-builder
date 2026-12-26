@@ -242,6 +242,8 @@ export interface WorkOutcome<W extends WorkWrite> {
    * else `in-doubt`, with the numbers it hangs on (null: one has no number or was never recorded, so nobody can be asked).
    */
   request: { is: 'taken' | 'not-taken' } | { is: 'in-doubt'; writes: number[] | null }
+  /** A write may have gone out that nobody recorded: what is known of the recorded ones says nothing of it, now or later. */
+  unrecorded: boolean
   /** `workSettled`. */
   settled: boolean
 }
@@ -281,7 +283,7 @@ export function workOutcomeOf<W extends WorkWrite>(input: WorkOutcomeInput<W>): 
     reached: reached > 0,
     ask: numbered.find(w => w.outcome === 'unknown') ?? numbered[0] ?? null,
     request: asked.some(t => t.is === 'done') ? { is: 'taken' } : unseen ? { is: 'in-doubt', writes: null } : askedInDoubt.length === 0 ? { is: 'not-taken' } : { is: 'in-doubt', writes: numbers.length === askedInDoubt.length ? numbers : null },
-    settled: workSettled(end, outcomes),
+    unrecorded: unseen, settled: workSettled(end, outcomes),
   }
 }
 
