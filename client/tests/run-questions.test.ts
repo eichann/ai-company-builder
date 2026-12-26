@@ -1,0 +1,94 @@
+/**
+ * 「人に聞いて続ける」 from the app (shared/run-questions.ts, electron/features/run-questions/ipc.ts). Fictional data.
+ *
+ * Guards (each mutation-checked): only the main window presses, and only a well-formed press goes; after a press the
+ * question is read again, also when no answer came; a question to act on is a counted row, one with a colleague is not.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createRunQuestionsHttp, registerRunQuestionsIpc } from '../electron/features/run-questions/ipc'
+import type { IpcInvokeEvent, IpcRegistrar } from '../electron/ipc/registrar'
+import { questionLine, questionsAway, questionsOf, questionsToAct, readQuestionPress, RUN_QUESTION_WORDS as W, type RunQuestionPress } from '../shared/run-questions'
+import { DECIDE_NONE, decideLine, decideOpenOf, nextDecideState, withQuestionRows } from '../shared/decide-inbox'
+import { askedQuestion, QUESTION, waitingQuestion } from './ui/fixtures/run-questions'
+
+const ALL = { asked: [askedQuestion()], waiting: [waitingQuestion()] }
+type Reply = { status: number; body: unknown } | 'none'
+
+function world(post: Reply, lists: unknown[] = [ALL]) {
+  const sent: Array<[string, unknown]> = []
+  const pressed: string[] = []
+  const card = createRunQuestionsHttp({
+    baseUrl: () => 'https://acb.example/', cookies: () => ['s=1'], pressed: c => pressed.push(c),
+    fetch: (async (url: string, init: RequestInit) => {
+      sent.push([`${init.method} ${new URL(url).pathname}`, init.body ? JSON.parse(init.body as string) : undefined])
+      const r: Reply = init.method === 'GET' ? { status: 200, body: { data: lists.length > 1 ? lists.shift() : lists[0] } } : post
+      if (r === 'none') throw new Error('offline')
+      return new Response(JSON.stringify(r.body), { status: r.status })
+    }) as typeof fetch,
+  })
+  return { card, sent, pressed }
+}
+
+test('each press goes to its own address with what was on the card, and the question is read again', async () => {
+  const cases: Array<[RunQuestionPress, string, unknown]> = [
+    [{ kind: 'send', to: { member: 'u-tanaka' }, question: QUESTION }, 'press', { to: { member: 'u-tanaka' }, question: QUESTION }],
+    [{ kind: 'answerSelf', text: 'はい', heard: true }, 'answer-self', { text: 'はい', heard: true }],
+    [{ kind: 'takeBack' }, 'take-back', {}],
+    [{ kind: 'answer', text: 'はい' }, 'answer', { text: 'はい' }],
+    [{ kind: 'handBack', why: 'not_mine' }, 'hand-back', { why: 'not_mine' }],
+  ]
+  for (const [press, path, body] of cases) {
+    const w = world({ status: 200, body: { data: { used: false } } }, [{ asked: [], waiting: [] }])
+    assert.deepEqual(await w.card('co-1', 'rq-1', press), { ok: true, now: null, used: false })
+    assert.deepEqual(w.sent, [[`POST /api/companies/co-1/run-questions/rq-1/${path}`, body], ['GET /api/companies/co-1/run-questions', undefined]])
+    assert.deepEqual(w.pressed, ['co-1'])
+  }
+})
+
+test('refused: the server\'s words; no answer: what it is now, and that it is not known — never that it was sent', async () => {
+  const send: RunQuestionPress = { kind: 'send', to: { member: 'u-tanaka' }, question: QUESTION }
+  const now = { side: 'waiting', q: waitingQuestion() }
+  assert.deepEqual(await world({ status: 409, body: { error: 'もう終わっています' } }).card('co-1', 'rq-1', send), { ok: false, said: 'もう終わっています', now })
+  assert.deepEqual(await world('none').card('co-1', 'rq-1', send), { ok: false, said: W.unsure, now })
+  assert.deepEqual(await world('none', [null]).card('co-1', 'rq-1', send), { ok: false, said: W.failed })
+  assert.deepEqual(await world('none').card('co-1', 'rq-other', { kind: 'read' }), { ok: true, now: null })
+  assert.deepEqual(await world('none', [null]).card('co-1', 'rq-1', { kind: 'read' }), { ok: false, said: W.failed })
+})
+
+test('only the main window, and only a well-formed press', async () => {
+  const handlers = new Map<string, (event: IpcInvokeEvent, ...args: unknown[]) => unknown>()
+  const reached: unknown[] = []
+  registerRunQuestionsIpc({ handle: (c: string, h: never) => { handlers.set(c, h) } } as unknown as IpcRegistrar, {
+    card: async (...args) => { reached.push(args); return { ok: true, now: null } }, fromMainWindow: event => event.sender.id === 1,
+  })
+  const call = (window: number, ...args: unknown[]) => handlers.get('runQuestions:card')!({ sender: { id: window } } as IpcInvokeEvent, ...args)
+  for (const args of [['co-1', 'rq-1', { kind: 'takeBack' }]]) assert.deepEqual(await call(2, ...args), { ok: false, said: W.notHere })
+  for (const args of [['co/1', 'rq-1', { kind: 'read' }], ['co-1', '../x', { kind: 'read' }], ['co-1', 'rq-1', { kind: 'approve' }]]) assert.deepEqual(await call(1, ...args), { ok: false, said: W.notHere })
+  assert.deepEqual(reached, [])
+  assert.deepEqual(await call(1, 'co-1', 'rq-1', { kind: 'takeBack' }), { ok: true, now: null })
+  for (const bad of [null, { kind: 'answer', text: ' ' }, { kind: 'answer', text: 'あ'.repeat(1001) }, { kind: 'answerSelf', text: 'x' }, { kind: 'handBack', why: 'later' }, { kind: 'send', question: QUESTION }, { kind: 'send', to: null, question: '' }]) {
+    assert.equal(readQuestionPress(bad), null, JSON.stringify(bad))
+  }
+})
+
+test('the rows: to act on is a counted row with its next step, with a colleague is not; asked of the member whose work it is now, once', () => {
+  const states = [waitingQuestion(), waitingQuestion({ id: 'rq-2', state: 'open', canSend: false }), waitingQuestion({ id: 'rq-3', state: 'unknown', canSend: false }), waitingQuestion({ id: 'rq-4', state: 'not_mine', canSend: false }),
+    waitingQuestion({ id: 'rq-5', canSend: false }), waitingQuestion({ id: 'rq-6', canSend: false, to: null, toName: null }), waitingQuestion({ id: 'rq-7', state: 'open', canSend: false, question: null }), waitingQuestion({ id: 'rq-9', state: 'open' })]
+  const data = { available: true, items: [], total: 0, coverage: [], checkedAt: '2026-12-26T02:00:00.000Z' }
+  const read = (questions: unknown) => withQuestionRows(nextDecideState(DECIDE_NONE, { status: 200, json: { data: { ...data, questions } } }, data.checkedAt))
+  const state = read({ asked: [askedQuestion()], waiting: states })
+  assert.ok(state.status === 'ready')
+  assert.deepEqual(new Map(state.answer.items.map(i => [i.key, decideLine(i)])), new Map([['question:rq-9', '答える'], ['question:rq-1', '確かめて聞く'], ['question:rq-3', '分からないとのこと'],
+    ['question:rq-4', '担当ではないとのこと'], ['question:rq-5', '聞いて答えを入れる'], ['question:rq-6', '調べて答える'], ['question:rq-7', '取り下げる']]))
+  assert.equal(state.answer.total, 7)
+  assert.deepEqual(questionsAway(state.answer.questions).map(q => q.id), ['rq-2'])
+  const open = (key: string) => decideOpenOf(state.answer.items.find(i => i.key === key)!)
+  assert.deepEqual([open('question:rq-9'), open('question:rq-1')], [{ card: 'question', id: 'rq-9' }, { record: 'task-visit001' }])
+  // An older server says nothing of questions; a malformed one is dropped, never drawn half.
+  const old = read(undefined)
+  assert.ok(old.status === 'ready' && old.answer.questions === undefined && old.answer.total === 0)
+  assert.deepEqual(questionsOf({ asked: [{ ...askedQuestion(), question: 3 }], waiting: [{ ...waitingQuestion(), state: 'answered' }, { ...waitingQuestion(), to: { member: 'a', name: 'b' } }] }), { asked: [], waiting: [] })
+  assert.equal(questionsToAct({ asked: [], waiting: [] }).length, 0)
+  assert.equal(questionLine({ side: 'asked', q: askedQuestion() }), '答える')
+})

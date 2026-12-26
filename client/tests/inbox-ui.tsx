@@ -438,6 +438,7 @@ function Preview() {
       ? <button type="button" onClick={onDone}>（見本）送った</button>
       : <PreparedMailCard key={id} companyId="co-preview" messageId={id} onDone={onDone} />,
     renderBrowserAccess: (id, onDone) => <BrowserAccessDecideCard key={id} companyId="co-preview" requestId={id} onDone={onDone} />,
+    renderQuestion: () => null,
     onOpenAskedBrowserAccess: async id => { if (params.get('here') === '1') setOpened(`consultation of ${id}`); return params.get('here') === '1' },
     // As AppShell composes 「連絡」1枚: the message that came on top, the draft as the reply box.
     renderContactMessage: id => <ContactMessage key={id} companyId="co-preview" interactionId={id} />,

@@ -9,6 +9,8 @@ import { decideLine, dueWords, type DecideRow, type DecideState } from '../../..
 import type { ThingKind } from '../../../../shared/thing-words'
 import { ThingIcon } from '../../../shared/ui/ThingIcon'
 import { commandArea } from '../../../shared/commands/commands'
+import { awayWords, questionsAway, RUN_QUESTION_WORDS } from '../../../../shared/run-questions'
+import { SubHeading } from '../../../shared/ui/primitives'
 import { workListRef } from '../../../shared/lib/workThrough'
 import { shortWhen } from '../../../shared/lib/shortWhen'
 
@@ -35,6 +37,8 @@ interface Props {
   listKey: string
   currentKey: string | null
   onOpen: (item: DecideRow) => void
+  /** The work whose question a colleague has now (listed under the rows, never counted). */
+  onOpenAway: (recordId: string) => void
   /** What another feature shows under 決めること's list, before 「AI が済ませたもの」 (the member's outside works). */
   below?: ReactNode
   /** 「AI が済ませたもの」 at the bottom of 決めること (absent: not shown). */
@@ -63,7 +67,7 @@ function Row({ item, current, onOpen, tasksHidden, meetingQuestion }: { item: De
         </span>
         <span className="min-w-0 shrink truncate text-body text-text">{item.title}</span>
         {/* A request's title says who and which site, at its start: what to do next is never the part cut. */}
-        <span className={`${item.accessRequestId ? 'ml-auto shrink-0' : 'min-w-0 flex-1 truncate'} text-small ${stopped ? 'text-failed-text' : item.kind === 'came_back' || item.set ? 'text-link' : 'text-text-muted'}`}>{decideLine(item)}</span>
+        <span className={`${item.accessRequestId || item.question ? 'ml-auto shrink-0' : 'min-w-0 flex-1 truncate'} text-small ${stopped ? 'text-failed-text' : item.kind === 'came_back' || item.set ? 'text-link' : 'text-text-muted'}`}>{decideLine(item)}</span>
         {/* A job to press (`set`) is no やること coming back, whatever row the server gave it. */}
         {item.kind === 'came_back' && !item.set && !tasksHidden && <span data-decide-tasks-tag className="shrink-0 rounded-small bg-surface-sunken px-1 text-caption text-text-muted">やること</span>}
         {due && <span data-decide-due className="shrink-0 text-caption tabular-nums text-text-muted">{due}</span>}
@@ -71,6 +75,29 @@ function Row({ item, current, onOpen, tasksHidden, meetingQuestion }: { item: De
       </button>
       {asked && <div data-decide-question className="px-3 pb-2 empty:hidden">{meetingQuestion?.(asked, !!item.askMeetingId)}</div>}
     </li>
+  )
+}
+
+/** What the member's works wait for from colleagues: nothing to decide, but never out of sight however long it takes. */
+function Away({ state, onOpen }: { state: DecideState; onOpen: (recordId: string) => void }) {
+  const away = state.status === 'ready' ? questionsAway(state.answer.questions) : []
+  if (away.length === 0) return null
+  return (
+    <section aria-label={RUN_QUESTION_WORDS.awayTitle} data-questions-away className="border-t border-border py-3">
+      <div className="px-3"><SubHeading>{RUN_QUESTION_WORDS.awayTitle}</SubHeading></div>
+      <ul className="mt-1">
+        {away.map(q => (
+          <li key={q.id}>
+            <button type="button" onClick={() => onOpen(q.recordId)}
+              className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left hover:bg-surface-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
+              <span className="min-w-0 flex-1 truncate text-body text-text">{q.workTitle}</span>
+              <span className="min-w-0 truncate text-small text-text-muted">{awayWords(q)}</span>
+              <span className="w-9 shrink-0 text-right text-caption tabular-nums text-text-subtle">{shortWhen(q.sentAt ?? q.createdAt)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 
@@ -106,7 +133,7 @@ function DecideBody({ state, listKey, currentKey, onOpen, tasksHidden, meetingQu
   )
 }
 
-export function DecideInbox({ title, tab, onTab, state, noticesMark, notices, top, listKey, currentKey, onOpen, below, aiDone, tasksHidden, meetingQuestion }: Props) {
+export function DecideInbox({ title, tab, onTab, state, noticesMark, notices, top, listKey, currentKey, onOpen, onOpenAway, below, aiDone, tasksHidden, meetingQuestion }: Props) {
   const count = state.status === 'ready' ? state.answer.total : 0
   if (state.status !== 'none') startupMarkAfterPaint('inbox.painted', count)
   return (
@@ -126,7 +153,7 @@ export function DecideInbox({ title, tab, onTab, state, noticesMark, notices, to
       {/* design-lint-allow arbitrary-value -- a share of the column, no size token fits it */}
       {top && <div data-decide-top className="max-h-[45%] flex-shrink-0 overflow-auto border-b border-[color:var(--color-border)]">{top}</div>}
       {tab === 'decide'
-        ? <div role="tabpanel" aria-label="決めること" className="min-h-0 flex-1 overflow-auto"><DecideBody state={state} listKey={listKey} currentKey={currentKey} onOpen={onOpen} tasksHidden={tasksHidden} meetingQuestion={meetingQuestion} />{below}{aiDone}</div>
+        ? <div role="tabpanel" aria-label="決めること" className="min-h-0 flex-1 overflow-auto"><DecideBody state={state} listKey={listKey} currentKey={currentKey} onOpen={onOpen} tasksHidden={tasksHidden} meetingQuestion={meetingQuestion} /><Away state={state} onOpen={onOpenAway} />{below}{aiDone}</div>
         : <div role="tabpanel" aria-label="お知らせ" className="flex min-h-0 flex-1 flex-col">{notices()}</div>}
     </section>
   )

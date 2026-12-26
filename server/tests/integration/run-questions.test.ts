@@ -7,7 +7,8 @@
  * - nothing goes without a press of the work's person (or their stand-in), by hand, on exactly what they read;
  * - it only asks: no due date, no assignee, no approval;
  * - one work waits for one thing; the answer starts the work once, on its own person's side, with what came;
- * - only words a person has read change hands with the work.
+ * - only words a person has read change hands with the work;
+ * - over HTTP, by a signed-in person's session alone, and to everyone else the question does not exist.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, writeFileSync } from 'fs'
@@ -18,7 +19,7 @@ import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 vi.mock('../../src/lib/auth', () => ({
-  getUserFromRequest: vi.fn(),
+  getUserFromRequest: vi.fn(async (r: Request) => { const id = r.headers.get('x-test-user'); return id ? { id, email: `${id}@example.test`, name: id, image: null } : null }),
   getUsersByIds: vi.fn((ids: string[]) => new Map(ids.map(id => [id, { id, email: `${id}@example.test`, name: id, image: null }]))),
   auth: { handler: vi.fn(), api: { getSession: vi.fn().mockResolvedValue(null) } },
 }))
@@ -137,7 +138,7 @@ const HAND = { kind: 'human' }
 const press = (m: Json, id: string, seen: Json = {}) => Q().press(m, HAND, id, { to: { member: mori.userId }, question: QUESTION, ...seen })
 const Q = () => services.runQuestions
 const turnsOf = (m: Json) => (services.pluginSteps.turns(m).value.turns as Json[]).map(t => t.recordId)
-const askedOf = (m: Json) => (Q().askedOf(m).value.questions as Json[]).map(q => q.id)
+const askedOf = (m: Json) => (Q().askedOf(m) as Json[]).map(q => q.id)
 const runState = (id: string) => handle.aiRuns.byId(id).state
 const day = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10)
 /** `m` is away, `delegate` stands in; the return takes the absence back, as the app does (it stays as history). */
@@ -163,7 +164,7 @@ describe('a question of a step that declares nothing for it', () => {
     // While it waits it is nobody's turn, and it is not one of the stopped works of 決めること.
     expect(turnsOf(ito)).not.toContain(id)
     expect(services.decideList.list(ito).items.map((i: Json) => i.recordId)).not.toContain(id)
-    expect(Q().askedOf(mori).value.questions).toMatchObject([{ id: q, from: ito.userId, work: { id }, question: '前回の訪問で困ったことは何でしたか？' }])
+    expect(Q().askedOf(mori)).toMatchObject([{ id: q, from: ito.userId, work: { id }, question: '前回の訪問で困ったことは何でしたか？' }])
     // What the AI had done is for whoever goes on, not for the one asked.
     expect(JSON.stringify(Q().askedOf(mori))).not.toContain('日程の案まで作った')
     expect(Q().waitedOn(ito, id)).toMatchObject({ to: { member: mori.userId }, state: 'open', soFar: '日程の案まで作った' })
@@ -346,7 +347,7 @@ describe('its person’s press', () => {
 
   it('the one asked is not told of a work they cannot see', async () => {
     const { q } = await askedMori(visit(ito, {}, [ito.userId]))
-    expect(Q().askedOf(mori).value.questions.find((x: Json) => x.id === q)).toMatchObject({ work: null })
+    expect(Q().askedOf(mori).find((x: Json) => x.id === q)).toMatchObject({ work: null })
     expect(Q().answer(mori, HAND, q, { text: 'はい' })).toEqual({ ok: true, value: { used: true } })
   })
 
@@ -691,5 +692,61 @@ describe('the database keeps it too', () => {
     expect(() => handle.runQuestions.move(q, 'open', 'answered', { answer: 'x', answeredBy: mori.userId, answeredAt: ts(), heard: true })).toThrow(/CHECK/)
     expect(() => db.prepare(`INSERT INTO run_questions (company_id, id, wait_id, asked_by, asked_to, asked_name, state, created_at)
       SELECT company_id, 'rq-both', wait_id, asked_by, asked_to, '原さん', 'proposed', created_at FROM run_questions WHERE id = ?`).run(q)).toThrow(/asked_name IS NULL/)
+  })
+})
+
+describe('over HTTP', () => {
+  let app: Json
+  beforeAll(async () => { app = (await import('../../src/app')).app })
+  const call = async (m: Json, method: string, path: string, body?: Json, headers: Json = {}) => {
+    const r = await app.request(`/api/companies/${CO}${path}`, { method, headers: { ...(m ? { 'x-test-user': m.userId } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+    return { status: r.status, cache: r.headers.get('cache-control'), body: await r.json() as Json }
+  }
+  const mine = async (m: Json) => (await call(m, 'GET', '/run-questions')).body.data
+  const waiting = async (m: Json, recordId: string) => (await mine(m)).waiting.find((w: Json) => w.recordId === recordId)
+
+  it('goes from the work’s person to the one asked and back, each reading their own side with the names on it', async () => {
+    const id = visit()
+    const q = (await turn(ito, id)).ask(mori).value.id
+    const seen = await waiting(ito, id)
+    expect(seen).toMatchObject({ id: q, workTitle: expect.stringContaining('訪問'), toName: mori.userId, state: 'proposed', canSend: true })
+    expect((await mine(mori)).asked.map((a: Json) => a.id)).not.toContain(q)
+    expect(await call(ito, 'POST', `/run-questions/${q}/press`, { to: seen.to, question: seen.question })).toMatchObject({ status: 200, body: { data: { state: 'open' } } })
+    expect((await mine(mori)).asked.find((a: Json) => a.id === q)).toMatchObject({ fromName: ito.userId, question: QUESTION, work: { id } })
+    expect(await call(mori, 'POST', `/run-questions/${q}/hand-back`, { why: 'later' })).toMatchObject({ status: 400 })
+    expect(await call(mori, 'POST', `/run-questions/${q}/hand-back`, { why: 'unknown' })).toMatchObject({ status: 200 })
+    expect(await waiting(ito, id)).toMatchObject({ state: 'unknown' })
+    expect(await call(ito, 'POST', `/run-questions/${q}/answer-self`, { text: '入口の段差', heard: true })).toMatchObject({ status: 200, body: { data: { used: true } } })
+    expect(handle.runQuestions.byId(q)).toMatchObject({ answer: '入口の段差', answeredBy: ito.userId, heard: true })
+    const other = await askedMori()
+    expect(await call(mori, 'POST', `/run-questions/${other.q}/answer`, { text: '段差です' })).toMatchObject({ status: 200, body: { data: { used: true } } })
+    const third = await askedMori()
+    expect(await call(ito, 'POST', `/run-questions/${third.q}/take-back`)).toMatchObject({ status: 200 })
+    expect(await waiting(ito, third.id)).toBeUndefined()
+  })
+
+  it('nobody without a session, and for a member who is neither of the two it is not there', async () => {
+    const { q } = await askedMori()
+    const posts = [['press', { to: { member: mori.userId }, question: QUESTION }], ['answer', { text: 'x' }], ['answer-self', { text: 'x' }], ['hand-back', { why: 'unknown' }], ['take-back', undefined]] as const
+    for (const [what, body] of posts) {
+      expect((await call(null, 'POST', `/run-questions/${q}/${what}`, body)).status, what).toBe(401)
+      expect((await call(null, 'POST', `/run-questions/${q}/${what}`, body, { authorization: 'Bearer acbr_x' })).status, what).toBe(401)
+      const other = await call(sato, 'POST', `/run-questions/${q}/${what}`, body)
+      expect(other, what).toMatchObject({ status: 404, body: { code: 'QUESTION_NOT_FOUND' } })
+      expect((await call(sato, 'POST', `/run-questions/none/${what}`, body)).body, what).toEqual(other.body)
+    }
+    expect(JSON.stringify(await mine(sato))).not.toContain(q)
+    expect((await call(ito, 'GET', '/run-questions')).cache).toBe('no-store')
+    expect((await call(null, 'GET', '/run-questions')).status).toBe(401)
+  })
+
+  it('決めること brings them only to an app that says it draws them, in no count', async () => {
+    const { id, q } = await askedMori()
+    const plain = (await call(ito, 'GET', '/me/decide')).body.data
+    const asked = (await call(ito, 'GET', '/me/decide?questions=rows')).body.data
+    expect(plain).not.toHaveProperty('questions')
+    expect(asked).toMatchObject({ total: plain.total, items: plain.items })
+    expect(asked.questions.waiting.map((w: Json) => w.recordId)).toContain(id)
+    expect((await call(mori, 'GET', '/me/decide?questions=rows')).body.data.questions.asked.map((a: Json) => a.id)).toContain(q)
   })
 })

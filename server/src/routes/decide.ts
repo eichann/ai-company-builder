@@ -7,7 +7,8 @@
  *                            `?include=handed` adds the member's other tasks (頼まれごと); another type's work that
  *                            first came to the member is listed to every app (decide-list.md); `?sets=rows`: the app
  *                            draws a set's row, so a set of only a mail draft comes as a row of its own;
- *                            `?corrections=rows`: and the row of a set being corrected
+ *                            `?corrections=rows`: and the row of a set being corrected; `?questions=rows`: the app draws
+ *                            questions (services/run-questions.ts), so they come beside the list, in no total
  *   GET /me/decide/ai-done → AiDoneAnswer (「AI が済ませたもの」: the member's own messages the AI closed; writes nothing)
  */
 import { Hono } from 'hono'
@@ -16,7 +17,7 @@ import { companyMember } from './guards'
 import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
 
 export const decideRoute = new Hono()
-const { decideList, preparedPress } = services
+const { decideList, preparedPress, runQuestions } = services
 
 decideRoute.get('/me/decide', companyMember, async (c) => {
   c.header('Cache-Control', 'no-store')
@@ -26,14 +27,16 @@ decideRoute.get('/me/decide', companyMember, async (c) => {
   const pending = await preparedPress.pendingSets(c.var.member).catch(() => [])
   const sets = c.req.query('corrections') === 'rows' ? pending : pending.filter(s => !s.correcting)
   for (const s of sets) if (!s.correcting) for (const id of s.itemIds) preparing.delete(id)
-  return c.json({ success: true, data: decideList.list(c.var.member, {
+  const list = decideList.list(c.var.member, {
     sets, preparing,
     handed: c.req.query('include') === 'handed',
     // A set's own row only for an app that draws it (`DECIDE_SET_ROWS_QUERY`).
     setRows: c.req.query('sets') === 'rows',
     // A Skill asked to be shared only for an app that shows its card (approvals.md "Skills asked to be shared").
     skillShare: approvalKindsOf(c.req.header(APPROVAL_KINDS_HEADER)).skillShare,
-  }) }, 200)
+  })
+  const questions = c.req.query('questions') === 'rows' && list.available ? { questions: runQuestions.mine(c.var.member) } : {}
+  return c.json({ success: true, data: { ...list, ...questions } }, 200)
 })
 
 decideRoute.get('/me/decide/ai-done', companyMember, (c) => {

@@ -352,6 +352,7 @@ contract.invoke relay:withdraw
 contract.invoke reminders:act
 contract.invoke reminders:onRecord
 contract.invoke replyPage:save
+contract.invoke runQuestions:card
 contract.invoke seenOnSite:keep
 contract.invoke seenOnSite:look
 contract.invoke shell:openExternal
@@ -907,6 +908,7 @@ contract.type ElectronAPI.rewatchJob = rewatchJob: Invoke<'jobs:rewatch'>
 contract.type ElectronAPI.rewriteParagraph = rewriteParagraph: Invoke<'documents:rewriteParagraph'>
 contract.type ElectronAPI.runBrowserPlan = runBrowserPlan: Invoke<'browserPlans:run'>
 contract.type ElectronAPI.runBrowserWrite = runBrowserWrite: Invoke<'browserLines:runWrite'>
+contract.type ElectronAPI.runQuestion = runQuestion: Invoke<'runQuestions:card'>
 contract.type ElectronAPI.sameAsApproval = sameAsApproval: Invoke<'approvals:sameAs'>
 contract.type ElectronAPI.saveChatSession = saveChatSession: Invoke<'chatHistory:saveSession'>
 contract.type ElectronAPI.saveDocumentImage = saveDocumentImage: Invoke<'editor:saveImage'>
@@ -1457,6 +1459,7 @@ contract.type IpcInvokeChannels.'relay:withdraw' = 'relay:withdraw': { args: [re
 contract.type IpcInvokeChannels.'reminders:act' = 'reminders:act': { args: [companyId: string, recordId: string, act: ReminderCardAct]; result: string | null }
 contract.type IpcInvokeChannels.'reminders:onRecord' = 'reminders:onRecord': { args: [companyId: string, recordId: string]; result: ReminderOnRecord[] }
 contract.type IpcInvokeChannels.'replyPage:save' = 'replyPage:save': { args: [rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string]; result: ReplyPageSaveResult }
+contract.type IpcInvokeChannels.'runQuestions:card' = 'runQuestions:card': { args: [companyId: string, questionId: string, press: RunQuestionPress]; result: RunQuestionResult }
 contract.type IpcInvokeChannels.'seenOnSite:keep' = 'seenOnSite:keep': { args: [companyId: string, id: string]; result: SeenOutcome }
 contract.type IpcInvokeChannels.'seenOnSite:look' = 'seenOnSite:look': { args: [companyId: string, recordId: string, field: string]; result: SeenOutcome }
 contract.type IpcInvokeChannels.'shell:openExternal' = 'shell:openExternal': { args: [url: string]; result: SimpleResult }
@@ -1947,6 +1950,7 @@ main.handle relay:withdraw @ features/relay/ipc.ts (relayId: unknown, companyId:
 main.handle reminders:act @ features/reminders/ipc.ts (companyId, recordId, act)
 main.handle reminders:onRecord @ features/reminders/ipc.ts (companyId, recordId)
 main.handle replyPage:save @ features/reply-pages/ipc.ts (rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string)
+main.handle runQuestions:card @ features/run-questions/ipc.ts (companyId, questionId, press)
 main.handle seenOnSite:keep @ features/browser/seen-ipc.ts (companyId, heldId)
 main.handle seenOnSite:look @ features/browser/seen-ipc.ts (companyId, recordId, field)
 main.handle shell:openExternal @ features/shell/ipc.ts (url: string)
@@ -2797,6 +2801,8 @@ preload runBrowserPlan -> invoke browserPlans:run($0, $1, $2)
 preload runBrowserPlan : (companyId: string, planId: string, contentHash: string) => Promise<BrowserPlanRunAnswer>
 preload runBrowserWrite -> invoke browserLines:runWrite($0, $1, $2)
 preload runBrowserWrite : (companyId: string, cardId: string, contentHash: string) => Promise<BrowserWriteGetResult>
+preload runQuestion -> invoke runQuestions:card($0, $1, $2)
+preload runQuestion : (companyId: string, questionId: string, press: RunQuestionPress) => Promise<RunQuestionResult>
 preload sameAsApproval -> invoke approvals:sameAs($0, $1, $2, $3)
 preload sameAsApproval : (companyId: string, approvalId: string, recordId: string, linkMeeting: boolean) => Promise<ApprovalResult>
 preload saveChatSession -> invoke chatHistory:saveSession($0, $1)

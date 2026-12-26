@@ -217,6 +217,7 @@ import { registerBrowserRecordingIpc } from './features/browser/recording-ipc'
 import { createCompanySkill, registerCompanySkillIpc } from './features/browser/show/company-skill'
 import { createShowExample, registerShowExampleIpc } from './features/browser/show/example'
 import { createBrowserAccess, fileAskedCards, registerBrowserAccessIpc } from './features/browser/access'
+import { createRunQuestionsHttp, registerRunQuestionsIpc } from './features/run-questions/ipc'
 import { HELD_SEND_WORDS } from '../shared/browser-show/example-card'
 import { lstepConnector } from '../connectors/lstep'
 import { lstepReadLines } from '../connector-maps/lstep'
@@ -1306,6 +1307,10 @@ const browserAccess = createBrowserAccess({
 registerBrowserAccessIpc(ipc, {
   access: browserAccess, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
   showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId),
+})
+registerRunQuestionsIpc(ipc, {
+  card: createRunQuestionsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, pressed: companyId => { void decideWatch.look(companyId) } }),
+  fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
 })
 const browserPlans = wireBrowserPlans(ipc, {
   aiSwitch: browserAiSwitch,

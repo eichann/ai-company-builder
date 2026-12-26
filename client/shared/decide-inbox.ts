@@ -4,6 +4,7 @@ import { AI_DONE_DAYS, AI_DONE_MAX, AI_DONE_WHYS, COME_BACKS, DECIDE_DETAILS, DE
 import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer, DecideSetRef } from '../../shared/types/decide-list'
 import type { NoticesState } from './notifications-app'
 import type { InboxNeedsReplyResult } from '../../shared/types/inbox'
+import { questionLine, questionsOf, questionsToAct, type ShownQuestion } from './run-questions'
 
 /**
  * A mark on a row of the member's やること, handed in from outside the task list (AppShell: ⑦ 「戻ってきた仕事」, read from
@@ -17,9 +18,10 @@ export interface RowMark {
 
 /**
  * A row of 決めること as the app draws it. `accessRequestId`: not a record of the server's list but a 「サイトを使えるようにする」
- * request still waiting for the member's decision (`withAccessRows`); `recordId` is '' then.
+ * request still waiting for the member's decision (`withAccessRows`); `recordId` is '' then. `question`: neither, but a
+ * question of a waiting work (`withQuestionRows`); `recordId` is '' too.
  */
-export type DecideRow = DecideItemView & { accessRequestId?: string }
+export type DecideRow = DecideItemView & { accessRequestId?: string; question?: ShownQuestion }
 
 /**
  * What main holds of the company's 決めること for the screen (never a session or a path).
@@ -140,13 +142,28 @@ function waitingAccess(notices: NoticesState): Array<{ requestId: string; text: 
 export function withAccessRows(state: DecideState, notices: NoticesState): DecideState {
   const waiting = state.status === 'ready' ? waitingAccess(notices) : []
   if (state.status !== 'ready' || waiting.length === 0) return state
+  return joined(state, waiting.map(w => ({ key: `access:${w.requestId}`, kind: 'approval', recordId: '', recordType: '', title: w.text, at: w.at, due: null, accessRequestId: w.requestId })))
+}
+
+/** Rows the server's list does not hold, in the list's order and counted. */
+function joined(state: Extract<DecideState, { status: 'ready' }>, rows: DecideRow[]): DecideState {
   const items = [...state.answer.items]
-  for (const w of waiting) {
-    const row: DecideRow = { key: `access:${w.requestId}`, kind: 'approval', recordId: '', recordType: '', title: w.text, at: w.at, due: null, accessRequestId: w.requestId }
-    const later = items.findIndex(i => i.back !== 'stopped' && i.due === null && i.at < w.at)
+  for (const row of rows) {
+    const later = items.findIndex(i => i.back !== 'stopped' && i.due === null && i.at < row.at)
     items.splice(later < 0 ? items.length : later, 0, row)
   }
-  return { ...state, answer: { ...state.answer, items, total: state.answer.total + waiting.length } }
+  return { ...state, answer: { ...state.answer, items, total: state.answer.total + rows.length } }
+}
+
+/** The questions the member acts on now (`questionsToAct`) as rows of 決めること, counted; the server answers them beside its list. */
+export function withQuestionRows(state: DecideState): DecideState {
+  const act = state.status === 'ready' && state.answer.questions ? questionsToAct(state.answer.questions) : []
+  if (state.status !== 'ready' || act.length === 0) return state
+  return joined(state, act.map(question => ({
+    key: `question:${question.q.id}`, kind: 'asked', recordId: '', recordType: '', due: null, question,
+    title: question.q.question ?? (question.side === 'waiting' ? question.q.workTitle : ''),
+    at: question.side === 'asked' ? question.q.sentAt : question.q.createdAt,
+  })))
 }
 
 /** The server's answer read strictly (null: not the shape of an answer at all). */
@@ -157,10 +174,12 @@ export function decideAnswerOf(data: unknown): DecideListAnswer | null {
   const coverage = Array.isArray(x.coverage) && x.coverage.includes('items_cap') ? ['items_cap' as const] : []
   // `handed` only from a server that knows the question (`?include=handed`): its absence says 頼まれごと are not here.
   const handed = x.handed as { total?: unknown } | undefined
+  const questions = questionsOf(x.questions)
   const handedTotal = handed && typeof handed === 'object' && typeof handed.total === 'number' && handed.total >= 0 ? Math.floor(handed.total) : null
   return {
     available: x.available, items, total: Math.max(items.length, Math.floor(x.total)), coverage, checkedAt: x.checkedAt.slice(0, 40),
     ...(handedTotal !== null ? { handed: { total: handedTotal } } : {}),
+    ...(questions ? { questions } : {}),
   }
 }
 
@@ -233,6 +252,7 @@ export function rowMarksOf(state: DecideState): Map<string, RowMark> {
 /** The 決めること line of a row: what to decide, in the member's words. */
 export function decideLine(i: DecideRow): string {
   if (i.accessRequestId) return '確かめて決める'
+  if (i.question) return questionLine(i.question)
   if (i.set?.correcting) return i.set.correcting === 'working' ? 'AI が直しています' : '直しが途中で止まっています'
   if (i.set) return `確かめて送る（${i.set.count}件）`
   const base = (() => {
@@ -342,7 +362,7 @@ export function needsReplyMadeWords(state: InboxNeedsReplyResult['state']): stri
 }
 
 /** Where a row opens: the inbox's own card (an approval, a 連絡) or the record's card in the middle. */
-export type DecideOpen = { card: 'approval' | 'contact' | 'browserAccess'; id: string } | { record: string }
+export type DecideOpen = { card: 'approval' | 'contact' | 'browserAccess' | 'question'; id: string } | { record: string }
 
 /** What a clicked Mac notification about a record opens: what 決めること has for it now (its set, its meeting), else its own card. */
 export function noticeOpenOf(state: DecideState, recordId: string): DecideOpen {
@@ -371,6 +391,8 @@ export const SET_READY_NOTICE = { title: '確かめて送るものができま�
 
 export function decideOpenOf(i: DecideRow): DecideOpen {
   if (i.accessRequestId) return { card: 'browserAccess', id: i.accessRequestId }
+  // The member's own work: its page has the question at its top. One asked of them: they may not read the work at all.
+  if (i.question) return i.question.side === 'waiting' ? { record: i.question.q.recordId } : { card: 'question', id: i.question.q.id }
   // A set's row: the record it was prepared on, where its one press is (never one item's own card).
   if (i.set) return { record: i.set.recordId }
   // Its meeting still asks which 〇〇 it is of: the meeting's own card, which holds the question, its thanks and the same 案.

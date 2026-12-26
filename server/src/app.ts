@@ -95,6 +95,7 @@ import { entrustedRemindersRoute } from './routes/entrusted-reminders'
 import { browserRecordingsRoute } from './routes/browser-recordings'
 import { browserSkillDraftsRoute } from './routes/browser-skill-drafts'
 import { browserAccessRequestsRoute } from './routes/browser-access-requests'
+import { runQuestionsRoute } from './routes/run-questions'
 import { browserSkillRequestsRoute } from './routes/browser-skill-requests'
 import { browserSkillsRoute } from './routes/browser-skills'
 import { browserFramesRoute } from './routes/browser-frames'
@@ -360,6 +361,7 @@ app.route('/api/companies/:companyId', browserRecordingsRoute)
 app.route('/api/companies/:companyId', browserSkillDraftsRoute)
 app.route('/api/companies/:companyId', browserSkillRequestsRoute)
 app.route('/api/companies/:companyId', browserAccessRequestsRoute)
+app.route('/api/companies/:companyId', runQuestionsRoute)
 app.route('/api/companies/:companyId', browserSkillsRoute)
 app.route('/api', browserLineReportRoute)
 app.route('/api/companies/:companyId', browserRunsRoute)

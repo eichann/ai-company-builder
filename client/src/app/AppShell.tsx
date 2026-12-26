@@ -139,6 +139,8 @@ import { DESTINATION_LAYOUT_STORAGE, consultationListOpen, type ConsultationList
 import { Tray } from '@phosphor-icons/react'
 
 // The member's outside works under 決めること (usability memo 67): loaded only when drawn (the startup bundle).
+const RunQuestionCard = lazy(() => import('../features/run-questions/RunQuestionCard').then(m => ({ default: m.RunQuestionCard })))
+const WorkQuestion = lazy(() => import('../features/run-questions/RunQuestionCard').then(m => ({ default: m.WorkQuestion })))
 const OutsideWorks = lazy(() => import('../features/jobs/components/OutsideWorks'))
 // Loaded when the 受け箱 opens its card (the startup bundle stays as it was).
 const BrowserAccessDecideCard = lazy(() => import('../features/browser-access/BrowserAccessDecideCard').then(m => ({ default: m.BrowserAccessDecideCard })))
@@ -638,7 +640,10 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     return (
       <div data-work-card={TASK_LIST_WORK_KEY} tabIndex={-1} {...(working ? commandArea('list', TASK_LIST_WORK_KEY) : {})} className="flex h-full min-h-0 flex-col outline-none">
         {working && <WorkThroughBar position={tasksWork.position} onStep={tasksWork.step} />}
-        <div className="min-h-0 flex-1 overflow-auto">{recordCard(recordId)}</div>
+        <div className="min-h-0 flex-1 overflow-auto">
+          {currentCompany && <Suspense fallback={null}><WorkQuestion key={recordId} companyId={currentCompany.id} questionId={decide.questionOn(recordId)} onOpenRecord={openRecordFromInbox} /></Suspense>}
+          {recordCard(recordId)}
+        </div>
       </div>
     )
   }
@@ -872,6 +877,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     renderMailDraft: (id, onDone) => currentCompany ? <PreparedMailCard key={id} companyId={currentCompany.id} messageId={id} onDone={onDone} /> : null,
     // 「サイトを使えるようにする」: an owner / admin decides on the card; the asker's own decided one leads back to its consultation.
     renderBrowserAccess: (id, onDone) => currentCompany ? <Suspense fallback={null}><BrowserAccessDecideCard key={id} companyId={currentCompany.id} requestId={id} onDone={onDone} /></Suspense> : null,
+    renderQuestion: id => currentCompany ? <Suspense fallback={null}><RunQuestionCard key={id} companyId={currentCompany.id} questionId={id} onOpenRecord={openRecordFromInbox} /></Suspense> : null,
     onOpenAskedBrowserAccess: async id => {
       const sessionId = currentCompany ? await browserAccessConsultation(currentCompany.id, id) : null
       if (sessionId) openConsultation(sessionId)
