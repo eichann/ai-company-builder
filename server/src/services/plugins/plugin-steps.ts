@@ -33,6 +33,7 @@
  * versions listed for the apps (`pinnedVersions` → C2's distribution).
  */
 import { createStepJobs, type StepJobDeps } from './plugin-step-jobs'
+import { aiStopCovers, type AiStopPolicyLike } from '../../../shared/core/agent-stop'
 import { isValidSkillName } from '../../../shared/core/names'
 import { parseAiRunProcedure } from '../../../shared/core/ai-runs'
 import {
@@ -129,8 +130,8 @@ export interface PluginStepDeps {
   wouldAct?: (member: Member, actor: ActorInput, recordId: string, action: string, body: unknown) => Promise<boolean>
   /** The member as they are now (role included), null once they left: whose move the clock makes again (`startLate`). */
   memberOf?: (companyId: string, userId: string) => Member | null
-  /** Whether the emergency stop covers what the member's AI does with nobody present: the clock then begins and tells nothing. */
-  aiStopped?: (member: Member) => boolean
+  /** The emergency stop in force for the member (`agentStops.policyFor`): while it covers an unattended run, the clock begins and tells nothing. */
+  aiStops?: (member: Member) => AiStopPolicyLike
   /** What a step's `opens_on` needs. Absent: nothing opens by itself. */
   opening?: {
     /** The record engine's create (its `create_who`, places and audiences) under the id given; an id already taken makes nothing. */
@@ -522,7 +523,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const now = records.states([bundleId])[0]
     if (!row || row.removedAt !== null || !now?.state || !wayStill(companyId, { row, state: now.state }, since) || !sameWaySince(companyId, row.type, since.at)) return null
     const by = deps.memberOf?.(companyId, since.actorId) ?? null
-    if (by && deps.aiStopped?.(by)) return null
+    if (by && aiStopCovers(deps.aiStops?.(by), 'unattended-run')) return null
     if (by && readable(by, meetingId)) {
       const again = await startAfterMeeting(by, { kind: since.actorKind === 'human' ? 'human' : 'ai', conversationId: null, runId: null, via: since.via ?? null }, meetingId, since.at)
         .catch(() => null)
@@ -533,7 +534,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const person = [fields.next_actor, fields.assignee].find((p): p is string => typeof p === 'string' && p !== '')
     const member = person ? deps.memberOf?.(companyId, person) ?? null : null
     const theirs = member && notStarted(member, meetingId)
-    if (!member || !theirs || deps.aiStopped?.(member) || !await deps.wouldAct?.(member, aiFor({ kind: 'human' }), bundleId, theirs.move.action, { expectedVersion: theirs.bundle.version })) return null
+    if (!member || !theirs || aiStopCovers(deps.aiStops?.(member), 'unattended-run') || !await deps.wouldAct?.(member, aiFor({ kind: 'human' }), bundleId, theirs.move.action, { expectedVersion: theirs.bundle.version })) return null
     return { userId: member.userId, meetingId, version: since.version }
   }
 
