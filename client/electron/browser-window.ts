@@ -709,11 +709,17 @@ export function createBrowserWindowShell(options: {
           if (action.do !== 'wait') { actedOnPage = true; state.files?.over() }
           // A scroll is no new thing asked of the page: what a confirm's OK still holds back stays held back.
           if (action.do !== 'wait' && action.do !== 'scroll') okUnsent = null
+          /** Real input the run that receives files hears of right before it goes in; when none went in, there was no press. */
+          const pressing = (by: 'mouse' | 'key', enter: () => boolean): boolean => {
+            state.files?.press(at.contents.id, by)
+            const went = enter()
+            if (!went) state.files?.over()
+            return went
+          }
           /** A press whose page may have its one confirm answered OK. */
           const press = (x: number, y: number): boolean => {
             pressMayOk = at.contents
-            state.files?.press(at.contents.id, 'mouse')
-            return pressAt(at, x, y)
+            return pressing('mouse', () => pressAt(at, x, y))
           }
           /** The element the click reached: asked a few times (the input reaches the page a moment later), before the page settles. */
           const reached = async (): Promise<BrowserActResult['pressed']> => {
@@ -802,8 +808,7 @@ export function createBrowserWindowShell(options: {
               if (!aimed.ok) return at.still() ? refused(aimed.why) : lost()
               const enter = action.key === 'Enter'
               if (enter) pressMayOk = at.contents
-              state.files?.press(at.contents.id, 'key')
-              if (!pressKey(at, action.key)) return lost()
+              if (!pressing('key', () => pressKey(at, action.key))) return lost()
               // The button Enter pressed (a form's own too), when it pressed one.
               const clicked = enter ? await reached() : undefined
               if (clicked !== 'none') pressed = clicked

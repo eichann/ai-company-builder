@@ -69,6 +69,8 @@ test('received, whichever way the page hands it out: by an address, made by the 
     'データ': ['file-received', 'data.csv 7 true '],
     '大きめ': ['file-received', `売上一覧.csv ${20 * 1024 * 1024} true `],
   })
+  const packed = ['圧縮', '圧縮と大きさ']
+  assert.deepEqual(seen(packed), all(packed, 'file-received', `売上一覧.csv ${28 + 5000 * 19} true 1,みほん商店`), 'packed for the way: whole, and as it is unpacked')
   assert.deepEqual([result['別の窓'].windows, result['窓で開く'].windows], [1, 1], 'the window that only brought it is gone')
 })
 

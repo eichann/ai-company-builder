@@ -108,6 +108,21 @@ void test('a press is told right before it goes in, whatever makes it; everythin
   w.window.close()
 })
 
+void test('a press that did not go in is no press: what the person does next is not taken for the AI\'s', async () => {
+  for (const [action, by] of [[{ do: 'click', ref: 1 }, 'mouse'], [{ do: 'key', key: 'Enter' }, 'key']] as const) {
+    const w = await reading()
+    await w.window.browse.snapshot()
+    w.told.length = 0
+    const stop = new AbortController()
+    const { press } = w.files
+    // Stopped at the last moment there is: told of, and not in yet.
+    w.files.press = (...told) => { press(...told); stop.abort() }
+    await w.window.browse.act(action, stop.signal)
+    assert.deepEqual(w.told, ['over', `press ${w.contents.id} ${by}`, 'over'])
+    w.window.close()
+  }
+})
+
 void test('a read that was let go is told with its window and its end; one refused, and a write, are not', async () => {
   const w = await reading()
   assert.equal((await w.ses.asks(w.from({ id: 71, url: 'https://op.test/export', resourceType: 'mainFrame' }))).cancel, false)

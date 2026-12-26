@@ -5,6 +5,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import https from 'node:https'
 import path from 'node:path'
+import { gzipSync } from 'node:zlib'
 import { createBrowserWindowShell } from '../../electron/browser-window'
 import { startDownloadsIn } from '../../electron/electron-adapter'
 import { browserPartition } from '../../electron/features/browser/controller'
@@ -52,7 +53,7 @@ const CSV = 'no,name\r\n1,みほん商店\r\n'
 const make = (name: string) => `(()=>{const a=document.createElement('a');a.href=window.URL.createObjectURL(new Blob(['no,name\\r\\n1,${name}']));a.download='${name}.csv';document.body.append(a);a.click()})()`
 const PAGE = `<!doctype html><meta charset="utf-8"><title>一覧</title>
 <a href="/f/link.csv">リンク</a> <a href="/f/named.csv" download>名前つき</a> <a href="/r/1">転送</a> <a href="/f/tab.csv" target="_blank">別の窓</a>
-<a download="data.csv" href="data:text/csv,no%2Cname">データ</a> <a href="/f/slow.csv">遅い</a> <a href="/big/20">大きめ</a> <a href="/big/300">大きすぎ</a> <a href="/big/cut">途中で切れる</a> <a href="/drip">少しずつ</a>
+<a download="data.csv" href="data:text/csv,no%2Cname">データ</a> <a href="/f/slow.csv">遅い</a> <a href="/zip">圧縮</a> <a href="/zip?sized">圧縮と大きさ</a> <a href="/big/20">大きめ</a> <a href="/big/300">大きすぎ</a> <a href="/big/cut">途中で切れる</a> <a href="/drip">少しずつ</a>
 <a href="/to?sub">別の場所</a> <a href="/to?store">よその置き場</a> <a href="/book">表計算</a>
 <form action="/f/form.csv"><input name="q" aria-label="条件"><button>条件で出力</button></form> <form method="post" action="/post"><button>送信して出力</button></form>
 ${Object.entries({
@@ -71,6 +72,13 @@ https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.r
   res.on('error', () => {})
   if (at === '/f/slow.csv') { setTimeout(() => { file(); res.end(CSV) }, 4000); return }
   if (at.startsWith('/f/')) { file(); res.end(CSV); return }
+  if (at.startsWith('/zip')) {
+    // Packed for the way only, as most sites send rows: the size it tells is the packed one, or it tells none.
+    const packed = gzipSync(CSV + '2,みほん商店\r\n'.repeat(5000))
+    file({ 'content-encoding': 'gzip', ...(at.endsWith('sized') ? { 'content-length': String(packed.length) } : {}) })
+    res.end(packed)
+    return
+  }
   if (at === '/r/1') { res.writeHead(302, { location: '/f/link.csv' }); res.end(); return }
   if (at.startsWith('/to')) { res.writeHead(302, { location: at.endsWith('sub') ? 'https://files.op.test/f/sub.csv' : 'https://store.test/f/store.csv' }); res.end(); return }
   if (at === '/post') { req.resume(); file(); res.end(CSV); return }
@@ -128,7 +136,7 @@ app.whenReady().then(async () => {
   }
   const out: Record<string, unknown> = {}
   const done = async (name: string, run: Promise<unknown>) => { running = name; out[name] = await run; console.log(`${name}: ${JSON.stringify(out[name])}`) }
-  for (const name of ['リンク', '名前つき', '転送', '別の窓', 'データ', '遅い', '大きめ', '条件で出力', '移動', '窓で開く', '枠で開く', 'ページで作る', '大きすぎ', '途中で切れる', '表計算', '別の場所', 'よその置き場', '送信して出力']) {
+  for (const name of ['リンク', '名前つき', '転送', '別の窓', 'データ', '遅い', '圧縮', '圧縮と大きさ', '大きめ', '条件で出力', '移動', '窓で開く', '枠で開く', 'ページで作る', '大きすぎ', '途中で切れる', '表計算', '別の場所', 'よその置き場', '送信して出力']) {
     await done(name, one(async w => { const did = await w.press(name); return [did?.outcome, did?.appStopped ?? null] }))
   }
   for (const name of ['聞いてから開く', '読んでから作る']) await done(name, one(async w => { await w.press(name); await wait(3500) }))

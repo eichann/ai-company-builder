@@ -114,6 +114,7 @@ interface Press {
   asked: boolean
   /** The AI's own input that has not been told yet. */
   own: 'mouse' | 'key' | null
+  /** The person was at the window shortly before the press, or after it. Asked when a file starts to come, not after. */
   person: boolean
   /** A download came for it, received or not: there is no other. */
   spent: boolean
@@ -268,7 +269,8 @@ export function createFileReceiver(deps: {
     },
     take(item, from) {
       if (ended || !press) return false
-      // Two for one press: nobody can say which was meant.
+      // A second one before the first is received (on its way, or not read to its end yet): neither, since nobody
+      // can say which was meant. One that comes later is refused, and the first stays received.
       if (arrival) { arrival.end('several-files-none-received'); return false }
       if (press.spent) return false
       press.spent = true

@@ -14,7 +14,7 @@ export const RECEIVE_LIMITS = Object.freeze({
   answerMs: 2_000,
   /** What it set going brings the file within this long of the press (also what the page does with the site's answer). */
   startMs: 15_000,
-  /** Nothing is received this long after the person did something in the window. */
+  /** Nothing is received for a press this soon after the person did something in the window (nor when they do before the file starts to come). */
   personMs: 5_000,
   /** One on its way: as a whole, without a byte more, and what of the run's time is left over for the rest of it. */
   wholeMs: 240_000,
@@ -72,7 +72,7 @@ export interface SiteRead { id: number; window: number; url: string; /** Chromiu
 export interface BrowserFileDoor {
   /** The AI begins something else than waiting: what the press before could still bring is nobody's any more. */
   over(): void
-  /** Right before a real press or key of the AI's goes into that window. */
+  /** Right before a real press or key of the AI's goes into that window; `over` follows at once when it did not go in. */
   press(window: number, by: 'mouse' | 'key'): void
   /** The site opened that window beside its page. */
   opened(window: number): void
