@@ -55,6 +55,10 @@ import { makeTempDir } from '../../../shared/testing/temp-dirs'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 /** The server's node as the push checker reads a path: with `/` (the real server is never Windows). */
 const SERVER_NODE = slashed(process.execPath)
+/** The computer the tests run on, asked itself. */
+export const REAL_COMPUTER = askComputer
+/** Windows tells of a git but not where it works, and the other scenarios' run beside this one: unless one asks, there is none. */
+const OWN_COMPUTER: AskComputer = process.platform === 'win32' ? async () => ({ code: 0, stdout: '"tasklist.exe","1","Console","1","9,000 K"\r\n' }) : askComputer
 export const HOOK_PATH = path.resolve(HERE, '../../../server/src/templates/pre-receive-hook.sh')
 
 /** A permission scope as the server's snapshot carries it (server/src/lib/permissions.ts ScopeWithRules). */
@@ -778,8 +782,8 @@ export class Member {
   clock: Date | null = null
   /** A download-choice change or private-folder setup is running in the app. */
   otherGitRunning = false
-  /** What ps and lsof answer this member's sync (default: the real ones). */
-  askComputer: AskComputer = askComputer
+  /** What the computer answers this member's sync about the gits that run (`REAL_COMPUTER`: the real answer on every system). */
+  askComputer: AskComputer = OWN_COMPUTER
   /** The next runs are meant to stop with a rebase or lock left in place. */
   mayLeaveOperation = false
 

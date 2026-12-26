@@ -72,7 +72,7 @@ test('a folder that git says is another server\'s is still refused as that', pos
   assert.deepEqual(await ask(ANSWERS, undefined, { origin: 'https://old.example.com/api/git-http/co.git' }), { verdict: 'other-server', words: OTHER_SERVER_MESSAGE, bundled: true, token: '[]' })
 })
 
-test('sync: while git does not answer nothing is sent or taken in, the edit stays, and the next sync sends it', { ...posix, timeout: 120_000 }, async t => {
+test('sync: while git does not answer nothing is sent or taken in, the edit stays, and the next sync sends it', { timeout: 120_000 }, async t => {
   let refused: ReturnType<typeof originRefusal> = originRefusal('no-answer')
   const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }], seed: { 'x.md': '0\n' }, impl: deps => createGitSync({ ...deps, originRefusal: () => refused }) })
   const [a, b] = world.members

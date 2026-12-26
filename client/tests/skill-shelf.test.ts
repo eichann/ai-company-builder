@@ -15,6 +15,7 @@ import { createWorkingFolders } from '../electron/services/working-folders'
 import { decideToolWrite, type WriteGuard } from '../electron/write-guard'
 import { SHELF_EDIT_CONFIRM, SHELF_EDITING_DETAIL, SHELF_PROMPT_MAX, mayPublishShelfSkill, shelfEditTexts, readShelfDeliveries, readShelfPublishing, readShelfRequests, shelfFixWithAi, shelfNewerText, shelfPlaceOfSkillFolder, shelfRefusalMessage, shelfRequestStateText, shelfVersionOf, type ShelfDelivery } from '../shared/skill-shelf'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { readOnly } from '../../shared/testing/read-only'
 
 const tmp = fs.realpathSync(makeTempDir('acb-shelf-'))
 process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }))
@@ -431,23 +432,29 @@ test('a place a manifest was edited to name outside the working folder is droppe
 
 test('a move that fails leaves no empty backup folder behind, only what was there before', async () => {
   const w = await editing()
+  /** The Skill's folder cannot be moved: on Windows because a file in it is open, elsewhere because its parent takes no change. */
+  const held = () => {
+    if (process.platform !== 'win32') return readOnly(w.at('.claude/skills'))
+    const fd = fs.openSync(w.at('.claude/skills/proposal/SKILL.md'), 'r')
+    return () => fs.closeSync(fd)
+  }
   write(w.at('.backups/older/keep.txt'), 'keep\n')
-  fs.chmodSync(w.at('.claude/skills'), 0o555)
+  const movable = held()
   try {
     await assert.rejects(w.store.restoreCompany(w.root, '.claude/skills/proposal'))
   } finally {
-    fs.chmodSync(w.at('.claude/skills'), 0o755)
+    movable()
   }
   assert.deepEqual(backupsOf(w), ['older'])
   assert.equal(read(w.at('.claude/skills/proposal/SKILL.md')), 'mine\n')
   assert.equal(w.store.markOf(w.root, '.claude/skills/proposal')?.state, 'editing')
   // Without a .backups before, none is left either.
   fs.rmSync(w.at('.backups'), { recursive: true })
-  fs.chmodSync(w.at('.claude/skills'), 0o555)
+  const movableAgain = held()
   try {
     await assert.rejects(w.store.restoreCompany(w.root, '.claude/skills/proposal'))
   } finally {
-    fs.chmodSync(w.at('.claude/skills'), 0o755)
+    movableAgain()
   }
   assert.equal(exists(w.at('.backups')), false)
 })
@@ -1046,11 +1053,11 @@ test('外して出す moves nothing through a link or for something that is not 
 test('外して出す failing half-way says so: what moved is in the kept copy and its _metadata.json, the rest stays', async () => {
   const w = outputsWorld()
   write(w.at(`${OUT_REL}/output/locked/b.md`), 'b\n')
-  fs.chmodSync(w.at(`${OUT_REL}/output/locked`), 0o555)
+  const writable = readOnly(w.at(`${OUT_REL}/output/locked`))
   try {
     assert.equal(await w.store.keepAside(w.root, OUT_REL, ['output/a.md', 'output/locked/b.md']), 'some')
   } finally {
-    fs.chmodSync(w.at(`${OUT_REL}/output/locked`), 0o755)
+    writable()
   }
   assert.equal(read(w.at(`${KEPT}/${OUT_REL}/output/a.md`)), 'a\n')
   assert.deepEqual(JSON.parse(read(w.at(`${KEPT}/_metadata.json`))).files, [`${OUT_REL}/output/a.md`])
@@ -1058,11 +1065,11 @@ test('外して出す failing half-way says so: what moved is in the kept copy a
   assert.equal(exists(w.at(`${KEPT}/${OUT_REL}/output/locked`)), false, 'no folder left for what did not move')
   // The first one failing: nothing moved, nothing kept.
   const v = outputsWorld()
-  fs.chmodSync(v.at(`${OUT_REL}/output`), 0o555)
+  const writableAgain = readOnly(v.at(`${OUT_REL}/output`))
   try {
     await assert.rejects(v.store.keepAside(v.root, OUT_REL, ['output/a.md']))
   } finally {
-    fs.chmodSync(v.at(`${OUT_REL}/output`), 0o755)
+    writableAgain()
   }
   assert.equal(read(v.at(`${OUT_REL}/output/a.md`)), 'a\n')
   assert.deepEqual(backupsOf(v), [])

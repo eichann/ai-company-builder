@@ -14,6 +14,7 @@ import path from 'node:path'
 import { loadMain, commitRepo, git, writeFiles, SERVER_URL, type MainHarness } from './ipc-harness/main-harness.ts'
 import { OWNER_BEFORE_UPDATE, readPrivateScopesCache } from '../electron/sync/private-folders'
 import type { ChatSession } from '../shared/chat-history'
+import { readOnly } from '../../shared/testing/read-only'
 
 let h: MainHarness
 let root: string
@@ -533,11 +534,11 @@ test('backup:restore keeps what is there now before replacing it, and refuses wh
   // When the current version cannot be kept, nothing is replaced.
   fs.rmSync(path.join(repo, '.backups', path.basename(restored.keptPath!)), { recursive: true })
   fs.writeFileSync(path.join(repo, '営業', '提案.md'), 'newer work')
-  fs.chmodSync(path.join(repo, '.backups'), 0o555)
+  const writable = readOnly(path.join(repo, '.backups'))
   try {
     assert.deepEqual(await h.invoke('backup:restore', repo, id, '営業/提案.md'), { success: false, error: '今の内容をバックアップに保存できなかったため、復元しませんでした。何も変更していません。' })
   } finally {
-    fs.chmodSync(path.join(repo, '.backups'), 0o755)
+    writable()
   }
   assert.equal(fs.readFileSync(path.join(repo, '営業', '提案.md'), 'utf-8'), 'newer work')
 })
