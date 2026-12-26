@@ -151,12 +151,17 @@ const answersOf = (returns: Record<string, PluginReturn>): string[] => Object.en
 export function useLines(m: PluginManifest): string[] {
   const calls = Object.entries(m.calls ?? {})
   // Only what can be read becomes a record; the rest is only written.
+  // A search is written on the create it is for, nowhere else.
+  const similar = (o: PluginManifest['operations'][string]) => {
+    const search = o.createsRecord && Object.entries(m.searches ?? {}).find(([, s]) => s.object === o.object)?.[0]
+    return search ? `, similar: { by: [name], search: ${search} }` : ''
+  }
   const kept = Object.keys(m.objects).filter(o => m.objects[o].endpoints.get)
   return [
     ...(calls.length ? ['  contract: 3   # いまの contract の行を書き換える'] : []),
     `  connector: ${m.id} >= ${m.version}`,
     ...(kept.length ? ['  objects:', ...kept.map(o => `    ${o}: ${o === MAIL_CONTACT ? '{}' : '{ record_type: <この業務の型> }'}`)] : []),
-    ...(Object.keys(m.operations).length ? ['  operations:', ...Object.entries(m.operations).map(([n, o]) => `    ${n}: { who: [viewer] }   # ${o.label}`)] : []),
+    ...(Object.keys(m.operations).length ? ['  operations:', ...Object.entries(m.operations).map(([n, o]) => `    ${n}: { who: [viewer]${similar(o)} }   # ${o.label}`)] : []),
     ...(calls.length ? ['  calls:', ...calls.map(([n, c]) => `    ${n}: { who: [admin] }   # ${c.label}`)] : []),
   ]
 }

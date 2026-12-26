@@ -102,6 +102,7 @@ test('形の違う連携では、ACB の中だけの形から始め、宣言ど�
 })
 
 test('一覧が出す書き方は、そのまま本体の決まりを通る（形の違う2つとも）', () => {
+  assert.ok(connectorSpec(hub.manifest).write.some(l => /create_deal: .*similar: .*search_deals/.test(l)))
   for (const c of found) {
     const spec = connectorSpec(c.manifest)
     const text = ['id: told', 'label: 試し', 'version: 0.1.0', 'kind: official', ...(spec.contract === 3 ? [] : ['contract: 2']), 'types: [told_item]', ...spec.write.map(l => l.slice(2).replace('<この業務の型>', 'told_item'))].join('\n')
