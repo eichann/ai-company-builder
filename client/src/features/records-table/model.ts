@@ -1,6 +1,7 @@
 // 「記録の一覧」's pure rules (tasks-ui.md "The records table (B4)"): sorting and the text filter
 // work on the rows already read (one page or more), never asking the server to widen anything.
 import { dayWindow, DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
+import type { OutsideListRead } from '../../../../shared/types/records'
 import type { RecordsTableCell, RecordsTableColumn, RecordsTableRow } from '../../../shared/records-table'
 
 /** A column the member can sort by: the three every kind has, or one of the kind's fields. */
@@ -74,3 +75,23 @@ export function shortDate(value: string, today: string): string {
 
 /** The day of `updatedAt` (company time) as the list shows it. */
 export const shortDay = (iso: string, today: string): string => shortDate(dayWindow(Date.parse(iso), DEFAULT_COMPANY_TIME_ZONE).date, today)
+
+/** The line beside the count of a list copied from an outside system: as of when, and where reading it again stands. */
+export function outsideText(outside: OutsideListRead, nowMs: number): string {
+  const day = (ms: number) => dayWindow(ms, DEFAULT_COMPANY_TIME_ZONE).date
+  const ms = outside.readAt === null ? NaN : Date.parse(outside.readAt)
+  const at = Number.isNaN(ms) ? null
+    : `${day(ms) === day(nowMs) ? '' : `${shortDate(day(ms), day(nowMs))} `}${new Date(ms).toLocaleTimeString('ja-JP', { hour: 'numeric', minute: '2-digit', timeZone: DEFAULT_COMPANY_TIME_ZONE })}`
+  const what = at === null ? `${outside.name} から前に取り込んだ内容です` : `${outside.name} の ${at} の内容です`
+  if (outside.state === 'reading') return `${what}。新しい内容を読んでいます`
+  return outside.state === 'not-read' ? `${what}。新しい内容は、いまは読めませんでした` : what
+}
+
+/**
+ * The rows read again behind the member's back, in the order they were on screen (`was`, ids): nothing they look at
+ * moves. A row not answered any more is gone; one they had not seen comes last.
+ */
+export function inPlace(rows: readonly RecordsTableRow[], was: readonly string[]): RecordsTableRow[] {
+  const at = new Map(was.map((id, i) => [id, i]))
+  return rows.map((row, i) => ({ row, i, p: at.get(row.id) ?? was.length })).sort((a, b) => a.p - b.p || a.i - b.i).map(x => x.row)
+}
