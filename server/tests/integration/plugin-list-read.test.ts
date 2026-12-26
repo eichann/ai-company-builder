@@ -383,6 +383,26 @@ describe('someone opens the list (the practice CRM)', () => {
     }
   })
 
+  it('changes that reach the search late, more than one read may take: none is passed over by the mark moving on with a newer one', async () => {
+    fake.setSearchIndexDelay(3 * MINUTE)
+    for (const n of [1, 2, 3]) await makeOutside(`遅れて届いた案件 ${n}`, { hs_next_step: '遅れて届いた' })
+    fake.setSearchIndexDelay(0)
+    later(MINUTE)
+    fake.changeDealOutside('1000000007', { amount: '702' })
+    await openAndRead()
+    later(11 * MINUTE)
+    expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING(2), acknowledgeAuto: ['next_step'] })).ok).toBe(true)
+    try {
+      fake.changeDealOutside('1000000008', { amount: '802' })
+      const late = (l: Json) => l.records.filter((r: Json) => r.fields.next_step === '遅れて届いた').length
+      expect(late((await openAndRead()).then)).toBe(1)
+      later(6 * MINUTE)
+      expect(late((await openAndRead()).then)).toBe(3)
+    } finally {
+      expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING(), acknowledgeAuto: ['next_step'] })).ok).toBe(true)
+    }
+  })
+
   it('the AI in a consultation waits a little and answers with the change; a run nobody is there for starts nothing', async () => {
     fake.changeDealOutside('1000000009', { amount: '901' })
     const token = (await call({ user: 'lr-member', path: `/api/companies/${CO}/me/record-tokens`, body: { conversationId: 'conv-lr', agent: 'claude-code', scope: 'read' } }))

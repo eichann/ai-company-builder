@@ -89,8 +89,9 @@ export function createListReads(deps: ListReadDeps) {
     const before = repo.readMarks(plugin.pluginId, plugin.connectionId, accountId).find(m => m.object === object)
     const was = before?.through ? Date.parse(before.through) : null
     if (pass.held) return
-    // Cut at the mapping's `max`: whole only when it reached back to what was read before (or nothing was).
-    if (truncated && was !== null && (pass.oldestMs === null || pass.oldestMs > was)) return
+    // Cut at the mapping's `max`: whole only when it went back past everything the next read would no longer ask for, the
+    // late ones before the mark included. A list's own read never asks further back, so cut, it leaves the mark.
+    if (truncated && was !== null && (pass.oldestMs === null || pass.oldestMs >= was - LATE_IN_SEARCH_MS)) return
     const seen = pass.newestMs === null ? null : Math.min(pass.newestMs, startedMs)
     const through = seen === null ? was : was === null ? seen : Math.max(seen, was)
     repo.saveReadMark({
