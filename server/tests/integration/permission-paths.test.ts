@@ -397,7 +397,7 @@ beforeAll(async () => {
     expect(asked, JSON.stringify(asked)).toMatchObject({ ok: true })
     question = asked.value.id
     expect(services.runQuestions.press(hana, { kind: 'ai' }, question, { to: { member: boss.userId }, question: QUESTION })).toMatchObject({ ok: false, body: { code: 'NOT_ALLOWED' } })
-    expect(services.runQuestions.askedOf(boss).value.questions).toEqual([])
+    expect(services.runQuestions.askedOf(boss)).toEqual([])
     return '人の押しが要る'
   })
   past.record = await doors(started.send)
