@@ -297,7 +297,8 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     at.ready = at.ready.filter(r => r !== reading)
     if (reading.came) return null
     let timer: ReturnType<typeof setTimeout> | undefined
-    on.mainFrame.executeJavaScript(browserHeldCallScript(reading.name)).catch(() => {})
+    // A frame that is gone is refused at once, not in its promise.
+    try { on.mainFrame.executeJavaScript(browserHeldCallScript(reading.name)).catch(() => {}) } catch { return null }
     const said = await Promise.race([reading.said, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), HELD_READ_MS) })])
     clearTimeout(timer)
     return usable() && documents.get(on) === at ? said : null

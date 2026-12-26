@@ -590,7 +590,8 @@ export function createBrowserWindowShell(options: {
             // A write run: the page's writes are held for the run, and a Skill's never-read addresses are refused.
             ...(work ? {
               // A run under test (事前テスト) is given no way to send: its held writes are failed, whatever decides them.
-              hold: { hooks: work, page: pages.heldPage, over: pages.heldOver, send: workWindowSend(work, sendHeld) },
+              heldOver: pages.heldOver,
+              hold: { hooks: work, page: pages.heldPage, send: workWindowSend(work, sendHeld) },
               decideRead: read => { try { const u = new URL(read.url); return !work.neverRead(`${u.pathname}${u.search}`) } catch { return false } },
             } : {}),
           }

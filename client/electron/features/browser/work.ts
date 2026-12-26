@@ -556,6 +556,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         frames: workFrames(run.frames), person: input.values ?? [], preview: plan ? workPlanPromiseValues(plan.values, input.values ?? []) : null, decisions: decided ? ['proceed'] : [], digest,
       })
       let promised: BrowserRunPromiseInput | null = null
+      const actions = { n: 0 }
       /** When the work's operator run stops operating (its deadline, set once it started). */
       const workUntil = { at: Number.POSITIVE_INFINITY }
       const added: BrowserRunPromiseAddition[] = []
@@ -645,7 +646,6 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (a !== null && !befores.has(p)) await readBefore(p, a)
       }
       const workLog: BrowserRunLogStep[] = []
-      const actions = { n: 0 }
       /** The headings' values off the page after its last send and the one the work ended on, by the heading's place. */
       const pageValues = new Map<number, Pointed>()
       const sentPages = deps.carried && input.conversationId && !trial && input.items.length > 0 ? createSentPages(win) : null

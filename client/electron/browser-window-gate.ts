@@ -66,15 +66,16 @@ export interface PageGate<Page extends GatedPage = GatedPage> {
   onDialog?: (kind: unknown, message: unknown, on: Page) => boolean
   /** A read of the operated host after an OK, asked last: false refuses it (`BrowserBrowseSurface.enter` says when). */
   readAfterOk?: BrowserReadDecider
+  /** No write of that page is held any more. */
+  heldOver?: (contents: Page) => void
   /** Told of each write the page makes (held or refused), so a press whose click was not told says whether the page wrote. */
   onPageWrite?: () => void
   /**
    * A write run (step ⑤b; agent-browser.md "Writes within frames, in the app"): every write the page makes is held — never
    * continued — and handed to `hooks.holdWrite` with `send`, the window's one way to send exactly that request once through
-   * its write session. The page then gets the site's answer (without `Set-Cookie`) or a failure. `page`: the page that made it;
-   * `over`: no write of that page is held any more.
+   * its write session. The page then gets the site's answer (without `Set-Cookie`) or a failure. `page`: the page that made it.
    */
-  hold?: { hooks: BrowserWorkHooks; page?(contents: Page): HeldWritePage; over?(contents: Page): void; send(request: SessionRequest, steps: BrowserWriteSteps): Promise<BrowserWriteOutcome> }
+  hold?: { hooks: BrowserWorkHooks; page?(contents: Page): HeldWritePage; send(request: SessionRequest, steps: BrowserWriteSteps): Promise<BrowserWriteOutcome> }
 }
 
 /** Request headers a held write's copy never carries (the session sets them, or they belong to the connection). */
@@ -317,6 +318,7 @@ export function createPageDebugger<Page extends GatedPage>(
     hold: NonNullable<PageGate<Page>['hold']>,
   ) {
     heldIds.add(requestId)
+    const over = gate?.heldOver
     const fail = async () => { try { await contents.debugger.sendCommand('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }) } catch { /* gone */ } }
     try {
       const headers = request.headers ?? {}
@@ -375,7 +377,7 @@ export function createPageDebugger<Page extends GatedPage>(
       } catch { /* the page went away meanwhile */ }
     } finally {
       heldIds.delete(requestId)
-      if (heldIds.size === 0) hold.over?.(contents)
+      if (heldIds.size === 0) over?.(contents)
     }
   }
   /** Every write still held fails at once (the gate is about to let go, or the window goes). */
