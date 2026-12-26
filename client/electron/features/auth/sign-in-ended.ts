@@ -9,6 +9,7 @@ export interface SignInEndedDeps {
   serverUrl: () => string
   /** The window hears each change (main.ts). */
   tell: (ended: boolean) => void
+  /** Only how long ago matters: a clock that never goes back, whatever the PC's is set to. */
   now?: () => number
 }
 
@@ -18,7 +19,7 @@ const ASK_TIMEOUT_MS = 15_000
 
 export type SignInEnded = ReturnType<typeof createSignInEnded>
 
-export function createSignInEnded({ session, serverUrl, tell, now = Date.now }: SignInEndedDeps) {
+export function createSignInEnded({ session, serverUrl, tell, now = () => performance.now() }: SignInEndedDeps) {
   // The sign-in (its generation) that ended: another sign-in, or none, is another generation, so this never outlives it.
   let endedGeneration: number | null = null
   let asked: { generation: number; at: number } | null = null
