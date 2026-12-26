@@ -104,7 +104,7 @@ test('a link put in place of the page folder while it is being made is refused, 
   const mkdir = fs.promises.mkdir
   fs.promises.mkdir = (async (target: fs.PathLike, options?: fs.MakeDirectoryOptions) => {
     const made = await mkdir(target, options)
-    if (path.normalize(String(target)).endsWith(path.join('2026-11-29', 'ページ'))) {
+    if (String(target).endsWith(path.join('2026-11-29', 'ページ'))) {
       fs.rmSync(String(target), { recursive: true })
       fs.symlinkSync(shared, String(target))
     }
