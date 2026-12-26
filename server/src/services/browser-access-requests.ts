@@ -22,6 +22,7 @@
  *   request of theirs already waits for (same sites and levels, same PC, whatever the reason) is answered that request.
  * - **One row for the admins, one notice for the asker**: the PC is told of by its request alone. A waiting request with
  *   nothing left to do (settled by another, or on the admin console) is no admin's to decide and is not counted; its card says `ready`.
+ *   Ended without a yes, a PC registered with its press ends with it (unless another request waits for it): nobody else was told of it.
  * - **Seen by** the asker and owners / admins; anyone else gets the same 404 as none. The request of someone who left (or left
  *   and came back since) is nobody's to decide: it reads as none.
  */
@@ -55,7 +56,7 @@ export interface BrowserAccessRequestDeps {
   accounts: Pick<AccountDirectory, 'byIds'>
   sites: Pick<AgentBrowserService, 'policyFor' | 'settingsFingerprint' | 'newSiteProblem' | 'addSites'>
   people: Pick<BrowserSiteGrants, 'levelOf' | 'set'>
-  pcs: Pick<BrowserDeviceService, 'mine' | 'enableMany'>
+  pcs: Pick<BrowserDeviceService, 'mine' | 'enableMany' | 'endAsked'>
   /** The company's setting changed: its apps read their policy again. */
   policyChanged(companyId: string): void
   /** Tell these members' apps to read their notices again. */
@@ -282,6 +283,15 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
     if (card.pc.state === 'pending') must(deps.pcs.enableMany(admin, { deviceIds: [row.deviceId] }, { told: false }))
   }
 
+  /** Inside the transaction that turns a request down or takes it back: true for the one caller that moved it. */
+  function end(companyId: string, row: BrowserAccessRequestRow, state: 'declined' | 'withdrawn', by: string): boolean {
+    const r = repo(companyId)
+    if (!r.decide(row.id, state, by, deps.clock.now())) return false
+    const others = r.list(L.listed, row.userId).some(q => q.state === 'pending' && q.deviceId === row.deviceId && stands(companyId, q))
+    if (!others) deps.pcs.endAsked(companyId, row.deviceId, by)
+    return true
+  }
+
   /** One transaction; `Undone` rolls all of it back and answers its refusal. */
   function whole<T>(fn: () => Outcome<T>): Outcome<T> {
     try { return deps.transactions.run(fn) } catch (e) {
@@ -379,7 +389,8 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
       const found = visible(member, requestId)
       if (!found) return missing()
       if (!hasFullAccess(member.role)) return refuse('forbidden', W.forbidden, { code: 'BROWSER_ACCESS_FORBIDDEN' })
-      if (!repo(member.companyId).decide(found.id, 'declined', member.userId, deps.clock.now())) return decided()
+      const out = whole((): Outcome<true> => (end(member.companyId, found, 'declined', member.userId) ? ok(true) : decided()))
+      if (!out.ok) return out
       tellAsker(found, member.companyId, member.userId)
       decidersReadAgain(member.companyId)
       return ok(viewOne(member, found.id))
@@ -391,7 +402,7 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
       if (!found) return missing()
       if (found.userId !== member.userId) return refuse('forbidden', W.notYours, { code: 'BROWSER_ACCESS_FORBIDDEN' })
       // Its notice is deleted, not only hidden: asking and taking back in turn must not push other notices off a list.
-      const told = whole((): Outcome<string[]> => repo(member.companyId).decide(found.id, 'withdrawn', member.userId, deps.clock.now())
+      const told = whole((): Outcome<string[]> => end(member.companyId, found, 'withdrawn', member.userId)
         ? ok(deps.companyData.forCompany(member.companyId).notifications.removeKey(`${BROWSER_ACCESS_NOTICE_PREFIX}${found.id}`))
         : decided())
       if (!told.ok) return told

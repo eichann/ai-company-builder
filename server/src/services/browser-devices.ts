@@ -223,7 +223,8 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
         r.insert(row)
         history(member.companyId, row, member.userId, 'request', at)
         if (usableAtOnce) history(member.companyId, row, member.userId, 'enable', at)
-        else if (!asking || hasFullAccess(member.role)) tellAdmins(member.companyId, row.id, member.userId, at)
+        else if (asking && !hasFullAccess(member.role)) r.noteAsked(row.id)
+        else tellAdmins(member.companyId, row.id, member.userId, at)
         return ok({ created: true, device: view(row) })
       })
     },
@@ -330,6 +331,19 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
         history(member.companyId, found, member.userId, 'revoke', at)
         return ok(view(r.byId(found.id) as BrowserDeviceRow))
       })
+    },
+
+    /**
+     * In the transaction that ends the last request waiting for this PC without a yes: a registration made with that press
+     * and still waiting ends too, for no one was told of it by itself; the PC's next use registers it anew. Ended as the
+     * member's own (`self`), never as a stop: an admin's stop would hold back the next request. Any other is left as it is.
+     */
+    endAsked(companyId: string, deviceId: string, actorId: string): void {
+      const r = repo(companyId)
+      const found = r.byId(deviceId)
+      if (!found || found.state !== 'pending' || !r.wasAsked(deviceId)) return
+      const at = iso(clock.nowMs())
+      if (r.revoke(deviceId, 'pending', 'self', found.userId, at)) history(companyId, found, actorId, 'revoke', at)
     },
 
     /** In removeMember's transaction: every registration of the person not stopped yet is stopped (`left`). */

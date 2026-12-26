@@ -230,7 +230,7 @@ export const CONCEPTS: readonly Concept[] = [
   // ── ブラウザ操作 ──
   {
     id: 'browser', label: 'ブラウザ操作', area: 'browser', definition: '登録した PC のブラウザで行う操作の計画・線・枠・実行と、その許可。',
-    tables: ['browser_devices', 'browser_device_history', 'browser_plan_devices', 'browser_plans', 'browser_executions', 'browser_execution_reports',
+    tables: ['browser_devices', 'browser_device_history', 'browser_device_asked', 'browser_plan_devices', 'browser_plans', 'browser_executions', 'browser_execution_reports',
       'browser_target_locks', 'browser_type_grants', 'browser_line_plans', 'browser_line_executions', 'browser_execution_steps', 'browser_line_grants',
       'browser_line_locks', 'browser_line_reports', 'browser_site_grants', 'browser_site_grant_history', 'browser_shape_notices', 'browser_shape_report_counts', 'browser_frames',
       'browser_frame_runs', 'browser_frame_promises', 'browser_frame_promise_adds', 'browser_frame_made', 'browser_frame_writes',

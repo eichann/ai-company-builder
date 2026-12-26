@@ -37,6 +37,10 @@ export type BrowserPlanPath = 'type' | 'line'
 export interface BrowserDeviceRepository {
   insert(row: BrowserDeviceRow): void
   byId(id: string): BrowserDeviceRow | null
+  /** Note that this registration was made with a 「サイトを使えるようにする」 press (nobody was told of it by itself). */
+  noteAsked(id: string): void
+  /** Whether it was. */
+  wasAsked(id: string): boolean
   /** This member's registration for this key hash: the one not stopped, else the newest stopped one, else null. */
   forKey(userId: string, keyHash: string): BrowserDeviceRow | null
   /**

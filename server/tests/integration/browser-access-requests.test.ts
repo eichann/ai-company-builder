@@ -232,6 +232,70 @@ describe('one thing to decide, one row', () => {
     expect(rows(owner)).toHaveLength(before + 2)
   })
 
+  describe('ended without a yes, a PC registered with the press', () => {
+    const KEN = KEY('k')
+    const ends: Array<[string, (id: string) => unknown]> = [
+      ['turned down', id => value(svc().decline(admin, id))], ['taken back', id => value(svc().withdraw(ken, id))]]
+    const pc = (m: Member = ken) => value(services.browserDevices.mine(m, KEN))
+    beforeEach(() => { setting([{ host: SUPPLIES, level: 'read' }]) })
+
+    it.each(ends)('%s: it ends too, so for a site registered already they register it again, which reaches the admins, or ask again', (_, end) => {
+      const before = rows(admin).length
+      end(firstPress(ken, KEN))
+      expect(pc().state).toBe('revoked')
+      // The site is registered: no request is needed, only the PC, from Settings.
+      register(ken, KEN)
+      expect(pc().state).toBe('pending')
+      expect(rows(admin)).toHaveLength(before + 1)
+      value(services.browserDevices.withdraw(ken, KEN))
+      // …and no stop is remembered against it: the next request is one press, as the first.
+      const again = firstPress(ken, KEN)
+      expect(read(admin, again).card).toMatchObject({ stops: [], pc: { state: 'pending', stoppedBefore: null } })
+      expect(rows(admin)).toHaveLength(before + 1)
+      value(press(admin, again))
+      expect(services.browserDevices.gate.check(ken, KEN, null).ok).toBe(true)
+    })
+
+    it.each(ends)('%s: one they registered themself, one usable by now and one an admin stopped stay as they are', (_, end) => {
+      register(ken, KEN)
+      end(value(send(ken, BOTH, KEN)).id)
+      expect(pc().state).toBe('pending')
+      value(services.browserDevices.withdraw(ken, KEN))
+      const second = firstPress(ken, KEN)
+      const mine = pc()
+      value(services.browserDevices.enable(admin, mine.state === 'none' ? '' : mine.id))
+      end(second)
+      expect(pc().state).toBe('enabled')
+      value(services.browserDevices.withdraw(ken, KEN))
+      const third = firstPress(ken, KEN)
+      const now = pc()
+      value(services.browserDevices.revoke(owner, now.state === 'none' ? '' : now.id))
+      end(third)
+      expect(pc()).toMatchObject({ state: 'revoked', revokeReason: 'admin', revokedBy: owner.userId })
+    })
+
+    it.each(ends)('%s: it stays while another request waits for it, and ends with the last one', (_, end) => {
+      const first = firstPress(ken, KEN)
+      const other = value(send(ken, own('other.example.net'), KEN)).id
+      end(first)
+      expect(pc().state).toBe('pending')
+      end(other)
+      expect(pc().state).toBe('revoked')
+    })
+
+    it('the ask itself never arrived: pressed again it is told, or taken back in Settings and registered there', () => {
+      const before = rows(admin).length
+      value(services.browserDevices.register(ken, KEN, { label: 'PC', asking: true }))
+      const id = firstPress(ken, KEN)
+      expect(rows(admin)).toHaveLength(before + 1)
+      value(svc().withdraw(ken, id))
+      value(services.browserDevices.register(ken, KEN, { label: 'PC', asking: true }))
+      value(services.browserDevices.withdraw(ken, KEN))
+      register(ken, KEN)
+      expect(rows(admin)).toHaveLength(before + 1)
+    })
+  })
+
   it('asked again for another reason, or for part of it, it is the request that waits; another level, site or PC is another', () => {
     const id = value(send(hana)).id
     expect(value(send(hana, own(SUPPLIES))).id).toBe(id)
