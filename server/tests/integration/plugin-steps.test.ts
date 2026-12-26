@@ -821,6 +821,8 @@ describe('a meeting read moves its まとまり to the business plugin\'s step (
         desktop: { title: '会議のあとの準備が始まっていません', body: `商談 ${n}` },
       })])
       expect(told(member, m)[0].settled).toBeUndefined()
+      // The way gone meanwhile: the meeting offers no ［もう一度］, so nothing asks for it.
+      await withMove(() => ({}), async () => { expect(told(member, m)).toEqual([expect.objectContaining({ settled: true })]) })
       expect(told(owner, m)).toEqual([])
       expect(await services.pluginSteps.startAfterMeetingAgain(member, m)).toEqual({ ok: true, value: { notStarted: false, started: true } })
       expect(told(member, m)).toEqual([expect.objectContaining({ settled: true })])
@@ -845,7 +847,7 @@ describe('a meeting read moves its まとまり to the business plugin\'s step (
 
       const m = await readByOwner()
       ago(m, 60)
-      await withMove(({ meeting_held: _, ...rest }) => rest, () => quiet(m, 'nothing begins after a meeting'))
+      await withMove(a => Object.fromEntries(Object.entries(a).filter(([name]) => name !== 'meeting_held')), () => quiet(m, 'nothing begins after a meeting'))
       await withMove(a => ({ ...a, meeting_held_again: a.meeting_held }), () => quiet(m, 'two ways'))
       await withMove(a => ({ ...a, meeting_held: { ...a.meeting_held, who: ['ai', 'role:nobody'] } }), () => quiet(m, 'their press would be refused'))
       db.prepare('UPDATE record_ledger SET at = ? WHERE company_id = ? AND record_id = ? AND version = (SELECT MAX(version) FROM record_ledger WHERE company_id = ? AND record_id = ?)').run(ts(), CO, deal(), CO, deal())
@@ -856,6 +858,32 @@ describe('a meeting read moves its まとまり to the business plugin\'s step (
       ago(m, 60)
       await tick()
       expect(told(member, m)).toHaveLength(1)
+    })
+
+    it('the work begun late is one the person asked for when their own press linked the meeting, not when a plugin\'s screen did', async () => {
+      for (const via of [null, '{"plugin":"sample-sales","version":"0.1.0"}']) {
+        const m = meeting(null, 'read')
+        await linkOnly(m, deal())
+        ago(m, 5)
+        db.prepare('UPDATE record_ledger SET via = ? WHERE company_id = ? AND record_id = ?').run(via, CO, m)
+        expect(await services.pluginSteps.startLate(CO, 10)).toEqual([])
+        expect(stateOf(deal()).state).toBe('after_meeting')
+        expect(askedOn(deal()), String(via)).toBe(via === null)
+        setState(deal(), 'talking')
+      }
+    })
+
+    it('somebody goes on by hand while the clock looks: theirs stands, the clock moves nothing over it', async () => {
+      const m = meeting(null, 'read')
+      await linkOnly(m, deal())
+      ago(m, 5)
+      const refresh = services.pluginShelf.refreshStops
+      const spy = vi.spyOn(services.pluginShelf, 'refreshStops').mockImplementation(async () => {
+        await refresh()
+        db.prepare('UPDATE record_ledger SET at = ? WHERE company_id = ? AND record_id = ? AND version = (SELECT MAX(version) FROM record_ledger WHERE company_id = ? AND record_id = ?)').run(ts(), CO, deal(), CO, deal())
+      })
+      try { expect(await services.pluginSteps.startLate(CO, 10)).toEqual([]) } finally { spy.mockRestore() }
+      expect(stateOf(deal()).state).toBe('talking')
     })
 
     it('someone wrote on the deal in the very moment: moved from where it is then', async () => {

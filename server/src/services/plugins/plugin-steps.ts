@@ -301,15 +301,19 @@ export function createPluginStepService(deps: PluginStepDeps) {
     return from ? { goesOnFrom: from } : {}
   }
 
-  /** The one action that takes a まとまり to an `ai_turn` step, for the AI; null: already at one, or zero or two and more (no guessing). */
-  async function actionToStep(companyId: string, bundle: { row: RecordRow; state: string }, onMany?: () => void): Promise<{ action: string; plugins: string[] } | null> {
+  /**
+   * The one action that takes a まとまり to an `ai_turn` step, for the AI; null: already at one, or zero or two and more (no
+   * guessing). No await, so what was checked beside it still holds: the operator's stop is as last read (`stoppedNow`, which
+   * answers stopped when that is old), read anew by those who begin something (`refreshStops`).
+   */
+  function actionToStep(companyId: string, bundle: { row: RecordRow; state: string }, onMany?: () => void): { action: string; plugins: string[] } | null {
     const handle = companyData.forCompany(companyId)
     /** The steps' states, each with the plugins that have one there. */
     const states = new Map<string, string[]>()
     for (const i of handle.plugins.installs()) {
       if (!i.enabled) continue
       const m = shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest
-      if (!m || m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2 || await shelf.isStopped(i.pluginId, i.version)) continue
+      if (!m || m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2 || shelf.stoppedNow(i.pluginId, i.version)) continue
       for (const step of Object.values(m.steps)) {
         if (isStateStep(step) && step.start === 'ai_turn' && step.for.type === bundle.row.type) states.set(step.for.state, [...(states.get(step.for.state) ?? []), i.pluginId])
       }
@@ -349,7 +353,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
       }
     }
     // Two ways there is the types' doing: no person's press mends it, so it is only written here for who runs the server.
-    const move = await actionToStep(member.companyId, bundle, () => { if (againSince === null) logError('plugins', 'a meeting read has more than one way to its step', undefined, { companyId: logId(member.companyId) }) })
+    const move = actionToStep(member.companyId, bundle, () => { if (againSince === null) logError('plugins', 'a meeting read has more than one way to its step', undefined, { companyId: logId(member.companyId) }) })
     if (!move) return null
     const row = handle.records.byIds([meetingId])[0]
     // The まとまり's readers see this note: an owner-only or members-only meeting is not named there
@@ -460,27 +464,28 @@ export function createPluginStepService(deps: PluginStepDeps) {
     return { bundleId, since }
   }
 
-  /** The same, told only to whom the まとまり is, who reads both. */
-  function untouchedFor(member: Member, meetingId: string) {
-    const stands = readable(member, meetingId) ? untouchedSince(member.companyId, meetingId) : null
-    const bundle = stands && readable(member, stands.bundleId)
-    return stands && bundle && isMine(member, bundle.fields) ? { ...stands, bundle } : null
-  }
-
   /** The one way to a step still open from where the まとまり is, its plugin on already when the meeting was read or linked. */
-  async function wayStill(companyId: string, bundle: { row: RecordRow; state: string }, since: LedgerEntry) {
-    const move = await actionToStep(companyId, bundle)
+  function wayStill(companyId: string, bundle: { row: RecordRow; state: string }, since: LedgerEntry) {
+    const move = actionToStep(companyId, bundle)
     const on = (pluginId: string) => companyData.forCompany(companyId).plugins.history(pluginId, 100).find(h => h.action === 'enable')?.at ?? ''
     return move?.plugins.some(p => on(p) <= since.at) ? move : null
   }
 
   /**
    * A read meeting's まとまり that should have moved to its step and did not (the reaction after the act is best effort, so
-   * a failure of it left no trace). Answers when the meeting was read or linked; null: nothing to say.
+   * a failure of it left no trace). Told only to whom the まとまり is, who reads both. Null: nothing to say.
    */
+  function notStarted(member: Member, meetingId: string) {
+    const stands = readable(member, meetingId) ? untouchedSince(member.companyId, meetingId) : null
+    const bundle = stands && readable(member, stands.bundleId)
+    const move = stands && bundle && isMine(member, bundle.fields) ? wayStill(member.companyId, bundle, stands.since) : null
+    return stands && bundle && move ? { ...stands, bundle, move } : null
+  }
+
+  /** When the meeting was read or linked, while what follows it has not begun; else null. */
   async function notStartedSince(member: Member, meetingId: string): Promise<string | null> {
-    const stands = untouchedFor(member, meetingId)
-    return stands && await wayStill(member.companyId, stands.bundle, stands.since) ? stands.since.at : null
+    await shelf.refreshStops()
+    return notStarted(member, meetingId)?.since.at ?? null
   }
 
   /**
@@ -489,17 +494,20 @@ export function createPluginStepService(deps: PluginStepDeps) {
    * would pass — else null.
    */
   async function startOneLate(companyId: string, meetingId: string): Promise<LateStart | null> {
+    if (!untouchedSince(companyId, meetingId)) return null
+    await shelf.refreshStops()
+    // From here to the move nothing is awaited: what somebody wrote meanwhile is seen here, or refused by the engine's version.
     const stands = untouchedSince(companyId, meetingId)
     const age = stands ? clock.nowMs() - Date.parse(stands.since.at) : 0
     if (!stands || age < START_LATE.fromMs || age > START_LATE.untilMs) return null
     const { bundleId, since } = stands
-    const records = companyData.forCompany(companyId).records
+    const { records } = companyData.forCompany(companyId)
     const row = records.byIds([bundleId])[0]
     const now = records.states([bundleId])[0]
-    if (!row || row.removedAt !== null || !now?.state || !await wayStill(companyId, { row, state: now.state }, since)) return null
+    if (!row || row.removedAt !== null || !now?.state || !wayStill(companyId, { row, state: now.state }, since)) return null
     const by = deps.memberOf?.(companyId, since.actorId) ?? null
     if (by && readable(by, meetingId)) {
-      const again = await startAfterMeeting(by, { kind: since.actorKind === 'human' ? 'human' : 'ai', conversationId: null, runId: null }, meetingId, since.at)
+      const again = await startAfterMeeting(by, { kind: since.actorKind === 'human' ? 'human' : 'ai', conversationId: null, runId: null, via: since.via ?? null }, meetingId, since.at)
         .catch(() => null)
       if (again?.ok) return null
     }
@@ -507,9 +515,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const fields = parseFields(now.fields)
     const person = [fields.next_actor, fields.assignee].find((p): p is string => typeof p === 'string' && p !== '')
     const member = person ? deps.memberOf?.(companyId, person) ?? null : null
-    const mine = member && untouchedFor(member, meetingId)
-    const move = mine && await wayStill(companyId, mine.bundle, since)
-    if (!member || !mine || !move || !await deps.wouldAct?.(member, aiFor({ kind: 'human' }), bundleId, move.action, { expectedVersion: mine.bundle.version })) return null
+    const theirs = member && notStarted(member, meetingId)
+    if (!member || !theirs || !await deps.wouldAct?.(member, aiFor({ kind: 'human' }), bundleId, theirs.move.action, { expectedVersion: theirs.bundle.version })) return null
     return { userId: member.userId, meetingId, version: since.version }
   }
 
@@ -684,6 +691,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
      */
     async afterAct(member: Member, actor: ActorInput, done: { recordId: string; type: string; action: string; toState: string | null }): Promise<void> {
       if (done.type !== 'meeting' || done.toState !== 'read' || !MEETING_READ_ACTIONS.includes(done.action)) return
+      await shelf.refreshStops()
       const moved = await startAfterMeeting(member, actor, done.recordId)
       // Someone wrote on the まとまり in that very moment: once more from where it is now (theirs would hide it from the clock).
       if (moved && !moved.ok && moved.body.code === 'VERSION_CONFLICT') await startAfterMeeting(member, actor, done.recordId, clock.now())
@@ -709,8 +717,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
       return late
     },
 
-    /** Whether a notice that it has not begun still stands for its reader: false once the まとまり moved, was written on or is no longer theirs. */
-    stillNotStarted: (member: Member, meetingId: string): boolean => untouchedFor(member, meetingId) !== null,
+    /** Whether a notice that it has not begun still stands for its reader: false once the まとまり moved, was written on, is no longer theirs, or the way is gone (［もう一度］ is not there). */
+    stillNotStarted: (member: Member, meetingId: string): boolean => notStarted(member, meetingId) !== null,
 
     /** GET /me/plugin-steps/meetings/:recordId — whether what follows the meeting has not begun (`notStarted`). */
     async afterMeeting(member: Member, meetingId: string): Promise<Outcome<PluginStepAfterMeeting>> {
