@@ -18,7 +18,7 @@ import { BROWSER_REQUEST_LIST, BROWSER_REQUEST_PRESSES, browserRequestPartText }
 import type { BrowserFrameRunStart, BrowserFrameWriteView } from '../../../../shared/types/browser-frames'
 import type { BrowserRequestView } from '../../../../shared/types/browser-requests'
 import { LIST_WORDS as W, listAlone, listEdited, listTableProblem, type ListEdits, type ListPerson, type ListRowNow, type ListStop, type ListTable } from '../../../shared/browser-list'
-import { again, answered, goOn, itemOf, leftOutBefore, moved, nextRow, pressRest, putBack, rowEnded, sending, skipped, startList, stopped, takeBefore, waits, type ListRun } from '../../../shared/browser-list-run'
+import { accountUnchecked, again, answered, goOn, itemOf, leftOutBefore, moved, nextRow, pressRest, putBack, rowEnded, sending, skipped, startList, stopped, takeBefore, waits, type ListRun } from '../../../shared/browser-list-run'
 import { listBeside, listDiffers, listExpected, listPart, listUnplaced, listSame, listSent, listShown, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
 import { listRespelled } from '../../../shared/browser-list-spelling'
 import { BROWSER_LIST_TOOL_WORDS as T, LIST_VERB, type BrowserListAction, type BrowserListResult, type BrowserListView, type ListColumn } from '../../../shared/browser-list-card'
@@ -597,10 +597,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const places = l.ask && l.ask.row === row
       ? Object.entries(l.ask.sent).map(([key, p]) => ({ column: task.columns.find(c => c.label === p.label)?.column ?? null, name: p.name, value: listShown(key, p) })) : null
     const beside = besideOf(l)
-    // The login ran out with rows already in, and the app cannot see whose the next one is.
-    const accountUnchecked = run.stop?.kind === 'login' && l.kept.account === undefined && Object.values(run.states).some(s => s.state === 'done' || s.state === 'unknown')
     return {
-      ...(accountUnchecked ? { accountUnchecked: true as const } : {}),
+      ...(accountUnchecked(run, l.kept.account) ? { accountUnchecked: true as const } : {}),
       ...(beside.length > 0 ? { beside } : {}), ...(task.file ? { file: task.file } : {}),
       title: task.task, siteLabel: task.site, verb: run.person?.verb ?? LIST_VERB, table: run.table, edits: run.edits, states: run.states, phase: run.phase, ...(run.person ? { person: run.person } : {}), ...(run.ended ? { ended: true as const } : {}), busy: l.acting, leftOut: [...task.leftOut],
       ...(run.stop ? { stop: run.stop } : {}), ...(l.message ? { message: l.message } : {}), ...(l.leaving ? { leaving: true as const } : {}),
@@ -720,6 +718,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
             await l.driving
             const { stop } = l.kept.run
             if (stop?.kind === 'each') break
+            // Coming back from the site alone says nothing of the account: a row under another one cannot be taken back.
+            if (accountUnchecked(l.kept.run, l.kept.account) && !action.sameAccount) break
             if (stop?.kind === 'person' || stop?.kind === 'login') set(l, goOn(l.kept.run))
             else set(l, again(l.kept.run), stop?.kind === 'could-not' && stop.firsts ? { seen: {} } : {})
             drive(l)

@@ -209,6 +209,31 @@ function confirmableAt(permittedAt: string | null): string | null {
 export const doubtAskedAt = (doubt: { from: string | null; line: string }, at: number): NonNullable<BrowserWriteResultView['confirm']> =>
   ({ from: doubt.from, canNow: doubt.from === null || at >= Date.parse(doubt.from), line: doubt.line })
 
+/** A preview value given as the member's value N (`<<値N>>`) is shown as which of theirs it is, never as the number. */
+const ownValueShown = (value: string, mine: ReadonlyArray<{ label: string; value: string }>): string => {
+  const named = workValueNamed(value, mine)
+  return 'text' in named && named.text !== value ? BROWSER_WRITE_CARD_WORDS.ownValueRef(mine.find(m => m.value === named.text)?.label ?? '') : value
+}
+
+/** What of a card's state is shown; what it waits with (the approval value, the presses' answers) is not in it. */
+export type WorkCardShown = Pick<Entry, 'host' | 'phase' | 'values' | 'mine' | 'sentences' | 'addresses' | 'planHash' | 'card' | 'readAt' | 'message' | 'result' | 'inDoubt' | 'trails' | 'next' | 'screen' | 'fixDraft' | 'ask' | 'press'>
+
+/** The card as the member sees it at the time `at` (ms), with the 催促 as they stand. Pure: the card's owner reads both. */
+export function workCardView(e: WorkCardShown, at: number, reminders: ReminderCard | undefined): BrowserWriteView {
+  // A write in doubt: ［済んでいた］［されていなかった］. The one thing on a card that changes by the clock alone.
+  const result = e.result && e.inDoubt ? { ...e.result, confirm: doubtAskedAt(e.inDoubt, at) } : e.result
+  return {
+    title: CW.title, siteLabel: e.host, phase: e.phase, values: e.values.map((v, i) => ({ name: `v${i + 1}`, label: v.label, value: ownValueShown(v.value, e.mine), needsConfirm: false, confirmed: false })),
+    sentences: [...e.sentences], ...(e.addresses?.length ? { addresses: [...e.addresses] } : {}), card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,
+    result, ...(e.phase === 'ready' ? { cancellable: true } : {}), ...trailOf(e.trails), ...(e.next ? { next: e.next, ...(e.screen ? { screen: e.screen } : {}) } : {}),
+    ...(e.ask ? { ask: { does: e.ask.does, address: e.ask.address, items: [...e.ask.items] } } : {}), ...(e.fixDraft ? { fixDraft: true as const } : {}),
+    ...(e.press ? { press: { seq: e.press.seq, does: e.press.does, address: e.press.address, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })) } } : {}),
+    ...(e.mine.length > 0 ? { mine: e.mine.map(v => ({ ...v })) } : {}),
+    // That there are none is said where the request is pressed for, not again afterwards.
+    ...(reminders && (reminders.is !== 'none' || e.press) ? { reminders } : {}),
+  }
+}
+
 export function createWorkCards(deps: WorkCardsDeps) {
   const now = deps.now ?? Date.now
   const entries = new Map<string, Entry>()
@@ -238,30 +263,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
     deps.onWaiting?.(e.companyId)
   }
 
-  /** A preview value given as the member's value N (`<<値N>>`) is shown as which of theirs it is, never as the number. */
-  const ownValueShown = (value: string, mine: ReadonlyArray<{ label: string; value: string }>): string => {
-    const named = workValueNamed(value, mine)
-    return 'text' in named && named.text !== value ? BROWSER_WRITE_CARD_WORDS.ownValueRef(mine.find(m => m.value === named.text)?.label ?? '') : value
-  }
-
-  const remindersOf = (e: Entry): { reminders?: ReminderCard } => {
-    const card = e.reminder ? e.reminder.card() : e.noReminder ? { is: 'none' as const } : undefined
-    // That there are none is said where the request is pressed for, not again afterwards.
-    return card && (card.is !== 'none' || e.press) ? { reminders: card } : {}
-  }
-
-  function viewOf(e: Entry): BrowserWriteView {
-    // A write in doubt: ［済んでいた］［されていなかった］. The one thing on a card that changes by the clock alone.
-    const result = e.result && e.inDoubt ? { ...e.result, confirm: doubtAskedAt(e.inDoubt, now()) } : e.result
-    return {
-      title: CW.title, siteLabel: e.host, phase: e.phase, values: e.values.map((v, i) => ({ name: `v${i + 1}`, label: v.label, value: ownValueShown(v.value, e.mine), needsConfirm: false, confirmed: false })),
-      sentences: [...e.sentences], ...(e.addresses?.length ? { addresses: [...e.addresses] } : {}), card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,
-      result, ...(e.phase === 'ready' ? { cancellable: true } : {}), ...trailOf(e.trails), ...(e.next ? { next: e.next, ...(e.screen ? { screen: e.screen } : {}) } : {}),
-      ...(e.ask ? { ask: { does: e.ask.does, address: e.ask.address, items: [...e.ask.items] } } : {}), ...(e.fixDraft ? { fixDraft: true as const } : {}),
-      ...(e.press ? { press: { seq: e.press.seq, does: e.press.does, address: e.press.address, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })) } } : {}),
-      ...(e.mine.length > 0 ? { mine: e.mine.map(v => ({ ...v })) } : {}), ...remindersOf(e),
-    }
-  }
+  const viewOf = (e: Entry): BrowserWriteView => workCardView(e, now(), e.reminder ? e.reminder.card() : e.noReminder ? { is: 'none' } : undefined)
 
   /** Stopped cards that ask the member to decide, and their answers (main's memory, per member; agent-browser.md "The stopped card's answer"). */
   const decidables = new Map<string, Decidable>()

@@ -17,13 +17,16 @@ export function BrowserListWork({ companyId, cardId, port }: { companyId: string
   const rootPath = useAppStore(state => state.currentCompany?.rootPath)
   const [pending, setPending] = useState<ListEdits | null>(null)
   const [signingIn, setSigningIn] = useState(false)
+  const [cameBack, setCameBack] = useState(false)
   const [acting, setActing] = useState(false)
   const run = (action: BrowserListAction) => { setActing(true); return act(action).finally(() => setActing(false)) }
   // Back from the site's window: the row it stopped at goes on by itself (still signed out, it stops there again).
+  // Where the app cannot tell whose account it is now, the member says so by the card's press instead.
   useEventListener(window, 'focus', () => {
     if (!signingIn) return
     setSigningIn(false)
-    if (view?.stop?.kind === 'login') void run({ do: 'go-on' })
+    if (view?.accountUnchecked) setCameBack(true)
+    else if (view?.stop?.kind === 'login') void run({ do: 'go-on' })
   })
   if (!view) {
     return (
@@ -48,7 +51,8 @@ export function BrowserListWork({ companyId, cardId, port }: { companyId: string
       onAnswer={(row, was) => { void run({ do: 'answer', row, was }) }}
       onOpenSite={() => { setSigningIn(view.stop?.kind === 'login'); void run({ do: 'open-site' }) }}
       {...(file && rootPath && canOpenFile ? { onOpenFile: () => { void runCommand('file.open', { path: `${rootPath}/${file}` }) } } : {})}
-      onGoOn={() => { void run({ do: 'go-on' }) }}
+      cameBack={cameBack}
+      onGoOn={() => { setCameBack(false); void run({ do: 'go-on', ...(view.accountUnchecked ? { sameAccount: true as const } : {}) }) }}
     />
   )
 }

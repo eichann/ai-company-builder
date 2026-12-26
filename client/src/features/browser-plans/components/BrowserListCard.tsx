@@ -26,6 +26,8 @@ export interface BrowserListCardProps extends Omit<BrowserListView, 'leftOut' | 
   /** A row in doubt: was it in? */
   onAnswer: (row: number, was: boolean) => void
   onOpenSite: () => void
+  /** The member came back from the site's window: whether they signed in there is theirs to say. */
+  cameBack?: boolean
   /** Goes on with the rows left (after a stop, after a login, or with the rows not in). */
   onGoOn: () => void
   /** Opens the file the table came from; absent where nothing can. */
@@ -160,7 +162,7 @@ const PHASE_STATE: Record<BrowserListView['phase'], InfoCardState> = { first: 'a
  * each row stands, in words; a stop says which row, why, and what to do.
  * Draws what it is given: the rules are shared/browser-list.ts, what may be sent is the server's.
  */
-export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel, verb, table, edits, states, phase, person, ended, stop, first, accountUnchecked, beside = [], respelled = [], leftOut = [], file, leaving, message, busy = false, onFirst, onSkip, onTakeBefore, onEdits, onPress, onCancel, onPause, onAnswer, onOpenSite, onGoOn, onOpenFile }: BrowserListCardProps) {
+export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel, verb, table, edits, states, phase, person, ended, stop, first, accountUnchecked, cameBack = false, beside = [], respelled = [], leftOut = [], file, leaving, message, busy = false, onFirst, onSkip, onTakeBefore, onEdits, onPress, onCancel, onPause, onAnswer, onOpenSite, onGoOn, onOpenFile }: BrowserListCardProps) {
   // A first row held for the member's press has gone nowhere yet, whatever the run calls it.
   const view = listTableView(table, edits, first?.places ? { ...states, [first.row]: { state: 'todo' } } : states, person)
   const v = listVerb(verb)
@@ -212,16 +214,20 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
     ...(respelled.length > 0 ? [W.respelled(respelled)] : []), ...(leftOut.length > 0 ? [W.leftOut(leftOut)] : []),
   ]
 
+  // One of the two is the card's main button: the login first, going on once they came back.
+  const goOnFirst = accountUnchecked === true && cameBack
+  const signIn = <Button variant={goOnFirst ? 'secondary' : 'primary'} disabled={busy} onClick={onOpenSite}>{W.login}</Button>
+  const goOnSigned = <Button variant={goOnFirst ? 'primary' : 'secondary'} disabled={busy} onClick={onGoOn}>{accountUnchecked ? W.sameGoOn : W.goOn}</Button>
   const primary = ownCard ? (ownCard.places ? <PressRows key={ownCard.row} label={W.firstPress(v.go)} disabled={busy} onPress={onFirst} /> : undefined)
     : choosing ? <PressRows key={JSON.stringify(edits)} label={view.going === 0 && view.each > 0 ? W.eachPress(view.each) : W.press(view.going, v.go)} disabled={busy || view.going + view.each === 0 || tooMany} onPress={onPress} showMore={() => showUnseen(box.current, corner)} />
-      : stop?.kind === 'login' ? <Button variant="primary" disabled={busy} onClick={onOpenSite}>{W.login}</Button>
+      : stop?.kind === 'login' ? (goOnFirst ? goOnSigned : signIn)
         : stop && stop.kind !== 'unknown' && stop.kind !== 'each' ? <Button variant="primary" disabled={busy} onClick={onGoOn}>{stop.kind === 'could-not' ? W.again : W.goOn}</Button>
           : phase === 'finished' && notIn.length > 0 && !ended ? <Button variant="primary" disabled={busy} onClick={onGoOn}>{W.retry}</Button> : undefined
   const others = <>
     {ownCard?.places && <Button disabled={busy} onClick={onSkip}>{W.skip(v)}</Button>}
     {(ownCard || phase === 'running') && <Button disabled={busy} onClick={onPause}>{W.pause}</Button>}
     {choosing && <Button disabled={busy} onClick={onCancel}>{W.cancel}</Button>}
-    {stop?.kind === 'login' && <Button disabled={busy} onClick={onGoOn}>{W.goOn}</Button>}
+    {stop?.kind === 'login' && (goOnFirst ? signIn : goOnSigned)}
     {stop?.kind === 'could-not' && stop.account && <Button disabled={busy} onClick={onOpenSite}>{W.openSite}</Button>}
     {stop?.kind === 'unknown' && <>
       <Button onClick={onOpenSite}>{W.openSite}</Button>
