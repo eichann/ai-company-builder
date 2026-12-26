@@ -21,7 +21,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { parseYamlLite, type PluginManifest } from '../contract'
+import { parseYamlLite, type FieldKind, type PluginManifest, type TypeDefinition } from '../contract'
 import { loadSampleData, type SampleData, type SampleRecord } from '../sample-data'
 
 export interface RealSection {
@@ -88,8 +88,8 @@ export function importedTitleProblems(fixture: Fixture, imported: Set<string>): 
   return problems
 }
 
-type Map = Record<string, unknown>
-const isMap = (v: unknown): v is Map => v !== null && typeof v === 'object' && !Array.isArray(v)
+type Section = Record<string, unknown>
+const isMap = (v: unknown): v is Section => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** The practice HubSpot's starting data (its `Seed`), from the sample's records and the plugin's mapping. */
 export interface SinkSeed {
@@ -97,13 +97,42 @@ export interface SinkSeed {
   companies: Array<{ id: string; properties: Record<string, string> }>
   deals: Array<{ id: string; properties: Record<string, string>; companyIds: string[] }>
   contacts: []
+  /** What the company's own outside service has beyond the default one: what the mapping names (`askedOf`). */
+  company: { deals: { properties: AskedProperty[]; pipelines: string[] } }
+}
+
+type AskedProperty = { name: string; type: 'string' | 'number' | 'datetime' | 'date' | 'enumeration' | 'bool'; options?: string[] }
+/** A field's kind → what holds it outside; a kind not here (a link…) is a text there. */
+const OUTSIDE_TYPE: Partial<Record<FieldKind, AskedProperty['type']>> = { number: 'number', date: 'date', datetime: 'datetime', choice: 'enumeration', person: 'enumeration', boolean: 'bool' }
+
+/**
+ * The properties, choices and pipelines the mapping names, so the practice service has what the company's own has and no
+ * mapping is written for practice alone. The choices are the mapping's words (`values`), a choice without them the type's own:
+ * nothing else is taken there. The practice service decides which it can make (its own names stay as they are).
+ */
+function askedOf(section: Section | null, type: TypeDefinition | undefined, tables: Record<string, Record<string, string>>): SinkSeed['company']['deals'] {
+  const asked = new Map<string, AskedProperty>()
+  for (const [field, rule] of Object.entries(isMap(section?.fields) ? section.fields : {})) {
+    if (!isMap(rule) || typeof rule.from !== 'string') continue
+    const def = type?.fields[field]
+    const options = isMap(rule.values) ? Object.keys(rule.values)
+      : typeof rule.people === 'string' ? Object.keys(tables[rule.people] ?? {})
+        : def?.kind === 'choice' ? [...(def.options ?? [])] : undefined
+    const before = asked.get(rule.from)
+    asked.set(rule.from, {
+      name: rule.from, type: options || before?.options ? 'enumeration' : (def && OUTSIDE_TYPE[def.kind]) ?? 'string',
+      ...(options || before?.options ? { options: [...new Set([...(before?.options ?? []), ...(options ?? [])])] } : {}),
+    })
+  }
+  const lanes = isMap(section?.import) && Array.isArray(section.import.pipelines) ? section.import.pipelines : []
+  return { properties: [...asked.values()], pipelines: lanes.map(String) }
 }
 
 /** Outside id of each sample record that went out (record id → outside id), and the seed. */
-export function sinkSeed(fixture: Fixture, mappingText: string, objects: Record<string, string>): { seed: SinkSeed; outsideIds: Record<string, string> } {
+export function sinkSeed(fixture: Fixture, mappingText: string, objects: Record<string, string>, types: Record<string, TypeDefinition>): { seed: SinkSeed; outsideIds: Record<string, string> } {
   const parsed = parseYamlLite(mappingText)
   if (!parsed.ok) throw new Error(`mapping.yaml を読めません（${parsed.line} 行目）: ${parsed.error}`)
-  const mapping = parsed.value as Map
+  const mapping = parsed.value as Section
   const { data } = fixture
   const tables = fixture.data.real.outsidePeople ?? {}
   const outsideIds: Record<string, string> = {}
@@ -117,7 +146,7 @@ export function sinkSeed(fixture: Fixture, mappingText: string, objects: Record<
   }
 
   /** ACB value → the outside property's value, through the field's rule (values, people) — the import's inverse. */
-  const outsideValue = (rule: Map, v: unknown): string | null => {
+  const outsideValue = (rule: Section, v: unknown): string | null => {
     if (v === null || v === undefined) return null
     if (isMap(rule.values)) {
       const hit = Object.entries(rule.values).find(([, acb]) => acb === v)
@@ -130,7 +159,7 @@ export function sinkSeed(fixture: Fixture, mappingText: string, objects: Record<
     if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return `${v}T00:00:00.000Z`
     return String(v)
   }
-  const propertiesOf = (rec: SampleRecord, section: Map): Record<string, string> => {
+  const propertiesOf = (rec: SampleRecord, section: Section): Record<string, string> => {
     const out: Record<string, string> = {}
     for (const [field, rule] of Object.entries(isMap(section.fields) ? section.fields : {})) {
       if (!isMap(rule) || typeof rule.from !== 'string') continue
@@ -157,6 +186,9 @@ export function sinkSeed(fixture: Fixture, mappingText: string, objects: Record<
   }
   const deals: SinkSeed['deals'] = []
   const dealSection = isMap(mapping.deal) ? mapping.deal : null
+  const asked = askedOf(dealSection, types[objects.deal ?? ''], tables)
+  // A record that says no stage stands at the first one there is.
+  const start = { pipeline: asked.pipelines[0] ?? 'default', dealstage: asked.properties.find(p => p.name === 'dealstage')?.options?.[0] ?? 'appointmentscheduled' }
   if (dealSection) {
     recordsOf('deal').forEach((rec, i) => {
       const id = String(1_000_000_001 + i)
@@ -167,10 +199,16 @@ export function sinkSeed(fixture: Fixture, mappingText: string, objects: Record<
         const target = rec.links?.[link]
         for (const t of target === undefined ? [] : Array.isArray(target) ? target : [target]) if (outsideIds[t]) companyIds.push(outsideIds[t])
       }
-      deals.push({ id, properties: { pipeline: 'default', dealstage: 'appointmentscheduled', ...propertiesOf(rec, dealSection) }, companyIds })
+      deals.push({ id, properties: { ...start, ...propertiesOf(rec, dealSection) }, companyIds })
     })
   }
-  return { seed: { owners, companies, deals, contacts: [] }, outsideIds }
+  return { seed: { owners, companies, deals, contacts: [], company: { deals: asked } }, outsideIds }
+}
+
+/** What the practice service had to make, as the note its runner reads (an older core's service says nothing of it). */
+export function madeNotes(answer: unknown): string[] {
+  const made = isMap(answer) && Array.isArray(answer.made) ? answer.made.map(String) : []
+  return made.length === 0 ? [] : [`練習用のつなぎ先に、読み替え表に書いてある物を用意しました: ${made.join('、')}。会社のつなぎ先に同じ名前と選択肢があるかは、ここでは分かりません（名前の打ち間違いも通ります）。使い始める前に、管理者が管理画面の「確かめる」で見てください`]
 }
 
 /** The mapping text with the fixture's people tables, people named by their member ids in this company. */

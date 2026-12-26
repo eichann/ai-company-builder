@@ -38,6 +38,7 @@
  * "by someone in HubSpot".
  */
 import { Hono, type Context } from 'hono'
+import { companyDeals, dateRefused, type PropertyDef, type Stage } from './company-properties'
 import { defaultSeed, type Seed } from './seed'
 
 export const FAKE_HUBSPOT_KEY_PREFIX = 'pat-fake-'
@@ -186,23 +187,7 @@ export interface FakeFaults {
   reset(): void
 }
 
-/** Built-in deal properties (HubSpot's defaults the plugin uses) plus div's custom 受注確度. */
-interface PropertyDef {
-  name: string
-  label: string
-  type: 'string' | 'number' | 'datetime' | 'date' | 'enumeration' | 'bool'
-  fieldType: string
-  groupName: string
-  description: string
-  options?: { label: string; value: string }[]
-  calculated: boolean
-  readOnlyValue: boolean
-  hubspotDefined: boolean
-  /** "Unique value" custom property (hasUniqueValue): one object per value, usable as idProperty. */
-  unique?: boolean
-}
-
-const STAGES = [
+const STAGES: readonly Stage[] = [
   { id: 'appointmentscheduled', label: 'Appointment Scheduled', probability: '0.2', isClosed: false },
   { id: 'qualifiedtobuy', label: 'Qualified To Buy', probability: '0.4', isClosed: false },
   { id: 'presentationscheduled', label: 'Presentation Scheduled', probability: '0.6', isClosed: false },
@@ -210,7 +195,7 @@ const STAGES = [
   { id: 'contractsent', label: 'Contract Sent', probability: '0.9', isClosed: false },
   { id: 'closedwon', label: 'Closed Won', probability: '1.0', isClosed: true },
   { id: 'closedlost', label: 'Closed Lost', probability: '0.0', isClosed: true },
-] as const
+]
 
 const DEAL_PROPERTIES: PropertyDef[] = [
   { name: 'dealname', label: 'Deal Name', type: 'string', fieldType: 'text', groupName: 'dealinformation', description: 'The name given to this deal.', calculated: false, readOnlyValue: false, hubspotDefined: true },
@@ -234,7 +219,6 @@ const DEAL_PROPERTIES: PropertyDef[] = [
   // ACB's matching mark (milestone 4 design §3-6), made by the owner with "unique value" on.
   { name: OPERATION_ID_PROPERTY, label: 'ACB 操作番号', type: 'string', fieldType: 'text', groupName: 'dealinformation', description: '', calculated: false, readOnlyValue: false, hubspotDefined: false, unique: true },
 ]
-const DEAL_PROPERTY = new Map(DEAL_PROPERTIES.map(p => [p.name, p]))
 /** What GET returns without `properties` (HubSpot's default set for deals). */
 const DEAL_DEFAULT_PROPERTIES = ['amount', 'closedate', 'createdate', 'dealname', 'dealstage', 'hs_lastmodifieddate', 'hs_object_id', 'pipeline']
 const DEAL_ALWAYS = ['createdate', 'hs_lastmodifieddate', 'hs_object_id']
@@ -291,6 +275,10 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
     ? null
     : { perTenSeconds: 100, searchPerSecond: 5, ...(options.rateLimits === true ? {} : options.rateLimits) }
   const seed = options.seed ?? defaultSeed()
+  /** This company's deal properties and pipelines: HubSpot's defaults, and what its seed says it has. */
+  const { properties: dealProperties, pipelines, made } = companyDeals({ properties: DEAL_PROPERTIES, pipeline: { id: 'default', label: 'Sales Pipeline', stages: STAGES } }, seed.company?.deals)
+  const dealProperty = new Map(dealProperties.map(p => [p.name, p]))
+  const stagesOf = (pipeline: string | null | undefined) => pipelines.find(p => p.id === (pipeline ?? 'default'))?.stages ?? []
   const portalId = options.portalId ?? 90000001
   let searchIndexDelayMs = options.searchIndexDelayMs ?? 0
   const meetingScopes = {
@@ -330,7 +318,7 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
   }
 
   function applyStage(deal: Deal) {
-    const stage = STAGES.find(s => s.id === deal.properties.dealstage)
+    const stage = stagesOf(deal.properties.pipeline).find(s => s.id === deal.properties.dealstage)
     if (!stage) return
     deal.properties.hs_is_closed_won = String(stage.id === 'closedwon')
     deal.properties.hs_is_closed = String(stage.isClosed)
@@ -409,7 +397,7 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
     for (const n of names) {
       // Unknown names are left out (as HubSpot does); known ones without a value are null.
       if (n in obj.properties) properties[n] = obj.properties[n] ?? null
-      else if (DEAL_PROPERTY.has(n) || NOTE_PROPERTIES.has(n) || MEETING_PROPERTIES.has(n) || defaults.includes(n)) properties[n] = null
+      else if (dealProperty.has(n) || NOTE_PROPERTIES.has(n) || MEETING_PROPERTIES.has(n) || defaults.includes(n)) properties[n] = null
     }
     return { id: obj.id, properties, createdAt: iso(obj.createdAt), updatedAt: iso(obj.updatedAt), archived: obj.archived }
   }
@@ -433,20 +421,27 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
     const problems: PropertyProblem[] = []
     const out: Record<string, string> = {}
     for (const [name, raw] of Object.entries(input as Record<string, unknown>)) {
-      const def = DEAL_PROPERTY.get(name)
+      const def = dealProperty.get(name)
       if (!def) { problems.push({ isValid: false, message: `Property "${name}" does not exist`, error: 'PROPERTY_DOESNT_EXIST', name }); continue }
       if (def.readOnlyValue) { problems.push({ isValid: false, message: `"${name}" is a read only property; its value cannot be set.`, error: 'READ_ONLY_VALUE', name }); continue }
       const value = raw === null ? '' : String(raw)
       if (def.type === 'enumeration' && value !== '') {
         const allowed = name === 'hubspot_owner_id' ? owners.map(o => o.id) : (def.options ?? []).map(o => o.value)
         if (name === 'dealstage') {
-          const pipeline = out.pipeline ?? deal?.properties.pipeline ?? 'default'
-          if (pipeline !== 'default') { problems.push({ isValid: false, message: `${value} is not a valid pipeline stage`, error: 'INVALID_OPTION', name }); continue }
+          const asked = (input as Record<string, unknown>).pipeline
+          const pipeline = typeof asked === 'string' ? asked : deal?.properties.pipeline
+          if (!stagesOf(pipeline).some(x => x.id === value)) { problems.push({ isValid: false, message: `${value} is not a valid pipeline stage`, error: 'INVALID_OPTION', name }); continue }
         }
         if (!allowed.includes(value)) { problems.push({ isValid: false, message: `${value} was not one of the allowed options: [${allowed.join(', ')}]`, error: 'INVALID_OPTION', name }); continue }
       }
       if (def.type === 'number' && value !== '' && !/^-?\d+(\.\d+)?$/.test(value)) {
         problems.push({ isValid: false, message: `${value} was not a valid number.`, error: 'INVALID_FLOAT', name }); continue
+      }
+      if ((def.type === 'date' || def.type === 'datetime') && value !== '' && dateRefused(def.type, value)) {
+        problems.push({ isValid: false, message: `${value} was not a valid ${def.type}.`, error: 'INVALID_DATE', name }); continue
+      }
+      if (def.type === 'bool' && value !== '' && value !== 'true' && value !== 'false') {
+        problems.push({ isValid: false, message: `${value} was not one of the allowed options: [true, false]`, error: 'INVALID_OPTION', name }); continue
       }
       out[name] = value
     }
@@ -463,6 +458,8 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
   })
 
   if (options.controlRoutes) {
+    // What this company has beyond the default HubSpot, for whoever runs it to tell.
+    app.get('/__fake/made', c => c.json({ made }))
     app.post('/__fake/deals/:id', async c => {
       const body = await c.req.json().catch(() => null) as { properties?: Record<string, string> } | null
       try {
@@ -894,7 +891,7 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
   }
 
   function listDealProperties(): Result {
-    const results = DEAL_PROPERTIES.map(p => ({
+    const results = dealProperties.map(p => ({
       updatedAt: iso(created),
       createdAt: iso(created),
       name: p.name,
@@ -921,14 +918,14 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
     return {
       status: 200,
       body: {
-        results: [{
-          id: 'default',
-          label: 'Sales Pipeline',
-          displayOrder: 0,
+        results: pipelines.map((p, n) => ({
+          id: p.id,
+          label: p.label,
+          displayOrder: n,
           archived: false,
           createdAt: iso(created),
           updatedAt: iso(created),
-          stages: STAGES.map((s, i) => ({
+          stages: p.stages.map((s, i) => ({
             id: s.id,
             label: s.label,
             displayOrder: i,
@@ -937,7 +934,7 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
             createdAt: iso(created),
             updatedAt: iso(created),
           })),
-        }],
+        })),
       },
     }
   }
