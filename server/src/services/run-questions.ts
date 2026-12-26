@@ -22,10 +22,16 @@
  * work's person asks or looks by themselves and puts the answer in (`answerSelf`, `heard`): it is kept as put in by them,
  * never as the other's own. A wait has no time limit, and stays on its person's list (`waitedBy`) until it ends.
  *
+ * Its person asks another (`askAnother`) when it came back, or cannot go to whom the AI named: a new question of the same
+ * wait, pressed as any other; the one before stays as it was. The wait's last question is the one that counts.
+ *
+ * Whose turn a question is, is told once (`tell`: a notice about no record, which says nothing of the work or the question,
+ * and is gone when the turn is over: `noticeOf`).
+ *
  * An answer is a fact for the AI: it approves nothing and changes no record.
  */
 import { openToEveryone } from '../../shared/core/permissions'
-import { goesOnWith, memberAsked, nameAsked, parseRunAsked, plainWords, RUN_ANSWER_MAX, RUN_QUESTION_MAX, RUN_QUESTIONS_PER_RUN, RUN_SO_FAR_MAX, type RunAsked, type RunQuestionAsk, type RunQuestionState } from '../../shared/core/run-questions'
+import { calledPerson, goesOnWith, memberAsked, nameAsked, parseRunAsked, plainWords, RUN_ANSWER_MAX, RUN_QUESTION_MAX, RUN_QUESTIONS_PER_RUN, RUN_SO_FAR_MAX, runQuestionTold, type RunAsked, type RunQuestionAsk, type RunQuestionState } from '../../shared/core/run-questions'
 import type { AskedQuestionView, MemberQuestions, RunContinuation, WaitingQuestionView } from '../../shared/types/run-questions'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -62,6 +68,8 @@ export interface RunQuestionDeps {
 const NOT_FOUND = { error: '質問が見つかりません', code: 'QUESTION_NOT_FOUND' }
 const OVER = { error: 'この質問は、もう終わっています', code: 'QUESTION_OVER' }
 const CANNOT_SEND = { error: 'この質問は、このままでは送れません。自分で答えるか、取り下げてください', code: 'QUESTION_CANNOT_SEND' }
+const CANNOT_SEND_TO = { error: 'この人には、ACB から送れません。ほかの人を選ぶか、自分で聞いて答えを入れてください', code: 'QUESTION_CANNOT_SEND' }
+const TO_WHOM = { error: 'この人には聞けません。ほかの人を選んでください', code: 'QUESTION_TO_WHOM' }
 const CHANGED = { error: '見ていた内容と違うので、送っていません。もう一度確かめてください', code: 'QUESTION_CHANGED' }
 const WITHHELD = { error: 'この質問は使えません。取り下げると、仕事を先へ進められます', code: 'QUESTION_WITHHELD' }
 const LIST_MAX = 100
@@ -140,10 +148,15 @@ export function createRunQuestions(deps: RunQuestionDeps) {
 
   /** The member goes on with this work now: the one it waits for, else its person now — or whoever stands in for them. */
   function handles(member: Member, wait: RunWaitRow): boolean {
-    let fields: { assignee?: unknown; next_actor?: unknown } = {}
-    try { fields = JSON.parse(companyData.forCompany(member.companyId).records.states([wait.recordId])[0]?.fields ?? '{}') as typeof fields } catch { return false }
-    const holder = goesOnWith(wait.userId, fields)
+    const holder = holderOf(member.companyId, wait)
     return holder !== null && people(member).includes(holder) && deps.workOf(member, wait.recordId) !== null
+  }
+
+  /** Who goes on with this work now; null: nobody it is assigned to. */
+  function holderOf(companyId: string, wait: RunWaitRow): string | null {
+    try {
+      return goesOnWith(wait.userId, JSON.parse(companyData.forCompany(companyId).records.states([wait.recordId])[0]?.fields ?? '{}') as { assignee?: unknown; next_actor?: unknown })
+    } catch { return null }
   }
 
   /** A question and its wait, for the work's person while it waits; else refused. */
@@ -152,9 +165,31 @@ export function createRunQuestions(deps: RunQuestionDeps) {
     const q = typeof id === 'string' ? handle.runQuestions.byId(id) : null
     const wait = q ? handle.runWaits.byId(q.waitId) : null
     if (!q || !wait || !handles(member, wait)) throw new Refused(missing())
-    if (wait.state !== 'waiting' || q.state === 'answered') throw new Refused(over())
+    if (wait.state !== 'waiting' || q.state === 'answered' || handle.runQuestions.ofWait(wait.id)?.id !== q.id) throw new Refused(over())
     return { q, wait }
   }
+
+  /**
+   * Tells whose turn the question is now, once: the one asked, else whoever goes on with the work (and stands in for them
+   * today). In the caller's transaction; the push that follows it reads the notices again too.
+   */
+  function tell(companyId: string, wait: RunWaitRow, q: Pick<RunQuestionRow, 'id' | 'askedBy' | 'asked' | 'state'>): string[] {
+    const told = runQuestionTold(q.state)
+    if (told === null) return []
+    const at = clock.now()
+    const holder = holderOf(companyId, wait) ?? wait.userId
+    const to = told === 'open' ? [memberAsked(q.asked)] : [holder, deps.stoodInFor(companyId, holder, at)]
+    const users = [...new Set(to.filter((u): u is string => u !== null))]
+    companyData.forCompany(companyId).notifications.insert(users.map(userId => ({
+      id: ids.newId(), userId, kind: 'run_question', recordId: '', recordVersion: 0, action: '', actorId: null, actorKind: 'ai' as const,
+      dedupeKey: `run_question:${q.id}:${told}`, createdAt: at, readAt: null,
+    })))
+    return users
+  }
+
+  /** The members its person cannot ask next: no one is asked twice, nor whom the work is with. */
+  const notTo = (member: Member, wait: RunWaitRow): string[] =>
+    [...new Set([member.userId, wait.userId, ...companyData.forCompany(member.companyId).runQuestions.askedIn(wait.id).flatMap(a => memberAsked(a) ?? [])])]
 
   /** Whose apps read again, with the work's person's: the one asked, while the question is with them. */
   const withAsked = (q: RunQuestionRow): string[] => {
@@ -173,7 +208,7 @@ export function createRunQuestions(deps: RunQuestionDeps) {
       id: q.id, recordId: wait.recordId, workTitle: deps.workOf(member, wait.recordId)?.title ?? '', to, toName: toMember !== null ? deps.nameOf(toMember) : nameAsked(to), state: q.state,
       canSend: q.state === 'proposed' && question !== null && canSend(member, q.asked, question),
       canCopy: question !== null && !namesHidden(member.companyId, member, deps.memberOf(member.companyId, memberAsked(q.asked) ?? ''), question),
-      question, soFar: wait.userId === member.userId ? wait.soFar : null, createdAt: q.createdAt, sentAt: q.sentAt,
+      question, notTo: notTo(member, wait), soFar: wait.userId === member.userId ? wait.soFar : null, createdAt: q.createdAt, sentAt: q.sentAt,
     }
   }
 
@@ -203,13 +238,19 @@ export function createRunQuestions(deps: RunQuestionDeps) {
     if (!companyData.forCompany(companyId).runQuestions.move(q.id, q.state, to, change)) throw new Refused(over())
   }
 
+  /** The question leaves by its person's press, and the one asked is told. The apps that read again beside theirs. */
+  function send(member: Member, q: RunQuestionRow, wait: RunWaitRow): string[] {
+    moved(member.companyId, q, 'open', { pressedBy: member.userId, sentAt: clock.now() })
+    return tell(member.companyId, wait, { ...q, state: 'open' })
+  }
+
   return {
     /** The AI writes a question: its turn ends and the question is kept, together. It goes to nobody until its person presses. */
     ask(member: Member, run: { id: string; generation: number }, body: unknown): Outcome<{ id: string }> {
       const a = parseAsk(body)
       if (!a) return refuse('bad-request', `question is 1–${RUN_QUESTION_MAX} characters; nothing but to, question and soFar`, { code: 'QUESTION_INVALID' })
       const to = memberAsked(a.to)
-      if (to !== null && (to === member.userId || !deps.memberOf(member.companyId, to))) return refuse('bad-request', 'その人には聞けません。ほかのメンバーか、ACB を使っていない人の名前にしてください', { code: 'QUESTION_TO_WHOM' })
+      if (to !== null && (to === member.userId || !deps.memberOf(member.companyId, to))) return refuse('bad-request', 'その人には聞けません。ほかのメンバーか、ACB を使っていない人の名前にしてください', { code: TO_WHOM.code })
       const handle = companyData.forCompany(member.companyId)
       const asked = together(() => {
         if (handle.runWaits.ofRun(run.id).length >= RUN_QUESTIONS_PER_RUN) throw new Refused(refuse('conflict', `1つの仕事で聞けるのは${RUN_QUESTIONS_PER_RUN}回までです。担当者に任せてください`, { code: 'QUESTIONS_USED_UP' }))
@@ -217,10 +258,11 @@ export function createRunQuestions(deps: RunQuestionDeps) {
         if (!entered.ok) throw new Refused(entered)
         const id = ids.newId()
         handle.runQuestions.propose({ id, waitId: entered.value.id, askedBy: member.userId, asked: a.to, question: a.question, createdAt: entered.value.createdAt })
-        return { id }
+        return { id, told: tell(member.companyId, entered.value, { id, askedBy: member.userId, asked: a.to, state: 'proposed' }) }
       })
-      if (asked.ok) deps.changed(member.companyId, [member.userId])
-      return asked
+      if (!asked.ok) return asked
+      deps.changed(member.companyId, [...new Set([member.userId, ...asked.value.told])])
+      return ok({ id: asked.value.id })
     },
 
     /** ［聞く］: the work's person read the question and sends it. `seen`: whom and what their screen showed, to the letter. */
@@ -234,12 +276,38 @@ export function createRunQuestions(deps: RunQuestionDeps) {
         const to = parseRunAsked(s.to)
         if (to === undefined || memberAsked(to) !== memberAsked(q.asked) || nameAsked(to) !== nameAsked(q.asked) || s.question !== question) throw new Refused(refuse('conflict', CHANGED.error, { code: CHANGED.code }))
         if (!canSend(member, q.asked, question)) throw new Refused(refuse('conflict', CANNOT_SEND.error, { code: CANNOT_SEND.code }))
-        moved(member.companyId, q, 'open', { pressedBy: member.userId, sentAt: clock.now() })
-        return withAsked({ ...q, state: 'open' })
+        return send(member, q, wait)
       })
       if (!pressed.ok) return pressed
       deps.changed(member.companyId, [member.userId, ...pressed.value])
       return ok({ state: 'open' })
+    },
+
+    /**
+     * ［聞く］ of another member, chosen by the work's person: the same words, as a new question of the same wait. Not while
+     * one is with somebody. `seen`: whom they chose, and the question their screen showed, to the letter.
+     */
+    askAnother(member: Member, by: By, id: unknown, seen: unknown): Outcome<{ id: string }> {
+      const s = (seen ?? {}) as { to?: unknown; question?: unknown }
+      const asked = parseRunAsked(s.to)
+      const to = memberAsked(asked ?? null)
+      if (asked === undefined || to === null) return refuse('bad-request', TO_WHOM.error, { code: TO_WHOM.code })
+      const done = byHand(by, () => {
+        const { q, wait } = forPerson(member, id)
+        if (q.state === 'open') throw new Refused(over())
+        const question = textFor(member, q, wait)
+        if (question === null) throw new Refused(withheld())
+        if (s.question !== question) throw new Refused(refuse('conflict', CHANGED.error, { code: CHANGED.code }))
+        if (notTo(member, wait).includes(to)) throw new Refused(refuse('conflict', TO_WHOM.error, { code: TO_WHOM.code }))
+        if (!canSend(member, asked, question)) throw new Refused(refuse('conflict', CANNOT_SEND_TO.error, { code: CANNOT_SEND_TO.code }))
+        const { runQuestions } = companyData.forCompany(member.companyId)
+        const next = ids.newId()
+        runQuestions.propose({ id: next, waitId: wait.id, askedBy: q.askedBy, asked, question, createdAt: clock.now() })
+        return { id: next, tell: send(member, runQuestions.byId(next)!, wait) }
+      })
+      if (!done.ok) return done
+      deps.changed(member.companyId, [member.userId, ...done.value.tell])
+      return ok({ id: done.value.id })
     },
 
     /** The one asked answers. `used`: the work goes on with it; false: it was no longer waited for (kept, starts nothing). */
@@ -270,10 +338,10 @@ export function createRunQuestions(deps: RunQuestionDeps) {
         if (!q || !wait || !shownToAsked(member, q)) throw new Refused(missing())
         if (q.state !== 'open' || wait.state !== 'waiting') throw new Refused(over())
         moved(member.companyId, q, why, {})
-        return wait.userId
+        return [wait.userId, ...tell(member.companyId, wait, { ...q, state: why })]
       })
       if (!done.ok) return done
-      deps.changed(member.companyId, [member.userId, done.value])
+      deps.changed(member.companyId, [...new Set([member.userId, ...done.value])])
       return ok({ state: why })
     },
 
@@ -324,6 +392,25 @@ export function createRunQuestions(deps: RunQuestionDeps) {
     waitedBy,
     /** Both lists at once. */
     mine: (member: Member): MemberQuestions => ({ asked: askedOf(member), waiting: waitedBy(member) }),
+
+    /**
+     * The words of a notice of `tell`, for the member now, and the question it opens; null: it is no longer their turn, or
+     * no longer theirs to see. Nothing of the work or the question is in them: they go on the lock screen.
+     */
+    noticeOf(member: Member, dedupeKey: string | null): { questionId: string; text: string } | null {
+      const [, id = '', told = ''] = (dedupeKey ?? '').split(':')
+      const handle = companyData.forCompany(member.companyId)
+      const q = handle.runQuestions.byId(id)
+      const wait = q ? handle.runWaits.byId(q.waitId) : null
+      if (!q || wait?.state !== 'waiting' || runQuestionTold(q.state) !== told) return null
+      if (told === 'open') return shownToAsked(member, q) ? { questionId: id, text: `${calledPerson(deps.nameOf(q.askedBy))}の AI からの質問です` } : null
+      const now = viewFor(member, wait)
+      if (now?.id !== id) return null
+      if (now.question === null) return { questionId: id, text: 'AI の質問で、仕事が止まっています' }
+      if (now.to === null) return { questionId: id, text: 'AI だけでは分からないことがあり、仕事が止まっています' }
+      const to = calledPerson(now.toName)
+      return { questionId: id, text: q.state === 'unknown' ? `AI の質問は、${to}には分からないとのことです` : q.state === 'not_mine' ? `AI の質問は、${to}の担当ではないとのことです` : `AI が${to}に聞きたいことがあります` }
+    },
 
     /** What a claim hands on with a run that waited (`RunContinuation`); null: it never did. */
     continuationOf(member: Member, runId: string): RunContinuation | null {

@@ -108,6 +108,10 @@ export const NOTIFICATION_KINDS = [
   // A member's proposal was returned by an owner / admin (jobs.md "Member proposals"): to its proposer only, once per proposal
   // (key `job_proposal_returned:<proposal>`), about no record; worded when read with the fixed reason's words — never text.
   'job_proposal_returned',
+  // The AI of a work asks a person (shared/core/run-questions.ts): to whoever's turn the question is — the work's person to
+  // send it (or when it came back), the one asked to answer — once each (key `run_question:<question>:<told>`), about no
+  // record; built when read, without the question or the work, and gone once the turn is over.
+  'run_question',
   // The company's data was put back from a backup (deployment.md "After a restore"): scheduled jobs and the AI
   // were stopped; check the outside results before resuming. To owners / admins only, about no record. An app
   // released before it drops a notice with no record and only counts it as unread.
@@ -203,6 +207,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   job_set_declined: '自動の仕事の AI が、会議のあとのたたき台を今は作らないと判断した',
   job_accept_needed: 'あなたが責任者の自動の仕事が承認され、受け取りが要る',
   job_proposal: '社員から自動の仕事の案が届いた（管理者だけ）',
+  run_question: 'AI からの質問で、あなたの番が来た',
   job_proposal_returned: '出した自動の仕事の案が差し戻された',
   company_restored: '会社のデータをバックアップから戻したため、自動の仕事を止めた（管理者だけ）',
   browser_shape_changed: 'ブラウザ操作で管理者の確かめが要る（サイトの形・Skill。管理者だけ）',
@@ -259,6 +264,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
   job_accept_needed: true,
   job_proposal: true,
   job_proposal_returned: true,
+  run_question: true,
   company_restored: true,
   browser_shape_changed: true,
   nudged: true,
@@ -284,7 +290,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
  */
 export const UNDOABLE_NOTIFICATION_KINDS: readonly NotificationKind[] = ['replied_done', 'mail_left_inbox', 'mail_archived', 'calendar_added']
 
-export const RECORDLESS_NOTIFICATION_KINDS: readonly NotificationKind[] = ['morning_summary', 'job_paused', 'job_expired', 'job_skipped', 'job_failed', 'job_chain_stopped', 'job_day_limit', 'job_set_declined', 'job_accept_needed', 'job_proposal', 'job_proposal_returned', 'company_restored', 'browser_shape_changed', 'push_refused', 'ok_waiver', 'browser_pc_ready', 'browser_login_waiting', 'entrusted_reminder']
+export const RECORDLESS_NOTIFICATION_KINDS: readonly NotificationKind[] = ['morning_summary', 'job_paused', 'job_expired', 'job_skipped', 'job_failed', 'job_chain_stopped', 'job_day_limit', 'job_set_declined', 'job_accept_needed', 'job_proposal', 'job_proposal_returned', 'run_question', 'company_restored', 'browser_shape_changed', 'push_refused', 'ok_waiver', 'browser_pc_ready', 'browser_login_waiting', 'entrusted_reminder']
 
 /** A scheduled job's occurrence notices (jobs.md "Notices"): key `<kind>:<job id>:<occurrence id>`. */
 export const JOB_OCCURRENCE_NOTIFICATION_KINDS: readonly NotificationKind[] = ['job_expired', 'job_skipped', 'job_failed']
@@ -359,6 +365,8 @@ export interface NotificationItem {
    * `words`: the text for an app that has the card (absent: the text).
    */
   browserAccess?: { requestId: string; state: BrowserAccessRequestState; words?: string }
+  /** `run_question` only: the question whose card it opens. */
+  questionId?: string
   createdAt: string
   read: boolean
 }

@@ -1,6 +1,6 @@
 // 「人に聞いて続ける」 on the app's side (rules: server services/run-questions.ts): a question another's AI asks the member, and
 // what the member's own works wait for. Pure: the words, the server's answer read strictly, the presses, the rows.
-import { RUN_ANSWER_MAX, RUN_ASKED_NAME_MAX, RUN_QUESTION_MAX, RUN_QUESTION_STATES, RUN_SO_FAR_MAX, parseRunAsked, plainWords, type RunAsked } from '../../shared/core/run-questions'
+import { RUN_ANSWER_MAX, RUN_ASKED_NAME_MAX, RUN_QUESTION_MAX, RUN_QUESTION_STATES, RUN_SO_FAR_MAX, calledPerson as called, parseRunAsked, plainWords, type RunAsked } from '../../shared/core/run-questions'
 import type { AskedQuestionView, MemberQuestions, WaitingQuestionView } from '../../shared/types/run-questions'
 
 /** One question as the member sees it now: asked of them, or one their own work waits for. */
@@ -79,9 +79,6 @@ export function readQuestionPress(v: unknown): RunQuestionPress | null {
     default: return null
   }
 }
-
-/** 「田中さん」; a name written with its own 「さん」「様」 stays as it is. */
-const called = (name: string | null): string => (name === null ? 'ほかのメンバー' : /(さん|様|先生)$/.test(name) ? name : `${name}さん`)
 
 export const RUN_QUESTION_WORDS = {
   label: 'AI からの質問',

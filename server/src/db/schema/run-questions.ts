@@ -37,7 +37,7 @@ export const runQuestionSchema = `
     -- One question of a run: to a member (asked_to), to someone who does not use ACB (asked_name; '' once erased), or
     -- to nobody (neither: its person finds out). answered_by: who put the answer in; heard: they say it is what the one
     -- asked told them. pressed_by: who read it and sent it: none goes
-    -- without one. No due date, assignee or approval: a question carries no such thing.
+    -- without one. nth: a wait's questions in order (its person asked another): the last is the one it waits for. No due date, assignee or approval: a question carries no such thing.
     CREATE TABLE IF NOT EXISTS run_questions (
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       id TEXT NOT NULL,
@@ -54,6 +54,7 @@ export const runQuestionSchema = `
       created_at TEXT NOT NULL,
       sent_at TEXT,
       answered_at TEXT,
+      nth INTEGER NOT NULL DEFAULT 1,
       CHECK (asked_to IS NULL OR asked_name IS NULL),
       CHECK (asked_to <> asked_by),
       CHECK (heard = 0 OR (state = 'answered' AND answered_by IS NOT asked_to AND COALESCE(asked_to, asked_name) IS NOT NULL)),
@@ -63,13 +64,21 @@ export const runQuestionSchema = `
       PRIMARY KEY (company_id, id),
       FOREIGN KEY (company_id, wait_id) REFERENCES run_waits(company_id, id) ON DELETE CASCADE
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_run_questions_wait ON run_questions(company_id, wait_id);
     CREATE INDEX IF NOT EXISTS idx_run_questions_to ON run_questions(company_id, asked_to, state);
 `
 
-/** A wait ends once; a question goes only forward and is never another question. Made anew at every start: they are written from the code's own table (`moves`). */
+/**
+ * A wait ends once; a question goes only forward and is never another question. The triggers are made anew at every start: they are written from the code's own table (`moves`).
+ * A wait had one question before `nth`: its index is made anew too, under the same name, so an earlier server put back
+ * finds one there and does not make its own, which several questions of a wait would refuse.
+ */
 export function migrateRunQuestions(conn: Database.Database): void {
+  if (!conn.prepare("SELECT 1 FROM pragma_table_info('run_questions') WHERE name = 'nth'").get()) {
+    conn.exec('ALTER TABLE run_questions ADD COLUMN nth INTEGER NOT NULL DEFAULT 1')
+  }
   conn.exec(`
+    DROP INDEX IF EXISTS idx_run_questions_wait;
+    CREATE UNIQUE INDEX idx_run_questions_wait ON run_questions(company_id, wait_id, nth);
     DROP TRIGGER IF EXISTS run_waits_ends_once;
     CREATE TRIGGER run_waits_ends_once BEFORE UPDATE ON run_waits
     WHEN NEW.id IS NOT OLD.id OR NEW.company_id IS NOT OLD.company_id OR NEW.record_id IS NOT OLD.record_id OR NEW.run_id IS NOT OLD.run_id
@@ -80,7 +89,7 @@ export function migrateRunQuestions(conn: Database.Database): void {
     DROP TRIGGER IF EXISTS run_questions_forward;
     CREATE TRIGGER run_questions_forward BEFORE UPDATE ON run_questions
     WHEN NEW.id IS NOT OLD.id OR NEW.company_id IS NOT OLD.company_id OR NEW.wait_id IS NOT OLD.wait_id
-      OR NEW.asked_by IS NOT OLD.asked_by OR NEW.asked_to IS NOT OLD.asked_to
+      OR NEW.asked_by IS NOT OLD.asked_by OR NEW.asked_to IS NOT OLD.asked_to OR NEW.nth IS NOT OLD.nth
       OR (NEW.asked_name IS NOT OLD.asked_name AND (OLD.asked_name IS NULL OR NEW.asked_name IS NOT ''))
       OR (OLD.state = 'answered' AND (NEW.answered_by IS NOT OLD.answered_by OR NEW.heard IS NOT OLD.heard))
       OR (NEW.state IS NOT OLD.state AND NOT (${moves}))

@@ -14,20 +14,20 @@ const toRow = (r: DbRow): RunQuestionRow => ({
 })
 
 export function sqliteRunQuestionRepository(conn: Database.Database, companyId: string): RunQuestionRepository {
-  const one = (column: 'id' | 'wait_id', value: string): RunQuestionRow | null => {
-    const r = conn.prepare(`SELECT ${COLUMNS} FROM run_questions WHERE company_id = ? AND ${column} = ?`).get(companyId, value) as DbRow | undefined
-    return r ? toRow(r) : null
-  }
+  const all = (column: 'id' | 'wait_id', value: string): RunQuestionRow[] =>
+    (conn.prepare(`SELECT ${COLUMNS} FROM run_questions WHERE company_id = ? AND ${column} = ? ORDER BY nth`).all(companyId, value) as DbRow[]).map(toRow)
   return {
-    byId: id => one('id', id),
-    ofWait: waitId => one('wait_id', waitId),
+    byId: id => all('id', id)[0] ?? null,
+    ofWait: waitId => all('wait_id', waitId).at(-1) ?? null,
+    askedIn: waitId => all('wait_id', waitId).map(q => q.asked),
     openTo(userId, limit) {
       return (conn.prepare(`SELECT ${COLUMNS} FROM run_questions WHERE company_id = ? AND asked_to = ? AND state = 'open' ORDER BY sent_at DESC, id LIMIT ?`)
         .all(companyId, userId, limit) as DbRow[]).map(toRow)
     },
     propose(q) {
-      conn.prepare("INSERT INTO run_questions (company_id, id, wait_id, asked_by, asked_to, asked_name, state, question, created_at) VALUES (?, ?, ?, ?, ?, ?, 'proposed', ?, ?)")
-        .run(companyId, q.id, q.waitId, q.askedBy, memberAsked(q.asked), nameAsked(q.asked), q.question, q.createdAt)
+      conn.prepare(`INSERT INTO run_questions (company_id, id, wait_id, asked_by, asked_to, asked_name, state, question, created_at, nth)
+        SELECT ?, ?, ?, ?, ?, ?, 'proposed', ?, ?, COALESCE(MAX(nth), 0) + 1 FROM run_questions WHERE company_id = ? AND wait_id = ?`)
+        .run(companyId, q.id, q.waitId, q.askedBy, memberAsked(q.asked), nameAsked(q.asked), q.question, q.createdAt, companyId, q.waitId)
     },
     move(id, from, to, c) {
       return conn.prepare(`UPDATE run_questions SET state = ?, pressed_by = COALESCE(?, pressed_by), sent_at = COALESCE(?, sent_at),

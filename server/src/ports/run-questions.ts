@@ -24,10 +24,13 @@ export interface RunQuestionRow {
 
 export interface RunQuestionRepository {
   byId(id: string): RunQuestionRow | null
+  /** What the wait waits for: the last of its questions. */
   ofWait(waitId: string): RunQuestionRow | null
+  /** Whom the wait's questions were for, all of them. */
+  askedIn(waitId: string): RunAsked[]
   /** With the member now, newest first, at most `limit`. */
   openTo(userId: string, limit: number): RunQuestionRow[]
-  /** A new one, not sent: only `move` takes it to anyone. */
+  /** A new one, the wait's last now, not sent: only `move` takes it to anyone. */
   propose(q: Pick<RunQuestionRow, 'id' | 'waitId' | 'askedBy' | 'asked' | 'createdAt'> & { question: string }): void
   /** Move it if it is still in `from`; false = it was not (nothing written). */
   move(id: string, from: RunQuestionState, to: RunQuestionState, change: Partial<Pick<RunQuestionRow, 'pressedBy' | 'sentAt' | 'answer' | 'answeredBy' | 'heard' | 'answeredAt'>>): boolean
