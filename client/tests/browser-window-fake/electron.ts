@@ -18,14 +18,14 @@ export class FakeSession extends EventEmitter {
   readonly webRequest = Object.fromEntries(['onBeforeRequest', 'onBeforeSendHeaders', 'onHeadersReceived', 'onCompleted', 'onErrorOccurred']
     .map(name => [name, (hook: RequestHook) => { this.hooks[name] = hook }]))
   readonly permissions: Record<'request' | 'check' | 'device', ((...args: unknown[]) => unknown) | null> = { request: null, check: null, device: null }
-  readonly proxies: Array<{ mode: string; script: string; rules: string }> = []
+  readonly proxies: Array<{ mode: string; script: string; rules: string; bypass: string }> = []
   jar: FakeCookie[] = []
   constructor(readonly name: string) { super() }
   setPermissionRequestHandler(f: (...args: unknown[]) => unknown) { this.permissions.request = f }
   setPermissionCheckHandler(f: (...args: unknown[]) => unknown) { this.permissions.check = f }
   setDevicePermissionHandler(f: (...args: unknown[]) => unknown) { this.permissions.device = f }
-  async setProxy(p: { mode: string; pacScript?: string; proxyRules?: string }) {
-    this.proxies.push({ mode: p.mode, script: Buffer.from((p.pacScript ?? '').split('base64,')[1] ?? '', 'base64').toString(), rules: p.proxyRules ?? '' })
+  async setProxy(p: { mode: string; pacScript?: string; proxyRules?: string; proxyBypassRules?: string }) {
+    this.proxies.push({ mode: p.mode, script: Buffer.from((p.pacScript ?? '').split('base64,')[1] ?? '', 'base64').toString(), rules: p.proxyRules ?? '', bypass: p.proxyBypassRules ?? '' })
     happened.push(`${this.name} proxy`)
   }
   async closeAllConnections() { happened.push(`${this.name} connections closed`) }
@@ -104,6 +104,9 @@ export class FakeContents extends EventEmitter {
   print() {}
   sendInputEvent() {}
   async executeJavaScriptInIsolatedWorld() { return null }
+  /** What the page does when main has it run a script (nothing, unless a test says). */
+  runs: (code: string) => unknown = () => undefined
+  async executeJavaScript(code: string) { return this.runs(code) }
   async loadURL(url: string) {
     happened.push(`${this.session.name} load ${url}`)
     this.loads.push(url)

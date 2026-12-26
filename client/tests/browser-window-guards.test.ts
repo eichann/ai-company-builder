@@ -11,6 +11,8 @@ import { withoutComments } from '../../shared/testing/module-imports'
 import type * as Fake from './browser-window-fake/electron'
 import { engine, newPartition, opened, SITE, until } from './browser-window-fake/window'
 import type { BrowserShellWindow } from '../electron/browser-window'
+import type { BrowserWindowSpec } from '../electron/features/browser/controller'
+import { BROWSER_RECORDING_BINDING, BROWSER_RECORDING_WORLD } from '../shared/browser-recorder'
 
 /** What was refused since the window opened, as its log says it once it is closed. */
 const refusals = (w: { window: BrowserShellWindow; log: string[] }) => { w.window.close(); return w.log.join('\n') }
@@ -184,13 +186,17 @@ void test('with the AI the login helpers and the sign-in pages are off the way o
 void test('a window that was closed no longer has a say in the one opened after it on the same login', async () => {
   const w = await opened()
   w.window.close()
-  const again = w.shell.open({ partition: w.partition, site: SITE, openedBy: 'person', onClosed: () => {} }) as BrowserShellWindow
+  const told: string[] = []
+  const again = w.shell.open({ partition: w.partition, site: SITE, openedBy: 'person', onClosed: () => {}, onBlocked: found => { told.push(...found.map(f => f.host)) } }) as BrowserShellWindow
   const contents = again.webContents as unknown as Fake.FakeContents
   await until(() => contents.loads.length > 0)
+  await w.ses.asks({ url: 'https://cdn.test/a.js', resourceType: 'script', webContentsId: contents.id, webContents: contents })
   w.win.emit('closed')
   w.window.close()
   assert.equal((await w.ses.asks({ url: 'https://op.test/a', webContentsId: contents.id, webContents: contents })).cancel, false)
+  assert.deepEqual(told, [])
   again.close()
+  assert.deepEqual(told, ['cdn.test'], 'what the one open now was refused is told to its own')
 })
 
 void test('main\'s own requests: a session without a page, that lets out exactly the one asked for, with the login for that address only, and hands back no cookie', async () => {
@@ -225,6 +231,89 @@ void test('main\'s own requests: a session without a page, that lets out exactly
   assert.equal(seen.length, 2)
   for (const s of ['read', 'write']) assert.deepEqual(engine.sessions.get(`${w.partition}-${s}`)!.jar, [], 'nothing is left behind')
   w.window.close()
+})
+
+void test('main\'s own requests while the person has the window: their way out is the site\'s alone, without the window\'s login helpers, sign-in pages and kept-open connections', async () => {
+  const w = await opened()
+  assert.match(w.ses.proxies.at(-1)!.script, /helper\.test/, 'the window\'s own way has them (self-test)')
+  await w.window.preview.read('/list', new AbortController().signal)
+  const { script } = engine.sessions.get(`${w.partition}-read`)!.proxies.at(-1)!
+  assert.match(script, /op\.test/)
+  assert.doesNotMatch(script, /helper\.test|idp\.test/)
+  assert.match(script, /wss\?/)
+  w.window.close()
+})
+
+/** A window opened to show work without sending it, shown from here on: what the page's send made on purpose met, and who was asked. */
+async function showing(sampleReaches = true, answer = true) {
+  const asked: unknown[] = []
+  const w = await opened({ loginFrom: newPartition() }, { askSend: async (_win, about) => { asked.push(about); return answer } })
+  const opening = w.ses.proxies.at(-1)!
+  const met: Array<{ cancel: unknown; way: Fake.FakeSession['proxies'][number]; closedAfter: string }> = []
+  w.contents.runs = async code => {
+    const url = /fetch\("([^"]+)"/.exec(code)?.[1]
+    if (!url || !sampleReaches) return
+    met.push({ way: w.ses.proxies.at(-1)!, closedAfter: engine.happened.at(-1)!, cancel: (await w.ses.asks(w.from({ url, method: 'POST' }))).cancel })
+  }
+  const seen: Array<{ kind: string; stopped?: boolean }> = []
+  const ok = await w.window.record.start({ observe: o => { seen.push(o) }, ended() {} })
+  return { ...w, ok, asked, seen, met, opening }
+}
+
+void test('a window opened to show work: its page\'s writes wait for the person\'s yes, one stopped send first seen to be stopped with every way out closed, and no connection kept open from its opening on', async () => {
+  const ordinary = await opened()
+  assert.doesNotMatch(ordinary.ses.proxies.at(-1)!.script, /wss\?/, 'the person\'s ordinary window has them (self-test)')
+  ordinary.window.close()
+  const w = await showing()
+  assert.equal(w.ok, true)
+  assert.match(w.opening.script, /wss\?/, 'from its opening on')
+  assert.equal(w.met.length, 1)
+  assert.equal(w.met[0].cancel, true)
+  assert.deepEqual([w.met[0].way.mode, w.met[0].way.bypass], ['fixed_servers', '<-loopback>'])
+  assert.match(w.met[0].way.rules, /^127\.0\.0\.1:\d+$/)
+  assert.equal(w.met[0].closedAfter, `${w.partition} connections closed`, 'the open ones too')
+  assert.match(w.ses.proxies.at(-1)!.script, /op\.test/, 'the site is there again')
+  const save = () => w.ses.asks(w.from({ url: 'https://op.test/save', method: 'POST' }))
+  assert.equal((await w.ses.asks(w.from({ url: 'https://op.test/list' }))).cancel, false, 'a read goes')
+  assert.equal((await save()).cancel, true, 'nobody pressed: the page\'s own')
+  assert.equal(w.asked.length, 0)
+  const dbg = w.contents.debugger
+  dbg.tells('Runtime.executionContextCreated', { context: { id: 1, name: BROWSER_RECORDING_WORLD } })
+  dbg.tells('Runtime.bindingCalled', { name: BROWSER_RECORDING_BINDING, executionContextId: 1, payload: JSON.stringify({ type: 'click', label: '保存' }) })
+  assert.equal((await save()).cancel, false, 'the person let this one go')
+  assert.equal(w.asked.length, 1)
+  assert.equal((await w.ses.asks({ url: 'https://op.test/save', method: 'POST' })).cancel, true, 'a program without a page')
+  assert.equal((await w.ses.asks(w.from({ url: 'wss://op.test/live', resourceType: 'webSocket' }))).cancel, true)
+  w.window.close()
+
+  const unseen = await showing(false)
+  assert.deepEqual([unseen.ok, unseen.asked.length], [false, 0], 'a hold not seen to stop a send is no hold')
+  await until(() => unseen.win.destroyed)
+})
+
+void test('a recording ends before the window\'s page moves to a sign-in page', async () => {
+  for (const event of ['will-frame-navigate', 'will-redirect']) {
+    const w = await opened()
+    const ended: string[] = []
+    assert.equal(await w.window.record.start({ observe() {}, ended: why => { ended.push(why) } }), true)
+    assert.equal(w.contents.tells(event, { url: 'https://op.test/next', isMainFrame: true }), false)
+    assert.deepEqual(ended, [])
+    assert.equal(w.contents.tells(event, { url: 'https://idp.test/login', isMainFrame: true }), false, 'the person goes there')
+    assert.deepEqual([ended, w.window.record.active()], [['sign-in'], false], event)
+    w.window.close()
+  }
+})
+
+void test('the admin changes the site: its connections are limited anew at once, and a window whose connections could not be is closed', async () => {
+  const w = await opened()
+  w.window.updateSite({ ...SITE, assetHosts: ['cdn.test'] } as BrowserWindowSpec['site'])
+  await until(() => /cdn\.test/.test(w.ses.proxies.at(-1)!.script))
+  assert.doesNotMatch(w.ses.proxies.at(-1)!.script, /helper\.test|idp\.test/, 'taken off the site')
+  assert.equal(w.win.destroyed, false)
+  w.ses.setProxy = async () => { throw new Error('no') }
+  w.window.updateSite(SITE)
+  await until(() => w.win.destroyed)
+  assert.equal((await w.ses.asks(w.from({ url: 'https://op.test/a' }))).cancel, true)
 })
 
 void test('a window opened to show work gets the site\'s login only, and none of another site\'s', async () => {

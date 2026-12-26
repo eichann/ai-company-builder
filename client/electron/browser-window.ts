@@ -1,6 +1,6 @@
 // The in-app browser window of 「ブラウザ操作」 (agent-browser.md "The app's window"). Shell layer:
-// with main.ts, preload.ts, electron-adapter.ts and voice-input.ts, the only code that imports
-// Electron. Kept apart from electron-adapter.ts because it is one security surface of its own,
+// with main.ts, preload.ts, electron-adapter.ts, voice-input.ts, doc-view.ts and browser-window-guards.ts,
+// the only code that imports Electron. Kept apart from electron-adapter.ts because it is one security surface of its own,
 // tested in a real Electron (tests/browser-window-electron.test.ts loads exactly this file). The sessions, the windows and
 // the guards on both are browser-window-guards.ts's to make; this file is what the window does.
 //
@@ -224,7 +224,7 @@ export function createBrowserWindowShell(options: {
        * The site's own second window (a page or a picker it opens beside itself): one at a time, only while the operator has
        * the window, only from a real press there (the AI's or the person's), only on the operated host. It shares the login
        * and every guard: judged by a state of its own that is nothing without the first window's gate, no request of it
-       * leaves before its own gate is on (`guarded`), and its writes are held for the same run. It opens no other window.
+       * leaves before its own gate is on (the session's request hook, browser-window-guards.ts), and its writes are held for the same run. It opens no other window.
        */
       let second: {
         win: BrowserWindow; showing: WindowShowing; contents: WebContents; debugger: PageDebugger<WebContents>
@@ -275,7 +275,7 @@ export function createBrowserWindowShell(options: {
             const page = { win: w, showing: windowShowing(w, { openedBy: 'ai', place: () => null }), contents: c, debugger: createPageDebugger(c, own, refuse, { alive: true }), shown: false, settled: false }
             second = page
             state.second = own
-            // A move that begins before the gate is on is stopped unasked, whenever its request comes (`guarded`), and opened
+            // A move that begins before the gate is on is stopped unasked, whenever its request comes (`moveStopped`), and opened
             // again behind the gate: only a read, known by its method. One that sends cannot be: it closes the window, and the operator hears.
             let waiting: string | null = null
             let gated = false
@@ -438,8 +438,11 @@ export function createBrowserWindowShell(options: {
         // A recording in progress is discarded with its window.
         pageDebugger.windowClosed()
         revoke()
-        guards.flush(state)
-        state.onBlocked = null
+        // With another window opened on the login meanwhile, what was refused and who hears of it are that one's.
+        if (state.contentsId === null) {
+          guards.flush(state)
+          state.onBlocked = null
+        }
         spec.onClosed()
       })
       // Nothing loads before the session's connections are routed: the site's hosts or the refusing proxy.

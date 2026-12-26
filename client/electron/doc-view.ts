@@ -1,6 +1,6 @@
 // The HTML viewer's document views (doc-frame.md "The view and its session"). Shell layer: with
-// main.ts, preload.ts, electron-adapter.ts, voice-input.ts and browser-window.ts, the only code that
-// imports Electron. Kept apart because it is one security surface of its own, tested in a real
+// main.ts, preload.ts, electron-adapter.ts, voice-input.ts, browser-window.ts and browser-window-guards.ts,
+// the only code that imports Electron. Kept apart because it is one security surface of its own, tested in a real
 // Electron (tests/doc-frame-electron.test.ts loads exactly this file).
 //
 // A document is someone else's program, so it never runs in the app's page or the app's session:
