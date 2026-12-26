@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { writeFileSync, rmSync } from 'node:fs'
+import { readFileSync, writeFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
-import { listDevices, probeCapabilities, PROBE_MESSAGES } from '../electron/voice-probe'
+import { setTimeout as delay } from 'node:timers/promises'
+import { VoiceHelperPool } from '../electron/voice-helper'
+import { listDevices, probeCapabilities, PROBE_MESSAGES, VOICE_HELPER_ENV } from '../electron/voice-probe'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 // Fake helpers speak the acb-speech stdout protocol. `body` runs as node.
@@ -48,4 +50,28 @@ test('devices: list, timeout and failure are distinguished', async () => {
   await withHelper(`out({type:'error',message:'x',code:5}); process.exit(1)`,
     async cli => assert.deepEqual(await listDevices(cli, 5000), { ok: false, error: 'failed' }))
   assert.deepEqual(await listDevices('/nonexistent/acb-speech', 5000), { ok: false, error: 'failed' })
+})
+
+test('every start of the helper hands over only the names it reads, never a key or a token of the app', async () => {
+  const planted = { GITHUB_TOKEN: 'x', AWS_SECRET_ACCESS_KEY: 'x', AUTH_SECRET: 'x', ACB_SESSION: 'x', SSH_AUTH_SOCK: 'x', DYLD_LIBRARY_PATH: '/x', NODE_OPTIONS: '' }
+  Object.assign(process.env, planted)
+  try {
+    await withHelper(`require('node:fs').writeFileSync(__dirname + '/env' + process.argv[2], JSON.stringify(Object.keys(process.env))); if (process.argv[2] === '--standby') { out({type:'standby-ready'}); process.stdin.resume() }`, async cli => {
+      await probeCapabilities(cli, 30_000)
+      await listDevices(cli, 30_000)
+      const pool = new VoiceHelperPool(cli)
+      const names = (mode: string) => { try { return JSON.parse(readFileSync(path.join(path.dirname(cli), `env${mode}`), 'utf8')) as string[] } catch { return null } }
+      try {
+        pool.warmUp()
+        for (let i = 0; i < 1500 && !names('--standby'); i++) await delay(20)
+        // /bin/sh, which starts it, sets these of its own.
+        const allowed = new Set<string>([...VOICE_HELPER_ENV, 'PWD', 'OLDPWD', 'SHLVL', '_'])
+        for (const mode of ['--probe', '--devices', '--standby']) {
+          const got = names(mode)
+          assert.ok(got?.includes('HOME'), mode)
+          assert.deepEqual(got.filter(name => !allowed.has(name)), [], mode)
+        }
+      } finally { pool.dispose() }
+    })
+  } finally { for (const name of Object.keys(planted)) delete process.env[name] }
 })

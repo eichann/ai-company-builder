@@ -291,8 +291,7 @@ const HOST_PROCESS_CALLERS: Record<string, string> = {
   'electron/agents/claude-web-reader.ts': 'agentEnv',
   'electron/agents/claude-second-opinion.ts': 'agentEnv',
   'electron/agents/claude-browser-operator.ts': 'browserOperatorEnv: built from nothing',
-  'electron/voice-helper.ts': 'the app\'s own: its own helper program, not an AI',
-  'electron/voice-probe.ts': 'the app\'s own: its own helper program, not an AI',
+  'electron/voice-probe.ts': 'VOICE_HELPER_ENV: the few names the app\'s own helper reads',
 }
 
 test('a program is started only by host-process.ts and the listed git and command runners, and each caller of it is listed with its environment', () => {
