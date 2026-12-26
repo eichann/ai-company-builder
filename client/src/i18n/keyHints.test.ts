@@ -8,7 +8,7 @@ import { windowsKeyHints } from './keyHints'
 import { withoutComments } from '../../../shared/testing/module-imports'
 import ja from './locales/ja.json'
 
-test('a hint reads as a Windows keyboard has its keys', () => {
+void test('a hint reads as a Windows keyboard has its keys', () => {
   for (const [mac, windows] of [
     ['AIチャットを表示 (⌘⇧C)', 'AIチャットを表示 (Ctrl+Shift+C)'], ['送る（⌘+Enter）', '送る（Ctrl+Enter）'], ['⌘Enter またはほかの所', 'Ctrl+Enter またはほかの所'],
     ['文字の大きさ（⌘⌥0〜3）', '文字の大きさ（Ctrl+Alt+0〜3）'], ['⌘/Ctrl + Enter で回答', 'Ctrl + Enter で回答'], ['⌘K でいつでも', 'Ctrl+K でいつでも'],
@@ -19,7 +19,7 @@ test('a hint reads as a Windows keyboard has its keys', () => {
   assert.doesNotMatch(texts, /[⌃⌘⌥⇧]/)
 })
 
-test('only a Windows PC gets them; a Mac keeps the hint as written', async () => {
+void test('only a Windows PC gets them; a Mac keeps the hint as written', async () => {
   const real = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
   try {
     for (const [platform, shown] of [['Win32', '送る（Ctrl+Enter）'], ['MacIntel', '送る（⌘+Enter）']]) {
@@ -41,7 +41,7 @@ const SAYS_ITS_OWN: Record<string, string> = {
   'features/voice/components/VoiceShortcutSettings.tsx': 'voice input: a Mac\'s only',
 }
 
-test('a key hint in the renderer goes through keyHints', () => {
+void test('a key hint in the renderer goes through keyHints', () => {
   const files = (readdirSync(SRC, { recursive: true }) as string[]).map(f => f.split(path.sep).join('/'))
     .filter(f => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && f !== 'i18n/keyHints.ts')
   const past = files.filter(f => {
@@ -51,7 +51,7 @@ test('a key hint in the renderer goes through keyHints', () => {
   assert.deepEqual(past, Object.keys(SAYS_ITS_OWN).sort())
 })
 
-test('…and so does every language\'s text file', () => {
+void test('…and so does every language\'s text file', () => {
   const setup = withoutComments(readFileSync(path.join(SRC, 'i18n/index.ts'), 'utf8'), 'i18n/index.ts')
   const texts = [...setup.matchAll(/translation:\s*([^\s}]+)/g)].map(m => m[1])
   assert.ok(texts.length >= 2)
