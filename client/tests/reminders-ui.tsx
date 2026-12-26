@@ -7,6 +7,7 @@
 // `?ask=1`: the site names the steps alone, and one has two people. `?names=1`: it names the steps alone.
 // `?stranger=1`: one on the site is no colleague ACB knows. `?many=1`: eight steps, three with people to approve.
 // `?few=1`: the server warns that the times may not reach everyone.
+// `?unseen=1` (with `off`): whom it goes to could not be checked on the site.
 // `?at=record`: `?used=1` the texts are used up, someone got none; `?ended=1` it stopped, with what is left. `?theme=dark`. Calls are kept in `window.__calls`.
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -54,6 +55,7 @@ const offer = (c: Content): ReminderOffer => ({
   // Of several where one settles it, the chosen one's alone: the card takes no other.
   letters: c.steps.flatMap((s, step) => s.people.flatMap(({ name }, i) => (name === null || (typeof s.unnamed === 'object' && s.unnamed.to !== null && s.unnamed.to !== i) ? [] : [{ step, name, texts: c.texts.map(t => t.split('{相手}').join(name).split('{段}').join(s.name)) }]))),
   on: !has('off'), watchesSource: true, stepNamesOnly: has('names') || has('ask'), skipped: SKIPPED, members: MEMBERS, warnings: has('few') ? ['この回数だと、2次承認より後の人には届かないかもしれません。'] : [],
+  ...(has('unseen') ? { notSeen: 'だれを通るかを、サイトの画面で確かめられませんでした。' } : {}),
 })
 const changed = (o: ReminderOffer, change: ReminderChange): ReminderOffer => offer({
   texts: o.texts, times: o.times, waitHours: o.waitHours, ...('step' in change ? {} : change),

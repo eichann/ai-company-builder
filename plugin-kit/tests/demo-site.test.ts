@@ -3,8 +3,7 @@
  * How it plays in a browser: ui-test/self/demo-site.spec.ts. Every site here is fictional.
  */
 import { strict as assert } from 'node:assert'
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -13,6 +12,7 @@ import { demoPieces } from '../src/demo/pieces-built'
 import { recordedWords, sitePlayFiles } from '../src/demo/site/play'
 import { loadPlugin } from '../src/load'
 import { slotsOf } from '../src/preview-server'
+import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const KIT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SAMPLE = join(KIT, 'sample-approval')
@@ -22,7 +22,7 @@ after(() => { for (const r of roots) rmSync(r, { recursive: true, force: true })
 type Edit = (text: string) => string
 /** The sample's demo with its files changed, read. */
 function read(edits: { script?: Edit; site?: Edit; skill?: Edit } = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'acb-kit-demo-site-'))
+  const root = makeTempDir('acb-kit-demo-site-')
   roots.push(root)
   cpSync(join(SAMPLE, 'demo'), root, { recursive: true })
   const change = (file: string, edit?: Edit) => {

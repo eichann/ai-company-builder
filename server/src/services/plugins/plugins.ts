@@ -79,7 +79,7 @@ export function createPluginService(deps: PluginServiceDeps) {
   /** The company's retired types for the type plan (`PluginServiceDeps.retiredType`). */
   const retiredIn = (companyId: string) => (type: string) => deps.retiredType?.(companyId, type) ?? false
   const evaluation = createPluginEvaluation(deps)
-  const { inWordsNow, parseForCompany, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate } = evaluation
+  const { inWordsNow, parseForCompany, parseInForce, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate } = evaluation
   const { listItem, detail } = createPluginViews({ ...deps, evaluation })
   const relayScope = createPluginRelayScope(deps)
   const aiTools = createPluginAiTools({ ...deps, evaluation })
@@ -89,7 +89,7 @@ export function createPluginService(deps: PluginServiceDeps) {
     const found = shelf.find(companyId, install.pluginId, install.version)
     const row = companyData.forCompany(companyId).plugins.mapping(install.pluginId, install.mappingVersion)
     const editing = found && found.fingerprint === install.fingerprint ? useForEditing(companyId, found) : null
-    const parsed = row && editing?.ok ? parseForCompany(companyId, editing.use, row.text) : null
+    const parsed = row && found && editing?.ok ? parseInForce(companyId, found, editing.use, row.text) : null
     if (!parsed?.ok) return 'unreadable'
     return Object.fromEntries(Object.entries(parsed.mapping.objects).map(([object, o]) =>
       [object, Object.fromEntries(Object.entries(o.fields).map(([field, f]) => [field, f.write]))]))
@@ -189,6 +189,34 @@ export function createPluginService(deps: PluginServiceDeps) {
       if (after.problem && CONNECTOR_PROBLEMS.includes(after.problem)) out.push(i.pluginId)
     }
     return out
+  }
+
+  /**
+   * The folder a business plugin's mapping puts records of `type` in (`visible_to_folder`): its own object's, or — a type
+   * the mapping does not name — the one folder all the others go to. `folder: null`: the whole company, or no mapping at
+   * all. Null: it cannot be told (the package or the mapping is not readable, or it names several folders).
+   */
+  function typePlace(companyId: string, type: string): { folder: string | null } | null {
+    const repo = companyData.forCompany(companyId).plugins
+    const owner = repo.installs().map(i => ({ install: i, manifest: shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest }))
+      .find(o => o.manifest?.role === 'business' && o.manifest.types.includes(type))
+    if (!owner?.manifest) return null
+    const { pluginId, mappingVersion } = owner.install
+    if (mappingVersion === 0) return { folder: null }
+    const yaml = parseYamlLite(repo.mapping(pluginId, mappingVersion)?.text ?? '')
+    if (!yaml.ok || !isYamlMap(yaml.value)) return null
+    const own: Array<string | null> = []
+    for (const [object, use] of Object.entries(owner.manifest.uses?.objects ?? {})) {
+      const mapped = yaml.value[object]
+      if (use.recordType !== type || !isYamlMap(mapped)) continue
+      const said = mapped.visible_to_folder
+      if (said === undefined || said === null) { own.push(null); continue }
+      const path = typeof said === 'string' ? normalizeRepoPath(said) : null
+      if (!path) return null
+      own.push(path)
+    }
+    const places = new Set(own.length > 0 ? own : mappingFolders(companyId, pluginId, mappingVersion))
+    return places.size > 1 ? null : { folder: [...places][0] ?? null }
   }
 
   /** The folders a business plugin's mapping puts its records in (`visible_to_folder`), each once. */
@@ -538,6 +566,8 @@ export function createPluginService(deps: PluginServiceDeps) {
       return ok({ folders: mappingFolders(companyId, pluginId, install.mappingVersion), types: pkg?.manifest.types ?? [], onShelf: pkg !== undefined })
     },
 
+    typePlace,
+
     /** The installed business plugin a type is of, on or off; null when none on the shelf declares it. One type has one owner. */
     typeOwner(companyId: string, type: string): string | null {
       return companyData.forCompany(companyId).plugins.installs().find(i => {
@@ -655,7 +685,7 @@ export function createPluginService(deps: PluginServiceDeps) {
       if (await shelf.isStopped(c.install.pluginId, c.install.version)) return { ok: false, problem: 'connector-stopped' }
       const source = text ?? (install.mappingVersion > 0 ? repo.mapping(install.pluginId, install.mappingVersion)?.text ?? null : null)
       if (source === null) return { ok: false, problem: 'mapping-invalid', errors: ['読み替え表がまだありません'] }
-      const parsed = parseForCompany(companyId, c.use, source)
+      const parsed = text === null ? parseInForce(companyId, found, c.use, source) : parseForCompany(companyId, c.use, source)
       if (!parsed.ok) return { ok: false, problem: 'mapping-invalid', errors: parsed.errors }
       // A text being edited is checked as saving it would be (全社 is a choice: records.md); the mapping in force is not.
       // An interface link is never filled by an import, in force or not: checking says so either way.

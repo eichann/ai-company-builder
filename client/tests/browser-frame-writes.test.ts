@@ -680,6 +680,8 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     ...(w.accounts ? {
       async accountMarker(meta: string) {
         w.calls.push(`account ${meta}`)
+        // As the window: what it was not told of when it was entered, it cannot read while a write is held.
+        if (hooks && hooks.accountMarker !== meta) return null
         const i = w.accountReads = (w.accountReads ?? 0) + 1
         return w.accounts![Math.min(i, w.accounts!.length) - 1] ?? null
       },
@@ -3163,6 +3165,25 @@ test('a card waiting for the person\'s press keeps the run\'s lease (no step) fo
   const after = w.waits ?? 0
   await new Promise(resolve => setTimeout(resolve, 100))
   assert.equal(w.waits ?? 0, after, 'nothing keeps the lease once the run is over')
+})
+
+test('whom the page goes through is asked of 催促 when the page cannot be read too, with how much the operator had done by then', async () => {
+  const run = async (heldPage?: WorkWorld['heldPage']) => {
+    const asked: unknown[][] = []
+    const reminder = { card: () => undefined, page: async (...a: unknown[]) => { asked.push([a[0] === null, a[1]]) }, press: async () => null, notSent: async () => {}, revise: async () => null, permit: async () => null, entrust: async () => null, stop: async () => null }
+    const { wiring, tool } = workWorld({
+      promise: true, press: true, answers: ['{"do":"click","ref":3}', CLICK_SAVE, DONE_PLAIN], reminders: { clearWaiting: async () => {}, prepare: async () => reminder }, ...(heldPage ? { heldPage } : {}),
+      frameStart: () => ({ kind: 'ok', value: BOUND({ confirm: 'person', body: ['title'], show: {} } as never) }),
+    })
+    const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON, remind: REMIND })
+    for (let i = 0; i < 400 && !viewOf(wiring)?.press; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    await wiring.press(COMPANY, FRAME_RUN, 3, false)
+    await words
+    return asked
+  }
+  assert.deepEqual(await run(), [[false, 2]])
+  assert.deepEqual(await run({ words: async () => null }), [[true, 2]])
+  assert.deepEqual(await run({ words: async () => { throw new Error('gone') } }), [[true, 2]])
 })
 
 test('a Skill\'s account marker: a write is sent only while the site has the account the work began with', async () => {

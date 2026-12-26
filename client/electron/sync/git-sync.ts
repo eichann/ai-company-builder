@@ -90,11 +90,11 @@ import { LOCAL_ONLY_FOLDERS } from '../../../shared/core/local-folders'
 import { isOfficeLockFile, OFFICE_LOCK_EXCLUDE_PATTERNS } from '../../shared/office-lock-files'
 import { findOpenFiles, openFilesStoppedMessage, removeLockFiles } from './open-files'
 import { isSkillLeftover, skillExcludeLines, SKILL_LEFTOVER_PATTERNS } from '../../shared/skill-leftovers'
-import { NEEDS_MEMBER_ERROR, type ReceiveResult } from '../../shared/auto-sync'
+import { NEEDS_MEMBER_ERROR, type ReceiveResult, type ReceiveWait } from '../../shared/auto-sync'
 import { pushRefusalOf } from '../../../shared/core/push-limits'
 import { LARGE_FILES_UNKNOWN_MESSAGE, madePublicWaitingMessage, PUSH_FAILED_MESSAGE, PUSH_TOO_LARGE_MESSAGE, SERVER_DISK_LOW_MESSAGE, refusedThenPushFailedMessage, SAME_FILE_UNRESOLVED_MESSAGE, sameFileChangedMessage, SERVER_UNREACHABLE_MESSAGE, SIGN_IN_REFUSED_MESSAGE, unreadFilesNote, YOUR_EDITED_VERSION_IN_BACKUP_HISTORY } from '../../shared/sync-notice-text'
 import type { BackupReason } from '../../shared/backup-reasons'
-import { receiveIntoRepo, type RepoReceiveOutcome } from './receive'
+import { receiveIntoRepo, waitsOf, type RepoReceiveOutcome } from './receive'
 import { literalPathspec, literalPathspecs } from '../../shared/git-pathspec'
 import { stagedAutoCommitMessage } from './auto-message'
 import { clearStaleLocks, isDiskFull, lockFailureMessage, pruneRecoveryRefs, recoverInterruptedState, recoveryNote, REPOSITORY_BUSY_MESSAGE, type KeptBeforeRecovery } from './interrupted'
@@ -2070,7 +2070,7 @@ export function createGitSync(deps: SyncDeps): GitSync {
     for (const placement of await placePrivateFolders(d, repoPath, scopes)) {
       const { scope } = placement
       if (placement.kind === 'failed') {
-        reports.push({ path: scope.path, success: false, errorType: 'network', error: `非公開フォルダをダウンロードできませんでした。\n${placement.error}` })
+        reports.push({ path: scope.path, success: false, errorType: 'network', error: placement.error })
         continue
       }
       if (placement.movedAside) movedAside.push({ folder: scope.path, backupPath: placement.movedAside })
@@ -2207,12 +2207,12 @@ export function createGitSync(deps: SyncDeps): GitSync {
       await lockState(dir)
       return receiveIntoRepo(deps.createGit(dir), dir, deps.log, deps.officeLockProbe)
     })
-    const openFiles: string[] = []
+    const waits: ReceiveWait[] = []
     if (ofOtherServer(repoPath)) return { success: false, received: 0, heldBack: 0 }
     const company = await receiveOne(repoPath)
     if (company.kind === 'offline') return { success: false, received: 0, heldBack: 0, offline: true }
     outcomes.push(company)
-    if (company.kind === 'held-back') openFiles.push(...company.openFiles ?? [])
+    waits.push(...waitsOf('', company))
     // Each readable private folder already on this computer (nothing is
     // cloned or removed here: access changes are the next sync's job).
     const cache = readPrivateScopesCache(repoPath)
@@ -2224,13 +2224,13 @@ export function createGitSync(deps: SyncDeps): GitSync {
         if (!dir || await cloneStateOf(deps.createGit, dir, scope) !== 'clone') continue
         const outcome = await receiveOne(dir)
         outcomes.push(outcome)
-        if (outcome.kind === 'held-back') openFiles.push(...(outcome.openFiles ?? []).map(f => `${scope.path}/${f}`))
+        waits.push(...waitsOf(scope.path, outcome))
       }
     }
     const received = outcomes.reduce((n, o) => n + (o.kind === 'received' ? o.files : 0), 0)
     const heldBack = outcomes.filter(o => o.kind === 'held-back').length
     if (received > 0 || heldBack > 0) deps.log.log('Auto receive: received', { files: received, heldBack })
-    return { success: true, received, heldBack, ...(openFiles.length > 0 ? { openFiles } : {}) }
+    return { success: true, received, heldBack, ...(waits.length > 0 ? { waits } : {}) }
   }
 
   sync.isRunning = () => syncLocks.size > 0

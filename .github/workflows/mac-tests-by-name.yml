@@ -1,0 +1,49 @@
+name: Mac tests by name
+
+# A few of the app's Mac tests on one of GitHub's Macs, by hand, for a branch being worked on:
+#   gh workflow run mac-tests-by-name.yml --ref <branch> -f files="browser-list-electron.test.ts sync/scenarios.test.ts"
+#
+# One Mac instead of the eight jobs of "CI (macOS)": GitHub gives this repository five at a time, and 21 full runs
+# started by hand in one working day held more of them than main's own (2026-12-26), while pull requests that touch
+# sync waited 15 minutes for one.
+#
+# A workflow of its own, not an input of ci-mac.yml: a green run here says these files passed and nothing else. It has
+# no "Mac gate (macOS)", so that name, and a green "CI (macOS)" run, still mean that every Mac job ran and passed
+# (what an app release asks for).
+on:
+  workflow_dispatch:
+    inputs:
+      files:
+        description: Test files of client/tests/, with spaces between (such as browser-list-electron.test.ts sync/scenarios.test.ts)
+        type: string
+        required: true
+
+run-name: 'Mac tests by name: ${{ inputs.files }}'
+
+concurrency:
+  group: mac-tests-by-name-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  named:
+    name: Only the named tests (macOS)
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+      # First, as in ci-mac.yml: a failed download shows here rather than as a test failure.
+      - name: Fetch the Electron binary
+        if: contains(inputs.files, '-electron')
+        working-directory: client
+        run: npx --no install-electron
+      # Read as words, never as shell: the names go to the script as they are, and it refuses one that is no test.
+      - name: Run them
+        env:
+          FILES: ${{ inputs.files }}
+        run: |
+          read -r -a files <<< "$FILES"
+          node .github/scripts/client-tests.mjs macos --only "${files[@]}"

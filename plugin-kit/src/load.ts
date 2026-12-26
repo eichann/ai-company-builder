@@ -1,8 +1,9 @@
 /** A version folder and its sample company, ready for the preview, the screens and the screen tests. */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { checkFolder, type CheckResult } from './checker'
-import { combineUse, type PluginManifest } from './contract'
+import { useOfConnector } from './connector-use'
+import type { PluginManifest } from './contract'
 import { loadSampleData, typesWithCore, type SampleData } from './sample-data'
 import { createWorld, type World } from './world'
 
@@ -40,16 +41,9 @@ export function onTheFirstDay(loaded: Loaded): Loaded {
  */
 function withConnector(check: CheckResult, samplePath: string): { manifest: PluginManifest; label: string | null } {
   const manifest = check.manifest!
-  const alone = { manifest, label: null }
-  if (!manifest.uses) return alone
-  let at: unknown
-  try { at = (JSON.parse(readFileSync(samplePath, 'utf8')) as { real?: { connector?: unknown } }).real?.connector } catch { return alone }
-  if (typeof at !== 'string') return alone
-  const dir = resolve(dirname(samplePath), at)
-  if (!existsSync(dir)) return alone
-  const connector = checkFolder(dir).manifest
-  if (!connector) return alone
-  const used = combineUse({ manifest, types: check.types }, connector)
+  const use = useOfConnector(manifest, check.types, samplePath)
+  if (!use) return { manifest, label: null }
+  const { at, connector, used } = use
   // As the core: a use that does not fit its connector is not put in at all (said, not run without its operations).
   if (!used.ok) throw new Error([`見本のつなぎ先（${at}）と、このプラグインの使い方が合いません:`, ...used.errors.map(e => `- ${e}`)].join('\n'))
   return { manifest: { ...manifest, objects: used.value.manifest.objects, operations: used.value.manifest.operations }, label: connector.label }

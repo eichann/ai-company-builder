@@ -34,6 +34,9 @@ export const REMINDER_DESK_WORDS = {
   // To the member.
   changed: '内容が変わりました。もう一度確かめて、押してください。まだ送っていません。',
   unsure: '催促を任せられたかを確かめられませんでした。もう一度押してください。催促なしで進めるときは、チェックを外してください。まだ送っていません。',
+  /** On the offer, when whom it goes through is not the site's own table: the page has none, or it could not be read. */
+  noTable: '相手は、AI が用意したものです。送る画面に、だれを通るかの表は見つかりませんでした。',
+  notSeen: 'だれを通るかを、サイトの画面で確かめられませんでした。催促するときは、チェックを入れて、相手が合っているか確かめてください。',
   gone: 'この内容は、もう新しいものに替わっています。もう一度確かめてください。',
   failed: 'うまくいきませんでした。少し待ってから、もう一度押してください。',
 } as const
@@ -51,8 +54,8 @@ export interface ReminderDeskDeps {
 /** A request's 催促, held by the run that sends it (features/browser/work.ts). */
 export interface RunReminder {
   card(): ReminderCard | undefined
-  /** The page the request is sent from, right before its card is up: its own table of steps stands in the place of what the AI read. */
-  page(words: BrowserPageWords | null): Promise<void>
+  /** The page the request is sent from, right before its card is up: its own table of steps stands in the place of what the AI read. `acted`: how many actions the AI has made in the site by now. */
+  page(words: BrowserPageWords | null, acted: number): Promise<void>
   /** With the request's press, before it goes (`undefined`: the card had nothing to choose). Null: go on; else why the press does not count yet. */
   press(choice: ReminderChoice | undefined): Promise<string | null>
   /** The request surely did not go. */
@@ -216,6 +219,13 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
       let declined = false
       /** The site itself names nobody of the company: nothing is offered for this request. */
       let nobody = false
+      /**
+       * Whom the plan is of, once the page the request is sent from was asked: what the site's own table says (null: also when it
+       * was not asked), or still what the AI gave — the page has no such table (`none`), or it could not be read (`unread`).
+       */
+      let ofAi: 'none' | 'unread' | null = null
+      /** The plan's people are the site's own, as it showed them at that many actions: never said to be the AI's from then on. */
+      let ofSite: number | null = null
       /** A press went whose answer never came. */
       let unsure = false
       let askedAt = 0
@@ -264,17 +274,28 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
         card() {
           if (!mine() || declined) return undefined
           if (on) { const reminder = onRecordOf(on, { via: deps.service.name, again: null }); return reminder ? { is: 'on', reminder } : undefined }
-          if (here) return { is: 'offer', offer: offerOf(here.preview, { via: deps.service.name, on: !turnedOff.has(box), members, ownTexts: ask.texts === null, namesNoOne }) }
+          if (here) {
+            const offer = offerOf(here.preview, { via: deps.service.name, on: ofAi !== 'unread' && !turnedOff.has(box), members, ownTexts: ask.texts === null, namesNoOne })
+            if (ofAi === 'unread') return { is: 'offer', offer: { ...offer, notSeen: REMINDER_DESK_WORDS.notSeen } }
+            return { is: 'offer', offer: ofAi === null ? offer : { ...offer, warnings: [REMINDER_DESK_WORDS.noTable, ...offer.warnings] } }
+          }
           if (!needs) return { is: 'none' }
           // The member may have allowed it in the browser meanwhile: the card is read again and again while it is up.
           if (!asking && now() - askedAt >= PERMIT_AGAIN_MS) asking = show(plan).catch(() => null).finally(() => { asking = null })
           return { is: 'permit', via: deps.service.name, needs }
         },
-        async page(words) {
+        async page(words, acted) {
+          if (!mine() || on || unsure || declined || nobody || !route) return
           // A frame's words are not in it: its table may be another's.
-          if (!mine() || on || unsure || declined || nobody || !route || !words || words.frames) return
-          const read = readSeenRoute(route, pointPage(words))
-          if (read.is !== 'read') return
+          const read = words && !words.frames ? readSeenRoute(route, pointPage(words)) : { is: 'unread' as const }
+          // Not read is not "as the AI read it": the member is told, and nothing is entrusted unless they tick it.
+          if (read.is !== 'read') {
+            // As the site showed them, and the AI did nothing since that could have changed whom it goes through.
+            if (ofSite !== acted) ofAi = ofSite === null ? read.is : 'unread'
+            return
+          }
+          ofAi = null
+          ofSite = acted
           const steps = planSteps(stepsOnPage(read.steps, ask.steps), everybody, me)
           // The site itself says so: what the AI read of others is not offered.
           if (!steps.some(s => s.asks !== 'nobody' && s.people.some(p => p.member !== null))) { here = null; needs = null; nobody = true; return }
@@ -295,7 +316,8 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
           // Nothing to choose is no 「no」: what must be allowed first may still be, and entrusted after the press.
           if (choice === undefined) return null
           declined = true
-          turnedOff.add(box)
+          // Off because the site could not be read is not the member's own habit.
+          if (ofAi !== 'unread') turnedOff.add(box)
           return null
         },
         async notSent() { if (await takeBack() !== null) leftOver.add(recordKey(companyId, plan.recordId)); declined = true },
