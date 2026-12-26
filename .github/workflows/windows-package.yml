@@ -1,0 +1,56 @@
+name: Windows package
+
+# The Windows app made the way it is distributed, then installed, started, closed and removed on GitHub's own Windows.
+# Not a required check. It is not signed, and what it makes is kept nowhere: no artifact and no release, since anyone
+# can download those from a public repository. Runs by hand and for a pull request that touches how the app is packed.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main, 'next/**']
+    paths:
+      - client/package.json
+      - client/scripts/before-pack.mjs
+      - client/scripts/check-trust-root.ts
+      - client/scripts/check-preloads.mjs
+      - client/scripts/build-speech.mjs
+      - client/scripts/universal-git.mjs
+      - client/scripts/try-windows-package.ps1
+      - .github/workflows/windows-package.yml
+  workflow_dispatch:
+
+concurrency:
+  group: windows-package-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Build, install, start, close and remove (Windows)
+    # A draft runs nothing, as in ci.yml.
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # As windows.yml: the app's packages alone, not the server's SQLite.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter "./client..."
+      - name: Build
+        working-directory: client
+        run: pnpm build --win --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Install, start, close, remove
+        working-directory: client
+        shell: pwsh
+        run: ./scripts/try-windows-package.ps1
