@@ -9,10 +9,10 @@
  * standard three are repaired, `uid` makes Node fork and exec, and /bin/sh closes the rest before it becomes the program.
  * Arguments stay positional: nothing a caller hands over is shell source. Windows has no such problem and no /bin/sh.
  */
-import { ChildProcess, spawn, type ChildProcessWithoutNullStreams, type SpawnOptions } from 'node:child_process'
+import { ChildProcess, spawn, spawnSync, type ChildProcessWithoutNullStreams, type SpawnOptions } from 'node:child_process'
 import { fstatSync, openSync } from 'node:fs'
 import { posix, win32 } from 'node:path'
-import { logWarn } from './app-log'
+import { logErrorKind, logWarn } from './app-log'
 
 export interface HostProcessStart {
   /** Its full path. Windows refuses anything else; on a Mac /bin/sh would look a bare name up on `env`'s PATH. */
@@ -45,6 +45,8 @@ const CLOSE_INHERITED_THEN_EXEC =
   'for f in /dev/fd/*; do n="${f##*/}"; [ "$n" -gt 2 ] 2>/dev/null && eval "exec $n>&-" 2>/dev/null || true; done; exec "$0" "$@"'
 
 const ownGroups = new WeakSet<ChildProcess>()
+/** Windows: started and not known to have ended. Until Node reports the end it holds the process, so the number stays its own. */
+const runningOnWindows = new Set<ChildProcess>()
 
 export function startHostProcess(start: HostProcessStart): ChildProcessWithoutNullStreams {
   const options = { cwd: start.cwd, env: { ...start.env }, signal: start.signal, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] } satisfies SpawnOptions
@@ -53,6 +55,10 @@ export function startHostProcess(start: HostProcessStart): ChildProcessWithoutNu
     // Windows gives a program no sign to end by itself, so what it started would go on alone. Whoever stops it (the
     // Agent SDK, the signal above) stops all of it.
     child.kill = signal => { stopHostProcess(child, signal as NodeJS.Signals | undefined); return true }
+    if (child.pid) {
+      runningOnWindows.add(child)
+      child.once('exit', () => { runningOnWindows.delete(child) })
+    }
     return child
   }
   for (const fd of [0, 1, 2]) {
@@ -122,4 +128,22 @@ export function stopHostProcess(child: ChildProcess, signal: NodeJS.Signals = 'S
     try { process.kill(-child.pid, signal); return } catch { /* the group is gone */ }
   }
   child.kill(signal)
+}
+
+/** How long quitting may wait for Windows to end what still runs; after it the app ends all the same. */
+const QUIT_WAIT_MS = 3000
+
+/**
+ * The app ends now: the last thing it does, once everything is saved. Windows takes the programs started here down with
+ * the app, but not what they started (a command the AI was running would go on alone), so all of it is ended first, and
+ * waited for: a taskkill left behind would end with the app too. It cuts a command off as a stop in the consultation does.
+ * On a Mac nothing is done: a program is told by whoever runs it (the Agent SDK, at exit) and ends its own commands.
+ * An app that crashes or is killed does not get here.
+ */
+export function stopHostProcessesAtQuit(waitMs = QUIT_WAIT_MS): void {
+  if (runningOnWindows.size === 0) return
+  const pids = [...runningOnWindows].flatMap(child => ['/pid', String(child.pid)])
+  runningOnWindows.clear()
+  const { error, status } = spawnSync(windowsSystemProgram('taskkill.exe'), [...pids, '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: waitMs })
+  if (error || status !== 0) logWarn('host-process', 'what still ran could not be ended before quitting', error ? { error: logErrorKind(error) } : { exit: status })
 }

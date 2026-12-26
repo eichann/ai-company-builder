@@ -249,6 +249,7 @@ import { createStepWriteAreas } from './features/plugin-steps/write-areas'
 import { registerAppCommandsIpc } from './features/app-commands/ipc'
 import { createStartupTimeline } from './services/startup-timeline'
 import { appLog, logError, logInfo, logId, safeLog } from './app-log'
+import { stopHostProcessesAtQuit } from './host-process'
 // lane C ▲
 
 // The always-on startup timeline (services/startup-timeline.ts, shared/startup-timeline.ts): a timestamp per phase
@@ -275,7 +276,8 @@ const runQuitHooks = (hooks: Array<() => void>) => () => {
   }
 }
 app.on('before-quit', runQuitHooks(quitHooks.before))
-app.on('will-quit', runQuitHooks(quitHooks.will))
+// Last, after every save: it may take a moment (Windows only), and nothing is asked any more.
+app.on('will-quit', () => { runQuitHooks(quitHooks.will)(); stopHostProcessesAtQuit() })
 const lifecycle: AppLifecycle = {
   beforeQuit: fn => { quitHooks.before.push(fn) },
   willQuit: fn => { quitHooks.will.push(fn) },

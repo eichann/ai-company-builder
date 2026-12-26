@@ -6,6 +6,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { startHostProcess, stopHostProcess, type HostProcessStart } from '../electron/host-process'
 import { findCodex } from '../electron/agents/codex-rpc'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
@@ -98,6 +100,45 @@ for (const [how, stop] of [
     } finally { process.chdir(before); if (alive()) process.kill(grandchild) }
   })
 }
+
+/** The app's end, played by a plain parent: it starts a program that runs a command, ends, and the command's marks go on or not. */
+async function commandAfterQuit(atQuit: string): Promise<{ goesOn: boolean; quitMs: number }> {
+  const dir = makeTempDir('acb-host-win-')
+  const marks = path.join(dir, 'marks')
+  const command = `setInterval(() => require("fs").appendFileSync(${JSON.stringify(marks)}, "."), 50)`
+  const program = `const c = require("child_process").spawn(process.execPath, ["-e", ${JSON.stringify(command)}], { stdio: "ignore", detached: true, windowsHide: true }); require("fs").writeFileSync(${JSON.stringify(path.join(dir, 'pid'))}, String(c.pid)); setInterval(() => {}, 1000)`
+  const parent = path.join(dir, 'parent.mts')
+  fs.writeFileSync(parent, `import fs from 'node:fs'
+import { startHostProcess, stopHostProcessesAtQuit } from ${JSON.stringify(new URL('../electron/host-process.ts', import.meta.url).href)}
+for (let i = 0; i < 2; i++) startHostProcess({ command: process.execPath, args: ['-e', i ? 'setInterval(() => {}, 1000)' : ${JSON.stringify(program)}], env: process.env })
+const wait = setInterval(() => {
+  if (!fs.existsSync(${JSON.stringify(marks)})) return
+  clearInterval(wait)
+  const from = Date.now()
+  ${atQuit}
+  console.log(Date.now() - from)
+  process.exit(0)
+}, 20)
+`)
+  const size = () => fs.statSync(marks).size
+  let grandchild = 0
+  try {
+    const ran = spawnSync(process.execPath, ['--import', 'tsx', parent], { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf-8', timeout: 60_000 })
+    assert.equal(ran.status, 0, ran.stderr)
+    grandchild = Number(fs.readFileSync(path.join(dir, 'pid'), 'utf-8'))
+    const before = size()
+    await new Promise(r => setTimeout(r, 1500))
+    return { goesOn: size() > before, quitMs: Number(ran.stdout) }
+  } finally { try { process.kill(grandchild) } catch { /* ended */ } }
+}
+
+test('Windows: when the app quits, the command a program was running ends with it; without that, Windows lets it go on', windows, async t => {
+  assert.equal((await commandAfterQuit('')).goesOn, true, 'the control: this command does outlive the app')
+  // Twice: a second quit is nothing.
+  const quit = await commandAfterQuit('stopHostProcessesAtQuit(); stopHostProcessesAtQuit()')
+  t.diagnostic(`quitting waited ${quit.quitMs} ms`)
+  assert.equal(quit.goesOn, false)
+})
 
 test('Windows: Codex is never taken from a folder of PATH that depends on the current one', windows, () => {
   const [here, full] = [makeTempDir('acb-host-win-'), makeTempDir('acb-host-win-')]
