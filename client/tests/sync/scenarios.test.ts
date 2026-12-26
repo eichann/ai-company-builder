@@ -794,7 +794,7 @@ describe('git:sync multi-member scenarios', { concurrency: CONCURRENCY }, () => 
     await settleAndCheck(world)
   })
 
-  test('a teammate pushes between pull and push: push_failed, then the next sync succeeds', async t => {
+  test('a teammate sends between pull and push: one press takes theirs and sends mine, with the same handling of a conflict', async t => {
     const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }], seed: { 'shared.md': '0\n' } })
     const [a, b] = world.members
     a.write('a.md', 'a\n').write('shared.md', 'from a\n')
@@ -802,13 +802,101 @@ describe('git:sync multi-member scenarios', { concurrency: CONCURRENCY }, () => 
       b.write('b.md', 'b\n').write('shared.md', 'from b\n')
       ok(await b.sync(), 'b')
     })
-    const raced = await a.sync()
-    assert.equal(raced.result.success, false)
-    assert.equal(raced.result.errorType, 'push_failed')
-    assert.equal(a.hasPendingPush(), true)
     const out = ok(await a.sync(), 'a')
     assert.deepEqual(out.result.conflictFiles, ['shared.md'])
     assert.equal(world.serverFile('a.md')?.toString(), 'a\n')
+    assert.equal(world.serverFile('shared.md')?.toString(), 'from b\n', 'the server version wins, as always')
+    const kept = a.backups().find(k => k.metadata.reason === 'conflict')
+    assert.ok(kept)
+    assert.equal(fs.readFileSync(path.join(a.dir, '.backups', kept.folder, 'shared.md'), 'utf-8'), 'from a\n')
+    assert.equal(a.hasPendingPush(), false)
+    await settleAndCheck(world)
+  })
+
+  test('what the first try did is still told after the second one went through', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }], seed: { 'one.md': '0\n', 'two.md': '0\n' } })
+    const [a, b] = world.members
+    b.write('one.md', 'b1\n')
+    ok(await b.sync(), 'b')
+    a.write('one.md', 'a1\n').write('two.md', 'a2\n')
+    a.beforeNextPush(async () => {
+      b.write('two.md', 'b2\n')
+      ok(await b.sync(), 'b')
+    })
+    const out = ok(await a.sync(), 'a')
+    assert.equal(out.result.hadConflicts, true)
+    assert.deepEqual([...out.result.conflictFiles ?? []].sort(), ['one.md', 'two.md'])
+    assert.equal(out.result.message?.match(/ほかの人も同じところを変えていた/g)?.length, 2, out.result.message)
+    const kept = a.backups().filter(k => k.metadata.reason === 'conflict').map(k => k.folder)
+    assert.equal(kept.length, 2, 'each try keeps its own copies')
+    assert.ok(out.result.backupPath)
+    await settleAndCheck(world)
+  })
+
+  test('a deletion made while the teammate was sending is asked about in the second try too', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }], seed: { 'keep.md': 'k\n', 'x.md': '0\n' } })
+    const [a, b] = world.members
+    a.write('a.md', 'a\n').willAnswer('deletedFiles', 'cancel')
+    a.beforeNextPush(async () => {
+      b.write('x.md', 'b\n')
+      ok(await b.sync(), 'b')
+      a.remove('keep.md')
+    })
+    const out = await a.sync()
+    assert.deepEqual(out.dialogs.map(d => [d.kind, d.answer]), [['deletedFiles', 'cancel']])
+    assert.equal(out.result.success, false)
+    assert.equal(world.serverFile('keep.md')?.toString(), 'k\n')
+    assert.equal(world.serverFile('a.md'), null, 'nothing was sent past the question')
+    await settleAndCheck(world)
+  })
+
+  test('teammates first every time: three tries, then the true reason and nothing lost', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }], seed: { 'x.md': '0\n' } })
+    const [a, b] = world.members
+    a.write('a.md', 'a\n')
+    for (let i = 1; i <= 5; i++) a.beforeNextPush(async () => { b.write('x.md', `b${i}\n`); ok(await b.sync(), 'b') })
+    const before = a.pushAttempts
+    const out = await a.sync()
+    assert.equal(a.pushAttempts - before, 3, 'the first try and two more')
+    assert.equal(out.result.errorType, 'push_failed')
+    assert.match(out.result.error ?? '', /ほかの人の同期と重なった/)
+    assert.doesNotMatch(out.result.error ?? '', /インターネット/)
+    assert.equal(a.hasPendingPush(), true)
+    assert.equal(a.readText('a.md'), 'a\n')
+    a.clearPushHooks()
+    ok(await a.sync(), 'a')
+    assert.equal(world.serverFile('a.md')?.toString(), 'a\n')
+    await settleAndCheck(world)
+  })
+
+  test('a failure that does not say a teammate was first is not tried again', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }], seed: { 'x.md': '0\n' } })
+    const [a] = world.members
+    for (const fault of ['before-server', 'disk-low'] as const) {
+      a.write('a.md', `${fault}\n`).failNextPush(fault)
+      const head = world.serverHead()
+      const out = await a.sync()
+      assert.equal(out.result.errorType, 'push_failed', fault)
+      assert.doesNotMatch(out.result.error ?? '', /ほかの人の同期と重なった/)
+      assert.equal(world.serverHead(), head, `${fault}: a second try would have gone through`)
+      ok(await a.sync(), 'a')
+    }
+    await settleAndCheck(world)
+  })
+
+  test('a private folder a teammate sent to first goes through in the same press', async t => {
+    const world = World.create(t, { members: [{ name: 'a' }, { name: 'b' }], departments: ['人事'], seed: { '人事/規程.md': '1\n' } })
+    const [a, b] = world.members
+    const folder = world.createPrivateFolder('人事/評価', { viewers: ['a', 'b'], editors: ['a', 'b'], files: { '評価表.md': `${privateMarker('overtaken')}\n1\n` } })
+    ok(await a.sync(), 'a')
+    ok(await b.sync(), 'b')
+    a.write('人事/評価/a.md', `${privateMarker(folder)}\na\n`)
+    a.beforeNextPush(async () => {
+      b.write('人事/評価/b.md', `${privateMarker(folder)}\nb\n`)
+      ok(await b.sync(), 'b')
+    })
+    ok(await a.sync(), 'a')
+    assert.match(a.readText('人事/評価/b.md'), /b/)
     await settleAndCheck(world)
   })
 

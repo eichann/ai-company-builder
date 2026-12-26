@@ -1082,6 +1082,12 @@ export class Member {
     return this
   }
 
+  /** Drop the hooks no push has run yet. */
+  clearPushHooks(): this {
+    this.pushHooks.length = 0
+    return this
+  }
+
   /**
    * Make this member's next `times` `git push` calls throw. 'after-server':
    * the push really runs and the server accepts it, then the call fails the
