@@ -6,8 +6,13 @@
  * Built at import time from the process's database connection (src/db),
  * which tests point at a temporary DATA_DIR. Repositories prepare their
  * statements per call, so building them before initDatabase() is safe.
+ *
+ * Adding a service: wire it in its area's part, composition/<area>.ts — a part takes what it needs as arguments and
+ * returns what it made; what is built later comes as a closure, called only after construction. This file keeps the
+ * order of the parts and what they hand each other. It takes no new service or adapter of its own (tests/unit/
+ * layering.test.ts `STILL_WIRED_IN_THE_ROOT`, a list that only shrinks as the areas move out).
  */
-import { randomBytes, randomInt } from 'crypto'
+import { randomInt } from 'crypto'
 import type Database from 'better-sqlite3'
 import { db } from './db'
 import { sqliteCompanyRepository } from './adapters/sqlite/companies'
@@ -15,7 +20,6 @@ import { sqliteMembershipRepository } from './adapters/sqlite/memberships'
 import { sqliteInvitationTokens } from './adapters/sqlite/invitations'
 import { sqliteHoldingTicketLookup } from './adapters/sqlite/holding'
 import { sqliteComputeConfirmations } from './adapters/sqlite/compute-confirmations'
-import { quickJsSandbox } from './adapters/compute-sandbox'
 import { diskHoldingBlobStore } from './adapters/holding-blobs'
 import { sqliteCompanyData } from './adapters/sqlite/company-data'
 import { sqliteClientActivityRepository } from './adapters/sqlite/client-activity'
@@ -23,10 +27,6 @@ import { sqlitePushRejectionRepository } from './adapters/sqlite/push-rejections
 import { sqliteAgentEventRepository, sqliteAgentEventSettingsRepository } from './adapters/sqlite/agent-events'
 import { sqliteAgentSandboxRepository } from './adapters/sqlite/agent-sandbox'
 import { sqliteAgentBrowserRepository } from './adapters/sqlite/agent-browser'
-import { sqliteBrowserBlockedHostRepository } from './adapters/sqlite/browser-blocked-hosts'
-import { sqliteBrowserExecutionLookup } from './adapters/sqlite/browser-plans'
-import { sqliteBrowserLineExecutionLookup } from './adapters/sqlite/browser-lines'
-import { fileBrowserConnectorCatalog, fileBrowserOpenedList } from './adapters/browser-connector-catalog'
 import { sqliteAgentStopRepository } from './adapters/sqlite/agent-stops'
 import { sqliteBrokerTokenRepository, sqliteKeyBrokerRepository } from './adapters/sqlite/key-broker'
 import { sqliteTransactions } from './adapters/sqlite/transactions'
@@ -45,13 +45,12 @@ import type { CloudRunnerStarter } from './ports/cloud-runner'
 import { createCloudDispatch, nightAfterQuota } from './services/jobs/cloud-dispatch'
 import { createCloudRuns } from './services/jobs/cloud-runs'
 import { companyCloudLimits, createCloudHandover } from './services/jobs/cloud-handover'
-import { processCompanyLock, randomIds, sha256TokenDigest, systemClock, systemMonotonicClock } from './adapters/system'
+import { processCompanyLock, randomIds, sha256TokenDigest, systemClock } from './adapters/system'
 import { httpsUpstream } from './adapters/upstream-https'
 import { practiceUpstream } from './adapters/upstream-practice'
 import { timedUpstream } from './adapters/upstream-timed'
 import { timeSqliteCalls } from './adapters/sqlite/timing'
 import { requestOperations } from './lib/request-log'
-import { createTextSealer } from './adapters/sealed-text'
 import { diskPluginShelf } from './adapters/plugin-shelf'
 import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, REPOS_DIR, operatorUserIds, publicUrl, pushLimits, type PracticeUpstreams, cloudRunnerKey, cloudRunnerSetup } from './lib/config'
 import { statfsDiskSpace } from './adapters/disk-space'
@@ -75,27 +74,13 @@ import { createPrivateFolderService } from './services/private-folders'
 import { createCompanyScopeService } from './services/company-scopes'
 import { createAgentEventService } from './services/agent-events'
 import { createAgentSandboxService } from './services/agent-sandbox'
-import { createAgentBrowserService } from './services/agent-browser'
-import { createBrowserPlanService } from './services/browser-plans'
-import { createBrowserLineService } from './services/browser-lines'
-import { createBrowserSiteGrants } from './services/browser-site-grants'
-import { createBrowserDeviceService } from './services/browser-devices'
-import { createBrowserRecordingService } from './services/browser-recordings'
-import { createBrowserSkillDraftService } from './services/browser-skill-drafts'
-import { createBrowserAccessRequestService } from './services/browser-access-requests'
-import { createBrowserSkillRequestService } from './services/browser-skill-requests'
-import { BROWSER_SKILL_NOTICE_PREFIX, createBrowserSkillService } from './services/browser-skills'
-import { browserSkillSource } from './adapters/browser-skill-source'
-import { gitBrowserSkillWriter } from './adapters/browser-skill-writer'
-import { createBrowserRunService } from './services/browser-runs'
-import { createBrowserFrameService } from './services/browser-frames'
 import type { BrowserConnectorCatalog } from './ports/browser-plans'
 import type { BrowserOpenedListSource } from './ports/browser-lines'
 import { createTaskSettingsService } from './services/task-settings'
 import { createFeatureService } from './services/features'
 import { noticeTurnedOff } from '../shared/core/features'
 import { replyTarget, workSwitchPoliciesOf } from '../shared/core/task-settings'
-import { FULL_ACCESS_ROLES, resolveAccess } from '../shared/core/permissions'
+import { FULL_ACCESS_ROLES } from '../shared/core/permissions'
 import { createWorkSwitches } from './services/work-switches'
 import { createRecordSwitches } from './services/record-switches'
 import { createRecordUse } from './services/record-use'
@@ -191,6 +176,8 @@ import { GOOGLE_SCOPE, googleFeaturesOf } from '../shared/core/google'
 import { googleCalendarWritable } from './services/google-calendar'
 import { replyAsIncoming, wireConnectorsLane, wireCoreConnectors } from './composition/connectors'
 import { wireInboxLane } from './composition/inbox'
+import { operationsDoorDeps } from './composition/operations'
+import { browserMemberLeft, browserNoticeTexts, wireAgentBrowser, wireBrowser, wireBrowserSkillRequests } from './composition/browser'
 import { wirePluginsLane } from './composition/plugins'
 import { wireGoogle } from './composition/google'
 import { wireEntrustedReminders } from './composition/entrusted-reminders'
@@ -383,20 +370,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // The emergency stop (M2) and the push channel that announces policy changes.
   const push = createPushChannel()
   const agentSandbox = createAgentSandboxService({ ...repos, ...shared })
-  // 「ブラウザ操作」 (agent-browser.md): kept here, handed to the apps in their policy.
-  const agentBrowser = createAgentBrowserService({
-    ...repos, ...shared,
-    // A site removed or lowered to 見るだけ clears its 変えてよい rows (agent-browser.md "Who may use a site"); built below.
-    writeNoLongerAllowed: (companyId, hosts) => browserSiteGrants.writeNoLongerAllowed(companyId, hosts),
-    // 「外部の読み込み先」 the members' windows refused (services/browser-blocked-hosts.ts): an owner / admin adds each one to
-    // the domain's 「詳しい設定」 through its own save, or keeps it out. Reported only by a member who may use the domain
-    // now, at least 見るだけ (site grants: built below, asked only after construction).
-    blockedHosts: {
-      repo: sqliteBrowserBlockedHostRepository(conn), companyData: shared.companyData,
-      mayUse: (member, site) => browserSiteGrants.allows(member, site, 'read'),
-      noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
-    },
-  })
+  // 「ブラウザ操作」 (composition/browser.ts): the company's setting, handed to the apps in their policy; its services below.
+  const agentBrowser = wireAgentBrowser({ conn, repos, shared, push, siteGrants: () => browserSiteGrants })
   const agentStops = createAgentStopService({
     ...repos, ...shared,
     brokerEnabled: () => brokerVault.status().enabled,
@@ -409,90 +384,15 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // The member's own level per registered domain (agent-browser.md "Keeping a login on disk"); built below.
     browserLevels: member => browserSiteGrants.levelsFor(member),
   })
-  // 「ブラウザ操作」 plans (agent-browser.md "Plans, executions, permits and locks"): the approved
-  // combinations from shared/browser-connectors/approved.json; the member's setting and stops now.
-  // The PCs used for 「ブラウザ操作」 (agent-browser.md "This PC's registration"): the first check of both paths' gates.
-  const browserDevices = createBrowserDeviceService({
-    ...shared, tokenDigest: sha256TokenDigest, memberships: repos.memberships,
-    noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
+  // 「ブラウザ操作」's services (composition/browser.ts), all on `services` as they are.
+  const browser = wireBrowser({
+    conn, shared, push, agentBrowser, agentStops, agentPolicy, memberships: repos.memberships, hasCompanyFolder: companyFolders.has,
+    catalog: options.browserConnectors, opened: options.browserOpened,
+    // Built below; called only after construction.
+    memberOf: (companyId, userId) => access.memberOf(companyId, userId),
+    noticesOutside: (companyId, rows) => connectorsLane.noticesOutside(companyId, rows),
   })
-  // Who may use which registered site, and how (agent-browser.md "Who may use a site"): both paths' gates ask it.
-  const browserSiteGrants = createBrowserSiteGrants({
-    ...shared, memberships: repos.memberships, browserPolicy: member => agentBrowser.policyFor(member),
-    onChange: companyId => agentPolicy.announce(companyId),
-  })
-  // 「サイトを使えるようにする」: a member's sites, their level and their PC, decided with one press through the three above.
-  const browserAccessRequests = createBrowserAccessRequestService({
-    ...shared, memberships: repos.memberships, sites: agentBrowser, people: browserSiteGrants, pcs: browserDevices,
-    policyChanged: companyId => agentPolicy.announce(companyId),
-    noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
-  })
-  // 「ブラウザ操作」 recordings (agent-browser.md "Recording"): this PC's check and who may use the site (at least 見るだけ).
-  // A Skill's draft from the member's own recordings (agent-browser.md "A Skill's draft from a recording"): its author's alone.
-  const browserSkillDrafts = createBrowserSkillDraftService({ ...shared, memberships: repos.memberships })
-  const browserRecordings = createBrowserRecordingService({
-    ...shared, memberships: repos.memberships, siteGrants: browserSiteGrants, devices: browserDevices.gate, drafts: browserSkillDrafts,
-  })
-  // 「Skill の承認」 (agent-browser.md "A Skill's browser declaration and its approval"): the server's own copy of the Skills.
-  const browserSkills = createBrowserSkillService({
-    ...shared, memberships: repos.memberships,
-    source: browserSkillSource({ companyData: shared.companyData, hasCompanyFolder: companyFolders.has }),
-    registeredHosts: companyId => agentBrowser.policyFor({ companyId, userId: '' }).sites.map(s => s.host),
-    sha256: text => sha256TokenDigest.digest(text),
-    // A department Skill's use: the core's read rules for that path now (private folders and read-restricted places gate).
-    readsPath: (member, path) => {
-      const scopes = shared.companyData.forCompany(member.companyId).scopes.listWithRules()
-      return resolveAccess(member.companyId, member.userId, path, { getMemberRole: () => member.role, listScopes: () => scopes }).read
-    },
-    noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
-  })
-  const browserBlockedHosts = agentBrowser.blockedHosts
-  // Writes within frames (agent-browser.md "Writes within frames"): the frames from an approved Skill or the card's plan.
-  const browserFrames = createBrowserFrameService({
-    ...shared, monotonic: systemMonotonicClock, tokenDigest: sha256TokenDigest, skills: browserSkills, drafts: browserSkillDrafts, devices: browserDevices.gate, siteGrants: browserSiteGrants,
-    browserPolicy: member => agentBrowser.policyFor(member), aiStops: member => agentStops.policyFor(member),
-    // One lock per company × domain across both kinds of run (step ⑤b); called only after construction.
-    operatorRunOn: (companyId, host) => browserRuns.runningOn(companyId, host),
-    // A Skill run whose one work run is over lets the domain go at once (agent-browser.md "Letting a domain go").
-    workRunOver: (companyId, frameRunId) => browserRuns.workRunOver(companyId, frameRunId),
-    // 「管理者に頼む」 from the 準備の1枚 (UX check 12-23): an inbox notice to owners and admins.
-    asks: {
-      memberships: repos.memberships,
-      nameOf: (companyId, userId) => {
-        if (!access.memberOf(companyId, userId)) return null
-        const a = shared.accounts.byIds([userId]).get(userId)
-        return a ? (a.name ?? a.email) : null
-      },
-      noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
-    },
-  })
-  const browserPlans = createBrowserPlanService({
-    ...shared, memberships: repos.memberships, tokenDigest: sha256TokenDigest, monotonic: systemMonotonicClock,
-    catalog: options.browserConnectors ?? fileBrowserConnectorCatalog(), executionLookup: sqliteBrowserExecutionLookup(conn),
-    browserPolicy: member => agentBrowser.policyFor(member), aiStops: member => agentStops.policyFor(member),
-    devices: browserDevices.gate, siteGrants: browserSiteGrants,
-  })
-  // Plans of opened lines (agent-browser.md "Plans of opened lines on the server"): the opened list from
-  // shared/browser-connectors/opened.json, the site's host from its approved declaration.
-  const browserLines = createBrowserLineService({
-    ...shared, memberships: repos.memberships, tokenDigest: sha256TokenDigest, monotonic: systemMonotonicClock,
-    opened: options.browserOpened ?? fileBrowserOpenedList(), catalog: options.browserConnectors ?? fileBrowserConnectorCatalog(),
-    executionLookup: sqliteBrowserLineExecutionLookup(conn),
-    browserPolicy: member => agentBrowser.policyFor(member), aiStops: member => agentStops.policyFor(member),
-    devices: browserDevices.gate, siteGrants: browserSiteGrants,
-    noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
-  })
-  // The operator's runs (agent-browser.md "The operator's window tools"): the same PC, setting, stop and person checks, the
-  // company × domain lock and the run log.
-  const browserRuns = createBrowserRunService({
-    ...shared, browserPolicy: member => agentBrowser.policyFor(member), aiStops: member => agentStops.policyFor(member),
-    devices: browserDevices.gate, siteGrants: browserSiteGrants,
-    frameRunOn: (companyId, host) => browserFrames.holderOn(companyId, host),
-    sends: browserFrames, readsSkill: (member, skill) => browserSkills.readsSkill(member, skill),
-    // A run waiting for its member's sign-in: they are told, outside ACB too (the way out is built below, called only then).
-    noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
-    outside: (companyId, rows) => connectorsLane.noticesOutside(companyId, rows),
-  })
+  const { browserSiteGrants, browserRuns } = browser
   const brokerTokens = createBrokerTokenService({
     ...repos, ...shared, brokerVault, keyBroker, tokenDigest: sha256TokenDigest, ttlMinutes: BROKER_TOKEN_TTL_MINUTES,
     // With several company keys, the one a plugin's connection uses (bound below).
@@ -627,7 +527,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const { skillShelf, jobs, jobProposals } = wireJobs({
     repos, shared, hasCompanyFolder: companyFolders.has, permissionViews, push, taskSettings,
     // A shelf Skill's `browser.yaml` changed: who published decides whether it counts as approved (bound late: built above).
-    shelfChanged: (member, item, versions) => browserSkills.shelfChanged(member, item, versions),
+    shelfChanged: (member, item, versions) => browser.browserSkills.shelfChanged(member, item, versions),
     // Member proposals (jobs.md "Member proposals"): the existing folders a candidate may name.
     placeExists,
     placeFolders: (companyId, path) => permissionEditor.subfolders(companyId, path),
@@ -647,16 +547,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // …and the AI's emergency stop of the person each job runs as (the run's claim asks the same: ai-runs.ts).
     aiStops: member => agentStops.policyFor(member),
   })
-  // 「会社で使えるようにする」: a member's own Skill draft becomes a company Skill (an owner / admin's press writes and approves
-  // it): the shared branch through the push checker, or the shelf for a company without the shared folder.
-  const browserSkillRequests = createBrowserSkillRequestService({
-    ...shared, memberships: repos.memberships, drafts: browserSkillDrafts,
-    approvalOfWritten: (member, path, declaration) => browserSkills.approvalOfWritten(member, path, declaration),
-    gitWriter: gitBrowserSkillWriter(), hasCompanyFolder: companyId => companyFolders.has(companyId),
-    publish: (member, body) => skillShelf.publish(member, body),
-    registeredHosts: companyId => agentBrowser.policyFor({ companyId, userId: '' }).sites.map(s => s.host),
-    noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
-  })
+  // 「会社で使えるようにする」 (composition/browser.ts): after the Skill shelf it publishes to.
+  const browserSkillRequests = wireBrowserSkillRequests({ shared, push, memberships: repos.memberships, agentBrowser, browser, hasCompanyFolder: companyFolders.has, skillShelf })
   const works = createWorkService({
     ...shared, works: sqliteWorks(conn), memberships: repos.memberships, placeExists, aiStops: member => agentStops.policyFor(member), log: safeLog,
     // The hand-over to the cloud (ports/works.ts), through the cloud dispatch (services/jobs/cloud-dispatch.ts `offerWork`):
@@ -694,17 +586,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     jobNoticeOf: (member, jobId) => jobs.noticeJob(member, jobId),
     // 「OK を省く」's digest and stop (services/ok-waivers.ts); bound late: built below.
     okWaiverNoticeOf: (member, dedupeKey) => okWaivers.noticeText(member, dedupeKey),
-    browserAccessNoticeOf: (member, dedupeKey) => browserAccessRequests.notice(member, dedupeKey),
-    browserAccessNoticesFor: member => browserAccessRequests.noticesFor(member),
-    browserPcReadyNoticeOf: (member, dedupeKey) => browserDevices.readyNoticeText(member, dedupeKey),
+    ...browserNoticeTexts(browser, browserSkillRequests),
     reminderNoticeOf: (member, dedupeKey) => entrustedReminders.noticeText(member, dedupeKey),
-    browserLoginWaitNoticeOf: (member, dedupeKey) => browserRuns.loginWaits.noticeText(member, dedupeKey),
-    // The admin-only browser notices: a Skill's approval (`browser_skill:`), else a refused 「外部の読み込み先」, a PC or a
-    // site's shape.
-    browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey)
-      : browserSkillRequests.ownsNotice(dedupeKey) ? browserSkillRequests.noticeText(member, dedupeKey)
-      // Each answers only its own key's shape (null otherwise), so the next one is asked.
-      : browserBlockedHosts.noticeText(member, dedupeKey) ?? browserFrames.askNoticeText(member, dedupeKey) ?? browserDevices.noticeText(member, dedupeKey) ?? browserAccessRequests.notice(member, dedupeKey)?.text ?? browserLines.noticeText(member, dedupeKey)),
     jobOccurrenceNoticeOf: (member, jobId, occurrenceId) => jobs.occurrenceNotice(member, jobId, occurrenceId),
     jobChainStoppedOf: (member, jobId, at) => jobs.chainStopNotice(member, jobId, at),
     jobDayLimitOf: (member, jobId) => jobs.dayLimitNotice(member, jobId),
@@ -1270,78 +1153,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       return r.ok ? r.value.thread.unavailable?.reason ?? null : null
     },
     stoppedRun: (companyId, recordId, step) => aiRuns.stoppedOn(companyId, recordId, step),
-    bridge: {
-      // Lane C's list (built below; called only after construction): what the company's apps may keep now.
-      listed: companyId => pluginsLane.pluginDistribution.pluginsFor(companyId),
-      listedNow: (companyId, pluginId, version, fingerprint) => pluginsLane.pluginDistribution.listedNow(companyId, pluginId, version, fingerprint),
-      shelf: pluginShelf,
-      // Under the server's own secret, so a cursor still opens after a restart (the auth setup stops the server
-      // without it); a test run without one gets a key of its own.
-      cursors: createTextSealer(process.env.AUTH_SECRET || randomBytes(32).toString('base64'), 'changes.since cursor'),
-      records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id), all: (m, b) => records.queryAll(m, b), changesAfter: (m, type, afterSeq, want) => records.changesAfter(m, type, afterSeq, want), typeOf: (m, t) => records.typeOf(m, t) },
-      // A record's page on the outside service (plugin-pages.ts), from its link to the plugin's connection.
-      outsidePage: (companyId, pluginId, recordId) => pluginImport.outsidePage(companyId, pluginId, recordId),
-      names: (m, ids) => peopleNames.namesIn(m, ids),
-      // Lane C's steps (built below; called only after construction): what a plugin's step made for a record (係 C3).
-      madeFiles: (m, recordId, pluginId) => pluginsLane.pluginSteps.madeFiles(m, recordId, pluginId),
-      // Lane C's roles (built below; called only after construction): the company's assignment, no まとまり's override.
-      holdsRole: (companyId, pluginId, role, userId) => pluginsLane.pluginRoles.resolver.holders(companyId, pluginId, role, null).includes(userId),
-      roleHolders: (companyId, pluginId, role, bundleId) => pluginsLane.pluginRoles.resolver.holders(companyId, pluginId, role, bundleId),
-      checkPlace: (m, b) => recordEngine.checkPlace(m, b),
-      create: (m, actor, b, chosen, held) => recordEngine.create(m, actor, b, chosen, held),
-      memberNow: (companyId, userId) => access.memberOf(companyId, userId),
-      // Lane C's step gate (built below; called only after construction): the C4 gate of a plugin step's run.
-      runRoleRefusal: (member, runId, role, conversationId) => pluginsLane.pluginRunGate.connectorRoleRefusal(member, runId, role, conversationId),
-      computeRefusal: (member, actor, pluginId, name) => pluginsLane.pluginRunGate.computeRefusal(member, actor, pluginId, name),
-      nobodyThere: (member, actor) => pluginsLane.pluginRunGate.nobodyThere(member, actor),
-      // メールを読む for the member's AI (services/operations/mail-tools.ts): a record's counterparts as outbound mail reads them.
-      mail: {
-        reader: coreConnectors.roleProviders.mailReader,
-        contactsOf: (member, recordId) => pluginImport.recordContacts(member, recordId),
-        nowMs: () => shared.clock.nowMs(),
-      },
-      act: (m, actor, recordId, action, b, held) => recordEngine.act(m, actor, recordId, action, b, held),
-      requestApproval: (m, actor, pluginId, recordId, operation, b, held) => approvals.request(m, actor, pluginId, recordId, operation, b, held),
-      runUpdate: (m, actor, pluginId, recordId, operation, b) => pluginOperations.run(m, actor, pluginId, recordId, operation, b, 'update'),
-      undoLast: (m, pluginId, operationId, last) => pluginOperations.undo(m, pluginId, operationId, {}, last),
-      undoableOn: (m, pluginId, recordId, ops, call, handed) => pluginOperations.undoableOn(m, pluginId, recordId, ops, call, handed),
-      approvalCard: (m, approvalId) => approvals.get(m, approvalId),
-      operationsOn: (m, pluginId, recordId) => pluginOperations.operationsOn(m, pluginId, recordId),
-      sheetStatus: (companyId, pluginId, recordId) => sheetCopies.statusOf(companyId, pluginId, recordId),
-      sheetsLeftOut: (companyId, pluginId, recordId) => sheetCopies.leftOutOf(companyId, pluginId, recordId),
-      shownEntries: (m, recordId) => {
-        const h = recordEngine.shownHistory(m, recordId)
-        return h.ok ? new Map(h.value.entries.map(e => [e.version, {
-          note: e.note, changes: e.changes, at: e.at, action: e.action, actorId: e.actorId, cause: e.cause, whole: e.whole,
-          decisionReason: e.decision && e.decision.reason !== '' && e.decision.reason !== e.note ? e.decision.reason : null,
-          // Its source records: the materials the 経緯 still names for this reader (evidence.ts scrubs the rest).
-          from: (e.decision?.materials ?? []).flatMap(m => (m.kind === 'record' ? [m.id] : [])),
-        }])) : null
-      },
-      requestActionApproval: (m, actor, pluginId, recordId, action, b) => approvals.requestAction(m, actor, pluginId, recordId, action, b),
-      planAction: (m, actor, recordId, action, b) => recordEngine.planAct(m, actor, recordId, action, b),
-      // v3 段15: the member's own mails about a まとまり a plugin screen reads (outbound mail's own rule of whose they are).
-      mailsAbout: (m, recordId) => outboundMail.ownMailsAbout(m, recordId),
-      approvalsOn: (m, pluginId, operations, recordId) => approvals.onRecord(m, pluginId, operations, recordId),
-      // 業務の関数: the sandbox its function files run in, and where confirmed answers are kept.
-      compute: quickJsSandbox,
-      confirmations: computeConfirmations,
-      now: () => shared.clock.now(),
-      // A plugin's person steps as runs its screen starts (lane C's steps, built below; called only after construction).
-      steps: {
-        start: (m, recordId, pluginId, step) => pluginsLane.pluginSteps.startPerson(m, recordId, pluginId, step),
-        runsOn: (m, recordId, pluginId, limit) => pluginsLane.pluginSteps.personRunsOn(m, recordId, pluginId, limit),
-      },
-      // 任せた仕事 for the phone's entrance (built above; the door reaches them only as the member's own).
-      works: {
-        list: (m, view) => works.list(m, view),
-        create: (m, b) => works.create(m, b),
-        confirm: (m, id, b) => works.confirm(m, id, b),
-        drop: (m, id, b) => works.drop(m, id, b),
-        stop: (m, id) => works.stop(m, id),
-        followUp: (m, id, b) => works.followUp(m, id, b),
-      },
-    },
+    // What the business operations' door reaches (composition/operations.ts).
+    bridge: operationsDoorDeps({
+      shared, memberOf: access.memberOf, records, recordEngine, approvals, pluginShelf, pluginImport, pluginOperations, sheetCopies, outboundMail,
+      peopleNames, works, roleProviders: coreConnectors.roleProviders, computeConfirmations,
+      // Lane C is built below: called only after construction.
+      pluginsLane: () => pluginsLane,
+    }),
   })
   // lane C ▼
   const pluginsLane = wirePluginsLane({
@@ -1563,13 +1381,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
         // Their waiting proposals of a time job are withdrawn first (jobs.md "Member proposals"), so the pause skips them.
         jobProposals.memberLeft(companyId, userId, actorId)
         jobs.memberLeft(companyId, userId, actorId)
-        // …and their browser plans close, a claimed execution is void, their type grants go (agent-browser.md).
-        browserPlans.memberLeft(companyId, userId)
-        browserLines.memberLeft(companyId, userId)
-        browserRuns.memberLeft(companyId, userId)
-        browserFrames.memberLeft(companyId, userId)
-        // …and every PC registration of theirs is stopped; invited back, nothing returns.
-        browserDevices.memberLeft(companyId, userId, actorId)
+        // …and what they had in 「ブラウザ操作」 closes.
+        browserMemberLeft(browser, companyId, userId, actorId)
         // …and nothing they entrusted to be sent in their name goes on.
         entrustedReminders.ownerLeft(companyId, userId)
       },
@@ -1639,8 +1452,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // Holding tickets past their 30 days (private-folders.md "Access removed"): every company.
       expireHoldingTickets: companyId => holdingTickets.expire(companyId),
       // 「ブラウザ操作」 recordings past their 30 days (agent-browser.md "Recording"): every company.
-      expireBrowserRecordings: companyId => browserRecordings.expire(companyId),
-      expireBrowserSkillDrafts: companyId => browserSkillDrafts.expire(companyId),
+      expireBrowserRecordings: companyId => browser.browserRecordings.expire(companyId),
+      expireBrowserSkillDrafts: companyId => browser.browserSkillDrafts.expire(companyId),
       clearBrowserSkillRequests: companyId => browserSkillRequests.clearClosed(companyId),
       // Received webhook events past their 30 days (webhooks.md), whether new ones arrive or not: every company.
       expireWebhookEvents: companyId => connectorsLane.webhooks.expire(companyId),
@@ -1682,18 +1495,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     agentEvents,
     agentSandbox,
     agentBrowser,
-    browserPlans,
-    browserLines,
-    browserSiteGrants,
-    browserDevices,
-    browserRecordings,
-    browserSkillDrafts,
+    ...browser,
     browserSkillRequests,
-    browserAccessRequests,
-    browserSkills,
-    browserBlockedHosts,
-    browserRuns,
-    browserFrames,
     agentStops,
     agentPolicy,
     secondOpinion,
