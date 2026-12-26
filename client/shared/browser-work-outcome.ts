@@ -71,11 +71,11 @@ export type WorkEnd =
 /**
  * Whether anything of a run may have reached the site, decided here once. `held`: the writes the window handed to the app
  * (every one is recorded, sent or not). `mayHaveLeftUnseen`: the window lost its hold on the page, so a write may have gone
- * out with no record: never "nothing", however the run ended, but in doubt.
+ * out with no record: the run is in doubt, however it ended and whatever is known of its other writes.
  */
 export function workEndOfRun(end: WorkEnd, held: number, mayHaveLeftUnseen: boolean): WorkEnd {
+  if (mayHaveLeftUnseen) return end.kind === 'unknown' ? end : { kind: 'unknown' }
   if (held > 0) return end
-  if (mayHaveLeftUnseen) return { kind: 'unknown' }
   return end.kind === 'stopped' ? { ...end, nothingWritten: true } : end
 }
 
@@ -214,9 +214,10 @@ export interface WorkOutcomeInput<W extends WorkWrite> {
   writes: readonly W[]
   /** How the operator's run ended by itself. */
   ran: { kind: 'refused'; why: WorkStopReason } | { kind: 'end'; end: WorkEnd } | { kind: 'answer'; answer: { do: 'plan' | 'done' } | { do: 'stop'; why: WorkStopReason } }
-  /** The writer sends nothing more (`FrameWriter.locked`) / gave up what it held (`gaveUp`). */
+  /** The writer sends nothing more (`FrameWriter.locked`). */
   locked: boolean
-  gaveUp: boolean
+  /** The window lost the page, and a write of it may have gone out that is not among `writes` (`FrameWriter.leftUnrecorded`). */
+  leftUnrecorded: boolean
   /** A write of `writes` whose answer was lost was read back and found saved, and the server took that (it is `done` there). */
   landed: boolean
   reads: readonly AfterReadResult[]
@@ -264,9 +265,9 @@ export function workOutcomeOf<W extends WorkWrite>(input: WorkOutcomeInput<W>): 
     const notReached = writes.length === 0 ? input.personButtons : []
     return { kind: 'done', business: workBusinessOf(writes.filter(w => w.outcome === 'done' && w.path !== null).length, input.reads, reached, refusals), ...(notReached.length > 0 ? { notReached } : {}) }
   }
-  const end = workEndOfRun(own(), writes.length, input.gaveUp || input.locked)
-  // Nothing recorded, and yet in doubt: the window lost the page, and a write of it may have gone out with nobody told.
-  const unseen = writes.length === 0 && end.kind === 'unknown'
+  // A write may have gone out with nobody told: it hides behind no other write's record, and nobody can be asked about it.
+  const unseen = input.leftUnrecorded || (input.locked && writes.length === 0)
+  const end = workEndOfRun(own(), writes.length, unseen)
   const pressed = told.filter(t => t.w.pressed)
   const asked = pressed.length > 0 ? pressed : told
   const askedInDoubt = asked.filter(t => t.is === 'in-doubt').map(t => t.w)
@@ -279,7 +280,7 @@ export function workOutcomeOf<W extends WorkWrite>(input: WorkOutcomeInput<W>): 
       : end.kind === 'unknown' || (end.kind === 'done' && inDoubt.length > 0) ? 'unknown' : outcomes.includes('done') ? 'partial' : 'stopped',
     reached: reached > 0,
     ask: numbered.find(w => w.outcome === 'unknown') ?? numbered[0] ?? null,
-    request: asked.some(t => t.is === 'done') ? { is: 'taken' } : askedInDoubt.length === 0 ? (unseen ? { is: 'in-doubt', writes: null } : { is: 'not-taken' }) : { is: 'in-doubt', writes: numbers.length === askedInDoubt.length ? numbers : null },
+    request: asked.some(t => t.is === 'done') ? { is: 'taken' } : unseen ? { is: 'in-doubt', writes: null } : askedInDoubt.length === 0 ? { is: 'not-taken' } : { is: 'in-doubt', writes: numbers.length === askedInDoubt.length ? numbers : null },
     settled: workSettled(end, outcomes),
   }
 }

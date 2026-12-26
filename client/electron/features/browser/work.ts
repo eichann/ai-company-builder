@@ -1261,7 +1261,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       const unreadAddresses = reads.filter(r => !r.after).map(r => r.pattern)
       // What became of the run, said once (browser-work-outcome.ts): the card, the AI's words and the 催促 below only read it.
-      const outcome = workOutcomeOf({ writes: records, ran: worked, locked: writer.locked(), gaveUp: writer.gaveUp(), landed: landed !== undefined, reads, personButtons: workPersonButtons(run.frames) })
+      const outcome = workOutcomeOf({ writes: records, ran: worked, locked: writer.locked(), leftUnrecorded: writer.leftUnrecorded(), landed: landed !== undefined, reads, personButtons: workPersonButtons(run.frames) })
       const { end } = outcome
       // The 催促 went with the person's press: where nothing pressed can have reached the site they go too, also with a draft
       // kept before it, which needed no press. In doubt, they wait (nothing goes without a number) until the person says of

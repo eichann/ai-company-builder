@@ -527,8 +527,8 @@ interface WorkWorld {
   autosaveEveryMs?: number
   /** The member's stop (the turn's signal) comes this long after the task starts. */
   abortAfterMs?: number
-  /** A press makes the window lose its hold on the page: a write of it may have gone out with nobody told. */
-  losesHold?: boolean
+  /** The press of this element makes the window lose its hold on the page: a write of it may have gone out with nobody told. */
+  losesHold?: number
   /** Asked as each permit is asked, with the hooks the window was given (the window's DevTools connection going, say). */
   onPermit?: (hooks: Parameters<BrowserBrowseSurface['enter']>[1]) => void
   frameConfirm: () => Promise<BrowserLinesAnswer>
@@ -642,7 +642,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       if (action.do === 'type') w.typed.push(action.text)
       // A press on the name field writes nothing and reaches the field.
       if (action.do === 'click' && 'ref' in action && action.ref === 3) return { outcome: 'ok', pressed: { role: 'textbox', name: '名前' } }
-      if (action.do === 'click' && w.losesHold) { hooks?.detached?.(true); return { outcome: 'ok' } }
+      if (action.do === 'click' && action.ref === w.losesHold) { hooks?.detached?.(true); return { outcome: 'ok' } }
       // 保存 makes the page's write (to the frame), 自動保存 one outside it.
       if (action.do === 'click' && hooks) {
         const page = held(w.site, 'POST', action.ref === 1 ? '/coupons' : '/autosave', JSON_TYPE, w.saveBody ?? '{"title":"冬のクーポン","_token":"csrf-9"}',
@@ -2873,11 +2873,12 @@ test('a refused write read again and found unchanged surely did not go: the 催�
   }
 })
 
-test('the window lost its hold on the page with no write recorded: the request is not known, so its 催促 are not taken back as if nothing went; when the page surely wrote nothing, they are', async () => {
-  for (const losesHold of [true, false]) {
+test('the window lost its hold on the page and a write may have left with no record, alone or after one that was refused: the request is not known, so its 催促 are not taken back as if nothing went; when the page surely wrote nothing, they are', async () => {
+  const OTHER = '{"do":"click","ref":2}'
+  for (const { answers, losesHold } of [{ answers: [CLICK_SAVE, DONE_PLAIN], losesHold: 1 }, { answers: [OTHER, CLICK_SAVE, DONE_PLAIN], losesHold: 1 }, { answers: [OTHER, DONE_PLAIN] }, { answers: [DONE_PLAIN] }]) {
     let back = 0
     const reminder = { card: () => undefined, page: async () => {}, press: async () => null, notSent: async () => { back++ }, revise: async () => null, permit: async () => null, entrust: async () => null, stop: async () => null }
-    const { w, wiring, tool } = workWorld({ losesHold, answers: losesHold ? [CLICK_SAVE, DONE_PLAIN] : [DONE_PLAIN], reminders: { clearWaiting: async () => {}, prepare: async () => reminder }, frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+    const { w, wiring, tool } = workWorld({ losesHold, answers, reminders: { clearWaiting: async () => {}, prepare: async () => reminder }, frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
     await tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', remind: REMIND })
     assert.deepEqual([w.site.requests.length, viewOf(wiring)?.result?.outcome, back], losesHold ? [0, 'unknown', 0] : [0, 'stopped', 1])
   }
