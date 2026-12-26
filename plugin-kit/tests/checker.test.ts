@@ -379,6 +379,18 @@ actions:
   assert.equal(warnings(r.findings, 'asked-ai-judges').length, 1, JSON.stringify(r.findings))
 })
 
+test('asked-ai-left-out: a person\'s ordinary step without ai_on_request is mentioned; a judgement, a hand-over, the AI\'s own or a role\'s is not', () => {
+  const said = (who: string, more = '') => {
+    const t = parseTypeFile('ask', `---\nlabel: 頼みごと\nversion: 1\nstorage: server\nfields:\n  assignee: { label: 担当, kind: person, source: server }\n  asker: { label: 頼んだ人, kind: person, source: server }\nstates: [open, closed]\ninitial: open\nfinal: [closed]\nactions:\n  finish: { label: 済ませる, from: [open], to: closed, who: ${who}${more} }\n---\n`)
+    if (!t.ok) throw new Error(t.errors.join('\n'))
+    return askedAiFindings({ ask: t.definition }).map(f => [f.rule, f.severity, f.where])
+  }
+  assert.deepEqual(said('[assignee, admin]'), [['asked-ai-left-out', 'info', 'types/ask.md: actions']])
+  for (const [who, more] of [['[assignee]', ', ai_on_request: [assignee]'], ['[assignee]', ', decision: true'], ['[assignee]', ', approval: prior'], ['[assignee]', ', notify: asker'], ['[assignee, ai]', ''], ['[admin]', ''], ['[assignee]', ', via: [plugin]']]) {
+    assert.deepEqual(said(who, more), [], who + more)
+  }
+})
+
 test('sheet-words: a choice copied into a company spreadsheet that two options show as the same word', () => {
   const sheet: [RegExp, string] = [/$/, '\nsheets:\n  forecast: { label: 係数表, type: deal, fields: [confidence] }\n']
   const of = (labels: string, withSheet = true) => variant({ ...(withSheet ? { 'plugin.yaml': [sheet] } : {}), 'types/deal.md': [[/(confidence: \{[^\n]*option_labels: \{)[^}]*/, `$1 ${labels} `]] })

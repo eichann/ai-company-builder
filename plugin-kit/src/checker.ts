@@ -38,6 +38,7 @@
  * - `prior-on-action`   `approval: prior` on a type's action: no approval request comes of it (warning; waiting-states.ts).
  * - `asked-ai-judges`   `ai_on_request` on an action a person should press: a decision, `approval: prior`, or one that
  *                       hands or tells another person (warning; asked-ai.ts).
+ * - `asked-ai-left-out` an action with none of those reasons and no `ai_on_request` (info; asked-ai.ts).
  * - `open-create`       a field only a role (or a manager) may set by an action, which anyone may give when making the
  *                       record, and a state only they may move it to, in `create_states`: `who` guards changes, not
  *                       creates (warning).
@@ -71,7 +72,7 @@ import { writtenBackFindings } from './written-back'
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'ui-look' | 'sample-data' | 'open-create'
   | 'sheet-words' | 'seen-number' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'asked-ai-judges' | 'type-rule' | 'unique' | 'left-out-choice'
-  | 'outside-no-approvals' | 'parent-audience' | 'ui-class'
+  | 'outside-no-approvals' | 'parent-audience' | 'asked-ai-left-out' | 'ui-class'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
 

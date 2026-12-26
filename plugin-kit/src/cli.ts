@@ -264,6 +264,8 @@ async function run(argv: string[]): Promise<number> {
       }
       const made = createPlugin(pos[0], typeof flags.label === 'string' ? flags.label : pos[0], typeof flags.dir === 'string' ? flags.dir : '.', kind as PluginKind)
       console.log(`作りました: ${made.dir}\n見本の会社: ${made.data}\n次は acb-kit try ${made.dir}`)
+      // The one moment before anything is written: an AI that skipped the sheet is told here.
+      console.log('型を書き換える前に、仕事の流れの1枚（きっかけ → AI が終わらせる → 人が確かめる）を、頼んだ人に見せてください。まだなら、先に見せます')
       return 0
     }
     case 'try':
