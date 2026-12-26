@@ -24,7 +24,7 @@ function deps(over: Partial<CommitMessageGeneratorDeps> & { authMode?: AuthMode;
   const d: CommitMessageGeneratorDeps = {
     readStaged: async () => staged,
     settings: () => ({ authMode: over.authMode ?? 'claude-code', apiKey: over.apiKey }),
-    claudeReady: () => over.claude ?? true,
+    claudeInstalled: () => over.claude ?? true,
     getCli: () => '/fake/claude',
     getEnv: () => ({}),
     getCwd: () => '/tmp',
@@ -107,7 +107,7 @@ test('private folder clones keep the old behaviour: API key or nothing', async (
 test('no AI, nothing staged, or every provider failing → null', async () => {
   const noAi = deps({ claude: false })
   let read = false
-  assert.equal(await createCommitMessageGenerator({ ...noAi, readStaged: async () => { read = true; return staged }, settings: () => ({ authMode: 'claude-code' }), claudeReady: () => false, getCli: () => '', getEnv: () => ({}), getCwd: () => '/tmp', log: quiet })('/repo'), null)
+  assert.equal(await createCommitMessageGenerator({ ...noAi, readStaged: async () => { read = true; return staged }, settings: () => ({ authMode: 'claude-code' }), claudeInstalled: () => false, getCli: () => '', getEnv: () => ({}), getCwd: () => '/tmp', log: quiet })('/repo'), null)
   assert.equal(read, false)
   const empty = deps({ readStaged: async () => ({ nameStatus: '', stat: '' }) }, { claude: async () => 'never' })
   assert.equal(await empty.generate('/repo'), null)
@@ -211,7 +211,7 @@ process.stdin.on('end', () => console.log(JSON.stringify({ result: '前置き\\n
 `)
   try {
     const generate = createCommitMessageGenerator({
-      readStaged: async () => staged, settings: () => ({ authMode: 'claude-code' }), claudeReady: () => true,
+      readStaged: async () => staged, settings: () => ({ authMode: 'claude-code' }), claudeInstalled: () => true,
       getCli: () => f.cli, getEnv: () => ({ ...process.env as Record<string, string> }), getCwd: () => f.cwd,
       adapter: defaultCommitMessageAdapter, log: quiet,
     })
@@ -224,7 +224,7 @@ test('Claude Code adapter: a hanging or failing CLI → null', async () => {
     const f = fakeCli(body)
     try {
       const generate = createCommitMessageGenerator({
-        readStaged: async () => staged, settings: () => ({ authMode: 'claude-code' }), claudeReady: () => true,
+        readStaged: async () => staged, settings: () => ({ authMode: 'claude-code' }), claudeInstalled: () => true,
         getCli: () => f.cli, getEnv: () => ({ ...process.env as Record<string, string> }), getCwd: () => f.cwd,
         adapter: defaultCommitMessageAdapter, log: quiet, timeoutMs: 1500,
       })

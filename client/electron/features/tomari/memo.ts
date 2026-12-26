@@ -28,7 +28,7 @@ export const TOMARI_MEMO_TIMEOUT_MS = 120_000
 
 export interface TomariMemosDeps {
   settings: () => { authMode: AuthMode; apiKey?: string }
-  claudeReady: () => boolean
+  claudeInstalled: () => boolean
   getCli: () => string
   getEnv: () => Record<string, string>
   /** A neutral, empty working directory (never the company folder). */
@@ -62,7 +62,7 @@ export function createTomariMemos(deps: TomariMemosDeps) {
     const agent: AgentId = isAgentId(authMode) ? authMode : 'claude-code'
     const cwd = deps.cwd()
     fs.mkdirSync(cwd, { recursive: true })
-    const host = { getCli: deps.getCli, cwd, env: deps.getEnv(), apiKey, claudeReady: deps.claudeReady }
+    const host = { getCli: deps.getCli, cwd, env: deps.getEnv(), apiKey, claudeInstalled: deps.claudeInstalled }
     if (oneShotUnavailable(agent, host)) return null
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), TOMARI_MEMO_TIMEOUT_MS)

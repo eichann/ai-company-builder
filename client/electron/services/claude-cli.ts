@@ -1,5 +1,6 @@
-// The member's own Claude Code CLI: where it is, and whether the app can use
-// it (the app never runs the SDK's bundled CLI — .claude/rules/chat-and-agents.md
+// The member's own Claude Code CLI: whether it is installed, and where. Not whether anybody is signed in to it:
+// that is the CLI's own answer (claude-sign-in.ts), put together with this one by `withSignIn`.
+// The app never runs the SDK's bundled CLI (.claude/rules/chat-and-agents.md
 // "Claude Code agent stack").
 
 import fs from 'fs'
@@ -7,19 +8,22 @@ import os from 'os'
 import path from 'path'
 import type { ClaudeCodeStatus } from '../../shared/ipc-contract'
 
+/** What finding the file says; whether the login can be used is not in it, so nothing can read it from here. */
+export type ClaudeInstalled = Omit<ClaudeCodeStatus, 'authenticated' | 'signIn' | 'signInSupported'>
+
 export interface ClaudeCli {
-  /** Availability, path, version, authentication; cached for 30 s unless forced. */
-  status(forceRefresh?: boolean): ClaudeCodeStatus
-  /** Legacy compat: the CLI is available AND authenticated. */
-  isAuthenticated(): boolean
-  /** The CLI's path, or a platform-appropriate fallback for PATH lookup. */
+  /** Whether it is installed and where; cached for 30 s unless forced. */
+  status(forceRefresh?: boolean): ClaudeInstalled
+  isInstalled(): boolean
+  /** The CLI's path. Not installed: a bare name, which Windows never starts (host-process.ts) and a Mac looks up on PATH. */
   path(): string
 }
 
 /**
  * Where Claude Code is on Windows, best first. A real .exe starts by itself, from any path; npm's `claude.cmd` only
  * points to the package's own .exe (2.1.329 and later), so that one is named before it. A `.cmd` alone (an older
- * package) can only run through cmd.exe, which cannot carry every argument: the browser operator refuses it.
+ * package) can only run through cmd.exe, which cannot carry every argument: the browser operator
+ * says it is too old.
  */
 export function windowsClaudePaths(home: string): string[] {
   const { join } = path.win32
@@ -91,20 +95,19 @@ function findClaudeCodeCli(): string | null {
 
 export function createClaudeCli(): ClaudeCli {
   /** Cached result of Claude Code CLI detection */
-  let cachedClaudeCodeStatus: ClaudeCodeStatus | null = null
+  let cachedClaudeCodeStatus: ClaudeInstalled | null = null
 
   /**
-   * Check Claude Code CLI status: availability, path, version, and authentication.
+   * Check Claude Code CLI status: whether it is there, and its path.
    * Results are cached for CLAUDE_STATUS_TTL milliseconds.
    */
-  function status(forceRefresh = false): ClaudeCodeStatus {
+  function status(forceRefresh = false): ClaudeInstalled {
     if (!forceRefresh && cachedClaudeCodeStatus && Date.now() - cachedClaudeCodeStatus.checkedAt < CLAUDE_STATUS_TTL) {
       return cachedClaudeCodeStatus
     }
 
-    const result: ClaudeCodeStatus = {
+    const result: ClaudeInstalled = {
       available: false,
-      authenticated: false,
       cliPath: null,
       version: null,
       error: null,
@@ -126,7 +129,6 @@ export function createClaudeCli(): ClaudeCli {
     // process spawns (e.g. when launching the Claude CLI for chat).
     // Actual auth errors will surface at API call time with a clear message.
     result.available = true
-    result.authenticated = true
     result.version = 'installed'
 
     cachedClaudeCodeStatus = result
@@ -135,10 +137,7 @@ export function createClaudeCli(): ClaudeCli {
 
   return {
     status,
-    isAuthenticated() {
-      const current = status()
-      return current?.available === true && current?.authenticated === true
-    },
+    isInstalled: () => status().available,
     path() {
       const current = status()
       return current?.cliPath || (process.platform === 'win32' ? 'claude.cmd' : 'claude')

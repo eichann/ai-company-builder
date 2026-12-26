@@ -14,6 +14,7 @@ import { lstepConnector } from '../connectors/lstep'
 import { createBrowserConnectors } from '../shared/browser-checkers'
 import type { BrowserChecker, BrowserRunResult } from '../shared/browser-runner'
 import { BROWSER_REQUEST_WORDS } from '../shared/browser-plans'
+import { BROWSER_OPERATOR_REFUSED_WORDS } from '../shared/browser-operator'
 import type { BrowserPlanView } from '../../shared/types/browser-plans'
 import { registerBrowserPlan, type BrowserRegistrationDeps } from '../electron/features/browser/register'
 import { createBrowserPlansHttp, BROWSER_EXECUTION_HEADER } from '../electron/features/browser/plans-api'
@@ -165,6 +166,18 @@ test('no combination of its own in this build: nothing read, nothing registered'
   const { deps, calls } = registrationHarness({ combination: false })
   assert.deepEqual(await registerBrowserPlan(request(), deps), { outcome: 'not-made', why: 'notAllowed' })
   assert.deepEqual(calls, { preview: 0, reads: [], register: [] })
+})
+
+test('an AI that cannot be started on this computer: no plan, and the chat AI is told why in fixed words', async () => {
+  for (const reason of ['cli-missing', 'cli-too-old', 'cli-unusable'] as const) {
+    const { deps, calls } = registrationHarness({ preview: async () => ({ outcome: 'failed', reason }) })
+    const made = createBrowserRequestTools(() => registerBrowserPlan(request(), deps), () => {})
+    assert.equal(await made.execute({ site: 'lstep', operation: 'reminder_step_add_template', target_hints: {}, change_hints: {}, reason: 'x' }), BROWSER_OPERATOR_REFUSED_WORDS[reason])
+    assert.deepEqual([calls.reads, calls.register], [[], []])
+  }
+  // One that did start and then ended is not the installation's fault.
+  const { deps } = registrationHarness({ preview: async () => ({ outcome: 'failed', reason: 'start-failed' }) })
+  assert.deepEqual(await registerBrowserPlan(request(), deps), { outcome: 'not-made', why: 'failed' })
 })
 
 test('the operator could not find it: nothing read or registered (its question stays inside)', async () => {

@@ -24,7 +24,7 @@ import { createInterface } from 'node:readline'
 import { compareCliVersions, parseCliVersion } from '../../shared/agents/cli-version'
 import {
   BROWSER_OPERATOR_IMAGE_MAX_BYTES, BROWSER_OPERATOR_LIMITS, browserOperatorArgs, browserOperatorEnv, operatorInitProblem,
-  type BrowserOperatorFailure, type BrowserOperatorImage, type BrowserOperatorPrompt,
+  type BrowserOperatorFailure, type BrowserOperatorImage, type BrowserOperatorRefusal, type BrowserOperatorPrompt,
 } from '../../shared/browser-operator'
 import type { BrowserOperatorToolset } from '../../shared/browser-operator-toolsets'
 import { isFullPath, startHostProcess, stopHostProcess } from '../host-process'
@@ -35,7 +35,7 @@ export interface BrowserOperatorCli {
   readonly pathDirs: readonly string[]
 }
 
-export type BrowserOperatorResolved = { ok: true; cli: BrowserOperatorCli } | { ok: false; code: BrowserOperatorFailure }
+export type BrowserOperatorResolved = { ok: true; cli: BrowserOperatorCli } | { ok: false; code: BrowserOperatorRefusal }
 
 export interface BrowserOperatorStepJob {
   cli: BrowserOperatorCli
@@ -137,8 +137,8 @@ function readVersion(cli: BrowserOperatorCli, parentEnv: BrowserOperatorStepJob[
 /**
  * The CLI for one request (design memo §33 1-2, 1-5): the app's `claude` resolved to its real path,
  * a regular executable file (else `cli-missing`), at least the floor (`--version` unreadable or
- * older: `cli-too-old`). On Windows a program itself (`.exe`) only: a `.cmd` needs cmd.exe, which would read the
- * operator's fixed prompt as its own words (`start-failed`).
+ * older: `cli-too-old`). On Windows a program itself (`.exe`) only: a `.cmd` alone is an older package (services/claude-cli.ts),
+ * and cmd.exe would read the operator's fixed prompt as its own words (`cli-too-old`).
  */
 export async function resolveClaudeBrowserOperatorCli(
   cliPath: string, floor: string, parentEnv: BrowserOperatorStepJob['parentEnv'], start: Start = startHostProcess,
@@ -147,9 +147,9 @@ export async function resolveClaudeBrowserOperatorCli(
   let real: string
   try { real = await fs.realpath(cliPath) } catch { return { ok: false, code: 'cli-missing' } }
   if (!(await executableFile(real))) return { ok: false, code: 'cli-missing' }
-  if (WINDOWS && !/\.exe$/i.test(real)) return { ok: false, code: 'start-failed' }
+  if (WINDOWS && !/\.exe$/i.test(real)) return { ok: false, code: 'cli-too-old' }
   const nodeDir = WINDOWS ? undefined : await nodeDirFor(real, cliPath, parentEnv.PATH)
-  if (nodeDir === null) return { ok: false, code: 'start-failed' }
+  if (nodeDir === null) return { ok: false, code: 'cli-unusable' }
   const cli: BrowserOperatorCli = { path: real, pathDirs: [dirname(real), ...(nodeDir ? [nodeDir] : [])] }
   const minimum = parseCliVersion(floor)
   const dir = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'acb-operator-')))

@@ -18,6 +18,7 @@ import { carriedWordsForAi } from '../../../shared/browser-carried'
 import type { CarriedValues } from './carried-values'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
 import type { WorkAnswer } from '../../../shared/browser-frame-writes'
+import { BROWSER_OPERATOR_REFUSED_WORDS } from '../../../shared/browser-operator'
 import { createOperatorTrail } from '../../../shared/browser-operator-trail'
 import { DEFAULT_BROWSER_OPERATOR_TOOLSET, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import { BROWSER_WORDS, noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
@@ -162,7 +163,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
     try {
       const parentEnv = deps.parentEnv()
       const resolved = await operator.resolve(deps.cliPath(), parentEnv)
-      if (!resolved.ok) { reason = 'operator-failed'; return refused(W.failed) }
+      if (!resolved.ok) { reason = 'operator-failed'; return refused(BROWSER_OPERATOR_REFUSED_WORDS[resolved.code]) }
       if (!current()) { outcome = 'stopped'; reason = whyNot(); return refused(W.interrupted) }
       // `ai` mode: every write the page makes is refused, whatever the operator presses (step ⑤ adds writes).
       // Left in `finally` whatever `enter` answers or throws (a gate attached late must not keep the window in `ai` mode).

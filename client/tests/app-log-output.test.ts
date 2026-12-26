@@ -90,7 +90,7 @@ test('a plugin frame\'s failed call logs the status and code, never its op (any 
 test('a failed AI commit message logs the provider and the error\'s kind, never the answer, the changes or the key', async () => {
   const text = await printed(() => createCommitMessageGenerator({
     readStaged: async () => ({ nameStatus: `M\t${PRIVATE_FOLDER}/評価.md\n`, stat: ` ${PRIVATE_FOLDER}/評価.md | 2 +-\n` }),
-    settings: () => ({ authMode: 'api-key', apiKey: TOKEN }), claudeReady: () => true,
+    settings: () => ({ authMode: 'api-key', apiKey: TOKEN }), claudeInstalled: () => true,
     getCli: () => '', getEnv: () => ({}), getCwd: () => os.tmpdir(),
     // The provider's error quotes what it was given and what it answered.
     adapter: async (_agent, request) => { throw new Error(`bad answer "${COMMIT_MESSAGE}" for ${request.input} ${TOKEN}`) },

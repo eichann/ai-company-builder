@@ -15,6 +15,7 @@ import type { BrowserExploreItem } from './browser-runner'
 import { BROWSER_BROWSE_LIMITS } from './browser-browse'
 export type { BrowserOperatorImage } from './browser-browse'
 import { BROWSER_POINT_PROMPT } from './browser-point'
+import { CLAUDE_SETUP_GUIDE_URL } from './claude-sign-in'
 import {
   DEFAULT_BROWSER_OPERATOR_TOOLSET, browserOperatorToolset, browserToolsetPrompt, type BrowserOperatorToolset, type BrowserToolsetPrompt,
 } from './browser-operator-toolsets'
@@ -38,9 +39,19 @@ export const BROWSER_OPERATOR_LIMITS = {
 
 /** Why the operator could not run, in fixed words (design memo §33 1-6). */
 export const BROWSER_OPERATOR_FAILURES = [
-  'cli-missing', 'cli-too-old', 'not-signed-in', 'init-mismatch', 'tool-asked', 'timeout', 'bad-answer', 'start-failed',
+  'cli-missing', 'cli-too-old', 'cli-unusable', 'not-signed-in', 'init-mismatch', 'tool-asked', 'timeout', 'bad-answer', 'start-failed',
 ] as const
 export type BrowserOperatorFailure = typeof BROWSER_OPERATOR_FAILURES[number]
+/** Why it was refused before anything started (no code of a step under way): the member can put each right, and waiting never does. */
+export type BrowserOperatorRefusal = Extract<BrowserOperatorFailure, 'cli-missing' | 'cli-too-old' | 'cli-unusable'>
+
+/** What the consultation's AI passes on when the operator could not be started, by reason. */
+export const BROWSER_OPERATOR_REFUSED_WORDS: Readonly<Record<BrowserOperatorRefusal, string>> = {
+  'cli-missing': `このパソコンに Claude Code が見つからないため、ブラウザ操作を始めませんでした（サイトは何も変えていません）。公式の案内（${CLAUDE_SETUP_GUIDE_URL}）のとおりに Claude Code を入れてから、もう一度頼むようユーザーに伝えてください。`,
+  'cli-too-old': `このパソコンの Claude Code が古いか、新しさを確かめられなかったため、ブラウザ操作を始めませんでした（サイトは何も変えていません）。公式の案内（${CLAUDE_SETUP_GUIDE_URL}）を見て Claude Code を新しくしてから、もう一度頼むようユーザーに伝えてください。`,
+  'cli-unusable': `このパソコンの Claude Code は、いまの入れ方ではブラウザ操作に使えないため、始めませんでした（サイトは何も変えていません）。公式の案内（${CLAUDE_SETUP_GUIDE_URL}）のとおりに Claude Code を入れ直してから、もう一度頼むようユーザーに伝えてください。`,
+}
+export const isBrowserOperatorRefusal = (code: string): code is BrowserOperatorRefusal => Object.prototype.hasOwnProperty.call(BROWSER_OPERATOR_REFUSED_WORDS, code)
 
 export const BROWSER_OPERATOR_SYSTEM_PROMPT = [
   'あなたは「ブラウザ操作」の下見をする係です。道具は1つもありません。アプリが読んだページから取り出した項目の一覧（JSON）だけを受け取り、',

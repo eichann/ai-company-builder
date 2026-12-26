@@ -8,7 +8,7 @@ import type { BrowserPlanInput } from '../../../../shared/types/browser-plans'
 import type { PluginBrowser } from '../../../../shared/core/plugin-browser-declaration'
 import { readBrowserFacts } from '../../../shared/browser-facts'
 import type { BrowserHtmlDocument } from '../../../shared/browser-page'
-import type { BrowserOperatorRequest } from '../../../shared/browser-operator'
+import { isBrowserOperatorRefusal, type BrowserOperatorRefusal, type BrowserOperatorRequest } from '../../../shared/browser-operator'
 import { BROWSER_PLAN_ID_RE } from '../../../shared/browser-plans'
 import type { BrowserChecker, BrowserPreviewReader, BrowserPreviewSurface } from '../../../shared/browser-runner'
 import { buildAiSwitch, type BrowserAiSwitch } from './ai-switch'
@@ -28,8 +28,8 @@ export interface BrowserRegistrationRequest {
   signal: AbortSignal
 }
 
-/** Words for the tool's answer (`BROWSER_REQUEST_WORDS`), never a fact or the page's text. */
-export type BrowserRegistrationFailure = 'off' | 'notAllowed' | 'noWindow' | 'noOperator' | 'facts' | 'refused' | 'failed' | 'badInput'
+/** Words for the tool's answer (`BROWSER_REQUEST_WORDS`, a refused operator's `BROWSER_OPERATOR_REFUSED_WORDS`), never a fact or the page's text. */
+export type BrowserRegistrationFailure = 'off' | 'notAllowed' | 'noWindow' | 'noOperator' | 'facts' | 'refused' | 'failed' | 'badInput' | BrowserOperatorRefusal
 
 export type BrowserRegistrationResult =
   | { outcome: 'registered'; planId: string }
@@ -82,6 +82,7 @@ export async function registerBrowserPlan(request: BrowserRegistrationRequest, d
     return notMade('notAllowed')
   }
   if (preview.outcome === 'stopped') return { outcome: 'not-found', question: preview.question }
+  if (preview.outcome === 'failed' && isBrowserOperatorRefusal(preview.reason)) return notMade(preview.reason)
   if (preview.outcome !== 'candidate') return notMade('failed')
   if (!current()) return notMade('failed')
 

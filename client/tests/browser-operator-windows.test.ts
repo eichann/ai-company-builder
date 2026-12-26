@@ -149,7 +149,7 @@ test('Windows: a step out of time, stopped by its person or asking for a tool en
 
 test('Windows: a .cmd is refused before anything starts, a missing file and a bare name are not looked for elsewhere', windows, async () => {
   fs.writeFileSync(at('claude.cmd'), `@echo ran> "${at('ran')}"\r\n@echo ${FLOOR}\r\n`)
-  assert.deepEqual(await resolveClaudeBrowserOperatorCli(at('claude.cmd'), FLOOR, parent), { ok: false, code: 'start-failed' })
+  assert.deepEqual(await resolveClaudeBrowserOperatorCli(at('claude.cmd'), FLOOR, parent), { ok: false, code: 'cli-too-old' })
   assert.equal(fs.existsSync(at('ran')), false)
   for (const p of [at('none.exe'), 'claude.exe', 'claude.cmd']) assert.deepEqual(await resolveClaudeBrowserOperatorCli(p, FLOOR, parent), { ok: false, code: 'cli-missing' }, p)
 })

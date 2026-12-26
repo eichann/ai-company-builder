@@ -9,21 +9,24 @@
  * standard three are repaired, `uid` makes Node fork and exec, and /bin/sh closes the rest before it becomes the program.
  * Arguments stay positional: nothing a caller hands over is shell source. Windows has no such problem and no /bin/sh.
  */
-import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams, type SpawnOptions } from 'node:child_process'
+import { ChildProcess, spawn, type ChildProcessWithoutNullStreams, type SpawnOptions } from 'node:child_process'
 import { fstatSync, openSync } from 'node:fs'
 import { posix, win32 } from 'node:path'
 import { logWarn } from './app-log'
 
 export interface HostProcessStart {
+  /** Its full path. Windows refuses anything else; on a Mac /bin/sh would look a bare name up on `env`'s PATH. */
   command: string
   args: readonly string[]
   cwd?: string
   /** The program's whole environment. Never left out: Node would hand over the app's own. */
   env: Readonly<Record<string, string | undefined>>
+  /** Aborted: the program is stopped. */
   signal?: AbortSignal
   /**
    * The program gets a process group of its own, and `stopHostProcess` ends all of it: for one whose children must not
-   * outlive it. Without it, a stop ends the program alone, which ends what it started in its own way.
+   * outlive it. Without it, a stop ends the program alone, which ends what it started in its own way (a Mac;
+   * on Windows a stop always ends all of it).
    */
   ownGroup?: boolean
   /** Windows: a `.cmd` / `.bat` may be run by cmd.exe. Without it, one does not start. */
@@ -45,7 +48,13 @@ const ownGroups = new WeakSet<ChildProcess>()
 
 export function startHostProcess(start: HostProcessStart): ChildProcessWithoutNullStreams {
   const options = { cwd: start.cwd, env: { ...start.env }, signal: start.signal, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] } satisfies SpawnOptions
-  if (process.platform === 'win32') return startOnWindows(start, options)
+  if (process.platform === 'win32') {
+    const child = startOnWindows(start, options)
+    // Windows gives a program no sign to end by itself, so what it started would go on alone. Whoever stops it (the
+    // Agent SDK, the signal above) stops all of it.
+    child.kill = signal => { stopHostProcess(child, signal as NodeJS.Signals | undefined); return true }
+    return child
+  }
   for (const fd of [0, 1, 2]) {
     try { fstatSync(fd) } catch {
       logWarn('host-process', 'standard fd invalid, reopening as /dev/null', { fd })
@@ -59,24 +68,51 @@ export function startHostProcess(start: HostProcessStart): ChildProcessWithoutNu
   return child
 }
 
-/** Not `detached`: on Windows that opens a console window, and the program would outlive the app. */
+/** A program of Windows itself, named by its place (the app's own environment says where Windows is; it is never handed on). */
+function windowsSystemProgram(name: string): string {
+  const root = process.env.SystemRoot
+  return win32.join(root && isFullPath(root, 'win32') ? root : 'C:\\Windows', 'System32', name)
+}
+
+/** The start was refused before anything ran; `code` reads like a system error's (a file that is not there: ENOENT). */
+const notStarted = (code: 'ENOENT' | 'EINVAL', why: string) => Object.assign(new Error(`not started: ${why}`), { code })
+
+/**
+ * Not `detached`: on Windows that opens a console window, and the program would outlive the app. The program is always
+ * named by its full path; anything else is refused here (thrown), whoever asks.
+ */
 function startOnWindows(start: HostProcessStart, options: SpawnOptions): ChildProcessWithoutNullStreams {
+  if (!isFullPath(start.command, 'win32')) throw notStarted('ENOENT', 'the program is not named by its full path')
   if (!start.batchThroughShell || !/\.(cmd|bat)$/i.test(start.command)) {
     return spawn(start.command, start.args, options) as ChildProcessWithoutNullStreams
   }
-  // Quote the command and any args with spaces, then run verbatim through
-  // cmd.exe so paths like C:\Users\My Name\...\claude.cmd work.
-  const quoted = [start.command, ...start.args].map(a => (/[\s"]/.test(a) ? `"${a.replace(/"/g, '""')}"` : a)).join(' ')
-  return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', quoted], { ...options, windowsVerbatimArguments: true }) as ChildProcessWithoutNullStreams
+  return spawn(windowsSystemProgram('cmd.exe'), ['/d', '/e:on', '/v:off', '/s', '/c', windowsBatchLine(start.command, start.args)], {
+    // The batch file's own `node` is looked for on PATH, as the member's terminal would find it, not in `cwd`.
+    ...options, env: { ...options.env, NoDefaultCurrentDirectoryInExePath: '1' }, windowsVerbatimArguments: true,
+  }) as ChildProcessWithoutNullStreams
+}
+
+/**
+ * What cmd.exe is given after `/s /c` to run a `.cmd` / `.bat` with exactly these arguments. cmd reads the line, and the
+ * batch file's `%*` reads it again, so every argument stays inside quotes throughout: a quote is doubled (never closing
+ * them), backslashes before one are too, and a `%` is followed by an empty expansion so that no name is ever read after
+ * it. The whole is quoted once more, which `/s` takes off. (The Rust standard library quotes batch files this way.)
+ * A line break ends the line for cmd whatever is around it: such an argument is refused.
+ */
+export function windowsBatchLine(command: string, args: readonly string[]): string {
+  if (/["%\r\n\0]/.test(command)) throw notStarted('EINVAL', 'the batch file\'s path cannot be written for cmd.exe')
+  if (args.some(a => /[\r\n\0]/.test(a))) throw notStarted('EINVAL', 'an argument with a line break cannot be given to a batch file')
+  const quote = (a: string) => `"${a.replace(/(\\*)("|$)/g, (_, slashes: string, q: string) => slashes + slashes + (q ? '""' : '')).replace(/%/g, '%%cd:~,%')}"`
+  return `"${[`"${command}"`, ...args.map(quote)].join(' ')}"`
 }
 
 /** Stops a program started here, the way it was started. On Windows always with what it started (a `.cmd` runs under cmd.exe). */
 export function stopHostProcess(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM'): void {
-  if (process.platform === 'win32' && child.pid) {
-    // An ended program's number may already be another program's.
-    if (child.exitCode !== null || child.signalCode !== null) return
-    const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
-    const alone = () => { if (child.exitCode === null && child.signalCode === null) child.kill(signal) }
+  if (process.platform === 'win32') {
+    // Never started, or ended: its number may already be another program's.
+    if (!child.pid || child.exitCode !== null || child.signalCode !== null) return
+    const killer = spawn(windowsSystemProgram('taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+    const alone = () => { if (child.exitCode === null && child.signalCode === null) ChildProcess.prototype.kill.call(child, signal) }
     killer.on('error', alone)
     killer.on('exit', code => { if (code !== 0) alone() })
     return

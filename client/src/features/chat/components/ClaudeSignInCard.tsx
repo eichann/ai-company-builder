@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { CircleNotch } from '@phosphor-icons/react'
-import { CLAUDE_LOGIN_REJECTED_WORDS, claudeAccountNotice, claudeSignedInAs, type ClaudeSignInResult } from '../../../../shared/claude-sign-in'
+import { CLAUDE_LOGIN_REJECTED_WORDS, CLAUDE_SETUP_GUIDE_URL, claudeAccountNotice, claudeSignedInAs, type ClaudeSignInResult } from '../../../../shared/claude-sign-in'
 import type { ClaudeCodeStatus } from '../../../../shared/ipc-contract'
 import { cancelClaudeSignIn, openClaudeSignInPage, openInBrowser, startClaudeSignIn } from '../api'
-import { claudeSetupStep, CLAUDE_SETUP_GUIDE_URL } from '../claudeSetup'
+import { claudeSetupStep } from '../claudeSetup'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
 

@@ -125,6 +125,12 @@ export interface ClaudeSignInResult {
   signIn?: ClaudeSignIn
 }
 
+/** Anthropic's own page on installing Claude Code (the app does not install it itself). */
+export const CLAUDE_SETUP_GUIDE_URL = 'https://code.claude.com/docs/en/setup'
+
+/** Claude Code is not on this computer: nothing was started. */
+export const CLAUDE_NOT_FOUND_WORDS = 'このパソコンに Claude Code が見つかりません。Claude Code を入れてから、もう一度お試しください。'
+
 /** One plain-Japanese sentence per outcome, each saying what to do next. */
 export function claudeSignInMessage(outcome: ClaudeSignInOutcome): string {
   switch (outcome) {
