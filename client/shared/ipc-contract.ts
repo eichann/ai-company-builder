@@ -400,7 +400,7 @@ export interface GitLogResult {
 /** electron/sync/company-folder.ts (CompanyFolderDecision) */
 export type CompanyFolderDecisionView =
   | { action: 'firstSetup' | 'existingClone' | 'uploadExisting' }
-  | { action: 'refuse'; reason: 'otherRemote' | 'unrelatedRepo' | 'notEmpty'; message: string }
+  | { action: 'refuse'; reason: 'otherRemote' | 'unrelatedRepo' | 'notEmpty' | 'notKnown'; message: string }
 
 export interface InspectCompanyFolderResult {
   success: boolean
@@ -555,7 +555,8 @@ export interface IpcInvokeChannels {
   'dialog:selectDirectory': { args: []; result: string | null }
   'fs:registerAllowedRoot': { args: [path: string]; result: { success: boolean } }
   /** A remembered company folder opened again: the signed-in account's company, and that company's folder only. */
-  'fs:openCompanyFolder': { args: [companyId: string, folder: string]; result: { success: boolean; error?: string } }
+  /** `notKnown`: git could not say whose folder it is (busy, not started): it is not known to be gone or another's. */
+  'fs:openCompanyFolder': { args: [companyId: string, folder: string]; result: { success: boolean; error?: string; notKnown?: boolean } }
   'fs:readDirectory': { args: [path: string]; result: DirectoryEntry[] }
   'fs:readDirectoryTree': { args: [path: string, maxDepth: number]; result: DirectoryTreeNode[] }
   'fs:readFile': { args: [path: string]; result: string | null }

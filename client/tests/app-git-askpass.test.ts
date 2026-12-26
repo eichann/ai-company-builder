@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { chmodSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { createAppGit, ensureAskPass, findSystemGit } from '../electron/services/app-git'
+import { createAppGit, ensureAskPass, systemGits } from '../electron/services/app-git'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const posix = process.platform !== 'win32'
@@ -84,12 +84,12 @@ test('the computer\'s own git is given as the full path of a file', () => withDi
   const bin = path.join(base, 'bin')
   mkdirSync(path.join(bin, 'folder', name), { recursive: true })
   writeFileSync(path.join(bin, name), '', { mode: 0o755 })
-  const search = (...dirs: string[]) => findSystemGit(dirs.join(path.delimiter), [])
+  const search = (...dirs: string[]) => systemGits(dirs.join(path.delimiter), [])
   const cwd = process.cwd()
   process.chdir(bin)
   try {
-    assert.equal(search('', '.', path.join('..', 'bin'), path.join(bin, 'folder')), undefined)
-    assert.equal(search('', '.', path.join('..', 'bin'), bin), path.join(bin, name))
+    assert.deepEqual(search('', '.', path.join('..', 'bin'), path.join(bin, 'folder')), [])
+    assert.deepEqual(search('', '.', path.join('..', 'bin'), bin), [path.join(bin, name)])
   } finally { process.chdir(cwd) }
 }))
 
@@ -100,7 +100,7 @@ test('Windows: with no git to run at all, the app still names one by its full pa
   Object.assign(process.env, { PATH: '.', LOCAL_GIT_DIRECTORY: path.join(appGitDir, 'none') })
   try {
     const { bundled, binary } = status()
-    assert.equal(bundled, false)
+    assert.equal(bundled, true, 'still the app\'s own, which then says it does not start')
     assert.ok(path.isAbsolute(binary), binary)
   } finally {
     for (const [key, value] of Object.entries(kept)) if (value === undefined) delete process.env[key]; else process.env[key] = value

@@ -5,6 +5,7 @@
 import type { SimpleGit } from 'simple-git'
 import type { MyScopesResponse } from '../../../shared/types/private-folders'
 import type { PathCheckResult } from './path-check'
+import type { OriginRefusal } from './remote'
 import type { SkillSharing } from '../../shared/skill-leftovers'
 import type { OfficeLockProbe } from './open-files'
 import type { AskComputer } from './live-git'
@@ -99,9 +100,8 @@ export interface SyncDeps {
   /** Bytes above which a file is auto-ignored (step 4). Default 100 MB; tests lower it. */
   largeFileThreshold?: number
   /**
-   * A company folder whose origin is on another server than this computer's (services/app-git.ts
-   * originVerdict) is not synced at all (`OTHER_SERVER_MESSAGE`, ./remote.ts). Without it (the
-   * harness), no check.
+   * Why a company folder is not synced at all: its origin is on another server than this computer's, or that is
+   * not known now (services/app-git.ts originVerdict, ./remote.ts originRefusal). Without it (the harness), no check.
    */
-  ofOtherServer?(repoPath: string): boolean
+  originRefusal?(repoPath: string): OriginRefusal | null
 }
