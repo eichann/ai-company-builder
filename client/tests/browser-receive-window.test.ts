@@ -124,8 +124,6 @@ void test('a second window whose first page turns out to be a file stays until t
   w.contents.emit('input-event', {}, { type: 'mouseDown' })
   const answer = w.contents.opens!({ url: 'https://op.test/tab.csv', referrer: '' })
   const second = new engine.FakeContents(w.ses)
-  // As Electron's: a page that is gone has no session.
-  Object.defineProperty(second, 'session', { get: () => (second.isDestroyed() ? undefined : w.ses) })
   let brokenOff = false
   second.loadURL = async () => { brokenOff = true; throw Object.assign(new Error('ERR_ABORTED (-3)'), { code: 'ERR_ABORTED' }) }
   answer.createWindow!({ ...answer.overrideBrowserWindowOptions, webContents: second })

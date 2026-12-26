@@ -158,6 +158,8 @@ export interface SecondWindowState extends SessionState {
   movedEarly: boolean
   /** Told of a move whose request was stopped before the gate was on; set by the window's opener (unset: stopped all the same). */
   moveStopped(method: string, url: string): void
+  /** Told of a file it brought, once that was received or refused; inside the browser's own event. */
+  fileCame(): void
 }
 
 /** The site's own second window, allowed: its title, and who is told once it is made, with the state it is judged by. */
@@ -395,9 +397,11 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
       }
     }
     ses.on('will-download', (event, item, contents) => {
-      if (received(item, contents)) return
-      event.preventDefault()
-      refuse(created, hostForLog(item.getURL()), 'download')
+      if (!received(item, contents)) {
+        event.preventDefault()
+        refuse(created, hostForLog(item.getURL()), 'download')
+      }
+      if (created.second && created.second.contentsId === contents?.id) created.second.fileCame()
     })
     // Set after the app's own `guardEverySession` handler (session-created): these replace it.
     ses.setPermissionRequestHandler((_contents, permission, callback) => {
@@ -520,7 +524,7 @@ export function createSiteGuards(log: Pick<Console, 'warn'>) {
         const own: SecondWindowState = Object.create(state, {
           site: { get: () => (state.mode === 'ai' && state.aiGateReady ? state.site : null) },
           mode: { value: 'ai', writable: true }, aiGateReady: { value: false, writable: true }, contentsId: { value: contents.id },
-          movedEarly: { value: false, writable: true }, moveStopped: { value: () => {}, writable: true },
+          movedEarly: { value: false, writable: true }, moveStopped: { value: () => {}, writable: true }, fileCame: { value: () => {}, writable: true },
         }) as SecondWindowState
         guardContents(contents, own, { reached() {}, refused() {}, mainTarget: null, refusedTarget: null })
         contents.on('will-frame-navigate', event => {
