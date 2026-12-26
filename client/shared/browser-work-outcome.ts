@@ -231,6 +231,11 @@ export interface WorkOutcome<W extends WorkWrite> {
   done: W[]
   inDoubt: W[]
   notDone: W[]
+  /**
+   * The run as one thing, for whoever goes on after it (a list's next row): in doubt while anything of it is — a write, or
+   * one that may have left unrecorded —, whatever else of it is known to be done; `done`: the site took a write of it.
+   */
+  standing: WriteStanding
   /** The run as a whole, as the card's result says it. */
   result: 'succeeded' | 'partial' | 'unknown' | 'stopped'
   /** A held write may have reached the site (taken, refused by it, or in doubt). A window lost with no write held is told by `end`. */
@@ -277,6 +282,7 @@ export function workOutcomeOf<W extends WorkWrite>(input: WorkOutcomeInput<W>): 
   const numbered = inDoubt.filter(w => typeof w.write === 'number')
   return {
     end, done: by('done'), inDoubt, notDone: by('not-done'),
+    standing: end.kind === 'unknown' || inDoubt.length > 0 ? 'in-doubt' : outcomes.includes('done') ? 'done' : 'not-done',
     // A done run with a write still refused is no success: not known while that write is open, else by what was done.
     result: end.kind === 'done' && end.business !== 'refused' ? (end.business === 'nothing-sent' ? 'stopped' : 'succeeded')
       : end.kind === 'unknown' || (end.kind === 'done' && inDoubt.length > 0) ? 'unknown' : outcomes.includes('done') ? 'partial' : 'stopped',

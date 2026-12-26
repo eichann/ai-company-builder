@@ -32,6 +32,7 @@ test('however the run ended, a write that may have been saved is in doubt: the r
         assert.notEqual(o.result, 'succeeded', where)
         assert.deepEqual(o.request, beside.length ? { is: 'taken' } : { is: 'in-doubt', writes: [1] }, where)
         assert.ok(!('nothingWritten' in o.end), where)
+        assert.equal(o.standing, 'in-doubt', where)
         if (outcome === 'unknown') { assert.equal(o.end.kind, 'unknown', where); assert.equal(o.result, 'unknown', where) }
       }
     }
@@ -47,6 +48,9 @@ test('no write is known, and one may have left unseen (the window lost, whatever
   for (const outcome of BROWSER_RUN_WRITE_OUTCOMES) {
     const o = of([write(outcome)], { ran: stop, leftUnrecorded: true })
     assert.deepEqual([o.end.kind, o.result, o.settled, o.request], ['unknown', 'unknown', false, outcome === 'done' ? { is: 'taken' } : { is: 'in-doubt', writes: null }], outcome)
+  }
+  for (const writes of [[], [write('done')], [write('not-sent')], [write('site-refused', { refusal: 'unchanged' })]]) {
+    for (const ran of [done, stop]) assert.equal(of(writes, { ran, leftUnrecorded: true }).standing, 'in-doubt')
   }
   assert.deepEqual(of([]).request, { is: 'not-taken' })
   // A write nobody heard of is enough by itself, whatever else is told of the writer.
@@ -66,7 +70,9 @@ test('the site\'s error is settled only by reading it again unchanged, or by a l
   assert.equal(standing([refused, write('done', { path: '/b', write: 2 })]), 'in doubt', 'another address')
   assert.equal(standing([refused, write('done', { line: 'PUT /a', write: 2 })]), 'in doubt', 'another line at the address')
   assert.equal(standing([refused, write('site-refused', { refusal: 'unchanged', write: 2 })]), 'in doubt')
-  assert.deepEqual(of([write('site-refused', { refusal: 'unchanged' })], { ran: stop }).request, { is: 'not-taken' })
+  const settled = of([write('site-refused', { refusal: 'unchanged' })], { ran: stop })
+  assert.deepEqual([settled.request, settled.standing], [{ is: 'not-taken' }, 'not-done'])
+  assert.equal(of([refused, write('done', { write: 2 })], { ran: stop }).standing, 'done')
 })
 
 test('the 催促 hang on what the person pressed for; one of those without a number can be asked of nobody, so nothing is decided', () => {

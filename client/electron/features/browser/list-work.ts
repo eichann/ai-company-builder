@@ -208,11 +208,10 @@ interface RowRun {
  */
 function rowAfter(g: RowRun): { now: ListRowNow | null; stop: ListStop | null } {
   const end = g.ended?.end ?? null
-  // In doubt first; let go, and nobody says how it ended, is in doubt too.
-  if (g.ended ? g.ended.inDoubt.length > 0 : g.let) return { now: { state: 'unknown' }, stop: null }
-  if (g.ended?.done.length) return { now: { state: 'done', ...(end?.kind === 'done' && end.business === 'matched' ? {} : { unseen: true as const }) }, stop: end?.kind === 'done' && end.business === 'differs' ? { kind: 'could-not', why: T.differs(g.row) } : g.stop }
-  // The window lost the page, and a write of it may have gone out with nobody told: also after one the site refused.
-  if (end?.kind === 'unknown') return { now: { state: 'unknown' }, stop: null }
+  // Let go, and nobody says how it ended: in doubt too.
+  const standing = g.ended?.standing ?? (g.let ? 'in-doubt' : 'not-done')
+  if (standing === 'in-doubt') return { now: { state: 'unknown' }, stop: null }
+  if (standing === 'done') return { now: { state: 'done', ...(end?.kind === 'done' && end.business === 'matched' ? {} : { unseen: true as const }) }, stop: end?.kind === 'done' && end.business === 'differs' ? { kind: 'could-not', why: T.differs(g.row) } : g.stop }
   const bySite = g.ended?.notDone.find(r => r.outcome === 'site-refused')
   if (bySite) return { now: { state: 'refused', why: T.siteRefused(bySite.status) }, stop: null }
   const ofEnd: ListStop | null = end?.kind !== 'stopped' ? null

@@ -469,6 +469,32 @@ describe('what stops it', () => {
       })
     }
   }
+  for (const reopened of [false, true]) {
+    for (const was of [true, false]) {
+      it(`a row the site took, whose page was lost with another write perhaps out${reopened ? ', the app opened again' : ''}: asked about before the next row goes, never passed as in; the member saw it ${was ? 'in' : 'not in'}`, async () => {
+        const w = world(FURNITURE, { strays: n => n === 3 })
+        await w.toRest()
+        await w.pressRest()
+        const v = await w.until(x => x.phase !== 'running')
+        assert.deepEqual([v.phase, v.stop?.kind, w.site.length], ['stopped', 'unknown', 3])
+        const { row } = v.stop as { row: number }
+        assert.equal(states(v)[row], 'unknown')
+        assert.equal(w.onDisk()?.doubt?.row, row, 'kept for the app opened again')
+        if (reopened) { w.lists().clear(); w.reopen() }
+        await w.act({ do: 'answer', row, was })
+        // The record says one is there: the row never goes again, whatever was seen.
+        assert.deepEqual([states(w.view())[row], w.view().message ?? null], ['done', was ? null : W.wasTaken(W.rowName(row))])
+        for (let i = 0; i < 6 && w.view().phase !== 'finished'; i++) {
+          const at = await w.until(x => x.phase !== 'running')
+          if (at.phase === 'rest') await w.pressRest()
+          else if (at.phase === 'stopped') await w.act({ do: 'go-on' })
+        }
+        const end = await w.until(x => x.phase === 'finished')
+        assert.ok(states(end).every(s => s === 'done'), JSON.stringify(states(end)))
+        assert.equal(w.site.length, FURNITURE.table.rows.length)
+      })
+    }
+  }
   it('every write is on the record, and the late answer says it was not sent: the record goes before what the member saw', async () => {
     const w = world(FURNITURE, { site: n => (n === 3 ? null : 200), recorded: 'not_sent' })
     await w.toRest()
