@@ -59,3 +59,11 @@ export function sameFileChangedMessage(kept: number, deleted: number): string {
 
 /** Sync could not put the server's version in place: everything was undone, the work stays here. */
 export const SAME_FILE_UNRESOLVED_MESSAGE = `ほかの人も同じところを変えていたファイルを、自動でそろえられませんでした。あなたの変更はこのPCに残っています。あなたが変えていた版は、タイトルバーの${BACKUP_HISTORY_BUTTON}にも保存してあります。`
+
+/** Which files are too large to share could not be found out: nothing was sent. */
+export const LARGE_FILES_UNKNOWN_MESSAGE = '大きすぎて共有できないファイルがないかを確認できなかったため、同期を中止しました。変更はこのPCに残っています。もう一度同期しても直らないときは、管理者に連絡してください。'
+
+/** A private folder everyone can see now, whose unsent edits on this computer could not be set aside yet. */
+export function madePublicWaitingMessage(folder: string): string {
+  return `『${folder}』は全員に公開されましたが、このPCの変更をまだ確かめられていないため、同期を中止しました。変更はこのPCに残っています。もう一度同期しても直らないときは、管理者に連絡してください。`
+}

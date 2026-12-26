@@ -65,23 +65,42 @@ function skippedBySegment(rel: string): boolean {
   return rel.split('/').some(seg => SKIPPED_NAMES.has(seg)) || isLocalOnlyPath(`${rel}/`)
 }
 
+export interface LargeFileScan {
+  /** Too large to share, see `findLargeFiles`. */
+  large: string[]
+  /** On disk, but their size could not be read (not "gone": those are left out). */
+  unread: string[]
+  /** How many entries git listed. */
+  tracked: number
+  untracked: number
+}
+
+/** The name leads to nothing any more: deleted, not checked out, or a folder on the way became a file. */
+const isGone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
+
 /**
  * Files over the threshold that sync would otherwise stage or keep tracking
  * and that no ignore rule covers yet, repository-relative with `/`, in git's
  * spelling (NFC on macOS), sorted.
  */
-export async function findLargeFiles(git: SimpleGit, repoPath: string, opts: LargeFileScanOptions = {}): Promise<string[]> {
+export async function findLargeFiles(git: SimpleGit, repoPath: string, opts: LargeFileScanOptions = {}): Promise<LargeFileScan> {
   const threshold = opts.threshold ?? LARGE_FILE_THRESHOLD
   const skip = (rel: string) => skippedBySegment(rel) || (opts.skip?.(rel) ?? false)
 
   const candidates: string[] = []
+  const unread = new Set<string>()
+  const isLink = (rel: string) => fs.promises.lstat(path.join(repoPath, rel)).then(l => l.isSymbolicLink(), () => false)
   const statAll = async (rels: string[]) => {
     const dirs: string[] = []
     for (let i = 0; i < rels.length; i += 256) {
       const stats = await Promise.all(rels.slice(i, i + 256).map(rel =>
-        fs.promises.stat(path.join(repoPath, rel)).then(st => ({ rel, st }), () => null)))
+        fs.promises.stat(path.join(repoPath, rel)).then(st => ({ rel, st }), async error => {
+          // A link git shares as a link, whatever it points at.
+          if (!isGone(error) && !(await isLink(rel))) unread.add(rel)
+          return null
+        })))
       for (const s of stats) {
-        if (!s) continue // not on disk (sparse checkout, deleted) or unreadable
+        if (!s) continue
         if (s.st.isDirectory()) {
           // Never through a symlink: git does not stage what it points at
           // (and a link to a parent would loop).
@@ -100,8 +119,9 @@ export async function findLargeFiles(git: SimpleGit, repoPath: string, opts: Lar
   // untracked nested repository.
   const list = (args: string[]) => git.raw(['ls-files', '-z', ...args]).then(out =>
     [...new Set(out.split('\0').filter(Boolean).map(e => e.replace(/\/$/, '')))].filter(e => !skip(e)))
+  let tracked = 0
   const [trackedDirs, untracked] = await Promise.all([
-    list(['--cached']).then(statAll),
+    list(['--cached']).then(rels => { tracked = rels.length; return statAll(rels) }),
     list(['--others', '--exclude-standard']),
   ])
   // Nested repositories and gitlinks: walk their contents like the old scan.
@@ -110,7 +130,10 @@ export async function findLargeFiles(git: SimpleGit, repoPath: string, opts: Lar
     const children: string[] = []
     for (const dir of dirs) {
       let items: string[]
-      try { items = await fs.promises.readdir(path.join(repoPath, dir)) } catch { continue }
+      try { items = await fs.promises.readdir(path.join(repoPath, dir)) } catch (error) {
+        if (!isGone(error)) unread.add(dir)
+        continue
+      }
       for (const item of items) {
         const rel = `${dir}/${item}`
         if (!skip(rel)) children.push(rel)
@@ -119,12 +142,12 @@ export async function findLargeFiles(git: SimpleGit, repoPath: string, opts: Lar
     dirs = await statAll(children)
   }
 
-  const result: string[] = []
+  const large: string[] = []
   for (const rel of [...new Set(candidates)].sort()) {
     if (rel.includes('\n') || rel.includes('\r')) continue // a .gitignore line cannot name it
-    if (!(await isIgnored(git, rel))) result.push(rel)
+    if (!(await isIgnored(git, rel))) large.push(rel)
   }
-  return result
+  return { large, unread: [...unread].sort(), tracked, untracked: untracked.length }
 }
 
 /**
