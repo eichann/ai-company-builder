@@ -155,6 +155,11 @@ export interface RecordEngineDeps {
    */
   typeAudience?: (companyId: string, type: string) => RecordAudience | null
   /**
+   * The folder the records of this type are put in by whoever decides it (the engine is not told who); `folder: null` =
+   * none said, null = it cannot be told (nothing is made on it). Absent → none said.
+   */
+  typePlace?: (companyId: string, type: string) => { folder: string | null } | null
+  /**
    * 全社 is a choice (records.md "全社 is a choice"): must a create now say where it goes? True once
    * every active member's app names 全社 explicitly (`place: 'company'`, lib/client-version.ts
    * `EXPLICIT_PLACE_CLIENT_COMMIT_DATE`); then nothing given is refused (400 `PLACE_REQUIRED`) instead
