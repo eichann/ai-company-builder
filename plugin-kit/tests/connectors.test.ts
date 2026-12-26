@@ -9,8 +9,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { checkFolder } from '../src/checker'
-import { acbTools, connectorSpec, findConnectors, listLines, specLines } from '../src/connectors'
-import { SAMPLE_CONNECTOR_DIR, createPluginWith } from '../src/create'
+import { SAMPLE_CONNECTOR_DIR, acbTools, connectorSpec, findConnectors, listLines, specLines } from '../src/connectors'
+import { parsePluginManifest } from '../src/contract'
+import { createPluginWith } from '../src/create'
 import { loadPlugin } from '../src/load'
 
 const home = mkdtempSync(join(tmpdir(), 'acb-kit-connectors-'))
@@ -85,6 +86,16 @@ test('形の違う連携では、ACB の中だけの形から始め、宣言ど�
   const made = createPluginWith('kit-portal', '試し', join(home, 'made2'), portal)
   assert.deepEqual(checkFolder(made.dir, made.data).findings.filter(f => f.severity === 'error'), [])
   for (const name of Object.keys(portal.manifest.calls!)) assert.ok(made.next.some(l => l.includes(`${name}:`)), name)
+})
+
+test('一覧が出す書き方は、そのまま本体の決まりを通る（形の違う2つとも）', () => {
+  for (const c of found) {
+    const spec = connectorSpec(c.manifest)
+    const text = ['id: told', 'label: 試し', 'version: 0.1.0', 'kind: official', ...(spec.contract === 3 ? [] : ['contract: 2']), 'types: [told_item]', ...spec.write.map(l => l.slice(2).replace('<この業務の型>', 'told_item'))].join('\n')
+    const read = parsePluginManifest(text)
+    // Two objects may not become one type: that alone is the plugin's own to settle.
+    assert.deepEqual(read.ok ? [] : read.errors.filter(e => !e.includes('told_item')), [], text)
+  }
 })
 
 test('途中でだめになったら、何も残さない', () => {

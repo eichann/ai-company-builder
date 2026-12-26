@@ -7,11 +7,14 @@
  * (`asksFirst`); for the rest the business plugin decides, and this says only that. No key and no `base_url` is shown.
  */
 import { existsSync, readdirSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { ACB_TOOL_DISPLAYS, PLUGIN_PACKAGE_DIR_RE, asksFirst, comparePluginVersions, parsePluginManifest, type PluginCallRequest, type PluginManifest, type PluginReturn } from './contract'
-import { SAMPLE_CONNECTOR_DIR } from './create'
 import { readPackageFolder } from './package-files'
 import { CONSULTATION_TOOLS, STEP_TOOL_MEANINGS } from './reference-meanings'
+
+/** The practice connector of the kit's own sample. */
+export const SAMPLE_CONNECTOR_DIR = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'sample', 'connectors', 'sample-hub@0.1.0')
 
 export interface FoundConnector { id: string; version: string; dir: string; manifest: PluginManifest }
 export interface ConnectorSearch {
@@ -70,6 +73,8 @@ export interface ConnectorSpec {
   browser: boolean
   /** The test company has a practice copy of its service (only the one the kit's own sample speaks to). */
   practice: boolean
+  /** The lines of a business plugin's plugin.yaml, with every name as declared here. */
+  write: string[]
 }
 
 const REACH = { internal: '社内の記録だけに届く', external: '社外の人に届く' }
@@ -115,6 +120,7 @@ export function connectorSpec(m: PluginManifest): ConnectorSpec {
     }),
     browser: m.browser !== undefined,
     practice: hasPractice(m),
+    write: m.browser ? [] : useLines(m),
   }
 }
 
@@ -127,6 +133,20 @@ export function hasPractice(m: PluginManifest): boolean {
 const inputsOf = (r: PluginCallRequest): string[] => Object.entries(r.inputs).map(([name, i]) =>
   `${name}${i.label ? `「${i.label}」` : ''}: ${INPUT_KIND[i.kind]}${i.required ? '' : '・なくてもよい'}${i.choices ? `・${i.choices.join(' / ')} のどれか` : ''}`)
 const answersOf = (returns: Record<string, PluginReturn>): string[] => Object.entries(returns).map(([name, r]) => ('each' in r ? `${name}（一覧: ${Object.keys(r.each).join('・')}）` : name))
+
+/** What a business plugin writes to use it, as it may be pasted: an AI that only knew the names guessed the shape around them. */
+export function useLines(m: PluginManifest): string[] {
+  const calls = Object.entries(m.calls ?? {})
+  // Only what can be read becomes a record; the rest is only written.
+  const kept = Object.keys(m.objects).filter(o => m.objects[o].endpoints.get)
+  return [
+    ...(calls.length ? ['  contract: 3'] : []),
+    `  connector: ${m.id} >= ${m.version}`,
+    ...(kept.length ? ['  objects:', ...kept.map(o => `    ${o}: { record_type: <この業務の型> }`)] : []),
+    ...(Object.keys(m.operations).length ? ['  operations:', ...Object.entries(m.operations).map(([n, o]) => `    ${n}: { who: [viewer] }   # ${o.label}`)] : []),
+    ...(calls.length ? ['  calls:', ...calls.map(([n, c]) => `    ${n}: { who: [admin] }   # ${c.label}`)] : []),
+  ]
+}
 
 /** One connector, whole. */
 export function specLines(s: ConnectorSpec): string[] {
@@ -142,6 +162,7 @@ export function specLines(s: ConnectorSpec): string[] {
     ...(s.browser ? ['- 画面をブラウザで操作する連携です。操作は plugin.yaml の browser にあります'] : []),
     ...(s.events.length ? ['', '外から届く知らせ:', ...s.events.map(e => `- ${e.name}（${e.fields.join('・')}）`)] : []),
     ...(s.cannot.length ? ['', 'できない事:', ...s.cannot.map(c => `- ${c.object}: ${c.cannot.join('・')} は、ありません${c.imported && !c.can.includes(VERBS.read) ? '（ACB の記録への取り込みでは読めます。読み替え表に書きます）' : ''}`)] : []),
+    ...(s.write.length ? ['', '業務プラグインの plugin.yaml には、使う物だけを、一番上の段にこの形で書きます（who は、だれが使えるか）:', ...s.write.map(l => l.slice(2)).map(l => `    ${l}`)] : []),
     '', s.practice ? 'テスト会社（preview --real・test）には、このサービスの練習用の相手があります。' : 'テスト会社（preview --real・test）には、このサービスの練習用の相手がありません。下見とデモまでで確かめます。',
     '業務に要る操作がここに無い時は、「この連携では足りない: 〜」と人に言います。業務プラグインに、外の道具の住所や話し方を書いて補いません（連携プラグインを直す、別の仕事です）。',
   ]

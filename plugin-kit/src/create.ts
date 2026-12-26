@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PLUGIN_PACKAGE_DIR_RE, combineUse, type PluginManifest } from './contract'
 import { checkFolder } from './checker'
+import { SAMPLE_CONNECTOR_DIR, useLines } from './connectors'
 import { syncParts } from './parts'
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -12,9 +13,6 @@ export const SAMPLE_DATA = join(KIT, 'sample', 'sample-corporate-sales.sample.js
 /** The ACB-only sample: no connector, no operation on an outside system (`acb-kit create --kind acb-only`). */
 export const ACB_ONLY_DIR = join(KIT, 'sample', 'sample-team-requests@0.1.0')
 export const ACB_ONLY_DATA = join(KIT, 'sample', 'sample-team-requests.sample.json')
-
-/** The practice connector of the kit's own sample. */
-export const SAMPLE_CONNECTOR_DIR = join(KIT, 'sample', 'connectors', 'sample-hub@0.1.0')
 
 /** What a new plugin starts from: one that works only inside ACB, or one bound to a connector. */
 export const PLUGIN_KINDS = ['acb-only', 'connector'] as const
@@ -89,16 +87,10 @@ export function createPluginWith(id: string, label: string, into: string, from: 
   } catch (err) { undo(); throw err }
 }
 
-/** The lines a plugin on this connector writes, with every name as the connector declares it. */
 function linesToWrite(c: PluginManifest): string[] {
-  const calls = Object.entries(c.calls ?? {})
   return [
     'この連携は、見本の業務とは形が違います。ACB の中だけの形から始めました。使う物だけを plugin.yaml に書き足してください:',
-    ...(calls.length ? ['  contract: 3'] : []),
-    `  connector: ${c.id} >= ${c.version}`,
-    ...(Object.keys(c.objects).length ? ['  objects:', ...Object.keys(c.objects).map(o => `    ${o}: { record_type: <この業務の型> }`)] : []),
-    ...(Object.keys(c.operations).length ? ['  operations:', ...Object.entries(c.operations).map(([n, o]) => `    ${n}: { who: [viewer] }   # ${o.label}`)] : []),
-    ...(calls.length ? ['  calls:', ...calls.map(([n, k]) => `    ${n}: { who: [admin] }   # ${k.label}`)] : []),
+    ...useLines(c),
     `見本データ（<id>.sample.json）には  "real": { "connector": "connectors/${c.id}@${c.version}" }  を足します。`,
   ]
 }
