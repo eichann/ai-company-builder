@@ -652,3 +652,33 @@ test('a page that saves each field a while after it (a new item until it has hea
   }
   assert.deepEqual(made, { 'singles 60': 1, 'singles 250': 1, 'fill 60': 1, 'fill 250': 1 })
 })
+
+test('a page that saves each field on its own: a save kept back is told as not saved, none of that fill is counted as in, and the rest goes on by single typings until every field is saved', async () => {
+  const saved = new Map<number, string>()
+  let hooks: BrowserWorkHooks = undefined as never
+  const type = (a: BrowserBrowseAction) => {
+    if (a.do !== 'type' || a.ref === undefined) return same()
+    const { ref, text } = a
+    setTimeout(() => { void hooks!.holdWrite({ ...save(0), method: 'PATCH', url: `https://${HOST}/items/7`, body: { kind: 'text', text: JSON.stringify({ field: `f${ref}`, value: text }) },
+      async send(steps) { const s = await save(50).send(steps); if (s.sent) saved.set(ref, text); return s } }) }, 60)
+    return same()
+  }
+  const run = async (answers: string[]) => {
+    saved.clear()
+    return filled({
+      answers: [...answers, DONE], fields: 4, writeStartMs: 150, pressGapMs: 300, on: (_c, x) => { hooks = x.hooks },
+      frames: [{ frame: 1, method: 'PATCH', path: '/items/7', fields: {}, max: 20, used: 0, left: 20 }], act: async a => { await new Promise(r => setTimeout(r, 40)); return type(a) },
+    })
+  }
+  const first = await run([FILL(fields(4))])
+  const [entry] = first.told(1)
+  assert.ok(saved.size < 4 && (entry.filled ?? 0) <= saved.size, `${entry.filled} told as in, ${saved.size} saved`)
+  assert.equal(entry.outcome, 'stopped')
+  const { writes } = first.jobs[1].material as { writes: Array<{ state?: string; outcome?: string }> }
+  assert.match(JSON.stringify(writes), /保存されていません/)
+  assert.deepEqual((trailOf(first)?.[0] as { fill: { names: string[] } }).fill.names.length, entry.filled)
+  // Filling again would only lose saves again: refused, by singles all of it is saved.
+  const whole = await run([FILL(fields(4)), FILL(fields(4)), ...fields(4).map(f => JSON.stringify({ do: 'type', ...f }))])
+  assert.equal(whole.told(2)[1].outcome, 'refused')
+  assert.deepEqual([...saved].sort(), fields(4).map(f => [f.ref, f.text]))
+})
