@@ -16,11 +16,11 @@ import { World } from './sync-harness/world'
 
 const posix = { skip: process.platform === 'win32' ? 'the stand-in gits are sh scripts' : false }
 const SERVER = 'https://acb.example.com'
-const REAL = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+const REAL = posix.skip ? '' : execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
 const ANSWERS = `case "$*" in *token*) echo "[$GIT_TOKEN]";; *) exec ${REAL} "$@";; esac`
 
-/** The app with `bundled` as the git it brings and `own` as the computer's; asked once about a folder of `origin`. */
-async function ask(bundled: string, own?: string, origin = `${SERVER}/api/git-http/co.git`) {
+/** The app with `bundled` as the git it brings and `own` as the computer's; asked once about a folder of `origin`. Waited for long, unless `limitsMs` says so: this computer may be busy. */
+async function ask(bundled: string, own?: string, { origin = `${SERVER}/api/git-http/co.git`, limitsMs = {} }: { origin?: string; limitsMs?: { start?: number; origin?: number } } = {}) {
   const base = makeTempDir('acb-git-start-')
   const script = (file: string, body: string) => {
     fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -35,7 +35,7 @@ async function ask(bundled: string, own?: string, origin = `${SERVER}/api/git-ht
   const kept = process.env.LOCAL_GIT_DIRECTORY
   process.env.LOCAL_GIT_DIRECTORY = path.join(base, 'bundled')
   try {
-    const app = createAppGit({ token: () => 'tok', serverUrl: () => SERVER, appGitDir: () => path.join(base, 'app'), systemGits: () => computers })
+    const app = createAppGit({ token: () => 'tok', serverUrl: () => SERVER, appGitDir: () => path.join(base, 'app'), systemGits: () => computers, limitsMs: { start: 60_000, origin: 60_000, ...limitsMs } })
     const verdict = app.originVerdict(folder)
     return { verdict, words: originRefusal(verdict)?.message, bundled: app.binaryStatus().bundled, token: (await app.create(folder).raw(['token']).catch(() => '')).trim() || '[]' }
   } finally {
@@ -44,8 +44,8 @@ async function ask(bundled: string, own?: string, origin = `${SERVER}/api/git-ht
 }
 
 test('a first start that takes long is waited out with the app\'s own git', posix, async () => {
-  const slowOnce = `if [ ! -e "$HERE/started" ]; then : > "$HERE/started"; exec sleep 20; fi; ${ANSWERS}`
-  assert.deepEqual(await ask(slowOnce, ANSWERS), { verdict: 'on-server', words: undefined, bundled: true, token: '[tok]' })
+  const slowOnce = `if [ ! -e "$HERE/started" ]; then : > "$HERE/started"; exec sleep 90; fi; ${ANSWERS}`
+  assert.deepEqual(await ask(slowOnce, ANSWERS, { limitsMs: { start: 1_500 } }), { verdict: 'on-server', words: undefined, bundled: true, token: '[tok]' })
 })
 
 test('the computer\'s git is used only when the app\'s is known not to run, and when it runs itself', posix, async () => {
@@ -59,7 +59,8 @@ test('the computer\'s git is used only when the app\'s is known not to run, and 
 test('an answer that did not come, or came in part, is not another server, and gets no token', posix, async () => {
   const when = (answer: string) => `case "$*" in *get-url*) ${answer};; esac; ${ANSWERS}`
   const unknown = { verdict: 'no-answer', words: ORIGIN_NOT_ANSWERED_MESSAGE, bundled: true, token: '[]' }
-  for (const answer of [`echo ${SERVER}/api; kill -KILL $$`, 'exec sleep 20', 'exit 0', 'echo "fatal: bad config line 1" >&2; exit 128']) {
+  assert.deepEqual(await ask(when('exec sleep 90'), undefined, { limitsMs: { origin: 1_000 } }), unknown)
+  for (const answer of [`echo ${SERVER}/api; kill -KILL $$`, 'exit 0', 'echo "fatal: bad config line 1" >&2; exit 128']) {
     assert.deepEqual(await ask(when(answer)), unknown, answer)
   }
   // The address for sending is half of the answer.
@@ -67,7 +68,7 @@ test('an answer that did not come, or came in part, is not another server, and g
 })
 
 test('a folder that git says is another server\'s is still refused as that', posix, async () => {
-  assert.deepEqual(await ask(ANSWERS, undefined, 'https://old.example.com/api/git-http/co.git'), { verdict: 'other-server', words: OTHER_SERVER_MESSAGE, bundled: true, token: '[]' })
+  assert.deepEqual(await ask(ANSWERS, undefined, { origin: 'https://old.example.com/api/git-http/co.git' }), { verdict: 'other-server', words: OTHER_SERVER_MESSAGE, bundled: true, token: '[]' })
 })
 
 test('sync: while git does not answer nothing is sent or taken in, the edit stays, and the next sync sends it', { ...posix, timeout: 120_000 }, async t => {

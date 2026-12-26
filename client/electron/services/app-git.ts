@@ -25,6 +25,8 @@ export interface AppGitDeps {
   appGitDir: () => string
   /** Tests only: the computer's own gits. */
   systemGits?: () => string[]
+  /** Tests only: other limits than `LIMITS_MS`. */
+  limitsMs?: Partial<typeof LIMITS_MS>
 }
 
 export interface AppGit {
@@ -41,6 +43,9 @@ export interface AppGit {
    */
   originVerdict(repoPath: string): OriginVerdict
 }
+
+/** How long a git is waited for: whether it runs, and what a folder's origin is (both hold the app up). */
+const LIMITS_MS = { start: 3_000, origin: 5_000 }
 
 /** How long one answer of `originVerdict` is reused for a folder (git is asked synchronously). */
 const ORIGIN_VERDICT_TTL_MS = 5_000
@@ -127,9 +132,9 @@ const wasBusy = (error: unknown): boolean =>
   ['ETIMEDOUT', 'EAGAIN', 'EMFILE', 'ENFILE', 'ENOMEM', 'EBADF'].includes(String((error as NodeJS.ErrnoException).code))
 
 /** Whether this git runs. A busy computer is not an answer (a first start can take many times the limit). */
-function tryGit(binary: string): { is: 'running'; version: string } | { is: 'busy' | 'broken'; error: unknown } {
+function tryGit(binary: string, limitMs: number): { is: 'running'; version: string } | { is: 'busy' | 'broken'; error: unknown } {
   try {
-    return { is: 'running', version: execFileSync(binary, ['--version'], { timeout: 3000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }) }
+    return { is: 'running', version: execFileSync(binary, ['--version'], { timeout: limitMs, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }) }
   } catch (error) {
     return { is: wasBusy(error) ? 'busy' : 'broken', error }
   }
@@ -149,7 +154,7 @@ interface ResolvedGit {
 // (scripts/universal-git.mjs). The system-git fallback is a last resort only:
 // Apple Git 2.39 at /usr/bin/git has a broken chunked HTTP push and known
 // CVEs, which is what Intel Macs ran while the bundled git was arm64-only.
-function resolveAppGit(ofThisComputer: () => string[]): ResolvedGit {
+function resolveAppGit(ofThisComputer: () => string[], limitMs: number): ResolvedGit {
   const machine = { platform: logCode(process.platform), arch: logCode(process.arch) }
   const bundled: ResolvedGit = {
     binary: resolveGitBinary(),
@@ -161,7 +166,7 @@ function resolveAppGit(ofThisComputer: () => string[]): ResolvedGit {
     },
     fallback: false,
   }
-  const tried = tryGit(bundled.binary)
+  const tried = tryGit(bundled.binary, limitMs)
   if (tried.is === 'running') {
     logInfo('git', 'using bundled git', { version: logId(/\d+(?:\.\d+)+/.exec(tried.version)?.[0] ?? null), ...machine })
     return bundled
@@ -171,7 +176,7 @@ function resolveAppGit(ofThisComputer: () => string[]): ResolvedGit {
     return bundled
   }
   logError('git', 'bundled git failed; falling back to system git', tried.error, machine)
-  const system = ofThisComputer().find(binary => tryGit(binary).is !== 'broken')
+  const system = ofThisComputer().find(binary => tryGit(binary, limitMs).is !== 'broken')
   if (system) {
     logInfo('git', 'using system git', { at: logCode(SYSTEM_GIT.includes(system) ? system.slice(1).replace(/\//g, '.') : 'PATH') })
     return { binary: system, envOverrides: {}, fallback: true }
@@ -186,10 +191,12 @@ export function createAppGit(deps: AppGitDeps): AppGit {
     return ensureAskPass(deps.appGitDir())
   }
 
+  const limits = { ...LIMITS_MS, ...deps.limitsMs }
+
   // Cache the resolved git binary (checked once, on first use)
   let resolvedGit: ResolvedGit | null = null
   function getResolvedGit() {
-    if (!resolvedGit) resolvedGit = resolveAppGit(deps.systemGits ?? (() => systemGits(process.env.PATH ?? '')))
+    if (!resolvedGit) resolvedGit = resolveAppGit(deps.systemGits ?? (() => systemGits(process.env.PATH ?? '')), limits.start)
     return resolvedGit
   }
 
@@ -208,7 +215,7 @@ export function createAppGit(deps: AppGitDeps): AppGit {
     const urls = (push: boolean): string[] | 'no-origin' | 'git-not-started' | 'no-answer' => {
       try {
         return execFileSync(binary, [...configArgs, '-C', repoPath, 'remote', 'get-url', ...(push ? ['--push'] : []), '--all', 'origin'], {
-          env: { ...env, LC_ALL: 'C', LANGUAGE: 'C' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000, windowsHide: true,
+          env: { ...env, LC_ALL: 'C', LANGUAGE: 'C' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: limits.origin, windowsHide: true,
         }).split(/\r?\n/).map(line => line.trim()).filter(Boolean)
       } catch (error) {
         if (wasBusy(error)) return 'no-answer'
