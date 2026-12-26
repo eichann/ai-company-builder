@@ -196,7 +196,7 @@ test('on the main screen: 決めること has what is to be done, in its count; 
   await expect(list.locator('[data-decide-row="question:rq-1"]')).toHaveCount(0)
   // Taken back: the page says what became of it, though the list no longer names it.
   await press(page, '取り下げる')
-  await expect(card(page)).toContainText('取り下げました')
   await expect(list.locator('[data-questions-away] li')).toHaveCount(1)
+  await expect(card(page)).toContainText('取り下げました')
   expectNoPageErrors(errors)
 })
