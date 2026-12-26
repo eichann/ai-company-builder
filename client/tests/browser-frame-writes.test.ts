@@ -1347,7 +1347,7 @@ test('an ended task tells the consultation AI which buttons stand on the card, o
 })
 
 test('the result card for an unknown write says what to check by hand; the AI hears 分からない', () => {
-  const card = workResultCard({ end: { kind: 'unknown' }, summary: null, writes: [{ line: 'POST /coupons', outcome: 'unknown', status: null }], afterReads: [], checks: [], comparedName: null })
+  const card = workResultCard({ end: { kind: 'unknown' }, summary: null, writes: [{ line: 'POST /coupons', outcome: 'unknown', status: null }], inDoubt: ['POST /coupons'], afterReads: [], checks: [], comparedName: null })
   assert.equal(card.headline, CW.unknown)
   assert.ok(card.notes.includes(CW.byHand('POST /coupons')))
   assert.equal(workWordsForAi({ kind: 'unknown' }, [], []).startsWith(W.unknown), true)
@@ -1530,6 +1530,7 @@ test('a run whose write the site left refused is never told as taken, on the car
     // Not known, never "not sent": the person looks at the site, and nothing is sent again by itself.
     assert.equal(view.result?.outcome, 'unknown')
     assert.deepEqual([view.result?.done, view.result?.notDone, view.result?.unknown], [done, [], ['POST /coupons']])
+    assert.deepEqual(view.card?.notes, [CW.byHand('POST /coupons')], 'the site is looked at for this one too')
   }
 })
 
@@ -2325,7 +2326,7 @@ test('sent is not done: "済みました" only when reading back matches what wa
   const missing = await run({ '/coupons/4242': '{"memo":"m"}' }, '{"title":"冬のクーポン","memo":"m"}')
   assert.ok(missing.words.startsWith(W.doneOnward(false)), missing.words)
   // The card with nothing read back and nothing compared is never all ✓.
-  assert.equal(workResultCard({ end: { kind: 'done' }, summary: 'x', writes: [], afterReads: [], checks: [], comparedName: null }).state, 'not_read')
+  assert.equal(workResultCard({ end: { kind: 'done' }, summary: 'x', writes: [], inDoubt: [], afterReads: [], checks: [], comparedName: null }).state, 'not_read')
 })
 
 const STOP_ASKS = JSON.stringify({ do: 'stop', why: 'need-person', unread: [], question: '同名のタグ【全員に送る】がある。既存のタグを使ってよいか？' })

@@ -31,7 +31,7 @@ test('the consultation AI hears the number (and to put it in the record without 
 
 test('the card says 「送りました。受付番号 R-0001」, not 「確かめられませんでした」, when the site answered it', () => {
   const receipts = [{ label: '受付番号', value: 'R-0001' }]
-  const base = { summary: null, writes: [{ line: 'POST /requests/submit', outcome: 'done' as const, status: null }], afterReads: [], checks: [], comparedName: null }
+  const base = { summary: null, writes: [{ line: 'POST /requests/submit', outcome: 'done' as const, status: null }], inDoubt: [], afterReads: [], checks: [], comparedName: null }
   assert.equal(workResultCard({ ...base, end: { kind: 'done', business: 'unconfirmed' }, receipts }).headline, '送りました。受付番号 R-0001')
   assert.equal(workResultCard({ ...base, end: { kind: 'done', business: 'unconfirmed' } }).headline, CW.doneUnconfirmed)
   assert.equal(workResultCard({ ...base, end: { kind: 'done', business: 'matched' }, receipts }).headline, `${CW.done}（受付番号 R-0001）`)
@@ -48,7 +48,7 @@ test('a number the write itself carried (one given at the draft, sent back to se
     const end = { kind: 'done' as const, business: 'unconfirmed' as const }
     const words = workWordsForAi(end, [], [], [], false, receipts)
     assert.ok(words.includes(s.value) && words.includes('送った値と同じ番号です'), words)
-    assert.equal(workResultCard({ end, summary: null, writes: [], afterReads: [], checks: [], comparedName: null, receipts }).headline, `送りました。${s.receipt.label} ${s.value}（送った値と同じ番号です）`)
+    assert.equal(workResultCard({ end, summary: null, writes: [], inDoubt: [], afterReads: [], checks: [], comparedName: null, receipts }).headline, `送りました。${s.receipt.label} ${s.value}（送った値と同じ番号です）`)
     assert.deepEqual(workReceipts([{ ...done(s.answer), sent: { ref: 'other' } }], frames), [{ label: s.receipt.label, value: s.value }])
   }
   // A short number that happens to be a quantity sent: nothing is said of it.

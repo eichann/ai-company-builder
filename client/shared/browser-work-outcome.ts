@@ -254,7 +254,7 @@ export function workOutcomeOf<W extends WorkWrite>(input: WorkOutcomeInput<W>): 
   const reached = writes.filter(w => MAY_HAVE_REACHED[w.outcome]).length
   const refusals = writes.filter((w, i) => w.outcome === 'site-refused' && stillRefused(writes, i)).length
   const own = (): WorkEnd => {
-    if (input.locked && outcomes.includes('unknown')) return { kind: 'unknown', ...(writes.some(w => w.signedOut) ? { signedOut: true as const } : {}) }
+    if (outcomes.includes('unknown')) return { kind: 'unknown', ...(writes.some(w => w.signedOut) ? { signedOut: true as const } : {}) }
     if (ran.kind === 'refused') return { kind: 'stopped', why: ran.why }
     // The work stopped at the lost answer; the read-back found that write landed.
     if (input.landed && ran.kind === 'end' && ran.end.kind === 'unknown') return { kind: 'stopped', why: 'read-back' }

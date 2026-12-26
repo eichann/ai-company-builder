@@ -1276,7 +1276,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       e.card = workResultCard({
         end, summary: answer?.do === 'done' ? shown(answer.result) : null,
         writes: records.map(r => ({ line: r.line, outcome: r.outcome, status: r.status, ...(r.refusal ? { refusal: r.refusal } : {}), ...(r.signedOut ? { signedOut: true as const } : {}) })),
-        afterReads: reads, checks, comparedName: answer?.do === 'done' ? answer.comparedName : null, receipts, confirmed,
+        inDoubt: outcome.inDoubt.map(r => r.line), afterReads: reads, checks, comparedName: answer?.do === 'done' ? answer.comparedName : null, receipts, confirmed,
       })
       // Said once on the card, so the person knows the app (not the site's answer) found it done.
       if (landed) e.card = { ...e.card, headline: `${e.card.headline}${CW.readBackDone}` }

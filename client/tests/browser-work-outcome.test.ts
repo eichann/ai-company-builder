@@ -44,6 +44,10 @@ test('no write is known, and one may have left unseen (the window lost, or the w
   }
   assert.deepEqual(of([], { gaveUp: true }).request, { is: 'in-doubt', writes: null }, 'nobody can be asked about it')
   assert.deepEqual(of([]).request, { is: 'not-taken' })
+  // A write nobody heard of is enough by itself, whatever else is told of the writer.
+  for (const writes of [[write('unknown')], [write('unknown'), write('site-refused', { path: '/b', write: 2 })], [write('done', { write: 2 }), write('unknown')]]) {
+    for (const ran of [done, stop]) assert.equal(of(writes, { ran, locked: false }).end.kind, 'unknown')
+  }
   assert.deepEqual(of([], { ran: stop }).end, { kind: 'stopped', why: 'blocked', nothingWritten: true })
   assert.deepEqual(of([], { personButtons: ['申請する'] }).end, { kind: 'done', business: 'nothing-sent', notReached: ['申請する'] })
 })

@@ -120,7 +120,7 @@ function endedView(kind: string): BrowserWriteView {
   const unknown = kind === 'unknown'
   const writes = [{ line: 'POST /payments', outcome: unknown ? 'unknown' as const : 'done' as const, status: null }]
   const checks = kind === 'differ' ? [{ item: '金額', before: null, after: '231,000円', compared: '23,100円', ok: false }] : []
-  const card = workResultCard({ end: unknown ? { kind: 'unknown' } : { kind: 'done', business: 'unconfirmed' }, summary: unknown ? null : '送った後の画面に「受け付けました」と出ました。', writes, afterReads: [], checks, comparedName: null, receipts })
+  const card = workResultCard({ end: unknown ? { kind: 'unknown' } : { kind: 'done', business: 'unconfirmed' }, summary: unknown ? null : '送った後の画面に「受け付けました」と出ました。', writes, inDoubt: unknown ? writes.map(w => w.line) : [], afterReads: [], checks, comparedName: null, receipts })
   return {
     ...base, phase: 'finished', card, ...(params.get('fix') === '1' ? { fixDraft: true as const } : {}), readAt: new Date().toISOString(),
     result: { outcome: unknown ? 'unknown' : 'succeeded', headline: card.headline, done: unknown ? [] : ['POST /payments'], notDone: [], unknown: unknown ? ['POST /payments', ...(params.has('two') ? ['POST /receipts', 'POST /payments'] : [])] : [], byHand: unknown ? card.notes.slice() : [], confirm: unknown ? { from: null, canNow: true, line: 'POST /payments' } : null, ...(receipts.length > 0 ? { receipts } : {}) },
@@ -178,7 +178,7 @@ const stoppedPreview: BrowserInspectionView = {
 const stoppedWork = (): BrowserWriteView => {
   const wrote = STOP === 'wrote'
   const writes = wrote ? [{ line: 'POST /tags', outcome: 'done' as const, status: null }] : []
-  const card = workResultCard({ end: { kind: 'stopped', why: 'need-person', ...(wrote ? {} : { nothingWritten: true as const }) }, summary: null, writes, afterReads: [], checks: [], comparedName: null })
+  const card = workResultCard({ end: { kind: 'stopped', why: 'need-person', ...(wrote ? {} : { nothingWritten: true as const }) }, summary: null, writes, inDoubt: [], afterReads: [], checks: [], comparedName: null })
   return {
     title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shop.example.test', phase: 'finished', values: [], sentences: ['見本セミナーの申し込みに付けるタグを作ります'],
     card, readAt: new Date().toISOString(), contentHash: null, message: null,
