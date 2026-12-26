@@ -1,7 +1,9 @@
 // IPC contract snapshot: every channel between the renderer and the main
 // process, the handler parameters, what each preload function sends where,
 // and the unmatched ends (dead-code candidates). Splitting main.ts into
-// modules must not add, drop or re-wire any of it by accident.
+// modules must not add, drop or re-wire any of it by accident. Types are the
+// contract's own (shared/ipc-contract.ts, held by the compiler); only those its
+// source does not show are recorded here.
 //
 // The golden file holds one fact per line, sorted (inventoryLines), so PRs
 // that add different channels change different lines and merge without a
