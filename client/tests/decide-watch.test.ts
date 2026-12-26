@@ -193,6 +193,10 @@ test('the sets a Mac notification may tell of are the watched company\'s, as its
   await w.decideWatch.look('co')
   assert.equal(w.decideWatch.state('co').status, 'ready')
   assert.equal(w.decideWatch.sets('co'), null)
+  // Another company's first answer is its own.
+  w.set(setOf('approval-ccc333', 'run-3'))
+  await w.decideWatch.watch('co2')
+  assert.equal(w.decideWatch.sets('co2')![0].waited, true)
 })
 
 // One notification for one thing (features/notifications/gather.ts): the set speaks for its request, and a request no set

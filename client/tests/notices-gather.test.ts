@@ -121,8 +121,9 @@ const asks = (id: string, tellNow: boolean, more: object = {}) => notice(id, 'ru
 test('a question waits for the gathering as long as it needs an answer, opens its own card, and the morning says it beside the turn', async () => {
   const p = await opened()
   // Friday evening's, on Monday: the server no longer calls it fresh.
+  await p.at('2026-12-25T16:00')
   p.w.notices = [asks('n-q1', false)]
-  await p.at('2026-12-25T17:00')
+  assert.equal(await p.at('17:00'), 0)
   p.w.notices = [asks('n-q1', false, { desktop: undefined })]
   await p.at('2026-12-28T09:00')
   assert.deepEqual(p.w.shown.map(s => [s.title, s.body, s.target]), [['確かめてほしいことが 1 件あります', 'AI からの質問 1件', 'first']])

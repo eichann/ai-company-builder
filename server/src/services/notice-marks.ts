@@ -35,7 +35,7 @@ export function createNoticeMarks(deps: NoticeMarkDeps) {
     const wanted = [...new Set(ids)]
     if (wanted.length === 0) return new Set()
     const types = deps.workTypes(handle)
-    const live = new Map(handle.records.byIds(wanted).filter(r => r.removedAt === null).map(r => [r.id, types.get(r.type)]))
+    const live = new Map(handle.records.byIds(wanted).map(r => [r.id, types.get(r.type)]))
     const now = companyNow(deps.clock.nowMs(), deps.timeZoneOf(companyId))
     const holidays = deps.holidaysOf(companyId)
     return new Set(handle.records.stateFields([...live.keys()], ['due']).filter(s => {
@@ -48,7 +48,7 @@ export function createNoticeMarks(deps: NoticeMarkDeps) {
   /** What each request holds up: the record it is about, and the one its AI was at work on when it asked. */
   function heldUpBy(companyId: string, approvalIds: string[]): Map<string, string[]> {
     const handle = deps.companyData.forCompany(companyId)
-    const about = new Map(handle.fixedPayloads.latestOf('approval', approvalIds).map(p => [p.ownerId, recordOf(p.canonical)]))
+    const about = handle.records.requestTargets(approvalIds)
     return new Map(approvalIds.map(id => {
       const runId = handle.records.ledger(id)[0]?.runId
       const subject = runId ? handle.aiRuns.byId(runId)?.subject : undefined
@@ -78,12 +78,4 @@ export function createNoticeMarks(deps: NoticeMarkDeps) {
       return work !== undefined && pressing(companyId, [work]).size > 0
     },
   }
-}
-
-/** The record a request's content names; null: none, or the content is gone. */
-function recordOf(canonical: string | null): string | null {
-  try {
-    const id = (JSON.parse(canonical ?? 'null') as { record?: { id?: unknown } | null } | null)?.record?.id
-    return typeof id === 'string' ? id : null
-  } catch { return null }
 }
