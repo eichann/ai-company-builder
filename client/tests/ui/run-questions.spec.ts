@@ -89,6 +89,17 @@ test('their own answer is not said to be heard; the text is not offered when it 
   await expect(card(page)).toContainText('聞くのをやめました')
 })
 
+test('back from the AI: what it asks of its person is in sight at once; on every other card it is behind ［くわしく］', async ({ page }) => {
+  const words = card(page).getByText('先方の人事の方に')
+  await openPreview(page, 'run-questions', { case: 'wentback' })
+  await expect(words).toBeVisible()
+  await shot(pane(page), '16-went-back')
+  for (const which of ['findout', 'send']) {
+    await openPreview(page, 'run-questions', { case: which })
+    await expect(card(page).getByText('議事録を3件読み')).toBeHidden()
+  }
+})
+
 test('［自分で答える］ instead of asking, and back; a question withheld can only be taken back', async ({ page }) => {
   await openPreview(page, 'run-questions', { case: 'send' })
   await button(page, '自分で答える').click()

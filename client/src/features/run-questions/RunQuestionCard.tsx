@@ -6,6 +6,7 @@ import { useIpcEvent } from '../../shared/hooks/useIpcEvent'
 import { useSettledPress } from '../../shared/hooks/useSettledPress'
 import { useWhenVisible } from '../../shared/hooks/useWhenVisible'
 import { othersToAsk, RUN_QUESTION_WORDS as W, type RunQuestionPress, type ShownQuestion } from '../../../shared/run-questions'
+import { wentBack } from '../../../shared/ai-turn-steps/ask-person'
 import { monthDay } from '../../../shared/minutes-app'
 import { RUN_ANSWER_MAX } from '../../../../shared/core/run-questions'
 import { onQuestionsChanged, runQuestion } from './api'
@@ -174,7 +175,7 @@ export function RunQuestionCard({ companyId, questionId, members, onOpenRecord, 
   const back = <Button variant="ghost" disabled={busy} onClick={() => { setWriting(false); setAnother(null) }}>{W.back}</Button>
   const own = <Button variant={q.state === 'open' ? 'secondary' : 'ghost'} disabled={busy} onClick={() => setWriting(true)}>{W.answerSelf}</Button>
   const card = ({ title, ...props }: Omit<Parameters<typeof InfoCard>[0], 'label' | 'children'>, children?: ReactNode) =>
-    wrap(<InfoCard label={W.label} title={<Over>{title}</Over>} more={sofar} {...props}><Question>{question}</Question>{children}{alert}</InfoCard>)
+    wrap(<InfoCard label={W.label} title={<Over>{title}</Over>} more={sofar} moreOpen={wentBack(question)} {...props}><Question>{question}</Question>{children}{alert}</InfoCard>)
 
   const others = othersToAsk(q, members)
   const chosen = others.find(m => m.id === another)

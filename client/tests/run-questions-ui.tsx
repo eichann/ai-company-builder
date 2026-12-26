@@ -9,6 +9,7 @@ import { createRoot } from 'react-dom/client'
 import '../src/i18n'
 import '../src/index.css'
 import { RunQuestionCard } from '../src/features/run-questions/RunQuestionCard'
+import { WENT_BACK } from '../shared/ai-turn-steps/ask-person'
 import { RUN_QUESTION_WORDS } from '../shared/run-questions'
 import type { MemberQuestions } from '../../shared/types/run-questions'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
@@ -19,6 +20,7 @@ if (params.get('theme') === 'dark') document.documentElement.classList.add('dark
 const long = params.get('long') === '1'
 const LONG = '前回の研修で問題になったことについて、受講した方からの声と、当日の進め方で変えたことを教えてください。'.repeat(8).slice(0, 300)
 const NAME = '株式会社みどり工業ホールディングス 人材開発本部 研修企画グループ 田中 太郎'
+const LAST_WORDS = 'AI の最後の言葉：\n前回の問題は、まだ分かっていません。教材と案内メールの下書きはできています。\nお願い：先方の人事の方に「前回の研修で問題になった点を教えてください」と聞いてください。\n\nその前までに済ませたこと：\n議事録を3件読み、日程の案まで作りました。'
 const words = long ? { question: LONG } : {}
 const MEMBERS = [{ id: 'u-sato', name: '佐藤 花' }, { id: 'u-tanaka', name: '田中 太郎' }, { id: 'u-suzuki', name: long ? NAME.replace('田中 太郎', '鈴木 健') : '鈴木 健' }, { id: 'u-ito', name: '伊藤 めぐみ' }]
 const CASES: Record<string, () => Partial<MemberQuestions>> = {
@@ -26,6 +28,8 @@ const CASES: Record<string, () => Partial<MemberQuestions>> = {
   yourself: () => ({ waiting: [waitingQuestion({ canSend: false, to: { name: long ? NAME : '田中さん' }, toName: long ? NAME : '田中さん', ...words })] }),
   ownwords: () => ({ waiting: [waitingQuestion({ canSend: false, canCopy: false, ...words })] }),
   findout: () => ({ waiting: [waitingQuestion({ canSend: false, to: null, toName: null, ...words })] }),
+  // The AI ended the turn after a question short of the end.
+  wentback: () => ({ waiting: [waitingQuestion({ canSend: false, to: null, toName: null, question: WENT_BACK.unseen, soFar: LAST_WORDS })] }),
   open: () => ({ waiting: [waitingQuestion({ canSend: false, state: 'open', sentAt: '2026-12-26T01:00:00.000Z', ...words })] }),
   unknown: () => ({ waiting: [waitingQuestion({ canSend: false, state: 'unknown', ...words })] }),
   notmine: () => ({ waiting: [waitingQuestion({ canSend: false, state: 'not_mine', ...words })] }),
