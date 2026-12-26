@@ -18,18 +18,19 @@
  * - Google stopped (the company switch) or no permission → nothing is read; records off → 404.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { chmodSync, rmSync, writeFileSync } from 'fs'
-import { join } from 'path'
-import { randomBytes } from 'crypto'
+import { rmSync } from 'fs'
 import type { AddressInfo } from 'net'
 import { serve, type ServerType } from '@hono/node-server'
-import { createFakeGoogle, type FakeGoogle } from '../fakes/google/fake-google'
+import type { FakeGoogle } from '../fakes/google/fake-google'
 import { defaultGoogleSeed, GOOGLE_SEED } from '../fakes/google/seed'
 import { createFakeHubSpot, ALL_FAKE_SCOPES, type FakeHubSpot } from '../fakes/hubspot/fake-hubspot'
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { withRecordText } from '../helpers/record-text'
 import { MINUTES_TEXT_MAX, MINUTES_TEXT_PAGED_MAX } from '../../../shared/core/minutes'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { jsonRequest } from '../helpers/json-request'
+import { startPracticeGoogle } from '../helpers/practice-google'
+import { addCompany, addMembers } from '../helpers/company-rows'
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 })
 
@@ -41,18 +42,11 @@ const EMAILS: Record<string, { email: string; name: string }> = {
   'mn-other-owner': { email: 'boss@other.example', name: '他社 社長' },
 }
 const currentUser = vi.hoisted(() => ({ id: null as string | null }))
-vi.mock('../../src/lib/auth', () => ({
-  getUserFromRequest: vi.fn().mockImplementation(async () =>
-    currentUser.id ? { id: currentUser.id, email: `${currentUser.id}@x`, name: currentUser.id, image: null, emailVerified: true } : null),
-  getUsersByIds: vi.fn().mockImplementation((ids: string[]) =>
-    new Map(ids.filter(id => EMAILS[id]).map(id => [id, EMAILS[id]]))),
-  auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
-}))
+vi.mock('../../src/lib/auth', async () => (await import('../helpers/fake-auth')).fakeAuth(currentUser, id => EMAILS[id]))
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
 const PUBLIC = 'http://localhost:13002'
-const REDIRECT = `${PUBLIC}/api/oauth/google/callback`
 const CLIENT_ID = '123456789012-minutes.apps.googleusercontent.com'
 const SECRET = 'fake-google-secret-NOT-REAL-minutes-0123456789'
 const HUBSPOT_KEY = 'pat-fake-NOT-REAL-minutes-0123456789'
@@ -84,24 +78,20 @@ company:
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let app: any, services: any, db: any
 let google: FakeGoogle, hubspot: FakeHubSpot
-let googleServer: ServerType, hubspotServer: ServerType
-let kekDir: string, shelfDir: string
+let stopGoogle: () => Promise<void>
+let hubspotServer: ServerType
+let shelfDir: string
 let CO: string
 const OTHER = 'mn-other'
 const logLines: string[] = []
 /** Every answer body except the text routes'. */
 const answers: string[] = []
 
-async function call(user: string | null, method: string, path: string, body?: unknown, token?: string): Promise<{ status: number; body: Json; text: string }> {
+async function call(user: string | null, method: string, path: string, body?: unknown, token?: string) {
   currentUser.id = user
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (token) headers.Authorization = `Bearer ${token}`
-  const res: Response = await app.request(`${PUBLIC}${path}`, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
-  const text = await res.text()
-  if (!/\/minutes\/(item\/)?[^/]+\/text(\?paged=1)?$/.test(path)) answers.push(text)
-  let json: Json = null
-  try { json = JSON.parse(text) } catch { /* a page */ }
-  return { status: res.status, body: json, text }
+  const r = await jsonRequest(app, `${PUBLIC}${path}`, { method, body, token })
+  if (!/\/minutes\/(item\/)?[^/]+\/text(\?paged=1)?$/.test(path)) answers.push(r.text)
+  return r
 }
 const C = (co = CO) => `/api/companies/${co}`
 const check = (user: string) => call(user, 'POST', `${C()}/me/minutes/check`, {})
@@ -142,23 +132,16 @@ beforeAll(async () => {
   sales.attendees.push({ email: GOOGLE_SEED.colleague, responseStatus: 'accepted' })
   seed.conferences.find(c => c.id === GOOGLE_SEED.salesConference)!.participants.push(GOOGLE_SEED.colleague)
   for (const d of seed.docs) if (d.id === GOOGLE_SEED.salesNotesDoc || d.id === GOOGLE_SEED.salesTranscriptDoc) d.readers.push(GOOGLE_SEED.colleague)
-  google = createFakeGoogle({ seed })
-  google.addClient({ clientId: CLIENT_ID, clientSecret: SECRET, redirectUris: [REDIRECT] })
   hubspot = createFakeHubSpot()
   hubspot.addKey(HUBSPOT_KEY, ALL_FAKE_SCOPES)
-  googleServer = await listen(google.app.fetch)
   hubspotServer = await listen(hubspot.app.fetch)
 
-  kekDir = makeTempDir('acb-mn-kek-')
-  writeFileSync(join(kekDir, 'kek'), randomBytes(32).toString('base64'))
-  chmodSync(join(kekDir, 'kek'), 0o600)
   shelfDir = makeTempDir('acb-mn-shelf-')
   putSampleHub(shelfDir)
-  Object.assign(process.env, {
-    BROKER_KEK_FILE: join(kekDir, 'kek'), PLUGINS_DIR: shelfDir, PUBLIC_URL: PUBLIC, ACB_ALLOW_FAKE_UPSTREAMS: '1',
-    ACB_FAKE_GOOGLE_URL: `http://127.0.0.1:${(googleServer.address() as AddressInfo).port}`,
-    ACB_FAKE_HUBSPOT_URL: `http://127.0.0.1:${(hubspotServer.address() as AddressInfo).port}`,
-  })
+  ;({ google, stop: stopGoogle } = await startPracticeGoogle({
+    publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], fake: { seed },
+    env: { PLUGINS_DIR: shelfDir, ACB_FAKE_HUBSPOT_URL: `http://127.0.0.1:${(hubspotServer.address() as AddressInfo).port}` },
+  }))
   for (const level of ['log', 'warn', 'error', 'info'] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logLines.push(args.map(String).join(' ')) })
   }
@@ -180,11 +163,8 @@ beforeAll(async () => {
 
   const company = await services.companies.create('mn-owner', 'Minutes', 'minutes-co')
   CO = company.id
-  for (const u of ['mn-sato', 'mn-tanaka', 'mn-yamada']) {
-    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${u}`, u, CO, 'member', ts(), ts())
-  }
-  db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(OTHER, OTHER, OTHER, 'mn-other-owner', ts(), ts())
-  db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-other', 'mn-other-owner', OTHER, 'owner', ts(), ts())
+  addMembers(db, CO, { 'mn-sato': 'member', 'mn-tanaka': 'member', 'mn-yamada': 'member' })
+  addCompany(db, OTHER, { 'mn-other-owner': 'owner' })
 
   const owner = { companyId: CO, userId: 'mn-owner', role: 'owner' }
   expect((await call('mn-owner', 'PUT', `${C()}/google/client`, { clientId: CLIENT_ID, clientSecret: SECRET, domain: GOOGLE_SEED.internalDomain })).status).toBe(200)
@@ -217,13 +197,10 @@ beforeAll(async () => {
 
 afterAll(async () => {
   vi.useRealTimers()
-  google.close()
+  await stopGoogle()
   hubspot.close()
-  await new Promise(r => googleServer.close(r))
   await new Promise(r => hubspotServer.close(r))
-  rmSync(kekDir, { recursive: true, force: true })
   rmSync(shelfDir, { recursive: true, force: true })
-  for (const k of ['BROKER_KEK_FILE', 'PLUGINS_DIR', 'PUBLIC_URL', 'ACB_ALLOW_FAKE_UPSTREAMS', 'ACB_FAKE_GOOGLE_URL', 'ACB_FAKE_HUBSPOT_URL']) delete process.env[k]
 })
 
 describe('the minutes folder (kept for older admin consoles; meetings no longer use it)', () => {

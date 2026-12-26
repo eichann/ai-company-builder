@@ -16,32 +16,23 @@
  *   and so does the clock at the slot; choosing it again with 「受け取る」 makes the next one runnable.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { chmodSync, rmSync, writeFileSync } from 'fs'
-import { join } from 'path'
 import { createHash, randomBytes } from 'crypto'
-import type { AddressInfo } from 'net'
-import { serve, type ServerType } from '@hono/node-server'
-import { createFakeGoogle, type FakeGoogle } from '../fakes/google/fake-google'
+import type { FakeGoogle } from '../fakes/google/fake-google'
 import { GOOGLE_SEED } from '../fakes/google/seed'
 import { keepDrivePicks } from '../helpers/drive-picks'
-import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { jsonRequest } from '../helpers/json-request'
+import { startPracticeGoogle } from '../helpers/practice-google'
+import { addMembers } from '../helpers/company-rows'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
 const EMAILS: Record<string, string> = { 'jd-owner': 'owner@div.example', 'jd-alice': GOOGLE_SEED.member, 'jd-bob': GOOGLE_SEED.colleague }
 const currentUser = vi.hoisted(() => ({ id: null as string | null }))
-vi.mock('../../src/lib/auth', () => ({
-  getUserFromRequest: vi.fn().mockImplementation(async () =>
-    currentUser.id ? { id: currentUser.id, email: `${currentUser.id}@x`, name: currentUser.id, image: null, emailVerified: true } : null),
-  getUsersByIds: vi.fn().mockImplementation((ids: string[]) =>
-    new Map(ids.filter(id => EMAILS[id]).map(id => [id, { email: EMAILS[id], name: id }]))),
-  auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
-}))
+vi.mock('../../src/lib/auth', async () => (await import('../helpers/fake-auth')).fakeAuth(currentUser, id => EMAILS[id] ? { email: EMAILS[id], name: id } : undefined))
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
 const PUBLIC = 'http://localhost:13005'
-const REDIRECT = `${PUBLIC}/api/oauth/google/callback`
 const CLIENT_ID = '123456789012-jobdrive.apps.googleusercontent.com'
 const SECRET = 'fake-google-secret-NOT-REAL-jobdrive-0123456789'
 const PLACE = { connector: 'google', kind: 'drive_folder' } as const
@@ -52,19 +43,12 @@ const DAY = 24 * 60 * 60_000
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let app: any, db: any, services: any
 let google: FakeGoogle
-let googleServer: ServerType
-let kekDir: string
+let stopGoogle: () => Promise<void>
 let CO = ''
 
 async function call(opts: { user?: string | null; token?: string; method: string; path: string; body?: unknown; headers?: Record<string, string> }) {
   currentUser.id = opts.user ?? null
-  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...opts.headers }
-  if (opts.token) headers.Authorization = `Bearer ${opts.token}`
-  const res: Response = await app.request(`${PUBLIC}${opts.path}`, { method: opts.method, headers, ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}) })
-  const text = await res.text()
-  let body: Json = null
-  try { body = JSON.parse(text) } catch { /* a page */ }
-  return { status: res.status, body, text }
+  return jsonRequest(app, `${PUBLIC}${opts.path}`, opts)
 }
 const as = (user: string, method: string, path: string, body?: unknown) => call({ user, method, path: `/api/companies/${CO}${path}`, body })
 const ai = (token: string, method: string, path: string, body?: unknown) =>
@@ -145,17 +129,10 @@ const occOf = (id: string) => db.prepare('SELECT state, outcome_code FROM ai_job
 const expirePicks = () => db.prepare("UPDATE google_drive_picks SET expires_at = ? WHERE company_id = ? AND user_id = 'jd-alice' AND kind = 'folder'").run(new Date(Date.now() - 1000).toISOString(), CO)
 
 beforeAll(async () => {
-  google = createFakeGoogle()
-  google.addClient({ clientId: CLIENT_ID, clientSecret: SECRET, redirectUris: [REDIRECT] })
-  googleServer = serve({ fetch: google.app.fetch, port: 0, hostname: '127.0.0.1' })
-  await new Promise(r => setTimeout(r, 50))
-  kekDir = makeTempDir('acb-jobdrive-kek-')
-  writeFileSync(join(kekDir, 'kek'), randomBytes(32).toString('base64'))
-  chmodSync(join(kekDir, 'kek'), 0o600)
-  Object.assign(process.env, {
-    BROKER_KEK_FILE: join(kekDir, 'kek'), PUBLIC_URL: PUBLIC, ACB_ALLOW_FAKE_UPSTREAMS: '1', OPERATOR_USER_IDS: 'jd-owner', ACB_DRIVE_DOC_SETTLE_MS: '0', ACB_DRIVE_DOC_QUIET_MS: '0', ACB_DRIVE_DOC_GAP_MS: '0',
-    ACB_FAKE_GOOGLE_URL: `http://127.0.0.1:${(googleServer.address() as AddressInfo).port}`,
-  })
+  ;({ google, stop: stopGoogle } = await startPracticeGoogle({
+    publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }],
+    env: { OPERATOR_USER_IDS: 'jd-owner', ACB_DRIVE_DOC_SETTLE_MS: '0', ACB_DRIVE_DOC_QUIET_MS: '0', ACB_DRIVE_DOC_GAP_MS: '0' },
+  }))
   for (const level of ['log', 'warn', 'info'] as const) vi.spyOn(console, level).mockImplementation(() => {})
   const dbModule = await import('../../src/db')
   dbModule.initDatabase()
@@ -178,10 +155,7 @@ beforeAll(async () => {
   const made = await call({ user: 'jd-owner', method: 'POST', path: '/api/companies', body: { name: 'Job Drive Co', folderKind: 'none' } })
   expect(made.status, made.text).toBe(201)
   CO = made.body.data.id
-  const at = new Date().toISOString()
-  for (const [user, role] of [['jd-alice', 'member'], ['jd-bob', 'member']]) {
-    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${user}`, user, CO, role, at, at)
-  }
+  addMembers(db, CO, { 'jd-alice': 'member', 'jd-bob': 'member' })
   expect((await as('jd-owner', 'PUT', '/google/client', { clientId: CLIENT_ID, clientSecret: SECRET, domain: GOOGLE_SEED.internalDomain })).status).toBe(200)
   expect((await as('jd-owner', 'PUT', '/google/picker', { apiKey: 'fake-picker-key-NOT-REAL-0123456789abcd', appId: '123456789012' })).status).toBe(200)
   await allow('jd-alice')
@@ -191,10 +165,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   vi.useRealTimers()
-  google.close()
-  await new Promise(r => googleServer.close(r))
-  rmSync(kekDir, { recursive: true, force: true })
-  for (const k of ['BROKER_KEK_FILE', 'PUBLIC_URL', 'ACB_ALLOW_FAKE_UPSTREAMS', 'ACB_FAKE_GOOGLE_URL', 'OPERATOR_USER_IDS', 'ACB_DRIVE_DOC_SETTLE_MS', 'ACB_DRIVE_DOC_QUIET_MS', 'ACB_DRIVE_DOC_GAP_MS', 'ACB_DRIVE_DOC_BUDGET_MS']) delete process.env[k]
+  await stopGoogle()
+  delete process.env.ACB_DRIVE_DOC_BUDGET_MS
 })
 
 describe('accepting a job that puts into a place outside', () => {

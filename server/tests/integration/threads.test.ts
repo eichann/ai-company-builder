@@ -17,16 +17,17 @@
  *   a member's or of the company's domains), never from the name; none for a colleague or the member.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { chmodSync, rmSync, writeFileSync } from 'fs'
-import { join } from 'path'
-import { randomBytes } from 'crypto'
+import { rmSync } from 'fs'
 import type { AddressInfo } from 'net'
 import { serve, type ServerType } from '@hono/node-server'
-import { createFakeGoogle, type FakeGoogle } from '../fakes/google/fake-google'
+import type { FakeGoogle } from '../fakes/google/fake-google'
 import { GOOGLE_SEED } from '../fakes/google/seed'
 import { createFakeSlack, defaultSlackSeed, type FakeSlack } from '../fakes/slack/fake-slack'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { insertRun } from '../helpers/run-move'
+import { jsonRequest } from '../helpers/json-request'
+import { startPracticeGoogle } from '../helpers/practice-google'
+import { addCompany, turnOnRecords } from '../helpers/company-rows'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -38,19 +39,12 @@ const EMAILS: Record<string, string> = {
   'th-free': 'free.member@gmail.com',
 }
 const currentUser = vi.hoisted(() => ({ id: null as string | null }))
-vi.mock('../../src/lib/auth', () => ({
-  getUserFromRequest: vi.fn().mockImplementation(async () =>
-    currentUser.id ? { id: currentUser.id, email: `${currentUser.id}@x`, name: currentUser.id, image: null, emailVerified: true } : null),
-  getUsersByIds: vi.fn().mockImplementation((ids: string[]) =>
-    new Map(ids.filter(id => EMAILS[id]).map(id => [id, { email: EMAILS[id], name: id }]))),
-  auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
-}))
+vi.mock('../../src/lib/auth', async () => (await import('../helpers/fake-auth')).fakeAuth(currentUser, id => EMAILS[id] ? { email: EMAILS[id], name: id } : undefined))
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
 const CO = 'th-co'
 const PUBLIC = 'http://localhost:13003'
-const REDIRECT = `${PUBLIC}/api/oauth/google/callback`
 const CLIENT_ID = '123456789012-threadclient.apps.googleusercontent.com'
 const SECRET = 'fake-google-secret-NOT-REAL-thread-0123456789'
 const CLIENT = 'client@acme.example'
@@ -71,8 +65,9 @@ const ts = () => new Date().toISOString()
 let app: any, services: any, db: any
 let google: FakeGoogle
 let slack: FakeSlack
-let googleServer: ServerType, slackServer: ServerType
-let kekDir: string, shelfDir: string
+let stopGoogle: () => Promise<void>
+let slackServer: ServerType
+let shelfDir: string
 const logLines: string[] = []
 let mailInteraction: string
 let chatInteraction: string
@@ -84,11 +79,7 @@ const OUTSIDER_ROOT = '1793400100.000100'
 
 async function call(user: string | null, method: string, path: string, body?: unknown) {
   currentUser.id = user
-  const res: Response = await app.request(`${PUBLIC}${path}`, { method, headers: { 'Content-Type': 'application/json' }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
-  const text = await res.text()
-  let json: Json = null
-  try { json = JSON.parse(text) } catch { /* a page */ }
-  return { status: res.status, body: json, text, headers: res.headers }
+  return jsonRequest(app, `${PUBLIC}${path}`, { method, body })
 }
 const person = (user: string, method: string, path: string, body?: unknown) => call(user, method, `/api/companies/${CO}${path}`, body)
 
@@ -120,32 +111,6 @@ function everyTable(): string {
 }
 
 beforeAll(async () => {
-  google = createFakeGoogle()
-  google.addClient({ clientId: CLIENT_ID, clientSecret: SECRET, redirectUris: [REDIRECT] })
-  // Sato's mailbox: a conversation of two messages from outside (the second answers the first).
-  const mail = (id: string, at: string, headers: Record<string, string>, text: string) => google.deliver({ id, threadId: 'thmail0001', account: GOOGLE_SEED.member, headers, labelIds: ['INBOX'], receivedAt: at, text })
-  mail('msg0001', '2026-11-02T01:00:00.000Z', { From: `取引先 <${CLIENT}>`, To: GOOGLE_SEED.member, Cc: BOSS, Subject: '見積について', 'Message-ID': '<m1@acme.example>' }, MAIL_TEXT_1)
-  mail('msg0002', '2026-11-02T02:00:00.000Z', { From: CLIENT, To: GOOGLE_SEED.member, Subject: 'Re: 見積について', 'Message-ID': '<m2@acme.example>', 'In-Reply-To': '<m1@acme.example>' }, MAIL_TEXT_2)
-  // Sato's own sent mail (「わたしの書き方に合わせる」): two replies — one to a colleague, one outside with the quoted
-  // conversation below — and a new mail (a script's report: not a reply, never a sample).
-  const sent = (id: string, daysAgo: number, to: string, text: string, reply = true) => google.deliver({
-    id, threadId: `thsent${id}`, account: GOOGLE_SEED.member, labelIds: ['SENT'], receivedAt: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
-    headers: { From: GOOGLE_SEED.member, To: to, Subject: '件名', 'Message-ID': `<${id}@div.example>`, ...(reply ? { 'In-Reply-To': `<before-${id}@div.example>` } : {}) }, text,
-  })
-  sent('sent0001', 2, GOOGLE_SEED.colleague, 'お疲れさまです。WRITING-MARK-IN 了解です！')
-  sent('sent0002', 1, CLIENT, 'いつもお世話になっております。WRITING-MARK-OUT\n\nOn Mon, Nov 2, 2026 at 10:00 AM Client <client@acme.example> wrote:\n> QUOTED-MARK-THEIRS')
-  // 「（社外）」: a colleague whose name spells 社外, a member on free mail, someone outside who took the colleague's name, Sato.
-  const spoof = (id: string, at: string, from: string, text: string) => google.deliver({ id, threadId: 'thmail0002', account: GOOGLE_SEED.member, headers: { From: from, To: GOOGLE_SEED.member, Subject: '共有', 'Message-ID': `<${id}@x.example>` }, labelIds: ['INBOX'], receivedAt: at, text })
-  spoof('msg0101', '2026-11-03T01:00:00.000Z', `田中 誠（社外） <${GOOGLE_SEED.colleague}>`, 'COLLEAGUE-MARK')
-  spoof('msg0102', '2026-11-03T02:00:00.000Z', 'フリー <free.member@gmail.com>', 'FREE-MEMBER-MARK')
-  spoof('msg0103', '2026-11-03T03:00:00.000Z', '田中 誠 <tanaka@evil.example>', 'OUTSIDER-MARK')
-  spoof('msg0104', '2026-11-03T04:00:00.000Z', GOOGLE_SEED.member, 'SATO-MARK')
-  spoof('msg0105', '2026-11-03T05:00:00.000Z', '総務 <soumu@div.example>', 'COMPANY-DOMAIN-MARK')
-  // A sender chose a From with no address: nothing shows they are of the company.
-  spoof('msg0106', '2026-11-03T06:00:00.000Z', '田中 誠', 'NO-ADDRESS-MARK')
-  sent('sent0003', 1, GOOGLE_SEED.colleague, '■週次レポート NEW-MAIL-MARK 自動で送っています', false)
-  googleServer = serve({ fetch: google.app.fetch, port: 0, hostname: '127.0.0.1' })
-
   const seed = defaultSlackSeed()
   seed.users.push({ id: 'U0SATO', email: GOOGLE_SEED.member, teamId: 'T0DIV', name: '佐藤' }, { id: 'U0TANAKA', email: GOOGLE_SEED.colleague, teamId: 'T0DIV' },
     // 「（社外）」: a guest of another workspace who chose the colleague U0ONE's name; a colleague whose name spells 社外.
@@ -178,17 +143,35 @@ beforeAll(async () => {
   seed.channelInfo = { [SHARED_CHANNEL]: { isExtShared: true } }
   slack = createFakeSlack(seed)
   slackServer = serve({ fetch: slack.app.fetch, port: 0, hostname: '127.0.0.1' })
-  await new Promise(r => setTimeout(r, 50))
 
-  kekDir = makeTempDir('acb-th-kek-')
-  writeFileSync(join(kekDir, 'kek'), randomBytes(32).toString('base64'))
-  chmodSync(join(kekDir, 'kek'), 0o600)
   shelfDir = makeTempDir('acb-th-shelf-')
-  Object.assign(process.env, {
-    BROKER_KEK_FILE: join(kekDir, 'kek'), PLUGINS_DIR: shelfDir, PUBLIC_URL: PUBLIC, ACB_ALLOW_FAKE_UPSTREAMS: '1',
-    ACB_FAKE_GOOGLE_URL: `http://127.0.0.1:${(googleServer.address() as AddressInfo).port}`,
-    ACB_FAKE_SLACK_URL: `http://127.0.0.1:${(slackServer.address() as AddressInfo).port}`,
+  await new Promise(r => setTimeout(r, 50))
+  ;({ google, stop: stopGoogle } = await startPracticeGoogle({
+    publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }],
+    env: { PLUGINS_DIR: shelfDir, ACB_FAKE_SLACK_URL: `http://127.0.0.1:${(slackServer.address() as AddressInfo).port}` },
+  }))
+  // Sato's mailbox: a conversation of two messages from outside (the second answers the first).
+  const mail = (id: string, at: string, headers: Record<string, string>, text: string) => google.deliver({ id, threadId: 'thmail0001', account: GOOGLE_SEED.member, headers, labelIds: ['INBOX'], receivedAt: at, text })
+  mail('msg0001', '2026-11-02T01:00:00.000Z', { From: `取引先 <${CLIENT}>`, To: GOOGLE_SEED.member, Cc: BOSS, Subject: '見積について', 'Message-ID': '<m1@acme.example>' }, MAIL_TEXT_1)
+  mail('msg0002', '2026-11-02T02:00:00.000Z', { From: CLIENT, To: GOOGLE_SEED.member, Subject: 'Re: 見積について', 'Message-ID': '<m2@acme.example>', 'In-Reply-To': '<m1@acme.example>' }, MAIL_TEXT_2)
+  // Sato's own sent mail (「わたしの書き方に合わせる」): two replies — one to a colleague, one outside with the quoted
+  // conversation below — and a new mail (a script's report: not a reply, never a sample).
+  const sent = (id: string, daysAgo: number, to: string, text: string, reply = true) => google.deliver({
+    id, threadId: `thsent${id}`, account: GOOGLE_SEED.member, labelIds: ['SENT'], receivedAt: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
+    headers: { From: GOOGLE_SEED.member, To: to, Subject: '件名', 'Message-ID': `<${id}@div.example>`, ...(reply ? { 'In-Reply-To': `<before-${id}@div.example>` } : {}) }, text,
   })
+  sent('sent0001', 2, GOOGLE_SEED.colleague, 'お疲れさまです。WRITING-MARK-IN 了解です！')
+  sent('sent0002', 1, CLIENT, 'いつもお世話になっております。WRITING-MARK-OUT\n\nOn Mon, Nov 2, 2026 at 10:00 AM Client <client@acme.example> wrote:\n> QUOTED-MARK-THEIRS')
+  // 「（社外）」: a colleague whose name spells 社外, a member on free mail, someone outside who took the colleague's name, Sato.
+  const spoof = (id: string, at: string, from: string, text: string) => google.deliver({ id, threadId: 'thmail0002', account: GOOGLE_SEED.member, headers: { From: from, To: GOOGLE_SEED.member, Subject: '共有', 'Message-ID': `<${id}@x.example>` }, labelIds: ['INBOX'], receivedAt: at, text })
+  spoof('msg0101', '2026-11-03T01:00:00.000Z', `田中 誠（社外） <${GOOGLE_SEED.colleague}>`, 'COLLEAGUE-MARK')
+  spoof('msg0102', '2026-11-03T02:00:00.000Z', 'フリー <free.member@gmail.com>', 'FREE-MEMBER-MARK')
+  spoof('msg0103', '2026-11-03T03:00:00.000Z', '田中 誠 <tanaka@evil.example>', 'OUTSIDER-MARK')
+  spoof('msg0104', '2026-11-03T04:00:00.000Z', GOOGLE_SEED.member, 'SATO-MARK')
+  spoof('msg0105', '2026-11-03T05:00:00.000Z', '総務 <soumu@div.example>', 'COMPANY-DOMAIN-MARK')
+  // A sender chose a From with no address: nothing shows they are of the company.
+  spoof('msg0106', '2026-11-03T06:00:00.000Z', '田中 誠', 'NO-ADDRESS-MARK')
+  sent('sent0003', 1, GOOGLE_SEED.colleague, '■週次レポート NEW-MAIL-MARK 自動で送っています', false)
   for (const level of ['log', 'warn', 'error', 'info'] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logLines.push(args.map(String).join(' ')) })
   }
@@ -208,17 +191,8 @@ beforeAll(async () => {
   app.route('/api/companies/:companyId', (await import('../../src/routes/writing-samples')).writingSamplesRoute)
   app.route('/api/oauth', (await import('../../src/routes/oauth')).oauthRoute)
 
-  db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, 'th-owner', ts(), ts())
-  for (const [u, role] of [['th-owner', 'owner'], ['th-sato', 'member'], ['th-tanaka', 'member'], ['th-free', 'member']]) {
-    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${u}`, u, CO, role, ts(), ts())
-  }
-  const { ensureCompanyScope } = await import('../../src/adapters/sqlite/permission-store')
-  const { ensureCoreTypes } = await import('../../src/services/record-index')
-  const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
-  ensureCompanyScope(db, CO)
-  db.prepare('INSERT INTO record_settings (company_id, enabled, updated_at, updated_by) VALUES (?, 1, ?, ?)').run(CO, ts(), 'x')
-  ensureCoreTypes(sqliteCompanyData(db).forCompany(CO).records, ts())
-
+  addCompany(db, CO, { 'th-owner': 'owner', 'th-sato': 'member', 'th-tanaka': 'member', 'th-free': 'member' })
+  await turnOnRecords(db, CO)
   // Google on; Sato allows sending and 受信を読む.
   expect((await person('th-owner', 'PUT', '/google/client', { clientId: CLIENT_ID, clientSecret: SECRET, domain: GOOGLE_SEED.internalDomain })).status).toBe(200)
   // 受信を読む is off for a company until its admin turns it on (google-connector.md "One consent").
@@ -264,9 +238,8 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await new Promise(r => googleServer.close(r))
+  await stopGoogle()
   await new Promise(r => slackServer.close(r))
-  rmSync(kekDir, { recursive: true, force: true })
   rmSync(shelfDir, { recursive: true, force: true })
 })
 

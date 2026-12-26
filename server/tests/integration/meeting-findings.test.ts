@@ -12,15 +12,12 @@
  * - no log line, notice, search or other answer holds a finding's words; an older app's finish keeps none.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { chmodSync, rmSync, writeFileSync } from 'fs'
-import { join } from 'path'
-import { randomBytes } from 'crypto'
-import type { AddressInfo } from 'net'
-import { serve, type ServerType } from '@hono/node-server'
-import { createFakeGoogle, type FakeGoogle } from '../fakes/google/fake-google'
+import type { FakeGoogle } from '../fakes/google/fake-google'
 import { defaultGoogleSeed, GOOGLE_SEED } from '../fakes/google/seed'
 import { withRecordText } from '../helpers/record-text'
-import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { jsonRequest } from '../helpers/json-request'
+import { startPracticeGoogle } from '../helpers/practice-google'
+import { addMembers } from '../helpers/company-rows'
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 })
 
@@ -32,18 +29,11 @@ const EMAILS: Record<string, { email: string; name: string }> = {
   'mf-yamada': { email: 'yamada@div.example', name: '山田 葵' },
 }
 const currentUser = vi.hoisted(() => ({ id: null as string | null }))
-vi.mock('../../src/lib/auth', () => ({
-  getUserFromRequest: vi.fn().mockImplementation(async () =>
-    currentUser.id ? { id: currentUser.id, email: `${currentUser.id}@x`, name: currentUser.id, image: null, emailVerified: true } : null),
-  getUsersByIds: vi.fn().mockImplementation((ids: string[]) =>
-    new Map(ids.filter(id => EMAILS[id]).map(id => [id, EMAILS[id]]))),
-  auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
-}))
+vi.mock('../../src/lib/auth', async () => (await import('../helpers/fake-auth')).fakeAuth(currentUser, id => EMAILS[id]))
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
 const PUBLIC = 'http://localhost:13002'
-const REDIRECT = `${PUBLIC}/api/oauth/google/callback`
 const CLIENT_ID = '123456789012-findings.apps.googleusercontent.com'
 const SECRET = 'fake-google-secret-NOT-REAL-findings-0123456789'
 const ts = () => new Date().toISOString()
@@ -55,21 +45,14 @@ const FINDING2 = { text: '予算は来期の分で取れそう', quote: '来期�
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let app: any, services: any, db: any
 let google: FakeGoogle
-let googleServer: ServerType
-let kekDir: string
+let stopGoogle: () => Promise<void>
 let CO: string
 let meetingId: string
 const logLines: string[] = []
 
-async function call(user: string | null, method: string, path: string, body?: unknown, token?: string): Promise<{ status: number; body: Json; text: string }> {
+async function call(user: string | null, method: string, path: string, body?: unknown, token?: string) {
   currentUser.id = user
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (token) headers.Authorization = `Bearer ${token}`
-  const res: Response = await app.request(`${PUBLIC}${path}`, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
-  const text = await res.text()
-  let json: Json = null
-  try { json = JSON.parse(text) } catch { /* a page */ }
-  return { status: res.status, body: json, text }
+  return jsonRequest(app, `${PUBLIC}${path}`, { method, body, token })
 }
 const C = () => `/api/companies/${CO}`
 const at = (iso: string) => vi.setSystemTime(new Date(iso))
@@ -88,12 +71,6 @@ async function tokenFor(user: string, conversationId = 'conv-findings'): Promise
   const r = await call(user, 'POST', `${C()}/me/record-tokens`, { conversationId, agent: 'claude-code', scope: 'act' })
   expect(r.status, r.text).toBe(201)
   return r.body.data.token
-}
-
-function listen(fetchFn: (req: Request) => Response | Promise<Response>): Promise<ServerType> {
-  return new Promise(resolve => {
-    const s = serve({ fetch: fetchFn, port: 0, hostname: '127.0.0.1' }, () => resolve(s))
-  })
 }
 
 const stateNow = () => db.prepare('SELECT state, version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, meetingId) as { state: string; version: number }
@@ -122,16 +99,7 @@ beforeAll(async () => {
   const sales = seed.events.find(e => e.id === GOOGLE_SEED.salesEvent)!
   sales.attendees.push({ email: GOOGLE_SEED.colleague, responseStatus: 'accepted' })
   seed.conferences.find(c => c.id === GOOGLE_SEED.salesConference)!.participants.push(GOOGLE_SEED.colleague)
-  google = createFakeGoogle({ seed })
-  google.addClient({ clientId: CLIENT_ID, clientSecret: SECRET, redirectUris: [REDIRECT] })
-  googleServer = await listen(google.app.fetch)
-  kekDir = makeTempDir('acb-mf-kek-')
-  writeFileSync(join(kekDir, 'kek'), randomBytes(32).toString('base64'))
-  chmodSync(join(kekDir, 'kek'), 0o600)
-  Object.assign(process.env, {
-    BROKER_KEK_FILE: join(kekDir, 'kek'), PUBLIC_URL: PUBLIC, ACB_ALLOW_FAKE_UPSTREAMS: '1',
-    ACB_FAKE_GOOGLE_URL: `http://127.0.0.1:${(googleServer.address() as AddressInfo).port}`,
-  })
+  ;({ google, stop: stopGoogle } = await startPracticeGoogle({ publicUrl: PUBLIC, clients: [{ clientId: CLIENT_ID, clientSecret: SECRET }], fake: { seed } }))
   for (const level of ['log', 'warn', 'error', 'info'] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logLines.push(args.map(String).join(' ')) })
   }
@@ -150,9 +118,7 @@ beforeAll(async () => {
   app.route('/api/records-ai', (await import('../../src/routes/records-ai')).recordsAiRoute)
 
   CO = (await services.companies.create('mf-owner', 'Findings', 'findings-co')).id
-  for (const [u, role] of [['mf-admin', 'admin'], ['mf-sato', 'member'], ['mf-tanaka', 'member'], ['mf-yamada', 'member']]) {
-    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${u}`, u, CO, role, ts(), ts())
-  }
+  addMembers(db, CO, { 'mf-admin': 'admin', 'mf-sato': 'member', 'mf-tanaka': 'member', 'mf-yamada': 'member' })
   expect((await call('mf-owner', 'PUT', `${C()}/google/client`, { clientId: CLIENT_ID, clientSecret: SECRET, domain: GOOGLE_SEED.internalDomain })).status).toBe(200)
   await allow('mf-sato', GOOGLE_SEED.member)
   await allow('mf-tanaka', GOOGLE_SEED.colleague)
@@ -180,10 +146,7 @@ afterEach(() => { db.exec('ROLLBACK TO reading') })
 afterAll(async () => {
   vi.useRealTimers()
   db.exec('RELEASE reading')
-  google.close()
-  await new Promise(r => googleServer.close(r))
-  rmSync(kekDir, { recursive: true, force: true })
-  for (const k of ['BROKER_KEK_FILE', 'PUBLIC_URL', 'ACB_ALLOW_FAKE_UPSTREAMS', 'ACB_FAKE_GOOGLE_URL']) delete process.env[k]
+  await stopGoogle()
 })
 
 describe('keeping what a reading found', () => {
