@@ -100,7 +100,7 @@ test('settle: done only when a やること for the record came after the claim;
   }
 })
 
-test('settle of a run that goes on from an answer: what this turn made is done; ended by its AI with nothing made, it is its person\'s, never tried again; cut off, it is tried again', async () => {
+test('settle of a run that goes on from a question, answered or taken back: what this turn made is done; ended by its AI with nothing made, it is its person\'s, never tried again; cut off, it is tried again', async () => {
   const task = (updatedAt: string) => [{ id: 'task-1', updatedAt, fields: { prep_summary: '・確かめる点' } }]
   const [before, now] = [task('2026-11-05T10:05:00.000Z'), task('2026-11-06T10:05:00.000Z')]
   const done = { outcome: 'done' }
@@ -111,8 +111,10 @@ test('settle of a run that goes on from an answer: what this turn made is done; 
     // What an earlier turn made does not stand for this one.
     [before, 'answer', ['進められません'], persons], [[], 'answer', [''], persons],
     [before, 'answer', [], again], [before, 'answer', [null], again], [before, 'answer', ['進められません', null], again],
-    // A run nobody was asked in, or whose question was taken back with no answer, is judged as before.
-    [before, null, ['進められません'], again], [before, 'taken-back', ['進められません'], again],
+    // A question taken back leaves the same person to say what next.
+    [before, 'taken-back', ['進められません'], persons], [before, 'taken-back', [null], again],
+    // A run nobody was asked in is judged as before.
+    [before, null, ['進められません'], again],
     // What it made cannot be read now: nothing is said of the work.
     ['lost', 'answer', ['作りました'], { outcome: 'failed', failure: { class: 'temporary', code: 'NOT_READABLE' } }],
   ] as const) {

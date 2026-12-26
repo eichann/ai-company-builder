@@ -528,6 +528,8 @@ interface WorkWorld {
   autosaveEveryMs?: number
   /** The member's stop (the turn's signal) comes this long after the task starts. */
   abortAfterMs?: number
+  /** The press of this element makes the window lose its hold on the page: a write of it may have gone out with nobody told. */
+  losesHold?: number
   /** Asked as each permit is asked, with the hooks the window was given (the window's DevTools connection going, say). */
   onPermit?: (hooks: Parameters<BrowserBrowseSurface['enter']>[1]) => void
   frameConfirm: () => Promise<BrowserLinesAnswer>
@@ -643,6 +645,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       if (action.do === 'type') w.typed.push(action.text)
       // A press on the name field writes nothing and reaches the field.
       if (action.do === 'click' && 'ref' in action && action.ref === 3) return { outcome: 'ok', pressed: { role: 'textbox', name: '名前' } }
+      if (action.do === 'click' && action.ref === w.losesHold) { hooks?.detached?.(true); return { outcome: 'ok' } }
       // 保存 makes the page's write (to the frame), 自動保存 one outside it.
       if (action.do === 'click' && hooks) {
         const page = held(w.site, 'POST', action.ref === 1 ? '/coupons' : '/autosave', JSON_TYPE, w.saveBody ?? '{"title":"冬のクーポン","_token":"csrf-9"}',
@@ -1355,7 +1358,7 @@ test('an ended task tells the consultation AI which buttons stand on the card, o
 })
 
 test('the result card for an unknown write says what to check by hand; the AI hears 分からない', () => {
-  const card = workResultCard({ end: { kind: 'unknown' }, summary: null, writes: [{ line: 'POST /coupons', outcome: 'unknown', status: null }], afterReads: [], checks: [], comparedName: null })
+  const card = workResultCard({ end: { kind: 'unknown' }, summary: null, writes: [{ line: 'POST /coupons', outcome: 'unknown', status: null }], inDoubt: ['POST /coupons'], afterReads: [], checks: [], comparedName: null })
   assert.equal(card.headline, CW.unknown)
   assert.ok(card.notes.includes(CW.byHand('POST /coupons')))
   assert.equal(workWordsForAi({ kind: 'unknown' }, [], []).startsWith(W.unknown), true)
@@ -1538,6 +1541,7 @@ test('a run whose write the site left refused is never told as taken, on the car
     // Not known, never "not sent": the person looks at the site, and nothing is sent again by itself.
     assert.equal(view.result?.outcome, 'unknown')
     assert.deepEqual([view.result?.done, view.result?.notDone, view.result?.unknown], [done, [], ['POST /coupons']])
+    assert.deepEqual(view.card?.notes, [CW.byHand('POST /coupons')], 'the site is looked at for this one too')
   }
 })
 
@@ -2333,7 +2337,7 @@ test('sent is not done: "済みました" only when reading back matches what wa
   const missing = await run({ '/coupons/4242': '{"memo":"m"}' }, '{"title":"冬のクーポン","memo":"m"}')
   assert.ok(missing.words.startsWith(W.doneOnward(false)), missing.words)
   // The card with nothing read back and nothing compared is never all ✓.
-  assert.equal(workResultCard({ end: { kind: 'done' }, summary: 'x', writes: [], afterReads: [], checks: [], comparedName: null }).state, 'not_read')
+  assert.equal(workResultCard({ end: { kind: 'done' }, summary: 'x', writes: [], inDoubt: [], afterReads: [], checks: [], comparedName: null }).state, 'not_read')
 })
 
 const STOP_ASKS = JSON.stringify({ do: 'stop', why: 'need-person', unread: [], question: '同名のタグ【全員に送る】がある。既存のタグを使ってよいか？' })
@@ -2877,6 +2881,33 @@ test('a refused write read again and found unchanged surely did not go: the 催�
     t += 40_000
     await wiring.confirm(COMPANY, FRAME_RUN, 'not_done')
     assert.equal(taken, 1)
+  }
+})
+
+test('the window lost its hold on the page and a write may have left with no record, alone or after one that was refused: the request is not known, so its 催促 are not taken back as if nothing went; when the page surely wrote nothing, they are', async () => {
+  const OTHER = '{"do":"click","ref":2}'
+  for (const { answers, losesHold } of [{ answers: [CLICK_SAVE, DONE_PLAIN], losesHold: 1 }, { answers: [OTHER, CLICK_SAVE, DONE_PLAIN], losesHold: 1 }, { answers: [OTHER, DONE_PLAIN] }, { answers: [DONE_PLAIN] }]) {
+    let back = 0
+    const reminder = { card: () => undefined, page: async () => {}, press: async () => null, notSent: async () => { back++ }, revise: async () => null, permit: async () => null, entrust: async () => null, stop: async () => null }
+    const { w, wiring, tool } = workWorld({ losesHold, answers, reminders: { clearWaiting: async () => {}, prepare: async () => reminder }, frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+    await tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', remind: REMIND })
+    assert.deepEqual([w.site.requests.length, viewOf(wiring)?.result?.outcome, back], losesHold ? [0, 'unknown', 0] : [0, 'stopped', 1])
+  }
+})
+
+test('a write may have left with no record beside one the site refused: the refused one found not saved, by the site or the person, never makes the card say the request was not saved', async () => {
+  for (const losesHold of [2, undefined]) {
+    for (const by of ['site', 'person']) {
+      const { w, wiring, tool } = workWorld({
+        losesHold, answers: [CLICK_SAVE, ...(losesHold ? ['{"do":"click","ref":2}'] : []), DONE_PLAIN], now: () => Date.now() + 600_000,
+        site: { requests: [], answer: () => ({ status: 422, body: '{}' }) }, frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+        frameGet: async () => (by === 'site' ? { kind: 'ok', value: { writes: [{ write: 1, state: 'refused', checked: true }] } } : { kind: 'no-answer' }),
+      })
+      await tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+      if (by === 'person') assert.equal((await wiring.confirm(COMPANY, FRAME_RUN, 'not_done'))?.ok, true)
+      const r = viewOf(wiring)?.result
+      assert.deepEqual([w.site.requests.length, r?.notDone, r?.headline], [1, ['POST /coupons'], losesHold ? CW.unknown : by === 'site' ? CW.lateRefused : CW.confirmedNotDone])
+    }
   }
 })
 

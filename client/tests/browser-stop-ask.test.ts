@@ -222,7 +222,7 @@ test('the question is one clean line within 300 (cut, never refused); anything b
 })
 
 test('the result card: a stop says its reason once and whether anything was sent; the machine note is no longer a note on every card', () => {
-  const base = { afterReads: [], checks: [], comparedName: null }
+  const base = { inDoubt: [], afterReads: [], checks: [], comparedName: null }
   const none = workResultCard({ ...base, end: { kind: 'stopped', why: 'need-person', nothingWritten: true }, summary: null, writes: [] })
   assert.equal(none.headline, `${WW.stoppedBy['need-person']}${CW.stoppedNothingSent}`)
   assert.deepEqual(none.sections, [])

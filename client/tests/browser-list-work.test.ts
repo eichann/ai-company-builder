@@ -73,6 +73,10 @@ interface Over {
   /** What the operator leaves in the page for the n-th run (over the table's values). */
   hand?: (fields: Record<string, string>, n: number) => Record<string, string>
   end?: (n: number) => WorkEnd | null
+  /** The n-th run's window lost the page after its write: another may have left with no record. */
+  strays?: (n: number) => boolean
+  /** A refused write read again: found as it was before. */
+  unchanged?: true
   run?: Partial<BrowserFrameRunStart>
   /** The page's own names of its fields. */
   headings?: () => Awaited<ReturnType<NonNullable<HeldPageWrite['page']>['headings']>>
@@ -113,6 +117,7 @@ function world(subject: Subject, over: Over = {}) {
       const writer = createFrameWriter({
         companyId: COMPANY, runId: run.runId, host: subject.site, frames: run.frames.map(f => workFrameOf(f)), going: () => !input.signal.aborted, stepsSoFar: () => 0,
         application: () => input.row!,
+        ...(over.unchanged ? { readAgain: async () => 'unchanged' as const } : {}),
         // As work.ts makes it before the first permit: the row's own values, bound where the Skill binds them.
         promise: () => ({
           state: () => browserPromiseState({
@@ -135,10 +140,10 @@ function world(subject: Subject, over: Over = {}) {
         },
       }
       const chosen = over.end?.(n) ?? null
-      if (chosen?.kind !== 'stopped') await writer.hold(held)
+      if (chosen === null || chosen.kind === 'done') await writer.hold(held)
       writer.close()
       const records = writer.records()
-      input.row!.ended({ end: chosen ?? (records.some(r => r.outcome === 'unknown') ? { kind: 'unknown' } : { kind: 'done' }), records })
+      input.row!.ended({ end: chosen ?? (over.strays?.(n) || records.some(r => r.outcome === 'unknown') ? { kind: 'unknown' } : { kind: 'done' }), records, unrecorded: over.strays?.(n) ?? false })
       return { words: 'x' }
     } finally { running-- }
   }
@@ -432,6 +437,41 @@ describe('what stops it', () => {
       assert.deepEqual([end.states[row].state, end.states[row].unseen], ['done', unseen])
     })
   }
+  for (const reopened of [false, true]) {
+    for (const was of [true, false]) {
+      it(`refused by the site and found unchanged, but another try may have left${reopened ? ', the app opened again' : ''}: the member saw it ${was ? 'in, so it is in and never sent again' : 'not in, so it goes again only by a new press'}`, async () => {
+        const w = world(FURNITURE, { site: n => (n === 3 ? 422 : 200), unchanged: true, strays: n => n === 3 })
+        await w.toRest()
+        await w.pressRest()
+        const v = await w.until(x => x.phase === 'stopped')
+        assert.equal(v.stop?.kind, 'unknown')
+        const { row } = v.stop as { row: number }
+        const name = w.site[2].nm
+        if (reopened) { w.lists().clear(); w.reopen() }
+        await w.act({ do: 'answer', row, was })
+        assert.deepEqual([states(w.view())[row], w.view().message ?? null], [was ? 'done' : 'not-sent', null])
+        // On to the end: the press still good, or a new one.
+        for (let i = 0; i < 6 && w.view().phase !== 'finished'; i++) {
+          const at = await w.until(x => x.phase !== 'running')
+          if (at.phase === 'rest') await w.pressRest()
+          else if (at.phase === 'stopped') await w.act({ do: 'go-on' })
+        }
+        if (!was) { await w.act({ do: 'go-on' }); await w.until(x => x.phase === 'rest'); await w.pressRest() }
+        const end = await w.until(x => x.phase === 'finished')
+        assert.ok(states(end).every(s => s === 'done'), JSON.stringify(states(end)))
+        assert.equal(w.site.filter(s => s.nm === name).length, was ? 1 : 2)
+      })
+    }
+  }
+  it('every write is on the record, and the late answer says it was not sent: the record goes before what the member saw', async () => {
+    const w = world(FURNITURE, { site: n => (n === 3 ? null : 200), recorded: 'not_sent' })
+    await w.toRest()
+    await w.pressRest()
+    const { row } = (await w.until(x => x.phase === 'stopped')).stop as { row: number }
+    await w.act({ do: 'answer', row, was: true })
+    await w.until(x => x.phase === 'finished')
+    assert.equal(states(w.view())[row], 'not-sent')
+  })
   it('a row in doubt: nothing more is sent, the server hears of that very write, and it goes on with the press still good', async () => {
     let early = true
     const w = world(FURNITURE, { site: n => (n === 3 ? null : 200), confirm: () => (early ? { kind: 'refused', code: 'BROWSER_TOO_EARLY', reason: null, retryAfterSec: 60 } : { kind: 'ok', value: {} }) })
@@ -455,6 +495,26 @@ describe('what stops it', () => {
     await w.until(x => x.phase === 'finished')
     assert.equal(w.site.length, 7)
     assert.equal(new Set([...w.requests.values()].map(r => r.item)).size, 7)
+  })
+  it('the window lost its hold on the page before the list was asked: the row is in doubt, never "not sent", and nothing more goes until the member says', async () => {
+    const w = world(FURNITURE, { end: n => (n === 3 ? { kind: 'unknown' } : null) })
+    await w.toRest()
+    await w.pressRest()
+    const v = await w.until(x => x.phase !== 'running')
+    assert.equal(v.stop?.kind, 'unknown')
+    const { row } = v.stop as { row: number }
+    assert.deepEqual([states(v)[row], w.site.length], ['unknown', 2])
+    await w.act({ do: 'answer', row, was: true })
+    const end = await w.until(x => x.phase === 'finished')
+    assert.deepEqual([states(end).every(s => s === 'done'), w.site.length], [true, 5])
+  })
+  it('refused by the site and found unchanged, but another try of the page may have left with no record: in doubt, not refused', async () => {
+    const w = world(FURNITURE, { site: n => (n === 3 ? 422 : 200), unchanged: true, strays: n => n === 3 })
+    await w.toRest()
+    await w.pressRest()
+    const v = await w.until(x => x.phase !== 'running')
+    assert.equal(v.stop?.kind, 'unknown')
+    assert.equal(states(v)[(v.stop as { row: number }).row], 'unknown')
   })
   it('two refused in a row stop it; the refused rows wait for the member', async () => {
     const w = world(FURNITURE, { site: n => (n > 2 ? 422 : 200) })
