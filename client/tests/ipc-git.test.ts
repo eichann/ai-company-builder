@@ -390,20 +390,24 @@ test('「元に戻す」 of a root _metadata.json keeps the member\'s version be
   assert.equal(fs.readFileSync(path.join(repo, '_metadata.json'), 'utf-8'), '{"mine":true}\n')
 })
 
+// A Windows disk holds no `*`: there the bracketed name alone is tried.
+const starred = process.platform !== 'win32'
+
 test('「元に戻す」 of a file whose name reads as a pattern puts back that file only (audit 2026-12-05 中18)', async () => {
   const repo = path.join(root, 'revert-pattern-name')
-  commitRepo(h.base, repo, { 'note[1].md': 'shared\n', 'note1.md': 'shared\n', 'a*.md': 'shared\n', 'ab.md': 'shared\n' })
+  commitRepo(h.base, repo, { 'note[1].md': 'shared\n', 'note1.md': 'shared\n', ...(starred ? { 'a*.md': 'shared\n' } : {}), 'ab.md': 'shared\n' })
   fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), '.backups/\n')
-  for (const name of ['note[1].md', 'note1.md', 'a*.md', 'ab.md']) fs.writeFileSync(path.join(repo, name), 'mine\n')
+  for (const name of ['note[1].md', 'note1.md', ...(starred ? ['a*.md'] : []), 'ab.md']) fs.writeFileSync(path.join(repo, name), 'mine\n')
   fs.rmSync(path.join(repo, 'ab.md'))
   assert.deepEqual(await h.invoke('git:revertFile', repo, 'note[1].md', 'modified'), { success: true })
-  assert.deepEqual(await h.invoke('git:revertFile', repo, 'a*.md', 'modified'), { success: true })
+  if (starred) assert.deepEqual(await h.invoke('git:revertFile', repo, 'a*.md', 'modified'), { success: true })
   assert.equal(fs.readFileSync(path.join(repo, 'note[1].md'), 'utf-8'), 'shared\n')
-  assert.equal(fs.readFileSync(path.join(repo, 'a*.md'), 'utf-8'), 'shared\n')
+  if (starred) assert.equal(fs.readFileSync(path.join(repo, 'a*.md'), 'utf-8'), 'shared\n')
   // The look-alikes keep the member's work: unchanged, and a deleted one stays deleted.
   assert.equal(fs.readFileSync(path.join(repo, 'note1.md'), 'utf-8'), 'mine\n')
   assert.equal(fs.existsSync(path.join(repo, 'ab.md')), false)
   // A new file named like a pattern, already staged: only it leaves the index, a shared look-alike stays shared.
+  if (!starred) return
   commitRepo(h.base, repo, { 'nx.md': 'shared\n' }, 'nx')
   fs.writeFileSync(path.join(repo, 'n*.md'), 'new\n')
   git(h.base, repo, ['add', '--', ':(literal)n*.md'])

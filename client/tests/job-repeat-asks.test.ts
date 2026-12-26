@@ -152,7 +152,8 @@ test('the store holds Skill names and dates only — no conversation, text or pa
   const keys = new Set<string>()
   JSON.parse(text, (k, v) => { if (k && Number.isNaN(Number(k))) keys.add(k); return v })
   assert.deepEqual([...keys].filter(k => !['version', 'members', 'skills', 'days', 'asked', 'minutes', 'weekly', 'u1/co'].includes(k)), [])
-  assert.equal(fs.statSync(w.file).mode & 0o077, 0, 'owner-only')
+  // Windows has no such permissions; the app's folder there is the account's own (%APPDATA%).
+  if (process.platform !== 'win32') assert.equal(fs.statSync(w.file).mode & 0o077, 0, 'owner-only')
   // What is read back keeps only that shape: anything else in the file is dropped.
   const read = readRepeatFile({ version: 1, members: { 'u1/co': { skills: { minutes: { days: ['2026-11-02', 'hello'], text: 'x' }, 'bad name': { days: ['2026-11-02'] } }, note: 'x' } } })
   assert.deepEqual(read, { version: 1, members: { 'u1/co': { skills: { minutes: { days: ['2026-11-02'] } } } } })
