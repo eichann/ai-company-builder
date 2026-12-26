@@ -813,12 +813,12 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
               // Unattended: shell, web and file writes denied too, unless the step declares them.
               ...(unattended ? CLAUDE_UNATTENDED_DENIED_TOOLS.filter(name => !unattended.builtinTools.includes(name)) : []),
             ])] } } : {}),
-            // A Skill's or a slash command's own `!` lines are not run as it opens (the AI reads that they were not): what they
-            // do goes through the AI's tools. In this layer, so no settings file of the company or the member turns it back on.
-            disableSkillShellExecution: true,
             ...(withPreset ? { includeGitInstructions: false } : {}),
             ...(compactionWindow ? { autoCompactWindow: compactionWindow, autoCompactEnabled: true } : {}),
             ...(unattended ? {} : { showThinkingSummaries: true }),
+            // A Skill's or a slash command's own `!` lines are not run as it opens (the AI reads that they were not): what they
+            // do goes through the AI's tools. In this layer, so no settings file of the company or the member turns it back on.
+            disableSkillShellExecution: true,
           },
           // The company sandbox (agent-sandbox.md): --settings layer, so the company
           // repository's .claude/settings.json cannot loosen it (strictAllowlist,
