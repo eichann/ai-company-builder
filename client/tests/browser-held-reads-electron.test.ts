@@ -72,7 +72,8 @@ test('the login, the fields\' names and whom it goes through are read at once wh
     const of = JSON.stringify(r)
     assert.equal(r.loading, r.press === FORM, `${of}: a page whose form is held counts as loading`)
     assert.deepEqual([r.login, r.twice], r.who === null ? [null, null] : [true, true], of)
-    assert.deepEqual([r.field, r.route], ['件名', ROUTE], of)
+    // A page longer than is taken is not read whole: whom it goes through is not known, though its table is at the top.
+    assert.deepEqual([r.field, r.route], ['件名', r.lines ? 'unread' : ROUTE], of)
     assert.ok(r.ms.every(ms => ms < 2_500), `${of}: waited`)
     assert.ok(r.downMs >= 0 && r.downMs < 1_500, `${of}: the press waited for it`)
     // Why it is needed: by Electron's own way a page whose form is held is not read.
