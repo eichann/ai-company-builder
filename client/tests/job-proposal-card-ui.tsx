@@ -23,6 +23,7 @@ import { proposalDefinition, proposalInputOf, type JobCandidateInput } from '../
 import { parseJobDefinition, type JobDefinition } from '../../shared/core/jobs'
 import type { JobProposalView } from '../../shared/types/job-proposals'
 import { installElectronAPI } from './ui/fixtures/electron-api'
+import { screenPath } from '../shared/pc-path'
 import { MANUAL_JOB_DEFINITION } from './ui/fixtures/manual-job'
 
 const params = new URLSearchParams(location.search)
@@ -75,13 +76,13 @@ installElectronAPI({
   },
   getDepartments: async () => ({ success: true, data: [] }),
   readDirectoryTree: async () => [
-    { name: '営業部', isDirectory: true, path: '/preview/company/営業部', children: [
-      { name: '訪問メモ', isDirectory: true, path: '' }, { name: '提案書', isDirectory: true, path: '' }, { name: '週報', isDirectory: true, path: '' },
-      { name: '資料', isDirectory: true, path: '' }, { name: '.personal', isDirectory: true, path: '' },
+    { name: '営業部', isDirectory: true, path: screenPath('/preview/company/営業部'), children: [
+      { name: '訪問メモ', isDirectory: true, path: screenPath('') }, { name: '提案書', isDirectory: true, path: screenPath('') }, { name: '週報', isDirectory: true, path: screenPath('') },
+      { name: '資料', isDirectory: true, path: screenPath('') }, { name: '.personal', isDirectory: true, path: screenPath('') },
     ] },
-    { name: '総務部', isDirectory: true, path: '/preview/company/総務部', children: [{ name: '人事評価', isDirectory: true, path: '' }] },
+    { name: '総務部', isDirectory: true, path: screenPath('/preview/company/総務部'), children: [{ name: '人事評価', isDirectory: true, path: screenPath('') }] },
   ],
-  readDirectory: async () => [{ name: 'weekly-report', isDirectory: true, path: '' }, { name: 'minutes-summary', isDirectory: true, path: '' }],
+  readDirectory: async () => [{ name: 'weekly-report', isDirectory: true, path: screenPath('') }, { name: 'minutes-summary', isDirectory: true, path: screenPath('') }],
 })
 
 const ref = { id: 'jp-card-1', companyId: COMPANY, conversationId: 'conv-1', candidateId: CANDIDATE, at: '2026-11-20T01:30:00.000Z' }

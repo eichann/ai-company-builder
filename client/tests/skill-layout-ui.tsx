@@ -87,8 +87,10 @@ import { useAppStore } from '../src/stores/appStore'
 import { useAuthStore } from '../src/stores/authStore'
 import { AppShell } from '../src/app/AppShell'
 import { emitter, installElectronAPI, type ElectronAPI } from './ui/fixtures/electron-api'
+import { screenPath } from '../shared/pc-path'
+import { diskListing } from './ui/fixtures/screen-files'
 import type { AgentInteractionRequest } from '../shared/agent-interaction'
-import type { ToolApprovalRequest } from '../shared/ipc-contract'
+import type { FileChangeEvent, ToolApprovalRequest } from '../shared/ipc-contract'
 import { parseChoiceQuestions } from '../shared/choice-prompt'
 import { REVIEW_PART_TYPE } from '../shared/review-request'
 import { STEER_PART_TYPE } from '../shared/steer'
@@ -212,10 +214,7 @@ const FILES: Record<string, string> = MANUAL ? MANUAL_FILES : {
     '```',
   ].join('\n'),
 }
-const listDir = (dir: string) => (DISK[dir] ?? []).map(e => ({ ...e, path: `${dir}/${e.name}` }))
-type TreeNode = { name: string; isDirectory: boolean; path: string; children?: TreeNode[] }
-const tree = (dir: string, depth: number, max: number): TreeNode[] =>
-  listDir(dir).map(e => (e.isDirectory && depth < max ? { ...e, children: tree(e.path, depth + 1, max) } : e))
+const { listDir, tree } = diskListing(DISK)
 
 const DEPARTMENTS = (MANUAL ? [
   { id: 'd_sales', name: '営業部', folder: '営業部', color: '#0ea5e9' },
@@ -235,7 +234,7 @@ const skill = (folder: string, name: string, description: string) => ({
   id: `${folder}:${name}`, name, description, departmentId: DEPARTMENTS.find(d => d.folder === folder)?.id ?? 'company',
   // As main groups them (skills:list): 全社, else the department's name.
   group: DEPARTMENTS.find(d => d.folder === folder)?.name ?? '全社',
-  skillPath: `${ROOT}/${folder}/.claude/skills/${name}`, files: { skillMd: 'SKILL.md' },
+  skillPath: screenPath(`${ROOT}/${folder}/.claude/skills/${name}`), files: { skillMd: screenPath('SKILL.md') },
 })
 const SHELF_VERSION = 'abcd1234'.repeat(8)
 /** ?kind=none: weekly-report came from the company; release-note is the member's own beside a company one. */
@@ -305,7 +304,7 @@ const MANUAL_TASK_ITEMS = (() => {
     taskItem('task-mask01', 'セキュリティ資料を送る', 'others', { state: 'awaiting_acceptance', waitingFor: '高橋さんに頼んだ・引き受け待ち', askedOfOthers: true, bundle: project }),
   ]
 })()
-const fileChanges = emitter<Array<{ type: string; path: string }>>()
+const fileChanges = emitter<FileChangeEvent[]>()
 // A file link clicked in a consultation's own window, after main checked it.
 const fileRequests = emitter<{ path: string }>()
 // The consultation's AI changed the task (records:changed): its version and linked files grow.
@@ -353,7 +352,7 @@ const api: Partial<ElectronAPI> = {
       DISK[ROOT].push({ name: folder, isDirectory: true })
       DISK[`${ROOT}/${folder}`] = [{ name: DOWNLOADED_FILE, isDirectory: false }]
       // The checkout writes the files; the company watcher reports them.
-      fileChanges.emit([{ type: 'addDir', path: `${ROOT}/${folder}` }, { type: 'add', path: `${ROOT}/${folder}/${DOWNLOADED_FILE}` }])
+      fileChanges.emit([{ type: 'addDir', path: screenPath(`${ROOT}/${folder}`) }, { type: 'add', path: screenPath(`${ROOT}/${folder}/${DOWNLOADED_FILE}`) }])
     }
     excluded = [...next]
     return { success: true, enabled: next.length > 0, excluded: [...next] } as never
@@ -1169,7 +1168,7 @@ async function playLive(steps: LiveStep[], sessionId: string) {
       const folder = full.slice(0, full.lastIndexOf('/'))
       ;(DISK[folder] ??= []).push(file(step.write.split('/').pop()!))
       FILES[full] = LIVE_WRITTEN[step.write] ?? '# 下書き'
-      fileChanges.emit([{ type: 'add', path: full }])
+      fileChanges.emit([{ type: 'add', path: screenPath(full) }])
     } else if ('ask' in step) {
       liveQuestions.emit({ id: 'ask-q1', appSessionId: sessionId, kind: 'choices', agent: 'claude-code', toolCallId: 'q1', questions: parseChoiceQuestions(step.ask) })
     } else if ('approve' in step) {
@@ -1381,8 +1380,8 @@ if (MANUAL) {
     // Each Skill's SKILL.md opens in the editor (as main answers it: an absolute path).
     for (const list of Object.values(SKILLS)) {
       for (const s of list) {
-        s.skillPath = s.skillPath.replace('//', '/')
-        s.files.skillMd = `${s.skillPath}/SKILL.md`
+        s.skillPath = screenPath(s.skillPath.replace('//', '/'))
+        s.files.skillMd = screenPath(`${s.skillPath}/SKILL.md`)
       }
     }
     FILES[`${ROOT}/.claude/skills/thank-you-mail/SKILL.md`] = [
@@ -1478,9 +1477,9 @@ Object.assign(window, {
     /** The AI (or a sync) writes a file: it lands on the fake disk and the watcher reports it. */
     addSkill(folder: string, name: string) {
       ;(SKILLS[folder] ??= []).push(skill(folder, name, `${name} の説明`))
-      fileChanges.emit([{ type: 'add', path: `${ROOT}/${folder ? `${folder}/` : ''}.claude/skills/${name}/SKILL.md` }])
+      fileChanges.emit([{ type: 'add', path: screenPath(`${ROOT}/${folder ? `${folder}/` : ''}.claude/skills/${name}/SKILL.md`) }])
     },
-    emit(changes: Array<{ type: string; path: string }>) { fileChanges.emit(changes) },
+    emit(changes: Array<{ type: string; path: string }>) { fileChanges.emit(changes.map(c => ({ ...c, path: screenPath(c.path) }))) },
     /** A consultation's own window asked main to open this file here. */
     fileFromChatWindow(path: string) { fileRequests.emit({ path }) },
     /** ?records=off: an admin turned records off; main says records changed (the arrivals keep their last answer). */

@@ -27,6 +27,7 @@ import type { PluginScreens } from '../shared/plugin-screens'
 import { screensOfPackage } from '../electron/features/plugins/screens'
 import type { TaskListItem } from '../shared/tasks'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
+import { screenPath } from '../shared/pc-path'
 import { PersonStepButtons } from '../src/features/plugin-steps/components/PersonStepButtons'
 import { ContinueStepButton } from '../src/features/plugin-steps/components/ContinueStepButton'
 import { RecordPrepared } from '../src/app/RecordPrepared'
@@ -70,7 +71,7 @@ installElectronAPI({
   },
   makePluginDocument: async (companyId, plugin, args, rootPath, todayFolder) => {
     report(`make ${companyId} ${plugin.id}@${plugin.version} ${JSON.stringify(args)}`)
-    return { ok: true, data: { path: `${rootPath}/${todayFolder}/ページ/見積書_春の特番.html`, name: '見積書_春の特番.html' } }
+    return { ok: true, data: { path: screenPath(`${rootPath}/${todayFolder}/ページ/見積書_春の特番.html`), name: '見積書_春の特番.html' } }
   },
   getRecordCard: async (_companyId, recordId) => (MANUAL ? {
     success: true,

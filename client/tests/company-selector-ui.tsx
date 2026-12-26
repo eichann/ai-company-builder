@@ -27,6 +27,7 @@ import { useAppStore } from '../src/stores/appStore'
 import { useAuthStore } from '../src/stores/authStore'
 import type { CompanyInfo, DepartmentInfo, DirectoryEntry } from '../shared/ipc-contract'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
+import { screenPath } from '../shared/pc-path'
 
 const params = new URLSearchParams(location.search)
 const MANUAL = params.get('manual') === '1'
@@ -53,7 +54,7 @@ const company = (id: string, name: string, role: string): CompanyInfo => ({
 const department = (id: string, name: string, folder: string): DepartmentInfo => ({
   id, name, folder, companyId: 'c1', parentId: null, nameEn: null, icon: '', color: '', description: null, sortOrder: 0, isActive: true, createdAt: '', updatedAt: '',
 })
-const entry = (folder: string, name: string, isDirectory = true): DirectoryEntry => ({ name, isDirectory, path: `${folder}/${name}` })
+const entry = (folder: string, name: string, isDirectory = true): DirectoryEntry => ({ name, isDirectory, path: screenPath(`${folder}/${name}`) })
 
 const companies = params.get('companies') === 'empty' ? []
   : params.get('companies') === 'one' ? [company('c1', FIRST, 'member')]
@@ -89,7 +90,7 @@ installElectronAPI({
   },
   selectDirectory: async () => {
     calls.push(['selectDirectory'])
-    return params.get('pick') === 'cancel' ? null : MANUAL ? `${HOME}/AI Company Builder` : `${HOME}/作業`
+    return params.get('pick') === 'cancel' ? null : screenPath(MANUAL ? `${HOME}/AI Company Builder` : `${HOME}/作業`)
   },
   gitInspectCompanyFolder: async (path, companyId) => {
     calls.push(['gitInspectCompanyFolder', path, companyId])

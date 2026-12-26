@@ -11,6 +11,7 @@
  * loaded in the app's page.
  */
 import { isHtmlDocumentName } from '../../../shared/doc-frame'
+import { isWindowsFolder, isWrittenFromTop, placeInCompany } from '../../../shared/pc-path'
 import { isPersonalPath } from '../../../../shared/core/records'
 import { isPathWithin, normalizePathSeparators } from '../../shared/lib/path'
 
@@ -44,13 +45,14 @@ function hasHiddenCharacter(text: string): boolean {
 export function pageCardOf(href: unknown, rootPath: string | null | undefined): PageCard | null {
   if (typeof href !== 'string' || !rootPath || href.length === 0 || href.length > MAX_HREF) return null
   // A scheme (`https:`, `file:`, `javascript:`, `acb-doc:` …), a query or a fragment: not a file of the folder.
-  if (/^[a-z][a-z0-9+.-]*:/i.test(href) || /[?#]/.test(href)) return null
+  if ((/^[a-z][a-z0-9+.-]*:/i.test(href) && !(isWindowsFolder(rootPath) && isWrittenFromTop(href.trim()))) || /[?#]/.test(href)) return null
   const text = decoded(href.trim())
   if (text === null || hasHiddenCharacter(text)) return null
   const root = normalizePathSeparators(rootPath).replace(/\/+$/, '')
   if (!root) return null
+  const place = isWindowsFolder(rootPath) ? placeInCompany(rootPath, text) : null
   const written = normalizePathSeparators(text)
-  const path = written.startsWith('/') ? written : `${root}/${written}`
+  const path = place ? (place.kind === 'inside' ? `${root}/${place.rel}` : root) : written.startsWith('/') ? written : `${root}/${written}`
   if (path === root || !isPathWithin(path, root)) return null
   const rest = path.slice(root.length + 1).split('/')
   if (rest.length < 2 || rest.some(s => s === '' || s === '.' || s === '..')) return null

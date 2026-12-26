@@ -17,6 +17,7 @@ import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { screenPath } from '../shared/pc-path'
 import { makeTempDir, removeTempDir } from '../../shared/testing/temp-dirs'
 import { createTomariStore } from '../electron/features/tomari/store'
 import { createTomariMade } from '../electron/features/tomari/made'
@@ -129,7 +130,7 @@ test('opening in the app names the file as the member opened the folder: the app
 test('opening: the app\'s kinds back to the app, the Mac\'s app only for documents and media, never what runs; checked again', async () => {
   const w = world({ readable: [] })
   for (const f of ['営業部/比較.md', '営業部/提案.pptx', '営業部/run.command', '経理/給与.xlsx', '営業部/link/secret.md']) w.made.fileMade('co1', 'conv-1', f)
-  assert.deepEqual(await w.made.open('co1', w.root, 'req-1', 'f0'), { ok: true, opened: 'app', path: path.join(w.root, '営業部', '比較.md') })
+  assert.deepEqual(await w.made.open('co1', w.root, 'req-1', 'f0'), { ok: true, opened: 'app', path: screenPath(path.join(w.root, '営業部', '比較.md')) })
   assert.deepEqual(await w.made.open('co1', w.root, 'req-1', 'f1'), { ok: true, opened: 'mac' })
   assert.deepEqual(await w.made.open('co1', w.root, 'req-1', 'f2'), { ok: false, reason: 'kind' })
   assert.deepEqual(await w.made.open('co1', w.root, 'req-1', 'f3'), { ok: false, reason: 'not-here' }, 'a private folder not readable now')

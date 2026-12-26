@@ -162,3 +162,16 @@ export function windowsFullPath(target: string, base: string, cwd?: string): str
   const path = readWindows(target, cwd ? readWindows(cwd, top) : top)
   return path && [path.top, ...path.segments].join('/') + (path.segments.length === 0 ? '/' : '')
 }
+
+declare const fullPath: unique symbol
+/** A full path as the screen gets it (`screenPath`): it may be read as any text, and only `screenPath` makes one. */
+export type FullPath = string & { readonly [fullPath]: true }
+
+/**
+ * A full path for the screen, which cuts a path at `/`: a Windows one with `/` (`C:/a`, `//server/share/a`). Anything
+ * else as it is — a Mac's full path starts with `/`, and a name there may hold a `\`. What the screen sends back goes
+ * through `AllowedRoots.validate`, which makes it the PC's own spelling again.
+ */
+export function screenPath(path: string): FullPath {
+  return (isWindowsFolder(path) ? path.replace(/\\/g, '/') : path) as FullPath
+}
