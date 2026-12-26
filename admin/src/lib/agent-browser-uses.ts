@@ -26,6 +26,8 @@ export const STEPS_RUNNING = 'まだ動いています。手順は、終わっ�
 
 /** Where the log ran out of room; what the AI sent is a list of its own and still follows. */
 export const stepsLeftOutWords = (n: number) => `手順が多かったため、ここから先の${n}手は記録していません`
+/** Where the sends' own list is full (`BROWSER_RUN_LIMITS.writes`; the app keeps no more, and tells no count): `more` as the server's permits know it. */
+export const sendsLeftOutWords = (more: number) => `ここに並ぶのは、送った分とアプリが止めた分を合わせて${BROWSER_RUN_LIMITS.writes}回までです${more > 0 ? `。ほかに${more}回送っています` : ''}`
 
 export const USE_PERIODS = ['all', ...PERIODS] as const
 export type UsePeriod = 'all' | Period
@@ -151,11 +153,14 @@ const WRITE_WORDS: Record<BrowserRunWriteStep['outcome'], string> = {
 }
 
 /** The run's steps with its sends where they came, in order; where the log ran out of room, a line says so. */
-export function runLines(run: Pick<BrowserRunView, 'steps' | 'stepsLeftOut' | 'writes'>): Array<{ text: string; page: string; send: boolean }> {
-  const sendsAfter = (n: number) => (run.writes ?? []).filter((w) => w.after === n)
+export function runLines(run: Pick<BrowserRunView, 'steps' | 'stepsLeftOut' | 'writes' | 'sends'>): Array<{ text: string; page: string; send: boolean }> {
+  const writes = run.writes ?? []
+  const sendsAfter = (n: number) => writes.filter((w) => w.after === n)
     .map((w) => ({ text: `${w.method === 'DELETE' ? '消す操作を' : ''}${WRITE_WORDS[w.outcome]}`, page: masked(w.page), send: true }))
   // The sends told after the last step kept may have come later still: they stand after the line that says so.
   const cut = run.stepsLeftOut ? [{ text: stepsLeftOutWords(run.stepsLeftOut), page: '', send: false }] : []
   const cutAfter = (n: number) => (n === run.steps.length ? cut : [])
-  return [...cutAfter(0), ...sendsAfter(0), ...run.steps.flatMap((s, i) => [{ text: stepWords(s), page: masked(s.page), send: false }, ...cutAfter(i + 1), ...sendsAfter(i + 1)])]
+  const full = writes.length >= BROWSER_RUN_LIMITS.writes
+    ? [{ text: sendsLeftOutWords(run.sends.filter(left).length - writes.filter((w) => w.outcome !== 'not-sent' && w.outcome !== 'refused').length), page: '', send: false }] : []
+  return [...cutAfter(0), ...sendsAfter(0), ...run.steps.flatMap((s, i) => [{ text: stepWords(s), page: masked(s.page), send: false }, ...cutAfter(i + 1), ...sendsAfter(i + 1)]), ...full]
 }

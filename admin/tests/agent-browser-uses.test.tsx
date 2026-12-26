@@ -56,6 +56,16 @@ describe('だれがどのサイトを使ったか', () => {
     expect(whole).toHaveLength(3)
   })
 
+  it('a list of sends that is full says so at its end, with how many more the server knows were sent', () => {
+    const write = (outcome: 'done' | 'refused') => ({ after: 2, frame: 1, method: 'POST' as const, page: '/orders/{n}', outcome })
+    const last = (done: number, refused: number, sends: number) =>
+      runLines({ ...listed, writes: [...Array(refused).fill(write('refused')), ...Array(done).fill(write('done'))], sends: [...Array(sends).fill(send('done')), send('not-sent')] }).at(-1)?.text
+    expect(last(60, 0, 72)).toBe('ここに並ぶのは、送った分とアプリが止めた分を合わせて60回までです。ほかに12回送っています')
+    expect(last(10, 50, 13)).toBe('ここに並ぶのは、送った分とアプリが止めた分を合わせて60回までです。ほかに3回送っています')
+    expect(last(10, 50, 10)).toBe('ここに並ぶのは、送った分とアプリが止めた分を合わせて60回までです')
+    expect(last(59, 0, 59)).toBe('送った（サイトが受け取りました）')
+  })
+
   it('is linked from 「ブラウザ操作」', async () => {
     stubApi(ownerCapabilities, (url) => (url.pathname === `${base}/agent-browser` ? { body: ok({ settings: { mode: 'off', sites: [] }, overrides: [], updatedAt: null, updatedBy: null, history: [] }) } : undefined))
     renderInCompany(<AgentBrowserPage />)
