@@ -47,9 +47,11 @@ function TrailRun({ run, titled, asked }: { run: BrowserTrailRun; titled: boolea
           <ol className="mt-1 list-decimal space-y-0.5 pl-5">
             {run.steps.map((s, i) => (
               <li key={i} className="break-words">
-                <span className="text-text">{W.action[s.action]}{s.label ? `「${s.label}」` : ''}</span>
+                <span className="text-text">{W.action[s.action]}{s.fill ? `：${W.fill(s.fill, s.label)}` : s.label ? `「${s.label}」` : ''}</span>
                 {s.page && <span className="ml-1">{s.page}</span>}
                 <span className="ml-1">— {s.reason ?? W.noReason}</span>
+                {s.fill?.otherForm && <span className="block text-text">{W.otherForm(s.fill.otherForm)}</span>}
+                {s.fill && s.fill.names.length > 0 && <span className="block">{W.filled}：{s.fill.names.map(n => n ?? W.noName).join('、')}</span>}
               </li>
             ))}
           </ol>

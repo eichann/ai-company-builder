@@ -1033,7 +1033,7 @@ preload getAutoTurnSettings -> invoke aiTurns:settings($0)
 preload getBrowserInspection -> invoke browserLines:card($0, $1)
 preload getBrowserList -> invoke browserLists:card($0, $1)
 preload getBrowserOperatorToolset -> invoke config:getBrowserOperatorToolset()
-preload getBrowserOperatorToolset : () => Promise<"current" | "compact" | "playwright" | "openai" | "anthropic">
+preload getBrowserOperatorToolset : () => Promise<"current" | "compact" | "playwright" | "openai" | "anthropic" | "bulk">
 preload getBrowserPc -> invoke browserDevice:get($0)
 preload getBrowserPlan -> invoke browserPlans:get($0, $1)
 preload getBrowserRecording -> invoke browserRecording:get($0)
@@ -1308,7 +1308,7 @@ preload setAgentEnvPassthrough -> invoke config:setAgentEnvPassthrough($0)
 preload setApiKey -> invoke config:setApiKey($0)
 preload setAuthMode -> invoke config:setAuthMode($0)
 preload setBrowserOperatorToolset -> invoke config:setBrowserOperatorToolset($0)
-preload setBrowserOperatorToolset : (toolset: "current" | "compact" | "playwright" | "openai" | "anthropic") => Promise<boolean>
+preload setBrowserOperatorToolset : (toolset: "current" | "compact" | "playwright" | "openai" | "anthropic" | "bulk") => Promise<boolean>
 preload setDocViewBounds -> invoke docView:setBounds($0, $1)
 preload setDocViewReview -> invoke docView:review($0, $1)
 preload setDocViewZoom -> invoke docView:setZoom($0, $1)
