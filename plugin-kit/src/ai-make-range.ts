@@ -6,6 +6,10 @@
  * Which times is `aiMayPlace`'s answer (shared/core/bundle-place.ts, the one the server asks), never a copy of it: this
  * only puts the situations to it and has a word for each. tests/ai-make-range.test.ts makes the same records on the
  * server's engine. A type without `create_who` may be made by the AI too, but its author claimed nothing: not said.
+ *
+ * Said of a record nothing places. What places one without the AI saying so (the department on screen, the member's own
+ * for a まとまり, the meeting it is made from) and a company whose mapping puts the business in several departments
+ * (refused though its readers are chosen) are known only there: hence 「決まらないと」, not 「渡さないと」.
  */
 import type { Finding } from './checker'
 import { aiMayPlace, type AiMade, type TypeDefinition } from './contract'
@@ -31,7 +35,7 @@ export function aiMakeFindings(types: Record<string, TypeDefinition>): Finding[]
     const times = t.storage !== 'file' && t.createWho?.includes('ai') ? refusedTimes(t) : []
     if (times.length === 0) return []
     const parent = t.placeFollows === undefined ? undefined : t.links[t.placeFollows]
-    const without = parent ? `つながり「${parent.label}」の相手も、置く部署も渡さないと` : '置く部署を渡さないと'
+    const without = parent ? `つながり「${parent.label}」の相手も、置く部署も決まらないと` : '置く部署が決まらないと'
     const fix = parent
       ? `手順書に、「${parent.label}」の相手を必ず渡すと書いてください`
       : '会社で使い始める時に「見られる人」を決めてもらい、手順の中で作る物は、手順書に置く部署を渡すと書いてください'

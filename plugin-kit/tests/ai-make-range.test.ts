@@ -111,6 +111,12 @@ test('check の直し方のとおり、相手か置く部署を渡せば、ど�
   for (const more of [AI, FOLLOWS + AI]) for (const s of SITUATIONS) assert.equal(serverMakes(checked(more).types, s, 'folder'), 'made', s.words)
 })
 
+test('何を決めれば作れるかを、頼まれた時と、自動の時で言い分ける', () => {
+  const said = checked(AI).findings.find(f => f.rule === 'ai-make-range')!.message
+  assert.match(said, /置く部署が決まらないと.*まだ決めていない時（本人が頼んでも）.*一部の人に決めた会社で、手順の中や自動で/)
+  assert.doesNotMatch(said, /本人が相談で頼んだ時|会社全体に決めた/)
+})
+
 test('AI も作れると書いていない型には、何も言わない', () => {
   for (const more of ['', 'create_who: [anyone]\n']) assert.deepEqual(checked(more).findings.filter(f => f.rule === 'ai-make-range'), [])
 })
