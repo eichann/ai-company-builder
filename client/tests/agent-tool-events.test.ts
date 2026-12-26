@@ -3,6 +3,7 @@
 // (chat-turns.ts) with the cancel APIs of approvals and choice cards.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import path from 'node:path'
 import type { LanguageModel, UIMessageChunk } from 'ai'
 import { claudeCode } from 'ai-sdk-provider-claude-code'
 import { createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
@@ -163,9 +164,10 @@ test('Codex: approvals carry the member\'s answer, items the outcome; Codex\'s o
 
 test('API key: the five tools report decisions and outcomes', async () => {
   const events: AgentToolEvent[] = []
-  const tracker = createToolEventTracker({ agent: 'api-key', companyRoot: ROOT, cwd: ROOT }, e => events.push(e))
-  const writeGuard: WriteGuard = { root: ROOT, getAccess: () => undefined, getNotDownloaded: () => ['動画'] }
-  const tools = createFileSystemTools(ROOT, async () => ({ approved: false }), writeGuard, tracker)
+  const root = path.resolve(ROOT)
+  const tracker = createToolEventTracker({ agent: 'api-key', companyRoot: root, cwd: root }, e => events.push(e))
+  const writeGuard: WriteGuard = { root, getAccess: () => undefined, getNotDownloaded: () => ['動画'] }
+  const tools = createFileSystemTools(root, async () => ({ approved: false }), writeGuard, tracker)
   const run = (name: keyof typeof tools, input: Record<string, unknown>) =>
     (tools[name].execute as (i: unknown, o: unknown) => Promise<unknown>)(input, { toolCallId: 'x', messages: [] })
   await assert.rejects(run('writeFile', { path: '動画/a.md', content: 'c' }))

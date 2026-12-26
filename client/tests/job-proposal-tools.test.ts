@@ -17,6 +17,7 @@ import { createRecordsApi } from '../electron/records/api'
 import { createRecordTools } from '../electron/records/tools'
 import { JOB_PROPOSAL_CREATE_TOOL, JOB_PROPOSAL_PLACES_TOOL } from '../electron/records/job-proposal-tools'
 import { JOB_PROPOSAL_PART_TYPE, readJobProposalCardRef, type JobProposalCardRef } from '../shared/job-proposals'
+import { slashed } from '../../shared/testing/paths'
 
 const TOKEN = 'acb_rec_co.' + 'b'.repeat(64)
 const CANDIDATE = 'jc.' + 'a'.repeat(32)
@@ -108,22 +109,22 @@ function filesUnder(dir: string): string[] {
 test('nothing the AI reaches submits: only the session IPC names the submit route, only the card calls it', () => {
   const electron = filesUnder(path.join(here, '../electron'))
   const naming = electron.filter(f => /job-candidates\/[^'"`]*\/submit|\/submit['"`]/.test(readFileSync(f, 'utf8')) && readFileSync(f, 'utf8').includes('job-candidates'))
-  assert.deepEqual(naming.map(f => path.relative(path.join(here, '..'), f)), ['electron/features/jobs/proposals.ts'])
+  assert.deepEqual(naming.map(f => slashed(path.relative(path.join(here, '..'), f))), ['electron/features/jobs/proposals.ts'])
   // The submit IPC is registered by that module alone, never by the chat server or the record tools.
   const registering = electron.filter(f => readFileSync(f, 'utf8').includes("'jobProposals:submit'"))
-  assert.deepEqual(registering.map(f => path.relative(path.join(here, '..'), f)), ['electron/features/jobs/proposals.ts', 'electron/preload.ts'])
+  assert.deepEqual(registering.map(f => slashed(path.relative(path.join(here, '..'), f))), ['electron/features/jobs/proposals.ts', 'electron/preload.ts'])
   // In the renderer only the chat card's data layer and the card call it — and 「自動の仕事」's data layer, for the member's own
   // press of 「これで管理者に出す」 on a set watch they chose there (4b-4 PR6b, `SetWatchAdd.tsx`).
   const renderer = filesUnder(path.join(here, '../src')).filter(f => /submitJobProposal\(/.test(readFileSync(f, 'utf8')))
-  assert.deepEqual(renderer.map(f => path.relative(path.join(here, '..'), f)).sort(), ['src/features/chat/api.ts', 'src/features/chat/components/JobProposalCard.tsx', 'src/features/jobs/api.ts'])
+  assert.deepEqual(renderer.map(f => slashed(path.relative(path.join(here, '..'), f))).sort(), ['src/features/chat/api.ts', 'src/features/chat/components/JobProposalCard.tsx', 'src/features/jobs/api.ts'])
   // 「やめる」 likewise: the session module alone names its route, only the card calls it.
-  assert.deepEqual(electron.filter(f => /\/discard[`'"]/.test(readFileSync(f, 'utf8')) && readFileSync(f, 'utf8').includes('job-candidates')).map(f => path.relative(path.join(here, '..'), f)), ['electron/features/jobs/proposals.ts'])
-  assert.deepEqual(filesUnder(path.join(here, '../src')).filter(f => /discardJobCandidate\(/.test(readFileSync(f, 'utf8'))).map(f => path.relative(path.join(here, '..'), f)).sort(), ['src/features/chat/api.ts', 'src/features/chat/components/JobProposalCard.tsx', 'src/features/jobs/api.ts'])
+  assert.deepEqual(electron.filter(f => /\/discard[`'"]/.test(readFileSync(f, 'utf8')) && readFileSync(f, 'utf8').includes('job-candidates')).map(f => slashed(path.relative(path.join(here, '..'), f))), ['electron/features/jobs/proposals.ts'])
+  assert.deepEqual(filesUnder(path.join(here, '../src')).filter(f => /discardJobCandidate\(/.test(readFileSync(f, 'utf8'))).map(f => slashed(path.relative(path.join(here, '..'), f))).sort(), ['src/features/chat/api.ts', 'src/features/chat/components/JobProposalCard.tsx', 'src/features/jobs/api.ts'])
   // 「その場で直す」 (UX 段3 #13): no AI path changes a candidate — the session module alone names the revise route and
   // registers its IPC (never the chat server, the record tools or a job run), and only the card's press calls it.
-  assert.deepEqual(electron.filter(f => /\/revise[`'"]/.test(readFileSync(f, 'utf8')) && readFileSync(f, 'utf8').includes('job-candidates')).map(f => path.relative(path.join(here, '..'), f)), ['electron/features/jobs/proposals.ts'])
-  assert.deepEqual(electron.filter(f => readFileSync(f, 'utf8').includes("'jobProposals:revise'")).map(f => path.relative(path.join(here, '..'), f)), ['electron/features/jobs/proposals.ts', 'electron/preload.ts'])
-  assert.deepEqual(filesUnder(path.join(here, '../src')).filter(f => /reviseJobCandidate\(/.test(readFileSync(f, 'utf8'))).map(f => path.relative(path.join(here, '..'), f)).sort(), ['src/features/chat/api.ts', 'src/features/chat/components/JobProposalCard.tsx'])
+  assert.deepEqual(electron.filter(f => /\/revise[`'"]/.test(readFileSync(f, 'utf8')) && readFileSync(f, 'utf8').includes('job-candidates')).map(f => slashed(path.relative(path.join(here, '..'), f))), ['electron/features/jobs/proposals.ts'])
+  assert.deepEqual(electron.filter(f => readFileSync(f, 'utf8').includes("'jobProposals:revise'")).map(f => slashed(path.relative(path.join(here, '..'), f))), ['electron/features/jobs/proposals.ts', 'electron/preload.ts'])
+  assert.deepEqual(filesUnder(path.join(here, '../src')).filter(f => /reviseJobCandidate\(/.test(readFileSync(f, 'utf8'))).map(f => slashed(path.relative(path.join(here, '..'), f))).sort(), ['src/features/chat/api.ts', 'src/features/chat/components/JobProposalCard.tsx'])
 })
 
 async function chatTurn(body: Record<string, unknown>, extra: Record<string, unknown> = {}, guard = true) {

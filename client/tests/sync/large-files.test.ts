@@ -98,7 +98,8 @@ describe('git:sync large files', { concurrency: CONCURRENCY }, () => {
   scenario('glob and comment characters in a name are written literally', async t => {
     const world = World.create(t, { members: [{ name: 'a' }], largeFileThreshold: LIMIT, seed: { 'x.md': 'x\n' } })
     const [a] = world.members
-    const names = ['[draft] v?.mov', '#tag.mov', '!bang.mov', 'sub/a*b.mov', 'trail.mov ']
+    // A Windows disk holds no `?` or `*`, and drops a name's last space.
+    const names = process.platform === 'win32' ? ['[draft] v.mov', '#tag.mov', '!bang.mov'] : ['[draft] v?.mov', '#tag.mov', '!bang.mov', 'sub/a*b.mov', 'trail.mov ']
     for (const n of names) a.write(n, LARGE)
     // What the unescaped patterns would have matched instead:
     a.write('d vx.mov', SMALL).write('sub/aXYZb.mov', SMALL)
