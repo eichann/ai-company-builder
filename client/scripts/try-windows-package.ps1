@@ -51,4 +51,3 @@ if ($window.HasExited) { throw 'the app ended by itself' }
 Start-Process $uninstaller -ArgumentList '/S'
 [void](Wait-For 'the app''s folder and its entry gone' 120 { -not (Test-Path $exe) -and -not (Entry) })
 "removed; left in the app's folder: $(@(Get-ChildItem $folder -Recurse -ErrorAction SilentlyContinue).Count) files"
-"the member's own data stays: $(Test-Path (Join-Path $env:APPDATA $name))"
