@@ -63,7 +63,9 @@ export function notDeferred(queue: readonly AiTurnCandidate[], deferred: Readonl
 export const MAX_ATTEMPTS_PER_RECORD = 2
 
 /** One turn of a queued item, as this app remembers that another took it: its key at its version (`isTurnOf`). */
-export const turnKey = (c: Pick<AiTurnCandidate, 'id' | 'attemptKey' | 'version'>): string => `${c.attemptKey ?? c.id}@${c.version}`
+export function turnKey(c: Pick<AiTurnCandidate, 'id' | 'attemptKey' | 'version'>): string {
+  return `${c.attemptKey ?? c.id}@${c.version}`
+}
 /** Whether a kept key (of `turnKey`, or an `attemptKey`) is one of this record's turns. */
 export const isTurnOf = (key: string, recordId: string): boolean => key === recordId || key.startsWith(`${recordId}@`) || key.startsWith(`${recordId}#`)
 
@@ -253,7 +255,9 @@ export function movedOn(log: AiTurnLog, queue: readonly AiTurnCandidate[]): stri
 }
 
 /** The work waited for a person and is back under another key: the server has given it back already. */
-const wentOn = (c: AiTurnCandidate, h: HandOff): boolean => c.attemptKey !== undefined && c.attemptKey !== h.attemptKey
+function wentOn(c: AiTurnCandidate, h: HandOff): boolean {
+  return c.attemptKey !== undefined && c.attemptKey !== h.attemptKey
+}
 
 /**
  * What this app remembers of a turn the server has since taken further (`wentOn`: an answer came; its record did not change)

@@ -151,6 +151,8 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
   const pluginStarts = new Map<string, { runId: string; conversationId: string; state: string; at: string; auto: boolean; made: ReadonlySet<string>; completed: boolean }>()
   /** The tool ceiling and deliverable folder of each plugin step's consultation (the chat server asks them). */
   const pluginTools = new Map<string, { step: string; access: PluginStepToolAccess; deliverableFolder: string }>()
+  // A plugin step's AI asks a colleague (ask-person.ts). Only where a turn can be stopped (jobs' `stopTurn`).
+  const asking = deps.jobs ? createAskPerson({ session, runNow, stopTurn: deps.jobs.stopTurn }) : null
   // lane C ▲
 
   function release(companyId: string, recordId: string) {
@@ -410,8 +412,6 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     return { ...company, enabled: company.enabled && readOwnAutoRun(mine?.status === 200 ? mine.data : undefined) }
   }
 
-  // A plugin step's AI asks a colleague (ask-person.ts). Only where a turn can be stopped (jobs' `stopTurn`).
-  const asking = deps.jobs ? createAskPerson({ session, runNow, stopTurn: deps.jobs.stopTurn }) : null
   // A scheduled job's run (job-runs.ts): this module's claim, hold and finish, with what only main knows.
   const jobs = deps.jobs ? createJobRuns({
     session, hold, finishRun, confirm, clockStamp: stamp, deviceId: deps.deviceId, log,
