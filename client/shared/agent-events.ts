@@ -50,9 +50,9 @@ export const TURN_STOPPED_PART_TYPE = 'data-turn-stopped'
  * `job-ended`: a scheduled job's run reached its time or the server took it away (jobs.md). `handoff-given-up`: a
  * consultation とまり handed work to whose AI began too late (the queue had given up on it, chat-and-agents.md).
  * `run-stopped`: a business plugin's run its person stopped from the screen, or whose question went unanswered
- * (features/plugin-steps/runs.ts).
+ * (features/plugin-steps/runs.ts). `asked-person`: an automatic run whose AI wrote a question to a colleague (features/ai-turns/ask-person.ts).
  */
-export type TurnStopReason = 'stopped-by-admin' | 'app-quit' | 'job-ended' | 'handoff-given-up' | 'run-stopped'
+export type TurnStopReason = 'stopped-by-admin' | 'app-quit' | 'job-ended' | 'handoff-given-up' | 'run-stopped' | 'asked-person'
 
 // ---------------------------------------------------------------------------
 // Categories

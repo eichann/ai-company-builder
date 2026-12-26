@@ -103,6 +103,24 @@ function claimsFor(server: ReturnType<typeof fakeServer>, over: Partial<AiTurnCl
   })
 }
 
+// `RUN_WAITING` is two things: a person is waited for, or a failure that passes by itself is waited out (a procedure not synced yet).
+test('a run waiting out a failure is asked for again when its time comes; one that waits for a person is not', async () => {
+  const server = fakeServer()
+  const NOW = Date.parse('2026-12-26T03:00:00Z')
+  const refusing = (run: unknown) => claimsFor(server, {
+    wallNow: () => NOW,
+    fetch: (async (url: RequestInfo | URL, init?: RequestInit) => (String(url).endsWith('/ai-run-claims')
+      ? new Response(JSON.stringify({ error: 'x', code: 'RUN_WAITING', run }), { status: 409 }) : server.fetch(url, init))) as typeof fetch,
+  }).claim(COMPANY, RECORD, 3, 'conversation-aaaa')
+  const later = (retryAfterMs: number) => ({ claimed: false, reason: 'unavailable', retryAfterMs })
+  assert.deepEqual(await refusing({ state: 'retry_later', retryAt: '2026-12-26T03:02:00Z' }), later(120_000))
+  // The clocks differ, or the time cannot be read: neither every moment nor far away.
+  assert.deepEqual(await refusing({ state: 'retry_later', retryAt: '2026-12-26T02:00:00Z' }), later(30_000))
+  assert.deepEqual(await refusing({ state: 'retry_later', retryAt: '2026-12-27T03:00:00Z' }), later(300_000))
+  assert.deepEqual(await refusing({ state: 'retry_later' }), later(30_000))
+  for (const run of [{ state: 'waiting_person' }, undefined, null]) assert.deepEqual(await refusing(run), { claimed: false, reason: 'taken' })
+})
+
 test('two PCs claim the same AI turn at the same version: exactly one wins, the other runs nothing', async () => {
   const server = fakeServer()
   const pcA = claimsFor(server)

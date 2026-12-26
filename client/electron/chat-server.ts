@@ -88,6 +88,8 @@ export interface AiTurnToolCeiling {
   /** The types records_create may make in this step (absent = the server's gate decides). */
   createTypes?: readonly string[]
   builtinTools: string[]
+  /** The run is over, and why, asked before each tool; null: it goes on. */
+  over?: () => string | null
 }
 
 /** What a request names of where its AI works: only a choice among the places main knows (features/chat/place.ts). */
@@ -286,7 +288,7 @@ export interface ChatServerConfig extends AgentHost {
   /** Cancel a conversation's pending tool approvals and choice cards (a stopped turn). */
   cancelInteractions?: (appSessionId: string) => void
   /** A response of the conversation ended (finished, failed or stopped): no turn of it runs now unless another began. */
-  turnEnded?: (appSessionId: string) => void
+  turnEnded?: (appSessionId: string, completed: boolean) => void
   /**
    * The emergency stop before a turn in this company (services/agent-stop.ts):
    * `refused` = the AI is stopped (the turn is not started); `toolStopped`
@@ -969,10 +971,13 @@ export async function startChatServer(config: ChatServerConfig) {
       ? chatTurns.open(appSessionId, injector, { suggestions: can.promptSuggestions && promptSuggestions !== false, wordsArrived: carryWordsFrom }) : undefined
     // Usage limits and subagent progress reach the renderer as transient data
     // parts (useChat onData), never stored in the transcript.
+    // What this turn's own events say of the limit: another conversation's, or an earlier turn's, is not its end.
+    let ownLimits: RateLimitSnapshot | undefined
     const onEvent = connection.ownsConversation && (can.rateLimits || can.subagentProgress)
       ? (event: AgentEvent) => {
         if (event.type === 'rate-limits') {
           if (!can.rateLimits) return
+          ownLimits = event.update(ownLimits) ?? ownLimits
           const snapshot = event.update(rateLimitSnapshots.get(authMode))
           if (!snapshot) return
           rateLimitSnapshots.set(authMode, snapshot)
@@ -1046,7 +1051,7 @@ export async function startChatServer(config: ChatServerConfig) {
     // settings off) and the API key keep everything in the system message as before.
     const standingSlot = connection.ownsConversation && !aiTurnStep
     const turnSystem = standingSlot ? turnPrompt.trim() : `${finalSystemPrompt || ''}${turnPrompt}`
-    const modelRequest = { ...(standingSlot && finalSystemPrompt ? { standingInstructions: finalSystemPrompt } : {}), workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references, companyFiles: companyFiles?.tools, review, appCommands, records: turnRecords, webResearch: webResearch?.tools, browserRequest, browserInspect, browserSiteAsk, browserStandIn, secondOpinion, writeGuard, privateReads, askUser, onEvent, steering: turn?.steering, onPromptSuggestion: turn?.onPromptSuggestion, toolEventContext, sandbox, turnEnv, toolStop: turnStop?.toolStopped, companySite, ...(skillFolders?.length ? { skillFolders } : {}), ...(stepConsultation ? { appMcpOnly: true } : {}), ...(shelf?.rootMarker ? { projectRootMarker: shelf.rootMarker } : {}), ...(aiTurnStep ? { unattended: { builtinTools: aiTurnStep.builtinTools, ...(stepArea && typeof stepArea === 'object' && stepArea.readOutside ? { readDirs: [stepArea.readOutside] } : {}) } } : {}) }
+    const modelRequest = { ...(standingSlot && finalSystemPrompt ? { standingInstructions: finalSystemPrompt } : {}), workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references, companyFiles: companyFiles?.tools, review, appCommands, records: turnRecords, webResearch: webResearch?.tools, browserRequest, browserInspect, browserSiteAsk, browserStandIn, secondOpinion, writeGuard, privateReads, askUser, onEvent, steering: turn?.steering, onPromptSuggestion: turn?.onPromptSuggestion, toolEventContext, sandbox, turnEnv, toolStop: turnStop?.toolStopped, companySite, ...(skillFolders?.length ? { skillFolders } : {}), ...(stepConsultation ? { appMcpOnly: true } : {}), ...(shelf?.rootMarker ? { projectRootMarker: shelf.rootMarker } : {}), ...(aiTurnStep ? { unattended: { builtinTools: aiTurnStep.builtinTools, ...(aiTurnStep.over ? { over: aiTurnStep.over } : {}), ...(stepArea && typeof stepArea === 'object' && stepArea.readOutside ? { readDirs: [stepArea.readOutside] } : {}) } } : {}) }
     let usedMemo = false
     const recoveryEvent = (status: HandoffRecovery['status']) => {
       if (companyId && appSessionId) config.onRecovery?.(companyId, appSessionId, { status, usedMemo, at: new Date().toISOString() })
@@ -1154,11 +1159,11 @@ export async function startChatServer(config: ChatServerConfig) {
     if (running.signal.aborted) stopSecondOpinion(); else running.signal.addEventListener('abort', stopSecondOpinion, { once: true })
     if (running.signal.aborted) stopBrowserRequest(); else running.signal.addEventListener('abort', stopBrowserRequest, { once: true })
     let released = false
-    const release = (outcome: 'finished' | 'failed' = 'failed') => {
+    const release = (outcome: 'finished' | 'failed' = 'failed', completed = false) => {
       if (released) return
       released = true
       running.signal.removeEventListener('abort', abortRelease)
-      running.end()
+      running.end(completed)
       turn?.end(outcome)
       // The turn's record token ends with it.
       void records?.close()
@@ -1223,7 +1228,8 @@ export async function startChatServer(config: ChatServerConfig) {
         }
       },
       onFinish: ({ finishReason }) => {
-        release('finished')
+        // Ended by itself, and not at the AI's usage limit (which some agents answer as an ordinary reply).
+        release('finished', finishReason === 'stop' && ownLimits?.status !== 'rejected')
         // A turn the provider answered: its sign-in works (a rejection remembered earlier is forgotten).
         if (!signInRejected && finishReason !== 'error') { try { connection.signInAccepted?.(signInTurn) } catch { /* side information only */ } }
       },

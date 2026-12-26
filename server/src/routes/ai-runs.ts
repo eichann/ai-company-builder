@@ -14,6 +14,7 @@
  *   POST /ai-runs/:runId/finish                      { generation, outcome, failure? }
  *   POST /ai-runs/:runId/retry                       「もう一度」
  *   POST /ai-runs/:runId/operations/:key/reconcile   { done }
+ *   POST /ai-runs/:runId/question                    { generation, to, question, soFar }  the run's AI asks a colleague and stops
  *   GET  /prepared-sets?record=<id>                  the member's latest run on a record that prepares a set (its id)
  *   GET  /ai-runs/:runId/prepared                    what the run prepared (services/prepared-press.ts)
  *   POST /ai-runs/:runId/prepared/press              { items: [{ id, hash, … }] }  「確かめて1回押す」
@@ -33,7 +34,7 @@ import { OK_REASONS_APP_VERSION } from '../../shared/core/approvals'
 import { CLIENT_VERSION_HEADER } from '../lib/client-activity'
 
 export const aiRunsRoute = new Hono()
-const { aiRuns, preparedPress } = services
+const { aiRuns, preparedPress, runQuestions } = services
 
 aiRunsRoute.get('/ai-runs', companyMember, async (c) => {
   const m = c.var.member
@@ -60,6 +61,12 @@ aiRunsRoute.post('/ai-runs/:runId/renew', companyMember, serviceBody, async (c) 
 aiRunsRoute.post('/ai-runs/:runId/finish', companyMember, serviceBody, async (c) => {
   const m = c.var.member
   return answer(c, aiRuns.finish(m, c.req.param('runId'), c.var.body))
+})
+
+// Written by the app holding the run, for its AI: it goes to nobody before a person presses (routes/run-questions.ts).
+aiRunsRoute.post('/ai-runs/:runId/question', companyMember, serviceBody, async (c) => {
+  const { generation, ...asked } = (c.var.body ?? {}) as Record<string, unknown>
+  return answer(c, runQuestions.ask(c.var.member, { id: c.req.param('runId'), generation: typeof generation === 'number' ? generation : -1 }, asked), 201)
 })
 
 aiRunsRoute.post('/ai-runs/:runId/retry', companyMember, async (c) => {

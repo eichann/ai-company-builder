@@ -266,8 +266,9 @@ const newCard = async () => must(await person.write(ids.own, { amount: ++amount 
 const update = (id: string, fields: Json) => ({ expectedVersion: versionOf(id), fields, note: '商談で決まったため（相談の3通目）' })
 const okBody = (card: Json) => ({ hash: card.hash, reason: '内容を確かめたため' })
 const HAND = { kind: 'human' }, QUESTION = '前回の訪問で困ったことは何でしたか？'
-const askWith = (run: Json) => services.runQuestions.ask(hana, run, { to: { member: boss.userId }, question: QUESTION })
-const refusedToAsk = (run: Json): Answer => { expect(askWith(run)).toMatchObject({ ok: false, kind: 'forbidden' }); return '断る' }
+/** The app's own call for the AI of a run it holds (`ask_person`); no credential of an AI reaches it. */
+const askWith = (run: Json) => screen('POST', `/ai-runs/${run.id}/question`, { generation: run.generation, to: { member: boss.userId }, question: QUESTION })
+const refusedToAsk = async (run: Json): Promise<Answer> => { expect(await askWith(run)).toMatchObject({ status: 403, body: { code: 'RUN_CANNOT_WAIT' } }); return '断る' }
 let question = ''
 
 const person: Way = {
@@ -386,16 +387,14 @@ async function run(id: WayId, way: Way): Promise<void> {
 }
 beforeAll(async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
-  // Asking a person has no route yet: a consultation has no run of its own to name, so the service is asked without one.
+  // A consultation has no run of its own to name, so it asks without one.
   const consult = await aiWay('conv-1', null, async () => refusedToAsk({ id: 'no-run', generation: 0 }))
   past.consult = await doors(consult.send)
   await run('consult', consult.way)
 
   const claim = must(await screen('POST', '/ai-run-claims', { recordId: ids.own, step: 'sample-sales__go', deviceId: 'device-pp-0001', conversationId: 'conv-2', continues: true })).run
   const started = await aiWay('conv-2', claim, async () => {
-    const asked = askWith(claim)
-    expect(asked, JSON.stringify(asked)).toMatchObject({ ok: true })
-    question = asked.value.id
+    question = must(await askWith(claim)).id
     expect(services.runQuestions.press(hana, { kind: 'ai' }, question, { to: { member: boss.userId }, question: QUESTION })).toMatchObject({ ok: false, body: { code: 'NOT_ALLOWED' } })
     expect(services.runQuestions.askedOf(boss)).toEqual([])
     return '人の押しが要る'

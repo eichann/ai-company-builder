@@ -30,8 +30,11 @@ interface RunningTurn {
 export interface ChatTurnsOptions {
   /** Cancel the conversation's pending tool approvals and choice cards (agent-interactions). */
   cancelInteractions?: (appSessionId: string) => void
-  /** A response of the conversation ended and none of it runs now (asked after it left the running ones; must not throw). */
-  responseEnded?: (appSessionId: string) => void
+  /**
+   * A response of the conversation ended and none of it runs now (asked after it left the running ones; must not throw).
+   * `completed`: the AI finished it by itself (`track`'s `end`).
+   */
+  responseEnded?: (appSessionId: string, completed: boolean) => void
 }
 
 /**
@@ -79,6 +82,13 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
         const id = `turn-stopped-${crypto.randomUUID()}`
         turn.inject?.push({ type: 'text-start', id })
         turn.inject?.push({ type: 'text-delta', id, delta: '\n\n※ 始まるのが遅れたため、とまりがこの相談の作業を止めました。続けるときは、ここに書いて送ってください。' })
+        turn.inject?.push({ type: 'text-end', id })
+      }
+      // An automatic run that wrote a question to a colleague ends there.
+      if (reason === 'asked-person') {
+        const id = `turn-stopped-${crypto.randomUUID()}`
+        turn.inject?.push({ type: 'text-start', id })
+        turn.inject?.push({ type: 'text-delta', id, delta: '\n\n※ 分からないことがあり、質問を書いて止まりました。担当者が確かめて送り、答えが来たら、続きを進めます。' })
         turn.inject?.push({ type: 'text-end', id })
       }
       // A business plugin's run stopped from its screen, or its question went unanswered: said in the reply.
@@ -164,12 +174,13 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
       running.add(turn)
       return {
         signal: controller.signal,
-        end() {
+        /** `completed`: said only of a reply the AI ended by itself; a stop, an error or a limit is none. */
+        end(completed = false) {
           if (!running.delete(turn)) return
           requestSignal.removeEventListener('abort', follow)
           const id = info.appSessionId
           if (id && hooks.responseEnded && !isRunning(id)) {
-            try { hooks.responseEnded(id) } catch (error) { logError('chat-server', 'a turn\'s end listener failed', error) }
+            try { hooks.responseEnded(id, completed && !controller.signal.aborted) } catch (error) { logError('chat-server', 'a turn\'s end listener failed', error) }
           }
         },
       }

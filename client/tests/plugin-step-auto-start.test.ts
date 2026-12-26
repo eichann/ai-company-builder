@@ -99,12 +99,18 @@ test('settle: done only when a やること for the record came after the claim;
   }
 })
 
-test('settle of a run that waited for a person: what its turns before the answer made counts too, what others changed meanwhile does not', async () => {
+test('settle of a run that waited for a person: what its turns before the answer made counts too, once the AI of this turn ended its reply by itself; what others changed meanwhile does not', async () => {
   const tasks = [{ id: 'task-before', updatedAt: '2026-11-05T10:05:00.000Z', fields: { prep_summary: '・確かめる点' } }]
-  for (const [madeBefore, outcome] of [[['task-before'], 'done'], [['task-other'], 'put-back'], [undefined, 'put-back']] as const) {
+  // Never started, stopped by a limit or an error (no reply ended, or not by itself): nothing of this turn stands behind a 「完了」.
+  for (const [madeBefore, replies, outcome] of [
+    [['task-before'], [true], 'done'], [['task-before'], [], 'put-back'], [['task-before'], [false], 'put-back'], [['task-before'], [true, false], 'put-back'],
+    [['task-other'], [true], 'put-back'], [undefined, [true], 'put-back'],
+  ] as const) {
     const claims = claimsFor(fakeServer({ tasks, ...(madeBefore ? { madeBefore: [...madeBefore] } : {}) }))
     await claims.pluginTurns(COMPANY)
     await claims.claim(COMPANY, DEAL, 4, 'conv-auto-00003')
+    claims.turnEnded('conv-another-01', true)
+    for (const completed of replies) claims.turnEnded('conv-auto-00003', completed)
     assert.equal((await claims.settle(COMPANY, DEAL)).outcome, outcome)
   }
 })

@@ -135,7 +135,8 @@ export const RUN_QUESTION_WORDS = {
   answer: '答える',
   dontKnow: '分からない',
   notMyPart: '自分の担当ではない',
-  whoReads: '答えは、この仕事を見られる人と AI が、あとからも読めます',
+  /** Under every box an answer is written in: it stays, for everyone who sees the work. */
+  whoReads: 'お客さまなどの個人情報は書かないでください。答えは、この仕事を見られる人と AI が、あとからも読めます',
   // Done.
   answered: '答えを入れました',
   answeredLine: '仕事の続きに使います。',

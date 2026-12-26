@@ -48,7 +48,7 @@ function world(over: { answers?: Record<string, (body: Record<string, unknown>, 
     jobs: { stopTurn: (c: string) => { stopped.push(c) } } as unknown as NonNullable<Parameters<typeof createAiTurnClaims>[0]['jobs']>,
   })
   const claim = (conv = CONV, ask: { words: string; run: string | null } | null = ASK) => claims.claim(CO, KEY, 1, conv, null, ask)
-  const reportOf = (conv = CONV) => { const t = claims.correctionTools(conv); return t ? async (left: unknown) => JSON.parse(await t.execute('correction_report', { left }) as string) as { ok?: true; error?: string } : null }
+  const reportOf = (conv = CONV) => { const t = claims.runTools(conv); return t ? async (left: unknown) => JSON.parse(await t.execute('correction_report', { left }) as string) as { ok?: true; error?: string } : null }
   return { claims, claim, reportOf, calls, stopped, pins, runs, run, step, sent: (call: string) => calls.filter(c => c.call === call).map(c => c.body) }
 }
 
@@ -86,7 +86,7 @@ test('its tools: the step\'s with nobody watching, and the one report — for th
   assert.deepEqual(tools.builtinTools, [], 'web research reaches outside: never in a run nobody watches')
   assert.equal(w.claims.pluginStepTools(CONV, 'sample-sales__other'), null)
   assert.equal(w.claims.pluginStepTools('conv-other-001', STEP), null)
-  assert.equal(w.claims.correctionTools('conv-other-001'), null)
+  assert.equal(w.claims.runTools('conv-other-001'), null)
   assert.ok(w.claims.pluginStepWriteArea(CONV))
   assert.equal(w.claims.runsConversation(CONV), true)
 })

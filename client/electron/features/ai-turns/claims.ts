@@ -26,6 +26,7 @@ import type { RunRegistry } from '../../records/runs'
 import { isOccurrenceId, type JobRunResult } from '../../../../shared/core/jobs'
 import { createSetWatchTools } from './set-watch-tools'
 import { createOutsideWorkRuns, isOutsideWorkCandidate } from './outside-work-runs'
+import { createAskPerson, type RunNow } from './ask-person'
 import { createCorrectionRuns } from './correction-runs'
 import { correctedRunOf } from '../../../shared/ai-turn-steps/correction'
 import { AI_RUN_RENEW_EVERY_MS, JOB_CONFIRM_MAX_AGE_MS, JOB_RENEW_TIMEOUT_MS, createJobRuns, jobRunGoneOnCall, jobRunGoneOnRenew, type ClockStamp, type HoldHandle, type JobRunDeps } from './job-runs'
@@ -102,6 +103,8 @@ export interface AiTurnClaimsDeps {
 }
 
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
+/** A run waiting to be tried again is asked no sooner than this. */
+const RETRY_AGAIN_MIN_MS = 30_000
 const CONVERSATION = /^[A-Za-z0-9-]{8,100}$/
 
 /**
@@ -142,11 +145,14 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
   /**
    * Plugin step runs this app holds: record → the state it started at and when (settle: moved on =
    * done; a person's step run by itself: done when its やること for the record came — what it made — or, for a run
-   * that waited and goes on, when one an earlier turn of it made is there: `made`). `runId`: also once the hold was lost.
+   * that waited and goes on, when one an earlier turn of it made is there: `made` — only once its AI `completed` its reply,
+   * else a turn that did nothing would count as done). `runId`: also once the hold was lost.
    */
-  const pluginStarts = new Map<string, { runId: string; state: string; at: string; auto: boolean; made: ReadonlySet<string> }>()
+  const pluginStarts = new Map<string, { runId: string; conversationId: string; state: string; at: string; auto: boolean; made: ReadonlySet<string>; completed: boolean }>()
   /** The tool ceiling and deliverable folder of each plugin step's consultation (the chat server asks them). */
   const pluginTools = new Map<string, { step: string; access: PluginStepToolAccess; deliverableFolder: string }>()
+  // A plugin step's AI asks a colleague (ask-person.ts). Only where a turn can be stopped (jobs' `stopTurn`).
+  const asking = deps.jobs ? createAskPerson({ session, runNow, stopTurn: deps.jobs.stopTurn }) : null
   // lane C ▲
 
   function release(companyId: string, recordId: string) {
@@ -157,6 +163,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     held.delete(heldKey(companyId, recordId))
     deps.runs.clear(companyId, h.conversationId)
     pluginTools.delete(h.conversationId)
+    asking?.ended(h.conversationId)
     return h
   }
 
@@ -170,7 +177,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     return r
   }
 
-  async function session(companyId: string, method: 'GET' | 'POST', path: string, body?: unknown, timeoutMs = 20_000): Promise<{ status: number; data: unknown; code?: string; error?: string } | null> {
+  async function session(companyId: string, method: 'GET' | 'POST', path: string, body?: unknown, timeoutMs = 20_000): Promise<{ status: number; data: unknown; code?: string; error?: string; run?: unknown } | null> {
     const base = deps.baseUrl().replace(/\/+$/, '')
     const cookies = deps.cookies()
     if (!base || cookies.length === 0) return null
@@ -180,15 +187,28 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
         headers: { Cookie: cookies.join('; '), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       })
-      const json = await res.json().catch(() => null) as { data?: unknown; code?: unknown; error?: unknown } | null
+      const json = await res.json().catch(() => null) as { data?: unknown; code?: unknown; error?: unknown; run?: unknown } | null
       // A refusal's code (short, A–Z and _ only): what some callers decide on (a job's claim, jobs.md).
       const code = typeof json?.code === 'string' && /^[A-Z_]{1,60}$/.test(json.code) ? json.code : undefined
       // …and its words for the member (shown only where a person waits for the answer: a correction).
       const error = typeof json?.error === 'string' && code && json.error.length <= 300 ? json.error : undefined
-      return { status: res.status, data: json?.data, ...(code ? { code } : {}), ...(error ? { error } : {}) }
+      return { status: res.status, data: json?.data, ...(code ? { code } : {}), ...(error ? { error } : {}), ...(json?.run !== undefined ? { run: json.run } : {}) }
     } catch {
       return null
     }
+  }
+
+  /**
+   * A claim the server refused: another has the turn or a person is waited for (`taken`: not tried again) — or the run only
+   * waits out a failure that passes by itself, and is asked again when its time has come. The two share a code
+   * (`RUN_WAITING`); which it is, the run's state in the refusal says.
+   */
+  function notClaimed(refused: { code?: string; run?: unknown }): AiTurnClaimResult {
+    const run = typeof refused.run === 'object' && refused.run !== null ? refused.run as { state?: unknown; retryAt?: unknown } : {}
+    if (refused.code !== 'RUN_WAITING' || run.state !== 'retry_later') return { claimed: false, reason: 'taken' }
+    const left = typeof run.retryAt === 'string' ? Date.parse(run.retryAt) - wall() : NaN
+    // The two clocks may differ: neither at once, nor later than another PC's claim would run out.
+    return { claimed: false, reason: 'unavailable', retryAfterMs: Math.min(AI_RUN_CLAIM_TTL_MS, Math.max(RETRY_AGAIN_MIN_MS, Number.isNaN(left) ? 0 : left)) }
   }
 
   async function recordOf(companyId: string, recordId: string): Promise<{ state: string; version: number; type: string | null; title: string | null } | null> {
@@ -298,11 +318,16 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
   }
 
   // lane C ▼
-  /** Whether the run stopped to wait for a person's answer, as the server has it now. */
-  async function waitsForAnswer(companyId: string, runId: string): Promise<boolean> {
+  /** The run as the server has it now (ask-person.ts); null: not known. */
+  async function runNow(companyId: string, runId: string): Promise<RunNow | null> {
     const r = await session(companyId, 'GET', `/ai-runs/${encodeURIComponent(runId)}`)
-    const run = r?.status === 200 ? (r.data as { run?: { state?: unknown; failure?: { code?: unknown } | null } } | undefined)?.run : undefined
-    return run?.state === 'waiting_person' && run.failure?.code === WAITING_ANSWER_CODE
+    const run = r?.status === 200 ? (r.data as { run?: { state?: unknown; generation?: unknown; failure?: { code?: unknown } | null; operations?: unknown } } | undefined)?.run : undefined
+    if (typeof run?.state !== 'string') return null
+    return {
+      waits: run.state === 'waiting_person' && run.failure?.code === WAITING_ANSWER_CODE,
+      running: run.state === 'running' && typeof run.generation === 'number' ? run.generation : null,
+      wrote: !Array.isArray(run.operations) || run.operations.some((o: { state?: unknown } | null) => o?.state === 'done'),
+    }
   }
 
   /** Whether a やること linked to the record (its まとまり), with its preparation, was made or changed since `at`, or is one of `made`: what a step run by itself hands over. */
@@ -331,12 +356,12 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     if (!now) return { claimed: false, reason: 'unavailable' }
     const claimed = await session(companyId, 'POST', '/ai-run-claims', { recordId, step: turn.runStep, deviceId: deps.deviceId, conversationId, continues: true })
     if (!claimed || claimed.status >= 500) return { claimed: false, reason: 'unavailable' }
-    const given = claimed.status < 300 ? claimed.data as { run?: { id?: unknown; generation?: unknown; updatedAt?: unknown; operations?: unknown; procedure?: { pin?: unknown } | null }; continues?: unknown } | undefined : undefined
+    const given = claimed.status < 300 ? claimed.data as { run?: { id?: unknown; generation?: unknown; updatedAt?: unknown; operations?: unknown; procedure?: { pin?: unknown } | null }; continues?: unknown; questionsLeft?: unknown } | undefined : undefined
     const run = given?.run
     if (!run || typeof run.id !== 'string' || typeof run.generation !== 'number') {
       // A person answered for this turn: should the PC that has it stop halfway, this one still goes on once that claim ran out.
       if (turn.goesOnFrom && claimed.code === 'RUN_CLAIMED') return { claimed: false, reason: 'unavailable', retryAfterMs: AI_RUN_CLAIM_TTL_MS }
-      return { claimed: false, reason: 'taken' }
+      return notClaimed(claimed)
     }
     hold(companyId, recordId, conversationId, { id: run.id, generation: run.generation })
     const giveBack = async (code: string): Promise<AiTurnClaimResult> => {
@@ -362,11 +387,13 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     // By the run itself, not by when: others change records too while a person is asked.
     const made = new Set((goesOn && Array.isArray(run.operations) ? run.operations as Array<{ kind?: unknown; state?: unknown; ref?: { id?: unknown } | null } | null> : [])
       .flatMap(o => (o?.kind === 'record-create' && o.state === 'done' && typeof o.ref?.id === 'string' ? [o.ref.id] : [])))
-    pluginStarts.set(heldKey(companyId, recordId), { runId: run.id, state: now.state, at, auto, made })
-    pluginTools.set(conversationId, { step: turn.runStep, access: pluginStepToolAccess(step, now.type, { automatic: auto }), deliverableFolder })
+    pluginStarts.set(heldKey(companyId, recordId), { runId: run.id, conversationId, state: now.state, at, auto, made, completed: false })
+    const access = pluginStepToolAccess(step, now.type, { automatic: auto })
+    const mayAsk = !!asking && typeof given.questionsLeft === 'number' && given.questionsLeft > 0
+    pluginTools.set(conversationId, { step: turn.runStep, access: mayAsk ? asking.starts(conversationId, { companyId, runId: run.id, generation: run.generation }, access) : access, deliverableFolder })
     return {
       claimed: true, version: now.version,
-      message: pluginStepFirstMessage({ label: step.label, recordId, version: now.version, procedure: text, source: pin.source, deliverableFolder, auto, ...(goesOn ? { goesOn } : {}) }),
+      message: pluginStepFirstMessage({ label: step.label, recordId, version: now.version, procedure: text, source: pin.source, deliverableFolder, auto, mayAsk, ...(goesOn ? { goesOn } : {}) }),
     }
   }
   // lane C ▲
@@ -416,9 +443,9 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
   }) : null
 
   return {
-    /** `correction_report` for a correction's own consultation; null for any other. */
-    correctionTools(conversationId: string) {
-      return corrections?.reportTools(conversationId) ?? null
+    /** The one tool of the consultation's own run: `correction_report` of a correction, `ask_person` of a plugin step's; null for any other. */
+    runTools(conversationId: string) {
+      return corrections?.reportTools(conversationId) ?? asking?.toolsOf(conversationId) ?? null
     },
     /** ［直すのをやめる］ of the set `of` (`runId`: the open correction as the card read it). */
     async stopCorrection(companyId: string, key: string, runId: string | null): Promise<StopCorrectionResult> {
@@ -447,6 +474,10 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     runsConversation(conversationId: string): boolean {
       for (const entry of held.values()) if (entry.conversationId === conversationId) return true
       return pluginTools.has(conversationId) || (corrections?.writeAreaOf(conversationId) ?? null) !== null || (jobs?.writeAreaOf(conversationId) ?? null) !== null || (outsideWorks?.workOf(conversationId) ?? null) !== null
+    },
+    /** A reply of a consultation is over (`completed`: its AI ended it by itself, chat-turns.ts): the last one is what `settle` goes by. */
+    turnEnded(conversationId: string, completed: boolean): void {
+      for (const start of pluginStarts.values()) if (start.conversationId === conversationId) start.completed = completed
     },
     /** A job run's tool ceiling for its consultation (the chat server asks it with step `job-procedure`). */
     jobTools(conversationId: string, step: string) {
@@ -591,7 +622,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
       const claimed = await session(companyId, 'POST', '/ai-run-claims', { recordId, step: step.step, deviceId: deps.deviceId, conversationId })
       if (!claimed || claimed.status >= 500) return { claimed: false, reason: 'unavailable' }
       const run = claimed.status < 300 ? (claimed.data as { run?: { id?: unknown; generation?: unknown } } | undefined)?.run : undefined
-      if (!run || typeof run.id !== 'string' || typeof run.generation !== 'number') return { claimed: false, reason: 'taken' }
+      if (!run || typeof run.id !== 'string' || typeof run.generation !== 'number') return notClaimed(claimed)
       hold(companyId, recordId, conversationId, { id: run.id, generation: run.generation })
 
       const access = await deps.records.openTurn(companyId, { conversationId, agent, scope: 'act' })
@@ -650,10 +681,10 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
         // A person's step run by itself leaves the record where it is: done when it handed over what it made.
         pluginStarts.delete(heldKey(companyId, recordId))
         const record = await recordOf(companyId, recordId)
-        const done = !!record && (started.auto ? await madeSince(companyId, recordId, started.at, started.made) : record.state !== started.state)
+        const done = !!record && (started.auto ? await madeSince(companyId, recordId, started.at, started.completed ? started.made : new Set()) : record.state !== started.state)
         const ended = await finishRun(companyId, recordId, done ? null : { class: 'temporary', code: record ? 'UNFINISHED' : 'NOT_READABLE' })
         // No longer this PC's (a refusal now, or of a renewal before): it may have ended itself, to wait for an answer.
-        if ((!ended || ended.code === 'RUN_SUPERSEDED') && await waitsForAnswer(companyId, started.runId)) return settled('waits', record)
+        if ((!ended || ended.code === 'RUN_SUPERSEDED') && (await runNow(companyId, started.runId))?.waits) return settled('waits', record)
         if (done) return settled('done', record)
         return settled(record ? 'put-back' : 'unknown', record)
       }

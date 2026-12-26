@@ -359,6 +359,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       // The emergency stop (agent-stop.md), asked live: a stopped kind (or the whole AI) is refused
       // before the tool runs, in every permission mode and for subagents (hooks run there too).
       const stopReason = (toolName: string): string | undefined => {
+        const over = unattended?.over?.()
+        if (over) return over
         const kind = toolStop?.(categorizeTool(toolName))
         if (!kind) return undefined
         logInfo('hooks', 'refused, stopped by an administrator', { tool: logCode(toolName) })

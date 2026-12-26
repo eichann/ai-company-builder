@@ -832,7 +832,7 @@ const aiTurnClaims = createAiTurnClaims({
       if (workingFolders.has(root)) return newFilesByTime(root, place, window.since, window.until, window.offset)
       return window.upto ? newFilesByGit(jobGit, root, place, { since: window.since, sinceCommit: window.sinceCommit, upto: window.upto }) : null
     },
-    stopTurn: conversationId => { chatTurns?.abort(info => info.appSessionId === conversationId, 'job-ended') },
+    stopTurn: (conversationId, reason = 'job-ended') => { chatTurns?.abort(info => info.appSessionId === conversationId, reason) },
     // A set watch (4b-4 PR5): the pinned Skills' copy and the PC records in the app's data, never the company folder.
     setWatch: createSetWatchFs({
       git: jobGit,
@@ -1953,7 +1953,7 @@ app.whenReady().then(async () => {
       // A scheduled job's run reports its one やること here (jobs.md).
       jobReport: conversationId => aiTurnClaims.jobReporter(conversationId),
       jobStep: conversationId => aiTurnClaims.jobStepper(conversationId),
-      correctionTools: conversationId => aiTurnClaims.correctionTools(conversationId),
+      runTools: conversationId => aiTurnClaims.runTools(conversationId),
       // An outside work's run: the work its two tools reach (outside-works.md).
       outsideWork: conversationId => aiTurnClaims.outsideWorkOf(conversationId),
       // …and the only place its drive_put may read a file from (its deliverable area).
@@ -1994,8 +1994,9 @@ app.whenReady().then(async () => {
         if (handle) tomariHandoffs.memberSpoke(handle, conversationId)
       },
       // A turn of とまり ended: its groups' 「全部終わった」 lines that are due now go in (stage 1).
-      turnEnded: conversationId => {
+      turnEnded: (conversationId, completed) => {
         pluginRuns.turnEnded(conversationId)
+        aiTurnClaims.turnEnded(conversationId, completed)
         const companyId = tomariSession.companyOf(conversationId)
         const handle = companyId ? tomariStore.forSignedIn(companyId) : null
         if (handle) tomariHandoffs.groupsDue(handle)

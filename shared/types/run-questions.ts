@@ -22,6 +22,8 @@ export interface RunContinuation {
     heardFromName: string | null
     at: string
   }>
+  /** Questions given up on: no answer comes to them. For another than the member who asked, only those shown to them anyway. */
+  unanswered: string[]
   /** How many answers came that whoever goes on is not shown: the AI is told so, never left to think there was none. */
   withheld: number
 }

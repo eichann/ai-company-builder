@@ -22,8 +22,8 @@ export const RUN_QUESTIONS_PER_RUN = 3
 export const WAITING_ANSWER_CODE = 'WAITING_ANSWER'
 
 /**
- * The first app version that shows a question and takes its answer. null: none yet, so no question is ever sent; set
- * by the change that brings the card.
+ * The first app version that shows a question and takes its answer. null: asking is not open yet — no AI may ask and no
+ * question is sent; opened by a change of its own (the tests that ask give a version themselves).
  */
 export const RUN_QUESTIONS_APP_VERSION: string | null = null
 
@@ -87,6 +87,24 @@ export const nameAsked = (asked: RunAsked): string | null => (asked !== null && 
 
 /** 「田中さん」; a name written with its own 「さん」「様」 stays as it is. */
 export const calledPerson = (name: string | null): string => (name === null ? 'ほかのメンバー' : /(さん|様|先生)$/.test(name) ? name : `${name}さん`)
+
+/**
+ * The members a name the AI read (「田中さん」) may be of: by the whole name; else by a part of it — its family or given
+ * name, or the start of one registered without a space. More than one: the name alone does not say whom. 「田中様」 is a
+ * customer, never the member of that name.
+ */
+export function membersNamed<M extends { name: string | null }>(written: string, members: readonly M[]): M[] {
+  const flat = (s: string) => s.normalize('NFKC').toLowerCase().trim().replace(/(さん|様|先生)$/, '')
+  const joined = (s: string) => flat(s).replace(/\s+/g, '')
+  const name = joined(written)
+  if (name === '' || /様$/.test(written.normalize('NFKC').trim())) return []
+  const whole = members.filter(m => joined(m.name ?? '') === name)
+  if (whole.length > 0) return whole
+  return members.filter((m) => {
+    const parts = flat(m.name ?? '').split(/\s+/)
+    return parts.length > 1 ? parts.includes(name) : name.length >= 2 && parts[0].startsWith(name)
+  })
+}
 
 /** What a notice about a question says it is time for: its person to look at it, the one asked to answer, its person again once it came back. */
 export const RUN_QUESTION_TOLD = ['proposed', 'open', 'back'] as const

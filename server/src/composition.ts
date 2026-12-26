@@ -881,10 +881,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     aiStops: member => agentStops.policyFor(member),
     // Bound late: built right below (called only after construction).
     continuationOf: (member, runId) => runQuestions.continuationOf(member, runId),
+    questionsLeft: (companyId, run) => runQuestions.leftFor(companyId, run),
   })
-  // 「人に聞いて続ける」: what a run that waits asked a colleague. No route reaches it yet.
+  // 「人に聞いて続ける」: what a run that waits asked a colleague.
   const runQuestions = createRunQuestions({
-    ...shared, waits: aiRuns.waits, memberOf: access.memberOf, actsFor,
+    ...shared, waits: aiRuns.waits, memberOf: access.memberOf, actsFor, membersOf: companyId => repos.memberships.listByCompany(companyId).map(m => m.user_id),
     stoodInFor: (companyId, userId, at) => { const c = absences.coverAt(companyId, userId, at); return c?.kind === 'delegate' ? c.delegateId : null },
     workOf: (member, recordId) => { const work = records.detailNow(member, recordId); return work.ok ? { title: work.value.record.title } : null },
     nameOf: userId => shared.accounts.byIds([userId]).get(userId)?.name?.trim() || null,

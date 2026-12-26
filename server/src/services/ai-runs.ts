@@ -76,10 +76,12 @@ export interface AiRunDeps {
   concerned?: ConcernedReading
   /** What a run that waited goes on with, for the member who claims it (services/run-questions.ts); null: it never waited. */
   continuationOf?: (member: Member, runId: string) => RunContinuation | null
+  /** How many questions the run's AI may still write to a colleague (services/run-questions.ts). */
+  questionsLeft?: (companyId: string, run: AiRunRow) => number
 }
 
-/** What a claim answers: the run, and what came while it waited (`continues`). */
-export interface AiRunClaimed { run: AiRunView; created: boolean; continues?: RunContinuation }
+/** What a claim answers: the run, what came while it waited (`continues`), and how many questions its AI may still write (absent: none). */
+export interface AiRunClaimed { run: AiRunView; created: boolean; continues?: RunContinuation; questionsLeft?: number }
 
 /** Who sends an outside operation within a run: the holder of a run-bound record token. */
 export interface RunBoundCaller {
@@ -367,6 +369,8 @@ export function createAiRunService(deps: AiRunDeps) {
     const at = nowIso(nowMs)
     const expires = nowIso(nowMs + AI_RUN_CLAIM_TTL_MS)
     const versions = { ...reported, procedure: JSON.stringify(procedureOf(member.companyId, step, appBuild, pin, job, uses)) }
+    // Only to an app that hands on what comes of one.
+    const asks = (run: AiRunRow) => { const n = handsOn ? deps.questionsLeft?.(member.companyId, run) ?? 0 : 0; return n > 0 ? { questionsLeft: n } : {} }
     const taken = (run: AiRunRow) => {
       const refused = subjects.claimed?.(member, liveRun(run), subject) ?? null
       if (refused) throw new SubjectRefused(refused)
@@ -406,7 +410,7 @@ export function createAiRunService(deps: AiRunDeps) {
         const run = move.after
         event(r, run, { event: 'claimed', code: null }, at)
         taken(run)
-        return ok({ run: view(r, run, member), created: true })
+        return ok({ run: view(r, run, member), created: true, ...asks(run) })
       }
       // A run that waited goes on with what came, or not at all: an app that would not hand it to the AI does not take it.
       const goesOn = waits.hasGoneOn(member.companyId, open.id)
@@ -435,9 +439,10 @@ export function createAiRunService(deps: AiRunDeps) {
       if (!save(member.companyId, r, next.move)) return refuse('conflict', RUN_CLAIMED.error, { code: RUN_CLAIMED.code })
       event(r, run, { event: 'claimed', code: null }, at)
       taken(run)
-      // At every claim until the run is done, not once: an app that stopped right after claiming gets it again.
-      const continues = goesOn ? deps.continuationOf?.(member, run.id) : null
-      return ok({ run: view(r, run, member), created: false, ...(continues ? { continues } : {}) })
+      // At every claim until the run is done, not once: an app that stopped right after claiming gets it again. Also of a
+      // question given up on (no answer came of it): an app that hands nothing on may take that run, as before.
+      const continues = handsOn ? deps.continuationOf?.(member, run.id) : null
+      return ok({ run: view(r, run, member), created: false, ...(continues ? { continues } : {}), ...asks(run) })
     }))
   }
 

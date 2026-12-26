@@ -351,6 +351,7 @@ test('what came reaches the AI whole: an answer the app cannot read is counted, 
   assert.match(words({ soFar: '案を作った', answers: [a], withheld: 0 }), /案を作った[^]*質問：前回は何がありましたか？\n森さんの答え（2026\/12\/26）：入口の段差/)
   assert.match(words({ soFar: null, answers: [{ ...a, heardFrom: { name: '原さん' }, heardFromName: '原さん' }] }), /森さんが原さんから聞いた答え/)
   assert.match(words({ soFar: null, answers: [{ ...a, question: null }, a], withheld: 1 }), /済ませたことは、ここには渡されていません[^]*ほかに 2 件の答え/)
+  assert.match(words({ soFar: '案を作った', answers: [], unanswered: ['前回は何がありましたか？'] }), /もう一度聞かないで[^]*案を作った[^]*取り下げた質問：前回は何がありましたか？\n答え：なし/)
   assert.deepEqual([undefined, null, {}, { answers: 'x' }].map(parseGoesOn), [null, null, null, null])
 
   const server = fakeServer()
