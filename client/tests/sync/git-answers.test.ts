@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { World, privateMarker, type Member, type SyncOutcome } from '../sync-harness/world'
 import { settleAndCheck } from '../sync-harness/invariants'
-import { LARGE_FILES_UNKNOWN_MESSAGE, madePublicWaitingMessage } from '../../shared/sync-notice-text'
+import { LARGE_FILES_UNKNOWN_MESSAGE, madePublicWaitingMessage, PRIVATE_FOLDER_UNKNOWN_MESSAGE } from '../../shared/sync-notice-text'
 
 const CONCURRENCY = Number(process.env.SYNC_HARNESS_CONCURRENCY) || 4
 const scenario = (name: string, fn: (t: TestContext) => Promise<void>) => test(name, { timeout: 10 * 60_000 }, fn)
@@ -194,7 +194,8 @@ describe('git:sync acts only on whole answers of git', { concurrency: CONCURRENC
     ok(await m.sync())
     const text = `${privateMarker(folder)}\n${EDIT}`
     m.write('人事/x.md', text).failNextRaw(serverOf(m, '人事'), 'unreadable')
-    assert.match(JSON.stringify((await m.sync()).result), /今の状態を確かめられなかったため、そのままにしてあります/)
+    const said = (await m.sync()).result.error ?? ''
+    assert.ok(said.startsWith(`非公開フォルダ『人事』を同期できませんでした。\n${PRIVATE_FOLDER_UNKNOWN_MESSAGE}`), said)
     assert.equal(m.readText('人事/x.md'), text)
     assert.ok(m.exists('人事/.git'))
     ok(await m.sync())

@@ -11,6 +11,7 @@ import { readNestedRepoExcludes, writeNestedRepoExcludes } from '../electron/syn
 import { createPathChecker, pathPrefixes } from '../electron/sync/path-check'
 import { parseReservedPathRejection } from '../electron/sync/reserved-path'
 import { simpleGit } from 'simple-git'
+import { PRIVATE_FOLDER_NOT_PLACED_MESSAGE } from '../shared/sync-notice-text'
 import { excludedCloneMessage, placePrivateFolders, removeExcludedClone } from '../electron/sync/private-sync'
 import type { SyncDeps } from '../electron/sync/types'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
@@ -271,7 +272,7 @@ test('another repository at a private folder\'s place, which cannot be moved asi
   fs.writeFileSync(backups, 'in the way\n')
   const scope = { scopeId: 's', path: '人事/評価', cloneUrl: 'https://example.com/scope.git', clonePath: '/scope.git' } as unknown as MyPrivateScope
   const [placement] = await placePrivateFolders(deps, root, [scope])
-  assert.equal(placement.kind, 'failed')
+  assert.equal(placement.kind === 'failed' && placement.error, PRIVATE_FOLDER_NOT_PLACED_MESSAGE, 'no download was tried')
   assert.equal(fs.readFileSync(path.join(dir, '表.md'), 'utf-8'), 'shared\n')
 })
 

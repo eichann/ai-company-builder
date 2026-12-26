@@ -50,6 +50,7 @@ import { recoverInterruptedState, recoveryNote } from './interrupted'
 import { findOpenFiles, openFilesStoppedMessage, removeLockFiles } from './open-files'
 import type { BackupReason } from '../../shared/backup-reasons'
 import { logErrorKind, logId } from '../app-log'
+import { PRIVATE_FOLDER_NOT_PLACED_MESSAGE, PRIVATE_FOLDER_UNKNOWN_MESSAGE } from '../../shared/sync-notice-text'
 
 export interface PrivatePrep {
   /** The answer in effect for this sync (fresh, or the cached one when the server could not be asked). */
@@ -367,6 +368,7 @@ export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, co
 export type Placement =
   | { kind: 'sync'; scope: MyPrivateScope; dir: string; cloned: boolean; movedAside?: string }
   | { kind: 'excluded'; scope: MyPrivateScope; dir: string; clone: boolean; movedAside?: string }
+  /** `error`: what the member reads after 「同期できませんでした。」: what really happened (a download only when one was tried). */
   | { kind: 'failed'; scope: MyPrivateScope; error: string }
 
 /**
@@ -394,7 +396,7 @@ export async function placePrivateFolders(deps: SyncDeps, repoPath: string, scop
       const state = await cloneStateOf(deps.createGit, dir, scope)
       if (state === 'unknown') {
         deps.log.warn('Git sync: Not placing a private folder: git could not say what is there', { scope: logId(scope.scopeId) })
-        out.push({ kind: 'failed', scope, error: `『${scope.path}』の今の状態を確かめられなかったため、そのままにしてあります。もう一度同期してください。` })
+        out.push({ kind: 'failed', scope, error: PRIVATE_FOLDER_UNKNOWN_MESSAGE })
         continue
       }
       if (isNotDownloaded(excluded, scope.path)) {
@@ -432,7 +434,7 @@ export async function placePrivateFolders(deps: SyncDeps, repoPath: string, scop
           fs.rmSync(dir, { recursive: true, force: true })
         }
       } catch { /* best effort */ }
-      out.push({ kind: 'failed', scope, error: msg })
+      out.push({ kind: 'failed', scope, error: cloning ? `非公開フォルダをダウンロードできませんでした。\n${msg}` : PRIVATE_FOLDER_NOT_PLACED_MESSAGE })
     }
   }
   return out
