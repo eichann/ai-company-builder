@@ -106,9 +106,9 @@ const CLOUD_ROUTE = {
   読む: ['GET /minutes/:meetingId', 'GET /files', 'GET /file', 'GET /skill'],
   自分の回: ['POST /claim', 'GET /stop', 'POST /renew', 'POST /finish', 'GET /run', 'POST /quota-wait', 'POST /steps'],
 }
-/** Each kind of operation of the door → the row a plugin's screen answers it in. */
-const KIND_ROW: Record<string, string> = {
-  read: '記録を読む', compute: '記録を読む', 'declared-action': '記録を直す（AI にも許した操作）',
+/** Each kind of operation of the door → the row a plugin's screen answers it in, or why no row asks it. */
+const KIND_ROW: Record<string, string | { not: string }> = {
+  read: '記録を読む', compute: { not: '業務の関数の計算。書くのは、その記録を直す操作のほう。この表では試していない' }, 'declared-action': '記録を直す（AI にも許した操作）',
   'approval-request': '外へ書く（承認が要る欄＝承認を頼む）', 'outside-write': '外へ書く（自動でよいと会社が決めた欄）',
 }
 
@@ -316,6 +316,9 @@ async function doors(send: Send): Promise<Record<string, string>> {
     const at = path.replace(':recordId', ids.own).replace(':action', 'set_purpose').replace(':pluginId', 'sample-sales')
       .replace(':operation', path.includes('/create/') ? 'create_deal' : 'update_deal').replace(/:\w+/g, 'x')
     const r = await send(method, at, route === 'POST /item' ? { type: 'task' } : {})
+    // No such route, or one that broke, says nothing about the door.
+    if (r.status >= 500 || (r.status === 404 && !path.includes(':'))) throw new Error(`${route}: ${r.status} ${JSON.stringify(r.body)}`)
+    if (r.status === 404) expect(app.routes.some(x => x.method === method && x.path === `/api/records-ai${path}`), `${route}: no such route`).toBe(true)
     out[route] = r.status === 401 || (r.status === 403 && ['NOT_IN_STEP', 'AI_LINKS_BY_CARD'].includes(r.body.code)) ? '×' : '○'
   }
   return out
@@ -383,6 +386,7 @@ async function run(id: WayId, way: Way): Promise<void> {
 }
 beforeAll(async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
+  // Asking a person has no route yet: a consultation has no run of its own to name, so the service is asked without one.
   const consult = await aiWay('conv-1', null, async () => refusedToAsk({ id: 'no-run', generation: 0 }))
   past.consult = await doors(consult.send)
   await run('consult', consult.way)
@@ -398,6 +402,7 @@ beforeAll(async () => {
   })
   past.record = await doors(started.send)
   await run('record', started.way)
+  // After the run: the person sends the question that run wrote (and so ended), as it goes in the app.
   await run('screen', person)
   await run('plugin', plugin)
 
@@ -416,7 +421,8 @@ beforeAll(async () => {
   await run('cloud', {
     ...ai(aiSend(pass), { Authorization: `Bearer ${pass}` }, async () => refusedToAsk(night)),
     // It reads the meetings its turn was handed, by its own route. This meeting has no document behind it, which only a
-    // meeting it may read is told (MINUTES_SOURCE_UNKNOWN); one she cannot read is a missing one.
+    // meeting it may read is told (MINUTES_SOURCE_UNKNOWN). One she cannot read is never handed to her turn, so the
+    // refusal here is the turn's; what the hand-over leaves out is job-runs' own tests.
     async read(id) {
       const r = await cloudSend(pass)('GET', `/minutes/${id === ids.own ? ids.meeting : ids.hiddenMeeting}`)
       return r.body?.code === 'MINUTES_SOURCE_UNKNOWN' ? { status: 200, body: r.body } : r
@@ -456,7 +462,7 @@ describe('新しい操作や動かし方は、上の表に置くまで落ちる'
   })
   it('業務の操作の種類（OPERATION_KINDS）', () => {
     expect(Object.keys(KIND_ROW).sort()).toEqual([...OPERATION_KINDS].sort())
-    expect(Object.values(KIND_ROW).filter(name => !TABLE.some(([n]) => n === name))).toEqual([])
+    expect(Object.values(KIND_ROW).filter(row => typeof row === 'string' && !TABLE.some(([n]) => n === row))).toEqual([])
   })
   it('AI の入口（AI_ROUTES）のうち、GET でないもの', () => {
     expect(Object.keys(AI_ROUTE).sort()).toEqual(AI_ROUTES.filter(r => !r.startsWith('GET ')).sort())
