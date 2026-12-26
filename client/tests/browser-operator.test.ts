@@ -1,6 +1,6 @@
 /**
  * 「ブラウザ操作」's operator launch (agent-browser.md "The operator and the preview", design memo §33.1):
- * a fake `claude` (a node script, started exactly as the real one through `spawnVoiceProcess`'s
+ * a fake `claude` (a node script, started exactly as the real one through host-process.ts's
  * /bin/sh wrapper) writes down the arguments, the working folder and the environment it really got,
  * and answers with the stream its scenario says. What is protected: the closed start (exact
  * arguments, an environment built from nothing — no secret of the app's environment —, a fresh empty

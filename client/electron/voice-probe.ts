@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import { spawnVoiceProcess } from './voice-process'
+import { startHostProcess, stopHostProcess } from './host-process'
 import type { VoiceCapabilities, VoiceDevice, VoiceDeviceList } from '../shared/voice-input'
 import { logCode, logInfo } from './app-log'
 
@@ -45,8 +45,8 @@ function runHelper(binary: string, args: string[], timeoutMs: number, onMessage:
       if (totalMs > 3000 || outcome.kind !== 'exited') logInfo('voice', 'helper run', { mode: logCode(args[0]), outcome: logCode(outcome.kind), totalMs, execToMainMs: launchMs })
       resolve(outcome)
     }
-    const child = spawnVoiceProcess(binary, args)
-    timer = setTimeout(() => { child.kill('SIGKILL'); finish({ kind: 'timeout' }) }, timeoutMs)
+    const child = startHostProcess({ command: binary, args, env: process.env })
+    timer = setTimeout(() => { stopHostProcess(child, 'SIGKILL'); finish({ kind: 'timeout' }) }, timeoutMs)
     createInterface({ input: child.stdout }).on('line', line => {
       try {
         const data = JSON.parse(line)

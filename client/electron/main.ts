@@ -23,7 +23,8 @@ import { createApiKeyStore } from './services/api-key-store'
 import { createShellEnvironment } from './services/shell-env'
 import { configureAgentEnv } from './agents/agent-env'
 import { readCliVersionOutput } from './agents/codex-version'
-import { killAgentProcess, spawnAgentProcess } from './agents/process'
+import { spawnAgentProcess } from './agents/process'
+import { stopHostProcess } from './host-process'
 import { createClaudeCli } from './services/claude-cli'
 import { createClaudeSignIn } from './services/claude-sign-in'
 import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, personAtApp, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
@@ -473,7 +474,7 @@ const claudeSignIn = createClaudeSignIn({
   readVersion: (cli, env) => readCliVersionOutput(cli, env),
   // quiet: the CLI's sign-in output is never logged.
   spawn: (cli, args, env, cwd) => spawnAgentProcess({ command: cli, args, env, cwd, quiet: true }),
-  kill: (child, signal) => killAgentProcess(child as ReturnType<typeof spawnAgentProcess>, signal),
+  kill: (child, signal) => stopHostProcess(child as ReturnType<typeof spawnAgentProcess>, signal),
   openExternal: url => desktopShell.openExternal(url),
 })
 lifecycle.beforeQuit(() => claudeSignIn.stop())

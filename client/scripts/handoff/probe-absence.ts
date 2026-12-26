@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { CodexRpc } from '../../electron/agents/codex-rpc'
 import { CODEX_TEXT_OVERRIDES } from '../../electron/agents/codex-text'
-import { spawnVoiceProcess } from '../../electron/voice-process'
+import { startHostProcess } from '../../electron/host-process'
 
 // Probe only the ephemeral session IDs created by this experiment. No user data is deleted.
 const [provider, directory] = process.argv.slice(2)
@@ -24,7 +24,7 @@ if (provider === 'codex') {
 } else {
   for (const key of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL']) delete env[key]
   result = await new Promise(resolve => {
-    const child = spawnVoiceProcess(process.env.ACB_HANDOFF_CLAUDE_CLI || path.join(os.homedir(), '.local/bin/claude'), ['-p', '--resume', sessionId, '--model', 'haiku', '--safe-mode', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence', '--setting-sources', '', '--output-format', 'json'], { cwd: path.join(directory, 'empty-project'), env })
+    const child = startHostProcess({ command: process.env.ACB_HANDOFF_CLAUDE_CLI || path.join(os.homedir(), '.local/bin/claude'), args: ['-p', '--resume', sessionId, '--model', 'haiku', '--safe-mode', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence', '--setting-sources', '', '--output-format', 'json'], cwd: path.join(directory, 'empty-project'), env: { ...process.env, ...env } })
     let output = ''
     let stderr = ''
     const timer = setTimeout(() => child.kill('SIGKILL'), 15_000)

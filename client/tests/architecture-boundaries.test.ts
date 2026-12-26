@@ -272,6 +272,41 @@ test('only the shell layer imports Electron (types too)', () => {
   assert.deepEqual(importers, ELECTRON_SHELL, 'take what you need of Electron through a port (electron/features/ports.ts) that main.ts hands in')
 })
 
+/**
+ * Who may start another program, and with what. How a program starts and stops on a Mac and on Windows is one file's
+ * (electron/host-process.ts); git's own runners and the API-key mode's commands are other tools with their own needs.
+ */
+const STARTS_PROGRAMS: Record<string, string> = {
+  'electron/host-process.ts': 'the one place for the AI agents\' CLIs and the voice helper',
+  'electron/chat-tools.ts': 'the API-key mode\'s shell command',
+  'electron/git-search.ts': 'git grep, streamed',
+  'electron/services/app-git.ts': 'the app\'s git runner',
+  'electron/sync/live-git.ts': 'sync\'s git runner',
+  'electron/sync/open-files.ts': 'asks the system which files are open',
+}
+/** Whose environment each caller of `startHostProcess` hands over: a new caller chooses one for its use, on purpose. */
+const HOST_PROCESS_CALLERS: Record<string, string> = {
+  'electron/agents/process.ts': 'agentEnv: a consultation\'s allowlist',
+  'electron/claude-oneshot.ts': 'agentEnv',
+  'electron/agents/claude-web-reader.ts': 'agentEnv',
+  'electron/agents/claude-second-opinion.ts': 'agentEnv',
+  'electron/agents/claude-browser-operator.ts': 'browserOperatorEnv: built from nothing',
+  'electron/voice-helper.ts': 'the app\'s own: its own helper program, not an AI',
+  'electron/voice-probe.ts': 'the app\'s own: its own helper program, not an AI',
+}
+
+test('a program is started only by host-process.ts and the listed git and command runners, and each caller of it is listed with its environment', () => {
+  const files = ['electron', 'src', 'shared', 'connectors', 'connector-maps', 'browser-lines'].flatMap(d => sourceFiles(join(CLIENT, d)))
+  const code = new Map(files.map(f => [rel(f), withoutComments(readFileSync(f, 'utf8'), f)]))
+  // The module's name in any spelling (import, require, getBuiltinModule), and Electron's own way to start one.
+  const starters = [...code].filter(([, text]) => /child_process|\butilityProcess\b/.test(text)).map(([f]) => f).sort()
+  assert.deepEqual(starters, Object.keys(STARTS_PROGRAMS).sort(), 'start it with startHostProcess (electron/host-process.ts)')
+  const callers = [...code].filter(([f, text]) => f !== 'electron/host-process.ts' && /\bstartHostProcess\b/.test(text)).map(([f]) => f).sort()
+  assert.deepEqual(callers, Object.keys(HOST_PROCESS_CALLERS).sort(), 'say whose environment it hands over: a consultation\'s must not reach another AI')
+  const operator = code.get('electron/agents/claude-browser-operator.ts')!
+  assert.ok(!/agent-env|process\.env/.test(operator) && !/process\.env(?!\.ComSpec)/.test(code.get('electron/host-process.ts')!), 'neither the operator nor the starter takes the app\'s environment')
+})
+
 const SHELL_AND_HOST = [
   /^pkg:electron(\/|$)/,
   /^electron\/(main|preload|electron-adapter|voice-input|browser-window|doc-view|chat-server)$/,

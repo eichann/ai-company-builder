@@ -1,10 +1,10 @@
-import { spawnVoiceProcess } from '../../electron/voice-process'
+import { startHostProcess } from '../../electron/host-process'
 export function probeClaudeRecall(cli: string, cwd: string, system: string, text: string, env: Record<string, string>): Promise<{ text: string; elapsedMs: number; usage: unknown; modelUsage: unknown; nativeSessionId: string }> {
   return new Promise((resolve, reject) => {
     const startedAt = Date.now()
     const cleanEnv = { ...env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }
     for (const key of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']) delete (cleanEnv as Record<string, string>)[key]
-    const child = spawnVoiceProcess(cli, ['-p', '--model', 'haiku', '--safe-mode', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence', '--setting-sources', '', '--output-format', 'json', '--system-prompt', system], { cwd, env: cleanEnv })
+    const child = startHostProcess({ command: cli, args: ['-p', '--model', 'haiku', '--safe-mode', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence', '--setting-sources', '', '--output-format', 'json', '--system-prompt', system], cwd, env: { ...process.env, ...cleanEnv } })
     let output = ''
     let settled = false
     const finish = (error?: Error) => {

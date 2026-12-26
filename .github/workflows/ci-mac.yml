@@ -37,7 +37,7 @@ jobs:
   test-client-macos:
     name: Client tests 2/2 (macOS, part ${{ matrix.part }}/${{ strategy.job-total }})
     # The client tests that guard what only a Mac shows (client-tests.mjs, list MACOS, with the reason
-    # for each file): the POSIX spawn wrappers (electron/voice-process.ts, electron/agents/process.ts)
+    # for each file): the POSIX spawn wrappers (electron/host-process.ts)
     # run `exec N>&-` through /bin/sh, which is bash on macOS and dash on Ubuntu (dash fails on
     # multi-digit fds: a known Linux-only bug; Linux is not a shipped platform); recursive fs.watch is
     # FSEvents; the file-system guards assert the case- and normalization-insensitive volume; the

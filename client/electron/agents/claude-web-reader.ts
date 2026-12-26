@@ -15,7 +15,7 @@
  * logged.
  */
 import { createInterface } from 'node:readline'
-import { spawnVoiceProcess } from '../voice-process'
+import { startHostProcess, stopHostProcess } from '../host-process'
 import { agentEnv } from './agent-env'
 import { WEB_READER_SYSTEM_PROMPT, checkWebUrl, type WebResearchDepth } from '../../shared/web-research'
 import { WEB_READER_MAX_ANSWER, WEB_READER_MAX_OUTPUT, WebReaderError, type WebReaderJob, type WebReaderResult } from './web-reader'
@@ -88,9 +88,9 @@ export function runClaudeWebReader(job: WebReaderJob): Promise<WebReaderResult> 
     if (job.signal.aborted) { reject(new WebReaderError('cancelled', 'cancelled')); return }
     let cli: string
     try { cli = job.host.getCli() } catch { reject(new WebReaderError('unavailable', 'no Claude Code CLI')); return }
-    const child = spawnVoiceProcess(cli, claudeWebReaderArgs(job.model, job.input.depth), {
-      cwd: job.cwd, env: agentEnv({ ...job.host.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }),
-    }, { inheritEnv: false })
+    const child = startHostProcess({
+      command: cli, args: claudeWebReaderArgs(job.model, job.input.depth), cwd: job.cwd, env: agentEnv({ ...job.host.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }),
+    })
     const state: StreamState = { fetchedUrls: [], searches: 0 }
     let bytes = 0
     let settled = false
@@ -103,7 +103,7 @@ export function runClaudeWebReader(job: WebReaderJob): Promise<WebReaderResult> 
       job.signal.removeEventListener('abort', cancel)
       lines.close()
       if (error) {
-        child.kill('SIGKILL')
+        stopHostProcess(child, 'SIGKILL')
         reject(error)
       } else if (state.answer === undefined) {
         reject(new WebReaderError('failed', 'reader ended without an answer'))

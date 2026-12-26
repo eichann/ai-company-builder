@@ -15,7 +15,7 @@ import { createRunAttachments } from '../../electron/features/browser/attach-fil
 import type { PreviewOperator } from '../../electron/features/browser/preview'
 import type { BrowserLinesAnswer } from '../../electron/features/browser/lines-api'
 import { resolveClaudeBrowserOperatorCli, runClaudeBrowserOperatorStep } from '../../electron/agents/claude-browser-operator'
-import { spawnVoiceProcess } from '../../electron/voice-process'
+import { startHostProcess } from '../../electron/host-process'
 import { browserToolsetPrompt } from '../../shared/browser-operator-toolsets'
 import { AGENTS } from '../../shared/agents/registry'
 import { startSites } from './sites'
@@ -112,8 +112,8 @@ function operatorFor(task: Task, steps: Step[]): PreviewOperator {
       let failed = ''
       const r =
         MODE === 'ai'
-          ? await runClaudeBrowserOperatorStep(job, ((...a: Parameters<typeof spawnVoiceProcess>) => {
-              const child = spawnVoiceProcess(...a)
+          ? await runClaudeBrowserOperatorStep(job, (start => {
+              const child = startHostProcess(start)
               let buf = ''
               child.stdout.on('data', (c: Buffer) => {
                 buf += c.toString('utf8')
@@ -142,7 +142,7 @@ function operatorFor(task: Task, steps: Step[]): PreviewOperator {
                 }
               })
               return child
-            }) as typeof spawnVoiceProcess)
+            }) as typeof startHostProcess)
           : { ok: true as const, text: scripted(m, prompt) }
       if (!r.ok) failed = r.code
       const said = r.ok ? r.text.trim() : ''

@@ -19,19 +19,20 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const MACOS = {
-  // The POSIX spawn wrappers (electron/agents/process.ts, voice-process.ts)
+  // The POSIX spawn wrappers (electron/host-process.ts)
   // close inherited fds with `exec N>&-` through /bin/sh: bash on macOS, dash
   // on Ubuntu, where multi-digit fds fail (a known Linux-only bug; Linux is
   // not a shipped platform). These tests spawn real children through them.
   'tests/agent-env.test.ts': 'spawns through the /bin/sh fd-closing wrapper',
+  'tests/host-process.test.ts': 'the /bin/sh fd-closing wrapper itself',
   'tests/disk-key.test.ts': 'compares diskKey with what the case-insensitive APFS volume does',
   'tests/commit-message.test.ts': 'spawns a fake CLI through claude-oneshot (the /bin/sh wrapper)',
   'tests/permission-mode.test.ts': 'spawns a /bin/sh CLI through the Claude Code wrapper',
   'tests/sandbox-claude.test.ts': 'spawns a /bin/sh CLI through the Claude Code wrapper',
-  'tests/voice-helper.test.ts': 'spawns the helper through voice-process.ts',
+  'tests/voice-helper.test.ts': 'spawns the helper through host-process.ts',
   'tests/voice-polisher.test.ts': 'spawns through the /bin/sh fd-closing wrapper',
-  'tests/voice-probe.test.ts': 'spawns through voice-process.ts',
-  'tests/browser-operator.test.ts': 'spawns a fake Claude Code through voice-process.ts (the /bin/sh wrapper)',
+  'tests/voice-probe.test.ts': 'spawns through host-process.ts',
+  'tests/browser-operator.test.ts': 'spawns a fake Claude Code through host-process.ts (the /bin/sh wrapper)',
   // Recursive fs.watch is FSEvents on macOS (members' Macs); Linux's is a
   // different implementation with different event timing.
   'tests/company-watcher.test.ts': 'recursive fs.watch = FSEvents',
