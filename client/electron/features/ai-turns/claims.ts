@@ -145,7 +145,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
   /**
    * Plugin step runs this app holds: record → the state it started at and when (settle: moved on =
    * done; a person's step run by itself: done when its やること for the record came, what it made). `runId`: also once the
-   * hold was lost. `goesOn`: a run that goes on from an answer (not from a question taken back), with what was done `before`. `said`: its AI's last words, once it
+   * hold was lost. `goesOn`: a run that goes on from a question, answered or given up on, with what was done `before`. `said`: its AI's last words, once it
    * ended its reply by itself.
    */
   const pluginStarts = new Map<string, { runId: string; conversationId: string; state: string; at: string; auto: boolean; goesOn: { before: string | null } | null; said: string | null }>()
@@ -384,7 +384,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     const deliverableFolder = step.deliverableFolder ?? turn.deliverableFolder
     // The server's time of the claim (what the record's times are compared with), else this PC's.
     const at = typeof run.updatedAt === 'string' && !Number.isNaN(Date.parse(run.updatedAt)) ? run.updatedAt : new Date().toISOString()
-    pluginStarts.set(heldKey(companyId, recordId), { runId: run.id, conversationId, state: now.state, at, auto, goesOn: goesOn && goesOn.answers.length + goesOn.withheld > 0 ? { before: goesOn.soFar } : null, said: null })
+    pluginStarts.set(heldKey(companyId, recordId), { runId: run.id, conversationId, state: now.state, at, auto, goesOn: goesOn && { before: goesOn.soFar }, said: null })
     const access = pluginStepToolAccess(step, now.type, { automatic: auto })
     const mayAsk = !!asking && typeof given.questionsLeft === 'number' && given.questionsLeft > 0
     pluginTools.set(conversationId, { step: turn.runStep, access: mayAsk ? asking.starts(conversationId, { companyId, runId: run.id, generation: run.generation }, access) : access, deliverableFolder })
@@ -680,7 +680,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
         const record = await recordOf(companyId, recordId)
         // null: not known (nothing is said of the work then, it is looked at again later).
         const done = !record ? null : started.auto ? await madeSince(companyId, recordId, started.at) : record.state !== started.state
-        // The turn after an answer, ended by its AI and short of the end: to its person, never tried again by itself (ask-person.ts).
+        // The turn after a question, ended by its AI and short of the end: to its person, never tried again by itself (ask-person.ts).
         // With no question left it stops there too, with the AI's words in the consultation.
         const h = held.get(heldKey(companyId, recordId))
         const goesBack = done === false && started.goesOn !== null && started.said !== null && h !== undefined

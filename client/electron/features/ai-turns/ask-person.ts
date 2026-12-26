@@ -9,7 +9,7 @@
 //   - No answer to the question's own request: the run is read. It waits → asked. It still runs under this very claim →
 //     the AI is told it did not work. Anything else (answered already, another PC's, not known) → its AI stops; the settle
 //     after it (claims.ts) finds out which it was.
-// A run that went on from an answer and stopped short goes back to its person the same way, as a question to nobody (`goesBack`).
+// A run that went on from a question and stopped short goes back to its person the same way, as a question to nobody (`goesBack`).
 import { z } from 'zod'
 import { plainWords, RUN_QUESTION_MAX, RUN_SO_FAR_MAX } from '../../../../shared/core/run-questions'
 import type { PluginStepToolAccess } from '../../../shared/ai-turn-steps/plugin'
@@ -92,7 +92,7 @@ export function createAskPerson(deps: AskPersonDeps) {
       return { ...access, allowsRecordTool: name => name === ASK_PERSON_TOOL || access.allowsRecordTool(name), over: () => (entry.over ? ON_ITS_WAY : null) }
     },
     /**
-     * The turn after an answer is over, ended by its AI, and the work is where it was: its person says what next, on the card
+     * The turn after a question is over, ended by its AI, and the work is where it was: its person says what next, on the card
      * of any question to nobody. Tried again it would only end the same. false: not kept, or not known (the settle that asked reads the run then).
      */
     async goesBack(run: AskingRun, turn: { since: string; said: string; before: string | null }): Promise<boolean> {
