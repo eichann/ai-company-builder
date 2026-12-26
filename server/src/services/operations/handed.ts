@@ -23,13 +23,15 @@ export interface HandedLink { name: string; direction: RecordLinkView['direction
 export interface HandedDetail { record: HandedRecord; links: HandedLink[] }
 
 /**
- * Every key of a record, and whether it is copied as it is (`true`) — `fields` is narrowed below. A key added to
+ * Every key of a record, and whether it is copied as it is (`true`) — `fields` is narrowed below, `tellNow` stays here. A key added to
  * `RecordSummary` fails to compile here until it is decided whether a screen may get it.
  */
-const COPIED: { readonly [K in keyof RecordSummary]-?: K extends 'fields' ? false : true } = {
+const COPIED: { readonly [K in keyof RecordSummary]-?: K extends 'fields' | 'tellNow' ? false : true } = {
   id: true, type: true, typeVersion: true, title: true, summary: true, path: true, state: true, fields: false, version: true, updatedAt: true,
   fromOldConnection: true, notice: true, exceptionNotice: true, proposalNotice: true, personal: true, membersOnly: true, reduced: true,
   reducedNotice: true, actingFor: true, waitOver: true, waitCameBack: true,
+  // For the app's own Mac notifications alone (notice-marks.ts).
+  tellNow: false,
 }
 
 /** Whether a field of the record may be handed (by name). */

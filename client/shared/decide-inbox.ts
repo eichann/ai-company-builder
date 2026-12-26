@@ -2,7 +2,7 @@
 // (`shared/types/decide-list.ts`), used by main (the read), the 受け箱 (features/decide) and the やること list (⑦'s mark).
 import { AI_DONE_DAYS, AI_DONE_MAX, AI_DONE_WHYS, COME_BACKS, DECIDE_DETAILS, DECIDE_KINDS, DECIDE_MAX, type AiDoneWhy, type ComeBack } from '../../shared/core/decide-list'
 import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer, DecideSetRef } from '../../shared/types/decide-list'
-import type { NoticesState } from './notifications-app'
+import type { NoticesState, SetToPress } from './notifications-app'
 import type { InboxNeedsReplyResult } from '../../shared/types/inbox'
 import { questionLine, questionsOf, questionsToAct, type ShownQuestion } from './run-questions'
 
@@ -98,7 +98,7 @@ function setOf(raw: unknown): DecideSetRef | null {
   const count = typeof x.count === 'number' && Number.isInteger(x.count) && x.count > 0 ? Math.min(x.count, 99) : null
   if (typeof x.key !== 'string' || !SET_KEY.test(x.key) || !recordId || !title || count === null) return null
   const correcting = oneOf(['working', 'stopped'] as const, x.correcting)
-  return { key: x.key, recordId, title, count, ...(correcting ? { correcting } : {}) }
+  return { key: x.key, recordId, title, count, ...(correcting ? { correcting } : {}), ...(typeof x.tellNow === 'boolean' ? { tellNow: x.tellNow } : {}) }
 }
 
 /**
@@ -374,17 +374,17 @@ export function noticeOpenOf(state: DecideState, recordId: string): DecideOpen {
   return { record: recordId }
 }
 
-/** The sets to press in an answer: key → the record each was prepared on, and its items there. */
-export function setsToPress(state: DecideState): ReadonlyMap<string, { recordId: string; itemIds: string[] }> {
-  const sets = new Map<string, { recordId: string; itemIds: string[] }>()
+/** The sets to press in an answer, each with the record it was prepared on and its items there. */
+export function setsToPress(state: DecideState): SetToPress[] {
+  const sets = new Map<string, SetToPress>()
   for (const i of state.status === 'ready' ? state.answer.items : []) {
     // One being corrected is nothing to press yet: it is news when the correction ends.
     if (!i.set || i.set.correcting) continue
-    const set = sets.get(i.set.key) ?? { recordId: i.set.recordId, itemIds: [] }
+    const set = sets.get(i.set.key) ?? { key: i.set.key, recordId: i.set.recordId, itemIds: [], ...(i.set.tellNow !== undefined ? { tellNow: i.set.tellNow } : {}) }
     set.itemIds.push(i.recordId)
     sets.set(i.set.key, set)
   }
-  return sets
+  return [...sets.values()]
 }
 
 /** The Mac notification of a set made ready: never a name or an amount (the lock screen shows it). */

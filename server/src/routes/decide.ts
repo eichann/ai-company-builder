@@ -18,7 +18,7 @@ import { companyMember } from './guards'
 import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
 
 export const decideRoute = new Hono()
-const { decideList, preparedPress, runQuestions } = services
+const { decideList, notifications, preparedPress, runQuestions } = services
 
 decideRoute.get('/me/decide', companyMember, async (c) => {
   c.header('Cache-Control', 'no-store')
@@ -29,14 +29,14 @@ decideRoute.get('/me/decide', companyMember, async (c) => {
   const sets = c.req.query('corrections') === 'rows' ? pending : pending.filter(s => !s.correcting)
   for (const s of sets) if (!s.correcting) for (const id of s.itemIds) preparing.delete(id)
   const drawsQuestions = c.req.query('questions') === 'rows'
-  const list = decideList.list(c.var.member, {
+  const list = notifications.markSets(c.var.member.companyId, decideList.list(c.var.member, {
     sets, preparing, questions: drawsQuestions,
     handed: c.req.query('include') === 'handed',
     // A set's own row only for an app that draws it (`DECIDE_SET_ROWS_QUERY`).
     setRows: c.req.query('sets') === 'rows',
     // A Skill asked to be shared only for an app that shows its card (approvals.md "Skills asked to be shared").
     skillShare: approvalKindsOf(c.req.header(APPROVAL_KINDS_HEADER)).skillShare,
-  })
+  }))
   const questions = drawsQuestions && list.available ? { questions: runQuestions.mine(c.var.member) } : {}
   return c.json({ success: true, data: { ...list, ...questions } }, 200)
 })

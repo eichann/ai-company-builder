@@ -219,6 +219,8 @@ export interface RecordSummary {
    * records.md "Absence and the delegate"). Absent otherwise.
    */
   actingFor?: string
+  /** 「あなたの番」 of the app only, on an approval request: as `NotificationItem.tellNow`, of what the request holds up. */
+  tellNow?: boolean
   /**
    * 「AI の番」 only: the server clock's 「見込みの日時が過ぎた」 put it in this state
    * (`enteredByWaitOver`, shared/core/core-types.ts) — what the PC's wait-over step runs.

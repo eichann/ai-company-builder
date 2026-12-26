@@ -138,4 +138,6 @@ export interface DecideSetRef {
    * where it is gone on with, or given up). Only for an app that says it draws it (`corrections=rows`).
    */
   correcting?: 'working' | 'stopped'
+  /** As `NotificationItem.tellNow`. */
+  tellNow?: boolean
 }
