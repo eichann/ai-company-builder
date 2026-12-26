@@ -198,8 +198,8 @@ function outcomeOf(g: RowRun): { now: ListRowNow | null; stop: ListStop | null }
   const left = records.find(r => r.outcome === 'done' || r.outcome === 'unknown' || r.outcome === 'site-refused')
   if (left?.outcome === 'done') return { now: { state: 'done', ...(end?.kind === 'done' && end.business === 'matched' ? {} : { unseen: true as const }) }, stop: end?.kind === 'done' && end.business === 'differs' ? { kind: 'could-not', why: T.differs(g.row) } : g.stop }
   if (left?.outcome === 'site-refused' && left.refusal === 'unchanged') return { now: { state: 'refused', why: T.siteRefused(left.status) }, stop: null }
-  // Let go, and nobody says how it ended.
-  if (left || (g.let && !g.ended)) return { now: { state: 'unknown' }, stop: null }
+  // Let go, and nobody says how it ended; or the window lost the page, and a write of it may have gone out with nobody told.
+  if (left || end?.kind === 'unknown' || (g.let && !g.ended)) return { now: { state: 'unknown' }, stop: null }
   const ofEnd: ListStop | null = end?.kind !== 'stopped' ? null
     : end.why === 'need-login' ? { kind: 'login', row: g.row }
       : NOT_THE_ROW.includes(end.why) ? { kind: 'could-not', why: end.why === 'earlier-unknown' ? T.inDoubt : fact(BROWSER_WORK_WORDS.stoppedBy[end.why]) } : null

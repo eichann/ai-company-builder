@@ -135,7 +135,7 @@ function world(subject: Subject, over: Over = {}) {
         },
       }
       const chosen = over.end?.(n) ?? null
-      if (chosen?.kind !== 'stopped') await writer.hold(held)
+      if (chosen === null || chosen.kind === 'done') await writer.hold(held)
       writer.close()
       const records = writer.records()
       input.row!.ended({ end: chosen ?? (records.some(r => r.outcome === 'unknown') ? { kind: 'unknown' } : { kind: 'done' }), records })
@@ -455,6 +455,18 @@ describe('what stops it', () => {
     await w.until(x => x.phase === 'finished')
     assert.equal(w.site.length, 7)
     assert.equal(new Set([...w.requests.values()].map(r => r.item)).size, 7)
+  })
+  it('the window lost its hold on the page before the list was asked: the row is in doubt, never "not sent", and nothing more goes until the member says', async () => {
+    const w = world(FURNITURE, { end: n => (n === 3 ? { kind: 'unknown' } : null) })
+    await w.toRest()
+    await w.pressRest()
+    const v = await w.until(x => x.phase !== 'running')
+    assert.equal(v.stop?.kind, 'unknown')
+    const { row } = v.stop as { row: number }
+    assert.deepEqual([states(v)[row], w.site.length], ['unknown', 2])
+    await w.act({ do: 'answer', row, was: true })
+    const end = await w.until(x => x.phase === 'finished')
+    assert.deepEqual([states(end).every(s => s === 'done'), w.site.length], [true, 5])
   })
   it('two refused in a row stop it; the refused rows wait for the member', async () => {
     const w = world(FURNITURE, { site: n => (n > 2 ? 422 : 200) })

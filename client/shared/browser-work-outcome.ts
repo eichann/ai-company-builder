@@ -238,7 +238,7 @@ export interface WorkOutcome<W extends WorkWrite> {
   ask: W | null
   /**
    * What the person asked for (the writes they pressed for, else all): one of them was `taken`; `not-taken`: surely none;
-   * else `in-doubt`, with the numbers it hangs on (null: one has no number, so nobody can be asked).
+   * else `in-doubt`, with the numbers it hangs on (null: one has no number or was never recorded, so nobody can be asked).
    */
   request: { is: 'taken' | 'not-taken' } | { is: 'in-doubt'; writes: number[] | null }
   /** `workSettled`. */
@@ -265,6 +265,8 @@ export function workOutcomeOf<W extends WorkWrite>(input: WorkOutcomeInput<W>): 
     return { kind: 'done', business: workBusinessOf(writes.filter(w => w.outcome === 'done' && w.path !== null).length, input.reads, reached, refusals), ...(notReached.length > 0 ? { notReached } : {}) }
   }
   const end = workEndOfRun(own(), writes.length, input.gaveUp || input.locked)
+  // Nothing recorded, and yet in doubt: the window lost the page, and a write of it may have gone out with nobody told.
+  const unseen = writes.length === 0 && end.kind === 'unknown'
   const pressed = told.filter(t => t.w.pressed)
   const asked = pressed.length > 0 ? pressed : told
   const askedInDoubt = asked.filter(t => t.is === 'in-doubt').map(t => t.w)
@@ -277,7 +279,7 @@ export function workOutcomeOf<W extends WorkWrite>(input: WorkOutcomeInput<W>): 
       : end.kind === 'unknown' || (end.kind === 'done' && inDoubt.length > 0) ? 'unknown' : outcomes.includes('done') ? 'partial' : 'stopped',
     reached: reached > 0,
     ask: numbered.find(w => w.outcome === 'unknown') ?? numbered[0] ?? null,
-    request: asked.some(t => t.is === 'done') ? { is: 'taken' } : askedInDoubt.length === 0 ? { is: 'not-taken' } : { is: 'in-doubt', writes: numbers.length === askedInDoubt.length ? numbers : null },
+    request: asked.some(t => t.is === 'done') ? { is: 'taken' } : askedInDoubt.length === 0 ? (unseen ? { is: 'in-doubt', writes: null } : { is: 'not-taken' }) : { is: 'in-doubt', writes: numbers.length === askedInDoubt.length ? numbers : null },
     settled: workSettled(end, outcomes),
   }
 }

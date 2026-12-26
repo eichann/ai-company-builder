@@ -42,6 +42,8 @@ test('no write is known, and one may have left unseen (the window lost, or the w
   for (const ran of [done, stop]) {
     for (const lost of [{ gaveUp: true }, { locked: true }]) assert.deepEqual([of([], { ran, ...lost }).end, of([], { ran, ...lost }).result], [{ kind: 'unknown' }, 'unknown'])
   }
+  assert.deepEqual(of([], { gaveUp: true }).request, { is: 'in-doubt', writes: null }, 'nobody can be asked about it')
+  assert.deepEqual(of([]).request, { is: 'not-taken' })
   assert.deepEqual(of([], { ran: stop }).end, { kind: 'stopped', why: 'blocked', nothingWritten: true })
   assert.deepEqual(of([], { personButtons: ['申請する'] }).end, { kind: 'done', business: 'nothing-sent', notReached: ['申請する'] })
 })
