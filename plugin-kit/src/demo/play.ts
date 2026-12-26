@@ -44,15 +44,18 @@ async function started(page: Page, errors: string[], ms: number): Promise<string
 }
 const errorsOf = (page: Page) => { const errors: string[] = []; page.on('pageerror', e => errors.push(e.message)); return errors }
 
-/** What does not match, in the FDE's words; none when the script reaches its end. */
-export async function playDemo(html: string, startMs = START_MS): Promise<string[]> {
+/**
+ * What does not match, in the FDE's words; none when the script reaches its end. `notYet` is told what each step played
+ * that today's app does not do yet (not-yet.ts), as the page itself marked it.
+ */
+export async function playDemo(html: string, startMs = START_MS, notYet: (bySteps: string[][]) => void = () => {}): Promise<string[]> {
   let browser: Browser
   try { browser = await chromium.launch() } catch (err) {
     return [`台本を通すブラウザを開けません（${String(err instanceof Error ? err.message : err).split('\n')[0]}）。plugin-kit のフォルダで npx playwright install chromium をしてからもう一度。確かめずに書き出すなら --no-play`]
   }
   try {
     const viewer = await browser.newContext()
-    const wrong = await playThrough(viewer, html, startMs)
+    const wrong = await playThrough(viewer, html, startMs, notYet)
     if (wrong.length > 0) return wrong
     return await opensAsFile(await browser.newContext(), html, startMs)
   } finally { await browser.close() }
@@ -79,7 +82,7 @@ async function opensAsFile(context: BrowserContext, html: string, startMs: numbe
   } finally { rmSync(home, { recursive: true, force: true }) }
 }
 
-async function playThrough(context: BrowserContext, html: string, startMs: number): Promise<string[]> {
+async function playThrough(context: BrowserContext, html: string, startMs: number, notYet: (bySteps: string[][]) => void): Promise<string[]> {
   const page = await context.newPage()
   const errors = errorsOf(page)
   await openInViewer(page, html)
@@ -105,6 +108,7 @@ async function playThrough(context: BrowserContext, html: string, startMs: numbe
     await page.click('#next')
     const next = await settled(s => s.ended || s.count !== open.count)
     if (next.ended) {
+      notYet(JSON.parse(await page.evaluate(() => document.documentElement.dataset.acbDemoNotYet ?? '[]')) as string[][])
       // A screen called an op on none of the lists (the app and the server would refuse it): not a demo to show.
       const unknown = await page.evaluate(() => document.documentElement.dataset.acbDemoUnknownOps ?? '')
       // It read far more at once than the app holds in turn: there, part of the screen would stay empty.

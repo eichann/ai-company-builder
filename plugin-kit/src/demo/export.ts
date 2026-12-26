@@ -169,6 +169,16 @@ export const FRAME_HELPER = `(() => {
 const CSP_SLOT = '__ACB_DEMO_CSP__'
 const FRAME_HELPER_STYLE = '[data-acb-demo-target]{outline:3px solid #f5a524;outline-offset:3px;border-radius:6px;animation:acb-demo-glow 1.4s ease-in-out infinite}@keyframes acb-demo-glow{50%{outline-color:#fde2b0}}'
 
+const IMAGE_RE = /\.(?:png|jpe?g|gif|webp|svg)$/i
+/** Run in the frame: an <img> whose `src` is one of the package's images gets the image itself. */
+const drawnImages = (entry: string, images: Record<string, string>) => `(() => {
+  const images = ${JSON.stringify(images)}, from = ${JSON.stringify(entry.split('/').slice(0, -1))}
+  const at = ref => { const p = [...from]; for (const s of ref.split(/[?#]/)[0].split('/')) { if (s === '..') p.pop(); else if (s && s !== '.') p.push(s) } return p.join('/') }
+  const put = el => { const ref = el.getAttribute('src'); const image = ref && !/^[a-z][a-z0-9+.-]*:/i.test(ref) && images[at(ref)]; if (image) el.setAttribute('src', image) }
+  new MutationObserver(all => { for (const m of all) { if (m.type === 'attributes') { if (m.target.tagName === 'IMG') put(m.target); continue } for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.tagName === 'IMG') put(n); n.querySelectorAll('img').forEach(put) } } })
+    .observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] })
+})()`
+
 /** One screen's document with its files inline, and the scripts it runs (for the policy's hashes). */
 function inlineScreen(entry: string, files: Map<string, Uint8Array>, problems: string[], today: string | undefined): { html: string; scripts: string[] } {
   const text = (p: string) => Buffer.from(files.get(p)!).toString('utf8')
@@ -210,6 +220,14 @@ function inlineScreen(entry: string, files: Map<string, Uint8Array>, problems: s
   })
   html = html.replace(/<style>([\s\S]*?)<\/style>/gi, (_m, body: string) => `<style>${css(entry, body)}</style>`)
   html = html.replace(/(<(?:img|source)\b[^>]*?\bsrc\s*=\s*)(["'])([^"']+)\2/gi, (_m, head: string, q: string, ref: string) => `${head}${q}${dataUrl(entry, ref)}${q}`)
+  // An image a script names (`<img src="./photo.png">` drawn while running) has no address in a one-file page: the
+  // package's own, by name, put in as the screen draws it. Only those the screen's scripts name go into the file.
+  const named = [...files.keys()].filter(p => IMAGE_RE.test(p) && scripts.some(s => s.includes(p.split('/').pop()!)))
+  if (named.length > 0) {
+    const drawn = inlineSafe(drawnImages(entry, Object.fromEntries(named.map(p => [p, dataUrl('', p)]))), 'script')
+    scripts.push(drawn)
+    html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, h => `${h}<script>${drawn}</script>`) : `<script>${drawn}</script>${html}`
+  }
   const head = `<meta http-equiv="Content-Security-Policy" content="${CSP_SLOT}"><style>${FRAME_HELPER_STYLE}</style><script>${FRAME_HELPER}</script>${clock ? `<script>${clock}</script>` : ''}`
   html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, h => `${h}${head}`) : `${head}${html}`
   return { html, scripts }
@@ -269,8 +287,10 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
     plugin: { id: manifest.id, version: manifest.version, label: manifest.label },
     manifest, manifestText: Buffer.from(loaded.check.pkg.files.find(f => f.path === 'plugin.yaml')!.bytes).toString('utf8'),
     packageFiles: loaded.check.pkg.files.map(f => f.path),
-    types: [...loaded.world.types], sample: loaded.data, frames, steps: script.steps.map(({ browser: _browser, ...step }) => step),
+    types: [...loaded.world.types], sample: loaded.data, frames, // Why a step carries no mark is the FDE's note, not the client's: the page only learns that it has none.
+    steps: script.steps.map(({ browser: _browser, ...step }) => (step.already ? { ...step, already: '-' } : step)),
     runs: script.runs, consult: script.consult, outside: script.outside,
+    pages: Object.fromEntries(Object.values(manifest.documents ?? {}).flatMap(d => (loaded.check.pkg.pages[d.template] === undefined ? [] : [[d.template, loaded.check.pkg.pages[d.template]]]))),
     // AI runs play between a press and what it shows (a few seconds each): the checks wait for them.
     checkWaitMs: script.runs.length > 0 ? 30_000 : 8000,
   }
