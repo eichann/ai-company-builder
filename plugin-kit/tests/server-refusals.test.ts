@@ -38,6 +38,7 @@ actions:
 ${more}---
 `
 const AUDIENCE = 'audience: [{ field: keeper }]\n'
+const BY_ROLE = 'audience: [{ role: checker }]\n'
 const LINK = 'links:\n  of_order: { label: もとの注文, target: shop_order, cardinality: one }\n'
 const parentOf = (parent: string) => type('注文', parent)
 const childOf = (child: string) => type('確かめ', child, LINK)
@@ -48,7 +49,7 @@ function checked(parent: string, child: string) {
   roots.push(root)
   const dir = join(root, 'sample-shop@0.1.0')
   mkdirSync(join(dir, 'types'), { recursive: true })
-  writeFileSync(join(dir, 'plugin.yaml'), 'id: sample-shop\nlabel: 見本の注文\nversion: 0.1.0\nkind: official\ncontract: 2\ndescription: 見本\ntypes: [shop_order, order_check]\n')
+  writeFileSync(join(dir, 'plugin.yaml'), 'id: sample-shop\nlabel: 見本の注文\nversion: 0.1.0\nkind: official\ncontract: 2\ndescription: 見本\ntypes: [shop_order, order_check]\nroles:\n  checker: { label: 確かめる人, description: 見本 }\n')
   writeFileSync(join(dir, 'types', 'shop_order.md'), parent)
   writeFileSync(join(dir, 'types', 'order_check.md'), child)
   const r = checkFolder(dir)
@@ -90,6 +91,7 @@ test('親の型に audience があると、親に従う型はサーバーが必�
   const table = [
     { name: '親だけ audience', parent: AUDIENCE, child: follows, refused: true },
     { name: '両方に同じ audience', parent: AUDIENCE, child: follows + AUDIENCE, refused: true },
+    { name: '両方に同じ役割だけの audience', parent: BY_ROLE, child: follows + BY_ROLE, refused: true },
     { name: '子だけ audience', parent: '', child: follows + AUDIENCE, refused: false },
     { name: 'どちらも無し', parent: '', child: follows, refused: false },
     { name: '従わない、ふつうのつながり', parent: AUDIENCE, child: AUDIENCE, refused: false },
