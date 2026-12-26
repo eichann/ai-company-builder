@@ -22,6 +22,7 @@ import type { BrowserReadinessView } from '../../../../shared/types/browser-read
 import { BROWSER_READINESS_CONDITIONS, BROWSER_READINESS_WORDS, type BrowserReadinessCondition } from '../../../../shared/core/browser-readiness'
 import type { SecretBox } from '../../services/api-key-store'
 import type { SafeLog } from '../../app-log'
+import { openItselfSync } from '../../verified-files'
 
 export const BROWSER_DEVICE_KEY_FILE = 'browser-device-key'
 /** The sealed key is small; anything larger is not ours. */
@@ -71,7 +72,7 @@ export function createBrowserDeviceKey(deps: { box: SecretBox; dir: () => string
     let sealed: Buffer
     try {
       // A link is never followed; only a small regular file counts.
-      const fd = fs.openSync(browserDeviceKeyFile(deps.dir(), origin), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
+      const fd = openItselfSync(browserDeviceKeyFile(deps.dir(), origin))
       try {
         const st = fs.fstatSync(fd)
         if (!st.isFile() || st.size > SEALED_MAX_BYTES) return { key: null, present: true }

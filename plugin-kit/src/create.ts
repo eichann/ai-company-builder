@@ -1,8 +1,10 @@
 /** `acb-kit create`: a new plugin from one of the kit's samples, with the kit's screen parts (parts.ts). */
-import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PLUGIN_PACKAGE_DIR_RE } from './contract'
+import { PLUGIN_PACKAGE_DIR_RE, combineUse, type PluginManifest } from './contract'
+import { checkFolder } from './checker'
+import { SAMPLE_CONNECTOR_DIR, useLines } from './connectors'
 import { syncParts } from './parts'
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -20,18 +22,19 @@ const START: Record<PluginKind, { dir: string; data: string }> = {
   connector: { dir: SAMPLE_DIR, data: SAMPLE_DATA },
 }
 
+const SAMPLE_START = START.connector
+
 /**
  * A new plugin `<id>@0.1.0` beside its sample company, from the kit's sample of that kind: `acb-only` (見本の社内の頼みごと,
  * records kept in ACB) or `connector` (見本の法人営業, bound to the practice connector, which is copied in too).
  */
-export function createPlugin(id: string, label: string, into: string, kind: PluginKind = 'connector'): { dir: string; data: string } {
+export function createPlugin(id: string, label: string, into: string, kind: PluginKind = 'connector', start = START[kind]): { dir: string; data: string } {
   if (!PLUGIN_KINDS.includes(kind)) throw new Error(`--kind は ${PLUGIN_KINDS.join(' か ')} です`)
   const folder = `${id}@0.1.0`
   if (!PLUGIN_PACKAGE_DIR_RE.test(folder)) throw new Error('id は英小文字で始まる英小文字・数字・- にしてください（40文字まで）')
   const dir = join(into, folder)
   const data = join(into, `${id}.sample.json`)
   if (existsSync(dir) || existsSync(data)) throw new Error(`${dir} か ${data} がもうあります`)
-  const start = START[kind]
   cpSync(start.dir, dir, { recursive: true })
   const yamlPath = join(dir, 'plugin.yaml')
   const yaml = readFileSync(yamlPath, 'utf8')
@@ -47,7 +50,49 @@ export function createPlugin(id: string, label: string, into: string, kind: Plug
   // The practice connector the sample's test company installs (`acb-kit preview --real`), unless one is there.
   // In connectors/ (not a version folder at the top: the plugin repository's CI checks and releases only those).
   const connector = join(into, 'connectors', 'sample-hub@0.1.0')
-  if (kind === 'connector' && !existsSync(connector)) cpSync(join(SAMPLE_DIR, '..', 'connectors', 'sample-hub@0.1.0'), connector, { recursive: true })
+  if (kind === 'connector' && !existsSync(connector)) cpSync(SAMPLE_CONNECTOR_DIR, connector, { recursive: true })
   syncParts(dir)
   return { dir, data }
+}
+
+export interface CreatedWith { dir: string; data: string; connector: string; /** What to write next, when the connector does not fit the kit's sample. */ next: string[] }
+
+/**
+ * A new plugin on one connector the FDE has (`create --with`): its version folder is copied beside the plugin, and the
+ * sample company names that copy, so an operation the connector does not declare cannot be used in the practice company
+ * either (`combineUse`). When the kit's sales sample fits the connector it is the start; otherwise the ACB-only sample is,
+ * with the lines to write said: the kit does not guess which operation a business needs. Nothing is left on a failure.
+ */
+export function createPluginWith(id: string, label: string, into: string, from: { dir: string; manifest: PluginManifest }): CreatedWith {
+  const c = from.manifest
+  if (c.browser) throw new Error(`「${c.label}」はブラウザの連携です。業務プラグインの connector にはまだ書けません`)
+  const folder = `${c.id}@${c.version}`
+  const connector = join(into, 'connectors', folder)
+  const copied = !existsSync(connector)
+  const start = checkFolder(SAMPLE_DIR)
+  const use = start.manifest!.uses!
+  const fits = combineUse({ manifest: { ...start.manifest!, uses: { ...use, connector: { id: c.id, minVersion: c.version } } }, types: start.types }, c).ok
+  const { dir, data } = createPlugin(id, label, into, 'acb-only', fits ? SAMPLE_START : undefined)
+  const undo = () => { rmSync(dir, { recursive: true, force: true }); rmSync(data, { force: true }); if (copied) rmSync(connector, { recursive: true, force: true }) }
+  try {
+    // The declaration alone, never the folder: whatever else lies in it (a key, a note) is not the plugin's to keep.
+    if (copied) { mkdirSync(connector, { recursive: true }); copyFileSync(join(from.dir, 'plugin.yaml'), join(connector, 'plugin.yaml')) }
+    else if (!readFileSync(join(connector, 'plugin.yaml')).equals(readFileSync(join(from.dir, 'plugin.yaml')))) throw new Error(`${connector} に、同じ版で中身の違う連携がもうあります。どちらを使うか決めて、片方をよけてから、もう一度`)
+    if (!fits) return { dir, data, connector, next: linesToWrite(c) }
+    const yaml = join(dir, 'plugin.yaml')
+    writeFileSync(yaml, readFileSync(yaml, 'utf8').replace(/^connector: .*$/m, `connector: ${c.id} >= ${c.version}`))
+    const sample = JSON.parse(readFileSync(data, 'utf8')) as { real?: Record<string, unknown> }
+    writeFileSync(data, `${JSON.stringify({ ...sample, real: { ...sample.real, connector: `connectors/${folder}` } }, null, 2)}\n`)
+    const errors = checkFolder(dir, data).findings.filter(f => f.severity === 'error')
+    if (errors.length > 0) throw new Error(`この連携では作れませんでした: ${errors.map(e => e.message).join(' / ')}`)
+    return { dir, data, connector, next: [] }
+  } catch (err) { undo(); throw err }
+}
+
+function linesToWrite(c: PluginManifest): string[] {
+  return [
+    'この連携は、見本の業務とは形が違います。ACB の中だけの形から始めました。使う物だけを plugin.yaml に書き足してください:',
+    ...useLines(c),
+    `見本データ（<id>.sample.json）には  "real": { "connector": "connectors/${c.id}@${c.version}" }  を足します。`,
+  ]
 }
