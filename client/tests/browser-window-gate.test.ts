@@ -241,10 +241,15 @@ void test('only the gate speaks to a page\'s DevTools connection: whoever else n
   assert.deepEqual(speaking, ['browser-window-gate.ts'])
 })
 
-void test('a command of the operator\'s reaches the page only while the gate holds it for the AI', async () => {
+/** The gate by itself on a page, without the window around it. */
+function alone(options: Parameters<typeof createPageDebugger>[3] = {}) {
   const page = new engine.FakeContents(engine.session.fromPartition('gate alone'))
   const state = { site: { host: 'op.test', level: 'all', assetHosts: [] }, mode: 'human', aiGateReady: false, signIns: [], hold: null } as unknown as Parameters<typeof createPageDebugger>[1]
-  const gate = createPageDebugger(page as unknown as GatedPage, state, () => {}, { alive: true })
+  return { page, state, gate: createPageDebugger(page as unknown as GatedPage, state, () => {}, options) }
+}
+
+void test('a command of the operator\'s reaches the page only while the gate holds it for the AI', async () => {
+  const { page, gate } = alone({ alive: true })
   const may = () => gate.command('Input.insertText', { text: 'a' })
   assert.equal(await may(), false, 'the person has it')
   assert.equal(await gate.record.start({ observe() {}, ended() {} }), true)
@@ -255,4 +260,28 @@ void test('a command of the operator\'s reaches the page only while the gate hol
   page.debugger.goes()
   assert.equal(await may(), false, 'the connection is gone')
   assert.equal(page.debugger.commands.filter(c => c === 'Input.insertText').length, 1)
+})
+
+void test('the gate goes on with the window\'s first page, not before it, and not at all if the person has the window back by then', async () => {
+  const { page, state, gate } = alone()
+  await gate.setMode('ai', { stopped: () => false })
+  assert.deepEqual([page.debugger.attached, state.aiGateReady], [false, false])
+  await page.loadURL('https://op.test/')
+  await until(() => state.aiGateReady)
+  assert.deepEqual(page.debugger.commands, ['Fetch.enable'])
+
+  const back = alone()
+  await back.gate.setMode('ai', { stopped: () => false })
+  await back.gate.setMode('human')
+  await back.page.loadURL('https://op.test/')
+  await tick()
+  assert.deepEqual([back.page.debugger.attached, back.state.aiGateReady], [false, false])
+})
+
+void test('a yes to a page\'s dialog is given to a confirm only', async () => {
+  const { page, gate } = alone({ alive: true })
+  await gate.setMode('ai', { stopped: () => false, dismissDialogs: true, onDialog: () => true })
+  for (const type of ['alert', 'prompt', 'confirm']) page.debugger.tells('Page.javascriptDialogOpening', { type, message: 'よいですか？' })
+  await tick()
+  assert.deepEqual(page.debugger.sent.filter(c => c.method === 'Page.handleJavaScriptDialog').map(c => c.params.accept), [false, false, true])
 })

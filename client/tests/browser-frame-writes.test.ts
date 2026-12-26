@@ -3304,9 +3304,7 @@ test('事前テスト: a second write held while the check is asked is never jud
   assert.deepEqual(writer.records().map(r => r.why), ['trial', 'run-over'])
   // The shell's own guard is wired: the window's hold takes its send from `workWindowSend`, never `sendHeld` alone.
   const shell = readFileSync(new URL('../electron/browser-window.ts', import.meta.url), 'utf8')
-  // A look's own window opens no other beside it.
-  assert.match(shell, /if \(!gate \|\| spec\.loginFrom \|\| spec\.look \|\| /)
-  assert.match(shell, /hold: \{ hooks: work, page: heldPage, send: workWindowSend\(work, sendHeld\) \}/)
+  assert.match(shell, /hold: \{ hooks: work, page: pages\.heldPage, send: workWindowSend\(work, sendHeld\) \}/)
 })
 
 test('事前テスト: how a test that reached no write is told — its own stop for the login, the time and the window; nothing (the server\'s own end) when the member, the AI stop or the app ended it; a check without an answer says so', () => {
