@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect } from 'react'
+import { useRef, useState, useEffect, useLayoutEffect } from 'react'
 import { useAppStore } from './stores/appStore'
 import { useAuthStore } from './stores/authStore'
 import { AppShell } from './app/AppShell'
@@ -9,6 +9,7 @@ import { SpinnerGap } from '@phosphor-icons/react'
 import type { CompanyView } from './types'
 import { LAST_COMPANY_KEY_PREFIX, parseRememberedCompany, rememberCompanyFolder } from './features/company/restore-company'
 import { reopenRememberedCompany } from './features/company/reopen'
+import { ReopeningScreen } from './features/company/components/ReopeningScreen'
 import { getServerUrl } from './features/auth/api'
 import { startupMark } from './shared/lib/startupTimeline'
 import { AppUpdateBanner } from './features/app-update/components/AppUpdateBanner'
@@ -35,7 +36,7 @@ function safeWriteLastCompany(userId: string, company: CompanyView | null): void
 function AppScreens() {
   // Use individual selectors to prevent unnecessary re-renders
   const currentCompany = useAppStore((s) => s.currentCompany)
-  const setCurrentCompany = useAppStore((s) => s.setCurrentCompany)
+  const reopening = useAppStore((s) => s.reopening)
   const theme = useAppStore((s) => s.theme)
   const { user, isLoading, isInitialized, checkSession } = useAuthStore()
 
@@ -88,9 +89,11 @@ function AppScreens() {
     userId: null,
     attempted: false,
   })
-  useEffect(() => {
+  // Before the first paint, so the selector does not flash up in between.
+  useLayoutEffect(() => {
     if (!user) {
       restorationStateRef.current = { userId: null, attempted: false }
+      useAppStore.getState().stopReopening()
       return
     }
     if (restorationStateRef.current.userId !== user.id) {
@@ -103,19 +106,19 @@ function AppScreens() {
     if (!last) return
 
     const userId = user.id
+    useAppStore.getState().startReopening()
     void (async () => {
       // features/company/reopen.ts: the remembered folder's checks and the kind the server answers.
       const { outcome, company, why } = await reopenRememberedCompany(last)
       startupMark('companyOpen')
       // Not cancelled by this effect re-running (restore is attempted once per
-      // session, so a cancelled attempt would never be retried): only a
-      // company picked meanwhile or another account wins.
-      if (useAppStore.getState().currentCompany || useAuthStore.getState().user?.id !== userId) return
-      if (outcome === 'open') setCurrentCompany(company)
-      else if (outcome === 'forget') safeWriteLastCompany(userId, null)
-      else useAppStore.setState({ notReopenedWhy: why })
+      // session, so a cancelled attempt would never be retried): only the member
+      // choosing a company meanwhile (finishReopening) or another account wins.
+      if (useAuthStore.getState().user?.id !== userId) return
+      if (outcome === 'forget' && !useAppStore.getState().currentCompany) safeWriteLastCompany(userId, null)
+      useAppStore.getState().finishReopening(outcome === 'open' ? company : null, why)
     })()
-  }, [user, currentCompany, setCurrentCompany])
+  }, [user, currentCompany])
 
   // Show loading spinner while checking server URL
   if (serverUrl === undefined) {
@@ -149,6 +152,11 @@ function AppScreens() {
   // Show login screen if not authenticated
   if (!user) {
     return <LoginScreen serverUrl={serverUrl} />
+  }
+
+  // The last company is on its way: choosing another now would be undone by it.
+  if (!currentCompany && reopening) {
+    return <ReopeningScreen onChoose={() => useAppStore.getState().stopReopening()} />
   }
 
   // Show company selector if no company selected

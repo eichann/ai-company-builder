@@ -90,6 +90,8 @@ interface AppState {
   companyToChoose: string | null
   /** What the selector says when a remembered company was not opened because this computer could not tell whose its folder is. */
   notReopenedWhy: string | null
+  /** The company of the last session is being reopened (App.tsx): its answer is still wanted. */
+  reopening: boolean
 
   // AI model state
   aiModel: AIModel
@@ -109,6 +111,11 @@ interface AppState {
   addCompany: (company: CompanyView) => void
   /** Closes the company on screen and shows the selector with that company chosen. */
   chooseCompany: (companyId: string, why?: string | null) => void
+  startReopening: () => void
+  /** The member chooses a company instead (or signed out): the answer on its way changes nothing. */
+  stopReopening: () => void
+  /** The answer: `company` to open, or null with why it was not. Nothing after `stopReopening` or once a company is open. */
+  finishReopening: (company: CompanyView | null, why: string | null) => void
 
   // Chat markdown rendering toggle
   setChatMarkdownRender: (enabled: boolean) => void
@@ -130,6 +137,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   currentCompany: null,
   companyToChoose: null,
   notReopenedWhy: null,
+  reopening: false,
   chatMarkdownRender: getInitialChatMarkdownRender(),
   chatWorkView: getInitialChatWorkView(),
 
@@ -183,6 +191,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   chooseCompany: (companyId, why = null) => {
     get().setCurrentCompany(null)
     set({ companyToChoose: companyId, notReopenedWhy: why })
+  },
+
+  startReopening: () => set({ reopening: true }),
+  stopReopening: () => set({ reopening: false }),
+  finishReopening: (company, why) => {
+    if (!get().reopening) return
+    set({ reopening: false })
+    if (get().currentCompany) return
+    if (company) get().setCurrentCompany(company)
+    else set({ notReopenedWhy: why })
   },
 
   setChatMarkdownRender: (enabled) => {
