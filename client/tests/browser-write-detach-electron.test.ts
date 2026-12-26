@@ -90,7 +90,7 @@ test('whenever and however the window\'s DevTools connection goes, the site gets
 })
 
 test('a write the page itself gave up or left behind before it was parked, refused or parked all the same, never reaches the site, while the connection lives and after the window closed; one the connection went under does, and is told so', { skip }, t => {
-  assert.equal(result.gone.length, 10)
+  assert.equal(result.gone.length, 14)
   // All of them first: a failure below hides none of what was measured.
   for (const g of result.gone) t.diagnostic(JSON.stringify(g))
   const refused = (g: Lost) => g.answers.some(a => a.startsWith('Fetch.continueRequest: ') && !a.endsWith(': ok'))
@@ -101,7 +101,10 @@ test('a write the page itself gave up or left behind before it was parked, refus
     assert.deepEqual([g.entered, g.reached], [true, true], of)
     if (refused(g)) assert.equal(g.handed, 0, of)
     // Nothing of it can have left: nothing is said of it, then or when the window closes.
-    if (g.how !== 'detach' && refused(g)) assert.deepEqual(g.told, [], of)
+    if (g.how !== 'detach' && g.how !== 'second-closes' && refused(g)) assert.deepEqual(g.told, [], of)
+    if (g.before + g.after > 0) assert.ok(g.told.includes(true), `it reached the site and nothing said so: ${of}`)
+    // The window itself went, and its connection with it: whether it had left is for the run to be told (above).
+    if (g.how === 'second-closes') continue
     if (g.how === 'detach') { assert.deepEqual([g.before, g.told], [1, [true]], of); continue }
     assert.deepEqual([g.attached, g.alive], [true, true], of)
     assert.deepEqual([g.before, g.after], [0, 0], of)

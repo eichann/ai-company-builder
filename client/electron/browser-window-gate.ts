@@ -111,6 +111,9 @@ const RECORDING_START_MS = 20_000
  * Network, Page and an isolated world's binding, observe only) — never both. Only this function attaches and detaches;
  * the recording only receives what it observes.
  */
+/** Chromium's words for a paused request it does not have (any more). */
+const NO_SUCH_REQUEST = 'Invalid InterceptionId.'
+
 export function createPageDebugger<Page extends GatedPage>(
   contents: Page, state: SessionState, refuse: (state: SessionState, host: string, reason: string) => void,
   { onRecordingEnded = () => {}, alive = false }: { onRecordingEnded?: () => void; alive?: boolean } = {},
@@ -259,15 +262,15 @@ export function createPageDebugger<Page extends GatedPage>(
       try {
         await contents.debugger.sendCommand('Fetch.continueRequest', { requestId, url: PARKED_WRITE_URL, interceptResponse: true })
         parking.delete(requestId)
-      } catch {
+      } catch (error) {
         parked.delete(requestId)
+        try { await contents.debugger.sendCommand('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }) } catch { /* gone */ }
         // Refused: the page gave the request up, or the connection is going and lets the original out. It counts as one that
-        // may have gone (`onDetach`) until either is known: it was failed here after all, or the connection still answers —
-        // then Chromium held it to its end (browser-write-detach-electron.test.ts).
-        try { await contents.debugger.sendCommand('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }) } catch {
-          // Asked of the browser itself: a page that is stuck answers nothing.
-          try { await contents.debugger.sendCommand('Page.getNavigationHistory') } catch { return }
-        }
+        // may have gone (`onDetach`) unless Chromium said that there is no such request (any more) and the connection still
+        // answers: then it was held to its end (measured: browser-write-detach-electron.test.ts). Any other words: not known.
+        if (!(error instanceof Error) || error.message !== NO_SUCH_REQUEST) return
+        // Asked of the browser itself: a page that is stuck answers nothing.
+        try { await contents.debugger.sendCommand('Page.getNavigationHistory') } catch { return }
         parking.delete(requestId)
       }
       return

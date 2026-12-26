@@ -104,19 +104,29 @@ void test('the connection goes: a parked write cannot have left, one whose parki
   assert.deepEqual(early.gone, [true])
 
   const refused = await working(async () => ({ kind: 'fail' }))
-  refused.contents.debugger.answers = () => { throw new Error('gone') }
+  refused.contents.debugger.answers = method => { throw new Error(method.startsWith('Fetch.') ? 'Invalid InterceptionId.' : 'gone') }
   assert.deepEqual((await sends(refused, SAVE)).map(c => c.method), ['Fetch.continueRequest', 'Fetch.failRequest'])
   refused.contents.debugger.goes()
   assert.deepEqual(refused.gone, [true])
 
+  // Refused for another reason than that there is no such request, the connection alive: what became of it is not known,
+  // failed here or not.
+  for (const refuses of [['Fetch.continueRequest', 'Fetch.failRequest'], ['Fetch.continueRequest']]) {
+    const other = await working(async () => ({ kind: 'fail' }))
+    other.contents.debugger.answers = method => { if (refuses.includes(method)) throw new Error('Internal error'); return {} }
+    await sends(other, SAVE)
+    other.contents.debugger.goes()
+    assert.deepEqual(other.gone, [true], String(refuses))
+  }
+
   // Never answered any more: not known either.
   const silent = await working(async () => ({ kind: 'fail' }))
-  silent.contents.debugger.answers = method => { if (method.startsWith('Fetch.')) throw new Error('gone'); return new Promise(() => {}) }
+  silent.contents.debugger.answers = method => { if (method.startsWith('Fetch.')) throw new Error('Invalid InterceptionId.'); return new Promise(() => {}) }
   await sends(silent, SAVE)
   silent.contents.debugger.goes()
   assert.deepEqual(silent.gone, [true])
 
-  // The page gave it up, or it was failed after all, while the connection lives: nothing can have left, now or when the window goes.
+  // The page gave it up while the connection lives: nothing can have left, now or when the window goes.
   for (const refuses of [['Fetch.continueRequest', 'Fetch.failRequest'], ['Fetch.continueRequest']]) {
     const lives = await working(async () => ({ kind: 'fail' }))
     lives.contents.debugger.answers = method => { if (refuses.includes(method)) throw new Error('Invalid InterceptionId.'); return {} }

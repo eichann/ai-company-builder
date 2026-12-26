@@ -3,7 +3,7 @@
 // detached, the window closed, the page reloaded — before the permit, while the run's copy is on its way, and after the
 // site's answer. A fictional site counts what reaches it: the run's copy (sent from main's write session) or the page's own
 // original (Chromium lets go of a paused request when the connection goes). Writes `<BROWSER_TEST_DIR>/result.json`.
-import { app } from 'electron'
+import { app, BrowserWindow } from 'electron'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import https from 'node:https'
@@ -36,7 +36,7 @@ setTimeout(() => { writeResult({ error: 'the harness timed out' }); app.exit(1) 
 interface Hit { name: string; original: boolean; end: number }
 const hits: Hit[] = []
 const answerAfter = new Map<string, number>()
-const PAGE = `<!doctype html><meta charset="utf-8"><title>w</title><p>w</p><script>
+const PAGE = `<!doctype html><meta charset="utf-8"><title>w</title><p>w</p><button onclick="window.open('/w?second')">もう1つ</button><script>
 window.save = name => fetch('/w/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) })
   .then(async r => ({ status: r.status, body: await r.json() }), () => 'failed')
 window.held = (name, keepalive) => { const c = new AbortController(); window.giveUp = () => c.abort(); fetch('/w/save', { method: 'POST', keepalive, signal: c.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) }).catch(() => {}); return 'sent' }
@@ -128,9 +128,10 @@ async function one(i: number, when: When, how: How, kind: Kind) {
   return out
 }
 
-type Lost = 'gives-up' | 'reload' | 'empty' | 'moves' | 'detach'
+type Lost = 'gives-up' | 'reload' | 'empty' | 'moves' | 'frame-goes' | 'second-closes' | 'detach'
 /**
- * The page's write is gone before Chromium is told to park it: the page gave it up, or left it behind. `detach`: the
+ * The page's write is gone before Chromium is told to park it: the page gave it up, or left it behind; the frame it was
+ * made in was taken out; the site's second window it was made in closed itself. `detach`: the
  * connection goes at that same moment instead, which lets the original out (the harness can see one).
  */
 async function lost(i: number, how: Lost, kind: Kind) {
@@ -142,7 +143,17 @@ async function lost(i: number, how: Lost, kind: Kind) {
   const told: boolean[] = []
   let handed = 0
   const entered = await win.browse.enter(() => false, { holdWrite: async () => { handed++; return { kind: 'fail' } }, neverRead: () => false, detached: may => { told.push(may) } })
-  const dbg = page.debugger
+  // Where the write is made: the page, a frame in it, or the site's second window (opened by a real press, as a person's).
+  let on = page
+  if (how === 'frame-goes') await page.executeJavaScript(`new Promise(resolve => { const f = document.createElement('iframe'); f.src = '/w?frame'; f.onload = () => resolve(1); document.body.appendChild(f) })`)
+  if (how === 'second-closes') {
+    const button = (await win.browse.snapshot())?.elements.find(e => e.name === 'もう1つ')
+    if (button) await win.browse.act({ do: 'click', ref: button.ref }, new AbortController().signal)
+    const second = BrowserWindow.getAllWindows().find(w => w.webContents !== page && w.webContents.getURL().endsWith('/w?second'))
+    if (!second) return { how, kind, entered, reached: false, answers: ['no second window'], attached: false, alive: false, handed, before: 0, after: 0, told }
+    on = second.webContents
+  }
+  const dbg = on.debugger
   const real = dbg.sendCommand.bind(dbg)
   /** What Chromium answered about that request, in order. */
   const answers: string[] = []
@@ -164,18 +175,20 @@ async function lost(i: number, how: Lost, kind: Kind) {
       throw error
     }
   }
-  void page.executeJavaScript(kind === 'form' ? `form('${name}')` : `held('${name}', ${kind === 'keepalive'})`, true).catch(() => {})
+  void on.executeJavaScript(kind === 'form' ? `form('${name}')` : `${how === 'frame-goes' ? 'frames[0].' : ''}held('${name}', ${kind === 'keepalive'})`, true).catch(() => {})
   const reached = await Promise.race([isPaused.then(() => true), wait(10_000).then(() => false)])
   if (how === 'gives-up') await page.executeJavaScript('giveUp(); 1', true)
   else if (how === 'reload') { const loaded = new Promise<void>(resolve => page.once('did-finish-load', () => resolve())); page.reload(); await Promise.race([loaded, wait(10_000)]) }
   else if (how === 'empty') await page.loadURL('about:blank').catch(() => {})
   else if (how === 'moves') await page.loadURL('https://op.test/w/done').catch(() => {})
+  else if (how === 'frame-goes') await page.executeJavaScript(`document.querySelector('iframe').remove(); 1`)
+  else if (how === 'second-closes') { const closed = new Promise<void>(resolve => on.once('destroyed', () => resolve())); void on.executeJavaScript('window.close(); 1').catch(() => {}); await Promise.race([closed, wait(10_000)]) }
   else dbg.detach()
   await wait(300)
   go()
   await wait(1500)
   const originals = () => hits.filter(h => h.name === name).length
-  const attached = dbg.isAttached()
+  const attached = !on.isDestroyed() && dbg.isAttached()
   // Whether the connection still answers, asked of the browser itself (a page that is stuck answers nothing).
   const alive = attached && await Promise.race([real('Page.getNavigationHistory').then(() => true, () => false), wait(3000).then(() => false)])
   const before = originals()
@@ -239,7 +252,8 @@ app.whenReady().then(async () => {
   const gone: unknown[] = []
   const losses: Array<[Lost, Kind]> = [
     ['gives-up', 'fetch'], ['gives-up', 'keepalive'], ['reload', 'fetch'], ['reload', 'keepalive'], ['empty', 'fetch'], ['empty', 'keepalive'],
-    ['moves', 'fetch'], ['moves', 'keepalive'], ['moves', 'form'], ['detach', 'fetch'],
+    ['moves', 'fetch'], ['moves', 'keepalive'], ['moves', 'form'],
+    ['frame-goes', 'fetch'], ['frame-goes', 'keepalive'], ['second-closes', 'fetch'], ['second-closes', 'keepalive'], ['detach', 'fetch'],
   ]
   for (const [how, kind] of losses) gone.push(await lost(i++, how, kind))
   writeResult({ cases: out, gone, uncut: whole })
