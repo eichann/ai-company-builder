@@ -12,7 +12,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { sameCompanyRemote } from '../../sync/company-folder'
-import { OTHER_SERVER_MESSAGE } from '../../sync/remote'
+import type { OriginRefusal } from '../../sync/remote'
 
 export const NOT_YOUR_COMPANY_FOLDER = 'この会社のフォルダとして開けませんでした。会社を選び直してください。'
 
@@ -25,11 +25,12 @@ export interface CompanyRootCheckDeps {
   originOf: (folder: string) => Promise<string | null>
   serverUrl: () => string
   /**
-   * The clone's origin is on another server than this computer's (services/app-git.ts originVerdict, the one rule:
+   * What the member is told when the clone's origin is not known to be on this computer's server (null: it is;
+   * services/app-git.ts originVerdict, the one rule:
    * sync-guards.md "The token goes only to this computer's server"). The company path alone would accept a clone of
    * the same company id on the server the app was pointed at before.
    */
-  onOtherServer: (folder: string) => boolean
+  originRefusal: (folder: string) => OriginRefusal | null
   /**
    * The signed-in account chose this folder as the company's working folder before (companySetup:openWorkingFolder,
    * remembered per account: services/account-folders.ts). A company without the shared folder has no repository that
@@ -40,11 +41,11 @@ export interface CompanyRootCheckDeps {
 
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
 
-type CloneFacts = Pick<CompanyRootCheckDeps, 'originOf' | 'serverUrl' | 'onOtherServer'>
+type CloneFacts = Pick<CompanyRootCheckDeps, 'originOf' | 'serverUrl' | 'originRefusal'>
 
 /** The folder itself is a clone whose origin is the company's repository. */
 async function isCloneOf(deps: CloneFacts, companyId: string, folder: string): Promise<boolean> {
-  if (!fs.existsSync(path.join(folder, '.git')) || deps.onOtherServer(folder)) return false
+  if (!fs.existsSync(path.join(folder, '.git')) || deps.originRefusal(folder)) return false
   const origin = await deps.originOf(folder).catch(() => null)
   return origin !== null && sameCompanyRemote(origin, `${deps.serverUrl()}/api/git-http/${companyId}.git`)
 }
@@ -59,14 +60,22 @@ export async function companyCloneAmong(deps: CloneFacts, companyId: string, fol
   return found.length === 1 ? found[0] : null
 }
 
-/** null: `folder` is this account's company folder for `companyId`; else the sentence the screen gets. */
-export async function companyRootRefusal(deps: CompanyRootCheckDeps, companyId: unknown, folder: unknown): Promise<string | null> {
-  if (typeof companyId !== 'string' || !COMPANY.test(companyId) || typeof folder !== 'string' || !path.isAbsolute(folder)) return NOT_YOUR_COMPANY_FOLDER
-  if ((await deps.isMine(companyId)) !== true) return NOT_YOUR_COMPANY_FOLDER
+/** `error`: the sentence the screen gets. `notKnown`: git could not say whose folder it is (busy, not started), so it may well be the company's. */
+export interface CompanyRootRefusal {
+  error: string
+  notKnown?: true
+}
+
+/** null: `folder` is this account's company folder for `companyId`. */
+export async function companyRootRefusal(deps: CompanyRootCheckDeps, companyId: unknown, folder: unknown): Promise<CompanyRootRefusal | null> {
+  const notYours = { error: NOT_YOUR_COMPANY_FOLDER }
+  if (typeof companyId !== 'string' || !COMPANY.test(companyId) || typeof folder !== 'string' || !path.isAbsolute(folder)) return notYours
+  if ((await deps.isMine(companyId)) !== true) return notYours
   if (fs.existsSync(path.join(folder, '.git'))) {
-    if (deps.onOtherServer(folder)) return OTHER_SERVER_MESSAGE
-    return (await isCloneOf(deps, companyId, folder)) ? null : NOT_YOUR_COMPANY_FOLDER
+    const refused = deps.originRefusal(folder)
+    if (refused) return { error: refused.message, ...(refused.errorType === 'unknown' ? { notKnown: true } : {}) }
+    return (await isCloneOf(deps, companyId, folder)) ? null : notYours
   }
-  if (!deps.chosenBefore(companyId, folder)) return NOT_YOUR_COMPANY_FOLDER
-  return (await deps.folderKind(companyId).catch(() => null)) === 'none' ? null : NOT_YOUR_COMPANY_FOLDER
+  if (!deps.chosenBefore(companyId, folder)) return notYours
+  return (await deps.folderKind(companyId).catch(() => null)) === 'none' ? null : notYours
 }

@@ -36,6 +36,7 @@ import { registerDocViewsIpc } from './features/doc-frames/ipc'
 import { createManualSite } from './features/manual/site'
 import { registerManualIpc } from './features/manual/ipc'
 import { readSparseConfig } from './sync/sparse'
+import { originRefusal } from './sync/remote'
 import { diskFiles, registerChatWindowsIpc } from './features/chat-windows/ipc'
 import { registerHiddenStarts, type HiddenStarts } from './features/chat/hidden-starts'
 import type { ChatWindowStatus } from '../shared/chat-windows'
@@ -1183,7 +1184,7 @@ registerAgentInteractionsIpc(ipc, { interactions: agentInteractions, approvals: 
 const cloneFacts = {
   originOf: async folder => (await appGit.create(folder).raw(['config', '--local', '--get', 'remote.origin.url']).catch(() => '')).trim() || null,
   serverUrl: getServerApiUrl,
-  onOtherServer: folder => appGit.originVerdict(folder) === 'other-server',
+  originRefusal: folder => originRefusal(appGit.originVerdict(folder)),
 } satisfies Partial<CompanyRootCheckDeps>
 const companyRootOf = (companyId: string) => companyCloneAmong(cloneFacts, companyId, allowedRoots)
 const pluginDocuments = createPluginDocuments({
@@ -1939,7 +1940,7 @@ app.whenReady().then(async () => {
       writingStyle: companyId => writingStyles.forTurn(companyId),
       paths: allowedRoots,
       // Where each turn works: a registered root that is this account's folder of the company (features/chat/place.ts).
-      companyFolderRefusal: (companyId, folder) => companyRootRefusal(companyRoots, companyId, folder),
+      companyFolderRefusal: (companyId, folder) => companyRootRefusal(companyRoots, companyId, folder).then(refusal => refusal?.error ?? null),
       generation: () => session.generation(),
       // A run's question is shown on its plugin's screen too (features/plugin-steps/runs.ts); the chat's card is the same one.
       requestInteraction: (request, appSessionId, signal) => pluginRuns.interaction(request, appSessionId, signal,

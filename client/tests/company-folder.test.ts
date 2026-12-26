@@ -145,7 +145,8 @@ function fakeMain(onDisk: string[], companyIds: string[] | null | Error) {
     allowed,
     deps: {
       accessibleCompanyIds: async () => { if (companyIds instanceof Error) throw companyIds; return companyIds },
-      registerAllowedRoot: async (folder: string) => { allowed.add(folder) },
+      registerAllowedRoot: async (folder: string): Promise<{ notKnown?: boolean }> => { allowed.add(folder); return {} },
+      beforeAskingAgain: async () => { assert.fail('asked again') },
       exists: async (target: string) => [...allowed].some(r => target === r || target.startsWith(r + '/')) && onDisk.includes(target),
     },
   }
@@ -162,4 +163,24 @@ test('login: forget when access was revoked or the folder is gone; keep when the
   assert.equal(await checkRememberedCompany({ id: 'c1', rootPath: '/x' }, fakeMain([], ['c1']).deps), 'forget')
   assert.equal(await checkRememberedCompany({ id: 'c1', rootPath: '/x' }, fakeMain(['/x'], null).deps), 'keep')
   assert.equal(await checkRememberedCompany({ id: 'c1', rootPath: '/x' }, fakeMain(['/x'], new Error('ipc')).deps), 'keep')
+})
+
+test('login and switching: refused because git could not tell, and exists says no, is not forgotten; it is asked once more', async () => {
+  const run = async (answers: Array<{ notKnown?: boolean }>) => {
+    const { deps, allowed } = fakeMain(['/x'], ['c1'])
+    const steps: string[] = []
+    const outcome = await checkRememberedCompany({ id: 'c1', rootPath: '/x' }, {
+      ...deps,
+      registerAllowedRoot: async folder => {
+        steps.push('ask')
+        const answer = answers.shift() ?? assert.fail('asked a third time')
+        if (!answer.notKnown) allowed.add(folder)
+        return answer
+      },
+      beforeAskingAgain: async () => { steps.push('wait') },
+    })
+    return { outcome, steps }
+  }
+  assert.deepEqual(await run([{ notKnown: true }, { notKnown: true }]), { outcome: 'keep', steps: ['ask', 'wait', 'ask'] })
+  assert.deepEqual(await run([{ notKnown: true }, {}]), { outcome: 'open', steps: ['ask', 'wait', 'ask'] })
 })
