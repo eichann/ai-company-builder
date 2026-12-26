@@ -57,11 +57,12 @@ test('an address that cannot be connected to sends no password', async ({ page }
 })
 
 test('a newer link replacing the address after the screen showed it: the old address is refused and no password is sent', async ({ page }) => {
-  // A fixed clock, paused before the screen's next look (every 1.5 s): the link changes between that look and the press.
+  // The clock stands still from here on, so the screen's own look (every 1.5 s) never comes between the link's change and
+  // the press. Paused well ahead: the clock runs while the page loads, and it cannot be paused at a moment already past.
   await page.clock.install({ time: new Date('2026-11-29T09:00:00+09:00') })
   await openPreview(page, 'sign-in', { screen: 'offer', accept: 'ok', signin: 'ok' })
   await expect(page.getByRole('region', { name: 'つなぎ先' })).toContainText('acb.example.com')
-  await page.clock.pauseAt(new Date('2026-11-29T09:00:01+09:00'))
+  await page.clock.pauseAt(new Date('2026-11-29T10:00:00+09:00'))
   await page.evaluate(() => (window as unknown as { __acbSignIn: Control }).__acbSignIn.offer('https://other.example.com'))
   await signInWith(page)
   await expect(page.getByRole('alert')).toHaveText('招待のリンクが新しくなりました。')
