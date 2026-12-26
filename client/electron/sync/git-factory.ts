@@ -195,6 +195,9 @@ function configEntries(options: GitFactoryOptions, hooksDir: string): string[] {
     // every sync silently fetched the teammates' changes in departments the
     // member did not pick. Nothing reads the diffstat.
     'merge.stat=false',
+    // A member's own `core.safecrlf=true` makes `git add` refuse a file whose line endings the shared copy will not keep
+    // (a Skill's script, local-attributes.ts): every sync would stop there. The file on disk is never changed by it.
+    'core.safecrlf=false',
     // What the repository's own .git/config could make the app's git run (audit #5, sync-guards.md):
     // git runs outside the agent's sandbox with the sync pass in GIT_TOKEN, and the AI works in this
     // folder. The AI may not write inside a `.git` (write-guard.ts); these are pinned as well, so a
