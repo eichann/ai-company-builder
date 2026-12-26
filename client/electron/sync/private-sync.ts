@@ -50,6 +50,7 @@ import { recoverInterruptedState, recoveryNote } from './interrupted'
 import { findOpenFiles, openFilesStoppedMessage, removeLockFiles } from './open-files'
 import type { BackupReason } from '../../shared/backup-reasons'
 import { logErrorKind, logId } from '../app-log'
+import { PRIVATE_FOLDER_NOT_PLACED_MESSAGE, PRIVATE_FOLDER_UNKNOWN_MESSAGE } from '../../shared/sync-notice-text'
 
 export interface PrivatePrep {
   /** The answer in effect for this sync (fresh, or the cached one when the server could not be asked). */
@@ -295,10 +296,15 @@ export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, co
           lost = true
         }
       }
+      const state = dir ? await cloneStateOf(deps.createGit, dir, scope) : 'absent'
+      if (state === 'unknown') {
+        pendingPublic.push(scope)
+        log.warn('Git sync: Could not tell what is at the place of a private folder no longer listed; it stays for now', { scope: logId(scope.scopeId) })
+        continue
+      }
       if (lost) {
         // Access lost (Q1): delete without a backup — the member may no
         // longer read this folder, and nothing could be pushed from here.
-        const state = dir ? await cloneStateOf(deps.createGit, dir, scope) : 'absent'
         if (dir && state === 'clone') {
           fs.rmSync(dir, { recursive: true, force: true })
           pruneEmptyUp(path.dirname(dir), repoPath)
@@ -309,7 +315,6 @@ export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, co
         continue
       }
       // Made public: hand the clone over to the company repository.
-      const state = dir ? await cloneStateOf(deps.createGit, dir, scope) : 'absent'
       if (dir && state === 'clone') {
         const backupPath = path.join(privateBackupsDir(repoPath), `${stamp}_made_public`)
         const saved = await releaseMadePublic(deps, dir, scope, backupPath)
@@ -363,6 +368,7 @@ export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, co
 export type Placement =
   | { kind: 'sync'; scope: MyPrivateScope; dir: string; cloned: boolean; movedAside?: string }
   | { kind: 'excluded'; scope: MyPrivateScope; dir: string; clone: boolean; movedAside?: string }
+  /** `error`: what the member reads after 「同期できませんでした。」: what really happened (a download only when one was tried). */
   | { kind: 'failed'; scope: MyPrivateScope; error: string }
 
 /**
@@ -385,8 +391,14 @@ export async function placePrivateFolders(deps: SyncDeps, repoPath: string, scop
       out.push({ kind: 'failed', scope, error: `『${scope.path}』の途中のフォルダがリンクかファイルに置き換わっているため、このフォルダを置けません。管理者に連絡してください。` })
       continue
     }
+    let cloning = false
     try {
       const state = await cloneStateOf(deps.createGit, dir, scope)
+      if (state === 'unknown') {
+        deps.log.warn('Git sync: Not placing a private folder: git could not say what is there', { scope: logId(scope.scopeId) })
+        out.push({ kind: 'failed', scope, error: PRIVATE_FOLDER_UNKNOWN_MESSAGE })
+        continue
+      }
       if (isNotDownloaded(excluded, scope.path)) {
         let movedAside: string | undefined
         if (state === 'other') {
@@ -407,6 +419,7 @@ export async function placePrivateFolders(deps: SyncDeps, repoPath: string, scop
         if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true }) // empty (OS files only)
         fs.mkdirSync(path.dirname(dir), { recursive: true })
         deps.log.log('Git sync: Downloading a private folder', { scope: logId(scope.scopeId) })
+        cloning = true
         await deps.createGit(repoPath).raw(['clone', '--progress', '--', scope.cloneUrl, dir])
         cloned = true
       }
@@ -417,11 +430,11 @@ export async function placePrivateFolders(deps: SyncDeps, repoPath: string, scop
       // A failed clone must not leave a half-made folder that the next sync
       // would treat as the member's own files.
       try {
-        if (fs.existsSync(path.join(dir, '.git')) && (await cloneStateOf(deps.createGit, dir, scope)) !== 'clone') {
+        if (cloning && fs.existsSync(path.join(dir, '.git')) && (await cloneStateOf(deps.createGit, dir, scope)) !== 'clone') {
           fs.rmSync(dir, { recursive: true, force: true })
         }
       } catch { /* best effort */ }
-      out.push({ kind: 'failed', scope, error: msg })
+      out.push({ kind: 'failed', scope, error: cloning ? `非公開フォルダをダウンロードできませんでした。\n${msg}` : PRIVATE_FOLDER_NOT_PLACED_MESSAGE })
     }
   }
   return out
