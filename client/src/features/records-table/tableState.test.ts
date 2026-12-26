@@ -237,6 +237,50 @@ test('the pages the member had read are all read again, and what they ask for me
   assert.deepEqual([ids(), useRecordsTableState.getState().page?.consumed], [['b', 'a', 'c', 'd'], 4])
 })
 
+test('a slow reading behind the table is not started a second time', async () => {
+  const { reads, asked } = await openedReading(['a'])
+  const slow = followOutside('c1', reads)
+  await followOutside('c1', reads)
+  assert.equal(asked.length, 2)
+  asked[1].answer({ ...ok('task', ['a']), ...outside('reading') })
+  await slow
+  const next = followOutside('c1', reads)
+  assert.equal(asked.length, 3, 'the next one goes once it is over')
+  asked[2].answer({ ...ok('task', ['a']), ...outside('read') })
+  await next
+})
+
+test('dropped for a reload that failed, the reading behind the table goes on', async () => {
+  const { reads, asked } = await openedReading(['a'])
+  const dropped = followOutside('c1', reads)
+  const failed = reloadTable('c1', reads)
+  asked[2].answer({ success: false, offline: true, error: 'x' })
+  await failed
+  asked[1].answer({ ...ok('task', ['a']), ...outside('read') })
+  await dropped
+  const next = followOutside('c1', reads)
+  assert.equal(asked.length, 4)
+  asked[3].answer({ ...ok('task', ['a', 'b']), ...outside('read') })
+  await next
+  assert.deepEqual(ids(), ['a', 'b'])
+})
+
+for (const [how, second] of [['a record comes twice', ok('task', ['b', 'c'], 4)], ['another total', ok('task', ['c', 'd'], 5)]] as const) {
+  test(`the list moves while its pages are read again (${how}): nothing half-read is shown, it is read again later`, async () => {
+    const { reads, asked } = await openedReading(['a', 'b'], 4)
+    const more = readMore('c1', reads)
+    asked[1].answer({ ...ok('task', ['c', 'd'], 4), ...outside('reading') })
+    await more
+    const p = followOutside('c1', reads)
+    asked[2].answer({ ...ok('task', ['a', 'b'], 4), ...outside('read') })
+    await new Promise(r => setImmediate(r))
+    asked[3].answer({ ...second, ...outside('read') })
+    await p
+    const { page } = useRecordsTableState.getState()
+    assert.deepEqual([ids(), page?.outside?.state, page?.followed], [['a', 'b', 'c', 'd'], 'reading', 1])
+  })
+}
+
 test('a failure while waiting keeps the rows, and asking gets rarer', async () => {
   const { reads, asked } = await openedReading(['a'])
   const p = followOutside('c1', reads)

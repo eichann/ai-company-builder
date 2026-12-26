@@ -110,26 +110,37 @@ async function load(companyId: string, mode: 'replace' | 'more', reads?: Records
 /** How long before asking again whether the outside's changes are read: soon at first, then rarer. */
 export const followWaitMs = (followed: number): number => Math.min(30_000, Math.round(3_000 * 1.5 ** followed))
 
+/** The pages shown for which a quiet reading is on its way: one at a time, however long it takes. */
+const following = new WeakSet<object>()
+
 /**
  * Asks quietly whether the read of the outside's changes is over; when it is, every page the member had read is read
  * again and taken at once, in place. Whatever they ask for meanwhile wins, and the rows, the text typed, the sorting
- * and the columns are left alone until then.
+ * and the columns are left alone until then. Moved while its pages were read (a record twice, another total): one may be
+ * missing, so none of it is shown and it is read again later.
  */
 export async function followOutside(companyId: string, reads?: RecordsTableReads): Promise<void> {
   const s = useRecordsTableState.getState()
   const from = s.page
-  if (from?.outside?.state !== 'reading' || s.loading) return
+  if (from?.outside?.state !== 'reading' || s.loading || following.has(from)) return
+  following.add(from)
+  try { await readBehind(companyId, s, from, reads) } finally { following.delete(from) }
+}
+
+async function readBehind(companyId: string, s: TableState, from: NonNullable<TableState['page']>, reads?: RecordsTableReads): Promise<void> {
   const { kind, openOnly, asked, scope } = s
   const still = () => { const now = useRecordsTableState.getState(); return now.asked === asked && now.scope === scope && now.page === from }
   const askAgain = () => { if (still()) useRecordsTableState.setState({ page: { ...from, followed: (from.followed ?? 0) + 1 } }) }
   const rows = new Map<string, RecordsTableRow>()
   let consumed = 0
+  let whole: number | null = null
   for (;;) {
     const answer = await readRecordsTablePage(companyId, { kind, openOnly, offset: consumed }, reads).catch(() => null)
     if (!still()) return
     if (!answer?.success || !answer.available || answer.kind !== kind || answer.outside?.state === 'reading') return askAgain()
-    for (const r of answer.rows) if (!rows.has(r.id)) rows.set(r.id, r)
+    for (const r of answer.rows) rows.set(r.id, r)
     consumed += answer.rows.length
+    if (rows.size < consumed || (whole ??= answer.total) !== answer.total) return askAgain()
     if (answer.rows.length > 0 && consumed < Math.min(from.consumed, answer.total)) continue
     const { kinds, columns, total, notice, outside } = answer
     const order = from.held?.order ?? sortRows(from.rows, useRecordsTableState.getState().sort).map(r => r.id)
