@@ -7,6 +7,7 @@
  * - nothing goes without a press of the work's person (or their stand-in), by hand, on exactly what they read;
  * - it only asks: no due date, no assignee, no approval;
  * - one work waits for one thing; the answer starts the work once, on its own person's side, with what came;
+ * - a question ends with the turn it was asked in: the work moves on, and it is with nobody any more, also if the work comes back;
  * - only words a person has read change hands with the work;
  * - over HTTP, by a signed-in person's session alone, and to everyone else the question does not exist.
  */
@@ -76,11 +77,14 @@ fields:
   next_actor:   { label: 次にやる人, kind: person, source: server }
   waiting_on:   { label: 待っているもの, kind: text, source: server }
   due:          { label: 期限, kind: date, source: server }
-states: [fresh, looked]
+states: [fresh, parked, looked]
 initial: fresh
 final: [looked]
 actions:
   finish: { label: 終わり, from: [fresh], to: looked, who: [ai] }
+  park: { label: あとにする, from: [fresh], to: parked, who: [assignee] }
+  back: { label: 戻す, from: [parked], to: fresh, who: [assignee] }
+  hand: { label: 渡す, from: [fresh], who: [assignee], args: { due: date } }
 ---
 # 訪問
 `)
@@ -523,7 +527,7 @@ describe('one work, one wait, one person', () => {
     expect(handle.runWaits.ofRun(t.run.id)).toEqual([])
     expect(runState(t.run.id)).toBe('running')
     // A new way in to a wait is looked at here: only `enter` acts for the holder.
-    expect(Object.keys(services.aiRuns.waits).sort()).toEqual(['cancel', 'enter', 'goOn', 'hasGoneOn', 'left', 'passOn', 'standing'])
+    expect(Object.keys(services.aiRuns.waits).sort()).toEqual(['cancel', 'enter', 'goOn', 'hasGoneOn', 'left', 'passOn', 'standing', 'workMoved'])
   })
 
   it('not over an outside operation whose result nobody knows, not while the AI is stopped, not from a core step', async () => {
@@ -656,6 +660,83 @@ describe('when it does not come to an answer', () => {
     expect(held.value.continues).toBeUndefined()
     expect(Q().answer(mori, HAND, again.q, { text: '入口' })).toEqual({ ok: true, value: { used: false } })
     expect(runState(again.t.run.id)).toBe('running')
+  })
+
+  /** One move of the record by its person, through the engine as the screens do. */
+  const act = async (id: string, action: string, more: Json = {}) => {
+    const r = await services.recordEngine.act(ito, HAND, id, action, { expectedVersion: handle.records.states([id])[0].version, ...more })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+  }
+  const notices = (m: Json, q: string) => services.notifications.list(m).value.items.filter((i: Json) => i.questionId === q)
+  const listed = (m: Json) => services.decideList.list(m, { questions: true }).items.map((i: Json) => i.recordId)
+
+  it('the work moves on: its question is with nobody any more, and the work is not a stopped one', async () => {
+    for (const sent of [true, false]) {
+      const id = visit()
+      const t = await turn(ito, id)
+      const q = t.ask(mori).value.id
+      if (sent) press(ito, q)
+      const with_ = sent ? mori : ito
+      expect(notices(with_, q)).toHaveLength(1)
+      // What does not move it leaves the question where it is.
+      await act(id, 'hand', { args: { due: '2027-01-15' } })
+      expect(Q().waitedOn(ito, id)).toMatchObject({ id: q })
+      await act(id, 'park')
+      expect([Q().waitedOn(ito, id), Q().waitedBy(ito).filter((w: Json) => w.recordId === id), askedOf(mori).includes(q), notices(with_, q)]).toEqual([null, [], false, []])
+      expect(listed(ito)).not.toContain(id)
+      // A screen still showing it sends it to nobody.
+      if (!sent) expect(press(ito, q)).toMatchObject({ ok: false, body: { code: 'QUESTION_OVER' } })
+      expect(runState(t.run.id)).toBe('open')
+      expect(turnsOf(ito)).not.toContain(id)
+    }
+  })
+
+  it('…and the app of the one asked hears it, though they cannot read the work', async () => {
+    const { id } = await askedMori(visit(ito, {}, [ito.userId]))
+    const heard: string[] = []
+    const open = services.push.open(CO, mori.userId, { send: (e: Json) => { heard.push(e.kind) } })
+    try {
+      await act(id, 'park')
+      expect(heard).toEqual(['records'])
+    } finally { open.close?.() }
+  })
+
+  it('…also when the move is an undone one', async () => {
+    const id = visit()
+    handle.records.appendLedger({
+      recordId: id, version: 1, action: 'create', fromState: null, toState: 'fresh', actorId: ito.userId, actorKind: 'human', actorSource: null, at: ts(), note: '', changes: [], attachments: [],
+      decision: null, isDecision: false, typeVersion: 1, reversesVersion: null, proposedBy: null, conversationId: null,
+    })
+    await act(id, 'park')
+    await act(id, 'back')
+    const { t } = await askedMori(id)
+    const r = await services.recordEngine.undo(ito, HAND, id, { version: 3, expectedVersion: 3 })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(handle.records.states([id])[0].state).toBe('parked')
+    expect([Q().waitedOn(ito, id), runState(t.run.id)]).toEqual([null, 'open'])
+  })
+
+  it('back at that state it is a new turn: the old question stays gone, and the AI starts once, told what was done and asked', async () => {
+    const { id, t, q } = await askedMori()
+    await act(id, 'park')
+    await act(id, 'back')
+    expect([Q().waitedOn(ito, id), askedOf(mori).includes(q)]).toEqual([null, false])
+    expect(turnsOf(ito).filter(r => r === id)).toHaveLength(1)
+    const on = await claim(ito, id)
+    expect(on).toMatchObject({ ok: true, value: { run: { id: t.run.id, generation: 2 }, questionsLeft: 2, continues: { soFar: '日程の案まで作った', answers: [], unanswered: [QUESTION], withheld: 0 } } })
+    expect(await services.aiRuns.claim(ito, { recordId: id, step: STEP, deviceId: 'device-other', conversationId: `conv-other-${++n}`, continues: true })).toMatchObject({ ok: false })
+  })
+
+  it('what someone was writing when the work moved is kept, said not to be used, starts nothing — and reaches the AI if the work comes back', async () => {
+    for (const write of [(q: string) => Q().answer(mori, HAND, q, { text: '入口' }), (q: string) => Q().answerSelf(ito, HAND, q, { text: '入口', heard: true })]) {
+      const { id, t, q } = await askedMori()
+      await act(id, 'park')
+      expect(write(q)).toEqual({ ok: true, value: { used: false } })
+      expect(write(q)).toMatchObject({ ok: false, body: { code: 'QUESTION_OVER' } })
+      expect([runState(t.run.id), turnsOf(ito).includes(id)]).toEqual(['open', false])
+      await act(id, 'back')
+      expect((await claim(ito, id)).value.continues.answers).toMatchObject([{ answer: '入口' }])
+    }
   })
 
   it('a wait an older server’s 「もう一度」 went past holds nothing up', async () => {
