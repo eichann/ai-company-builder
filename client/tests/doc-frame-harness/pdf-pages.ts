@@ -1,6 +1,7 @@
 // The Electron side of tests/pdf-pages-electron.test.ts: the real drawing of a PDF's pages (`createPdfPagesShell`, doc-view.ts).
 // Writes what came out to `<DOC_TEST_DIR>/result.json` (whole, then renamed). Started with `NODE_OPTIONS=--import tsx`.
 import { app, BrowserWindow, nativeImage } from 'electron'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createPdfPagesShell } from '../../electron/doc-view'
@@ -76,8 +77,20 @@ const read = (pages: PdfPagePicture[] | null) => pages?.map(p => {
 app.whenReady().then(async () => {
   const pagesOf = createPdfPagesShell({ log: { warn: () => {} } })
   const outside = process.env.DOC_TEST_OUTSIDE!
-  const plain = await pagesOf(withField(''))
-  const program = await pagesOf(withField(`/OpenAction<</S/JavaScript/JS(this.getField\\('t'\\).value='9'; app.alert\\('x'\\); this.submitForm\\('${outside}js'\\);)>>`))
+  /** Each drawing of the PDFs compared with one another: null, or whether it may not be done and what it came to. */
+  const drawings: string[] = []
+  // A page the drawing itself says may not be done (`unsure`: still one colour, a slow machine's first PDF) is no page to
+  // compare: drawn again, three times at most.
+  const drawn = async (name: string, bytes: Uint8Array) => {
+    for (let i = 1; ; i++) {
+      const at = Date.now()
+      const pages = await pagesOf(bytes)
+      drawings.push(`${name} ${i}, ${Date.now() - at} ms: ${pages?.map(p => `${p.unsure ? 'unsure' : 'drawn'} ${p.width}x${p.height} ${p.src.length} ${createHash('sha256').update(p.src).digest('hex').slice(0, 8)}`).join('; ') ?? 'none'}`)
+      if (!pages?.some(p => p.unsure) || i === 3) return pages
+    }
+  }
+  const plain = await drawn('plain', withField(''))
+  const program = await drawn('program', withField(`/OpenAction<</S/JavaScript/JS(this.getField\\('t'\\).value='9'; app.alert\\('x'\\); this.submitForm\\('${outside}js'\\);)>>`))
   const three = await slides(['#ff0000', '#ffffff', '#0000ff'])
   const [first, second] = await Promise.all([pagesOf(three), pagesOf(await slides(['#00ff00']))])
   const from = Date.now()
@@ -85,7 +98,7 @@ app.whenReady().then(async () => {
   const brokenMs = Date.now() - from
   // It would put the print window on the screen: never opened, so no page (a window left on the screen holds this harness).
   const prints = await pagesOf(withField('/OpenAction<</S/Named/N/Print>>'))
-  const goes = await pagesOf(withField(`/OpenAction<</S/URI/URI(${outside}uri)>>`))
+  const goes = await drawn('goes', withField(`/OpenAction<</S/URI/URI(${outside}uri)>>`))
   const slowFrom = Date.now()
   const slow = colours(await pagesOf(heavy(2)))
   write({
@@ -96,6 +109,7 @@ app.whenReady().then(async () => {
     tooLong: await pagesOf(await slides(Array.from({ length: 21 }, () => '#ffffff'))),
     field: read(plain), programChangesNothing: plain !== null && program !== null && plain[0].src === program[0].src,
     goesNowhere: goes !== null && plain !== null && goes[0].src === plain[0].src,
+    drawings, compared: [plain, program, goes].map(pages => pages?.map(p => p.unsure !== true) ?? null),
     windowsLeft: BrowserWindow.getAllWindows().length,
   })
   app.exit(0)

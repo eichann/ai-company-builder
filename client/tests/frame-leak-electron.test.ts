@@ -34,6 +34,8 @@ interface Result {
   mdnsListening: boolean
   dohListening: boolean
   dnsControl: Record<string, boolean>
+  /** How each ask of `dnsControl` ended. */
+  dnsControlAsks: Record<string, string[]>
   windows: number
   plugin: Place
   room: Place
@@ -239,7 +241,8 @@ const DNS_SKIP_REASON = 'no DNS-over-HTTPS catcher (openssl missing)'
 
 test('DNS: the names each place makes the resolver look up are only WebRTC\'s server names; the catcher sees those', { skip }, t => {
   if (dnsSkip()) { t.skip(DNS_SKIP_REASON); return }
-  assert.deepEqual(result.dnsControl, { default: true, room: true }, 'the catcher sees a lookup of each session')
+  t.diagnostic(JSON.stringify(result.dnsControlAsks))
+  assert.deepEqual(result.dnsControl, { default: true, room: true }, `the catcher sees a lookup of each session: ${JSON.stringify(result.dnsControlAsks)}`)
   // The control's run's catcher sees the unguarded page's WebRTC server names (its dns-prefetch name not)…
   for (const name of CONTROL_NAMES) assert.ok(exact(control.names).includes(name), `the control looked up ${name}; caught: ${controlSeen()}`)
   // …and the guarded places' own run's catcher sees each page's TURN name (not protected, plugin-frame.md): it was listening.
