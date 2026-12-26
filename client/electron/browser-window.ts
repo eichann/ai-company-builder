@@ -660,10 +660,10 @@ export function createBrowserWindowShell(options: {
           if (!browseReady()) return null
           try {
             // The marks are of the page last looked at: with another one shown before or after the picture, there is none.
-            const on = operated()
+            const on = pages.aimed()
             if (pages.changed()) return null
             const drawn = await capture(on)
-            if (!drawn || operated() !== on) return null
+            if (!drawn || !on.still()) return null
             const { image, width, height } = drawn
             const bitmap = image.toBitmap()
             drawScreenMarks(bitmap, width, height, screenMarks(page, width, height))
@@ -694,15 +694,17 @@ export function createBrowserWindowShell(options: {
           const failed = () => result({ outcome: 'failed' })
           const refused = (why: BrowserAimRefusal) => result({ outcome: 'refused', why })
           if (!browseReady() || signal.aborted) return failed()
-          const at = operated()
+          const at = pages.aimed(signal)
+          /** Nothing was put in: the page aimed at is not the one shown any more, or it was stopped, or gave no answer. */
+          const lost = () => (at.still() || !browseReady() || signal.aborted ? failed() : refused('moved'))
           if ((action.do === 'click' || action.do === 'type' || action.do === 'select' || action.do === 'scroll') && pages.changed()) return refused('moved')
           if (action.do !== 'wait') actedOnPage = true
           // A scroll is no new thing asked of the page: what a confirm's OK still holds back stays held back.
           if (action.do !== 'wait' && action.do !== 'scroll') okUnsent = null
           /** A press whose page may have its one confirm answered OK. */
-          const press = (x: number, y: number) => {
+          const press = (x: number, y: number): boolean => {
             pressMayOk = at.contents
-            pressAt(at, x, y)
+            return pressAt(at, x, y)
           }
           /** The element the click reached: asked a few times (the input reaches the page a moment later), before the page settles. */
           const reached = async (): Promise<BrowserActResult['pressed']> => {
@@ -722,17 +724,15 @@ export function createBrowserWindowShell(options: {
               if (!('ref' in action)) {
                 // By position: hit-tested again right before the press; the press lands on that very point.
                 const aimed = await aimNow(action)
-                if (!aimed.ok) return refused(aimed.why)
-                if (!browseReady()) return failed()
-                press(Math.round(action.x), Math.round(action.y))
+                if (!aimed.ok) return at.still() ? refused(aimed.why) : lost()
+                if (!press(Math.round(action.x), Math.round(action.y))) return lost()
                 pressed = await reached()
                 break
               }
-              const point = readBrowserPressPoint(await inWorld(browsePointScript(action.ref), at.contents))
-              if (!point) return failed()
-              if (!point.ok) return refused(point.why)
-              if (!browseReady()) return failed()
-              press(Math.round(point.x), Math.round(point.y))
+              const point = readBrowserPressPoint(await at.ask(browsePointScript(action.ref)))
+              if (!point) return lost()
+              if (!point.ok) return at.still() ? refused(point.why) : lost()
+              if (!press(Math.round(point.x), Math.round(point.y))) return lost()
               pressed = await reached()
               break
             }
@@ -740,30 +740,30 @@ export function createBrowserWindowShell(options: {
               // Without a ref: into the element that has the focus, only when it is a text field (never a password or file).
               if (!('ref' in action)) {
                 const aimed = await aimNow(action)
-                if (!aimed.ok) return refused(aimed.why)
+                if (!aimed.ok) return at.still() ? refused(aimed.why) : lost()
               } else {
-                const focused = await inWorld(browseFocusScript(action.ref), at.contents)
+                const focused = await at.ask(browseFocusScript(action.ref))
                 if (focused === 'moved' || focused === 'disabled') return refused(focused)
-                if (focused !== true) return failed()
+                if (focused !== true) return lost()
               }
               // A date field takes no typing: the date the words name, in the field's own form; words that name no whole
               // date put nothing in, and say so (never typed as they are, which would leave it empty unseen).
-              const dateKind = readBrowserDateKind(await inWorld(BROWSE_DATE_KIND_SCRIPT, at.contents))
+              const dateKind = readBrowserDateKind(await at.ask(BROWSE_DATE_KIND_SCRIPT))
               if (dateKind) {
                 const value = dateFieldValue(dateKind, action.text)
                 if (value === null) return result({ outcome: 'ok', typed: { result: 'date-not-understood' } })
-                if ((await inWorld(browsePutDateScript(value), at.contents)) !== true) return failed()
+                if ((await at.ask(browsePutDateScript(value))) !== true) return lost()
                 typed = value
                 break
               }
-              if (!(await insertText(at, action.text))) return failed()
+              if (!(await insertText(at, action.text))) return lost()
               typed = action.text
               break
             }
             case 'select': {
-              const chosen = await inWorld(browseSelectScript(action.ref, action.option), at.contents)
+              const chosen = await at.ask(browseSelectScript(action.ref, action.option))
               if (chosen === 'moved' || chosen === 'disabled' || chosen === 'no-such-option' || chosen === 'several-options') return refused(chosen)
-              if (chosen !== true) return failed()
+              if (chosen !== true) return lost()
               break
             }
             case 'go': {
@@ -779,7 +779,7 @@ export function createBrowserWindowShell(options: {
             case 'back':
               if (!at.contents.navigationHistory.canGoBack()) {
                 // Nothing before it in the site's second window: back to the page that opened it.
-                if (at === first) return failed()
+                if (at.contents === first.contents) return failed()
                 pages.closeSecond()
                 break
               }
@@ -788,33 +788,31 @@ export function createBrowserWindowShell(options: {
             case 'key': {
               // Checked again right before it; Enter is a press (its confirm, what it sends and the page it opens are a press's).
               const aimed = await aimNow(action)
-              if (!aimed.ok) return refused(aimed.why)
-              if (!browseReady()) return failed()
+              if (!aimed.ok) return at.still() ? refused(aimed.why) : lost()
               const enter = action.key === 'Enter'
               if (enter) pressMayOk = at.contents
-              pressKey(at, action.key)
+              if (!pressKey(at, action.key)) return lost()
               // The button Enter pressed (a form's own too), when it pressed one.
               const clicked = enter ? await reached() : undefined
               if (clicked !== 'none') pressed = clicked
               break
             }
             case 'scroll': {
-              const went = async (a: Parameters<typeof browseScrollScript>[0]) => { const at = await inWorld(browseScrollScript(a)); return at === null ? null : readBrowserAim(at) }
-              let at = await went(action)
+              const went = async (a: Parameters<typeof browseScrollScript>[0]) => { const said = await at.ask(browseScrollScript(a)); return said === null ? null : readBrowserAim(said) }
+              let place = await went(action)
               // Words a list only loads (or draws) further down: gone on down for, until they come, there is no more, the
               // time is up, or the page writes something (the operator sees that first).
               if ('text' in action) {
                 const until = Date.now() + BROWSER_BROWSE_LIMITS.scrollSeekMs
-                for (let ends = 0; at && !at.ok && at.why === 'no-such-text' && ends < 2 && Date.now() < until && pageWrites === writesBefore;) {
-                  if (!(await went({ to: 'down' }))) return failed()
-                  ends = readBrowserScrolled(await inWorld(BROWSE_SCROLLED_SCRIPT))?.result === 'moved' ? 0 : ends + 1
+                for (let ends = 0; place && !place.ok && place.why === 'no-such-text' && ends < 2 && Date.now() < until && pageWrites === writesBefore;) {
+                  if (!(await went({ to: 'down' }))) { place = null; break }
+                  ends = readBrowserScrolled(await at.ask(BROWSE_SCROLLED_SCRIPT))?.result === 'moved' ? 0 : ends + 1
                   await pause(BROWSER_BROWSE_LIMITS.scrollSeekEveryMs, signal)
-                  if (signal.aborted) return failed()
-                  at = await went(action)
+                  place = await went(action)
                 }
               }
-              if (!at) return failed()
-              if (!at.ok) return refused(at.why)
+              if (!place) return lost()
+              if (!place.ok) return refused(place.why)
               break
             }
             case 'wait':
@@ -857,11 +855,12 @@ export function createBrowserWindowShell(options: {
           if (!browseReady() || signal.aborted) return no('failed')
           // Files go into the window's own page only.
           if (operated() !== first || pages.changed()) return no('moved')
+          const page = pages.aimed(signal)
           const root = options.standInRoot?.()
           // The checked file's real place is what goes in (a link swapped in after the check changes nothing).
           const real = root ? await isStandIn(standIn, root) : null
           if (!real) return no('failed')
-          const at = readBrowserFileField(await inWorld(browseFileFieldScript(ref)))
+          const at = readBrowserFileField(await page.ask(browseFileFieldScript(ref)))
           if (!at.ok) return at
           const doc = await pageDebugger.commandAnswer('DOM.getDocument', { depth: 0 }) as { root?: { nodeId?: unknown } } | null
           const docId = doc?.root?.nodeId
@@ -870,12 +869,12 @@ export function createBrowserWindowShell(options: {
           const ids = found?.nodeIds
           const nodeId = Array.isArray(ids) && ids.length === at.count ? ids[at.index] : undefined
           if (typeof nodeId !== 'number') return no('moved')
-          if (!browseReady() || signal.aborted) return no('failed')
+          if (!page.still()) return no(browseReady() && !signal.aborted ? 'moved' : 'failed')
           actedOnPage = true
           const undo = hold(at.field)
           if (!(await pageDebugger.command('DOM.setFileInputFiles', { files: [real], nodeId }))) { undo(); return no('failed') }
           const size = (await fs.promises.stat(real).catch(() => null))?.size
-          if (size === undefined || (await inWorld(browseFileHeldScript(ref, path.basename(real), size))) !== true) {
+          if (size === undefined || (await inWorld(browseFileHeldScript(ref, path.basename(real), size), page.contents)) !== true) {
             // Not where it was meant to go (the page moved its fields meanwhile): taken out again, never left in another field.
             await pageDebugger.command('DOM.setFileInputFiles', { files: [], nodeId })
             undo()
@@ -913,13 +912,14 @@ export function createBrowserWindowShell(options: {
           words: async () => (await browse.words?.()) ?? null,
           async pictures(lines, words) {
             const pictures: string[] = []
+            const page = pages.aimed(signal)
             for (let left = [...lines]; left.length > 0;) {
-              const answer = await inWorld(browserPointMarkScript(left))
+              const answer = await page.ask(browserPointMarkScript(left))
               const [now, shown] = [readBrowserPageWords(answer), readMarkedShown(answer)]
               if (!now || lines.some(line => JSON.stringify(now.lines[line]) !== JSON.stringify(words.lines[line]))) return null
-              const drawn = await capture(first)
+              const drawn = await capture(page)
               // One line that cannot be shown is a place nobody could confirm.
-              if (!drawn || !shown[0]) return null
+              if (!drawn || !page.still() || !shown[0]) return null
               pictures.push(`data:image/jpeg;base64,${drawn.image.toJPEG(BROWSER_BROWSE_LIMITS.imageQuality).toString('base64')}`)
               left = left.filter((_, i) => !shown[i])
             }
