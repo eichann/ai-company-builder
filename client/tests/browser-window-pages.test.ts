@@ -6,8 +6,10 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { withoutComments } from '../../shared/testing/module-imports'
 import type * as Fake from './browser-window-fake/electron'
-import { engine, newPartition, opened, operated, until } from './browser-window-fake/window'
+import { newPartition, opened, operated, until } from './browser-window-fake/window'
 import { BROWSE_CLICKED_SCRIPT, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFocusScript, browsePointScript } from '../shared/browser-browse-script'
 import type { HeldPageWrite } from '../shared/browser-frame-writes'
 
@@ -203,5 +205,13 @@ void test('no second window beside one opened to show work, nor beside a look\'s
   assert.ok(looked && looked !== 'need-login')
   assert.equal(asks(looks.contents), 'deny')
   for (const w of [shows, looks]) w.window.close()
-  assert.ok(engine.BrowserWindow.made.length > 0)
+})
+
+void test('real input into a site\'s page is made in one file, and which of a site\'s pages is shown is told in one: the rest of the window asks them', () => {
+  const dir = new URL('../electron/', import.meta.url)
+  const code = (f: string) => withoutComments(fs.readFileSync(new URL(f, dir), 'utf8'), f)
+  const files = fs.readdirSync(dir).filter(f => /^browser-.*\.ts$/.test(f))
+  assert.deepEqual(files.filter(f => /\bsendInputEvent\b|['"`]Input\b|\bInput\.[a-z]/.test(code(f))), ['browser-window-input.ts'])
+  assert.deepEqual(files.filter(f => /browser-window-input['"]/.test(code(f))), ['browser-window.ts'], 'the operator\'s actions alone press')
+  assert.deepEqual(files.filter(f => /\bexecuteJavaScriptInIsolatedWorld\([^)]*BROWSER_BROWSE_WORLD/.test(code(f))), ['browser-window-pages.ts'])
 })
