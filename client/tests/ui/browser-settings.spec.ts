@@ -111,12 +111,14 @@ test('係の道具: いまの形 by default, まとめた形 saved for this PC w
   const { errors } = await openPreview(page, 'download-folders', { tab: 'browsertools', browser: '1' })
   const section = toolsetSection(page)
   await expect(section.getByRole('radio', { name: /いまの形/ })).toBeChecked()
-  await expect(section.getByText(/AI ができることと、アプリの守りは同じです/)).toBeVisible()
-  // One choice of five: no other setting.
-  await expect(section.getByRole('radio')).toHaveCount(5)
-  for (const name of [/まとめた形/, /Playwright 風/, /OpenAI 風/, /Anthropic 風/]) await expect(section.getByRole('radio', { name })).not.toBeChecked()
+  await expect(section.getByText(/「一度に入れる形」だけは、欄をいくつも一度に入れられます。.*アプリの守りは、どの形でも同じです/)).toBeVisible()
+  // One choice of six: no other setting.
+  await expect(section.getByRole('radio')).toHaveCount(6)
+  for (const name of [/まとめた形/, /Playwright 風/, /OpenAI 風/, /Anthropic 風/, /一度に入れる形/]) await expect(section.getByRole('radio', { name })).not.toBeChecked()
   await section.getByRole('radio', { name: /Anthropic 風/ }).check()
   await expect.poll(() => page.evaluate(() => (window as unknown as { browserToolset?: string }).browserToolset)).toBe('anthropic')
+  await section.getByRole('radio', { name: /一度に入れる形/ }).check()
+  await expect.poll(() => page.evaluate(() => (window as unknown as { browserToolset?: string }).browserToolset)).toBe('bulk')
   await section.getByRole('radio', { name: /まとめた形/ }).check()
   await expect.poll(() => page.evaluate(() => (window as unknown as { browserToolset?: string }).browserToolset)).toBe('compact')
   await expect(section.getByRole('radio', { name: /まとめた形/ })).toBeChecked()

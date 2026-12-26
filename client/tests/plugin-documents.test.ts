@@ -15,7 +15,7 @@ const REC = 'deal-abc123'
 const PLUGIN = { id: 'corporate-sales', version: '0.1.0' }
 const DOC = '営業部/.personal/お礼の下書き.md'
 
-function world(listedPaths: string[] = [DOC]) {
+function world(listedPaths: string[] = [DOC], tidy: (root: string, rel: string) => Promise<void> = async () => {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'acb-docs-')))
   const write = (rel: string, text: string) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text) }
   const asked: Array<{ op: string; args: Record<string, unknown> }> = []
@@ -27,6 +27,7 @@ function world(listedPaths: string[] = [DOC]) {
       return { ok: true, data: { files: listed.map(p => ({ path: p })) } }
     },
     rootOf: async companyId => (companyId === 'c1' ? root : null),
+    tidy,
   })
   const read = (p: string, companyId = 'c1') => docs.read(companyId, PLUGIN, { recordId: REC, path: p })
   return { root, write, read, asked, list: (ps: string[]) => { listed = ps }, done: () => fs.rmSync(root, { recursive: true, force: true }) }

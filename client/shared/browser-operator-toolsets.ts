@@ -5,10 +5,11 @@
  * (`parseBrowseAnswer` / `parseWorkAnswer`) takes it. Every answer of every set becomes one of today's actions
  * (`BrowserBrowseAction`), so everything after the parser — the window's checks before acting, the `ai` gate, holding each
  * page write and sending it once within the frames, the permits, the run's promise, the waits for a press's write, the run
- * log in today's words — is the same code for every set. What the operator can do is the same in every set; a set only
+ * log in today's words — is the same code for every set. What the operator can do is the same in every set but `bulk`; a set only
  * imitates the words and shapes of a known tool set (sources: the PR that added it).
  *
  * - `current`: today's words — click, type, select, go, back, wait.
+ * - `bulk`: today's words and `fill`, many fields in one answer (browser-operator-fill.ts), done as that many typings and choices.
  * Every set also has the app's own words of the shared lines: scroll, wait for words, a key, attach.
  * - `compact`: click; `set` (into a field, or a choice of a select: the element decides); `go` (an address or `back`); wait.
  * - `playwright`: Playwright MCP's names and arguments — browser_click (`target`, `element`), browser_mouse_click_xy,
@@ -27,6 +28,7 @@ import {
   type BrowserBrowseHistoryEntry, type BrowserOperatorHistoryEntry, type BrowserPageSnapshot,
 } from './browser-browse'
 import { workOperatorPrompt, workPreviewOperatorPrompt, type OperatorToolLines } from './browser-frame-writes'
+import { OPERATOR_FILL_LINE, readFillAnswer, type BrowserFillRead, type ReadOne } from './browser-operator-fill'
 import { parseStrictJson } from './browser-json'
 import { BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from './browser-operator-toolset-choice'
 
@@ -45,6 +47,7 @@ const APP_EXTRA_LINE = 'アプリの道具：{"do":"click","ref":<ref>}、{"do":
 
 const ACTION_LINES: Readonly<Record<BrowserOperatorToolset, readonly string[]>> = {
   current: OPERATOR_ACTION_LINES,
+  bulk: [...OPERATOR_ACTION_LINES, OPERATOR_FILL_LINE],
   compact: [
     '{"do":"click","ref":<ref>} か {"do":"click","x":<画素>,"y":<画素>}',
     '{"do":"set","ref":<ref。省くといまの入力欄>,"value":"<入れる文字（200字まで）か、options のどれか>"}',
@@ -69,6 +72,7 @@ const ACTION_LINES: Readonly<Record<BrowserOperatorToolset, readonly string[]>> 
 /** Each set's first screen line (how to press, what a typing without an element goes into); the others are every set's. */
 const SCREEN_FIRST: Readonly<Record<BrowserOperatorToolset, string>> = {
   current: OPERATOR_SCREEN_LINES[0],
+  bulk: OPERATOR_SCREEN_LINES[0],
   compact: operatorScreenLines('set')[0],
   playwright: '画像の赤枠の番号が ref で、target に書く。番号のないものは browser_mouse_click_xy で画素の位置を押す（大きさは page.screen）。番号のない入力欄は押してから target なしで browser_type。',
   openai: 'x, y は画像の画素（大きさは page.screen）。type は直前に押した入力欄に入る。wait は2秒。画像の赤枠の番号が ref。',
@@ -97,7 +101,7 @@ type Read = { text: string } | { problem: ToolsetProblem }
 
 const ENDS = ['done', 'stop', 'plan']
 /** The `do` words a set's answer may carry (the ends included); any other `do` is an unknown word (`shape`). */
-const DO_WORDS: Readonly<Record<Exclude<BrowserOperatorToolset, 'current'>, readonly string[]>> = {
+const DO_WORDS: Readonly<Record<Exclude<BrowserOperatorToolset, 'current' | 'bulk'>, readonly string[]>> = {
   compact: ['click', 'set', 'go', 'wait', ...ENDS],
   playwright: [
     'browser_click', 'browser_mouse_click_xy', 'browser_type', 'browser_select_option', 'browser_navigate', 'browser_navigate_back',
@@ -270,17 +274,21 @@ function answerAfterWords(text: string, ctx: ToolsetContext): string | null {
   return shownStrings([ctx.page, ctx.history]).some(s => bare(s).includes(bare(json))) ? null : json
 }
 
+/** Many fields in one answer, where the set has it (`bulk` alone); null: the answer is read as one action. */
+export const readToolsetFill = <A extends { do: string }>(set: BrowserOperatorToolset, text: string, readOne: ReadOne<A>): BrowserFillRead | null => (set === 'bulk' ? readFillAnswer(text, readOne) : null)
+export type { BrowserFillField } from './browser-operator-fill'
+
 /**
  * The operator's answer text in a set → the answer text in today's words, for the one parser; or a problem. Text that is
  * no JSON object goes on unchanged (the parser says why); words before the one object are left out (`answerAfterWords`). What the last press reached (`ctx.history`) decides where a
- * typing without an element goes; a Playwright-like address must be of the run's domain (`ctx.host`). In every set but `current`, a `do` word the set does not have
+ * typing without an element goes; a Playwright-like address must be of the run's domain (`ctx.host`). In every set but `current` and `bulk`, a `do` word the set does not have
  * is an unknown word (`shape`), and a key the reading would write that is already there is refused (`keys`), never
  * overwritten — the parser then refuses a wrong role, a password field, an option not offered, a long text, another site,
  * exactly as for today's words.
  */
 export function readToolsetAnswer(set: BrowserOperatorToolset, said: string, ctx: ToolsetContext): Read {
   const text = answerAfterWords(said.trim(), ctx) ?? said
-  if (set === 'current') return { text }
+  if (set === 'current' || set === 'bulk') return { text }
   let v: unknown
   try { v = JSON.parse(text.trim()) } catch { return { text } }
   if (!isMap(v)) return { text }
@@ -306,9 +314,10 @@ function shown(set: BrowserOperatorToolset, h: BrowserBrowseHistoryEntry): Brows
   const byRef = r !== undefined
   const at = byRef ? { ref: r } : {}
   // The app's own words in every set, as the operator wrote them.
-  if (word === 'attach' || word === 'scroll' || word === 'key') return { do: word, ...at, ...rest }
+  if (word === 'attach' || word === 'scroll' || word === 'key' || word === 'fill') return { do: word, ...at, ...rest }
   switch (set) {
-    case 'current': return h
+    case 'current':
+    case 'bulk': return h
     case 'compact':
       if (word === 'type' || word === 'select') return { do: 'set', ...at, ...rest }
       if (word === 'back') return { do: 'go', ...rest, path: 'back' }

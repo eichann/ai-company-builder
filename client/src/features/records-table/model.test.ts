@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import type { RecordsTableColumn, RecordsTableRow } from '../../../shared/records-table'
-import { filterRows, isOverdue, nextSort, pageNote, shownColumns, sortRows } from './model'
+import { filterRows, isOverdue, nextSort, pageNote, shownColumns, sortRows, outsideText } from './model'
 
 const row = (id: string, title: string, due: string | null, extra: Partial<RecordsTableRow> = {}): RecordsTableRow => ({
   id, title, stateLabel: 'まだ', finished: false, updatedAt: '2026-11-20T00:00:00Z',
@@ -59,4 +60,10 @@ test('the page note says when only part is read (and that sorting stays inside i
   const part = pageNote(200, 450)
   assert.equal(part.more, true)
   assert.match(part.text, /全 450 件のうち 200 件/)
+})
+
+test('an outside list says as of when, and where the read stands, in the words a plugin\'s screen says it in', () => {
+  const said = JSON.parse(readFileSync(new URL('../../../../shared/testing/outside-line.json', import.meta.url), 'utf8')) as { now: string; lines: { state: 'read' | 'reading' | 'not-read'; readAt: string | null; text: string }[] }
+  assert.ok(said.lines.length >= 8)
+  for (const { text, ...stand } of said.lines) assert.equal(outsideText({ name: '見本CRM', ...stand }, Date.parse(said.now)), text.replace('{name}', '見本CRM'))
 })
