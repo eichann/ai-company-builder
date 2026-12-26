@@ -83,6 +83,9 @@ test('a command names a file as the shell reads it', () => {
   assert.deepEqual(targets('echo x > /c/a\\ b/c.md'), ['/c/a b/c.md'])
   assert.deepEqual(targets('echo x > C:\\a\\b.md'), ['C:ab.md'])
   assert.deepEqual(targets('echo x > "$HOME\\b.md"'), [])
+  assert.deepEqual(targets('echo x > REPORT~1/b.md'), ['REPORT~1/b.md'])
+  assert.deepEqual(targets('echo x > ~/b.md'), [], 'the shell reads it')
+  assert.deepEqual(bashWriteTargets('echo x > REPORT~1/b.md'), [], 'a Mac as before')
 })
 
 const guard = (more: Partial<WriteGuard> = {}): WriteGuard => ({ root: ROOT, getAccess: () => undefined, getInstructionAuthority: () => ({ role: 'member', managedFolders: [] }), ...more })
@@ -106,6 +109,10 @@ test('a rule for one file holds for its every spelling, and an unread one is sen
   }
   assert.equal(decideToolWrite(guard(), 'Write', { file_path: '/tmp/a.md' }, ROOT).deny, false)
   assert.equal(decideToolWrite(undefined, 'Bash', { command: `echo x > "${ROOT}\\.git\\config"` }, ROOT).deny, true)
+  for (const command of ['echo x > GIT~1/config', 'echo x > /c/Users/YAMADA~1/Documents/acme/.git/config']) {
+    assert.equal(decideToolWrite(guard(), 'Bash', { command }, ROOT).deny, true, command)
+    assert.equal(decideToolWrite(undefined, 'Bash', { command }, ROOT).deny, true, command)
+  }
   for (const command of ['git clone https://example.com/x.git C:x', 'git init 営業:x']) {
     const d = decideToolWrite(guard(), 'Bash', { command }, ROOT)
     assert.equal(d.deny && d.code, 'outside-folder', command)

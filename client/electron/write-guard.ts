@@ -650,7 +650,8 @@ export function bashWriteTargets(command: string, windows = false): string[] {
       } else if (windows && c === '\\' && i + 1 < s.length) {
         word += s[i + 1]; i += 2
       } else {
-        if (/[$`*?[\]{}~\\]/.test(c)) literal = false
+        // `~` is the shell's own at a word's start alone; inside one it is part of a name on Windows (`REPORT~1`).
+        if (/[$`*?[\]{}~\\]/.test(c) && !(windows && c === '~' && word !== '')) literal = false
         word += c; i++
       }
     }
