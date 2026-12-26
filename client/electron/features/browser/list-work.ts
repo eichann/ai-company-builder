@@ -491,6 +491,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       for (let row = nextRow(l.kept.run); row !== null && lists.get(l.owner.cardId) === l; row = nextRow(l.kept.run)) {
         l.kept = { ...l.kept, run: sending(l.kept.run, row) }
         tell(l)
+        const { account } = l.kept
         const got = await sendRow(l, row)
         l.going = null
         l.ask = null
@@ -500,7 +501,9 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
         // Written another way only before anything of this row left.
         const site = got.now === null ? got.respell : null
         if (site) run = { ...run, edits: site.edits }
-        set(l, run, { ...(got.now?.state !== 'unknown' ? { doubt: null } : got.recorded && l.kept.doubt ? { doubt: { ...l.kept.doubt, recorded: true as const } } : {}), ...(site ? { respelled: site.respelled } : {}) })
+        // Surely nothing of this row left: the account it brought is not the list's, and the member may still change it.
+        const none = got.now === null || got.now.state === 'not-sent'
+        set(l, run, { ...(none ? { account } : {}), ...(got.now?.state !== 'unknown' ? { doubt: null } : got.recorded && l.kept.doubt ? { doubt: { ...l.kept.doubt, recorded: true as const } } : {}), ...(site ? { respelled: site.respelled } : {}) })
         const open = run.phase === 'rest' ? openPlace(l) : null
         if (open !== null) set(l, stopped(run, { kind: 'each', why: open }))
       }

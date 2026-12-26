@@ -87,6 +87,8 @@ interface Over {
   register?: () => BrowserLinesAnswer | null
   admit?: (n: number) => BrowserLinesAnswer | null
   confirm?: () => BrowserLinesAnswer
+  /** The n-th run's page is gone once its write was let in: it does not go. */
+  late?: (n: number) => boolean
   recorded?: string
   older?: true
 }
@@ -138,7 +140,7 @@ function world(subject: Subject, over: Over = {}) {
         method: 'POST', url: `https://${subject.site}${subject.path}`, contentType: 'application/x-www-form-urlencoded', body: { kind: 'text', text: body },
         ...(over.headings ? { page: { headings: async () => over.headings!(), behind: () => false, gone: () => false, siteWindow: false, snapshot: async () => null } as unknown as HeldPageWrite['page'] } : {}),
         async send(steps) {
-          if (!(await steps.ready()) || !steps.beforeSend()) return { sent: false, stage: 'ready' }
+          if (!(await steps.ready()) || over.late?.(n) || !steps.beforeSend()) return { sent: false, stage: 'ready' }
           site.push(Object.fromEntries(new URLSearchParams(body)))
           const status = over.site ? over.site(site.length) : 200
           log.push(`site ${status}`)
@@ -656,6 +658,28 @@ describe('what stops it', () => {
     await w.until(v => v.phase === 'finished')
     assert.equal(w.site.length, FURNITURE.table.rows.length)
   })
+  for (const [how, over] of [
+    ['the server did not let it in', { admit: (n: number) => (n === 1 ? { kind: 'refused', code: 'BROWSER_AI_STOPPED', reason: null, retryAfterSec: null } as const : null) }],
+    ['it was let in, and did not go', { late: (n: number) => n === 1 }],
+  ] as const) {
+    it(`the first row did not leave (${how}): its account is not the list's, and the member may still change it`, async () => {
+      const w = world(FURNITURE, { account: n => (n === 2 ? 'mark-b' : 'mark-a'), ...over })
+      const kept: Array<string | undefined> = []
+      w.start()
+      await w.first()
+      const v = await w.until(x => (x.phase === 'stopped' && x.stop?.kind !== 'login') || !!x.first?.places)
+      kept.push(w.onDisk()?.account)
+      if (v.phase === 'stopped') await w.act({ do: 'go-on' })
+      // The next one goes, as the other account; that is the list's from here on.
+      await w.first()
+      const next = await w.until(x => !!x.first?.places || x.phase === 'stopped')
+      kept.push(w.onDisk()?.account)
+      if (next.first?.places) await w.act({ do: 'first', row: next.first.row, pressed: true })
+      const other = await w.until(x => x.phase === 'stopped')
+      assert.deepEqual([other.stop, w.site.length], [{ kind: 'could-not', why: T.otherAccount, account: true }, 1])
+      assert.deepEqual([kept[0], typeof kept[1]], [undefined, 'string'])
+    })
+  }
   it('stopped for another account and asked again: a new list with its own first presses, and no row twice', async () => {
     let who = 'mark-a'
     const w = world(FURNITURE, { account: () => who })
