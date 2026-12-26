@@ -25,6 +25,7 @@ import { describePath } from '../shared/agent-events'
 import { draftAssetNames, parseUpdateProposals, runFolderName, setWatchFirstMessage, type DecisionGate } from '../shared/ai-turn-steps/set-watch'
 import { JOB_MINUTES_ROUTE } from '../../shared/core/jobs'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { readOnly } from '../../shared/testing/read-only'
 
 const COMPANY = 'acme'
 const OCC = `occ.${'5'.repeat(32)}`
@@ -612,12 +613,12 @@ test('codex review: no search reaches a working-tree Skill; nothing is made thro
   const server = fakeServer(e)
   const x = await drafted(e, server)
   mkdirSync(path.join(x.run, 'assets'))
-  chmodSync(path.join(x.run, 'assets'), 0o555)
+  const writable = readOnly(path.join(x.run, 'assets'))
   try {
     assert.match(JSON.parse(await x.tools.execute('job_report', REPORT)).error, /assets/)
     assert.deepEqual(finishes(server), [])
   } finally {
-    chmodSync(path.join(x.run, 'assets'), 0o755)
+    writable()
   }
 })
 
