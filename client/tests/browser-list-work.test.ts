@@ -522,6 +522,20 @@ describe('what stops it', () => {
     await w.until(x => x.phase === 'finished')
     assert.equal(states(w.view())[row], 'not-sent')
   })
+  for (const first of [false, true]) {
+    it(`the answer 「${first ? W.was : W.wasNot}」 kept with its reply lost, then the other one after another look: the row is in and never goes again, said by what is so`, async () => {
+      const w = world(FURNITURE, { site: n => (n === 3 ? null : 200), confirm: () => ({ kind: 'no-answer' }) })
+      await w.toRest()
+      await w.pressRest()
+      const { row } = (await w.until(x => x.phase === 'stopped')).stop as { row: number }
+      await w.act({ do: 'answer', row, was: first })
+      assert.deepEqual([w.view().message, states(w.view())[row]], [T.offline, 'unknown'])
+      await w.act({ do: 'answer', row, was: !first })
+      const end = await w.until(x => x.phase === 'finished')
+      assert.deepEqual([states(end)[row], w.view().message], ['done', (first ? W.saidIn : W.saidNotIn)(W.rowName(row))])
+      assert.equal(w.site.length, FURNITURE.table.rows.length)
+    })
+  }
   it('a row in doubt: nothing more is sent, the server hears of that very write, and it goes on with the press still good', async () => {
     let early = true
     const w = world(FURNITURE, { site: n => (n === 3 ? null : 200), confirm: () => (early ? { kind: 'refused', code: 'BROWSER_TOO_EARLY', reason: null, retryAfterSec: 60 } : { kind: 'ok', value: {} }) })

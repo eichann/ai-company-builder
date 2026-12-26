@@ -355,6 +355,9 @@ export const LIST_WORDS = Object.freeze({
   noSum: '合計は出せません（金額の列だと言い切れません）',
   leftOutByYou: (v: ListVerb) => `${v.not}ことにした行です`,
   wasIn: (name: string) => `${name}は、サイトに入った記録が残っていたので、入った行にしました。もう送りません。`,
+  /** The member's own earlier answer is on the record, and another one was pressed after another look. */
+  saidIn: (name: string) => `${name}は、前に「入っていた」と答えた記録が残っていたので、入った行にしました。もう送りません。`,
+  saidNotIn: (name: string) => `${name}は、今の答えのとおり、入った行にしました。もう送りません。前に「入っていなかった」と答えた記録は、そのまま残っています。`,
   wasTaken: (name: string) => `${name}は、サイトが受け取った記録が残っていたので、もう送りません。入ったかは確かめられていません。`,
   wasNotIn: (name: string) => `${name}は、送られていない記録が残っていたので、入っていない行にしました。`,
   tooEarly: 'まだ送っていません。表を見てから、もう一度押してください。',
