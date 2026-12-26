@@ -10,7 +10,7 @@
  *       deal:   { fields: { amount: 950000, confidence: a }, quote: 金額は95万円で進めます }   # a change to the outside service
  *       thanks: { to: 山田 様 <yamada@example.com>, subject: お礼, body: "…" }                  # a mail
  */
-import { APPROVER_LABELS, type ApproverSpec } from '../../../shared/core/approvals'
+import type { ApproverSpec } from '../../../shared/core/approvals'
 import { parsePluginMapping } from '../../../shared/core/plugin-mapping'
 import { approverFor, closingFieldsOf, notAuto, type PolicyPlugin } from '../../../shared/core/plugin-policies'
 import { acbToExternal, type AcbValue } from '../../../shared/core/plugin-values'
@@ -25,7 +25,7 @@ const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() !
 const unknown = (o: Record<string, unknown>, keys: string[]) => Object.keys(o).filter(k => !keys.includes(k))
 
 /** The plugin with its mapping as a company would save it (the sample's people in its tables), or why it cannot be read. */
-function withMapping(loaded: Loaded): PolicyPlugin | string {
+export function withMapping(loaded: Loaded): PolicyPlugin | string {
   const written = loaded.check.pkg.mapping
   if (written === null) return '読み替え表（mapping.yaml）がありません'
   const pkg = { manifest: loaded.world.manifest, types: Object.fromEntries(loaded.world.types) }
@@ -80,10 +80,8 @@ function changeOf(send: PluginStepSend & { kind: 'operation' }, v: Record<string
   const askedBefore = notAuto(plugin, send.operation, names, values).prior
   const held = policy.prior.some(f => !askedBefore.includes(f)) || plugin.mapping.unattended !== 'auto-fields'
   const approver: ApproverSpec = approverFor(plugin.manifest, plugin.mapping, send.operation, values.asked, closingFieldsOf(plugin, send.operation, names, values), held ? names.filter(f => !askedBefore.includes(f)) : [])
-  const role = approver.startsWith('role:') ? approver.slice('role:'.length) : null
   return {
-    kind: 'operation', fields, label: op.label, service: loaded.outsideLabel ?? manifest.label, approver, quote: text(v.quote),
-    approverLabel: role === null ? APPROVER_LABELS[approver as keyof typeof APPROVER_LABELS] : own(manifest.roles, role)?.label ?? role,
+    kind: 'operation', fields, approver, quote: text(v.quote),
   }
 }
 
