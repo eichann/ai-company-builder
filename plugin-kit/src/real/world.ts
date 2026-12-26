@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { reaches } from '../contract'
 import { client, must, signIn, type Req, type Session } from './api'
-import { importedTitleProblems, importedTypesOf, loadFixture, mappingOf, mappingWithPeople, sinkSeed, type Fixture } from './fixture'
+import { importedTitleProblems, importedTypesOf, loadFixture, madeNotes, mappingOf, mappingWithPeople, sinkSeed, type Fixture } from './fixture'
 import { lateWords, waitMs } from './start-wait'
 import { claimPort } from './port-claim'
 import { CORE, startServer, startSink, type Running } from './processes'
@@ -131,7 +131,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
     if (connectorDir) {
       cpSync(connectorDir, join(dirs.shelf, basename(connectorDir)), { recursive: true })
       const objects = Object.fromEntries(Object.entries(manifest.uses?.objects ?? {}).flatMap(([o, v]) => (v.recordType ? [[o, v.recordType]] : [])))
-      const derived = sinkSeed(fixture, mappingText ?? '', objects)
+      const derived = sinkSeed(fixture, mappingText ?? '', objects, check.types)
       outsideIds = derived.outsideIds
       writeFileSync(seedFile, JSON.stringify(derived.seed), { mode: 0o600 })
     }
@@ -209,6 +209,7 @@ export async function startRealWorld(opts: RealWorldOptions): Promise<RealWorld>
     if (fixture.data.records.some(r => r.type === MEETING_TYPE)) googleProc = await startPracticeGoogle(fixture.data, base, join(dirs.secrets, 'google-seed.json'))
     await startAll()
     ids = await seedCompany({ google: googleProc, keepGoogle: opts.keepGoogle ?? false, base, shelf, fixture, mappingText, manifest, check, sessions, say, notes, outsideIds, accounts })
+    if (sinkProc) notes.push(...madeNotes((await client((sinkProc as { url: string }).url, null)('GET', '/__fake/made')).body))
     await restart(false)
     writeFileSync(join(dirs.secrets, 'accounts.json'), JSON.stringify(accounts, null, 2), { mode: 0o600 })
   } catch (err) {
