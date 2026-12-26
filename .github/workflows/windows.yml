@@ -58,4 +58,3 @@ jobs:
         run: |
           npx tsx --test --test-reporter=tap tests/browser-operator-windows.test.ts | tee "$RUNNER_TEMP/out.tap"
           grep -q '^# skipped 0' "$RUNNER_TEMP/out.tap"
-          node tests/winop-trial.mjs

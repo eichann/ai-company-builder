@@ -115,10 +115,12 @@ export function browserOperatorEnv(parent: Readonly<Record<string, string | unde
     const profile = windowsValue('USERPROFILE')
     if (profile) env.USERPROFILE = profile
     if (systemRoot) env.SystemRoot = systemRoot
+    // One spelling of each: two that differ in case are one variable there.
+    for (const name of PASSED_WHEN_SET.filter(n => n === n.toUpperCase())) { const value = windowsValue(name); if (value) env[name] = value }
   } else {
     for (const name of ['HOME', 'USER', 'LOGNAME'] as const) if (parent[name]) env[name] = parent[name] as string
+    for (const name of PASSED_WHEN_SET) if (parent[name]) env[name] = parent[name] as string
   }
-  for (const name of PASSED_WHEN_SET) if (parent[name]) env[name] = parent[name] as string
   return env
 }
 

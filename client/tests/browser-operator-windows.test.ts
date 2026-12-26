@@ -30,7 +30,7 @@ const SECRETS = {
 
 test('Windows: the environment is the closed list in its own names, whatever case the parent\'s have; nothing else of the app\'s', () => {
   const env = browserOperatorEnv(
-    { ...SECRETS, Path: 'C:\\member\\tools', USERPROFILE: 'C:\\Users\\テスト 社員', SYSTEMROOT: 'C:\\Windows', TEMP: 'C:\\member-temp', HTTPS_PROXY: 'http://proxy.example:8080' },
+    { ...SECRETS, Path: 'C:\\member\\tools', USERPROFILE: 'C:\\Users\\テスト 社員', SYSTEMROOT: 'C:\\Windows', TEMP: 'C:\\member-temp', Https_Proxy: 'http://proxy.example:8080' },
     { pathDirs: ['C:\\Users\\テスト 社員\\.local\\bin'], tmpdir: 'D:\\step', windows: true })
   assert.deepEqual(env, {
     PATH: 'C:\\Users\\テスト 社員\\.local\\bin;C:\\Windows\\System32', TEMP: 'D:\\step', TMP: 'D:\\step', USERPROFILE: 'C:\\Users\\テスト 社員', SystemRoot: 'C:\\Windows',
@@ -134,7 +134,7 @@ test('Windows: a step out of time, stopped by its person or asking for a tool en
     play(scenario)
     const person = new AbortController()
     const running = step(cli, code === 'timeout' ? 8000 : 30_000, person.signal)
-    if (code === 'cancelled') { while (!fs.existsSync(at('beats'))) await wait(20); person.abort() }
+    if (code === 'cancelled') { for (let i = 0; i < 1000 && !fs.existsSync(at('beats')); i++) await wait(20); person.abort() }
     assert.deepEqual(await running, { ok: false, code })
     const pid = Number(fs.readFileSync(at('child.pid'), 'utf8'))
     for (let i = 0; i < 250 && alive(pid); i++) await wait(20)
