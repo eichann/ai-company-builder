@@ -53,7 +53,6 @@ import { PRESS_NEEDS_UI_APP } from '../../../shared/types/plugin-bridge'
 import type { ActorInput } from '../record-engine/types'
 import { requireFullAccess, type Member } from '../access'
 import type { AiTurnCheck } from '../run-subjects'
-import type { RunWaits } from '../run-waits'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { parsePluginRunStep, runClaimedIn, stepOf } from '../plugin-operation-checks'
 import { PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN } from './plugin-service-common'
@@ -122,7 +121,7 @@ export interface PluginStepDeps {
    */
   switchStops?: (companyId: string, userId: string, stepKey: string) => boolean
   /** Whether the step's run on a record waits, whom it waited for and what it goes on from (services/run-waits.ts). Absent: it never does. */
-  standing?: RunWaits['standing']
+  standing?: (companyId: string, recordId: string, runStep: string) => { waiting: boolean; waitedFor: string | null; goesOnFrom: string | null }
   /** The record engine's action (its `who`, `mayAct`, compare-and-set): how a meeting read moves its まとまり. */
   act?: (member: Member, actor: ActorInput, recordId: string, action: string, body: unknown) => Promise<Outcome<unknown>>
   /** What a step's `opens_on` needs. Absent: nothing opens by itself. */
