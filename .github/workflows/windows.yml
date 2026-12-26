@@ -63,8 +63,17 @@ jobs:
       # Without the tests that are about a Mac's permissions and links.
       - name: The app's git, against servers on this computer
         working-directory: client
-        shell: bash
-        run: npx tsx --test --test-reporter=tap tests/app-git-askpass.test.ts tests/git-token-server.test.ts
+        shell: pwsh
+        # As on a member's computer: no Git for Windows, and the app under a user name with a space and Japanese.
+        run: |
+          $user = Join-Path $env:RUNNER_TEMP '利用者 名'
+          New-Item -ItemType Directory "$user\tmp" | Out-Null
+          Copy-Item -Recurse node_modules/dugite/git "$user\git"
+          $env:LOCAL_GIT_DIRECTORY = "$user\git"
+          $env:TEMP = $env:TMP = "$user\tmp"
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch '\\Git\\' }) -join ';'
+          if (Get-Command git, sh, bash -ErrorAction SilentlyContinue | Where-Object Source -notmatch 'System32|WindowsApps') { throw 'a git is still on PATH' }
+          npx tsx --test --test-reporter=tap tests/app-git-askpass.test.ts tests/git-token-server.test.ts
       # No test may be skipped here: a run that started nothing must not be green.
       - name: The operator's Windows tests
         working-directory: client

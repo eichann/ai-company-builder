@@ -107,6 +107,8 @@ export async function ensurePromisorConfig(git: SimpleGit, log: SyncLogger = saf
 // server (the app was pointed elsewhere since) must neither sync nor hand that server the token.
 
 export const OTHER_SERVER_MESSAGE = 'このフォルダは別のサーバーの会社のものです。今のサーバーでは同期できません。'
+export const GIT_NOT_STARTED_MESSAGE = 'アプリの部品を起動できませんでした。アプリを開き直してください。直らないときは、管理者に連絡してください。'
+export const ORIGIN_NOT_ANSWERED_MESSAGE = 'このフォルダの状態を確認できませんでした。少し待ってからもう一度お試しください。直らないときは、アプリを開き直してください。'
 
 // This computer's own names are one server (a development server reached as localhost or 127.0.0.1).
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
@@ -151,20 +153,32 @@ function sshOnServer(url: string, server: string): boolean {
   }
 }
 
-export type OriginVerdict = 'on-server' | 'other-server' | 'no-origin'
+/** `git-not-started` and `no-answer`: not known, so the folder is not used and no server gets the token. */
+export type OriginVerdict = 'on-server' | 'no-origin' | 'other-server' | 'git-not-started' | 'no-answer'
+
+/** Why a folder with this verdict is not used now (null: it is), the one place that says so. */
+const REFUSALS = {
+  'on-server': null,
+  'no-origin': null,
+  'other-server': { errorType: 'other_server', message: OTHER_SERVER_MESSAGE },
+  'git-not-started': { errorType: 'unknown', message: GIT_NOT_STARTED_MESSAGE },
+  'no-answer': { errorType: 'unknown', message: ORIGIN_NOT_ANSWERED_MESSAGE },
+} as const satisfies Record<OriginVerdict, { errorType: string; message: string } | null>
+export type OriginRefusal = NonNullable<(typeof REFUSALS)[OriginVerdict]>
+export const originRefusal = (verdict: OriginVerdict): OriginRefusal | null => REFUSALS[verdict]
 
 /**
  * Where origin points, from the addresses git itself would use (`git remote get-url --all origin`
  * and `--push`: every config file and include, `insteadOf` / `pushInsteadOf` applied; run without
  * the token, services/app-git.ts): `on-server` when every one is on `server` (an old ssh address of
  * the server's host too: sync moves it to https before anything else; a local path or file URL, which
- * no credentials reach); `other-server` otherwise;
+ * no credentials reach); `other-server` when one is not; `no-answer` when git named none;
  * `no-origin` when git reported no repository or no origin (first setup, a clone, `ls-remote` by
  * an address that came from this server).
  */
 export function originVerdict(urls: readonly string[] | 'no-origin', server: string): OriginVerdict {
   if (urls === 'no-origin') return 'no-origin'
-  if (urls.length === 0) return 'other-server'
+  if (urls.length === 0) return 'no-answer'
   // A local path or file URL is no server at all (the sync harness, a server on this machine): no credentials go there.
   return urls.every(url => explicitRemoteAllowed(url, server) || sshOnServer(url, server)) ? 'on-server' : 'other-server'
 }

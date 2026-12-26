@@ -400,7 +400,7 @@ export interface GitLogResult {
 /** electron/sync/company-folder.ts (CompanyFolderDecision) */
 export type CompanyFolderDecisionView =
   | { action: 'firstSetup' | 'existingClone' | 'uploadExisting' }
-  | { action: 'refuse'; reason: 'otherRemote' | 'unrelatedRepo' | 'notEmpty'; message: string }
+  | { action: 'refuse'; reason: 'otherRemote' | 'unrelatedRepo' | 'notEmpty' | 'notKnown'; message: string }
 
 export interface InspectCompanyFolderResult {
   success: boolean

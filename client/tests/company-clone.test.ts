@@ -26,13 +26,13 @@ test('the company\'s own clone is found before its first sync, and nothing else 
     const inside = path.join(mine, '営業部')
     for (const dir of [plain, inside]) fs.mkdirSync(dir)
     const deps = {
-      serverUrl: () => SERVER, onOtherServer: () => false,
+      serverUrl: () => SERVER, originRefusal: () => null,
       // As git answers: a folder inside a clone tells the clone's origin.
       originOf: async (dir: string) => { try { return execFileSync('git', ['-C', dir, 'config', '--local', '--get', 'remote.origin.url'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() } catch { return null } },
     }
     assert.equal(await companyCloneAmong(deps, 'c1', [other, plain, inside, mine]), mine)
     assert.equal(await companyCloneAmong(deps, 'c1', [other, plain, inside]), null)
-    assert.equal(await companyCloneAmong({ ...deps, onOtherServer: dir => dir === mine }, 'c1', [mine]), null)
+    assert.equal(await companyCloneAmong({ ...deps, originRefusal: dir => (dir === mine ? 'refused' : null) }, 'c1', [mine]), null)
     assert.equal(await companyCloneAmong(deps, 'c1', [mine, clone('again', 'c1')]), null)
   } finally {
     fs.rmSync(base, { recursive: true, force: true })
