@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { checkFolder } from '../src/checker'
-import { SAMPLE_CONNECTOR_DIR, acbTools, connectorSpec, findConnectors, listLines, specLines } from '../src/connectors'
+import { MAIL_CONTACT, SAMPLE_CONNECTOR_DIR, acbTools, connectorSpec, findConnectors, listLines, specLines } from '../src/connectors'
 import { parsePluginManifest } from '../src/contract'
 import { createPluginWith } from '../src/create'
 import { loadPlugin } from '../src/load'
@@ -33,18 +33,26 @@ test('連携の宣言から、できる事を全部出す（形の違う2つと�
 
 test('会社名を直すような、連携に無い事を「できない」と言う', () => {
   const company = connectorSpec(hub.manifest).cannot.find(c => c.object === 'company')!
-  assert.ok(company.cannot.includes('直す') && company.imported)
+  assert.ok(company.cannot.includes('直す') && company.imported === 'linked')
   assert.ok(!connectorSpec(hub.manifest).cannot.find(c => c.object === 'deal')!.cannot.includes('直す'))
 })
 
 test('人が必ず押すと言うのは、本体が決めている物だけ', () => {
   const notes = (name: string) => connectorSpec(hub.manifest).operations.find(o => o.name === name)!.notes.join()
   assert.match(notes('create_deal'), /必ず人が押す/)
-  assert.doesNotMatch(notes('update_deal'), /必ず人が押す/)
+  assert.match(notes('update_deal'), /お金の欄.*必ず人が押す/)
+  assert.doesNotMatch(notes('update_deal').replace(/お金の欄[^,]*/, ''), /必ず人が押す/)
+  assert.doesNotMatch(notes('log_meeting'), /必ず人が押す/)
 })
 
 test('住所と鍵の置き場所は出さない（業務プラグインに写されないように）', () => {
   for (const c of found) assert.doesNotMatch(JSON.stringify(connectorSpec(c.manifest)) + specLines(connectorSpec(c.manifest)).join(), /https?:|authorization|\/crm\/|\/people/i)
+})
+
+test('メールの宛先になる物の名前は、本体と同じ', async () => {
+  const core = readFileSync(join(import.meta.dirname, '../../server/src/services/plugins/plugin-service-common.ts'), 'utf8')
+  assert.equal(/export const CONTACT_OBJECT = '(\w+)'/.exec(core)?.[1], MAIL_CONTACT)
+  assert.ok(connectorSpec(hub.manifest).write.some(l => l.trim() === `${MAIL_CONTACT}: {}`))
 })
 
 test('見つからない時も、読めない時も、どこを見たかを言う', () => {

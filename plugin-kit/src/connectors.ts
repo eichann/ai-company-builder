@@ -69,7 +69,7 @@ export interface ConnectorSpec {
   operations: OperationLine[]
   events: Array<{ name: string; fields: string[] }>
   /** Each object with what no operation does to it. */
-  cannot: Array<{ object: string; can: string[]; cannot: string[]; imported: boolean }>
+  cannot: Array<{ object: string; can: string[]; cannot: string[]; imported: 'list' | 'linked' | null; setsItself: string[] }>
   /** The site the AI operates in the app's browser, when the connector is one. */
   browser: boolean
   /** The test company has a practice copy of its service (only the one the kit's own sample speaks to). */
@@ -92,7 +92,11 @@ export function connectorSpec(m: PluginManifest): ConnectorSpec {
       notes: o.kind === 'read' ? [] : [
         REACH[o.reaches], UNDO[o.undo], asksFirst(o) ? PRESS_ALWAYS : PRESS_PLUGIN,
         ...(o.fields === 'mapped' ? ['書ける項目は、会社の読み替え表（mapping.yaml）に書いた物だけ'] : []),
+        // The core's own rule (`writeAsksFirst`): the type's field says it, whatever the plugin or the company chooses.
+        ...(o.attachTo ? [] : ['お金の欄（型の money: true）を書く時は、必ず人が押す（本体の決まり）']),
         ...(o.attachTo ? [`${o.attachTo} に付けて作る（中身: ${Object.keys(o.content).join('・')}）`] : []),
+        ...(o.createsRecord ? ['作った物は、外の道具のほかの記録とはつながらない（つなぐのは人が外の道具でする）'] : []),
+        ...(o.correlationProperty ? [`外の道具に、控えの番号を入れる項目「${o.correlationProperty}」が要る（その道具の管理者が先に作る）`] : []),
       ],
     })),
     ...Object.entries(m.searches ?? {}).map(([name, s]): OperationLine => ({
@@ -117,12 +121,20 @@ export function connectorSpec(m: PluginManifest): ConnectorSpec {
         ...Object.values(m.searches ?? {}).filter(s => s.object === object).map((): Verb => 'search'),
       ])
       const verbs = Object.keys(VERBS) as Verb[]
-      return { object, can: verbs.filter(v => can.has(v)).map(v => VERBS[v]), cannot: verbs.filter(v => !can.has(v)).map(v => VERBS[v]), imported: m.objects[object].endpoints.get !== undefined }
+      return { object, can: verbs.filter(v => can.has(v)).map(v => VERBS[v]), cannot: verbs.filter(v => !can.has(v)).map(v => VERBS[v]), imported: importOf(m, object), setsItself: m.objects[object].autoProperties }
     }),
     browser: m.browser !== undefined,
     practice: hasPractice(m),
     write: m.browser ? [] : useLines(m),
   }
+}
+
+/** The core's own name for the people a mail may go to (server plugin-service-common.ts `CONTACT_OBJECT`; compared in tests/connectors.test.ts). */
+export const MAIL_CONTACT = 'contact'
+/** How the import reaches an object (plugin-import.ts): by its own list, only through a link of one it lists, or never. */
+function importOf(m: PluginManifest, object: string): 'list' | 'linked' | null {
+  const at = m.objects[object].endpoints
+  return at.get === undefined ? null : at.search ? 'list' : 'linked'
 }
 
 /** The kit has one practice service: the one its sample connector is written for. */
@@ -143,7 +155,7 @@ export function useLines(m: PluginManifest): string[] {
   return [
     ...(calls.length ? ['  contract: 3   # いまの contract の行を書き換える'] : []),
     `  connector: ${m.id} >= ${m.version}`,
-    ...(kept.length ? ['  objects:', ...kept.map(o => `    ${o}: { record_type: <この業務の型> }`)] : []),
+    ...(kept.length ? ['  objects:', ...kept.map(o => `    ${o}: ${o === MAIL_CONTACT ? '{}' : '{ record_type: <この業務の型> }'}`)] : []),
     ...(Object.keys(m.operations).length ? ['  operations:', ...Object.entries(m.operations).map(([n, o]) => `    ${n}: { who: [viewer] }   # ${o.label}`)] : []),
     ...(calls.length ? ['  calls:', ...calls.map(([n, c]) => `    ${n}: { who: [admin] }   # ${c.label}`)] : []),
   ]
@@ -162,8 +174,11 @@ export function specLines(s: ConnectorSpec): string[] {
     ...(s.operations.length === 0 ? ['- 操作の宣言がありません'] : []),
     ...(s.browser ? ['- 画面をブラウザで操作する連携です。操作は plugin.yaml の browser にあります'] : []),
     ...(s.events.length ? ['', '外から届く知らせ:', ...s.events.map(e => `- ${e.name}（${e.fields.join('・')}）`)] : []),
-    ...(s.cannot.length ? ['', 'できない事:', ...s.cannot.map(c => `- ${c.object}: ${c.cannot.join('・')} は、ありません${c.imported && !c.can.includes(VERBS.read) ? '（ACB の記録への取り込みでは読めます。読み替え表に書きます）' : ''}`)] : []),
-    ...(s.write.length ? ['', '業務プラグインの plugin.yaml には、使う物だけを、一番上の段にこの形で書きます（who は、だれが使えるか）:', ...s.write.map(l => l.slice(2)).map(l => `    ${l}`)] : []),
+    ...(s.cannot.length ? ['', 'できない事:', ...s.cannot.map(c => `- ${c.object}: ${c.cannot.join('・')} は、ありません${c.setsItself.length ? `（外の道具が自分で計算する項目: ${c.setsItself.join('・')}。書くと、その計算が止まります）` : ''}`)] : []),
+    ...(s.cannot.some(c => c.imported) ? ['', 'ACB への取り込み（読み替え表に書いた項目だけを、ACB の記録にします）:', ...s.cannot.flatMap(c => (
+      c.imported === 'list' ? [`- ${c.object}: 一覧ごと取り込めます（どこまでかは、読み替え表の import）`]
+        : c.imported === 'linked' ? [`- ${c.object}: ${c.object === MAIL_CONTACT ? 'メールの宛先の候補になります（取り込んだ記録につながっている人）。人を記録にはしないので、objects には {} と書きます' : '取り込む記録につながっている物だけ、一緒に入ります。これだけの一覧は取り込めません'}`] : []))] : []),
+    ...(s.write.length ? ['', '業務プラグインの plugin.yaml には、使う物だけを、一番上の段にこの形で書きます（who は、だれが使えるか。ACB の記録にしない物は、{} とします）:', ...s.write.map(l => l.slice(2)).map(l => `    ${l}`)] : []),
     '', s.practice ? 'テスト会社（preview --real・test）には、このサービスの練習用の相手があります。' : 'テスト会社（preview --real・test）には、このサービスの練習用の相手がありません。下見とデモまでで確かめます。',
     '業務に要る操作がここに無い時は、「この連携では足りない: 〜」と人に言います。業務プラグインに、外の道具の住所や話し方を書いて補いません（連携プラグインを直す、別の仕事です）。',
   ]
