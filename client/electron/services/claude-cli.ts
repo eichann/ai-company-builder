@@ -16,6 +16,23 @@ export interface ClaudeCli {
   path(): string
 }
 
+/**
+ * Where Claude Code is on Windows, best first. A real .exe starts by itself, from any path; npm's `claude.cmd` only
+ * points to the package's own .exe (2.1.329 and later), so that one is named before it. A `.cmd` alone (an older
+ * package) can only run through cmd.exe, which cannot carry every argument: the browser operator refuses it.
+ */
+export function windowsClaudePaths(home: string): string[] {
+  const { join } = path.win32
+  const npm = [join(home, 'AppData', 'Roaming', 'npm'), join(home, '.npm-global')]
+  return [
+    join(home, '.local', 'bin', 'claude.exe'), // the native installer (irm https://claude.ai/install.ps1 | iex)
+    ...npm.map(prefix => join(prefix, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe')),
+    ...npm.map(prefix => join(prefix, 'claude.cmd')),
+    join(home, '.npm-global', 'bin', 'claude.cmd'),
+    join(home, '.local', 'bin', 'claude.cmd'),
+  ]
+}
+
 const CLAUDE_STATUS_TTL = 30_000 // Re-check every 30 seconds
 
 /**
@@ -28,22 +45,7 @@ function findClaudeCodeCli(): string | null {
   // causing spawn EBADF errors. Use fs.existsSync on known paths instead.
 
   if (process.platform === 'win32') {
-    const home = os.homedir()
-    const winPaths = [
-      // Native installer (irm https://claude.ai/install.ps1 | iex) — preferred:
-      // a real .exe spawns directly without a shell, even from paths with spaces.
-      path.join(home, '.local', 'bin', 'claude.exe'),
-      // npm global install (npm i -g @anthropic-ai/claude-code)
-      path.join(home, 'AppData', 'Roaming', 'npm', 'claude.cmd'),
-      path.join(home, '.npm-global', 'claude.cmd'),
-      path.join(home, '.npm-global', 'bin', 'claude.cmd'),
-      // .cmd shim sometimes placed next to the native install
-      path.join(home, '.local', 'bin', 'claude.cmd'),
-    ]
-    for (const p of winPaths) {
-      if (fs.existsSync(p)) return p
-    }
-    return null
+    return windowsClaudePaths(os.homedir()).find(p => fs.existsSync(p)) ?? null
   }
 
   // macOS / Linux: search common paths

@@ -11,6 +11,7 @@
  */
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams, type SpawnOptions } from 'node:child_process'
 import { fstatSync, openSync } from 'node:fs'
+import { posix, win32 } from 'node:path'
 import { logWarn } from './app-log'
 
 export interface HostProcessStart {
@@ -27,6 +28,14 @@ export interface HostProcessStart {
   ownGroup?: boolean
   /** Windows: a `.cmd` / `.bat` may be run by cmd.exe. Without it, one does not start. */
   batchThroughShell?: boolean
+}
+
+/**
+ * A path that names one file whatever the current folder and drive are, never something to look up on PATH. On Windows
+ * `\claude.exe` and `C:claude.exe` depend on the current drive or folder: not full. A share (`\\server\…`) is.
+ */
+export function isFullPath(file: string, platform: NodeJS.Platform = process.platform): boolean {
+  return platform === 'win32' ? win32.isAbsolute(file) && win32.parse(file).root.length > 1 : posix.isAbsolute(file)
 }
 
 const CLOSE_INHERITED_THEN_EXEC =
