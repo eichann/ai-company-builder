@@ -1,0 +1,165 @@
+// A stand-in for the `electron` module, for tests/browser-window-guards.test.ts: the shell's browser window
+// (client/electron/browser-window.ts) runs under plain Node, so each guard it puts on a session and a page is seen to be
+// there, asked, and answering, in the Linux run of a pull request. It records and never acts: no window, no network. What a
+// browser engine does with those answers is the real Electron's to show (tests/browser-window-electron.test.ts).
+import { EventEmitter } from 'node:events'
+
+type Listener = (...args: never[]) => unknown
+/** A `webRequest` hook: Electron keeps the last one set. */
+type RequestHook = (details: Record<string, unknown>, callback: (answer: Record<string, unknown>) => void) => void
+
+/** What happened, in order (`proxy`, `load`, `closed connections`…), for the rules about order. */
+export const happened: string[] = []
+
+export interface FakeCookie { name: string; value: string; domain: string; path: string; hostOnly: boolean; secure: boolean; httpOnly: boolean; sameSite: 'lax' }
+
+export class FakeSession extends EventEmitter {
+  readonly hooks: Record<string, RequestHook> = {}
+  readonly webRequest = Object.fromEntries(['onBeforeRequest', 'onBeforeSendHeaders', 'onHeadersReceived', 'onCompleted', 'onErrorOccurred']
+    .map(name => [name, (hook: RequestHook) => { this.hooks[name] = hook }]))
+  readonly permissions: Record<'request' | 'check' | 'device', ((...args: unknown[]) => unknown) | null> = { request: null, check: null, device: null }
+  readonly proxies: Array<{ mode: string; script: string; rules: string }> = []
+  jar: FakeCookie[] = []
+  constructor(readonly name: string) { super() }
+  setPermissionRequestHandler(f: (...args: unknown[]) => unknown) { this.permissions.request = f }
+  setPermissionCheckHandler(f: (...args: unknown[]) => unknown) { this.permissions.check = f }
+  setDevicePermissionHandler(f: (...args: unknown[]) => unknown) { this.permissions.device = f }
+  async setProxy(p: { mode: string; pacScript?: string; proxyRules?: string }) {
+    this.proxies.push({ mode: p.mode, script: Buffer.from((p.pacScript ?? '').split('base64,')[1] ?? '', 'base64').toString(), rules: p.proxyRules ?? '' })
+    happened.push(`${this.name} proxy`)
+  }
+  async closeAllConnections() { happened.push(`${this.name} connections closed`) }
+  async clearStorageData(options?: { storages?: string[] }) {
+    happened.push(`${this.name} cleared ${options?.storages?.join() ?? 'storage'}`)
+    if (!options?.storages) this.jar = []
+  }
+  async clearCache() {}
+  async clearAuthCache() {}
+  async clearData() {}
+  readonly cookies = {
+    get: async (filter: { url?: string }): Promise<FakeCookie[]> => {
+      if (!filter.url) return [...this.jar]
+      const at = new URL(filter.url)
+      return this.jar.filter(c => at.pathname.startsWith(c.path) && (at.hostname === c.domain.replace(/^\./, '') || (!c.hostOnly && at.hostname.endsWith(c.domain))))
+    },
+    set: async (c: { url: string; name: string; value: string; domain?: string; path?: string }) => {
+      this.jar.push({ name: c.name, value: c.value, domain: c.domain ?? new URL(c.url).hostname, path: c.path ?? '/', hostOnly: !c.domain, secure: true, httpOnly: true, sameSite: 'lax' })
+    },
+  }
+  /** Asks the session's request hook, as Chromium does. */
+  async asks(details: Record<string, unknown>, hook = 'onBeforeRequest'): Promise<Record<string, unknown>> {
+    const f = this.hooks[hook]
+    if (!f) return { cancel: false, unguarded: true }
+    return new Promise(resolve => f({ id: ++nextRequest, method: 'GET', resourceType: 'xhr', ...details }, resolve))
+  }
+}
+
+let nextRequest = 0
+let nextContents = 0
+export const sessions = new Map<string, FakeSession>()
+export const session = {
+  fromPartition(name: string): FakeSession {
+    const known = sessions.get(name) ?? new FakeSession(name)
+    sessions.set(name, known)
+    return known
+  },
+}
+
+export class FakeDebugger extends EventEmitter {
+  attached = false
+  readonly commands: string[] = []
+  isAttached() { return this.attached }
+  attach() { this.attached = true }
+  detach() { this.attached = false }
+  async sendCommand(method: string) { this.commands.push(method); return {} }
+}
+
+export class FakeContents extends EventEmitter {
+  readonly id = ++nextContents
+  readonly debugger = new FakeDebugger()
+  destroyed = false
+  url = ''
+  webrtc = ''
+  loads: string[] = []
+  stopped = 0
+  opens: ((details: Record<string, unknown>) => { action: string; overrideBrowserWindowOptions?: Record<string, unknown>; createWindow?: (options: Record<string, unknown>) => FakeContents }) | null = null
+  readonly mainFrame = { processId: 7, origin: 'https://op.test', url: '', framesInSubtree: [] as unknown[] }
+  readonly navigationHistory = { getActiveIndex: () => 0, getEntryAtIndex: () => null, removeEntryAtIndex: () => false, canGoBack: () => false, goBack() {} }
+  constructor(readonly session: FakeSession) { super() }
+  setWebRTCIPHandlingPolicy(policy: string) { this.webrtc = policy }
+  setWindowOpenHandler(f: NonNullable<FakeContents['opens']>) { this.opens = f }
+  isDestroyed() { return this.destroyed }
+  isLoading() { return false }
+  getURL() { return this.url }
+  stop() { this.stopped++ }
+  print() {}
+  sendInputEvent() {}
+  async executeJavaScriptInIsolatedWorld() { return null }
+  async loadURL(url: string) {
+    happened.push(`${this.session.name} load ${url}`)
+    this.loads.push(url)
+    this.url = url
+    this.emit('did-navigate', {}, url)
+    this.emit('did-finish-load')
+  }
+  /** One event a page brings about; true: its default was prevented. */
+  tells(event: string, details: Record<string, unknown> = {}, ...more: unknown[]): boolean {
+    const told = { ...details, defaultPrevented: false, preventDefault() { told.defaultPrevented = true } }
+    this.emit(event, told, ...more)
+    return told.defaultPrevented
+  }
+}
+
+export class BrowserWindow extends EventEmitter {
+  static readonly made: BrowserWindow[] = []
+  readonly webContents: FakeContents
+  destroyed = false
+  constructor(readonly options: { webContents?: FakeContents; webPreferences?: { session?: FakeSession } & Record<string, unknown> } & Record<string, unknown>) {
+    super()
+    this.webContents = options.webContents ?? new FakeContents(options.webPreferences?.session ?? session.fromPartition('(none given)'))
+    BrowserWindow.made.push(this)
+  }
+  isDestroyed() { return this.destroyed }
+  isFocused() { return false }
+  isMinimized() { return false }
+  setTitle() {}
+  show() {}
+  showInactive() {}
+  focus() {}
+  restore() {}
+  setBounds() {}
+  setAlwaysOnTop() {}
+  loadURL(url: string) { return this.webContents.loadURL(url) }
+  destroy() {
+    if (this.destroyed) return
+    this.destroyed = true
+    this.webContents.destroyed = true
+    this.webContents.emit('destroyed')
+    this.emit('closed')
+  }
+}
+
+/** A request of main's own: `answers` is told of each as it is ended, and gives the site's answer. */
+export interface FakeRequest { url: string; method: string; session: FakeSession; redirect: string; credentials: string }
+interface FakeAnswer { status: number; headers: Record<string, string | string[]>; body: string }
+export const network: { answers: (request: FakeRequest) => FakeAnswer } = { answers: () => ({ status: 200, headers: {}, body: '' }) }
+export const net = {
+  request(options: FakeRequest) {
+    const made = new EventEmitter() as EventEmitter & Record<string, Listener>
+    made.setHeader = () => {}
+    made.abort = () => {}
+    made.end = () => {
+      void Promise.resolve(network.answers(options)).then(answer => {
+        const response = Object.assign(new EventEmitter(), { statusCode: answer.status, headers: answer.headers })
+        made.emit('response', response)
+        response.emit('data', Buffer.from(answer.body))
+        response.emit('end')
+      })
+    }
+    return made
+  },
+}
+
+export const dialog = { showMessageBox: async () => ({ response: 0 }) }
+export const nativeImage = {}
+export const screen = {}

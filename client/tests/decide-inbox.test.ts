@@ -191,13 +191,13 @@ test('a set being corrected is one row that opens its record and says how it sta
     const { items } = (withSetRows(of(correcting)) as Extract<DecideState, { status: 'ready' }>).answer
     assert.deepEqual(items.map(i => [i.key, decideLine(i)]), [['set:run-2', words]])
     assert.deepEqual(decideOpenOf(items[0]), { record: 'deal-abc123' })
-    assert.equal(setsToPress(of(correcting)).size, 0)
+    assert.equal(setsToPress(of(correcting)).length, 0)
     assert.equal(rowMarksOf(of(correcting)).get('deal-abc123')?.words, words)
     // The record's own row is the record's: its notices are not shown a second time.
     assert.ok(decideRecordIds(of(correcting))!.has('deal-abc123'))
   }
   // A word this app does not know is no correction: the set as before.
-  assert.equal(setsToPress(of('later')).size, 1)
+  assert.equal(setsToPress(of('later')).length, 1)
 })
 
 test('a set\'s own row (a mail draft only, on its 案件) leaves the 案件\'s notices in お知らせ: it shows the set, not the 案件', () => {

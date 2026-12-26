@@ -287,8 +287,8 @@ export interface ChatServerConfig extends AgentHost {
   getBrokerEnv?: (request: { agent: AgentId; companyId: string; conversationId: string; department: string | null }) => Promise<Record<string, string>>
   /** Cancel a conversation's pending tool approvals and choice cards (a stopped turn). */
   cancelInteractions?: (appSessionId: string) => void
-  /** A response of the conversation ended (finished, failed or stopped): no turn of it runs now unless another began. */
-  turnEnded?: (appSessionId: string, completed: boolean) => void
+  /** A response of the conversation ended (finished, failed or stopped): no turn of it runs now unless another began. `said`: a reply the AI ended by itself, else null. */
+  turnEnded?: (appSessionId: string, said: string | null) => void
   /**
    * The emergency stop before a turn in this company (services/agent-stop.ts):
    * `refused` = the AI is stopped (the turn is not started); `toolStopped`
@@ -1159,11 +1159,11 @@ export async function startChatServer(config: ChatServerConfig) {
     if (running.signal.aborted) stopSecondOpinion(); else running.signal.addEventListener('abort', stopSecondOpinion, { once: true })
     if (running.signal.aborted) stopBrowserRequest(); else running.signal.addEventListener('abort', stopBrowserRequest, { once: true })
     let released = false
-    const release = (outcome: 'finished' | 'failed' = 'failed', completed = false) => {
+    const release = (outcome: 'finished' | 'failed' = 'failed', said: string | null = null) => {
       if (released) return
       released = true
       running.signal.removeEventListener('abort', abortRelease)
-      running.end(completed)
+      running.end(said)
       turn?.end(outcome)
       // The turn's record token ends with it.
       void records?.close()
@@ -1227,9 +1227,9 @@ export async function startChatServer(config: ChatServerConfig) {
           agentSessionMap.set(appSessionId, { providerId: authMode, id: metadata.sessionId, modelId })
         }
       },
-      onFinish: ({ finishReason }) => {
+      onFinish: ({ finishReason, text }) => {
         // Ended by itself, and not at the AI's usage limit (which some agents answer as an ordinary reply).
-        release('finished', finishReason === 'stop' && ownLimits?.status !== 'rejected')
+        release('finished', finishReason === 'stop' && ownLimits?.status !== 'rejected' ? text : null)
         // A turn the provider answered: its sign-in works (a rejection remembered earlier is forgotten).
         if (!signInRejected && finishReason !== 'error') { try { connection.signInAccepted?.(signInTurn) } catch { /* side information only */ } }
       },

@@ -62,6 +62,7 @@ import { waitingFor } from './records'
 import { passedWaits } from './type-waits'
 import { logError, logId } from '../lib/error-log'
 import { isWaitsBeforeKey, waitOfRoundKey, waitRoundKey, waitsBeforeKey, waitsBeforeText, waitText } from '../../shared/core/type-waits'
+import { createNoticeMarks } from './notice-marks'
 import { companyRestoredText } from './outside-words'
 import { pushRefusedReasonOf, type PushLimitSettings } from './push-limits'
 import { sizeText } from '../../shared/core/push-limits'
@@ -1028,7 +1029,13 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     }
   }
 
+  const marks = createNoticeMarks({ companyData, clock, timeZoneOf: zoneOf, holidaysOf, workTypes: requestTypes })
+
   return {
+    /** What waits for a member and has no due of its own, marked: may it wait for the next gathering (notice-marks.ts)? */
+    markTurn: marks.markTurn,
+    markSets: marks.markSets,
+
     /**
      * The engine told these members about this entry (composition.ts): one
      * notice each (never the actor), then a content-free push to those who
@@ -1425,7 +1432,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (r.kind === 'run_question') {
           const { questionId, text } = questionNotice(r)!
           return {
-            id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text, questionId, createdAt: r.createdAt, read,
+            id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text, questionId, tellNow: marks.ofQuestion(member.companyId, questionId), createdAt: r.createdAt, read,
             ...(!read && nowMs - Date.parse(r.createdAt) < ASKED_DESKTOP_FRESH_MS ? { desktop: { title: text, body: '開いて確かめてください' } } : {}),
           }
         }

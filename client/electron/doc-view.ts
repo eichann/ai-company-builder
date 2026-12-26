@@ -38,7 +38,7 @@
 import { randomBytes } from 'node:crypto'
 import { BrowserWindow, session, WebContentsView, webContents as allWebContents, type Session, type WebContents } from 'electron'
 import { DOC_BLOCKED_PARTS_MAX, DOC_SCHEME, docSessionRequestAllowed, docViewNavigationAllowed, docViewOnScreen, docViewShortcutOf, parseDocFrameUrl } from '../shared/doc-frame'
-import { startRefusingProxy } from './browser-window'
+import { startRefusingProxy } from './browser-window-guards'
 import type { DocViewBounds } from '../shared/doc-frame'
 import type { DocViewHandle, DocViewHooks, DocViewPort } from './features/doc-frames/views'
 import { REVIEW_WORLD } from './features/doc-frames/review-world'
