@@ -10,6 +10,7 @@ import { retiredTypeWords, reusedRetiredNames } from '../../../shared/core/recor
 import type { PluginProblem } from '../../../shared/types/plugins'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
+import type { PluginInstallRow } from '../../ports/plugins'
 import type { Transactions } from '../../ports/transactions'
 import type { Member } from '../access'
 import type { PluginShelf } from './plugin-shelf'
