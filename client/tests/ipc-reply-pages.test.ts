@@ -99,6 +99,7 @@ test('never outside the today folder: another root, another shape, a climb, the 
 test('a link put in place of the page folder while it is being made is refused, nothing written through it', async () => {
   const day = '営業部/.personal/日々/2026-11-29'
   const shared = path.join(root, '営業部', '共有')
+  fs.mkdirSync(shared, { recursive: true })
   const before = fs.readdirSync(shared)
   const mkdir = fs.promises.mkdir
   let swapped = 0
@@ -113,7 +114,8 @@ test('a link put in place of the page folder while it is being made is refused, 
     return made
   }) as typeof fs.promises.mkdir
   try {
-    assert.equal((await save({ todayFolder: day })).success, false)
+    // Refused by that check, not failed by something else.
+    assert.match((await save({ todayFolder: day })).error ?? '', /今日のフォルダが見つかりません/)
   } finally {
     fs.promises.mkdir = mkdir
   }
