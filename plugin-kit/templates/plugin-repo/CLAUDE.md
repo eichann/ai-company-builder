@@ -40,7 +40,7 @@ holds only what this repository adds.
 
 **To build or change a plugin, follow the skill `build-business-plugin` (`.claude/skills/`), whatever the request looks
 like** (a talk, a file, "make me a board"). Its order is the rule: show the flow on one sheet (trigger → the AI finishes
-→ a person checks) before `create` or any type; run the AI's step for real (`run-step`) before any screen.
+→ a person checks) before `create` or any type; run each step the AI starts by itself for real (`run-step`) before any screen.
 
 The fake bridge (`preview --serve`, `test-ui`) is for how screens look. Whether people may see, act and approve is
 decided by the core: check it with `test` and `preview --real` before calling a change done. Both work for a plugin with
@@ -55,7 +55,7 @@ a connector and for one in ACB only.
   `ui-chat`). A screen tells ACB what it shows (`acb.screen.context`) and draws what the consult AI's tools hand it
   (`acb.consult.watch`); sending and approving are the core's sheet (`acb.runs.confirm`).
 - An action a person presses gets `ai_on_request` (their AI may do it when asked) unless it is a decision kept as theirs,
-  sending outside, money or an approval. Leaving it out elsewhere is the FDE's call, not yours.
+  sending or deleting outside, money or an approval. Leaving it out elsewhere is the FDE's call, not yours.
 - A screen may run an action only if its type lists `plugin` in `via`; an operation only as an
   approval request, and only if its use lists `plugin` in `via`.
 - A screen that picks the op from a table declares the ops it may pick: `// acb-kit ops: records.query, records.act`.
