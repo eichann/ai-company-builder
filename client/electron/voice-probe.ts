@@ -15,6 +15,17 @@ import { logCode, logInfo } from './app-log'
 // shows 「確認中…」 and offers 「もう一度確認」 if one fails or times out.
 export const HELPER_TIMEOUT_MS = 30_000
 
+/**
+ * What the helper gets of the app's environment: whose account it runs in (its settings, its temporary folder, its text
+ * encoding), and its own switch for timing. It reads nothing else, so nothing else of the app's is handed on.
+ */
+export const VOICE_HELPER_ENV = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', '__CF_USER_TEXT_ENCODING', 'ACB_SPEECH_TIMING'] as const
+
+/** The one way the helper is started, in every mode. */
+export function startVoiceHelper(binary: string, args: readonly string[]) {
+  return startHostProcess({ command: binary, args, env: Object.fromEntries(VOICE_HELPER_ENV.map(name => [name, process.env[name]])) })
+}
+
 // Helper error codes (SpeechHelper.swift) that will not change while the app
 // runs. Everything else the helper reports (Speech service unavailable, the
 // Japanese model not installed yet, …) depends on system services and assets
@@ -45,7 +56,7 @@ function runHelper(binary: string, args: string[], timeoutMs: number, onMessage:
       if (totalMs > 3000 || outcome.kind !== 'exited') logInfo('voice', 'helper run', { mode: logCode(args[0]), outcome: logCode(outcome.kind), totalMs, execToMainMs: launchMs })
       resolve(outcome)
     }
-    const child = startHostProcess({ command: binary, args, env: process.env })
+    const child = startVoiceHelper(binary, args)
     timer = setTimeout(() => { stopHostProcess(child, 'SIGKILL'); finish({ kind: 'timeout' }) }, timeoutMs)
     createInterface({ input: child.stdout }).on('line', line => {
       try {
