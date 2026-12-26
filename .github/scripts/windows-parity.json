@@ -436,13 +436,6 @@
       "tests": [
         "Claude Code: a read-only turn has only its read and question tools (an allowlist), no outside MCP server, the rest denied"
       ]
-    },
-    {
-      "kind": "app",
-      "why": "refused tools are explained in another way on Windows",
-      "tests": [
-        "Claude Code: what would go on or start after the reply is not run in any turn, and the AI is told what can be done instead"
-      ]
     }
   ],
   "tests/voice-formatter.test.ts": [
