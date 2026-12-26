@@ -3,6 +3,7 @@ import { ArrowBendDownRight, CheckCircle, Sparkle, Trash, User } from '@phosphor
 import type { CommentSeverity, Review, ReviewComment } from '../model'
 import { SEVERITY_ORDER, SeverityBadge } from './severity'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
+import { keyHints } from '../../../i18n/keyHints'
 
 function ReplyInput({
   onSubmit,
@@ -35,7 +36,7 @@ function ReplyInput({
         value={body}
         onChange={(e) => setBody(e.target.value)}
         onKeyDown={handleKeyDown}
-        placeholder="返信... (⌘+Enter)"
+        placeholder={keyHints('返信... (⌘+Enter)')}
         className="w-full h-14 px-2 py-1 rounded-small bg-zinc-900 border border-zinc-700 text-caption font-normal text-zinc-200 placeholder-zinc-500 resize-none focus:outline-none focus:ring-1 focus:ring-blue-500/50"
       />
       <div className="flex justify-end gap-1 mt-1">
