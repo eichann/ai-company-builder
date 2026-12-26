@@ -55,10 +55,10 @@ import {
   writeNestedRepoExcludes,
   type NestedRepoOverwriteResult,
 } from './nested-repos'
+import { ensureSkillScriptsLf } from './local-attributes'
 import { findLargeFiles, LARGE_FILE_THRESHOLD } from './large-files'
 import { moveOwnLinesToLocal, readLocalLargeFiles, writeLocalLargeFiles } from './local-ignores'
 import { ensureGitignoreUnionMerge, tidyMergedGitignores } from './gitignore-merge'
-import { ensureSkillScriptsLf } from './local-attributes'
 import { ensurePromisorConfig, OTHER_SERVER_MESSAGE, setRemoteUrl } from './remote'
 import { appliedExclusions, applySparseSelection, readSparseConfig, sparseConfigPath, staleExclusions, writeSparseConfig } from './sparse'
 import { exclusionsInside, isNotDownloaded } from '../../shared/sparse-paths'
