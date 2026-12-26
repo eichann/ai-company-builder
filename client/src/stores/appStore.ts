@@ -88,6 +88,10 @@ interface AppState {
   currentCompany: CompanyView | null
   /** The company the selector starts with (a switch to a company this computer does not know yet). */
   companyToChoose: string | null
+  /** What the selector says when a remembered company was not opened because this computer could not tell whose its folder is. */
+  notReopenedWhy: string | null
+  /** The company of the last session is being reopened (App.tsx): its answer is still wanted. */
+  reopening: boolean
 
   // AI model state
   aiModel: AIModel
@@ -106,7 +110,12 @@ interface AppState {
   setCurrentCompany: (company: CompanyView | null) => void
   addCompany: (company: CompanyView) => void
   /** Closes the company on screen and shows the selector with that company chosen. */
-  chooseCompany: (companyId: string) => void
+  chooseCompany: (companyId: string, why?: string | null) => void
+  startReopening: () => void
+  /** The member chooses a company instead (or signed out): the answer on its way changes nothing. */
+  stopReopening: () => void
+  /** The answer: `company` to open, or null with why it was not. Nothing after `stopReopening` or once a company is open. */
+  finishReopening: (company: CompanyView | null, why: string | null) => void
 
   // Chat markdown rendering toggle
   setChatMarkdownRender: (enabled: boolean) => void
@@ -127,6 +136,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   aiEffort: getInitialEffort(),
   currentCompany: null,
   companyToChoose: null,
+  notReopenedWhy: null,
+  reopening: false,
   chatMarkdownRender: getInitialChatMarkdownRender(),
   chatWorkView: getInitialChatWorkView(),
 
@@ -166,7 +177,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Another company or none (sign-out sets none): no view shows what it remembered of the last one, no list keeps
     // its place or a 取り消す, and an answer still on its way lands nowhere (tasks-ui.md "Working through a list").
     if (company?.id !== get().currentCompany?.id) leaveCompanyOnScreen()
-    set({ currentCompany: company, companyToChoose: null })
+    set({ currentCompany: company, companyToChoose: null, notReopenedWhy: null })
   },
 
   addCompany: (company) => {
@@ -174,12 +185,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       registerCompanyFolder(company.rootPath)
     }
     if (company.id !== get().currentCompany?.id) leaveCompanyOnScreen()
-    set({ currentCompany: company, companyToChoose: null })
+    set({ currentCompany: company, companyToChoose: null, notReopenedWhy: null })
   },
 
-  chooseCompany: (companyId) => {
+  chooseCompany: (companyId, why = null) => {
     get().setCurrentCompany(null)
-    set({ companyToChoose: companyId })
+    set({ companyToChoose: companyId, notReopenedWhy: why })
+  },
+
+  startReopening: () => set({ reopening: true }),
+  stopReopening: () => set({ reopening: false }),
+  finishReopening: (company, why) => {
+    if (!get().reopening) return
+    set({ reopening: false })
+    if (get().currentCompany) return
+    if (company) get().setCurrentCompany(company)
+    else set({ notReopenedWhy: why })
   },
 
   setChatMarkdownRender: (enabled) => {

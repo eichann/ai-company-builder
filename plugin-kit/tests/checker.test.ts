@@ -237,6 +237,35 @@ test('ui-network: fetch and an outside script', () => {
 /** The sample with this code in its screen. */
 const withCode = (code: string) => variant({ 'ui/index.js': [['async function load() {', `${code}\nasync function load() {`]] })
 
+test('ui-op: 画面から記録を作る呼び出しは、hands に作り方が無ければ、断られる前に書き方と一緒に言う', () => {
+  const found = (r: ReturnType<typeof variant>) => errors(r.findings, 'ui-op').filter(f => f.message.includes('hands.bridge')).length
+  const making = (type: string) => `const make = type => acb.call('records.create', { type${type}, title: 'x', requestId: 'r' })`
+  assert.equal(found(withCode(making(": 'deal'"))), 1)
+  assert.equal(found(withCode(making(''))), 1)
+  const handed = (code: string) => variant({ 'ui/index.js': [['async function load() {', `${code}\nasync function load() {`]], 'plugin.yaml': [[/^ui:/m, 'hands:\n  bridge:\n    deal: { create: { fields: [assignee], place: company } }\nui:']] })
+  assert.equal(found(handed(making(": 'deal'"))), 0)
+  assert.equal(found(handed(making(''))), 0)
+  assert.equal(found(handed(making(": 'customer'"))), 1)
+})
+
+test('ui-names: 一番外側で、ブラウザの決まった名前や、先に読んだファイルの名前を作ると、画面が白くなる前に言う', () => {
+  const at = (r: ReturnType<typeof variant>) => errors(r.findings, 'ui-names').map(f => [f.where, /「(\w+)」/.exec(f.message)?.[1]])
+  // The sample's own screens, and the kit's parts they load, clash nowhere.
+  assert.deepEqual(at(variant({})), [])
+  for (const code of ['const top = 1', 'function top() {}', 'let a = 1, top = 2', 'const { left, top } = {}', 'class top {}']) {
+    const line = readFileSync(join(SAMPLE_DIR, 'ui', 'index.js'), 'utf8').split('\n').findIndex(l => l.startsWith('async function load() {')) + 1
+    assert.deepEqual(at(withCode(code)), [[`ui/index.js:${line}`, 'top']], code)
+  }
+  assert.deepEqual(at(withCode('const location = 1')).map(x => x[1]), ['location'])
+  // Inside a function, a member, a word or a comment is not the page's top level; a name the window lets a script take is fine.
+  for (const code of ['function a() { const top = 1; return top }', '{ const top = 1; void top }', 'const box = { top: 1 }', "const say = 'const top = 1' // const top", 'const name = 1', 'var top = 1', 'const { top: above } = {}']) assert.deepEqual(at(withCode(code)), [], code)
+
+  const page = (tags: string) => variant({ 'ui/a.js': 'const rows = 1\n', 'ui/b.js': '\nconst rows = 2\n', 'ui/two.html': `<!doctype html>${tags}` })
+  assert.deepEqual(at(page('<script src="./a.js"></script><script defer src=./b.js></script>')), [['ui/b.js:2', 'rows']])
+  // A module has a top level of its own, and a script left out in a comment is not loaded.
+  assert.deepEqual(at(page('<script src="./a.js"></script><script type="module" src="./b.js"></script><!-- <script src="./b.js"></script> -->')), [])
+})
+
 test('ui-silent: 印刷・保存・確かめの窓は、画面の中で何も起きないので、代わりのやり方と一緒に直すところになる', () => {
   for (const [code, says] of [
     ['window.print()', '印刷'], ["b.addEventListener('click', window.print)", '印刷'], ['const p = () => print()', '印刷'],

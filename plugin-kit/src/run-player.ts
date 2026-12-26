@@ -73,6 +73,8 @@ interface Run {
   sealed: boolean
   /** An `act` is being applied: nothing else comes out until it is done. */
   busy: boolean
+  /** Each `act` written: how many events were out before it. */
+  acts: number[]
   waitSeq: number
 }
 
@@ -111,6 +113,7 @@ export function createRunPlayer(scripts: readonly RunScript[], host: RunPlayerHo
         let problem: string | null
         try { problem = await host.act(head.act.record ?? run.recordId, head.act, run.by) } catch (e) { problem = (e as Error).message || 'うまくいきませんでした' } finally { run.busy = false }
         if (problem) { emit(run, { kind: 'run_failed', text: `AI の作業を記録に書けませんでした（${problem}）`.slice(0, 300) }); return }
+        run.acts.push(run.events.length)
         // The next pause counts from when the change was written, however long it took.
         run.dueAt = host.now() + (run.queue[0]?.pause ?? 0)
         continue
@@ -172,7 +175,7 @@ export function createRunPlayer(scripts: readonly RunScript[], host: RunPlayerHo
       }
       const run: Run = {
         runId: `run-${String(nextRun++).padStart(4, '0')}`, recordId, step, label: script.label, by,
-        queue: [...script.items], dueAt: 0, events: [], open: null, ended: false, stopped: false, sealed: script.sealed === true, busy: false, waitSeq: 0,
+        queue: [...script.items], dueAt: 0, events: [], open: null, ended: false, stopped: false, sealed: script.sealed === true, busy: false, acts: [], waitSeq: 0,
       }
       runs.set(run.runId, run)
       requests.set(key, run.runId)
@@ -255,7 +258,7 @@ export function createRunPlayer(scripts: readonly RunScript[], host: RunPlayerHo
     /** Let every run out up to now (the demo's host calls it on a timer, so a confirm's sheet opens without a reader). */
     async pump() { for (const run of runs.values()) await pump(run) },
     /** Every run's full record (the host's view, for the demo and the tests). */
-    all: () => [...runs.values()].map(r => ({ runId: r.runId, recordId: r.recordId, step: r.step, by: r.by, state: stateOf(r), events: [...r.events] })),
+    all: () => [...runs.values()].map(r => ({ runId: r.runId, recordId: r.recordId, step: r.step, by: r.by, state: stateOf(r), events: [...r.events], acts: [...r.acts] })),
   }
 }
 

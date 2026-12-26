@@ -989,18 +989,18 @@ test('an archived task: 「アーカイブ済み」, ［戻す］ brings it back
 // ［＋ 新しいファイル］ (owner decision 2026-11-03, tasks-ui.md "A new file on a task only the member sees"):
 // only on an owner-only task; the name window offers the title; the file is made in today's folder by the
 // screen, linked at the version shown and opened (`file.open` = the active tab). A `.personal/` link row says
-// 「あなたの Mac だけにあるファイル」 instead of 「つながりが切れています」. SCREENSHOTS=<dir> writes the card and the window.
+// 「あなたの PC だけにあるファイル」 instead of 「つながりが切れています」. SCREENSHOTS=<dir> writes the card and the window.
 test('［＋ 新しいファイル］ only on an owner-only task: named, made in today\'s folder, linked, opened; .personal rows say so', async ({ page }) => {
   const state = await openPreview(page, 'task-card')
   const card = page.getByTestId('task-card')
   const links = card.getByRole('complementary', { name: 'つながっているもの' })
   await expect(links).toContainText('打ち合わせメモ.md')
-  await expect(links).toContainText('あなたの Mac だけにあるファイル')
+  await expect(links).toContainText('あなたの PC だけにあるファイル')
   await expect(links).not.toContainText('つながりが切れています')
   if (shots) await card.screenshot({ path: `${shots}/task-card-new-file.png` })
 
   await links.getByRole('button', { name: '新しいファイル' }).click()
-  await expect(page.getByRole('heading', { name: '新しいファイル（今日のフォルダ・あなたの Mac だけ）' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '新しいファイル（今日のフォルダ・あなたの PC だけ）' })).toBeVisible()
   const input = page.getByPlaceholder('メモ.md')
   const create = page.getByRole('button', { name: '作成', exact: true })
   await expect(input).toHaveValue('A社 見積書を 150万円 で作り直す.md')
@@ -1026,7 +1026,7 @@ test('a .personal file looked for and not on this PC says so in the words of eve
   await openPreview(page, 'task-card', { pc: 'looking' })
   await expect(links).toContainText('打ち合わせメモ.md')
   await expect(links).not.toContainText(NOT_FOUND_ON_THIS_PC)
-  await expect(links).not.toContainText('あなたの Mac だけにあるファイル')
+  await expect(links).not.toContainText('あなたの PC だけにあるファイル')
   expectNoPageErrors(state)
 })
 
@@ -1183,7 +1183,7 @@ test('a folder from the tree is linked; linked folders open in the tree, say who
   const folders = links.getByRole('region', { name: 'フォルダ' })
   await expect(folders).toContainText('月次')
   await expect(folders).toContainText('2人はこのフォルダを開けません')
-  await expect(folders).toContainText('この Mac には未ダウンロード')
+  await expect(folders).toContainText('この PC には未ダウンロード')
   if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/folder-links.png` })
   await folders.getByRole('button', { name: /^月次/ }).click()
   await expect(page.locator('#acted')).toContainText('reveal /Users/me/company/経理/月次')

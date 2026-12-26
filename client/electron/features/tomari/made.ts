@@ -46,8 +46,11 @@ export interface TomariMadeDeps {
   log?: Pick<SafeLog, 'warn'>
 }
 
-/** Where a company path is now: `ok` with its absolute path, or why it is not shown or opened. */
-type Placed = { ok: true; abs: string } | { ok: false; why: 'gone' | 'not-here' }
+/**
+ * Where a company path is now, or why it is not shown or opened. `named`: under the folder as the member opened it, the
+ * name the app's own path check knows. `real`: where it resolved (another spelling, when that folder is reached by a link).
+ */
+type Placed = { ok: true; named: string; real: string } | { ok: false; why: 'gone' | 'not-here' }
 
 export function createTomariMade(deps: TomariMadeDeps) {
   const log = deps.log ?? safeLog
@@ -89,8 +92,8 @@ export function createTomariMade(deps: TomariMadeDeps) {
       const realRoot = fs.realpathSync.native(root)
       const real = fs.realpathSync.native(at)
       if (real !== realRoot && !real.startsWith(realRoot + path.sep)) return { ok: false, why: 'not-here' }
-      // Opened where it resolved when checked (a name swapped for a link afterwards is not followed).
-      return { ok: true, abs: real }
+      // Another app opens where it resolved when checked (a name swapped for a link afterwards is not followed).
+      return { ok: true, named: at, real }
     } catch { return { ok: false, why: 'gone' } }
   }
 
@@ -169,8 +172,8 @@ export function createTomariMade(deps: TomariMadeDeps) {
       try { notDownloaded = deps.notDownloaded(companyRoot) } catch { notDownloaded = [] }
       const placed = place(companyRoot, file, await readableNow(companyId), notDownloaded)
       if (!placed.ok) return { ok: false, reason: placed.why }
-      if (opens === 'app') return { ok: true, opened: 'app', path: placed.abs }
-      const problem = await deps.openPath(placed.abs).catch(() => 'failed')
+      if (opens === 'app') return { ok: true, opened: 'app', path: placed.named }
+      const problem = await deps.openPath(placed.real).catch(() => 'failed')
       if (problem) { log.warn('[tomari] a made file did not open in its app'); return { ok: false, reason: 'failed' } }
       return { ok: true, opened: 'mac' }
     },

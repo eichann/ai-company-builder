@@ -180,7 +180,7 @@ interface AppShellProps {
    * Preview pages only (the plugin kit's one-file demo, client/tests/plugin-demo): where a plugin screen's
    * `acb-plugin://` page is served, and the ops the app does not have yet that the page answers. The app passes none.
    */
-  pluginPreview?: { frameUrl: (src: string) => string; demoStandIns?: DemoStandIns }
+  pluginPreview?: { frameUrl: (src: string) => string; demoStandIns?: DemoStandIns; previewDocument?: Parameters<typeof pluginSlots>[0]['previewDocument'] }
 }
 
 // A plan's state moving on any card (the chat's ［任せる］) makes the inbox read its plans again.
