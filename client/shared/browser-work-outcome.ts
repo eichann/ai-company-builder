@@ -1,7 +1,7 @@
 /**
  * What became of a write task: the one place that says of a run whether a write was done, was not, or may have gone out
- * without anybody knowing. The result card, the consultation AI's words, the 催促 and the card's buttons read the answer
- * here; none of them looks at the writes' outcomes and concludes again. Pure, and it holds no words.
+ * without anybody knowing. The result card, the consultation AI's words, the 催促, the card's buttons and a list's row read
+ * the answer here; none of them looks at the writes' outcomes and concludes again. Pure, and it holds no words.
  *
  * **In doubt is never "not sent".** Every outcome gets its standing in a switch without a default, so a new one does not
  * compile until somebody says which of the three it is.
@@ -9,7 +9,7 @@
  * The questions look at different writes, so each has its own answer: what the person pressed for (`request`) is not all
  * the run wrote, and whether anything may have reached the site (`reached`) is not whether it was kept there.
  *
- * Not here: whether a write may be sent (frame-writes.ts), how a test ended (`trialStopOf`), a list's row (list-work.ts).
+ * Not here: whether a write may be sent (frame-writes.ts), how a test ended (`trialStopOf`), what a list does next (list-work.ts).
  */
 import { browserValueText } from '../../shared/core/browser-run-promise'
 import type { BrowserRunWriteOutcome } from '../../shared/core/browser-run-log'

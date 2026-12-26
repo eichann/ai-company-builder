@@ -22,7 +22,7 @@ import { listBeside, listDiffers, listExpected, listPart, listUnplaced, listSame
 import { listRespelled } from '../../../shared/browser-list-spelling'
 import { BROWSER_LIST_TOOL_WORDS as T, LIST_VERB, type BrowserListAction, type BrowserListResult, type BrowserListView, type ListColumn } from '../../../shared/browser-list-card'
 import { BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS, WORK_WRITE_WHY_WORDS, pressValueShowable, type WorkAnswered } from '../../../shared/browser-frame-writes'
-import type { WorkEnd, WorkStopReason } from '../../../shared/browser-work-outcome'
+import type { WorkOutcome, WorkStopReason } from '../../../shared/browser-work-outcome'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
 import { logErrorKind, safeLog, type SafeLog } from '../../app-log'
 import type { FrameWriteRecord, WriterApplication } from './frame-writes'
@@ -191,19 +191,24 @@ interface RowRun {
   stop: ListStop | null
   /** The place that held another value than the table. */
   differs: string | null
-  ended: { end: WorkEnd; records: readonly FrameWriteRecord[]; unrecorded: boolean } | null
+  /** What became of its run, as it was judged once for every write run (browser-work-outcome.ts). */
+  ended: WorkOutcome<FrameWriteRecord> | null
   words: string
 }
 
-/** What became of a run, for its row and for the list; `now` null: nothing was let go, so the row waits as before. */
-function outcomeOf(g: RowRun): { now: ListRowNow | null; stop: ListStop | null } {
-  const records = g.ended?.records ?? []
+/**
+ * What a run's outcome means for its row and for the list (whether the write was done, was not or is in doubt is read off
+ * the outcome, never judged here); `now` null: nothing was let go, so the row waits as before.
+ */
+function rowAfter(g: RowRun): { now: ListRowNow | null; stop: ListStop | null } {
   const end = g.ended?.end ?? null
-  const left = records.find(r => r.outcome === 'done' || r.outcome === 'unknown' || r.outcome === 'site-refused')
-  if (left?.outcome === 'done') return { now: { state: 'done', ...(end?.kind === 'done' && end.business === 'matched' ? {} : { unseen: true as const }) }, stop: end?.kind === 'done' && end.business === 'differs' ? { kind: 'could-not', why: T.differs(g.row) } : g.stop }
-  if (left?.outcome === 'site-refused' && left.refusal === 'unchanged' && end?.kind !== 'unknown') return { now: { state: 'refused', why: T.siteRefused(left.status) }, stop: null }
-  // Let go, and nobody says how it ended; or the window lost the page, and a write of it may have gone out with nobody told.
-  if (left || end?.kind === 'unknown' || (g.let && !g.ended)) return { now: { state: 'unknown' }, stop: null }
+  // In doubt first; let go, and nobody says how it ended, is in doubt too.
+  if (g.ended ? g.ended.inDoubt.length > 0 : g.let) return { now: { state: 'unknown' }, stop: null }
+  if (g.ended?.done.length) return { now: { state: 'done', ...(end?.kind === 'done' && end.business === 'matched' ? {} : { unseen: true as const }) }, stop: end?.kind === 'done' && end.business === 'differs' ? { kind: 'could-not', why: T.differs(g.row) } : g.stop }
+  // The window lost the page, and a write of it may have gone out with nobody told: also after one the site refused.
+  if (end?.kind === 'unknown') return { now: { state: 'unknown' }, stop: null }
+  const bySite = g.ended?.notDone.find(r => r.outcome === 'site-refused')
+  if (bySite) return { now: { state: 'refused', why: T.siteRefused(bySite.status) }, stop: null }
   const ofEnd: ListStop | null = end?.kind !== 'stopped' ? null
     : end.why === 'need-login' ? { kind: 'login', row: g.row }
       : NOT_THE_ROW.includes(end.why) ? { kind: 'could-not', why: end.why === 'earlier-unknown' ? T.inDoubt : fact(BROWSER_WORK_WORDS.stoppedBy[end.why]) } : null
@@ -211,7 +216,7 @@ function outcomeOf(g: RowRun): { now: ListRowNow | null; stop: ListStop | null }
   // Let in once, the server never takes this row under this name again.
   if (g.let) return { now: { state: 'not-sent', why: T.notLeft }, stop }
   if (stop || g.halted) return { now: null, stop: g.halted ? null : stop }
-  const refused = records.filter(r => r.why !== null).at(-1)
+  const refused = g.ended?.notDone.filter(r => r.why !== null).at(-1)
   const why = g.differs !== null ? W.heldOther(g.differs) : refused?.why ? WORK_WRITE_WHY_WORDS[refused.why] : end?.kind === 'stopped' ? fact(BROWSER_WORK_WORDS.stoppedBy[end.why]) : T.noWrite
   return { now: { state: 'not-sent', why }, stop: null }
 }
@@ -347,7 +352,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
   }
 
   /** One row, as one run of the Skill. */
-  async function sendRow(l: Live, row: number): Promise<ReturnType<typeof outcomeOf> & { respell?: ReturnType<typeof respell>; skip?: true; recorded?: true }> {
+  async function sendRow(l: Live, row: number): Promise<ReturnType<typeof rowAfter> & { respell?: ReturnType<typeof respell>; skip?: true; recorded?: true }> {
     const { task } = l.kept
     const values = rowOf(l, row)
     if (!rowOk(values)) return { now: { state: 'not-sent', why: W.badValue }, stop: null }
@@ -436,7 +441,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       ;(deps.log ?? safeLog).warn('[browser] a row of a list ended without its end', { error: logErrorKind(e) })
     }
     if (skip) return { now: null, stop: null, skip: true }
-    return { ...outcomeOf({ row, let: going.let, halted: halted(), ...got, words }), respell: respelling, ...(got.ended && !got.ended.unrecorded ? { recorded: true as const } : {}) }
+    return { ...rowAfter({ row, let: going.let, halted: halted(), ...got, words }), respell: respelling, ...(got.ended && !got.ended.unrecorded ? { recorded: true as const } : {}) }
   }
 
   /** Why one press cannot stand for the rows left, as the first rows' writes show it, or null. */
