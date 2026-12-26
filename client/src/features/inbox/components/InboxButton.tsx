@@ -1,6 +1,7 @@
 import { Tray } from '@phosphor-icons/react'
 import { NewDot } from '../../../shared/ui/primitives'
 import { countText, decideButtonName, inboxButtonName } from '../model'
+import { keyHints } from '../../../i18n/keyHints'
 
 interface Counts {
   /** 新着: notices not looked at yet (`InboxView.counts.news`). */
@@ -43,7 +44,7 @@ interface Props extends Counts {
  * (⌘J).
  */
 export function InboxButton({ news, waiting, open, onToggle, decide }: Props) {
-  const name = decide === undefined ? inboxButtonName(news, waiting) : decideButtonName(decide)
+  const name = keyHints(decide === undefined ? inboxButtonName(news, waiting) : decideButtonName(decide))
   return (
     <button type="button" onClick={onToggle} aria-pressed={open} aria-label={name} title={name} data-inbox-button
       className="relative flex h-8 items-center gap-1 rounded-control px-1.5 text-text-muted transition-colors duration-fast hover:bg-surface-sunken hover:text-text aria-pressed:text-selected-text">

@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { ArrowClockwise, CalendarBlank, Eye, EyeSlash, FilePlus, FolderPlus, LockSimple } from '@phosphor-icons/react'
 import { ReadOnlyBadge } from '../../../shared/ui/ReadOnlyBadge'
 import { lastSegment, viewersLabel, type MyPrivateFolder } from '../../../../shared/private-folder-ui'
+import { keyHints } from '../../../i18n/keyHints'
 
 interface FileTreeHeaderProps {
   readOnly: boolean
@@ -34,7 +35,7 @@ export function FileTreeHeader({
       </span>
       <div className="flex items-center gap-1">
         {onOpenToday && (
-          <button onClick={onOpenToday} className={iconButton} title="今日のフォルダを開く（⌘⇧T）" aria-label="今日のフォルダを開く">
+          <button onClick={onOpenToday} className={iconButton} title={keyHints('今日のフォルダを開く（⌘⇧T）')} aria-label="今日のフォルダを開く">
             <CalendarBlank size={14} />
           </button>
         )}

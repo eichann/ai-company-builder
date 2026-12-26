@@ -5,6 +5,7 @@ import { agentShortLabel } from '../../../../shared/agents/registry'
 import { MAX_OTHER_LENGTH, choiceAnswerText, choiceCancelLabel, type ChoicePromptRecord, type ChoiceQuestion } from '../../../../shared/choice-prompt'
 import { buildChoiceAnswers, choiceAnswerLines, emptyDraft, toggleOption, toggleOther, type ChoiceDraft } from '../choicePromptState'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
+import { keyHints } from '../../../i18n/keyHints'
 
 type ChoiceRequest = Extract<AgentInteractionRequest, { kind: 'choices' }>
 
@@ -94,7 +95,7 @@ export function ChoicePromptCard({ request, onRespond }: { request: ChoiceReques
       <div className="sticky -bottom-4 -mx-4 -mb-4 mt-4 px-4 pt-3 pb-4 flex items-center gap-3 bg-white dark:bg-zinc-900 border-t border-gray-100 dark:border-zinc-800">
         <button type="button" disabled={sending} onClick={() => void respond({ cancelled: true })}
           className="px-3 py-1.5 text-xs rounded-control text-gray-500 dark:text-zinc-400 hover:bg-gray-100 dark:hover:bg-zinc-800 disabled:opacity-50">回答せずに閉じる</button>
-        <span className="ml-auto text-caption font-normal text-gray-400 dark:text-zinc-500 hidden sm:inline">⌘/Ctrl + Enter で回答</span>
+        <span className="ml-auto text-caption font-normal text-gray-400 dark:text-zinc-500 hidden sm:inline">{keyHints('⌘/Ctrl + Enter で回答')}</span>
         <button type="button" disabled={sending || !answers} onClick={() => answers && void respond({ choices: answers })}
           className={`px-4 py-1.5 text-sm font-medium rounded-control disabled:cursor-not-allowed ${PRIMARY_ACTION}`}>回答する</button>
       </div>
