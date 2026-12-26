@@ -17,7 +17,7 @@ import net from 'node:net'
 import path from 'node:path'
 import { registerLocalFileScheme } from '../../electron/electron-adapter'
 import { createDocViewShell, DOC_PARTITION, FOCUS_CLICK_WINDOW_MS } from '../../electron/doc-view'
-import { startRefusingProxy } from '../../electron/browser-window'
+import { startRefusingProxy } from '../../electron/browser-window-guards'
 import { createDocFrames } from '../../electron/features/doc-frames/protocol'
 import { createDocViews } from '../../electron/features/doc-frames/views'
 
