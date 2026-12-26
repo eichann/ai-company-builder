@@ -997,6 +997,7 @@ describe('実行の権利が切れた後は、だれも引き受け直してい�
     stoppedOn: 'asks whether the run stopped',
     runStopped: 'asks the emergency stop (the fence is asked first)',
     routeRefusal: 'a token’s route scope (the fence is asked first)',
+    waits: 'a run that waits (run-waits.ts): its one act under the claim, `enter`, is refused so in run-questions.test.ts',
   }
   it('every call that acts under the claim refuses an expired, unreclaimed run (the list of paths)', async () => {
     const id = await preparingTask('全部の経路で切れた権利を断る')

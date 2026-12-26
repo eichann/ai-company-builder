@@ -42,6 +42,7 @@ import {
 import { defaultBundleFolder } from '../../../shared/core/bundle-place'
 import { MEETING_BUNDLE_LINKED_ACTION, MEETING_NO_BUNDLE_ACTION, meetingAsksBundle } from '../../../shared/core/minutes'
 import { automaticStepCeiling, deliverableFolderOf, deliverableFolderProblem } from '../../../shared/core/plugin-step-runs'
+import { goesOnWith } from '../../../shared/core/run-questions'
 import { RECORD_ID_RE, isPersonalPath, newRecordId } from '../../../shared/core/records'
 import { isGate, isSameOrAncestorPath } from '../../../shared/core/permissions'
 import type { PluginStepAfterMeeting, PluginStepContinuationView, PluginStepOnRecord, PluginStepSkillsView, PluginStepStartView, PluginStepTurn, PluginStepView } from '../../../shared/types/plugins'
@@ -119,6 +120,8 @@ export interface PluginStepDeps {
    * never claimed for them; a person's own start (［ボタン］, 「続きをする」) is theirs and unchanged. Absent: never stopped.
    */
   switchStops?: (companyId: string, userId: string, stepKey: string) => boolean
+  /** Whether the step's run on a record waits, and whom it waited for (services/run-waits.ts). Absent: it never does. */
+  standing?: (companyId: string, recordId: string, runStep: string) => { waiting: boolean; waitedFor: string | null }
   /** The record engine's action (its `who`, `mayAct`, compare-and-set): how a meeting read moves its まとまり. */
   act?: (member: Member, actor: ActorInput, recordId: string, action: string, body: unknown) => Promise<Outcome<unknown>>
   /** What a step's `opens_on` needs. Absent: nothing opens by itself. */
@@ -268,6 +271,18 @@ export function createPluginStepService(deps: PluginStepDeps) {
   const isMine = (member: Member, fields: Record<string, unknown>) => {
     const ids = turnPeople(member)
     return ids.includes(fields.assignee as string) || ids.includes(fields.next_actor as string)
+  }
+
+  /**
+   * Whether the member takes up this step now as far as its run's waits say (services/run-waits.ts): not while it waits,
+   * and after one only as whoever goes on with it (`goesOnWith`) — a colleague who answered does not, though they may be
+   * its 次にやる人. The turns' list and the claim ask this one rule.
+   */
+  function goesOnHere(member: Member, recordId: string, runStep: string, fields: Record<string, unknown>): boolean {
+    const s = deps.standing?.(member.companyId, recordId, runStep)
+    if (!s || (!s.waiting && s.waitedFor === null)) return true
+    const holder = s.waitedFor === null ? null : goesOnWith(s.waitedFor, fields)
+    return !s.waiting && holder !== null && turnPeople(member).includes(holder)
   }
 
   /** The one action that takes a まとまり to an `ai_turn` step, for the AI; null: already at one, or zero or two and more (no guessing). */
@@ -661,7 +676,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
       const step = installedStep(member.companyId, bound.pluginId, bound.step)?.step
       const { records } = companyData.forCompany(member.companyId)
       const stands = !step || openingStands(member.companyId, bound.pluginId, step, records.byIds([recordId])[0], parseFields(records.states([recordId])[0]?.fields))
-      if (stands && !takenBy(member.companyId, recordId, bound.pluginId, bound.step) && !deps.switchStops?.(member.companyId, member.userId, runStep)) return null
+      if (stands && goesOnHere(member, recordId, runStep, parseFields(records.states([recordId])[0]?.fields)) && !takenBy(member.companyId, recordId, bound.pluginId, bound.step) && !deps.switchStops?.(member.companyId, member.userId, runStep)) return null
       return refuse('conflict', NOT_AI_TURN.error, { code: NOT_AI_TURN.code })
     },
 
@@ -783,7 +798,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
       for (const st of byItself) {
         for (const recordId of handle.pluginSteps.openRequests(st.pluginId, st.name)) {
           const rec = readable(member, recordId)
-          if (!rec || !atStep(rec, st.step) || !isMine(member, rec.fields) || takenBy(member.companyId, recordId, st.pluginId, st.name, taken)) continue
+          if (!rec || !atStep(rec, st.step) || !isMine(member, rec.fields) || takenBy(member.companyId, recordId, st.pluginId, st.name, taken)
+            || !goesOnHere(member, recordId, `${st.pluginId}__${st.name}`, rec.fields)) continue
           asked.push({ recordId, version: rec.version, ...stepView(member.companyId, st.pluginId, st.name, automaticStepCeiling(st.step)), auto: true })
         }
       }
@@ -802,7 +818,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
       for (const row of rows) {
         const s = states.get(row.id)
         for (const st of steps.filter(x => openingStands(member.companyId, x.pluginId, x.step, row, parseFields(s?.fields)))) {
-          if (row.type !== st.step.for.type || (s?.state ?? '') !== st.step.for.state || takenBy(member.companyId, row.id, st.pluginId, st.name, taken)) continue
+          if (row.type !== st.step.for.type || (s?.state ?? '') !== st.step.for.state || takenBy(member.companyId, row.id, st.pluginId, st.name, taken)
+            || !goesOnHere(member, row.id, `${st.pluginId}__${st.name}`, parseFields(s?.fields))) continue
           const pressed = pressedBy(member, arrived.get(row.id), uiAppIn(member.companyId))
           turns.push({ recordId: row.id, version: s?.version ?? 0, ...stepView(member.companyId, st.pluginId, st.name, st.step), ...(pressed ? { pressed: true as const } : {}) })
         }

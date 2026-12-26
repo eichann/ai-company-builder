@@ -122,11 +122,19 @@ export const CONCEPTS: readonly Concept[] = [
   {
     id: 'ai-runs', label: '実行（AIの番の実行）', area: 'jobs',
     definition: 'AI が1回実行する単位。対象は記録の手順・自動の仕事の回・外の仕事・任せた仕事。預かり（世代）・二重防止・失敗の行き先。',
-    tables: ['ai_runs', 'ai_run_operations', 'ai_run_events'],
+    tables: ['ai_runs', 'ai_run_operations', 'ai_run_events', 'run_waits'],
     differsFrom: {
       works: '任せた仕事は頼みごと。その実行は ai_runs の対象 work（棚卸し 2-1）。lease_id は前の版が預かった仕事が終わるまでだけ残る。',
       'run-events': 'ai_run_events はサーバー内部の実行の記録。finished は「もう一度待ち」に移る時にも書く。画面向けのできごととは別。',
       'plugin-operations': 'ai_run_operations は二重に外へ書かないための控え。外への書き込みの実績は plugin_operations。',
+    },
+  },
+  {
+    id: 'run-questions', label: '人に聞いて続ける（AI の質問）', area: 'jobs', tables: ['run_questions'],
+    definition: '手順の途中の AI が書いた質問を、仕事の担当者が見て押し、会社の1人に聞くこと。答えが来たら、待っていた実行が1回だけ続く。',
+    differsFrom: {
+      'ai-runs': '待っていること（run_waits）は実行のもので、何を待つかを知らない。質問のほうが待ちを名指しする。',
+      approvals: '質問の答えは事実だけ。承認にも、期限や担当の変更にもならない。',
     },
   },
   {

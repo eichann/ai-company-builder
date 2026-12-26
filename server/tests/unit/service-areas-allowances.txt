@@ -27,3 +27,5 @@ edge mail→approvals +1  # 理由: 同じ機能で、上の入口を任せた�
 entry browser browser-access-requests#createBrowserAccessRequestService  # 理由: 新しい本体の機能「サイトを使えるようにする」：メンバーが要るサイト・本人の段階・PC を、管理者が1枚のカードの1押しで決める（許しの決まりは今の3つのサービスのまま、写さない）。その本体を composition が作る 期限: 2027-03-31 承認: オーナー 2026-12-26
 entrance browser +1  # 理由: 同じ機能で、入口の名前が上の1つ増える 期限: 2027-03-31 承認: オーナー 2026-12-26
 edge browser→foundation +2  # 理由: 同じ機能で、押す人（Member・hasFullAccess）と答えの形（outcome）を共通の土台からそのまま使う 期限: 2027-03-31 承認: オーナー 2026-12-26
+entry jobs run-questions#createRunQuestions  # 理由: 新しい本体の機能「人に聞いて続ける」：手順の途中の AI が書いた質問を担当者が押して1人に聞き、答えが来たら同じ仕事を1回だけ続ける。その質問の決まりの本体を composition が作る（待つ・続けるは実行の本体 ai-runs の中） 期限: 2027-03-31 承認: オーナー 2026-12-26
+entrance jobs +1  # 理由: 同じ機能で、入口の名前が上の1つ増える 期限: 2027-03-31 承認: オーナー 2026-12-26

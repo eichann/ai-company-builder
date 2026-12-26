@@ -163,6 +163,10 @@ export type AiRunHappening =
    * flight blocks it: the run waits for a person's reconciliation instead.
    */
   | { kind: 'hand_over'; generation: number; nowMs: number; at: string; unsettled: boolean }
+  /** The holder ends its turn to wait for something outside it (`run_waits`): only while held, and never over an operation in flight or unknown. */
+  | { kind: 'wait'; generation: number; nowMs: number; at: string; unsettled: boolean; code: string }
+  /** What that turn waited for is there, or is waited for no more: only from that very wait — the same generation, stopped with the same `code`. */
+  | { kind: 'waited'; generation: number; at: string; code: string }
   /** A person asked for the record's step anew (［AI に読ませる］): a run stopped with a failure goes back. */
   | { kind: 'asked_again'; at: string }
   /** A person said what an unknown operation did; `unsettled`: one is still unknown; `mayGoOn`: the subject lets it go on. */
@@ -191,6 +195,11 @@ export function heldAt(run: AiRunPhase & { generation: number }, generation: num
 /** Someone holds it now (running with a live lease), whichever generation. */
 export function claimedAt(run: AiRunPhase, nowMs: number): boolean {
   return run.state === 'running' && run.claimExpiresAt !== null && Date.parse(run.claimExpiresAt) > nowMs
+}
+
+/** The run stands where its turn of `generation` left it to wait (`wait`), with nothing done to it since. */
+export function isWaiting(run: AiRunPhase & Pick<AiRunMoving, 'generation' | 'failureCode'>, generation: number, code: string): boolean {
+  return run.state === 'waiting_person' && run.generation === generation && run.failureCode === code
 }
 
 /** A new run (one per subject and step): claimed by `deviceId` until `expiresAt`, generation 1; the server's own run has no lease. */
@@ -274,6 +283,12 @@ export function nextRun<R extends RunLike>(run: R, e: AiRunHappening): AiRunNext
       if (!heldAt(run, e.generation, e.nowMs)) return refused('superseded')
       // The lease returned; the run's temporary failures still count (a hand-over is not a person's 「もう一度」).
       return e.unsettled ? reconcile('RESULT_UNKNOWN') : to({ state: 'open', deviceId: null, claimExpiresAt: null, failureClass: null, retryAt: null, closedAt: null })
+    case 'wait':
+      if (!heldAt(run, e.generation, e.nowMs)) return refused('superseded')
+      if (e.unsettled) return refused('needs_reconcile')
+      return to({ state: 'waiting_person', deviceId: null, claimExpiresAt: null, failureClass: 'bad-input', retryAt: null, closedAt: null }, { failureCode: e.code })
+    case 'waited':
+      return isWaiting(run, e.generation, e.code) ? givenBack() : refused('unchanged')
     case 'asked_again':
       switch (phase.state) {
         case 'waiting_person':

@@ -420,6 +420,8 @@ export function createCompanyService(deps: CompanyServiceDeps) {
         companyData.forCompany(companyId).records.forgetMember(targetUserId)
         // …and what the AI could not correct for them (a run's own lines, read by them alone) goes.
         companyData.forCompany(companyId).aiRuns.forgetCorrectionLeft(targetUserId)
+        // …and no question of a colleague's AI waits for them: it is back with the work's person (run-questions.ts).
+        companyData.forCompany(companyId).runQuestions.giveBackFrom(targetUserId)
         // …and in no group (server.md "Groups"): joining again starts from nothing.
         companyData.forCompany(companyId).groups.forgetMember(targetUserId)
         // …and hold no business role (plugin-roles.md): a role reads student data through a connector's calls.

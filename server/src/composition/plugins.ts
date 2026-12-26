@@ -64,6 +64,8 @@ export interface PluginsLaneDeps {
   hasCompanyFolder: (companyId: string) => boolean
   /** 「使う記録」 (F20): a step run by itself does not run for the member now (services/record-switch-work.ts). */
   switchStops?: (companyId: string, userId: string, stepKey: string) => boolean
+  /** Whether a step's run on a record waits, and whom it waited for (services/run-waits.ts). */
+  standing: (companyId: string, recordId: string, runStep: string) => { waiting: boolean; waitedFor: string | null }
   /** The jobs' writes of a plugin step started by `when:` (services/jobs.ts `saveStepJob` / `retireStepJob`). */
   stepJobWrites: { saveStepJob: JobService['saveStepJob']; retireStepJob: JobService['retireStepJob'] }
   /** The folders a business plugin's records are put in now (its mapping's; none without one). */
@@ -85,6 +87,7 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
     // 4b-4 §3 ④: the Skills a set watch takes over (job-set-watch.ts, the one copy of which they are).
     skillsTakenOver: companyId => skillsTakenBySetWatches(deps.companyData.forCompany(companyId)),
     switchStops: deps.switchStops,
+    standing: deps.standing,
   })
   // A meeting read moves its まとまり to the business plugin's step for it (plan C5, plugin-steps.md).
   deps.recordEngine.useAfterAction((member, actor, done) => pluginSteps.afterAct(member, actor, done))

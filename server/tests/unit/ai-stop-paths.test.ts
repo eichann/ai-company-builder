@@ -171,6 +171,7 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
     'services/jobs/cloud-handover.ts': 2,
     'services/jobs/cloud-runner-connection.ts': 1, // cloud-run: a stopped member gets no page to connect their runner  // cloud-handover (the PC's ［クラウドで続ける］), job-step (the PC's run confirms a step)
     'services/jobs/cloud-runs.ts': 1,      // cloud-run: every call of the runner's own route (claim, stop, renew, skill, minutes, finish)  // cloud-run: a member whose unattended runs are stopped is never handed an occurrence
+    'services/run-waits.ts': 1,            // unattended-run: a stopped member's run ends no turn to ask a colleague (`enter`)
     'services/works/works.ts': 1,          // unattended-run: a 任せた仕事's cloud reason (cloudOf) — the offer, the claim, the renewal and the finish all ask it (runnable)
   }
   it('判定を聞く所は、ファイルごとに数えて決めたとおり（1つでも外すと落ちる）', () => {

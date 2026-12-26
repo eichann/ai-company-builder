@@ -132,6 +132,7 @@ import { createRecordEngine, type RecordChange } from './services/record-engine'
 import { createRecordSignal } from './services/record-signal'
 import { companyNow, createNotificationService } from './services/notifications'
 import { createAiRunService } from './services/ai-runs'
+import { createRunQuestions } from './services/run-questions'
 import { createRecordRunSubjects, runSubjectsByKind } from './services/run-subjects'
 import { createJobRuns } from './services/job-runs'
 import { createRecordSwitchWork } from './services/record-switch-work'
@@ -197,6 +198,8 @@ import { wireMeetings } from './composition/meetings'
 import { wireOutboundMail } from './composition/outbound-mail'
 import { parsePluginRunStep } from './services/plugins'
 import { sendsOneMail } from '../shared/core/plugin-declaration'
+import { meetsMinimumAppVersion } from '../shared/core/client-version'
+import { RUN_QUESTIONS_APP_VERSION } from '../shared/core/run-questions'
 import { wireJobOccurrences, wireJobRetry, wireJobs } from './composition/jobs'
 
 /** The relay's day for daily caps (YYYY-MM-DD at BROKER_DAY_UTC_OFFSET_MINUTES, default Japan). */
@@ -1167,6 +1170,17 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared, concerned, tokenDigest: sha256TokenDigest, subjects: runSubjectsByKind({ record: runSubjects, occurrence: jobRuns.subjects, outsideWork: outsideWorks.runSubjects, work: works.runSubjects }),
     // The emergency stop: no run with nobody present starts while stopped; a renew is not refused (agent-stop.md).
     aiStops: member => agentStops.policyFor(member),
+    // Bound late: built right below (called only after construction).
+    continuationOf: (member, runId) => runQuestions.continuationOf(member, runId),
+  })
+  // 「人に聞いて続ける」: what a run that waits asked a colleague. No route reaches it yet.
+  const runQuestions = createRunQuestions({
+    ...shared, waits: aiRuns.waits, memberOf: access.memberOf, actsFor,
+    stoodInFor: (companyId, userId, at) => { const c = absences.coverAt(companyId, userId, at); return c?.kind === 'delegate' ? c.delegateId : null },
+    workOf: (member, recordId) => { const work = records.detailNow(member, recordId); return work.ok ? { title: work.value.record.title } : null },
+    appAnswers: (companyId, userId) => RUN_QUESTIONS_APP_VERSION !== null
+      && meetsMinimumAppVersion(repos.clientActivity.forCompany(companyId).get(userId)?.client_version, RUN_QUESTIONS_APP_VERSION),
+    changed: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
   })
   // 「もう一度」 of an occurrence (jobs.md, B PR 5b; composition/jobs.ts).
   const { jobRetry } = wireJobRetry({
@@ -1337,6 +1351,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
     hasCompanyFolder: companyFolders.has,
     switchStops: (companyId, userId, stepKey) => recordSwitchWork.stops(companyId, userId, 'tasks', { kind: 'plugin-step', id: stepKey }),
+    standing: aiRuns.waits.standing,
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,
     stepJobWrites: { saveStepJob: (...a) => jobs.saveStepJob(...a), retireStepJob: (...a) => jobs.retireStepJob(...a) },
     membersOf: companyId => repos.memberships.listByCompany(companyId).flatMap(m => access.memberOf(companyId, m.user_id) ?? []),
@@ -1533,6 +1548,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     approvalBatches,
     preparedPress,
     okWaivers,
+    runQuestions,
     pluginMoneyBatches,
     // Where a plugin's sheet is copied: the admin's choice, and emptying rows left behind (services/sheet-copies.ts).
     sheetCopies,

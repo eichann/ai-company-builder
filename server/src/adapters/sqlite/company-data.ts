@@ -14,6 +14,8 @@ import { sqliteFixedPayloadRepository } from './fixed-payloads'
 import { sqliteSheetCopyRepository } from './sheet-copies'
 import { sqliteEntrustedReminderRepository } from './entrusted-reminders'
 import { sqliteOkWaiverRepository } from './ok-waivers'
+import { sqliteRunQuestionRepository } from './run-questions'
+import { sqliteRunWaitRepository } from './run-waits'
 import { sqliteGroupRepository, sqlitePermissionHistoryRepository } from './groups'
 import { sqliteHoldingItemRepository, sqliteHoldingTicketRepository } from './holding'
 import { sqliteInvitationRepository } from './invitations'
@@ -112,6 +114,8 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         notifications: sqliteNotificationRepository(conn, companyId),
         tasks: sqliteTaskSettingsRepository(conn, companyId),
         aiRuns: sqliteAiRunRepository(conn, companyId),
+        runWaits: sqliteRunWaitRepository(conn, companyId),
+        runQuestions: sqliteRunQuestionRepository(conn, companyId),
         jobs: sqliteJobRepository(conn, companyId, sqliteRecordLedgerReader(conn, companyId)),
         ledger: sqliteRecordLedgerReader(conn, companyId),
         skillUses: sqliteSkillUseRepository(conn, companyId),
