@@ -7,34 +7,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { register } from 'node:module'
 import { withoutComments } from '../../shared/testing/module-imports'
 import type * as Fake from './browser-window-fake/electron'
+import { engine, newPartition, opened, SITE, until } from './browser-window-fake/window'
 import type { BrowserShellWindow } from '../electron/browser-window'
-import type { BrowserWindowSpec } from '../electron/features/browser/controller'
 
-const FAKE = new URL('./browser-window-fake/electron.ts', import.meta.url).href
-register(`data:text/javascript,${encodeURIComponent(`export const resolve = (s, c, next) => (s === 'electron' ? { url: ${JSON.stringify(FAKE)}, shortCircuit: true } : next(s, c))`)}`)
-const engine = await import(FAKE) as typeof Fake
-const { createBrowserWindowShell } = await import('../electron/browser-window')
-
-const SITE = { host: 'op.test', level: 'all', assetHosts: [] } as unknown as BrowserWindowSpec['site']
-const HELPER = { host: 'helper.test', pathPrefix: '/check/', frame: true, post: true }
-const SIGN_IN = { host: 'idp.test', pathPrefixes: ['/'] }
-let made = 0
-
-const until = async (ok: () => boolean) => { for (let i = 0; i < 400 && !ok(); i++) await new Promise(r => setTimeout(r, 5)); assert.ok(ok(), 'it came') }
-async function opened(spec: Partial<BrowserWindowSpec> = {}, options: Parameters<typeof createBrowserWindowShell>[0] = {}) {
-  const log: string[] = []
-  const shell = createBrowserWindowShell({ show: false, log: { warn: (line: string) => { log.push(line) } }, ...options })
-  const partition = spec.partition ?? `acb-browser-t${++made}`
-  const window = shell.open({ partition, site: { ...SITE, loginHelpers: [HELPER], signIns: [SIGN_IN] } as BrowserWindowSpec['site'], openedBy: 'person', onClosed: () => {}, ...spec })
-  const contents = window.webContents as unknown as Fake.FakeContents
-  await until(() => contents.loads.length > 0)
-  const ses = engine.sessions.get(partition)!
-  const from = (more: Record<string, unknown> = {}) => ({ webContentsId: contents.id, webContents: contents, frame: contents.mainFrame, ...more })
-  return { shell, window, contents, ses, partition, log, from, win: engine.BrowserWindow.made.find(w => w.webContents === contents)! }
-}
 /** What was refused since the window opened, as its log says it once it is closed. */
 const refusals = (w: { window: BrowserShellWindow; log: string[] }) => { w.window.close(); return w.log.join('\n') }
 
@@ -251,7 +228,7 @@ void test('main\'s own requests: a session without a page, that lets out exactly
 })
 
 void test('a window opened to show work gets the site\'s login only, and none of another site\'s', async () => {
-  const from = `acb-browser-t${++made}`
+  const from = newPartition()
   const c = (name: string, domain: string, hostOnly: boolean) => ({ name, value: 'v', domain, path: '/', hostOnly, secure: true, httpOnly: true, sameSite: 'lax' as const })
   engine.session.fromPartition(from).jar = [c('sid', 'op.test', true), c('all', '.test', false), c('idp', 'idp.test', true), c('sub', 'deep.op.test', true)]
   const w = await opened({ loginFrom: from })
@@ -267,7 +244,7 @@ void test('a login cleared leaves nothing: the window\'s session guarded, its pa
   engine.happened.length = 0
   await w.shell.clearPartition(w.partition)
   for (const name of ['', '-read', '-write']) assert.ok(engine.happened.includes(`${w.partition}${name} cleared storage`), name)
-  const never = `acb-browser-t${++made}`
+  const never = newPartition()
   await w.shell.clearPartition(never)
   assert.equal((await engine.sessions.get(never)!.asks({ url: 'https://op.test/' })).cancel, true, 'a session only cleared is guarded all the same')
 })

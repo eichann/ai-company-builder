@@ -68,10 +68,17 @@ export const session = {
 export class FakeDebugger extends EventEmitter {
   attached = false
   readonly commands: string[] = []
+  readonly sent: Array<{ method: string; params: Record<string, unknown> }> = []
+  /** What a command answers (a rejection too); none: at once, with nothing. */
+  answers: (method: string, params: Record<string, unknown>) => unknown = () => ({})
   isAttached() { return this.attached }
   attach() { this.attached = true }
   detach() { this.attached = false }
-  async sendCommand(method: string) { this.commands.push(method); return {} }
+  async sendCommand(method: string, params: Record<string, unknown> = {}) { this.commands.push(method); this.sent.push({ method, params }); return this.answers(method, params) }
+  /** What Chromium tells whoever listens. */
+  tells(method: string, params: Record<string, unknown>) { this.emit('message', {}, method, params) }
+  /** The connection goes, by itself. */
+  goes() { this.attached = false; this.emit('detach', {}, 'target closed') }
 }
 
 export class FakeContents extends EventEmitter {
@@ -85,7 +92,9 @@ export class FakeContents extends EventEmitter {
   opens: ((details: Record<string, unknown>) => { action: string; overrideBrowserWindowOptions?: Record<string, unknown>; createWindow?: (options: Record<string, unknown>) => FakeContents }) | null = null
   readonly mainFrame = { processId: 7, origin: 'https://op.test', url: '', framesInSubtree: [] as unknown[] }
   readonly navigationHistory = { getActiveIndex: () => 0, getEntryAtIndex: () => null, removeEntryAtIndex: () => false, canGoBack: () => false, goBack() {} }
-  constructor(readonly session: FakeSession) { super() }
+  /** The boxes Electron itself put up for the page (its own listener, there before the shell's code). */
+  boxes = 0
+  constructor(readonly session: FakeSession) { super(); this.on('-run-dialog', () => { this.boxes++ }) }
   setWebRTCIPHandlingPolicy(policy: string) { this.webrtc = policy }
   setWindowOpenHandler(f: NonNullable<FakeContents['opens']>) { this.opens = f }
   isDestroyed() { return this.destroyed }
