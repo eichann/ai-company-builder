@@ -75,6 +75,8 @@ interface Over {
   end?: (n: number) => WorkEnd | null
   /** The n-th run's window lost the page after its write: another may have left with no record. */
   strays?: (n: number) => boolean
+  /** The n-th run's page tried once more and was lost while the app held that write: it has no number at the server. */
+  heldAsLost?: (n: number) => boolean
   /** The n-th run is lost right after its write, its end told to nobody. */
   lost?: (n: number) => boolean
   /** A refused write read again: found as it was before. */
@@ -149,6 +151,7 @@ function world(subject: Subject, over: Over = {}) {
       }
       const chosen = over.end?.(n) ?? null
       if (chosen === null || chosen.kind === 'done') await writer.hold(held)
+      if (over.heldAsLost?.(n)) { void writer.hold(held); writer.abandon('detached') }
       if (over.lost?.(n)) throw new Error('lost')
       writer.close()
       const records = writer.records()
@@ -446,10 +449,10 @@ describe('what stops it', () => {
       assert.deepEqual([end.states[row].state, end.states[row].unseen], ['done', unseen])
     })
   }
-  for (const reopened of [false, true]) {
+  for (const how of [{ strays: (n: number) => n === 3 }, { heldAsLost: (n: number) => n === 3 }]) for (const reopened of [false, true]) {
     for (const was of [true, false]) {
-      it(`refused by the site and found unchanged, but another try may have left${reopened ? ', the app opened again' : ''}: the member saw it ${was ? 'in, so it is in and never sent again' : 'not in, so it goes again only by a new press'}`, async () => {
-        const w = world(FURNITURE, { site: n => (n === 3 ? 422 : 200), unchanged: true, strays: n => n === 3 })
+      it(`refused by the site and found unchanged, but another try may have left${'heldAsLost' in how ? ' (held as the page was lost)' : ''}${reopened ? ', the app opened again' : ''}: the member saw it ${was ? 'in, so it is in and never sent again' : 'not in, so it goes again only by a new press'}`, async () => {
+        const w = world(FURNITURE, { site: n => (n === 3 ? 422 : 200), unchanged: true, ...how })
         await w.toRest()
         await w.pressRest()
         const v = await w.until(x => x.phase === 'stopped')

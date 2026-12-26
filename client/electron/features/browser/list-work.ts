@@ -455,7 +455,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       ;(deps.log ?? safeLog).warn('[browser] a row of a list ended without its end', { error: logErrorKind(e) })
     }
     if (skip) return { now: null, stop: null, skip: true }
-    return { ...rowAfter({ row, let: going.let, halted: halted(), ...got, words }), respell: respelling, ...(got.ended && !got.ended.unrecorded ? { recorded: true as const } : {}) }
+    return { ...rowAfter({ row, let: going.let, halted: halted(), ...got, words }), respell: respelling, ...(got.ended?.onRecord ? { recorded: true as const } : {}) }
   }
 
   /** Why one press cannot stand for the rows left, as the first rows' writes show it, or null. */

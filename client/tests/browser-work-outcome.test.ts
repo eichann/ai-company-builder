@@ -84,6 +84,7 @@ test('the 催促 hang on what the person pressed for; one of those without a num
   const [refused, unknown] = [write('site-refused', { write: 1 }), write('unknown', { write: 2 })]
   assert.equal(of([refused, unknown]).ask, unknown)
   assert.equal(of([refused, write('unknown', { write: null })]).ask, refused)
+  assert.deepEqual([of([refused, unknown]), of([refused, write('unknown', { write: null })]), of([refused], { leftUnrecorded: true })].map(o => o.onRecord), [true, false, false])
 })
 
 test('a write in doubt is settled by the server\'s copy only on the person\'s answer or a sure one of the site; anything else leaves it in doubt', () => {
