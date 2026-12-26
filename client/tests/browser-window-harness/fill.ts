@@ -35,7 +35,8 @@ const letter = (i: number) => String.fromCodePoint(0x4e00 + i)
 const plain = (n: number, third = '') => Array.from({ length: n }, (_, i) => `<p><label>欄${letter(i)}<input class="f" ${i === 2 ? third : ''}></label></p>`).join('')
 const PAGES: Record<string, string> = {
   // A page that counts as it is typed into, away from the fields, and puts an amount in its own form when left.
-  '/forty': `${plain(38, 'onblur="this.value=Number(this.value).toLocaleString(\'en\')"')}<p><label>納期<input class="f" type="date"></label></p><p><label>区分<select class="f"><option>新規</option><option>継続</option></select></label></p><p id="sum"></p><script>
+  '/forty': `${plain(38)}<p><input class="f" type="date" aria-label="納期"></p><p><select class="f" aria-label="区分"><option>新規</option><option>継続</option></select></p><p id="sum"></p><script>
+document.addEventListener('focusout', e => { if (e.target.type === 'text' && e.target.value) e.target.value = Number(e.target.value).toLocaleString('en') })
 document.addEventListener('input', () => { document.getElementById('sum').textContent = '入った数 ' + [...document.querySelectorAll('input.f')].filter(i => i.value).length })</script>`,
   // An estimate's rows: each amount changes the words of its own row.
   '/rows': `<table>${Array.from({ length: 4 }, (_, i) => `<tr><td>品${letter(i)}</td><td><input class="f" aria-label="数${letter(i)}"></td><td><input class="f" aria-label="単価${letter(i)}"></td><td class="t"></td></tr>`).join('')}</table>
@@ -74,7 +75,9 @@ async function scenario(at: string, value: (name: string) => string, once = true
         told.push(turn.material as never)
         fills = told.length - 1
         // What went in is not asked for again: only the rest of the fields.
-        done += fills > 0 ? (turn.material as { history: Array<{ filled: number }> }).history.at(-1)!.filled : 0
+        const last = (turn.material as { history: Array<{ filled: number }>; retry?: string }).history.at(-1)
+        if (fills > 0 && !last) throw new Error(`the fill was not read: ${turn.material && (turn.material as { retry?: string }).retry}`)
+        done += fills > 0 ? last!.filled : 0
         const fields = page!.elements.filter(e => e.role === 'textbox' || e.role === 'select').slice(done).map(e => (e.role === 'select' ? { ref: e.ref, option: value(e.name) } : { ref: e.ref, text: value(e.name) }))
         if (fills > 0 && (fields.length === 0 || once)) { ms = Date.now() - ms; return { ok: true, text: '{"do":"done","result":"入れました","unread":[]}' } }
         if (fills === 0) ms = Date.now()
@@ -83,7 +86,7 @@ async function scenario(at: string, value: (name: string) => string, once = true
     },
     task: {
       host: 'op.test', items: 0, values: [],
-      material: turn => { page = turn.page; return { history: turn.history } },
+      material: turn => { page = turn.page; return { history: turn.history, retry: turn.retry } },
       read: (text, snapshot) => parseWorkAnswer(text, { snapshot, items: 0, phase: 'work', adhoc: false, domain: 'op.test', files: 0 }),
     },
     writes: { settle: async () => true, halted: () => null, sending: () => 0, heldCount: () => held, cameLate: async () => false, look: () => async () => {}, acting: () => {} },
@@ -94,7 +97,7 @@ async function scenario(at: string, value: (name: string) => string, once = true
   const totals = await win.webContents.executeJavaScript(`document.getElementById('sum')?.textContent ?? null`)
   await win.browse.leave()
   win.close()
-  return { entered, end: end.kind, history: told[1]?.history ?? null, values, totals, held, saved, ms, fills, logged: log.length, trail: trail.view().steps }
+  return { entered, end: end.kind, history: told.length > 1 ? told.at(-1)!.history : null, values, totals, held, saved, ms, fills, logged: log.length, trail: trail.view().steps }
 }
 
 app.on('window-all-closed', () => {})
