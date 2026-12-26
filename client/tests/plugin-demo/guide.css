@@ -12,6 +12,7 @@
 .demo-bar-title { font-size: 14px; font-weight: 700; }
 .demo-bar-later { margin-left: 10px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 400; color: #ffd98a; border: 1px solid #8a7440; white-space: nowrap; }
 .demo-paper { width: 100%; height: 60vh; margin-top: 12px; border: 1px solid var(--color-border); background: #fff; }
+.demo-bar-not-sent { margin: 3px 0; padding: 3px 10px; border-radius: 6px; font-size: 12px; font-weight: 700; color: #1b2430; background: #ffd98a; width: fit-content; }
 .demo-bar-say { font-size: 13px; line-height: 1.55; color: #e3e8ee; }
 .demo-bar-check { font-size: 11px; color: #b6c0cd; }
 .demo-bar-check[data-state="ng"] { color: #ffb4a8; }
