@@ -51,6 +51,8 @@
  * - `left-out-choice`   an option or state added since the version beside it, which a 業務の関数 or a table names the
  *                       others of but not this one (left-out-choices.ts): a table certain to send it to `otherwise`
  *                       (warning), anything else to look at (info). Said, too, when that earlier version cannot be read.
+ * - `connector-use`     an object, operation or call the connector beside it (`real.connector`) does not declare, or one used in a
+ *                       way it does not allow: the shelf refuses to put the two together (connector-use.ts).
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
@@ -59,6 +61,7 @@ import {
 } from './contract'
 import { basename, posix } from 'node:path'
 import { askedAiFindings } from './asked-ai'
+import { connectorFindings } from './connector-use'
 import { leftOutChoices, versionBefore } from './left-out-choices'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
 import { procedureFindings } from './procedure-tools'
@@ -75,6 +78,8 @@ export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back
   | 'outside-no-approvals' | 'parent-audience' | 'asked-ai-left-out' | 'ui-class'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
+  /** Something the connector beside it does not declare (connector-use.ts). */
+  | 'connector-use'
 
 export interface Finding {
   rule: RuleId
@@ -104,7 +109,7 @@ export function checkFolder(dir: string, samplePath?: string | null): CheckResul
     }
   }
   const result = checkPackage(pkg, data)
-  return { ...result, findings: [...findings, ...result.findings, ...leftOutFindings(dir, result)] }
+  return { ...result, findings: [...findings, ...result.findings, ...leftOutFindings(dir, result), ...connectorFindings(result, samplePath ?? null)] }
 }
 
 /** Against the version just before this one in the same repository (none: a first version, nothing to say). */
