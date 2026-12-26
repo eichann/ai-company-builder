@@ -15,7 +15,7 @@
  * logged.
  */
 import { createInterface } from 'node:readline'
-import { startHostProcess, stopHostProcess } from '../host-process'
+import { neverRan, startHostProcess, stopHostProcess } from '../host-process'
 import { agentEnv } from './agent-env'
 import { WEB_READER_SYSTEM_PROMPT, checkWebUrl, type WebResearchDepth } from '../../shared/web-research'
 import { WEB_READER_MAX_ANSWER, WEB_READER_MAX_OUTPUT, WebReaderError, type WebReaderJob, type WebReaderResult } from './web-reader'
@@ -88,9 +88,10 @@ export function runClaudeWebReader(job: WebReaderJob): Promise<WebReaderResult> 
     if (job.signal.aborted) { reject(new WebReaderError('cancelled', 'cancelled')); return }
     let cli: string
     try { cli = job.host.getCli() } catch { reject(new WebReaderError('unavailable', 'no Claude Code CLI')); return }
-    const child = startHostProcess({
+    let child: ReturnType<typeof startHostProcess>
+    try { child = startHostProcess({
       command: cli, args: claudeWebReaderArgs(job.model, job.input.depth), cwd: job.cwd, env: agentEnv({ ...job.host.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }),
-    })
+    }) } catch { reject(new WebReaderError('unavailable', 'could not start Claude Code')); return }
     const state: StreamState = { fetchedUrls: [], searches: 0 }
     let bytes = 0
     let settled = false
@@ -132,7 +133,7 @@ export function runClaudeWebReader(job: WebReaderJob): Promise<WebReaderResult> 
     child.stderr.resume()
     child.on('close', code => {
       if (settled) return
-      if (code !== 0 && state.answer === undefined) { finish(new WebReaderError('failed', `Claude Code exited with ${code}`)); return }
+      if (code !== 0 && state.answer === undefined) { finish(neverRan(code) ? new WebReaderError('unavailable', 'could not start Claude Code') : new WebReaderError('failed', `Claude Code exited with ${code}`)); return }
       finish()
     })
     child.stdin.end(JSON.stringify(job.input))
