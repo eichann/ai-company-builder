@@ -354,9 +354,9 @@ export function aiTurnItems(input: {
         return { recordId: c.id, state: 'not-allowed', reason: noticeText ?? '', canRetry: true, canHand: true }
       case 'paused-usage':
       case 'stopped':
-      case 'daily-limit':
         return { recordId: c.id, state: 'waiting', reason: noticeText ?? '', canRetry: true, canHand: true }
-      // Resumes by itself once the server answers: nothing for 「もう一度」 to do.
+      // Resumes by itself (tomorrow, or once the server answers): a press on 「もう一度」 would start nothing.
+      case 'daily-limit':
       case 'stop-unconfirmed':
         return { recordId: c.id, state: 'waiting', reason: noticeText ?? '', canRetry: false, canHand: true }
       default:

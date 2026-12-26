@@ -113,7 +113,12 @@ export interface PluginInstallView {
   updatedBy: string
   /** null = it runs; otherwise the first reason it does not. */
   problem: PluginProblem | null
+  /** Whom the people tables of the mapping in force name; absent when there is none, or it cannot be read now. */
+  mappingPeople?: PluginMappingPerson[]
 }
+
+/** Someone a mapping's people table names; `gone`: not in the company any more (read as nobody until the row is fixed). */
+export interface PluginMappingPerson { id: string; gone: boolean }
 
 export interface PluginListItem {
   id: string

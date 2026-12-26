@@ -198,7 +198,7 @@ recordsAiRoute.post('/item', aiActs, serviceBody, async (c) => {
     const last = holderAgain(c, after)
     if (last instanceof Response) return last
     const actor = aiActor(c, last)
-    const result = recordEngine.createByAi(last.member, actor, filled.value.body, filled.value.held, pluginSteps.callOf(last.member, actor).unpressed)
+    const result = recordEngine.createByAi(last.member, actor, filled.value.body, filled.value.held, pluginSteps.callOf(last.member, actor))
     return answer(c, result, result.ok && result.value.reused ? 200 : 201)
   })
 })

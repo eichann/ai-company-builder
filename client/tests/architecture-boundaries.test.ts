@@ -306,6 +306,63 @@ test('a program is started only by host-process.ts and the listed git and comman
   assert.ok(!/agent-env|process\.env/.test(operator) && !/process\.env(?!\.SystemRoot\b)/.test(code.get('electron/host-process.ts')!), 'neither the operator nor the starter takes the app\'s environment')
 })
 
+/**
+ * Who may look at which system this is. "Can this computer do X?" is asked of electron/os-abilities.ts; a file here does
+ * one thing its own way on each system, or hands the name on. The list only shrinks. Not counted: a second look inside a listed file.
+ */
+const READS_THE_SYSTEM: Record<string, string> = {
+  'electron/os-abilities.ts': 'the one answer to what this computer can do',
+  // How a program is found, started and stopped.
+  'electron/host-process.ts': 'starts and stops programs',
+  'electron/agents/process.ts': 'a log line of a Windows start',
+  'electron/agents/claude-browser-operator.ts': 'the names of the operator\'s environment',
+  'electron/agents/codex-rpc.ts': 'the program\'s file name',
+  'electron/services/claude-cli.ts': 'the program\'s file name and places',
+  'electron/services/shell-env.ts': 'where the member\'s PATH comes from',
+  'electron/features/chat/server-config.ts': 'the separator of PATH',
+  // Files and git.
+  'electron/services/app-git.ts': 'the askpass file and its access',
+  'electron/features/company-setup/ipc.ts': 'git\'s long path setting',
+  'electron/features/sync/wire.ts': 'hands the name to sync',
+  'electron/sync/live-git.ts': 'which programs list the running ones',
+  'electron/agents/claude-managed-settings.ts': 'where the settings lie',
+  // The shell.
+  'electron/main.ts': 'the last window closed; hands the name to `sandboxPlatform`',
+  'electron/electron-adapter.ts': 'Linux\'s key store',
+  'electron/voice-input.ts': 'the Mac\'s question for the microphone',
+  'electron/doc-view.ts': '⌘ or Ctrl',
+  'electron/client-identity.ts': 'tells the server',
+  // The renderer: ⌘ or Ctrl, and the keys\' names.
+  'src/app/AppShell.tsx': '⌘ or Ctrl',
+  'src/features/editor/components/InPlaceMarkdownEditor.tsx': '⌘ or Ctrl',
+  'src/features/settings/components/TomariSettingsCard.tsx': 'the keys\' names',
+  'src/features/tomari/hooks/useTomariTalk.tsx': 'the keys\' names',
+  'src/features/voice/voiceShortcut.ts': 'the keys\' names',
+}
+/** The system's name in any spelling: a property of process, os or navigator, taken apart or by a quoted name, or imported. */
+function readsTheSystem(text: string): boolean {
+  const name = '(?:platform|userAgent|userAgentData)'
+  return new RegExp(`\\b(?:process|navigator)\\b(?:\\s+as\\s+[^()]*\\))?(?:['"\`]\\s*\\])?\\s*(?:\\?\\.|!?\\.)?\\s*(?:\\[\\s*['"\`])?${name}\\b`).test(text)
+    || new RegExp(`\\{[^{}]*\\b${name}\\b[^{}]*\\}\\s*=\\s*(?:\\w+\\.)?(?:process|navigator|os)\\b`).test(text)
+    || /\bos\s*\??\.\s*(?:platform|type|release|version|machine|EOL|devNull)\b/.test(text)
+    || /\{[^{}]*\b(?:platform|type|release|version|machine|EOL|devNull)\b[^{}]*\}\s*from\s*['"](?:node:)?(?:os|process)['"]/.test(text)
+    || /\bpath\s*\.\s*(?:sep|delimiter)\s*[!=]==?/.test(text)
+}
+
+test('which system this is, is looked at only by os-abilities.ts and the listed files that do one thing its own way', () => {
+  const files = ['electron', 'src', 'shared', 'connectors', 'connector-maps', 'browser-lines'].flatMap(d => sourceFiles(join(CLIENT, d)))
+  const readers = files.filter(f => readsTheSystem(withoutComments(readFileSync(f, 'utf8'), f))).map(rel).sort()
+  assert.deepEqual(readers, Object.keys(READS_THE_SYSTEM).sort(), 'ask osAbilities() (electron/os-abilities.ts) whether it can be done here')
+})
+
+test('the check of who looks at the system sees other spellings, and not a value merely called platform (self-test)', () => {
+  for (const text of [
+    "process.platform === 'win32'", "process['platform']", 'process?.platform', '(process as any).platform', "globalThis['process'].platform", 'const { platform } = process', 'const { arch, platform: p } = globalThis.process',
+    "os.platform() === 'win32'", "os.type()", "import { platform } from 'node:os'", "import { platform } from 'process'", 'navigator.platform', 'navigator.userAgent', "path.sep === '\\\\'",
+  ]) assert.ok(readsTheSystem(text), text)
+  for (const text of ['deps.platform', 'osAbilities(platform).runsCodex', 'path.join(a, b)', 'const { platform } = options', 'process.env']) assert.ok(!readsTheSystem(text), text)
+})
+
 const SHELL_AND_HOST = [
   /^pkg:electron(\/|$)/,
   /^electron\/(main|preload|electron-adapter|voice-input|browser-window(-[a-z]+)*|doc-view|chat-server)$/,

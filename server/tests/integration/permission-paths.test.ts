@@ -34,6 +34,8 @@ interface Way {
   act(id: string, action: string, args: Json): Promise<Res>
   write(id: string, fields: Json): Promise<Res>
   approve(card: Json): Promise<Res>
+  /** A new record of the business, with no place said. */
+  make(): Promise<Res>
   ask(): Promise<Answer>
 }
 const WAYS = { screen: '本人の画面', plugin: 'プラグインの画面', consult: '相談の AI', record: '自動の AI（きっかけで動く回）', timed: '定期実行', cloud: 'クラウド' } as const
@@ -63,6 +65,8 @@ const TABLE: Row[] = [
     'できる できる できる できる できる 断る', 'クラウドは記録に直接は書けない。結果を1つ返し、サーバーが本人のやることにする'],
   ['記録を直す（人だけと決めた操作）', w => changes(w.act(ids.own, 'set_date', { close_date: `2027-01-${10 + ++words % 20}` })),
     'できる できる 断る 断る 断る 断る', '型が、担当の人だけの操作と決めている'],
+  ['業務の記録を新しく作る（見られる人を会社が選んである）', w => changes(w.make()),
+    'できる できる できる 断る 断る 断る', '本人が AI に頼んだ時だけ。頼まれずに始まった回では作れない'],
   ['本人が担当でない記録を直す', w => changes(w.act(ids.others, 'set_purpose', { purpose: word() })),
     '断る 断る 断る 断る 断る 断る'],
   ['外へ書く（自動でよいと会社が決めた欄）', w => changes(w.write(ids.own, { next_step: word() })),
@@ -138,7 +142,7 @@ const step = (tools: string) => `
     procedure: { default: steps/go.md }
     tools: [${tools}]
     actions: [deal.set_purpose, deal.set_date]
-    creates: [task]`
+    creates: [task, deal]`
 const MORE = `
 steps:
   go:
@@ -148,6 +152,7 @@ steps:
     label: 朝の確かめ
     when: { every: day, at: "08:00" }
     missed: { expires_after: 2h }${step('records')}
+hands: { bridge: { deal: { create: { fields: [], place: company } } } }
 ui:
   bridge: 4
   tab: { label: 案件, icon: Briefcase, entry: ui/index.html }
@@ -224,6 +229,7 @@ beforeAll(async () => {
   done(await services.plugins.setReadScope(boss, 'sample-hub', { userIds: [hana.userId] }))
   done(await services.plugins.setEnabled(boss, 'sample-hub', { enabled: true }))
   done(await services.pluginImport.run(boss, 'sample-sales'))
+  done(services.pluginAudiences.save(boss, 'sample-sales', { subjects: [{ type: 'user', id: hana.userId }], revision: 0 }))
   ids.own = db.prepare("SELECT record_id FROM plugin_external_links WHERE company_id = ? AND external_id = '1000000001' AND object = 'deal'").get(CO).record_id
   const made = (title: string) => { const r = services.recordEngine.create(boss, HAND, { type: 'deal', title, fields: { assignee: boss.userId } }); done(r); return r.value.record.id as string }
   ids.others = made('ほかの人の案件')
@@ -245,7 +251,7 @@ const world = () => JSON.stringify([db.prepare("SELECT record_id, json_extract(f
 function answerOf(r: Res): Answer {
   if (r.status === 202 && r.body.data.outcome === 'approval-requested') return '人の押しが要る'
   if (r.status < 300) return 'できる'
-  if ([401, 403, 404].includes(r.status) || r.body?.code === 'UNKNOWN_OP') return '断る'
+  if ([401, 403, 404].includes(r.status) || ['UNKNOWN_OP', 'PLACE_REQUIRED'].includes(r.body?.code)) return '断る'
   throw new Error(`${r.status} ${JSON.stringify(r.body)}`)
 }
 async function changes(call: Promise<Res>): Promise<Answer> {
@@ -276,6 +282,7 @@ const person: Way = {
   act: (id, action, args) => screen('POST', `/records/item/${id}/actions/${action}`, { expectedVersion: versionOf(id), args }),
   write: (id, fields) => screen('POST', `/plugins/sample-sales/records/${id}/operations/update_deal`, update(id, fields)),
   approve: card => screen('POST', `/approvals/${card.id}/approve`, okBody(card)),
+  make: () => screen('POST', '/records/item', { type: 'deal', title: word(), place: 'company' }),
   async ask() {
     const sent = services.runQuestions.press(hana, HAND, question, { to: { member: boss.userId }, question: QUESTION })
     expect(sent, JSON.stringify(sent)).toMatchObject({ ok: true, value: { state: 'open' } })
@@ -292,6 +299,7 @@ const plugin: Way = {
     return now.body?.code === 'APPROVAL_REQUIRED' ? bridge('approvals.request', { recordId: id, operation: 'update_deal', input: body }) : now
   },
   approve: card => bridge('approvals.approve', { approvalId: card.id, ...okBody(card) }),
+  make: () => bridge('records.create', { type: 'deal', title: word(), requestId: randomBytes(8).toString('hex') }),
   ask: async () => answerOf(await bridge('runs.ask', { question: QUESTION })),
 }
 type Send = (method: string, path: string, body?: unknown) => Promise<Res>
@@ -301,6 +309,7 @@ const ai = (send: Send, headers: Record<string, string>, ask: () => Promise<Answ
   act: (id, action, args) => send('POST', `/item/${id}/actions/${action}`, { expectedVersion: versionOf(id), args }),
   write: (id, fields) => send('POST', `/plugins/sample-sales/records/${id}/operations/update_deal`, update(id, fields)),
   approve: card => http('POST', `${COMPANY}/approvals/${card.id}/approve`, okBody(card), { headers }),
+  make: () => send('POST', '/item', { type: 'deal', title: word() }),
   ask,
 })
 const aiSend = (pass: string): Send => (method, path, body) => http(method, `/api/records-ai${path}`, body, { headers: { Authorization: `Bearer ${pass}` } })

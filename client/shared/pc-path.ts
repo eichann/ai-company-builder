@@ -1,0 +1,136 @@
+/**
+ * What a path someone wrote (an AI's tool call, a command, a page) means on this PC: the one place that reads the
+ * spelling. "Is it in the company folder?" has three answers, and `unknown` is one of them: a spelling this does not
+ * read is never told as outside.
+ *
+ * Windows has many spellings of one file: `C:\a`, `C:/a`, `/c/a` (Git Bash), `/cygdrive/c/a`, `\\?\C:\a`.
+ * They are read as one only where the company folder is a Windows one (its own path says so); a Mac's paths are compared
+ * as they always were. Not read: a short name (`PROGRA~1`), a stream (`a.txt:x`), `~`, and a dot or space at a name's
+ * end, which some programs drop and others keep (Node keeps it).
+ *
+ * Pure: no Node, no Electron, and no look at the disk — a link is the caller's to follow.
+ */
+import { diskKey, foldAsciiCase } from '../../shared/core/paths'
+
+export type WrittenPlace =
+  /** In the company folder; `rel` is '/'-separated and NFC, '' the folder itself. */
+  | { kind: 'inside'; rel: string }
+  | { kind: 'outside' }
+  | { kind: 'unknown' }
+
+const DRIVE = /^[A-Za-z]:[\\/]/
+
+/** A folder's own absolute path that is a Windows one. */
+export function isWindowsFolder(folder: string): boolean {
+  return DRIVE.test(folder) || folder.startsWith('\\\\')
+}
+
+/** Whether a path is written from the top (a drive, a share or `/`), not from a folder. */
+export function isWrittenFromTop(written: string): boolean {
+  return written.startsWith('/') || written.startsWith('\\') || DRIVE.test(written)
+}
+
+const isHome = (written: string) => /^~([\\/]|$)/.test(written)
+
+/** `written` from `base` (a command's `cd`, `git -C`): itself when it is written from the top. */
+export function writtenFrom(base: string | undefined, written: string): string {
+  const fromTop = base !== undefined && isWindowsFolder(base) ? isWrittenFromTop(written) || /^[A-Za-z]:/.test(written) || isHome(written) : written.startsWith('/')
+  return fromTop || !base ? written : `${base}/${written}`
+}
+
+interface WindowsPath { top: string; segments: string[] }
+
+/** The parts below the top, `.` and `..` applied; null when a part is no plain name. */
+function windowsSegments(start: readonly string[], rest: string): string[] | null {
+  const out = [...start]
+  for (const part of rest.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') { out.pop(); continue }
+    if (/[. ]$|:/.test(part)) return null
+    out.push(part)
+  }
+  return out
+}
+
+/** One spelling read as Windows (or Git Bash, for a leading `/`) reads it, from `base`; null: not read. */
+function readWindows(written: string, base: WindowsPath | null): WindowsPath | null {
+  let p = written.normalize('NFC').replace(/\\/g, '/')
+  if (isHome(p)) return null
+  const device = /^\/\/[?.]\/(.*)$/s.exec(p)
+  if (device) {
+    if (/^UNC\//i.test(device[1])) p = `//${device[1].slice(4)}`
+    else if (DRIVE.test(device[1])) p = device[1]
+    else return null
+  }
+  const at = (top: string, start: readonly string[], rest: string): WindowsPath | null => {
+    const segments = windowsSegments(start, rest)
+    return segments && { top, segments }
+  }
+  const share = /^\/\/([^/]+)\/+([^/]+)(.*)$/s.exec(p)
+  // A drive's own share (`C$`) and this PC's name for itself lead back to its folders.
+  if (share) return share[2].endsWith('$') || /^(localhost|127\.|\[|::1|0--1)/i.test(share[1]) ? null : at(`//${share[1]}/${share[2]}`, [], share[3])
+  if (/^\/\/[^/]/.test(p)) return null
+  if (DRIVE.test(p)) return at(p.slice(0, 2).toUpperCase(), [], p.slice(3))
+  if (/^[A-Za-z]:/.test(p)) return null
+  const mounted = /^\/+(?:cygdrive\/+)?([A-Za-z])(?:\/(.*))?$/s.exec(p)
+  if (mounted) return at(`${mounted[1].toUpperCase()}:`, [], mounted[2] ?? '')
+  if (/^\/+(proc|cygdrive)(\/|$)/i.test(p)) return null
+  // Any other `/…`: the drive's top for a file tool; Git Bash's own folders (`/tmp`, `/usr`) for a command, which are no company's.
+  if (p.startsWith('/')) return base && at(base.top, [], p)
+  return base && at(base.top, base.segments, p)
+}
+
+/** A name Windows may have made for a longer one. */
+const isShortName = (name: string) => /^[^~.]{1,6}~\d{1,6}(\.[^.~]{0,3})?$/.test(name)
+
+function placeOnWindows(root: string, target: string, cwd?: string): WrittenPlace {
+  const top = readWindows(root, null)
+  const from = cwd ? readWindows(cwd, top) : top
+  const path = readWindows(target, from)
+  if (!top || !path) return { kind: 'unknown' }
+  if (diskKey(path.top) !== diskKey(top.top)) return { kind: 'outside' }
+  let sure = true
+  for (let i = 0; i < top.segments.length; i++) {
+    // The company folder lies below it.
+    if (i >= path.segments.length) return { kind: 'outside' }
+    if (diskKey(path.segments[i]) === diskKey(top.segments[i])) continue
+    if (!isShortName(path.segments[i]) && !isShortName(top.segments[i])) return { kind: 'outside' }
+    sure = false
+  }
+  const rel = path.segments.slice(top.segments.length)
+  return sure && !rel.some(isShortName) ? { kind: 'inside', rel: rel.join('/') } : { kind: 'unknown' }
+}
+
+/** A Mac's: resolved as it is spelled; compared after NFC and, failing that, with A–Z folded (its disk ignores case). */
+function placeElsewhere(root: string, target: string, cwd?: string): WrittenPlace {
+  const joined = isWrittenFromTop(target) ? target : `${cwd && isWrittenFromTop(cwd) ? cwd : root}/${target}`
+  const resolve = (p: string): string[] | null => {
+    const out: string[] = []
+    for (const seg of p.normalize('NFC').replace(/\\/g, '/').split('/')) {
+      if (seg === '' || seg === '.') continue
+      if (seg === '..') {
+        if (out.length === 0) return null
+        out.pop()
+      } else out.push(seg)
+    }
+    return out
+  }
+  const r = resolve(root)
+  const t = resolve(joined)
+  if (!r || !t || t.length < r.length) return { kind: 'outside' }
+  const same = (a: string, b: string) => a === b || foldAsciiCase(a) === foldAsciiCase(b)
+  for (let i = 0; i < r.length; i++) if (!same(r[i], t[i])) return { kind: 'outside' }
+  return { kind: 'inside', rel: t.slice(r.length).join('/') }
+}
+
+/** Where `target` (written from the top, or from `cwd`, else from `root`) lies, seen from the company folder `root`. */
+export function placeInCompany(root: string, target: string, cwd?: string): WrittenPlace {
+  return isWindowsFolder(root) ? placeOnWindows(root, target, cwd) : placeElsewhere(root, target, cwd)
+}
+
+/** The full Windows path of `target` in one spelling (`C:/a/b`), from `cwd`, else from the Windows folder `base`; null: not read. */
+export function windowsFullPath(target: string, base: string, cwd?: string): string | null {
+  const top = readWindows(base, null)
+  const path = readWindows(target, cwd ? readWindows(cwd, top) : top)
+  return path && [path.top, ...path.segments].join('/') + (path.segments.length === 0 ? '/' : '')
+}
