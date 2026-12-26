@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { approverOfRequest, askedFromScreen, createDemoApprovals } from '../src/demo/approvals'
+import { askedFromScreen, createDemoApprovals, writeRules } from '../src/demo/approvals'
 import { createPreparedSets } from '../src/demo/prepared'
 import { withMapping } from '../src/demo/prepared-script'
 import { readDemoScript } from '../src/demo/script'
@@ -30,7 +30,7 @@ function played(d: PreparedDemo) {
   const plugin = withMapping(loaded)
   assert.ok(typeof plugin !== 'string')
   // The page's mapping carries no table of people (export.ts).
-  const world = createWorld({ manifest: loaded.world.manifest, types: loaded.world.types, data: loaded.data, approverOf: approverOfRequest({ ...plugin, mapping: { ...plugin.mapping, people: {} } }) })
+  const world = createWorld({ manifest: loaded.world.manifest, types: loaded.world.types, data: loaded.data, writeRules: writeRules({ ...plugin, mapping: { ...plugin.mapping, people: {} } }) })
   const at = { viewer: 'u-tamura' }
   const said: number[] = []
   const written = (record: string) => world.outsideWritesOf(record).map(w => w.fields)
@@ -43,7 +43,7 @@ function played(d: PreparedDemo) {
     const got = world.get(member, record)
     assert.ok(got.ok)
     const asked = await world.requestApproval(member, { kind: 'human' }, world.manifest.id, record, 'update_deal', { expectedVersion: got.value.record.version, fields })
-    assert.ok(asked.ok, JSON.stringify(asked))
+    return asked.ok ? 'asked' : String(asked.body.code)
   }
   const approve = async (viewer: string, id: string, hash: string, reason = '見積もりどおりです') => { at.viewer = viewer; const a = await cards.approve(id, hash, reason); at.viewer = 'u-tamura'; return a.ok ? a.approval.state : a.code }
   return { world, sets, cards, at, said, as, ask, approve, written, steps: r.script.steps }
@@ -131,6 +131,20 @@ test('the company\'s own rule decides: a mapping that lets the one who asked giv
   const card = p.cards.on('deal-000001')!
   assert.deepEqual([card.viewerMayApprove, card.approverRuleLabel, card.approver, p.cards.rows().length], [true, '本人', 'u-tamura', 1])
   assert.equal(await p.approve('u-tamura', card.id, card.hash), 'approved')
+})
+
+test('what the mapping never writes, or writes without asking, has no request; two managers: the first is asked, as the server puts it', async () => {
+  const d = classDemo(place())
+  d.change('sample-corporate-sales@0.1.0/mapping.yaml', t => `${t}policy:\n  close_date: off\n`)
+  d.change('sample-corporate-sales.sample.json', t => t.replace('"name": "森（営業）", "role": "member"', '"name": "森（営業）", "role": "member", "deptManager": true'))
+  const p = played(d)
+  assert.equal(await p.ask('class_run-000001', { close_date: '2027-01-15' }), 'FIELD_NOT_WRITABLE')
+  assert.equal(await p.ask('class_run-000001', { next_step: '案内を送る' }), 'APPROVAL_NOT_NEEDED')
+  assert.equal(await p.ask('class_run-000001', { seats: 140 }), 'asked')
+  assert.deepEqual([p.cards.on('class_run-000001')!.approver, p.cards.whoMay('class_run-000001')], ['u-mori', ['森（営業）']])
+  // The other manager may give it as well (the rule), though they are not the one asked.
+  assert.equal(p.as('u-ogawa', () => p.cards.on('class_run-000001'))!.viewerMayApprove, true)
+  assert.deepEqual(p.written('class_run-000001'), [])
 })
 
 test('an approver\'s step written wrongly, and `after` with nothing pressed, are refused in words', () => {

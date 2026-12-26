@@ -98,11 +98,11 @@ export interface KitOperation {
   at: string
 }
 
-/** Who approves a change asked for, by the plugin's mapping (the demo's: demo/approvals.ts `approverOfRequest`). */
-export type ApproverOfRequest = (operation: string, fields: Record<string, LedgerValue>, current: Record<string, LedgerValue>) => ApproverSpec
+/** What the plugin's mapping says of a write (the demo's: demo/approvals.ts `writeRules`): the fields it never writes, those that ask first, and who gives that OK. */
+export type WriteRules = (operation: string, fields: Record<string, LedgerValue>, current: Record<string, LedgerValue>, byAi: boolean) => { off: string[]; prior: string[]; approver: ApproverSpec }
 
-export function createWorld(input: { manifest: PluginManifest; types: Map<string, TypeDefinition>; data: SampleData; now?: () => string; approverOf?: ApproverOfRequest }) {
-  const { manifest, types, data, approverOf } = input
+export function createWorld(input: { manifest: PluginManifest; types: Map<string, TypeDefinition>; data: SampleData; now?: () => string; writeRules?: WriteRules }) {
+  const { manifest, types, data, writeRules } = input
   const now = input.now ?? (() => sampleNow(data.today))
   // One moment for the whole sample: records without `movedDaysAgo` all moved then, those with it that many days before.
   const opened = Date.parse(now())
@@ -337,6 +337,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     return { ok: true, value: { record: summary(row), entry } }
   }
 
+  const notWritten = (off: string[]) => refuse('bad-request', `書き戻さない欄です：${off.join('、')}（何も変えていません）`, 'FIELD_NOT_WRITABLE', { fields: off })
   async function requestApproval(member: Member, _actor: Actor, _pluginId: string, recordId: string | null, operation: string, body: unknown): Promise<Outcome<unknown>> {
     const use = own(manifest.uses?.operations, operation)
     if (!use) return refuse('not-found', 'この操作はありません', 'OPERATION_NOT_FOUND')
@@ -357,15 +358,18 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       const unmet = brokenRules(recordType, row ? row.rec.fields ?? {} : null, { ...row?.rec.fields, ...input.fields as Record<string, unknown> }, f => own(recordType.fields, f) !== undefined, _actor, row?.rec.id ?? null)
       if (unmet) return unmet
     }
+    const current = (row?.rec.fields ?? {}) as Record<string, LedgerValue>
+    const asked = (isPlain(input.fields) ? input.fields : {}) as Record<string, LedgerValue>
+    const rules = row && declared?.kind === 'update' ? writeRules?.(operation, asked, current, _actor.kind === 'ai') : undefined
+    if (rules?.off.length) return notWritten(rules.off)
+    if (rules?.prior.length === 0) return refuse('conflict', 'この変更は承認なしで書けます', 'APPROVAL_NOT_NEEDED')
     // One pending request per operation, record and input: asking again answers the first (approvals.ts).
     const same = [...approvals.values()].find(x => x.state === 'pending' && x.operation === operation && x.recordId === recordId && JSON.stringify(x.input) === JSON.stringify(input))
     if (same) return { ok: true, value: { outcome: 'approval-requested', approval: card(same), existing: true } }
     const id = `approval-${String(++approvalSeq).padStart(6, '0')}`
-    const current = (row?.rec.fields ?? {}) as Record<string, LedgerValue>
-    const asked = (isPlain(input.fields) ? input.fields : {}) as Record<string, LedgerValue>
     const a: ApprovalRequest = {
       id, operation, recordId, input, requestedBy: member.userId, requestedAt: now(), state: 'pending', outcome: null,
-      approver: approverOf?.(operation, asked, current) ?? null, before: Object.fromEntries(Object.keys(asked).map(f => [f, current[f] ?? null])),
+      approver: rules?.approver ?? null, before: Object.fromEntries(Object.keys(asked).map(f => [f, current[f] ?? null])),
     }
     approvals.set(id, a)
     return { ok: true, value: { outcome: 'approval-requested', approval: card(a), existing: false } }
@@ -378,10 +382,15 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       holdsRole: spec.startsWith('role:') && (data.roles?.[spec.slice('role:'.length)] ?? []).includes(userId),
     })
   }
-  /** The ones a request is put to: who the rule names (an owner / admin, who may give any, only when it names nobody else). */
+  /** The one person a request is put to (approvals.ts `resolveApprover`): the first the rule names, else an owner / admin. */
+  function askedFor(spec: ApproverSpec, requestedBy: string): string | null {
+    if (spec === 'self') return requestedBy
+    return (spec === 'admin' ? [] : holdersOf(spec, null, data).sort())[0] ?? holdersOf('admin', null, data).sort()[0] ?? null
+  }
+  /** Who is waited for (approvals.ts `waitingFor`): the one asked and a role's holders; the one who asked only when it is theirs to give. */
   function okGivers(spec: ApproverSpec, requestedBy: string): string[] {
-    const named = spec === 'self' ? [requestedBy] : spec === 'dept_manager' ? holdersOf('dept_manager', null, data) : spec === 'admin' ? [] : holdersOf(spec, null, data)
-    return named.length > 0 ? [...named].sort() : holdersOf('admin', null, data).sort()
+    const asked = [askedFor(spec, requestedBy), ...(spec.startsWith('role:') ? holdersOf(spec, null, data) : [])].filter(id => id !== null)
+    return [...new Set(asked)].filter(id => (id !== requestedBy || spec === 'self') && mayGiveOk(spec, requestedBy, id)).sort()
   }
   /**
    * An OK given to a change a screen asked for: written once, as the one who asked (plugin-operation-approvals.ts
@@ -430,7 +439,9 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const asked = b.fields ?? {}
     const def = types.get(row.rec.type)
     const auto = (f: string) => manifest.fieldPolicyDefaults[f] === 'auto' || (manifest.fieldPolicyDefaults[f] === 'ai_prior' && actor.kind !== 'ai')
-    const prior = Object.keys(asked).filter(f => !auto(f) || def?.fields[f]?.money === true)
+    const rules = own(manifest.operations, operation)?.kind === 'update' ? writeRules?.(operation, asked as Record<string, LedgerValue>, (row.rec.fields ?? {}) as Record<string, LedgerValue>, actor.kind === 'ai') : undefined
+    if (rules?.off.length) return notWritten(rules.off)
+    const prior = rules?.prior ?? Object.keys(asked).filter(f => !auto(f) || def?.fields[f]?.money === true)
     if (prior.length > 0 && !opts.approved) return refuse('conflict', '承認が要る欄があります', 'APPROVAL_REQUIRED', { fields: prior })
     if (b.expectedVersion !== row.version) return refuse('conflict', 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: row.version })
     const previous = Object.fromEntries(Object.keys(asked).map(f => [f, row.rec.fields?.[f] ?? null]))
@@ -664,7 +675,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       .reverse(),
     /** Every change asked for from a screen, oldest first (the demo's approval cards). */
     approvalRequests: (): readonly ApprovalRequest[] => [...approvals.values()],
-    mayGiveOk, okGivers, approveRequest,
+    mayGiveOk, askedFor, okGivers, approveRequest,
     record: (id: string) => rows.get(id)?.rec ?? null,
     setting: (name: string) => settingValue(data, manifest, name),
   }

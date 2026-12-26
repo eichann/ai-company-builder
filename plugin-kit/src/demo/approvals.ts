@@ -5,7 +5,7 @@
  *
  * Two places make a request, and both are answered here: a plugin's screen (`approvals.request`, kept by the practice
  * company) and a slot of 「確かめて送る」 that waits for someone else (prepared.ts). Who may approve is the core's rule over
- * the plugin's mapping (`approverOfRequest`), never the script's.
+ * the plugin's mapping (`writeRules`), never the script's.
  *
  * Nothing leaves the page: an OK writes in the practice company. `onPress` is told before anything of a press starts.
  *
@@ -13,12 +13,12 @@
  */
 import { APPROVER_LABELS, approvalReasonProblem, type ApproverSpec } from '../../../shared/core/approvals'
 import { parseYen, yenText } from '../../../shared/core/money'
-import { approverFor, closingFieldsOf, type PolicyPlugin } from '../../../shared/core/plugin-policies'
+import { approverFor, closingFieldsOf, notAuto, type PolicyPlugin } from '../../../shared/core/plugin-policies'
 import type { AcbValue } from '../../../shared/core/plugin-values'
 import { CONTENT_CHANGED_TEXT, type ApprovalFieldView, type ApprovalView } from '../../../shared/types/approvals'
 import type { DecideItemView } from '../../../shared/types/decide-list'
 import type { LedgerValue } from '../contract'
-import type { World } from '../world'
+import type { World, WriteRules } from '../world'
 import { outsideValue } from './outside-look'
 
 /** The app's own button on the card. */
@@ -44,10 +44,13 @@ export function hashOf(value: unknown): string {
   return `sha256:${out}`
 }
 
-/** Who approves a change a person asked for from a screen, as the server decides it (plugin-operation-approvals.ts). */
-export function approverOfRequest(plugin: PolicyPlugin): (operation: string, fields: Record<string, LedgerValue>, current: Record<string, LedgerValue>) => ApproverSpec {
-  return (operation, fields, current) => approverFor(plugin.manifest, plugin.mapping, operation, fields as Record<string, AcbValue>,
-    closingFieldsOf(plugin, operation, Object.keys(fields), { asked: fields as Record<string, AcbValue>, current: current as Record<string, AcbValue> }))
+/** What the mapping says of a write from a screen, as the server decides it (plugin-operation-approvals.ts), for the practice company. */
+export function writeRules(plugin: PolicyPlugin): WriteRules {
+  return (operation, fields, current, byAi) => {
+    const names = Object.keys(fields)
+    const values = { asked: fields as Record<string, AcbValue>, current }
+    return { ...notAuto(plugin, operation, names, values, byAi ? { ai: true } : {}), approver: approverFor(plugin.manifest, plugin.mapping, operation, values.asked, closingFieldsOf(plugin, operation, names, values)) }
+  }
 }
 
 /** One request, whoever keeps it. */
@@ -116,7 +119,7 @@ export function approvalViewOf(world: World, a: AskedChange, viewer: string, ser
     id: a.id, state: a.state, recordVersion: 1, pluginId: manifest.id, operation: a.operation,
     operationLabel: manifest.operations[a.operation]?.label ?? a.operation, systemLabel: service, recordId: record.id, recordTitle: record.title, changes, create: null, similar: null,
     basis: { meetingId: null, meetingTitle: null, quote: a.quote }, precedents: { total: 0, items: [] }, materials: [], proposedReason: a.note,
-    requestedBy: a.requestedBy, requestedByAi: a.requestedByAi, approver: world.mayGiveOk(a.approver, a.requestedBy, a.requestedBy) ? a.requestedBy : world.okGivers(a.approver, a.requestedBy)[0] ?? null,
+    requestedBy: a.requestedBy, requestedByAi: a.requestedByAi, approver: world.askedFor(a.approver, a.requestedBy),
     approverRule: role === null ? a.approver as ApprovalView['approverRule'] : 'role', ...(role === null ? {} : { approverRole: role }),
     approverRuleLabel: role === null ? APPROVER_LABELS[a.approver as keyof typeof APPROVER_LABELS] : manifest.roles?.[role]?.label ?? role,
     hash: a.hash, version: 1, createdAt: a.at, viewerMayApprove: a.state === 'pending' && world.mayGiveOk(a.approver, a.requestedBy, viewer),

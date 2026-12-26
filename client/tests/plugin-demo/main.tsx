@@ -46,7 +46,7 @@ import { pageFunctions } from '../../../plugin-kit/src/demo/page-functions'
 import { clockBandText } from '../../../plugin-kit/src/demo/clock-band'
 import { aiBandBrief, aiBandFull, aiBandSource } from '../../../plugin-kit/src/demo/ai-band'
 import { createPreparedSets, mailPerson, NOT_SENT_NOTE } from '../../../plugin-kit/src/demo/prepared'
-import { approverOfRequest, askedFromScreen, createDemoApprovals } from '../../../plugin-kit/src/demo/approvals'
+import { askedFromScreen, createDemoApprovals, writeRules } from '../../../plugin-kit/src/demo/approvals'
 import { OUTSIDE_NOTE, OUTSIDE_WAITING, outsideRows, outsideTitle } from '../../../plugin-kit/src/demo/outside-look'
 import { createConsultChannel } from '../../../plugin-kit/src/demo-consult'
 import { RUN_OPS } from '../../../plugin-kit/src/contract'
@@ -81,7 +81,7 @@ if (story.at) {
     get: (D, k) => (k === 'now' ? appNow : Reflect.get(D, k)),
   })
 }
-const newWorld = () => createWorld({ manifest: data.manifest, types: new Map(data.types), data: data.sample, ...(data.mapping ? { approverOf: approverOfRequest({ manifest: data.manifest, types: Object.fromEntries(data.types), mapping: data.mapping }) } : {}), ...(story.at ? { now: storyNow } : {}) })
+const newWorld = () => createWorld({ manifest: data.manifest, types: new Map(data.types), data: data.sample, ...(data.mapping ? { writeRules: writeRules({ manifest: data.manifest, types: Object.fromEntries(data.types), mapping: data.mapping }) } : {}), ...(story.at ? { now: storyNow } : {}) })
 const world = newWorld()
 const sheets = { current: null as SheetRequest | null, listeners: new Set<() => void>() }
 const setSheet = (s: SheetRequest | null) => { sheets.current = s; for (const l of sheets.listeners) l() }
@@ -238,6 +238,7 @@ const draftOf = (s: SheetRequest, state: OutboundMailView['state'] = 'draft'): O
 async function settleSheet(outcome: 'sent' | 'discarded') {
   const s = sheets.current
   if (!s || s.by !== bridge.viewer) return
+  if (outcome === 'sent') sayNotSent()
   await player.settle(s.runId, s.waitId, outcome === 'sent' ? (s.action === 'approve' ? 'approved' : 'sent') : 'discarded')
   sheetPressed(outcome === 'sent' ? (s.action === 'approve' ? '承認する' : '送る') : 'この下書きを捨てる')
   // The card says it was sent for a moment, then closes (only itself: another run's may have opened meanwhile).

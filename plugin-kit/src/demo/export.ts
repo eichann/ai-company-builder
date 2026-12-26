@@ -123,7 +123,7 @@ export const FRAME_HELPER = `(() => {
     if (target && target.button && !pressed && final(target) && e.target instanceof Element && e.target.closest('[data-acb-demo-target]')) { pressed = true; mark(); say({ kind: 'pressed' }) }
   }, true)
   const entered = e => e.key === 'Enter' && !e.isComposing && (e.target.tagName !== 'TEXTAREA' || e.metaKey || e.ctrlKey)
-  document.addEventListener('keydown', e => { if (target && target.enter && !pressed && entered(e) && typedAll(target)) { pressed = true; mark(); say({ kind: 'pressed' }) } }, true)
+  document.addEventListener('keydown', e => { if (target && target.enter && !pressed && entered(e) && typedAll(target) && e.target === field(Object.keys(target.fill).at(-1))) { pressed = true; mark(); say({ kind: 'pressed' }) } }, true)
   document.addEventListener('input', () => { if (target && !target.button && !target.enter && !pressed && typedAll(target)) { pressed = true; mark(); say({ kind: 'pressed' }) } }, true)
   window.addEventListener('load', () => say({ kind: 'ready' }))
   window.addEventListener('message', e => {
