@@ -41,6 +41,8 @@ export interface NotificationRepository {
    * once, however many clocks, restarts or servers ask). Whether it was brought back now.
    */
   remindOnce(userId: string, dedupeKey: string, mark: string, at: string): boolean
+  /** Take back everyone's notice with this dedupe key (what it told of was withdrawn); the members who had it. */
+  removeKey(dedupeKey: string): string[]
   /** The members of this company who already have a notice with this dedupe key. */
   usersWithKey(dedupeKey: string): string[]
   /** The member's newest notices (newest first), at most `limit`. */

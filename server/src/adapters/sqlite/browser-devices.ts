@@ -34,6 +34,15 @@ export function sqliteBrowserDeviceRepository(conn: Database.Database, companyId
         ORDER BY (state <> 'revoked') DESC, requested_at DESC, rowid DESC LIMIT 1`).get(companyId, userId, keyHash) as DbRow | undefined
       return r ? toRow(r) : null
     },
+    standingStopOf(keyHash) {
+      const r = conn.prepare(`SELECT ${COLUMNS} FROM browser_devices AS d
+        WHERE company_id = ? AND key_hash = ? AND state = 'revoked' AND revoked_by <> user_id
+          AND NOT EXISTS (SELECT 1 FROM browser_devices AS e
+            WHERE e.company_id = d.company_id AND e.key_hash = d.key_hash AND e.enabled_by <> e.user_id AND e.enabled_at > d.revoked_at)
+        ORDER BY revoked_at DESC, rowid DESC LIMIT 1`)
+        .get(companyId, keyHash) as DbRow | undefined
+      return r ? toRow(r) : null
+    },
     liveCountOf(userId) {
       return (conn.prepare("SELECT COUNT(*) AS n FROM browser_devices WHERE company_id = ? AND user_id = ? AND state <> 'revoked'").get(companyId, userId) as { n: number }).n
     },

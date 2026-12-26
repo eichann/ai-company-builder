@@ -56,6 +56,7 @@ import { browserDeviceSchema } from './schema/browser-devices'
 import { browserBlockedHostSchema } from './schema/browser-blocked-hosts'
 import { browserRecordingSchema } from './schema/browser-recordings'
 import { browserSkillDraftRecordingsSchema, browserSkillDraftSchema, migrateBrowserSkillDraftRecordings } from './schema/browser-skill-drafts'
+import { browserAccessRequestSchema } from './schema/browser-access-requests'
 import { browserSkillRequestSchema, migrateBrowserSkillRequestStopped } from './schema/browser-skill-requests'
 import { browserSkillSchema, migrateBrowserSkillTextVersions } from './schema/browser-skills'
 import { browserRunSchema, migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
@@ -179,6 +180,8 @@ const SCHEMA = [
   browserSkillDraftRecordingsSchema,
   // 「会社で使えるようにする」: a member's draft asked to become a company Skill (services/browser-skill-requests.ts): a new table only.
   browserSkillRequestSchema,
+  // 「サイトを使えるようにする」: a member's sites, level and PC asked for at once (services/browser-access-requests.ts): a new table only.
+  browserAccessRequestSchema,
   // 「Skill の承認」 (agent-browser.md "A Skill's browser declaration and its approval"): a new table only.
   browserSkillSchema,
   // The operator's runs and their log (agent-browser.md "The operator's window tools"): new tables only.

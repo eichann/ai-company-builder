@@ -82,6 +82,7 @@ import { createBrowserSiteGrants } from './services/browser-site-grants'
 import { createBrowserDeviceService } from './services/browser-devices'
 import { createBrowserRecordingService } from './services/browser-recordings'
 import { createBrowserSkillDraftService } from './services/browser-skill-drafts'
+import { createBrowserAccessRequestService } from './services/browser-access-requests'
 import { createBrowserSkillRequestService } from './services/browser-skill-requests'
 import { BROWSER_SKILL_NOTICE_PREFIX, createBrowserSkillService } from './services/browser-skills'
 import { browserSkillSource } from './adapters/browser-skill-source'
@@ -420,6 +421,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared, memberships: repos.memberships, browserPolicy: member => agentBrowser.policyFor(member),
     onChange: companyId => agentPolicy.announce(companyId),
   })
+  // 「サイトを使えるようにする」: a member's sites, their level and their PC, decided with one press through the three above.
+  const browserAccessRequests = createBrowserAccessRequestService({
+    ...shared, memberships: repos.memberships, sites: agentBrowser, people: browserSiteGrants, pcs: browserDevices,
+    policyChanged: companyId => agentPolicy.announce(companyId),
+    noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
+  })
   // 「ブラウザ操作」 recordings (agent-browser.md "Recording"): this PC's check and who may use the site (at least 見るだけ).
   // A Skill's draft from the member's own recordings (agent-browser.md "A Skill's draft from a recording"): its author's alone.
   const browserSkillDrafts = createBrowserSkillDraftService({ ...shared, memberships: repos.memberships })
@@ -695,7 +702,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey)
       : browserSkillRequests.ownsNotice(dedupeKey) ? browserSkillRequests.noticeText(member, dedupeKey)
       // Each answers only its own key's shape (null otherwise), so the next one is asked.
-      : browserBlockedHosts.noticeText(member, dedupeKey) ?? browserFrames.askNoticeText(member, dedupeKey) ?? browserDevices.noticeText(member, dedupeKey) ?? browserLines.noticeText(member, dedupeKey)),
+      : browserBlockedHosts.noticeText(member, dedupeKey) ?? browserFrames.askNoticeText(member, dedupeKey) ?? browserDevices.noticeText(member, dedupeKey) ?? browserAccessRequests.noticeText(member, dedupeKey) ?? browserLines.noticeText(member, dedupeKey)),
     jobOccurrenceNoticeOf: (member, jobId, occurrenceId) => jobs.occurrenceNotice(member, jobId, occurrenceId),
     jobChainStoppedOf: (member, jobId, at) => jobs.chainStopNotice(member, jobId, at),
     jobDayLimitOf: (member, jobId) => jobs.dayLimitNotice(member, jobId),
@@ -1679,6 +1686,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     browserRecordings,
     browserSkillDrafts,
     browserSkillRequests,
+    browserAccessRequests,
     browserSkills,
     browserBlockedHosts,
     browserRuns,
