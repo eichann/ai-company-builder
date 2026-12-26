@@ -1787,16 +1787,16 @@ const TRIAL_STOPPED_WHY: Readonly<Record<string, string>> = {
 /**
  * What the member does next after a test that did not pass (one vocabulary for 事前テスト and the draft's 送らない試し): `fix`
  * — the procedure itself must change (the AI can do it), `retry` — the same procedure again, `admin` — someone else's to
- * change, `answer` — an earlier write's question first, `login` / `account` — the site's sign-in first.
+ * change, `answer` — an earlier write's question first, `login` / `account` — the site's sign-in first, `look` — see on the site whether it is signed in.
  */
-export type WorkTrialNextKind = 'fix' | 'retry' | 'admin' | 'answer' | 'login' | 'account'
+export type WorkTrialNextKind = 'fix' | 'retry' | 'admin' | 'answer' | 'login' | 'account' | 'look'
 const TRIAL_NEXT_KIND: Readonly<Record<string, WorkTrialNextKind>> = {
   BROWSER_FRAME_MISMATCH: 'fix', BROWSER_FRAME_USED_UP: 'fix', BROWSER_PROMISE_BROKEN: 'fix', BROWSER_PROMISE_CHECK_MISSING: 'fix',
   BROWSER_PROMISE_REQUIRED: 'fix', 'no-write': 'fix',
   BROWSER_WRITE_IN_DOUBT: 'answer',
   BROWSER_TYPE_NOT_GRANTED: 'admin', BROWSER_NOT_ALLOWED: 'admin', BROWSER_AI_STOPPED: 'admin', BROWSER_SKILL_NOT_APPROVED: 'admin',
   BROWSER_DEVICE_NOT_REGISTERED: 'admin',
-  'need-login': 'login', 'other-account': 'account',
+  'need-login': 'login', 'other-account': 'account', 'account-unread': 'look',
 }
 export const TRIAL_NEXT_WORDS: Readonly<Record<WorkTrialNextKind, string>> = {
   fix: 'AI に手順を直してもらってから、もう一度試してください。',
@@ -1805,6 +1805,7 @@ export const TRIAL_NEXT_WORDS: Readonly<Record<WorkTrialNextKind, string>> = {
   answer: '前の書き込みのカードで「済んでいた」か「されていなかった」かを答えてから、もう一度試してください。',
   login: '開いた窓でサイトにログインしてから、もう一度試してください。',
   account: 'サイトに、いつもの人で入り直してから、もう一度試してください。',
+  look: 'サイトを開いて、ログインした後の画面が出るか確かめてから、もう一度試してください。',
 }
 
 /** The next step of a test that did not pass (null: it passed). An unknown reason is retried (never a guess that it must be fixed). */
