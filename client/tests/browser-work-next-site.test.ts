@@ -32,7 +32,8 @@ import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
 import { CARRIED_WORDS } from '../shared/browser-carried'
-import { BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS, BROWSER_WORK_WORDS as W, workEndOfRun, workMayAskAgain, workSettled, type BrowserWorkHooks, type WorkAnswered } from '../shared/browser-frame-writes'
+import { BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS, BROWSER_WORK_WORDS as W, type BrowserWorkHooks, type WorkAnswered } from '../shared/browser-frame-writes'
+import { workEndOfRun, workMayAskAgain, workSettled } from '../shared/browser-work-outcome'
 import type { BrowserWriteSteps } from '../shared/browser-runner'
 
 /** Two unlike pairs: an application's number into another application, a parcel's into a ledger. */

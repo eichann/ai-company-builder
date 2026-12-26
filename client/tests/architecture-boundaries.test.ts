@@ -255,7 +255,7 @@ test('client/shared imports only itself and the repository shared/', () => {
  * cards, the run (work.ts), the server and Electron reach it only through the ports it is handed.
  */
 const PAGE_OPERATION_MAY_IMPORT = [
-  'shared/browser-browse', 'shared/browser-frame-writes', 'shared/browser-operator-trail', 'shared/browser-operator-toolsets', '../shared/core/browser-run-log',
+  'shared/browser-browse', 'shared/browser-frame-writes', 'shared/browser-work-outcome', 'shared/browser-operator-trail', 'shared/browser-operator-toolsets', '../shared/core/browser-run-log',
 ]
 
 test('the browser operator\'s loop knows no permission, card, server or window shell: it imports only the page\'s and the answers\' rules', () => {

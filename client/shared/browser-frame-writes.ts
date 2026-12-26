@@ -22,6 +22,7 @@ import { BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, brows
 import { browserRunAddressPattern, browserRunWriteMethod, type BrowserRunWriteOutcome, type BrowserRunWriteStep } from '../../shared/core/browser-run-log'
 import { BROWSER_CARD_CHECKED_BY_WORDS, type BrowserCard, type BrowserCardCheck, type BrowserCardRow, type BrowserCardSection, type BrowserCardValue } from '../../shared/core/browser-card'
 import type { BrowserFrameView } from '../../shared/types/browser-frames'
+import { compareAfterRead, workMayAskAgain, type AfterReadResult, type WorkEnd, type WorkStopReason } from './browser-work-outcome'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from './browser-runner'
 import type { HeldPart } from './browser-attach'
 import { pressValueShowable } from './shown-value'
@@ -1184,72 +1185,6 @@ export function workWriteLogStep(input: { after: number; frame: number | null; m
 // ── The consultation AI's fixed words ───────────────────────────────────────────────────────────────────────────────
 
 /**
- * Why a write run stopped, each a fixed word the card and the consultation AI both say (incident 2026-11-27: one word for
- * "closed, stopped, the login or a setting changed, the time ran out" left the person guessing). The operator's own stops
- * (`BrowserBrowseStop`), then the app's: a write outside the plan (`refused`), the card not approved, the server out of
- * reach (`network`), the member's stop or the consultation closed (`stop-button`: the app cannot tell the two apart — both
- * end the turn's request), the AI stop (`ai-stopped`), the run's time (`timeout`) or steps (`rounds`), the site's window
- * closed, the app's sign-in / company / setting changed (`context-changed`), the operator AI not answering in its form
- * (`operator`), and the server refusing to go on (`server-refused`: a setting, a level, this PC). The write ledger's two
- * (agent-browser.md "The write ledger across requests"): an earlier write in doubt the person answered 「済んでいた」
- * (`earlier-done`: this request may be that same write again, so nothing is written) or left unanswered (`earlier-unknown`);
- * and a write whose answer was lost — the work stopped there — that the app's read-back then found landed (`read-back`).
- * `site-window-login`: the site asks for a login in a window it opened, which goes with the run: no login card leads back to it.
- */
-export const WORK_STOP_REASONS = [
-  'not-found', 'need-login', 'need-person', 'blocked', 'refused', 'not-approved', 'network', 'stop-button', 'ai-stopped', 'timeout',
-  'rounds', 'window-closed', 'context-changed', 'operator', 'server-refused', 'earlier-done', 'earlier-unknown', 'read-back',
-  'steps-unsealed', 'steps-too-large', 'steps-missing', 'steps-changed', 'draft-steps-missing', 'draft-steps-changed', 'site-window-login',
-] as const
-export type WorkStopReason = typeof WORK_STOP_REASONS[number]
-
-/**
- * The stops of a run from the member's own draft that the draft itself can mend (where its steps or writes did not fit the
- * site): its card offers ［AI に手順を直してもらう］. Not a login, a question, the time, the network or a stop by a person.
- */
-const DRAFT_MENDABLE: readonly WorkStopReason[] = ['not-found', 'blocked', 'refused', 'operator', 'server-refused', 'rounds']
-export const draftCanMend = (end: { kind: string; why?: WorkStopReason; refusedWrite?: true }): boolean => end.kind === 'stopped' && end.why !== undefined && (end.refusedWrite === true || DRAFT_MENDABLE.includes(end.why))
-
-/**
- * What reading back says of a finished run (agent-browser.md "Sent is not done"): every write the site took read again and
- * holding what the run promised and sent (`matched`), something read otherwise (`differs`), or not every one could be read
- * and compared (`unconfirmed` — never a stop: the card says so). "The site answered success" alone is `unconfirmed`.
- * `nothing-sent`: the operator said it was done but no write of the run reached the site (trial 12/23: it stopped before the
- * send button a person was to press) — said as it is, never as "sent". `refused`: the site answered a write with an error and
- * no later write of the run put it right, so it is never said as taken, whatever the operator or the other writes say.
- */
-export type WorkBusiness = 'matched' | 'differs' | 'unconfirmed' | 'nothing-sent' | 'refused'
-
-export type WorkEnd =
-  /**
-   * `notReached` (with `nothing-sent` only): the approved writes the person sends from a card, by their buttons, when the run
-   * ended with no write of the page at all — so no such card came up (trial 12/24: the steps said "the person presses").
-   */
-  | { kind: 'done'; business?: WorkBusiness; notReached?: readonly string[] }
-  /** `signedOut`: the site's sign-in page came right after the send. */
-  | { kind: 'unknown'; signedOut?: true }
-  /**
-   * `refusedWrite`: the operator's own reason stands, and a write of the run was refused before that: both are told.
-   * `nothingWritten`: the app knows nothing of the run went to the site. Set by `workEndOfRun` alone; the card and the
-   * consultation AI both read it here, neither works it out.
-   */
-  | { kind: 'stopped'; why: WorkStopReason; refusedWrite?: true; nothingWritten?: true }
-
-/**
- * Whether anything of a run may have reached the site, decided here once. `held`: the writes the window handed to the app
- * (every one is recorded, sent or not). `mayHaveLeftUnseen`: the window lost its hold on the page, so a write may have gone
- * out with no record: never "nothing", however the run ended, but in doubt.
- */
-export function workEndOfRun(end: WorkEnd, held: number, mayHaveLeftUnseen: boolean): WorkEnd {
-  if (held > 0) return end
-  if (mayHaveLeftUnseen) return { kind: 'unknown' }
-  return end.kind === 'stopped' ? { ...end, nothingWritten: true } : end
-}
-
-/** A stop that passes by itself, with nothing written: the same request may be made again at once, in the same reply. */
-export const workMayAskAgain = (end: WorkEnd): boolean => end.kind === 'stopped' && end.why === 'network' && end.nothingWritten === true
-
-/**
  * What a write task answers the tool: the consultation AI's words, with at most one mark. No mark: something may have begun
  * and it is not sure to have finished, so the turn writes no more.
  * - `onward`: it surely finished (`workSettled`); these words stand in for `words` while the turn may go on to another site.
@@ -1261,15 +1196,6 @@ export type WorkAnswered =
   | { words: string; onward?: string; notStarted?: never; again?: never }
   | { words: string; notStarted: true; onward?: never; again?: never }
   | { words: string; again: string; onward?: never; notStarted?: never }
-
-/**
- * A write task surely finished: the operator ended as done, the run wrote something, the site took every write it held, and
- * reading back found nothing otherwise. The one rule that lets the same turn go on to another site. A write that was
- * refused, not sent or in doubt means no, whatever came after it. Not read back is still yes (the site took it): a plan
- * the member approves on the card has no after-read.
- */
-export const workSettled = (end: WorkEnd, outcomes: readonly BrowserRunWriteOutcome[]): boolean =>
-  end.kind === 'done' && end.business !== 'differs' && outcomes.length > 0 && outcomes.every(o => o === 'done')
 
 /** Why one of the work's files cannot go, and what the consultation AI does next (fixed words; never the path). */
 const WORK_ATTACH_REFUSED = {
@@ -1644,74 +1570,22 @@ export function workPlanSentences(input: { summary: string; affects: string; fra
 export const workPlanAddresses = (frames: readonly WorkFrame[], afterRead: readonly string[] = []): string[] =>
   [...frames.map((f, i) => `${CW.frameAt(i, frames.length)}：${browserSkillWriteLine(frameWrite(f))}`), ...(afterRead.length > 0 ? [CW.afterRead(afterRead)] : [])]
 
-/** One after-read address on the card: what it was before (null: not read; 'created': new), what it is now (null: not read), what was sent. */
-export interface AfterReadResult {
-  pattern: string
-  before: Array<[string, string]> | null | 'created'
-  after: Array<[string, string]> | null
-  sent: Record<string, string> | null
-  /** The values the run promised for that write's bound fields (agent-browser.md "The run's promise"); null: none. */
-  promised?: Record<string, string> | null
-  /** Which done write (its place among them) the address came from; null / absent: none. */
-  from?: number | null
-}
-
-/**
- * What reading back says of the run (agent-browser.md "Sent is not done"): `matched` only when every done write (`done`:
- * how many) was read again at an address that came from it, every value compared there — promised, else sent — reads as
- * it should, and nothing promised was missing; `differs` when anything compared reads otherwise; else `unconfirmed`
- * (nothing written, nothing read, a write no address came from, a promised field not shown, nothing to compare).
- * `sent`: the run's writes that reached the site whatever its answer (`done`, `unknown`, `site-refused`); none →
- * `nothing-sent`.
- */
-export function workBusinessOf(done: number, reads: readonly AfterReadResult[], sent: number = done, stillRefused = 0): WorkBusiness {
-  if (sent === 0) return 'nothing-sent'
-  if (stillRefused > 0) return 'refused'
-  let differs = false
-  let short = done === 0
-  for (let i = 0; i < done; i++) {
-    const mine = reads.filter(r => r.from === i && r.after)
-    if (mine.length === 0) { short = true; continue }
-    for (const r of mine) {
-      const s = afterReadSection(r)
-      if (s.differs.length > 0) differs = true
-      if (s.unconfirmed.length > 0 || s.compared === 0) short = true
-    }
-  }
-  return differs ? 'differs' : short ? 'unconfirmed' : 'matched'
-}
-
 const read = (text: string): BrowserCardValue => ({ status: 'read', text })
 /** A read value as the card shows it: at most `afterValue` characters (compared whole before this). */
 const shownRead = (text: string): BrowserCardValue => read(text.length > L.afterValue ? `${text.slice(0, /[\ud800-\udbff]/.test(text.charAt(L.afterValue - 2)) ? L.afterValue - 2 : L.afterValue - 1)}…` : text)
 const unreadable: BrowserCardValue = { status: 'unreadable' }
 
-/**
- * An after-read section: each field before → after, checked by the machine against the value the run **promised** for it
- * (a bound field) or else the value the write sent (bug 1: both sides shown). `differs`: fields read otherwise;
- * `promisedDiffers`: of them, the promised ones; `unconfirmed`: a promised field the read did not show.
- */
-export function afterReadSection(r: AfterReadResult): { section: BrowserCardSection; differs: string[]; promisedDiffers: string[]; unconfirmed: string[]; compared: number } {
-  if (!r.after) return { section: { heading: CW.reread(r.pattern), rows: [{ label: r.pattern, value: unreadable }] }, differs: [], promisedDiffers: [], unconfirmed: [], compared: 0 }
+/** An after-read's section: each field before → after, beside what it was compared with (`compareAfterRead`; bug 1: both sides shown). */
+export function afterReadSection(r: AfterReadResult): { section: BrowserCardSection } & Omit<ReturnType<typeof compareAfterRead>, 'fields'> {
+  const { fields, ...found } = compareAfterRead(r)
+  if (!r.after) return { section: { heading: CW.reread(r.pattern), rows: [{ label: r.pattern, value: unreadable }] }, ...found }
   const before = r.before === 'created' || r.before === null ? null : new Map(r.before)
-  const differs: string[] = []
-  const promisedDiffers: string[] = []
-  let compared = 0
-  const has = (o: Record<string, string> | null | undefined, k: string): o is Record<string, string> => !!o && Object.prototype.hasOwnProperty.call(o, k)
-  const rows: BrowserCardRow[] = r.after.map(([k, now]) => {
-    const was: BrowserCardValue = r.before === 'created' ? read(CW.created) : before?.has(k) ? shownRead(before.get(k) as string) : unreadable
-    const want = has(r.promised, k) ? r.promised[k] : has(r.sent, k) ? r.sent[k] : null
-    if (want !== null) {
-      compared++
-      const ok = browserValueText(want) === browserValueText(now)
-      if (!ok) { differs.push(k); if (has(r.promised, k)) promisedDiffers.push(k) }
-      return { label: k, before: was, after: shownRead(now), compared: shownRead(want), by: 'machine', mark: ok ? 'ok' : 'ng' }
-    }
-    return { label: k, before: was, after: shownRead(now), by: 'none' }
+  const rows: BrowserCardRow[] = fields.map(({ label, now, want, ok }) => {
+    const was: BrowserCardValue = r.before === 'created' ? read(CW.created) : before?.has(label) ? shownRead(before.get(label) as string) : unreadable
+    return want === null ? { label, before: was, after: shownRead(now), by: 'none' }
+      : { label, before: was, after: shownRead(now), compared: shownRead(want), by: 'machine', mark: ok ? 'ok' : 'ng' }
   })
-  const shown = new Set(r.after.map(([k]) => k))
-  const unconfirmed = Object.keys(r.promised ?? {}).filter(k => !shown.has(k))
-  return { section: { heading: CW.reread(r.pattern), rows }, differs, promisedDiffers, unconfirmed, compared }
+  return { section: { heading: CW.reread(r.pattern), rows }, ...found }
 }
 
 export interface WorkCardInput {
@@ -1846,19 +1720,6 @@ export function workBrokenWriteLine(line: string, frame: BrowserPromiseFrame, br
   const added = browserConfirmUnexplained(frame, sent, browserPromiseImplicitField)
   const names = added.filter(n => n.length <= BROWSER_SKILL_LIMITS.fieldName && pressValueShowable(n)).slice(0, 5)
   return `${line}${BROWSER_WORK_CARD_WORDS.fieldsAdded(names, added.length - names.length)}`
-}
-
-/**
- * Why a write run stopped, as the AI and the card say it, when a held write was refused as outside the frames. The operator
- * could not go on (`blocked`): the refusal is the reason, so the person hears 「承認した範囲に合わなかった」 rather than
- * 「画面が先に進めませんでした」 (incident 2026-11-27). It asks the person or did not find something: its own reason and
- * question stand and the refusal is told beside it (a page that saves by itself is refused without that being why it
- * stopped). The app's own stops (a button, the time, the network…), `done` and `unknown` are kept as they are.
- */
-export function workEndAfterRefusals(end: WorkEnd, outcomes: readonly BrowserRunWriteOutcome[]): WorkEnd {
-  if (end.kind !== 'stopped' || !outcomes.includes('refused')) return end
-  if (end.why === 'need-person' || end.why === 'not-found') return { ...end, refusedWrite: true }
-  return end.why === 'blocked' ? { kind: 'stopped', why: 'refused' } : end
 }
 
 // ── 事前テスト (design memo 「段14 事前テスト」 12-23; shared/core/browser-trial.ts) ─────────────────────────────────────
