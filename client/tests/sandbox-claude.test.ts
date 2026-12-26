@@ -86,7 +86,7 @@ test('observe or off: the CLI runs exactly as before (no sandbox, no extra denie
   await text(connection.createChatModel({ appSessionId: 'o2' }))
   for (const options of calls) {
     assert.equal(options.sandbox, undefined)
-    assert.equal(options.settings?.permissions, undefined)
+    assert.deepEqual(options.settings.permissions.deny, ['Monitor'], 'only what no turn is given')
     assert.equal(options.settings?.sandbox, undefined)
   }
 })
