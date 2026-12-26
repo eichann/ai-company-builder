@@ -21,20 +21,24 @@ export function demoNotYetFindings(dir: string, data: string | null, script = de
   if (!read.ok) return []
   const { runs, steps } = read.script
   return [
-    ...byPlace(notYetInScript(runs, steps), steps).map(([where, what]): Finding => ({
-      rule: 'demo-not-yet', severity: 'info', where: `デモの台本: ${where}`, message: `${[...what].join('・')}は、今のアプリではまだ動きません。${HOW}`,
+    ...byPlace(notYetInScript(runs, steps), steps).map(({ where, what, already }): Finding => ({
+      rule: 'demo-not-yet', severity: 'info', where: `デモの台本: ${where}`,
+      message: [
+        ...(what.size ? [`${[...what].join('・')}は、今のアプリではまだ動きません`] : []),
+        already ? `「${NOT_YET_MARK}」の印は、外しています。理由: ${already}` : HOW,
+      ].join('。'),
     })),
-    ...steps.flatMap((s, i): Finding[] => (s.already ? [{ rule: 'demo-not-yet', severity: 'info', where: `デモの台本: ${nameOf(steps, i)}`, message: `「${NOT_YET_MARK}」の印を外しています。理由: ${s.already}` }] : [])),
   ]
 }
 
-/** One line a step, in the script's order; then one a run for what no step names. */
-function byPlace(found: readonly NotYetAt[], steps: readonly DemoStep[]): Array<[string, Set<string>]> {
-  const at = new Map<string, Set<string>>()
-  const add = (where: string, what: readonly string[]) => at.set(where, new Set([...at.get(where) ?? [], ...what]))
-  steps.forEach((_, i) => { for (const n of found) if (n.steps.includes(i + 1)) add(nameOf(steps, i), n.what) })
-  for (const n of found) if (n.steps.length === 0) add(`runs の ${n.run}（どの手順かは、export-demo が台本を通した時に言います）`, n.what)
-  return [...at]
+/** One line a step, in the script's order; then one a run for what no step names. A step whose mark is taken off is said with its reason, never left out. */
+function byPlace(found: readonly NotYetAt[], steps: readonly DemoStep[]): Array<{ where: string; what: Set<string>; already?: string }> {
+  const runs = [...new Set(found.filter(n => n.steps.length === 0).map(n => n.run))]
+  return [
+    ...steps.map((s, i) => ({ where: nameOf(steps, i), what: new Set(found.filter(n => n.steps.includes(i + 1)).flatMap(n => n.what)), ...(s.already ? { already: s.already } : {}) }))
+      .filter(p => p.what.size > 0 || p.already),
+    ...runs.map(run => ({ where: `runs の ${run}（どの手順かは、export-demo が台本を通した時に言います）`, what: new Set(found.filter(n => n.run === run && n.steps.length === 0).flatMap(n => n.what)) })),
+  ]
 }
 
 /** `export-demo`: the steps the trial marked. */

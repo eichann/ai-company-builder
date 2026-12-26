@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { APP_KINDS_AFTER_CONFIRM, APP_RUN_EVENT_KINDS } from '../shared/run-events-sent'
 
 test('アプリが届けると言っている出来事は、どれも本当に書き出している', () => {
-  const source = readFileSync(join(import.meta.dirname, '../electron/features/plugin-steps/runs.ts'), 'utf8')
+  const source = readFileSync(join(import.meta.dirname, '../electron/features/plugin-steps/runs.ts'), 'utf8').replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '')
   const written = new Set([
     // write(run, { kind: 'x' … }) and its two-way form, and end(run, 'x', …).
     ...[...source.matchAll(/write\(run,[^\n]*?\{ kind: '(\w+)'/g)].map(m => m[1]),

@@ -108,6 +108,8 @@ async function playThrough(context: BrowserContext, html: string, startMs: numbe
     await page.click('#next')
     const next = await settled(s => s.ended || s.count !== open.count)
     if (next.ended) {
+      // The last press may still let things out after what the script checks is on the screen.
+      await page.waitForFunction(() => document.documentElement.dataset.acbDemoRunning !== 'true', undefined, { timeout: STEP_MS }).catch(() => {})
       notYet(JSON.parse(await page.evaluate(() => document.documentElement.dataset.acbDemoNotYet ?? '[]')) as string[][])
       // A screen called an op on none of the lists (the app and the server would refuse it): not a demo to show.
       const unknown = await page.evaluate(() => document.documentElement.dataset.acbDemoUnknownOps ?? '')

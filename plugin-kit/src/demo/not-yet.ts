@@ -17,7 +17,7 @@ export const NOT_YET_MARK = 'これから使えるようになります'
 const KIND_WORDS: Record<string, string> = {
   said_ai: 'AI の一言（said_ai）', show: 'AI が画面に出す物（show）', milestone: '区切りの見出し（milestone）', deliverable: 'できた物の知らせ（deliverable）',
 }
-export const AFTER_SEND = '送った後に AI が続きを進めること'
+export const AFTER_SEND = '送る確かめの後に、同じ実行で AI が続きを進めること'
 
 const sent = (kind: string) => (APP_RUN_EVENT_KINDS as readonly string[]).includes(kind)
 /** One event of a run: what the app does not do of it yet, or null. `afterSend`: a confirm of this run closed before it. */
@@ -71,15 +71,13 @@ export interface NotYetAt { run: string; what: string[]; steps: number[] }
 export function notYetInScript(runs: readonly RunScript[], steps: readonly DemoStep[]): NotYetAt[] {
   const out: NotYetAt[] = []
   for (const run of runs) {
-    const walk = (items: readonly ScriptItem[], afterSend: boolean) => {
+    const walk = (items: readonly ScriptItem[], afterSend: boolean): boolean => {
       let what = new Set<string>()
       let texts = ''
       let after = afterSend
       const close = () => {
         if (what.size > 0) {
-          const at = steps.flatMap((s, i) => (!s.already && s.press && s.then.some(c => texts.includes(c.text)) ? [i + 1] : []))
-          const waived = at.length === 0 && steps.some(s => s.already && s.press && s.then.some(c => texts.includes(c.text)))
-          if (!waived) out.push({ run: run.step, what: [...what], steps: at })
+          out.push({ run: run.step, what: [...what], steps: steps.flatMap((s, i) => (s.press && s.then.some(c => texts.includes(c.text)) ? [i + 1] : [])) })
         }
         what = new Set(); texts = ''
       }
@@ -92,9 +90,11 @@ export function notYetInScript(runs: readonly RunScript[], steps: readonly DemoS
         if (item.event.kind !== 'ask' && item.event.kind !== 'confirm') continue
         close()
         if (item.event.kind === 'confirm') after = true
-        for (const branch of Object.values(item.branches ?? {})) walk(branch, after)
+        // What follows the branches comes after a send made in any of them.
+        after = Object.values(item.branches ?? {}).map(branch => walk(branch, after)).some(Boolean) || after
       }
       close()
+      return after
     }
     walk(run.items, false)
   }

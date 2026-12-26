@@ -60,7 +60,14 @@ test('check は、台本を動かさずに、見える文字から手順の番�
   assert.deepEqual(notYetInScript([run], [step('はじめ', 'なにも')])[0].steps, [])
 })
 
-test('理由を書いて印を外した手順は、check でも言わない（別の手順は言う）', () => {
-  assert.deepEqual(notYetInScript([run], [step('考えてもらう', '駅前の案', '来週の版で動く')]), [])
-  assert.equal(notYetInScript([run], [step('はじめ', '書いています', '理由'), step('考えてもらう', '駅前の案')])[0].steps[0], 2)
+test('理由を書いて印を外した手順も、まだ動かない所は手順の番号つきで残す（別の実行の分を黙って消さない）', () => {
+  assert.deepEqual(notYetInScript([run], [step('考えてもらう', '駅前の案', '来週の版で動く')])[0].steps, [1])
+})
+
+test('枝の中で送った後に、枝の外で AI が続きを進める所も言う', () => {
+  const later = { step: 's', label: 's', items: [
+    { pause: 0, event: { kind: 'ask', question: 'どれ', choices: [], freeText: false }, branches: { a: [{ pause: 0, event: { kind: 'confirm', action: 'send', title: '送る' } }], b: [] } },
+    { pause: 0, event: { kind: 'activity', text: '続き' } },
+  ] } as unknown as RunScript
+  assert.deepEqual(notYetInScript([later], []).map(n => n.what), [[AFTER_SEND]])
 })

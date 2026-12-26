@@ -133,6 +133,8 @@ const notYetListeners = new Set<() => void>()
 let guideStep = 0
 let notYetSeen = 0
 function sawRuns() {
+  // The export's trial reads the marks once no run is still letting out (demo/play.ts).
+  document.documentElement.dataset.acbDemoRunning = String(player.all().some(r => r.state === 'running'))
   if (!notYetMarks.saw(player.all(), guideStep)) return
   notYetSeen++
   // The export's trial reads them off the page, for the FDE (demo/play.ts).
