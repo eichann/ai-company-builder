@@ -66,7 +66,11 @@ export function externalToAcb(
     if (rule.people) {
       const member = typeof raw === 'string' || typeof raw === 'number' ? mapping.people[rule.people]?.[String(raw)] : undefined
       if (member === undefined) problems.push(`欄「${field}」: 担当者の対応表にない番号です`)
-      else values[field] = member
+      else {
+        values[field] = member
+        // Known, but gone from the company (`withoutLeavers`): nobody's, and said so (two such people are never "the same value").
+        if (member === null) problems.push(`欄「${field}」: 担当者が会社にいないため、担当者なしにしました`)
+      }
       continue
     }
     const v = toAcb(def.kind, raw)
@@ -135,7 +139,8 @@ export function acbToExternal(
       continue
     }
     if (rule.people) {
-      const ext = Object.entries(mapping.people[rule.people] ?? {}).find(([, m]) => m === value)?.[0]
+      // Nobody is no row: a row whose person left (null) is never what 「担当者なし」 is written as.
+      const ext = value === null ? undefined : Object.entries(mapping.people[rule.people] ?? {}).find(([, m]) => m === value)?.[0]
       if (ext === undefined) errors.push(`欄「${field}」: 担当者の対応表にないメンバーです`)
       else properties[rule.from] = ext
       continue

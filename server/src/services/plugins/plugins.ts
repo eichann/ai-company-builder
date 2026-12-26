@@ -79,7 +79,7 @@ export function createPluginService(deps: PluginServiceDeps) {
   /** The company's retired types for the type plan (`PluginServiceDeps.retiredType`). */
   const retiredIn = (companyId: string) => (type: string) => deps.retiredType?.(companyId, type) ?? false
   const evaluation = createPluginEvaluation(deps)
-  const { inWordsNow, parseForCompany, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate } = evaluation
+  const { inWordsNow, parseForCompany, parseInForce, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate } = evaluation
   const { listItem, detail } = createPluginViews({ ...deps, evaluation })
   const relayScope = createPluginRelayScope(deps)
   const aiTools = createPluginAiTools({ ...deps, evaluation })
@@ -89,7 +89,7 @@ export function createPluginService(deps: PluginServiceDeps) {
     const found = shelf.find(companyId, install.pluginId, install.version)
     const row = companyData.forCompany(companyId).plugins.mapping(install.pluginId, install.mappingVersion)
     const editing = found && found.fingerprint === install.fingerprint ? useForEditing(companyId, found) : null
-    const parsed = row && editing?.ok ? parseForCompany(companyId, editing.use, row.text) : null
+    const parsed = row && found && editing?.ok ? parseInForce(companyId, found, editing.use, row.text) : null
     if (!parsed?.ok) return 'unreadable'
     return Object.fromEntries(Object.entries(parsed.mapping.objects).map(([object, o]) =>
       [object, Object.fromEntries(Object.entries(o.fields).map(([field, f]) => [field, f.write]))]))
@@ -655,7 +655,7 @@ export function createPluginService(deps: PluginServiceDeps) {
       if (await shelf.isStopped(c.install.pluginId, c.install.version)) return { ok: false, problem: 'connector-stopped' }
       const source = text ?? (install.mappingVersion > 0 ? repo.mapping(install.pluginId, install.mappingVersion)?.text ?? null : null)
       if (source === null) return { ok: false, problem: 'mapping-invalid', errors: ['読み替え表がまだありません'] }
-      const parsed = parseForCompany(companyId, c.use, source)
+      const parsed = text === null ? parseInForce(companyId, found, c.use, source) : parseForCompany(companyId, c.use, source)
       if (!parsed.ok) return { ok: false, problem: 'mapping-invalid', errors: parsed.errors }
       // A text being edited is checked as saving it would be (全社 is a choice: records.md); the mapping in force is not.
       // An interface link is never filled by an import, in force or not: checking says so either way.

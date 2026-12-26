@@ -52,6 +52,7 @@ import {
   departmentsApi,
   invitationsApi,
   overviewApi,
+  pluginsApi,
   type ClientActivity,
   type ClientBuild,
   type Department,
@@ -126,6 +127,11 @@ export default function MembersPage() {
   const [inviteOpen, setInviteOpen] = useState(false)
   const [removing, setRemoving] = useState<Row | null>(null)
   const [changingRole, setChangingRole] = useState<Row | null>(null)
+  // Asked when someone is about to be removed: the businesses whose 対応表 names them (their imported records lose the 担当者).
+  const plugins = useQuery(isAdmin && removing ? `plugins:${companyId}` : null, () => pluginsApi.list(companyId))
+  const charged = (plugins.data?.plugins ?? []).flatMap((p) =>
+    p.install?.mappingPeople?.some((x) => x.id === removing?.member.userId)
+      ? [p.versions.find((v) => v.version === p.install?.version)?.label ?? p.id] : [])
   const isOwner = myRole === 'owner'
   const ownerCount = (members.data ?? []).filter((m) => m.role === 'owner').length
 
@@ -446,6 +452,7 @@ export default function MembersPage() {
               {removing?.name}
               {hasCompanyFolder ? ' さんは、この会社のファイルやAIスキルを同期できなくなります。本人のPCにある会社のフォルダは残りますが、非公開フォルダは、本人が次に同期したときにPCから削除されます。そのとき、まだ届けていない変更も一緒に消えます。' : ` ${NO_FOLDER_WORDS.removeMember}`}
             </p>
+            {charged.length > 0 && <p className="mt-2">{charged.map((l) => `「${l}」`).join('')}の担当者の対応表に入っています。次に取り込むと、この人の分は担当者なしになります。</p>}
             <p className="mt-2">もう一度参加してもらうには、新しい招待リンクが必要です。</p>
           </>
         }
