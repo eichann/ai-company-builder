@@ -7,7 +7,7 @@ import { describe, it } from 'node:test'
 import { CLAUDE_LOGIN_REJECTED_WORDS, claudeAccountNotice, claudeSignInSupported, claudeSignedInAs, isClaudeLoginRejected, isClaudeLoginRejectedText, readClaudeAuthStatus, signInPageUrl } from '../shared/claude-sign-in'
 import { createClaudeSignIn, withSignIn, type ClaudeSignInDeps, type SignInChild } from '../electron/services/claude-sign-in'
 import { claudeCodeReady } from '../src/features/chat/claudeSetup'
-import type { ClaudeCodeStatus } from '../shared/ipc-contract'
+import type { ClaudeInstalled } from '../electron/services/claude-cli'
 
 const SIGNED_IN_TEAM = JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', email: 'someone@example.com', orgName: 'Example', subscriptionType: 'team' })
 const SIGNED_OUT = JSON.stringify({ loggedIn: false, authMethod: 'none', apiProvider: 'firstParty' })
@@ -441,7 +441,7 @@ describe('a login Anthropic stopped accepting (removed from the organisation, ex
 })
 
 describe('the chat\'s gate', () => {
-  const installed: ClaudeCodeStatus = { available: true, authenticated: true, cliPath: '/x/claude', version: 'installed', error: null, checkedAt: 0 }
+  const installed: ClaudeInstalled = { available: true, cliPath: '/x/claude', version: 'installed', error: null, checkedAt: 0 }
   it('stops the chat only for the CLI\'s plain signed-out; unknown and unsupported open it as before', () => {
     const ready = (signIn: { state: 'signed-in' | 'signed-out' | 'unknown' | 'rejected' }, signInSupported: boolean) => claudeCodeReady(withSignIn(installed, { signIn, signInSupported }))
     assert.equal(ready({ state: 'signed-in' }, true), true)

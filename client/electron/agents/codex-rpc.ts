@@ -2,7 +2,7 @@ import { createInterface } from 'node:readline'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { stopHostProcess } from '../host-process'
+import { isFullPath, stopHostProcess } from '../host-process'
 import { spawnAgentProcess } from './process'
 
 // Only the JSON-RPC envelope is shared here; provider payloads stay in codex.ts.
@@ -10,7 +10,8 @@ export type RpcMessage = { id?: string | number; method?: string; params?: Recor
 export function findCodex(env: Record<string, string>): string {
   const names = process.platform === 'win32' ? ['codex.exe', 'codex.cmd'] : ['codex']
   const dirs = [...(env.PATH || env.Path || '').split(path.delimiter), path.join(os.homedir(), '.local', 'bin'), '/usr/local/bin', '/opt/homebrew/bin']
-  for (const dir of dirs.filter(Boolean)) for (const name of names) {
+  // On Windows a folder of PATH that depends on the current one is passed over: the start would refuse what is in it.
+  for (const dir of dirs.filter(d => process.platform === 'win32' ? isFullPath(d) : d)) for (const name of names) {
     const file = path.join(dir, name)
     try { fs.accessSync(file, process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK); return file } catch { /* next candidate */ }
   }

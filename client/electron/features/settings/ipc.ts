@@ -64,8 +64,7 @@ export function registerSettingsIpc(ipc: IpcRegistrar, deps: SettingsDeps): void
     // The folder is judged first, whatever the CLI's state (no path from the renderer goes unchecked).
     const folder = chatFolder(root)
     const installed = deps.claudeCli.status(true) // force refresh when explicitly requested
-    if (!installed.available) return installed
-    return withSignIn(installed, await deps.claudeSignIn.check(folder))
+    return withSignIn(installed, installed.available ? await deps.claudeSignIn.check(folder) : { signIn: { state: 'unknown' }, signInSupported: false })
   })
 
   // 「Claude にログインする」: the official CLI's own sign-in; one at a time for the whole app.

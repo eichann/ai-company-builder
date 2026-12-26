@@ -13,7 +13,9 @@ on:
       - client/electron/agents/process.ts
       - client/electron/services/claude-cli.ts
       - client/shared/browser-operator.ts
+      - client/electron/agents/codex-rpc.ts
       - client/tests/browser-operator-windows.test.ts
+      - client/tests/host-process-windows.test.ts
       - .github/workflows/windows.yml
   push:
     branches: [main]
@@ -56,5 +58,5 @@ jobs:
         working-directory: client
         shell: bash
         run: |
-          npx tsx --test --test-reporter=tap tests/browser-operator-windows.test.ts | tee "$RUNNER_TEMP/out.tap"
+          npx tsx --test --test-reporter=tap tests/browser-operator-windows.test.ts tests/host-process-windows.test.ts | tee "$RUNNER_TEMP/out.tap"
           grep -q '^# skipped 0' "$RUNNER_TEMP/out.tap"

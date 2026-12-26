@@ -42,6 +42,7 @@ import type { BrowserPreviewSurface } from '../../../shared/browser-runner'
 import { noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
 import { BROWSER_WRITE_CARD_WORDS, type BrowserWriteGetResult, type BrowserWriteResultView, type BrowserWriteView } from '../../../shared/browser-line-writes'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
+import { BROWSER_OPERATOR_REFUSED_WORDS } from '../../../shared/browser-operator'
 import { BROWSER_STOP_WORDS, browserStopScreen, createOperatorTrail, trailForCard, type BrowserStopNext, type BrowserStopScreen, type BrowserTrailRun, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import { DEFAULT_BROWSER_OPERATOR_TOOLSET, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import type { BrowserAiSwitch } from './ai-switch'
@@ -717,7 +718,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const prepared: PreparedAttach[] = []
     try {
       const resolved = await operator.resolve(deps.cliPath(), deps.parentEnv())
-      if (!resolved.ok) return said(W.noOperator)
+      if (!resolved.ok) return said(BROWSER_OPERATOR_REFUSED_WORDS[resolved.code])
       const files = input.files ?? []
       const picked = input.picked ?? []
       if (files.length + picked.length > 0) {

@@ -65,7 +65,7 @@ import { claudeCompactionReport, compactionTokens, type CompactionSettingReport,
 import { turnToolEvents } from './tool-events'
 import { createDeniedCallWatcher, recordCanUseTool, recordPreToolUse, recordToolEnd, verdict, type ToolVerdict } from './claude-tool-events'
 import { withoutBrokerEnv } from '../../shared/broker-env'
-import { CLAUDE_LOGIN_REJECTED_WORDS, isClaudeLoginRejected } from '../../shared/claude-sign-in'
+import { CLAUDE_LOGIN_REJECTED_WORDS, CLAUDE_NOT_FOUND_WORDS, isClaudeLoginRejected } from '../../shared/claude-sign-in'
 import { categorizeTool } from '../../shared/agent-events'
 import { AGENT_STOP_MESSAGES } from '../../shared/agent-stop'
 import { DANGEROUS_COMMANDS } from '../../shared/dangerous-commands'
@@ -79,6 +79,7 @@ type StreamPart = Awaited<ReturnType<ReturnType<typeof claudeCode>['doStream']>>
 
 export interface ClaudeConnectionConfig extends AgentHostConfig {
   getPermissionMode: () => PermissionMode
+  /** Claude Code is installed. Its login is judged before the turn by the screen (`withSignIn`) and in it by the CLI. */
   isClaudeCodeAuthenticated: () => boolean
   /** Told when a turn shows Anthropic refusing the login, and when one ends well (services/claude-sign-in.ts). */
   claudeLogin?: { rejected(cwd: string | undefined): void; accepted(startedAt: number): void }
@@ -306,7 +307,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
   return {
     id: 'claude-code',
     ownsConversation: true,
-    authenticationError: () => config.isClaudeCodeAuthenticated() ? undefined : 'Claude Code CLIが認証されていません。',
+    authenticationError: () => config.isClaudeCodeAuthenticated() ? undefined : CLAUDE_NOT_FOUND_WORDS,
     // The CLI reports nothing a turn could check (unlike Codex's profile), so a managed `sandbox` counts as "may be off".
     sandboxMayBeOff: () => (config.managedSandboxPresent ?? claudeManagedSandboxPresent)(),
     isMissingSession(error, sessionId) {

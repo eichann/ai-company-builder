@@ -44,7 +44,7 @@ export function createCommitMessages({ config, apiKey, claudeCli, shellEnv, cwd,
       return { nameStatus, stat }
     },
     settings: () => ({ authMode: config.authMode(), apiKey: apiKey() }),
-    claudeReady: claudeCli.isAuthenticated,
+    claudeInstalled: claudeCli.isInstalled,
     getCli: claudeCli.path,
     getEnv: shellEnv.env,
     getCwd: () => {

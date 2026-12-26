@@ -21,6 +21,7 @@ import { runClaudeOneShot, type ClaudeOneShotMessages } from '../claude-oneshot'
 import { writeClaudeHandoff } from '../handoff/claude'
 import { writeCodexHandoff } from '../handoff/codex'
 import type { HandoffMetrics, HandoffRequest } from '../handoff/contract'
+import { CLAUDE_NOT_FOUND_WORDS } from '../../shared/claude-sign-in'
 import { runClaudeWebReader } from './claude-web-reader'
 import { runCodexWebReader } from './codex-web-reader'
 import { WEB_READER_TIMEOUT_MS, inEmptyFolder, type WebReaderJob, type WebReaderRequest, type WebReaderResult } from './web-reader'
@@ -68,10 +69,10 @@ export interface OneShotHost {
   env: Record<string, string>
   apiKey?: string
   /**
-   * Claude Code installed and signed in. Passed by callers that pick among
+   * Claude Code is installed (whether its login works, only trying it says). Passed by callers that pick among
    * agents (commit messages); without it the CLI is simply tried.
    */
-  claudeReady?: () => boolean
+  claudeInstalled?: () => boolean
 }
 
 /** A short, isolated text job: no tools, no session, the input as JSON data. */
@@ -126,10 +127,10 @@ export const AGENT_FACTORIES: { readonly [K in AgentId]: AgentFactories } = {
       timeoutMs: request.timeoutMs, messages: request.cliMessages,
     }),
     oneShotUnavailable: host => {
-      if (!host.claudeReady) return undefined
-      let ready = false
-      try { ready = host.claudeReady() } catch { /* treated as not ready */ }
-      return ready ? undefined : 'Claude Code CLIが認証されていません。'
+      if (!host.claudeInstalled) return undefined
+      let installed = false
+      try { installed = host.claudeInstalled() } catch { /* treated as not installed */ }
+      return installed ? undefined : CLAUDE_NOT_FOUND_WORDS
     },
     writeHandoff: (request, host) => writeClaudeHandoff({ ...request, cli: host.getCli() }),
     runWebReader: job => runClaudeWebReader(job),

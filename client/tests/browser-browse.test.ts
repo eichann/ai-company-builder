@@ -15,6 +15,7 @@
  * - an answer naming another site, an element not on the page, a password field or an option not offered acts on nothing;
  * - one run per window at a time; the card only for the member who ran it.
  */
+import { BROWSER_OPERATOR_REFUSED_WORDS, type BrowserOperatorRefusal } from '../shared/browser-operator'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBrowserContext } from '../electron/features/browser/context'
@@ -85,6 +86,8 @@ interface World {
   /** The page's words row by row (absent: the window cannot give them), and what main holds of the values read. */
   words?: string
   carried?: ReturnType<typeof createCarriedValues>
+  /** Claude Code cannot be started on this computer, and why. */
+  refusedCli?: BrowserOperatorRefusal
   /** This PC's tool set (absent: main hands none, so `current`). */
   toolset?: BrowserOperatorToolset
 }
@@ -122,7 +125,7 @@ function world(over: Partial<World> = {}) {
   const images: Array<string | null> = []
   const operator: PreviewOperator = {
     model: 'm',
-    async resolve() { return { ok: true, cli: { path: '/bin/claude', pathDirs: [] } } },
+    async resolve() { return w.refusedCli ? { ok: false, code: w.refusedCli } : { ok: true, cli: { path: '/bin/claude', pathDirs: [] } } },
     async step(job) {
       prompts.push(job.prompt ?? 'preview')
       toolsets.push(job.toolset ?? null)
@@ -231,6 +234,18 @@ test('a login page in the window: the AI hears the plain sentence to log in in t
   const { run } = world({ answers: ['{"do":"stop","why":"need-login","unread":[]}'] })
   const r = await run()
   assert.match(r.kind === 'card' ? r.words : '', /サイトのログインが必要です。開いた窓でログインしてから、もう一度頼んでください/)
+})
+
+test('an AI that cannot be started on this computer: the words say what to put right (to wait only for one that was slow); no page is read', async () => {
+  for (const [refusedCli, next] of [['cli-missing', /見つからない.*を入れてから/], ['cli-too-old', /新しくしてから/], ['cli-slow', /少し待ってからもう一度頼み、それでもだめなら.*新しくする/], ['cli-unusable', /入れ直してから/]] as const) {
+    const { w, run, prompts } = world({ refusedCli })
+    const r = await run()
+    assert.deepEqual(r, { kind: 'refused', words: BROWSER_OPERATOR_REFUSED_WORDS[refusedCli] })
+    assert.match(r.words, next)
+    assert.deepEqual([prompts, w.acted], [[], []])
+    assert.equal(r.words.includes('少し待って'), refusedCli === 'cli-slow')
+    assert.doesNotMatch(r.words, /\.cmd|\.exe|cli|PATH/i)
+  }
 })
 
 test('the server decides first: a PC not registered, 使わない, busy, the AI stopped → plain words, the window never entered', async () => {

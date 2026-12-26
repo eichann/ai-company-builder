@@ -13,6 +13,7 @@ import {
   type ClaudeSignIn, type ClaudeSignInOutcome, type ClaudeSignInResult,
 } from '../../shared/claude-sign-in'
 import type { ClaudeCodeStatus } from '../../shared/ipc-contract'
+import type { ClaudeInstalled } from './claude-cli'
 
 type Readable = { on(event: 'data', fn: (chunk: Buffer | string) => void): unknown } | null
 
@@ -83,8 +84,8 @@ export interface ClaudeSignInService {
  * The chat's gate: only the CLI's own "signed out" stops it. Unknown (an old CLI, an answer the
  * app cannot read, no company folder) keeps today's behaviour.
  */
-export function withSignIn(installed: ClaudeCodeStatus, check: ClaudeSignInCheck): ClaudeCodeStatus {
-  if (!installed.available) return installed
+export function withSignIn(installed: ClaudeInstalled, check: ClaudeSignInCheck): ClaudeCodeStatus {
+  if (!installed.available) return { ...installed, authenticated: false }
   const usable = check.signIn.state !== 'signed-out' && check.signIn.state !== 'rejected'
   return { ...installed, authenticated: usable, signIn: check.signIn, signInSupported: check.signInSupported }
 }

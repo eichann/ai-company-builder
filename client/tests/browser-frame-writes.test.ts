@@ -17,6 +17,7 @@
  * - the after-read card shows both sides and labels who checked each item; bug 4's soft words;
  * - a `{made}` frame takes only an id this run's maker write returned and the server recorded (none read, none written).
  */
+import { BROWSER_OPERATOR_REFUSED_WORDS, type BrowserOperatorRefusal } from '../shared/browser-operator'
 import type { OwnWords } from '../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../shared/choice-prompt'
 import { test } from 'node:test'
@@ -578,6 +579,8 @@ interface WorkWorld {
   /** How often the window was asked for the account marker. */
   accountReads?: number
   /** This PC's tool set (absent: main hands none, so `current`), and the set each operator step was started with. */
+  /** Claude Code cannot be started on this computer, and why. */
+  refusedCli?: BrowserOperatorRefusal
   toolset?: BrowserOperatorToolset
   toolsets: Array<string | null>
   /** The server's answer to a 事前テスト's check (default: would_permit, no card). */
@@ -720,7 +723,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
   let steps = 0
   const operator: PreviewOperator = {
     model: 'm',
-    async resolve() { return { ok: true, cli: { path: '/bin/claude', pathDirs: [] } } },
+    async resolve() { return w.refusedCli ? { ok: false, code: w.refusedCli } : { ok: true, cli: { path: '/bin/claude', pathDirs: [] } } },
     async step(job) {
       w.calls.push(`step ${job.prompt}`)
       w.toolsets.push(job.toolset ?? null)
@@ -794,6 +797,14 @@ test('the screen image reaches only the operator, in the preview and the work al
   assert.deepEqual(w.images, [`${SCREEN_MARKER}-1`, `${SCREEN_MARKER}-2`, `${SCREEN_MARKER}-3`], 'each step its own screen')
   for (const [where, value] of [['words', said], ['card', wiring.card(COMPANY, FRAME_RUN)], ['server calls', w.calls], ['site', w.site.requests]] as const) {
     assert.ok(!JSON.stringify(value).includes(SCREEN_MARKER), `no image in the ${where}`)
+  }
+})
+
+test('an AI that cannot be started on this computer: no card, nothing asked of the site, and the words say why', async () => {
+  for (const refusedCli of ['cli-missing', 'cli-too-old', 'cli-slow', 'cli-unusable'] as const) {
+    const { w, tool, cards } = workWorld({ refusedCli })
+    assert.equal(await tool.execute({ site: HOST, task: 'クーポンを作って', items: [] }), BROWSER_OPERATOR_REFUSED_WORDS[refusedCli])
+    assert.deepEqual([cards, w.site.requests, w.calls.filter(c => c.startsWith('step'))], [[], [], []])
   }
 })
 

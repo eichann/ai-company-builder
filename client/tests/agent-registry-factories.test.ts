@@ -51,9 +51,9 @@ test('one-shot readiness: the API key needs a key; Claude Code only when the cal
   assert.match(oneShotUnavailable('api-key', base) ?? '', /APIキー/)
   assert.equal(oneShotUnavailable('api-key', { ...base, apiKey: 'k' }), undefined)
   assert.equal(oneShotUnavailable('claude-code', base), undefined)
-  assert.ok(oneShotUnavailable('claude-code', { ...base, claudeReady: () => false }))
-  assert.ok(oneShotUnavailable('claude-code', { ...base, claudeReady: () => { throw new Error('broken') } }))
-  assert.equal(oneShotUnavailable('claude-code', { ...base, claudeReady: () => true }), undefined)
+  assert.ok(oneShotUnavailable('claude-code', { ...base, claudeInstalled: () => false }))
+  assert.ok(oneShotUnavailable('claude-code', { ...base, claudeInstalled: () => { throw new Error('broken') } }))
+  assert.equal(oneShotUnavailable('claude-code', { ...base, claudeInstalled: () => true }), undefined)
   assert.equal(oneShotUnavailable('codex', base), undefined)
 })
 

@@ -898,7 +898,7 @@ const writingStyles = createWritingStyles({
   server: createWritingSourcesApi({ baseUrl: getServerApiUrl, cookies: session.cookies }),
   summarize: createWritingSummarizer({
     settings: () => ({ authMode: config.authMode(), apiKey: apiKey.read() }),
-    claudeReady: claudeCli.isAuthenticated, getCli: claudeCli.path, getEnv: shellEnv.env,
+    claudeInstalled: claudeCli.isInstalled, getCli: claudeCli.path, getEnv: shellEnv.env,
     cwd: () => path.join(userDataDir(), 'writing-style-work'),
   }),
   aiAllowed: () => agentControl.stop.oneShotAiAllowed(),
@@ -973,7 +973,7 @@ const tomariConversationOf = (companyId: string) => { const userId = session.use
 const tomariRecordReads = createRecordViewsApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
 const tomariMemos = createTomariMemos({
   settings: () => ({ authMode: config.authMode(), apiKey: apiKey.read() }),
-  claudeReady: claudeCli.isAuthenticated, getCli: claudeCli.path, getEnv: shellEnv.env,
+  claudeInstalled: claudeCli.isInstalled, getCli: claudeCli.path, getEnv: shellEnv.env,
   cwd: () => path.join(userDataDir(), 'tomari-memo-work'),
   aiAllowed: () => agentControl.stop.oneShotAiAllowed(),
   titles: async (companyId, ids) => {

@@ -3,11 +3,11 @@
  * Mac needs of it. Electron leaves Chromium's descriptors open in the main process (posix_spawn then fails with EBADF),
  * so a child starts through /bin/sh, which closes them first; nothing the caller hands over is ever shell source.
  */
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { execFileSync, spawn } from 'node:child_process'
+import { ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { startHostProcess, stopHostProcess } from '../electron/host-process'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
@@ -36,6 +36,14 @@ test('a descriptor left open in the app is closed in the child, the standard thr
     await new Promise(resolve => again.on('close', resolve))
     assert.deepEqual(out.trim().split('\n'), ['0', '1', '2'])
   } finally { for (const fd of leaked) fs.closeSync(fd) }
+})
+
+test('a start names the user it already is: that makes Node fork instead of posix_spawn, which fails under Electron (EBADF)', mac, async () => {
+  const spawned = mock.method(ChildProcess.prototype as unknown as { spawn(options: { uid?: number }): unknown }, 'spawn')
+  try {
+    await output(startHostProcess({ command: '/usr/bin/true', args: [], env: ENV }))
+    assert.deepEqual(spawned.mock.calls.map(c => c.arguments[0].uid), [process.getuid!()])
+  } finally { spawned.mock.restore() }
 })
 
 test('arguments and the program\'s path reach the child exactly: none is read by the shell', mac, async () => {

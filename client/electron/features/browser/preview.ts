@@ -24,7 +24,7 @@ import { runExploreReader } from '../../../shared/browser-page'
 import { runJsonExploreReader, type BrowserJsonExploreResult } from '../../../shared/browser-json'
 import {
   BROWSER_OPERATOR_LIMITS, operatorMaterial, parseOperatorAnswer, previewProblem, seenValues,
-  type BrowserOperatorFailure, type BrowserOperatorImage, type BrowserOperatorPage, type BrowserOperatorRequest, type BrowserOperatorStopReason,
+  type BrowserOperatorFailure, type BrowserOperatorImage, type BrowserOperatorPage, type BrowserOperatorRefusal, type BrowserOperatorRequest, type BrowserOperatorStopReason,
 } from '../../../shared/browser-operator'
 import type { BrowserExploreItem, BrowserJsonExploreReader, BrowserPreviewReader, BrowserPreviewSurface } from '../../../shared/browser-runner'
 import type { BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
@@ -39,7 +39,7 @@ export interface PreviewOperatorCli {
 /** The operator as the agent registry gives it (`browserOperatorOf`). */
 export interface PreviewOperator {
   model: string
-  resolve(cliPath: string, parentEnv: Readonly<Record<string, string | undefined>>): Promise<{ ok: true; cli: PreviewOperatorCli } | { ok: false; code: BrowserOperatorFailure }>
+  resolve(cliPath: string, parentEnv: Readonly<Record<string, string | undefined>>): Promise<{ ok: true; cli: PreviewOperatorCli } | { ok: false; code: BrowserOperatorRefusal }>
   step(job: {
     cli: PreviewOperatorCli; model: string; material: unknown; signal: AbortSignal; timeoutMs: number
     parentEnv: Readonly<Record<string, string | undefined>>

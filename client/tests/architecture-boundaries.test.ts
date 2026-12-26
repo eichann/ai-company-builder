@@ -304,7 +304,7 @@ test('a program is started only by host-process.ts and the listed git and comman
   const callers = [...code].filter(([f, text]) => f !== 'electron/host-process.ts' && /\bstartHostProcess\b/.test(text)).map(([f]) => f).sort()
   assert.deepEqual(callers, Object.keys(HOST_PROCESS_CALLERS).sort(), 'say whose environment it hands over: a consultation\'s must not reach another AI')
   const operator = code.get('electron/agents/claude-browser-operator.ts')!
-  assert.ok(!/agent-env|process\.env/.test(operator) && !/process\.env(?!\.ComSpec)/.test(code.get('electron/host-process.ts')!), 'neither the operator nor the starter takes the app\'s environment')
+  assert.ok(!/agent-env|process\.env/.test(operator) && !/process\.env(?!\.SystemRoot\b)/.test(code.get('electron/host-process.ts')!), 'neither the operator nor the starter takes the app\'s environment')
 })
 
 const SHELL_AND_HOST = [

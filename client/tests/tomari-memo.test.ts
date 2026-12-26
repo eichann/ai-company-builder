@@ -40,7 +40,7 @@ function world() {
   const store = createTomariStore({ dir: () => path.join(root, 'tomari'), userId: () => user, session: () => `cookie-${user}`, now: () => clock, log: { warn: () => {} } })
   let n = 0
   const memos = createTomariMemos({
-    settings: () => ({ authMode: 'api-key', apiKey: 'sk-test' }), claudeReady: () => true, getCli: () => 'claude', getEnv: () => ({}),
+    settings: () => ({ authMode: 'api-key', apiKey: 'sk-test' }), claudeInstalled: () => true, getCli: () => 'claude', getEnv: () => ({}),
     cwd: () => path.join(root, 'work'), aiAllowed: () => allowed,
     titles: async () => titles,
     adapter: async (_agent, request) => { asked.push(request); duringSummary?.(); return answer },

@@ -221,7 +221,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
     getApiKey: deps.apiKey,
     // Unset → 'auto'. A mode the user saved explicitly is kept as-is.
     getPermissionMode: () => normalizePermissionMode(deps.config.load().permissionMode),
-    isClaudeCodeAuthenticated: deps.claudeCli.isAuthenticated,
+    isClaudeCodeAuthenticated: deps.claudeCli.isInstalled,
     ...(deps.claudeLogin ? { claudeLogin: { rejected: (cwd: string | undefined) => deps.claudeLogin!.loginRejected(cwd), accepted: (startedAt: number) => deps.claudeLogin!.loginAccepted(startedAt) } } : {}),
     getClaudeCodeCliPath: deps.claudeCli.path,
     getShellEnv: deps.shellEnv.env,
@@ -385,7 +385,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
     }),
     // 「もう一方の AI に聞く」: the other agent's own CLI and login on this computer, read when asked.
     runSecondOpinion: (target, request) => runSecondOpinion(target, {
-      ...request, host: { getCli: deps.claudeCli.path, env: deps.shellEnv.env(), claudeReady: deps.claudeCli.isAuthenticated },
+      ...request, host: { getCli: deps.claudeCli.path, env: deps.shellEnv.env(), claudeInstalled: deps.claudeCli.isInstalled },
     }),
     createReferences: (company, id, signal, onRead) => new ConsultationReferences(deps.history, deps.handoffStore).forTurn(company, id, signal, onRead),
     prepareRecovery: (company, id, messages) => recoveryContext(deps.history.get(company, id), deps.handoffStore.read(company, id), messages),

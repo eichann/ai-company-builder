@@ -16,8 +16,8 @@ export interface SecondOpinionHost {
   getCli: () => string
   /** The member's environment; the agent cuts it down (agent-env.ts). */
   env: Record<string, string>
-  /** Claude Code installed and signed in (checked before starting it). */
-  claudeReady?: () => boolean
+  /** Claude Code is installed (checked before starting it). */
+  claudeInstalled?: () => boolean
 }
 
 export interface SecondOpinionRequest {

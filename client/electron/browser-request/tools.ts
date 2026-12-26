@@ -11,7 +11,7 @@
  */
 import { z } from 'zod'
 import { BROWSER_REQUEST_SERVER, BROWSER_REQUEST_TOOL, BROWSER_REQUEST_WORDS as W } from '../../shared/browser-plans'
-import { BROWSER_OPERATOR_LIMITS } from '../../shared/browser-operator'
+import { BROWSER_OPERATOR_LIMITS, BROWSER_OPERATOR_REFUSED_WORDS, isBrowserOperatorRefusal } from '../../shared/browser-operator'
 import type { BrowserRegistrationResult } from '../features/browser/register'
 import { BROWSER_CATALOG_NONE } from '../../shared/browser-tool-catalog'
 
@@ -88,6 +88,7 @@ export function createBrowserRequestTools(run: BrowserRequestRun, onPlan: (planI
       }
       // The operator's own question is not passed on (it read the site's names): fixed words only.
       if (result.outcome === 'not-found') return W.notFound
+      if (isBrowserOperatorRefusal(result.why)) return BROWSER_OPERATOR_REFUSED_WORDS[result.why]
       const word = W[result.why]
       return typeof word === 'string' ? word : W.failed
     },

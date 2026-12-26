@@ -98,7 +98,7 @@ test('Claude answers from the material on stdin, in the given folder, with the s
 
 test('Claude not signed in → unavailable without starting it; a stop kills it; the time limit ends it', async () => {
   const { spawn, calls } = scriptedClaude([init(), result('x')])
-  await assert.rejects(runClaudeSecondOpinion(job({ host: { getCli: () => '/bin/claude', env: {}, claudeReady: () => false } }), spawn), (e: unknown) => (e as SecondOpinionError).code === 'unavailable')
+  await assert.rejects(runClaudeSecondOpinion(job({ host: { getCli: () => '/bin/claude', env: {}, claudeInstalled: () => false } }), spawn), (e: unknown) => (e as SecondOpinionError).code === 'unavailable')
   assert.equal(calls.length, 0)
 
   const stop = new AbortController()

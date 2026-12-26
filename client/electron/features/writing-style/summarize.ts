@@ -17,7 +17,7 @@ export const WRITING_STYLE_TIMEOUT_MS = 120_000
 
 export interface WritingSummarizerDeps {
   settings: () => { authMode: AuthMode; apiKey?: string }
-  claudeReady: () => boolean
+  claudeInstalled: () => boolean
   getCli: () => string
   getEnv: () => Record<string, string>
   /** A neutral, empty working directory (never the company folder). */
@@ -40,7 +40,7 @@ export function createWritingSummarizer(deps: WritingSummarizerDeps) {
     const agent: AgentId = isAgentId(authMode) ? authMode : 'claude-code'
     const cwd = deps.cwd()
     fs.mkdirSync(cwd, { recursive: true })
-    const host = { getCli: deps.getCli, cwd, env: deps.getEnv(), apiKey, claudeReady: deps.claudeReady }
+    const host = { getCli: deps.getCli, cwd, env: deps.getEnv(), apiKey, claudeInstalled: deps.claudeInstalled }
     if (oneShotUnavailable(agent, host)) return null
     const controller = new AbortController()
     const stop = () => controller.abort()

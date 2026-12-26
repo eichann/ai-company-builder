@@ -132,8 +132,8 @@ export const defaultCommitMessageAdapter: CommitMessageAdapter = runOneShotText
 export interface CommitMessageGeneratorDeps {
   readStaged: (repoPath: string) => Promise<StagedChanges>
   settings: () => { authMode: AuthMode; apiKey?: string }
-  /** Claude Code installed and signed in. */
-  claudeReady: () => boolean
+  /** Claude Code is installed. */
+  claudeInstalled: () => boolean
   getCli: () => string
   getEnv: () => Record<string, string>
   /** A neutral working directory (never the company folder). */
@@ -161,7 +161,7 @@ export function createCommitMessageGenerator(deps: CommitMessageGeneratorDeps): 
     })
     const attempt = async (): Promise<{ message: string; provider: CommitMessageProvider } | null> => {
       const { authMode, apiKey } = deps.settings()
-      const host: OneShotHost = { getCli: deps.getCli, cwd: '', env: {}, apiKey, claudeReady: deps.claudeReady }
+      const host: OneShotHost = { getCli: deps.getCli, cwd: '', env: {}, apiKey, claudeInstalled: deps.claudeInstalled }
       const providers = commitMessageProviders(kind, authMode, agent => !oneShotUnavailable(agent, host))
       if (!providers.length) { log.info('[commit-message] no AI available, using the fixed message'); return null }
       const changes = await deps.readStaged(repoPath)

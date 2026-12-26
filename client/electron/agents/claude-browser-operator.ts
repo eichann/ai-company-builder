@@ -24,7 +24,7 @@ import { createInterface } from 'node:readline'
 import { compareCliVersions, parseCliVersion } from '../../shared/agents/cli-version'
 import {
   BROWSER_OPERATOR_IMAGE_MAX_BYTES, BROWSER_OPERATOR_LIMITS, browserOperatorArgs, browserOperatorEnv, operatorInitProblem,
-  type BrowserOperatorFailure, type BrowserOperatorImage, type BrowserOperatorPrompt,
+  type BrowserOperatorFailure, type BrowserOperatorImage, type BrowserOperatorRefusal, type BrowserOperatorPrompt,
 } from '../../shared/browser-operator'
 import type { BrowserOperatorToolset } from '../../shared/browser-operator-toolsets'
 import { isFullPath, startHostProcess, stopHostProcess } from '../host-process'
@@ -35,7 +35,7 @@ export interface BrowserOperatorCli {
   readonly pathDirs: readonly string[]
 }
 
-export type BrowserOperatorResolved = { ok: true; cli: BrowserOperatorCli } | { ok: false; code: BrowserOperatorFailure }
+export type BrowserOperatorResolved = { ok: true; cli: BrowserOperatorCli } | { ok: false; code: BrowserOperatorRefusal }
 
 export interface BrowserOperatorStepJob {
   cli: BrowserOperatorCli
@@ -116,29 +116,29 @@ async function nodeDirFor(script: string, original: string, parentPath: string |
   return null
 }
 
-function readVersion(cli: BrowserOperatorCli, parentEnv: BrowserOperatorStepJob['parentEnv'], cwd: string, start: Start): Promise<string> {
+function readVersion(cli: BrowserOperatorCli, parentEnv: BrowserOperatorStepJob['parentEnv'], cwd: string, start: Start): Promise<{ out: string; timedOut?: boolean }> {
   return new Promise(resolve => {
     let out = ''
     let settled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const env = browserOperatorEnv(parentEnv, { pathDirs: cli.pathDirs, tmpdir: cwd, windows: WINDOWS })
     let child: ReturnType<Start>
-    try { child = start({ command: cli.path, args: ['--version'], cwd, env, ownGroup: true }) } catch { resolve(''); return }
-    const done = () => { if (!settled) { settled = true; clearTimeout(timer); resolve(out) } }
-    timer = setTimeout(() => { stopHostProcess(child, 'SIGKILL'); done() }, VERSION_TIMEOUT_MS)
+    try { child = start({ command: cli.path, args: ['--version'], cwd, env, ownGroup: true }) } catch { resolve({ out: '' }); return }
+    const done = (timedOut = false) => { if (!settled) { settled = true; clearTimeout(timer); resolve({ out, timedOut }) } }
+    timer = setTimeout(() => { stopHostProcess(child, 'SIGKILL'); done(true) }, VERSION_TIMEOUT_MS)
     child.stdout.on('data', (chunk: Buffer) => { if (out.length < 4096) out += chunk.toString() })
     child.stderr.resume()
     child.stdin.end()
-    child.on('error', done)
-    child.on('close', done)
+    child.on('error', () => done())
+    child.on('close', () => done())
   })
 }
 
 /**
  * The CLI for one request (design memo §33 1-2, 1-5): the app's `claude` resolved to its real path,
  * a regular executable file (else `cli-missing`), at least the floor (`--version` unreadable or
- * older: `cli-too-old`). On Windows a program itself (`.exe`) only: a `.cmd` needs cmd.exe, which would read the
- * operator's fixed prompt as its own words (`start-failed`).
+ * older: `cli-too-old`; no answer in time: `cli-slow`). On Windows a program itself (`.exe`) only: a `.cmd` alone is an older package (services/claude-cli.ts),
+ * and cmd.exe would read the operator's fixed prompt as its own words (`cli-too-old`).
  */
 export async function resolveClaudeBrowserOperatorCli(
   cliPath: string, floor: string, parentEnv: BrowserOperatorStepJob['parentEnv'], start: Start = startHostProcess,
@@ -147,14 +147,16 @@ export async function resolveClaudeBrowserOperatorCli(
   let real: string
   try { real = await fs.realpath(cliPath) } catch { return { ok: false, code: 'cli-missing' } }
   if (!(await executableFile(real))) return { ok: false, code: 'cli-missing' }
-  if (WINDOWS && !/\.exe$/i.test(real)) return { ok: false, code: 'start-failed' }
+  if (WINDOWS && !/\.exe$/i.test(real)) return { ok: false, code: 'cli-too-old' }
   const nodeDir = WINDOWS ? undefined : await nodeDirFor(real, cliPath, parentEnv.PATH)
-  if (nodeDir === null) return { ok: false, code: 'start-failed' }
+  if (nodeDir === null) return { ok: false, code: 'cli-unusable' }
   const cli: BrowserOperatorCli = { path: real, pathDirs: [dirname(real), ...(nodeDir ? [nodeDir] : [])] }
   const minimum = parseCliVersion(floor)
   const dir = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'acb-operator-')))
   try {
-    const version = parseCliVersion(await readVersion(cli, parentEnv, dir, start))
+    const answer = await readVersion(cli, parentEnv, dir, start)
+    const version = parseCliVersion(answer.out)
+    if (!version && answer.timedOut) return { ok: false, code: 'cli-slow' }
     if (!minimum || !version || compareCliVersions(version, minimum) < 0) return { ok: false, code: 'cli-too-old' }
   } finally {
     await removeFolder(dir)

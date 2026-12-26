@@ -68,9 +68,9 @@ type Start = typeof startHostProcess
 export function runClaudeSecondOpinion(job: SecondOpinionJob, start: Start = startHostProcess): Promise<SecondOpinionResult> {
   return new Promise((resolve, reject) => {
     if (job.signal.aborted) { reject(new SecondOpinionError('cancelled', 'cancelled')); return }
-    let ready = true
-    try { ready = job.host.claudeReady ? job.host.claudeReady() : true } catch { ready = false }
-    if (!ready) { reject(new SecondOpinionError('unavailable', 'Claude Code is not signed in')); return }
+    let installed = true
+    try { installed = job.host.claudeInstalled ? job.host.claudeInstalled() : true } catch { installed = false }
+    if (!installed) { reject(new SecondOpinionError('unavailable', 'no Claude Code CLI')); return }
     let cli: string
     try { cli = job.host.getCli() } catch { reject(new SecondOpinionError('unavailable', 'no Claude Code CLI')); return }
     const child = start({

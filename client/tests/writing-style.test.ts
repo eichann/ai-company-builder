@@ -75,7 +75,7 @@ test('the member\'s own agent, as a one-shot of its own job, with the messages a
   const calls: Array<{ agent: string; job: string; input: unknown }> = []
   const dir = makeTempDir('acb-writing-sum-')
   const summarize = createWritingSummarizer({
-    settings: () => ({ authMode: 'api-key', apiKey: 'sk-test' }), claudeReady: () => true, getCli: () => 'claude', getEnv: () => ({}), cwd: () => path.join(dir, 'work'), log: quiet,
+    settings: () => ({ authMode: 'api-key', apiKey: 'sk-test' }), claudeInstalled: () => true, getCli: () => 'claude', getEnv: () => ({}), cwd: () => path.join(dir, 'work'), log: quiet,
     adapter: async (agent, request) => { calls.push({ agent, job: request.job, input: request.input }); return `<writing_style>${JSON.stringify(STYLE)}</writing_style>` },
   })
   // 「承知しました」 is in none of the messages: not kept as a phrase (seen in two at least).
@@ -85,7 +85,7 @@ test('the member\'s own agent, as a one-shot of its own job, with the messages a
   const seen = [...samples(3, 0), { text: '承知しました！', at: null, audience: 'inside' as const }, { text: '承知 しました。資料は明日', at: null, audience: 'inside' as const }]
   assert.deepEqual(await summarize(seen, new AbortController().signal), STYLE)
   const failing = createWritingSummarizer({
-    settings: () => ({ authMode: 'api-key', apiKey: 'sk-test' }), claudeReady: () => true, getCli: () => 'claude', getEnv: () => ({}), cwd: () => path.join(dir, 'work'), log: quiet,
+    settings: () => ({ authMode: 'api-key', apiKey: 'sk-test' }), claudeInstalled: () => true, getCli: () => 'claude', getEnv: () => ({}), cwd: () => path.join(dir, 'work'), log: quiet,
     adapter: async () => { throw new Error('boom') },
   })
   assert.equal(await failing(samples(5, 0), new AbortController().signal), null)
