@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { writeFileSync, rmSync } from 'node:fs'
-import path from 'node:path'
+import { rm } from 'node:fs/promises'
 import {
   buildCommitMessageInput, commitMessageProviders, createCommitMessageGenerator, defaultCommitMessageAdapter,
   extractCommitMessage, sanitizeCommitMessage, COMMIT_MESSAGE_SYSTEM_PROMPT, type CommitMessageGeneratorDeps,
@@ -10,6 +9,7 @@ import type { AuthMode } from '../shared/agent'
 import type { AgentId } from '../shared/agents/registry'
 import type { OneShotTextRequest } from '../electron/agents/registry'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { writeFakeProgram } from './fake-program'
 
 // Fakes per agent, keyed by the short names the calls are logged under.
 type Fake = (request: OneShotTextRequest) => Promise<string>
@@ -192,9 +192,8 @@ test('input is capped and marked truncated', () => {
 
 function fakeCli(body: string) {
   const cwd = makeTempDir('acb-commit-msg-')
-  const cli = path.join(cwd, 'cli')
-  writeFileSync(cli, `#!${process.execPath}\n${body}`, { mode: 0o700 })
-  return { cwd, cli, dispose: () => rmSync(cwd, { recursive: true, force: true }) }
+  const cli = writeFakeProgram(cwd, 'cli', body)
+  return { cwd, cli, dispose: () => rm(cwd, { recursive: true, force: true, maxRetries: 10 }) }
 }
 
 test('Claude Code adapter: isolated one-shot CLI, file list on stdin, instructions in the system prompt', async () => {
@@ -216,7 +215,7 @@ process.stdin.on('end', () => console.log(JSON.stringify({ result: '前置き\\n
       adapter: defaultCommitMessageAdapter, log: quiet,
     })
     assert.equal(await generate('/repo'), '更新: 営業部/提案書.md')
-  } finally { f.dispose() }
+  } finally { await f.dispose() }
 })
 
 test('Claude Code adapter: a hanging or failing CLI → null', async () => {
@@ -229,6 +228,6 @@ test('Claude Code adapter: a hanging or failing CLI → null', async () => {
         adapter: defaultCommitMessageAdapter, log: quiet, timeoutMs: 1500,
       })
       assert.equal(await generate('/repo'), null)
-    } finally { f.dispose() }
+    } finally { await f.dispose() }
   }
 })

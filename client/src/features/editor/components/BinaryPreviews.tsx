@@ -94,7 +94,7 @@ export function VideoPreview({ filePath }: { filePath: string }) {
   if (failedSrc === src) {
     const openElsewhere = async () => {
       const result = await openVideoInOtherApp(filePath)
-      setOpenError(result.success ? null : 'ほかのアプリで開けませんでした。Finder で開いてみてください。')
+      setOpenError(result.success ? null : 'ほかのアプリで開けませんでした。入っているフォルダから開いてみてください。')
     }
     return (
       <div className="h-full flex flex-col items-center justify-center gap-3 p-6 text-center text-body text-text-muted">

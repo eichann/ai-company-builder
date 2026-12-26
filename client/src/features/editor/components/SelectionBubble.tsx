@@ -3,20 +3,21 @@ import { CaretDown, ChatCircleText, Code, LinkBreak, LinkSimple, Sparkle, TextB,
 import { Button } from '../../../shared/ui/primitives'
 import type { InPlaceMark, InPlaceSelection, TextSize } from '../inPlaceEditing'
 import { INLINE_FIX_LIMITS, INLINE_FIX_SUGGESTIONS } from '../../../../shared/inline-fix'
+import { keyHints } from '../../../i18n/keyHints'
 
 /** The bubble's decorations with their keys (the command catalog's: editor.toggleBold …). */
 const MARKS: Array<{ mark: InPlaceMark; label: string; keys: string; Icon: typeof TextB }> = [
-  { mark: 'strong', label: '太字', keys: '⌘B', Icon: TextB },
-  { mark: 'emphasis', label: '斜体', keys: '⌘I', Icon: TextItalic },
-  { mark: 'strike', label: '取り消し線', keys: '⌘⇧S', Icon: TextStrikethrough },
-  { mark: 'code', label: 'コード', keys: '⌘E', Icon: Code },
+  { mark: 'strong', label: '太字', keys: keyHints('⌘B'), Icon: TextB },
+  { mark: 'emphasis', label: '斜体', keys: keyHints('⌘I'), Icon: TextItalic },
+  { mark: 'strike', label: '取り消し線', keys: keyHints('⌘⇧S'), Icon: TextStrikethrough },
+  { mark: 'code', label: 'コード', keys: keyHints('⌘E'), Icon: Code },
 ]
 
 const TEXT_SIZES: Array<{ size: TextSize; label: string; keys: string }> = [
-  { size: 0, label: '本文', keys: '⌘⌥0' },
-  { size: 1, label: '見出し1', keys: '⌘⌥1' },
-  { size: 2, label: '見出し2', keys: '⌘⌥2' },
-  { size: 3, label: '見出し3', keys: '⌘⌥3' },
+  { size: 0, label: '本文', keys: keyHints('⌘⌥0') },
+  { size: 1, label: '見出し1', keys: keyHints('⌘⌥1') },
+  { size: 2, label: '見出し2', keys: keyHints('⌘⌥2') },
+  { size: 3, label: '見出し3', keys: keyHints('⌘⌥3') },
 ]
 
 export type BubbleMode = 'tools' | 'size' | 'link' | 'comment' | 'aiFix'
@@ -69,14 +70,14 @@ export function SelectionBubble({ selection, mode, onMode, onMark, onSize, onLin
             className={TOOL}
             aria-pressed={!!selection.link}
             aria-label={selection.link ? 'リンクを外す' : 'リンク'}
-            title={selection.link ? `リンクを外す（${selection.link}）` : 'リンク（⌘K）'}
+            title={selection.link ? `リンクを外す（${selection.link}）` : keyHints('リンク（⌘K）')}
             onClick={() => (selection.link ? onLink(null) : onMode('link'))}
           >
             {selection.link ? <LinkBreak size={16} /> : <LinkSimple size={16} />}
           </button>
           {selection.size !== null && (
             <div className="relative">
-              <button type="button" className={TOOL} aria-haspopup="menu" aria-expanded={mode === 'size'} title="文字の大きさ（⌘⌥0〜3）" onClick={() => onMode(mode === 'size' ? 'tools' : 'size')}>
+              <button type="button" className={TOOL} aria-haspopup="menu" aria-expanded={mode === 'size'} title={keyHints('文字の大きさ（⌘⌥0〜3）')} onClick={() => onMode(mode === 'size' ? 'tools' : 'size')}>
                 {TEXT_SIZES.find(s => s.size === selection.size)?.label}<CaretDown size={12} />
               </button>
               {mode === 'size' && (

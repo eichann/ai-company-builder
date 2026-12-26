@@ -78,6 +78,8 @@ export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'ui-look' | 'sample-data' | 'open-create' | 'ai-make-range'
   | 'sheet-words' | 'seen-number' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'asked-ai-judges' | 'type-rule' | 'unique' | 'left-out-choice'
   | 'outside-no-approvals' | 'parent-audience' | 'asked-ai-left-out' | 'ui-class'
+  /** The demo script plays what today's app does not do yet (info; demo/not-yet-said.ts, by `check` itself). */
+  | 'demo-not-yet'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
   /** Something the connector beside it does not declare (connector-use.ts). */
