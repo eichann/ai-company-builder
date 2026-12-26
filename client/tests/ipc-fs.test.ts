@@ -17,6 +17,7 @@ import path from 'node:path'
 import { git, loadMain, writeFiles, SERVER_URL, type MainHarness } from './ipc-harness/main-harness.ts'
 import { writePrivateScopesCache } from '../electron/sync/private-folders'
 import { notDownloadedUserMessage } from '../shared/sparse-paths'
+import { localFileUrl } from '../shared/local-file-url'
 import { localVideoUrl } from '../shared/video-files'
 import type { ChatSession } from '../shared/chat-history'
 
@@ -699,17 +700,17 @@ test('local-file:// serves files inside the allowed roots only, never cached', a
   assert.deepEqual(h.fake.privilegedSchemes.find(s => (s as { scheme: string }).scheme === 'local-file'), { scheme: 'local-file', privileges: { stream: true, supportFetchAPI: true } })
   const serve = h.fake.protocolHandlers.get('local-file')!
   writeFiles(root, { '画像/図 1.png': 'png-bytes' })
-  const ok = await serve(new Request(`local-file://${encodeURI(path.join(root, '画像', '図 1.png'))}?v=3`))
+  const ok = await serve(new Request(localFileUrl(path.join(root, '画像', '図 1.png'), 3)))
   assert.equal(ok.status, 200)
   assert.equal(ok.headers.get('Cache-Control'), 'no-store')
   assert.equal(await ok.text(), 'png-bytes')
   // The root set is the one the fs handlers use: a root registered later is served too.
   const later = h.companyDir('served-later')
   writeFiles(later, { 'a.txt': 'later' })
-  assert.equal((await serve(new Request(`local-file://${later}/a.txt`))).status, 403)
+  assert.equal((await serve(new Request(localFileUrl(`${later}/a.txt`)))).status, 403)
   await h.allowRoot(later)
-  assert.equal((await serve(new Request(`local-file://${later}/a.txt`))).status, 200)
-  for (const url of [`local-file://${outside}/secret.txt`, `local-file://${root}/../outside/secret.txt`, `local-file://${root}-other/x.txt`]) {
+  assert.equal((await serve(new Request(localFileUrl(`${later}/a.txt`)))).status, 200)
+  for (const url of [localFileUrl(`${outside}/secret.txt`), localFileUrl(`${root}/../outside/secret.txt`), localFileUrl(`${root}-other/x.txt`)]) {
     const res = await serve(new Request(url))
     assert.equal(res.status, 403, url)
     assert.equal(await res.text(), 'Forbidden: path is outside allowed directories')
@@ -717,7 +718,7 @@ test('local-file:// serves files inside the allowed roots only, never cached', a
   assert.equal((await serve(new Request('local-file://'))).status, 400)
   // Inside by name, outside through a link: refused like any outside path.
   fs.symlinkSync(outside, path.join(root, 'served-out'))
-  const viaLink = await serve(new Request(`local-file://${root}/served-out/secret.txt`))
+  const viaLink = await serve(new Request(localFileUrl(`${root}/served-out/secret.txt`)))
   assert.equal(viaLink.status, 403)
   assert.equal(await viaLink.text(), 'Forbidden: path is outside allowed directories')
   fs.rmSync(path.join(root, 'served-out'))
