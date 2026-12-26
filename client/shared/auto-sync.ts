@@ -81,8 +81,10 @@ export type HeldBackReason = typeof HELD_BACK_REASONS[number]
 /** One thing that kept teammates' changes from arriving. */
 export interface ReceiveWait {
   reason: HeldBackReason
-  /** Company-relative: the private folder that waits ('' = the company folder); for `file-open`, the open file. */
-  path: string
+  /** The private folder that waits, company-relative ('' = the company folder). */
+  folder: string
+  /** `file-open`: the open file, company-relative. */
+  file?: string
 }
 
 /**

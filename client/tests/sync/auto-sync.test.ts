@@ -98,7 +98,7 @@ describe('automatic sync', { concurrency: CONCURRENCY }, () => {
 
     const result = await received(a)
     assert.equal(result.received, 0)
-    assert.deepEqual(result.waits, [{ reason: 'local-changes', path: '' }], 'the member hears why')
+    assert.deepEqual(result.waits, [{ reason: 'local-changes', folder: '' }], 'the member hears why')
     assert.deepEqual(snapshot(a, [DOC, OTHER]), before, 'nothing changed: not even the file nobody else touched')
 
     const manual = ok(await a.sync(), 'a')
@@ -117,7 +117,7 @@ describe('automatic sync', { concurrency: CONCURRENCY }, () => {
     const before = snapshot(a, [NOTE, DOC])
 
     const result = await received(a)
-    assert.deepEqual(result.waits, [{ reason: 'in-the-way', path: '' }])
+    assert.deepEqual(result.waits, [{ reason: 'in-the-way', folder: '' }])
     assert.deepEqual(snapshot(a, [NOTE, DOC]), before, 'git would replace an ignored file silently: the receive must not run')
     assert.equal(a.readText(NOTE), 'a だけのメモ\n')
     ok(await a.sync(), 'a')
@@ -134,7 +134,7 @@ describe('automatic sync', { concurrency: CONCURRENCY }, () => {
     const before = snapshot(a, [DOC, OTHER])
 
     const result = await received(a)
-    assert.deepEqual(result.waits, [{ reason: 'unpushed', path: '' }])
+    assert.deepEqual(result.waits, [{ reason: 'unpushed', folder: '' }])
     assert.deepEqual(snapshot(a, [DOC, OTHER]), before)
     ok(await a.sync(), 'a')
     assert.equal(a.readText(DOC), '提案 v2\n', 'the button brings what waited, as the notice says')
@@ -249,7 +249,7 @@ describe('automatic sync', { concurrency: CONCURRENCY }, () => {
 
     const result = await received(a)
     assert.equal(result.received, 1)
-    assert.deepEqual(result.waits, [{ reason: 'local-changes', path: '人事/評価' }])
+    assert.deepEqual(result.waits, [{ reason: 'local-changes', folder: '人事/評価' }])
     assert.match(a.readText('人事/評価/評価表.md'), /評価 a/)
     await settleAndCheck(world)
   })
@@ -262,7 +262,7 @@ describe('automatic sync', { concurrency: CONCURRENCY }, () => {
     fs.writeFileSync(path.join(a.dir, '.git', 'CHERRY_PICK_HEAD'), `${a.head()}\n`)
     a.mayLeaveOperation = true
     const result = await received(a)
-    assert.deepEqual(result.waits, [{ reason: 'unfinished', path: '' }])
+    assert.deepEqual(result.waits, [{ reason: 'unfinished', folder: '' }])
     a.mayLeaveOperation = false
     ok(await a.sync(), 'a')
     assert.equal(a.readText(DOC), '提案 v2\n')

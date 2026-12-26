@@ -35,11 +35,11 @@ export type RepoReceiveOutcome =
   | { kind: 'held-back'; reason: HeldBackReason; openFiles?: string[] }
   | { kind: 'offline' }
 
-/** What kept one repository (its company-relative path, '' = the company folder) waiting. */
-export function waitsOf(repo: string, outcome: RepoReceiveOutcome): ReceiveWait[] {
+/** What kept one repository waiting (`folder`: its company-relative path, '' = the company folder). */
+export function waitsOf(folder: string, outcome: RepoReceiveOutcome): ReceiveWait[] {
   if (outcome.kind !== 'held-back') return []
-  if (!outcome.openFiles?.length) return [{ reason: outcome.reason, path: repo }]
-  return outcome.openFiles.map(file => ({ reason: outcome.reason, path: repo ? `${repo}/${file}` : file }))
+  if (!outcome.openFiles?.length) return [{ reason: outcome.reason, folder }]
+  return outcome.openFiles.map(file => ({ reason: outcome.reason, folder, file: folder ? `${folder}/${file}` : file }))
 }
 
 /** `git diff --name-status -z --no-renames` → [status letter, path] pairs. */

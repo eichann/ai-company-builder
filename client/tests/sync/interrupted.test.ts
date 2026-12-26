@@ -970,7 +970,7 @@ describe('a leftover index.lock', { concurrency: CONCURRENCY }, () => {
     a.mayLeaveOperation = true
     const lock = leaveIndexLock(a, 1000)
     const held = await a.autoSync('receive')
-    assert.deepEqual(held, { status: 'received', result: { success: true, received: 0, heldBack: 1, waits: [{ reason: 'repository-busy', path: '' }] } })
+    assert.deepEqual(held, { status: 'received', result: { success: true, received: 0, heldBack: 1, waits: [{ reason: 'repository-busy', folder: '' }] } })
     assert.ok(fs.existsSync(lock))
     a.mayLeaveOperation = false
 

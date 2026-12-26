@@ -241,7 +241,7 @@ describe('files open in another app', { concurrency: CONCURRENCY }, () => {
     const result = answer.status === 'received' ? answer.result : assert.fail(JSON.stringify(answer))
     assert.equal(result.received, 0)
     assert.equal(result.heldBack, 1)
-    assert.deepEqual(result.waits, [{ reason: 'file-open', path: SHEET }])
+    assert.deepEqual(result.waits, [{ reason: 'file-open', folder: '', file: SHEET }])
     assert.deepEqual(snapshot(a, [SHEET, MEMO]), before)
 
     a.remove(LOCK)

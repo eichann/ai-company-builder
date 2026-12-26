@@ -116,7 +116,7 @@ test('an automatic failure is shown once per kind until a sync succeeds; a manua
 })
 
 test('a successful sync ends every wait (the tooltip no longer says it waits)', () => {
-  const held = state({ receiveWaits: [{ reason: 'file-open', path: '営業部/見積.xlsx' }, { reason: 'local-changes', path: '' }] })
+  const held = state({ receiveWaits: [{ reason: 'file-open', folder: '', file: '営業部/見積.xlsx' }, { reason: 'local-changes', folder: '' }] })
   const after = afterSync(held, { success: true }, { manual: true }).state
   assert.deepEqual(after.receiveWaits, [])
   assert.doesNotMatch(syncButtonTitle(after, settings()), /受け取/)
@@ -150,8 +150,8 @@ test('a stop for the member lasts until a sync succeeds', () => {
 })
 
 const held = (...waits: ReceiveWait[]) => ({ success: true, received: 0, heldBack: 1, waits })
-const EDITED: ReceiveWait = { reason: 'local-changes', path: '' }
-const OPEN: ReceiveWait = { reason: 'file-open', path: '営業部/見積.xlsx' }
+const EDITED: ReceiveWait = { reason: 'local-changes', folder: '' }
+const OPEN: ReceiveWait = { reason: 'file-open', folder: '', file: '営業部/見積.xlsx' }
 /** The state as the next start of the app reads it. */
 const restarted = (s: AutoSyncState) => JSON.parse(JSON.stringify(s)) as AutoSyncState
 
@@ -176,14 +176,25 @@ test('only changes that arrived make a new time: nothing new, or a folder of ano
   }
 })
 
+test('two folders waiting for different reasons: each is judged by itself, and one not yet said is said once it is the only one', () => {
+  const PRIVATE_OPEN: ReceiveWait = { reason: 'file-open', folder: '人事/評価', file: '人事/評価/評価表.xlsx' }
+  const both = afterReceive(state(), held(EDITED, PRIVATE_OPEN), at(1, 10))
+  assert.match(both.notice?.message ?? '', /サーバーと同期/)
+  const fileLeft = afterReceive(both.state, held(PRIVATE_OPEN), at(1, 10, 15))
+  assert.match(fileLeft.notice?.message ?? '', /評価表\.xlsx/, 'the member never heard which file to close')
+  // Git busy in the private folder says nothing about the company folder, which arrived.
+  const busyElsewhere = afterReceive(both.state, { ...held({ reason: 'repository-busy', folder: '人事/評価' }), received: 1 }, at(1, 10, 15))
+  assert.doesNotMatch(syncButtonTitle(busyElsewhere.state, settings()), /受け取っていません/)
+  assert.ok(afterReceive(busyElsewhere.state, held(EDITED), at(1, 10, 30)).notice)
+})
+
 test('git busy for a moment says nothing by itself and does not make an old wait new again', () => {
-  const BUSY: ReceiveWait = { reason: 'repository-busy', path: '' }
+  const BUSY: ReceiveWait = { reason: 'repository-busy', folder: '' }
   const alone = afterReceive(state(), held(BUSY), at(1, 10))
   assert.equal(alone.notice, null)
   assert.match(syncButtonTitle(alone.state, settings()), /ほかの処理が終わってから/)
   let st = afterReceive(alone.state, held(EDITED), at(1, 10, 15)).state
   st = afterReceive(st, held(BUSY), at(1, 10, 30)).state
-  assert.match(syncButtonTitle(st, settings()), /受け取っていません/)
   assert.equal(afterReceive(st, held(EDITED), at(1, 10, 45)).notice, null)
 })
 

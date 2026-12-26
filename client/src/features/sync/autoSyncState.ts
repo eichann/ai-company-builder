@@ -13,7 +13,7 @@ const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : n
 
 const isWait = (v: unknown): v is ReceiveWait => {
   const w = (v && typeof v === 'object' ? v : {}) as Partial<ReceiveWait>
-  return typeof w.path === 'string' && HELD_BACK_REASONS.some(r => r === w.reason)
+  return typeof w.folder === 'string' && (w.file === undefined || typeof w.file === 'string') && HELD_BACK_REASONS.some(r => r === w.reason)
 }
 
 function parse(text: string | null): AutoSyncState {
@@ -23,13 +23,15 @@ function parse(text: string | null): AutoSyncState {
     const r = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
     return { lastRunAt: num(r.lastRunAt), lastSkipAt: num(r.lastSkipAt) }
   }
+  const waits = (v: unknown) => (Array.isArray(v) ? v.filter(isWait) : [])
   return {
     receive: run(raw.receive),
     send: run(raw.send),
     lastAutoSyncAt: num(raw.lastAutoSyncAt),
     needsMember: raw.needsMember === true,
     notified: Array.isArray(raw.notified) ? raw.notified.filter((k): k is string => typeof k === 'string') : [],
-    receiveWaits: Array.isArray(raw.receiveWaits) ? raw.receiveWaits.filter(isWait) : [],
+    receiveWaits: waits(raw.receiveWaits),
+    receiveTold: waits(raw.receiveTold),
   }
 }
 

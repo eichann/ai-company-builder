@@ -20,8 +20,10 @@ export interface AutoSyncState {
   needsMember: boolean
   /** Failure kinds already shown since the last successful sync (one notice per kind). */
   notified: string[]
-  /** What keeps teammates' changes from arriving, already told; kept across restarts so each is said once. */
+  /** What kept teammates' changes from arriving at the last 「受け取る」. */
   receiveWaits: ReceiveWait[]
+  /** The waits already told and not known to be over; kept across restarts so each is said once. */
+  receiveTold: ReceiveWait[]
 }
 
 export const EMPTY_AUTO_SYNC_STATE: AutoSyncState = {
@@ -31,6 +33,7 @@ export const EMPTY_AUTO_SYNC_STATE: AutoSyncState = {
   needsMember: false,
   notified: [],
   receiveWaits: [],
+  receiveTold: [],
 }
 
 /** The first time slot (local time of day) strictly after `after`. */
@@ -139,7 +142,7 @@ function failureKind(result: SyncOutcomeView): string {
  */
 export function afterSync(state: AutoSyncState, result: SyncOutcomeView, options: { manual: boolean }): { state: AutoSyncState; showFailure: boolean } {
   // A success took the colleagues' changes too: nothing waits any more.
-  if (result.success) return { state: { ...state, needsMember: false, notified: [], receiveWaits: [] }, showFailure: false }
+  if (result.success) return { state: { ...state, needsMember: false, notified: [], receiveWaits: [], receiveTold: [] }, showFailure: false }
   if (options.manual && isMemberCancel(result)) return { state: { ...state, needsMember: false }, showFailure: true }
   const kind = failureKind(result)
   const seen = state.notified.includes(kind)
@@ -170,19 +173,21 @@ export function syncButtonTitle(state: AutoSyncState, settings: AutoSyncSettings
 }
 
 /**
- * The state after a 「受け取る」 run and the notice to show. While git is busy in
- * a repository, what it waited for before is not known to be over: it stays told.
+ * The state after a 「受け取る」 run and the notice to show. While git is busy in a
+ * folder, what that folder waited for before is not known to be over: it stays told.
  */
 export function afterReceive(state: AutoSyncState, result: ReceiveResult, now: number): { state: AutoSyncState; notice: SyncNotice | null } {
   const waits = result.waits ?? []
-  const busy = waits.some(w => w.reason === 'repository-busy')
-  const stillTold = busy ? state.receiveWaits.filter(t => !waits.some(w => sameWait(t, w))) : []
+  const { notice, said } = receiveNoticeFor(waits, state.receiveTold)
+  const stillTold = state.receiveTold.filter(t => !said.some(w => sameWait(t, w)) &&
+    waits.some(w => sameWait(t, w) || (w.reason === 'repository-busy' && w.folder === t.folder)))
   return {
     state: {
       ...recordRun(state, 'receive', 'ran', now),
-      receiveWaits: [...waits, ...stillTold],
+      receiveWaits: waits,
+      receiveTold: [...said, ...stillTold],
       ...(result.received > 0 ? { lastAutoSyncAt: now } : {}),
     },
-    notice: receiveNoticeFor(waits, state.receiveWaits),
+    notice,
   }
 }
