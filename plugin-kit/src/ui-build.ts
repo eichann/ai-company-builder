@@ -48,7 +48,8 @@ const ENTRY_FILE = 'page.tsx'
 /** A file a build writes: an entry's script or stylesheet (an entry is a folder name, so no slash). */
 const BUILT_NAME = /^[\w-]+\.(?:js|css)$/
 
-export interface UiProblem { where: string; message: string }
+/** `warning`: told, and built all the same; absent = nothing is built until it is put right. */
+export interface UiProblem { where: string; message: string; severity?: 'warning' }
 export interface UiManifest {
   /** The form of this file. */
   form: 1
@@ -97,6 +98,40 @@ export function sourceProblems(versionDir: string): UiProblem[] {
     })
   }
   return out
+}
+
+const tokensCss = () => ['primitives.css', 'theme.css'].map(f => readFileSync(join(REPO, 'shared', 'design-tokens', f), 'utf8')).join('\n')
+/** A class that takes a colour (`text-` and `border-` a size too), with its variants, as a word of a string. */
+const COLOUR_CLASS = /(?<=^|[\s"'`])(?:[a-z][\w-]*(?:\[[^\]\s]*\])?:)*(?:bg|text|border|ring|fill|stroke|divide|outline|decoration)-[a-z][\w.-]*(?:\/\d+)?(?=$|[\s"'`])/g
+/** Attributes that carry a name, never a class (`id="text-search"`). */
+const NAME_ATTRIBUTE = /(?<=\s)(?:id|name|key|value|type|role|htmlFor|href|(?:aria|data)-[\w-]+)=(["'])[^"']*\1/g
+const TOKEN_USE = /var\(\s*(--[\w-]+)\s*\)/g
+const literal = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * Names the source uses and nothing defines: a class the build made no rule for, a `var(--…)` no token has. Tailwind
+ * drops an unknown class without a word, so the screen only shows no colour there. Asked of the stylesheet just built,
+ * so there is no list of names here to keep. A name put together while running (`bg-${tone}`) is not seen.
+ */
+function undefinedNames(versionDir: string, style: string): UiProblem[] {
+  const src = sourceDirOf(versionDir)
+  const files = walk(src).filter(f => /\.(tsx?|jsx?)$/.test(f)).map(f => ({ file: f, text: readFileSync(f, 'utf8') }))
+  const rules = style.replace(/\\/g, '')
+  const tokens = [tokensCss(), style, ...files.map(f => f.text)].join('\n')
+  const madeClass = (name: string) => new RegExp(`\\.${literal(name)}(?![\\w-])`).test(rules)
+  // Given a value anywhere: `--x: …` in a stylesheet, `'--x': …` or setProperty('--x', …) in the source.
+  const givenToken = (name: string) => new RegExp(`(?<![\\w-])${name}['"\`]?\\]?\\s*:|setProperty\\(\\s*['"\`]${name}['"\`]`).test(tokens)
+  return files.flatMap(({ file, text }) => text.split('\n').flatMap((line, i): UiProblem[] => {
+    if (/^\s*(?:\/\/|\*|\/\*)/.test(line)) return []
+    const unknown = new Set([
+      ...[...line.replace(NAME_ATTRIBUTE, '').matchAll(COLOUR_CLASS)].map(m => m[0]).filter(n => !madeClass(n)),
+      ...[...line.matchAll(TOKEN_USE)].map(m => m[1]).filter(n => !givenToken(n)),
+    ])
+    return unknown.size === 0 ? [] : [{
+      severity: 'warning', where: `${relative(dirname(dirname(src)), file)}:${i + 1}`,
+      message: `「${[...unknown].join('」「')}」という名前はありません。書いても、画面では色も大きさも付きません。使える名前は plugin-kit/ui-kit/tailwind.config.cjs と shared/design-tokens/ の theme.css・tailwind-bridge.app.cjs にあります`,
+    }]
+  }))
 }
 
 /** Only what a screen's source may import: React, the kit's parts and blocks, and its own files. */
@@ -155,7 +190,7 @@ function libraries(): Record<string, string> {
   return out
 }
 
-export interface Built { files: Map<string, string>; manifest: UiManifest; problems: UiProblem[] }
+export interface Built { files: Map<string, string>; manifest: UiManifest; problems: UiProblem[]; notices: UiProblem[] }
 
 /** Every entry built in memory; nothing is written. Problems (an import that is refused) leave `files` empty. */
 export async function buildUi(versionDir: string): Promise<Built> {
@@ -165,7 +200,7 @@ export async function buildUi(versionDir: string): Promise<Built> {
   const files = new Map<string, string>()
   const problems = sourceProblems(versionDir)
   const entries = entriesOf(versionDir)
-  const empty: Built = { files, manifest: { form: 1, files: {}, from: { parts: '', tokens: '', libraries: {} } }, problems }
+  const empty: Built = { files, manifest: { form: 1, files: {}, from: { parts: '', tokens: '', libraries: {} } }, problems, notices: [] }
   if (entries.length === 0 || problems.length) return empty
   const sources = walk(src).filter(f => /\.(tsx?|jsx?)$/.test(f))
   for (const entry of entries) {
@@ -202,7 +237,7 @@ export async function buildUi(versionDir: string): Promise<Built> {
     },
   }
   files.set(MANIFEST, `${JSON.stringify(manifest, null, 2)}\n`)
-  return { files, manifest, problems }
+  return { files, manifest, problems, notices: undefinedNames(versionDir, style) }
 }
 
 /** The kit's files every built page loads (`page`); `writeUi` places them when the package has none. */
@@ -230,7 +265,7 @@ const page = (entry: string) => `<!doctype html>
  * writes a page's HTML only when there is none (that file is the writer's). Two builds of one version at once: the
  * later one is refused.
  */
-export async function writeUi(versionDir: string): Promise<{ written: string[]; problems: UiProblem[] }> {
+export async function writeUi(versionDir: string): Promise<{ written: string[]; problems: UiProblem[]; notices?: UiProblem[] }> {
   const ui = join(resolve(versionDir), 'ui')
   const rel = (p: string) => relative(dirname(resolve(versionDir)), p)
   const lock = join(sourceDirOf(versionDir), '.building')
@@ -283,7 +318,7 @@ export async function writeUi(versionDir: string): Promise<{ written: string[]; 
       if (parts.problems.length) return { written, problems: parts.problems.map(message => ({ where: rel(ui), message })) }
       written.push(...parts.written.map(f => f.replace(/^ui\//, '')))
     }
-    return { written, problems: [] }
+    return { written, problems: [], notices: built.notices }
   } finally {
     closeSync(fd)
     rmSync(lock, { force: true })
@@ -303,9 +338,9 @@ export async function uiBuildFindings(versionDir: string): Promise<UiProblem[]> 
   const ui = join(resolve(versionDir), 'ui')
   const where = `${basename(resolve(versionDir))}/ui`
   const stale = [...built.files.keys()].filter(name => !existsSync(join(ui, name)) || readFileSync(join(ui, name), 'utf8') !== built.files.get(name))
-  return stale.length
+  return [...built.notices, ...(stale.length
     ? [{ where, message: `${stale.join('・')} が、画面のソース（ui-src）から組み立てた物と違います。手で直さず、acb-kit build-ui で組み立て直してください` }]
-    : []
+    : [])]
 }
 
 /**

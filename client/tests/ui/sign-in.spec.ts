@@ -158,3 +158,51 @@ test('the address last signed in with is there next time, the cursor at the pass
   await expect(page.getByLabel('メールアドレス')).toHaveValue('')
   await expect(page.getByLabel('メールアドレス')).toBeFocused()
 })
+
+const endSignIn = (page: Page) => page.evaluate(() => (window as unknown as { __acbSignIn: { end: () => void } }).__acbSignIn.end())
+const banner = (page: Page) => page.getByTestId('sign-in-ended-banner')
+
+test('ログインが切れました: said over the screen, and the same person goes on with it as it is', async ({ page }) => {
+  const state = await openPreview(page, 'sign-in', { screen: 'app', signedin: '1', signin: 'ok' })
+  await expect(page.getByText('yamada@example.com')).toBeVisible()
+  await expect(banner(page)).toHaveCount(0)
+  // The very screen that is open, not one drawn again: a mark on it is still there at the end.
+  const onScreen = page.getByText('yamada@example.com').first()
+  await onScreen.evaluate(el => el.setAttribute('data-same-screen', '1'))
+  await endSignIn(page)
+  await expect(banner(page)).toContainText('ログインが切れました')
+  await banner(page).getByRole('button', { name: 'ログインし直す' }).click()
+  // Whose screen it is cannot be changed here: only the password is asked.
+  await expect(page.getByRole('dialog').getByRole('textbox')).toHaveCount(1)
+  await page.getByLabel('パスワード').fill('secret-pw')
+  await page.getByRole('dialog').getByRole('button', { name: 'ログイン', exact: true }).click()
+  await expect(banner(page)).toHaveCount(0)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(await callsOf(page, 'signInAgain')).toEqual([['signInAgain', 'yamada@example.com', 'https://acb.example.com']])
+  await expect(page.locator('[data-same-screen]')).toHaveCount(1)
+  expect([await callsOf(page, 'saveTabs'), await callsOf(page, 'signOut')]).toEqual([[], []])
+  expectNoPageErrors(state)
+})
+
+test('ログインし直す that fails says why and stays; the banner too', async ({ page }) => {
+  await openPreview(page, 'sign-in', { screen: 'app', signedin: '1' })
+  await endSignIn(page)
+  await banner(page).getByRole('button', { name: 'ログインし直す' }).click()
+  await page.getByLabel('パスワード').fill('wrong')
+  await page.getByRole('dialog').getByRole('button', { name: 'ログイン', exact: true }).click()
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveText('メールアドレスかパスワードが違います')
+  await page.getByRole('dialog').getByRole('button', { name: 'やめる' }).click()
+  await expect(banner(page)).toHaveCount(1)
+})
+
+test('別の人でログインする: the tabs are saved, then the screen closes; nothing of the person before is left on it', async ({ page }) => {
+  await openPreview(page, 'sign-in', { screen: 'app', signedin: '1', signin: 'ok' })
+  await endSignIn(page)
+  await banner(page).getByRole('button', { name: 'ログインし直す' }).click()
+  await page.getByRole('button', { name: '別の人でログインする' }).click()
+  await expect(page.getByRole('heading', { name: 'ログイン', exact: true })).toBeVisible()
+  expect((await calls(page)).map(c => c[0]).filter(n => n === 'saveTabs' || n === 'signOut')).toEqual(['saveTabs', 'signOut'])
+  await expect(page.getByText('山田 太郎')).toHaveCount(0)
+  await expect(banner(page)).toHaveCount(0)
+  await expect(page.getByLabel('メールアドレス')).toHaveValue('')
+})

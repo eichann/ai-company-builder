@@ -130,6 +130,10 @@ const api: ElectronAPI = {
     invoke('auth:signUp', email, password, name),
   signIn: (email: string, password: string, server: string) =>
     invoke('auth:signIn', email, password, server),
+  signInAgain: (email: string, password: string, server: string) =>
+    invoke('auth:signInAgain', email, password, server),
+  isSignInEnded: () => invoke('auth:isEnded'),
+  onSignInEnded: callback => subscribe('auth:ended', callback),
   signOut: () => invoke('auth:signOut'),
   getSession: () => invoke('auth:getSession'),
 

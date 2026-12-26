@@ -193,7 +193,7 @@ KIT=(
   plugin-kit/ shared/
   client/shared/ client/electron/ client/src/ client/tests/plugin-demo/
   server/src/ admin/src/ admin/app/
-  server/tests/fakes/hubspot/ server/tests/fixtures/plugins/sample-hub/
+  server/tests/fakes/hubspot/ server/tests/fixtures/plugins/sample-hub/ server/tests/helpers/concerned.ts
 )
 
 pathspecs() {

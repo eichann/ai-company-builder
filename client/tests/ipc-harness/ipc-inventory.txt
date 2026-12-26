@@ -3,6 +3,7 @@ contract.events agent-interaction:request
 contract.events app:closeRequested
 contract.events appCommand:request
 contract.events appUpdate:required
+contract.events auth:ended
 contract.events browser:changed
 contract.events browserLines:waitingChanged
 contract.events chat-server:info
@@ -63,7 +64,9 @@ contract.invoke approvals:sameAs
 contract.invoke approvals:sendBack
 contract.invoke approvals:withdraw
 contract.invoke auth:getSession
+contract.invoke auth:isEnded
 contract.invoke auth:signIn
+contract.invoke auth:signInAgain
 contract.invoke auth:signOut
 contract.invoke auth:signUp
 contract.invoke backup:list
@@ -490,7 +493,9 @@ main.handle approvals:sameAs @ features/approvals/ipc.ts (companyId, approvalId,
 main.handle approvals:sendBack @ features/approvals/ipc.ts (companyId, approvalId, reason)
 main.handle approvals:withdraw @ features/approvals/ipc.ts (companyId, approvalId)
 main.handle auth:getSession @ features/auth/ipc.ts ()
+main.handle auth:isEnded @ features/auth/ipc.ts ()
 main.handle auth:signIn @ features/auth/ipc.ts (email: string, password: string, server: unknown)
+main.handle auth:signInAgain @ features/auth/ipc.ts (email: string, password: string, server: unknown)
 main.handle auth:signOut @ features/auth/ipc.ts ()
 main.handle auth:signUp @ features/auth/ipc.ts (email: string, password: string, name?: string)
 main.handle backup:list @ features/backups/ipc.ts (unsafeRepoPath: string)
@@ -888,6 +893,7 @@ main.send agent-interaction:${event} @ main.ts
 main.send app:closeRequested @ main.ts
 main.send appCommand:request @ features/app-commands/ipc.ts
 main.send appUpdate:required @ main.ts
+main.send auth:ended @ main.ts
 main.send browser:changed @ features/browser/show/example.ts
 main.send browser:changed @ main.ts
 main.send browserLines:waitingChanged @ main.ts
@@ -1138,6 +1144,7 @@ preload handJobRunToCloud -> invoke aiTurns:jobHandOver($0, $1)
 preload handTomariReview -> invoke tomari:reviewHandOff($0, $1, $2, $3)
 preload hasApiKey -> invoke config:hasApiKey()
 preload inviteToRecord -> invoke minutes:invite($0, $1, $2, $3, $4)
+preload isSignInEnded -> invoke auth:isEnded()
 preload isTomariShown -> invoke tomari:shown($0)
 preload keepSeenOnSite -> invoke seenOnSite:keep($0, $1)
 preload linkDriveFilesToTask -> invoke tasks:linkDriveFiles($0, $1, $2, $3)
@@ -1199,6 +1206,7 @@ preload onRelayChanged -> on relay:changed(<fn>) ; removeListener relay:changed(
 preload onRelayOffer -> on relay:offer(<fn>) ; removeListener relay:offer(<fn>)
 preload onRelayWithdrawn -> on relay:withdrawn(<fn>) ; removeListener relay:withdrawn(<fn>)
 preload onSetupProgress -> on setup:progress(<fn>) ; removeListener setup:progress(<fn>)
+preload onSignInEnded -> on auth:ended(<fn>) ; removeListener auth:ended(<fn>)
 preload onSkillShelfChanged -> on skillShelf:changed(<fn>) ; removeListener skillShelf:changed(<fn>)
 preload onSparseProgress -> on sparse:progress(<fn>) ; removeListener sparse:progress(<fn>)
 preload onTomariChanged -> on tomari:changed(<fn>) ; removeListener tomari:changed(<fn>)
@@ -1335,6 +1343,7 @@ preload shareTaskToBundle -> invoke tasks:shareToBundle($0, $1, $2)
 preload shareTaskToCompany -> invoke tasks:shareCompany($0, $1, $2)
 preload showExample -> invoke browserShow:example($0, $1, $2)
 preload signIn -> invoke auth:signIn($0, $1, $2)
+preload signInAgain -> invoke auth:signInAgain($0, $1, $2)
 preload signOut -> invoke auth:signOut()
 preload signUp -> invoke auth:signUp($0, $1, $2)
 preload skillAskState -> invoke skillAsk:state($0, $1)
