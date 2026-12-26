@@ -16,7 +16,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { JOB_PROPOSAL_CREATE_TOOL } from '../electron/records/job-proposal-tools'
 import { claudeCode } from 'ai-sdk-provider-claude-code'
-import { createClaudeConnection, CLAUDE_READ_ONLY_TOOLS, type ClaudeConnectionConfig } from '../electron/agents/claude'
+import { createClaudeConnection, CLAUDE_READ_ONLY_TOOLS, CLAUDE_TOOLS_OF_SH, type ClaudeConnectionConfig } from '../electron/agents/claude'
+import { osAbilities } from '../electron/os-abilities'
 import { createApiConnection } from '../electron/agents/anthropic-api'
 import { createCodexConnection } from '../electron/agents/codex'
 import type { AgentConnection } from '../electron/agents/connection'
@@ -108,10 +109,11 @@ test('Claude Code: a read-only turn has only its read and question tools (an all
   // An ordinary turn keeps everything but the tools no turn is given.
   connection.createChatModel({ workingDirectory: '/p', standingInstructions: 'x' })
   const ordinary = options()
-  assert.equal(ordinary.tools, undefined)
+  assert.deepEqual(ordinary.tools, osAbilities().commandsRunInShAlone ? undefined : CLAUDE_TOOLS_OF_SH)
   assert.equal(ordinary.strictMcpConfig, undefined)
   const ordinaryDeny: string[] = ordinary.settings.permissions?.deny ?? []
-  assert.deepEqual(ordinaryDeny, ['Monitor', 'Workflow', 'CronCreate', 'CronList', 'CronDelete', 'ScheduleWakeup', 'RemoteTrigger'])
+  assert.deepEqual(ordinaryDeny, ['Monitor', 'Workflow', 'CronCreate', 'CronList', 'CronDelete', 'ScheduleWakeup', 'RemoteTrigger',
+    'Artifact', 'ShareOnboardingGuide', 'SendUserFile', 'PushNotification', 'ListAgents', 'SendMessage'])
 })
 
 test('Claude Code: a command is given through Bash alone, in every turn and permission mode; another tool with one, a newer CLI\'s too, is not run', async () => {
@@ -142,6 +144,22 @@ test('Claude Code: what would go on or start after the reply is not run in any t
       assert.equal(answer?.permissionDecision, 'deny', tool_name)
       assert.match(answer.permissionDecisionReason, /後でやる約束はせず/)
       assert.ok(answer.permissionDecisionReason.includes(JOB_PROPOSAL_CREATE_TOOL), 'the app\'s own way, by the name the AI has it')
+    }
+  }
+})
+
+test('Claude Code: what would leave the consultation, or speak to a helper that ended, is not run in any turn; the AI is told what can be done instead', async () => {
+  const { connection, options } = claudeCapture()
+  const instead: Record<string, RegExp> = {
+    Artifact: /返事に書いて/, ShareOnboardingGuide: /返事に書いて/, SendUserFile: /場所を返事に/, PushNotification: /返事に書いて/, ListAgents: /新しく頼む/, SendMessage: /新しく頼む/,
+  }
+  for (const request of [{}, { ownTools: 'read' }, { ownTools: 'files' }] as const) {
+    connection.createChatModel({ workingDirectory: '/p', standingInstructions: 'x', ...request })
+    for (const [tool_name, words] of Object.entries(instead)) {
+      assert.ok(options().settings.permissions.deny.includes(tool_name), tool_name)
+      const answer = (await options().hooks.PreToolUse[0].hooks[0]({ hook_event_name: 'PreToolUse', tool_name, tool_input: {}, tool_use_id: tool_name, cwd: '/p' })).hookSpecificOutput
+      assert.equal(answer?.permissionDecision, 'deny', tool_name)
+      assert.match(answer.permissionDecisionReason, words)
     }
   }
 })
