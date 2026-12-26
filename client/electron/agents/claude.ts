@@ -116,8 +116,8 @@ const refusedTool = (tool: string, input: unknown): boolean => CLAUDE_NEVER_GIVE
 export const CLAUDE_TOOLS_OF_SH: readonly string[] = [
   // Read by the guards.
   'Bash', 'BashOutput', 'KillShell', 'Read', 'Glob', 'Grep', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'WebFetch', 'WebSearch',
-  // Their own calls come to the hook one by one.
-  'Task', 'Agent', 'Skill',
+  // Their own calls come to the hook one by one; a sub-agent hands its report back with the last (auto mode).
+  'Task', 'Agent', 'Skill', 'SubagentHandback',
   // The conversation's own.
   'AskUserQuestion', 'ToolSearch', 'EnterPlanMode', 'ExitPlanMode', 'TodoWrite', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate', 'TaskStop', 'TaskOutput',
   'ListMcpResourcesTool', 'ReadMcpResourceTool', 'ReadMcpResourceDirTool', 'WaitForMcpServers',

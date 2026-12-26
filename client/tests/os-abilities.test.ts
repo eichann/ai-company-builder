@@ -54,6 +54,7 @@ test('where a command may run in another shell, Claude Code has only the tools t
   for (const name of ['PowerShell', 'Monitor']) assert.ok(!CLAUDE_TOOLS_OF_SH.includes(name), name)
   for (const name of ['PowerShell', 'Monitor', 'ToolOfTomorrow']) assert.equal(await refused(name), true, name)
   assert.equal(await refused('Bash', { command: 'ls' }), false)
+  assert.equal(await refused('SubagentHandback', { message: 'x' }), false, 'a sub-agent\'s report arrives')
   assert.equal(await refused('mcp__acb_records__list', {}), false, 'an app\'s or a member\'s own server is not a built-in tool')
   await on('win32', async () => { connection.createChatModel({ workingDirectory: '/co', standingInstructions: 'x', ownTools: 'read' }) })
   assert.deepEqual(options.tools.slice(0, CLAUDE_READ_ONLY_TOOLS.length), CLAUDE_READ_ONLY_TOOLS)
