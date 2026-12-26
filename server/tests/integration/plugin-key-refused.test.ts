@@ -134,7 +134,10 @@ describe('a service that refuses the key', () => {
     }
     expect(told(as('kr-member', 'member'))).toEqual([])
     // Someone who is an owner / admin no longer is not shown the row they were told by.
+    const role = (r: string) => db.prepare("UPDATE memberships SET role = ? WHERE company_id = ? AND user_id = 'kr-admin'").run(r, CO)
+    role('member')
     expect(told(as('kr-admin', 'member'))).toEqual([])
+    role('admin')
 
     refusing = false
     expect(await run()).toMatchObject({ ok: true, value: { status: 'complete' } })
@@ -169,6 +172,26 @@ describe('a service that refuses the key', () => {
     onRefuse = async () => { await renew(`${KEY}-third`); refusing = false }
     await run()
     expect(await refused()).toEqual([undefined, undefined])
+  })
+
+  it('a late answer to a key replaced meanwhile neither ends the new one’s refusal nor uses up its notice', async () => {
+    // An answer to another value than the one in use.
+    services.plugins.keyAnswered(CO, 'sample-hub', `${keyId}.before`, false)
+    refusing = true
+    await run()
+    expect(told(owner)).toHaveLength(1)
+    services.plugins.keyAnswered(CO, 'sample-hub', `${keyId}.before`, true)
+    expect(await refused()).toEqual([true, true])
+  })
+
+  it('what was said of the key cannot be kept: the call it answered goes on', async () => {
+    refusing = true
+    await run()
+    refusing = false
+    db.exec("CREATE TRIGGER kr_broken BEFORE DELETE ON plugin_key_refusals BEGIN SELECT RAISE(ABORT, 'broken'); END")
+    try {
+      expect(await run()).toMatchObject({ ok: true, value: { status: 'complete' } })
+    } finally { db.exec('DROP TRIGGER kr_broken') }
   })
 
   it('the connector turned off: the notice is not shown (nothing is asked of the service any more)', async () => {

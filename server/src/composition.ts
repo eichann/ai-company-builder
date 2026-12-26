@@ -550,7 +550,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     connectorNamesOf: companyId => plugins.connectorNames(companyId),
     // A connector whose key its service refuses, while it still does; built below too.
     keyRefusedNoticeOf: (member, dedupeKey) => {
-      const connectorId = pluginServices.pluginKeyRefusals.noticeOf(member, dedupeKey)
+      const connectorId = plugins.keyRefusedIn(member, dedupeKey)
       return connectorId === null ? null : keyRefusedText(plugins.outsideLabel(member.companyId, connectorId))
     },
     // 「AI が変えました」 says where the AI wrote (outside-words.ts); bound late too.

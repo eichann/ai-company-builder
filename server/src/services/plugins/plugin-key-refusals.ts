@@ -7,13 +7,11 @@
  * the old value that comes late neither marks nor clears the new one. A busy service, a 5xx or a lost connection says
  * nothing about the key, so only a 401 marks and only a 2xx clears (plugin-connector.ts `attempts`).
  */
-import { hasFullAccess, type Member } from '../access'
 import { companyNow } from '../../../shared/core/calendar'
 import type { NotificationKind } from '../../../shared/types/notifications'
 import { logError, logId } from '../../lib/error-log'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
-import type { MembershipRepository } from '../../ports/memberships'
 import type { PluginInstallRow } from '../../ports/plugins'
 import type { Transactions } from '../../ports/transactions'
 
@@ -24,7 +22,8 @@ export interface PluginKeyRefusalDeps {
   transactions: Transactions
   clock: Clock
   ids: IdGenerator
-  memberships: Pick<MembershipRepository, 'listByCompany'>
+  /** The members who can put a new key in (owners / admins): the ones told. */
+  fullAccessIds: (companyId: string) => string[]
   /** Which value a company key holds now (never the value), or null: no such key. */
   keyStamp: (companyId: string, keyId: string) => string | null
   timeZoneOf: (companyId: string) => string
@@ -61,8 +60,8 @@ export function createPluginKeyRefusals(deps: PluginKeyRefusalDeps) {
         const at = new Date(nowMs).toISOString()
         // One a day at most, whatever the service answers in between.
         const key = `${KIND}:${connectorId}:${companyNow(nowMs, deps.timeZoneOf(companyId)).slice(0, 10)}`
-        const rows = deps.memberships.listByCompany(companyId).filter(m => hasFullAccess(m.role)).map(m => ({
-          id: deps.ids.newId(), userId: m.user_id, kind: KIND, recordId: '', recordVersion: 0, action: '',
+        const rows = deps.fullAccessIds(companyId).map(userId => ({
+          id: deps.ids.newId(), userId, kind: KIND, recordId: '', recordVersion: 0, action: '',
           actorId: null, actorKind: null, dedupeKey: key, createdAt: at, readAt: null,
         }))
         const written = deps.transactions.run(() => {
@@ -77,9 +76,9 @@ export function createPluginKeyRefusals(deps: PluginKeyRefusalDeps) {
     },
 
     /** `connection_broken` for the reader now: the connector it tells of, or null (accepted since, turned off, not an owner / admin). */
-    noticeOf(member: Member, dedupeKey: string | null): string | null {
+    noticeOf(member: { companyId: string; userId: string }, dedupeKey: string | null): string | null {
       const connectorId = (dedupeKey ?? '').split(':')[1]
-      if (!connectorId || !hasFullAccess(member.role)) return null
+      if (!connectorId || !deps.fullAccessIds(member.companyId).includes(member.userId)) return null
       const install = repo(member.companyId).install(connectorId)
       return install?.enabled && standing(member.companyId, install) ? connectorId : null
     },

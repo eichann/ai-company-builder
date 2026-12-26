@@ -10,9 +10,9 @@ import { retiredTypeWords, reusedRetiredNames } from '../../../shared/core/recor
 import type { PluginProblem } from '../../../shared/types/plugins'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
-import type { PluginInstallRow } from '../../ports/plugins'
 import type { Transactions } from '../../ports/transactions'
 import type { Member } from '../access'
+import type { PluginKeyRefusalDeps } from './plugin-key-refusals'
 import type { PluginShelf } from './plugin-shelf'
 import { typeHistory } from '../record-index'
 import type { RecordRepository } from '../../ports/records'
@@ -204,8 +204,8 @@ export interface PluginServiceDeps {
   /** An install's change re-reads and writes in one synchronous transaction after its awaits (SERVERCORE-4). */
   transactions: Transactions
   shelf: PluginShelf
-  /** Does this connector's service refuse the key it uses now (`plugin-key-refusals.ts`)? Absent = no. */
-  keyRefused?: (companyId: string, connector: PluginInstallRow) => boolean
+  /** What a connector's service says of its key (`plugin-key-refusals.ts`). Absent (tests without it): nothing is kept. */
+  keyRefusals?: Pick<PluginKeyRefusalDeps, 'fullAccessIds' | 'keyStamp' | 'timeZoneOf' | 'noticesChanged'>
   /** The company's broker key `keyId`, or null (another company's key id finds nothing). */
   companyKey: (companyId: string, keyId: string) => PluginKeyInfo | null
   isMember: (companyId: string, userId: string) => boolean

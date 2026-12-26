@@ -9,6 +9,7 @@ import { effectiveFieldPolicy } from '../../../shared/core/plugins'
 import { outsideWebhookPossible } from '../../../shared/core/outside-events'
 import type { PluginDetail, PluginFieldPolicyView, PluginInstallView, PluginListItem, PluginPackageView, PluginReadScopeView } from '../../../shared/types/plugins'
 import type { PluginInstallRow, PluginReadScopeEntry } from '../../ports/plugins'
+import type { PluginKeyRefusals } from './plugin-key-refusals'
 import type { PluginEvaluation } from './plugin-evaluation'
 import { connectorRequired, UNIQUE_OVERLAP_REFUSED, type PluginServiceDeps } from './plugin-service-common'
 import { closesRelay } from './plugin-relay-scope'
@@ -48,7 +49,7 @@ const scopeView = (entries: PluginReadScopeEntry[]): PluginReadScopeView =>
   ({ departmentIds: entries.filter(e => e.type === 'department').map(e => e.id), userIds: entries.filter(e => e.type === 'user').map(e => e.id) })
 
 export function createPluginViews(
-  deps: Pick<PluginServiceDeps, 'companyData' | 'shelf' | 'keyRefused'> & { evaluation: Pick<PluginEvaluation, 'evaluate' | 'useForEditing' | 'parseForCompany'> },
+  deps: Pick<PluginServiceDeps, 'companyData' | 'shelf'> & { keyRefused: PluginKeyRefusals['standing'] | null; evaluation: Pick<PluginEvaluation, 'evaluate' | 'useForEditing' | 'parseForCompany'> },
 ) {
   const { companyData, shelf, evaluation } = deps
 

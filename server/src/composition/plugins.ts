@@ -32,7 +32,7 @@ import { createOutsidePolls } from '../services/outside-polls'
 import { createOutsideWorkCounts } from '../services/outside-work-counts'
 import { createOutsideWorks } from '../services/outside-works'
 import {
-  createPluginAudienceService, createPluginCalls, createPluginConnector, createPluginImportService, createPluginKeyRefusals, createPluginMappingCheckService,
+  createPluginAudienceService, createPluginCalls, createPluginConnector, createPluginImportService, createPluginMappingCheckService,
   createPluginMoneyBatches, createPluginOperationService, createPluginService, createPluginShelf, createPluginUse, createPluginUsersService,
 } from '../services/plugins'
 import type { ConcernedReading } from '../services/record-access'
@@ -58,7 +58,7 @@ import { parsePluginRunStep, type OperationRoleHolds, type RunStepOf } from '../
 import { createPluginStepService } from '../services/plugins'
 import { skillsTakenBySetWatches } from '../services/job-set-watch'
 import type { PluginShelf } from '../services/plugins'
-import type { Member } from '../services/access'
+import { hasFullAccess, type Member } from '../services/access'
 import type { Outcome } from '../services/outcome'
 import type { JobService } from '../services/jobs'
 import type { ActorInput, AfterActionListener, RoleHolders } from '../services/record-engine/types'
@@ -131,12 +131,14 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
     const key = brokerKeys.find(companyId, keyId)
     return key ? `${key.id}.${key.secretUpdatedAt}` : null
   }
-  const pluginKeyRefusals = createPluginKeyRefusals({ ...shared, memberships, keyStamp, timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE, noticesChanged: deps.noticesChanged })
   const pluginUse = createPluginUse({ companyData: shared.companyData, shelf: pluginShelf })
   const plugins = createPluginService({
     ...shared,
     shelf: pluginShelf,
-    keyRefused: pluginKeyRefusals.standing,
+    keyRefusals: {
+      fullAccessIds: companyId => memberships.listByCompany(companyId).filter(m => hasFullAccess(m.role)).map(m => m.user_id),
+      keyStamp, timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE, noticesChanged: deps.noticesChanged,
+    },
     retiredType: typeRetired,
     usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
     companyKey: (companyId, keyId) => {
@@ -171,7 +173,7 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     nowMs: () => shared.clock.nowMs(),
     keyStamp,
-    keyAnswered: pluginKeyRefusals.answered,
+    keyAnswered: plugins.keyAnswered,
   })
   const externalRecords = createExternalRecordWriter({
     ...shared,
@@ -236,7 +238,7 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
   return {
     pluginConnector,
     pluginShelf, plugins, pluginImport, pluginAudiences, pluginUse, pluginUsers, pluginOperations, pluginCalls, outsideWorks, outsideWorkCounts,
-    outsidePolls, pluginKeyRefusals,
+    outsidePolls,
   }
 }
 

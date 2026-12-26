@@ -12,7 +12,6 @@ export { createPluginCalls, type CallActAnswer, type CallActor, type PluginCallS
 export { createPluginConnector, type PluginConnector } from './plugin-connector'
 export { createPluginDistribution } from './plugin-distribution'
 export { createPluginImportService, type PluginImportService } from './plugin-import'
-export { createPluginKeyRefusals } from './plugin-key-refusals'
 export { createPluginMappingCheckService } from '../plugin-mapping-check'
 export { createPluginMoneyBatches } from './plugin-money-batches'
 export { parsePluginRunStep, type OperationRoleHolds, type RunStepOf } from '../plugin-operation-checks'
