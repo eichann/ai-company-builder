@@ -16,10 +16,16 @@ export const EMPTY_PAGE = 'about:blank'
 /** The site's own window opens within this long after a real press (Chromium's own span for one press), and its gate is on within the next. */
 const SECOND_WINDOW_PRESS_MS = 5_000
 const SECOND_WINDOW_GATE_MS = 10_000
+/** How long a script of main's own world is waited for. */
+const SCRIPT_MS = 5_000
+
+/** The answer in place of the page's own: nothing was sent to it, so nothing was put in. */
+export const NOT_PUT = 'not-put'
 
 /** What is used of a page, beside what its gate does. */
 export type SitePage = GatedPage & {
   isLoading(): boolean
+  isLoadingMainFrame(): boolean
   stop(): void
   loadURL(url: string, options: { httpReferrer: PageReferrer }): Promise<void>
   executeJavaScriptInIsolatedWorld(world: number, scripts: Array<{ code: string }>): Promise<unknown>
@@ -51,7 +57,10 @@ export interface OperatedPage<Page extends SitePage> { readonly contents: Page; 
 export interface AimedPage<Page extends SitePage> extends OperatedPage<Page> {
   /** Nothing ended it, and this page is the one shown, not gone on to another document. */
   still(): boolean
-  /** A script of main's own world in that page, only while it is `still` (else null, and nothing ran). */
+  /**
+   * A script of main's own world in that page, only while it is `still` and not loading: `not-put` when it never ran, null
+   * when it was sent and gave no answer (what it does may be done).
+   */
   ask(code: string): Promise<unknown>
 }
 
@@ -172,10 +181,11 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
         }
         watchDocument(c)
         c.on('did-navigate', (_event, url) => { if (url !== '' && url !== EMPTY_PAGE) page.shown = true })
+        let late: ReturnType<typeof setTimeout> | undefined
         const ready = Promise.race([
           page.debugger.setMode('ai', { ...gate, ...(hold ? { hold } : {}) }).then(() => own.aiGateReady, () => false),
-          new Promise<boolean>(resolve => { setTimeout(() => resolve(false), SECOND_WINDOW_GATE_MS) }),
-        ])
+          new Promise<boolean>(resolve => { late = setTimeout(() => resolve(false), SECOND_WINDOW_GATE_MS) }),
+        ]).finally(() => clearTimeout(late))
         void ready.then(async ok => {
           if (second !== page) return
           // The operator's use may have ended between the site's asking and here.
@@ -202,13 +212,24 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     try {
       return await Promise.race([
         on.executeJavaScriptInIsolatedWorld(BROWSER_BROWSE_WORLD, [{ code }]),
-        new Promise(resolve => { timer = setTimeout(() => resolve(null), 5_000) }),
+        new Promise(resolve => { timer = setTimeout(() => resolve(null), SCRIPT_MS) }),
       ])
     } catch {
       return null
     } finally {
       clearTimeout(timer)
     }
+  }
+  /** The page itself has loaded (true), or not within the time a script is given (Electron keeps a script until then). */
+  const loaded = async (on: Page): Promise<boolean> => {
+    if (on.isDestroyed() || !on.isLoadingMainFrame()) return true
+    await new Promise<void>(resolve => {
+      const timer = setTimeout(resolve, SCRIPT_MS)
+      const done = () => { clearTimeout(timer); resolve() }
+      on.once('did-stop-loading', done)
+      on.once('destroyed', done)
+    })
+    return on.isDestroyed() || !on.isLoadingMainFrame()
   }
   const readFields = async (on: Page) => {
     const text = await inWorld(BROWSER_FIELD_HEADINGS_SCRIPT, on)
@@ -245,7 +266,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
       const { contents: on, debugger: held } = operated()
       const at = documentOf(on)
       const still = () => usable() && !signal?.aborted && operated().contents === on && documentOf(on) === at
-      return { contents: on, debugger: held, still, ask: async code => (still() ? inWorld(code, on) : null) }
+      return { contents: on, debugger: held, still, ask: async code => (await loaded(on) && still() ? inWorld(code, on) : NOT_PUT) }
     },
     /** The operator's use of the window begins, held by `gate`. */
     begin(gate: PageGate<Page>) {

@@ -32,7 +32,7 @@ import path from 'node:path'
 import { dialog, nativeImage, screen, type BrowserWindow, type WebContents } from 'electron'
 import { createSiteGuards, type SecondWindow, type SignInHooks } from './browser-window-guards'
 import { createPageDebugger, type PageGate } from './browser-window-gate'
-import { createSitePages, EMPTY_PAGE, type OperatedPage } from './browser-window-pages'
+import { createSitePages, EMPTY_PAGE, NOT_PUT, type OperatedPage } from './browser-window-pages'
 import { insertText, pressAt, pressKey } from './browser-window-input'
 import { SITE_WINDOW_MIN, SITE_WINDOW_SIZE, siteWindowPlace, type Rect } from './browser-window-place'
 import { windowShowing } from './browser-window-show'
@@ -695,8 +695,10 @@ export function createBrowserWindowShell(options: {
           const refused = (why: BrowserAimRefusal) => result({ outcome: 'refused', why })
           if (!browseReady() || signal.aborted) return failed()
           const at = pages.aimed(signal)
-          /** Nothing was put in: the page aimed at is not the one shown any more, or it was stopped, or gave no answer. */
+          /** Nothing was put in: the page aimed at is not the one shown any more, or it was stopped, or gave no answer where to. */
           const lost = () => (at.still() || !browseReady() || signal.aborted ? failed() : refused('moved'))
+          /** Put in only when `said` is true: `lost` when it was never sent, failed when no answer came after it (it may be in). */
+          const unsure = (said: unknown) => (said === NOT_PUT ? lost() : failed())
           if ((action.do === 'click' || action.do === 'type' || action.do === 'select' || action.do === 'scroll') && pages.changed()) return refused('moved')
           if (action.do !== 'wait') actedOnPage = true
           // A scroll is no new thing asked of the page: what a confirm's OK still holds back stays held back.
@@ -752,18 +754,20 @@ export function createBrowserWindowShell(options: {
               if (dateKind) {
                 const value = dateFieldValue(dateKind, action.text)
                 if (value === null) return result({ outcome: 'ok', typed: { result: 'date-not-understood' } })
-                if ((await at.ask(browsePutDateScript(value))) !== true) return lost()
+                const put = await at.ask(browsePutDateScript(value))
+                if (put !== true) return unsure(put)
                 typed = value
                 break
               }
-              if (!(await insertText(at, action.text))) return lost()
+              const put = await insertText(at, action.text)
+              if (put !== true) return unsure(put)
               typed = action.text
               break
             }
             case 'select': {
               const chosen = await at.ask(browseSelectScript(action.ref, action.option))
               if (chosen === 'moved' || chosen === 'disabled' || chosen === 'no-such-option' || chosen === 'several-options') return refused(chosen)
-              if (chosen !== true) return lost()
+              if (chosen !== true) return unsure(chosen)
               break
             }
             case 'go': {
@@ -798,7 +802,7 @@ export function createBrowserWindowShell(options: {
               break
             }
             case 'scroll': {
-              const went = async (a: Parameters<typeof browseScrollScript>[0]) => { const said = await at.ask(browseScrollScript(a)); return said === null ? null : readBrowserAim(said) }
+              const went = async (a: Parameters<typeof browseScrollScript>[0]) => { const said = await at.ask(browseScrollScript(a)); return said === null || said === NOT_PUT ? null : readBrowserAim(said) }
               let place = await went(action)
               // Words a list only loads (or draws) further down: gone on down for, until they come, there is no more, the
               // time is up, or the page writes something (the operator sees that first).
@@ -856,11 +860,13 @@ export function createBrowserWindowShell(options: {
           // Files go into the window's own page only.
           if (operated() !== first || pages.changed()) return no('moved')
           const page = pages.aimed(signal)
+          const lost = () => no(browseReady() && !signal.aborted ? 'moved' : 'failed')
           const root = options.standInRoot?.()
           // The checked file's real place is what goes in (a link swapped in after the check changes nothing).
           const real = root ? await isStandIn(standIn, root) : null
           if (!real) return no('failed')
           const at = readBrowserFileField(await page.ask(browseFileFieldScript(ref)))
+          if (!page.still()) return lost()
           if (!at.ok) return at
           const doc = await pageDebugger.commandAnswer('DOM.getDocument', { depth: 0 }) as { root?: { nodeId?: unknown } } | null
           const docId = doc?.root?.nodeId
@@ -869,7 +875,7 @@ export function createBrowserWindowShell(options: {
           const ids = found?.nodeIds
           const nodeId = Array.isArray(ids) && ids.length === at.count ? ids[at.index] : undefined
           if (typeof nodeId !== 'number') return no('moved')
-          if (!page.still()) return no(browseReady() && !signal.aborted ? 'moved' : 'failed')
+          if (!page.still()) return lost()
           actedOnPage = true
           const undo = hold(at.field)
           if (!(await pageDebugger.command('DOM.setFileInputFiles', { files: [real], nodeId }))) { undo(); return no('failed') }

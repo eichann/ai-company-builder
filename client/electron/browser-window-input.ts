@@ -4,6 +4,7 @@
 // caller's to have asked (browser-window.ts `act`); whether the page is still the one it asked is seen to here, right
 // before anything goes in: there is no input without it.
 import type { BrowserKey } from '../shared/browser-browse'
+import { NOT_PUT } from './browser-window-pages'
 
 /** Electron's names for the operator's keys. */
 const KEY_CODES: Readonly<Record<BrowserKey, string>> = { Enter: 'Return', Escape: 'Escape', Tab: 'Tab', ArrowDown: 'Down', ArrowUp: 'Up', ArrowLeft: 'Left', ArrowRight: 'Right' }
@@ -45,5 +46,5 @@ export const pressKey = (page: InputPage, key: BrowserKey): boolean => enter(pag
   { type: 'keyUp', keyCode: KEY_CODES[key] },
 ])
 
-/** Words into what has the focus, over the gate's connection (false: as `enter`'s, it no longer holds the page, or the page took none). */
-export const insertText = async (page: InputPage, text: string): Promise<boolean> => page.still() && page.debugger.command('Input.insertText', { text })
+/** Words into what has the focus, over the gate's connection (`not-put`: not the page aimed at any more, nothing was sent; false: sent, and not known to be in). */
+export const insertText = async (page: InputPage, text: string): Promise<boolean | typeof NOT_PUT> => (!page.still() ? NOT_PUT : page.debugger.command('Input.insertText', { text }))
