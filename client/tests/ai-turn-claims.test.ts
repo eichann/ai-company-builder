@@ -170,6 +170,41 @@ test('a run-bound token sends every write with an idempotency key made from the 
   await pc.settle(COMPANY, RECORD)
 })
 
+test('at a sign-out a run is let go: not renewed on, and the same person signed in again within its five minutes takes it up', async () => {
+  const server = fakeServer()
+  const runs = createRunRegistry()
+  const pc = claimsFor(server, { runs, renewEveryMs: 5 })
+  const renewals = () => server.calls.filter(c => c.endsWith('/renew')).length
+  assert.deepEqual(await pc.claim(COMPANY, RECORD, 3, 'conversation-aaaa'), { claimed: true, version: 4 })
+  while (renewals() === 0) await new Promise(r => setTimeout(r, 5))
+  pc.signedOut()
+  assert.equal(pc.runsConversation('conversation-aaaa'), false)
+  assert.equal(runs.runOf(COMPANY, 'conversation-aaaa'), null)
+  const before = renewals()
+  await new Promise(r => setTimeout(r, 50))
+  assert.equal(renewals(), before)
+  // Its reading was put back by the server once the claim ran out.
+  Object.assign(server.record, { state: 'received', version: 5 })
+  assert.deepEqual(await pc.claim(COMPANY, RECORD, 5, 'conversation-bbbb'), { claimed: true, version: 6 })
+  await pc.settle(COMPANY, RECORD)
+})
+
+test('a claim answered only after its person signed out is held by nobody', async () => {
+  const server = fakeServer()
+  let answer!: () => void
+  const held = new Promise<void>(r => { answer = r })
+  const pc = claimsFor(server, { fetch: (async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (String(url).endsWith('/ai-run-claims')) await held
+    return server.fetch(url, init)
+  }) as typeof fetch })
+  const claiming = pc.claim(COMPANY, RECORD, 3, 'conversation-aaaa')
+  while (!server.calls.some(c => c.includes('/records/item/'))) await new Promise(r => setTimeout(r, 1))
+  pc.signedOut()
+  answer()
+  assert.deepEqual(await claiming, { claimed: false, reason: 'unavailable' })
+  assert.equal(pc.runsConversation('conversation-aaaa'), false)
+})
+
 test('a run the server holds for a person is not started; 「もう一度」 gives it back on the server', async () => {
   const server = fakeServer()
   server.run.state = 'waiting_person'
