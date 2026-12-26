@@ -248,11 +248,14 @@ async function heldReads(i: number, kind: 'form' | 'fetch', who: string | null) 
   const again = await win.browse.accountMarker!('login')
   const ms = Date.now() - from
   const route = words ? readSeenRoute({ step: ['段'], who: ['承認する人'] }, pointPage(words)) : null
-  const page_ = await seen()
+  const sees = await seen()
+  // The same page by Electron's own way, for comparison: kept waiting while the page counts as loading.
+  const at = Date.now()
+  const byElectron = { read: await win.browse.words!() !== null, ms: Date.now() - at }
   answer()
   await wait(300)
   win.close()
-  return { kind, who, entered, held: held !== null, loading, ms, field: headings?.get('name')?.heading ?? null, address: snapshot?.address ?? null, route: route?.is === 'read' ? route.steps.map(s => [s.step, ...s.people]) : null, sameLogin: first !== null && first === again, login: again !== null, page: page_ }
+  return { kind, who, entered, held: held !== null, loading, ms, field: headings?.get('name')?.heading ?? null, address: snapshot?.address ?? null, route: route?.is === 'read' ? route.steps.map(s => [s.step, ...s.people]) : null, sameLogin: first !== null && first === again, login: again !== null, page: sees, byElectron }
 }
 
 /** The same window and page, nothing cut: the page still gets the site's answer through the held write (its flow goes on). */

@@ -32,7 +32,7 @@ interface Case {
 }
 interface Landed { url: string; text: string | null }
 interface Lost { how: string; kind: string; entered: boolean; reached: boolean; answers: string[]; attached: boolean; alive: boolean; handed: number; before: number; after: number; told: boolean[] }
-interface HeldReads { kind: string; who: string | null; entered: boolean; held: boolean; loading: boolean; ms: number; field: string | null; address: string | null; route: string[][] | null; sameLogin: boolean; login: boolean; page: unknown }
+interface HeldReads { kind: string; who: string | null; entered: boolean; held: boolean; loading: boolean; ms: number; field: string | null; address: string | null; route: string[][] | null; sameLogin: boolean; login: boolean; page: unknown; byElectron: { read: boolean; ms: number } }
 interface Result { error?: string; cases: Case[]; reads: HeldReads[]; gone: Lost[]; uncut: { answer: unknown; formLanded: Landed; redirectLanded: Landed; fetchRedirect: unknown; copies: number; originals: number; records: string[] } }
 let result: Result
 
@@ -116,6 +116,8 @@ test('while a page\'s write is held, a form\'s too, what is asked of the page is
   assert.equal(result.reads.length, 4)
   for (const r of result.reads) t.diagnostic(JSON.stringify(r))
   assert.ok(result.reads.some(r => r.kind === 'form' && r.loading), 'a page whose form is held counts as loading')
+  // The control: by Electron's own way a page whose form is held is not read at all, one whose fetch is held is.
+  assert.deepEqual(result.reads.map(r => [r.kind, r.byElectron.read]), [['form', false], ['form', false], ['fetch', true], ['fetch', true]])
   for (const r of result.reads) {
     const of = JSON.stringify(r)
     assert.deepEqual([r.entered, r.held, r.field, r.address], [true, true, '件名', '/ask'], of)
