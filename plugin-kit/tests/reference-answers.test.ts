@@ -15,6 +15,7 @@ import { sqliteTransactions } from '../../server/src/adapters/sqlite/transaction
 import { initDatabase } from '../../server/src/db'
 import { storeBusinessTypes } from '../../server/src/services/plugins/plugin-service-common'
 import { FRESH_ON_USE_MS, IMPORT_TIME_LIMIT_MS } from '../../server/src/services/plugins/plugin-import'
+import { LIST_FRESH_MS } from '../../server/src/services/plugins/plugin-list-read'
 import { createExternalRecordWriter } from '../../server/src/services/record-engine'
 import { ensureCoreTypes } from '../../server/src/services/record-index'
 import { APPROVER_RULES, mayApprove, stricterApprover } from '../../shared/core/approvals'
@@ -26,7 +27,8 @@ import { approversByDefault, reference, renderReference } from '../src/reference
 const Database = createRequire(new URL('../../server/package.json', import.meta.url))('better-sqlite3')
 
 test('取り込みの長さと、読み直すまでの間は、サーバーと同じ', () => {
-  assert.deepEqual(IMPORT_MINUTES, { fresh: FRESH_ON_USE_MS / 60_000, most: IMPORT_TIME_LIMIT_MS / 60_000 })
+  assert.deepEqual(IMPORT_MINUTES, { fresh: FRESH_ON_USE_MS / 60_000, list: LIST_FRESH_MS / 60_000, most: IMPORT_TIME_LIMIT_MS / 60_000 })
+  assert.match(importLines().join('\n'), /^一覧を開いた時: /m)
 })
 
 test('外で受注になっても、取り込んだ記録の状態は変わらない（言っているとおり）', () => {

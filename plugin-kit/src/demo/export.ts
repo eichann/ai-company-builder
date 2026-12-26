@@ -263,7 +263,12 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
     .map(([file, source]) => inlineSafe(`(globalThis.__acbFunctions ||= {})[${JSON.stringify(file)}] = () => ${functionExpression(source)};`.replace(/\r\n?/g, '\n'), 'script'))
   const frames: Record<string, string> = {}
   const scripts: string[] = []
-  for (const entry of new Set(script.steps.map(s => s.screen.entry))) {
+  // A record's own page (`prepared`) shows the plugin's part of it too, whether or not a step names that screen.
+  const besidePrepared = script.steps.flatMap(s => {
+    const type = s.prepared && loaded.data.records.find(r => r.id === s.prepared!.record)?.type
+    return (loaded.world.manifest.ui?.recordSections ?? []).filter(x => x.type === type).map(x => x.entry)
+  })
+  for (const entry of new Set([...script.steps.map(s => s.screen.entry), ...besidePrepared])) {
     const screen = inlineScreen(entry, files, problems, loaded.data.today)
     frames[entry] = screen.html
     scripts.push(...screen.scripts)

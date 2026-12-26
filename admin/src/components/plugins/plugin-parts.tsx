@@ -10,7 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { ApiError, type Member, type PluginDetail, type PluginListItem } from '@/lib/api'
 import { describeError } from '@/lib/errors'
 import { formatDateTime } from '@/lib/format'
-import { HISTORY_LABELS, PROBLEM_TEXT, integrationRefusal, problemBadge } from '@/lib/integrations'
+import { HISTORY_LABELS, KEY_REFUSED_WORD, PROBLEM_TEXT, integrationRefusal, problemBadge } from '@/lib/integrations'
 
 /** Japanese sentence for a failed request on these pages. */
 export function explain(err: unknown): string {
@@ -40,6 +40,8 @@ export function memberName(members: readonly Member[] | undefined) {
 
 export function StatusBadge({ item }: { item: PluginListItem }) {
   if (!item.install) return <Badge variant="outline">まだ使っていません</Badge>
+  if (item.install.problem === null && item.install.keyRefused && !isBusiness(item)) return <Badge variant="warning" icon={WarningCircle}>{KEY_REFUSED_WORD}</Badge>
+  if (item.install.problem === null && item.install.keyRefused) return <Badge variant="success">使っています</Badge>
   if (item.install.problem === null) return <Badge variant="success">動いています</Badge>
   // A business without its connector still works inside ACB: only the exchange with the outside service stops.
   if (item.install.enabled && packageOf(item)?.role === 'business') return <Badge variant="success">使っています</Badge>

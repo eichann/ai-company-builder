@@ -88,6 +88,7 @@ export function createRecordsTableApi(deps: RecordsTableDeps) {
     return {
       success: true, available: true, kinds, kind: def.name, columns, total: result.total, offset: query.offset,
       rows: result.records.map(r => rowOf(r, def, columns, names)),
+      ...(result.outside ? { outside: result.outside } : {}),
       ...('tooMany' in open ? { notice: OPEN_ONLY_TOO_MANY_STATES } : {}),
     }
   }

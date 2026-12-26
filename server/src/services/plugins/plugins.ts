@@ -57,6 +57,7 @@ import {
   CONNECTOR_PROBLEMS, CONTACT_OBJECT, NOT_A_BUSINESS, NOT_A_CONNECTOR, NO_CONNECTOR, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN,
   TYPE_EXTENSION_CONFLICT, TYPE_UPGRADE_BREAKING, businessTypePlan, connectorRequired, refusingUniqueOverlap, storeBusinessTypes, UNIQUE_OVERLAP_REFUSED, type ActivePlugin, type PluginServiceDeps,
 } from './plugin-service-common'
+import { createPluginKeyRefusals } from './plugin-key-refusals'
 import { createPluginViews } from './plugin-views'
 import { createCompanyShape, SHAPE_NOT_SAFE } from './company-shape'
 import type { CompanyShape } from '../../../shared/types/company-shape'
@@ -80,7 +81,8 @@ export function createPluginService(deps: PluginServiceDeps) {
   const retiredIn = (companyId: string) => (type: string) => deps.retiredType?.(companyId, type) ?? false
   const evaluation = createPluginEvaluation(deps)
   const { inWordsNow, parseForCompany, parseInForce, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate } = evaluation
-  const { listItem, detail } = createPluginViews({ ...deps, evaluation })
+  const keyRefusals = deps.keyRefusals ? createPluginKeyRefusals({ ...deps, ...deps.keyRefusals }) : null
+  const { listItem, detail } = createPluginViews({ ...deps, evaluation, keyRefused: keyRefusals?.standing ?? null })
   const relayScope = createPluginRelayScope(deps)
   const aiTools = createPluginAiTools({ ...deps, evaluation })
   /** The mapping in force as the company's rules read it: per object and field, written back or not (company-shape.ts). */
@@ -565,6 +567,12 @@ export function createPluginService(deps: PluginServiceDeps) {
       const pkg = found && found.fingerprint === install.fingerprint ? found.pkg : undefined
       return ok({ folders: mappingFolders(companyId, pluginId, install.mappingVersion), types: pkg?.manifest.types ?? [], onShelf: pkg !== undefined })
     },
+
+    /** The service answered a call made with this key value (plugin-connector.ts). */
+    keyAnswered: (companyId: string, connectorId: string, stamp: string, accepted: boolean): void => { keyRefusals?.answered(companyId, connectorId, stamp, accepted) },
+
+    /** The connector a `connection_broken` notice tells this member of now, or null. */
+    keyRefusedIn: (member: Member, dedupeKey: string | null) => keyRefusals?.noticeOf(member, dedupeKey) ?? null,
 
     typePlace,
 
