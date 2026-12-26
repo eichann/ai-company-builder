@@ -11,6 +11,7 @@ import { createClaudeCode } from 'ai-sdk-provider-claude-code'
 import { isProgramFile, neverRan } from '../electron/host-process'
 import { createClaudeCli } from '../electron/services/claude-cli'
 import { CodexRpc, findCodex } from '../electron/agents/codex-rpc'
+import { checkInstalledCodex } from '../electron/agents/codex-version'
 import { runClaudeWebReader } from '../electron/agents/claude-web-reader'
 import { runClaudeSecondOpinion } from '../electron/agents/claude-second-opinion'
 import { resolveClaudeBrowserOperatorCli } from '../electron/agents/claude-browser-operator'
@@ -83,6 +84,8 @@ test('found and did not run: each use says so, never as an answer that failed', 
       rpc.onFailure = error => { try { assert.equal(error.message, CODEX_NOT_STARTED_WORDS); resolve() } catch (e) { reject(e) } }
     })
   })
+  await t.test('Codex, asked its version first', async () =>
+    assert.deepEqual(await checkInstalledCodex({ PATH: `${path.dirname(broken)}:/usr/bin:/bin` }), { ok: false, message: CODEX_NOT_STARTED_WORDS }))
   await t.test('the consultation', async () => {
     const native = createClaudeCode()('haiku', { pathToClaudeCodeExecutable: broken, cwd: dir, env: host().env, spawnClaudeCodeProcess: spawnAgentProcess })
     const model = withModelUnavailableWords({ createChatModel: () => native } as unknown as AgentConnection).createChatModel({} as never)
