@@ -5,7 +5,8 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { simpleGit, type SimpleGit } from 'simple-git'
+import type { Readable } from 'node:stream'
+import { simpleGit, type SimpleGit, type SimpleGitOptions } from 'simple-git'
 
 export interface GitFactoryOptions {
   /** Git binary (bundled dugite git, or the system git fallback). */
@@ -30,7 +31,15 @@ export interface GitFactoryOptions {
   baseEnv?: NodeJS.ProcessEnv
   /** Additional `-c` settings, appended after the guarded ones. */
   extraConfig?: string[]
+  /** Tests only: a shorter `GIT_SILENCE_MS`. */
+  silenceMs?: number
 }
+
+/** A git that says nothing for this long failed, whether it still runs or ended with its output left open. */
+const GIT_SILENCE_MS = 5 * 60 * 1000
+
+/** Shown where a caller hands git's own words on. */
+export const GIT_ANSWER_INCOMPLETE = 'ファイルの状態を最後まで確認できませんでした。もう一度お試しください。'
 
 const preparedDirs = new Map<string, { hooksDir: string; templateDir: string }>()
 
@@ -67,10 +76,44 @@ export function appGitDirs(appGitDir: string): { hooksDir: string; templateDir: 
   return dirs
 }
 
+/** Marks (by identity) an answer whose output was given up on; `errors` below turns it into a failure. */
+const LEFT_OPEN = Buffer.from('output left open')
+
+/**
+ * What a git printed is an answer only once its output has closed and it ended by itself. A program's end can be heard
+ * before the last of what it printed, and simple-git's own rule (it settles some 50 ms after the end) then hands out an
+ * empty or cut list as if git had said so. "Could not be read" must never look like "there is nothing".
+ */
+const ONLY_COMPLETE_ANSWERS = {
+  completion: { onClose: true, onExit: false },
+  errors: (error: Buffer | Error | undefined, { exitCode, stdErr }: { exitCode: number | null; stdErr: Buffer[] }) =>
+    // No exit code: ended by a signal.
+    error ?? (exitCode === null || stdErr.includes(LEFT_OPEN) ? new Error(GIT_ANSWER_INCOMPLETE) : undefined),
+} satisfies Partial<SimpleGitOptions>
+
+/**
+ * simple-git's `timeout.block` ends a silent git, but stops watching once git has ended. Something git left running can
+ * hold its output open from then on: after the same silence (a little later, so a running git is ended first) the
+ * output is closed from this side and the call fails.
+ */
+function failWhenLeftOpen(stdout: Readable, stderr: Readable, silenceMs: number): void {
+  const timer = setTimeout(() => {
+    stderr.emit('data', LEFT_OPEN)
+    stdout.destroy()
+    stderr.destroy()
+  }, silenceMs + Math.min(silenceMs, 10_000))
+  let open = 2
+  for (const stream of [stdout, stderr]) {
+    stream.on('data', () => { timer.refresh() })
+    stream.on('close', () => { if (--open === 0) clearTimeout(timer) })
+  }
+}
+
 /** Build a SimpleGit for `repoPath` with the app's git configuration. */
 export function createConfiguredGit(repoPath: string, options: GitFactoryOptions): SimpleGit {
   const { hooksDir, templateDir } = appGitDirs(options.appGitDir)
   const env = configuredEnv(options, templateDir)
+  const silenceMs = options.silenceMs ?? GIT_SILENCE_MS
   return simpleGit(repoPath, {
     binary: options.binary,
     // simple-git 4 blocks configuration and environment values that can run
@@ -106,13 +149,15 @@ export function createConfiguredGit(repoPath: string, options: GitFactoryOptions
     // this, a git process waiting on input that will never come (there is no
     // terminal) hangs `await` forever and freezes sync with it. Network
     // transfers stay alive because sync passes --progress to fetch/pull/push.
-    timeout: { block: 5 * 60 * 1000 },
+    timeout: { block: silenceMs },
+    ...ONLY_COMPLETE_ANSWERS,
     config: configEntries(options, hooksDir),
     // Force fork+exec instead of posix_spawn to avoid EBADF in Electron
     // (Electron's main process inherits Chromium FDs that lack FD_CLOEXEC)
     ...(process.getuid ? { spawnOptions: { uid: process.getuid() } } : {}),
   })
     .env(env)
+    .outputHandler((_command, stdout, stderr) => failWhenLeftOpen(stdout as Readable, stderr as Readable, silenceMs))
 }
 
 /**

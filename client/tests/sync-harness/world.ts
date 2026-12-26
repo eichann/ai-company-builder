@@ -810,6 +810,8 @@ export class Member {
   pushAttempts = 0
   private pullFaults = 0
   private signInRefusal: string | null = null
+  /** The app's git for this member; `listsThrough` puts a stand-in here. The test's own `git()` stays the real one. */
+  private gitBinary = 'git'
   private rawFaults: Array<{ matches: (args: string[]) => boolean; message: string }> = []
   /** Paths written since they were last committed by a sync. */
   private readonly pending = new Set<string>()
@@ -877,7 +879,7 @@ export class Member {
       cookies: ['better-auth.session_token=harness.sig'],
     }
     this.createGit = (repoPath: string) => this.wrapGit(createConfiguredGit(repoPath, {
-        binary: 'git',
+        binary: this.gitBinary,
         askPassPath: askPass,
         token: '',
         appGitDir: world.appGitDir,
@@ -1091,6 +1093,30 @@ export class Member {
   /** The next pull fails without starting a rebase, as when git refuses to overwrite a file. */
   failNextPull(): this {
     this.pullFaults++
+    return this
+  }
+
+  /**
+   * From now on the app's git answers the listings (`ls-files`, `status`) in another way, until `null`:
+   *  - a number: it ends first and what it printed comes that many ms later (a busy computer),
+   *  - `cut`: it is ended half-way, by a signal, with part of the list printed.
+   */
+  listsThrough(how: number | 'cut' | null): this {
+    this.gitBinary = 'git'
+    if (how === null) return this
+    const file = path.join(this.world.root, `git-${this.name}-${how}`)
+    const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { env: this.world.env(), encoding: 'utf-8' }).trim()
+    fs.writeFileSync(file, `#!/bin/sh
+list=
+for a; do case "$a" in -c|*=*) ;; ls-files|status) list=1; break ;; -*) ;; *) break ;; esac; done
+[ -n "$list" ] || exec '${real}' "$@"
+out=$(mktemp "\${TMPDIR:-/tmp}/acb-list.XXXXXX")
+'${real}' "$@" > "$out"
+code=$?
+${how === 'cut' ? 'head -c 3 "$out"; rm -f "$out"; kill -KILL $$' : `(sleep ${how / 1000}; cat "$out"; rm -f "$out") &
+exit $code`}
+`, { mode: 0o755 })
+    this.gitBinary = file
     return this
   }
 

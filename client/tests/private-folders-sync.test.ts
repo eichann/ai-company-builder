@@ -264,6 +264,21 @@ test('a left-out private folder: a full disk while saving is said as such, and w
   assert.deepEqual(inBackups(), removal.saved ? ['only note\n'] : [])
 })
 
+test('a left-out private folder: a deletion recorded here and not sent keeps the clone, also when git cannot count what was not sent', async t => {
+  const { root, dir, deps } = await excludedCloneWorld(t)
+  await simpleGit(dir).raw(['rm', '-q', '表.md'])
+  await simpleGit(dir).raw(['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'deleted'])
+  for (const answer of [undefined, () => '', () => { throw new Error('unreadable') }]) {
+    const createGit = (d: string) => {
+      const real = simpleGit(d)
+      return { raw: async (args: string[]) => (answer && args[0] === 'rev-list' ? answer() : real.raw(args)) }
+    }
+    const removal = await removeExcludedClone({ ...deps, createGit } as unknown as SyncDeps, root, dir, '人事/評価')
+    assert.equal(removal.removed, false)
+    assert.ok(fs.existsSync(path.join(dir, '.git')))
+  }
+})
+
 test('a left-out private folder: when the check right before the removal fails, the clone stays and the saved files are reported', async t => {
   const { root, dir, deps, inBackups } = await excludedCloneWorld(t)
   let statusCalls = 0

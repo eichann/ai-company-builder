@@ -290,14 +290,13 @@ export function pruneEmptyUp(dir: string, stopAt: string): void {
 /**
  * Files the member changed in a clone relative to what its server last had
  * (origin/main): edited, new (not ignored) and committed-but-unpushed —
- * those that exist on disk now. Repository-relative, sorted.
+ * those that exist on disk now. Repository-relative, sorted. An answer git
+ * cannot give is an error, never "nothing changed": every caller is about to
+ * replace or delete what is not named here.
  */
-export async function localChangesInClone(git: SimpleGit, dir: string, options: { strict?: boolean } = {}): Promise<string[]> {
+export async function localChangesInClone(git: SimpleGit, dir: string): Promise<string[]> {
   const files = new Set<string>()
-  // strict: a status git cannot give is an error, never "nothing changed"
-  // (the caller is about to delete the clone).
-  const statusArgs = ['status', '--porcelain=v1', '-z', '--untracked-files=all']
-  const status = options.strict ? await git.raw(statusArgs) : await git.raw(statusArgs).catch(() => '')
+  const status = await git.raw(['status', '--porcelain=v1', '-z', '--untracked-files=all'])
   const records = status.split('\0')
   for (let i = 0; i < records.length; i++) {
     const rec = records[i]
@@ -306,9 +305,11 @@ export async function localChangesInClone(git: SimpleGit, dir: string, options: 
     files.add(rec.slice(3))
     if (xy[0] === 'R' || xy[0] === 'C') i++
   }
-  const hasUpstream = (await git.raw(['rev-parse', '--verify', '--quiet', 'origin/main']).catch(() => '')).trim()
-  if (hasUpstream) {
-    const diff = await git.raw(['diff', '--name-only', '-z', '--no-renames', 'origin/main', 'HEAD']).catch(() => '')
+  // Not there (it ends quietly): nothing was ever fetched, or no commit was ever made here (a clone that stopped
+  // half-way) and the status above named every file there is.
+  const exists = async (rev: string) => (await git.raw(['rev-parse', '--verify', '--quiet', rev])).trim() !== ''
+  if (await exists('origin/main') && await exists('HEAD')) {
+    const diff = await git.raw(['diff', '--name-only', '-z', '--no-renames', 'origin/main', 'HEAD'])
     for (const f of diff.split('\0')) if (f) files.add(f)
   }
   return [...files].filter(f => {
