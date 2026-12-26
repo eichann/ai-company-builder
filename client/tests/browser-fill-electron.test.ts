@@ -1,7 +1,8 @@
 /**
- * Many fields in one answer (`fill`, shared/browser-operator-fill.ts) in the app's real window: forty fields of a form that
- * counts as it is typed into go in on one answer; a page that saves by itself, asks something, or turns a field into a
- * password field meanwhile ends it there with a true count, and nothing after it is entered (tests/browser-window-harness/fill.ts).
+ * Many fields in one answer (`fill`, shared/browser-operator-fill.ts) in the app's real window: forty fields of a page
+ * that counts them as they are typed go in on one answer; a row whose own words change takes more answers; a page that
+ * saves by itself, asks something, or turns a field into a password field ends it there with a true count, and nothing
+ * after it is entered (tests/browser-window-harness/fill.ts).
  */
 import test, { before } from 'node:test'
 import assert from 'node:assert/strict'
@@ -16,8 +17,8 @@ import { electronPath, skip } from './real-electron'
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 interface Told { do: string; outcome: string; why?: string; filled: number; of: number; pageWrite?: string; dialogs?: unknown[]; changed?: unknown[] }
-interface Form { entered: boolean; end: string; history: Told[]; values: string[]; totals: string | null; held: number; saved: number; ms: number; logged: number }
-interface Result { error?: string; rows: Form; autosave: Form; turns: Form; asks: Form }
+interface Form { entered: boolean; end: string; history: Told[]; values: string[]; totals: string | null; held: number; saved: number; ms: number; fills: number; logged: number; trail: Array<{ fill?: unknown }> }
+interface Result { error?: string; forty: Form; rows: Form; autosave: Form; turns: Form; asks: Form }
 let result: Result
 
 function freePort(): Promise<number> {
@@ -62,24 +63,33 @@ before(async () => {
   assert.equal(result.error, undefined, result.error)
 })
 
-test('forty fields, a date and a choice among them, go in on one answer while the form counts; each is read back, one kept in the page\'s own form', { skip }, t => {
-  const r = result.rows
+test('forty fields, a date and a choice among them, go in on one answer while the page counts them; each is read back', { skip }, t => {
+  const r = result.forty
   t.diagnostic(`forty fields in ${r.ms} ms`)
-  assert.deepEqual([r.entered, r.end, r.logged], [true, 'answer', 40])
-  assert.deepEqual([r.history[0].do, r.history[0].outcome, r.history[0].filled, r.history[0].of], ['fill', 'ok', 40, 40], JSON.stringify(r.history))
-  assert.deepEqual(r.values, [...Array.from({ length: 19 }, () => ['2', '1,500']).flat(), '2027-01-20', '継続'])
-  assert.equal(r.totals, `合計 ${19 * 3000}`)
+  assert.deepEqual([r.entered, r.end, r.fills, r.logged], [true, 'answer', 1, 40], JSON.stringify(r))
+  assert.deepEqual([r.history[0].outcome, r.history[0].filled, r.history[0].of], ['ok', 40, 40])
+  assert.deepEqual(r.values, [...Array(38).fill('1,500'), '2027-01-20', '継続'])
+  assert.equal(r.totals, '入った数 39')
 })
 
-test('a page that saves by itself, turns a field into a password field, or asks something: it stops there, the count true, the fields after it empty, nothing sent', { skip }, () => {
+test('a row whose own words change as it is typed into: it stops there with a true count, and the rest goes in on the next answers, each field once', { skip }, t => {
+  const r = result.rows
+  t.diagnostic(`eight fields of four rows in ${r.fills} answers`)
+  assert.ok(r.history.slice(0, -1).every(h => h.outcome === 'refused' && h.why === 'moved'), JSON.stringify(r))
+  assert.equal(r.history.reduce((n, h) => n + h.filled, 0), 8)
+  assert.deepEqual([r.values, r.totals], [Array.from({ length: 4 }, () => ['2', '1500']).flat(), '合計 12000'])
+})
+
+test('a page that saves by itself, asks something, or turns a field into a password field: it stops there, the count true, the fields after it empty, nothing sent', { skip }, () => {
   const { autosave, turns, asks } = result
   const at = (r: Form) => [r.history[0].outcome, r.history[0].filled, r.history[0].of]
   assert.deepEqual(at(autosave), ['stopped', 3, 6], JSON.stringify(autosave))
   assert.equal(autosave.history[0].pageWrite, 'page-wrote')
   assert.deepEqual([autosave.held, autosave.saved, autosave.values.slice(3)], [1, 0, ['', '', '']])
-  assert.deepEqual([...at(turns), turns.history[0].why], ['refused', 2, 6, 'password'], JSON.stringify(turns))
-  assert.deepEqual(turns.values, ['見本', '見本', '', '', '', ''])
   assert.deepEqual(at(asks), ['stopped', 3, 6], JSON.stringify(asks))
   assert.equal(asks.history[0].dialogs?.length, 1)
   assert.deepEqual(asks.values.slice(3), ['', '', ''])
+  // The page now asks for a sign-in: the operator is not asked again, and the card's row has the count.
+  assert.deepEqual([turns.fills, turns.trail.map(s => s.fill)], [0, [{ filled: 2, of: 6 }]], JSON.stringify(turns))
+  assert.deepEqual(turns.values, ['見本', '見本', '', '', '', ''])
 })

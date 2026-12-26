@@ -34,11 +34,13 @@ setTimeout(() => { writeResult({ ...out, error: 'the harness timed out' }); app.
 const letter = (i: number) => String.fromCodePoint(0x4e00 + i)
 const plain = (n: number, third = '') => Array.from({ length: n }, (_, i) => `<p><label>欄${letter(i)}<input class="f" ${i === 2 ? third : ''}></label></p>`).join('')
 const PAGES: Record<string, string> = {
-  // An estimate's rows: each amount changes its row's total and the sum, and is put in the page's own form when left.
-  '/rows': `<table>${Array.from({ length: 19 }, (_, i) => `<tr><td>品${letter(i)}</td><td><input class="f" aria-label="数${letter(i)}"></td><td><input class="f" aria-label="単価${letter(i)}"></td><td class="t"></td></tr>`).join('')}</table>
-<p><label>納期<input class="f" type="date"></label> <label>区分<select class="f"><option>新規</option><option>継続</option></select></label></p><p id="sum"></p><script>
-document.addEventListener('input', () => { let sum = 0; for (const r of document.querySelectorAll('tr')) { const [a, b] = [...r.querySelectorAll('input')].map(i => Number(i.value.replace(/,/g, ''))); r.querySelector('.t').textContent = a * b; sum += a * b } document.getElementById('sum').textContent = '合計 ' + sum })
-document.addEventListener('focusout', e => { if (/^単価/.test(e.target.getAttribute('aria-label') || '')) e.target.value = Number(e.target.value.replace(/,/g, '')).toLocaleString('en') })</script>`,
+  // A page that counts as it is typed into, away from the fields, and puts an amount in its own form when left.
+  '/forty': `${plain(38, 'onblur="this.value=Number(this.value).toLocaleString(\'en\')"')}<p><label>納期<input class="f" type="date"></label></p><p><label>区分<select class="f"><option>新規</option><option>継続</option></select></label></p><p id="sum"></p><script>
+document.addEventListener('input', () => { document.getElementById('sum').textContent = '入った数 ' + [...document.querySelectorAll('input.f')].filter(i => i.value).length })</script>`,
+  // An estimate's rows: each amount changes the words of its own row.
+  '/rows': `<table>${Array.from({ length: 4 }, (_, i) => `<tr><td>品${letter(i)}</td><td><input class="f" aria-label="数${letter(i)}"></td><td><input class="f" aria-label="単価${letter(i)}"></td><td class="t"></td></tr>`).join('')}</table>
+<p id="sum"></p><script>
+document.addEventListener('input', () => { let sum = 0; for (const r of document.querySelectorAll('tr')) { const [a, b] = [...r.querySelectorAll('input')].map(i => Number(i.value.replace(/,/g, ''))); r.querySelector('.t').textContent = a * b; sum += a * b } document.getElementById('sum').textContent = '合計 ' + sum })</script>`,
   '/autosave': plain(6, `oninput="fetch('/save',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).catch(()=>{})"`),
   '/turns': plain(6, `onfocus="this.type='password'"`),
   '/asks': plain(6, `oninput="confirm('消しますか')"`),
@@ -51,7 +53,7 @@ https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.r
 }).listen(port, '127.0.0.1')
 
 const shell = createBrowserWindowShell({ show: false, log: { warn: line => { console.log(String(line)) } } })
-async function scenario(at: string, value: (name: string) => string) {
+async function scenario(at: string, value: (name: string) => string, once = true) {
   const win = shell.open({ partition: browserPartition('user-1', 'company-1', 'op.test'), site: { host: 'op.test', level: 'write', assetHosts: [] }, openedBy: 'ai', onClosed: () => {} })
   await win.whenLoaded!(new AbortController().signal)
   await win.webContents.loadURL(`https://op.test${at}`)
@@ -62,15 +64,20 @@ async function scenario(at: string, value: (name: string) => string) {
   const log: unknown[] = []
   let page: BrowserPageSnapshot | null = null
   let ms = 0
+  let fills = 0
+  let done = 0
   const end = await operatePage({
     win: win.browse,
     operator: {
       toolset: 'bulk',
       async ask(turn) {
         told.push(turn.material as never)
-        if (told.length > 1) { ms = Date.now() - ms; return { ok: true, text: '{"do":"done","result":"入れました","unread":[]}' } }
-        ms = Date.now()
-        const fields = page!.elements.filter(e => e.role === 'textbox' || e.role === 'select').map(e => (e.role === 'select' ? { ref: e.ref, option: value(e.name) } : { ref: e.ref, text: value(e.name) }))
+        fills = told.length - 1
+        // What went in is not asked for again: only the rest of the fields.
+        done += fills > 0 ? (turn.material as { history: Array<{ filled: number }> }).history.at(-1)!.filled : 0
+        const fields = page!.elements.filter(e => e.role === 'textbox' || e.role === 'select').slice(done).map(e => (e.role === 'select' ? { ref: e.ref, option: value(e.name) } : { ref: e.ref, text: value(e.name) }))
+        if (fills > 0 && (fields.length === 0 || once)) { ms = Date.now() - ms; return { ok: true, text: '{"do":"done","result":"入れました","unread":[]}' } }
+        if (fills === 0) ms = Date.now()
         return { ok: true, text: JSON.stringify({ do: 'fill', fields }) }
       },
     },
@@ -80,19 +87,20 @@ async function scenario(at: string, value: (name: string) => string) {
       read: (text, snapshot) => parseWorkAnswer(text, { snapshot, items: 0, phase: 'work', adhoc: false, domain: 'op.test', files: 0 }),
     },
     writes: { settle: async () => true, halted: () => null, sending: () => 0, heldCount: () => held, cameLate: async () => false, look: () => async () => {}, acting: () => {} },
-    going: { current: () => true, whyNot: () => 'timeout', nextStep: async () => null, steps: 5, timeLeft: () => 100_000, signal: new AbortController().signal },
+    going: { current: () => true, whyNot: () => 'timeout', nextStep: async () => null, steps: 20, timeLeft: () => 100_000, signal: new AbortController().signal },
     record: { trail, log: log as never },
   })
   const values = await win.webContents.executeJavaScript(`[...document.querySelectorAll('.f')].map(e => e.value)`)
   const totals = await win.webContents.executeJavaScript(`document.getElementById('sum')?.textContent ?? null`)
   await win.browse.leave()
   win.close()
-  return { entered, end: end.kind, history: told[1]?.history ?? null, values, totals, held, saved, ms, logged: log.length }
+  return { entered, end: end.kind, history: told[1]?.history ?? null, values, totals, held, saved, ms, fills, logged: log.length, trail: trail.view().steps }
 }
 
 app.on('window-all-closed', () => {})
 app.whenReady().then(async () => {
-  out.rows = await scenario('/rows', name => (name.startsWith('数') ? '2' : name.startsWith('単価') ? '1500' : name === '納期' ? '2027/1/20' : '継続'))
+  out.forty = await scenario('/forty', name => (name === '納期' ? '2027/1/20' : name === '区分' ? '継続' : '1500'))
+  out.rows = await scenario('/rows', name => (name.startsWith('数') ? '2' : '1500'), false)
   for (const at of ['autosave', 'turns', 'asks']) out[at] = await scenario(`/${at}`, () => '見本')
   writeResult(out)
   app.exit(0)
