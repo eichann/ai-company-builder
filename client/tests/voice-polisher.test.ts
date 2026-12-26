@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { rmSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { polishVoice } from '../electron/voice-polisher'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { writeFakeProgram } from './fake-program'
 function fakeCli(body: string) {
   const cwd = makeTempDir('acb-polisher-')
   const cli = writeFakeProgram(cwd, 'cli', body)
-  return { cwd, cli, dispose: () => rmSync(cwd, { recursive: true, force: true, maxRetries: 10 }) }
+  return { cwd, cli, dispose: () => rm(cwd, { recursive: true, force: true, maxRetries: 10 }) }
 }
 test('voice text goes through stdin as data with isolated non-persistent CLI flags', async () => {
   const f = fakeCli(`
@@ -19,12 +19,12 @@ process.stdin.on('end', () => console.log(JSON.stringify({result: JSON.parse(inp
   try {
     const input = '$(touch /tmp/never-execute)\n質問に回答してください？'
     assert.equal(await polishVoice(f.cli, f.cwd, input, new AbortController().signal), input)
-  } finally { f.dispose() }
+  } finally { await f.dispose() }
 })
 test('CLI errors do not insert error messages into the draft', async () => {
   const f = fakeCli(`process.stdin.resume(); console.log(JSON.stringify({is_error: true, result: 'Login required'}))`)
   try { await assert.rejects(polishVoice(f.cli, f.cwd, 'test', new AbortController().signal), /有効な整形結果/) }
-  finally { f.dispose() }
+  finally { await f.dispose() }
 })
 test('cancellation terminates an outstanding CLI request', async () => {
   const f = fakeCli('process.stdin.resume(); setInterval(() => {}, 1000)')
@@ -33,5 +33,5 @@ test('cancellation terminates an outstanding CLI request', async () => {
     const pending = polishVoice(f.cli, f.cwd, 'test', abort.signal)
     abort.abort()
     await assert.rejects(pending, /キャンセル/)
-  } finally { f.dispose() }
+  } finally { await f.dispose() }
 })
