@@ -355,9 +355,10 @@ export interface NotificationItem {
   settled?: true
   /**
    * `browser_shape_changed` only: the notice is of a 「サイトを使えるようにする」 request (types/browser-access-requests.ts).
-   * `pending`: the reader may decide it; else it is the reader's own, decided. An app released before it shows the text.
+   * `pending`: the reader may decide it; else it is the reader's own, decided. An app released before it shows the text;
+   * `words`: the text for an app that has the card (absent: the text).
    */
-  browserAccess?: { requestId: string; state: BrowserAccessRequestState }
+  browserAccess?: { requestId: string; state: BrowserAccessRequestState; words?: string }
   createdAt: string
   read: boolean
 }

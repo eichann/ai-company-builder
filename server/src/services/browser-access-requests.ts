@@ -18,7 +18,10 @@
  *   one): the card says so and the PCs' own screen decides.
  * - **Never lowers** a site or a person. What it cannot do stays the admin console's: turning 「ブラウザ操作」 on, a site's
  *   「詳しい設定」 and sign-in screens, 消してよい.
- * - **Once**: pending → applied / declined / withdrawn (its asker) by compare-and-set; the same ask repeated while it waits is the same request.
+ * - **Once**: pending → applied / declined / withdrawn (its asker) by compare-and-set. A member asking again for what a
+ *   request of theirs already waits for (same sites and levels, same PC, whatever the reason) is answered that request.
+ * - **One row for the admins, one notice for the asker**: the PC is told of by its request alone. A waiting request with
+ *   nothing left to do (settled by another, or on the admin console) is no admin's to decide and is not counted; its card says `ready`.
  * - **Seen by** the asker and owners / admins; anyone else gets the same 404 as none. The request of someone who left (or left
  *   and came back since) is nobody's to decide: it reads as none.
  */
@@ -95,6 +98,8 @@ export const BROWSER_ACCESS_REQUEST_WORDS = Object.freeze({
   siteProblem: (host: string, words: string) => `${host}：${words}`,
   someone: '以前のメンバー',
   sites: (hosts: string[]) => (hosts.length > 1 ? `${hosts[0]} ほか${hosts.length - 1}件` : hosts[0]),
+  /** For an app without the card: what to do next (its own words are `notice`). */
+  noticeOldApp: '。決めるには、ACB アプリを新しい版にしてください',
   notice: (who: string, sites: string) => `${who}さんが、${sites}を AI のブラウザ操作で使いたいと頼んでいます。確かめて決めてください`,
   appliedNotice: (sites: string) => `${sites}を、AI のブラウザ操作で使えるようになりました`,
   declinedNotice: (sites: string, who: string) => `${sites}は、${who}さんが見送りました。理由は${who}さんに聞いてください`,
@@ -210,6 +215,10 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
     return typeof joined === 'string' && joined <= row.requestedAt
   }
 
+  /** Still something to decide: pending, and not everything it asks for is there already. */
+  const waits = (companyId: string, row: BrowserAccessRequestRow): boolean =>
+    row.state === 'pending' && stands(companyId, row) && !cardOfRow(companyId, row).ready
+
   /** The request when the reader asked it or is an owner / admin; else the one 404. */
   function visible(member: Member, requestId: unknown): BrowserAccessRequestRow | null {
     if (typeof requestId !== 'string' || !REQUEST_ID_RE.test(requestId)) return null
@@ -235,14 +244,13 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
   }
   const viewOne = (member: Member, id: string): BrowserAccessRequestView => view(member, [repo(member.companyId).byId(id) as BrowserAccessRequestRow])[0]
 
+  const noticeRow = (userId: string, dedupeKey: string, actorId: string | null, createdAt: string) =>
+    ({ id: deps.ids.newId(), userId, kind: BROWSER_ACCESS_NOTICE_KIND, recordId: '', recordVersion: 0, action: '', actorId, actorKind: null, dedupeKey, createdAt, readAt: null })
   function tell(companyId: string, userIds: string[], dedupeKey: string, actorId: string | null): void {
     if (userIds.length === 0) return
     try {
       const at = deps.clock.now()
-      const written = deps.companyData.forCompany(companyId).notifications.insert(userIds.map(userId => ({
-        id: deps.ids.newId(), userId, kind: BROWSER_ACCESS_NOTICE_KIND, recordId: '', recordVersion: 0, action: '', actorId, actorKind: null,
-        dedupeKey, createdAt: at, readAt: null,
-      })))
+      const written = deps.companyData.forCompany(companyId).notifications.insert(userIds.map(userId => noticeRow(userId, dedupeKey, actorId, at)))
       if (written.length > 0) deps.noticesChanged?.(companyId, userIds)
     } catch (err) {
       // A notice never undoes what it tells of: the requests are listed all the same.
@@ -271,7 +279,7 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
     for (const s of card.sites) {
       if (!reaches(s.personLevel, s.level)) must(deps.people.set(admin, row.userId, { host: s.host, level: s.level }, { expected: s.personLevel, runId: row.id }))
     }
-    if (card.pc.state === 'pending') must(deps.pcs.enableMany(admin, { deviceIds: [row.deviceId] }))
+    if (card.pc.state === 'pending') must(deps.pcs.enableMany(admin, { deviceIds: [row.deviceId] }, { told: false }))
   }
 
   /** One transaction; `Undone` rolls all of it back and answers its refusal. */
@@ -312,8 +320,11 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
         if (!pc.value || pc.value.state === 'revoked' || deps.sites.policyFor(member).mode !== 'on') return stopped(card.stops)
         const r = repo(member.companyId)
         const content = digest([member.userId, deps.memberships.joinedAt(member.companyId, member.userId), pc.value.id, sites.value])
-        const open = r.list(L.listed, member.userId).filter(q => q.state === 'pending' && stands(member.companyId, q))
-        const same = open.find(q => q.content === content)
+        const open = r.list(L.listed, member.userId).filter(q => waits(member.companyId, q))
+        // Their own press decides exactly what they read; one that only asks is answered the request that covers it.
+        const { id: pcId } = pc.value
+        const covers = (q: BrowserAccessRequestRow) => q.deviceId === pcId && sites.value.every(s => q.sites.some(x => x.host === s.host && x.level === s.level))
+        const same = open.find(q => (decides ? q.content === content : covers(q)))
         if (!same && !decides && open.length >= L.openPerMember) return refuse('conflict', W.tooMany, { code: 'BROWSER_ACCESS_LIMIT' })
         const row: BrowserAccessRequestRow = same ?? {
           id: `bar_${deps.ids.newToken().slice(0, 32)}`, userId: member.userId, sites: sites.value, deviceId: pc.value.id, content,
@@ -389,17 +400,33 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
     },
 
     /**
-     * The inbox's notice of a request (its text, and which request a screen opens), built when read (null: not this service's, or not shown): the owners' and
-     * admins' only while it waits; the asker's own once it is decided.
+     * Before a member's notices are read: one who became an owner / admin after a request was sent has its notice too
+     * (whichever way they became one), once each. Nobody else is told, so reading again writes nothing more.
      */
-    notice(member: Member, dedupeKey: string | null): { text: string; requestId: string; state: BrowserAccessRequestState } | null {
+    noticesFor(member: Member): void {
+      if (!hasFullAccess(member.role)) return
+      const { notifications } = deps.companyData.forCompany(member.companyId)
+      const missing = repo(member.companyId).list(L.listed).filter(r => r.state === 'pending' && stands(member.companyId, r))
+        .map(r => `${BROWSER_ACCESS_NOTICE_PREFIX}${r.id}`).filter(key => !notifications.usersWithKey(key).includes(member.userId))
+      if (missing.length > 0) notifications.insert(missing.map(key => noticeRow(member.userId, key, null, deps.clock.now())))
+    },
+
+    /**
+     * The inbox's notice of a request (its text, and which request a screen opens), built when read (null: not this service's, or not shown): the owners' and
+     * admins' only while it waits; the asker's own once it is decided. `words`: for an app that has the card; `text`: for any.
+     */
+    notice(member: Member, dedupeKey: string | null): { text: string; words: string; requestId: string; state: BrowserAccessRequestState } | null {
       const m = dedupeKey ? NOTICE_RE.exec(dedupeKey) : null
       const row = m ? visible(member, m[2]) : null
       if (!m || !row) return null
       const nameOf = (id: string) => namesOf(member.companyId, [id])(id) ?? W.someone
       const sites = W.sites(row.sites.map(s => s.host))
-      const say = (text: string) => ({ text, requestId: row.id, state: row.state })
-      if (!m[1]) return row.state === 'pending' && hasFullAccess(member.role) ? say(W.notice(nameOf(row.userId), sites)) : null
+      const say = (words: string, text = words) => ({ text, words, requestId: row.id, state: row.state })
+      if (!m[1]) {
+        if (!hasFullAccess(member.role) || !waits(member.companyId, row)) return null
+        const words = W.notice(nameOf(row.userId), sites)
+        return say(words, words + W.noticeOldApp)
+      }
       if (row.userId !== member.userId || !row.decidedBy) return null
       if (row.state === 'applied') return say(W.appliedNotice(sites))
       return row.state === 'declined' ? say(W.declinedNotice(sites, nameOf(row.decidedBy))) : null

@@ -131,6 +131,8 @@ export interface NotificationServiceDeps {
    */
   /** 「サイトを使えるようにする」 (`browser_shape_changed`, services/browser-access-requests.ts `notice`): the request a screen opens from it. Absent → none. */
   browserAccessNoticeOf?: (member: Member, dedupeKey: string | null) => NotificationItem['browserAccess'] | null
+  /** Before the member's notices are read: the waiting requests they may decide have one (`noticesFor`). Absent → nothing. */
+  browserAccessNoticesFor?: (member: Member) => void
   browserPcReadyNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
   /** 「ブラウザ操作」 waits for the member's sign-in (`browser_login_waiting`, services/browser-runs.ts `loginWaits`), or null (not shown). Absent → never shown. */
   browserLoginWaitNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
@@ -1174,12 +1176,13 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     /** `GET /me/notifications`: the member's notices they may see now, newest first. */
     list(member: Member): Outcome<NotificationList> {
       const handle = companyData.forCompany(member.companyId)
+      deps.browserAccessNoticesFor?.(member)
       // A 「サイトを使えるようにする」 request's notice: which request, or null (another notice, or not this member's to see).
       const accessOf = (r: NotificationRow) => (r.kind === 'browser_shape_changed' ? deps.browserAccessNoticeOf?.(member, r.dedupeKey) ?? null : null)
       const shapeItem = (r: NotificationRow): NotificationItem => {
         const access = accessOf(r)
         return { id: r.id, kind: 'browser_shape_changed', recordId: '', recordType: '', recordTitle: '', version: 0, text: deps.browserShapeNoticeOf?.(member, r.dedupeKey) as string, createdAt: r.createdAt, read: r.readAt !== null,
-          ...(access ? { browserAccess: { requestId: access.requestId, state: access.state } } : {}) }
+          ...(access ? { browserAccess: { requestId: access.requestId, state: access.state, words: access.words } } : {}) }
       }
       // The newest, and every request still waiting for this member's decision: newer notices never push one off.
       const listed = (rows: NotificationRow[]) => rows.filter((r, i) => i < NOTIFICATION_LIST_MAX || accessOf(r)?.state === 'pending')

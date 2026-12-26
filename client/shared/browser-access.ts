@@ -13,7 +13,7 @@
 import { appCardKind } from './app-card'
 import { BROWSER_REQUEST_SERVER } from './browser-plans'
 import {
-  BROWSER_ACCESS_LEVELS, type BrowserAccessAsk, type BrowserAccessCard, type BrowserAccessPreview, type BrowserAccessRequestView, type BrowserAccessSite,
+  BROWSER_ACCESS_LEVELS, type BrowserAccessAsk, type BrowserAccessCard, type BrowserAccessPreview, type BrowserAccessRequestView, type BrowserAccessSite, type BrowserAccessStop,
 } from '../../shared/types/browser-access-requests'
 
 export const BROWSER_SITE_ASK_TOOL = 'browser_site_ask'
@@ -68,7 +68,7 @@ export const BROWSER_ACCESS_CARD = appCardKind({ partType: 'data-browser-access'
 /** What the asker's card shows now (main → renderer). */
 export type BrowserAccessAskState =
   /** Not asked yet. `pcLabel`: the name this PC is registered under with the press (null: it is registered already). */
-  | { kind: 'ask'; preview: BrowserAccessPreview; pcLabel: string | null }
+  | { kind: 'ask'; preview: BrowserAccessPreview; pcLabel: string | null; wentOn: boolean }
   | { kind: 'asked'; request: BrowserAccessRequestView; wentOn: boolean }
   /** `retry`: reading again may help. */
   | { kind: 'refused'; text: string; retry: boolean }
@@ -83,16 +83,16 @@ export type BrowserAccessAskCall =
   | { kind: 'ask'; cardId: string; asks: BrowserAccessAsk[]; seen: string }
   | { kind: 'withdraw'; cardId: string }
   /** ［続きを頼む］ pressed: never offered again on this PC. */
-  | { kind: 'wentOn'; cardId: string }
+  | { kind: 'wentOn'; cardId: string; asks: BrowserAccessAsk[] }
 
 export function readAccessAskCall(v: unknown): BrowserAccessAskCall | null {
   if (!v || typeof v !== 'object') return null
   const c = v as Record<string, unknown>
   if (!str(c.cardId, 200)) return null
-  if (c.kind === 'withdraw' || c.kind === 'wentOn') return { kind: c.kind, cardId: c.cardId }
+  if (c.kind === 'withdraw') return { kind: 'withdraw', cardId: c.cardId }
   const asks = readAccessAsks(c.asks)
   if (!asks) return null
-  if (c.kind === 'read') return { kind: 'read', cardId: c.cardId, asks }
+  if (c.kind === 'read' || c.kind === 'wentOn') return { kind: c.kind, cardId: c.cardId, asks }
   return c.kind === 'ask' && str(c.seen, 200) ? { kind: 'ask', cardId: c.cardId, asks, seen: c.seen } : null
 }
 
@@ -135,6 +135,15 @@ export const BROWSER_ACCESS_WORDS = Object.freeze({
   admin: '管理者',
   someone: '以前のメンバー',
   decideTitle: (who: string) => `${who}さんが、サイトを使いたいと頼んでいます`,
+  /** Why it waits, to a member who only asks (the server's words tell an admin what to do). */
+  stopsAsker: {
+    'off': 'ブラウザ操作は、会社かあなたの設定でオフになっています。管理者に相談してください。',
+    'no-pc': 'この PC は、まだ登録されていません。',
+    'pc-stopped': 'この PC は、ブラウザ操作に使えないように止められています。',
+    'pc-stopped-before': 'この PC は、前に止められています。管理者が PC を確かめてから決めます。',
+    'site-limit': '会社で使えるサイトの数が、上限になっています。管理者がほかのサイトを外してから決めます。',
+    'site': '管理者が、ほかのサイトの設定も確かめてから決めるサイトがあります。',
+  } satisfies Record<BrowserAccessStop['code'], string>,
   // What must always be in sight on both cards.
   opensToAll: (hosts: string) => `使えるようにすると、会社のみんなの AI が ${hosts} を見られるようになります。`,
   liftsYou: (host: string) => `あなたは今、${host} を「使わない」になっています。使えるように戻ります。`,
@@ -146,6 +155,7 @@ export const BROWSER_ACCESS_WORDS = Object.freeze({
   moreOthersText: 'ほかの人の AI は、見るだけです。入力や変更ができるのは、管理者がそう決めた人だけです。',
   moreLater: 'あとから変える',
   moreLaterText: '管理画面の「ブラウザ操作」で、いつでも外せます。',
+  moreLaterAsker: '管理者が、いつでも外せます。',
   moreAddress: 'AI が書いた住所',
   failed: 'サーバーにつながりませんでした。少し待ってから、もう一度お試しください。',
   unsure: '頼めたかどうか、確かめられませんでした。つながったら［もう一度読む］を押してください。',
@@ -173,12 +183,12 @@ const WITH_THE_PRESS: ReadonlySet<string> = new Set(['no-pc', 'pc-stopped'])
 
 /**
  * What is out of the ordinary on a card, always in sight. `who`: the asker's name for an owner / admin, null on the asker's
- * own card.
+ * own card (`decides`: an owner / admin's, who can settle what stands in the way).
  */
-export function accessAlerts(card: Pick<BrowserAccessCard, 'sites' | 'stops'>, who: string | null): string[] {
+export function accessAlerts(card: Pick<BrowserAccessCard, 'sites' | 'stops'> & { decides?: boolean }, who: string | null): string[] {
   const opens = card.sites.filter(s => s.opensToAll).map(s => s.host)
   return [
-    ...(who === null ? card.stops.filter(s => !WITH_THE_PRESS.has(s.code)) : card.stops).map(s => s.words),
+    ...(who !== null ? card.stops.map(s => s.words) : card.stops.filter(s => !WITH_THE_PRESS.has(s.code)).map(s => (card.decides ? s.words : W.stopsAsker[s.code]))),
     ...card.sites.flatMap(s => [
       ...s.alike.map(a => (a.registered ? W.alike : W.alikeAsked)(s.host, a.host)),
       ...(s.otherLetters ? [W.otherLetters(s.host)] : []),
@@ -196,6 +206,9 @@ export const mayAsk = (p: BrowserAccessPreview): boolean => {
   const stands = p.stops.filter(s => !WITH_THE_PRESS.has(s.code))
   return p.decides ? stands.length === 0 : !stands.some(s => s.code === 'off')
 }
+
+/** Still pending, but everything it asks for is there already (settled by another request, or on the admin console). */
+export const accessSettled = (r: BrowserAccessRequestView): boolean => r.state === 'pending' && r.card?.ready === true
 
 /** This PC is registered with the press (and the card says so). */
 export const registersPc = (p: BrowserAccessPreview): boolean => p.pc.state === 'none' || p.pc.state === 'revoked'

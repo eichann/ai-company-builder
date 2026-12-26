@@ -5,7 +5,7 @@ import { STATE_BOX } from '../../shared/ui/stateStyles'
 import { useSettledPress } from '../../shared/hooks/useSettledPress'
 import { useIpcEvent } from '../../shared/hooks/useIpcEvent'
 import { useWhenVisible } from '../../shared/hooks/useWhenVisible'
-import { accessAlerts, BROWSER_ACCESS_WORDS as W } from '../../../shared/browser-access'
+import { accessAlerts, accessSettled, BROWSER_ACCESS_WORDS as W } from '../../../shared/browser-access'
 import type { BrowserAccessRequestView } from '../../../../shared/types/browser-access-requests'
 import { decideBrowserAccess, onNoticesChanged } from './api'
 import { More, Sites } from './parts'
@@ -60,6 +60,8 @@ export function BrowserAccessDecideCard({ companyId, requestId, onDone }: { comp
     const by = request.state !== 'withdrawn' && request.decidedBy
     return wrap(<InfoCard label={W.label} state={request.state === 'applied' ? 'done' : 'plain'} title={title} line={by ? W.decidedBy(by.name ?? W.admin) : undefined}><Sites sites={request.asks} />{alert}</InfoCard>)
   }
+  // Settled meanwhile by another request, or on the admin console: nothing is left to press.
+  if (accessSettled(request)) return wrap(<InfoCard label={W.label} state="done" title={W.readyTitle}><Sites sites={request.asks} />{alert}</InfoCard>)
   const early = () => setSaid(W.tooEarly)
   const stopped = card.stops.length > 0
   return wrap(

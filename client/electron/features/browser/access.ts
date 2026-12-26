@@ -11,17 +11,17 @@
 // without it (another PC) the card can be pressed again and the server answers the same request while it waits.
 import fs from 'node:fs'
 import type { BrowserAccessAsk, BrowserAccessPreview, BrowserAccessRequestView, BrowserAccessRequestsView } from '../../../../shared/types/browser-access-requests'
-import { BROWSER_DEVICE_HEADER } from '../../../../shared/core/browser-device'
 import type { IpcInvokeEvent, IpcMessageEvent, IpcRegistrar } from '../../ipc/registrar'
 import { appCardPart, type AppCardSink } from '../../../shared/app-card'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import type { BrowserPcResult, BrowserPcView } from '../../../shared/browser-device'
+import type { BrowserPcAnswer } from './device'
 import {
-  accessFacts, registersPc, wholePreview, BROWSER_ACCESS_CARD, BROWSER_ACCESS_REQUEST_ID_RE, BROWSER_ACCESS_WORDS as W, readAccessAskCall,
+  accessFacts, accessSettled, registersPc, wholePreview, BROWSER_ACCESS_CARD, BROWSER_ACCESS_REQUEST_ID_RE, BROWSER_ACCESS_WORDS as W, readAccessAskCall,
   type BrowserAccessAskCall, type BrowserAccessAskState, type BrowserAccessCardRef, type BrowserAccessDecideResult, type BrowserAccessPressResult,
 } from '../../../shared/browser-access'
 
-/** A card's request, on this PC. `requestId` null: pressed, and the answer never came. */
+/** A card's request, on this PC. `requestId` null: pressed, and the answer never came — or (`wentOn`) there was nothing to ask. */
 export interface AskedCard { cardId: string; companyId: string; userId: string; conversationId: string | null; requestId: string | null; asks: BrowserAccessAsk[]; hosts: string[]; wentOn?: true }
 export interface AskedCards { all(): AskedCard[]; put(card: AskedCard): void }
 const KEPT = 200
@@ -49,9 +49,8 @@ export interface BrowserAccessDeps {
   baseUrl: () => string
   cookies: () => string[]
   userId: () => string | null
-  deviceKey: () => string | null
-  /** This PC, as Settings registers it (features/browser/device.ts). */
-  pc: { view(companyId: string): Promise<BrowserPcView>; register(companyId: string, label: unknown): Promise<BrowserPcResult> }
+  /** This PC, as Settings registers it (features/browser/device.ts, which alone sends its key: the preview and the ask name this PC). */
+  pc: { siteAccess(companyId: string, step: 'preview' | 'requests', body: unknown): Promise<BrowserPcAnswer>; view(companyId: string): Promise<BrowserPcView>; register(companyId: string, label: unknown, asking: true): Promise<BrowserPcResult> }
   /** The company's setting and this PC read again, so the consultation's next turn has the site. */
   usable: (companyId: string) => Promise<unknown>
   kept: AskedCards
@@ -61,7 +60,7 @@ export interface BrowserAccessDeps {
   timeoutMs?: number
 }
 
-type Answer<T> = { kind: 'ok'; value: T } | { kind: 'refused'; status: number; code: string | null; error: string | null } | { kind: 'no-answer' }
+type Answer<T> = { kind: 'ok'; value: T } | { kind: 'refused'; code: string | null; error: string | null } | { kind: 'no-answer' }
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
 export function createBrowserAccess(deps: BrowserAccessDeps) {
@@ -74,26 +73,29 @@ export function createBrowserAccess(deps: BrowserAccessDeps) {
     const base = deps.baseUrl().replace(/\/+$/, '')
     const cookies = deps.cookies()
     if (!base || cookies.length === 0 || !BROWSER_COMPANY_ID_RE.test(companyId)) return { kind: 'no-answer' }
-    const key = deps.deviceKey()
     try {
       const res = await doFetch(`${base}/api/companies/${companyId}${path}`, {
         method, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(deps.timeoutMs ?? 20_000),
-        headers: { Cookie: cookies.join('; '), ...(key ? { [BROWSER_DEVICE_HEADER]: key } : {}), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+        headers: { Cookie: cookies.join('; '), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       })
       const json = await res.json().catch(() => null) as Record<string, unknown> | null
       if (res.ok && isMap(json?.data)) return { kind: 'ok', value: json.data as T }
       if (res.status >= 400 && res.status < 500) {
-        return { kind: 'refused', status: res.status, code: typeof json?.code === 'string' ? json.code : null, error: typeof json?.error === 'string' && json.error.length <= 1000 ? json.error : null }
+        return { kind: 'refused', code: typeof json?.code === 'string' ? json.code : null, error: typeof json?.error === 'string' && json.error.length <= 1000 ? json.error : null }
       }
       return { kind: 'no-answer' }
     } catch { return { kind: 'no-answer' } }
   }
+  const fromThisPc = async <T>(companyId: string, step: 'preview' | 'requests', body: unknown): Promise<Answer<T>> => {
+    const a = await deps.pc.siteAccess(companyId, step, body)
+    return a.kind !== 'ok' ? a : isMap(a.value) ? { kind: 'ok', value: a.value as T } : { kind: 'no-answer' }
+  }
   const said = (a: Exclude<Answer<unknown>, { kind: 'ok' }>) => (a.kind === 'refused' && a.error ? a.error : W.failed)
   const preview = async (companyId: string, sites: BrowserAccessAsk[]): Promise<Answer<BrowserAccessPreview>> => {
-    const a = await call<BrowserAccessPreview>(companyId, 'POST', '/browser-access-preview', { sites })
+    const a = await fromThisPc<BrowserAccessPreview>(companyId, 'preview', { sites })
     // A server that does not say whether the press decides: nothing is offered on a guess.
-    return a.kind !== 'ok' || wholePreview(a.value) ? a : { kind: 'refused', status: 404, code: null, error: W.askAdmin }
+    return a.kind !== 'ok' || wholePreview(a.value) ? a : { kind: 'refused', code: null, error: W.askAdmin }
   }
 
   const keptOf = (companyId: string, cardId: string) => deps.kept.all().find(c => c.cardId === cardId && c.companyId === companyId && c.userId === deps.userId())
@@ -103,25 +105,30 @@ export function createBrowserAccess(deps: BrowserAccessDeps) {
     try { deps.kept.put(card) } catch { /* see above */ }
   }
 
-  /** The request a press made whose answer never came: the asker's newest for the same content that no other card is of. */
+  /**
+   * The request a press made whose answer never came: the asker's newest for the same content that no other card is of, or
+   * one another card on this PC waits for that covers this one (the server answers such a press with it).
+   */
   async function findSent(card: AskedCard): Promise<Answer<BrowserAccessRequestView | null>> {
     const a = await call<BrowserAccessRequestsView>(card.companyId, 'GET', '/browser-access-requests')
     if (a.kind !== 'ok') return a
     const others = new Set(deps.kept.all().filter(c => c.cardId !== card.cardId).map(c => c.requestId))
     const want = JSON.stringify(card.asks.map((s, i) => [card.hosts[i], s.level, s.purpose]))
-    const same = a.value.requests.filter(r => r.mine && !others.has(r.id) && (r.state === 'pending' || r.state === 'applied')
-      && JSON.stringify(r.asks.map(s => [s.host, s.level, s.purpose])) === want)
+    const covers = (r: BrowserAccessRequestView) => card.asks.every((s, i) => r.asks.some(x => x.host === card.hosts[i] && x.level === s.level))
+    const same = a.value.requests.filter(r => r.mine && (others.has(r.id) ? r.state === 'pending' && covers(r)
+      : (r.state === 'pending' || r.state === 'applied') && JSON.stringify(r.asks.map(s => [s.host, s.level, s.purpose])) === want))
     return { kind: 'ok', value: same.sort((x, y) => (x.requestedAt < y.requestedAt ? 1 : -1))[0] ?? null }
   }
 
   async function askedState(card: AskedCard, request: BrowserAccessRequestView): Promise<BrowserAccessAskState> {
-    if (request.state === 'applied' && !card.wentOn) await deps.usable(card.companyId).catch(() => undefined)
+    if ((request.state === 'applied' || accessSettled(request)) && !card.wentOn) await deps.usable(card.companyId).catch(() => undefined)
     return { kind: 'asked', request, wentOn: card.wentOn === true }
   }
 
   async function read(companyId: string, cardId: string, asks: BrowserAccessAsk[]): Promise<BrowserAccessAskState> {
     const kept = keptOf(companyId, cardId)
-    if (kept) {
+    // Gone on without a request (the sites were usable already): nothing to look for.
+    if (kept && (kept.requestId || !kept.wentOn)) {
       const a = kept.requestId ? await call<BrowserAccessRequestView>(companyId, 'GET', `/browser-access-requests/${kept.requestId}`) : await findSent(kept)
       if (a.kind === 'no-answer') return { kind: 'refused', text: kept.requestId ? W.failed : W.unsure, retry: true }
       if (a.kind === 'ok' && a.value) {
@@ -135,7 +142,7 @@ export function createBrowserAccess(deps: BrowserAccessDeps) {
     if (p.value.ready) await deps.usable(companyId).catch(() => undefined)
     if (shown.size > 500) shown.clear()
     shown.set(p.value.seen, { facts: accessFacts(p.value), registers: registersPc(p.value) })
-    return { kind: 'ask', preview: p.value, pcLabel: registersPc(p.value) ? pc.suggestedLabel : null }
+    return { kind: 'ask', preview: p.value, pcLabel: registersPc(p.value) ? pc.suggestedLabel : null, wentOn: kept?.wentOn === true }
   }
 
   async function ask(companyId: string, conversationId: string | null, c: Extract<BrowserAccessAskCall, { kind: 'ask' }>): Promise<BrowserAccessPressResult> {
@@ -150,7 +157,7 @@ export function createBrowserAccess(deps: BrowserAccessDeps) {
     if (accessFacts(now.value) !== facts || (registersPc(now.value) && !registers)) return again(W.changed)
     if (registersPc(now.value)) {
       const pc = await deps.pc.view(companyId)
-      const r = await deps.pc.register(companyId, pc.suggestedLabel)
+      const r = await deps.pc.register(companyId, pc.suggestedLabel, true)
       if (!r.ok) return { ok: false, said: r.message }
       now = await preview(companyId, c.asks)
       if (now.kind !== 'ok') return { ok: false, said: said(now) }
@@ -159,9 +166,13 @@ export function createBrowserAccess(deps: BrowserAccessDeps) {
     const card: AskedCard = { cardId: c.cardId, companyId, userId, conversationId, requestId: null, asks: c.asks, hosts: now.value.sites.map(s => s.host) }
     // Before it goes: an answer that never comes is looked for, not sent again blindly.
     keep(card)
-    const a = await call<BrowserAccessRequestView>(companyId, 'POST', '/browser-access-requests', { sites: c.asks, seen: now.value.seen })
+    const a = await fromThisPc<BrowserAccessRequestView>(companyId, 'requests', { sites: c.asks, seen: now.value.seen })
     if (a.kind === 'no-answer') return { ok: false, said: W.unsure, state: { kind: 'refused', text: W.unsure, retry: true } }
-    if (a.kind === 'refused') return again(a.code === 'BROWSER_ACCESS_CHANGED' ? W.changed : said(a))
+    if (a.kind === 'refused') {
+      // What stands in the way is on the card read again, in the reader's own words (the server's are for an admin).
+      const onCard = a.code === 'BROWSER_ACCESS_CHANGED' || (a.code === 'BROWSER_ACCESS_STOPPED' && !now.value.decides)
+      return again(onCard ? W.changed : said(a))
+    }
     keep({ ...card, requestId: a.value.id })
     return { ok: true, state: await askedState(card, a.value) }
   }
@@ -187,8 +198,13 @@ export function createBrowserAccess(deps: BrowserAccessDeps) {
       try {
         if (c.kind === 'ask') return await ask(companyId, conversationId, c)
         const kept = keptOf(companyId, c.cardId)
+        if (c.kind === 'wentOn') {
+          const userId = deps.userId()
+          if (!userId) return { ok: false, said: W.failed }
+          keep({ ...(kept ?? { cardId: c.cardId, companyId, userId, conversationId, requestId: null, asks: c.asks, hosts: [] }), wentOn: true })
+          return { ok: true, state: await read(companyId, c.cardId, c.asks) }
+        }
         if (!kept?.requestId) return { ok: false, said: W.failed }
-        if (c.kind === 'wentOn') { keep({ ...kept, wentOn: true }); return { ok: true, state: await read(companyId, c.cardId, kept.asks) } }
         const a = await call<BrowserAccessRequestView>(companyId, 'POST', `/browser-access-requests/${kept.requestId}/withdraw`, {})
         return a.kind === 'ok' ? { ok: true, state: await askedState(kept, a.value) } : { ok: false, said: said(a), state: await read(companyId, c.cardId, kept.asks) }
       } finally { pressing.delete(c.cardId) }

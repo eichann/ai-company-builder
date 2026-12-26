@@ -195,11 +195,15 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
      * `enabled` at once for an owner / admin (their role now, as the session's membership says) unless this PC's last
      * registration was stopped by someone else (then `pending`, the others told). A second ask for a PC
      * already registered (pending or enabled) answers that registration; after a stop it is a new one.
+     *
+     * `asking: true`: registered with a member's 「サイトを使えるようにする」 press, whose request tells the admins of this PC
+     * too: no notice of its own (services/browser-access-requests.ts). An owner / admin's sends no request, so theirs is told.
      */
     register(member: Member, deviceKey: string | undefined, body: unknown): Outcome<{ created: boolean; device: BrowserDeviceMine }> {
       const key = parseBrowserDeviceKey(deviceKey)
       if (!key) return badKey()
-      const label = isMap(body) && Object.keys(body).length === 1 ? normalizeBrowserDeviceLabel(body.label) : null
+      const asking = isMap(body) && body.asking === true
+      const label = isMap(body) && Object.keys(body).length === (asking ? 2 : 1) ? normalizeBrowserDeviceLabel(body.label) : null
       if (!label) return refuse('bad-request', W.badLabel, { code: 'BROWSER_DEVICE_BAD_LABEL' })
       return transactions.run(() => {
         const r = repo(member.companyId)
@@ -219,7 +223,7 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
         r.insert(row)
         history(member.companyId, row, member.userId, 'request', at)
         if (usableAtOnce) history(member.companyId, row, member.userId, 'enable', at)
-        else tellAdmins(member.companyId, row.id, member.userId, at)
+        else if (!asking || hasFullAccess(member.role)) tellAdmins(member.companyId, row.id, member.userId, at)
         return ok({ created: true, device: view(row) })
       })
     },
@@ -282,9 +286,9 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
      * POST /browser-devices-enable { deviceIds } (owner/admin): 「まとめて使えるようにする」 — the PCs the screen listed, all
      * or none: each must still be waiting (`pending`) when pressed, else nothing changes and the screen reads the list again
      * (a PC stopped or withdrawn meanwhile is never made usable by a list read before). Each is its own `enable` in the
-     * history, as one press per PC would leave it.
+     * history, as one press per PC would leave it. `told: false`: the caller tells the member itself.
      */
-    enableMany(member: Member, body: unknown): Outcome<{ devices: BrowserDeviceView[] }> {
+    enableMany(member: Member, body: unknown, { told = true }: { told?: boolean } = {}): Outcome<{ devices: BrowserDeviceView[] }> {
       if (!hasFullAccess(member.role)) return forbidden()
       const raw = isMap(body) && Object.keys(body).length === 1 ? body.deviceIds : null
       const deviceIds = Array.isArray(raw) ? [...new Set(raw)] : null
@@ -303,7 +307,7 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
             if (!r.enable(d.id, member.userId, at)) throw new BatchMoved()
             history(member.companyId, d, member.userId, 'enable', at)
           }
-          tellMembers(member.companyId, found as BrowserDeviceRow[], member.userId, at)
+          if (told) tellMembers(member.companyId, found as BrowserDeviceRow[], member.userId, at)
           return ok({ devices: (found as BrowserDeviceRow[]).map(d => view(r.byId(d.id) as BrowserDeviceRow)) })
         })
       } catch (e) {

@@ -2,7 +2,7 @@
 // Preview page for 「サイトを使えるようにするお願い」 as a consultation draws it (client/shared/browser-access.ts): the AI's card, over
 // a fake main that keeps the request's state. What reached main shows in `#calls`, what the conversation was sent in
 // `#said`. `?who=admin`: the reader decides by themselves. `?sites=2`: two sites on one card. `?odd=1`: everything out of the
-// ordinary at once. `?stop=1`: only an admin can settle it. `window.__acbAccess.decide('applied' | 'declined')`: decided elsewhere.
+// ordinary at once. `?stop=1`: only an admin can settle it. `?ready=1`: usable already (`&on=1`: gone on before). `window.__acbAccess.decide('applied' | 'declined')`: decided elsewhere.
 // Fictional data only.
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -25,15 +25,15 @@ const decides = params.get('who') === 'admin'
 const odd = params.get('odd') === '1'
 
 const preview = accessPreview(which, {
-  decides,
+  decides, ready: params.get('ready') === '1',
   ...(odd ? { sites: [accessSite(0, { personLevel: 'none', alike: [{ host: 'supplies.midorl.example', registered: true }], otherLetters: true })] } : {}),
-  ...(params.get('stop') === '1' ? { stops: [{ code: 'off', words: '会社の「ブラウザ操作」がオフになっています。管理者に相談してください。' }] } : {}),
+  ...(params.get('stop') === '1' ? { stops: [{ code: 'off', words: '管理画面の「ブラウザ操作」で「使う」にしてください。' }] } : {}),
 })
 let request: BrowserAccessRequestView | null = null
-let wentOn = false
+let wentOn = params.get('on') === '1'
 const changed = emitter<{ companyId: string }>()
 let report: (line: string) => void = () => {}
-const now = (): BrowserAccessAskState => (request ? { kind: 'asked', request, wentOn } : { kind: 'ask', preview, pcLabel: '山田さんの MacBook' })
+const now = (): BrowserAccessAskState => (request ? { kind: 'asked', request, wentOn } : { kind: 'ask', preview, pcLabel: '山田さんの MacBook', wentOn })
 installElectronAPI({
   onNotificationsChanged: changed.subscribe,
   myBrowserAccess: async (_companyId, _conversationId, call) => {
@@ -44,7 +44,10 @@ installElectronAPI({
     return { ok: true, state: now() }
   },
 })
-Object.assign(window, { __acbAccess: { decide(state: 'applied' | 'declined') {
+Object.assign(window, { __acbAccess: { settle() {
+  if (request?.card) request = { ...request, card: { ...request.card, ready: true } }
+  changed.emit({ companyId: 'co-preview' })
+}, decide(state: 'applied' | 'declined') {
   if (request) request = { ...request, ...appliedBy('佐藤 管理'), state }
   changed.emit({ companyId: 'co-preview' })
 } } })

@@ -17,11 +17,11 @@ export function Sites({ sites, purpose }: { sites: ReadonlyArray<{ host: string;
   )
 }
 
-/** ［くわしく］: what is ordinary about every such request. */
-export const More = ({ children }: { children?: ReactNode }) => (
+/** ［くわしく］: what is ordinary about every such request. `asks`: to a member who cannot decide it. */
+export const More = ({ asks = false, children }: { asks?: boolean; children?: ReactNode }) => (
   <>
     <MoreSection title={W.moreOthers}>{W.moreOthersText}</MoreSection>
-    <MoreSection title={W.moreLater}>{W.moreLaterText}</MoreSection>
+    <MoreSection title={W.moreLater}>{asks ? W.moreLaterAsker : W.moreLaterText}</MoreSection>
     {children}
   </>
 )

@@ -692,6 +692,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // 「OK を省く」's digest and stop (services/ok-waivers.ts); bound late: built below.
     okWaiverNoticeOf: (member, dedupeKey) => okWaivers.noticeText(member, dedupeKey),
     browserAccessNoticeOf: (member, dedupeKey) => browserAccessRequests.notice(member, dedupeKey),
+    browserAccessNoticesFor: member => browserAccessRequests.noticesFor(member),
     browserPcReadyNoticeOf: (member, dedupeKey) => browserDevices.readyNoticeText(member, dedupeKey),
     reminderNoticeOf: (member, dedupeKey) => entrustedReminders.noticeText(member, dedupeKey),
     browserLoginWaitNoticeOf: (member, dedupeKey) => browserRuns.loginWaits.noticeText(member, dedupeKey),

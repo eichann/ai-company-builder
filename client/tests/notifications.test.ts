@@ -279,13 +279,14 @@ test('a 「サイトを使えるようにする」 notice says which request a s
   const requestId = `bar_${'a'.repeat(32)}`
   const base = { kind: 'browser_shape_changed', recordId: '', recordType: '', recordTitle: '', version: 0, text: '確かめて決めてください', createdAt: '2026-12-26T01:00:00Z', read: false }
   const of = (id: string, browserAccess: unknown) => ({ ...base, id, browserAccess })
-  const items = [of('n-1', { requestId, state: 'pending', extra: 1 }), of('n-2', { requestId: '../approvals/x', state: 'pending' }), of('n-3', { requestId, state: 'later' }), of('n-4', 'x')]
+  const items = [of('n-1', { requestId, state: 'pending', extra: 1, words: 'カードのあるアプリの文' }), of('n-2', { requestId: '../approvals/x', state: 'pending' }), of('n-3', { requestId, state: 'later' }), of('n-4', 'x')]
   const server: Server = { turn: [], notices: { available: true, unread: 4, items: items as never }, calls: [] }
   const watcher = createNotificationsWatcher({
     baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], onChanged: () => {},
     fetch: fakeServer(server), log: quiet, setInterval: () => 0, clearInterval: () => {},
   })
   await watcher.watch('co')
+  assert.deepEqual(watcher.state('co').notices.items.map(i => i.text), ['カードのあるアプリの文', base.text, base.text, base.text])
   assert.deepEqual(watcher.state('co').notices.items.map(i => [i.id, i.browserAccess ?? null]), [['n-1', { requestId, state: 'pending' }], ['n-2', null], ['n-3', null], ['n-4', null]])
   watcher.stop()
 })

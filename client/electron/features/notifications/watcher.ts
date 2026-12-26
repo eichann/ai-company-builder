@@ -110,10 +110,14 @@ function noticeOf(i: NotificationItem): NotificationItem | null {
   delete out.aiTurnOver
   delete out.browserAccess
   // The 「サイトを使えるようにする」 request it is of: which one and how it stands, or nothing (the text alone, as before).
-  const access = i.browserAccess as { requestId?: unknown; state?: unknown } | undefined
+  const access = i.browserAccess as { requestId?: unknown; state?: unknown; words?: unknown } | undefined
   if (typeof access === 'object' && access !== null && typeof access.requestId === 'string' && BROWSER_ACCESS_REQUEST_ID_RE.test(access.requestId)) {
     const state = BROWSER_ACCESS_REQUEST_STATES.find(s => s === access.state)
-    if (state) out.browserAccess = { requestId: access.requestId, state }
+    if (state) {
+      out.browserAccess = { requestId: access.requestId, state }
+      // The text also tells an app without the card to be updated; this one has it.
+      if (typeof access.words === 'string' && access.words.length > 0) out.text = access.words
+    }
   }
   if (i.aiTurnOver === true) out.aiTurnOver = true
   if (typeof d === 'object' && d !== null && typeof d.title === 'string' && typeof d.body === 'string') {

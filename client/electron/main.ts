@@ -1298,7 +1298,7 @@ recordingSettled = (companyId, outcome, startedBy) => showExample.settled(compan
 cardsChanged = registerShowExampleIpc(ipc, { showExample, showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId) }).changed
 // 「サイトを使えるようにする」 (features/browser/access.ts): the AI draws the card, the person asks, an owner / admin decides.
 const browserAccess = createBrowserAccess({
-  baseUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, deviceKey: browserDeviceKey.header, pc: browserDevice,
+  baseUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, pc: browserDevice,
   usable: companyId => Promise.all([agentControl.policy.refresh(companyId, { timeoutMs: 5_000 }), browserDevice.view(companyId)]),
   kept: fileAskedCards(() => path.join(userDataDir(), 'browser-access-asked.json')),
   newId: () => randomUUID(), now: () => new Date().toISOString(),

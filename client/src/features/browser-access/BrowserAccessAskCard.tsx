@@ -5,7 +5,7 @@ import { STATE_BOX } from '../../shared/ui/stateStyles'
 import { useEventListener } from '../../shared/hooks/useEventListener'
 import { useIpcEvent } from '../../shared/hooks/useIpcEvent'
 import { useWhenVisible } from '../../shared/hooks/useWhenVisible'
-import { accessAlerts, BROWSER_ACCESS_WORDS as W, mayAsk, PURPOSE_MAX, purposeOf, type BrowserAccessAskCall, type BrowserAccessAskState, type BrowserAccessCardRef } from '../../../shared/browser-access'
+import { accessAlerts, accessSettled, BROWSER_ACCESS_WORDS as W, mayAsk, PURPOSE_MAX, purposeOf, type BrowserAccessAskCall, type BrowserAccessAskState, type BrowserAccessCardRef } from '../../../shared/browser-access'
 import { myBrowserAccess, onNoticesChanged } from './api'
 import { More, Sites } from './parts'
 
@@ -49,12 +49,12 @@ export const BrowserAccessAskCard = memo(function BrowserAccessAskCard({ card, s
     setWentOn(true)
     say(W.resume)
     // Kept on this PC, so the card drawn again does not offer it a second time.
-    void myBrowserAccess(card.companyId, card.conversationId, { kind: 'wentOn', cardId: card.id }).catch(() => undefined)
+    void myBrowserAccess(card.companyId, card.conversationId, { kind: 'wentOn', cardId: card.id, asks: card.asks }).catch(() => undefined)
   }
   const visibleRef = useWhenVisible<HTMLElement>(() => { if (!state) void read() })
   const cardRef = (el: HTMLElement | null) => { shown.current = el }
   // Decided meanwhile (its notice came), or back in ACB: looked at again while there is something to wait for.
-  const waits = (state?.kind === 'asked' && state.request.state === 'pending') || (state?.kind === 'refused' && state.retry)
+  const waits = (state?.kind === 'asked' && state.request.state === 'pending' && !accessSettled(state.request)) || (state?.kind === 'refused' && state.retry)
   useEventListener(window, 'focus', () => { void read() }, { enabled: waits })
   useIpcEvent(onNoticesChanged, change => { if (waits && change.companyId === card.companyId) void read() })
 
@@ -68,6 +68,9 @@ export const BrowserAccessAskCard = memo(function BrowserAccessAskCard({ card, s
   const goOnButton = say && !wentOn && <Button variant="primary" onClick={goOn}>{W.goOn}</Button>
   const wrap = (children: ReactNode) => <div ref={el => { visibleRef(el); cardRef(el) }} data-browser-access-ask>{children}</div>
 
+  const ready = (sites: ReactNode, before: boolean) => (
+    <InfoCard label={W.label} state="done" title={W.readyTitle} line={wentOn || before ? W.resumed : undefined} primary={!before && goOnButton}>{sites}</InfoCard>)
+
   if (!state) return wrap(<InfoCard label={W.label} state="plain" title={W.askTitle} line={busy || !said ? W.loading : undefined}>{alert}</InfoCard>)
   if (state.kind === 'refused') {
     return wrap(<InfoCard label={W.label} state="attention" title={W.askTitle} line={state.text}
@@ -77,6 +80,7 @@ export const BrowserAccessAskCard = memo(function BrowserAccessAskCard({ card, s
     const { request } = state
     const who = request.decidedBy?.name ?? W.admin
     const sites = <Sites sites={request.asks} purpose={() => null} />
+    if (accessSettled(request)) return wrap(ready(sites, state.wentOn))
     switch (request.state) {
       case 'pending': return wrap(<InfoCard label={W.label} state="awaiting" title={W.waitingTitle} line={W.waitingLine}
         others={<Button variant="ghost" disabled={busy} onClick={() => { void send({ kind: 'withdraw', cardId: card.id }) }}>{W.withdraw}</Button>}>{sites}{alert}</InfoCard>)
@@ -88,16 +92,14 @@ export const BrowserAccessAskCard = memo(function BrowserAccessAskCard({ card, s
     }
   }
   const { preview, pcLabel } = state
-  if (preview.ready) {
-    return wrap(<InfoCard label={W.label} state="done" title={W.readyTitle} line={wentOn ? W.resumed : undefined} primary={goOnButton}><Sites sites={preview.sites} purpose={() => null} /></InfoCard>)
-  }
+  if (preview.ready) return wrap(ready(<Sites sites={preview.sites} purpose={() => null} />, state.wentOn))
   const whole = asks.every(a => purposeOf(a.purpose))
   const pc = pcLabel ? W.pcToo(pcLabel) : preview.pc.label && (preview.pc.state === 'pending' ? (preview.decides ? W.pcWaits : W.pcWaitsAdmin)(preview.pc.label) : preview.pc.label)
   return wrap(
     <InfoCard label={W.label} state="ask" title={W.askTitle} line={preview.decides ? W.decideOwnLine : W.askLine} alerts={accessAlerts(preview, null)}
       primary={mayAsk(preview) && <Button variant="primary" disabled={busy || !whole} onClick={() => { void press(preview.seen) }}>{busy ? W.busy : preview.decides ? W.allow : W.ask}</Button>}
       note={!whole && W.purposeEmpty}
-      more={<More><MoreSection title={W.moreAddress}>{card.asks.map(a => a.address).join('\n')}</MoreSection></More>}>
+      more={<More asks={!preview.decides}><MoreSection title={W.moreAddress}>{card.asks.map(a => a.address).join('\n')}</MoreSection></More>}>
       <Sites sites={preview.sites} purpose={i => (
         <label htmlFor={`${field}${i}`} className="mt-3 block text-small text-text-muted">
           {W.purpose}<span className="ml-2">{W.purposeHint}</span>

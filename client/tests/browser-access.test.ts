@@ -10,11 +10,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createBrowserAccess, registerBrowserAccessIpc, type AskedCard } from '../electron/features/browser/access'
+import { createBrowserDevice } from '../electron/features/browser/device'
+import { BROWSER_DEVICE_HEADER } from '../../shared/core/browser-device'
 import { createBrowserSiteAskTool } from '../electron/browser-request/site-ask-tool'
 import { accessAlerts, BROWSER_ACCESS_CARD, BROWSER_ACCESS_WORDS as W, mayAsk, readBrowserAccessCard, type BrowserAccessAskState } from '../shared/browser-access'
 import { ACCESS_ID, accessPreview, accessRequest, accessSite, appliedBy, ASKS } from './ui/fixtures/browser-access'
 import type { IpcInvokeEvent, IpcRegistrar } from '../electron/ipc/registrar'
-import type { BrowserAccessPreview } from '../../shared/types/browser-access-requests'
+import { BROWSER_ACCESS_STOPS, type BrowserAccessPreview } from '../../shared/types/browser-access-requests'
 
 const CO = 'co-1'
 const CONV = 'conv-1'
@@ -28,31 +30,39 @@ function world(over: { preview?: () => Answer; ask?: () => Answer; get?: () => A
   const kept: AskedCard[] = [...(over.kept ?? [])]
   let pc = over.pc ?? 'none'
   let usable = 0
+  const keyed: string[] = []
+  const server = (async (url: string, init: RequestInit) => {
+    const path = `${init.method} ${new URL(url).pathname.replace(`/api/companies/${CO}`, '')}`
+    calls.push(path)
+    if (new Headers(init.headers).has(BROWSER_DEVICE_HEADER)) keyed.push(path)
+    if (init.body) bodies.push(JSON.parse(init.body as string))
+    const a = path.endsWith('-preview') ? (over.preview ?? (() => ok(accessPreview([0, 1], pc === 'enabled' ? { stops: [], pc: { label: '山田さんの MacBook', state: 'pending', stoppedBefore: null }, seen: 'seen-2' } : {}))))()
+      : path === 'POST /browser-access-requests' ? (over.ask ?? (() => ok(accessRequest([0, 1], { mine: true }))))()
+        : path === 'GET /browser-access-requests' ? (over.list ?? (() => ok({ requests: [] })))()
+          : path.startsWith('GET') ? (over.get ?? (() => ok(accessRequest([0, 1], { mine: true }))))()
+            : (over.decide ?? (() => ok(accessRequest([0, 1], appliedBy('佐藤 管理')))))()
+    if (a === 'none') throw new Error('offline')
+    return new Response(JSON.stringify(a.body), { status: a.status })
+  }) as unknown as typeof fetch
+  // The real PC module: it alone holds the key.
+  const device = createBrowserDevice({
+    key: { header: () => 'key', ensure: () => 'key', available: () => true },
+    baseUrl: () => 'https://acb.example.test', cookies: () => ['s=1'], userId: () => 'u-hana', computerName: () => 'pc', fetch: server,
+  })
   const access = createBrowserAccess({
-    baseUrl: () => 'https://acb.example.test', cookies: () => ['s=1'], userId: () => 'u-hana', deviceKey: () => 'key',
+    baseUrl: () => 'https://acb.example.test', cookies: () => ['s=1'], userId: () => 'u-hana', fetch: server,
     pc: {
+      siteAccess: device.siteAccess,
       view: async () => ({ state: pc, label: null, suggestedLabel: '山田さんの MacBook' }) as never,
-      register: async (_c, label) => { calls.push(`register ${label}`); pc = 'enabled'; return { ok: true } as never },
+      register: async (_c, label, asking) => { assert.equal(asking, true); calls.push(`register ${label}`); pc = 'enabled'; return { ok: true } as never },
     },
     usable: async () => { usable++ },
     kept: { all: () => kept, put: c => { const at = kept.findIndex(k => k.cardId === c.cardId); if (at >= 0) kept[at] = c; else kept.push(c) } },
     newId: () => 'card-1', now: () => '2026-12-26T01:00:00.000Z',
-    fetch: (async (url: string, init: RequestInit) => {
-      const path = `${init.method} ${new URL(url).pathname.replace(`/api/companies/${CO}`, '')}`
-      calls.push(path)
-      if (init.body) bodies.push(JSON.parse(init.body as string))
-      const a = path.endsWith('-preview') ? (over.preview ?? (() => ok(accessPreview([0, 1], pc === 'enabled' ? { stops: [], pc: { label: '山田さんの MacBook', state: 'pending', stoppedBefore: null }, seen: 'seen-2' } : {}))))()
-        : path === 'POST /browser-access-requests' ? (over.ask ?? (() => ok(accessRequest([0, 1], { mine: true }))))()
-          : path === 'GET /browser-access-requests' ? (over.list ?? (() => ok({ requests: [] })))()
-            : path.startsWith('GET') ? (over.get ?? (() => ok(accessRequest([0, 1], { mine: true }))))()
-              : (over.decide ?? (() => ok(accessRequest([0, 1], appliedBy('佐藤 管理')))))()
-      if (a === 'none') throw new Error('offline')
-      return new Response(JSON.stringify(a.body), { status: a.status })
-    }) as unknown as typeof fetch,
   })
   const read = () => access.mine(CO, CONV, { kind: 'read', cardId: 'card-1', asks: ASKS, hosts: ASKS.map(a => new URL(a.address).host) })
   const press = (seen: string, asks = ASKS) => access.mine(CO, CONV, { kind: 'ask', cardId: 'card-1', asks, seen })
-  return { access, calls, bodies, kept, read, press, usable: () => usable }
+  return { access, calls, keyed, bodies, kept, read, press, usable: () => usable }
 }
 const seenOf = (r: { state?: BrowserAccessAskState }) => (r.state?.kind === 'ask' ? r.state.preview.seen : '')
 
@@ -102,6 +112,8 @@ test('one press registers this PC and sends the sites as read, with the person\'
   assert.deepEqual(w.calls.slice(1), ['POST /browser-access-preview', 'register 山田さんの MacBook', 'POST /browser-access-preview', 'POST /browser-access-requests'])
   assert.deepEqual(w.bodies.at(-1), { sites: asks, seen: 'seen-2' })
   assert.equal(w.kept[0].requestId, ACCESS_ID)
+  await w.read()
+  assert.deepEqual([...new Set(w.keyed)], ['POST /browser-access-preview', 'POST /browser-access-requests'], 'the PC\'s key goes nowhere else')
   assert.equal(w.access.consultationOf(CO, ACCESS_ID), CONV)
 })
 
@@ -154,9 +166,42 @@ test('decided: the company\'s sites are read again before the card says so; ［�
   const r = await w.read()
   assert.ok(r.ok && r.state.kind === 'asked' && !r.state.wentOn)
   assert.equal(w.usable(), 1)
-  const on = await w.access.mine(CO, CONV, { kind: 'wentOn', cardId: 'card-1' })
+  const on = await w.access.mine(CO, CONV, { kind: 'wentOn', cardId: 'card-1', asks: ASKS })
   assert.ok(on.ok && on.state.kind === 'asked' && on.state.wentOn)
   assert.equal(w.usable(), 1, 'asked once: later looks at an old card read nothing more')
+})
+
+test('usable already: ［続きを頼む］ is kept as pressed too, and a site that is not usable any more can be asked for again', async () => {
+  let ready = true
+  const w = world({ pc: 'enabled', preview: () => ok(accessPreview([0, 1], { ready, stops: [], pc: { label: 'x', state: 'enabled', stoppedBefore: null } })) })
+  const first = await w.read()
+  assert.ok(first.ok && first.state.kind === 'ask' && !first.state.wentOn)
+  await w.access.mine(CO, CONV, { kind: 'wentOn', cardId: 'card-1', asks: ASKS })
+  const again = await w.read()
+  assert.ok(again.ok && again.state.kind === 'ask' && again.state.wentOn)
+  assert.ok(!w.calls.includes('GET /browser-access-requests'), 'nothing was sent, so nothing is looked for')
+  ready = false
+  assert.ok((await w.press(seenOf(await w.read()))).ok)
+  assert.equal(w.kept[0].wentOn, undefined)
+})
+
+test('settled another way while it waits: the company\'s sites are read again, as when it is decided', async () => {
+  const mine = accessRequest([0, 1], { mine: true })
+  const kept: AskedCard[] = [{ cardId: 'card-1', companyId: CO, userId: 'u-hana', conversationId: CONV, requestId: ACCESS_ID, asks: ASKS, hosts: mine.asks.map(a => a.host) }]
+  const w = world({ kept, get: () => ok({ ...mine, card: { ...mine.card, ready: true } }) })
+  assert.ok((await w.read()).ok)
+  assert.equal(w.usable(), 1)
+})
+
+test('an answer that never came to a card another one already waits for: that request, though the reason differs', async () => {
+  const mine = accessRequest([0, 1], { mine: true })
+  const other: AskedCard = { cardId: 'card-0', companyId: CO, userId: 'u-hana', conversationId: 'conv-0', requestId: ACCESS_ID, asks: ASKS, hosts: mine.asks.map(a => a.host) }
+  for (const [state, found] of [['pending', true], ['applied', false]] as const) {
+    const w = world({ kept: [{ ...other }], ask: () => 'none', list: () => ok({ requests: [{ ...mine, state }] }) })
+    await w.press(seenOf(await w.read()), [{ ...ASKS[0], purpose: '別の理由' }, ASKS[1]])
+    const r = await w.read()
+    assert.equal(r.ok && r.state.kind === 'asked', found, state)
+  }
 })
 
 test('another member signed in on this PC sees nothing of the card\'s request', async () => {
@@ -216,6 +261,12 @@ test('what is out of the ordinary is said on both cards; what the press itself s
   assert.ok(own.some(a => a.includes('みんな')) && own.some(a => a.includes('midorl')) && own.some(a => a.startsWith('あなたは今')) && !own.some(a => a.includes('登録されていません')))
   assert.ok(accessAlerts(card, '山田').some(a => a.startsWith('山田さんは今')))
   assert.equal(mayAsk(card), true)
+  // Why it waits, in the asker's words: nothing sends a member to the admin console; an admin's own card and the decider's say how.
+  const stops = BROWSER_ACCESS_STOPS.map(code => ({ code, words: `管理画面の ${code}` }))
+  const sendsToConsole = (alerts: string[]) => alerts.some(a => a.includes('管理画面'))
+  assert.equal(sendsToConsole(accessAlerts({ ...card, stops }, null)), false)
+  assert.equal(sendsToConsole(accessAlerts({ ...card, stops, decides: true }, null)), true)
+  assert.equal(sendsToConsole(accessAlerts({ ...card, stops }, '山田')), true)
   const full = { ...card, stops: [{ code: 'site-limit' as const, words: '50件まで' }] }
   assert.deepEqual([mayAsk(full), mayAsk({ ...full, decides: true }), mayAsk({ ...card, stops: [{ code: 'off' as const, words: 'オフ' }] })], [true, false, false])
 })

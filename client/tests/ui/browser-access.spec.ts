@@ -14,8 +14,11 @@ const roomy = async (page: Page) => {
   if (process.env.SITE_ASK_SHOTS) await page.addStyleTag({ content: 'main > pre, main > p { display: none } main > div { height: 100% !important } main > div > div { width: 40% } [data-inbox-beside] { flex: 1 1 60% !important }' })
 }
 const card = (page: Page) => page.getByRole('group', { name: 'サイトを使えるようにするお願い' })
-/** The press counts once the card has been in view a moment (useSettledPress). */
-const settled = (c: Locator, name: string) => expect(c.getByRole('button', { name })).not.toHaveAttribute('aria-disabled', 'true')
+/** The press counts once its button has been in view a moment (useSettledPress); the preview's pane is short, so it is scrolled to. */
+const settled = async (c: Locator, name: string) => {
+  await c.getByRole('button', { name }).scrollIntoViewIfNeeded()
+  await expect(c.getByRole('button', { name })).not.toHaveAttribute('aria-disabled', 'true')
+}
 const lines = (page: Page, id: string) => page.locator(`#${id} li`)
 
 test('a member asks with one press, with the reason as they leave it; decided elsewhere, the work goes on with one more, once', async ({ page }) => {
@@ -68,6 +71,21 @@ test('turned down says by whom and offers nothing; taken back before it is decid
   await expect(card(page)).toContainText('お願いを取り下げました')
 })
 
+test('usable already, or settled another way while it waited: the card says so and goes on once, also when drawn again', async ({ page }) => {
+  await openPreview(page, 'browser-access')
+  await card(page).getByRole('button', { name: '管理者に頼む' }).click()
+  await expect(card(page)).toContainText('管理者の返事を待っています')
+  await page.evaluate(() => (window as never as { __acbAccess: { settle(): void } }).__acbAccess.settle())
+  await expect(card(page)).toContainText('もう使えるようになっています')
+  await expect(card(page).getByRole('button')).toHaveText(['続きを頼む'])
+  await card(page).getByRole('button', { name: '続きを頼む' }).click()
+  await expect(lines(page, 'said')).toHaveText(['resume'])
+  await expect(card(page).getByRole('button')).toHaveCount(0)
+  await openPreview(page, 'browser-access', { ready: '1', on: '1' })
+  await expect(card(page)).toContainText('続きを頼みました')
+  await expect(card(page).getByRole('button')).toHaveCount(0)
+})
+
 test('out of the ordinary is in sight before the press, not behind ［くわしく］; what cannot go has no button', async ({ page }) => {
   await openPreview(page, 'browser-access', { odd: '1' })
   const note = card(page).getByRole('note')
@@ -76,7 +94,8 @@ test('out of the ordinary is in sight before the press, not behind ［くわし�
   await expect(note).toContainText('「使わない」になっています')
   await shot(page.locator('[data-shot]'), '8-member-card-odd')
   await openPreview(page, 'browser-access', { stop: '1' })
-  await expect(card(page).getByRole('note')).toContainText('オフになっています')
+  await expect(card(page).getByRole('note')).toContainText('オフになっています。管理者に相談してください')
+  await expect(card(page)).not.toContainText('管理画面')
   await expect(card(page).getByRole('button')).toHaveCount(0)
 })
 
