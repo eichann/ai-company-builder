@@ -93,12 +93,12 @@ export function createAskPerson(deps: AskPersonDeps) {
     },
     /**
      * The turn after an answer is over, ended by its AI, and the work is where it was: its person says what next, on the card
-     * of any question to nobody. Tried again it would only end the same. false: not kept, or not known.
+     * of any question to nobody. Tried again it would only end the same. false: not kept, or not known (the settle that asked reads the run then).
      */
     async goesBack(run: AskingRun, turn: { since: string; said: string; before: string | null }): Promise<boolean> {
       const now = await deps.runNow(run.companyId, run.runId, turn.since)
       const r = await write(run, { to: null, question: now?.wrote ? WENT_BACK.made : WENT_BACK.stuck, soFar: lastWords(turn.said, turn.before) })
-      return r !== null && r.status < 300 ? true : r !== null && r.status < 500 ? false : (await deps.runNow(run.companyId, run.runId))?.waits === true
+      return r !== null && r.status < 300
     },
     ended(conversationId: string): void { runs.delete(conversationId) },
     /** `ask_person` of the consultation's own run; null: its AI may not ask. */

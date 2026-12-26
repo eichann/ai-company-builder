@@ -682,7 +682,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
         // The turn after an answer, ended by its AI and short of the end: to its person, never tried again by itself (ask-person.ts).
         // With no question left it stops there too, with the AI's words in the consultation.
         const h = held.get(heldKey(companyId, recordId))
-        const goesBack = !done && !!record && started.goesOn !== null && started.said !== null && h?.runId === started.runId
+        const goesBack = !done && !!record && started.goesOn !== null && started.said !== null && h !== undefined
         if (goesBack && await asking?.goesBack({ companyId, runId: h.runId, generation: h.generation }, { since: started.at, said: started.said!, before: started.goesOn!.before })) {
           release(companyId, recordId)
           return settled('waits', record)
