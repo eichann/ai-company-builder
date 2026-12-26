@@ -4,6 +4,8 @@
  * of answers (`browser-operator-toolsets.ts`) share one list without a cycle.
  */
 export const BROWSER_OPERATOR_TOOLSETS = ['current', 'compact', 'playwright', 'openai', 'anthropic', 'bulk'] as const
+/** The most fields one answer of the `bulk` set may fill. */
+export const BROWSER_FILL_MAX = 40
 export type BrowserOperatorToolset = typeof BROWSER_OPERATOR_TOOLSETS[number]
 export const DEFAULT_BROWSER_OPERATOR_TOOLSET: BrowserOperatorToolset = 'current'
 

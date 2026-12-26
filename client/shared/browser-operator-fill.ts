@@ -7,8 +7,8 @@
  * To take it away: this file, the `bulk` set, `fill` in page-operation.ts, and the trail's `fill`.
  */
 import { OPERATOR_MEMO_KEYS, type BrowserBrowseAction } from './browser-browse'
+import { BROWSER_FILL_MAX } from './browser-operator-toolset-choice'
 
-export const BROWSER_FILL_MAX = 40
 export type BrowserFillField = Extract<BrowserBrowseAction, { do: 'type' | 'select'; ref: number }>
 
 /** The bulk set's own action line. */

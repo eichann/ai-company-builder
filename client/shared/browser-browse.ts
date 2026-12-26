@@ -283,6 +283,8 @@ export interface BrowserActDialog {
  */
 export const BROWSER_TYPED_RESULTS = ['value-same', 'value-cut', 'value-empty', 'value-changed', 'value-unknown', 'date-not-understood', 'line-breaks-dropped'] as const
 export type BrowserTypedResult = typeof BROWSER_TYPED_RESULTS[number]
+/** `formOnly`: a `value-changed` that is what was typed, in the field's own form (`sameButForm`); the app's own, not told to the operator. */
+export interface BrowserTypedNow { result: BrowserTypedResult; value?: string; formOnly?: true }
 
 /**
  * What the app itself stopped while the operator had the window, told with the next result (else a press looks done and the
@@ -335,7 +337,7 @@ export interface BrowserActResult {
   /** The page shown from now on is another one: the site opened a window of its own, or that one is gone. */
   window?: BrowserWindowWord
   /** Typing: what the field holds against what was typed (the field's value when not the same: page text, the operator's only). */
-  typed?: { result: BrowserTypedResult; value?: string }
+  typed?: BrowserTypedNow
   /** A scroll: how far it went once the page settled (more may have loaded), and which place of the words it went to. */
   scrolled?: BrowserScrolled
   /** A press on a tick box, radio or option: its state read again once the page settled (absent: gone or not said). */
@@ -470,8 +472,25 @@ export function readBrowserDateKind(text: unknown): BrowserDateKind | null {
   return isBrowserDateKind(v) ? v : null
 }
 
+/**
+ * Whether `got` is `want` written another way, and nothing else: full and half width, spaces, letter case, a number's
+ * thousands commas, yen sign and `.00`, the hyphens of a postal or phone number (seven digits or more). Only what is
+ * listed here counts: any other difference may be another value.
+ */
+export function sameButForm(want: string, got: string): boolean {
+  const plain = (s: string) => {
+    const t = s.normalize('NFKC').toLowerCase().replace(/\s+/g, '').replace(/[\u2010-\u2015\u2212]/g, '-')
+    if (/^-?[¥$]?-?\d+(,\d{3})*(\.\d+)?円?$/.test(t)) return t.replace(/[,¥円]/g, '').replace(/\.0+$/, '')
+    return t
+  }
+  const [a, b] = [plain(want), plain(got)]
+  // One side the digits alone: the other's hyphens only part them (two ways of parting may be two dates).
+  const digits = (whole: string, parted: string) => /^\d{7,}$/.test(whole) && /^\(?\d[\d()-]+$/.test(parted) && parted.replace(/[()-]/g, '') === whole
+  return a === b || digits(a, b) || digits(b, a)
+}
+
 /** What was typed against what the field holds afterwards (`BROWSER_TYPED_RESULTS`). */
-export function typedResult(text: string, value: string | null): { result: BrowserTypedResult; value?: string } {
+export function typedResult(text: string, value: string | null): BrowserTypedNow {
   if (value === null) return { result: 'value-unknown' }
   // A contenteditable's text may end with a line break, and a no-break space stands for a space.
   const norm = (s: string) => s.replace(/\u00a0/g, ' ').replace(/\r\n?/g, '\n').replace(/\n+$/, '')
@@ -480,7 +499,9 @@ export function typedResult(text: string, value: string | null): { result: Brows
   if (got === want) return { result: 'value-same' }
   if (got === '') return { result: 'value-empty' }
   if (want.includes('\n') && (got === want.replace(/\n/g, '') || got === want.replace(/\n/g, ' '))) return { result: 'line-breaks-dropped' }
-  return { result: want.startsWith(got) ? 'value-cut' : 'value-changed', value: oneLine(got, L.typeText) }
+  const said = oneLine(got, L.typeText)
+  if (want.startsWith(got)) return { result: 'value-cut', value: said }
+  return { result: 'value-changed', value: said, ...(sameButForm(want, got) ? { formOnly: true as const } : {}) }
 }
 
 export const BROWSER_BROWSE_STOPS = ['not-found', 'need-login', 'need-person', 'blocked'] as const

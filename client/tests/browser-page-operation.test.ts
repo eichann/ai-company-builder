@@ -17,7 +17,7 @@ import type { RunAttachments } from '../electron/features/browser/attach-files'
 import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { wireBrowserWork } from '../electron/features/browser/work'
-import { readBrowserPageSnapshot, type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserWorkHooks } from '../shared/browser-browse'
+import { readBrowserPageSnapshot, typedResult, type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserWorkHooks } from '../shared/browser-browse'
 import { BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { BROWSER_WORK_WORDS as WORK_WORDS, WORK_NOT_PRESSED_WHILE_SENDING, workRetrySentence, workWordsForAi, type HeldPageWrite } from '../shared/browser-frame-writes'
 import type { WorkStopReason } from '../shared/browser-work-outcome'
@@ -420,7 +420,7 @@ test('fill: forty fields and a choice go in on one answer, in order, each throug
   assert.deepEqual(acts, [{ do: 'select', ref: 10, option: '青' }, ...fields(39).map(f => ({ do: 'type', ...f }))])
   assert.equal(w.jobs.length, 2)
   assert.deepEqual(w.told(1), [{ number: 1, do: 'fill', outcome: 'ok', filled: 40, of: 40 }])
-  assert.deepEqual(trailOf(w), [{ action: 'fill', page: '/items/new?from', label: null, reason: '全部入れる', fill: { filled: 40, of: 40 } }])
+  assert.deepEqual(trailOf(w), [{ action: 'fill', page: '/items/new?from', label: null, reason: '全部入れる', fill: { names: ['色', ...fields(39).map((_, i) => FIELD(i))], of: 40 } }])
   assert.equal(w.trail()?.notes, '入れた')
   assert.equal(w.logged[0].steps.length, 40, 'the stored log keeps each field as the typing it is')
 })
@@ -466,31 +466,35 @@ test('the person\'s values by number and a file\'s name: the same for one typing
 test('fill stops at the first field that is not surely in, or after which something happened: the count is true, nothing after it is entered, nothing is tried again', async () => {
   const at3 = (r: BrowserActResult) => { let n = 0; return () => (++n === 3 ? r : same()) }
   // What the third field answers → how many are in, what the operator is told, whether the card says it is not known.
-  const cases: Array<[string, BrowserActResult, number, Partial<Entry>, boolean]> = [
+  const cases: Array<[string, BrowserActResult, number, Partial<Entry>, false | 'unknown' | 'cut' | 'changed']> = [
     ['the field changed', { outcome: 'refused', why: 'moved' }, 2, { outcome: 'refused', why: 'moved', ref: 13 }, false],
-    ['no answer', { outcome: 'failed' }, 2, { outcome: 'failed', ref: 13 }, true],
-    ['not read back', { outcome: 'ok', typed: { result: 'value-unknown' } }, 2, { outcome: 'failed', ref: 13 }, true],
-    ['nothing said of it', { outcome: 'ok' }, 2, { outcome: 'failed', ref: 13 }, true],
+    ['no answer', { outcome: 'failed' }, 2, { outcome: 'failed', ref: 13 }, 'unknown'],
+    ['not read back', { outcome: 'ok', typed: { result: 'value-unknown' } }, 2, { outcome: 'failed', ref: 13 }, 'unknown'],
+    ['nothing said of it', { outcome: 'ok' }, 2, { outcome: 'failed', ref: 13 }, 'unknown'],
+    ['cut by the field', { outcome: 'ok', typed: typedResult('値あいう', '値あ') }, 2, { outcome: 'stopped', typed: 'value-cut', ref: 13 }, 'cut'],
+    ['put back to what it was', { outcome: 'ok', typed: typedResult('1500', '900') }, 2, { outcome: 'stopped', typed: 'value-changed', ref: 13 }, 'changed'],
     ['empty after', { outcome: 'ok', typed: { result: 'value-empty' } }, 2, { outcome: 'stopped', typed: 'value-empty', ref: 13 }, false],
     ['a date it cannot read', { outcome: 'ok', typed: { result: 'date-not-understood' } }, 2, { outcome: 'stopped', typed: 'date-not-understood', ref: 13 }, false],
     ['a question of the page', { ...same(), dialogs: [{ kind: 'confirm', text: '消しますか' }] as never }, 3, { outcome: 'stopped', ref: 13 }, false],
     ['the app stopped something', { ...same(), appStopped: ['page-send-stopped'] }, 3, { outcome: 'stopped', ref: 13 }, false],
     ['another window', { ...same(), window: 'site-window-opened' as never }, 3, { outcome: 'stopped', ref: 13 }, false],
   ]
-  for (const [name, r, n, entry, unsure] of cases) {
+  for (const [name, r, n, entry, last] of cases) {
     const w = await filled({ answers: [FILL(fields(5)), DONE], act: at3(r) })
     assert.equal(w.typed, 3, name)
     const got = w.told(1)[0]
     assert.deepEqual([got.filled, got.of], [n, 5], name)
     for (const [k, v] of Object.entries(entry)) assert.equal(got[k as keyof Entry], v, `${name} ${k}`)
-    assert.deepEqual(trailOf(w), [{ action: 'fill', page: '/items/new?from', label: FIELD(2), reason: null, fill: { filled: n, of: 5, ...(unsure ? { unsure: true } : {}) } }], name)
+    assert.deepEqual(trailOf(w), [{ action: 'fill', page: '/items/new?from', label: FIELD(2), reason: null, fill: { names: [0, 1, 2].slice(0, n).map(FIELD), of: 5, ...(last ? { last } : {}) } }], name)
   }
 })
 
-test('fill goes on past a field the site keeps in its own form, and tells which', async () => {
+test('fill goes on past a field the site keeps in another form of what was typed, and tells which; the card says how many', async () => {
   let n = 0
-  const w = await filled({ answers: [FILL(fields(3)), DONE], act: () => (++n === 2 ? { outcome: 'ok', typed: { result: 'value-changed', value: '1,000' } } : same()) })
-  assert.deepEqual(w.told(1), [{ number: 1, do: 'fill', outcome: 'ok', filled: 3, of: 3, changed: [{ ref: 12, typed: 'value-changed', value: { outside: '1,000' } }] }])
+  const w = await filled({ answers: [FILL(fields(3)), DONE], act: () => (++n === 2 ? { outcome: 'ok', typed: typedResult('1500', '1,500') } : same()) })
+  assert.deepEqual(w.told(1), [{ number: 1, do: 'fill', outcome: 'ok', filled: 3, of: 3, changed: [{ ref: 12, typed: 'value-changed', value: { outside: '1,500' } }] }])
+  assert.deepEqual((trailOf(w)?.[0] as { fill: unknown }).fill, { names: [0, 1, 2].map(FIELD), of: 3, otherForm: 1 })
+  assert.ok(!JSON.stringify(w.trail()).includes('1,500'), 'never a value on the card')
 })
 
 test('fill: a write the page makes meanwhile stops it, told once with the write; the next look waits for it', async () => {
@@ -537,7 +541,7 @@ test('fill: the person\'s stop, the AI stop, the time and a frame the app does n
     const w = world({ toolset: 'bulk', fields: 5, act: same, answers: [FILL(fields(5)), CLICK, DONE], ...over })
     await w.run().catch(() => {})
     assert.equal(w.calls.filter(c => c.startsWith('act ')).length, 2, name)
-    assert.deepEqual((w.trail()?.steps[0] as { label: string; fill: unknown } | undefined) && [w.trail()!.steps[0].label, w.trail()!.steps[0].fill], [label, { filled: n, of: 5, ...(unsure ? { unsure: true } : {}) }], name)
+    assert.deepEqual((w.trail()?.steps[0] as { label: string; fill: unknown } | undefined) && [w.trail()!.steps[0].label, w.trail()!.steps[0].fill], [label, { names: [0, 1].slice(0, n).map(FIELD), of: 5, ...(unsure ? { last: 'unknown' } : {}) }], name)
   }
 })
 
@@ -545,7 +549,7 @@ test('fill: a login asked for in the middle ends the run at the next look: the c
   let n = 0
   const w = await filled({ answers: [FILL(fields(5)), FILL(fields(5)), DONE], signInFrom: 2, act: () => (++n === 3 ? { outcome: 'failed' } : same()) })
   assert.deepEqual([w.typed, w.jobs.length, w.logged[0].outcome, w.logged[0].reason], [3, 1, 'stopped', 'need-login'])
-  assert.deepEqual(trailOf(w), [{ action: 'fill', page: '/items/new?from', label: FIELD(2), reason: null, fill: { filled: 2, of: 5, unsure: true } }])
+  assert.deepEqual(trailOf(w), [{ action: 'fill', page: '/items/new?from', label: FIELD(2), reason: null, fill: { names: [0, 1].map(FIELD), of: 5, last: 'unknown' } }])
 })
 
 test('the same form by single typings and by one fill: the same fields go in, one same send, the same record and card', async () => {

@@ -12,7 +12,7 @@ import {
 } from '../../../shared/browser-browse'
 import { workRetrySentence, workValueNamed, type WorkAnswer } from '../../../shared/browser-frame-writes'
 import type { WorkEnd, WorkStopReason, WriterHalt } from '../../../shared/browser-work-outcome'
-import { answerProblemOf, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
+import { answerProblemOf, type BrowserTrailFill, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import { readToolsetAnswer, readToolsetFill, toolsetHistory, type BrowserFillField, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import { BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep } from '../../../../shared/core/browser-run-log'
 
@@ -191,8 +191,8 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
   const keepStep = (step: BrowserRunLogStep) => { if (o.record.log.length < BROWSER_RUN_LIMITS.steps) o.record.log.push(step) }
   /**
    * Many fields in one answer, each through the same `act` as a single one. No wait between them: a write the page makes
-   * meanwhile is held like any other, and the fields after it are left. It stops at the first field that is refused, empty,
-   * not surely in, or after which the page or the app did something the operator has not seen; nothing is tried again.
+   * meanwhile is held like any other, and the fields after it are left. It stops at the first field that is refused, or that
+   * does not surely hold what was typed (another form of it does: `formOnly`), or after which the page or the app did something the operator has not seen; nothing is tried again.
    */
   async function fill(fields: readonly BrowserFillField[], reason: string | undefined, page: BrowserPageSnapshot): Promise<void> {
     const of = fields.length
@@ -207,7 +207,8 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     o.writes.acting(history.length + 1)
     const since = o.writes.heldCount()
     const changed: NonNullable<BrowserBrowseHistoryEntry['changed']> = []
-    let filled = 0
+    const names: Array<string | null> = []
+    let last: BrowserTrailFill['last']
     let seen: BrowserBrowseHistoryEntry = { do: 'fill', outcome: 'ok' }
     let at = browseLogStep(actions[0], page, o.task.host)
     try {
@@ -218,25 +219,34 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
         keepStep(at)
         // Not known to be in until the window says so (also when it throws).
         seen.outcome = 'failed'
+        last = 'unknown'
         lastPress = { since, at: performance.now() }
         acted = true
         const done = await o.win.act(action, o.going.signal)
         seen = { ...browseHistoryEntry(action, done), do: 'fill' }
-        if (done.outcome !== 'ok') break
+        if (done.outcome === 'failed') break
+        last = undefined
+        if (done.outcome === 'refused') break
         const typed = action.do === 'type' ? seen.typed ?? 'value-unknown' : null
-        if (typed === 'value-unknown') { seen.outcome = 'failed'; break }
-        if (typed === 'value-empty' || typed === 'date-not-understood') { seen.outcome = 'stopped'; break }
-        filled++
+        if (typed === 'value-unknown') { seen.outcome = 'failed'; last = 'unknown'; break }
+        // In: as typed, in the field's own form, or without the line breaks a one-line field never takes.
+        if (typed && typed !== 'value-same' && typed !== 'line-breaks-dropped' && !done.typed?.formOnly) {
+          seen.outcome = 'stopped'
+          last = typed === 'value-cut' ? 'cut' : typed === 'value-changed' ? 'changed' : undefined
+          break
+        }
+        names.push(at.label)
         if (typed && typed !== 'value-same') changed.push({ ref: action.ref, typed, ...(seen.value ? { value: seen.value } : {}) })
         if (o.writes.heldCount() !== since || o.writes.sending() > 0) seen.pageWrite = 'page-wrote'
         if (seen.dialogs || seen.appStopped || seen.window || seen.pageWrite) { seen.outcome = 'stopped'; break }
       }
     } finally {
+      const filled = names.length
       const all = filled === of
       // All in: no field it stopped at; what the page did after the last one is still told.
       if (all) { seen.outcome = 'ok'; delete seen.ref; delete seen.typed; delete seen.value }
       history.push({ ...seen, filled, of, ...(changed.length > 0 ? { changed } : {}) })
-      o.record.trail.step(all ? { ...at, label: null } : at, reason, 'fill', { filled, of, ...(!all && seen.outcome === 'failed' ? { unsure: true as const } : {}) })
+      o.record.trail.step(all ? { ...at, label: null } : at, reason, 'fill', { names, of, ...(changed.length > 0 ? { otherForm: changed.length } : {}), ...(last ? { last } : {}) })
     }
   }
   for (let round = 1; round <= o.going.steps; round++) {

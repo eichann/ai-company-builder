@@ -44,6 +44,8 @@ document.addEventListener('input', () => { document.getElementById('sum').textCo
 document.addEventListener('input', () => { let sum = 0; for (const r of document.querySelectorAll('tr')) { const [a, b] = [...r.querySelectorAll('input')].map(i => Number(i.value.replace(/,/g, ''))); r.querySelector('.t').textContent = a * b; sum += a * b } document.getElementById('sum').textContent = '合計 ' + sum })</script>`,
   '/autosave': plain(6, `oninput="fetch('/save',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).catch(()=>{})"`),
   '/turns': plain(6, `onfocus="this.type='password'"`),
+  '/cuts': plain(6, 'maxlength="1"'),
+  '/back': plain(6, `value="900" oninput="this.value='900'"`),
   '/asks': plain(6, `oninput="confirm('消しますか')"`),
 }
 let saved = 0
@@ -104,7 +106,7 @@ app.on('window-all-closed', () => {})
 app.whenReady().then(async () => {
   out.forty = await scenario('/forty', name => (name === '納期' ? '2027/1/20' : name === '区分' ? '継続' : '1500'))
   out.rows = await scenario('/rows', name => (name.startsWith('数') ? '2' : '1500'), false)
-  for (const at of ['autosave', 'turns', 'asks']) out[at] = await scenario(`/${at}`, () => '見本')
+  for (const at of ['autosave', 'turns', 'asks', 'cuts', 'back']) out[at] = await scenario(`/${at}`, () => '見本')
   writeResult(out)
   app.exit(0)
 }).catch(error => { writeResult({ ...out, error: error instanceof Error ? error.stack : String(error) }); app.exit(1) })

@@ -26,7 +26,7 @@ import type { BrowserLinesAnswer, BrowserRunsApi } from '../electron/features/br
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { browserInspectForTurn, browserBrowseDescription } from '../electron/browser-request/inspect-tool'
 import {
-  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, browseHistoryEntry, browseLogStep, browserPageAsksSignIn, pageMaterial, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, typedResult,
+  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, browseHistoryEntry, browseLogStep, browserPageAsksSignIn, pageMaterial, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, sameButForm, typedResult,
   type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserPageSnapshot,
 } from '../shared/browser-browse'
 import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT } from '../shared/browser-frame-writes'
@@ -367,7 +367,7 @@ test('typing is judged against what the field holds afterwards: only the very te
   assert.deepEqual(typedResult('a b', 'a b\n'), { result: 'value-same' })
   assert.deepEqual(typedResult('ABCDEFGHIJ', 'ABCDE'), { result: 'value-cut', value: 'ABCDE' })
   assert.deepEqual(typedResult('2026-12-03', ''), { result: 'value-empty' })
-  assert.deepEqual(typedResult('03-1234-5678', '0312345678'), { result: 'value-changed', value: '0312345678' })
+  assert.deepEqual(typedResult('03-1234-5678', '0312345678'), { result: 'value-changed', value: '0312345678', formOnly: true })
   assert.deepEqual(typedResult('x', null), { result: 'value-unknown' })
 })
 
@@ -999,4 +999,11 @@ test('two unlike subjects go through the same parts, nothing of either known to 
     })
     assert.deepEqual(got, s.fields.map((label, i) => [label, s.typed[i], HOST]))
   }
+})
+
+test('another form of what was typed is told from another value: only the listed ways of writing the same count', () => {
+  const same = [['1500', '1,500'], ['1500000', '￥1,500,000'], ['1500', '1,500円'], ['1500', '1500.00'], ['ＡＢＣ商事', 'abc商事'], ['山田 花子', '山田　花子'], ['山田 花子', '山田花子'], ['0312345678', '03-1234-5678'], ['0312345678', '(03)1234-5678'], ['１２３－４５６７', '1234567']]
+  const other = [['1500', '900'], ['1500', '15,000'], ['1500', '-1500'], ['1.5', '15'], ['1,5', '15'], ['007', '7'], ['1-2', '12'], ['2027-1-11', '2027-11-1'], ['山田花子', '山田太郎'], ['東京都', '東京都（自動）'], ['a@example.com', 'aexample.com'], ['1500', '前の値']]
+  for (const [a, b] of same) assert.equal(sameButForm(a, b), true, `${a} ${b}`)
+  for (const [a, b] of other) assert.equal(sameButForm(a, b), false, `${a} ${b}`)
 })

@@ -16,9 +16,9 @@ import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-interface Told { do: string; outcome: string; why?: string; filled: number; of: number; pageWrite?: string; dialogs?: unknown[]; changed?: unknown[] }
+interface Told { do: string; outcome: string; why?: string; filled: number; of: number; pageWrite?: string; typed?: string; dialogs?: unknown[]; changed?: unknown[] }
 interface Form { entered: boolean; end: string; history: Told[]; values: string[]; totals: string | null; held: number; saved: number; ms: number; fills: number; logged: number; trail: Array<{ fill?: unknown }> }
-interface Result { error?: string; forty: Form; rows: Form; autosave: Form; turns: Form; asks: Form }
+interface Result { error?: string; forty: Form; rows: Form; autosave: Form; turns: Form; asks: Form; cuts: Form; back: Form }
 let result: Result
 
 function freePort(): Promise<number> {
@@ -90,6 +90,13 @@ test('a page that saves by itself, asks something, or turns a field into a passw
   assert.equal(asks.history[0].dialogs?.length, 1)
   assert.deepEqual(asks.values.slice(3), ['', '', ''])
   // The page now asks for a sign-in: the operator is not asked again, and the card's row has the count.
-  assert.deepEqual([turns.fills, turns.trail.map(s => s.fill)], [0, [{ filled: 2, of: 6 }]], JSON.stringify(turns))
+  assert.deepEqual([turns.fills, turns.trail.map(s => s.fill)], [0, [{ names: ['欄一', '欄丁'], of: 6 }]], JSON.stringify(turns))
   assert.deepEqual(turns.values, ['見本', '見本', '', '', '', ''])
+})
+
+test('a field that takes only part of it, or that the page puts back to what it was: not counted, and nothing after it is entered', { skip }, () => {
+  for (const [form, typed, third] of [[result.cuts, 'value-cut', '見'], [result.back, 'value-changed', '900']] as const) {
+    assert.deepEqual([form.history[0].outcome, form.history[0].filled, form.history[0].typed], ['stopped', 2, typed], JSON.stringify(form))
+    assert.deepEqual(form.values, ['見本', '見本', third, '', '', ''])
+  }
 })
