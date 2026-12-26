@@ -65,6 +65,9 @@ function placesOf(lsof: string): Map<string, string> {
   return places
 }
 
+/** Git for Windows' two windows to type commands in: open all day, and no git themselves. One run in them is listed by its own name. */
+const WINDOWS_OF_GIT = ['git-bash.exe', 'git-cmd.exe']
+
 /** Between two lists on Windows: most gits are gone by the next one. */
 const WINDOWS_ROUNDS = { count: 5, pauseMs: 500 }
 
@@ -76,7 +79,7 @@ async function gitRunningOnWindows(ask: AskComputer): Promise<LiveGit> {
     const names = [...listed.stdout.matchAll(/^"([^"]+)"/gm)].map(([, name]) => name.toLowerCase())
     // A list that does not name the one that made it is not the whole list.
     if (listed.code !== 0 || !names.includes('tasklist.exe')) return 'unknown'
-    if (!names.some(name => name === 'git.exe' || name.startsWith('git-'))) return 'no'
+    if (!names.some(name => name === 'git.exe' || (name.startsWith('git-') && !WINDOWS_OF_GIT.includes(name)))) return 'no'
   }
   return 'unknown'
 }
