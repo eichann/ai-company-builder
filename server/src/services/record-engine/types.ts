@@ -1,3 +1,4 @@
+import type { NoticesTogether } from '../../ports/notifications'
 import type { ConcernedReading } from '../record-access'
 import type { LedgerEntry, LedgerValue, LedgerVia } from '../../../shared/core/record-ledger'
 import type { OwnAiMakes } from '../own-ai-makes'
@@ -181,6 +182,8 @@ export interface RecordChange {
   type: string
   entry: LedgerEntry
   fields: Record<string, LedgerValue>
+  /** Written by a run that brings in many: what is told outside ACB waits for its end (services/notifications.ts `tellTogether`). */
+  together?: NoticesTogether
 }
 
 /**

@@ -25,16 +25,16 @@ import { localSecretCipher } from '../../src/adapters/local-secret-cipher'
 import { randomIds, sha256TokenDigest, systemClock } from '../../src/adapters/system'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import { ensureCoreTypes } from '../../src/services/record-index'
-import { createRecordEngine, type RecordChange, type RecordEngine } from '../../src/services/record-engine'
+import { createExternalRecordWriter, createRecordEngine, type RecordChange, type RecordEngine } from '../../src/services/record-engine'
 import { createNotificationService } from '../../src/services/notifications'
 import { createBrokerVault } from '../../src/services/broker-vault'
 import { createMemberOAuth, type MemberOAuth } from '../../src/services/member-oauth'
 import { createSlackClient } from '../../src/services/slack-client'
 import { createSlackConnector, type SlackConnector } from '../../src/services/slack-connector'
-import { createSlackNotices, noticeDmText } from '../../src/services/slack-notices'
+import { createSlackNotices, noticeDmText, turnsTogetherText } from '../../src/services/slack-notices'
 import { parseTypeFile, canonicalTypeJson } from '../../../shared/core/record-types'
 import { waitRoundKey, waitsBeforeKey } from '../../../shared/core/type-waits'
-import type { NotificationRow } from '../../src/ports/notifications'
+import type { NoticesTogether, NotificationRow } from '../../src/ports/notifications'
 import type { Member } from '../../src/services/access'
 import { createBrowserRunService, type BrowserRunService } from '../../src/services/browser-runs'
 import { createFakeSlack, type FakeSlack } from '../fakes/slack/fake-slack'
@@ -56,6 +56,11 @@ let connector: SlackConnector
 let loginWaits: BrowserRunService['loginWaits']
 let deliverNow: (rows: NotificationRow[]) => Promise<number>
 let pending: Array<Promise<number>>
+let notices: ReturnType<typeof createNotificationService>
+let outside: ReturnType<typeof createExternalRecordWriter>
+let members: string[]
+/** Asked during a pause between two members' messages. */
+let onPause: ((ms: number) => void) | null
 let warnings: string[]
 let output: LogOutput
 
@@ -87,7 +92,9 @@ beforeEach(async () => {
     byIds: (ids: string[]) => new Map(ids.filter(i => EMAILS[i]).map(i => [i, { id: i, email: EMAILS[i], name: i, image: null }])),
     bySessionToken: () => null,
   }
-  const isMember = (co: string, userId: string) => co === 'c1' && MEMBERS.includes(userId)
+  members = [...MEMBERS]
+  onPause = null
+  const isMember = (co: string, userId: string) => co === 'c1' && members.includes(userId)
   const roleOf = (co: string, userId: string) => (isMember(co, userId) ? (userId === 'u-admin' ? 'admin' : 'member') : null)
   const operatorStopped = async () => false
   oauth = createMemberOAuth({
@@ -103,7 +110,7 @@ beforeEach(async () => {
     redirectUri: () => 'https://acb.example/api/oauth/slack/callback', eventsUrl: c => `https://acb.example/api/slack/events/${c}`, operatorStopped, isMember,
   })
   // Its own log is the server's (lib/error-log.ts), captured: 「ログに出るもの」 below reads it.
-  const slackNotices = createSlackNotices({ companyData: source, sendNoticeDm: connector.sendNoticeDm, recordlessText: (co, row) => loginWaits.outsideText(co, row) })
+  const slackNotices = createSlackNotices({ companyData: source, sendNoticeDm: connector.sendNoticeDm, pause: async ms => { onPause?.(ms) }, recordlessText: (co, row) => loginWaits.outsideText(co, row) })
   deliverNow = rows => slackNotices.deliver('c1', rows)
   const shared = { companyData: source, transactions: sqliteTransactions(conn), clock: systemClock, ids: randomIds }
   loginWaits = createBrowserRunService({
@@ -111,13 +118,14 @@ beforeEach(async () => {
     aiStops: () => ({ all: false, tools: [] }), siteGrants: { allows: () => false }, devices: { check: () => { throw new Error('no run starts here') } },
     outside: (co, rows) => { pending.push(slackNotices.deliver(co, rows)) },
   }).loginWaits
-  const notices = createNotificationService({
+  notices = createNotificationService({
     ...shared, roleOf, accounts, push: () => {},
     // composition.ts: the outside hook (fire and forget there; awaited here).
-    outside: (co, rows) => { pending.push(slackNotices.deliver(co, rows)) },
+    outside: (co, rows, together) => { pending.push(slackNotices.deliver(co, rows, together)) },
   })
   const notify = (co: string, userIds: string[], change?: RecordChange) => { if (change) notices.recordChange(co, userIds, change) }
   engine = createRecordEngine({ ...shared, files: { appendHistoryLine: async () => true, fileAtCommit: async () => true }, managedFolders: () => [], isMember, roleOf, notify })
+  outside = createExternalRecordWriter({ ...shared, isMember, roleOf, notify })
 
   const a = fake.seed.apps[0]
   ok(await connector.saveApp(m('u-admin'), { teamId: a.teamId, clientId: a.clientId, clientSecret: a.clientSecret, signingSecret: a.signingSecret, botToken: a.botToken }))
@@ -260,6 +268,95 @@ waits:
     ok(await connector.setEnabled(m('u-admin'), { enabled: false }))
     ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' } }))
     expect(await dms()).toEqual([])
+  })
+})
+
+describe('many brought in by one run (an import)', () => {
+  beforeEach(async () => {
+    await allow('u-bob', 'U0ONE')
+    await allow('u-alice', 'U0TWO')
+  })
+  /** An outside system's record of a request type, `to`'s turn; `folder`: where it is read. */
+  const bring = (title: string, to: string, together?: NoticesTogether, folder: string | null = null) => {
+    const r = outside.apply('c1', {
+      recordId: null, type: 'task', folder, audience: null, title, fields: { assignee: to, purpose: 'SECRET-PURPOSE' }, links: {}, action: 'x.import', source: 'x', ...(together ? { together } : {}),
+      receipt: { plugin: 'x', pluginVersion: '1.0.0', fingerprint: 'f', mappingVersion: 1, connectionId: 'c', accountId: 'a', object: 'o', outsideId: title, outsideModifiedAt: TS, operationId: null, kind: 'observed' },
+    })
+    if (!r.ok) throw new Error(r.reason)
+    return r.recordId
+  }
+  const run = (titles: string[], to = 'u-bob') => notices.tellTogether('c1', async together => { for (const t of titles) { bring(t, to, together); await Promise.resolve() } })
+  const texts = async () => (await dms()).map(d => [d.channel, d.text])
+
+  it('from four on, one message: how many, three titles and how many more; nothing before the run is over', async () => {
+    await notices.tellTogether('c1', async together => {
+      for (const t of ['一', '二', '三', '四', '五']) bring(t, 'u-bob', together)
+      expect(await dms()).toEqual([])
+      expect(source.forCompany('c1').notifications.list('u-bob', 10).length, 'the bell has them at once').toBe(5)
+    })
+    expect(await texts()).toEqual([['D0ONE', 'ACB：新しくあなたの番になったものが 5 件あります。「一」「二」「三」ほか 2 件\nACB のアプリで開いてください。']])
+  })
+
+  it('a great many: the count is all of them, not the cap of a batch', async () => {
+    await run(Array.from({ length: 25 }, (_, i) => `案件${i}`))
+    expect((await texts()).map(t => t[1])).toEqual([expect.stringContaining('ものが 25 件あります。「案件0」「案件1」「案件2」ほか 22 件')])
+  })
+
+  it('up to three: one each, as before; each member by their own count', async () => {
+    await notices.tellTogether('c1', async together => {
+      for (const t of ['一', '二', '三']) bring(t, 'u-bob', together)
+      for (const t of ['あ', 'い', 'う', 'え']) bring(t, 'u-alice', together)
+    })
+    expect(await texts()).toEqual([...['一', '二', '三'].map(t => ['D0ONE', noticeDmText(t, false)]), ['D0TWO', turnsTogetherText(['あ', 'い', 'う', 'え'])]])
+  })
+
+  it('one outside a run, and a run after another, are not mixed: nothing is sent twice', async () => {
+    await run(['一', '二', '三', '四'])
+    bring('ひとつ', 'u-bob')
+    await run(['五'])
+    expect((await texts()).map(t => t[1])).toEqual([turnsTogetherText(['一', '二', '三', '四']), noticeDmText('ひとつ', false), noticeDmText('五', false)])
+  })
+
+  it('a run that fails halfway still tells what it brought in, once', async () => {
+    await expect(notices.tellTogether('c1', async together => { for (const t of ['一', '二', '三', '四']) bring(t, 'u-bob', together); throw new Error('stopped') })).rejects.toThrow('stopped')
+    expect((await texts()).length).toBe(1)
+  })
+
+  it('a record the member stopped reading before theirs is sent is in neither the count nor the titles', async () => {
+    conn.prepare("INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES ('c1-sales', 'c1', '営業部', 'folder', ?)").run(TS)
+    conn.prepare("INSERT INTO scope_rules (id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES ('c1-sales-r', 'c1-sales', 'everyone', NULL, 1, 1, ?)").run(TS)
+    // bob's go while alice's wait: 営業部 is closed to her in the pause between.
+    onPause = () => { conn.prepare("UPDATE scope_rules SET can_read = 0, can_write = 0 WHERE id = 'c1-sales-r'").run() }
+    await notices.tellTogether('c1', async together => {
+      bring('先の人の分', 'u-bob', together)
+      bring('秘密の案件', 'u-alice', together, '営業部')
+      for (const t of ['あ', 'い', 'う', 'え']) bring(t, 'u-alice', together)
+    })
+    expect((await texts())[1]).toEqual(['D0TWO', turnsTogetherText(['あ', 'い', 'う', 'え'])])
+  })
+
+  it('who left the company, or turned the messages off, gets none; the ones after them still do', async () => {
+    onPause = () => { members = members.filter(u => u !== 'u-alice') }
+    await notices.tellTogether('c1', async together => {
+      bring('先の人の分', 'u-bob', together)
+      for (const t of ['あ', 'い', 'う', 'え']) bring(t, 'u-alice', together)
+    })
+    expect((await texts()).map(t => t[0])).toEqual(['D0ONE'])
+    fake.posted.length = 0
+    ok(await connector.setFeature(m('u-bob'), { feature: 'notices', on: false }))
+    await run(['一', '二', '三', '四'])
+    expect(await texts()).toEqual([])
+  })
+
+  it('more members than a batch\'s cap: none is dropped, a pause between', async () => {
+    const rows = Array.from({ length: 25 }, (_, i) => `m${i}`)
+    const sent: string[] = []
+    const pauses: number[] = []
+    const own = createSlackNotices({ companyData: source, sendNoticeDm: async (_c, u) => { sent.push(u); return { ok: true, json: {} } as never }, pause: async ms => { pauses.push(ms) } })
+    const all = rows.map(u => ({ id: bring(u, 'u-bob'), u }))
+    for (const r of all) conn.prepare("UPDATE record_state SET fields = json_set(fields, '$.assignee', ?) WHERE company_id = 'c1' AND record_id = ?").run(r.u, r.id)
+    await own.deliver('c1', all.map((r): NotificationRow => ({ id: r.id, userId: r.u, kind: 'asked', recordId: r.id, recordVersion: 1, action: '', actorId: null, actorKind: null, dedupeKey: null, createdAt: TS, readAt: null })), { readsNow: () => true })
+    expect([sent.length, pauses.length]).toEqual([25, 24])
   })
 })
 

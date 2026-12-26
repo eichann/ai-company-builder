@@ -1,5 +1,6 @@
 import type { ExternalReceipt, LedgerChange, LedgerEntry, LedgerValue, LedgerVia } from '../../../shared/core/record-ledger'
 import { newRecordId, RECORD_ID_RE } from '../../../shared/core/records'
+import type { NoticesTogether } from '../../ports/notifications'
 import type { RecordAccessRow, RecordAudience, RecordLinkRow } from '../../ports/records'
 import { currentTypes } from '../record-index'
 import { followLinkName, linkedParents, placeWithin } from './bundle-place'
@@ -82,6 +83,8 @@ export interface ExternalRecordInput {
    * on a deal in the outside system: the record's ledger notes it, with its receipt).
    */
   entryWithoutChanges?: boolean
+  /** As `RecordChange.together`: the run this is brought in by. */
+  together?: NoticesTogether
 }
 
 export type ExternalRecordResult =
@@ -180,7 +183,7 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
         // on someone's behalf (`input.actor`) tells whom the record names, as the engine's actions do.
         const named = PEOPLE_FIELDS.filter(f => input.actor !== undefined || values[f] !== (before[f] ?? null)).map(f => values[f])
         const to = [...new Set(named.filter((u): u is string => typeof u === 'string'))]
-        if (to.length > 0) { try { deps.notify(companyId, to, { type: def.name, entry, fields: values }) } catch { /* the app's own check catches up */ } }
+        if (to.length > 0) { try { deps.notify(companyId, to, { type: def.name, entry, fields: values, ...(input.together ? { together: input.together } : {}) }) } catch { /* the app's own check catches up */ } }
       }
       const title = input.title === null ? null : input.title.normalize('NFC').slice(0, 200)
 

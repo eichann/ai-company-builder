@@ -41,6 +41,12 @@ vi.mock('../../src/lib/auth', () => ({
   auth: { handler: vi.fn(), api: { getSession: vi.fn().mockResolvedValue(null) } },
 }))
 
+/** What is told outside ACB, as the composition hands it over: how many notices, and whether as one run's. */
+const toldOutside = vi.hoisted(() => [] as Array<{ rows: number; together: boolean }>)
+vi.mock('../../src/services/slack-notices', () => ({
+  createSlackNotices: () => ({ deliver: async () => 0, outside: (_c: string, rows: unknown[], together?: unknown) => { toldOutside.push({ rows: rows.length, together: together !== undefined }) } }),
+}))
+
 // Creating a real company repository (and its hook) can take a while on a busy machine.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -171,6 +177,12 @@ describe('import from the outside system', () => {
     // The customer: a server-only record linked from the deal (name only).
     const [customer] = withRecordText(db, CO, db.prepare("SELECT r.* FROM record_links l JOIN records r ON r.company_id = l.company_id AND r.id = l.target_id WHERE l.company_id = ? AND l.source_id = ? AND l.name = 'customer'").all(CO, sample.id) as Json[])
     expect(customer).toMatchObject({ type: 'customer', title: '株式会社サンプル', path: null })
+  })
+
+  it("who is in charge of what a run brought in is told outside ACB once, for the whole run", () => {
+    expect(toldOutside).toEqual([{ rows: expect.any(Number), together: true }])
+    expect(toldOutside[0].rows).toBe(db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE company_id = ? AND actor_kind = 'external'").get(CO).n)
+    expect(toldOutside[0].rows).toBeGreaterThan(3)
   })
 
   it('a change made in the outside system arrives as one external entry with before / after; the rest is unchanged', async () => {
