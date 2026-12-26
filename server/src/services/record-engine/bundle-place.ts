@@ -17,6 +17,7 @@ import { coreTypeDefinitions } from '../../../shared/core/core-types'
 import type { ScopeWithRules } from '../../../shared/core/permissions'
 import { implementsInterface, interfaceDef, type LinkDef, type TypeDefinition } from '../../../shared/core/record-types'
 import type { RecordAccessRow, RecordLinkRow, RecordRepository } from '../../ports/records'
+import { subjectUserIds } from '../../../shared/core/who-subjects'
 import { audienceUserIds, BY_PLACE, listedUserIds, recordReader } from '../record-access'
 import { currentTypes } from '../record-index'
 import type { Role } from '../../../shared/core/roles'
@@ -50,6 +51,9 @@ export const NAMED_PERSON_CANNOT_READ = {
 const NOBODY_MEMBER = '\u0000any-member'
 const NOBODY_ADMIN = '\u0000any-admin'
 
+/** Whom the record's type's own audience names now (its 担当, its role holders). */
+const typeAudienceUserIds = (r: Pick<RecordAccessRow, 'typeAudience'>) => subjectUserIds(r.typeAudience ?? [])
+
 type Place = Pick<RecordAccessRow, 'id' | 'type' | 'scopeId' | 'path' | 'folder' | 'personalOwner' | 'members' | 'memberSets' | 'audience' | 'typeAudience'>
 
 /**
@@ -70,7 +74,7 @@ export function placeWithin(
       if (r.subjectType === 'department' || r.subjectType === 'group') for (const id of r.memberIds ?? []) named.add(id)
     }
   }
-  for (const id of [...listedUserIds(task), ...listedUserIds(bundle), ...audienceUserIds(task.audience), ...audienceUserIds(bundle.audience), bundle.personalOwner]) if (id) named.add(id)
+  for (const id of [...listedUserIds(task), ...listedUserIds(bundle), ...audienceUserIds(task.audience), ...audienceUserIds(bundle.audience), ...typeAudienceUserIds(task), ...typeAudienceUserIds(bundle), bundle.personalOwner]) if (id) named.add(id)
   const people: Array<{ userId: string; role: Role }> = [
     { userId: NOBODY_MEMBER, role: 'member' },
     { userId: NOBODY_ADMIN, role: 'admin' },

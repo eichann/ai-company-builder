@@ -11,6 +11,8 @@
  * - a change that takes the writer out asks once (`WOULD_LOSE_SIGHT`), goes through with `loseSight: true`, and an AI
  *   is never let through;
  * - a 決めたこと or a やること made from such a record is refused (it would be read by its own place's readers);
+ * - a type follows such a parent only when both are read by the same roles, in the same order, of one plugin: however it
+ *   is linked, nobody reads the child who does not read the parent, also after the role's holders change;
  * - the declaration: only person fields of the server, never changed by `anyone`, not dropped or changed later, roles
  *   the plugin declares; a parser that does not know the key (an older server) refuses the type;
  * - the read gate's speed over many records.
@@ -266,6 +268,120 @@ audience: [{ field: owner }]
   })
 })
 
+describe('a type that follows a parent whose type names its readers', () => {
+  const PARENT = (audience: string) => `---
+label: 注文
+version: 1
+storage: server
+fields:
+  keeper: { label: 担当, kind: person, source: server }
+states: [open]
+initial: open
+actions:
+  note: { label: 直す, who: [admin], args: { keeper: person } }
+${audience}
+---
+`
+  const CHILD = (audience: string) => `---
+label: 確かめ
+version: 1
+storage: server
+place_follows: of_order
+fields:
+  keeper: { label: 担当, kind: person, source: server }
+links:
+  of_order: { label: もとの注文, target: shop_order, cardinality: one }
+states: [open]
+initial: open
+actions:
+  note: { label: 直す, who: [admin], args: { keeper: person } }
+  connect: { label: つなぐ, who: [anyone], links: [of_order] }
+${audience}
+---
+`
+  const def = (name: string, text: string) => {
+    const r = parseTypeFile(name, text, { rules: true })
+    if (!r.ok) throw new Error(r.errors.join('\n'))
+    return r.definition
+  }
+  const holders = (plugin: string, role: string, ...users: string[]) =>
+    run('INSERT OR REPLACE INTO plugin_role_assignments (company_id, plugin_id, role, user_ids, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?)', CO, plugin, role, JSON.stringify(users), TS, 'u-owner')
+  /** Both types stored, and an order of `u-legal` in 営業部, whose every member reads the folder. */
+  function order(parent: string, child: string, childPlugin = PLUGIN): string {
+    const p = def('shop_order', PARENT(parent)); const c = def('order_check', CHILD(child))
+    if (childPlugin === PLUGIN) expect(storeBusinessTypes(source, CO, PLUGIN, { contract: typeOf(TYPE(1)), shop_order: p, order_check: c }, TS)).toEqual([])
+    else {
+      expect(storeBusinessTypes(source, CO, PLUGIN, { contract: typeOf(TYPE(1)), shop_order: p }, TS)).toEqual([])
+      expect(storeBusinessTypes(source, CO, childPlugin, { order_check: c }, TS)).toEqual([])
+    }
+    const r = engine.create(m('u-owner'), HUMAN, { type: 'shop_order', title: '見本', folder: '営業部', fields: { keeper: 'u-rep1' } })
+    if (!r.ok) throw new Error(JSON.stringify(r.body))
+    return r.value.record.id
+  }
+  const alone = () => {
+    const r = engine.create(m('u-owner'), HUMAN, { type: 'order_check', title: '見本の確かめ', folder: '営業部', fields: { keeper: 'u-rep1' } })
+    if (!r.ok) throw new Error(JSON.stringify(r.body))
+    return r.value.record.id
+  }
+  /** Every way a member links a child to it: the id linked, or null when refused (then nothing is linked). */
+  async function everyWay(parent: string): Promise<Record<string, string | null>> {
+    const made = (given: Record<string, unknown>) => {
+      const r = engine.create(m('u-owner'), HUMAN, { type: 'order_check', title: '見本の確かめ', fields: { keeper: 'u-rep1' }, links: { of_order: parent }, ...given })
+      return r.ok ? r.value.record.id : null
+    }
+    const later = async (how: (id: string) => Promise<{ ok: boolean }> | { ok: boolean }) => {
+      const id = alone()
+      const linked = (await how(id)).ok
+      expect(records().linksFrom([id]).length > 0).toBe(linked)
+      return linked ? id : null
+    }
+    return {
+      'made, place left out': made({}),
+      'made, place given': made({ folder: '営業部' }),
+      'linked later': await later(id => engine.recordLink(m('u-owner'), HUMAN, id, 'link', { link: 'of_order', target: parent, expectedVersion: version(id) })),
+      'linked later, narrowed': await later(id => engine.recordLink(m('u-owner'), HUMAN, id, 'link', { link: 'of_order', target: parent, expectedVersion: version(id), narrow: true })),
+      'linked by an action': await later(id => engine.act(m('u-owner'), HUMAN, id, 'connect', { expectedVersion: version(id), links: { of_order: parent } })),
+    }
+  }
+  const refused = async (parent: string) => expect(Object.entries(await everyWay(parent)).filter(([, id]) => id !== null)).toEqual([])
+  beforeEach(() => holders(PLUGIN, 'checker', 'u-rep1'))
+
+  it('the same roles: linked every way, the readers of both the same — also after the holders change', async () => {
+    const both = 'audience: [{ role: legal }, { role: checker }]'
+    const parent = order(both, both)
+    const ways = await everyWay(parent)
+    expect(Object.entries(ways).filter(([, id]) => id === null)).toEqual([])
+    const children = Object.values(ways) as string[]
+    for (const c of children) expect(readers(c)).toEqual(['u-admin', 'u-legal', 'u-owner', 'u-rep1'])
+    expect(readers(parent)).toEqual(['u-admin', 'u-legal', 'u-owner', 'u-rep1'])
+    holders(PLUGIN, 'legal', 'u-mgr')
+    holders(PLUGIN, 'checker')
+    for (const id of [parent, ...children]) expect(readers(id)).toEqual(['u-admin', 'u-mgr', 'u-owner'])
+  })
+
+  it('a person field in either, even of the same name and holding the same person now: refused', async () => {
+    const both = 'audience: [{ role: legal }, { field: keeper }]'
+    await refused(order(both, both))
+  })
+
+  it('other roles, fewer, or the same in another order: refused, also when the same people hold them now', async () => {
+    holders(PLUGIN, 'checker', 'u-legal')
+    const parent = order('audience: [{ role: legal }, { role: checker }]', 'audience: [{ role: checker }, { role: legal }]')
+    await refused(parent)
+  })
+
+  it.each(['audience: [{ role: checker }]', 'audience: [{ role: legal }, { role: checker }]', ''])('a parent of one role, a child of 「%s」: refused', async (child) => {
+    holders(PLUGIN, 'checker', 'u-legal')
+    await refused(order('audience: [{ role: legal }]', child))
+  })
+
+  it('a role of the same name in another plugin: refused, also when the same person holds both now', async () => {
+    const both = 'audience: [{ role: legal }]'
+    holders('other-shop', 'legal', 'u-legal')
+    await refused(order(both, both, 'other-shop'))
+  })
+})
+
 describe('moving to another type (type migration)', () => {
   it('a record read only by the type\'s people is never judged as fitting a place its folder reads', () => {
     const id = made()
@@ -273,6 +389,9 @@ describe('moving to another type (type migration)', () => {
     const deps = { companyData: source, roleOf }
     expect(placeWithinOld(deps, CO, { ...old, typeAudience: null }, old)).toBe(false)
     expect(placeWithinOld(deps, CO, old, old)).toBe(true)
+    // Someone only the type names (no rule, list or folder does) is asked about too.
+    const other = made({ sales_rep: 'u-rep2' })
+    expect(placeWithinOld(deps, CO, row(other), old)).toBe(false)
   })
 })
 
