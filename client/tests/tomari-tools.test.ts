@@ -113,6 +113,14 @@ test('Claude Code: a read-only turn has only its read and question tools (an all
   for (const name of ['Write', 'Edit', 'Bash', 'WebFetch', 'Monitor']) assert.ok(!ordinaryDeny.includes(name), name)
 })
 
+test('Claude Code: a Skill\'s own commands are not run as it opens, in every turn; no settings file is above the app\'s', () => {
+  const { connection, options } = claudeCapture()
+  for (const request of [{}, { standingInstructions: 'x' }, { ownTools: 'read' }, { ownTools: 'files' }, { unattended: { builtinTools: ['Read', 'Bash'], mcpTools: [] } }] as const) {
+    connection.createChatModel({ workingDirectory: '/p', ...request } as Parameters<typeof connection.createChatModel>[0])
+    assert.equal(options().settings.disableSkillShellExecution, true, JSON.stringify(request))
+  }
+})
+
 test('Claude Code: a files-only turn (a finishing held to its folder, D-N5) writes files but has no shell, web, subagent or Skill', () => {
   const { connection, options } = claudeCapture()
   connection.createChatModel({ workingDirectory: '/p', standingInstructions: 'x', ownTools: 'files' })
