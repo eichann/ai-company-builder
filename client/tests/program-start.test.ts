@@ -107,12 +107,13 @@ test('found and did not run: each use says so, never as an answer that failed', 
 
 // More than a pipe holds, to a program that closes its input first and ends a moment later: the failed write always comes first.
 const MORE_THAN_A_PIPE = 'x'.repeat(2_000_000)
-const refusesInput = (name: string, then: string) => file(name, `#!/bin/sh\nexec 0<&-\nsleep 0.4\n${then}\n`)
+const refusesInput = (name: string, then: string) => file(name, `#!/bin/sh\nexec 0<&-\n/bin/sleep 0.4\n${then}\n`)
 
 test('a write that fails before the program has ended decides nothing: its end does', { ...posix, timeout: 60_000 }, async t => {
-  await t.test('(self-test) the write fails while the program is still there', async () => {
+  await t.test('(self-test) the write fails while the program is still there', async t => {
     const told = path.join(dir, 'told')
     const child = startHostProcess({ command: file('order/claude', `#!/bin/sh\nexec 0<&-\nuntil [ -e '${told}' ]; do sleep 0.1; done\nexit 127\n`), args: [], env: host().env })
+    t.after(() => child.kill('SIGKILL'))
     child.stdin.on('error', () => fs.writeFileSync(told, ''))
     child.stdin.end(MORE_THAN_A_PIPE)
     assert.equal(await new Promise(resolve => child.on('exit', resolve)), 127)
@@ -138,8 +139,9 @@ test('a write that fails before the program has ended decides nothing: its end d
   })
 })
 
-test('a program that takes no more input and goes on is a failure after a short wait, told once', { ...posix, timeout: 60_000 }, async () => {
+test('a program that takes no more input and goes on is a failure after a short wait, told once', { ...posix, timeout: 60_000 }, async t => {
   const child = startHostProcess({ command: file('on-and-on', '#!/bin/sh\nexec 0<&-\nexec sleep 30\n'), args: [], env: host().env })
+  t.after(() => child.kill('SIGKILL'))
   let told = 0
   onInputRefused(child, () => { told++ }, 200)
   const refused = new Promise(resolve => child.stdin.once('error', resolve))
@@ -148,7 +150,6 @@ test('a program that takes no more input and goes on is a failure after a short 
   assert.equal(told, 0)
   await new Promise(resolve => setTimeout(resolve, 600))
   assert.equal(told, 1)
-  child.kill('SIGKILL')
 })
 
 test('what a failed write means is decided in one place', () => {
