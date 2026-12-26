@@ -19,7 +19,7 @@ import type { SecretBox } from '../../services/api-key-store'
 export interface ListOwner { server: string; userId: string; companyId: string; cardId: string }
 
 /** What is kept of a list: how far it went, and what its driver needs beside it (list-work.ts). */
-export interface ListKept { run: ListRun }
+export interface ListKept { run: ListRun; /** The site's account its rows went to (list-work.ts), where the Skill can tell. */ account?: string }
 
 export interface BrowserListStore<K extends ListKept> {
   /** True once the list as it stands is on the disk. */
@@ -104,7 +104,7 @@ export function createBrowserListStore<K extends ListKept>(deps: { box: SecretBo
         const file = path.join(deps.dir(), n)
         const got = read(file)
         if (!got || got.owner.server !== mine.server || got.owner.userId !== mine.userId || got.owner.companyId !== mine.companyId) return []
-        return [{ cardId: got.owner.cardId, kept: { ...got.kept, run: reopened(got.kept.run) }, leaving: got.shown || past(file) }]
+        return [{ cardId: got.owner.cardId, kept: { ...got.kept, run: reopened(got.kept.run, got.kept.account) }, leaving: got.shown || past(file) }]
       })
     },
 

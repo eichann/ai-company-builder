@@ -162,6 +162,13 @@ export function answered(run: ListRun, row: number, was: boolean | 'taken'): Lis
   return onward({ ...next, phase: phaseOf(next) })
 }
 
+/**
+ * The login ran out with rows already at the site, and nothing tells whose account the next one goes to (`account`: the
+ * list's, where the Skill has a marker): only the member can say it is the same one. Never gone on from without their word.
+ */
+export const accountUnchecked = (run: ListRun, account: string | undefined): boolean =>
+  run.stop?.kind === 'login' && account === undefined && Object.values(run.states).some(s => s.state === 'done' || s.state === 'unknown')
+
 /** Goes on with the press still good: after the member's own stop or a login. */
 export const goOn = (run: ListRun): ListRun =>
   (run.phase === 'stopped' && (run.stop?.kind === 'person' || run.stop?.kind === 'login') ? onward({ ...run, phase: phaseOf(run), stop: null }) : run)
@@ -187,12 +194,12 @@ export function again(run: ListRun): ListRun {
   return phase === 'rest' && run.table.rows.some((_, row) => stateOf(next, row) === 'todo') ? next : onward(next)
 }
 
-/** The app was closed and opened again: what was on its way is in doubt, and the rest waits for a new press. */
-export function reopened(run: ListRun): ListRun {
+/** The app was closed and opened again: what was on its way is in doubt, and the rest waits for a new press. `account` as in `accountUnchecked`. */
+export function reopened(run: ListRun, account?: string): ListRun {
   if (run.phase === 'finished' || run.phase === 'rest') return run
   run = { ...run, pressed: [], each: [] }
   const row = run.table.rows.findIndex((_, i) => ['sending', 'unknown'].includes(stateOf(run, i)))
   // Why it stood still already is still so.
   if (row < 0 && run.stop && run.stop.kind !== 'login') return run
-  return row >= 0 ? stopped({ ...run, states: put(run, row, { state: 'unknown' }) }, { kind: 'unknown', row }) : stopped(run, { kind: 'could-not', why: LIST_WORDS.reopened })
+  return row >= 0 ? stopped({ ...run, states: put(run, row, { state: 'unknown' }) }, { kind: 'unknown', row }) : stopped(run, { kind: 'could-not', why: accountUnchecked(run, account) ? LIST_WORDS.reopenedLogin : LIST_WORDS.reopened })
 }

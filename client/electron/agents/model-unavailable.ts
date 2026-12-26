@@ -1,11 +1,13 @@
 /**
  * A turn whose model the member's account or API key cannot use (Opus 5.6 needs 30-day data retention; a model may not
- * have reached an account yet, or is retired): the member reads what to choose, never the provider's English. Wrapped around the connection
- * (agents/registry.ts), so nothing else in the chat knows of it.
+ * have reached an account yet, or is retired), or whose Claude Code did not run: the member reads what to do, never the
+ * provider's English. Wrapped around the connection (agents/registry.ts), so nothing else in the chat knows of it.
  */
 import { wrapLanguageModel } from 'ai'
 import { AGENTS } from '../../shared/agents/registry'
+import { CLAUDE_NOT_STARTED_WORDS } from '../../shared/claude-sign-in'
 import type { AgentConnection } from './connection'
+import { sdkAgentNeverRan } from './process'
 
 const CLAUDE = AGENTS['claude-code']
 
@@ -41,8 +43,8 @@ export const API_MODEL_UNAVAILABLE_WORDS = 'この API キーでは、相談に�
 
 /** How one agent's failure is recognised, and what the member reads for it. */
 interface Unavailable { is(error: unknown): boolean; words(modelId: string | undefined): string }
-const CLAUDE_CODE: Unavailable = { is: isClaudeModelUnavailable, words: modelUnavailableWords }
-export const API_KEY_UNAVAILABLE: Unavailable = { is: isApiModelUnavailable, words: () => API_MODEL_UNAVAILABLE_WORDS }
+const CLAUDE_CODE: Unavailable[] = [{ is: isClaudeModelUnavailable, words: modelUnavailableWords }, { is: sdkAgentNeverRan, words: () => CLAUDE_NOT_STARTED_WORDS }]
+export const API_KEY_UNAVAILABLE: readonly Unavailable[] = [{ is: isApiModelUnavailable, words: () => API_MODEL_UNAVAILABLE_WORDS }]
 
 type Part = { type: string; id?: string; delta?: string; error?: unknown }
 
@@ -71,13 +73,16 @@ function plainWords<P extends { type: string }>(toWords: (error: unknown) => unk
   })
 }
 
-export function withModelUnavailableWords(connection: AgentConnection, unavailable: Unavailable = CLAUDE_CODE): AgentConnection {
+export function withModelUnavailableWords(connection: AgentConnection, unavailable: readonly Unavailable[] = CLAUDE_CODE): AgentConnection {
   return {
     ...connection,
     createChatModel(request) {
       const model = connection.createChatModel(request)
       if (typeof model === 'string' || model.specificationVersion !== 'v3') return model
-      const toWords = (error: unknown) => unavailable.is(error) ? new Error(unavailable.words(request.modelId)) : error
+      const toWords = (error: unknown) => {
+        const known = unavailable.find(u => u.is(error))
+        return known ? new Error(known.words(request.modelId)) : error
+      }
       return wrapLanguageModel({ model, middleware: {
         specificationVersion: 'v3',
         wrapStream: async ({ doStream }) => {

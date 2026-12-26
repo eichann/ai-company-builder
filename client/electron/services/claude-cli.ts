@@ -6,6 +6,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { isProgramFile } from '../host-process'
 import type { ClaudeCodeStatus } from '../../shared/ipc-contract'
 
 /** What finding the file says; whether the login can be used is not in it, so nothing can read it from here. */
@@ -46,10 +47,10 @@ const CLAUDE_STATUS_TTL = 30_000 // Re-check every 30 seconds
 function findClaudeCodeCli(): string | null {
   // NOTE: Do NOT use execSync (e.g. `which claude`, `where claude.cmd`) here.
   // execSync with stdio:'pipe' corrupts Electron's file descriptor table,
-  // causing spawn EBADF errors. Use fs.existsSync on known paths instead.
+  // causing spawn EBADF errors. Look at known paths instead.
 
   if (process.platform === 'win32') {
-    return windowsClaudePaths(os.homedir()).find(p => fs.existsSync(p)) ?? null
+    return windowsClaudePaths(os.homedir()).find(isProgramFile) ?? null
   }
 
   // macOS / Linux: search common paths
@@ -61,7 +62,7 @@ function findClaudeCodeCli(): string | null {
   ]
 
   for (const p of commonPaths) {
-    if (fs.existsSync(p)) return p
+    if (isProgramFile(p)) return p
   }
 
   // Search Node version manager directories (nvm, fnm, volta, nodenv, asdf, n)
@@ -81,14 +82,14 @@ function findClaudeCodeCli(): string | null {
       versions.sort().reverse()
       for (const ver of versions) {
         const claudePath = path.join(versionsDir, ver, 'bin', 'claude')
-        if (fs.existsSync(claudePath)) return claudePath
+        if (isProgramFile(claudePath)) return claudePath
       }
     } catch { /* skip */ }
   }
 
   // volta stores binaries directly in ~/.volta/bin
   const voltaPath = path.join(os.homedir(), '.volta', 'bin', 'claude')
-  if (fs.existsSync(voltaPath)) return voltaPath
+  if (isProgramFile(voltaPath)) return voltaPath
 
   return null
 }
@@ -123,7 +124,7 @@ export function createClaudeCli(): ClaudeCli {
     }
     result.cliPath = cliPath
 
-    // Step 2: Mark as available if binary exists
+    // Step 2: Found (a program file is there); whether it runs is only known when it is started.
     // NOTE: Do NOT use execSync here (e.g. `claude --version`) — it corrupts
     // Electron's file descriptor table and causes `spawn EBADF` on subsequent
     // process spawns (e.g. when launching the Claude CLI for chat).

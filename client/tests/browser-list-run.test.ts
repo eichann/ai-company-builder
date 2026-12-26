@@ -3,7 +3,7 @@
 // stop the rest; a row in doubt stands everything still.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import type { ListRowState, ListTable } from '../shared/browser-list'
+import { LIST_WORDS, type ListRowState, type ListTable } from '../shared/browser-list'
 import { again, answered, goOn, itemOf, nextRow, pressRest, reopened, rowEnded, sending, startList, stopped, type ListRun } from '../shared/browser-list-run'
 
 const table: ListTable = { columns: ['品名', '置き場所', '金額'], rows: Array.from({ length: 20 }, (_, i) => [`机 ${i + 1}`, i % 4 === 0 ? '会議室' : '事務室', `${20_000 + i * 100}円`]) }
@@ -108,5 +108,9 @@ describe('the app closed on the way', () => {
     assert.deepEqual([on.phase, nextRow(on)], ['rest', null])
     const none = reopened(send(pressed(), 'done'))
     assert.deepEqual([none.stop, nextRow(goOn(none)), again(none).phase], [{ kind: 'could-not', why: 'アプリが閉じました' }, null, 'rest'])
+  })
+  it('closed while signed out with rows in: which account is asked about where nothing tells it', () => {
+    const out = stopped(send(pressed(), 'done'), { kind: 'login', row: 3 })
+    assert.deepEqual([reopened(out).stop, reopened(out, 'mark').stop].map(s => s?.kind === 'could-not' && s.why), [LIST_WORDS.reopenedLogin, LIST_WORDS.reopened])
   })
 })

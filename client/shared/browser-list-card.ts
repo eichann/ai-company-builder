@@ -26,7 +26,7 @@ export interface BrowserListView {
   /** Another list took its rows over: nothing more can be done here. */
   ended?: true
   stop?: ListStop
-  /** Stopped at a login with rows already in, and the app cannot tell the site's account: the member is told to sign in as before. */
+  /** Stopped at a login with rows already in, and the app cannot tell the site's account: it goes on only by the member's own press. */
   accountUnchecked?: true
   busy: boolean
   /** Columns rewritten the way the site writes a number or a day: one cell before and after. */
@@ -56,7 +56,9 @@ export type BrowserListAction =
   /** The rest, with exactly the edits the card showed. */
   | { do: 'press'; edits: ListEdits }
   | { do: 'answer'; row: number; was: boolean }
-  | { do: 'pause' } | { do: 'cancel' } | { do: 'go-on' } | { do: 'open-site' }
+  | { do: 'pause' } | { do: 'cancel' } | { do: 'open-site' }
+  /** `sameAccount`: the member's word that the site has the account of before, where the app cannot tell (`accountUnchecked`). */
+  | { do: 'go-on'; sameAccount?: true }
 
 const isRow = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0
 
@@ -78,8 +80,8 @@ export function readBrowserListAction(v: unknown): BrowserListAction | null {
     case 'take-before':
     case 'pause':
     case 'cancel':
-    case 'open-site':
-    case 'go-on': return { do: a.do }
+    case 'open-site': return { do: a.do }
+    case 'go-on': return { do: 'go-on', ...(a.sameAccount === true ? { sameAccount: true as const } : {}) }
     default: return null
   }
 }

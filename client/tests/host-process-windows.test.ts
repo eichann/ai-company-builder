@@ -8,8 +8,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { startHostProcess, stopHostProcess, type HostProcessStart } from '../electron/host-process'
+import { isProgramFile, neverRan, startHostProcess, stopHostProcess, type HostProcessStart } from '../electron/host-process'
 import { findCodex } from '../electron/agents/codex-rpc'
+import { runClaudeWebReader } from '../electron/agents/claude-web-reader'
+import { polishVoice, VOICE_MESSAGES } from '../electron/voice-polisher'
+import { writeClaudeHandoff } from '../electron/handoff/claude'
+import { CLAUDE_NOT_STARTED_WORDS } from '../shared/claude-sign-in'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const windows = { skip: process.platform === 'win32' ? false : 'starts a Windows program' }
@@ -35,7 +39,7 @@ test('Windows: a program not named by its full path is refused before anything s
   fs.copyFileSync(process.execPath, path.join(cwd, 'tool.exe'))
   shim(cwd)
   for (const command of ['tool.exe', 'tool', 'tool.cmd', '.\\tool.exe', 'C:tool.exe', '\\tool.exe', 'node']) {
-    assert.throws(() => startHostProcess({ command, args: [], cwd, env, batchThroughShell: true }), { code: 'ENOENT' }, command)
+    assert.throws(() => startHostProcess({ command, args: [], cwd, env, batchThroughShell: true }), error => neverRan(error) && (error as NodeJS.ErrnoException).code === 'ENOENT', command)
   }
 })
 
@@ -146,4 +150,21 @@ test('Windows: Codex is never taken from a folder of PATH that depends on the cu
   const before = process.cwd()
   process.chdir(here)
   try { assert.equal(findCodex({ PATH: `.;${full}` }), path.join(full, 'codex.exe')) } finally { process.chdir(before) }
+})
+
+test('Windows: a program that may be started is a full path to a file', windows, () => {
+  const dir = makeTempDir('acb-host-win-')
+  fs.mkdirSync(path.join(dir, 'folder.exe'))
+  assert.deepEqual([process.execPath, shim(dir), path.join(dir, 'folder.exe'), path.join(dir, 'gone.exe'), 'node.exe'].map(isProgramFile), [true, true, false, false, false])
+})
+
+test('Windows: a Claude Code that did not start is said as that by each use', { ...windows, timeout: 60_000 }, async () => {
+  const cwd = makeTempDir('acb-host-win-')
+  const { signal } = new AbortController()
+  // Refused at once (not a full path), and gone when it is started.
+  for (const cli of ['claude.cmd', path.join(cwd, 'gone.exe')]) {
+    await assert.rejects(polishVoice(cli, cwd, 'x', signal, env), { message: VOICE_MESSAGES.spawnFailed }, cli)
+    await assert.rejects(runClaudeWebReader({ host: { getCli: () => cli, env }, signal, cwd, timeoutMs: 20_000, model: 'm', input: { question: 'q', depth: 'normal' } } as never), { code: 'unavailable' }, cli)
+    await assert.rejects(writeClaudeHandoff({ cli, cwd, env: env as Record<string, string>, signal, save() {}, input: { messages: [] } }), { message: CLAUDE_NOT_STARTED_WORDS }, cli)
+  }
 })
