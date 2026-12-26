@@ -7,7 +7,7 @@
  *   one press; the answer starts the same work once, on its person's side, with what was done and what came;
  * - from the question on, the run changes nothing;
  * - it can only be told for certain: no answer to the request never lets the AI go on as if nothing was asked, or asked;
- * - the turn after an answer that its AI ended short of the end goes to its person at once, with its last words; one cut off is
+ * - the turn after a question (answered or taken back) that its AI ended short of the end goes to its person at once, with its last words; one cut off is
  *   tried again, and a turn nobody was asked before is judged as ever;
  * - an AI that may not ask is not shown the tool (an older server, no app that shows a question, asked three times).
  */
@@ -388,6 +388,23 @@ describe('the turn after an answer ends short of the end', () => {
       expect(await at.queued(id)).toBeUndefined()
       expect((await at.start(id)).claimed.claimed).toBe(false)
     }
+  })
+
+  it('taken back and started again by its person: ended by its AI, they have it at once too, and nothing says an answer came', async () => {
+    const id = training()
+    const at = await pc('ap-sato')
+    const ai = await at.start(id) as Json
+    await ai.asks(ASKED)
+    await http('ap-sato', 'POST', `/run-questions/${(await waitingOf(id)).id}/take-back`)
+    expect((await http('ap-sato', 'POST', `/ai-runs/${runOf(id).id}/retry`)).status).toBe(200)
+    const on = await at.start(id) as Json
+    at.claims.turnEnded(on.conversationId, STUCK)
+    expect(await at.claims.settle(CO, id)).toMatchObject({ outcome: 'waits' })
+    const q = await waitingOf(id)
+    expect(q).toMatchObject({ to: null, question: expect.stringContaining('続きの回は終わりましたが') })
+    expect(q.soFar).toContain(STUCK)
+    expect(q.question + q.soFar).not.toContain('答え')
+    expect(await at.queued(id)).toBeUndefined()
   })
 
   it('cut off, or a turn nobody was asked before: tried again by itself, as ever', async () => {

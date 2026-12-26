@@ -8,6 +8,7 @@ import { logId, logWarn } from '../app-log'
 import { AGENTS } from '../../shared/agents/registry'
 import { checkCodexVersion, type CliVersionCheck } from '../../shared/agents/cli-version'
 import { findCodex } from './codex-rpc'
+import { stopHostProcess } from '../host-process'
 import { spawnAgentProcess } from './process'
 
 const VERSION_TIMEOUT_MS = 10_000
@@ -21,7 +22,7 @@ export function readCliVersionOutput(cli: string, env: Record<string, string>, t
     let timer: ReturnType<typeof setTimeout> | undefined
     const child = spawnAgentProcess({ command: cli, args: ['--version'], env })
     const done = () => { if (!settled) { settled = true; clearTimeout(timer); resolve(out) } }
-    timer = setTimeout(() => { child.kill('SIGKILL'); done() }, timeoutMs)
+    timer = setTimeout(() => { stopHostProcess(child, 'SIGKILL'); done() }, timeoutMs)
     child.stdout?.on('data', (chunk: Buffer) => { if (out.length < 4096) out += chunk.toString() })
     child.stdin?.end()
     child.on('error', done)

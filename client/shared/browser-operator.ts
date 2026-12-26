@@ -93,20 +93,34 @@ const PASSED_WHEN_SET = ['HTTPS_PROXY', 'https_proxy', 'NO_PROXY', 'no_proxy', '
 /**
  * The operator's whole environment, built from nothing (design memo §33 1-2): never the member's
  * shell environment, never `CLAUDE_CONFIG_DIR`, another `CLAUDE_CODE_*`, `CLAUDE_AGENT_SDK_*`,
- * `XDG_*`, `ANTHROPIC_*` or a key. `pathDirs`: the CLI's folder (and its `node`'s), then /usr/bin:/bin.
+ * `XDG_*`, `ANTHROPIC_*` or a key. `pathDirs`: the CLI's folder (and its `node`'s), then the system's own.
+ * Windows names the same three things its own way: where the member's login is (USERPROFILE), the system folder a
+ * program needs to start and reach the network (SystemRoot), and the temporary folder (TEMP, TMP).
  */
-export function browserOperatorEnv(parent: Readonly<Record<string, string | undefined>>, options: { pathDirs: readonly string[]; tmpdir: string }): Record<string, string> {
+export function browserOperatorEnv(parent: Readonly<Record<string, string | undefined>>, options: { pathDirs: readonly string[]; tmpdir: string; windows: boolean }): Record<string, string> {
+  // Windows compares the names without case, and the parent is a plain copy of them.
+  const windowsValue = (name: string) => Object.entries(parent).find(([key]) => key.toUpperCase() === name.toUpperCase())?.[1]
+  const systemRoot = options.windows ? windowsValue('SystemRoot') : undefined
+  const systemDirs = options.windows ? (systemRoot ? [`${systemRoot}\\System32`] : []) : ['/usr/bin', '/bin']
   const env: Record<string, string> = {
-    PATH: [...new Set([...options.pathDirs, '/usr/bin', '/bin'])].join(':'),
-    TMPDIR: options.tmpdir,
+    PATH: [...new Set([...options.pathDirs, ...systemDirs])].join(options.windows ? ';' : ':'),
+    ...(options.windows ? { TEMP: options.tmpdir, TMP: options.tmpdir } : { TMPDIR: options.tmpdir }),
     LANG: 'en_US.UTF-8',
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_AUTOUPDATER: '1',
   }
   // The Team login lives in the member's home (the settings it could load are cut by the arguments).
-  for (const name of ['HOME', 'USER', 'LOGNAME'] as const) if (parent[name]) env[name] = parent[name] as string
-  for (const name of PASSED_WHEN_SET) if (parent[name]) env[name] = parent[name] as string
+  if (options.windows) {
+    const profile = windowsValue('USERPROFILE')
+    if (profile) env.USERPROFILE = profile
+    if (systemRoot) env.SystemRoot = systemRoot
+    // One spelling of each: two that differ in case are one variable there.
+    for (const name of PASSED_WHEN_SET.filter(n => n === n.toUpperCase())) { const value = windowsValue(name); if (value) env[name] = value }
+  } else {
+    for (const name of ['HOME', 'USER', 'LOGNAME'] as const) if (parent[name]) env[name] = parent[name] as string
+    for (const name of PASSED_WHEN_SET) if (parent[name]) env[name] = parent[name] as string
+  }
   return env
 }
 

@@ -17,7 +17,7 @@ export function createListServer(over: {
   const { log } = over
   const requests = new Map<string, { id: string; version: number; part: string; state: string; item: string; origin: string }>()
   const cards = new Map<string, Array<{ id: string; version: number }>>()
-  const writes = new Map<string, { id: string; state: string }>()
+  const writes = new Map<string, { id: string; state: string; checked: boolean; confirmed: { answer: string } | null }>()
   let ids = 0
   let admits = 0
   const ok = (value: unknown): BrowserLinesAnswer => ({ kind: 'ok', value })
@@ -30,13 +30,14 @@ export function createListServer(over: {
         const r = requests.get(b.application?.id ?? '')
         log.push(`permit ${r?.item}`)
         if (!r || r.state !== 'sending' || r.part !== b.application?.part || b.application.page !== 1) return no('BROWSER_REQUEST_PART_MISMATCH')
-        writes.set(runId, { id: r.id, state: 'permitted' })
+        writes.set(runId, { id: r.id, state: 'permitted', checked: false, confirmed: null })
         return ok({ write: 1, frame: 1, permittedAt: new Date().toISOString(), validMs: 5000 })
       },
-      async frameReport(_c: string, runId: string, b: { result: string }): Promise<BrowserLinesAnswer> {
+      async frameReport(_c: string, runId: string, b: { result: string; checked?: string }): Promise<BrowserLinesAnswer> {
         log.push(`report ${b.result}`)
         const w = writes.get(runId)!
         w.state = b.result
+        w.checked = b.checked === 'unchanged'
         requests.get(w.id)!.state = b.result
         return ok({})
       },
@@ -76,8 +77,20 @@ export function createListServer(over: {
         r.state = 'sending'
         return ok({})
       },
-      async frameGet(_c: string, runId: string) { const w = writes.get(runId); return ok({ writes: w ? [{ write: 1, state: over.recorded ?? w.state, checked: false }] : [] }) },
-      async frameConfirm(_c: string, _run: string, b: { write: number; answer: string }) { log.push(`confirm ${b.answer}`); return over.confirm?.() ?? ok({}) },
+      async frameGet(_c: string, runId: string) {
+        const w = writes.get(runId)
+        const state = over.recorded ?? w?.state
+        return ok({ writes: w ? [{ write: 1, state, confirmed: w.confirmed, ...(state === 'refused' ? { checked: w.checked } : {}) }] : [] })
+      },
+      async frameConfirm(_c: string, runId: string, b: { write: number; answer: string }) {
+        log.push(`confirm ${b.answer}`)
+        const w = writes.get(runId)
+        if (!w || (w.state !== 'unknown' && !(w.state === 'refused' && !w.checked))) return no('BROWSER_FRAME_NOT_UNKNOWN')
+        const other = over.confirm?.()
+        if (other && other.kind !== 'ok') return other
+        w.confirmed = { answer: b.answer }
+        return ok({})
+      },
     },
   }
 }

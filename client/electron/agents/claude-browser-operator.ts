@@ -3,9 +3,9 @@
  * memo §33.1): the member's own CLI with the Team login, started fresh for ONE step of the preview —
  * no tools, no MCP server (`--strict-mcp-config` with none given), no settings of the member's
  * (`--setting-sources ""`, `--safe-mode`), no slash commands, no session file, one turn — in a new
- * empty folder, with an environment built from nothing (`inheritEnv: false`, the 4th argument of
- * `spawnVoiceProcess`; `browserOperatorEnv`), the material as one stream-json user message on stdin (with the screen
- * image beside it for the window tools: `operatorInput`).
+ * empty folder, with an environment built from nothing (`browserOperatorEnv`),
+ * the material as one stream-json user message on stdin (with the screen image beside it for the
+ * window tools: `operatorInput`).
  *
  * - The CLI is resolved once per request to its real path (a regular, executable file) and that
  *   path is used for every step: nothing is looked up on PATH again.
@@ -27,7 +27,7 @@ import {
   type BrowserOperatorFailure, type BrowserOperatorImage, type BrowserOperatorPrompt,
 } from '../../shared/browser-operator'
 import type { BrowserOperatorToolset } from '../../shared/browser-operator-toolsets'
-import { spawnVoiceProcess } from '../voice-process'
+import { isFullPath, startHostProcess, stopHostProcess } from '../host-process'
 
 /** The CLI fixed for one request: its real path and the folders its PATH needs. */
 export interface BrowserOperatorCli {
@@ -72,20 +72,13 @@ export function operatorInput(material: unknown, image?: BrowserOperatorImage | 
 
 export type BrowserOperatorStepResult = { ok: true; text: string } | { ok: false; code: BrowserOperatorFailure | 'cancelled' }
 
-type Spawn = typeof spawnVoiceProcess
+type Start = typeof startHostProcess
 
 const VERSION_TIMEOUT_MS = 10_000
+const WINDOWS = process.platform === 'win32'
 
-/**
- * Every process the CLI started goes with it: the CLI runs in a process group of its own (`detached`),
- * and the whole group is killed (a hook's or a tool's child included), never only the CLI.
- */
-function killGroup(child: ReturnType<Spawn>) {
-  try {
-    if (child.pid) { process.kill(-child.pid, 'SIGKILL'); return }
-  } catch { /* the group is gone */ }
-  try { child.kill('SIGKILL') } catch { /* gone */ }
-}
+/** A step's folder goes with it. Windows refuses to remove one a program is still ending in, so it is tried again for a while. */
+const removeFolder = (dir: string) => fs.rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 }).catch(() => {})
 
 async function executableFile(path: string): Promise<boolean> {
   try {
@@ -123,16 +116,16 @@ async function nodeDirFor(script: string, original: string, parentPath: string |
   return null
 }
 
-function readVersion(cli: BrowserOperatorCli, parentEnv: BrowserOperatorStepJob['parentEnv'], cwd: string, spawn: Spawn): Promise<string> {
+function readVersion(cli: BrowserOperatorCli, parentEnv: BrowserOperatorStepJob['parentEnv'], cwd: string, start: Start): Promise<string> {
   return new Promise(resolve => {
     let out = ''
     let settled = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    const env = browserOperatorEnv(parentEnv, { pathDirs: cli.pathDirs, tmpdir: cwd })
-    let child: ReturnType<Spawn>
-    try { child = spawn(cli.path, ['--version'], { cwd, env, detached: true }, { inheritEnv: false }) } catch { resolve(''); return }
+    const env = browserOperatorEnv(parentEnv, { pathDirs: cli.pathDirs, tmpdir: cwd, windows: WINDOWS })
+    let child: ReturnType<Start>
+    try { child = start({ command: cli.path, args: ['--version'], cwd, env, ownGroup: true }) } catch { resolve(''); return }
     const done = () => { if (!settled) { settled = true; clearTimeout(timer); resolve(out) } }
-    timer = setTimeout(() => { killGroup(child); done() }, VERSION_TIMEOUT_MS)
+    timer = setTimeout(() => { stopHostProcess(child, 'SIGKILL'); done() }, VERSION_TIMEOUT_MS)
     child.stdout.on('data', (chunk: Buffer) => { if (out.length < 4096) out += chunk.toString() })
     child.stderr.resume()
     child.stdin.end()
@@ -144,25 +137,27 @@ function readVersion(cli: BrowserOperatorCli, parentEnv: BrowserOperatorStepJob[
 /**
  * The CLI for one request (design memo §33 1-2, 1-5): the app's `claude` resolved to its real path,
  * a regular executable file (else `cli-missing`), at least the floor (`--version` unreadable or
- * older: `cli-too-old`).
+ * older: `cli-too-old`). On Windows a program itself (`.exe`) only: a `.cmd` needs cmd.exe, which would read the
+ * operator's fixed prompt as its own words (`start-failed`).
  */
 export async function resolveClaudeBrowserOperatorCli(
-  cliPath: string, floor: string, parentEnv: BrowserOperatorStepJob['parentEnv'], spawn: Spawn = spawnVoiceProcess,
+  cliPath: string, floor: string, parentEnv: BrowserOperatorStepJob['parentEnv'], start: Start = startHostProcess,
 ): Promise<BrowserOperatorResolved> {
-  if (!cliPath.startsWith('/')) return { ok: false, code: 'cli-missing' }
+  if (!isFullPath(cliPath)) return { ok: false, code: 'cli-missing' }
   let real: string
   try { real = await fs.realpath(cliPath) } catch { return { ok: false, code: 'cli-missing' } }
   if (!(await executableFile(real))) return { ok: false, code: 'cli-missing' }
-  const nodeDir = await nodeDirFor(real, cliPath, parentEnv.PATH)
+  if (WINDOWS && !/\.exe$/i.test(real)) return { ok: false, code: 'start-failed' }
+  const nodeDir = WINDOWS ? undefined : await nodeDirFor(real, cliPath, parentEnv.PATH)
   if (nodeDir === null) return { ok: false, code: 'start-failed' }
   const cli: BrowserOperatorCli = { path: real, pathDirs: [dirname(real), ...(nodeDir ? [nodeDir] : [])] }
   const minimum = parseCliVersion(floor)
   const dir = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'acb-operator-')))
   try {
-    const version = parseCliVersion(await readVersion(cli, parentEnv, dir, spawn))
+    const version = parseCliVersion(await readVersion(cli, parentEnv, dir, start))
     if (!minimum || !version || compareCliVersions(version, minimum) < 0) return { ok: false, code: 'cli-too-old' }
   } finally {
-    await fs.rm(dir, { recursive: true, force: true }).catch(() => {})
+    await removeFolder(dir)
   }
   return { ok: true, cli }
 }
@@ -196,7 +191,7 @@ export function readOperatorMessage(
 }
 
 /** One step: one fresh CLI start, its answer text, or why it stopped (the child is killed). */
-export async function runClaudeBrowserOperatorStep(job: BrowserOperatorStepJob, spawn: Spawn = spawnVoiceProcess): Promise<BrowserOperatorStepResult> {
+export async function runClaudeBrowserOperatorStep(job: BrowserOperatorStepJob, start: Start = startHostProcess): Promise<BrowserOperatorStepResult> {
   if (job.signal.aborted) return { ok: false, code: 'cancelled' }
   // A new empty working folder and TMPDIR for every step, removed afterwards (realpath: macOS /var → /private/var).
   const cwd = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'acb-operator-')))
@@ -204,15 +199,15 @@ export async function runClaudeBrowserOperatorStep(job: BrowserOperatorStepJob, 
   try {
     tmp = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'acb-operator-tmp-')))
   } catch {
-    await fs.rm(cwd, { recursive: true, force: true }).catch(() => {})
+    await removeFolder(cwd)
     return { ok: false, code: 'start-failed' }
   }
   try {
     return await new Promise<BrowserOperatorStepResult>(resolve => {
-      const env = browserOperatorEnv(job.parentEnv, { pathDirs: job.cli.pathDirs, tmpdir: tmp })
-      let child: ReturnType<Spawn>
+      const env = browserOperatorEnv(job.parentEnv, { pathDirs: job.cli.pathDirs, tmpdir: tmp, windows: WINDOWS })
+      let child: ReturnType<Start>
       try {
-        child = spawn(job.cli.path, browserOperatorArgs(job.model, job.prompt, job.toolset),{ cwd, env, detached: true }, { inheritEnv: false })
+        child = start({ command: job.cli.path, args: browserOperatorArgs(job.model, job.prompt, job.toolset), cwd, env, ownGroup: true })
       } catch {
         resolve({ ok: false, code: 'start-failed' })
         return
@@ -229,8 +224,8 @@ export async function runClaudeBrowserOperatorStep(job: BrowserOperatorStepJob, 
         clearTimeout(timer)
         job.signal.removeEventListener('abort', cancel)
         lines.close()
-        // Whatever the outcome, nothing the CLI started outlives the step.
-        killGroup(child)
+        // Whatever the outcome, nothing the CLI started (a hook's child too) outlives the step: its whole group ends.
+        stopHostProcess(child, 'SIGKILL')
         resolve(result)
       }
       function cancel() { finish({ ok: false, code: 'cancelled' }) }
@@ -261,7 +256,7 @@ export async function runClaudeBrowserOperatorStep(job: BrowserOperatorStepJob, 
       child.stdin.end(operatorInput(job.material, job.image))
     })
   } finally {
-    await fs.rm(cwd, { recursive: true, force: true }).catch(() => {})
-    await fs.rm(tmp, { recursive: true, force: true }).catch(() => {})
+    await removeFolder(cwd)
+    await removeFolder(tmp)
   }
 }

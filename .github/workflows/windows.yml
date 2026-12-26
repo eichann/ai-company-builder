@@ -1,0 +1,60 @@
+name: Windows
+
+# The parts of the app that start another program differently on Windows, on GitHub's own Windows (windows-latest: a
+# standard runner, free for a public repository). Not a required check: a red run here holds no merge, it says the
+# Windows app would not start the browser operator. Runs for a pull request that touches these files and on every main.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main, 'next/**']
+    paths:
+      - client/electron/host-process.ts
+      - client/electron/agents/claude-browser-operator.ts
+      - client/electron/agents/process.ts
+      - client/electron/services/claude-cli.ts
+      - client/shared/browser-operator.ts
+      - client/tests/browser-operator-windows.test.ts
+      - .github/workflows/windows.yml
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  browser-operator:
+    name: Browser operator starts and stops (Windows)
+    # A draft runs nothing, as in ci.yml.
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # Not .github/actions/setup: the server's SQLite would be compiled here. The same tools, the app's packages alone,
+      # and no install script (these tests load none of what they build).
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter "./client..."
+      # The oldest version the operator accepts (shared/agents/registry.ts, browserOperatorCli.min), with no login.
+      - name: The real Claude Code
+        shell: bash
+        run: |
+          npm install --global --prefix "$RUNNER_TEMP/claude" @anthropic-ai/claude-code@2.1.329
+          echo "ACB_REAL_CLAUDE=$(cygpath -w "$RUNNER_TEMP/claude/node_modules/@anthropic-ai/claude-code/bin/claude.exe")" >> "$GITHUB_ENV"
+      # No test may be skipped here: a run that started nothing must not be green.
+      - name: The operator's Windows tests
+        working-directory: client
+        shell: bash
+        run: |
+          npx tsx --test --test-reporter=tap tests/browser-operator-windows.test.ts | tee "$RUNNER_TEMP/out.tap"
+          grep -q '^# skipped 0' "$RUNNER_TEMP/out.tap"

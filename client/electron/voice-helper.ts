@@ -1,10 +1,10 @@
 import { createInterface } from 'node:readline'
-import { spawnVoiceProcess } from './voice-process'
+import { startHostProcess, stopHostProcess } from './host-process'
 import { HELPER_TIMEOUT_MS } from './voice-probe'
 import type { RecognitionEvent } from './voice-session'
 import { logCode, logInfo } from './app-log'
 
-type Helper = { child: ReturnType<typeof spawnVoiceProcess>; emit?: (event: RecognitionEvent) => void; finished: boolean; startedAt: number; ready: boolean }
+type Helper = { child: ReturnType<typeof startHostProcess>; emit?: (event: RecognitionEvent) => void; finished: boolean; startedAt: number; ready: boolean }
 
 // One idle executable, with no microphone or audio engine open. A fresh helper
 // owns each recording so cancellation still terminates all capture immediately.
@@ -19,12 +19,12 @@ export class VoiceHelperPool {
     this.idle = this.create()
   }
   private create(): Helper {
-    const child = spawnVoiceProcess(this.binary, ['--standby'])
+    const child = startHostProcess({ command: this.binary, args: ['--standby'], env: process.env })
     const helper: Helper = { child, finished: false, startedAt: 0, ready: false }
     this.helpers.add(helper)
     // Same launch budget as the one-shot probe: on a loaded Mac the exec alone
     // can take 10+ s, and a recording may already have been handed this helper.
-    const timer = setTimeout(() => child.kill('SIGKILL'), HELPER_TIMEOUT_MS)
+    const timer = setTimeout(() => stopHostProcess(child, 'SIGKILL'), HELPER_TIMEOUT_MS)
     createInterface({ input: child.stdout }).on('line', line => {
       try {
         const data = JSON.parse(line)
@@ -69,12 +69,12 @@ export class VoiceHelperPool {
     helper.child.stdin.write(JSON.stringify({ command: 'start', deviceId }) + '\n')
     return {
       stop: () => helper.child.stdin.end(),
-      cancel: () => { helper.finished = true; helper.child.kill('SIGKILL'); this.warmUp() },
+      cancel: () => { helper.finished = true; stopHostProcess(helper.child, 'SIGKILL'); this.warmUp() },
     }
   }
   dispose() {
     this.disposed = true
-    for (const helper of this.helpers) { helper.finished = true; helper.child.kill('SIGKILL') }
+    for (const helper of this.helpers) { helper.finished = true; stopHostProcess(helper.child, 'SIGKILL') }
     this.idle = undefined
   }
 }

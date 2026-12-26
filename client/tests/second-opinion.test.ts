@@ -39,7 +39,7 @@ import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 function scriptedClaude(lines: unknown[], { close = true }: { close?: boolean } = {}) {
   const calls: { args: string[]; options: { cwd?: string; env?: Record<string, string> }; stdin: string; killed?: string }[] = []
-  const spawn = ((_cli: string, args: string[], options: { cwd?: string; env?: Record<string, string> }) => {
+  const spawn = (({ args, ...options }: { args: string[]; cwd?: string; env?: Record<string, string> }) => {
     const child = new EventEmitter() as EventEmitter & { stdout: PassThrough; stderr: PassThrough; stdin: PassThrough; kill: (signal: string) => void }
     child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.stdin = new PassThrough()
     const call: (typeof calls)[number] = { args, options, stdin: '' }

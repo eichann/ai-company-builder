@@ -244,6 +244,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
    * page's original go out on its own, so a held write is never sent and is told `unknown`, never `not_sent`.
    */
   let originalMayHaveGone = false
+  /** The same, of a write nobody had handed over yet: it has no record at all. */
+  let leftUnrecorded = false
   /** `abandon` ran: what was held is kept as unknown and the run is over (the end of the run need not wait again). */
   let gaveUp = false
   /** What this run made, by the frame that made it: only ids the server recorded (the same answers its permits read). */
@@ -683,6 +685,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
      */
     abandon(why: 'timeout' | 'detached') {
       if (why === 'detached' && pending.size > 0) originalMayHaveGone = true
+      else if (why === 'detached') leftUnrecorded = true
       closed = true
       gaveUp = true
       if (pending.size > 0) locked = true
@@ -724,6 +727,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       ...[...pending, ...(unseen && unseenHeld ? [unseenHeld] : [])].map(h => ({ state: 'sending' as const, frame: h.frame, afterAction: h.afterAction, why: null, ...(h.pressed ? { pressed: h.pressed } : {}) })),
     ],
     gaveUp: () => gaveUp,
+    /** The window lost the page while a write of it may have gone out that is in no record here. */
+    leftUnrecorded: () => leftUnrecorded,
     locked: () => locked,
     records: () => records.slice(),
     log: () => log.slice(),

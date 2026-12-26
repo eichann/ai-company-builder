@@ -1592,6 +1592,8 @@ export interface WorkCardInput {
   end: WorkEnd
   summary: string | null
   writes: ReadonlyArray<{ line: string; outcome: BrowserRunWriteOutcome; status: number | null; refusal?: 'unchanged' | 'unconfirmed'; signedOut?: true }>
+  /** The lines of the writes in doubt, as the outcome says it (`WorkOutcome.inDoubt`): each is to be looked for on the site. */
+  inDoubt: readonly string[]
   afterReads: readonly AfterReadResult[]
   checks: readonly WorkCheck[]
   comparedName: string | null
@@ -1652,7 +1654,6 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
   // The operator's summary: only when it finished (`done`). A stop has none, and an empty 「読み取れませんでした」 row there
   // told the member nothing (owner 2026-11-27); a `done` without words still says it could not be read.
   if (input.summary !== null) sections.push({ heading: CW.summary, rows: [{ label: '', value: input.summary ? read(input.summary) : unreadable }] })
-  const unknown = input.writes.filter(w => w.outcome === 'unknown')
   // "The site answered success" is not "done" (agent-browser.md "Sent is not done"): the card is all ✓ only when reading back
   // matched what the run promised and sent; a run nothing could be compared for is not ✓ (Codex review point 8).
   const business = input.end.kind === 'done' ? input.end.business ?? 'unconfirmed' : null
@@ -1666,7 +1667,7 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
       : `${WW.stoppedBy[input.end.why]}${input.end.refusedWrite ? WW.alsoRefused : ''}${input.end.nothingWritten ? CW.stoppedNothingSent : CW.stoppedSplit}`,
     sections,
     checks,
-    notes: unknown.map(w => CW.byHand(w.line)),
+    notes: input.inDoubt.map(CW.byHand),
   }
 }
 

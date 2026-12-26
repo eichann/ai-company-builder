@@ -90,7 +90,7 @@ export function MoreSection({ title, children }: { title: string; children: Reac
  *   Never put such a thing in `more`.
  * - `primary` is the card's one main button; the others stand beside it. (`client/tests/info-card.test.ts`)
  */
-export function InfoCard({ state, about, title, where, line, alerts = [], keyValues, values = [], children, primary, others, note, more, actionsStay = false, part = false, label, className = '', cardRef, data }: {
+export function InfoCard({ state, about, title, where, line, alerts = [], keyValues, values = [], children, primary, others, note, more, moreOpen, actionsStay = false, part = false, label, className = '', cardRef, data }: {
   state: InfoCardState
   /** Above the title: the record the whole card is of, when the page around it does not say so first. */
   about?: ReactNode
@@ -109,6 +109,8 @@ export function InfoCard({ state, about, title, where, line, alerts = [], keyVal
   note?: ReactNode
   /** Behind ［くわしく］, closed at first. */
   more?: ReactNode
+  /** ［くわしく］ is open at first: what the member is to do is in it. */
+  moreOpen?: boolean
   /** The buttons stay in reach at the bottom of the view while a long card is on it. */
   actionsStay?: boolean
   /** Drawn inside a row of another card, which says its title and state: no frame, no title line. */
@@ -145,7 +147,7 @@ export function InfoCard({ state, about, title, where, line, alerts = [], keyVal
         </div>
       )}
       {more && (
-        <details className="group/more mt-3 border-t border-[color:var(--color-border)] pt-2 text-small text-text-muted">
+        <details open={moreOpen} className="group/more mt-3 border-t border-[color:var(--color-border)] pt-2 text-small text-text-muted">
           <summary className="flex cursor-pointer list-none items-center gap-1 rounded-small hover:text-text [&::-webkit-details-marker]:hidden">
             <CaretRight size={12} aria-hidden className="transition-transform group-open/more:rotate-90" />くわしく
           </summary>

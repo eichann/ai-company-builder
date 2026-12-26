@@ -2,6 +2,7 @@ import { createInterface } from 'node:readline'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { stopHostProcess } from '../host-process'
 import { spawnAgentProcess } from './process'
 
 // Only the JSON-RPC envelope is shared here; provider payloads stay in codex.ts.
@@ -82,7 +83,7 @@ export class CodexRpc {
     this.lines.close()
     this.child.stdin!.end()
     const child = this.child
-    const timer = setTimeout(() => { if (child.exitCode === null) child.kill('SIGKILL') }, 2000)
+    const timer = setTimeout(() => { if (child.exitCode === null) stopHostProcess(child, 'SIGKILL') }, 2000)
     timer.unref()
     child.once('exit', () => clearTimeout(timer))
   }
