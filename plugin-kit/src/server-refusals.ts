@@ -2,7 +2,8 @@
  * `parent-audience`: a declaration the server refuses every time, said at `check` instead of at the first record in a
  * test company (an FDE's first plugin met it there, 2026-12-27). A type following (`place_follows`) a parent whose type
  * says who reads it (`audience`): the server links no record to such a parent, unless both types are read by the same
- * roles (`sameReadersByRole`, the one rule the server asks too).
+ * roles (`sameReadersByRole`, the one rule the server asks too). Where the records are is not known here: a child
+ * placed outside its parent's place is still refused by the server, which `check` cannot tell.
  *
  * The server asks it of the stored types (record-engine/audience.ts), the kit of the declarations;
  * tests/server-refusals.test.ts asks both and fails when they part. Not seen: a parent named by an interface

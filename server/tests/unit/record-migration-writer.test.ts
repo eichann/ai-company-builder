@@ -230,6 +230,16 @@ describe('a parent whose type names its readers', () => {
     expect(reason(moved().made)).toBe('wider-than-parent')
   })
 
+  it.each([['a holder who reads both places', '["u-alice"]'], ['no holder', '[]']])('the same role, with %s: the new record\'s place must be within the parent\'s too', (_name, holders) => {
+    types(['[{ role: desk }]', 'edu'], ['[{ role: desk }]', 'edu'])
+    run("UPDATE plugin_role_assignments SET user_ids = ? WHERE plugin_id = 'edu' AND role = 'desk'", holders)
+    const [open, placed] = [student(), student({ folder: '法人研修' })]
+    const r = start([open, placed])
+    const contract = value(writer.make(CO, r.id, { oldIds: [placed], role: 'contract', groupKey: 'c', type: 'edu_contract', title: 'X', state: 'active', fields: {}, links: {} }))
+    const enrol = (old: string) => reason(writer.make(CO, r.id, { oldIds: [old], role: 'enrollment', groupKey: old, type: 'edu_enrollment', title: '在籍', state: 'enrolled', fields: {}, links: { contract: [contract.recordId] } }))
+    expect([enrol(open), enrol(placed)]).toEqual(['wider-than-parent', 'ok'])
+  })
+
   it('a folder only the parent\'s readers read today does not stand in for the same roles', () => {
     types(['[{ role: desk }]', 'edu'], ['[{ role: check }]', 'edu'])
     run("UPDATE scope_rules SET subject_type = 'user', subject_id = 'u-bob' WHERE id = 'r3'")

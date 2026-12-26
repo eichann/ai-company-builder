@@ -17,7 +17,7 @@ import { coreTypeDefinitions } from '../../../shared/core/core-types'
 import type { ScopeWithRules } from '../../../shared/core/permissions'
 import { implementsInterface, interfaceDef, type LinkDef, type TypeDefinition } from '../../../shared/core/record-types'
 import type { RecordAccessRow, RecordLinkRow, RecordRepository } from '../../ports/records'
-import { subjectUserIds } from '../../../shared/core/who-subjects'
+import { sameRoleList, subjectUserIds } from '../../../shared/core/who-subjects'
 import { audienceUserIds, BY_PLACE, listedUserIds, recordReader } from '../record-access'
 import { currentTypes } from '../record-index'
 import type { Role } from '../../../shared/core/roles'
@@ -58,7 +58,8 @@ type Place = Pick<RecordAccessRow, 'id' | 'type' | 'scopeId' | 'path' | 'folder'
 
 /**
  * Is every member who reads `task` also a reader of `bundle` (and `task` in `bundle`'s audience, when it has one)? `roleOf` is the company's role of a
- * member (null = not a member: left out).
+ * member (null = not a member: left out). Two read by the same roles are compared by their places alone too: who holds
+ * a role changes, so what is the same for both never stands in for the child's place being within the parent's.
  */
 export function placeWithin(
   companyId: string, scopes: ScopeWithRules[], roleOf: (userId: string) => Role | null, task: Place, bundle: Place,
@@ -67,6 +68,8 @@ export function placeWithin(
   // By the audience itself, not by who is in it today: two that hold the same people now part when one changes
   // (records.md "Audiences").
   if (bundle.audience && task.audience?.id !== bundle.audience.id) return false
+  if (sameRoleList(task.typeAudience ?? [], bundle.typeAudience ?? [])
+    && !placeWithin(companyId, scopes, roleOf, { ...task, typeAudience: null }, { ...bundle, typeAudience: null })) return false
   const named = new Set<string>()
   for (const s of scopes) {
     for (const r of s.rules) {

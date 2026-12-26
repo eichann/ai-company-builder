@@ -307,14 +307,14 @@ ${audience}
   const holders = (plugin: string, role: string, ...users: string[]) =>
     run('INSERT OR REPLACE INTO plugin_role_assignments (company_id, plugin_id, role, user_ids, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?)', CO, plugin, role, JSON.stringify(users), TS, 'u-owner')
   /** Both types stored, and an order of `u-legal` in 営業部, whose every member reads the folder. */
-  function order(parent: string, child: string, childPlugin = PLUGIN): string {
+  function order(parent: string, child: string, childPlugin = PLUGIN, folder = '営業部'): string {
     const p = def('shop_order', PARENT(parent)); const c = def('order_check', CHILD(child))
     if (childPlugin === PLUGIN) expect(storeBusinessTypes(source, CO, PLUGIN, { contract: typeOf(TYPE(1)), shop_order: p, order_check: c }, TS)).toEqual([])
     else {
       expect(storeBusinessTypes(source, CO, PLUGIN, { contract: typeOf(TYPE(1)), shop_order: p }, TS)).toEqual([])
       expect(storeBusinessTypes(source, CO, childPlugin, { order_check: c }, TS)).toEqual([])
     }
-    const r = engine.create(m('u-owner'), HUMAN, { type: 'shop_order', title: '見本', folder: '営業部', fields: { keeper: 'u-rep1' } })
+    const r = engine.create(m('u-owner'), HUMAN, { type: 'shop_order', title: '見本', folder, fields: { keeper: 'u-rep1' } })
     if (!r.ok) throw new Error(JSON.stringify(r.body))
     return r.value.record.id
   }
@@ -357,6 +357,25 @@ ${audience}
     holders(PLUGIN, 'legal', 'u-mgr')
     holders(PLUGIN, 'checker')
     for (const id of [parent, ...children]) expect(readers(id)).toEqual(['u-admin', 'u-mgr', 'u-owner'])
+  })
+
+  it.each([['a holder who reads both places', ['u-legal']], ['no holder', []]] as const)('the same roles, with %s: the child\'s place must be within the parent\'s too', async (_name, now) => {
+    // 法務部 is read by two people; 営業部, where the child is, by everyone.
+    run("INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES ('s-legal', ?, '法務部', 'folder', ?)", CO, TS)
+    for (const [id, type, subject, can] of [['l0', 'everyone', null, 0], ['l1', 'user', 'u-legal', 1], ['l2', 'user', 'u-rep1', 1]]) {
+      run("INSERT INTO scope_rules (id, scope_id, company_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 's-legal', ?, ?, ?, ?, ?, ?)", id, CO, type, subject, can, can, TS)
+    }
+    holders(PLUGIN, 'legal', ...now)
+    const both = 'audience: [{ role: legal }]'
+    const parent = order(both, both, PLUGIN, '法務部')
+    const ways = await everyWay(parent)
+    expect(ways).toMatchObject({ 'made, place given': null, 'linked later': null, 'linked by an action': null })
+    // The two ways that put the child in the parent's own place link it there (narrowing: when its 担当 still reads it).
+    expect(ways['made, place left out']).not.toBeNull()
+    const linked = Object.values(ways).filter((id): id is string => id !== null)
+    expect(linked.map(id => row(id).folder)).toEqual(linked.map(() => '法務部'))
+    holders(PLUGIN, 'legal', 'u-rep1', 'u-rep2')
+    for (const id of [parent, ...linked]) expect(readers(id)).toEqual(['u-admin', 'u-owner', 'u-rep1'])
   })
 
   it('a person field in either, even of the same name and holding the same person now: refused', async () => {

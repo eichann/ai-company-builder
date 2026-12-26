@@ -105,9 +105,12 @@ export interface TypeReaders { audience?: readonly WhoSubject[]; plugin: string 
  * what is declared.
  */
 export function sameReadersByRole(child: TypeReaders, parent: TypeReaders): boolean {
-  const [a, b] = [child.audience ?? [], parent.audience ?? []]
-  return !!child.plugin && child.plugin === parent.plugin && a.length > 0 && a.length === b.length
-    && a.every((s, i) => s.type === 'role' && b[i].type === 'role' && s.id === b[i].id)
+  return !!child.plugin && child.plugin === parent.plugin && sameRoleList(child.audience ?? [], parent.audience ?? [])
+}
+
+/** Two lists of roles and nothing else, the same in the same order (whose roles they are is the caller's to know). */
+export function sameRoleList(a: readonly WhoSubject[], b: readonly WhoSubject[]): boolean {
+  return a.length > 0 && a.length === b.length && a.every((s, i) => s.type === 'role' && b[i].type === 'role' && s.id === b[i].id)
 }
 
 /**
