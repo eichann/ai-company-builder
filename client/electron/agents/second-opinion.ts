@@ -31,7 +31,7 @@ import {
   secondOpinionMessage, secondOpinionToolId, secondOpinionToolName, validateSecondOpinionInput, visibleConversation,
   type ConversationMessage, type SecondOpinionErrorCode, type SecondOpinionRecord, type ShownFile,
 } from '../../shared/agents/second-opinion'
-import { placeInCompany } from '../../shared/pc-path'
+import { placeInCompany } from '../pc-place'
 import { excludedFolderOf } from '../../shared/sparse-paths'
 import { decidePrivateWrite, privateConfirmMessage, privateFolderOfPath, recordPrivateConsent, type PrivateReadContext, type PrivateReadState } from '../private-read-guard'
 import { startLoopbackMcp } from './loopback-mcp'
