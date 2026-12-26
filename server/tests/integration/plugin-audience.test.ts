@@ -639,6 +639,25 @@ describe('the company deleted', () => {
   })
 })
 
+describe('what a member asks their AI to make (owner decision 2026-12-27)', () => {
+  const make = async (user: string) => call({ token: await tokenFor(user), method: 'POST', path: '/api/records-ai/item', body: { type: 'deal', title: 'AI に頼んだ案件' } })
+  const readersOf = async (id: string) => Promise.all(['pa-owner', 'pa-member', 'pa-boss', 'pa-reader'].map(u => reads(u, id, u === 'pa-owner' ? 'owner' : 'member')))
+
+  it('nobody chose → refused; some chose → made, for exactly the people of a record made on the screen, also when the choice is widened later', async () => {
+    expect(await make('pa-member')).toMatchObject({ status: 400, body: { code: 'PLACE_REQUIRED' } })
+    expect(save(people('pa-member')).ok).toBe(true)
+    const r = await make('pa-member')
+    expect(r.status, JSON.stringify(r.body)).toBe(201)
+    const byAi = r.body.data.record.id as string
+    const byHand = (await call({ user: 'pa-member', method: 'POST', path: `/api/companies/${CO}/records/item`, body: { type: 'deal', title: '画面から', place: 'company' } })).body.data.record.id as string
+    expect([audienceOf(byAi), audienceOf(byHand)]).toEqual([chosenId(), chosenId()])
+    expect([await readersOf(byAi), await readersOf(byHand)]).toEqual([[true, true, false, false], [true, true, false, false]])
+    expect((await make('pa-reader')).status).toBeGreaterThanOrEqual(400)
+    expect(save(EVERYONE).ok).toBe(true)
+    expect([await readersOf(byAi), await readersOf(byHand)]).toEqual([[true, true, true, true], [true, true, true, true]])
+  })
+})
+
 describe('as many as a company has', () => {
   it('552 records change hands in one go without holding the server up', () => {
     const more = 552 - linked().length
