@@ -691,6 +691,13 @@ describe('when it does not come to an answer', () => {
     }
   })
 
+  it('…and never pushes a question still waited for off the list of the one asked', async () => {
+    const older = await askedMori()
+    const newer = await askedMori()
+    await act(newer.id, 'park')
+    expect(handle.runQuestions.openTo(mori.userId, 1).map((q: Json) => q.id)).toEqual([older.q])
+  })
+
   it('…and the app of the one asked hears it, though they cannot read the work', async () => {
     const { id } = await askedMori(visit(ito, {}, [ito.userId]))
     const heard: string[] = []
@@ -735,6 +742,7 @@ describe('when it does not come to an answer', () => {
       expect(write(q)).toMatchObject({ ok: false, body: { code: 'QUESTION_OVER' } })
       expect([runState(t.run.id), turnsOf(ito).includes(id)]).toEqual(['open', false])
       await act(id, 'back')
+      expect(await claim(ito, id, {})).toMatchObject({ ok: false, body: { code: 'RUN_NEEDS_NEWER_APP' } })
       expect((await claim(ito, id)).value.continues.answers).toMatchObject([{ answer: '入口' }])
     }
   })
