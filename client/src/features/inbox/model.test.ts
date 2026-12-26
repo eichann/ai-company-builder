@@ -107,6 +107,14 @@ test('one meeting is one row: its 「議事録が届きました」 notice is th
   assert.equal(v.counts.news, 1)
 })
 
+test('what should have begun after a meeting did not: あなた待ち on the meeting\'s one row, which opens the meeting; begun, it waits no more', () => {
+  const told = (extra: Partial<NotificationItem> = {}) => inboxView(state([], [notice('after_meeting_not_started', 'meeting-a', AFTER, false, extra)]), [meeting('meeting-a', 'read')])
+  const [row, ...others] = told().waiting
+  assert.equal(others.length, 0)
+  assert.deepEqual([row.key, row.line, row.badge.tone, row.action.kind], ['record:meeting-a', 'after_meeting_not_started の知らせ', 'needsAction', 'openRecord'])
+  assert.equal(told({ settled: true }).counts.waiting, 0)
+})
+
 test('a meeting the AI reads is shown but never counted; a finished one is 新着 until looked at here; this PC\'s AI stopped on one is あなた待ち', () => {
   const v = inboxView(state([], []), [meeting('meeting-r', 'reading'), meeting('meeting-d', 'read'), meeting('meeting-s', 'read', { seen: true }), meeting('meeting-x', 'stopped', { stop: 'failed' })])
   assert.deepEqual(v.moving.map(i => i.key), ['record:meeting-r'])

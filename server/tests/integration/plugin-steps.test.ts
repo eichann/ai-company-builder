@@ -19,7 +19,7 @@
  * - a person's start: only `start: person` steps, only at the step's state;
  * - another company: the record and the plugin are missing, no turns.
  */
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { execFileSync } from 'child_process'
 import { join } from 'path'
@@ -749,6 +749,214 @@ describe('a meeting read moves its まとまり to the business plugin\'s step (
     at.run('2025-12-01T00:00:00.000Z', CO, deal)
     at.run('2026-01-01T00:00:00.000Z', CO, old)
     expect(await services.pluginSteps.afterMeeting(member, old)).toEqual({ ok: true, value: { notStarted: false } })
+  })
+
+  describe('what a meeting should have begun and did not: the clock begins it, and only then a person is told', () => {
+    const MIN = 60_000
+    const deal = () => recordOf('1000000002')
+    /** The meeting was read or linked `minutes` ago, and nobody wrote on the deal since. */
+    const ago = (m: string, minutes: number) => {
+      db.prepare("UPDATE record_ledger SET at = '2025-12-01T00:00:00.000Z' WHERE company_id = ? AND record_id = ?").run(CO, deal())
+      db.prepare('UPDATE record_ledger SET at = ? WHERE company_id = ? AND record_id = ?').run(new Date(Date.now() - minutes * MIN).toISOString(), CO, m)
+    }
+    const tick = async () => { expect(await services.serverClock.runOnce()).toMatchObject({ ran: true, failedCompanies: 0 }) }
+    const told = (who: Json, m: string) => (services.notifications.list(who).value.items as Json[]).filter(i => i.kind === 'after_meeting_not_started' && i.recordId === m)
+    /** Read by the owner, whose the deal is not: the engine refuses their move, and lets its person's. */
+    const readByOwner = async (members: string[] | null = null) => {
+      const m = meeting(deal(), 'reading', owner.userId, members)
+      expect(await finish(owner, m)).toMatchObject({ ok: true })
+      return m
+    }
+    /** The deal's type with its move to the step changed, for `during`. */
+    const withMove = async (change: (actions: Json) => Json, during: () => Promise<void>) => {
+      const row = db.prepare("SELECT version, definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO) as Json
+      const def = JSON.parse(row.definition)
+      const put = (text: string) => db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(text, CO, row.version)
+      put(JSON.stringify({ ...def, actions: change(def.actions) }))
+      try { await during() } finally { put(row.definition) }
+    }
+    // The business was on long before these meetings.
+    let on: Json[] = []
+    let types: Json[] = []
+    beforeAll(() => {
+      on = db.prepare('SELECT rowid, at FROM plugin_history WHERE company_id = ?').all(CO) as Json[]
+      types = db.prepare('SELECT rowid, created_at FROM record_types WHERE company_id = ?').all(CO) as Json[]
+      db.prepare("UPDATE plugin_history SET at = '2025-01-01T00:00:00.000Z' WHERE company_id = ?").run(CO)
+      db.prepare("UPDATE record_types SET created_at = '2025-01-01T00:00:00.000Z' WHERE company_id = ?").run(CO)
+    })
+    afterAll(() => {
+      for (const h of on) db.prepare('UPDATE plugin_history SET at = ? WHERE rowid = ?').run(h.at, h.rowid)
+      for (const t of types) db.prepare('UPDATE record_types SET created_at = ? WHERE rowid = ?').run(t.created_at, t.rowid)
+    })
+    beforeEach(() => { setState(deal(), 'talking') })
+    // Nothing of one test is left for the next one's clock.
+    afterEach(() => {
+      setState(deal(), 'talking')
+      db.prepare("UPDATE record_ledger SET at = '2025-12-01T00:00:00.000Z' WHERE company_id = ? AND record_id LIKE 'meeting-ps%'").run(CO)
+    })
+
+    it('failed on the way: begun once by the clock, for whoever linked it, and nobody is told', async () => {
+      const m = meeting(null, 'read')
+      await linkOnly(m, deal())
+      const { version } = stateOf(deal())
+      ago(m, 1)
+      await tick()
+      expect(stateOf(deal())).toEqual({ state: 'talking', version })
+      ago(m, 5)
+      await tick()
+      expect(stateOf(deal())).toEqual({ state: 'after_meeting', version: version + 1 })
+      expect((services.recordEngine.history(member, deal()).value.entries as Json[]).at(-1)).toMatchObject({ action: 'meeting_held', actorId: member.userId, actorKind: 'ai' })
+      // Done and gone on: never a second time for this meeting.
+      await services.recordEngine.act(member, aiOf(member), deal(), 'reflected', { expectedVersion: version + 1 })
+      setState(deal(), 'talking')
+      await tick()
+      expect(stateOf(deal()).state).toBe('talking')
+      expect(told(member, m)).toEqual([])
+    })
+
+    it('still not begun after half an hour: told once to whose the deal is, whose press begins it, and over once it began', async () => {
+      const m = await readByOwner()
+      ago(m, 20)
+      await tick()
+      expect(told(member, m)).toEqual([])
+      ago(m, 31)
+      await tick()
+      await tick()
+      expect(told(member, m)).toEqual([expect.objectContaining({
+        read: false, recordId: m, text: `「商談 ${n}」のあとの準備が、まだ始まっていません。会議を開いて［もう一度］を押してください`,
+        desktop: { title: '会議のあとの準備が始まっていません', body: `商談 ${n}` },
+      })])
+      expect(told(member, m)[0].settled).toBeUndefined()
+      // Told to the app over a night or a weekend too: it says when to interrupt, and this goes by itself once it is over.
+      db.prepare("UPDATE notifications SET created_at = ? WHERE company_id = ? AND record_id = ?").run(new Date(Date.now() - 60 * 60 * MIN).toISOString(), CO, m)
+      expect(told(member, m)[0].desktop).toBeDefined()
+      // The way gone meanwhile: the meeting offers no ［もう一度］, so nothing asks for it.
+      await withMove(() => ({}), async () => { expect(told(member, m)).toEqual([expect.objectContaining({ settled: true })]) })
+      expect(told(owner, m)).toEqual([])
+      expect(await services.pluginSteps.startAfterMeetingAgain(member, m)).toEqual({ ok: true, value: { notStarted: false, started: true } })
+      expect(told(member, m)).toEqual([expect.objectContaining({ settled: true })])
+      expect(told(member, m)[0].desktop).toBeUndefined()
+      await tick()
+      expect(told(member, m)).toHaveLength(1)
+    })
+
+    it('never told: no deal, a deal with no way to a step, two ways, a press that would be refused, gone on by hand, or too old', async () => {
+      const quiet = async (m: string, why: string) => { await tick(); expect([member, owner].flatMap(w => told(w, m)), why).toEqual([]); expect(stateOf(deal()).state, why).not.toBe('after_meeting') }
+      const alone = meeting(null)
+      expect(await finish(member, alone)).toMatchObject({ ok: true })
+      ago(alone, 60)
+      await quiet(alone, 'no deal')
+
+      // A meeting the deal's person does not read: nothing of it reaches them, not even that it was.
+      const theirs = await readByOwner([owner.userId])
+      ago(theirs, 60)
+      await quiet(theirs, 'not theirs to read')
+      expect(db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE company_id = ? AND record_id = ? AND user_id = ? AND kind = 'after_meeting_not_started'").get(CO, theirs, member.userId)).toEqual({ n: 0 })
+      expect(await services.pluginSteps.afterMeeting(member, theirs)).toEqual({ ok: true, value: { notStarted: false } })
+
+      const m = await readByOwner()
+      ago(m, 60)
+      await withMove(a => Object.fromEntries(Object.entries(a).filter(([name]) => name !== 'meeting_held')), () => quiet(m, 'nothing begins after a meeting'))
+      await withMove(a => ({ ...a, meeting_held_again: a.meeting_held }), () => quiet(m, 'two ways'))
+      await withMove(a => ({ ...a, meeting_held: { ...a.meeting_held, who: ['ai', 'role:nobody'] } }), () => quiet(m, 'their press would be refused'))
+      db.prepare('UPDATE record_ledger SET at = ? WHERE company_id = ? AND record_id = ? AND version = (SELECT MAX(version) FROM record_ledger WHERE company_id = ? AND record_id = ?)').run(ts(), CO, deal(), CO, deal())
+      await quiet(m, 'gone on by hand')
+      ago(m, 25 * 60)
+      await quiet(m, 'too old')
+      // The same meeting, nothing of that: told (what the lines above rest on).
+      ago(m, 60)
+      await tick()
+      expect(told(member, m)).toHaveLength(1)
+    })
+
+    it('the work begun late is one the person asked for when their own press linked the meeting, not when a plugin\'s screen did', async () => {
+      for (const via of [null, '{"plugin":"sample-sales","version":"0.1.0"}']) {
+        const m = meeting(null, 'read')
+        await linkOnly(m, deal())
+        ago(m, 5)
+        db.prepare('UPDATE record_ledger SET via = ? WHERE company_id = ? AND record_id = ?').run(via, CO, m)
+        expect(await services.pluginSteps.startLate(CO, 10)).toEqual([])
+        expect(stateOf(deal()).state).toBe('after_meeting')
+        expect(askedOn(deal()), String(via)).toBe(via === null)
+        setState(deal(), 'talking')
+      }
+    })
+
+    it('a version or a type that came after the meeting: the clock takes up none of the earlier ones, tells nobody, and does what comes later', async () => {
+      const at = (minutes: number) => new Date(Date.now() - minutes * MIN).toISOString()
+      const version = {
+        come: () => companyData.forCompany(CO).plugins.addHistory({ id: 'ps-later', pluginId: 'sample-sales', action: 'change', at: at(40), by: owner.userId, change: '{}' }),
+        gone: () => db.prepare("DELETE FROM plugin_history WHERE company_id = ? AND id = 'ps-later'").run(CO),
+      }
+      const type = {
+        come: () => db.prepare("UPDATE record_types SET created_at = ? WHERE company_id = ? AND name = 'deal' AND version = (SELECT MAX(version) FROM record_types WHERE company_id = ? AND name = 'deal')").run(at(40), CO, CO),
+        gone: () => db.prepare("UPDATE record_types SET created_at = '2025-01-01T00:00:00.000Z' WHERE company_id = ? AND name = 'deal'").run(CO),
+      }
+      for (const [what, later] of Object.entries({ version, type })) {
+        const m = meeting(null, 'read')
+        await linkOnly(m, deal())
+        ago(m, 60)
+        later.come()
+        try {
+          await tick()
+          expect(stateOf(deal()).state, what).toBe('talking')
+          expect(told(member, m), what).toEqual([])
+          // ［もう一度］ on the meeting is there as before.
+          expect(await services.pluginSteps.afterMeeting(member, m), what).toEqual({ ok: true, value: { notStarted: true } })
+          ago(m, 5)
+          await tick()
+          expect(stateOf(deal()).state, what).toBe('after_meeting')
+          setState(deal(), 'talking')
+          ago(m, 25 * 60)
+        } finally { later.gone() }
+      }
+    })
+
+    it('while the AI is stopped (everyone\'s, or a member\'s own) the clock begins nothing and tells nobody; released, it does', async () => {
+      const m = meeting(null, 'read')
+      await linkOnly(m, deal())
+      const theirs = await readByOwner()
+      const under = async (body: Json, during: () => Promise<void>) => {
+        const before = new Set((services.agentStops.get(owner).value.active as Json[]).map(s => s.id))
+        const mine = (services.agentStops.stop(owner, body).value.active as Json[]).filter(s => !before.has(s.id))
+        expect(mine).toHaveLength(1)
+        try { await during() } finally { for (const s of mine) services.agentStops.release(owner, s.id) }
+      }
+      for (const body of [{}, { userId: member.userId }]) {
+        await under(body, async () => {
+          ago(m, 60)
+          ago(theirs, 60)
+          await tick()
+          expect(stateOf(deal()).state).toBe('talking')
+          expect([m, theirs].flatMap(id => told(member, id))).toEqual([])
+        })
+      }
+      await tick()
+      expect(stateOf(deal()).state).toBe('after_meeting')
+    })
+
+    it('somebody goes on by hand while the clock looks: theirs stands, the clock moves nothing over it', async () => {
+      const m = meeting(null, 'read')
+      await linkOnly(m, deal())
+      ago(m, 5)
+      const refresh = services.pluginShelf.refreshStops
+      const spy = vi.spyOn(services.pluginShelf, 'refreshStops').mockImplementation(async () => {
+        await refresh()
+        db.prepare('UPDATE record_ledger SET at = ? WHERE company_id = ? AND record_id = ? AND version = (SELECT MAX(version) FROM record_ledger WHERE company_id = ? AND record_id = ?)').run(ts(), CO, deal(), CO, deal())
+      })
+      try { expect(await services.pluginSteps.startLate(CO, 10)).toEqual([]) } finally { spy.mockRestore() }
+      expect(stateOf(deal()).state).toBe('talking')
+    })
+
+    it('someone wrote on the deal in the very moment: moved from where it is then', async () => {
+      const act = services.recordEngine.act
+      let lost = 0
+      const spy = vi.spyOn(services.recordEngine, 'act').mockImplementation((...a: unknown[]) =>
+        (a[3] === 'meeting_held' && lost++ === 0 ? Promise.resolve({ ok: false, kind: 'conflict', body: { error: '', code: 'VERSION_CONFLICT' } }) : act(...a)))
+      try { expect(await services.minutes.linkBundle(member, { kind: 'human', source: null }, meeting(null, 'read'), { bundleId: deal() })).toMatchObject({ ok: true }) } finally { spy.mockRestore() }
+      expect(lost).toBe(2)
+      expect(stateOf(deal()).state).toBe('after_meeting')
+    })
   })
 
   it('no まとまり, already the AI\'s turn, no permission, or two ways there → nothing (the meeting is still read)', async () => {

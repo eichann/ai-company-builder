@@ -541,6 +541,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     noticeOff: (companyId, kind, recordType) => noticeTurnedOff(features.of(companyId), kind, recordType) || (recordType !== null && retirementOf(companyId, recordType) !== null),
     // A nudge about such a record is refused in the migration's words (not the feature's).
     typeRetirement: retirementOf,
+    // Whether what follows a meeting still has not begun; the plugins lane is built below, asked only after construction.
+    stillNotStarted: (member, meetingId) => pluginsLane.pluginSteps.stillNotStarted(member, meetingId),
     // Nor what its recipient turned off for themselves (「使う記録」, tasks.md).
     hiddenFrom: createRecordSwitchNotices({ companyData: shared.companyData, hiddenKinds: recordSwitches.hiddenKinds }),
     // A restore's notice names the company's connectors (outside-words.ts); bound late: built below.
@@ -990,7 +992,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const pluginsLane = wirePluginsLane({
     conn, companyData: shared.companyData, clock: shared.clock, ids: shared.ids, pluginShelf, agentPolicy, recordEngine, approvals, pluginOperations, runSubjects, actsFor,
     usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
-    isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
+    memberOf: access.memberOf, agentStops, isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
     hasCompanyFolder: companyFolders.has,
     switchStops: (companyId, userId, stepKey) => recordSwitchWork.stops(companyId, userId, 'tasks', { kind: 'plugin-step', id: stepKey }),
@@ -1185,6 +1187,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // Rows of records that no longer go to everyone, emptied from the company spreadsheets (coalesced per company).
       sheetSweep: companyId => sweepSheetsSoon(companyId),
       notifications,
+      startLate: async (companyId, limit) => notifications.tellNotStarted(companyId, await pluginsLane.pluginSteps.startLate(companyId, limit)),
       // The AI's turn runs on the assignee's PC: their own 自動で進める (work-switches.ts).
       autoRunFor: (companyId, assignee) => workSwitches.isOn(companyId, assignee, 'autoRun'),
       timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
