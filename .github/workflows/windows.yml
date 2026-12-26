@@ -16,7 +16,7 @@ on:
       - client/tests/browser-operator-windows.test.ts
       - .github/workflows/windows.yml
   push:
-    branches: [main, fix/browser-operator-windows] # trial
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
