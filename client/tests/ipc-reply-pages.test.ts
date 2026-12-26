@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { loadMain, writeFiles, type MainHarness } from './ipc-harness/main-harness.ts'
 import { replyPageBaseName } from '../shared/reply-pages'
+import { screenPath } from '../shared/pc-path'
 
 let h: MainHarness
 let root: string
@@ -25,7 +26,7 @@ before(async () => {
   // The consultation is the signed-in account's (its history is per account: chat-ui-and-history.md).
   await h.signInAs('u-pages', ['acme'])
   h.fake.openDialogResults.push({ canceled: false, filePaths: [root] })
-  assert.equal(await h.invoke('dialog:selectDirectory'), root)
+  assert.equal(await h.invoke('dialog:selectDirectory'), screenPath(root))
   const now = new Date().toISOString()
   await h.invoke('chatHistory:saveSession', 'acme', { id: WHO.sessionId, companyId: 'acme', title: 'A社とB社: 比べ/まとめ', messages: [], createdAt: now, updatedAt: now })
 })
@@ -40,7 +41,7 @@ test('a page goes to the today folder\'s ページ/, named after the consultatio
   const saved = await save()
   assert.equal(saved.success, true, saved.error)
   assert.equal(saved.name, 'A社とB社 比べ まとめ.html')
-  assert.equal(saved.path, path.join(pageFolderOf(), 'A社とB社 比べ まとめ.html'))
+  assert.equal(saved.path, screenPath(path.join(pageFolderOf(), 'A社とB社 比べ まとめ.html')))
   assert.equal(fs.readFileSync(saved.path!, 'utf-8'), HTML)
 })
 
@@ -103,7 +104,7 @@ test('a link put in place of the page folder while it is being made is refused, 
   const mkdir = fs.promises.mkdir
   fs.promises.mkdir = (async (target: fs.PathLike, options?: fs.MakeDirectoryOptions) => {
     const made = await mkdir(target, options)
-    if (String(target).endsWith(path.join('2026-11-29', 'ページ'))) {
+    if (path.normalize(String(target)).endsWith(path.join('2026-11-29', 'ページ'))) {
       fs.rmSync(String(target), { recursive: true })
       fs.symlinkSync(shared, String(target))
     }

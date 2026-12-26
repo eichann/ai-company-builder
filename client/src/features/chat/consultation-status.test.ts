@@ -14,6 +14,8 @@ test('working: the running tool call in plain Japanese, paths relative to the co
   const read = derive({ status: 'streaming', lastMessage: assistant([tool('Read', 'input-available', { file_path: `${ROOT}/営業部/提案書/A社.md` })]) })
   assert.deepEqual(read, { state: 'working', line: 'ファイルを読んでいます：営業部/提案書/A社.md' })
   assert.equal(toolActivity('Edit', { file_path: `${ROOT}/総務/備品.md` }, ROOT), 'ファイルを書いています：総務/備品.md')
+  assert.equal(toolActivity('Edit', { file_path: 'C:\\co\\総務\\備品.md' }, 'C:/co'), 'ファイルを書いています：総務/備品.md')
+  assert.equal(shortPath('D:\\a\\b\\c.md', 'C:/co'), 'b/c.md')
   assert.equal(toolActivity('Bash', { command: 'rm -rf secret' }), 'コマンドを実行しています', 'never the command text')
   assert.equal(toolActivity('mcp__acb_web__web_research', { question: 'q', urls: ['https://example.com/a'] }), 'Webで調べています：example.com')
   assert.equal(toolActivity('Write', JSON.stringify({ type: 'fileChange' })), 'ファイルを書いています', 'Codex items arrive as JSON strings')
