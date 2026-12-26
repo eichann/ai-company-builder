@@ -1,0 +1,271 @@
+/**
+ * The guards of a site's window, each seen to be on: every session and every window the shell makes for a site carries all
+ * of them from the moment it is there. The shell's real code over a stand-in for Electron (browser-window-fake/electron.ts),
+ * so a guard that falls off is found in a pull request's Linux run; what Chromium does with them is the real Electron's to
+ * show (browser-window-electron.test.ts and its neighbours, macOS).
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { register } from 'node:module'
+import type * as Fake from './browser-window-fake/electron'
+import type { BrowserShellWindow } from '../electron/browser-window'
+import type { BrowserWindowSpec } from '../electron/features/browser/controller'
+
+const FAKE = new URL('./browser-window-fake/electron.ts', import.meta.url).href
+register(`data:text/javascript,${encodeURIComponent(`export const resolve = (s, c, next) => (s === 'electron' ? { url: ${JSON.stringify(FAKE)}, shortCircuit: true } : next(s, c))`)}`)
+const engine = await import(FAKE) as typeof Fake
+const { createBrowserWindowShell } = await import('../electron/browser-window')
+
+const SITE = { host: 'op.test', level: 'all', assetHosts: [] } as unknown as BrowserWindowSpec['site']
+const HELPER = { host: 'helper.test', pathPrefix: '/check/', frame: true, post: true }
+const SIGN_IN = { host: 'idp.test', pathPrefixes: ['/'] }
+let made = 0
+
+const until = async (ok: () => boolean) => { for (let i = 0; i < 400 && !ok(); i++) await new Promise(r => setTimeout(r, 5)); assert.ok(ok(), 'it came') }
+async function opened(spec: Partial<BrowserWindowSpec> = {}, options: Parameters<typeof createBrowserWindowShell>[0] = {}) {
+  const log: string[] = []
+  const shell = createBrowserWindowShell({ show: false, log: { warn: (line: string) => { log.push(line) } }, ...options })
+  const partition = spec.partition ?? `acb-browser-t${++made}`
+  const window = shell.open({ partition, site: { ...SITE, loginHelpers: [HELPER], signIns: [SIGN_IN] } as BrowserWindowSpec['site'], openedBy: 'person', onClosed: () => {}, ...spec })
+  const contents = window.webContents as unknown as Fake.FakeContents
+  await until(() => contents.loads.length > 0)
+  const ses = engine.sessions.get(partition)!
+  const from = (more: Record<string, unknown> = {}) => ({ webContentsId: contents.id, webContents: contents, frame: contents.mainFrame, ...more })
+  return { shell, window, contents, ses, partition, log, from, win: engine.BrowserWindow.made.find(w => w.webContents === contents)! }
+}
+/** What was refused since the window opened, as its log says it once it is closed. */
+const refusals = (w: { window: BrowserShellWindow; log: string[] }) => { w.window.close(); return w.log.join('\n') }
+
+/** The operator's use of the window, and the site's own second window asked for by a real press. */
+async function operated() {
+  const w = await opened()
+  assert.equal(await w.window.browse.enter(() => false), true, 'the operator has the window')
+  const press = () => w.contents.emit('input-event', {}, { type: 'mouseDown' })
+  const second = (url: string, asked: Record<string, unknown> = {}) => {
+    press()
+    const answer = w.contents.opens!({ url, referrer: '' })
+    assert.equal(answer.action, 'allow')
+    const own = new engine.FakeContents(w.ses)
+    // Electron hands back what it was told to make the page with, and what the site asked for.
+    assert.equal(answer.createWindow!({ ...asked, ...answer.overrideBrowserWindowOptions, webContents: own }), own)
+    return { contents: own, win: engine.BrowserWindow.made.find(x => x.webContents === own)! }
+  }
+  return { ...w, press, second }
+}
+
+/** What a site's window is made with, all of it: a setting added or left out is a decision about what a page can reach. */
+const PREFERENCES = {
+  sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false, webviewTag: false,
+  webSecurity: true, allowRunningInsecureContent: false, plugins: false, navigateOnDragDrop: false, safeDialogs: true, spellcheck: false,
+  backgroundThrottling: false, disableBlinkFeatures: 'FetchLaterAPI',
+}
+
+/** Everything a page can bring about that is refused, whichever of the site's windows it is in. */
+function pageRefuses(contents: Fake.FakeContents) {
+  assert.equal(contents.webrtc, 'disable_non_proxied_udp')
+  assert.equal(contents.opens!({ url: 'https://evil.test/' }).action, 'deny')
+  assert.equal(contents.tells('will-frame-navigate', { url: 'https://evil.test/', isMainFrame: true }), true)
+  assert.equal(contents.tells('will-frame-navigate', { url: 'https://evil.test/', isMainFrame: false }), true)
+  assert.equal(contents.tells('will-frame-navigate', { url: 'https://op.test/next', isMainFrame: true }), false)
+  assert.equal(contents.tells('will-redirect', { url: 'https://evil.test/', isMainFrame: true }), true)
+  assert.equal(contents.tells('will-redirect', { url: 'https://op.test/next', isMainFrame: true }), false)
+  const answers: unknown[][] = []
+  const answer = (...given: unknown[]) => { answers.push(given) }
+  assert.equal(contents.tells('certificate-error', {}, 'https://op.test/', 'bad', {}, answer), true)
+  assert.equal(contents.tells('select-client-certificate', {}, 'https://op.test/', [{ subjectName: 'own' }], answer), true)
+  assert.equal(contents.tells('login', {}, {}, {}, answer), true)
+  assert.deepEqual(answers, [[false], [], []], 'not trusted; no certificate of this computer; no name and password')
+  assert.equal(contents.tells('will-attach-webview'), true)
+}
+
+void test('nothing loads before the session is guarded and its connections are limited to the site', async () => {
+  const w = await opened()
+  const own = engine.happened.filter(h => h.startsWith(`${w.partition} `))
+  assert.deepEqual(own, [`${w.partition} proxy`, `${w.partition} load https://op.test/`])
+  assert.match(w.ses.proxies[0].script, /op\.test/)
+  for (const hook of ['onBeforeRequest', 'onBeforeSendHeaders', 'onHeadersReceived']) assert.ok(w.ses.hooks[hook], hook)
+  w.window.close()
+})
+
+void test('the session refuses another host, and everything once its window is closed', async () => {
+  const w = await opened()
+  assert.equal((await w.ses.asks(w.from({ url: 'https://op.test/a' }))).cancel, false)
+  assert.equal((await w.ses.asks(w.from({ url: 'https://evil.test/a' }))).cancel, true)
+  assert.match(refusals(w), /to evil\.test \(host\)/)
+  assert.equal((await w.ses.asks(w.from({ url: 'https://op.test/a' }))).cancel, true, 'a worker left running reaches nowhere')
+})
+
+void test('no download, no permission of any kind, no device', async () => {
+  const w = await opened()
+  let prevented = false
+  w.ses.emit('will-download', { preventDefault: () => { prevented = true } }, { getURL: () => 'https://op.test/list.csv' }, w.contents)
+  assert.equal(prevented, true)
+  for (const permission of ['notifications', 'media', 'geolocation', 'clipboard-read', 'fileSystem', 'openExternal']) {
+    assert.equal(await new Promise(resolve => { w.ses.permissions.request!(w.contents, permission, resolve) }), false, permission)
+    assert.equal(w.ses.permissions.check!(w.contents, permission), false, permission)
+  }
+  assert.equal(w.ses.permissions.device!({ deviceType: 'usb' }), false)
+  assert.match(refusals(w), /to op\.test \(download\)/)
+})
+
+void test('an answer registers no reporting address', async () => {
+  const w = await opened()
+  const { responseHeaders } = await w.ses.asks(w.from({ url: 'https://op.test/', resourceType: 'mainFrame', responseHeaders: { NEL: ['x'], 'content-type': ['text/html'] } }), 'onHeadersReceived')
+  assert.deepEqual(responseHeaders, { 'content-type': ['text/html'], 'X-DNS-Prefetch-Control': ['off'] })
+  w.window.close()
+})
+
+void test('a site\'s window is made with exactly these settings and refuses all a page can bring about; the site\'s own second window the same', async () => {
+  const w = await operated()
+  const madeWith = (win: Fake.BrowserWindow) => { const { session, ...rest } = win.options.webPreferences!; assert.equal(session, w.ses); return rest }
+  assert.deepEqual(madeWith(w.win), PREFERENCES)
+  pageRefuses(w.contents)
+  const s = w.second('https://op.test/pick', { width: 400, height: 300, alwaysOnTop: true, fullscreen: true, x: 0, kiosk: true, show: true })
+  assert.deepEqual(madeWith(s.win), PREFERENCES)
+  // The size is the site's to ask for, nothing else of the window.
+  assert.deepEqual(Object.keys(s.win.options).sort(), ['height', 'show', 'title', 'webContents', 'webPreferences', 'width'])
+  assert.equal(s.win.options.show, false)
+  pageRefuses(s.contents)
+  const log = refusals(w)
+  for (const why of ['popup', 'navigation', 'frame-navigation', 'redirect', 'certificate', 'client-certificate']) assert.match(log, new RegExp(`refused 2 request\\(s\\) to [a-z.]+ \\(${why}\\)`), why)
+})
+
+void test('the site\'s second window: only for a press, only while the operator has the window, only on the site', async () => {
+  const w = await operated()
+  const asks = (url: string, more = {}) => w.contents.opens!({ url, referrer: '', ...more }).action
+  assert.equal(asks('https://op.test/pick'), 'deny', 'no press')
+  w.press()
+  assert.equal(asks('https://evil.test/'), 'deny')
+  assert.equal(asks('https://op.test/pick', { postBody: {} }), 'deny', 'it would send before its gate is on')
+  assert.equal(asks('https://op.test/pick'), 'allow')
+  assert.equal(asks('https://op.test/pick'), 'deny', 'one window for one press')
+  await w.window.browse.leave()
+  w.press()
+  assert.equal(asks('https://op.test/pick'), 'deny')
+  w.window.close()
+})
+
+void test('nothing of a second window leaves before its gate is on, nor once the first one\'s gate is gone; a move that set out early is stopped although the gate is on by then', async () => {
+  const w = await operated()
+  const s = w.second('')
+  const read = (more = {}) => w.ses.asks({ url: 'https://op.test/a', webContentsId: s.contents.id, webContents: s.contents, frame: s.contents.mainFrame, ...more })
+  assert.equal((await read()).cancel, true, 'its gate is not on yet')
+  // The page moved before the gate was on; its request comes after.
+  s.contents.tells('will-frame-navigate', { url: 'https://op.test/pick', isMainFrame: true })
+  await until(() => s.contents.debugger.commands.includes('Page.addScriptToEvaluateOnNewDocument'))
+  await new Promise(r => setTimeout(r, 20))
+  assert.equal((await read()).cancel, false, 'its gate is on')
+  assert.equal((await read({ url: 'https://op.test/pick', resourceType: 'mainFrame' })).cancel, true)
+  await until(() => s.contents.loads.includes('https://op.test/pick'))
+  assert.equal(s.contents.stopped, 1, 'broken off, then opened again behind the gate')
+  assert.equal((await read({ url: 'https://op.test/pick', resourceType: 'mainFrame' })).cancel, false)
+  w.contents.debugger.emit('detach')
+  assert.equal((await read()).cancel, true, 'the first window\'s gate is gone')
+  assert.match(refusals(w), /to op\.test \(ai-unchecked-window\)/)
+})
+
+void test('a second window whose first move sends is closed, never opened again as a read', async () => {
+  const w = await operated()
+  const s = w.second('')
+  s.contents.tells('will-frame-navigate', { url: 'https://op.test/pick', isMainFrame: true })
+  assert.equal((await w.ses.asks({ url: 'https://op.test/pick', method: 'POST', resourceType: 'mainFrame', webContentsId: s.contents.id, webContents: s.contents })).cancel, true)
+  await until(() => s.win.destroyed)
+  assert.deepEqual(s.contents.loads, [])
+  w.window.close()
+})
+
+void test('a write of the page the AI operates passes only while the page is there to be held: not without the gate, not once the page is gone', async () => {
+  const w = await operated()
+  const send = async (gone: boolean) => {
+    const details = w.from({ id: 9_000 + Number(gone), url: 'https://op.test/save', method: 'POST' })
+    assert.equal((await w.ses.asks(details)).cancel, false, 'the page\'s gate holds it')
+    return (await w.ses.asks({ ...details, webContents: gone ? { isDestroyed: () => true } : w.contents }, 'onBeforeSendHeaders')).cancel
+  }
+  assert.equal(await send(false), false)
+  assert.equal(await send(true), true)
+  w.contents.debugger.emit('detach')
+  assert.equal((await w.ses.asks(w.from({ url: 'https://op.test/save', method: 'POST' }))).cancel, true)
+  assert.match(refusals(w), /ai-unchecked-write/)
+})
+
+void test('with the AI the login helpers and the sign-in pages are off the way out, and the connections made before are closed; back with the person they are on it', async () => {
+  const w = await opened()
+  const wayOut = () => w.ses.proxies.at(-1)!.script
+  assert.match(wayOut(), /helper\.test/)
+  assert.match(wayOut(), /idp\.test/)
+  engine.happened.length = 0
+  await w.window.setMode('ai', { stopped: () => false })
+  assert.doesNotMatch(wayOut(), /helper\.test|idp\.test/)
+  assert.deepEqual(engine.happened, [`${w.partition} proxy`, `${w.partition} connections closed`])
+  await w.window.setMode('human')
+  assert.match(wayOut(), /helper\.test/)
+  w.window.close()
+})
+
+void test('a window that was closed no longer has a say in the one opened after it on the same login', async () => {
+  const w = await opened()
+  w.window.close()
+  const again = w.shell.open({ partition: w.partition, site: SITE, openedBy: 'person', onClosed: () => {} }) as BrowserShellWindow
+  const contents = again.webContents as unknown as Fake.FakeContents
+  await until(() => contents.loads.length > 0)
+  w.win.emit('closed')
+  w.window.close()
+  assert.equal((await w.ses.asks({ url: 'https://op.test/a', webContentsId: contents.id, webContents: contents })).cancel, false)
+  again.close()
+})
+
+void test('main\'s own requests: a session without a page, that lets out exactly the one asked for, with the login for that address only, and hands back no cookie', async () => {
+  const w = await opened()
+  const cookie = (name: string, path: string, domain = 'op.test') => ({ name, value: 'v', domain, path, hostOnly: true, secure: true, httpOnly: true, sameSite: 'lax' as const })
+  w.ses.jar = [cookie('sid', '/'), cookie('admin', '/admin'), cookie('other', '/', 'evil.test')]
+  assert.equal(await w.window.run.enterAi({ stopped: () => false, pageRead: () => true, sessionRequest: r => (r.url.endsWith('/list') || r.method === 'POST' ? { allow: true } : { allow: false, reason: 'no' }) }), true)
+  const seen: Array<{ session: string; cookies: string[]; others: unknown[]; redirect: string; proxy: string }> = []
+  engine.network.answers = r => {
+    const others: unknown[] = []
+    for (const [method, url] of [['GET', 'https://op.test/else'], ['GET', 'https://evil.test/'], [r.method, r.url]]) r.session.hooks.onBeforeRequest({ method, url }, a => others.push(a.cancel))
+    r.session.permissions.request!(null, 'media', (ok: unknown) => others.push(ok))
+    others.push(r.session.permissions.check!())
+    seen.push({ session: r.session.name, cookies: r.session.jar.map(c => c.name), others, redirect: r.redirect, proxy: r.session.proxies.at(-1)!.script })
+    return { status: 200, headers: { 'Set-Cookie': ['sid=new'], 'content-type': 'text/plain' }, body: 'rows' }
+  }
+  const answer = await w.window.run.request({ method: 'GET', path: '/list' }) as { status: number; body: string; headers?: unknown }
+  assert.equal(answer.body, 'rows')
+  assert.deepEqual(answer.headers, [['content-type', 'text/plain']])
+  const wrote = await w.window.run.write({ method: 'POST', path: '/save', contentType: 'text/plain', body: 'a' }, { ready: async () => true, beforeSend: () => true })
+  assert.equal(wrote.sent, true)
+  assert.deepEqual(seen.map(s => s.session), [`${w.partition}-read`, `${w.partition}-write`])
+  for (const s of seen) {
+    assert.deepEqual(s.cookies, ['sid'])
+    assert.deepEqual(s.others, [true, true, false, false, false])
+    assert.equal(s.redirect, 'manual')
+    assert.match(s.proxy, /op\.test/)
+    assert.doesNotMatch(s.proxy, /helper\.test/)
+  }
+  // Told no at the last moment, nothing is ended.
+  assert.deepEqual(await w.window.run.write({ method: 'POST', path: '/save', contentType: 'text/plain', body: 'a' }, { ready: async () => true, beforeSend: () => false }), { sent: false, stage: 'before-send' })
+  assert.equal(seen.length, 2)
+  for (const s of ['read', 'write']) assert.deepEqual(engine.sessions.get(`${w.partition}-${s}`)!.jar, [], 'nothing is left behind')
+  w.window.close()
+})
+
+void test('a window opened to show work gets the site\'s login only, and none of another site\'s', async () => {
+  const from = `acb-browser-t${++made}`
+  const c = (name: string, domain: string, hostOnly: boolean) => ({ name, value: 'v', domain, path: '/', hostOnly, secure: true, httpOnly: true, sameSite: 'lax' as const })
+  engine.session.fromPartition(from).jar = [c('sid', 'op.test', true), c('all', '.test', false), c('idp', 'idp.test', true), c('sub', 'deep.op.test', true)]
+  const w = await opened({ loginFrom: from })
+  assert.deepEqual(w.ses.jar.map(x => x.name), ['sid', 'all'])
+  assert.notEqual(w.ses, engine.sessions.get(from))
+  assert.ok(engine.sessions.get(from)!.hooks.onBeforeRequest, 'the one it is copied from is guarded too')
+  w.window.close()
+})
+
+void test('a login cleared leaves nothing: the window\'s session guarded, its page-less ones cleared too', async () => {
+  const w = await opened()
+  w.window.close()
+  engine.happened.length = 0
+  await w.shell.clearPartition(w.partition)
+  for (const name of ['', '-read', '-write']) assert.ok(engine.happened.includes(`${w.partition}${name} cleared storage`), name)
+  const never = `acb-browser-t${++made}`
+  await w.shell.clearPartition(never)
+  assert.equal((await engine.sessions.get(never)!.asks({ url: 'https://op.test/' })).cancel, true, 'a session only cleared is guarded all the same')
+})
