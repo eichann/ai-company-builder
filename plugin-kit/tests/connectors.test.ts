@@ -51,8 +51,10 @@ test('見つからない時も、読めない時も、どこを見たかを言�
   assert.match(listLines(findConnectors(home, 'nowhere')).join('\n'), /見つかりませんでした。\n見た場所: .*nowhere（ありません）/)
   const bad = join(home, 'bad', 'broken@1.0.0')
   cpSync(PORTAL, bad, { recursive: true })
-  writeFileSync(join(bad, 'plugin.yaml'), 'id: [')
-  assert.match(listLines(findConnectors(home, 'bad')).join('\n'), /読めませんでした: .*broken@1\.0\.0/)
+  writeFileSync(join(bad, 'plugin.yaml'), 'id: broken\nsecret-looking-line\n')
+  const said = listLines(findConnectors(home, 'bad')).join('\n')
+  assert.match(said, /読めませんでした: .*broken@1\.0\.0/)
+  assert.doesNotMatch(said, /secret/)
 })
 
 test('予定の空きを探す道具は、人が始める手順の側だけに出る', () => {
@@ -80,6 +82,9 @@ test('見本の業務に合う連携では、その連携につないだプラ�
   writeFileSync(plugin, readFileSync(plugin, 'utf8').replace(/^operations:\n/m, 'operations:\n  add_note:\n    who: [assignee]\n'))
   assert.match(checkFolder(made.dir, made.data).findings.find(f => f.rule === 'connector-use')!.message, /add_note.*ありません/)
   assert.throws(() => loadPlugin(made.dir, made.data), /合いません/)
+  // Unreadable is not the same as fine.
+  writeFileSync(join(into, 'connectors', 'own-crm@2.1.0', 'plugin.yaml'), 'id: [')
+  assert.ok(checkFolder(made.dir, made.data).findings.some(f => f.rule === 'connector-use' && f.severity === 'error'))
 })
 
 test('形の違う連携では、ACB の中だけの形から始め、宣言どおりの名前で書き足す行を出す', () => {
@@ -96,6 +101,18 @@ test('一覧が出す書き方は、そのまま本体の決まりを通る（�
     // Two objects may not become one type: that alone is the plugin's own to settle.
     assert.deepEqual(read.ok ? [] : read.errors.filter(e => !e.includes('told_item')), [], text)
   }
+})
+
+test('写すのは宣言だけ。同じ版で中身の違う連携がもうあれば、黙ってどちらかにしない', () => {
+  const src = join(home, 'keyed', 'sample-hub@0.1.0')
+  cpSync(SAMPLE_CONNECTOR_DIR, src, { recursive: true })
+  writeFileSync(join(src, '.env'), 'KEY=not-a-real-key')
+  const into = join(home, 'made4')
+  createPluginWith('kit-one', '試し', into, { ...hub, dir: src })
+  assert.deepEqual(readdirSync(join(into, 'connectors', 'sample-hub@0.1.0')), ['plugin.yaml'])
+  writeFileSync(join(src, 'plugin.yaml'), `${readFileSync(join(src, 'plugin.yaml'), 'utf8')}\n# changed\n`)
+  assert.throws(() => createPluginWith('kit-two', '試し', into, { ...hub, dir: src }), /中身の違う連携/)
+  assert.deepEqual([existsSync(join(into, 'kit-two@0.1.0')), existsSync(join(into, 'connectors', 'sample-hub@0.1.0'))], [false, true])
 })
 
 test('途中でだめになったら、何も残さない', () => {

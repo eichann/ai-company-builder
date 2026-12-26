@@ -1,5 +1,5 @@
 /** `acb-kit create`: a new plugin from one of the kit's samples, with the kit's screen parts (parts.ts). */
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PLUGIN_PACKAGE_DIR_RE, combineUse, type PluginManifest } from './contract'
@@ -75,7 +75,9 @@ export function createPluginWith(id: string, label: string, into: string, from: 
   const { dir, data } = createPlugin(id, label, into, 'acb-only', fits ? SAMPLE_START : undefined)
   const undo = () => { rmSync(dir, { recursive: true, force: true }); rmSync(data, { force: true }); if (copied) rmSync(connector, { recursive: true, force: true }) }
   try {
-    if (copied) cpSync(from.dir, connector, { recursive: true })
+    // The declaration alone, never the folder: whatever else lies in it (a key, a note) is not the plugin's to keep.
+    if (copied) { mkdirSync(connector, { recursive: true }); copyFileSync(join(from.dir, 'plugin.yaml'), join(connector, 'plugin.yaml')) }
+    else if (!readFileSync(join(connector, 'plugin.yaml')).equals(readFileSync(join(from.dir, 'plugin.yaml')))) throw new Error(`${connector} に、同じ版で中身の違う連携がもうあります。どちらを使うか決めて、片方をよけてから、もう一度`)
     if (!fits) return { dir, data, connector, next: linesToWrite(c) }
     const yaml = join(dir, 'plugin.yaml')
     writeFileSync(yaml, readFileSync(yaml, 'utf8').replace(/^connector: .*$/m, `connector: ${c.id} >= ${c.version}`))

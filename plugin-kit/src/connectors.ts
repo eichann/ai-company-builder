@@ -54,7 +54,8 @@ export function readConnector(dir: string): PluginManifest | null | string {
   const text = readPackageFolder(dir).manifest
   if (text === null) return 'plugin.yaml がありません'
   const parsed = parsePluginManifest(text)
-  if (!parsed.ok) return parsed.errors.join(' / ')
+  // Where, never what is written there: the parser quotes the line, and a line may hold an address or a key.
+  if (!parsed.ok) return parsed.errors.map(e => (/^\d+ 行目/.exec(e) ? `plugin.yaml の ${/^\d+/.exec(e)![0]} 行目の書き方` : e)).join(' / ')
   return parsed.value.role === 'connector' ? parsed.value : null
 }
 
@@ -140,7 +141,7 @@ export function useLines(m: PluginManifest): string[] {
   // Only what can be read becomes a record; the rest is only written.
   const kept = Object.keys(m.objects).filter(o => m.objects[o].endpoints.get)
   return [
-    ...(calls.length ? ['  contract: 3'] : []),
+    ...(calls.length ? ['  contract: 3   # いまの contract の行を書き換える'] : []),
     `  connector: ${m.id} >= ${m.version}`,
     ...(kept.length ? ['  objects:', ...kept.map(o => `    ${o}: { record_type: <この業務の型> }`)] : []),
     ...(Object.keys(m.operations).length ? ['  operations:', ...Object.entries(m.operations).map(([n, o]) => `    ${n}: { who: [viewer] }   # ${o.label}`)] : []),
