@@ -8,6 +8,8 @@
 // went through the selector and the setup screen again. The folder is
 // registered first, exactly as opening the company would.
 
+import { screenPath } from '../../../shared/pc-path'
+
 export interface RestoreDeps {
   /** Ids of the companies the signed-in member can access; null when the server cannot be asked. */
   accessibleCompanyIds: () => Promise<string[] | null>
@@ -85,8 +87,8 @@ export function parseRememberedCompany<T extends { id: string; rootPath: string;
   if (!raw) return null
   try {
     const parsed = JSON.parse(raw)
-    if (!parsed?.id || !parsed?.rootPath) return null
-    return { ...parsed, createdAt: new Date(parsed.createdAt) }
+    if (!parsed?.id || typeof parsed.rootPath !== 'string' || !parsed.rootPath) return null
+    return { ...parsed, rootPath: screenPath(parsed.rootPath), createdAt: new Date(parsed.createdAt) }
   } catch {
     return null
   }

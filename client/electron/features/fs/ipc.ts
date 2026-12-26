@@ -19,6 +19,7 @@ import { isAtomicSaveRename, nameTaken, notDownloadedRefusal, personalLinkRefusa
 import { createCompanyWatchers } from './watchers'
 import { companyRootRefusal, NOT_YOUR_COMPANY_FOLDER, type CompanyRootCheckDeps } from './company-roots'
 import { isVideoFileName } from '../../../shared/video-files'
+import { screenPath } from '../../../shared/pc-path'
 import { DROP_WORDS, dropRefusal } from '../../../shared/file-drop'
 import { LINK_ESCAPE_MESSAGE, OUTSIDE_ROOTS_MESSAGE } from '../../allowed-roots'
 import { DOCUMENT_IMAGE_FOLDER, DOCUMENT_IMAGE_WORDS, documentImageAddress, documentImageKind, documentImageName, documentImageRefusal } from '../../../shared/document-images'
@@ -65,7 +66,7 @@ export function registerFsIpc(ipc: IpcRegistrar, deps: FsDeps): FsFeature {
   const now = deps.now ?? (() => new Date())
   const watchers = createCompanyWatchers(changes => {
     deps.onFileChanges?.(changes)
-    deps.window.send('fs:changes', changes)
+    deps.window.send('fs:changes', changes.map(change => ({ ...change, path: screenPath(change.path) })))
   })
 
   // IPC Handlers for file system operations
@@ -73,13 +74,13 @@ export function registerFsIpc(ipc: IpcRegistrar, deps: FsDeps): FsFeature {
   ipc.handle('dialog:selectDirectory', async () => {
     const at = generationNow()
     const selected = await shell.selectDirectory()
-    if (!selected) return selected
+    if (!selected) return null
     // The dialog stayed open across a sign-out or another sign-in: the choice is the earlier sign-in's.
     if (generationNow() !== at) return null
     if (deps.beforeExposing && !(await deps.beforeExposing(null, selected))) return null
     if (generationNow() !== at) return null
     paths.add(selected)
-    return selected
+    return screenPath(selected)
   })
 
   // A company folder made or picked in this sign-in (already inside a root: the folder dialog's choice). Adds nothing
@@ -115,7 +116,7 @@ export function registerFsIpc(ipc: IpcRegistrar, deps: FsDeps): FsFeature {
       return entries.map(entry => ({
         name: entry.name,
         isDirectory: entry.isDirectory(),
-        path: path.join(safePath, entry.name),
+        path: screenPath(path.join(safePath, entry.name)),
       }))
     } catch {
       return []
@@ -135,7 +136,7 @@ export function registerFsIpc(ipc: IpcRegistrar, deps: FsDeps): FsFeature {
           const node: DirectoryTreeNode = {
             name: entry.name,
             isDirectory: isDir,
-            path: entryPath,
+            path: screenPath(entryPath),
           }
           if (isDir && depth < maxDepth && !TREE_SKIP_DIRS.has(entry.name)) {
             try {
@@ -335,7 +336,7 @@ export function registerFsIpc(ipc: IpcRegistrar, deps: FsDeps): FsFeature {
       if (refused) return { success: false, error: refused }
       if (!isAtomicSaveRename(safeOld, safeNew) && await nameTaken(safeNew, safeOld)) return TAKEN
       await fs.promises.rename(safeOld, safeNew)
-      return { success: true, newPath: safeNew }
+      return { success: true, newPath: screenPath(safeNew) }
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }

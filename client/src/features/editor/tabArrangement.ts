@@ -4,6 +4,7 @@
 // The open tabs' one order (`openFiles`) stays the truth: what is shown is a stable split of it, so a
 // new tab lands at the end of its run. Pure except the per company store on this Mac.
 import { nameKey } from '../../../../shared/core/paths'
+import { screenPath } from '../../../shared/pc-path'
 import { TAB_KIND_GROUPS, tabKindGroupName, tabKindGroupOf, type TabKindGroup } from '../../../shared/thing-words'
 import { recordIdOfTab, viewOfTab, type RecordTabLook } from './editorTabs'
 
@@ -186,7 +187,7 @@ export function parseGrouping(raw: unknown): TabGrouping {
   }
   const members: Record<string, string> = {}
   if (v.members && typeof v.members === 'object') {
-    for (const [k, id] of Object.entries(v.members)) if (typeof id === 'string' && groups.some(g => g.id === id)) members[k] = id
+    for (const [k, id] of Object.entries(v.members)) if (typeof id === 'string' && groups.some(g => g.id === id)) members[screenPath(k)] = id
   }
   return { byKind: v.byKind === true, collapsedKinds, groups, members }
 }

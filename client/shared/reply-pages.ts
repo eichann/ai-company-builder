@@ -5,6 +5,7 @@
  * (reply-style.ts): the member's 今日のフォルダ's `ページ/`, on this computer only.
  */
 import { fileNameProblem } from './file-names'
+import type { FullPath } from './pc-path'
 
 /** Which consultation the reply is from: main names the page after its title. */
 export interface ReplyPageConsultation {
@@ -13,7 +14,7 @@ export interface ReplyPageConsultation {
 }
 
 export type ReplyPageSaveResult =
-  | { success: true; path: string; name: string }
+  | { success: true; path: FullPath; name: string }
   | { success: false; error: string }
 
 /** A page larger than this is not a reply (characters; a reply is cut long before). */

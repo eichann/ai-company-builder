@@ -19,6 +19,7 @@ import fs from 'fs'
 import path from 'path'
 import { isSameOrAncestorPath, normalizeRepoPath, pathKey } from '../../../../shared/core/paths'
 import { tomariHandedSession } from '../../../shared/tomari-asked'
+import { screenPath } from '../../../shared/pc-path'
 import {
   tomariMadeOpens, tomariMadeWithCloud, tomariMadeWithFile, tomariMadeWithRecord, type TomariMadeOpenResult, type TomariMadeShown,
 } from '../../../shared/tomari-made'
@@ -172,7 +173,7 @@ export function createTomariMade(deps: TomariMadeDeps) {
       try { notDownloaded = deps.notDownloaded(companyRoot) } catch { notDownloaded = [] }
       const placed = place(companyRoot, file, await readableNow(companyId), notDownloaded)
       if (!placed.ok) return { ok: false, reason: placed.why }
-      if (opens === 'app') return { ok: true, opened: 'app', path: placed.named }
+      if (opens === 'app') return { ok: true, opened: 'app', path: screenPath(placed.named) }
       const problem = await deps.openPath(placed.real).catch(() => 'failed')
       if (problem) { log.warn('[tomari] a made file did not open in its app'); return { ok: false, reason: 'failed' } }
       return { ok: true, opened: 'mac' }

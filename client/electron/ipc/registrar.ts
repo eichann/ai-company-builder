@@ -12,14 +12,14 @@
 // the source (the variable must be named `ipc` or `ipcMain`).
 
 import type {
-  InvokeArgs, InvokeChannel, InvokeResult, SendArgs, SendChannel, SyncArgs, SyncChannel, SyncResult,
+  EventChannel, EventPayload, InvokeArgs, InvokeChannel, InvokeResult, SendArgs, SendChannel, SyncArgs, SyncChannel, SyncResult,
 } from '../../shared/ipc-contract'
 
 /** The renderer (window) an IPC message came from, as handlers use it. */
 export interface IpcSender {
   readonly id: number
   isDestroyed(): boolean
-  send(channel: string, ...args: unknown[]): void
+  send<C extends EventChannel>(channel: C, ...payload: EventPayload<C>): void
 }
 
 /** What an ipcMain.handle handler receives first. */
