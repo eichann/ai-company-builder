@@ -44,6 +44,7 @@
  * - `open-create`       a field only a role (or a manager) may set by an action, which anyone may give when making the
  *                       record, and a state only they may move it to, in `create_states`: `who` guards changes, not
  *                       creates (warning).
+ * - `ai-make-range`     a type the AI may make (`create_who` with `ai`), and when it is still refused (info; ai-make-range.ts).
  * - `parent-audience`   a type following a parent whose type says who reads it: the server links nothing to it (server-refusals.ts).
  * - `ui-class`          a class or a token a built screen names and nothing defines (warning; ui-build.ts).
  * - `sheet-words`       a choice copied into a company spreadsheet whose word on screen is another option's word or code:
@@ -62,6 +63,7 @@ import {
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { basename, posix } from 'node:path'
+import { aiMakeFindings } from './ai-make-range'
 import { askedAiFindings } from './asked-ai'
 import { connectorFindings } from './connector-use'
 import { leftOutChoices, versionBefore } from './left-out-choices'
@@ -76,7 +78,7 @@ import { waitingFindings } from './waiting-states'
 import { writtenBackFindings } from './written-back'
 
 export type Severity = 'error' | 'warning' | 'info'
-export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'ui-look' | 'sample-data' | 'open-create'
+export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'ui-look' | 'sample-data' | 'open-create' | 'ai-make-range'
   | 'sheet-words' | 'seen-number' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'asked-ai-judges' | 'type-rule' | 'unique' | 'left-out-choice'
   | 'outside-no-approvals' | 'parent-audience' | 'asked-ai-left-out' | 'ui-class' | 'ui-names'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
@@ -149,7 +151,7 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
 
   findings.push(...flowFindings(manifest, types))
   findings.push(...waitingFindings(manifest, types))
-  findings.push(...askedAiFindings(types))
+  findings.push(...aiMakeFindings(types), ...askedAiFindings(types))
   findings.push(...procedureFindings(manifest, types, pkg.steps))
   findings.push(...writtenBackFindings(manifest, types, pkg.mapping))
   findings.push(...createFindings(types))
