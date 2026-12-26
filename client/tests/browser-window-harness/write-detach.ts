@@ -30,7 +30,9 @@ const writeResult = (value: unknown) => {
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(value))
   fs.renameSync(`${file}.tmp`, file)
 }
-setTimeout(() => { writeResult({ error: 'the harness timed out' }); app.exit(1) }, 290_000)
+/** What is being done now: said when the harness never gets past it. */
+let scene = 'the start'
+setTimeout(() => { writeResult({ error: `the harness timed out at ${scene}` }); app.exit(1) }, 290_000)
 
 /** A save that reached the site: the run's copy (main's request: `no-cors`) or the page's own original. */
 interface Hit { name: string; original: boolean; end: number }
@@ -247,7 +249,8 @@ app.whenReady().then(async () => {
   ]
   const out: unknown[] = []
   let i = 0
-  for (const [when, how, kind] of cases) out.push(await one(i++, when, how, kind))
+  for (const [when, how, kind] of cases) { scene = `${kind} cut ${when} by ${how}`; out.push(await one(i++, when, how, kind)) }
+  scene = 'uncut'
   const whole = await uncut(i++)
   const gone: unknown[] = []
   const losses: Array<[Lost, Kind]> = [
@@ -255,7 +258,7 @@ app.whenReady().then(async () => {
     ['moves', 'fetch'], ['moves', 'keepalive'], ['moves', 'form'],
     ['frame-goes', 'fetch'], ['frame-goes', 'keepalive'], ['second-closes', 'fetch'], ['second-closes', 'keepalive'], ['detach', 'fetch'],
   ]
-  for (const [how, kind] of losses) gone.push(await lost(i++, how, kind))
+  for (const [how, kind] of losses) { scene = `${kind} lost: ${how}`; gone.push(await lost(i++, how, kind)) }
   writeResult({ cases: out, gone, uncut: whole })
   app.exit(0)
 }).catch(error => { writeResult({ error: error instanceof Error ? error.stack : String(error) }); app.exit(1) })
