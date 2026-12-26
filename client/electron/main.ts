@@ -3,7 +3,7 @@
 import { AgentInteractions } from './agent-interactions'
 import { getCodexStatus } from './agents/codex'
 import { registerVoiceInput } from './voice-input'
-import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import path from 'path'
 import os from 'node:os'
 import fs, { existsSync } from 'node:fs'
@@ -27,7 +27,7 @@ import { spawnAgentProcess } from './agents/process'
 import { stopHostProcess } from './host-process'
 import { createClaudeCli } from './services/claude-cli'
 import { createClaudeSignIn } from './services/claude-sign-in'
-import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, personAtApp, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
+import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, keepAwake, personAtApp, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
 import { createDocViewShell, createDrivePlayerShell, createPdfPagesShell } from './doc-view'
 import { createDocFrames } from './features/doc-frames/protocol'
 import { createDocViews } from './features/doc-frames/views'
@@ -36,6 +36,7 @@ import { registerDocViewsIpc } from './features/doc-frames/ipc'
 import { createManualSite } from './features/manual/site'
 import { registerManualIpc } from './features/manual/ipc'
 import { readSparseConfig } from './sync/sparse'
+import { originRefusal } from './sync/remote'
 import { diskFiles, registerChatWindowsIpc } from './features/chat-windows/ipc'
 import { registerHiddenStarts, type HiddenStarts } from './features/chat/hidden-starts'
 import type { ChatWindowStatus } from '../shared/chat-windows'
@@ -358,7 +359,7 @@ receiveAppLinks(APP_LINK_SCHEME, raw => { appLinks.offer(raw); mainWindowHost.fo
 // Chat server info (shared between app.whenReady and IPC handler)
 let chatServerInfo: { port: number; authToken: string } | null = null
 // Running chat turns (automatic sync waits while the AI works); set once the server started.
-let chatTurns: ({ runningCount(): number; isBusy(appSessionId: string): boolean; steerRelay: ChatTurns['steerRelay'] } & StoppableTurns) | null = null
+let chatTurns: ({ runningCount(): number; isBusy(appSessionId: string): boolean; steerRelay: ChatTurns['steerRelay']; abortAll: ChatTurns['abortAll'] } & StoppableTurns) | null = null
 
 // No page may make the resolver look up a name (DNS prefetch), app-wide; before the first renderer
 // (electron-adapter.ts applyBlinkSettings, plugin-frame.md "What leaves the computer").
@@ -807,10 +808,7 @@ const aiTurnClaims = createAiTurnClaims({
   // place (a working folder by time, the shared folder by git's history); its AI stopped before the time runs out.
   jobs: {
     // A held run keeps the PC from sleeping (the display may still sleep); its release is the runner's, once.
-    keepAwake: () => {
-      const id = powerSaveBlocker.start('prevent-app-suspension')
-      return () => { if (powerSaveBlocker.isStarted(id)) powerSaveBlocker.stop(id) }
-    },
+    keepAwake,
     readShelfSkill: async (companyId, item, skill, version) => {
       const got = await shelfClient.content(companyId, { id: item, kind: 'skill', name: skill, department: null, version })
       const file = got.ok ? got.files.find(f => f.path === 'SKILL.md') : undefined
@@ -1187,7 +1185,7 @@ registerAgentInteractionsIpc(ipc, { interactions: agentInteractions, approvals: 
 const cloneFacts = {
   originOf: async folder => (await appGit.create(folder).raw(['config', '--local', '--get', 'remote.origin.url']).catch(() => '')).trim() || null,
   serverUrl: getServerApiUrl,
-  onOtherServer: folder => appGit.originVerdict(folder) === 'other-server',
+  originRefusal: folder => originRefusal(appGit.originVerdict(folder)),
 } satisfies Partial<CompanyRootCheckDeps>
 const companyRootOf = (companyId: string) => companyCloneAmong(cloneFacts, companyId, allowedRoots)
 const pluginDocuments = createPluginDocuments({
@@ -1593,11 +1591,17 @@ async function beforeOpening(companyId: string | null, folder: string): Promise<
   return session.generation() === at
 }
 
+/** How long a sign-out that stopped an AI waits for the page to save the reply (a save on this PC takes a few ms). */
+const STOPPED_REPLY_SAVE_MS = 500
 const auth = registerAuthIpc(ipc, {
   session,
   signInEnded,
   serverUrl: getServerApiUrl,
+  // Its pages save a stopped reply, with the words that say why, only while this sign-in holds.
+  onLeaving: async () => { if (chatTurns?.abortAll('signed-out')) await new Promise(resolve => setTimeout(resolve, STOPPED_REPLY_SAVE_MS)) },
   onSignedOut: () => {
+    // One that began while the server was being told, or whose person was replaced without a sign-out.
+    chatTurns?.abortAll('signed-out')
     // No company folder stays reachable through the file IPC (features/fs/company-roots.ts).
     allowedRoots.clear()
     rootsOwner = null
@@ -1645,7 +1649,8 @@ const auth = registerAuthIpc(ipc, {
     accountFolders.claimUpdate(owner)
     chatHistory.signedIn(owner)
     // Another account than the folders were opened for: none of them stays reachable.
-    if (rootsOwner !== owner) { allowedRoots.clear(); rootsOwner = owner }
+    // Nor does an AI of the person before go on; the same person signing in again keeps theirs.
+    if (rootsOwner !== owner) { chatTurns?.abortAll('signed-out'); allowedRoots.clear(); rootsOwner = owner }
     myAffiliation.forget()
     tomariGate.forget()
     writingStyles.signedOut()
@@ -1944,7 +1949,7 @@ app.whenReady().then(async () => {
       writingStyle: companyId => writingStyles.forTurn(companyId),
       paths: allowedRoots,
       // Where each turn works: a registered root that is this account's folder of the company (features/chat/place.ts).
-      companyFolderRefusal: (companyId, folder) => companyRootRefusal(companyRoots, companyId, folder),
+      companyFolderRefusal: (companyId, folder) => companyRootRefusal(companyRoots, companyId, folder).then(refusal => refusal?.error ?? null),
       generation: () => session.generation(),
       // A run's question is shown on its plugin's screen too (features/plugin-steps/runs.ts); the chat's card is the same one.
       requestInteraction: (request, appSessionId, signal) => pluginRuns.interaction(request, appSessionId, signal,
@@ -1993,6 +1998,7 @@ app.whenReady().then(async () => {
         const handle = tomariStore.forSignedIn(companyId)
         if (handle) tomariHandoffs.memberSpoke(handle, conversationId)
       },
+      keepAwake,
       // A turn of とまり ended: its groups' 「全部終わった」 lines that are due now go in (stage 1).
       turnEnded: (conversationId, said) => {
         pluginRuns.turnEnded(conversationId)

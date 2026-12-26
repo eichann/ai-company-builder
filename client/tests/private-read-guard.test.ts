@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { inputAsToolReads } from '../electron/agents/claude-tool-events'
 import {
   createPrivateReadState,
   decidePrivateWrite,
@@ -13,7 +14,7 @@ import {
   seedFromMessages,
   type PrivateReadContext,
 } from '../electron/private-read-guard'
-import { createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
+import { CLAUDE_NEVER_GIVEN_TOOLS, createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
 import type { claudeCode } from 'ai-sdk-provider-claude-code'
 
 const ROOT = '/Users/me/会社'
@@ -228,6 +229,24 @@ test('without an approval handler the write after a private read is denied, not 
   assert.equal(d.hookSpecificOutput.permissionDecision, 'deny')
 })
 
+test('the place of a search is read as the tool reads it', async () => {
+  // As Claude Code reads them (measured on 2.1.354 on Windows and 2.1.358 on a Mac): the ends dropped, and what stays.
+  for (const end of ['\t', '\n', '\r', ' ', '\u2002', '\u3000', '\u00a0', '\ufeff']) for (const place of ['Grep', 'Glob', 'LS'])
+    assert.deepEqual(inputAsToolReads(place, { path: `${end}/a b/c${end}`, pattern: ` x${end}` }), { path: '/a b/c', pattern: ` x${end}` })
+  for (const kept of ['/a/b\u200b', '\u0085/a/b', '/a /b', '/a/\u3000b/c']) assert.deepEqual(inputAsToolReads('Grep', { path: kept }), { path: kept })
+  assert.deepEqual(inputAsToolReads('NotebookRead', { notebook_path: ' /a.ipynb' }), { notebook_path: '/a.ipynb' })
+  assert.deepEqual(inputAsToolReads('mcp__x__y', { path: ' a ' }), { path: ' a ' })
+  assert.equal(inputAsToolReads('Grep', undefined), undefined)
+
+  for (const path of [`${ROOT}/人事/評価\t`, ` ${ROOT}/人事/評価/a.md`, '人事/評価\u3000']) {
+    const { connection, read } = capture({})
+    const state = createPrivateReadState()
+    connection.createChatModel({ workingDirectory: ROOT, privateReads: { context: ctx(), state } })
+    await read().hooks.PreToolUse[0].hooks[0]({ hook_event_name: 'PreToolUse', tool_name: 'Grep', tool_input: { pattern: 'x', path } })
+    assert.equal(hasReadPrivate(state), true, JSON.stringify(path))
+  }
+})
+
 // --- 「Web で調べる」 (web-research.md) ------------------------------------
 
 const webTools = { execute: async () => 'result' }
@@ -244,17 +263,17 @@ test('Claude chat with web research: the tool is offered and allowed, the CLI we
   const { connection, read } = capture({ getPermissionMode: () => 'default', requestToolApproval: async () => ({ approved: false }) })
   connection.createChatModel({ appSessionId: 'conv-w', workingDirectory: ROOT, webResearch: webTools })
   const options = read()
-  assert.deepEqual(options.settings.permissions, { deny: ['WebFetch', 'WebSearch'] })
+  assert.deepEqual(options.settings.permissions, { deny: [...CLAUDE_NEVER_GIVEN_TOOLS, 'WebFetch', 'WebSearch'] })
   assert.ok(options.allowedTools.includes('mcp__acb_web__web_research'))
   assert.ok(options.mcpServers.acb_web)
   // Not asked (no private read): canUseTool lets it run without a prompt.
   const allowed = await options.canUseTool('mcp__acb_web__web_research', { question: 'q' }, { toolUseID: 'w1' })
   assert.equal(allowed.behavior, 'allow')
 
-  // Without web research: today's behaviour (no deny, no tool, asked like any other MCP tool).
+  // Without web research: today's behaviour (nothing more denied, no tool, asked like any other MCP tool).
   const plain = capture({ getPermissionMode: () => 'default', requestToolApproval: async () => ({ approved: false }) })
   plain.connection.createChatModel({ appSessionId: 'conv-p', workingDirectory: ROOT })
-  assert.equal(plain.read().settings?.permissions, undefined)
+  assert.deepEqual(plain.read().settings.permissions, { deny: [...CLAUDE_NEVER_GIVEN_TOOLS] })
   assert.equal(plain.read().mcpServers, undefined)
   const asked = await plain.read().canUseTool('mcp__acb_web__web_research', { question: 'q' }, { toolUseID: 'w2' })
   assert.equal(asked.behavior, 'deny')

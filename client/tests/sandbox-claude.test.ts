@@ -31,7 +31,11 @@ const base: ClaudeConnectionConfig = {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Options = any
 
-/** A fake provider whose CLI is a `/bin/sh` script spawned through the connection's own wrapper. */
+/** What the CLI's place does, as node scripts. */
+const EXIT_0 = 'process.exitCode = 0'
+const EXIT_1 = `console.error('boom'); process.exitCode = 1`
+
+/** A fake provider whose CLI is a node script spawned through the connection's own wrapper. */
 function fakeFactory(script: (options: Options) => string, calls: Options[]) {
   return ((modelId: string, options: Options) => {
     calls.push(options)
@@ -39,7 +43,7 @@ function fakeFactory(script: (options: Options) => string, calls: Options[]) {
       specificationVersion: 'v3', provider: 'fake', modelId, supportedUrls: {},
       doGenerate: async () => { throw new Error('unused') },
       doStream: async () => {
-        const child = options.spawnClaudeCodeProcess({ command: '/bin/sh', args: ['-c', script(options)], env: process.env })
+        const child = options.spawnClaudeCodeProcess({ command: process.execPath, args: ['-e', script(options)], env: process.env })
         const code = await new Promise<number>(resolve => child.on('close', resolve))
         const parts = code === 0
           ? [{ type: 'stream-start', warnings: [] }, { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: options.sandbox ? 'ran sandboxed' : 'ran unsandboxed' }, { type: 'text-end', id: 't' }, { type: 'finish', finishReason: 'stop', usage: {} }]
@@ -63,11 +67,11 @@ async function text(model: unknown) {
 }
 
 // Claude Code 2.1.314's text when failIfUnavailable stops it (from the CLI's strings).
-const UNAVAILABLE = `echo "sandbox unavailable detail: missing dependency. Set sandbox.failIfUnavailable=false to allow unsandboxed execution." >&2; exit 1`
+const UNAVAILABLE = `console.error("sandbox unavailable detail: missing dependency. Set sandbox.failIfUnavailable=false to allow unsandboxed execution."); process.exitCode = 1`
 
 test('enforce: the CLI gets the company sandbox at the --settings layer and the Read denies for its secret places', async () => {
   const calls: Options[] = []
-  const connection = createClaudeConnection(base, fakeFactory(() => 'exit 0', calls))
+  const connection = createClaudeConnection(base, fakeFactory(() => EXIT_0, calls))
   assert.equal(await text(connection.createChatModel({ appSessionId: 'e1', workingDirectory: COMPANY, sandbox: enforce() })), 'ran sandboxed')
   const options = calls[0]
   assert.equal(options.sandbox.enabled, true)
@@ -81,26 +85,26 @@ test('enforce: the CLI gets the company sandbox at the --settings layer and the 
 
 test('observe or off: the CLI runs exactly as before (no sandbox, no extra denies)', async () => {
   const calls: Options[] = []
-  const connection = createClaudeConnection(base, fakeFactory(() => 'exit 0', calls))
+  const connection = createClaudeConnection(base, fakeFactory(() => EXIT_0, calls))
   await text(connection.createChatModel({ appSessionId: 'o1', sandbox: { ...enforce(), mode: 'observe' } }))
   await text(connection.createChatModel({ appSessionId: 'o2' }))
   for (const options of calls) {
     assert.equal(options.sandbox, undefined)
-    assert.equal(options.settings?.permissions, undefined)
+    assert.deepEqual(options.settings.permissions.deny, ['Monitor'], 'only what no turn is given')
     assert.equal(options.settings?.sandbox, undefined)
   }
 })
 
 test('the sandbox cannot start + company says stop: no AI, a plain sentence', async () => {
   const calls: Options[] = []
-  const connection = createClaudeConnection(base, fakeFactory(o => (o.sandbox ? UNAVAILABLE : 'exit 0'), calls))
+  const connection = createClaudeConnection(base, fakeFactory(o => (o.sandbox ? UNAVAILABLE : EXIT_0), calls))
   assert.equal(await text(connection.createChatModel({ appSessionId: 's1', sandbox: enforce('stop') })), `[error ${SANDBOX_MESSAGES.startFailedStop}]`)
   assert.equal(calls.length, 1, 'never re-run without the sandbox')
 })
 
 test('the sandbox cannot start + company says record only: the turn re-runs without it and says so', async () => {
   const calls: Options[] = []
-  const connection = createClaudeConnection(base, fakeFactory(o => (o.sandbox ? UNAVAILABLE : 'exit 0'), calls))
+  const connection = createClaudeConnection(base, fakeFactory(o => (o.sandbox ? UNAVAILABLE : EXIT_0), calls))
   assert.equal(await text(connection.createChatModel({ appSessionId: 'r1', sandbox: enforce('record-only') })), `※ ${SANDBOX_MESSAGES.startFailedRecordOnly}\n\nran unsandboxed`)
   assert.deepEqual(calls.map(c => !!c.sandbox), [true, false])
 })
@@ -109,13 +113,13 @@ test('a re-run without the sandbox first asks the host to remove what only enclo
   // agent-browser.md "Keeping a login on disk": a browser login kept on this PC must be gone before an unenclosed turn.
   const order: string[] = []
   const calls: Options[] = []
-  const connection = createClaudeConnection(base, fakeFactory(o => { order.push(o.sandbox ? 'sandboxed' : 'unsandboxed'); return o.sandbox ? UNAVAILABLE : 'exit 0' }, calls))
+  const connection = createClaudeConnection(base, fakeFactory(o => { order.push(o.sandbox ? 'sandboxed' : 'unsandboxed'); return o.sandbox ? UNAVAILABLE : EXIT_0 }, calls))
   const asked = { ...enforce('record-only'), beforeUnenclosed: async () => { order.push('removed') } }
   assert.equal(await text(connection.createChatModel({ appSessionId: 'k1', sandbox: asked })), `※ ${SANDBOX_MESSAGES.startFailedRecordOnly}\n\nran unsandboxed`)
   assert.deepEqual(order, ['sandboxed', 'removed', 'unsandboxed'])
 
   const refusedCalls: Options[] = []
-  const refusing = createClaudeConnection(base, fakeFactory(o => (o.sandbox ? UNAVAILABLE : 'exit 0'), refusedCalls))
+  const refusing = createClaudeConnection(base, fakeFactory(o => (o.sandbox ? UNAVAILABLE : EXIT_0), refusedCalls))
   const refused = { ...enforce('record-only'), beforeUnenclosed: async () => { throw new Error('ログインを消せませんでした') } }
   assert.equal(await text(refusing.createChatModel({ appSessionId: 'k2', sandbox: refused })), '[error ログインを消せませんでした]')
   assert.equal(refusedCalls.length, 1, 'never re-run without the sandbox')
@@ -123,7 +127,7 @@ test('a re-run without the sandbox first asks the host to remove what only enclo
 
 test('a chat title runs with no tool and no MCP server (it runs without the company sandbox)', () => {
   const calls: Options[] = []
-  createClaudeConnection(base, fakeFactory(() => 'exit 0', calls)).createTitleModel()
+  createClaudeConnection(base, fakeFactory(() => EXIT_0, calls)).createTitleModel()
   assert.deepEqual(calls[0].tools, [])
   assert.deepEqual(calls[0].mcpServers, {})
   assert.equal(calls[0].strictMcpConfig, true)
@@ -131,14 +135,14 @@ test('a chat title runs with no tool and no MCP server (it runs without the comp
 
 test('other failures under the sandbox surface unchanged (never a silent unsandboxed re-run)', async () => {
   const calls: Options[] = []
-  const connection = createClaudeConnection(base, fakeFactory(() => 'echo boom >&2; exit 1', calls))
+  const connection = createClaudeConnection(base, fakeFactory(() => EXIT_1, calls))
   assert.equal(await text(connection.createChatModel({ appSessionId: 'b1', sandbox: enforce('record-only') })), '[error Claude Code process exited with code 1]')
   assert.equal(calls.length, 1)
 })
 
 test('a host the sandbox refused: the AI is told the company\'s sentence to relay', async () => {
   const calls: Options[] = []
-  const connection = createClaudeConnection(base, fakeFactory(() => 'exit 0', calls))
+  const connection = createClaudeConnection(base, fakeFactory(() => EXIT_0, calls))
   await text(connection.createChatModel({ appSessionId: 'h1', sandbox: enforce() }))
   const hook = calls[0].hooks.PostToolUseFailure[0].hooks[0]
   const out = await hook({
@@ -152,7 +156,7 @@ test('a host the sandbox refused: the AI is told the company\'s sentence to rela
 
 test('a command refused writing a Skill file in the company folder: the AI is sent to Edit / Write, not told it lacks the right', async () => {
   const calls: Options[] = []
-  const connection = createClaudeConnection(base, fakeFactory(() => 'exit 0', calls))
+  const connection = createClaudeConnection(base, fakeFactory(() => EXIT_0, calls))
   const writeGuard = { root: COMPANY, getAccess: () => undefined } as unknown as WriteGuard
   await text(connection.createChatModel({ appSessionId: 's1', sandbox: enforce(), writeGuard }))
   await text(connection.createChatModel({ appSessionId: 's2', sandbox: enforce() }))
@@ -189,7 +193,7 @@ test('a Skill path that a link takes out of the company folder keeps the usual h
     mkdirSync(path.join(top, 'outside'))
     symlinkSync(path.join(top, 'outside'), path.join(company, '.claude/skills/x/link'))
     const calls: Options[] = []
-    const connection = createClaudeConnection(base, fakeFactory(() => 'exit 0', calls))
+    const connection = createClaudeConnection(base, fakeFactory(() => EXIT_0, calls))
     await text(connection.createChatModel({ appSessionId: 'l1', sandbox: enforce(), writeGuard: { root: company, getAccess: () => undefined } as unknown as WriteGuard }))
     const failed = (target: string) => calls[0].hooks.PostToolUseFailure[0].hooks[0]({
       hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_use_id: 'w', tool_input: { command: `cp a ${target}` }, error: `cp: ${target}: Operation not permitted`, cwd: company,

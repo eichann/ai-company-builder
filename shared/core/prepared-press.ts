@@ -50,9 +50,10 @@ export type PreparedPressOutcome = 'done' | 'waiting' | 'stopped' | 'changed'
  * was not sent and nothing of it is left to do; it is only ever read of a `not-sent` one.
  */
 export function pressOutcome(states: readonly SlotState[], settled: readonly boolean[] = []): Exclude<PreparedPressOutcome, 'changed'> {
-  if (states.some((s, i) => (s === 'not-sent' && settled[i] !== true) || s === 'unknown' || s === 'held')) return 'stopped'
-  if (states.some(s => s === 'waiting')) return 'waiting'
-  return 'done'
+  // Only these leave nothing open; any other state but `waiting` stops it, so a state this does not name is never 「済み」.
+  const open = states.filter((s, i) => !(s === 'sent' || s === 'absent' || (s === 'not-sent' && settled[i] === true)))
+  if (open.length === 0) return 'done'
+  return open.every(s => s === 'waiting') ? 'waiting' : 'stopped'
 }
 
 /** The approval's reason when the run's own person presses what their run prepared (owner decision D1). */

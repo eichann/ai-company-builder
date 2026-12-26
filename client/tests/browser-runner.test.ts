@@ -18,6 +18,7 @@ import { LSTEP_DECLARATION } from '../connectors/lstep/declaration'
 import { createLstepReminderStepChecker, LSTEP_REMINDER_STEP_CHECKER } from '../connectors/lstep/reminder-step'
 import { createBrowserRunRecords } from '../electron/features/browser/run-records'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { slashed } from '../../shared/testing/paths'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const HOST = 'manager.linestep.net'
@@ -347,7 +348,7 @@ function sourceFiles(dir: string): string[] {
 // 6b-2d: the runner is wired, and the card's ［任せる］ (`browserPlans:run`, main window only) is its one way in.
 test('only the card\'s ［任せる］ reaches the runner: one composition makes it, one IPC handler runs it, no agent, chat server or page names it', () => {
   const app = [...sourceFiles(path.join(clientDir, 'electron')), ...sourceFiles(path.join(clientDir, 'src')), ...sourceFiles(path.join(clientDir, 'shared')), ...sourceFiles(path.join(clientDir, 'connectors'))]
-  const rel = (f: string) => path.relative(clientDir, f)
+  const rel = (f: string) => slashed(path.relative(clientDir, f))
   const mentioning = (re: RegExp) => app.filter(f => re.test(fs.readFileSync(f, 'utf8'))).map(rel).sort()
   // Nothing outside features/browser names the runner module, however it is written.
   assert.deepEqual(mentioning(/browser\/runner(\.js|\.ts)?['"]/).filter(f => !f.startsWith('electron/features/browser/')), [])

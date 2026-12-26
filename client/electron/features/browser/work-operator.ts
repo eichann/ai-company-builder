@@ -17,6 +17,7 @@ import { NO_PAGE_WRITES, operatePage, type PageAttach, type PageOperationEnd, ty
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
 import type { Pointed } from '../../../shared/browser-point'
 import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
+import { runLogFor } from './run-log'
 
 export interface OperatorDeps {
   stopped(companyId: string): boolean
@@ -346,7 +347,7 @@ export function createOperatorRuns(deps: OperatorDeps) {
       if (entered) await o.win.leave().catch(() => {})
       const writes: BrowserRunWriteStep[] = writer?.log() ?? []
       // Awaited: the next phase (the frames run, the work) needs this run's lock released first.
-      const finish = (w: BrowserRunWriteStep[]) => deps.api.runFinish(o.companyId, browseRunId, { outcome, ...(reason ? { reason } : {}), steps: log, ...(w.length ? { writes: w } : {}) })
+      const finish = (w: BrowserRunWriteStep[]) => deps.api.runFinish(o.companyId, browseRunId, { outcome, ...(reason ? { reason } : {}), ...runLogFor(started.value, log, w) })
         .catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
       const finishAll = async (): Promise<BrowserLinesAnswer> => {
         const first = await finish(writes)

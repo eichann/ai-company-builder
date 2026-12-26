@@ -29,11 +29,13 @@ function resolved<T>(value: T): Promise<T> {
   return Object.assign(Promise.resolve(value), { status: 'fulfilled', value })
 }
 
-function renderInvite(appDownloadUrl: string | null) {
+function renderInvite(appDownloadUrl: string | null, opts: { used?: boolean; signedIn?: boolean } = {}) {
   const api = mockApi({
-    'GET /api/me': { body: { success: true, data: { id: 'u-1', email: 'hanako@example.com', name: '山本 花子' } } },
+    'GET /api/me': opts.signedIn === false
+      ? { status: 401, body: { error: 'Unauthorized' } }
+      : { body: { success: true, data: { id: 'u-1', email: 'hanako@example.com', name: '山本 花子' } } },
     'GET /api/config': { body: { success: true, data: { name: 'AI Company Builder', version: '1', setupComplete: true, appDownloadUrl } } },
-    [`GET /api/invitations/${TOKEN}`]: {
+    [`GET /api/invitations/${TOKEN}`]: opts.used ? { status: 410, body: { error: 'This invitation has already been used' } } : {
       body: { success: true, data: { companyName: 'サンプル商事', role: 'member', expiresAt: '2026-11-12T00:00:00Z', inviterName: '阿部', departmentNames: ['営業部'] } },
     },
     [`POST /api/invitations/${TOKEN}/accept`]: { body: { success: true, data: { companyId: 'co-1', companyName: 'サンプル商事', role: 'member' } } },
@@ -59,6 +61,17 @@ describe('invitation page: 招待リンク → アカウント → アプリ', (
     expect(open.getAttribute('href')).not.toContain(TOKEN)
     expect(screen.getByText(/営業部のファイルが自動で入ります/)).toBeInTheDocument()
   })
+
+  for (const signedIn of [true, false]) {
+    it(`opened again after joining (${signedIn ? 'signed in' : 'signed out'}): the app and what to do next are still there, nothing of the company`, async () => {
+      renderInvite('https://example.com/ACB.dmg', { used: true, signedIn })
+      expect(await screen.findByText('この招待リンクは使えません')).toBeInTheDocument()
+      expect(screen.getByText(/もう参加した方へ/)).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: /アプリをダウンロード/ })).toHaveAttribute('href', 'https://example.com/ACB.dmg')
+      expect(screen.getByRole('link', { name: /アプリを開く/ })).toHaveAttribute('href', appOpenLink(window.location.href))
+      expect(document.body.textContent).not.toMatch(/サンプル商事|営業部/)
+    })
+  }
 
   it('without a download URL it says where the app comes from instead of linking anywhere', async () => {
     renderInvite(null)

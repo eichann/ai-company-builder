@@ -1,5 +1,5 @@
 /**
- * `acb-kit reference`: every key an FDE may write in `plugin.yaml`, a type file and an acceptance case, with one line
+ * `acb-kit reference`: every key an FDE may write in `plugin.yaml`, a type file, a mapping and an acceptance case, with one line
  * on what it means — read from the very checks that refuse the others, never copied by hand.
  *
  * How the list is read: the core's parsers hold their allowed keys inside themselves and ask them, key by key, whether
@@ -16,15 +16,23 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   RUN_OPS, ACTION_ACTORS, ACTION_VIA, BRIDGE_LOCAL_OPS, FIELD_KINDS, PLUGIN_BRIDGE_OPS, PLUGIN_STEP_TOOLS, bridgeArgKeys, bridgeVersionOf, interfaceDef, interfaceNames, parsePluginManifest, validateTypeDefinition,
+  APPROVER_LABELS, DEFAULT_APPROVERS, approverFor, combineUse, parsePluginMapping, type ApproverSpec, type PluginManifest, type PluginMapping, type TypeDefinition,
 } from './contract'
+import { SAMPLE_CONNECTOR_DIR, importLines, readConnector } from './connectors'
 import { EXPECT_KEYS, STEP_ACTIONS, STEP_KEYS, parseCase } from './real/cases'
-import { FIELD_KIND_MEANINGS, REFERENCE_MEANINGS, SAMPLE_MEANINGS, STEP_TOOL_MEANINGS, VIA_MEANINGS, WHO_MEANINGS, type PlaceId } from './reference-meanings'
+import { APPROVER_NOTES, FIELD_KIND_MEANINGS, REFERENCE_MEANINGS, SAMPLE_MEANINGS, SENDS_USE, STEP_TOOL_MEANINGS, VIA_MEANINGS, WHO_MEANINGS, type PlaceId } from './reference-meanings'
 
 type Value = string | number | boolean | null | Value[] | { [k: string]: Value }
 type Doc = { [k: string]: Value }
 type Path = ReadonlyArray<string | number>
 
 const PROBE = 'acb_probe'
+
+/** The sample of `sends`, shown as it is: a write to the outside tool, then the mail that waits for it. */
+const SENDS_EXAMPLE: Doc[] = [
+  { slot: 'deal', kind: 'operation', operation: 'create_deal', optional: true },
+  { slot: 'thanks', kind: 'mail', rests_on: ['deal'] },
+]
 
 /** A declaration that uses every key once (contract 2): the ground the probes stand on. It parses with no error. */
 export const EXAMPLE_PLUGIN: Doc = {
@@ -40,7 +48,7 @@ export const EXAMPLE_PLUGIN: Doc = {
     tone: { label: '文面', kind: 'choice', options: ['formal', 'casual'], option_labels: { formal: '丁寧' }, default: 'formal' },
     mail: { label: 'メール', kind: 'connector', connector_role: 'mail.send' },
   },
-  steps: { draft: { label: '下書き', for: { type: 'order', state: 'drafting' }, start: 'ai_turn', procedure: { default: 'steps/draft.md', overridable: true }, tools: ['records', 'outbound_draft'], connector_roles: ['mail.send'], actions: ['task.set_due'], creates: ['task'], computes: ['by_table'], sends: [{ slot: 'thanks', kind: 'mail' }], opens_on: { minutes_read: { field: 'meeting' } } }, morning: { label: '朝の見直し', when: { every: 'day', at: '08:00', business_days_only: true }, missed: 'skip', start: 'ai_turn', procedure: { default: 'steps/draft.md' }, tools: ['records'], actions: [], creates: ['task'], runs_as: [{ type: 'role', id: 'approver' }] }, apply: { label: '申請', for: { type: 'order', state: 'drafting' }, start: 'person', procedure: { default: 'steps/draft.md', overridable: false }, tools: ['records'], browser_skills: ['ringi-apply'] } },
+  steps: { draft: { label: '下書き', for: { type: 'order', state: 'drafting' }, start: 'ai_turn', procedure: { default: 'steps/draft.md', overridable: true }, tools: ['records', 'outbound_draft', 'approvals'], connector_roles: ['mail.send'], actions: ['task.set_due'], creates: ['task'], computes: ['by_table'], sends: SENDS_EXAMPLE, opens_on: { minutes_read: { field: 'meeting' } } }, morning: { label: '朝の見直し', when: { every: 'day', at: '08:00', business_days_only: true }, missed: 'skip', start: 'ai_turn', procedure: { default: 'steps/draft.md' }, tools: ['records'], actions: [], creates: ['task'], runs_as: [{ type: 'role', id: 'approver' }] }, apply: { label: '申請', for: { type: 'order', state: 'drafting' }, start: 'person', procedure: { default: 'steps/draft.md', overridable: false }, tools: ['records'], browser_skills: ['ringi-apply'] } },
   hands: { bridge: { order: { fields: ['note'], create: { fields: ['note'], links: ['customer'], state: 'open', place: 'company' } } } },
   compute: {
     by_table: { label: '表', description: '見本', input: { rate: { kind: 'number', label: '率' } }, output: { ok: { kind: 'boolean', label: '可否' } }, table: { rows: [{ when: { rate: { gt: 1 } }, then: { ok: true }, note: '見本' }], otherwise: { ok: false } } },
@@ -120,6 +128,45 @@ export const EXAMPLE_TYPE: Doc = {
   },
 }
 
+/** A company's mapping that uses every key once, over the two objects of `mappedUse`. */
+const EXAMPLE_MAPPING: Doc = {
+  deal: {
+    visible_to_folder: '営業部', import: { pipelines: ['default'], updated_within_days: 90, max: 1000 },
+    fields: {
+      stage: { from: 'dealstage', write: true, values: { closedwon: 'won', closedlost: 'lost', talk: 'talking' } },
+      note: { from: 'next_step', write: true }, amount: { from: 'amount', write: true }, keeper: { from: 'owner_id', people: 'owners' },
+    },
+    links: { customer: { from_association: 'companies' } },
+  },
+  company: { visible_to_folder: null, fields: { title: { from: 'name' } } },
+  people: { owners: { 1001: 'u-a' } }, policy: { note: 'auto' }, approval_by: { amount: 'role:approver' }, closing_stages: ['won', 'lost'], unattended: 'prepare',
+}
+
+/** A small business plugin on the kit's practice connector: what the example mapping is read against. */
+function mappedUse(): { manifest: PluginManifest; types: Record<string, TypeDefinition> } {
+  const type = (name: string, d: Doc): TypeDefinition => { const r = validateTypeDefinition(name, d); if (!r.ok) throw new Error(r.errors.join(' / ')); return r.definition }
+  const field = (label: string, kind: string, more: Doc = {}): Doc => ({ label, kind, source: 'server', ...more })
+  const types = {
+    shop_deal: type('shop_deal', {
+      label: '案件', version: 1, storage: 'server', states: ['open'], links: { customer: { label: '相手', target: 'shop_customer', cardinality: 'one' } },
+      fields: { stage: field('段階', 'choice', { options: ['talking', 'won', 'lost'] }), note: field('メモ', 'text'), amount: field('金額', 'number', { money: true }), keeper: field('担当', 'person') },
+    }),
+    shop_customer: type('shop_customer', { label: '相手', version: 1, storage: 'server', states: ['open'] }),
+  }
+  const business = parsePluginManifest(document({
+    id: 'example-mapped', label: '見本', version: '0.1.0', kind: 'official', contract: 2, description: '見本', types: Object.keys(types), connector: 'sample-hub >= 0.1.0',
+    objects: { deal: { record_type: 'shop_deal' }, company: { record_type: 'shop_customer' } },
+    operations: { update_deal: { who: ['viewer'] }, create_deal: { who: ['viewer'] }, add_note: { who: ['viewer'] } },
+    roles: { approver: { label: '承認する人', description: '見本' } },
+  }))
+  const connector = readConnector(SAMPLE_CONNECTOR_DIR)
+  if (!business.ok || connector === null || typeof connector === 'string') throw new Error('読み替え表の見本が作れません')
+  const used = combineUse({ manifest: business.value, types } as Parameters<typeof combineUse>[0], connector)
+  if (!used.ok) throw new Error(used.errors.join(' / '))
+  return used.value
+}
+const parseMapping = (d: Doc) => parsePluginMapping(document(d), mappedUse())
+
 const EXAMPLE_CASE: Doc = { name: '見本', kind: 'example', why: '見本', steps: [{ as: 'u-a', act: 'finish', record: 'order-000001' }], approved: [] }
 
 const asYaml = (v: Value): string => (Array.isArray(v) ? `[${v.map(asYaml).join(', ')}]`
@@ -131,6 +178,7 @@ const document = (d: Doc) => Object.entries(d).map(([k, v]) => `${k}: ${asYaml(v
 export const CHECKS = {
   plugin: { example: EXAMPLE_PLUGIN, run: (d: Doc): string[] => { const r = parsePluginManifest(document(d)); return r.ok ? [] : r.errors } },
   type: { example: EXAMPLE_TYPE, run: (d: Doc): string[] => { const r = validateTypeDefinition('order', d, { rules: true }); return r.ok ? [] : r.errors } },
+  mapping: { example: EXAMPLE_MAPPING, run: (d: Doc): string[] => { const r = parseMapping(d); return r.ok ? [] : r.errors } },
   case: { example: EXAMPLE_CASE, run: (d: Doc): string[] => { const r = parseCase('example.yaml', document(d)); return r.ok ? [] : r.problems } },
 } as const
 export type FileKind = keyof typeof CHECKS
@@ -157,6 +205,7 @@ export const PLACES: readonly Place[] = [
   { id: 'ui_peek', file: 'plugin', title: 'ui.peek', at: [['ui', 'peek']] },
   { id: 'step', file: 'plugin', title: 'steps.<手順>', at: [['steps', 'draft'], ['steps', 'morning'], ['steps', 'apply']] },
   { id: 'step_procedure', file: 'plugin', title: 'steps.<手順>.procedure', at: [['steps', 'draft', 'procedure']] },
+  { id: 'step_send', file: 'plugin', title: 'steps.<手順>.sends[]', at: [['steps', 'draft', 'sends', 0], ['steps', 'draft', 'sends', 1]] },
   { id: 'state_point', file: 'plugin', title: 'steps.<手順>.for と upgrade.at[]', at: [['steps', 'draft', 'for'], ['upgrade', 'at', 0]] },
   { id: 'compute', file: 'plugin', title: 'compute.<関数>', at: [['compute', 'by_table'], ['compute', 'by_function']] },
   { id: 'compute_input', file: 'plugin', title: 'compute.<関数>.input.<名前>', at: [['compute', 'by_table', 'input', 'rate']] },
@@ -181,6 +230,10 @@ export const PLACES: readonly Place[] = [
   { id: 'type_wait', file: 'type', title: 'waits.<名前>', at: [['waits', 'no_answer']] },
   { id: 'type_unique', file: 'type', title: 'unique.<名前>', at: [['unique', 'one_domain']] },
   { id: 'action', file: 'type', title: 'actions.<操作>', at: [['actions', 'finish']] },
+  { id: 'mapping', file: 'mapping', title: 'mapping.yaml（読み替え表。一番上。ほかに、下の「つなぎ先の対象」を並べる）', at: [[]] },
+  { id: 'mapping_object', file: 'mapping', title: '<つなぎ先の対象>（plugin.yaml の objects の名前。deal など）', at: [['deal']] },
+  { id: 'mapping_import', file: 'mapping', title: '<つなぎ先の対象>.import', at: [['deal', 'import']] },
+  { id: 'mapping_field', file: 'mapping', title: '<つなぎ先の対象>.fields.<欄>', at: [['deal', 'fields', 'stage'], ['deal', 'fields', 'keeper']] },
   { id: 'case', file: 'case', title: 'acceptance/<ケース>.yaml', at: [[]] },
 ]
 
@@ -229,7 +282,7 @@ const placeWith = (place: Place, key: string): Path =>
 /** The part of a refusal that speaks of `key` itself: from the key on, without the example's names before it. */
 function aboutKey(refusals: string[], at: Path, key: string): string | null {
   for (const e of refusals) {
-    const i = e.search(new RegExp(at.length === 0 ? `(?<=^|には )${key}(?![a-z_])` : `(?<=^|[の」:に] ?)${key}(?![a-z_])`))
+    const i = e.search(new RegExp(at.length === 0 ? `(?<=^|には )${key}(?![a-z_])` : `(?<=^|[の」:に.] ?)${key}(?![a-z_])`))
     if (i >= 0) return e.slice(i)
   }
   return null
@@ -242,7 +295,7 @@ export function ruleOf(place: Place, key: string): string | null {
   if (PLACES.some(p => p.file === place.file && p.at.some(x => x.length > at.length && [...at, key].every((s, i) => x[i] === s)))) return null
   const { example, run } = CHECKS[place.file]
   const said = aboutKey(run(edited(example, at, key, { [PROBE]: 1 })), at, key)
-  if (!said || /^[a-z_]+(?:（[^：）]*）)? ?を書いてください$|にありません/.test(said)) return null
+  if (!said || /^[a-z_]+(?:（[^：）]*）)? ?を書いてください$|にありません|つながりではありません$|の右側は /.test(said)) return null
   return said.replace(/ が \[object Object\] です。/, ': ').replace('「[object Object]」', '').replaceAll(`「${PROBE}」`, '中身')
 }
 
@@ -277,13 +330,33 @@ export const caseExpects = (): Array<{ key: string; means: string }> => {
   return EXPECT_KEYS.map(key => ({ key, means: says[key] ?? '（説明がまだありません）' }))
 }
 
+/** Whose OK a write that asks first needs when the mapping's `approval_by` does not say: asked of the core, case by case. */
+export function approversByDefault(): Array<{ of: string; who: string }> {
+  const { manifest } = mappedUse()
+  const parsed = parseMapping({ ...EXAMPLE_MAPPING, approval_by: {} })
+  if (!parsed.ok) throw new Error(parsed.errors.join(' / '))
+  const mapping: PluginMapping = parsed.value
+  const say = (who: ApproverSpec) => `${who}（${(APPROVER_LABELS as Record<string, string>)[who] ?? who}）`
+  const update = (field: string, value: string | null = null, prepared: string[] = []) => say(approverFor(manifest, mapping, 'update_deal', { [field]: value }, [], prepared))
+  return [
+    ...Object.keys(DEFAULT_APPROVERS).map(f => ({ of: `欄の名前が ${f}`, who: update(f) })),
+    { of: 'ほかの名前の欄（お金の欄も）', who: update('note') },
+    { of: `受注・失注にする時（stage を closing_stages の値へ動かす・そこから戻す）`, who: update('stage', 'won') },
+    { of: '記録になる物を作る操作', who: say(approverFor(manifest, mapping, 'create_deal', {})) },
+    { of: '記録に付けて作る操作（メモなど）', who: say(approverFor(manifest, mapping, 'add_note', {})) },
+    { of: 'ふだんは auto で、自動で進んだ回が準備だけした欄', who: update('note', null, ['note']) },
+  ]
+}
+
+const flow = (v: Value): string => (Array.isArray(v) ? `[${v.map(flow).join(', ')}]` : v !== null && typeof v === 'object' ? `{ ${Object.entries(v).map(([k, x]) => `${k}: ${flow(x)}`).join(', ')} }` : String(v))
+
 const row = (name: string, text: string, rule: string | null = null) => `  ${name}: ${text}${rule ? `\n      書き方: ${rule}` : ''}`
 
 /** A run op's one line (the contract's own `about`). */
 const RUN_OPS_ABOUT = (op: string): string => (Object.prototype.hasOwnProperty.call(RUN_OPS, op) ? RUN_OPS[op as keyof typeof RUN_OPS].about : '')
 
 /** The parts of the list, by the word given to `acb-kit reference <part>`. */
-export const PARTS = { plugin: 'plugin.yaml', type: '型（types/<型>.md）', case: '受け入れのケース', screen: '画面から呼べる操作（橋）', step: '手順の AI の道具', sample: '見本の会社（<id>.sample.json）', blocks: '画面の部品と意味の塊（build-ui で組み立てる画面）' } as const
+export const PARTS = { plugin: 'plugin.yaml', mapping: '読み替え表（mapping.yaml。会社ごと。版のフォルダに置くのはおすすめの形）', type: '型（types/<型>.md）', case: '受け入れのケース', screen: '画面から呼べる操作（橋）', step: '手順の AI の道具', sample: '見本の会社（<id>.sample.json）', blocks: '画面の部品と意味の塊（build-ui で組み立てる画面）' } as const
 export type Part = keyof typeof PARTS
 
 function placesText(file: FileKind): string[] {
@@ -293,7 +366,15 @@ function placesText(file: FileKind): string[] {
 export function renderReference(part: Part): string {
   const head = `# ${PARTS[part]}`
   switch (part) {
-    case 'plugin': return [head, ...placesText('plugin')].join('\n\n')
+    case 'plugin': return [
+      head, ...placesText('plugin'),
+      ['■ sends の使い方', ...SENDS_USE.map(l => `  ${l}`), '  見本:', '    sends:', ...SENDS_EXAMPLE.map(s => `      - ${flow(s)}`)].join('\n'),
+    ].join('\n\n')
+    case 'mapping': return [
+      head, ...placesText('mapping'),
+      ['■ だれの OK になるか（prior の時。approval_by に書かない場合）', ...approversByDefault().map(a => row(a.of, a.who)), ...APPROVER_NOTES.map(n => `  ${n}`)].join('\n'),
+      ['■ 取り込みと、記録の状態', ...importLines().map(l => `  ${l}`)].join('\n'),
+    ].join('\n\n')
     case 'type': return [
       head, ...placesText('type'),
       ['■ 欄の種類（kind）', ...FIELD_KINDS.map(k => row(k, FIELD_KIND_MEANINGS[k]))].join('\n'),

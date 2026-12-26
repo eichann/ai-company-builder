@@ -47,6 +47,7 @@ import { aiBandBrief, aiBandFull, aiBandSource } from '../../../plugin-kit/src/d
 import { OUTSIDE_NOTE, OUTSIDE_WAITING, outsideRows, outsideTitle } from '../../../plugin-kit/src/demo/outside-look'
 import { createConsultChannel } from '../../../plugin-kit/src/demo-consult'
 import { RUN_OPS } from '../../../plugin-kit/src/contract'
+import { createNotYetMarks, NOT_YET_MARK } from '../../../plugin-kit/src/demo/not-yet'
 import type { DemoData } from '../../../plugin-kit/src/demo/data'
 import type { ConsultItem } from '../../../plugin-kit/src/demo/run-script'
 import type { DemoCheck, DemoStep } from '../../../plugin-kit/src/demo/script'
@@ -123,8 +124,23 @@ function shownNow(): string {
   const type = world.typeOf(member, got.value.record.type)
   return `${got.value.record.title}（${fields.map(f => type?.fields[f]?.label ?? f).join('・')}）`
 }
-const bridge = createFakeBridge(world, { runs: player, consult: channel, runFunction: pageFunctions, viewer: data.steps[0]?.as ?? data.sample.viewer })
-setInterval(() => { void player.pump() }, 150)
+const bridge = createFakeBridge(world, { runs: player, consult: channel, runFunction: pageFunctions, pages: data.pages, viewer: data.steps[0]?.as ?? data.sample.viewer })
+setInterval(() => { void player.pump().then(sawRuns) }, 150)
+
+/** What the AI's runs played that today's app does not do yet, by step (not-yet.ts); the guide marks those steps. */
+const notYetMarks = createNotYetMarks(data.notYet)
+const notYetListeners = new Set<() => void>()
+let guideStep = 0
+let notYetSeen = 0
+function sawRuns() {
+  // The export's trial reads the marks once no run is still letting out (demo/play.ts).
+  document.documentElement.dataset.acbDemoRunning = String(player.all().some(r => r.state === 'running'))
+  if (!notYetMarks.saw(player.all(), guideStep)) return
+  notYetSeen++
+  // The export's trial reads them off the page, for the FDE (demo/play.ts).
+  document.documentElement.dataset.acbDemoNotYet = JSON.stringify(data.steps.map((_, i) => notYetMarks.of(i)))
+  for (const l of notYetListeners) l()
+}
 
 // Each answer takes a moment, as the server's does: a screen that asks many at once meets the app's turns here too.
 const answerAtOnce = bridge.serverCall
@@ -167,10 +183,10 @@ const makeOpening = () => {
     return urls.get(entry)!
   }
 }
-const openings = { current: { frameUrl: makeOpening(), demoStandIns }, listeners: new Set<() => void>() }
+const openings = { current: { frameUrl: makeOpening(), demoStandIns, previewDocument }, listeners: new Set<() => void>() }
 const openAgain = () => {
   channel.openScreen()
-  openings.current = { frameUrl: makeOpening(), demoStandIns }; for (const l of openings.listeners) l() }
+  openings.current = { frameUrl: makeOpening(), demoStandIns, previewDocument }; for (const l of openings.listeners) l() }
 
 // --- The core's send confirmation: the real mail card over the draft the run made --------------------------------
 /** What the viewer changed in the card (the draft is the core's own: the plugin's screen does not see it). */
@@ -217,6 +233,30 @@ function SendSheet() {
       <div className="flex items-start justify-between gap-2"><DialogTitle id="demo-sheet-title">{sheet.title}</DialogTitle><DialogCloseButton onClick={closeSheet} /></div>
       <p className="mt-1 text-small text-text-muted">宛先・件名・本文を本体の画面で確かめてから送ります。プラグインの画面からは送れません（デモなので、本物のメールは送りません）。</p>
       <div className="mt-3"><MailDraftCard key={`${sheet.runId}-${sheet.waitId}`} card={{ id: `demo-${sheet.runId}-${sheet.waitId}`, companyId: COMPANY, conversationId: null, draft: draftOf(sheet), byAi: true, at: new Date().toISOString() }} /></div>
+    </Dialog>
+  )
+}
+
+// --- A document a screen made (documents.make): shown over the app; the demo keeps no file -------------------------
+interface Paper { name: string; html: string }
+const papers = { open: null as Paper | null, listeners: new Set<() => void>() }
+const showPaper = (p: Paper | null) => { if (papers.open === p) return; papers.open = p; for (const l of papers.listeners) l() }
+/** Filled by the kit's gate as the server fills it. */
+async function previewDocument(args: { recordId: string; document: string }): Promise<PluginBridgeAnswer> {
+  const made = await bridge.serverCall('compute.document', { ...args }, true)
+  if (!made.ok) return made
+  const { html, name } = made.data as Paper
+  showPaper({ name, html })
+  return { ok: true, data: { name: `${name}.html` } }
+}
+function PaperView() {
+  const paper = useSyncExternalStore(cb => { papers.listeners.add(cb); return () => { papers.listeners.delete(cb) } }, () => papers.open)
+  if (!paper) return null
+  return (
+    <Dialog onClose={() => showPaper(null)} labelledBy="demo-paper-title" size="lg">
+      <div className="flex items-start justify-between gap-2"><DialogTitle id="demo-paper-title">{paper.name}</DialogTitle><DialogCloseButton onClick={() => showPaper(null)} /></div>
+      <p className="mt-1 text-small text-text-muted">できた資料です。ACB では、今日のフォルダに入って開きます（デモなので、ファイルは残りません）。</p>
+      <iframe id="demo-paper" title={paper.name} sandbox="" srcDoc={paper.html} className="demo-paper" />
     </Dialog>
   )
 }
@@ -379,8 +419,6 @@ const api: Partial<ElectronAPI> = {
   callPluginBridge: async (_companyId: string, _plugin: unknown, op: string, args: unknown, pressed?: true) => heard(op, await bridge.serverCall(op, (args ?? {}) as Record<string, unknown>, pressed === true)),
   // A screen's ［外で開く］: the demo has no outside service to open, so the app's fixed refusal (nothing opens, no error).
   openPluginOutside: async () => ({ ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: OUTSIDE_NOT_HERE_TEXT } }),
-  // A screen's documents.make: the demo has no folder to keep it in (the kit's preview shows the page).
-  makePluginDocument: async () => ({ ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: 'デモでは資料を作れません。' } }),
   getRecordCard: async (_c: string, recordId: string) => { const c = recordCard(recordId); return (c ? { success: true, card: c } : { success: false, error: '（デモ）見本にない記録です' }) as never },
   getTaskCard: async (_c, recordId) => {
     const base = recordCard(recordId)
@@ -647,6 +685,7 @@ function Guide() {
   const context = useSyncExternalStore(watchScreenContext, screenContextNow)
   const step = data.steps[index]
   const press = step.press
+  useSyncExternalStore(cb => { notYetListeners.add(cb); return () => { notYetListeners.delete(cb) } }, () => notYetSeen)
   useEffect(() => { try { sessionStorage.setItem(NOTES_KEY, JSON.stringify(notes)) } catch { /* a file page may have none */ } }, [notes])
 
   // Entering a step: its viewer, its screen, its button marked, what it shows checked; a press (by the viewer or by
@@ -665,6 +704,8 @@ function Guide() {
     }
     onPressed = () => { void afterPress() }
     sheetStep = press && 'sheet' in press ? press.sheet : null
+    guideStep = index
+    showPaper(null)
     onAnswered = step.consult ? q => { if (q === step.consult) onPressed?.() } : null
     if (step.at) setStory(step.at)
     setPressed(false)
@@ -797,7 +838,7 @@ function Guide() {
     <aside id="demo-guide" data-pressed={pressed ? 'true' : 'false'} aria-label="デモの案内" className="demo-bar">
       <div className="demo-bar-when"><span className="demo-bar-small">デモ {at?.day}</span>{at && <span className="demo-bar-clock">{at.time}</span>}</div>
       <div aria-live="polite">
-        <p className="demo-bar-title"><span id="step-count" className="demo-bar-small">{index + 1} / {data.steps.length}</span>{'　'}<span id="step-title">{done ? 'おしまい' : step.title}</span></p>
+        <p className="demo-bar-title"><span id="step-count" className="demo-bar-small">{index + 1} / {data.steps.length}</span>{'　'}<span id="step-title">{done ? 'おしまい' : step.title}</span>{!done && !step.already && notYetMarks.of(index).length > 0 && <span id="not-yet" className="demo-bar-later">{NOT_YET_MARK}</span>}</p>
         <p id="step-say" className="demo-bar-say">{done ? '見てくださってありがとうございました。どの画面も、このまま触れます。' : step.say}</p>
         {/* A step started by a time: an example of that step's run (the demo's own clock does not move). */}
         {!done && clockBandText(step) !== null && <p id="clock" role="status" className="demo-bar-small">{clockBandText(step)}</p>}
@@ -883,6 +924,7 @@ function Page() {
       <Guide />
       <div className="demo-acb"><AppShell pluginPreview={pluginPreview} /></div>
       <SendSheet />
+      <PaperView />
     </div>
   )
 }

@@ -9,7 +9,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ACB_TOOL_DISPLAYS, PLUGIN_PACKAGE_DIR_RE, asksFirst, comparePluginVersions, parsePluginManifest, type PluginCallRequest, type PluginManifest, type PluginReturn } from './contract'
+import { ACB_TOOL_DISPLAYS, PLUGIN_PACKAGE_DIR_RE, asksFirst, comparePluginVersions, parsePluginManifest, parsePluginMapping, type PluginCallRequest, type PluginManifest, type PluginReturn, type TypeDefinition } from './contract'
 import { readPackageFolder } from './package-files'
 import { CONSULTATION_TOOLS, STEP_TOOL_MEANINGS } from './reference-meanings'
 
@@ -166,6 +166,27 @@ export function useLines(m: PluginManifest): string[] {
   ]
 }
 
+/** How long a record read from the outside tool counts as new, and after how long an import asks for no further page (minutes; compared with the server's in tests/reference-answers.test.ts). */
+export const IMPORT_MINUTES = { fresh: 5, most: 5 } as const
+
+/** How many of an object an import looks at when the mapping says no `max`: the parser's own answer. */
+function importMaxByDefault(): number {
+  const manifest = { objects: { deal: { recordType: 'shop_deal' } }, operations: {}, roles: {} } as unknown as PluginManifest
+  const r = parsePluginMapping('deal: {}', { manifest, types: { shop_deal: { fields: {}, links: {} } as unknown as TypeDefinition } })
+  if (!r.ok) throw new Error(r.errors.join(' / '))
+  return r.value.objects.deal.import.max
+}
+
+/** When the outside tool is read into ACB, and what that does to a record. One copy, for `reference mapping` and `connectors <id>`. */
+export const importLines = (): string[] => [
+  '一覧ごと: 管理者が管理画面の［取り込む］を押した時。時刻では動かない。始めて ' + IMPORT_MINUTES.most + ' 分たつと、続きを読まずに終わる。',
+  '1件だけ: 取り込んだ記録を人が開いた時と、AI が読む時（前に読んでから ' + IMPORT_MINUTES.fresh + ' 分たっていれば）。外へ書く前にも読む。',
+  '期間（import.updated_within_days）: 外で最後に変わった日時で、取り込む時から数える。作った日や予定日ではない。省くと期間なし。',
+  '上限（import.max。省くと ' + importMaxByDefault() + '）: 外で変わったのが新しい順に見て、超えた古い物は入らない。前に入った記録は、範囲から外れても消えない。',
+  '記録の状態（states）: 取り込みでは変わらない。新しい記録は型の initial から始まり、外で受注・失注になっても状態はそのまま。',
+  '受注・失注の見分け方: 段階を kind: choice の欄 stage に読み替え、その値を closing_stages に書く。画面では、状態でなくこの欄の値で分ける。ACB の状態も動かすなら、型の操作で人か AI が動かす。',
+]
+
 /** One connector, whole. */
 export function specLines(s: ConnectorSpec): string[] {
   return [
@@ -183,6 +204,7 @@ export function specLines(s: ConnectorSpec): string[] {
     ...(s.cannot.some(c => c.imported) ? ['', 'ACB への取り込み（読み替え表に書いた項目だけを、ACB の記録にします）:', ...s.cannot.flatMap(c => (
       c.imported === 'list' ? [`- ${c.object}: 一覧ごと取り込めます（どこまでかは、読み替え表の import）`]
         : c.imported === 'linked' ? [`- ${c.object}: ${c.object === MAIL_CONTACT ? 'メールの宛先の候補になります（取り込んだ記録につながっている人）。人を記録にはしないので、objects には {} と書きます' : '取り込む記録につながっている物だけ、一緒に入ります。これだけの一覧は取り込めません'}`] : []))] : []),
+    ...(s.cannot.some(c => c.imported === 'list') ? ['', '取り込みが動く時と、記録の状態（項目の書き方は reference mapping）:', ...importLines().map(l => `- ${l}`)] : []),
     ...(s.write.length ? ['', '業務プラグインの plugin.yaml には、使う物だけを、一番上の段にこの形で書きます（who は、だれが使えるか。ACB の記録にしない物は、{} とします）:', ...s.write.map(l => l.slice(2)).map(l => `    ${l}`)] : []),
     '', s.practice ? 'テスト会社（preview --real・test）には、このサービスの練習用の相手があります。' : 'テスト会社（preview --real・test）には、このサービスの練習用の相手がありません。下見とデモまでで確かめます。',
     '業務に要る操作がここに無い時は、「この連携では足りない: 〜」と人に言います。業務プラグインに、外の道具の住所や話し方を書いて補いません（連携プラグインを直す、別の仕事です）。',

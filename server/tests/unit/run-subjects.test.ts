@@ -26,6 +26,7 @@ function world() {
     isPluginStep: step => step === 'sales__prepare',
     turnOf: (_m, _r, step) => { asked.push(`turnOf:${step}`); return 'yes' },
     pinForRun: async (_m, _r, step) => { asked.push(`pinForRun:${step}`); return ok({ source: 'plugin', version: '1.0.0', fingerprint: 'f' } as never) },
+    claimRefusal: () => null,
     afterDoneRun: (_m, run) => { asked.push(`afterDoneRun:${run.step}`) },
   }
   return { subjects, lane, asked }

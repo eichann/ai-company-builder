@@ -1,7 +1,6 @@
 /**
  * 「ブラウザ操作」's operator launch (agent-browser.md "The operator and the preview", design memo §33.1):
- * a fake `claude` (a node script, started exactly as the real one through host-process.ts's
- * /bin/sh wrapper) writes down the arguments, the working folder and the environment it really got,
+ * a fake `claude` (fake-program.ts, started exactly as the real one through host-process.ts) writes down the arguments, the working folder and the environment it really got,
  * and answers with the stream its scenario says. What is protected: the closed start (exact
  * arguments, an environment built from nothing — no secret of the app's environment —, a fresh empty
  * folder), the CLI fixed to its real path for the whole request, the version floor, and every init
@@ -23,16 +22,19 @@ import { BROWSER_OPERATOR_BROWSE_PROMPT } from '../shared/browser-browse'
 import { AGENTS } from '../shared/agents/registry'
 import { browserOperatorOf } from '../electron/agents/registry'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { programName, writeFakeProgram } from './fake-program'
 
 const MODEL = AGENTS['claude-code'].tasks.browserOperator!
 const FLOOR = AGENTS['claude-code'].browserOperatorCli!.min
 
+const windows = process.platform === 'win32'
+
 let dir: string
 let cliLink: string
+const inBin = (name: string) => path.join(dir, 'bin', programName(name))
 
 /** The fake CLI: `--version` prints the scenario's version; otherwise it records its start and plays the scenario. */
-const FAKE = (name: string) => `#!/usr/bin/env node
-const fs = require('fs'); const path = require('path')
+const FAKE = (name: string) => `const fs = require('fs'); const path = require('path')
 const here = path.dirname(process.argv[1])
 const scenario = JSON.parse(fs.readFileSync(path.join(here, 'scenario.json'), 'utf8'))
 if (process.argv.includes('--version')) { process.stdout.write(scenario.version + '\\n'); process.exit(0) }
@@ -41,7 +43,7 @@ process.stdin.on('data', d => { stdin += d })
 process.stdin.on('end', () => {
   fs.appendFileSync(path.join(here, 'calls.jsonl'), JSON.stringify({ script: ${JSON.stringify(name)}, argv: process.argv.slice(2), cwd: process.cwd(), env: process.env, stdin }) + '\\n')
   if (scenario.grandchild) {
-    const c = require('child_process').spawn('/bin/sleep', ['60'], { stdio: 'ignore' })
+    const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' })
     fs.writeFileSync(path.join(here, 'grandchild.pid'), String(c.pid))
   }
   const model = process.argv[process.argv.indexOf('--model') + 1]
@@ -69,6 +71,9 @@ function calls(): Array<{ script: string; argv: string[]; cwd: string; env: Reco
   try { return fs.readFileSync(path.join(dir, 'bin', 'calls.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) } catch { return [] }
 }
 
+/** The step's own temporary folder, as each system names it to a program. */
+const tmpOf = (call: { env: Record<string, string> }) => call.env[windows ? 'TEMP' : 'TMPDIR']
+
 /** The app's environment, with secrets an operator must never get. */
 const PARENT = {
   PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`,
@@ -82,12 +87,9 @@ const PARENT = {
 before(() => {
   dir = fs.realpathSync(makeTempDir('acb-operator-test-'))
   fs.mkdirSync(path.join(dir, 'bin'))
-  for (const name of ['claude-a', 'claude-b']) {
-    fs.writeFileSync(path.join(dir, 'bin', name), FAKE(name))
-    fs.chmodSync(path.join(dir, 'bin', name), 0o755)
-  }
-  cliLink = path.join(dir, 'claude')
-  fs.symlinkSync(path.join(dir, 'bin', 'claude-a'), cliLink)
+  for (const name of ['claude-a', 'claude-b']) writeFakeProgram(path.join(dir, 'bin'), name, FAKE(name), '#!/usr/bin/env node')
+  cliLink = path.join(dir, programName('claude'))
+  fs.symlinkSync(inBin('claude-a'), cliLink)
 })
 after(() => fs.rmSync(dir, { recursive: true, force: true }))
 
@@ -127,21 +129,22 @@ test('the operator starts with exactly the closed arguments, in a fresh empty fo
   assert.equal(browse[browse.indexOf('--tools') + 1], '')
   // The material is data on stdin: one user message holding it as JSON text, and nothing else (no image for the preview).
   assert.deepEqual(userMessage(call.stdin), { type: 'user', message: { role: 'user', content: [{ type: 'text', text: JSON.stringify({ request: 'material' }) }] } })
-  // The final environment the child got: the table, plus what /bin/sh itself sets.
+  // The final environment the child got: the table, plus what /bin/sh itself sets (Windows' own table:
+  // browser-operator-windows.test.ts).
   const shellOwn = new Set(['PWD', 'SHLVL', '_', 'OLDPWD', '__CF_USER_TEXT_ENCODING'])
   const env = Object.fromEntries(Object.entries(call.env).filter(([k]) => !shellOwn.has(k)))
-  assert.deepEqual(Object.keys(env).sort(), [
+  if (!windows) assert.deepEqual(Object.keys(env).sort(), [
     'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'DISABLE_AUTOUPDATER', 'HOME', 'HTTPS_PROXY',
     'LANG', 'LOGNAME', 'NODE_EXTRA_CA_CERTS', 'PATH', 'TMPDIR', 'USER', 'https_proxy',
   ])
   assert.equal(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1')
   assert.equal(env.LANG, 'en_US.UTF-8')
-  assert.equal(env.PATH, `${path.join(dir, 'bin')}:${fs.realpathSync(path.dirname(process.execPath))}:/usr/bin:/bin`)
+  if (!windows) assert.equal(env.PATH, `${path.join(dir, 'bin')}:${fs.realpathSync(path.dirname(process.execPath))}:/usr/bin:/bin`)
   for (const secret of ['sk-ant-PLANTED-SECRET-3d8e', '/elsewhere-PLANTED-CONFIG-5b17', 'aws-PLANTED-SECRET-91c2', 'ghp-PLANTED-SECRET-7f3a']) assert.ok(!JSON.stringify(call.env).includes(secret), secret)
   // A new empty folder that is gone afterwards; TMPDIR another one.
-  assert.notEqual(call.cwd, env.TMPDIR)
+  assert.notEqual(call.cwd, tmpOf(call))
   assert.equal(fs.existsSync(call.cwd), false)
-  assert.equal(fs.existsSync(env.TMPDIR), false)
+  assert.equal(fs.existsSync(tmpOf(call)), false)
   // Each step its own folder.
   await step(cli)
   assert.notEqual(calls()[1].cwd, call.cwd)
@@ -165,7 +168,7 @@ test('the screen image goes to the operator\'s stdin beside the material and now
   // Its working folder and TMPDIR are gone; nothing of the image was written anywhere under them meanwhile either (the
   // fake wrote only its own record outside them).
   assert.equal(fs.existsSync(call.cwd), false)
-  assert.equal(fs.existsSync(call.env.TMPDIR), false)
+  assert.equal(fs.existsSync(tmpOf(call)), false)
   // An image over the cap is left out whole (the step still goes, with the text alone), never cut.
   scenario({})
   const big = new Uint8Array(BROWSER_OPERATOR_IMAGE_MAX_BYTES + 1)
@@ -176,15 +179,15 @@ test('the screen image goes to the operator\'s stdin beside the material and now
 test('the CLI is fixed to its real path for the whole request: a PATH or link changed meanwhile is not used', async () => {
   scenario({})
   const cli = await resolved()
-  assert.equal(cli.path, path.join(dir, 'bin', 'claude-a'))
+  assert.equal(cli.path, inBin('claude-a'))
   fs.rmSync(cliLink)
-  fs.symlinkSync(path.join(dir, 'bin', 'claude-b'), cliLink)
+  fs.symlinkSync(inBin('claude-b'), cliLink)
   try {
     await step(cli)
     assert.equal(calls()[0].script, 'claude-a')
   } finally {
     fs.rmSync(cliLink)
-    fs.symlinkSync(path.join(dir, 'bin', 'claude-a'), cliLink)
+    fs.symlinkSync(inBin('claude-a'), cliLink)
   }
 })
 
@@ -198,9 +201,11 @@ test('below the version floor, a version that cannot be read, or no executable f
   assert.deepEqual(await resolveClaudeBrowserOperatorCli(path.join(dir, 'missing'), FLOOR, PARENT), { ok: false, code: 'cli-missing' })
   assert.deepEqual(await resolveClaudeBrowserOperatorCli('claude', FLOOR, PARENT), { ok: false, code: 'cli-missing' }, 'never looked up on PATH')
   assert.deepEqual(await resolveClaudeBrowserOperatorCli(dir, FLOOR, PARENT), { ok: false, code: 'cli-missing' }, 'a folder')
-  const plain = path.join(dir, 'not-executable')
-  fs.writeFileSync(plain, FAKE('x'))
-  assert.deepEqual(await resolveClaudeBrowserOperatorCli(plain, FLOOR, PARENT), { ok: false, code: 'cli-missing' })
+  if (!windows) { // Windows marks no file as one that may be run: there its name decides (browser-operator-windows.test.ts)
+    const plain = path.join(dir, 'not-executable')
+    fs.writeFileSync(plain, FAKE('x'))
+    assert.deepEqual(await resolveClaudeBrowserOperatorCli(plain, FLOOR, PARENT), { ok: false, code: 'cli-missing' })
+  }
   assert.equal(calls().length, 0, 'only --version was ever asked')
 })
 
@@ -217,7 +222,8 @@ test('a CLI that does not say its version in time is slow, not old; one that sai
     await new Promise(resolve => setImmediate(resolve))
     t.mock.timers.tick(10_000)
     assert.deepEqual(await answer, expected)
-    assert.equal(killed, 1, 'it is stopped')
+    // This one is no process, and Windows stops one by its number (a real one: browser-operator-windows.test.ts).
+    if (!windows) assert.equal(killed, 1, 'it is stopped')
   }
 })
 
@@ -295,7 +301,7 @@ test('a stopped step takes every process the CLI started with it (its own proces
   const cli = await resolved()
   const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
   // Only the step meant to run out of time is given little: a busy computer took longer than that to read the tool's asking.
-  for (const [s, code, limitMs] of [[{ lines: ['$INIT'], sleepMs: 60_000, grandchild: true }, 'timeout', 1500], [{ lines: ['$INIT', { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash' }] } }], sleepMs: 60_000, grandchild: true }, 'tool-asked', 20_000]] as const) {
+  for (const [s, code, limitMs] of [[{ lines: ['$INIT'], sleepMs: 60_000, grandchild: true }, 'timeout', windows ? 6000 : 1500], [{ lines: ['$INIT', { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash' }] } }], sleepMs: 60_000, grandchild: true }, 'tool-asked', 20_000]] as const) {
     scenario(s)
     fs.rmSync(path.join(dir, 'bin', 'grandchild.pid'), { force: true })
     assert.deepEqual(await step(cli, {}, limitMs), { ok: false, code })

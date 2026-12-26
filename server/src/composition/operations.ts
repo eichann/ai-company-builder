@@ -31,7 +31,7 @@ export interface OperationsWiringDeps {
   recordEngine: Pick<RecordEngine, 'checkPlace' | 'create' | 'act' | 'planAct' | 'shownHistory'>
   approvals: Pick<ApprovalService, 'request' | 'requestAction' | 'get' | 'onRecord'>
   pluginShelf: PluginShelf
-  pluginImport: Pick<PluginImportService, 'outsidePage' | 'recordContacts'>
+  pluginImport: Pick<PluginImportService, 'outsidePage' | 'recordContacts' | 'listOnUse'>
   pluginOperations: Pick<ReturnType<typeof createPluginOperationService>, 'run' | 'undo' | 'undoableOn' | 'operationsOn'>
   sheetCopies: Pick<ReturnType<typeof createSheetCopyService>, 'statusOf' | 'leftOutOf'>
   outboundMail: Pick<ReturnType<typeof createOutboundMailService>, 'ownMailsAbout'>
@@ -59,6 +59,7 @@ export function operationsDoorDeps(deps: OperationsWiringDeps): OperationsDoorDe
     // without it); a test run without one gets a key of its own.
     cursors: createTextSealer(process.env.AUTH_SECRET || randomBytes(32).toString('base64'), 'changes.since cursor'),
     records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id), all: (m, b) => records.queryAll(m, b), changesAfter: (m, type, afterSeq, want) => records.changesAfter(m, type, afterSeq, want), typeOf: (m, t) => records.typeOf(m, t) },
+    listOutside: (m, type, opts) => pluginImport.listOnUse(m, type, opts),
     // A record's page on the outside service (plugin-pages.ts), from its link to the plugin's connection.
     outsidePage: (companyId, pluginId, recordId) => pluginImport.outsidePage(companyId, pluginId, recordId),
     names: (m, ids) => peopleNames.namesIn(m, ids),

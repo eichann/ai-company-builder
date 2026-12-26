@@ -1,4 +1,5 @@
 import { ChatCircle, SidebarSimple } from '@phosphor-icons/react'
+import { keyHints } from '../../../i18n/keyHints'
 
 interface Props {
   leftShown: boolean
@@ -19,11 +20,11 @@ export function LayoutControls({ leftShown, chatShown, onToggleLeft, onToggleCha
   return (
     <div role="group" aria-label="画面の形" className="flex items-center gap-1">
       <button type="button" className={TOGGLE} aria-pressed={leftShown} disabled={fixed} onClick={onToggleLeft}
-        title={leftShown ? '左の欄をしまう (⌘B)' : '左の欄を出す (⌘B)'} aria-label="左の欄 (⌘B)">
+        title={leftShown ? keyHints('左の欄をしまう (⌘B)') : keyHints('左の欄を出す (⌘B)')} aria-label={keyHints('左の欄 (⌘B)')}>
         <SidebarSimple size={18} weight={leftShown ? 'fill' : 'regular'} />
       </button>
       <button type="button" className={TOGGLE} aria-pressed={chatShown} disabled={fixed} onClick={onToggleChat}
-        title={chatShown ? 'AIチャットをしまう (⌘⇧C)' : 'AIチャットを表示 (⌘⇧C)'} aria-label="AIチャット (⌘⇧C)">
+        title={chatShown ? keyHints('AIチャットをしまう (⌘⇧C)') : keyHints('AIチャットを表示 (⌘⇧C)')} aria-label={keyHints('AIチャット (⌘⇧C)')}>
         <ChatCircle size={18} weight={chatShown ? 'fill' : 'regular'} />
       </button>
     </div>

@@ -53,7 +53,7 @@ import { createPluginTrustService } from '../services/plugins'
 import { diskPluginTrustFiles } from '../adapters/plugin-trust-files'
 import { nodePluginTrustCrypto } from '../adapters/plugin-trust-crypto'
 import { createPluginRoleService } from '../services/plugins'
-import { parsePluginRunStep, type OperationRoleHolds, type RunStepOf } from '../services/plugins'
+import { type OperationRoleHolds, type RunStepOf } from '../services/plugins'
 import { createPluginStepService } from '../services/plugins'
 import { skillsTakenBySetWatches } from '../services/job-set-watch'
 import type { PluginShelf } from '../services/plugins'
@@ -99,7 +99,7 @@ export interface PluginServicesWiringDeps {
   recordChanged: ExternalWriterDeps['recordChanged']
   recordWritten: ExternalWriterDeps['recordWritten']
   /** Built later; called only after construction. */
-  records: () => Pick<ReturnType<typeof createRecordService>, 'settings' | 'updateSettings'>
+  records: () => Pick<ReturnType<typeof createRecordService>, 'settings' | 'updateSettings' | 'query'>
   identities: () => Pick<ReturnType<typeof createIdentityService>, 'sameActor'>
   aiRuns: () => Pick<AiRunService, 'claimOutsideWork' | 'writeFence'>
 }
@@ -172,9 +172,17 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
   })
   const pluginAudiences = createPluginAudienceService({ ...shared, memberships, plugins, changed: deps.readAgain, concerned })
   const pluginUsers = createPluginUsersService({ ...shared, memberships, plugins, changed: deps.readAgain })
+  const keyStamp = (companyId: string, keyId: string): string | null => {
+    const key = brokerKeys.find(companyId, keyId)
+    return key ? `${key.id}.${key.secretUpdatedAt}` : null
+  }
   const pluginImport = createPluginImportService({
     ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire, retiredType: typeRetired,
-    roleOf,
+    roleOf, keyStamp,
+    readsSome: (member, type) => {
+      const some = deps.records().query(member, { type, countOnly: true })
+      return some.ok && some.value.total > 0
+    },
   })
 
   const pluginOperations = createPluginOperationService({
@@ -189,10 +197,7 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
   const pluginCalls = createPluginCalls({
     ...shared, plugins, connector: pluginConnector, gate: pluginOperations.gate,
     aiStops: member => agentStops.policyFor(member),
-    keyStamp: (companyId, keyId) => {
-      const key = brokerKeys.find(companyId, keyId)
-      return key ? `${key.id}.${key.secretUpdatedAt}` : null
-    },
+    keyStamp,
     companyIds: () => companies.allIds(),
     recordAiRead: (companyId, userId, e) => {
       try {
@@ -315,13 +320,8 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
   })
   // A meeting read moves its まとまり to the business plugin's step for it (plan C5, plugin-steps.md).
   deps.recordEngine.useAfterAction((member, actor, done) => pluginSteps.afterAct(member, actor, done))
-  deps.runSubjects.usePluginSteps({
-    isPluginStep: step => parsePluginRunStep(step) !== null,
-    turnOf: (member, recordId, step) => pluginSteps.turnOf(member, recordId, step),
-    pinForRun: (member, recordId, step) => pluginSteps.pinForRun(member, recordId, step),
-    claimRefusal: (member, recordId, step) => pluginSteps.claimRefusal(member, recordId, step),
-    afterDoneRun: (member, run) => pluginSteps.afterDoneRun(member, run),
-  })
+  // The service itself, never a lambda per method: one that names fewer arguments than it is given still compiles, and drops the rest.
+  deps.runSubjects.usePluginSteps(pluginSteps)
   const runStepOf: RunStepOf = (companyId, run) => pluginSteps.stepOfRun(companyId, run)
   deps.pluginOperations.usePinnedSteps(runStepOf)
   // C2 「配る道」: the packages the members' apps keep, listed in their agent policy (pinned versions of open work too).

@@ -28,6 +28,8 @@
  *                       (every such call is refused by the server's gate).
  * - `ui-file`           a page loading a file of its own package (`./acb-bridge.js`, a style) that is not there: the
  *                       screen would stay blank, without a word.
+ * - `ui-names`          a page's script making a name the window or the page's scripts before it have already: that
+ *                       script does not run at all (ui-names.ts).
  * - `ui-network`        what the frame's CSP and sandbox refuse at run time: network calls, outside URLs,
  *                       inline scripts and handlers, eval, storage.
  * - `ui-look`           a red button whose words delete nothing (info; screen-look.ts, with what the screen test sees).
@@ -57,7 +59,7 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  APP_UI_VERSION, PRESS_NEEDS_UI_APP, BRIDGE_OPS, RUN_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches,
+  APP_UI_VERSION, PRESS_NEEDS_UI_APP, BRIDGE_OPS, RUN_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches, handedTypes,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { basename, posix } from 'node:path'
@@ -71,13 +73,16 @@ import { redPresses } from './screen-look'
 import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } from './sample-data'
 import { serverRefusalFindings } from './server-refusals'
 import { unreachableNeeds } from './type-rules'
+import { nameClashes, type NameClash } from './ui-names'
 import { waitingFindings } from './waiting-states'
 import { writtenBackFindings } from './written-back'
 
 export type Severity = 'error' | 'warning' | 'info'
-export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'ui-look' | 'sample-data' | 'open-create' | 'ai-make-range'
+export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'ui-look' | 'ui-names' | 'sample-data' | 'open-create' | 'ai-make-range'
   | 'sheet-words' | 'seen-number' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'asked-ai-judges' | 'type-rule' | 'unique' | 'left-out-choice'
   | 'outside-no-approvals' | 'parent-audience' | 'asked-ai-left-out' | 'ui-class'
+  /** The demo script plays what today's app does not do yet (info; demo/not-yet-said.ts, by `check` itself). */
+  | 'demo-not-yet'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
   /** Something the connector beside it does not declare (connector-use.ts). */
@@ -573,6 +578,9 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
   }
   const scripts = pkg.files.filter(f => /^ui\/.*\.m?js$/.test(f.path)).map(f => ({ path: f.path, text: Buffer.from(f.bytes).toString('utf8') }))
   const ownNames = new Set(SILENT_PATTERNS.flatMap(p => (p.name && scripts.some(s => !isLibrary(s.path, s.text) && definedForAll(withoutComments(s.text), p.name!)) ? [p.name] : [])))
+  const creatable = new Set([...handedTypes(manifest, 'bridge')].flatMap(([type, h]) => (h.create ? [type] : [])))
+  /** Once each, however many pages load the script. */
+  const clashes = new Map<string, NameClash>()
   for (const f of pkg.files) {
     if (!f.path.startsWith('ui/')) continue
     const isScript = /\.(?:js|mjs)$/.test(f.path)
@@ -598,6 +606,12 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
           out.push({ rule: 'ui-file', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: `画面が読む「${ref}」が包みにありません。画面は何も出ないまま止まります。部品なら acb-kit sync-parts で置いてください` })
         }
       }
+      const classic = [...text.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<script\b([^>]*)>/gi)].filter(m => !/\btype\s*=\s*["']?module\b/i.test(m[1])).flatMap(m => {
+        const src = /\bsrc\s*=\s*["']?([^"'\s#?]+)/i.exec(m[1])?.[1]
+        const at = src === undefined ? undefined : posix.normalize(posix.join(posix.dirname(f.path), src))
+        return scripts.filter(s => s.path === at)
+      })
+      for (const c of nameClashes(classic)) clashes.set(`${c.path}:${c.line} ${c.name}`, c)
       for (const m of text.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
         if (!/\bsrc\s*=/.test(m[1]) && m[2].trim() !== '') out.push({ rule: 'ui-network', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: 'html の中に直接書いたスクリプトは動きません（画面の決まり）。.js のファイルに分けてください' })
       }
@@ -645,6 +659,10 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
         if (extra) out.push({ rule: 'ui-op', severity: 'error', where, message: `records.query の「${extra}」は画面からは使えません（使えるのは type / state / fields / linkedTo / link / sort / text / limit / offset / countOnly）` })
         if (type !== null && !Object.prototype.hasOwnProperty.call(types, type)) out.push({ rule: 'ui-op', severity: 'error', where, message: `型「${type}」はこのプラグインの型ではありません。画面から探せるのは ${Object.keys(types).join(' / ')} だけです` })
       }
+      if (c.op === 'records.create') {
+        const type = lit('type')
+        if (type === null ? creatable.size === 0 : !creatable.has(type)) out.push({ rule: 'ui-op', severity: 'error', where, message: `画面から${type === null ? '記録' : `「${type}」`}を作るには、plugin.yaml の hands.bridge.<型>.create に、入れる欄（fields）と置き場所（place）を書いてください。書くまで、作る呼び出しはいつも断られます。hands.bridge を書くと、書いていない型と欄は画面に渡らなくなります（見せる型も全部書く）` })
+      }
       if (c.op === 'records.act') {
         const action = lit('action')
         if (action !== null && !pluginActionsViaPlugin.get(action)) {
@@ -664,6 +682,10 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
     }
     if (runOps.length > 0) out.push({ rule: 'ui-op', severity: 'info', where: `${f.path}:${runOps[0]}`, message: `AI の実行と相談の受け取り（acb.runs・acb.consult）のうち、まだアプリにない操作を使っています。キットの下見とデモでは動きます。アプリでは、アプリがその操作を持つまで、画面は「まだ使えません」を受け取ります（同じ約束のまま動くようになります）` })
     out.push(...unnamedOpFindings(f.path, text, unnamed, screenBridge))
+  }
+  for (const c of clashes.values()) {
+    const whose = c.with === 'window' ? 'ブラウザが使っている決まった名前なので、画面の一番外側では作れません' : '同じページが先に読むファイルが、一番外側でもう作っています'
+    out.push({ rule: 'ui-names', severity: 'error', where: `${c.path}:${c.line}`, message: `「${c.name}」は、${whose}。このファイルは1行も動かず、画面は白いままになります。別の名前にしてください（関数の中で作るのは構いません）` })
   }
   return out
 }

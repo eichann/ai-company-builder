@@ -1,6 +1,6 @@
 // Switching to another company from the title bar, without React: when the
 // switch may go ahead. A running sync is never left half-way (sync.md: it is
-// waited for), an AI at work is asked about, and every open tab is saved first.
+// waited for), an AI at work is asked about, and every open tab is saved right before.
 
 /** The title bar offers switching only to a member of two or more companies. */
 export function offersCompanySwitch(companies: readonly unknown[]): boolean {
@@ -50,9 +50,11 @@ export async function switchCompany(deps: SwitchDeps): Promise<SwitchOutcome> {
       if (!await deps.askDuringAi()) return 'cancelled'
       askedAi = true
     }
-    if (!await deps.saveTabs()) return 'cancelled'
+    // Saved after the checks, never before: they can take many seconds, and the member goes on typing meanwhile.
     const open = await deps.prepareOpen()
-    // The questions, saving and checks took time: an automatic sync may have started meanwhile.
+    if (deps.syncRunning()) continue
+    if (!await deps.saveTabs()) return 'cancelled'
+    // The questions, checks and saving took time: an automatic sync may have started meanwhile.
     if (deps.syncRunning()) continue
     open()
     return 'opened'

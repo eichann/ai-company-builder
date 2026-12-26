@@ -36,6 +36,8 @@ const MACOS = {
   'tests/voice-polisher.test.ts': 'spawns through the /bin/sh fd-closing wrapper',
   'tests/voice-probe.test.ts': 'spawns through host-process.ts',
   'tests/browser-operator.test.ts': 'spawns a fake Claude Code through host-process.ts (the /bin/sh wrapper)',
+  // What a sign-out does to the turn itself runs on Linux too (ipc-sign-out-turns.test.ts, which starts no program).
+  'tests/ipc-sign-out-stops-ai.test.ts': 'spawns a fake Claude Code through host-process.ts (the /bin/sh wrapper)',
   // Recursive fs.watch is FSEvents on macOS (members' Macs); Linux's is a
   // different implementation with different event timing.
   'tests/company-watcher.test.ts': 'recursive fs.watch = FSEvents',
@@ -51,6 +53,8 @@ const MACOS = {
   'tests/browser-second-window-electron.test.ts': 'launches the real Electron app, which needs a display',
   // The same input for each row of a table, through the app's window to the last row: same reason.
   'tests/browser-list-electron.test.ts': 'launches the real Electron app, which needs a display',
+  // How far one job goes from a site's list to another site, stage by stage: same reason.
+  'tests/browser-sample-through-electron.test.ts': 'launches the real Electron app, which needs a display',
   // What a held window lets out (「送る前に止める」): the unit tests show the rules, only a real window shows that nothing gets past.
   'tests/browser-held-window-electron.test.ts': 'launches the real Electron app, which needs a display',
   'tests/pdf-pages-electron.test.ts': 'launches the real Electron app, which needs a display',
@@ -86,6 +90,7 @@ const MACOS = {
 // The window tests run one at a time, so they decide how long a part takes: the slow ones, in seconds (GitHub's Intel
 // Mac, 2026-12-25). Only for an even split; a file not here counts as 35.
 const SECONDS = {
+  'tests/browser-sample-through-electron.test.ts': 670,
   'tests/browser-fresh-page-electron.test.ts': 300,
   'tests/browser-window-electron.test.ts': 200,
   'tests/browser-second-window-electron.test.ts': 160,

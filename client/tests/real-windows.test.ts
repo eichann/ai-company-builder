@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { whyNoRealWindow } from './real-electron'
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -21,7 +21,7 @@ test('a test that asks for Electron without looking at `skip` gets the reason, n
   const env: NodeJS.ProcessEnv = { ...process.env }
   delete env.GITHUB_ACTIONS
   delete env.ACB_REAL_WINDOWS
-  const ran = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `import { electronPath } from ${JSON.stringify(path.join(root, 'client/tests/real-electron.ts'))}; console.log('PATH', electronPath())`], { cwd: path.join(root, 'client'), env, encoding: 'utf-8' })
+  const ran = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `import { electronPath } from ${JSON.stringify(pathToFileURL(path.join(root, 'client/tests/real-electron.ts')).href)}; console.log('PATH', electronPath())`], { cwd: path.join(root, 'client'), env, encoding: 'utf-8' })
   assert.match(ran.stderr, /飛ばしました/)
   assert.ok(!ran.stdout.includes('PATH'), ran.stdout)
 })

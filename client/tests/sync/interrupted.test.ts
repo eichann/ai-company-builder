@@ -883,6 +883,9 @@ describe('a leftover index.lock', { concurrency: CONCURRENCY }, () => {
     assert.equal(await on(list('git.exe', 'tasklist.exe'), none), 'no', 'it ended')
     assert.equal(await on(list('Git.exe', 'tasklist.exe')), 'unknown')
     assert.equal(await on(list('git-remote-https.exe', 'tasklist.exe')), 'unknown')
+    // The window of Git for Windows left open is no git; one typed in it is.
+    assert.equal(await on(list('git-bash.exe', 'Git-Cmd.exe', 'tasklist.exe')), 'no')
+    assert.equal(await on(list('git-bash.exe', 'git.exe', 'tasklist.exe')), 'unknown')
     for (const [what, answer] of Object.entries({
       'no such command': { code: 'ENOENT', stdout: '' }, 'cut off': { ...none, code: null }, failed: { code: 1, stdout: '' },
       'an empty list': { code: 0, stdout: '' }, 'a part of a list': list('explorer.exe'),

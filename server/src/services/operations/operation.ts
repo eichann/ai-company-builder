@@ -18,6 +18,7 @@ import { NOT_PRESSED, PLUGIN_BRIDGE_REFUSED } from '../../../shared/types/plugin
 import { ok, refuse, type Outcome } from '../outcome'
 import type { CountAnswer, SumAnswer } from '../../../shared/core/record-aggregates'
 import type { HandedDetail, HandedQueryResult, HandedRecord } from './handed'
+import type { OutsideListRead } from '../../../shared/types/records'
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import type { HeldInWrite } from '../../ports/transactions'
 import type { WorkInput } from '../../../shared/core/works'
@@ -74,9 +75,9 @@ export interface ReadTools {
   /** A record of the scope the caller can read now, with only its links to records of the scope (no file links); else null. */
   record(recordId: string): HandedDetail | null
   /** How many records of one handed type the caller reads now (filters and `by` on handed fields only). */
-  count(body: { type: string; by?: string; state?: unknown; fields?: unknown }): Outcome<CountAnswer>
+  count(body: { type: string; by?: string; state?: unknown; fields?: unknown }): Outcome<CountAnswer & { outside?: OutsideListRead }>
   /** The total of one handed number field over those records (filters and `by` on handed fields only). */
-  sum(body: { type: string; field: string; by?: string; state?: unknown; fields?: unknown }): Outcome<SumAnswer>
+  sum(body: { type: string; field: string; by?: string; state?: unknown; fields?: unknown }): Outcome<SumAnswer & { outside?: OutsideListRead }>
   /** The names of those of `ids` held in a handed person field of a record the caller reads now. */
   names(ids: readonly string[]): Outcome<{ people: Record<string, string> }>
   /** The plugin's roles the caller holds. */

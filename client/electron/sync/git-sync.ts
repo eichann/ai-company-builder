@@ -55,10 +55,11 @@ import {
   writeNestedRepoExcludes,
   type NestedRepoOverwriteResult,
 } from './nested-repos'
+import { ensureSkillScriptsLf } from './local-attributes'
 import { findLargeFiles, LARGE_FILE_THRESHOLD } from './large-files'
 import { moveOwnLinesToLocal, readLocalLargeFiles, writeLocalLargeFiles } from './local-ignores'
 import { ensureGitignoreUnionMerge, tidyMergedGitignores } from './gitignore-merge'
-import { ensurePromisorConfig, OTHER_SERVER_MESSAGE, setRemoteUrl } from './remote'
+import { ensurePromisorConfig, setRemoteUrl } from './remote'
 import { appliedExclusions, applySparseSelection, readSparseConfig, sparseConfigPath, staleExclusions, writeSparseConfig } from './sparse'
 import { exclusionsInside, isNotDownloaded } from '../../shared/sparse-paths'
 import { holdBackOutsideCheckout, outsideCheckoutMessage, type OutsideCheckoutResult } from './outside-checkout'
@@ -381,9 +382,10 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
     // repository-local .git/info/attributes (never committed), before any
     // rebase can run. See ./gitignore-merge.ts.
     try {
+      ensureSkillScriptsLf(gitDir)
       if (ensureGitignoreUnionMerge(gitDir)) log.log('Git sync: Declared .gitignore merge=union in .git/info/attributes')
     } catch (attributesError) {
-      log.warn('Git sync: Could not declare .gitignore merge=union', { error: logErrorKind(attributesError) })
+      log.warn('Git sync: Could not write .git/info/attributes', { error: logErrorKind(attributesError) })
     }
 
     // Retry pending push from previous failed sync
@@ -2158,14 +2160,15 @@ export function createGitSync(deps: SyncDeps): GitSync {
 
   // A company folder cloned from another server (the app was pointed elsewhere since): nothing is
   // fetched, pushed or received, and that server never gets this login's token (./remote.ts).
-  const ofOtherServer = (repoPath: string): boolean => deps.ofOtherServer?.(repoPath) ?? false
-  const otherServer = { success: false, errorType: 'other_server', error: OTHER_SERVER_MESSAGE } as GitSyncResult
+  // The same while git cannot say which server it is.
+  const originRefusal = (repoPath: string) => deps.originRefusal?.(repoPath) ?? null
 
   const syncWith = (runDeps: SyncDeps, repoPath: string, companyId: string, commitMessage: string): Promise<GitSyncResult> =>
     locked(repoPath, async () => {
-      if (ofOtherServer(repoPath)) {
-        deps.log.warn('Git sync: refused, the company folder belongs to another server')
-        return otherServer
+      const refused = originRefusal(repoPath)
+      if (refused) {
+        deps.log.warn('Git sync: refused, the company folder is not known to be on this server', { reason: logCode(refused.errorType) })
+        return { success: false, errorType: refused.errorType, error: refused.message } as GitSyncResult
       }
       // Before the company repository: what changed in the member's access,
       // and the local excludes that keep private content out of it.
@@ -2247,7 +2250,7 @@ export function createGitSync(deps: SyncDeps): GitSync {
   }) as GitSync
 
   sync.applyPrivateFolderChoices = (repoPath, companyId) => locked(repoPath, async () => {
-    if (ofOtherServer(repoPath)) return []
+    if (originRefusal(repoPath)) return []
     const cache = readPrivateScopesCache(repoPath)
     if (!cache || cache.companyId !== companyId || cache.scopes.length === 0) return []
     // Called from inside the download-choice change: its own mark says nothing about these clones.
@@ -2263,7 +2266,7 @@ export function createGitSync(deps: SyncDeps): GitSync {
       return receiveIntoRepo(deps.createGit(dir), dir, deps.log, deps.officeLockProbe)
     })
     const waits: ReceiveWait[] = []
-    if (ofOtherServer(repoPath)) return { success: false, received: 0, heldBack: 0 }
+    if (originRefusal(repoPath)) return { success: false, received: 0, heldBack: 0 }
     const company = await receiveOne(repoPath)
     if (company.kind === 'offline') return { success: false, received: 0, heldBack: 0, offline: true }
     outcomes.push(company)

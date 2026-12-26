@@ -17,6 +17,9 @@ export {
 export type { PluginCallRequest, PluginManifest, PluginPackage, PluginReturn, PluginSetting, OperationUse } from '../../shared/core/plugin-declaration'
 export { asksFirst, comparePluginVersions, roleOfWho, PLUGIN_ACTORS, isTriggeredStep } from '../../shared/core/plugin-declaration'
 export { combineUse } from '../../shared/core/plugin-package'
+export { approverFor } from '../../shared/core/plugin-policies'
+export { DEFAULT_APPROVERS, parsePluginMapping, type PluginMapping } from '../../shared/core/plugin-mapping'
+export { APPROVER_LABELS, type ApproverSpec } from '../../shared/core/approvals'
 export { stepRunNameProblems } from '../../shared/core/plugin-run-step-name'
 export { OK_REASONS_APP_VERSION } from '../../shared/core/approvals'
 export { PLUGIN_STEP_TOOLS, PLUGIN_BRIDGE_VERSIONS } from '../../shared/core/plugin-flow-declaration'
@@ -81,6 +84,8 @@ export {
   RUN_EVENTS_VERSION, RUN_EVENT_KINDS, RUN_EVENT_ENVELOPE, RUN_OPS, CONFIRM_ACTIONS, mayWrite, parseRunEvent, parseRunOpArgs, runEventForScreen, runEventKindSpec, runEventKindsFor, runEventsContract, runEventsProblems,
 } from '../../shared/core/run-events'
 export type { RunEvent, RunEventKind, RunEventOf, RunEventKindSpec, RunEventWriter, ParsedRunEvent, RunOp } from '../../shared/core/run-events'
+// Which of those the app really sends today: the demo says so where it plays another.
+export { APP_KINDS_AFTER_CONFIRM, APP_RUN_EVENT_KINDS } from '../../client/shared/run-events-sent'
 // What the app calls its own AI tools: `acb-kit connectors` lists them beside a connector's operations.
 export { ACB_TOOL_DISPLAYS } from '../../client/shared/acb-tool-displays'
 /** A value as the record engine keeps it (the demo's outside window reads the practice company's writes in it). */
