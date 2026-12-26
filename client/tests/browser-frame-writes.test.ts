@@ -528,6 +528,8 @@ interface WorkWorld {
   autosaveEveryMs?: number
   /** The member's stop (the turn's signal) comes this long after the task starts. */
   abortAfterMs?: number
+  /** The window cannot be given back (it went meanwhile). */
+  leaveFails?: true
   /** The press of this element makes the window lose its hold on the page: a write of it may have gone out with nobody told. */
   losesHold?: number
   /** Asked as each permit is asked, with the hooks the window was given (the window's DevTools connection going, say). */
@@ -540,7 +542,7 @@ interface WorkWorld {
   saveBody?: string
   /** The wiring's clock (default: the real one), and what each operator step does to it. */
   now?: () => number
-  onStep?: (prompt: string) => void
+  onStep?: (prompt: string) => void | Promise<void>
   /** The Skill steps read from the company folder (by the Skill the server's frames run names); none: no company folder. */
   skillSteps?: (skill: string) => string | null
   /** The member's own draft's steps as the server holds them (by its id); absent: main reads no draft. */
@@ -627,7 +629,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
   let hooks: Parameters<BrowserBrowseSurface['enter']>[1]
   const surface: BrowserBrowseSurface = {
     async enter(_stopped, work) { hooks = work; w.calls.push(work?.trial ? 'enter trial' : 'enter'); return true },
-    async leave() { w.calls.push('leave') },
+    async leave() { await new Promise(resolve => setTimeout(resolve)); w.calls.push('leave'); if (w.leaveFails) throw new Error('gone') },
     async snapshot() {
       if (++snapshots === w.saveOnSnapshot && hooks) {
         void hooks.holdWrite(held(w.site, 'POST', '/coupons', JSON_TYPE, '{"title":"自動"}', () => new Promise<void>(r => setTimeout(r, w.siteDelayMs ?? 0))))
@@ -729,7 +731,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       w.toolsets.push(job.toolset ?? null)
       w.images.push(job.image ? new TextDecoder().decode(job.image.data) : null)
       w.materials.push(job.material)
-      w.onStep?.(job.prompt)
+      await w.onStep?.(job.prompt)
       return { ok: true, text: w.answers[steps++] ?? '{"do":"stop","why":"blocked","unread":[]}' }
     },
   }
@@ -885,6 +887,57 @@ test('a write still on its way when the run\'s wait runs out is unknown — in t
   assert.deepEqual(view.ok && view.view.result?.unknown, ['POST /coupons'])
   // Given up as unknown, it can still be answered about on the card (its permit was kept: Codex review).
   assert.ok(view.ok && view.view.result?.confirm, 'the card offers the answer for a write given up while on its way')
+})
+
+test('the operator stops while a write the page started by itself is on its way: it is waited for, and with no answer it is unknown on the card, to the AI and in the run\'s log, never left out', async () => {
+  for (const answered of [true, false]) {
+    const { w, wiring, tool } = workWorld({
+      answers: ['{"do":"stop","why":"blocked","unread":[]}'], saveOnSnapshot: 1, idleMaxMs: answered ? 5_000 : 60,
+      // The write reaches the site while the operator thinks.
+      onStep: () => new Promise(resolve => setTimeout(resolve, 30)),
+      site: { requests: [], answer: () => new Promise(resolve => { if (answered) setTimeout(() => resolve(ok201()), 100) }) },
+      frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+    })
+    const said = await tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+    const r = viewOf(wiring)?.result
+    assert.deepEqual([r?.done, r?.notDone, r?.unknown], answered ? [['POST /coupons'], [], []] : [[], [], ['POST /coupons']])
+    assert.equal(w.site.requests.length, 1)
+    if (!answered) assert.ok(said.startsWith(W.unknown), said)
+    const end = w.calls.findIndex(c => c.startsWith('runFinish'))
+    assert.match(w.calls[end], answered ? /"outcome":"done"/ : /"outcome":"unknown"/)
+    // The write was decided before the window went back to the person.
+    assert.ok(w.calls.findIndex(c => c.startsWith('frameReport')) < w.calls.indexOf('leave'), w.calls.join(','))
+  }
+})
+
+test('a write the page starts after the operator ended, while an earlier one is still waited for, is never sent', async () => {
+  let page: Parameters<BrowserBrowseSurface['enter']>[1]
+  const site: Site = { requests: [], answer: () => new Promise(resolve => { setTimeout(() => void page!.holdWrite(held(site, 'POST', '/coupons', JSON_TYPE, '{"title":"2つ目"}')), 60); setTimeout(() => resolve(ok201()), 120) }) }
+  const { wiring, tool } = workWorld({
+    answers: ['{"do":"stop","why":"blocked","unread":[]}'], saveOnSnapshot: 1, site, onPermit: h => { page = h },
+    onStep: () => new Promise(resolve => setTimeout(resolve, 30)),
+    frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: false }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: {}, max: 2, used: 0, left: 2 }] } }),
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+  assert.equal(site.requests.length, 1)
+  assert.deepEqual([viewOf(wiring)?.result?.done, viewOf(wiring)?.result?.unknown], [['POST /coupons'], []])
+})
+
+test('the window goes back to the person before the run is told over, once for each time the operator took it, however the run ended', async () => {
+  const pre = { frameStart: () => ({ kind: 'ok' as const, value: started({ needsApproval: false }) }) }
+  const ends: Array<[string, Partial<WorkWorld>]> = [
+    ['done', { ...pre, answers: [CLICK_SAVE, DONE_PLAIN] }],
+    ['the operator stopped', { ...pre, answers: ['{"do":"stop","why":"blocked","unread":[]}'] }],
+    ['the member\'s stop', { ...pre, answers: [CLICK_SAVE, DONE_PLAIN], pressDoesNotWait: true, sendHangs: true, abortAfterMs: 50 }],
+    ['something nobody expected', { ...pre, onStep: () => { throw new Error('unexpected') } }],
+    ['the window gone meanwhile', { ...pre, answers: [CLICK_SAVE, DONE_PLAIN], leaveFails: true }],
+    ['a preview without a plan', { answers: ['{"do":"stop","why":"blocked","unread":[]}'] }],
+  ]
+  for (const [how, over] of ends) {
+    const { w, tool } = workWorld(over)
+    await tool.execute({ site: HOST, task: 'x', ...(over.frameStart ? { skill: 'coupons' } : {}) }).catch(() => {})
+    assert.deepEqual(w.calls.filter(c => c === 'enter' || c === 'leave' || c.startsWith('runFinish')).map(c => c.split(' ')[0]), ['enter', 'leave', 'runFinish'], how)
+  }
 })
 
 /** The material's writes and the frame's units left, as the operator got them at one step of the work. */

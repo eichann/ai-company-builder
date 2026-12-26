@@ -80,6 +80,8 @@ interface World {
   held?: () => Answer
   /** The site gives no answer to the write (it may have been taken). */
   noSiteAnswer?: true
+  /** The server's start of the operator's run fails in a way nobody expects. */
+  startThrows?: true
   /** An earlier request's write in doubt, which the server's start names for this run. */
   earlier?: true
   /** The server's id of the run made n-th for this Skill (default: always the Skill's own). */
@@ -130,6 +132,7 @@ function world(o: World) {
   }
   const api = {
     async runStart(_c: string, body: { host: string }) {
+      if (o.startThrows) throw new Error('unexpected')
       return ok({ runId: idFor(Object.values(SKILLS).find(s => s.host === body.host)!, 'preview'), leaseMs: 120_000, budget: 'skill', ...(o.operateMs !== undefined ? { operateMs: o.operateMs } : {}) })
     },
     async runContinue() { return ok() },
@@ -191,6 +194,16 @@ function request(w: ReturnType<typeof world>, over: { skill?: string | null; sit
     ...(over.decision ? { decision: over.decision } : {}), ...(over.trial ? { trial: true } : {}), signal: turn.signal, onCard: over.onCard ?? (() => {}),
   }).then(r => r.words)
   return { words, stop: () => turn.abort() }
+}
+/** The run's words, which must come by themselves: a card that waits on is let go with 「いいえ」, and the test fails. */
+async function endsItself(w: ReturnType<typeof world>, words: Promise<string>, what: string): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = await Promise.race([words.then(() => false), new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(true), 5_000) })])
+  clearTimeout(timer)
+  if (late) { w.wiring.cancel(COMPANY, RUN); w.wiring.allow(COMPANY, RUN, false); await w.wiring.press(COMPANY, RUN, 3, false) }
+  const said = await words
+  assert.equal(late, false, `${what}: the card waited on`)
+  return said
 }
 const waitingKinds = (wiring: Wiring) => wiring.waiting(COMPANY).map(c => c.kind)
 const cardUp = (w: ReturnType<typeof world>, kind: Kind) => until(`the ${kind} card`, () => waitingKinds(w.wiring).includes(kind))
@@ -272,7 +285,7 @@ test('a card\'s time is the shortest of the times that end it', async () => {
     await cardUp(w, kind)
     assert.deepEqual(w.wiring.waiting(COMPANY).map(c => [c.since, c.until]), [[iso(0), iso(ms)]], what)
     stop()
-    await words
+    await endsItself(w, words, what)
     assert.deepEqual(w.sent, [], what)
   }
 })
@@ -288,7 +301,7 @@ test('past its time a card sends nothing: it goes by itself, and a late press is
     // The plan's time counts from when the run was asked for: here almost all of it went before the card came up.
     const { words } = request(w, kind === 'approve' ? { onCard: () => { t = T0 + BROWSER_FRAME_RUN_TIMES.approveSkill - soon } } : {})
     await cardUp(w, kind)
-    const said = await words
+    const said = await endsItself(w, words, kind)
     if (kind === 'approve') assert.equal(said, stopped('not-approved'))
     assert.deepEqual(w.calls.filter(c => /^(approve|allowAdd|press)/.test(c)), [], `${kind}: no answer is told for the person`)
     assert.deepEqual([w.sent, w.calls.includes('permit'), w.wiring.waiting(COMPANY)], [[], false, []], kind)
@@ -317,7 +330,7 @@ test('whatever ends the run while a card waits, nothing is sent, the card goes a
     const { words, stop } = request(w)
     await cardUp(w, kind)
     end(w, stop)
-    assert.equal(await words, stopped(why), `${kind}, ${what}`)
+    assert.equal(await endsItself(w, words, `${kind}, ${what}`), stopped(why), `${kind}, ${what}`)
     assert.deepEqual([w.sent, w.calls.includes('permit'), w.wiring.waiting(COMPANY)], [[], false, []], `${kind}, ${what}`)
     // The end of the wait is never told to the server as the person's 「はい」.
     assert.deepEqual(w.calls.filter(c => /^(approve|allowAdd|press)/.test(c)), [], `${kind}, ${what}`)
@@ -346,7 +359,7 @@ test('the run stopped before its card is up: the card never waits', async () => 
   // Stopped as the plan's card is put into the reply, and as the server answers the press's registration.
   const plan = world({ card: 'approve' })
   const r = request(plan, { onCard: () => r.stop() })
-  assert.equal(await r.words, stopped('stop-button'))
+  assert.equal(await endsItself(plan, r.words, 'the plan'), stopped('stop-button'))
   let end = () => {}
   const press = world({ card: 'press', register: async () => { end(); return ok({ press: 3, pressToken: 'e'.repeat(64), expiresAt: new Date(Date.now() + MIN).toISOString() }) } })
   const p = request(press)
@@ -379,6 +392,34 @@ test('an answer on its way when the run is stopped sends nothing, and the card s
     assert.deepEqual([w.sent, w.calls.includes('permit'), w.wiring.waiting(COMPANY)], [[], false, []], kind)
     await nothingToPress(w.wiring, 'refused')
   }
+})
+
+test('the one-time value of ［任せる］ is kept nowhere once the card was answered or let go', async (t) => {
+  const token = 'f'.repeat(64)
+  // Whatever the app keeps by a key, it keeps in a map: every value put in one meanwhile is looked through.
+  const kept: unknown[] = []
+  const set = Map.prototype.set
+  t.after(() => { Map.prototype.set = set })
+  Map.prototype.set = function (k: unknown, v: unknown) { if (v !== null && typeof v === 'object') kept.push(v); return set.call(this, k, v) }
+  const holds = () => kept.some(v => { try { return JSON.stringify(v)?.includes(token) } catch { return false } })
+  for (const answer of ['approve', 'cancel'] as const) {
+    kept.length = 0
+    const w = world({ card: 'approve' })
+    const { words } = request(w)
+    await cardUp(w, 'approve')
+    assert.equal(holds(), true, 'the card has it while it waits')
+    if (answer === 'approve') await yes.approve(w.wiring)
+    else w.wiring.cancel(COMPANY, RUN)
+    await words
+    assert.equal(holds(), false, answer)
+  }
+})
+
+test('a run that broke off in a way nobody expected leaves a failed card, never one still working', async () => {
+  const w = world({ card: 'none', startThrows: true })
+  await assert.rejects(request(w).words, /unexpected/)
+  assert.deepEqual([view(w.wiring).phase, w.sent, w.wiring.waiting(COMPANY)], ['failed', [], []])
+  await nothingToPress(w.wiring, 'refused')
 })
 
 test('two windows press the same card: the server is asked once, both see the card as it then stands', async () => {
