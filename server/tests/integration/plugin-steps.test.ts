@@ -821,6 +821,9 @@ describe('a meeting read moves its まとまり to the business plugin\'s step (
         desktop: { title: '会議のあとの準備が始まっていません', body: `商談 ${n}` },
       })])
       expect(told(member, m)[0].settled).toBeUndefined()
+      // Told to the app over a night or a weekend too: it says when to interrupt, and this goes by itself once it is over.
+      db.prepare("UPDATE notifications SET created_at = ? WHERE company_id = ? AND record_id = ?").run(new Date(Date.now() - 60 * 60 * MIN).toISOString(), CO, m)
+      expect(told(member, m)[0].desktop).toBeDefined()
       // The way gone meanwhile: the meeting offers no ［もう一度］, so nothing asks for it.
       await withMove(() => ({}), async () => { expect(told(member, m)).toEqual([expect.objectContaining({ settled: true })]) })
       expect(told(owner, m)).toEqual([])

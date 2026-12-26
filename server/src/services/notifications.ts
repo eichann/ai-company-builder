@@ -1490,7 +1490,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           if (r.kind === 'asked' && !read && nowMs - Date.parse(r.createdAt) < ASKED_DESKTOP_FRESH_MS) {
             desktop = { title: `${personText(r.actorId, names)}から頼まれました`, body: rec.title }
           }
-          if (r.kind === 'after_meeting_not_started' && !read && notStarted(r) === true && nowMs - Date.parse(r.createdAt) < ASKED_DESKTOP_FRESH_MS) {
+          // However long ago it was written (the app gathers it for the next morning): it is there only while it is still so.
+          if (r.kind === 'after_meeting_not_started' && !read && notStarted(r) === true) {
             desktop = { title: '会議のあとの準備が始まっていません', body: rec.title }
           }
           if (r.kind === 'nudged' && !read && nowMs - Date.parse(r.createdAt) < NUDGE_DESKTOP_FRESH_MS) {
