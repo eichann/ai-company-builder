@@ -242,13 +242,18 @@ export function createOperationSending(
       const fields = stripTitle(externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, written).values)
       // One transaction: the record in the audience in force now, its link, and the operation naming it.
       applied = transactions.run(() => {
+        // A read of a list or an import may have brought the new object in before its create's answer came: that record is
+        // this one, never a second. Its values were read outside after the create: newer than what was sent, so they stay.
+        const link = repo.link(op.connectionId, op.accountId, op.object, externalId)
+        const known = link?.pluginId === plugin.pluginId ? link.recordId : null
         const made = writer.apply(companyId, {
-          ...common, recordId: null, type: plugin.manifest.objects[op.object].recordType as string,
-          folder: plugin.mapping.objects[op.object]?.visibleToFolder ?? null, title, fields: fields as Record<string, LedgerValue>,
+          ...common, recordId: known, entryWithoutChanges: true, type: plugin.manifest.objects[op.object].recordType as string,
+          folder: plugin.mapping.objects[op.object]?.visibleToFolder ?? null,
+          title: known === null ? title : null, fields: known === null ? fields as Record<string, LedgerValue> : {},
           links: how.newLinks?.() ?? {},
         })
         if (made.ok) {
-          repo.saveLink({
+          if (known === null) repo.saveLink({
             pluginId: plugin.pluginId, connectionId: op.connectionId, accountId: op.accountId, object: op.object, externalId,
             recordId: made.recordId, externalUpdatedAt: null, seenAt: clock.now(),
           })

@@ -32,6 +32,20 @@
         "type": "object",
         "properties": {
           "more": { "type": "boolean", "only": true },
+          "outside": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "readAt": {
+                "anyOf": [
+                  { "type": "null" },
+                  { "type": "string" }
+                ]
+              },
+              "state": { "type": "string" }
+            },
+            "required": ["name", "readAt", "state"]
+          },
           "records": {
             "type": "array",
             "items": {
@@ -1249,6 +1263,20 @@
                   "required": ["count", "value"]
                 }
               },
+              "outside": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "readAt": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "state": { "type": "string" }
+                },
+                "required": ["name", "readAt", "state"]
+              },
               "total": { "type": "number" }
             },
             "required": ["total"]
@@ -1256,6 +1284,20 @@
           {
             "type": "object",
             "properties": {
+              "outside": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "readAt": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "state": { "type": "string" }
+                },
+                "required": ["name", "readAt", "state"]
+              },
               "tooMany": { "type": "boolean", "only": true }
             },
             "required": ["tooMany"]
@@ -1314,6 +1356,20 @@
                   "required": ["count", "total", "value"]
                 }
               },
+              "outside": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "readAt": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "state": { "type": "string" }
+                },
+                "required": ["name", "readAt", "state"]
+              },
               "total": { "type": "number" }
             },
             "required": ["count", "total"]
@@ -1321,6 +1377,20 @@
           {
             "type": "object",
             "properties": {
+              "outside": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "readAt": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "state": { "type": "string" }
+                },
+                "required": ["name", "readAt", "state"]
+              },
               "tooMany": { "type": "boolean", "only": true }
             },
             "required": ["tooMany"]
