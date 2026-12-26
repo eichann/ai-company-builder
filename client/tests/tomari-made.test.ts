@@ -36,11 +36,13 @@ import { createDriveTools, driveFileViewUrl } from '../electron/features/google/
 const dirs: string[] = []
 after(() => { for (const d of dirs) removeTempDir(d) })
 
-function world(options: { readable?: string[] | undefined } = { readable: [] }) {
+function world(options: { readable?: string[] | undefined; viaLink?: boolean } = { readable: [] }) {
   const base = makeTempDir('acb-tomari-made-')
   dirs.push(base)
   fs.mkdirSync(path.join(base, 'company'))
-  const root = fs.realpathSync(path.join(base, 'company'))
+  // The company folder may be known by a link to it (another spelling of its place).
+  if (options.viaLink) fs.symlinkSync(path.join(base, 'company'), path.join(base, 'known-as'))
+  const root = options.viaLink ? path.join(base, 'known-as') : fs.realpathSync(path.join(base, 'company'))
   const write = (rel: string, body = 'x') => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), body) }
   // A private folder is a scope repository cloned inside the company folder.
   fs.mkdirSync(path.join(root, '経理', '.git'), { recursive: true })
@@ -112,6 +114,16 @@ test('Drive: recorded from the app\'s tool only; never named; one from a private
   assert.deepEqual(await w.made.open('co1', w.root, 'req-1', 'cdrive-put-2'), { ok: false, reason: 'not-here' })
   assert.equal(driveFileViewUrl('drive-file-0001'), 'https://drive.google.com/file/d/drive-file-0001/view')
   assert.equal(driveFileViewUrl('x/../evil'), null)
+})
+
+test('opening in the app names the file as the member opened the folder: the app\'s own path check lets it in', async () => {
+  const w = world({ readable: [], viaLink: true })
+  w.made.fileMade('co1', 'conv-1', '営業部/比較.md')
+  const roots = new AllowedRoots()
+  roots.add(w.root)
+  const opened = await w.made.open('co1', w.root, 'req-1', 'f0')
+  assert.ok(opened.ok && opened.opened === 'app')
+  assert.equal(roots.validate(opened.path), path.join(w.root, '営業部', '比較.md'))
 })
 
 test('opening: the app\'s kinds back to the app, the Mac\'s app only for documents and media, never what runs; checked again', async () => {
