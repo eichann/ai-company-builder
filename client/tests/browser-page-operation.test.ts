@@ -31,6 +31,11 @@ const FRAME_RUN = `bf_${'b'.repeat(32)}`
 const FIELD = (i: number) => `欄${String.fromCodePoint(0x4e00 + i)}`
 
 interface World {
+  /** The server's answer when asked between two of a fill's fields (`{ wait: true }`: no step taken). */
+  still?: (n: number) => BrowserLinesAnswer
+  /** What the page's fields hold now, by ref (null: gone, or none of the app's to read). */
+  fieldsNow?: (refs: readonly number[]) => Array<string | null> | null
+  frames?: unknown[]
   /** How many log steps the server says it keeps (absent: a server from before it told). */
   logSteps?: number
   answers: string[]
@@ -100,6 +105,7 @@ function world(o: World) {
     ...(o.aim ? { async aim(a: BrowserBrowseAction) { call('aim'); return o.aim!(a) } } : {}),
     async act(a, signal) { actSignals.push(signal); call(`act ${a.do}`); return await o.act?.(a, signal) ?? { outcome: 'ok' } },
     ...(o.attach ? { async attach() { call('attach'); return o.attach!() } } : {}),
+    ...(o.fieldsNow ? { async fieldsNow(refs: readonly number[]) { call('fields now'); return o.fieldsNow!(refs) } } : {}),
     pageClean: () => o.uncleanFrom === undefined || ++cleanAsked < o.uncleanFrom,
     ...(o.siteWindow ? { inSiteWindow: () => true } : {}),
     closed: () => false,
@@ -107,12 +113,15 @@ function world(o: World) {
   const ok = (value: unknown): BrowserLinesAnswer => ({ kind: 'ok', value })
   const api = {
     async runStart() { return ok({ runId: RUN, leaseMs: 120_000, ...(o.operateMs !== undefined ? { operateMs: o.operateMs } : {}), ...(o.logSteps !== undefined ? { logSteps: o.logSteps } : {}) }) },
-    async runContinue() { const n = call('continue'); return o.continued?.(n) ?? ok({}) },
+    async runContinue(_c: string, _r: string, opts?: { wait: true }) {
+      if (opts?.wait) return o.still?.(call('still')) ?? ok({})
+      const n = call('continue'); return o.continued?.(n) ?? ok({})
+    },
     async runFinish(_c: string, _r: string, body: never) { logged.push(body); return ok({}) },
     async frameStart() {
       return ok({
         runId: FRAME_RUN, state: o.preview ? 'waiting' : 'open', endReason: null, host: HOST, source: 'skill', skill: 'items', planHash: 'c'.repeat(64), needsApproval: o.preview ?? false, approval: o.preview ? null : 'pre_approved',
-        createdAt: '', expiresAt: '', endedAt: null, frames: [{ frame: 1, method: 'POST', path: '/items', fields: {}, max: 1, used: 0, left: 1 }], writes: [], approvalToken: o.preview ? 'd'.repeat(64) : null, afterRead: [], neverRead: [],
+        createdAt: '', expiresAt: '', endedAt: null, frames: o.frames ?? [{ frame: 1, method: 'POST', path: '/items', fields: {}, max: 1, used: 0, left: 1 }], writes: [], approvalToken: o.preview ? 'd'.repeat(64) : null, afterRead: [], neverRead: [],
       })
     },
     async framePermit() { return ok({ write: 1, frame: 1, permittedAt: new Date().toISOString(), validMs: 5000 }) },
@@ -583,4 +592,63 @@ test('the same form by single typings and by one fill: the same fields go in, on
     assert.deepEqual(runs[1], runs[0])
     assert.deepEqual(runs[2], runs[0])
   }
+})
+
+// ── Before `bulk` may be the default ────────────────────────────────────────────────────────────────────────────────
+
+test('fill: the use taken back in the middle is heard before the next field, through the server\'s own continue, and ends the run as a step refused; no step of the run is used up', async () => {
+  for (const [answer, reason] of [[{ kind: 'refused', code: 'BROWSER_AI_STOPPED' }, 'refused'], [{ kind: 'no-answer' }, 'no-answer']] as Array<[BrowserLinesAnswer, string]>) {
+    const w = await filled({ answers: [FILL(fields(5)), DONE], still: n => (n === 2 ? answer : { kind: 'ok', value: {} }) })
+    assert.deepEqual([w.typed, w.jobs.length, w.logged[0].reason], [2, 1, reason])
+    assert.deepEqual((trailOf(w)?.[0] as { fill: unknown }).fill, { names: [0, 1].map(FIELD), of: 5 })
+    assert.equal(w.calls.filter(c => c === 'continue').length, 1, 'the run ends on the answer it got, not on a second one')
+  }
+  const whole = await filled({ answers: [FILL(fields(5)), DONE] })
+  assert.deepEqual([whole.calls.filter(c => c === 'still').length, whole.calls.filter(c => c === 'continue').length], [4, 2])
+})
+
+test('fill: a field a later one emptied or changed is not counted, and is named; all are read once, after the last', async () => {
+  const held = new Map<number, string>()
+  const put = (after: (ref: number) => void) => (a: BrowserBrowseAction) => { if (a.do === 'type' && a.ref !== undefined) { held.set(a.ref, a.text); after(a.ref) } return same() }
+  const now = (refs: readonly number[]) => refs.map(r => held.get(r) ?? null)
+  const cases: Array<[string, (ref: number) => void, string[], string[]]> = [
+    ['emptied', r => { if (r === 14) held.set(11, '') }, [1, 2, 3].map(FIELD), [FIELD(0)]],
+    ['changed', r => { if (r === 14) held.set(12, '別の値') }, [0, 2, 3].map(FIELD), [FIELD(1)]],
+    ['gone', r => { if (r === 14) held.delete(13) }, [0, 1, 3].map(FIELD), [FIELD(2)]],
+    ['its own form', r => { if (r === 14) held.set(11, '値１') }, [0, 1, 2, 3].map(FIELD), []],
+  ]
+  for (const [name, after, names, gone] of cases) {
+    held.clear()
+    const w = await filled({ answers: [FILL(fields(4)), DONE], act: put(after), fieldsNow: now })
+    assert.equal(w.calls.filter(c => c === 'fields now').length, 1, name)
+    assert.deepEqual([w.told(1)[0].filled, w.told(1)[0].outcome], [names.length, gone.length ? 'stopped' : 'ok'], name)
+    const { fill } = trailOf(w)?.[0] as { fill: { names: string[]; gone?: string[] } }
+    assert.deepEqual([fill.names, fill.gone ?? []], [names, gone], name)
+  }
+})
+
+test('a page that saves each field a while after it (a new item until it has heard its number): one item is made, by single typings and by one fill', async () => {
+  const made: Record<string, number> = {}
+  for (const [name, toolset, answers] of [['singles', 'current', fields(4).map(f => JSON.stringify({ do: 'type', ...f }))], ['fill', 'bulk', [FILL(fields(4))]]] as Array<[string, BrowserOperatorToolset, string[]]>) {
+    for (const delay of [60, 250]) {
+      let number: string | null = null
+      let posts = 0
+      let hooks: BrowserWorkHooks = undefined as never
+      const saveNow = () => {
+        // The page's own rule: a new item while it has no number; once it has one, it changes that one.
+        const isNew = number === null
+        void hooks!.holdWrite({ ...save(0), method: isNew ? 'POST' : 'PUT', url: `https://${HOST}/items${isNew ? '' : `/${number}`}`,
+          async send(steps) { const a = await save(150).send(steps); if (a.sent && isNew) posts++; return a } })
+          .then(a => { if (a.kind === 'fulfill' && isNew) number = '7' })
+      }
+      await filled({
+        toolset, answers: [...answers, DONE], writeStartMs: 50, pressGapMs: 600,
+        frames: [{ frame: 1, method: 'POST', path: '/items', fields: {}, max: 5, used: 0, left: 5 }, { frame: 2, method: 'PUT', path: '/items/{n}', fields: {}, max: 5, used: 0, left: 5 }],
+        on: (_c, x) => { hooks = x.hooks },
+        act: async a => { await new Promise(r => setTimeout(r, 100)); if (a.do === 'type') setTimeout(saveNow, delay); return same() },
+      })
+      made[`${name} ${delay}`] = posts
+    }
+  }
+  assert.deepEqual(made, { 'singles 60': 1, 'singles 250': 1, 'fill 60': 1, 'fill 250': 1 })
 })
