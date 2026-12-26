@@ -551,7 +551,7 @@ export function createPluginService(deps: PluginServiceDeps) {
      * connection with a known account, and the objects its connector can search — all of them, and those of this type.
      * Null: a type of ACB's own, or one no search brings in. Whether it may run now is asked before a read (`active`).
      */
-    listSource(companyId: string, type: string): { pluginId: string; name: string; connectionId: string; accountId: string; searched: string[]; ofType: string[] } | null {
+    listSource(companyId: string, type: string): { pluginId: string; name: string; connectionId: string; accountId: string; keyId: string | null; searched: string[]; ofType: string[] } | null {
       const repo = companyData.forCompany(companyId).plugins
       const install = repo.installs().find(i => i.enabled && shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest.types.includes(type))
       const found = install ? shelf.find(companyId, install.pluginId, install.version) : null
@@ -567,7 +567,7 @@ export function createPluginService(deps: PluginServiceDeps) {
       const searched = mapped.filter(o => objects[o].endpoints.search)
       const ofType = searched.filter(o => objects[o].recordType === type)
       if (ofType.length === 0) return null
-      return { pluginId: install.pluginId, name: outsideLabel(companyId, install.pluginId) ?? OUTSIDE_FALLBACK, connectionId: connector.connectionId, accountId: connector.accountId ?? '-', searched, ofType }
+      return { pluginId: install.pluginId, name: outsideLabel(companyId, install.pluginId) ?? OUTSIDE_FALLBACK, connectionId: connector.connectionId, accountId: connector.accountId ?? '-', keyId: connector.keyId, searched, ofType }
     },
 
     /** A business plugin installed in the company (the version in force): its declared sheets with their types, and whether it is on. */

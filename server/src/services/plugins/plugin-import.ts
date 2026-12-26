@@ -77,6 +77,8 @@ export interface PluginImportDeps {
   retiredType?: (companyId: string, type: string) => boolean
   /** Whether the member reads any record of the type now (plugin-list-read.ts). */
   readsSome: (member: Member, type: string) => boolean
+  /** As `PluginCallDeps.keyStamp` (plugin-list-read.ts). */
+  keyStamp: (companyId: string, keyId: string) => string | null
 }
 
 // The report's shape is part of the API contract (the admin page shows it).
@@ -308,7 +310,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
         if (!cache.linked.has(key)) {
           const r = await connector.call(companyId, plugin, { endpoint: 'get', object: targetObject, id: externalId, behind: pass?.changed != null, query: wire.getQuery({ properties: propertiesOf(plugin, targetObject) }) }, precheck)
           const item = r.ok ? objectOf(r.body) : null
-          if (pass && notForNow(r)) pass.held = true
+          if (pass && !r.ok && notForNow(r)) pass.held = r.reason
           noteAccess(cache, targetObject, key, r)
           // Written only while the run may still write, asked after the answer's await (`stillWrites`), and only as the
           // object asked for: another one's answer (merged into it) would link this record to that one.
@@ -320,7 +322,8 @@ export function createPluginImportService(deps: PluginImportDeps) {
           if (applied === null && kept === null && report) report.problems[LINK_NOT_READ] = (report.problems[LINK_NOT_READ] ?? 0) + 1
           cache.linked.set(key, applied ?? kept)
         }
-        if (pass && cache.refused.has(key)) { pass.refused.add(targetObject); pass.whole = false }
+        const refused = cache.refused.get(key)
+        if (pass && refused !== undefined) { pass.refused.set(targetObject, refused); pass.whole = false }
         const recordId = cache.linked.get(key)
         if (recordId) ids.push(recordId)
       }
@@ -337,12 +340,12 @@ export function createPluginImportService(deps: PluginImportDeps) {
   /** Which kinds of object this run could read, and which objects it was refused (`ObjectPass.refused`). */
   function noteAccess(cache: ReadCache, object: string, key: string, r: ConnectorResult): void {
     if (r.ok) cache.readable.add(object)
-    else if (r.kind === 'refused' && !isGone(r)) cache.refused.add(key)
+    else if (r.kind === 'refused' && !isGone(r)) cache.refused.set(key, r.reason)
   }
 
   /** An object pass over: what a kind of object refused all along held back is asked for again; one object kept to itself is not. */
   function heldByRefusal(pass: ObjectPass, cache: ReadCache): void {
-    if ([...pass.refused].some(object => !cache.readable.has(object))) pass.held = true
+    for (const [object, reason] of pass.refused) if (!cache.readable.has(object)) pass.held ??= reason
   }
 
   async function importObject(
@@ -395,20 +398,21 @@ export function createPluginImportService(deps: PluginImportDeps) {
             query: wire.getQuery({ properties: propertiesOf(plugin, object), associations: Object.values(rule.links).map(l => l.fromAssociation) }),
           }, precheck)
           noteAccess(cache, object, `${object}|${item.id}`, got)
-          if (cache.refused.has(`${object}|${item.id}`)) pass.refused.add(object)
+          const refused = cache.refused.get(`${object}|${item.id}`)
+          if (refused !== undefined) pass.refused.set(object, refused)
           const full = got.ok ? objectOf(got.body) : null
           if (!got.ok && got.kind === 'not-sent') return { report, stop: { status: 'stopped', reason: got.reason } }
           // Busy or down: the read of a list stops there (nobody waits for it); an import goes on and reports it.
           if (!got.ok && notForNow(got)) {
             if (changed) return { report, stop: { status: 'failed', reason: got.reason } }
-            pass.held = true
+            pass.held = got.reason
           }
           // Not read whole (a failure, or another object answered): not applied — with no links it would drop the record's
           // links, and the search's values are of another moment than the links.
           if (!full || full.id !== item.id) { report.problems[NOT_READ_WHOLE] = (report.problems[NOT_READ_WHOLE] ?? 0) + 1; continue }
           pass.whole = true
           links = await linkedRecords(companyId, plugin, accountId, object, full.associations, precheck, cache, report, pass)
-          if (changed && pass.held) return { report, stop: { status: 'failed', reason: 'linked-not-read' } }
+          if (changed && pass.held !== null) return { report, stop: { status: 'failed', reason: pass.held } }
           // The values and the links of one moment: the get's.
           read = full
         }
@@ -436,7 +440,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
 
   const pages = createPluginPages({ companyData, plugins })
   const lists = createListReads({
-    companyData, clock, plugins, readsSome: deps.readsSome, running,
+    companyData, clock, plugins, readsSome: deps.readsSome, keyStamp: deps.keyStamp, running,
     steps: {
       precheckFor, verifyAccount,
       async readObject(companyId, plugin, accountId, object, precheck, deadline, cache, pass) {
@@ -460,7 +464,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
       if (!active.ok) return refuse('conflict', 'いまは取り込めません', { code: 'PLUGIN_NOT_ACTIVE', problem: active.problem })
       if (!companyData.forCompany(companyId).records.settings().enabled) return refuse('conflict', '記録の仕組みがオフのため、取り込めません', { code: 'RECORDS_DISABLED' })
       // A list's read under way (nobody pressed it) stops for the import; another import does not.
-      await lists.giveWay(companyId)
+      await lists.giveWay(companyId, pluginId)
       if (running.has(companyId)) return refuse('conflict', 'この会社の取り込みが実行中です。終わってからもう一度お試しください', { code: 'IMPORT_RUNNING' })
       running.add(companyId)
       const startedAt = clock.now()

@@ -7,7 +7,9 @@
  *   The read itself is the company's, through the import's own steps (`ListReadSteps.readObject` → `applyOne`), so
  *   where a record lands, who it names and what is never written over are the import's rules.
  * - How often: one read per company at a time, shared by everyone; not again within `LIST_FRESH_MS` of the last one,
- *   whether it ended well, was busy or found the outside away. Only after something was imported through this
+ *   whether it ended well, was busy or found the outside away. Not let in outside (the key, or what it may read), not
+ *   again within `NOT_LET_IN_HOLD_MS`: such a read leaves the mark, so each one asks for all of it again. Another key or
+ *   an admin's import ends the wait. Only after something was imported through this
  *   connection: the first import stays an owner's / admin's press.
  * - From where: `plugin_read_marks`. `through` is the outside system's own time, so ACB's clock being off misses
  *   nothing; it moves only when a read reached its end with nothing left for later (`moveMark`), never back.
@@ -29,6 +31,10 @@ import type { ActivePlugin, PluginService } from './plugins'
 export const LIST_FRESH_MS = 5 * 60_000
 /** How long before a plugin that may not run now (turned off, no key) is asked about again. */
 const NOT_RUNNING_HOLD_MS = 60_000
+/** How long after the outside did not let the read in: only a person there or an admin here changes that. */
+export const NOT_LET_IN_HOLD_MS = 60 * 60_000
+/** The connector's words for it: 401 and 403. */
+const NOT_LET_IN: readonly string[] = ['key-rejected', 'not-permitted']
 /** One read's time; what is left goes on at the next opening. */
 const LIST_READ_LIMIT_MS = 5 * 60_000
 /** Read again before the mark: an object may show up in the outside's search some time after its change. */
@@ -39,10 +45,10 @@ export interface ObjectPass {
   /** The newest and oldest change the search named (the outside's time, ms); null: none. */
   newestMs: number | null
   oldestMs: number | null
-  /** Something could not be read for now (busy, down, the key not let in): the mark stays, so that it is read again. */
-  held: boolean
-  /** The kinds of object of which one was refused, not gone. The mark waits only for a kind of which none could be read. */
-  refused: Set<string>
+  /** Why something could not be read for now (busy, down, the key not let in): the mark stays, so that it is read again. */
+  held: string | null
+  /** The kinds of object of which one was refused, not gone, and why. The mark waits only for a kind of which none could be read. */
+  refused: Map<string, string>
   /** The object at hand has all its links read: else it is not remembered as taken. */
   whole: boolean
   /** The read of a list only: what is asked of the search, and what need not be read again. Null: the whole import. */
@@ -54,18 +60,18 @@ export interface ChangedOnly {
   taken(externalId: string, modified: string | null): boolean
   take(externalId: string, modified: string | null): void
 }
-export const newPass = (changed: ChangedOnly | null): ObjectPass => ({ newestMs: null, oldestMs: null, held: false, refused: new Set(), whole: true, changed })
+export const newPass = (changed: ChangedOnly | null): ObjectPass => ({ newestMs: null, oldestMs: null, held: null, refused: new Map(), whole: true, changed })
 
 /** What one run remembers over all its objects. */
 export interface ReadCache {
   /** The record of each linked object asked for (null: none), by `object|id`. */
   linked: Map<string, string | null>
-  /** Objects refused though not gone, by `object|id`. */
-  refused: Set<string>
+  /** Why an object was refused, though not gone, by `object|id`. */
+  refused: Map<string, string>
   /** The kinds of object of which one was read. */
   readable: Set<string>
 }
-export const newReadCache = (): ReadCache => ({ linked: new Map(), refused: new Set(), readable: new Set() })
+export const newReadCache = (): ReadCache => ({ linked: new Map(), refused: new Map(), readable: new Set() })
 
 export interface ListReadSteps {
   /** The import's precheck, with the read's own reason to stop. */
@@ -81,6 +87,8 @@ export interface ListReadDeps {
   plugins: Pick<PluginService, 'active' | 'listSource'>
   /** Whether the member reads any record of the type now (the records query's own rule). */
   readsSome(member: Member, type: string): boolean
+  /** Identifies the key's current value (`PluginCallDeps.keyStamp`). */
+  keyStamp(companyId: string, keyId: string): string | null
   /** The companies an import or a read is under way for: the import's own lock. */
   running: Set<string>
   steps: ListReadSteps
@@ -91,8 +99,8 @@ export function createListReads(deps: ListReadDeps) {
   interface Reading { done: Promise<void>; giveWay: boolean }
   /** The list read under way in a company. */
   const readings = new Map<string, Reading>()
-  /** When a plugin's lists were last asked about, by company and plugin: not again before `untilMs`. */
-  const asked = new Map<string, { atMs: number; untilMs: number; failed: boolean }>()
+  /** When a plugin's lists were last asked about, by company and plugin: not again before `untilMs` with the same key. */
+  const asked = new Map<string, { atMs: number; untilMs: number; failed: boolean; key: string | null }>()
   /** Objects a read took before it was cut short, by company, connection and object: the next one goes on after them. */
   const partly = new Map<string, Map<string, string>>()
 
@@ -103,7 +111,7 @@ export function createListReads(deps: ListReadDeps) {
     const repo = companyData.forCompany(companyId).plugins
     const before = repo.readMarks(plugin.pluginId, plugin.connectionId, accountId).find(m => m.object === object)
     const was = before?.through ? Date.parse(before.through) : null
-    if (pass.held) return
+    if (pass.held !== null) return
     // Cut at the mapping's `max`: whole only when it went back past everything the next read would no longer ask for, the
     // late ones before the mark included. A list's own read never asks further back, so cut, it leaves the mark.
     if (truncated && was !== null && (pass.oldestMs === null || pass.oldestMs >= was - LATE_IN_SEARCH_MS)) return
@@ -130,6 +138,8 @@ export function createListReads(deps: ListReadDeps) {
     }
   }
 
+  const holdAfter = (why: string | null) => (why !== null && NOT_LET_IN.includes(why) ? NOT_LET_IN_HOLD_MS : LIST_FRESH_MS)
+
   /** The read itself. Answers how long it is not asked again and whether it failed; null: it gave way, ask again at once. */
   async function read(companyId: string, pluginId: string, me: Reading): Promise<{ holdMs: number; failed: boolean; why: string | null } | null> {
     const active = await plugins.active(companyId, pluginId)
@@ -139,7 +149,7 @@ export function createListReads(deps: ListReadDeps) {
     const startedMs = clock.nowMs()
     const account = await steps.verifyAccount(companyId, plugin, precheck, true)
     if (me.giveWay) return null
-    if (!account.ok) return { holdMs: LIST_FRESH_MS, failed: true, why: account.reason }
+    if (!account.ok) return { holdMs: holdAfter(account.reason), failed: true, why: account.reason }
     const cache = newReadCache()
     let why: string | null = null
     for (const object of Object.keys(plugin.mapping.objects)) {
@@ -149,13 +159,14 @@ export function createListReads(deps: ListReadDeps) {
       const r = await steps.readObject(companyId, plugin, account.accountId, object, precheck, startedMs + LIST_READ_LIMIT_MS, cache, pass)
       if (me.giveWay) return null
       if (r.stopped !== null) { why = r.stopped; break }
-      if (pass.held) why = 'not-permitted'
+      if (pass.held !== null) why = pass.held
       moveMark(companyId, plugin, account.accountId, object, pass, r.truncated, startedMs)
     }
-    return { holdMs: LIST_FRESH_MS, failed: why !== null, why }
+    return { holdMs: holdAfter(why), failed: why !== null, why }
   }
 
-  function start(companyId: string, pluginId: string): void {
+  /** `stamp`: the key as it is now; one put in its place meanwhile is asked with at once. */
+  function start(companyId: string, pluginId: string, stamp: string | null): void {
     const key = `${companyId}|${pluginId}`
     const me: Reading = { done: Promise.resolve(), giveWay: false }
     running.add(companyId)
@@ -164,7 +175,7 @@ export function createListReads(deps: ListReadDeps) {
       .catch(() => ({ holdMs: LIST_FRESH_MS, failed: true, why: 'error' }))
       .then(end => {
         const now = clock.nowMs()
-        if (end) asked.set(key, { atMs: now, untilMs: now + end.holdMs, failed: end.failed })
+        if (end) asked.set(key, { atMs: now, untilMs: now + end.holdMs, failed: end.failed, key: stamp })
         if (end?.why) logWarn('plugins', 'reading a list on use did not reach its end', { company: logId(companyId), plugin: logId(pluginId), reason: logCode(end.why) })
       })
       .finally(() => { readings.delete(companyId); running.delete(companyId) })
@@ -193,12 +204,13 @@ export function createListReads(deps: ListReadDeps) {
         return at.some(a => a === null) ? null : (at as string[]).sort()[0] ?? null
       }
       const last = asked.get(`${companyId}|${source.pluginId}`)
-      const held = last !== undefined && within(now, last.atMs, last.untilMs)
+      const stamp = source.keyId === null ? null : deps.keyStamp(companyId, source.keyId)
+      const held = last !== undefined && last.key === stamp && within(now, last.atMs, last.untilMs)
       // Everything the plugin reads, not this type alone: one read brings them all.
       const all = readAtOf(source.searched)
       const fresh = all !== null && within(now, Date.parse(all), Date.parse(all) + LIST_FRESH_MS)
       const due = !held && !fresh
-      if (opts.start && due && !running.has(companyId)) start(companyId, source.pluginId)
+      if (opts.start && due && !running.has(companyId)) start(companyId, source.pluginId, stamp)
       return {
         name: source.name,
         state: running.has(companyId) && due ? 'reading' : held && last.failed ? 'not-read' : 'read',
@@ -215,12 +227,17 @@ export function createListReads(deps: ListReadDeps) {
       clearTimeout(timer)
     },
 
-    /** Before an owner's / admin's import: a read under way stops at its next step, and is over when this resolves. */
-    async giveWay(companyId: string): Promise<void> {
+    /**
+     * Before an owner's / admin's import: a read under way stops at its next step, and is over when this resolves. What
+     * the plugin's last read ran into no longer holds the next one back.
+     */
+    async giveWay(companyId: string, pluginId: string): Promise<void> {
       const reading = readings.get(companyId)
-      if (!reading) return
-      reading.giveWay = true
-      await reading.done
+      if (reading) {
+        reading.giveWay = true
+        await reading.done
+      }
+      asked.delete(`${companyId}|${pluginId}`)
     },
   }
 }

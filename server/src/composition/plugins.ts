@@ -172,9 +172,13 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
   })
   const pluginAudiences = createPluginAudienceService({ ...shared, memberships, plugins, changed: deps.readAgain, concerned })
   const pluginUsers = createPluginUsersService({ ...shared, memberships, plugins, changed: deps.readAgain })
+  const keyStamp = (companyId: string, keyId: string): string | null => {
+    const key = brokerKeys.find(companyId, keyId)
+    return key ? `${key.id}.${key.secretUpdatedAt}` : null
+  }
   const pluginImport = createPluginImportService({
     ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire, retiredType: typeRetired,
-    roleOf,
+    roleOf, keyStamp,
     readsSome: (member, type) => {
       const some = deps.records().query(member, { type, countOnly: true })
       return some.ok && some.value.total > 0
@@ -193,10 +197,7 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
   const pluginCalls = createPluginCalls({
     ...shared, plugins, connector: pluginConnector, gate: pluginOperations.gate,
     aiStops: member => agentStops.policyFor(member),
-    keyStamp: (companyId, keyId) => {
-      const key = brokerKeys.find(companyId, keyId)
-      return key ? `${key.id}.${key.secretUpdatedAt}` : null
-    },
+    keyStamp,
     companyIds: () => companies.allIds(),
     recordAiRead: (companyId, userId, e) => {
       try {

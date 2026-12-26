@@ -58,7 +58,7 @@ const owner = { companyId: CO, userId: 'lr-owner', role: 'owner' as const }
 let app: Json, services: Json, db: Json
 let fake: FakeHubSpot
 let server: ServerType
-let kekDir: string, shelfDir: string
+let kekDir: string, shelfDir: string, key: string
 /** Told of each request once the outside has done it, before its answer goes back. */
 const answered: { on: ((method: string, path: string) => Promise<void>) | null } = { on: null }
 
@@ -136,7 +136,7 @@ beforeAll(async () => {
   db.prepare("INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'lr-r2', 'lr-s', 'user', 'lr-member', 1, 1, ?)").run(CO, ts())
   db.prepare('INSERT INTO record_settings (company_id, enabled, updated_at, updated_by) VALUES (?, 1, ?, ?)').run(CO, ts(), 'x')
   const audience = { allDepartments: true, departmentIds: [], everyone: true, addUserIds: [], removeUserIds: [] }
-  const key = (await services.keyBroker.create(owner, { service: 'hubspot', displayName: 'HubSpot', secret: KEY, audience })).value.keys[0].id
+  key = (await services.keyBroker.create(owner, { service: 'hubspot', displayName: 'HubSpot', secret: KEY, audience })).value.keys[0].id
   await enableSampleSales(services.plugins, owner)
   expect((await services.plugins.install(owner, 'sample-hub', { version: '0.1.0', keyId: key })).ok).toBe(true)
   expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING(), acknowledgeAuto: ['next_step'] })).ok).toBe(true)
@@ -167,7 +167,7 @@ describe('before the first import', () => {
 
 describe('someone opens the list (the practice CRM)', () => {
   // Each test starts with a list read a while ago.
-  beforeEach(async () => { await readOver(); later(11 * MINUTE); await openAndRead(); later(6 * MINUTE) })
+  beforeEach(async () => { await readOver(); later(61 * MINUTE); await openAndRead(); later(6 * MINUTE) })
   afterEach(() => { fake.faults.reset() })
 
   it('an amount changed and a deal made outside since are there after one opening, which itself is answered at once', async () => {
@@ -383,7 +383,7 @@ describe('someone opens the list (the practice CRM)', () => {
     }
   })
 
-  it('not let in outside (403): told as not read and the mark stays, while the other changes come; asked again no sooner than five minutes on, it comes once the key is let in', async () => {
+  it('not let in outside (403): told as not read and the mark stays, while the other changes come; asked again no sooner than an hour on, it comes once the key is let in', async () => {
     const title = '鍵の許可がない間の案件'
     const id = await makeOutside(title)
     fake.setDealCompaniesOutside(id, ['2000000005'])
@@ -394,7 +394,7 @@ describe('someone opens the list (the practice CRM)', () => {
     const none = await list()
     expect([none.outside.state, dealTitled(none, title), marks()[0]]).toEqual(['not-read', undefined, mark])
     // The deals are read, no customer is: the deals come, that one without its customer for now.
-    later(6 * MINUTE)
+    later(61 * MINUTE)
     db.prepare("DELETE FROM plugin_external_links WHERE company_id = ? AND object = 'company' AND external_id = '2000000005'").run(CO)
     fake.changeDealOutside('1000000001', { amount: '110' })
     fake.setDealCompaniesOutside('1000000001', [])
@@ -402,11 +402,27 @@ describe('someone opens the list (the practice CRM)', () => {
     const half = await list()
     expect([half.outside.state, linked(half), marks()[0], amounts(half)['研修導入（株式会社サンプル）']]).toEqual(['not-read', 0, mark, 110])
     const n = fake.requests.length
-    for (let i = 0; i < 4; i++) { later(MINUTE); await openAndRead() }
+    for (let i = 0; i < 5; i++) { later(11 * MINUTE); await openAndRead() }
     expect(fake.requests.length).toBe(n)
-    later(2 * MINUTE)
+    later(6 * MINUTE)
     const { then } = await openAndRead()
     expect([then.outside.state, linked(then), marks()[0].through > mark.through]).toEqual(['read', 1, true])
+  })
+
+  it.each([
+    ['another key put in its place', async () => { expect((await services.keyBroker.replaceSecret(owner, key, { secret: KEY })).ok).toBe(true) }],
+    ["an admin's import", async () => { expect((await services.pluginImport.run(owner, 'sample-sales')).ok).toBe(true); later(6 * MINUTE) }],
+  ])('not let in outside: an hour without asking, which %s ends at once', async (_what, end) => {
+    fake.changeDealOutside('1000000001', { amount: '333' })
+    await whileFailing(() => fake.faults.failGetOfDeal('1000000001', 401), openAndRead)
+    later(50 * MINUTE)
+    const n = searches()
+    await openAndRead()
+    expect([searches(), (await list()).outside.state]).toEqual([n, 'not-read'])
+    await end()
+    const before = searches()
+    const { then } = await openAndRead()
+    expect([searches() > before, then.outside.state, amounts(then)['研修導入（株式会社サンプル）']]).toEqual([true, 'read', 333])
   })
 
   it('one deal kept from the key for good, among others that are read, does not hold up the list', async () => {
@@ -551,10 +567,10 @@ describe('a help desk of another shape', () => {
     transactions.run(() => storeBusinessTypes(companyData, DESK_CO, 'desk-support', plugin.types, ts()))
     const base = { companyData, transactions, clock: systemClock, ids: randomIds, roleOf: () => 'owner' as const }
     imports = createPluginImportService({
-      ...base, wire, connector: connector as Json, readsSome: () => true,
+      ...base, wire, connector: connector as Json, readsSome: () => true, keyStamp: () => null,
       plugins: {
         active: async () => ({ ok: true, plugin }), outsideWordsFor: () => ({}),
-        listSource: (_c: string, type: string) => (type === 'ticket' ? { pluginId: 'desk-support', name: '見本のヘルプデスク', connectionId: 'c-desk', accountId: '-', searched: ['ticket'], ofType: ['ticket'] } : null),
+        listSource: (_c: string, type: string) => (type === 'ticket' ? { pluginId: 'desk-support', name: '見本のヘルプデスク', connectionId: 'c-desk', accountId: '-', keyId: null, searched: ['ticket'], ofType: ['ticket'] } : null),
       } as Json,
       writer: createExternalRecordWriter({ ...base, isMember: () => true, notify: () => {} } as Json),
     })
