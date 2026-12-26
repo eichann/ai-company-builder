@@ -281,7 +281,7 @@ async function run(argv: string[]): Promise<number> {
       const data = dataFor(pos[0], flags.data)
       const r = checkFolder(pos[0], data)
       // Screens written with the kit's parts: the source's own rules, and whether ui/ is what it builds into.
-      for (const p of await (await import('./ui-build')).uiBuildFindings(pos[0])) r.findings.push({ rule: 'ui-build', severity: 'error', where: p.where, message: p.message })
+      for (const p of await (await import('./ui-build')).uiBuildFindings(pos[0])) r.findings.push({ rule: p.severity ? 'ui-class' : 'ui-build', severity: p.severity ?? 'error', where: p.where, message: p.message })
       const waiverPath = typeof flags.waivers === 'string' ? flags.waivers : waiversPathFor(pos[0])
       let findings = r.findings
       let waived: Waived[] = []
@@ -404,6 +404,7 @@ async function run(argv: string[]): Promise<number> {
       if (!pos[0]) { console.error('使い方: acb-kit build-ui <版のフォルダ>'); return 2 }
       const r = await (await import('./ui-build')).writeUi(pos[0])
       if (r.problems.length) { for (const p of r.problems) console.error(`・ ${p.where}\n    ${p.message}`); return 1 }
+      for (const n of r.notices ?? []) console.log(`! ${n.where}\n    ${n.message}`)
       console.log(`画面を組み立てました: ${r.written.join('・')}\n画面のソース（ui-src）と、組み立てた ui/ の両方を残してください（check が、同じかを確かめます）`)
       return 0
     }

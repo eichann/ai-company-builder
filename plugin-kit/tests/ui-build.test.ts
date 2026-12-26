@@ -216,3 +216,16 @@ test('初めの組み立てが途中で止まっても、次の組み立ては�
   assert.deepEqual((await writeUi(dir)).problems, [])
   assert.deepEqual(await uiBuildFindings(dir), [])
 })
+
+test('無い名前の色やトークンを書いた画面は、組み立てた上で、どこかを知らせる。ある名前には何も言わない', async () => {
+  const page = (cls: string, style = '') => `import { createRoot } from 'react-dom/client'\ncreateRoot(document.getElementById('app')!).render(<p className="${cls}"${style}>見本</p>)\n`
+  const known = repo({ board: page('m-0 rounded-md bg-warning-bg text-muted-foreground hover:bg-ai-bg bg-primary/50 border border-solid border-border text-small text-left', " style={{ color: 'var(--color-text)' }}") })
+  assert.deepEqual((await writeUi(known)).notices, [])
+  const dir = repo({ board: page('text-small bg-waiting hover:text-sad data-[state=on]:border-nothing', " style={{ color: 'var(--color-nowhere)' }}") })
+  const r = await writeUi(dir)
+  assert.deepEqual(r.problems, [])
+  assert.deepEqual(r.notices!.map(n => [n.where, n.severity]), [['ui-src/sample-corporate-sales@0.1.0/board/page.tsx:2', 'warning']])
+  for (const name of ['bg-waiting', 'hover:text-sad', 'data-[state=on]:border-nothing', '--color-nowhere']) assert.ok(r.notices![0].message.includes(`「${name}」`), name)
+  assert.ok(!r.notices![0].message.includes('text-small'))
+  assert.deepEqual(await uiBuildFindings(dir), r.notices, 'check も同じことを言う')
+})
