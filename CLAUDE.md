@@ -269,7 +269,7 @@ Checks that already enforce part of this: `client/tests/sync-notice-text.test.ts
   fixed first). macOS jobs can run on a self-hosted Mac (`MAC_RUNNER`; see `ci-mac.yml`).
 - `docs/` holds internal notes and stays uncommitted: this is a public (AGPL) repository, and
   `.git/info/exclude` ignores `/docs/*` except the published `docs/self-hosting/` and
-  `docs/images/` (a few older notes are still tracked; leave them, add no new ones). Durable
+  `docs/images/` (add no other tracked file there). Durable
   knowledge goes into tests and code (the "why" into the company's ACB開発 folder), not into new
   tracked docs.
 - Use the commit / PR attribution lines the harness provides; this file adds none of its own.
