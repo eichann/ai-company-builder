@@ -117,9 +117,9 @@ test('the site’s own table stands in the place of what the AI read; what it do
 
 test('where the site’s own table cannot be read, what the AI read is not taken for it: the card says so and the box is off, for this request alone', async () => {
   const w = world(), r = await prepared(w), first = offerOf(r)
-  assert.deepEqual([first.on, first.warnings.includes(W.notSeen)], [true, false])
+  assert.deepEqual([first.on, first.notSeen], [true, undefined])
   await r.page(null)
-  assert.deepEqual([offerOf(r).hash, offerOf(r).on, offerOf(r).warnings[0]], [first.hash, false, W.notSeen])
+  assert.deepEqual([offerOf(r).hash, offerOf(r).on, offerOf(r).notSeen], [first.hash, false, W.notSeen])
   // Left off: nothing is entrusted, and the next one comes with its box on as ever.
   assert.equal(await r.press(null), null)
   assert.equal(w.kept.length, 0)
@@ -132,7 +132,15 @@ test('where the site’s own table cannot be read, what the AI read is not taken
   const read = await prepared(world())
   await read.page(null)
   await read.page(drawn(['1次承認', '森下 葵']))
-  assert.deepEqual([offerOf(read).on, offerOf(read).warnings.includes(W.notSeen)], [true, false])
+  assert.deepEqual([offerOf(read).on, offerOf(read).notSeen], [true, undefined])
+  // Of the site from then on: a later look that reads less does not make them the AI's.
+  const { hash } = offerOf(read)
+  const plain: BrowserPageWords = { lines: [{ row: true, places: ['件名', '見本'] }], truncated: false, frames: false, marks: { tables: [], lists: [] } }
+  for (const page of [null, plain]) {
+    await read.page(page)
+    const o = offerOf(read)
+    assert.deepEqual([o.hash, o.on, o.notSeen, o.warnings.includes(W.noTable)], [hash, true, undefined, false])
+  }
 })
 
 test('a page read whole that has no such table: the people stand as the AI gave them, the box as ever, and the card says where they are from', async () => {
@@ -146,7 +154,7 @@ test('a page read whole that has no such table: the people stand as the AI gave 
   // One of its headings is there, or the page has a frame or more than was read: that is not "none".
   for (const page of [{ ...plain, lines: [{ row: true, places: ['人', '見本'] }] }, { ...plain, frames: true }, { ...plain, truncated: true }, { ...plain, marks: undefined }, { ...plain, lines: [] }]) {
     await r.page(page)
-    assert.deepEqual([offerOf(r).on, offerOf(r).warnings[0]], [false, W.notSeen], JSON.stringify(page).slice(0, 120))
+    assert.deepEqual([offerOf(r).on, offerOf(r).notSeen], [false, W.notSeen], JSON.stringify(page).slice(0, 120))
   }
   // Turned off by the member on such a card is their own choice, kept for the next.
   await r.page(plain)

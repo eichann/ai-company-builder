@@ -11,7 +11,7 @@
  */
 import type { MarkedRow } from './browser-browse'
 import { columnOf, isEmpty, namesIn, piecesOf, plain, textOf, under } from './browser-marked'
-import type { PointPage } from './browser-point'
+import { headingSaid, type PointPage } from './browser-point'
 
 export interface RouteOnSite {
   step: readonly string[]
@@ -92,11 +92,20 @@ export function stepsIn(route: RouteOnSite, [head, ...rows]: readonly MarkedRow[
   return steps.length > 0 ? steps : null
 }
 
-/** Whether the page, read whole, has neither heading: beside its field, in a cell or on a line of its own. */
+/** Both headings in one line, run together: a table drawn without cells. One of them in a sentence is no table's. */
+const runTogether = (route: RouteOnSite) => {
+  const pairs = route.step.flatMap(s => route.who.map(w => [headingSaid(s), headingSaid(w)]))
+  return (line: string) => {
+    const l = ` ${headingSaid(line)} `
+    return pairs.some(([s, w]) => (l.includes(` ${s} `) && l.includes(` ${w} `)) || l.includes(s + w))
+  }
+}
+
+/** Whether the page, read whole, has neither heading: beside its field, in a cell or on a line of its own, nor both in one line. */
 const hasNoHeading = (route: RouteOnSite, page: PointPage): boolean => {
   if (page.truncated || !page.marks || page.lines.length === 0) return false
-  const is = under([...route.step, ...route.who])
-  return !page.lines.some(l => [l.text, ...(l.cells ?? [])].some(is)) && !page.marks.tables.some(t => !t.rows || t.rows.some(row => row.cells.some((_, i) => is(textOf(row, i)))))
+  const is = under([...route.step, ...route.who]), both = runTogether(route)
+  return !page.lines.some(l => both(l.text) || [l.text, ...(l.cells ?? [])].some(is)) && !page.marks.tables.some(t => !t.rows || t.rows.some(row => row.cells.some((_, i) => is(textOf(row, i)))))
 }
 
 export function readSeenRoute(route: RouteOnSite, page: PointPage): SeenRoute {

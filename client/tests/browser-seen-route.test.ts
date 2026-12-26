@@ -42,6 +42,10 @@ test('a page read whole with neither heading has no such table; one of them alon
     assert.equal(read(name, table('!STEP|!だれ', '1次|見本 花子')), 'unread')
     assert.equal(read(name, table('!何番目|!WHO', '1次|見本 花子')), 'unread')
     assert.equal(read(name, `${other}<p>WHO</p><p>見本 花子</p>`), 'unread')
+    // Drawn without cells, its headings run together in one line.
+    for (const line of ['STEP WHO', 'NUM STEP 状態 WHO', 'STEPWHO']) assert.equal(read(name, `${other}<p>${line}</p><p>1次 見本 花子</p>`), 'unread', line)
+    // A page that only speaks of one of them, or of both in a sentence, has no table all the same.
+    for (const line of ['WHO に送ります', '次の STEP へ進みます', '送ると、WHOに知らせが届きます。次のSTEPはその後です。']) assert.equal(read(name, `${other}<p>${line}</p>`), 'none', line)
   }
 })
 

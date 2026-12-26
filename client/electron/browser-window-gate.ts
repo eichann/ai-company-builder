@@ -110,6 +110,8 @@ const FULFILL_DROPPED_HEADERS = new Set(['set-cookie', 'set-cookie2', 'content-e
 const RECORDING_ANSWER_MAX = 1024 * 1024
 /** How long a recording waits for the window's first page before it gives up (and is discarded). */
 const RECORDING_START_MS = 20_000
+/** Chromium's words for a paused request it does not have (any more). */
+const NO_SUCH_REQUEST = 'Invalid InterceptionId.'
 
 /**
  * The window's ONE DevTools connection (`webContents.debugger`) and who holds it (`createPageDebuggerOwner`): the
@@ -117,9 +119,6 @@ const RECORDING_START_MS = 20_000
  * Network, Page and an isolated world's binding, observe only) — never both. Only this function attaches and detaches;
  * the recording only receives what it observes.
  */
-/** Chromium's words for a paused request it does not have (any more). */
-const NO_SUCH_REQUEST = 'Invalid InterceptionId.'
-
 export function createPageDebugger<Page extends GatedPage>(
   contents: Page, state: SessionState, refuse: (state: SessionState, host: string, reason: string) => void,
   { onRecordingEnded = () => {}, alive = false }: { onRecordingEnded?: () => void; alive?: boolean } = {},
