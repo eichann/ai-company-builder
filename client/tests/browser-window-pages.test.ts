@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { withoutComments } from '../../shared/testing/module-imports'
 import type * as Fake from './browser-window-fake/electron'
-import { newPartition, opened, operated, until } from './browser-window-fake/window'
+import { engine, newPartition, opened, operated, until } from './browser-window-fake/window'
 import { BROWSE_CLICKED_SCRIPT, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFocusScript, browsePointScript } from '../shared/browser-browse-script'
 import type { HeldPageWrite } from '../shared/browser-frame-writes'
 
@@ -191,6 +191,72 @@ void test('the second window goes with a write of its page: the run hears only o
   s.contents.debugger.goes()
   assert.deepEqual(gone, [true])
   w.window.close()
+})
+
+void test('the window is the person\'s again while the operator\'s press is still being aimed: nothing is pressed', async () => {
+  for (const [action, asked] of [[{ do: 'click', ref: 1 }, browsePointScript(1)], [{ do: 'click', x: 5, y: 6 }, browseAimScript({ do: 'click', x: 5, y: 6 })], [{ do: 'key', key: 'Enter' }, browseAimScript({ do: 'key', key: 'Enter' })]] as const) {
+    const w = await operated()
+    page(w.contents, '/')
+    await w.window.browse.snapshot()
+    const { world } = w.contents
+    let left = false
+    w.contents.world = async code => {
+      if (code === asked) { left = true; await w.window.browse.leave() }
+      return world(code)
+    }
+    assert.notEqual((await w.window.browse.act(action, go())).outcome, 'ok')
+    assert.deepEqual([left, w.contents.inputs], [true, []], JSON.stringify(action))
+    w.window.close()
+  }
+})
+
+void test('the operator\'s use ends between the site\'s asking for a second window and its being made: it goes, whether or not another use has begun', async () => {
+  for (const again of [false, true]) {
+    const w = await operated()
+    w.press()
+    const answer = w.contents.opens!({ url: 'https://op.test/pick', referrer: '' })
+    await w.window.browse.leave()
+    if (again) assert.equal(await w.window.browse.enter(() => false), true)
+    const own = new engine.FakeContents(w.ses)
+    answer.createWindow!({ ...answer.overrideBrowserWindowOptions, webContents: own })
+    await until(() => own.destroyed)
+    w.window.close()
+  }
+})
+
+void test('a use that ended in the second window leaves nothing to the next: its first act is not held against a page seen before it', async () => {
+  const w = await operated()
+  page(w.contents, '/')
+  await withSecond(w)
+  assert.equal((await w.window.browse.snapshot())?.address, '/pick')
+  await w.window.browse.leave()
+  assert.equal(await w.window.browse.enter(() => false), true)
+  assert.equal((await w.window.browse.act({ do: 'key', key: 'Tab' }, go())).outcome, 'ok')
+  w.window.close()
+})
+
+void test('a page of the second window that asks to stay is let go all the same, and once the window went the session answers nothing in its name', async () => {
+  const w = await operated()
+  const s = await withSecond(w)
+  assert.equal(s.contents.tells('will-prevent-unload'), true)
+  const moves = async () => !(await w.ses.asks({ webContentsId: s.contents.id, webContents: s.contents, frame: s.contents.mainFrame, url: 'https://op.test/list', method: 'GET', resourceType: 'mainFrame' })).cancel
+  assert.equal(await moves(), true)
+  s.win.destroy()
+  assert.equal(await moves(), false)
+  w.window.close()
+})
+
+void test('the person\'s wheel in the second window counts as in the first: the window is not taken for left over', async () => {
+  for (const wheel of [false, true]) {
+    const w = await operated(undefined, {}, { openedBy: 'ai' })
+    const s = await withSecond(w)
+    if (wheel) s.contents.emit('input-event', {}, { type: 'mouseWheel' })
+    await w.window.browse.leave()
+    w.window.browse.finished?.()
+    w.win.emit('hide')
+    assert.equal(w.window.leftOver?.(), !wheel)
+    w.window.close()
+  }
 })
 
 void test('an element that is not any more what the operator was shown (the page moved on) is not pressed', async () => {
