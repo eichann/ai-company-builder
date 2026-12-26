@@ -12,12 +12,13 @@
  *   index exports only names someone outside actually takes;
  * - an area's entrance (how many names it gives) only shrinks;
  * - the baseline itself is raised only with an approved line in service-areas-allowances.txt: CI's Lint job runs
- *   `tsx tests/helpers/service-areas.ts --base <base commit>` (its functions are tested here).
+ *   `tsx tests/helpers/service-areas.ts --base <base commit>` (its functions are tested here). An approved name (`entry`)
+ *   is one line: the entrance it makes larger needs no second one.
  */
 import { describe, expect, it } from 'vitest'
 import { existsSync } from 'fs'
 import { join } from 'path'
-import { AREAS, FOLDER_AREAS, SERVICES, allowanceMessage, parseAllowances, raisesOver, readAllowances, readBaseline, summarize, survey, uncovered, type Area, type Summary } from '../helpers/service-areas'
+import { AREAS, FOLDER_AREAS, SERVICES, allowanceMessage, idleLines, parseAllowances, raisesOver, readAllowances, readBaseline, summarize, survey, uncovered, type Area, type Summary } from '../helpers/service-areas'
 
 const s = survey()
 const now = summarize(s)
@@ -84,6 +85,12 @@ describe('service areas', () => {
   it('承認の行が読めない形なら落ちる（書き損じを「行がない」と同じに扱わない）', () => {
     expect(readAllowances().bad, 'service-areas-allowances.txt: a line that does not read').toEqual([])
   })
+
+  it('書いても効かない行（共通の土台への edge、index の無い区画の entrance）があれば落ちる', () => {
+    expect(idleLines(readAllowances().allowances), 'service-areas-allowances.txt: a line that allows nothing: remove it').toEqual([])
+    const line = (what: string) => idleLines(parseAllowances(`${what} +1  # 理由: x 期限: 2027-01-31 承認: オーナー`).allowances).length === 1
+    expect(['edge jobs→foundation', 'entrance records', 'entrance mail', 'edge jobs→records', 'edge foundation→jobs'].map(line)).toEqual([true, true, false, false, false])
+  })
 })
 
 describe('基準を増やすには、承認された行が要る（PR の中で基準を書き上げても通らない）', () => {
@@ -93,15 +100,23 @@ describe('基準を増やすには、承認された行が要る（PR の中で�
   const lines = (approval: string, until = '2027-01-31', n = 1) => parseAllowances([
     `edge jobs→records +${n}  # 理由: x 期限: ${until} 承認: ${approval}`,
     `entry records a#y  # 理由: x 期限: ${until} 承認: ${approval}`,
-    `entrance records +1  # 理由: x 期限: ${until} 承認: ${approval}`,
   ].join('\n')).allowances
 
   it('増えた区画のまたぎ・新しく使われた名前・入口の大きさを数え、共通の土台への import は数えない', () => {
     expect(raisesOver(before, after)).toEqual([
       { key: 'edge jobs→records', by: 1 },
       { key: 'entry records a#y', by: 1 },
-      { key: 'entrance records', by: 1 },
     ])
+  })
+
+  it('入口の増えは、新しい名前の行（entry）が兼ねる。名前で説明できない増えだけが、別の承認（entrance）を待つ', () => {
+    // Two more exports, one new name taken: the other is a name nobody new takes.
+    const wider = { ...after, edges: {}, entrance: { ...after.entrance, records: 3 } }
+    expect(raisesOver(before, wider)).toEqual([{ key: 'entry records a#y', by: 1 }, { key: 'entrance records', by: 1 }])
+    expect(uncovered(raisesOver(before, wider), lines('オーナー'), '2026-12-21')).toEqual([{ key: 'entrance records', by: 1 }])
+    // A name already given, now taken from another area too, is no new name: the import across areas is what waits.
+    const again = { ...after, edges: { 'mail→records': 1 }, usedByAreas: before.usedByAreas!, usedByOutside: { ...after.usedByOutside, records: ['a#x'] }, entrance: { ...after.entrance, records: 1 } }
+    expect(raisesOver(before, again)).toEqual([{ key: 'edge mail→records', by: 1 }])
   })
 
   it('承認: 未・期限切れ・数の足りない行では通らず、承認された行の +N までが通る', () => {
@@ -109,7 +124,7 @@ describe('基準を増やすには、承認された行が要る（PR の中で�
     expect(uncovered(raises, lines('オーナー'), '2026-12-21')).toEqual([])
     expect(uncovered(raises, lines('未'), '2026-12-21').map(r => r.key)).toEqual(raises.map(r => r.key))
     expect(uncovered(raises, lines('未'), '2026-12-21', true), 'a local --update lets the author write the line first').toEqual([])
-    expect(uncovered(raises, lines('オーナー', '2026-12-20'), '2026-12-21')).toHaveLength(3)
+    expect(uncovered(raises, lines('オーナー', '2026-12-20'), '2026-12-21')).toHaveLength(2)
     expect(uncovered(raises, lines('オーナー', '2027-01-31', 0), '2026-12-21')).toEqual([{ key: 'edge jobs→records', by: 1 }])
   })
 

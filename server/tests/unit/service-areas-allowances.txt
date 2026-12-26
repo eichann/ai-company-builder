@@ -1,7 +1,8 @@
 # Allowances to raise the service areas' baseline (tests/helpers/service-areas.ts). One line per raise:
 #   edge <from>→<to> +N      # 理由: … 期限: YYYY-MM-DD 承認: <オーナー | 未>
 #   entry <area> <name>      # 理由: … 期限: YYYY-MM-DD 承認: …
-#   entrance <area> +N       # 理由: … 期限: YYYY-MM-DD 承認: …
+#   entrance <area> +N       # 理由: … 期限: YYYY-MM-DD 承認: …（only a growth its new entry lines do not explain）
+# No line is needed for an import into 共通の土台 (foundation), nor for the entrance a new entry makes one larger.
 # and the concept registry's (tests/helpers/concepts.ts), one line per new exception:
 #   write <file> <table>     # 理由: … 期限: …（a table written from outside its owner area; file relative to server/src）
 #   op <operation>           # 理由: … 期限: …（an operation whose tools come from another area than its namespace's owner）
@@ -10,22 +11,11 @@
 # The numbers of 2026-12-21 are the start (found before this file); every line here is a raise made after it.
 entry connectors sheet-copies#createSheetCopyService  # 理由: 新しい本体の機能「表への写し」：業務プラグインが宣言した型と欄の、記録の今の値を、管理者が認めた表の ACB 専用タブに写す（初めの使い道は法人営業の係数表）。その本体を composition が作る 期限: 2027-03-31 承認: オーナー 2026-12-23
 entry connectors sheet-copies#createSheetCopyReach  # 理由: 同じ機能で、写してよい記録か（会社の全員が読む記録か・本人が今も読むか）を composition が渡す 期限: 2027-03-31 承認: オーナー 2026-12-23
-entrance connectors +2  # 理由: 同じ機能で、入口の名前が上の2つ増える 期限: 2027-03-31 承認: オーナー 2026-12-23
-edge connectors→foundation +1  # 理由: 同じ機能で、写してよい記録かを共通の土台の読む判定（recordReaders・readsRecordNow）でそのまま聞く（判定を二重に持たない） 期限: 2027-03-31 承認: オーナー 2026-12-23
 entry records ok-waivers#createOkWaiverService  # 理由: 任せる段②「OK を省く」：OK の直後のカード・一覧・1日1回のまとめ・自動で止める仕組みの本体を composition が作る（記録の区画の中、決まりの判定は record-engine のまま） 期限: 2027-03-31 承認: オーナー 2026-12-23（任せる段②の了承）
-entrance records +1  # 理由: 同じ機能で、入口の名前が上の1つ増える 期限: 2027-03-31 承認: オーナー 2026-12-23（任せる段②の了承）
 entry browser browser-skill-requests#createBrowserSkillRequestService  # 理由: 新しい本体の機能「会社で使えるようにする」：メンバーが見せて作った手順の下書きを、管理者の1押しで会社の Skill にする（頼み・承認・書き込み）。その本体を composition が作る 期限: 2027-03-31 承認: オーナー 2026-12-23
-entrance browser +1  # 理由: 同じ機能で、入口の名前が上の1つ増える 期限: 2027-03-31 承認: オーナー 2026-12-23
 entry approvals prepared-press#createPreparedPress  # 理由: 「確かめて1回押す」：AI の回が人のいない間に準備したもの（承認のお願い・メールの下書き）を、手順が宣言した順に、その人の1押しで今の承認と今の送信に通す本体を composition が作る（新しい承認・送信の仕組みは作らない） 期限: 2027-03-31 承認: オーナー承認 2026-12-24
-entrance approvals +1  # 理由: 同じ機能で、入口の名前が上の1つ増える 期限: 2027-03-31 承認: オーナー承認 2026-12-24
-edge approvals→foundation +2  # 理由: 同じ機能で、押す人（Member）と答えの形（outcome）を共通の土台からそのまま使う（承認の本体と同じ） 期限: 2027-03-31 承認: オーナー承認 2026-12-24
 entry mail createEntrustedReminders  # 理由: 新しい本体の機能「任せた催促」：メンバーが1度の押しで任せた催促を、外の用事がまだ待っている間だけ、決めた時間に本人の名前で会社の人へ送る。その本体を composition が作る 期限: 2027-03-31 承認: オーナー 2026-12-25
-entrance mail +1  # 理由: 同じ機能で、入口の名前が上の1つ増える 期限: 2027-03-31 承認: オーナー 2026-12-25
 entry approvals approved-content#reminderToSend  # 理由: 同じ「任せた催促」で、送る1通を、任せた文・相手のままかを確かめてから作る入口。送る物を作る場所を承認の1か所（approved-content）に保つ 期限: 2027-03-31 承認: オーナー 2026-12-25
-entrance approvals +1  # 理由: 同じ機能で、承認の区画の入口の名前が上の1つ増える（17→18） 期限: 2027-03-31 承認: オーナー 2026-12-25
 edge mail→approvals +1  # 理由: 同じ機能で、上の入口を任せた催促の本体から呼ぶ（区画をまたぐ import が1つ増える） 期限: 2027-03-31 承認: オーナー 2026-12-25
 entry browser browser-access-requests#createBrowserAccessRequestService  # 理由: 新しい本体の機能「サイトを使えるようにする」：メンバーが要るサイト・本人の段階・PC を、管理者が1枚のカードの1押しで決める（許しの決まりは今の3つのサービスのまま、写さない）。その本体を composition が作る 期限: 2027-03-31 承認: オーナー 2026-12-26
-entrance browser +1  # 理由: 同じ機能で、入口の名前が上の1つ増える 期限: 2027-03-31 承認: オーナー 2026-12-26
-edge browser→foundation +2  # 理由: 同じ機能で、押す人（Member・hasFullAccess）と答えの形（outcome）を共通の土台からそのまま使う 期限: 2027-03-31 承認: オーナー 2026-12-26
 entry jobs run-questions#createRunQuestions  # 理由: 新しい本体の機能「人に聞いて続ける」：手順の途中の AI が書いた質問を担当者が押して1人に聞き、答えが来たら同じ仕事を1回だけ続ける。その質問の決まりの本体を composition が作る（待つ・続けるは実行の本体 ai-runs の中） 期限: 2027-03-31 承認: オーナー 2026-12-26
-entrance jobs +1  # 理由: 同じ機能で、入口の名前が上の1つ増える 期限: 2027-03-31 承認: オーナー 2026-12-26

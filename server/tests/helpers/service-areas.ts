@@ -18,7 +18,9 @@
  * date. What is raised:
  * - `edge <from>→<to> +N`: import statements from one area into another (into 共通の土台 is free: every area uses it);
  * - `entry <area> <name>`: a name another area, or routes / composition / cli / lib, newly takes from an area;
- * - `entrance <area> +N`: how many names an area gives (its index.ts's exports, or a flat area's taken names).
+ * - `entrance <area> +N`: how many names an area gives, beyond what its new `entry` names already say (they need no
+ *   second line). Only an area with its own index.ts can grow so: an export nobody new takes.
+ * A line that could never count (an edge into 共通の土台, the entrance of a flat area) fails (`idleLines`).
  *
  *   pnpm tsx tests/helpers/service-areas.ts                 # print the summary
  *   pnpm tsx tests/helpers/service-areas.ts --update        # write the baseline (lower; a raise only with its allowance line)
@@ -358,10 +360,12 @@ export function raisesOver(before: Partial<Summary>, now: Summary): Raise[] {
   }
   for (const a of AREA_NAMES) {
     const was = new Set([...(before.usedByAreas?.[a] ?? []), ...(before.usedByOutside?.[a] ?? [])])
-    for (const n of new Set([...now.usedByAreas[a], ...now.usedByOutside[a]])) if (!was.has(n)) out.push({ key: `entry ${a} ${n}`, by: 1 })
+    const added = [...new Set([...now.usedByAreas[a], ...now.usedByOutside[a]])].filter(n => !was.has(n))
+    for (const n of added) out.push({ key: `entry ${a} ${n}`, by: 1 })
+    // Each new name makes the entrance one larger: its entry line says so. What is left is a growth no name explains.
     // A baseline from before the entrance was counted has nothing to compare with.
-    const wasSize = before.entrance?.[a]
-    if (wasSize !== undefined && now.entrance[a] > wasSize) out.push({ key: `entrance ${a}`, by: now.entrance[a] - wasSize })
+    const unexplained = now.entrance[a] - (before.entrance?.[a] ?? now.entrance[a]) - added.length
+    if (unexplained > 0) out.push({ key: `entrance ${a}`, by: unexplained })
   }
   return out
 }
@@ -391,6 +395,13 @@ export function parseAllowances(text: string): { allowances: Allowance[]; bad: n
     allowances.push({ key: m[1], by: m[2] ? Number(m[2]) : 1, approved: m[4] !== '未', until: m[3], line: i + 1 })
   })
   return { allowances, bad }
+}
+
+/** The lines that could never count, whatever the change: nothing of theirs is a raise (`raisesOver`). */
+export function idleLines(allowances: Allowance[]): number[] {
+  const flat = (area: string) => !(FOLDER_AREAS as readonly string[]).includes(area)
+  return allowances.filter(({ key }) => key.startsWith('edge ') && key.endsWith('→foundation')
+    || key.startsWith('entrance ') && flat(key.slice('entrance '.length))).map(a => a.line)
 }
 
 /**
@@ -430,6 +441,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const { allowances, bad } = readAllowances()
   if (bad.length) {
     console.error(`::error file=${ALLOWANCES_REL}::読めない行があります（${bad.join(', ')} 行目）。形: "edge a→b +1  # 理由: … 期限: YYYY-MM-DD 承認: …"`)
+    process.exit(1)
+  }
+  const idle = idleLines(allowances)
+  if (idle.length) {
+    console.error(`::error file=${ALLOWANCES_REL}::書いても効かない行があります（${idle.join(', ')} 行目）。共通の土台への import に許しは要りません。入口の数は entry の行が兼ねます。行を消してください。`)
     process.exit(1)
   }
   const baseAt = process.argv.indexOf('--base')
