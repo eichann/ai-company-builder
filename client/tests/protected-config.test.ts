@@ -26,6 +26,7 @@ import {
 import { renderPreReceiveHook } from '../../server/src/lib/git-server/hook'
 import { isServerRejection } from '../electron/sync/push-landed'
 import { untrackReservedPaths } from '../electron/sync/reserved-path'
+import { KEEP_LINE_ENDINGS_CLONE } from '../electron/sync/line-endings'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 // Rendered by the server's own installer (thin caller of the TypeScript push checker).
@@ -75,7 +76,7 @@ function setupServer(t: { after: (fn: () => void) => void }, legacy: Record<stri
   fs.chmodSync(path.join(bare, 'hooks', 'pre-receive'), 0o755)
 
   const member = path.join(root, 'member')
-  execFileSync('git', ['clone', '-q', bare, member], { stdio: 'pipe' })
+  execFileSync('git', ['clone', '-q', ...KEEP_LINE_ENDINGS_CLONE, bare, member], { stdio: 'pipe' })
   sh(['config', 'user.name', 'member'], member)
   sh(['config', 'user.email', 'member@example.com'], member)
   return { root, bare, member }
