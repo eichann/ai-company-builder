@@ -27,7 +27,7 @@ async function ask(bundled: string, own?: string, { origin = `${SERVER}/api/git-
     fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
     return file
   }
-  script(path.join(base, 'bundled/bin/git'), bundled.replaceAll('$HERE', base))
+  script(path.join(base, 'bundled/bin/git'), bundled)
   const computers = own === undefined ? [] : [script(path.join(base, 'own/git'), own)]
   const folder = path.join(base, 'company')
   execFileSync(REAL, ['init', '-q', folder])
@@ -44,8 +44,9 @@ async function ask(bundled: string, own?: string, { origin = `${SERVER}/api/git-
 }
 
 test('a first start that takes long is waited out with the app\'s own git', posix, async () => {
-  const slowOnce = `if [ ! -e "$HERE/started" ]; then : > "$HERE/started"; exec sleep 90; fi; ${ANSWERS}`
-  assert.deepEqual(await ask(slowOnce, ANSWERS, { limitsMs: { start: 1_500 } }), { verdict: 'on-server', words: undefined, bundled: true, token: '[tok]' })
+  // Told by what it is asked, not by a mark it leaves: on a busy computer it may be ended before it leaves one.
+  const slowStart = `case "$*" in --version) exec sleep 90;; esac; ${ANSWERS}`
+  assert.deepEqual(await ask(slowStart, ANSWERS, { limitsMs: { start: 1_500 } }), { verdict: 'on-server', words: undefined, bundled: true, token: '[tok]' })
 })
 
 test('the computer\'s git is used only when the app\'s is known not to run, and when it runs itself', posix, async () => {

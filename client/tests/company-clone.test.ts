@@ -7,7 +7,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { companyCloneAmong } from '../electron/features/fs/company-roots'
+import { companyCloneAmong, companyRootRefusal } from '../electron/features/fs/company-roots'
+import { originRefusal, type OriginVerdict } from '../electron/sync/remote'
 
 const SERVER = 'https://acb.example'
 
@@ -32,9 +33,26 @@ test('the company\'s own clone is found before its first sync, and nothing else 
     }
     assert.equal(await companyCloneAmong(deps, 'c1', [other, plain, inside, mine]), mine)
     assert.equal(await companyCloneAmong(deps, 'c1', [other, plain, inside]), null)
-    assert.equal(await companyCloneAmong({ ...deps, originRefusal: dir => (dir === mine ? 'refused' : null) }, 'c1', [mine]), null)
+    assert.equal(await companyCloneAmong({ ...deps, originRefusal: dir => (dir === mine ? originRefusal('other-server') : null) }, 'c1', [mine]), null)
     assert.equal(await companyCloneAmong(deps, 'c1', [mine, clone('again', 'c1')]), null)
   } finally {
     fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('a folder git could not tell anything about is refused as not known; another server\'s folder is refused as that', async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-root-'))
+  try {
+    fs.mkdirSync(path.join(folder, '.git'))
+    const refusal = (verdict: OriginVerdict) => companyRootRefusal({
+      isMine: async () => true, folderKind: async () => 'git', originOf: async () => null, serverUrl: () => SERVER,
+      originRefusal: () => originRefusal(verdict), chosenBefore: () => false,
+    }, 'c1', folder)
+    for (const verdict of ['no-answer', 'git-not-started'] as const) {
+      assert.deepEqual(await refusal(verdict), { error: originRefusal(verdict)?.message, notKnown: true })
+    }
+    assert.deepEqual(await refusal('other-server'), { error: originRefusal('other-server')?.message })
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true })
   }
 })

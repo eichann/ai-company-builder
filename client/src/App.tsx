@@ -105,7 +105,7 @@ function AppScreens() {
     const userId = user.id
     void (async () => {
       // features/company/reopen.ts: the remembered folder's checks and the kind the server answers.
-      const { outcome, company } = await reopenRememberedCompany(last)
+      const { outcome, company, why } = await reopenRememberedCompany(last)
       startupMark('companyOpen')
       // Not cancelled by this effect re-running (restore is attempted once per
       // session, so a cancelled attempt would never be retried): only a
@@ -113,6 +113,7 @@ function AppScreens() {
       if (useAppStore.getState().currentCompany || useAuthStore.getState().user?.id !== userId) return
       if (outcome === 'open') setCurrentCompany(company)
       else if (outcome === 'forget') safeWriteLastCompany(userId, null)
+      else useAppStore.setState({ notReopenedWhy: why })
     })()
   }, [user, currentCompany, setCurrentCompany])
 

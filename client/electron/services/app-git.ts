@@ -9,6 +9,7 @@ import path from 'path'
 import { resolveGitBinary, resolveGitExecPath } from 'dugite'
 import type { SimpleGit } from 'simple-git'
 import { gitIdentityConfig } from '../client-identity'
+import { ASK_FOLDER_AGAIN_MS } from '../../shared/company-folder'
 import { isProgramFile, neverRan } from '../host-process'
 import { configuredGitCommand, createConfiguredGit } from '../sync/git-factory'
 import { originRefusal, originVerdict, type OriginVerdict } from '../sync/remote'
@@ -48,7 +49,7 @@ export interface AppGit {
 const LIMITS_MS = { start: 3_000, origin: 5_000 }
 
 /** How long one answer of `originVerdict` is reused for a folder (git is asked synchronously). */
-const ORIGIN_VERDICT_TTL_MS = 5_000
+const ORIGIN_VERDICT_TTL_MS = ASK_FOLDER_AGAIN_MS - 1_000
 
 const ASKPASS_FILE = 'git-askpass.sh'
 // The pass only when git asks for this computer's server ($GIT_TOKEN_SERVERS, `scheme://host[:port]` each):

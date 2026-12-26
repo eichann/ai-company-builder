@@ -88,6 +88,8 @@ interface AppState {
   currentCompany: CompanyView | null
   /** The company the selector starts with (a switch to a company this computer does not know yet). */
   companyToChoose: string | null
+  /** What the selector says when a remembered company was not opened because this computer could not tell whose its folder is. */
+  notReopenedWhy: string | null
 
   // AI model state
   aiModel: AIModel
@@ -106,7 +108,7 @@ interface AppState {
   setCurrentCompany: (company: CompanyView | null) => void
   addCompany: (company: CompanyView) => void
   /** Closes the company on screen and shows the selector with that company chosen. */
-  chooseCompany: (companyId: string) => void
+  chooseCompany: (companyId: string, why?: string | null) => void
 
   // Chat markdown rendering toggle
   setChatMarkdownRender: (enabled: boolean) => void
@@ -127,6 +129,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   aiEffort: getInitialEffort(),
   currentCompany: null,
   companyToChoose: null,
+  notReopenedWhy: null,
   chatMarkdownRender: getInitialChatMarkdownRender(),
   chatWorkView: getInitialChatWorkView(),
 
@@ -166,7 +169,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Another company or none (sign-out sets none): no view shows what it remembered of the last one, no list keeps
     // its place or a 取り消す, and an answer still on its way lands nowhere (tasks-ui.md "Working through a list").
     if (company?.id !== get().currentCompany?.id) leaveCompanyOnScreen()
-    set({ currentCompany: company, companyToChoose: null })
+    set({ currentCompany: company, companyToChoose: null, notReopenedWhy: null })
   },
 
   addCompany: (company) => {
@@ -174,12 +177,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       registerCompanyFolder(company.rootPath)
     }
     if (company.id !== get().currentCompany?.id) leaveCompanyOnScreen()
-    set({ currentCompany: company, companyToChoose: null })
+    set({ currentCompany: company, companyToChoose: null, notReopenedWhy: null })
   },
 
-  chooseCompany: (companyId) => {
+  chooseCompany: (companyId, why = null) => {
     get().setCurrentCompany(null)
-    set({ companyToChoose: companyId })
+    set({ companyToChoose: companyId, notReopenedWhy: why })
   },
 
   setChatMarkdownRender: (enabled) => {
