@@ -757,12 +757,15 @@ export function createPluginStepService(deps: PluginStepDeps) {
       return still && moved ? moved : ok({ notStarted: still, started: false })
     },
 
+    /** Whether a run's step name is a business plugin's (`<pluginId>__<step>`). */
+    isPluginStep: (runStep: string): boolean => parsePluginRunStep(runStep) !== null,
+
     /**
      * Whether a record is in the member's 「AI の番」 for a plugin step's run
      * (`<pluginId>__<step>`): readable, at the step's state, the step `start:
      * ai_turn`, the member (or whom they cover) its assignee or next actor.
      */
-    turnOf(member: Member, recordId: string, runStep: string, correcting = false): AiTurnCheck {
+    turnOf(member: Member, recordId: string, runStep: string, correcting: boolean): AiTurnCheck {
       if (!companyData.forCompany(member.companyId).records.settings().enabled) return 'disabled'
       const rec = readable(member, recordId)
       if (!rec) return 'not-found'
