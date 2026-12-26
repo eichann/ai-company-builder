@@ -32,8 +32,7 @@ interface Case {
 }
 interface Landed { url: string; text: string | null }
 interface Lost { how: string; kind: string; entered: boolean; reached: boolean; answers: string[]; attached: boolean; alive: boolean; handed: number; before: number; after: number; told: boolean[] }
-interface HeldReads { kind: string; who: string | null; entered: boolean; held: boolean; loading: boolean; ms: number; field: string | null; address: string | null; route: string[][] | null; sameLogin: boolean; login: boolean; page: unknown; byElectron: { read: boolean; ms: number } }
-interface Result { error?: string; cases: Case[]; reads: HeldReads[]; gone: Lost[]; uncut: { answer: unknown; formLanded: Landed; redirectLanded: Landed; fetchRedirect: unknown; copies: number; originals: number; records: string[] } }
+interface Result { error?: string; cases: Case[]; gone: Lost[]; uncut: { answer: unknown; formLanded: Landed; redirectLanded: Landed; fetchRedirect: unknown; copies: number; originals: number; records: string[] } }
 let result: Result
 
 function freePort(): Promise<number> {
@@ -109,22 +108,6 @@ test('a write the page itself gave up or left behind before it was parked, refus
     if (g.how === 'detach') { assert.deepEqual([g.before, g.told], [1, [true]], of); continue }
     assert.deepEqual([g.attached, g.alive], [true, true], of)
     assert.deepEqual([g.before, g.after], [0, 0], of)
-  }
-})
-
-test('while a page\'s write is held, a form\'s too, what is asked of the page is answered at once: its fields\' names, whom it goes through, whose login it is; the page is changed by none of it and sees none', { skip }, t => {
-  assert.equal(result.reads.length, 4)
-  for (const r of result.reads) t.diagnostic(JSON.stringify(r))
-  assert.ok(result.reads.some(r => r.kind === 'form' && r.loading), 'a page whose form is held counts as loading')
-  // The control: by Electron's own way a page whose form is held is not read at all, one whose fetch is held is.
-  assert.deepEqual(result.reads.map(r => [r.kind, r.byElectron.read]), [['form', false], ['form', false], ['fetch', true], ['fetch', true]])
-  for (const r of result.reads) {
-    const of = JSON.stringify(r)
-    assert.deepEqual([r.entered, r.held, r.field, r.address], [true, true, '件名', '/ask'], of)
-    assert.deepEqual(r.route, [['1次承認', '見本 花子'], ['2次承認', '見本 太郎']], of)
-    assert.deepEqual([r.login, r.sameLogin], r.who === null ? [false, false] : [true, true], of)
-    assert.ok(r.ms < 4_000, `${of}: waited`)
-    assert.deepEqual(r.page, { touched: '', changed: 0, more: 0, mine: 'its own' }, of)
   }
 })
 

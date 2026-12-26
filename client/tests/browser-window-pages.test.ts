@@ -557,44 +557,171 @@ void test('a held write names its fields as its own page did when last looked at
   w.window.close()
 })
 
-void test('while a form\'s write is held its page counts as loading, and all that is asked of it is answered at once: the fields\' names, its words, how it stands, whose login it is', { timeout: 4_000 }, async () => {
+/** A window whose page has a login's mark and words, and whose form is held by the operator's own press, as Electron then has it. */
+async function heldForm() {
   const held: HeldPageWrite[] = []
-  const w = await operated({ holdWrite: h => { held.push(h); return new Promise(() => {}) }, neverRead: () => false })
-  const marked = (who: string | null) => {
-    page(w.contents, '/')
-    const { world } = w.contents
-    const words = { lines: [{ row: true, places: ['合計', '1,200'] }], truncated: false, frames: false }
-    w.contents.world = code => (code === browserAccountMarkerScript('login') ? who : code === BROWSER_POINT_SCRIPT ? JSON.stringify(words) : world(code))
+  const answers: Array<() => void> = []
+  const w = await operated({ holdWrite: h => { held.push(h); return new Promise(resolve => { answers.push(() => resolve({ kind: 'fail' })) }) }, neverRead: () => false })
+  const c = w.contents
+  const shows = (who: string, total = '1,200') => {
+    page(c, '/')
+    const { world } = c
+    c.world = code => (code === browserAccountMarkerScript('login') ? who : code === BROWSER_POINT_SCRIPT ? JSON.stringify({ lines: [{ row: true, places: ['合計', total] }], truncated: false, frames: false }) : world(code))
   }
-  marked('u1')
-  await w.window.browse.snapshot()
-  const before = await w.window.browse.accountMarker!('login')
-  w.contents.debugger.tells('Fetch.requestPaused', { requestId: 'f', request: { url: 'https://op.test/save', method: 'POST', headers: {}, postData: 'title=a' }, resourceType: 'Document' })
-  w.contents.debugger.tells('Fetch.requestPaused', { requestId: 'f', request: {}, responseErrorReason: 'UnsafePort' })
+  shows('u1')
+  const { browse } = w.window
+  await browse.snapshot()
+  const login = await browse.accountMarker!('login')
+  const writes = (id: string, loading: boolean) => {
+    c.debugger.tells('Fetch.requestPaused', { requestId: id, request: { url: 'https://op.test/save', method: 'POST', headers: {}, postData: 'title=a' }, resourceType: loading ? 'Document' : 'Fetch' })
+    c.debugger.tells('Fetch.requestPaused', { requestId: id, request: {}, responseErrorReason: 'UnsafePort' })
+    c.loading = loading
+  }
+  /** The operator's press, at which the page sends. */
+  const press = (id: string, loading = true) => {
+    c.onInput = type => { if (type === 'mouseUp') { c.onInput = () => {}; writes(id, loading) } }
+    const stop = new AbortController()
+    const done = browse.act({ do: 'click', ref: 1 }, stop.signal)
+    return { stop: async () => { stop.abort(); await done } }
+  }
+  return { w, c, browse, held, login, shows, writes, press, answer: () => answers.shift()!() }
+}
+
+void test('while a form\'s write is held its page counts as loading, and all that is asked of it is answered at once, as it is then: the fields\' names, its words, whose login it is', { timeout: 4_000 }, async () => {
+  const { w, c, browse, held, login, shows, press } = await heldForm()
+  const pressed = press('f')
   await until(() => held.length === 1)
-  // As Electron has it: no script of its own runs until the form's answer is there.
-  w.contents.loading = true
   const from = held[0].page!
   assert.deepEqual(Object.keys(from).sort(), ['behind', 'gone', 'headings', 'siteWindow', 'snapshot', 'window', 'words'], 'a new reading is asked here too')
   assert.equal((await from.headings())?.get('title')?.heading, '件名')
-  assert.equal((await from.snapshot())?.address, '/')
-  assert.equal((await from.words())?.lines.length, 1)
-  assert.equal(typeof before, 'string')
-  assert.equal(await w.window.browse.accountMarker!('login'), before)
-  marked('u2')
-  assert.notEqual(await w.window.browse.accountMarker!('login'), before)
+  assert.equal((await from.words())?.lines[0].places[1], '1,200')
+  assert.equal(typeof login, 'string')
+  assert.equal(await browse.accountMarker!('login'), login)
+  // Each time as the page is then, never what was read before.
+  shows('u2', '9,999')
+  assert.notEqual(await browse.accountMarker!('login'), login)
+  assert.equal((await from.words())?.lines[0].places[1], '9,999')
+  // What was not made ready is not read, and nothing waits for it.
+  assert.equal(await from.snapshot(), null)
+  assert.equal(await browse.accountMarker!('another'), null)
+  c.loaded()
+  await pressed.stop()
+  w.window.close()
+})
 
-  // Not read: none, never what was read before. A script that failed, no answer, and the gate gone are all that.
-  for (const breaks of ['Page.getFrameTree', 'Page.createIsolatedWorld', 'Runtime.evaluate']) {
-    w.contents.debugger.answers = method => { if (method === breaks) throw new Error('gone'); return {} }
-    assert.deepEqual([await w.window.browse.accountMarker!('login'), await from.words()], [null, null], breaks)
-  }
-  w.contents.debugger.answers = method => (method === 'Runtime.evaluate' ? { result: { value: 'u1' }, exceptionDetails: {} } : {})
-  assert.equal(await w.window.browse.accountMarker!('login'), null)
-  // Read in a place of its own, never among the page's own globals.
-  const ran = w.contents.debugger.sent.filter(c => c.method === 'Runtime.evaluate')
-  assert.ok(ran.length > 0 && ran.every(c => c.params.contextId === 71), 'each in that place')
-  assert.ok(w.contents.debugger.sent.filter(c => c.method === 'Page.createIsolatedWorld').every(c => c.params.grantUniveralAccess !== true))
+void test('what a page does with the call for a reading: kept, too late, or guessed before it came, nothing is read; what the page answers itself is used for nothing', async () => {
+  const { w, c, browse, held, login, press } = await heldForm()
+  const pressed = press('f')
+  await until(() => held.length === 1)
+  const names: string[] = []
+  const named = (code: string) => { names.push(/Event\("([^"]+)"\)/.exec(code)![1]) }
+  c.called = code => { named(code); return c.inPage(code), 'u9' }
+  assert.equal(await browse.accountMarker!('login'), login, 'the page\'s own answer is not it')
+  c.called = code => { named(code); return 'u1' }
+  assert.equal(await browse.accountMarker!('login'), null)
+  c.called = code => { named(code); setTimeout(() => c.inPage(code), 3_300) }
+  assert.equal(await browse.accountMarker!('login'), null)
+  // One call says nothing of the next: another name each time, none of them used again.
+  c.called = code => { named(code); return c.inPage(code) }
+  assert.equal(await browse.accountMarker!('login'), login)
+  assert.equal(new Set(names).size, 4)
+  assert.ok(names.every(n => /^[0-9a-f-]{36}$/.test(n)))
+  // Answered as another document comes: whose words those are is not known.
+  c.called = code => { c.inPage(code); c.emit('did-navigate', {}, 'https://op.test/next') }
+  assert.equal(await browse.accountMarker!('login'), null)
+  c.loaded()
+  await pressed.stop()
+  w.window.close()
+
+  // Answered before the app called: not taken, though it may say the same.
+  const early = await heldForm()
+  const run = early.c.executeJavaScriptInIsolatedWorld.bind(early.c)
+  early.c.executeJavaScriptInIsolatedWorld = async (n, scripts) => (scripts[0].code.startsWith('window.__acbHeld.on(') ? 'u1' : run(n, scripts))
+  const again = early.press('f')
+  await until(() => early.held.length === 1)
+  assert.equal(await early.browse.accountMarker!('login'), null)
+  early.c.loaded()
+  await again.stop()
+  early.w.window.close()
+})
+
+void test('nothing stays ready in a page: gone once the action sent nothing, the held write is answered, another document came or the operator\'s use is over', async () => {
+  const { w, c, browse, held, login, writes, press, answer } = await heldForm()
+  assert.equal(c.waiting, 0, 'none before an action')
+  let during = 0
+  c.onInput = () => { during = c.waiting }
+  assert.equal((await browse.act({ do: 'click', ref: 1 }, go())).outcome, 'ok')
+  assert.ok(during > 0)
+  assert.equal(c.waiting, 0, 'it sent nothing')
+  // A form the page sends by itself later: nothing was ready, so nothing is read, and at once.
+  writes('late', true)
+  await until(() => held.length === 1)
+  const from = Date.now()
+  assert.equal(await browse.accountMarker!('login'), null)
+  assert.ok(Date.now() - from < 1_000)
+  answer()
+  c.loaded()
+  // The action is over while its write is still held: kept until that is answered.
+  const pressed = press('f')
+  await until(() => held.length === 2)
+  await pressed.stop()
+  assert.ok(c.waiting > 0)
+  assert.equal(await browse.accountMarker!('login'), login)
+  answer()
+  c.loaded()
+  await until(() => c.waiting === 0)
+  // Another document: the one before answers for nothing.
+  const moved = press('g')
+  await until(() => held.length === 3)
+  c.emit('did-navigate', {}, 'https://op.test/next')
+  assert.equal(await browse.accountMarker!('login'), null)
+  await moved.stop()
+  answer()
+  c.loaded()
+  // A preview, whose writes are never held, makes nothing ready.
+  w.window.close()
+  const look = await operated()
+  page(look.contents, '/')
+  await look.window.browse.snapshot()
+  look.contents.onInput = () => { during = look.contents.waiting }
+  await look.window.browse.act({ do: 'click', ref: 1 }, go())
+  assert.equal(during, 0)
+  look.window.close()
+  const ends = await heldForm()
+  const last = ends.press('f')
+  await until(() => ends.held.length === 1)
+  ends.c.loading = false
+  await Promise.all([last.stop(), ends.browse.leave()])
+  await until(() => ends.c.waiting === 0)
+  ends.w.window.close()
+})
+
+void test('a page whose fetch is held is read as any other, and what the operator looks at is never what was made ready for a held one', async () => {
+  const { w, c, browse, held, login, shows, press, answer } = await heldForm()
+  const calls: string[] = []
+  c.called = code => { calls.push(code); return c.inPage(code) }
+  const fetched = press('x', false)
+  await until(() => held.length === 1)
+  assert.equal(await browse.accountMarker!('login'), login)
+  assert.equal((await held[0].page!.snapshot())?.address, '/')
+  assert.deepEqual(calls, [])
+  await fetched.stop()
+  // The operator's look waits for the page to be there: a page about to go is not what came after.
+  c.loading = true
+  const words = browse.words!()
+  await new Promise(r => setTimeout(r, 30))
+  shows('u1', '3,400')
+  c.loaded()
+  assert.equal((await words)?.lines[0].places[1], '3,400')
+  // So does the login's mark when nothing of the page is held.
+  answer()
+  await new Promise(r => setTimeout(r, 20))
+  c.loading = true
+  const mark = browse.accountMarker!('login')
+  await new Promise(r => setTimeout(r, 30))
+  c.loaded()
+  assert.equal(await mark, login)
+  assert.deepEqual(calls, [])
   w.window.close()
 })
 
@@ -634,4 +761,15 @@ void test('real input into a site\'s page is made in one file, and which of a si
   assert.deepEqual(files.filter(f => /\bstill\s*=/.test(code(f))), ['browser-window-pages.ts'])
   assert.deepEqual(files.filter(f => /browser-window-input['"]/.test(code(f))), ['browser-window.ts'], 'the operator\'s actions alone press')
   assert.deepEqual(files.filter(f => /\bexecuteJavaScriptInIsolatedWorld\([^)]*BROWSER_BROWSE_WORLD/.test(code(f))), ['browser-window-pages.ts'])
+  // A page whose write may be held is asked by one way, and that way is for such a page alone.
+  assert.deepEqual(files.filter(f => /\bmainFrame\s*\.\s*executeJavaScript\b/.test(code(f))), ['browser-window-pages.ts'])
+  const pages = code('browser-window-pages.ts')
+  const heldPage = pages.slice(pages.indexOf('const heldPage ='), pages.indexOf('let shownDocument'))
+  assert.match(heldPage, /\bwhileHeld\(/)
+  assert.doesNotMatch(heldPage, /\binWorld\b/)
+  assert.equal(pages.match(/\bwhileHeld\(/g)?.length, 1)
+  const shell = code('browser-window.ts')
+  assert.equal(shell.match(/\bwhileHeld\b/g)?.length, 1)
+  assert.match(shell, /whileHeld\(browserAccountMarkerScript\(/)
+  assert.doesNotMatch(shell, /inWorld\([^\n]*browserAccountMarkerScript/)
 })

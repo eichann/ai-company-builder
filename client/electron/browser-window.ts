@@ -568,7 +568,10 @@ export function createBrowserWindowShell(options: {
         const image = captured.getSize().width > BROWSER_BROWSE_LIMITS.imageWidth ? captured.resize({ width: BROWSER_BROWSE_LIMITS.imageWidth, quality: 'good' }) : captured
         return { image, ...image.getSize() }
       }
-      const browse: BrowserBrowseSurface = {
+      /** Whatever the operator does in the page may have it send: what is asked of it then is made ready first (`during`). */
+      const readyFor = (does: BrowserBrowseSurface & Required<Pick<BrowserBrowseSurface, 'attach'>>): BrowserBrowseSurface =>
+        ({ ...does, act: (...a) => pages.during(() => does.act(...a)), attach: (...a) => pages.during(() => does.attach(...a)) })
+      const browse: BrowserBrowseSurface = readyFor({
         async enter(stopped, work) {
           finished = false
           if (closed() || pageDebugger.record.active()) return false
@@ -587,7 +590,7 @@ export function createBrowserWindowShell(options: {
             // A write run: the page's writes are held for the run, and a Skill's never-read addresses are refused.
             ...(work ? {
               // A run under test (事前テスト) is given no way to send: its held writes are failed, whatever decides them.
-              hold: { hooks: work, page: pages.heldPage, send: workWindowSend(work, sendHeld) },
+              hold: { hooks: work, page: pages.heldPage, over: pages.heldOver, send: workWindowSend(work, sendHeld) },
               decideRead: read => { try { const u = new URL(read.url); return !work.neverRead(`${u.pathname}${u.search}`) } catch { return false } },
             } : {}),
           }
@@ -649,7 +652,7 @@ export function createBrowserWindowShell(options: {
         shownWindow: () => operated().contents,
         // The account marker's content, digested here (never kept, logged or sent as itself); asked while a write is held too.
         async accountMarker(meta: string) {
-          const v = browseReady() ? await pageDebugger.readApart(browserAccountMarkerScript(meta)) : null
+          const v = browseReady() ? await pages.whileHeld(browserAccountMarkerScript(meta), contents) : null
           return typeof v === 'string' && v !== '' && v.length <= 512 ? createHash('sha256').update(v, 'utf8').digest('hex') : null
         },
         snapshot: () => pages.look(),
@@ -903,7 +906,7 @@ export function createBrowserWindowShell(options: {
         inSiteWindow: () => operated() !== first,
         signingIn,
         closed,
-      }
+      })
       /**
        * The one page of a look, read under the gate from its first request on. Nothing here presses, types or goes on to another
        * page, and the window ends with `close`, never handed to the person: what the page would send as it goes is refused.

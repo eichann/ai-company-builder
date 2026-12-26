@@ -54,8 +54,8 @@ export interface ReminderDeskDeps {
 /** A request's 催促, held by the run that sends it (features/browser/work.ts). */
 export interface RunReminder {
   card(): ReminderCard | undefined
-  /** The page the request is sent from, right before its card is up: its own table of steps stands in the place of what the AI read. */
-  page(words: BrowserPageWords | null): Promise<void>
+  /** The page the request is sent from, right before its card is up: its own table of steps stands in the place of what the AI read. `acted`: how many actions the AI has made in the site by now. */
+  page(words: BrowserPageWords | null, acted: number): Promise<void>
   /** With the request's press, before it goes (`undefined`: the card had nothing to choose). Null: go on; else why the press does not count yet. */
   press(choice: ReminderChoice | undefined): Promise<string | null>
   /** The request surely did not go. */
@@ -224,8 +224,8 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
        * was not asked), or still what the AI gave — the page has no such table (`none`), or it could not be read (`unread`).
        */
       let ofAi: 'none' | 'unread' | null = null
-      /** The plan's people are the site's own: from then on they are never said to be the AI's, whatever a later look reads. */
-      let ofSite = false
+      /** The plan's people are the site's own, as it showed them at that many actions: never said to be the AI's from then on. */
+      let ofSite: number | null = null
       /** A press went whose answer never came. */
       let unsure = false
       let askedAt = 0
@@ -284,14 +284,18 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
           if (!asking && now() - askedAt >= PERMIT_AGAIN_MS) asking = show(plan).catch(() => null).finally(() => { asking = null })
           return { is: 'permit', via: deps.service.name, needs }
         },
-        async page(words) {
+        async page(words, acted) {
           if (!mine() || on || unsure || declined || nobody || !route) return
           // A frame's words are not in it: its table may be another's.
           const read = words && !words.frames ? readSeenRoute(route, pointPage(words)) : { is: 'unread' as const }
           // Not read is not "as the AI read it": the member is told, and nothing is entrusted unless they tick it.
-          if (read.is !== 'read') { if (!ofSite) ofAi = read.is; return }
+          if (read.is !== 'read') {
+            // As the site showed them, and the AI did nothing since that could have changed whom it goes through.
+            if (ofSite !== acted) ofAi = ofSite === null ? read.is : 'unread'
+            return
+          }
           ofAi = null
-          ofSite = true
+          ofSite = acted
           const steps = planSteps(stepsOnPage(read.steps, ask.steps), everybody, me)
           // The site itself says so: what the AI read of others is not offered.
           if (!steps.some(s => s.asks !== 'nobody' && s.people.some(p => p.member !== null))) { here = null; needs = null; nobody = true; return }

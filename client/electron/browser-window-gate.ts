@@ -71,16 +71,11 @@ export interface PageGate<Page extends GatedPage = GatedPage> {
   /**
    * A write run (step ⑤b; agent-browser.md "Writes within frames, in the app"): every write the page makes is held — never
    * continued — and handed to `hooks.holdWrite` with `send`, the window's one way to send exactly that request once through
-   * its write session. The page then gets the site's answer (without `Set-Cookie`) or a failure. `page`: the page that made it.
+   * its write session. The page then gets the site's answer (without `Set-Cookie`) or a failure. `page`: the page that made it;
+   * `over`: no write of that page is held any more.
    */
-  hold?: { hooks: BrowserWorkHooks; page?(contents: Page, read: ReadApart): HeldWritePage; send(request: SessionRequest, steps: BrowserWriteSteps): Promise<BrowserWriteOutcome> }
+  hold?: { hooks: BrowserWorkHooks; page?(contents: Page): HeldWritePage; over?(contents: Page): void; send(request: SessionRequest, steps: BrowserWriteSteps): Promise<BrowserWriteOutcome> }
 }
-
-/** A script read in the page through the gate's connection (`readApart`); null: not read. */
-export type ReadApart = (code: string) => Promise<unknown>
-/** The place of those reads in a page: its own globals, which the page has no way to. */
-const APART_WORLD = 'acb-read-apart'
-const APART_MS = 5_000
 
 /** Request headers a held write's copy never carries (the session sets them, or they belong to the connection). */
 const HELD_DROPPED_HEADERS = new Set(['host', 'content-length', 'content-type', 'cookie', 'cookie2', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'te', 'trailer', 'expect', 'accept-encoding'])
@@ -314,29 +309,6 @@ export function createPageDebugger<Page extends GatedPage>(
       else await contents.debugger.sendCommand('Fetch.failRequest', { requestId, errorReason })
     } catch { /* the request or the window is gone */ }
   }
-  /** One DevTools command for the operator's window tools: only while the `ai` gate holds the connection and is ready. */
-  const commandAnswer = async (method: string, params: Record<string, unknown>): Promise<unknown> => {
-    if (contents.isDestroyed() || owner.holder() !== 'ai' || state.mode !== 'ai' || !state.aiGateReady || !contents.debugger.isAttached()) return null
-    try { return (await contents.debugger.sendCommand(method, params)) ?? {} } catch { return null }
-  }
-  /**
-   * A script that only reads, in a place of its own in the page's main frame. While a form's write is held the page counts as
-   * loading, and Electron keeps every script of its own until that ends: whatever is read of a page whose write is held is
-   * read here. Null: not read (no gate, no answer, the page gone or another one by now), which is never "the same" or "none".
-   */
-  const readApart: ReadApart = async code => {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const read = async (): Promise<unknown> => {
-      const tree = await commandAnswer('Page.getFrameTree', {}) as { frameTree?: { frame?: { id?: unknown } } } | null
-      const frameId = tree?.frameTree?.frame?.id
-      if (typeof frameId !== 'string') return null
-      const place = await commandAnswer('Page.createIsolatedWorld', { frameId, worldName: APART_WORLD }) as { executionContextId?: unknown } | null
-      if (typeof place?.executionContextId !== 'number') return null
-      const answer = await commandAnswer('Runtime.evaluate', { expression: code, contextId: place.executionContextId, returnByValue: true, silent: true }) as { result?: { value?: unknown }; exceptionDetails?: unknown } | null
-      return answer === null || answer.exceptionDetails !== undefined ? null : answer.result?.value ?? null
-    }
-    try { return await Promise.race([read(), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), APART_MS) })]) } finally { clearTimeout(timer) }
-  }
   /** The page's writes held now (failed before the gate lets go: Chromium would send a paused request on its own). */
   const heldIds = new Set<string>()
   async function holdPageWrite(
@@ -388,7 +360,7 @@ export function createPageDebugger<Page extends GatedPage>(
       }
       let answer: HeldPageWriteAnswer
       try {
-        answer = await hold.hooks.holdWrite({ ...(hold.page ? { page: hold.page(contents, readApart) } : {}), method: request.method, url: request.url, contentType, body, send })
+        answer = await hold.hooks.holdWrite({ ...(hold.page ? { page: hold.page(contents) } : {}), method: request.method, url: request.url, contentType, body, send })
       } catch {
         answer = { kind: 'fail' }
       }
@@ -403,6 +375,7 @@ export function createPageDebugger<Page extends GatedPage>(
       } catch { /* the page went away meanwhile */ }
     } finally {
       heldIds.delete(requestId)
+      if (heldIds.size === 0) hold.over?.(contents)
     }
   }
   /** Every write still held fails at once (the gate is about to let go, or the window goes). */
@@ -558,6 +531,11 @@ export function createPageDebugger<Page extends GatedPage>(
     },
     active: () => recorder !== null,
   }
+  /** One DevTools command for the operator's window tools: only while the `ai` gate holds the connection and is ready. */
+  const commandAnswer = async (method: string, params: Record<string, unknown>): Promise<unknown> => {
+    if (contents.isDestroyed() || owner.holder() !== 'ai' || state.mode !== 'ai' || !state.aiGateReady || !contents.debugger.isAttached()) return null
+    try { return (await contents.debugger.sendCommand(method, params)) ?? {} } catch { return null }
+  }
   /** `commandAnswer`, saying only whether it was done. */
   const command = async (method: string, params: Record<string, unknown>): Promise<boolean> => (await commandAnswer(method, params)) !== null
   /** What the page reported before now has been heard: its answer comes by the same connection, after them. */
@@ -580,7 +558,7 @@ export function createPageDebugger<Page extends GatedPage>(
     contents.once('destroyed', onAbort)
     firstLoad.push(() => done(true))
   })
-  return { setMode, record, command, commandAnswer, readApart, heard, firstLoaded, windowClosed: () => endRecording('closed'), endForSignIn }
+  return { setMode, record, command, commandAnswer, holding: () => heldIds.size > 0, heard, firstLoaded, windowClosed: () => endRecording('closed'), endForSignIn }
 }
 
 export type PageDebugger<Page extends GatedPage> = ReturnType<typeof createPageDebugger<Page>>
