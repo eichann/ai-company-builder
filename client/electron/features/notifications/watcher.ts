@@ -14,6 +14,7 @@
 import { RECORDLESS_NOTIFICATION_KINDS, type NotificationItem, type NotificationList } from '../../../../shared/types/notifications'
 import { BROWSER_ACCESS_REQUEST_STATES } from '../../../../shared/types/browser-access-requests'
 import { BROWSER_ACCESS_REQUEST_ID_RE } from '../../../shared/browser-access'
+import { RUN_QUESTION_ID_RE } from '../../../shared/run-questions'
 import type { DesktopNotice, DesktopTarget, NoticesActionResult, NoticesState, TurnItem } from '../../../shared/notifications-app'
 import { desktopNoticesOf, NO_NOTICES, NOTICES_OFFLINE_TEXT, thisWeeksTurn, turnItemKey } from '../../../shared/notifications-app'
 import { dayWindow, DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
@@ -119,6 +120,8 @@ function noticeOf(i: NotificationItem): NotificationItem | null {
       if (typeof access.words === 'string' && access.words.length > 0) out.text = access.words
     }
   }
+  delete out.questionId
+  if (typeof i.questionId === 'string' && RUN_QUESTION_ID_RE.test(i.questionId)) out.questionId = i.questionId
   if (i.aiTurnOver === true) out.aiTurnOver = true
   if (typeof d === 'object' && d !== null && typeof d.title === 'string' && typeof d.body === 'string') {
     out.desktop = { title: d.title.slice(0, 200), body: d.body.slice(0, 200) }
@@ -220,7 +223,7 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
         // Signed out since: not the next account's news. (Another company on screen since: still told — found while this one
         // was, and never news again.)
         if (asked !== stops) return
-        for (const n of fromTurn) if (typeof n.target !== 'object' || (deps.mayTell?.(companyId, n.target.recordId) ?? true)) tell(n)
+        for (const n of fromTurn) if (typeof n.target !== 'object' || !('recordId' in n.target) || (deps.mayTell?.(companyId, n.target.recordId) ?? true)) tell(n)
       })
     }
     if (out.some(n => !n.key.startsWith('turn:'))) {

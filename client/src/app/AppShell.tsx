@@ -76,6 +76,8 @@ import { DETACH_FAILED, detachOutcome } from '../../shared/consultation-links'
 import { useNotices, useOpenTasksRequest } from '../features/notifications/hooks/useNotices'
 import { useInboxSlot } from '../features/inbox/hooks/useInboxSlot'
 import { usePreparedNext } from './preparedNext'
+import { AskedQuestions } from '../features/run-questions/AskedQuestions'
+import { useMyQuestions } from '../features/run-questions/useMyQuestions'
 import { useDecideSlot } from '../features/decide/hooks/useDecideSlot'
 import { useInsightsSlot } from '../features/insights/hooks/useInsightsSlot'
 import { useTomariSlot } from '../features/tomari/hooks/useTomariSlot'
@@ -202,10 +204,14 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   const [aiTurnItems, setAiTurnItems] = useState<AiTurnItemsView | null>(null)
   // 「あなたの番」 and the bell (features/notifications): main reads them with the session.
   const notices = useNotices(currentCompany?.id)
+  // 「人に聞いて続ける」, whichever 受け箱 is on: its card opens in the middle, from its notice as from the やること list.
+  const questions = useMyQuestions(currentCompany?.id)
+  const openQuestion = (id: string) => { void runCommand('card.open', { kind: 'question', id }).catch(() => {}) }
   // 「使う記録」 (features/settings): the server's `show` per kind, handed to what shows each kind.
   const recordSwitches = useRecordSwitches(currentCompany?.id)
   // やることの一覧 (features/tasks): read here for the tab's count and whether it shows.
   const taskList = useTaskList(currentCompany?.id)
+  const everyone = taskList.data?.members ?? []
   // The やること tab's dot: something of あなたの番 came that the member has not seen in the tab.
   const seenTasks = useSeenTasks(currentCompany?.id)
   // A business plugin's steps that start as an AI turn (plugin-steps.md): the server lists the member's records at one.
@@ -641,7 +647,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
       <div data-work-card={TASK_LIST_WORK_KEY} tabIndex={-1} {...(working ? commandArea('list', TASK_LIST_WORK_KEY) : {})} className="flex h-full min-h-0 flex-col outline-none">
         {working && <WorkThroughBar position={tasksWork.position} onStep={tasksWork.step} />}
         <div className="min-h-0 flex-1 overflow-auto">
-          {currentCompany && <Suspense fallback={null}><WorkQuestion key={recordId} companyId={currentCompany.id} questionId={decide.questionOn(recordId)} onOpenRecord={openRecordFromInbox} /></Suspense>}
+          {currentCompany && <Suspense fallback={null}><WorkQuestion key={recordId} companyId={currentCompany.id} questionId={questions.waiting.find(q => q.recordId === recordId)?.id} members={everyone} onOpenRecord={openRecordFromInbox} /></Suspense>}
           {recordCard(recordId)}
         </div>
       </div>
@@ -825,6 +831,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
           meetingActions={meetings.taskListActions}
           onShowTable={() => showRecordsTable('task')}
           newInbox={decide.taskList}
+          above={questions.asked.length > 0 ? <AskedQuestions asked={questions.asked} onOpen={openQuestion} /> : undefined}
           renderMeetingQuestion={rowQuestion}
         />
         </div>
@@ -877,7 +884,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     renderMailDraft: (id, onDone) => currentCompany ? <PreparedMailCard key={id} companyId={currentCompany.id} messageId={id} onDone={onDone} /> : null,
     // 「サイトを使えるようにする」: an owner / admin decides on the card; the asker's own decided one leads back to its consultation.
     renderBrowserAccess: (id, onDone) => currentCompany ? <Suspense fallback={null}><BrowserAccessDecideCard key={id} companyId={currentCompany.id} requestId={id} onDone={onDone} /></Suspense> : null,
-    renderQuestion: id => currentCompany ? <Suspense fallback={null}><RunQuestionCard key={id} companyId={currentCompany.id} questionId={id} onOpenRecord={openRecordFromInbox} /></Suspense> : null,
+    renderQuestion: id => currentCompany ? <Suspense fallback={null}><RunQuestionCard key={id} companyId={currentCompany.id} questionId={id} members={everyone} onOpenRecord={openRecordFromInbox} /></Suspense> : null,
     onOpenAskedBrowserAccess: async id => {
       const sessionId = currentCompany ? await browserAccessConsultation(currentCompany.id, id) : null
       if (sessionId) openConsultation(sessionId)
@@ -930,8 +937,9 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   // The morning's 「今日のあなたの番」 Mac notification and ⌘K 「受け箱」 choose 受け箱 (I2); without one, the task list.
   const showInbox = () => { if (!inbox) openTasks(); else inbox.show() }
   // A clicked Mac notification about a record opens that record's card, 受け箱 beside it.
-  useOpenTasksRequest(currentCompany?.id, recordId => {
-    if (recordId === null) { showInbox(); return }
+  useOpenTasksRequest(currentCompany?.id, ({ recordId, questionId }) => {
+    if (questionId) { openQuestion(questionId); return }
+    if (!recordId) { showInbox(); return }
     if (inbox) choosePlace(INBOX_DESTINATION_ID)
     decide.openNoticed(recordId)
   })

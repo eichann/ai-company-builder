@@ -224,6 +224,16 @@ test('「サイトを使えるようにする」: a waiting request stays あな
   assert.equal(inboxView(state([], [{ ...pending, browserAccess: undefined }])).waiting[0].stop, true)
 })
 
+test('an AI\'s question: あなた待ち until the server says nothing of it, read or not, opening its card; not where 決めること shows it', () => {
+  const asked = notice('run_question', '', AFTER, false, { questionId: 'rq-1', text: '佐藤さんの AI からの質問です' })
+  for (const read of [false, true]) {
+    const [row] = inboxView(state([], [{ ...asked, read }])).waiting
+    assert.deepEqual([row.action, row.line, row.title, besideCardOf(row), row.stop], [{ kind: 'openQuestion', questionId: 'rq-1' }, asked.text, 'AI からの質問', { kind: 'question', id: 'rq-1' }, undefined])
+  }
+  const here = (ids: string[]) => inboxView(state([], [asked]), [], undefined, INBOX_NEWS_SINCE, undefined, new Set(ids)).waiting.length
+  assert.deepEqual([here(['rq-1']), here(['rq-2'])], [0, 1])
+})
+
 test('知らせの設定: the owner / admin-only kinds are offered to owners / admins only, never when the role is not known; a switch keeps that', () => {
   const kinds = ['asked', 'job_paused', 'job_proposal', 'job_proposal_returned', 'company_restored', 'browser_shape_changed', 'push_refused'] as const
   assert.deepEqual(noticeKindsForRole(kinds, false), ['asked', 'job_proposal_returned'])

@@ -353,6 +353,7 @@ contract.invoke reminders:act
 contract.invoke reminders:onRecord
 contract.invoke replyPage:save
 contract.invoke runQuestions:card
+contract.invoke runQuestions:mine
 contract.invoke seenOnSite:keep
 contract.invoke seenOnSite:look
 contract.invoke shell:openExternal
@@ -779,6 +780,7 @@ main.handle reminders:act @ features/reminders/ipc.ts (companyId, recordId, act)
 main.handle reminders:onRecord @ features/reminders/ipc.ts (companyId, recordId)
 main.handle replyPage:save @ features/reply-pages/ipc.ts (rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string)
 main.handle runQuestions:card @ features/run-questions/ipc.ts (companyId, questionId, press)
+main.handle runQuestions:mine @ features/run-questions/ipc.ts (companyId)
 main.handle seenOnSite:keep @ features/browser/seen-ipc.ts (companyId, heldId)
 main.handle seenOnSite:look @ features/browser/seen-ipc.ts (companyId, recordId, field)
 main.handle shell:openExternal @ features/shell/ipc.ts (url: string)
@@ -1168,6 +1170,7 @@ preload meetingAfter -> invoke minutes:after($0, $1, $2)
 preload moveEnvKeyToServer -> invoke brokerKeys:moveFromEnv($0, $1, $2)
 preload moveItem -> invoke fs:move($0, $1)
 preload myBrowserAccess -> invoke browserAccess:mine($0, $1, $2)
+preload myRunQuestions -> invoke runQuestions:mine($0)
 preload noteAfterMeeting -> invoke afterMeeting:note($0, $1, $2, $3)
 preload observeTomariHandoff -> invoke tomari:observeHandoff($0, $1, $2)
 preload onAgentInteraction -> on agent-interaction:request(<fn>) ; removeListener agent-interaction:request(<fn>)

@@ -9,9 +9,9 @@ export type NoticesReads = ElectronPort<'watchNotifications' | 'getNotifications
 /** The morning's 「今日のあなたの番」 Mac notification was clicked (the inbox opens; the channel keeps its old name). */
 export type NoticesClicks = ElectronPort<'onNotificationsOpenTasks'>
 
-/** `listener` hears when this company's inbox should be shown, and which record's card (a clicked Mac notification). */
-export function subscribeOpenTasks(companyId: string, listener: (recordId: string | null) => void, clicks: NoticesClicks = window.electronAPI): () => void {
-  const stop = clicks.onNotificationsOpenTasks(e => { if (e.companyId === companyId) listener(e.recordId ?? null) })
+/** `listener` hears when this company's inbox should be shown, and which record's or question's card (a clicked Mac notification). */
+export function subscribeOpenTasks(companyId: string, listener: (target: { recordId?: string; questionId?: string }) => void, clicks: NoticesClicks = window.electronAPI): () => void {
+  const stop = clicks.onNotificationsOpenTasks(e => { if (e.companyId === companyId) listener(e) })
   return () => { stop?.() }
 }
 

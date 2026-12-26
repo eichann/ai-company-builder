@@ -695,6 +695,7 @@ const api: ElectronAPI = {
   myBrowserAccess: (companyId: string, conversationId: string | null, call: BrowserAccessAskCall) => invoke('browserAccess:mine', companyId, conversationId, call),
   decideBrowserAccess: (companyId: string, requestId: string, press: { kind: 'read' } | { kind: 'approve'; seen: string } | { kind: 'decline' }) => invoke('browserAccess:decide', companyId, requestId, press),
   browserAccessConsultation: (companyId: string, requestId: string) => invoke('browserAccess:consultation', companyId, requestId),
+  myRunQuestions: (companyId: string) => invoke('runQuestions:mine', companyId),
   runQuestion: (companyId: string, questionId: string, press: RunQuestionPress) => invoke('runQuestions:card', companyId, questionId, press),
   listPluginStepTurns: (companyId: string) => invoke('aiTurns:pluginTurns', companyId),
   listPersonSteps: (companyId: string, recordId: string) => invoke('pluginSteps:onRecord', companyId, recordId),

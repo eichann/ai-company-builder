@@ -20,6 +20,7 @@ const long = params.get('long') === '1'
 const LONG = '前回の研修で問題になったことについて、受講した方からの声と、当日の進め方で変えたことを教えてください。'.repeat(8).slice(0, 300)
 const NAME = '株式会社みどり工業ホールディングス 人材開発本部 研修企画グループ 田中 太郎'
 const words = long ? { question: LONG } : {}
+const MEMBERS = [{ id: 'u-sato', name: '佐藤 花' }, { id: 'u-tanaka', name: '田中 太郎' }, { id: 'u-suzuki', name: long ? NAME.replace('田中 太郎', '鈴木 健') : '鈴木 健' }, { id: 'u-ito', name: '伊藤 めぐみ' }]
 const CASES: Record<string, () => Partial<MemberQuestions>> = {
   send: () => ({ waiting: [waitingQuestion(words)] }),
   yourself: () => ({ waiting: [waitingQuestion({ canSend: false, to: { name: long ? NAME : '田中さん' }, toName: long ? NAME : '田中さん', ...words })] }),
@@ -42,7 +43,8 @@ let refusal: string | null = null
 let lost = false
 let held: Array<() => void> | null = null
 installElectronAPI({
-  onDecideChanged: changed.subscribe,
+  onRecordsChanged: changed.subscribe,
+  onNotificationsChanged: () => () => {},
   runQuestion: async (companyId, questionId, press) => {
     if (refusal !== null && press.kind !== 'read') {
       const said = refusal
@@ -58,7 +60,7 @@ const tell = () => changed.emit({ companyId: 'co-preview' })
 Object.assign(window, { __acbQuestion: {
   refuse: (said: string) => { refusal = said },
   elsewhere: () => { mine.asked = []; mine.waiting = []; tell() },
-  back: (state: 'unknown' | 'not_mine') => { mine.waiting = mine.waiting.map(q => ({ ...q, state })); tell() },
+  back: (state: 'unknown' | 'not_mine') => { mine.waiting = mine.waiting.map(q => ({ ...q, state, canSend: false })); tell() },
   /** The card is told to read again, and that read waits until `readsGo`. */
   slowRead: () => { held = []; tell() },
   lostRead: () => { lost = true; tell() },
@@ -72,7 +74,7 @@ function Preview() {
   return (
     <main className="min-h-screen bg-bg p-4 text-text">
       <section data-shot className="mx-auto" style={{ width: Number(params.get('width') ?? 560) }}>
-        <RunQuestionCard companyId="co-preview" questionId={id} onOpenRecord={r => report(`open ${r}`)} />
+        <RunQuestionCard companyId="co-preview" questionId={id} members={MEMBERS} onOpenRecord={r => report(`open ${r}`)} />
       </section>
       <ul id="calls" className="mt-8 text-small text-text-muted">{calls.map((c, i) => <li key={i} className="break-all">{c}</li>)}</ul>
     </main>

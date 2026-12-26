@@ -73,9 +73,8 @@ export const runQuestionSchema = `
  * finds one there and does not make its own, which several questions of a wait would refuse.
  */
 export function migrateRunQuestions(conn: Database.Database): void {
-  if (!conn.prepare("SELECT 1 FROM pragma_table_info('run_questions') WHERE name = 'nth'").get()) {
-    conn.exec('ALTER TABLE run_questions ADD COLUMN nth INTEGER NOT NULL DEFAULT 1')
-  }
+  const columns = (conn.pragma('table_info(run_questions)') as Array<{ name: string }>).map(c => c.name)
+  if (!columns.includes('nth')) conn.exec('ALTER TABLE run_questions ADD COLUMN nth INTEGER NOT NULL DEFAULT 1')
   conn.exec(`
     DROP INDEX IF EXISTS idx_run_questions_wait;
     CREATE UNIQUE INDEX idx_run_questions_wait ON run_questions(company_id, wait_id, nth);

@@ -310,7 +310,7 @@ const fileChanges = emitter<Array<{ type: string; path: string }>>()
 const fileRequests = emitter<{ path: string }>()
 // The consultation's AI changed the task (records:changed): its version and linked files grow.
 const recordsChanged = emitter<{ companyId: string }>()
-const openTasksClicks = emitter<{ companyId: string; recordId?: string }>()
+const openTasksClicks = emitter<{ companyId: string; recordId?: string; questionId?: string }>()
 // The consultation AI running one of the app's commands here (shared/app-commands.ts), and the answers.
 const appCommandRequests = emitter<{ requestId: string; companyId: string; commandId: string; args: unknown }>()
 const appCommandAnswers = new Map<string, unknown>()
@@ -664,9 +664,22 @@ if (params.get('set') === '1') {
   })
 }
 
+// 「人に聞いて続ける」, whichever 受け箱: ?decide=asks (the new one), or ?questions=1 (today's), with their notices in ?inbox=1.
+const inboxNotices = emitter<{ companyId: string }>()
+let asksChanged = () => {}
+const ASKED_AT = new Date().toISOString()
+const asks = questionsWorld({ asked: [], waiting: [], ...(params.get('decide') === 'asks' || params.get('questions') === '1' ? {
+  asked: [askedQuestion({ sentAt: ASKED_AT })],
+  waiting: [waitingQuestion({ recordId: RECORD_TASK.id, workTitle: RECORD_TASK.title, createdAt: ASKED_AT }), waitingQuestion({ id: 'rq-2', recordId: 'task-accept01', workTitle: 'さくら商事 見積の準備', state: 'open', canSend: false, toName: '原 進', sentAt: ASKED_AT })],
+} : {}) }, press => { record('runQuestion', [press]); setTimeout(() => { asksChanged(); recordsChanged.emit({ companyId: COMPANY }); inboxNotices.emit({ companyId: COMPANY }) }, 0) })
+const questionNotices = () => [...asks.all.asked.map(q => ({ id: `n-${q.id}`, questionId: q.id, text: '佐藤 花さんの AI からの質問です' })),
+  ...asks.all.waiting.filter(q => q.state === 'proposed').map(q => ({ id: `n-${q.id}`, questionId: q.id, text: `AI が${q.toName}さんに聞きたいことがあります` }))]
+  .map(n => ({ ...n, kind: 'run_question' as const, recordId: '', recordType: '', recordTitle: '', version: 0, createdAt: ASKED_AT, read: false }))
+Object.assign(api, { runQuestion: asks.card, myRunQuestions: async () => structuredClone(asks.all) })
+
 const inboxHooks: { noticeAgain?: () => void } = {}
 if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
-  const notices = emitter<{ companyId: string }>()
+  const notices = inboxNotices
   let read = false
   const approvals = params.get('inbox') === 'work'
     ? [{ id: 'approval-0000aa', title: '金額の変更' }, { id: 'approval-0000bb', title: '値引きの承認' }]
@@ -745,6 +758,7 @@ if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
         { id: 'n-1', kind: 'request_done', recordId: 'task-done0001', recordType: 'task', recordTitle: '見積書の確認', version: 2, text: '佐藤さんが「見積書の確認」を完了にしました', createdAt: new Date().toISOString(), read },
         ...stops.map(n => ({ ...n, read: stopRead })),
         ...more.map(n => ({ ...n, read: moreRead.has(n.id) })),
+        ...questionNotices().map(n => ({ ...n, read: moreRead.has(n.id) })),
         ...(again ? [{ id: again.id, kind: 'due_changed' as const, recordId: 'task-done0001', recordType: 'task', recordTitle: '見積書の確認', version: 3, text: '「見積書の確認」の期限が変わりました', createdAt: new Date().toISOString(), read: again.read }] : []),
       ] },
     }),
@@ -752,7 +766,7 @@ if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
       if (ids === 'all' || ids.includes('n-1')) read = true
       if (again && (ids === 'all' || ids.includes(again.id))) again.read = true
       if (ids === 'all' || ids.includes('n-stop')) stopRead = true
-      for (const n of more) if (ids === 'all' || ids.includes(n.id)) moreRead.add(n.id)
+      for (const n of [...more, ...questionNotices()]) if (ids === 'all' || ids.includes(n.id)) moreRead.add(n.id)
       record('markNotificationsRead', [companyId, ids])
       setTimeout(() => notices.emit({ companyId }), 0)
       return { success: true }
@@ -771,10 +785,7 @@ if (params.get('decide')) {
   const answeredNow = (name: string, args: unknown[]) => { record(name, args); asking = false; state = read(false); changed.emit({ companyId: COMPANY }) }
   decideHooks.askAgain = () => { asking = true; state = read(false); changed.emit({ companyId: COMPANY }) }
   const SET_DEAL = { key: 'set:run-deal01', recordId: 'deal-sets0001', title: 'みなと商事 研修導入', count: 3 }
-  const asks = questionsWorld({ asked: [], waiting: [], ...(mode === 'asks' ? {
-    asked: [askedQuestion({ sentAt: at })],
-    waiting: [waitingQuestion({ recordId: RECORD_TASK.id, workTitle: RECORD_TASK.title, createdAt: at }), waitingQuestion({ id: 'rq-2', recordId: 'task-accept01', workTitle: 'さくら商事 見積の準備', state: 'open', canSend: false, toName: '原 進', sentAt: at })],
-  } : {}) }, press => { record('runQuestion', [press]); setTimeout(() => { state = read(false); changed.emit({ companyId: COMPANY }) }, 0) })
+  asksChanged = () => { state = read(false); changed.emit({ companyId: COMPANY }) }
   const items = () => mode === 'empty' ? [] : [
     ...(mode === 'question' ? [{ key: 'record:task-review01', kind: 'minutes_proposals', recordId: 'task-review01', recordType: 'task', title: 'B社 商談', at, due: null, ...(asking ? { askMeetingId: ASKING } : {}) }] : []),
     { key: 'record:approval-0000aa', kind: 'approval', recordId: 'approval-0000aa', recordType: 'approval', title: '金額の変更', at, due: null },
@@ -827,7 +838,6 @@ if (params.get('decide')) {
   const actOnTask = api.actOnTask
   const DEAL = { id: 'deal-bsha0001', title: 'B社 研修導入', typeLabel: '案件' }
   const readCard = api.getRecordCard!
-  Object.assign(api, { runQuestion: asks.card })
   if (mode === 'question') Object.assign(api, {
     getTaskList: async () => ({ success: true, data: { available: true, listDepartmentIds: null,
       // 案件 is this company's kind and プロジェクト is turned off: no word on screen may say プロジェクト.
@@ -1461,6 +1471,8 @@ Object.assign(window, {
     calls,
     /** The morning's 「今日のあなたの番」 Mac notification was clicked (main's `notifications:openTasks`). */
     macNotificationClicked(recordId?: string) { openTasksClicks.emit({ companyId: COMPANY, ...(recordId ? { recordId } : {}) }) },
+    /** The one of an AI's question. */
+    questionNoticeClicked(questionId: string) { openTasksClicks.emit({ companyId: COMPANY, questionId }) },
     /** The AI (or a sync) writes a file: it lands on the fake disk and the watcher reports it. */
     addSkill(folder: string, name: string) {
       ;(SKILLS[folder] ??= []).push(skill(folder, name, `${name} の説明`))

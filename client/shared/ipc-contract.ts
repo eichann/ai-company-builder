@@ -104,6 +104,7 @@ import type { TomariHandedCards } from './tomari-handed-cards'
 import type { TomariReviewResult, TomariReviewTarget } from './tomari-review'
 import type { AiDoneState, DecideState, NeedsReplyAnswer } from './decide-inbox'
 import type { RunQuestionPress, RunQuestionResult } from './run-questions'
+import type { MemberQuestions } from '../../shared/types/run-questions'
 // lane B ▲
 // lane C ▼
 import type { ReminderCardAct, ReminderChoice, ReminderOnRecord } from './reminder-views'
@@ -1230,6 +1231,8 @@ export interface IpcInvokeChannels {
   'browserAccess:decide': { args: [companyId: string, requestId: string, press: { kind: 'read' } | { kind: 'approve'; seen: string } | { kind: 'decline' }]; result: BrowserAccessDecideResult }
   /** The consultation a request was asked from on this PC (null: not known here). */
   'browserAccess:consultation': { args: [companyId: string, requestId: string]; result: string | null }
+  /** The member's questions now, theirs to answer and their works' (null: not read). */
+  'runQuestions:mine': { args: [companyId: string]; result: MemberQuestions | null }
   /** 「人に聞いて続ける」 (shared/run-questions.ts): one question read, or pressed by the person before the main window; the server decides. */
   'runQuestions:card': { args: [companyId: string, questionId: string, press: RunQuestionPress]; result: RunQuestionResult }
   /** The member's records at a business plugin's ai_turn step (C5, plugin-steps.md); main remembers them for the claim. */
@@ -1286,8 +1289,8 @@ export interface IpcEventChannels {
    * No content: the list asks the server again (tasks-ui.md).
    */
   'records:changed': [data: { companyId: string }]
-  /** The morning's 「今日のあなたの番」 Mac notification was clicked: show the task list. */
-  'notifications:openTasks': [data: { companyId: string; recordId?: string }]
+  /** A Mac notification was clicked: show 受け箱 (the morning's 「今日のあなたの番」), a record's card, or an AI's question. */
+  'notifications:openTasks': [data: { companyId: string; recordId?: string; questionId?: string }]
   'setup:progress': [data: DownloadProgress]
   'sparse:progress': [data: DownloadProgress]
   'agent-interaction:request': [request: AgentInteractionRequest]
@@ -1874,6 +1877,7 @@ export interface ElectronAPI {
   decideBrowserAccess: Invoke<'browserAccess:decide'>
   browserAccessConsultation: Invoke<'browserAccess:consultation'>
   runQuestion: Invoke<'runQuestions:card'>
+  myRunQuestions: Invoke<'runQuestions:mine'>
   listPluginStepTurns: Invoke<'aiTurns:pluginTurns'>
   listPersonSteps: Invoke<'pluginSteps:onRecord'>
   startPersonStep: Invoke<'pluginSteps:start'>

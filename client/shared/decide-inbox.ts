@@ -215,7 +215,8 @@ export function nextDecideState(prev: DecideState, read: DecideRead, now: string
  */
 export function decideRecordIds(state: DecideState): ReadonlySet<string> | undefined {
   if (state.status !== 'ready') return undefined
-  const ids = new Set<string>()
+  const { asked = [], waiting = [] } = state.answer.questions ?? {}
+  const ids = new Set<string>([...asked, ...waiting].map(q => q.id))
   for (const i of state.answer.items) {
     if (i.accessRequestId) { ids.add(i.accessRequestId); continue }
     // A set's own row (a mail draft only, on its 案件) shows the set, not the 案件: the 案件's notices stay in お知らせ.

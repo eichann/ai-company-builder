@@ -260,6 +260,12 @@ test('the server’s fresh notices are Mac notifications once per PC — also on
   watcher.signal('co')
   await tick(); await tick()
   assert.deepEqual(shown.slice(1), [['Aliceさんから頼まれました', '提案書', { recordId: 'task-bbbbbb02' }]], 'a click opens the record it is about')
+  // An AI's question opens that question, not a record; an id that is none is dropped, and the app just comes forward.
+  const question = { ...morning, id: 'n-q1', kind: 'run_question', text: '佐藤さんの AI からの質問です', desktop: { title: '佐藤さんの AI からの質問です', body: '開いて確かめてください' }, questionId: 'rq-1' }
+  server.notices = { available: true, unread: 2, items: [question, { ...question, id: 'n-q2', questionId: '../x' }] }
+  watcher.signal('co')
+  await tick(); await tick()
+  assert.deepEqual(shown.slice(-2).map(s => s[2]), [{ questionId: 'rq-1' }, 'app'])
   // A new item of the turn with no notice of its own: its record too.
   server.notices = { available: true, unread: 0, items: [] }
   server.turn = [task('task-cccccc03', '見積の確認')]

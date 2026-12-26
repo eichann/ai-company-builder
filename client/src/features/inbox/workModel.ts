@@ -127,7 +127,7 @@ export type BesideCard =
   | { kind: 'job'; id: string }
   /** A 「サイトを使えるようにする」 request: an owner / admin decides on it. */
   | { kind: 'browserAccess'; id: string }
-  /** A question another's AI asks the member (opened from 決めること). */
+  /** A question another's AI asks the member (opened from 決めること, or its notice). */
   | { kind: 'question'; id: string }
 
 export function besideCardOf(item: InboxItem): BesideCard | null {
@@ -137,6 +137,7 @@ export function besideCardOf(item: InboxItem): BesideCard | null {
   if (a.kind === 'openBrowserPlan') return { kind: 'browser', id: a.planId }
   if (a.kind === 'openContact') return { kind: 'contact', id: a.contactId }
   if (a.kind === 'openBrowserAccess') return { kind: 'browserAccess', id: a.requestId }
+  if (a.kind === 'openQuestion') return { kind: 'question', id: a.questionId }
   if (a.kind === 'openJobAccept') return { kind: 'job', id: 'waiting' }
   return null
 }

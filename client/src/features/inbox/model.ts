@@ -9,6 +9,7 @@ import { STOP_LOOK, type StopMeaning } from '../../../../shared/design-tokens/st
 import type { MeetingNews, NoticesState, TurnItem } from '../../../shared/notifications-app'
 import { jobNoticeTarget } from '../../../shared/jobs'
 import { BROWSER_ACCESS_WORDS } from '../../../shared/browser-access'
+import { RUN_QUESTION_WORDS } from '../../../shared/run-questions'
 import { CALM, CONTACT_NAME, thingKindOf, thingName, type ThingKind } from '../../../shared/thing-words'
 import type { BrowserInboxPlans } from '../../../shared/browser-plans'
 import { BROWSER_WAITING_WORDS, browserWaitingText } from '../../../shared/browser-waiting-cards'
@@ -50,6 +51,8 @@ export type InboxAction =
   | { kind: 'openBrowserAccess'; requestId: string }
   /** The member's own such request, decided: the consultation it was asked from (not known on this PC: its card). */
   | { kind: 'openAskedBrowserAccess'; requestId: string }
+  /** An AI's question whose turn is the member's: its card, where they send or answer it. */
+  | { kind: 'openQuestion'; questionId: string }
   /** A notice about nothing that can be opened: its text says it all. */
   | { kind: 'none' }
 
@@ -277,6 +280,7 @@ function meetingRow(m: MeetingNews): InboxItem {
 function noticeAction(n: NotificationItem): InboxAction {
   if (n.recordId === '') {
     if (n.browserAccess) return { kind: n.browserAccess.state === 'pending' ? 'openBrowserAccess' : 'openAskedBrowserAccess', requestId: n.browserAccess.requestId }
+    if (n.questionId) return { kind: 'openQuestion', questionId: n.questionId }
     if (n.kind === 'job_accept_needed') return { kind: 'openJobAccept' }
     if (n.kind === 'ok_waiver') return { kind: 'openOkWaivers' }
     if (n.kind === 'browser_pc_ready' || n.kind === 'browser_login_waiting' || n.kind === 'entrusted_reminder') return { kind: 'none' }
@@ -330,7 +334,7 @@ function noticeRow(n: NotificationItem, section: InboxSection, badge: InboxItem[
   const row: InboxItem = {
     key: n.recordId ? `record:${n.recordId}` : `notice:${n.id}`, section, rank: section === 'waiting' ? RANK.stopped : RANK.other,
     thing: n.recordId ? thingKindOf({ type: n.recordType }) : 'notice',
-    title: n.recordTitle || (n.kind.startsWith('job_') ? '自動の仕事' : n.kind === 'ok_waiver' ? 'OK を省いている決まり' : n.browserAccess ? BROWSER_ACCESS_WORDS.label : '知らせ'),
+    title: n.recordTitle || (n.kind.startsWith('job_') ? '自動の仕事' : n.kind === 'ok_waiver' ? 'OK を省いている決まり' : n.browserAccess ? BROWSER_ACCESS_WORDS.label : n.questionId ? RUN_QUESTION_WORDS.label : '知らせ'),
     line: n.text, badge, source: '知らせ', due: null, at: n.createdAt, unreadNoticeIds: n.read ? [] : [n.id],
     action, actionLabel: action.kind === 'none' ? '確認した' : action.kind === 'openJobAccept' ? '引き受ける…' : action.kind === 'openBrowserAccess' ? '確かめて決める…' : '開く',
     ...(undo ? { undo } : {}),
@@ -469,6 +473,8 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
       rows.set(key, { ...noticeRow(n, 'waiting', { tone: 'awaitingApproval', word: STOP_LOOK.awaitingApproval.word }), rank: RANK.approval, thing: 'approval' })
       continue
     }
+    // The same: read or not, it is there until the member sent or answered it (then the server says nothing of it).
+    if (n.questionId) { rows.set(key, { ...noticeRow(n, 'waiting', { tone: 'needsAction', word: '確かめてください' }), rank: RANK.approval }); continue }
     if (stop) { rows.set(key, asContact({ ...noticeRow(n, 'waiting', { tone: stop, word: STOP_LOOK[stop].word }), stop: true }, contact)); continue }
     const badge = n.settled === true && !n.read ? SETTLED_WORDS : n.aiTurnOver === true ? AI_TURN_OVER_WORDS : n.aiWaiting === true ? AI_WAITING_WORDS : n.aiToStart === true ? AI_TO_START_WORDS : NEWS_WORDS[n.kind] ?? NEWS_DEFAULT
     rows.set(key, asContact(noticeRow(n, !n.read && fresh(n.createdAt) ? 'new' : 'seen', badge), contact))
@@ -522,6 +528,7 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
   const elsewhereShown = ({ key, action }: InboxItem) => {
     if (!shownElsewhere) return false
     if (action.kind === 'openBrowserAccess') return shownElsewhere.has(action.requestId)
+    if (action.kind === 'openQuestion') return shownElsewhere.has(action.questionId)
     const id = key.startsWith('record:') ? key.slice('record:'.length) : key.startsWith('contact:') ? key.slice('contact:'.length) : null
     return id !== null && shownElsewhere.has(id)
   }

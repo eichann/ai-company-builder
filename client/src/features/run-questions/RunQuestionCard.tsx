@@ -5,7 +5,7 @@ import { STATE_BOX } from '../../shared/ui/stateStyles'
 import { useIpcEvent } from '../../shared/hooks/useIpcEvent'
 import { useSettledPress } from '../../shared/hooks/useSettledPress'
 import { useWhenVisible } from '../../shared/hooks/useWhenVisible'
-import { RUN_QUESTION_WORDS as W, type RunQuestionPress, type ShownQuestion } from '../../../shared/run-questions'
+import { othersToAsk, RUN_QUESTION_WORDS as W, type RunQuestionPress, type ShownQuestion } from '../../../shared/run-questions'
 import { monthDay } from '../../../shared/minutes-app'
 import { RUN_ANSWER_MAX } from '../../../../shared/core/run-questions'
 import { onQuestionsChanged, runQuestion } from './api'
@@ -21,12 +21,19 @@ const TextButton = ({ onClick, children }: { onClick: () => void; children: Reac
   <button type="button" onClick={onClick} className="shrink-0 rounded-small text-small text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{children}</button>
 )
 
+interface CardProps {
+  companyId: string
+  /** The company's members, for its person to ask another than whom the AI named. */
+  members: ReadonlyArray<{ id: string; name: string }>
+  onOpenRecord: (recordId: string) => void
+}
+
 /**
  * One question of 「人に聞いて続ける」, for the one it is asked of (from the 受け箱) or the person of the work that waits for
  * it (at the top of the work's page): what it is now, and the one next press. The server decides every press, on what is
  * on the card; what the member wrote stays until it was taken.
  */
-export function RunQuestionCard({ companyId, questionId, onOpenRecord, className }: { companyId: string; questionId: string; onOpenRecord: (recordId: string) => void; className?: string }) {
+export function RunQuestionCard({ companyId, questionId, members, onOpenRecord, className }: CardProps & { questionId: string; className?: string }) {
   const [shown, setShown] = useState<ShownQuestion | null | undefined>(undefined)
   const [done, setDone] = useState<Done | null>(null)
   const [said, setSaid] = useState<string | null>(null)
@@ -35,6 +42,8 @@ export function RunQuestionCard({ companyId, questionId, onOpenRecord, className
   const [writing, setWriting] = useState(false)
   /** 「田中さんから聞いた」, once the member touched it; else as the card proposes it. */
   const [heard, setHeard] = useState<boolean | null>(null)
+  /** Whom its person chose to ask instead. */
+  const [another, setAnother] = useState<string | null>(null)
   const running = useRef(false)
   const readAfter = useRef(false)
   /** Pressed while the card was only being read again: goes right after it, never dropped. */
@@ -134,20 +143,34 @@ export function RunQuestionCard({ companyId, questionId, onOpenRecord, className
       <span className="min-w-0 break-words">{W.heard(to)}</span>
     </label>
   ))
-  const back = <Button variant="ghost" disabled={busy} onClick={() => setWriting(false)}>{W.back}</Button>
+  const back = <Button variant="ghost" disabled={busy} onClick={() => { setWriting(false); setAnother(null) }}>{W.back}</Button>
   const own = <Button variant={q.state === 'open' ? 'secondary' : 'ghost'} disabled={busy} onClick={() => setWriting(true)}>{W.answerSelf}</Button>
   const card = (props: Omit<Parameters<typeof InfoCard>[0], 'label' | 'children' | 'more'>, children?: ReactNode) =>
     wrap(<InfoCard label={W.label} more={more} {...props}>{words(question)}{children}{alert}</InfoCard>)
 
+  const others = othersToAsk(q, members)
+  const chosen = others.find(m => m.id === another)
+  if (chosen) return card({
+    state: 'ask', title: W.ask(W.someone(chosen.name)), others: back,
+    primary: <Press key={chosen.id} main disabled={busy} onEarly={early} onPress={() => { void run({ kind: 'sendTo', member: chosen.id, question }, () => ({ title: W.sent })) }}>{busy ? W.busy : W.send}</Press>,
+  })
+  const askAnother = others.length > 0 && (
+    <select aria-label={W.another} value="" disabled={busy} onChange={e => setAnother(e.target.value)}
+      className="h-control-sm min-w-0 max-w-full rounded-control border border-border-control bg-bg px-2 text-small text-text">
+      <option value="">{W.another}</option>
+      {others.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+    </select>
+  )
+
   if (writing && (q.canSend || q.state === 'open')) return card({ state: 'ask', title: W.answerSelf, primary: putIn, others: back }, answerBox)
   if (q.state === 'open') return card({ state: 'awaiting', title: W.asking(to), line: W.since(monthDay(q.sentAt)), others: <>{own}{takeBack()}</>, note: W.takeBackNote })
-  if (q.state !== 'proposed') return card({ state: 'attention', title: q.state === 'unknown' ? W.unknown(to) : W.notMine(to), primary: putIn, others: takeBack(), note: W.takeBackNote }, answerBox)
+  if (q.state !== 'proposed') return card({ state: 'attention', title: q.state === 'unknown' ? W.unknown(to) : W.notMine(to), primary: putIn, others: <>{askAnother}{takeBack()}</>, note: W.takeBackNote }, answerBox)
   if (q.canSend) return card({
     state: 'ask', title: W.ask(to), others: <>{own}{takeBack(W.stop)}</>,
     primary: <Press main disabled={busy} onEarly={early} onPress={() => { void run({ kind: 'send', to: q.to, question }, () => ({ title: W.sent })) }}>{busy ? W.busy : W.send}</Press>,
   })
   return card(
-    { state: 'ask', title: !named ? W.findOut : q.canCopy ? W.askYourself(to) : W.askInOwnWords(to), primary: putIn, others: takeBack(W.stop) },
+    { state: 'ask', title: !named ? W.findOut : q.canCopy ? W.askYourself(to) : W.askInOwnWords(to), primary: putIn, others: <>{askAnother}{takeBack(W.stop)}</> },
     <>{named && q.canCopy && <CopyText text={question} />}{answerBox}</>)
 }
 
@@ -163,10 +186,10 @@ function CopyText({ text }: { text: string }) {
 }
 
 /**
- * The question a work waits for, at the top of the work's page. `questionId`: the one 決めること names now; the last one
+ * The question a work waits for, at the top of the work's page. `questionId`: the one the work waits for now; the last one
  * stays while the page is open, so what became of it can still be read.
  */
-export function WorkQuestion({ questionId, ...rest }: { companyId: string; questionId: string | undefined; onOpenRecord: (recordId: string) => void }) {
+export function WorkQuestion({ questionId, ...rest }: CardProps & { questionId: string | undefined }) {
   const [last, setLast] = useState(questionId)
   if (questionId && questionId !== last) setLast(questionId)
   const id = questionId ?? last

@@ -8,7 +8,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRunQuestionsHttp, registerRunQuestionsIpc } from '../electron/features/run-questions/ipc'
 import type { IpcInvokeEvent, IpcRegistrar } from '../electron/ipc/registrar'
-import { questionLine, questionsAway, questionsOf, questionsToAct, readQuestionPress, RUN_QUESTION_WORDS as W, type RunQuestionPress } from '../shared/run-questions'
+import { othersToAsk, questionLine, questionsAway, questionsOf, questionsToAct, readQuestionPress, RUN_QUESTION_WORDS as W, type RunQuestionPress } from '../shared/run-questions'
 import { DECIDE_NONE, decideLine, decideOpenOf, nextDecideState, withQuestionRows } from '../shared/decide-inbox'
 import { askedQuestion, QUESTION, waitingQuestion } from './ui/fixtures/run-questions'
 
@@ -18,7 +18,7 @@ type Reply = { status: number; body: unknown } | 'none'
 function world(post: Reply, lists: unknown[] = [ALL]) {
   const sent: Array<[string, unknown]> = []
   const pressed: string[] = []
-  const card = createRunQuestionsHttp({
+  const { card, mine } = createRunQuestionsHttp({
     baseUrl: () => 'https://acb.example/', cookies: () => ['s=1'], pressed: c => pressed.push(c),
     fetch: (async (url: string, init: RequestInit) => {
       sent.push([`${init.method} ${new URL(url).pathname}`, init.body ? JSON.parse(init.body as string) : undefined])
@@ -27,12 +27,13 @@ function world(post: Reply, lists: unknown[] = [ALL]) {
       return new Response(JSON.stringify(r.body), { status: r.status })
     }) as typeof fetch,
   })
-  return { card, sent, pressed }
+  return { card, mine, sent, pressed }
 }
 
 test('each press goes to its own address with what was on the card, and the question is read again', async () => {
   const cases: Array<[RunQuestionPress, string, unknown]> = [
     [{ kind: 'send', to: { member: 'u-tanaka' }, question: QUESTION }, 'press', { to: { member: 'u-tanaka' }, question: QUESTION }],
+    [{ kind: 'sendTo', member: 'u-suzuki', question: QUESTION }, 'ask-another', { to: { member: 'u-suzuki' }, question: QUESTION }],
     [{ kind: 'answerSelf', text: 'はい', heard: true }, 'answer-self', { text: 'はい', heard: true }],
     [{ kind: 'takeBack' }, 'take-back', {}],
     [{ kind: 'answer', text: 'はい' }, 'answer', { text: 'はい' }],
@@ -64,14 +65,16 @@ test('only the main window, and only a well-formed press', async () => {
   const handlers = new Map<string, (event: IpcInvokeEvent, ...args: unknown[]) => unknown>()
   const reached: unknown[] = []
   registerRunQuestionsIpc({ handle: (c: string, h: never) => { handlers.set(c, h) } } as unknown as IpcRegistrar, {
-    card: async (...args) => { reached.push(args); return { ok: true, now: null } }, fromMainWindow: event => event.sender.id === 1,
+    card: async (...args) => { reached.push(args); return { ok: true, now: null } }, mine: async (...args) => { reached.push(args); return undefined }, fromMainWindow: event => event.sender.id === 1,
   })
   const call = (window: number, ...args: unknown[]) => handlers.get('runQuestions:card')!({ sender: { id: window } } as IpcInvokeEvent, ...args)
   for (const args of [['co-1', 'rq-1', { kind: 'takeBack' }]]) assert.deepEqual(await call(2, ...args), { ok: false, said: W.notHere })
   for (const args of [['co/1', 'rq-1', { kind: 'read' }], ['co-1', '../x', { kind: 'read' }], ['co-1', 'rq-1', { kind: 'approve' }]]) assert.deepEqual(await call(1, ...args), { ok: false, said: W.notHere })
+  const mine = (window: number, id: unknown) => handlers.get('runQuestions:mine')!({ sender: { id: window } } as IpcInvokeEvent, id)
+  assert.deepEqual([await mine(2, 'co-1'), await mine(1, 'co/1')], [null, null])
   assert.deepEqual(reached, [])
   assert.deepEqual(await call(1, 'co-1', 'rq-1', { kind: 'takeBack' }), { ok: true, now: null })
-  for (const bad of [null, { kind: 'answer', text: ' ' }, { kind: 'answer', text: 'あ'.repeat(1001) }, { kind: 'answerSelf', text: 'x' }, { kind: 'handBack', why: 'later' }, { kind: 'send', question: QUESTION }, { kind: 'send', to: null, question: '' }]) {
+  for (const bad of [null, { kind: 'answer', text: ' ' }, { kind: 'answer', text: 'あ'.repeat(1001) }, { kind: 'answerSelf', text: 'x' }, { kind: 'handBack', why: 'later' }, { kind: 'sendTo', member: '', question: QUESTION }, { kind: 'sendTo', member: 'u-1' }, { kind: 'send', question: QUESTION }, { kind: 'send', to: null, question: '' }]) {
     assert.equal(readQuestionPress(bad), null, JSON.stringify(bad))
   }
 })
@@ -95,4 +98,17 @@ test('the rows: to act on is a counted row with its next step, with a colleague 
   assert.deepEqual(questionsOf({ asked: [{ ...askedQuestion(), question: 3 }], waiting: [{ ...waitingQuestion(), state: 'answered' }, { ...waitingQuestion(), to: { member: 'a', name: 'b' } }] }), { asked: [], waiting: [] })
   assert.equal(questionsToAct({ asked: [], waiting: [] }).length, 0)
   assert.equal(questionLine({ side: 'asked', q: askedQuestion() }), '答える')
+})
+
+test('the member\'s own questions, or that they were not read', async () => {
+  assert.deepEqual(await world({ status: 200, body: {} }).mine('co-1'), ALL)
+  assert.equal(await world({ status: 200, body: {} }, [null]).mine('co-1'), undefined)
+})
+
+test('its person may ask another only while it is with nobody ACB can take it to, from a server that does, and nobody twice', () => {
+  const members = ['u-sato', 'u-tanaka', 'u-suzuki'].map(id => ({ id, name: id }))
+  const ids = (over: Parameters<typeof waitingQuestion>[0]) => othersToAsk(waitingQuestion(over), members).map(m => m.id)
+  for (const state of ['unknown', 'not_mine', 'proposed'] as const) assert.deepEqual(ids({ state, canSend: false }), ['u-suzuki'])
+  for (const over of [{ canSend: true }, { state: 'open' as const, canSend: false }, { canSend: false, question: null }, { canSend: false, notTo: undefined }]) assert.deepEqual(ids(over), [])
+  assert.deepEqual(questionsOf({ asked: [], waiting: [{ ...waitingQuestion(), notTo: 'u-sato' }] })?.waiting[0].notTo, undefined)
 })

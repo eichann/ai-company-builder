@@ -71,6 +71,8 @@ interface Props {
    * one-line rows, without 引き受け待ち; `marks` are ⑦'s, by record id. Absent = today's list exactly.
    */
   newInbox?: { marks: ReadonlyMap<string, RowMark> }
+  /** What else waits for the member, above the list and in none of its counts (AppShell; none: absent). */
+  above?: ReactNode
 }
 
 const NO_ASK_PLACE: RequestPlace = { kind: 'ask', choices: [] }
@@ -80,7 +82,7 @@ const GROUP_TITLE: Record<ListGroup, string> = { mine: '自分の番', waiting: 
 const GROUP_HEAD = 'flex w-full items-center gap-1.5 px-2.5 pb-0.5 text-small font-semibold text-text'
 
 /** The task list tab (やること): the list; an item opens in a tab in the middle (records and files share the tabs). */
-export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecordId = null, onOpen, meetingActions, onConsult, askPlace = NO_ASK_PLACE, onCompleted, showCalendar = true, localFiles = false, renderMeetingQuestion, onShowTable, newInbox }: Props) {
+export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecordId = null, onOpen, meetingActions, onConsult, askPlace = NO_ASK_PLACE, onCompleted, showCalendar = true, localFiles = false, renderMeetingQuestion, onShowTable, newInbox, above }: Props) {
   const [choosing, setChoosing] = useState<TaskListItem | null>(null)
   const [mode, setMode] = useState<ListMode>('turn')
   const [tag, setTag] = useState<string | null>(null)
@@ -394,7 +396,8 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
         <WorkThroughNotice listKey={TASK_LIST_WORK_KEY} />
         <div ref={workListRef(TASK_LIST_WORK_KEY, order)} data-work-list={TASK_LIST_WORK_KEY} {...commandArea('list', TASK_LIST_WORK_KEY)} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-1.5 pb-2 pt-1">
           {list.data === null && !list.error && <p className="px-2.5 py-2 text-small text-gray-400">{CALM.loading}</p>}
-          {list.data && sections.length === 0 && (
+          {shownTag === null && above}
+          {list.data && sections.length === 0 && !above && (
             <p className="px-2.5 py-4 text-small leading-relaxed text-gray-500 dark:text-zinc-400">
               {shownTag ? `#${shownTag} のやることはありません。` : `${CALM.emptyTasks}。上の1行で自分のやることを足せます。`}
             </p>

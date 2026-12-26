@@ -44,8 +44,6 @@ export interface DecideSlot {
   openFirst: () => void
   /** The meetings whose question is asked here now: nowhere else in 受け箱. */
   asksMeetings: ReadonlySet<string>
-  /** The question this work waits for with the member, for the top of its page. */
-  questionOn: (recordId: string) => string | undefined
   /** The new screens are drawn now: the switch on, and a server that has 決めること for the member. */
   on: boolean
   /** The member's menu's one item (あなたの丸 → 「表示・言語」); absent where it does nothing (no company, or やること off). */
@@ -134,14 +132,13 @@ export function useDecideSlot({ companyId, notices, store, onOpenRecord, activeR
     if (row) open(row.key)
     else show(where)
   }
-  if (!on) return { on: false, menu, asksMeetings: NO_MEETINGS, questionOn: () => undefined, openNoticed, openFirst: () => {} }
+  if (!on) return { on: false, menu, asksMeetings: NO_MEETINGS, openNoticed, openFirst: () => {} }
   const count = state.status === 'ready' ? state.answer.total : 0
   // やること off and left out of the screen (決めること takes 頼まれごと): no row names it.
   const tasksHidden = tasksOff && decideTakesHanded(state)
   return {
     openNoticed, openFirst: () => { if (tab === 'decide' && items.length > 0) open(items[0].key) },
     on, menu, count, takesHanded: tasksHidden, asksMeetings,
-    questionOn: recordId => (state.status === 'ready' ? state.answer.questions?.waiting.find(q => q.recordId === recordId)?.id : undefined),
     taskList: { marks },
     shownHere,
     placeFor: today => ({
