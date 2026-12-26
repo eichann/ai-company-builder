@@ -530,6 +530,8 @@ sudo dpkg-reconfigure -plow unattended-upgrades
 | アプリDB | `data/app.sqlite` | **最重要** |
 | 認証DB | `data/auth.sqlite` | **最重要** |
 | Git リポジトリ | `data/repos/` | **最重要** |
+| 預かり中のファイル（ある場合） | `data/holding/` | **最重要** |
+| 消した非公開フォルダの控え（ある場合） | `data/backups/` | 重要 |
 | 環境変数ファイル | `.env` | **最重要** |
 | キーブローカーの鍵の鍵（使う場合） | 例 `/etc/acb/broker-kek` | **最重要**。控えはパスワード管理ツールに。DB のバックアップと同じ場所に置かない |
 
@@ -541,6 +543,7 @@ sudo dpkg-reconfigure -plow unattended-upgrades
 ```bash
 #!/bin/bash
 # backup.sh - cron で毎日実行
+set -euo pipefail   # 途中で失敗したら止まる（「完了」と出さず、古いバックアップも消さない）
 BACKUP_DIR="/home/deploy/backups/$(date +%Y-%m-%d_%H%M%S)"
 DATA_DIR="/home/deploy/ai-company-builder/data"
 
@@ -550,14 +553,16 @@ mkdir -p "$BACKUP_DIR"
 sqlite3 "$DATA_DIR/app.sqlite" ".backup '$BACKUP_DIR/app.sqlite'"
 sqlite3 "$DATA_DIR/auth.sqlite" ".backup '$BACKUP_DIR/auth.sqlite'"
 
-# Git リポジトリ
-cp -r "$DATA_DIR/repos" "$BACKUP_DIR/repos"
+# Git リポジトリと、預かり中のファイル・消した非公開フォルダの控え（あれば）
+for dir in repos holding backups; do
+  if [ -d "$DATA_DIR/$dir" ]; then cp -a "$DATA_DIR/$dir" "$BACKUP_DIR/$dir"; fi
+done
 
 # 環境変数
 cp /home/deploy/ai-company-builder/.env "$BACKUP_DIR/.env"
 
 # 30日以上前のバックアップを削除
-find /home/deploy/backups -maxdepth 1 -type d -mtime +30 -exec rm -rf {} +
+find /home/deploy/backups -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} +
 
 echo "バックアップ完了: $BACKUP_DIR"
 ```
@@ -576,12 +581,25 @@ crontab -e
 
 ```bash
 cd ~/ai-company-builder
-docker compose --project-directory . -f docs/self-hosting/docker-compose.production.yml down
-cp /path/to/backup/app.sqlite data/app.sqlite
-cp /path/to/backup/auth.sqlite data/auth.sqlite
-cp -r /path/to/backup/repos data/repos
-docker compose --project-directory . -f docs/self-hosting/docker-compose.production.yml up -d
+BACKUP=/path/to/backup   # 戻すバックアップのフォルダ
+COMPOSE="docker compose --project-directory . -f docs/self-hosting/docker-compose.production.yml"
+
+# 今の data は消さずに別の名前で残し、空の data に戻す。どこかで失敗したら、そこで止まる（起動しない）
+ls "$BACKUP/app.sqlite" "$BACKUP/auth.sqlite" "$BACKUP/repos" > /dev/null &&
+  $COMPOSE down &&
+  mv data "data.before-restore-$(date +%Y%m%d%H%M%S)" &&
+  mkdir data &&
+  cp -a "$BACKUP/." data/ &&
+  rm -f data/.env &&
+  $COMPOSE run --rm --no-deps api node --import tsx src/cli/company-archive.ts pause-after-restore --all &&
+  $COMPOSE up -d
 ```
+
+- **新しいサーバーに戻すとき**は、先にバックアップの `.env` をチェックアウトに置き、`mkdir -p data` を実行してください。キーブローカーを使っている場合は、鍵の鍵のファイルも要ります。
+- `pause-after-restore` が「書き込めない」と言って止まったら、`data/` の持ち主が `ACB_UID` と違います。ステップ 2.3 の `chown` をしてから、`$COMPOSE run …` の行から続けてください。
+- `pause-after-restore --all` は、起動する**前**に実行します。戻したデータは、バックアップのあとに外へ送った物や、自動の仕事が済んだ事を覚えていません。そのまま起動すると、同じ物をもう一度送るおそれがあります。このコマンドは、全社の自動の仕事と AI を止め、オーナーと管理者に知らせます。
+- 起動したら、外のサービスで済んでいる事を確かめてから、オーナーか管理者が AI と自動の仕事を再開してください。
+- 正しく戻ったと確かめるまで、`data.before-restore-…` は消さないでください。
 
 ---
 
