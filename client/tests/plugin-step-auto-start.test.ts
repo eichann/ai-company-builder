@@ -21,7 +21,7 @@ const turn = (over: Record<string, unknown> = {}) => ({
   procedure: 'steps/proposal.md', tools: ['records', 'files_write'], connectorRoles: [], deliverableFolder: '提案書', ...over,
 })
 
-function fakeServer(opts: { tasks?: Array<{ id: string; updatedAt: string; fields: Record<string, string> }> } = {}) {
+function fakeServer(opts: { tasks?: Array<{ id: string; updatedAt: string; fields: Record<string, string> }>; waitedSince?: string } = {}) {
   const finished: unknown[] = []
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -31,7 +31,7 @@ function fakeServer(opts: { tasks?: Array<{ id: string; updatedAt: string; field
     const base = `/api/companies/${COMPANY}`
     if (url.pathname === `${base}/me/plugin-step-turns`) return json(200, { data: { turns: [turn()] } })
     if (url.pathname === `${base}/ai-run-claims` && method === 'POST') {
-      return json(201, { data: { run: { id: 'run-a1', generation: 1, updatedAt: CLAIMED_AT, procedure: { step: body.step, app: null, plugins: [], pin: PIN } } } })
+      return json(201, { data: { run: { id: 'run-a1', generation: 1, createdAt: opts.waitedSince, updatedAt: CLAIMED_AT, procedure: { step: body.step, app: null, plugins: [], pin: PIN } }, ...(opts.waitedSince ? { continues: { soFar: null, answers: [], withheld: 0 } } : {}) } })
     }
     if (url.pathname === `${base}/me/plugin-steps/records/${DEAL}`) {
       // The step as declared: a person's, with a tool that reaches outside.
@@ -96,6 +96,16 @@ test('settle: done only when a やること for the record came after the claim;
     const settled = await claims.settle(COMPANY, DEAL)
     assert.equal(settled.outcome, outcome)
     assert.deepEqual(server.finished, [outcome === 'done' ? { generation: 1, outcome: 'done' } : { generation: 1, outcome: 'failed', failure: { class: 'temporary', code: 'UNFINISHED' } }])
+  }
+})
+
+test('settle of a run that waited for a person: what its turns before the answer made counts too', async () => {
+  const tasks = [{ id: 'task-before', updatedAt: '2026-11-05T10:05:00.000Z', fields: { prep_summary: '・確かめる点' } }]
+  for (const [waitedSince, outcome] of [['2026-11-05T10:00:00.000Z', 'done'], [undefined, 'put-back']] as const) {
+    const claims = claimsFor(fakeServer({ tasks, waitedSince }))
+    await claims.pluginTurns(COMPANY)
+    await claims.claim(COMPANY, DEAL, 4, 'conv-auto-00003')
+    assert.equal((await claims.settle(COMPANY, DEAL)).outcome, outcome)
   }
 })
 

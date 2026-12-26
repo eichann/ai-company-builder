@@ -35,6 +35,7 @@ import {
   createPluginAudienceService, createPluginCalls, createPluginConnector, createPluginImportService, createPluginMappingCheckService,
   createPluginMoneyBatches, createPluginOperationService, createPluginService, createPluginShelf, createPluginUse, createPluginUsersService,
 } from '../services/plugins'
+import type { RunWaits } from '../services/run-waits'
 import type { ConcernedReading } from '../services/record-access'
 import { createExternalRecordWriter } from '../services/record-engine'
 import type { createRecordService } from '../services/records'
@@ -283,8 +284,8 @@ export interface PluginsLaneDeps {
   hasCompanyFolder: (companyId: string) => boolean
   /** 「使う記録」 (F20): a step run by itself does not run for the member now (services/record-switch-work.ts). */
   switchStops?: (companyId: string, userId: string, stepKey: string) => boolean
-  /** Whether a step's run on a record waits, and whom it waited for (services/run-waits.ts). */
-  standing: (companyId: string, recordId: string, runStep: string) => { waiting: boolean; waitedFor: string | null }
+  /** Whether a step's run on a record waits, whom it waited for and what it goes on from (services/run-waits.ts). */
+  standing: RunWaits['standing']
   /** The jobs' writes of a plugin step started by `when:` (services/jobs.ts `saveStepJob` / `retireStepJob`). */
   stepJobWrites: { saveStepJob: JobService['saveStepJob']; retireStepJob: JobService['retireStepJob'] }
   /** The folders a business plugin's records are put in now (its mapping's; none without one). */

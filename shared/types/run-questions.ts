@@ -7,17 +7,23 @@ export interface RunContinuation {
   soFar: string | null
   /**
    * For whoever goes on with the work: a person read each question before it went, or before answering it. For another than
-   * the member the run was for, one that names a folder they cannot see is left out.
+   * the member the run was for, one that names a folder they cannot see is left out (`withheld`).
    */
   answers: Array<{
     question: string
     answer: string
     /** Who put the answer in. */
     by: string
+    /** Their name; null: no account any more. */
+    byName: string | null
     /** Whom they say they heard it from; null: nobody named. */
     heardFrom: RunAsked
+    /** The name of whom they heard it from. */
+    heardFromName: string | null
     at: string
   }>
+  /** How many answers came that whoever goes on is not shown: the AI is told so, never left to think there was none. */
+  withheld: number
 }
 
 /** A question with the member now. */

@@ -21,6 +21,7 @@ import { parseProcedurePin } from '../../../shared/core/ai-runs'
 import type { PluginStepProcedurePin } from '../../../shared/core/plugin-declaration'
 import type { PluginStepOnRecord } from '../../../shared/types/plugins'
 import { computeOfTool } from '../../../shared/core/plugin-compute-tools'
+import { goesOnWords, type GoesOn } from './goes-on'
 import type { AiTurnCandidate } from './types'
 
 export { parseProcedurePin }
@@ -53,6 +54,8 @@ export interface QueuedPluginStep {
   deliverableFolder: string
   /** The member's own press put it there (the server's `PluginStepTurn.pressed`, read from the record's ledger). */
   pressed?: true
+  /** What its run waited for and goes on from (the server's `PluginStepTurn.goesOnFrom`): a new turn of a record nobody changed. */
+  goesOnFrom?: string
 }
 
 /** The step's deliverable folder from the server's answer, else the core's default from its label. */
@@ -81,6 +84,7 @@ export function parsePluginStepTurns(data: unknown): QueuedPluginStep[] | null {
       recordId: v.recordId, version: v.version, pluginId: v.pluginId, step: v.step, runStep, label: v.label, auto,
       deliverableFolder: stepDeliverableFolder({ step: v.step, label: v.label, deliverableFolder: v.deliverableFolder }),
       ...(v.pressed === true ? { pressed: true as const } : {}),
+      ...(str(v.goesOnFrom, 100) ? { goesOnFrom: v.goesOnFrom } : {}),
     })
   }
   return out
@@ -162,7 +166,7 @@ export function pluginStepToolAccess(declared: { pluginId: string; tools: string
 
 /** The queue's entry for a turn. */
 export function pluginTurnCandidate(turn: QueuedPluginStep): AiTurnCandidate {
-  return { id: turn.recordId, title: turn.label, version: turn.version, pluginStep: turn.runStep, ...(turn.pressed ? { pressed: true as const } : {}) }
+  return { id: turn.recordId, title: turn.label, version: turn.version, pluginStep: turn.runStep, ...(turn.pressed ? { pressed: true as const } : {}), ...(turn.goesOnFrom ? { attemptKey: `${turn.recordId}#${turn.goesOnFrom}` } : {}) }
 }
 
 /** The hidden consultation's title: 「<手順の名前>（M/D）」. */
@@ -178,6 +182,8 @@ export function pluginStepFirstMessage(input: {
   label: string; recordId: string; version: number | null; procedure: string; source: PluginStepProcedurePin['source']
   /** Where the run may write; with `auto`, also how it reports what it made. */
   deliverableFolder?: string; auto?: boolean
+  /** The run waited for a person: what the turns before it did, and what came (goes-on.ts). */
+  goesOn?: GoesOn
 }): string {
   return [
     AI_TURN_START_LINE,
@@ -190,6 +196,7 @@ export function pluginStepFirstMessage(input: {
     input.procedure.trim(),
     '-----',
     '',
+    ...(input.goesOn ? [goesOnWords(input.goesOn), ''] : []),
     '自動で進めるときの決まり：',
     '- 使えるのはこの手順の道具だけです。使えない道具や足りない情報があっても止まらず、最後に私へのお願いとしてまとめてください。',
     '- 送る・承認するは人がします。下書きや承認のお願いまでにしてください。',

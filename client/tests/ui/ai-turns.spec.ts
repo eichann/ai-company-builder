@@ -10,7 +10,7 @@ type Control = {
   requests: Array<{ path: string; body: Record<string, unknown> | null }>
   open(): boolean
   finish(): void
-  aiTurns: { claims: Array<[string, string, number, string]>; settled: string[]; retried: string[]; order: string[]; deleted: string[] }
+  aiTurns: { claims: Array<[string, string, number, string]>; settled: string[]; retried: string[]; order: string[]; deleted: string[]; answered(): void }
 }
 const chat = async <T>(page: Page, fn: (control: Control) => T) =>
   (await page.evaluateHandle(() => (window as unknown as { __acbChat: Control }).__acbChat)).evaluate(fn)
@@ -90,6 +90,25 @@ test('a meeting that failed on an older build and was asked for again is given b
   // The server's run goes first: a claim before it would be refused.
   expect(await chat(page, c => c.aiTurns.retried)).toEqual([MINUTES_ID])
   expect(await chat(page, c => c.aiTurns.order)).toEqual(['retry', 'claim'])
+})
+
+// 「人に聞いて続ける」: the record does not change while a person is asked, and this app has tried and lost that very version.
+test('a run that ended to wait for a person’s answer is no failure, and its answer starts it again by itself', async ({ page }) => {
+  await openPreview(page, 'chat-header', { list: 'open', turn: 'manual', autoturn: 'waits' })
+  const sent = () => chat(page, c => c.requests.filter(r => r.path === '/api/chat').length)
+  await expect.poll(sent, { timeout: 15_000 }).toBe(1)
+  const conversation = (await chat(page, c => c.aiTurns.claims))[0][3]
+  await chat(page, c => c.finish())
+  // The list is read once a minute: until then the turn is still on it, asked for once, and refused.
+  await expect.poll(() => chat(page, c => c.aiTurns.claims.length), { timeout: 15_000 }).toBe(2)
+  await page.waitForTimeout(4_000)
+  expect(await chat(page, c => c.aiTurns.claims.length)).toBe(2)
+  await expect(page.getByRole('region', { name: 'AI の番' })).not.toContainText('できません')
+  // Nothing in it is for the member: closed, as one that ended well.
+  expect(await openTabSessions(page)).not.toContain(conversation)
+  await chat(page, c => c.aiTurns.answered())
+  await expect.poll(sent, { timeout: 15_000 }).toBe(2)
+  expect(await chat(page, c => c.aiTurns.retried)).toEqual([])
 })
 
 test('with Codex nothing is claimed or sent; the record says why and can be handed to the person', async ({ page }) => {

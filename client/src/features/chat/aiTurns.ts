@@ -41,6 +41,8 @@ export interface HandOff {
    * the queue in another state, it is another turn of the AI (`movedOn`).
    */
   state?: string
+  /** Its `attemptKey` then: back in the queue under another, it is another turn too. */
+  attemptKey?: string
 }
 
 /** At most this many records are started in one pass; the next pass comes `AI_TURN_PASS_INTERVAL_MS` later. */
@@ -59,6 +61,11 @@ export function notDeferred(queue: readonly AiTurnCandidate[], deferred: Readonl
 
 /** A record that failed twice today waits for a person (its notice stays). */
 export const MAX_ATTEMPTS_PER_RECORD = 2
+
+/** One turn of a queued item, as this app remembers that another took it: its key at its version (`isTurnOf`). */
+export const turnKey = (c: Pick<AiTurnCandidate, 'id' | 'attemptKey' | 'version'>): string => `${c.attemptKey ?? c.id}@${c.version}`
+/** Whether a kept key (of `turnKey`, or an `attemptKey`) is one of this record's turns. */
+export const isTurnOf = (key: string, recordId: string): boolean => key === recordId || key.startsWith(`${recordId}@`) || key.startsWith(`${recordId}#`)
 
 /** Today's automatic attempts of a queued item (counted under its `attemptKey`, else its id). */
 export function attemptsOf(log: AiTurnLog, c: Pick<AiTurnCandidate, 'id' | 'attemptKey'>): number {
@@ -126,6 +133,7 @@ export function logForToday(stored: unknown, now: number): AiTurnLog {
       handed[id] = {
         kind: x.kind, reason: x.reason === OLD_FAILED_REASON ? FAILED_REASON : x.reason.slice(0, 300),
         ...(typeof x.version === 'number' ? { version: x.version } : {}), ...(typeof x.state === 'string' && x.state ? { state: x.state.slice(0, 60) } : {}),
+        ...(typeof x.attemptKey === 'string' ? { attemptKey: x.attemptKey } : {}),
       }
     }
   }
@@ -213,19 +221,20 @@ export const UNFINISHED_REASON = 'AI が最後まで終えられませんでし�
  * person at once with the reason (never left silently in 「AI の番」) and N in a row stop the
  * runner; Claude's limit pauses (not a failure, the record waits).
  */
-export function recordOutcome(log: AiTurnLog, recordId: string, outcome: AiTurnOutcome, settings: AutoTurnSettings, pause: UsagePause | null, version?: number, state?: string | null): AiTurnLog {
-  if (outcome === 'done') {
-    const attempts = { ...log.attempts }
-    delete attempts[recordId]
-    return { ...log, failuresInARow: 0, attempts }
-  }
+export function recordOutcome(log: AiTurnLog, recordId: string, outcome: AiTurnOutcome, settings: AutoTurnSettings, pause: UsagePause | null, version?: number, state?: string | null, attemptKey?: string): AiTurnLog {
+  if (outcome === 'done') return { ...log, failuresInARow: 0, attempts: attemptsWithout(log, recordId) }
   if (outcome === 'usage-limit') return pause ? { ...log, pausedUntil: pause.until, pauseSeenAt: pause.seenAt } : log
   const failuresInARow = log.failuresInARow + 1
   const reason = outcome === 'failed' ? FAILED_REASON : UNFINISHED_REASON
   return {
     ...log, failuresInARow, stopped: log.stopped || failuresInARow >= settings.stopAfterFailures,
-    handed: { ...log.handed, [recordId]: { kind: 'failed', reason, ...(version !== undefined ? { version } : {}), ...(state ? { state } : {}) } },
+    handed: { ...log.handed, [recordId]: { kind: 'failed', reason, ...(version !== undefined ? { version } : {}), ...(state ? { state } : {}), ...(attemptKey ? { attemptKey } : {}) } },
   }
+}
+
+/** Today's attempts without the record's, under whatever key they were counted (`attemptKey`). */
+function attemptsWithout(log: AiTurnLog, recordId: string): Record<string, number> {
+  return Object.fromEntries(Object.entries(log.attempts).filter(([key]) => !isTurnOf(key, recordId)))
 }
 
 /**
@@ -234,12 +243,14 @@ export function recordOutcome(log: AiTurnLog, recordId: string, outcome: AiTurnO
  * reply moved it on, or due soon — is now 確かめ中, a new turn of the AI. The hand-off answered the
  * earlier turn; left in place, the record would sit in 「AI の番」 with nothing for anyone to do.
  * The member's own 「人に渡す」 stays until 「もう一度」, and so does a hand-off from an older build
- * (no state kept).
+ * (no state kept). The same for a work that waited for a person's answer and is back under another
+ * key: its state is the same, its turn is not.
  */
 export function movedOn(log: AiTurnLog, queue: readonly AiTurnCandidate[]): string[] {
   return queue.filter(c => {
     const h = log.handed[c.id]
-    return !!h && h.kind !== 'by-member' && h.state !== undefined && !!c.state && c.state !== h.state
+    if (!h || h.kind === 'by-member') return false
+    return (h.state !== undefined && !!c.state && c.state !== h.state) || c.attemptKey !== h.attemptKey
   }).map(c => c.id)
 }
 
@@ -272,10 +283,7 @@ export function canResumeAiTurns(wait: AiTurnWait | null): boolean {
 export function retried(log: AiTurnLog, recordId: string): AiTurnLog {
   const handed = { ...log.handed }
   delete handed[recordId]
-  const attempts = { ...log.attempts }
-  // A job occurrence's attempts after an owner's 「もう一度」 are counted under `<id>#<presses>` (`attemptKey`).
-  for (const key of Object.keys(attempts)) if (key === recordId || key.startsWith(`${recordId}#`)) delete attempts[key]
-  return { ...resumed(log), handed, attempts }
+  return { ...resumed(log), handed, attempts: attemptsWithout(log, recordId) }
 }
 
 /** 「人に渡す」: the member takes it (the AI will not start it), keeping why it stopped. */
@@ -294,7 +302,7 @@ export function handUrgent(log: AiTurnLog, queue: readonly AiTurnCandidate[], ru
     const due = time(c.dueAt)
     if (due - now > URGENT_WITHIN_MS) continue
     handed ??= { ...log.handed }
-    handed[c.id] = { kind: 'urgent', reason: '期限が近いため、AI の準備を待たずにお渡しします。', ...(c.state ? { state: c.state } : {}) }
+    handed[c.id] = { kind: 'urgent', reason: '期限が近いため、AI の準備を待たずにお渡しします。', ...(c.state ? { state: c.state } : {}), ...(c.attemptKey ? { attemptKey: c.attemptKey } : {}) }
   }
   return handed ? { ...log, handed } : log
 }

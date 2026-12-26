@@ -37,7 +37,8 @@ export interface AiTurnCandidate {
   correction?: { words: string; run: string | null }
   /**
    * What today's attempts are counted under (`aiTurns.ts`), when not `id`: a job's occurrence sent back by an owner /
-   * admin's 「もう一度」 is a new try (`<occurrence id>#<retries>`), not one more of the attempts it already used up.
+   * admin's 「もう一度」 is a new try (`<occurrence id>#<retries>`), not one more of the attempts it already used up. A new
+   * key is a new turn altogether: nothing the runner remembers of the one before it (taken, handed over) holds it.
    */
   attemptKey?: string
   /** Its state when queued: picks the step when one kind of record has several (a meeting's reading, its まとまり's part). */
