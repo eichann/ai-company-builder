@@ -56,7 +56,7 @@
  * (sync/reserved-path.ts) stays the safety net.
  */
 import { evaluateWrite, readOnlyMessage, type WriteAccess } from '../shared/write-access'
-import { isOwnPlace, isWindowsFolder, isWrittenFromTop, placeInCompany, windowsFullPath, writtenFrom } from '../shared/pc-path'
+import { isOwnPlace, isUnreadFromTop, isWindowsFolder, isWrittenFromTop, placeInCompany, windowsFullPath, writtenFrom } from '../shared/pc-path'
 import { excludedFolderOf, notDownloadedAgentMessage } from '../shared/sparse-paths'
 import { reservedPathMessage } from '../../shared/types/private-folders'
 import { isInstructionFile, mayChangeInstructionFile } from '../../shared/core/instruction-files'
@@ -431,29 +431,21 @@ function personalWords(command: string, windows: boolean): string[] {
   const out: string[] = []
   for (const m of command.matchAll(/"([^"]*)"|'([^']*)'|([^\s;&|<>()"']+)/g)) {
     const said = m[1] ?? m[2] ?? m[3] ?? ''
-    // The slashes stay as they are written: `\a` and `/a` may name two files (shared/pc-path.ts). The shell reads `\\` as `\`, but not in '…'.
-    const word = windows && m[2] === undefined ? said.replace(/\\\\/g, '\\') : said
+    // The slashes stay as they are written: `\a` and `/a` may name two files (shared/pc-path.ts). The shell reads `\\` as `\`, but not in '…' ($'…' it does).
+    const word = windows && (m[2] === undefined || command[m.index - 1] === '$') ? said.replace(/\\\\/g, '\\') : said
     if (isPersonalFolderPath(windows ? word.replace(/\\+/g, '/') : word)) out.push(word)
   }
   return out
 }
 
 /**
- * The first word of a command that names a `.personal` file in a spelling not read (Windows): what it would change is
- * not known. Not asked of what is only text: what `echo` / `printf` say, a heredoc's body. `~…` is the shell's own.
+ * The first word of a command that names a `.personal` file from the top in a spelling not read (Windows): the file it
+ * would change is not known. Any other word not read may be code or text, and is left as it is.
  */
 function unreadPersonalWord(root: string, command: string, cwd?: string): GuardDecision {
   if (!isWindowsFolder(root)) return { deny: false }
-  const newline = command.indexOf('\n')
-  const run = command.includes('<<') && newline >= 0 ? command.slice(0, newline) : command
-  for (const part of run.split(/&&|\|\||;|\n|\|/)) {
-    if (/^\s*(echo|printf)\s/.test(part) && !/\$\(|`/.test(part)) continue
-    for (const word of personalWords(part, true)) {
-      const unread = word.startsWith('~') ? { deny: false as const } : refuseUnread(root, word, cwd)
-      if (unread.deny) return unread
-    }
-  }
-  return { deny: false }
+  const word = personalWords(command, true).find(said => isUnreadFromTop(root, said, cwd))
+  return word === undefined ? { deny: false } : refuseUnread(root, word, cwd)
 }
 
 /** After a call that may have changed `.personal` files: tell the keeper what is on disk now is the AI's. */

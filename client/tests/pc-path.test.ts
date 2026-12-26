@@ -207,15 +207,20 @@ test('a command that names a personal file keeps it first, or is sent back to be
   for (const word of [`"C:/${FILE}"`, `'C:/${FILE}'`, `"/c/${FILE}"`, `'\\${bs(FILE)}'`, `"\\${bs(FILE)}"`, '営業/.personal/a.md', '営業\\\\.personal\\\\a.md', '~/x/.personal/a.md']) {
     for (const command of [`rm ${word}`, `mv ${word} b.md`, `cp b.md ${word}`]) assert.equal(await run(command), word.startsWith('~') ? 0 : 1, command)
   }
-  const unread = [`/c${bs(`/${FILE}`)}`, `///c/${FILE}`, `/cygdrive/c/${FILE}`, `/${FILE}`, `${FILE}:x`]
+  const unread = [`/c${bs(`/${FILE}`)}`, `///c/${FILE}`, `/cygdrive/c/${FILE}`, `/${FILE}`, `C:/../${FILE}`, `../../../../../../../${FILE}`]
   for (const written of unread) {
-    for (const command of [`rm '${written}'`, `echo x; mv "${written}" b.md`, `cp b.md '${written}'`, `echo $(rm '${written}')`]) assert.equal(await run(command), unreadPathMessage(written), command)
+    for (const command of [`rm '${written}'`, `echo x; mv "${written}" b.md`, `cp b.md '${written}'`, `echo $(rm '${written}')`, `echo hi & rm '${written}'`, `cd x && echo hi > '${written}'`, `[[ -f a ]] ; echo hi > '${written}'`,
+      `echo hi > >(tee '${written}')`, `bash <<'EOF'\nrm '${written}'\nEOF`, `cat <<'EOF' > b.md\nx\nEOF\nrm '${written}'`, `cat <<< x\nrm '${written}'`]) assert.equal(await run(command), unreadPathMessage(written), command)
   }
   // Without quotes the shell reads `\\\\` as one `\\`.
   assert.equal(await run('rm \\\\w\\\\acme\\\\営業\\\\.personal\\\\a.md', 'D:\\w\\acme'), 1)
   assert.equal(await run('rm /c\\\\w\\\\.personal\\\\a.md'), unreadPathMessage('/c\\w\\.personal\\a.md'))
-  // What is only text names no file.
-  for (const command of ['echo "保存先: 営業/.personal/ です。"', "cat > 営業/b.md <<'EOF'\n保存先: 営業/.personal/a.md:\nEOF"]) assert.equal(typeof await run(command), 'number', command)
+  assert.equal(await run("rm $'\\\\w\\\\acme\\\\営業\\\\.personal\\\\a.md'", 'D:\\w\\acme'), 1)
+  assert.equal(await run('cat "$DIR"/../.personal/a.md'), unreadPathMessage('/../.personal/a.md'))
+  // A word that is code, an option or text is not sent back.
+  for (const command of [`python -c "print(open('C:/${FILE}').read())"`, `powershell -Command "Get-Content 'C:\\${bs(FILE)}'"`, `python x.py --out=C:/${FILE}`, `python x.py "--out=C:/${FILE}"`,
+    'git commit -m "営業/.personal/a.md: 直した"', 'grep "営業/.personal/a.md:12" log.txt', 'git show HEAD:営業/.personal/a.md', 'echo "保存; 営業/.personal/a.md: です"', 'echo "../営業/.personal/a.md: 見て."',
+    "cat > 営業/b.md <<'EOF'\n保存先: 営業/.personal/a.md:\nEOF"]) assert.equal(typeof await run(command), 'number', command)
   // A Mac's words are all read.
   assert.equal(await run("rm '/Users/m/会社/.personal/a:b.md'", '/Users/m/会社'), 1)
 })

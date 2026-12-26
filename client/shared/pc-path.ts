@@ -147,6 +147,15 @@ export function placeInCompany(root: string, target: string, cwd?: string): Writ
   return isWindowsFolder(root) ? placeOnWindows(root, target, cwd) : placeElsewhere(root, target, cwd)
 }
 
+/** Whether a word of a command is a path from the top that is not read (`/c\a`), or one that climbs past the top. */
+export function isUnreadFromTop(root: string, word: string, cwd?: string): boolean {
+  const unread = (written: string) => placeInCompany(root, written, cwd).kind === 'unknown'
+  if (/^[\\/]/.test(word)) return unread(word)
+  // Up to its last `..`: a word that is code or text (`HEAD:a`, `a.md: …`) is not one of these.
+  const climb = /^(?:[A-Za-z]:[\\/])?(?:[^:]*[\\/])?\.\.(?=[\\/])/.exec(word)?.[0]
+  return climb !== undefined && !isHome(word) && unread(climb)
+}
+
 /** The full Windows path of `target` in one spelling (`C:/a/b`), from `cwd`, else from the Windows folder `base`; null: not read. */
 export function windowsFullPath(target: string, base: string, cwd?: string): string | null {
   const top = readWindows(base, null)
