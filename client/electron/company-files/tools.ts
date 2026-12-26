@@ -13,9 +13,9 @@
  * it builds from these files into a downloaded folder.
  */
 import { z } from 'zod'
-import path from 'node:path'
 import { CompanyFilesApiError, type CompanyFilesApi } from './api'
 import { startLoopbackMcp } from '../agents/loopback-mcp'
+import { isWindowsFolder, isWrittenFromTop, placeInCompany } from '../../shared/pc-path'
 
 export const COMPANY_FILES_SERVER = 'acb_company_files'
 
@@ -82,12 +82,16 @@ const MAX_CALLS_PER_TURN = 60
  * outside the company folder.
  */
 export function toCompanyPath(raw: string | undefined, companyRoot?: string): string | null {
+  if (companyRoot && isWindowsFolder(companyRoot)) {
+    const place = placeInCompany(companyRoot, (raw ?? '').trim())
+    return place.kind === 'inside' ? place.rel : null
+  }
   let p = (raw ?? '').trim().replace(/\\/g, '/')
   if (companyRoot) {
     const root = companyRoot.replace(/\\/g, '/').replace(/\/+$/, '')
     if (p === root) return ''
     if (p.startsWith(`${root}/`)) p = p.slice(root.length + 1)
-    else if (path.isAbsolute(p) || /^[A-Za-z]:\//.test(p)) return null
+    else if (isWrittenFromTop(p)) return null
   }
   const segments = p.split('/').filter(s => s.length > 0 && s !== '.')
   if (segments.some(s => s === '..')) return null

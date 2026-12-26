@@ -34,7 +34,7 @@
 import type { HiddenFrom } from './record-switch-notices'
 import { isNotificationKind, JOB_OCCURRENCE_NOTIFICATION_KINDS, NOTIFICATION_DEFAULTS, NOTIFICATION_KINDS, NOTIFICATION_LIST_MAX, NUDGE_REFUSALS, RECORDLESS_NOTIFICATION_KINDS } from '../../shared/types/notifications'
 import type { NotificationItem, NotificationKind, NotificationList, NotificationSettings, NudgeResult } from '../../shared/types/notifications'
-import { companyNow, DEFAULT_COMPANY_TIME_ZONE, OVERDUE_NOTICE_HOUR } from '../../shared/core/calendar'
+import { companyNow, companyTimeMs, DEFAULT_COMPANY_TIME_ZONE, OVERDUE_NOTICE_HOUR } from '../../shared/core/calendar'
 import { jobOutcomeWords, jobStopCauseText } from '../../shared/core/job-words'
 import { isJobStopCause } from '../../shared/core/jobs'
 import type { LedgerEntry, LedgerValue } from '../../shared/core/record-ledger'
@@ -59,6 +59,7 @@ import { recordReader, type ConcernedReading } from './record-access'
 import type { RecordChange } from './record-engine'
 import { currentTypes } from './record-index'
 import { waitingFor } from './records'
+import { stuckTurns, type StuckTurn } from './stuck-turns'
 import { passedWaits } from './type-waits'
 import { logError, logId } from '../lib/error-log'
 import { isWaitsBeforeKey, waitOfRoundKey, waitRoundKey, waitsBeforeKey, waitsBeforeText, waitText } from '../../shared/core/type-waits'
@@ -280,6 +281,9 @@ export function dueTomorrowDays(today: string, holidays: string[]): { from: stri
 export const NOTIFICATION_KEEP_DAYS = 90
 /** An AI turn that has not moved for this long is reported to the requester (C-18). */
 export const AI_TURN_STUCK_MS = 24 * 60 * 60_000
+
+/** The key of the morning's notice to the person whose AI's turns are stuck (`writeStuckTurns`), then the day; a requester's is per record. */
+const STUCK_MORNING = 'ai_turn_stuck:morning:'
 
 /** Rows read per member before the kind and read filters (the list shows NOTIFICATION_LIST_MAX). */
 const ROWS_READ = 500
@@ -871,6 +875,32 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     return written
   }
 
+  /**
+   * A business type's records whose AI's turn did not move and that nobody else asked for (services/stuck-turns.ts): the
+   * person whose AI it waits for, one notice a business morning, with how many (`action`). Where somebody else asked, they
+   * are told instead (`dueRowsOf`).
+   */
+  function writeStuckTurns(companyId: string, handle: CompanyData): number {
+    const [timeZone, holidays] = [zoneOf(companyId), holidaysOf(companyId)]
+    const morning = overdueMorning(clock.nowMs(), timeZone, holidays)
+    const before = overdueMorning(companyTimeMs(`${morning}T00:00`, timeZone), timeZone, holidays)
+    const mayRead = readersIn(companyId, handle)
+    const current = currentTypes(handle.records)
+    const mine = new Map<string, StuckTurn[]>()
+    for (const turn of stuckTurns(handle, current, { before, morning, timeZone, stuckMs: AI_TURN_STUCK_MS })) {
+      const { record, requestedBy, assignee, holder } = turn
+      const def = current.get(record.type)?.definition
+      const asker = def && implementsInterface(def, 'work') && assignee !== null && requestedBy !== assignee ? requestedBy : null
+      if ((asker !== null && mayRead(asker, record)) || !mayRead(holder, record)) continue
+      const row: NotificationRow = { id: deps.ids.newId(), userId: holder, kind: 'ai_turn_stuck', recordId: record.id, recordVersion: turn.enteredVersion, action: '', actorId: null, actorKind: null, dedupeKey: null, createdAt: clock.now(), readAt: null }
+      if (writtenRows(companyId, [row]).length > 0) mine.set(holder, [...(mine.get(holder) ?? []), turn])
+    }
+    return writeComputed(companyId, handle, [...mine].map(([userId, turns]) => ({
+      id: deps.ids.newId(), userId, kind: 'ai_turn_stuck', recordId: turns[0].record.id, recordVersion: turns[0].enteredVersion, action: String(turns.length),
+      actorId: null, actorKind: null, dedupeKey: `${STUCK_MORNING}${morning}`, createdAt: clock.now(), readAt: null,
+    })))
+  }
+
   /** The read-time safety net: what the member asked for, by the clock's rule (no duplicates: same keys). */
   function computeDue(member: Member, handle: CompanyData, reader: ReturnType<typeof recordReader>) {
     const defs = requestTypes(handle)
@@ -1007,6 +1037,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       case 'after_meeting_not_started':
         return `${t}のあとの準備が、まだ始まっていません。会議を開いて［もう一度］を押してください`
       case 'ai_turn_stuck':
+        if (row.dedupeKey?.startsWith(STUCK_MORNING)) return `${t}${Number(row.action) > 1 ? `など ${row.action} 件` : ''}で、AI の番が 24 時間以上進んでいません。開いて確かめてください`
         return `${t}の AI の番が 24 時間以上進んでいません。担当の人のアプリが閉じているかもしれません`
       case 'wait_over': {
         const to = entry()?.toState
@@ -1151,6 +1182,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       try { waits = writeWaits(companyId, handle, limit) } catch (err) {
         // The company's other notices never wait for these.
         logError('notifications', 'waits of business types failed', err, { company: logId(companyId) })
+      }
+      try { waits += writeStuckTurns(companyId, handle) } catch (err) {
+        logError('notifications', 'stuck AI turns of business types failed', err, { company: logId(companyId) })
       }
       const defs = requestTypes(handle)
       if (defs.size === 0) return waits

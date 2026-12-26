@@ -24,7 +24,7 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 import {
-  acbToExternal, approverFor, checkMappingAgainstProperties, closingMoveFields, combineUse, effectiveFieldPolicy, effectiveOperationPolicy, externalToAcb, moneyNotWholeYen, moneyPropertiesNotWholeYen, writeViews,
+  acbToExternal, approverFor, checkMappingAgainstProperties, closingMoveFields, combineUse, effectiveFieldPolicy, effectiveOperationPolicy, externalToAcb, moneyNotWholeYen, moneyPropertiesNotWholeYen, withoutLeavers, writeViews,
   mappingPlaceProblems, newMappingProblems, parsePluginManifest, parsePluginMapping, pluginAvailableTo, typeNameLayerProblem, validatePluginPackage,
   type AcbValue, type PluginMapping, type PluginPackage,
 } from '../../../shared/core/plugins'
@@ -495,6 +495,16 @@ describe('translating values', () => {
     const out = acbToExternal(p, other.value, 'deal', { confidence: 'a' })
     expect(out).toEqual({ ok: true, properties: { forecast_probability: '0.8' } })
     expect(externalToAcb(p, other.value, 'deal', { forecast_probability: '0.8' }).values).toEqual({ confidence: 'a' })
+  })
+
+  it('someone who left the company: their outside number reads as nobody (never kept with whoever had it), and nothing is written with it', () => {
+    const now = withoutLeavers(p.mapping, id => id !== 'member-a')
+    expect(externalToAcb(p, now, 'deal', { owner_id: '75123001' })).toMatchObject({ values: { assignee: null }, problems: [expect.stringContaining('会社にいない')] })
+    expect(externalToAcb(p, now, 'deal', { owner_id: '75123002' })).toEqual({ values: { assignee: 'member-b' }, problems: [] })
+    // 「担当者なし」 is never sent as the number of the person who left, nor is that person.
+    expect(acbToExternal(p, now, 'deal', { assignee: null }).ok).toBe(false)
+    expect(acbToExternal(p, now, 'deal', { assignee: 'member-a' }).ok).toBe(false)
+    expect(acbToExternal(p, now, 'deal', { assignee: 'member-b' })).toEqual({ ok: true, properties: { owner_id: '75123002' } })
   })
 
   it('refuses to write a field the mapping does not write back, or a value it cannot translate, and writes nothing', () => {

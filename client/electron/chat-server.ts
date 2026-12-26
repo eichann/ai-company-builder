@@ -43,7 +43,8 @@ import {
 import { createChunkInjector, limitedUIMessageStreamResponse, toolFailuresAsText, type ChunkInjector } from './ui-stream-limits'
 import { acbToolDisplays, toolDisplayTransform } from './tool-display-stream'
 import type { AgentConnection, AgentEvent, AgentHostConfig, AskUser, TurnSandbox } from './agents/connection'
-import { SANDBOX_INSTRUCTIONS, SANDBOX_MESSAGES, decideTurnSandbox, sandboxPlatform, type ResolvedSandbox, type SandboxHost } from '../shared/agents/sandbox-policy'
+import { SANDBOX_INSTRUCTIONS, SANDBOX_MESSAGES, decideTurnSandbox, type ResolvedSandbox, type SandboxHost } from '../shared/agents/sandbox-policy'
+import { osAbilities } from './os-abilities'
 import { BROWSER_WORDS } from '../shared/browser-operation'
 import type { AgentSandboxSettings } from '../../shared/core/agent-sandbox'
 import { CHOICE_PART_TYPE, type ChoicePromptRecord, type ChoiceQuestion, type ChoiceResult } from '../shared/choice-prompt'
@@ -998,7 +999,7 @@ export async function startChatServer(config: ChatServerConfig) {
     // member's OS user with no sandbox of their own, so enforce degrades — stopped by 「AI を使えなくする」, else marked.
     const sandboxInput = companyId && companyRootPath
       ? await Promise.resolve(config.getAgentSandbox?.(companyId, companyRootPath)).catch(() => undefined) : undefined
-    const sandboxDecision = sandboxInput ? decideTurnSandbox(sandboxInput.settings, sandboxInput.host, can.sandbox && sandboxPlatform(process.platform)) : undefined
+    const sandboxDecision = sandboxInput ? decideTurnSandbox(sandboxInput.settings, sandboxInput.host, can.sandbox && osAbilities().enclosesCommands) : undefined
     if (sandboxDecision && sandboxDecision.mode !== 'off' && sandboxDecision.degraded) {
       // This agent / computer cannot take the sandbox (Windows, an agent without it):
       // the company decides — no AI, or record only (owner decision: record only first).

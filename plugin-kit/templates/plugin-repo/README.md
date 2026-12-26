@@ -17,6 +17,7 @@
 
    - `--kind acb-only`: ACB の中だけで完結する（つなぎ先なし・外の仕組みへの操作なし）
    - `--kind connector`（既定）: つなぎ先を使う。練習用のつなぎ先つき
+   - `--with <連携の id>`（`--kind` の代わり）: 手元にある連携を使う。何ができるかは `connectors <連携の id>` で見る
 4. `types/`・`steps/`・`plugin.yaml`・`ui/` を書き換え、`<id>.sample.json` の見本の会社も合わせる
 5. 道具箱の README の順番で確かめる。本物の権限と承認は `test` と `preview --real` で見る（どちらの形でも動きます）
 6. PR を出す。CI（check・画面のテスト・受け入れのケース）が通らないとマージできません。マージすると版のタグが付き、運用担当に渡す plugins.lock の行が CI の要約に出ます
