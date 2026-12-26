@@ -34,6 +34,7 @@ export type SitePage = GatedPage & {
   on(event: 'input-event', listener: (event: unknown, input: { type: string }) => void): unknown
   on(event: 'will-prevent-unload', listener: (event: { preventDefault(): void }) => void): unknown
   once(event: 'did-stop-loading' | 'destroyed', listener: () => void): unknown
+  removeListener(event: 'did-stop-loading' | 'destroyed', listener: () => void): unknown
 }
 /** What is used of a window. */
 export interface SiteWindow<Page extends SitePage> extends ShowableWindow {
@@ -224,8 +225,14 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
   const loaded = async (on: Page): Promise<boolean> => {
     if (on.isDestroyed() || !on.isLoadingMainFrame()) return true
     await new Promise<void>(resolve => {
-      const timer = setTimeout(resolve, SCRIPT_MS)
-      const done = () => { clearTimeout(timer); resolve() }
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const done = () => {
+        clearTimeout(timer)
+        on.removeListener('did-stop-loading', done)
+        on.removeListener('destroyed', done)
+        resolve()
+      }
+      timer = setTimeout(done, SCRIPT_MS)
       on.once('did-stop-loading', done)
       on.once('destroyed', done)
     })

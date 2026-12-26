@@ -228,7 +228,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
     {(ownCard || phase === 'running') && <Button disabled={busy} onClick={onPause}>{W.pause}</Button>}
     {choosing && <Button disabled={busy} onClick={onCancel}>{W.cancel}</Button>}
     {stop?.kind === 'login' && (goOnFirst ? signIn : goOnSigned)}
-    {stop?.kind === 'could-not' && stop.account && <Button disabled={busy} onClick={onOpenSite}>{W.openSite}</Button>}
+    {stop?.kind === 'could-not' && (stop.account || stop.openSite) && <Button disabled={busy} onClick={onOpenSite}>{W.openSite}</Button>}
     {stop?.kind === 'unknown' && <>
       <Button onClick={onOpenSite}>{W.openSite}</Button>
       <Button disabled={busy} onClick={() => onAnswer(stop.row, true)}>{W.was}</Button>

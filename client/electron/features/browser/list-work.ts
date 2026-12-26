@@ -216,10 +216,12 @@ function rowAfter(g: RowRun): { now: ListRowNow | null; stop: ListStop | null } 
   if (bySite) return { now: { state: 'refused', why: T.siteRefused(bySite.status) }, stop: null }
   const ofEnd: ListStop | null = end?.kind !== 'stopped' ? null
     : end.why === 'need-login' ? { kind: 'login', row: g.row }
+      : end.why === 'other-account' || end.why === 'account-unread' ? { kind: 'could-not', why: end.why === 'other-account' ? T.accountChanged : T.accountUnread, openSite: true }
       : NOT_THE_ROW.includes(end.why) ? { kind: 'could-not', why: end.why === 'earlier-unknown' ? T.inDoubt : fact(BROWSER_WORK_WORDS.stoppedBy[end.why]) } : null
   const stop = g.stop ?? ofEnd ?? (g.ended ? null : { kind: 'could-not', why: fact(g.words || BROWSER_WORK_WORDS.failed) })
   // Let in once, the server never takes this row under this name again.
-  if (g.let) return { now: { state: 'not-sent', why: T.notLeft }, stop }
+  // Said on the row too: the last row of a list leaves it through, with no stop to say why.
+  if (g.let) return { now: { state: 'not-sent', why: end?.kind === 'stopped' && (end.why === 'other-account' || end.why === 'account-unread') ? WORK_WRITE_WHY_WORDS[end.why] : T.notLeft }, stop }
   if (stop || g.halted) return { now: null, stop: g.halted ? null : stop }
   const refused = g.ended?.notDone.filter(r => r.why !== null).at(-1)
   const why = g.differs !== null ? W.heldOther(g.differs) : refused?.why ? WORK_WRITE_WHY_WORDS[refused.why] : end?.kind === 'stopped' ? fact(BROWSER_WORK_WORDS.stoppedBy[end.why]) : T.noWrite

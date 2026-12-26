@@ -23,7 +23,7 @@
 //
 // **One at a time**: a second write the page makes waits until the first's result is recorded (a promise chain), so two
 // writes never travel to a site together and the server never sees a permit while one is in flight. **Never again**: a
-// write that left without an answer is `unknown`, the run sends nothing more (`locked`), and nothing here resends — the
+// write that left without an answer is `unknown`, the run sends nothing more (`halted`), and nothing here resends — the
 // page's own retry is a new hold that needs a new unit. A write held when the run stops or the window goes is failed,
 // never sent. No Electron; the HTTP client and the clocks are injected.
 import {
@@ -40,6 +40,7 @@ import type { BrowserLinesAnswer } from './lines-api'
 import { browserHeldWriteFingerprint } from '../../../../shared/core/browser-press'
 import { BROWSER_CONFIRM_BUTTON_DEFAULT } from '../../../../shared/core/browser-skill'
 import { assembleHeldParts, attachCardItem, type AssembledBody, type AttachedFile } from '../../../shared/browser-attach'
+import { allKeptBack, type AccountStop, type WriterHalt } from '../../../shared/browser-work-outcome'
 
 /** The server's frames routes as one write uses them (the member's session; the permit and a sure report carry this PC's key). */
 export interface FrameWritesApi {
@@ -176,10 +177,10 @@ export interface FrameWriterDeps {
   readAgain?(heldPath: string, sent: Readonly<Record<string, string>> | null): Promise<'unchanged' | null>
   /**
    * Whether the site still has the account it had when the run's work began (a Skill's `account_marker`), asked right
-   * before each permit: false (missing, unreadable or changed) → nothing is sent and nothing more of the run is. Absent: the
-   * Skill declares no marker.
+   * before each permit: anything but null (changed, or not readable: a throw is that too) → nothing is sent and nothing more
+   * of the run is. Absent: the Skill declares no marker.
    */
-  sameAccount?(): Promise<boolean>
+  accountStop?(): Promise<AccountStop | null>
   /** The run's promise (absent or null: none — an older server; nothing is checked and only the old reports are sent). */
   promise?: () => WriterPromise | null
   /** The person's press for a `confirm: person` frame (absent or null: such a write is refused, never sent). */
@@ -208,7 +209,7 @@ export interface FrameWriterDeps {
    * the run then sends nothing more. `local`: the app's own check refused it first (the site's account is not the one the
    * work began with, as a real run would refuse it), so the server is not asked. Absent: a real run.
    */
-  trial?: (q: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck } | { frame: number; local: 'other-account' }) => Promise<void>
+  trial?: (q: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck } | { frame: number; local: AccountStop }) => Promise<void>
   now?: () => number
   monoMs?: () => number
 }
@@ -232,11 +233,13 @@ export function createFrameWriter(deps: FrameWriterDeps) {
   const now = deps.now ?? Date.now
   const monoMs = deps.monoMs ?? (() => performance.now())
   const records: FrameWriteRecord[] = []
+  const accountStop = async (): Promise<AccountStop | null> => (deps.accountStop ? deps.accountStop().catch(() => 'account-unread' as const) : null)
   const log: BrowserRunWriteStep[] = []
   let chain: Promise<unknown> = Promise.resolve()
   let closed = false
-  /** A write may have been sent without an answer (or its result could not be recorded): nothing more in this run. */
-  let locked = false
+  /** Why nothing more is sent in this run, or null. In doubt (a write may have been sent without an answer, or its result could not be recorded) stands over the account, whichever came first. */
+  let halted: WriterHalt | null = null
+  const halt = (why: WriterHalt) => { if (halted === null || why === 'in-doubt') halted = why }
   /** The server said the run is over (ended, refused by the gate). */
   let over = false
   /**
@@ -324,8 +327,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       if (a.ok) { built = a; readable = { kind: 'text', text: a.fieldsText } } else if (a.problem === 'unreadable') readable = { kind: 'unreadable' }
     }
     const shapeOf = readHeldWrite({ method: held.method, url: held.url, host: deps.host, contentType: held.contentType, body: readable })
-    // Stopped, locked, over, abandoned: nothing is sent (the page sees a failure).
-    if (closed || locked || over || !deps.going()) {
+    // Stopped, halted, over, abandoned: nothing is sent (the page sees a failure).
+    if (closed || halted || over || !deps.going()) {
       keep({ line: h.line, outcome: originalMayHaveGone ? 'unknown' : 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'run-over' }, originalMayHaveGone ? 'unknown' : 'not-sent')
       return fail
     }
@@ -346,7 +349,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     if (unseen && deps.lookedAfter && (!('mismatch' in picked) || picked.mismatch === 'made')) {
       const lookedAfter = deps.lookedAfter
       await look()(async page => { const shown = await lookedAfter(page).catch((): AfterSendLook => 'unread'); return shown === 'unread' ? 'page' : shown })
-      if (closed || locked || over || !deps.going()) {
+      if (closed || halted || over || !deps.going()) {
         keep({ line: h.line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'run-over' }, 'not-sent')
         return fail
       }
@@ -373,9 +376,10 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     if (deps.trial) {
       over = true
       // The site's account, as a real run asks it right before a permit (Codex review): another one is a refusal of its own.
-      if (deps.sameAccount && !(await deps.sameAccount().catch(() => false))) {
-        await deps.trial({ frame: frame.frame, local: 'other-account' }).catch(() => {})
-        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'other-account' }, 'refused')
+      const notTheSame = await accountStop()
+      if (notTheSame) {
+        await deps.trial({ frame: frame.frame, local: notTheSame }).catch(() => {})
+        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: notTheSame }, 'refused')
         return fail
       }
       const promise = deps.promise?.() ?? null
@@ -386,12 +390,13 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     }
     // The site's account (a Skill's `account_marker`): asked before the person is asked anything for this write (a question
     // or a press that would be refused anyway is not asked for: owner 12-23, fewer presses), again after the read before it,
-    // and once more inside the permit's `ready` (it may change while a card waits). Another account or none readable: this
+    // and once more inside the permit's `ready` (it may change while a card waits). Another account or none readable (told apart): this
     // write is refused and nothing more of the run is sent.
     const otherAccount = async () => {
-      if (!deps.sameAccount || (await deps.sameAccount().catch(() => false))) return false
-      locked = true
-      keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'other-account' }, 'refused')
+      const why = await accountStop()
+      if (!why) return false
+      halt(why)
+      keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why }, 'refused')
       return true
     }
     if (await otherAccount()) return fail
@@ -440,7 +445,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         asking--
         askEnded = performance.now()
         h.asking = false
-        if (closed || locked || over || !deps.going()) {
+        if (closed || halted || over || !deps.going()) {
           keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'run-over' }, 'not-sent')
           return fail
         }
@@ -473,7 +478,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         asking--
         askEnded = performance.now()
         h.asking = false
-        if (closed || locked || over || !deps.going()) {
+        if (closed || halted || over || !deps.going()) {
           keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'run-over' }, 'not-sent')
           return fail
         }
@@ -504,7 +509,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       asking--
       askEnded = performance.now()
       h.asking = false
-      if (closed || locked || over || !deps.going()) {
+      if (closed || halted || over || !deps.going()) {
         keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'run-over' }, 'not-sent')
         return fail
       }
@@ -527,7 +532,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       askEnded = performance.now()
       h.asking = false
       if ('id' in answer) application = { id: answer.id, page: 1, part: answer.part }
-      if (!application || closed || locked || over || !deps.going()) {
+      if (!application || closed || halted || over || !deps.going()) {
         const why = 'why' in answer ? answer.why : 'run-over'
         keep({ line, outcome: 'why' in answer ? 'refused' : 'not-sent', status: null, sent: null, path: null, answerText: null, why }, 'why' in answer ? 'refused' : 'not-sent')
         return fail
@@ -545,13 +550,16 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     if (deps.readBefore) await deps.readBefore(shape.path).catch(() => {})
     if (await otherAccount()) return fail
     let permit: BrowserFramePermit | null = null
+    /** The account kept it back inside `ready`, before any permit. */
+    let keptBack: AccountStop | null = null
     let askedMono = 0
     let askedWall = 0
     const outcome = await held.send({
       // The permit, after the write session is prepared (its seconds never eat into the permit's 5).
       ready: async () => {
-        if (closed || locked || over || !deps.going()) return false
-        if (deps.sameAccount && !(await deps.sameAccount().catch(() => false))) { locked = true; return false }
+        if (closed || halted || over || !deps.going()) return false
+        keptBack = await accountStop()
+        if (keptBack) { halt(keptBack); return false }
         askedMono = monoMs()
         askedWall = now()
         // The press's fingerprint made again from the write held now (never the one the card was made from).
@@ -565,7 +573,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         if (a.kind === 'refused' && a.code && RUN_OVER.has(a.code)) over = true
         // A pressed write whose permit answer was lost: the press may be used up by a permit this app never saw. Nothing
         // more is sent in this run (never a second press for the same thing); the server's time makes its write unknown.
-        if (press && a.kind === 'no-answer') locked = true
+        if (press && a.kind === 'no-answer') halt('in-doubt')
         if (a.kind !== 'ok' || !isPermit(a.value) || a.value.frame !== frame.frame) return false
         permit = a.value
         h.write = a.value.write
@@ -576,7 +584,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       },
       // The last check, synchronously right before the request leaves: the permit still fresh on both clocks, the run going.
       beforeSend: () => {
-        if (!permit || closed || locked || over || !deps.going()) return false
+        if (!permit || closed || halted || over || !deps.going()) return false
         const valid = Math.min(permit.validMs, PERMIT_MAX_MS)
         const mono = monoMs() - askedMono
         const wall = now() - askedWall
@@ -589,13 +597,15 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       // Never left: told `not_sent` when a unit was taken (no permit: nothing to tell) — unless the page's original may
       // have gone out on its own (the window's DevTools connection went): then `unknown`.
       if (originalMayHaveGone) {
-        locked = true
+        halt('in-doubt')
         if (permitted) await report(permitted.write, 'unknown', 'context-changed')
         keep({ line, outcome: 'unknown', status: null, sent: sentFields(shape), sentWhole: sentBodyWhole(shape), path: shape.path, answerText: null, write: permitted?.write ?? null, permittedAt: permitted?.permittedAt ?? null }, 'unknown')
         return fail
       }
-      if (permitted && !(await report(permitted.write, 'not_sent', 'permit-late'))) locked = true
-      keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: permitted ? 'stopped-before-send' : 'no-permit' }, 'not-sent')
+      if (permitted && !(await report(permitted.write, 'not_sent', 'permit-late'))) halt('in-doubt')
+      const why = keptBack as AccountStop | null
+      if (why) keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why }, 'refused')
+      else keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: permitted ? 'stopped-before-send' : 'no-permit' }, 'not-sent')
       return fail
     }
     const write = (permitted as BrowserFramePermit | null)?.write ?? 0
@@ -603,18 +613,18 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     const answer = outcome.answer
     if (!answer) {
       // It may have reached the site: unknown, the run sends nothing more, and it is never sent again.
-      locked = true
+      halt('in-doubt')
       await report(write, 'unknown', 'no-answer')
       keep({ line, outcome: 'unknown', status: null, sent: sentFields(shape), sentWhole: sentBodyWhole(shape), path: shape.path, answerText: null, ...ids }, 'unknown')
       return fail
     }
     // The core's one rule (browserWriteAnswerKind): 2xx / 3xx done (but a 3xx away); a 4xx that proves it was not taken → refused (the run
     // goes on: the page shows its error and a corrected try is a new write, its own permit and unit; nothing is resent
-    // here); anything else → unknown, locked (the safe side).
+    // here); anything else → unknown, halted (the safe side).
     // A redirect away (another host, a sign-in page) is not done: its Location, read against the address the write went to.
     const location = (answer.headers ?? []).find(([k]) => k.toLowerCase() === 'location')?.[1] ?? null
     const kind = browserWriteAnswerKind(answer.status, { location: location === null ? null : absoluteFrom(location, held.url), host: deps.host })
-    if (kind === 'unknown') locked = true
+    if (kind === 'unknown') halt('in-doubt')
     const tell = async (result: typeof kind, signedOut = false): Promise<void> => {
       lastSent = result === 'done' ? told : null
       // What it made, when a later frame may write only to that (a done write of such a frame; none read → none kept) — and,
@@ -629,13 +639,13 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         : undefined
       const recorded = await report(write, result, result === 'unknown' ? 'other-state' : undefined, createdNow, refusal === 'unchanged' && promise ? 'unchanged' : undefined)
       // A result the server did not record: nothing more is sent in this run (the server's time-out makes it unknown).
-      if (!recorded) locked = true
+      if (!recorded) halt('in-doubt')
       else if (createdNow !== undefined) {
         madeAll.add(createdNow)
         if (makers.has(frame.frame)) made.set(frame.frame, (made.get(frame.frame) ?? new Set()).add(createdNow))
       }
       // A refusal the server did not record is kept as unknown (an older server does not know `refused`: its run log would
-      // refuse `site-refused` whole; independent review of #859) — the run is locked above anyway.
+      // refuse `site-refused` whole; independent review of #859) — the run is halted above anyway.
       const kept: BrowserRunWriteOutcome = result === 'refused' ? (recorded ? 'site-refused' : 'unknown') : result
       keep({
         line, outcome: kept, status: result === 'done' ? null : answer.status, sent: sentFields(shape), sentWhole: sentBodyWhole(shape), path: shape.path,
@@ -651,7 +661,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         const unlooked = shown === 'none' || (shown === 'page' && held.page?.gone() === true)
         const signIn = shown === 'sign-in' || (unlooked && ASKS_PASSWORD_RE.test(answer.body))
         if (!signIn && shown !== 'unread') return tell('done')
-        locked = true
+        halt('in-doubt')
         return tell('unknown', signIn)
       }
     } else await tell(kind)
@@ -671,7 +681,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       chain = next.catch(() => undefined)
       return next.catch((): HeldPageWriteAnswer => {
         keepRecord(h, { line: h.line, outcome: 'unknown', status: null, sent: null, path: null, answerText: null, write: h.write, permittedAt: h.permittedAt }, 'unknown')
-        locked = true
+        halt('in-doubt')
         return { kind: 'fail' }
       })
     },
@@ -681,14 +691,14 @@ export function createFrameWriter(deps: FrameWriterDeps) {
      * Given up on the writes still held (independent review of #856): the wait for the one on its way ran out, or the
      * window's DevTools connection went while one was held (`detached`: the page's original may have gone out on its own).
      * Every write held and not yet kept is kept as `unknown` now (the card, the AI's words and the run log say so), the run
-     * is locked and closed — nothing more is sent; a held one not sent yet never will be.
+     * is halted and closed — nothing more is sent; a held one not sent yet never will be.
      */
     abandon(why: 'timeout' | 'detached') {
       if (why === 'detached' && pending.size > 0) originalMayHaveGone = true
       else if (why === 'detached') leftUnrecorded = true
       closed = true
       gaveUp = true
-      if (pending.size > 0) locked = true
+      if (pending.size > 0) halt('in-doubt')
       // A write still waiting for the person's answer on the card has asked for no permit: it was never sent (unless the
       // page's original may have gone out on its own).
       for (const h of [...pending]) {
@@ -729,7 +739,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     gaveUp: () => gaveUp,
     /** The window lost the page while a write of it may have gone out that is in no record here. */
     leftUnrecorded: () => leftUnrecorded,
-    locked: () => locked,
+    /** Why nothing more is sent in this run, or null. The account's word only while everything on record was kept back before it left. */
+    halted: (): WriterHalt | null => (halted === null || (allKeptBack(records.map(r => r.outcome)) && !unseen && !leftUnrecorded) ? halted : 'in-doubt'),
     records: () => records.slice(),
     log: () => log.slice(),
     /** A frame's remaining units (for the operator's material). */
