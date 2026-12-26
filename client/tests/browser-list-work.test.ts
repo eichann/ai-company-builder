@@ -88,6 +88,7 @@ interface Over {
   admit?: (n: number) => BrowserLinesAnswer | null
   confirm?: () => BrowserLinesAnswer
   recorded?: string
+  older?: true
 }
 
 /** The server's applications as far as a list needs them (its own rules are tested in the server). */
@@ -100,7 +101,7 @@ function world(subject: Subject, over: Over = {}) {
   const store: BrowserListStore<KeptList> = { ...real, save: (o, k) => (over.save && !over.save(k) ? false : real.save(o, k)) }
   const onDisk = () => real.all({ server: 's', userId: 'u-1', companyId: COMPANY })[0]?.kept
   const server = createListServer({
-    log, register: over.register, admit: over.admit, confirm: over.confirm, recorded: over.recorded,
+    log, register: over.register, admit: over.admit, confirm: over.confirm, recorded: over.recorded, older: over.older,
     // What the disk says at the very moment the row may leave.
     onAdmit: () => ` disk:${Object.values(onDisk()?.run.states ?? {}).filter(s => s.state === 'unknown').length}`,
   })
@@ -494,6 +495,18 @@ describe('what stops it', () => {
         assert.equal(w.site.length, FURNITURE.table.rows.length)
       })
     }
+  }
+  for (const older of [undefined, true] as const) {
+    it(`refused by the site and never read again${older ? ', on a server that does not say so' : ''}: what the member saw stands, and a row they saw in never goes again`, async () => {
+      const w = world(FURNITURE, { site: n => (n === 3 ? 422 : 200), older })
+      await w.toRest()
+      await w.pressRest()
+      const { row } = (await w.until(x => x.phase === 'stopped')).stop as { row: number }
+      await w.act({ do: 'answer', row, was: true })
+      const end = await w.until(x => x.phase === 'finished')
+      assert.deepEqual([states(end)[row], w.view().message ?? null, w.log.filter(l => l === 'confirm done').length], ['done', null, 1])
+      assert.equal(w.site.length, FURNITURE.table.rows.length)
+    })
   }
   it('every write is on the record, and the late answer says it was not sent: the record goes before what the member saw', async () => {
     const w = world(FURNITURE, { site: n => (n === 3 ? null : 200), recorded: 'not_sent' })

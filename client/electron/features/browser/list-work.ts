@@ -23,7 +23,7 @@ import { listBeside, listDiffers, listExpected, listPart, listUnplaced, listSame
 import { listRespelled } from '../../../shared/browser-list-spelling'
 import { BROWSER_LIST_TOOL_WORDS as T, LIST_VERB, type BrowserListAction, type BrowserListResult, type BrowserListView, type ListColumn } from '../../../shared/browser-list-card'
 import { BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS, WORK_WRITE_WHY_WORDS, pressValueShowable, type WorkAnswered } from '../../../shared/browser-frame-writes'
-import type { WorkOutcome, WorkStopReason } from '../../../shared/browser-work-outcome'
+import { doubtNow, type WorkOutcome, type WorkStopReason } from '../../../shared/browser-work-outcome'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
 import { logErrorKind, safeLog, type SafeLog } from '../../app-log'
 import type { FrameWriteRecord, WriterApplication } from './frame-writes'
@@ -548,10 +548,11 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       if (!Array.isArray(writes)) return T.offline
       // None: the app closed before the site could have got anything of this run.
       const w = (writes as BrowserFrameWriteView[])[0]
-      const seen = was && doubt.recorded !== true
-      if (w && (w.state === 'done' || w.state === 'verified')) is = was || w.state === 'verified' || 'taken'
-      else if (w && (w.state === 'not_sent' || (w.state === 'refused' && w.checked === true))) is = seen
-      else if (w?.confirmed) is = w.confirmed.answer === 'done' || seen
+      const now = w ? doubtNow({ ...w }) : null
+      // The site took it, and neither the app nor the member saw it there: in, and said so.
+      if (now?.is === 'done') is = was || now.by !== 'site' || 'taken'
+      // This write is not there; one nobody recorded may be, and then what the member saw stands.
+      else if (now?.is === 'not_done') is = was && doubt.recorded !== true
       else if (w) {
         const a = await deps.api.frameConfirm(l.owner.companyId, doubt.runId, { write: w.write, answer: was ? 'done' : 'not_done' }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         if (a.kind !== 'ok') return a.kind === 'refused' && a.code === 'BROWSER_TOO_EARLY' ? T.tooEarly : T.offline

@@ -295,15 +295,21 @@ export function workOutcomeOf<W extends WorkWrite>(input: WorkOutcomeInput<W>): 
 
 /**
  * What the server's own copy of a write in doubt says now (`writes[]` of `GET /browser-frame-runs/:runId`): settled by the
- * person's answer or by the site (a late sure answer, or a refusal read again and found unchanged), or still open until
- * `from`. Null: it says nothing, so the write stays in doubt as it was.
+ * person's answer (nothing the server hears later changes it), by the site (a late sure answer, or a refusal read again
+ * and found unchanged), by the app's reading it back there, or by the app's word that it never left; or still open until
+ * `from`. Null: it says nothing, so the write stays in doubt as it was. The one reader: a single request's card and a list
+ * both take it from here.
  */
-export function doubtNow(write: Readonly<Record<string, unknown>>): { is: 'done' | 'not_done'; by: 'person' | 'site' } | { is: 'open'; from: string } | null {
+export type DoubtNow = { is: 'done'; by: 'person' | 'site' | 'read-back' } | { is: 'not_done'; by: 'person' | 'site' | 'app' } | { is: 'open'; from: string }
+
+export function doubtNow(write: Readonly<Record<string, unknown>>): DoubtNow | null {
   const answer = (write.confirmed as { answer?: unknown } | null | undefined)?.answer
   if (answer === 'done' || answer === 'not_done') return { is: answer, by: 'person' }
-  if (write.state === 'done' || write.state === 'verified') return { is: 'done', by: 'site' }
-  // Read again and found unchanged (or an older server, which says nothing of it): not saved.
-  if (write.state === 'refused' && write.checked !== false) return { is: 'not_done', by: 'site' }
+  if (write.state === 'done') return { is: 'done', by: 'site' }
+  if (write.state === 'verified') return { is: 'done', by: 'read-back' }
+  if (write.state === 'not_sent') return { is: 'not_done', by: 'app' }
+  // Read again and found unchanged. A refusal without that word (an older server says nothing of it) is no proof: in doubt.
+  if (write.state === 'refused' && write.checked === true) return { is: 'not_done', by: 'site' }
   if ((write.state === 'unknown' || write.state === 'refused') && typeof write.confirmableAt === 'string' && Number.isFinite(Date.parse(write.confirmableAt))) return { is: 'open', from: write.confirmableAt }
   return null
 }

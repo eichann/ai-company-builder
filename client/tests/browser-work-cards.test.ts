@@ -548,7 +548,7 @@ test('not known whether a write was sent stays so until the person or the server
     stillUnknown(w)
   }
   // What the server holds that settles nothing: another write's state, a refusal nobody checked against the site.
-  for (const writes of [[{ write: 2, state: 'refused', checked: true }], [{ write: 1, state: 'refused', checked: false }], [{ write: 1, state: 'sending' }], 'x']) {
+  for (const writes of [[{ write: 2, state: 'refused', checked: true }], [{ write: 1, state: 'refused', checked: false }], [{ write: 1, state: 'refused' }], [{ write: 1, state: 'sending' }], 'x']) {
     const w = await inDoubt({ confirm: async () => LOST, held: () => ok({ writes }) })
     assert.equal((await w.wiring.confirm(COMPANY, RUN, 'not_done'))?.ok, false)
     stillUnknown(w)

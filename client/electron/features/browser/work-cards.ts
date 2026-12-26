@@ -337,7 +337,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
     if (!write) return
     const told = doubtNow(write)
     if (told?.is === 'open') doubt.from = told.from
-    else if (told) await settleDoubt(e, told.is, told.is === 'done' ? (told.by === 'person' ? CW.confirmedDone : CW.lateDone) : told.by === 'person' ? CW.confirmedNotDone : CW.lateRefused)
+    else if (told) await settleDoubt(e, told.is, told.is === 'done' ? (told.by === 'person' ? CW.confirmedDone : CW.lateDone) : told.by === 'person' ? CW.confirmedNotDone : told.by === 'app' ? CW.confirmSettledElsewhere : CW.lateRefused)
   }
 
   /** This member's card (the main window's IPC asks it; the renderer never gets the approval value). */
