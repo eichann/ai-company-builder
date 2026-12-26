@@ -37,6 +37,8 @@ export interface ReminderOffer {
   members: Array<{ id: string; name: string }>
   /** What to know before the press, in words (too few times to reach the 2nd step, perhaps): never folded. */
   warnings: string[]
+  /** Whom it goes to could not be checked on the site, in words: the box comes off, and this stands in sight whether it is on or off. */
+  notSeen?: string
 }
 
 export type ReminderSendState = 'sending' | 'sent' | 'not_sent' | 'unknown'
@@ -304,7 +306,7 @@ export function readReminderOffer(v: unknown): ReminderOffer | null {
   // Everyone it can go to is drawn with every text, in the steps' order: nobody gets one the member was not shown.
   const everyone = remindable(steps)
   if (everyone.length === 0 || letters.length !== everyone.length || letters.some((l, i) => l.step !== everyone[i].step || l.name !== everyone[i].name || l.texts.length !== texts.length)) return null
-  return { hash: o.hash, via: o.via, steps, times, texts, letters, waitHours: o.waitHours, on: o.on, watchesSource: o.watchesSource, stepNamesOnly: o.stepNamesOnly, skipped, members, warnings }
+  return { hash: o.hash, via: o.via, steps, times, texts, letters, waitHours: o.waitHours, on: o.on, watchesSource: o.watchesSource, stepNamesOnly: o.stepNamesOnly, skipped, members, warnings, ...(isText(o.notSeen) ? { notSeen: o.notSeen } : {}) }
 }
 
 const SEND_STATES: readonly unknown[] = ['sending', 'sent', 'not_sent', 'unknown'] satisfies ReminderSendState[]

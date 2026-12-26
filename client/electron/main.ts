@@ -472,7 +472,7 @@ registerEnvIpc(ipc, { paths: allowedRoots })
 const claudeSignIn = createClaudeSignIn({
   cliPath: () => claudeCli.status().cliPath,
   env: () => shellEnv.env(),
-  readVersion: (cli, env) => readCliVersionOutput(cli, env),
+  readVersion: async (cli, env) => (await readCliVersionOutput(cli, env)) ?? '',
   // quiet: the CLI's sign-in output is never logged.
   spawn: (cli, args, env, cwd) => spawnAgentProcess({ command: cli, args, env, cwd, quiet: true }),
   kill: (child, signal) => stopHostProcess(child as ReturnType<typeof spawnAgentProcess>, signal),

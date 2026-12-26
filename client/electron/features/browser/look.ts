@@ -34,6 +34,7 @@ export const LOOK_TIMES = Object.freeze({ totalMs: 2 * 60_000, drawMs: 10_000, e
 const END: Record<BrowserLookWhy, BrowserRunEndReason> = {
   'need-login': 'need-login', 'not-found': 'not-found', moved: 'blocked', 'cannot-see': 'blocked',
   busy: 'refused', 'window-open': 'refused', 'not-allowed': 'refused', interrupted: 'context-changed', failed: 'operator-failed',
+  'cli-missing': 'operator-failed', 'cli-too-old': 'operator-failed', 'cli-slow': 'operator-failed', 'cli-unusable': 'operator-failed',
 }
 
 /** What is of this one page: another page of the site may still give an answer. */
@@ -110,7 +111,7 @@ export function createBrowserLook(deps: BrowserLookDeps) {
         runId = id
         const parentEnv = deps.parentEnv()
         const resolved = await operator.resolve(deps.cliPath(), parentEnv)
-        if (!resolved.ok) return notRead('failed')
+        if (!resolved.ok) return notRead(resolved.code)
         if (!current()) return notRead('interrupted')
         const opened = await deps.openPage(companyId, host, q.path, signal)
         if (opened === 'need-login' || opened === 'window-open') return notRead(opened)

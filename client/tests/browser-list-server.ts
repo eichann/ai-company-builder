@@ -13,6 +13,8 @@ export function createListServer(over: {
   confirm?: () => BrowserLinesAnswer
   /** What the record says of every write, whatever this PC heard. */
   recorded?: string
+  /** A server that does not say whether a refusal was looked at again. */
+  older?: true
 }) {
   const { log } = over
   const requests = new Map<string, { id: string; version: number; part: string; state: string; item: string; origin: string }>()
@@ -80,16 +82,17 @@ export function createListServer(over: {
       async frameGet(_c: string, runId: string) {
         const w = writes.get(runId)
         const state = over.recorded ?? w?.state
-        return ok({ writes: w ? [{ write: 1, state, confirmed: w.confirmed, ...(state === 'refused' ? { checked: w.checked } : {}) }] : [] })
+        return ok({ writes: w ? [{ write: 1, state, confirmed: w.confirmed, ...(state === 'refused' && !over.older ? { checked: w.checked } : {}) }] : [] })
       },
       async frameConfirm(_c: string, runId: string, b: { write: number; answer: string }) {
         log.push(`confirm ${b.answer}`)
         const w = writes.get(runId)
         if (!w || (w.state !== 'unknown' && !(w.state === 'refused' && !w.checked))) return no('BROWSER_FRAME_NOT_UNKNOWN')
         const other = over.confirm?.()
-        if (other && other.kind !== 'ok') return other
+        if (other?.kind === 'refused') return other
         w.confirmed = { answer: b.answer }
-        return ok({})
+        // Kept, though the app may not hear of it.
+        return other ?? ok({})
       },
     },
   }

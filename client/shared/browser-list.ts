@@ -267,7 +267,8 @@ export type ListStop =
   | { kind: 'person' } | { kind: 'login'; row: number } | { kind: 'unknown'; row: number }
   /** `firsts`: another approval of the Skill, so its first rows are looked at anew. */
   /** `account`: the site has another account than the list's; the member signs in there again. */
-  | { kind: 'could-not'; why: string; firsts?: true; account?: true }
+  /** `openSite`: its reason sends the member to look at the site. Only the button for it: how the list goes on is as for any other. */
+  | { kind: 'could-not'; why: string; firsts?: true; account?: true; openSite?: true }
   /** One press is not enough for these rows, now or later: nothing on this card changes that. */
   | { kind: 'each'; why: string }
 
@@ -293,7 +294,8 @@ export const listStateWords = (row: Pick<ListRowView, 'state' | 'unseen'>, verb:
   (row.unseen ? LIST_UNSEEN : row.state === 'done' ? verb.went : row.state === 'sending' ? verb.going : LIST_STATE_WORDS[row.state])
 
 export const LIST_WORDS = Object.freeze({
-  sameLogin: '前と同じアカウントでログインしてください。違うアカウントだと、残りはそちらに入ります。',
+  sameLogin: '前と同じアカウントでログインして、［同じアカウントで続ける］を押してください。違うアカウントだと、残りはそちらに入ります。',
+  sameGoOn: '同じアカウントで続ける',
   /** What the press does with every row still to go: the numbers add up to them all. */
   rest: ({ going, each, left }: { going: number; each: number; left: number }, v: ListVerb) => {
     const others = [...(going > 0 && each > 0 ? [`${each}件は、あとで1件ずつ`] : []), ...(left > 0 ? [`${left}件は${v.never}`] : [])]
@@ -355,6 +357,9 @@ export const LIST_WORDS = Object.freeze({
   noSum: '合計は出せません（金額の列だと言い切れません）',
   leftOutByYou: (v: ListVerb) => `${v.not}ことにした行です`,
   wasIn: (name: string) => `${name}は、サイトに入った記録が残っていたので、入った行にしました。もう送りません。`,
+  /** The member's own earlier answer is on the record, and another one was pressed after another look. */
+  saidIn: (name: string) => `${name}は、前に「入っていた」と答えた記録が残っていたので、入った行にしました。もう送りません。`,
+  saidNotIn: (name: string) => `${name}は、今の答えのとおり、入った行にしました。もう送りません。前に「入っていなかった」と答えた記録は、そのまま残っています。`,
   wasTaken: (name: string) => `${name}は、サイトが受け取った記録が残っていたので、もう送りません。入ったかは確かめられていません。`,
   wasNotIn: (name: string) => `${name}は、送られていない記録が残っていたので、入っていない行にしました。`,
   tooEarly: 'まだ送っていません。表を見てから、もう一度押してください。',
@@ -371,6 +376,7 @@ export const LIST_WORDS = Object.freeze({
   refusedBefore: '前にサイトに断られました。値を直すか、選ぶと入れます',
   missed: (n: number, why?: string) => `${n} 件続けて入りませんでした${why ? `（${why}）` : ''}`,
   reopened: 'アプリが閉じました',
+  reopenedLogin: 'アプリが閉じました。続ける前に、サイトに前と同じアカウントでログインしているか確かめてください',
   retry: '入っていない行をもう一度確かめる',
   notChosen: 'いつもと違う行なので、選ばれるまで入れていません',
   counts: (rows: readonly ListRowView[], v?: ListVerb) => (Object.keys(LIST_STATE_WORDS) as ListRowState[])
@@ -404,7 +410,7 @@ export const LIST_WORDS = Object.freeze({
 export function listStopWords(stop: ListStop, name: (row: number) => string, accountUnchecked = false): { headline: string; note: string } {
   switch (stop.kind) {
     case 'unknown': return { headline: `${name(stop.row)}が入ったか分かりません`, note: '二重に入れないように、残りも止めています。サイトで見て、どちらかを選んでください。どちらを選んでも、次の行から続けます。入っていなかった行は、最後にもう一度確かめて入れ直せます。' }
-    case 'login': return { headline: 'サイトのログインが切れたので、止まっています', note: `${name(stop.row)}は、まだ送っていません。ログインすると、この行から続けます。${accountUnchecked ? LIST_WORDS.sameLogin : ''}` }
+    case 'login': return { headline: 'サイトのログインが切れたので、止まっています', note: `${name(stop.row)}は、まだ送っていません。${accountUnchecked ? LIST_WORDS.sameLogin : 'ログインすると、この行から続けます。'}` }
     case 'could-not': return { headline: '続けられないので、残りを止めています', note: `${stop.why}。入った行はそのままです。残りをもう一度確かめると、続きから始めます。` }
     case 'each': return { headline: 'この一覧は、まとめて任せられません', note: `${stop.why}残りは入れていません。相談で、1件ずつ頼んでください。` }
     case 'person': return { headline: 'あなたが止めました', note: '止める前に送った行の結果は、下の表で見られます。残りは入れていません。' }

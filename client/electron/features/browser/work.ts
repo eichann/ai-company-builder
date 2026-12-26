@@ -29,7 +29,7 @@ import {
   workPlanAddresses, workPlanSentences, workWordsShown, workResultCard, workReceipts, workRefusedWords, workStopNext, type WorkCardButtons, workWordsForAi, workWriteLine,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen, type WorkAnswer, type WorkAnswered, type WorkApprovedPlan, type WorkFrame, type WorkPerson,
 } from '../../../shared/browser-frame-writes'
-import { workMayAskAgain, workOutcomeOf, type AfterReadResult, type WorkEnd, type WorkOutcome, type WorkStopReason } from '../../../shared/browser-work-outcome'
+import { workMayAskAgain, workOutcomeOf, type AccountStop, type AfterReadResult, type WorkEnd, type WorkOutcome, type WorkStopReason } from '../../../shared/browser-work-outcome'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
 import { browserSkillRef, parseBrowserSkillDeclaration } from '../../../../shared/core/browser-skill'
 import { BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftWriteBodyNotes, browserSkillDraftWriteHeld, browserSkillDraftWriteMarks } from '../../../../shared/core/browser-skill-draft'
@@ -264,7 +264,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const host = input.site
     if (!deps.registered(companyId, host)) return refused(W.notAllowed)
     if (deps.stopped(companyId)) return said(W.stopped)
-    const request: WorkRequest = { userId, companyId, host, conversationId: input.conversationId, follows, trial, task: input.task }
+    const request: WorkRequest = { signIn: cards.signIn(), userId, companyId, host, conversationId: input.conversationId, follows, trial, task: input.task }
     // A stopped card this request continues, used once the run really starts (below): a refusal before that (no window,
     // busy, the Skill) keeps the member's answer.
     const goesOn = cards.continued(request, input.decision ?? null, input.row !== undefined)
@@ -382,7 +382,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         return card.askEarlier(doubts, { until: frameAskedAt + browserFrameApproveMs(run.source, draft !== null), signal: cut.signal }, () => (cut.signal.aborted || !current() ? whyNot() : null))
       }
       const stoppedBefore = (why: WorkStopReason) => {
-        input.row?.ended(workOutcomeOf({ writes: [], ran: { kind: 'end', end: { kind: 'stopped', why } }, locked: false, leftUnrecorded: false, landed: false, reads: [], personButtons: [] }))
+        input.row?.ended(workOutcomeOf({ writes: [], ran: { kind: 'end', end: { kind: 'stopped', why } }, inDoubt: false, leftUnrecorded: false, landed: false, reads: [], personButtons: [] }))
         card?.stopped(why)
         return said(workWordsForAi({ kind: 'stopped', why }, input.items, [], [], false, [], card?.buttons()))
       }
@@ -491,7 +491,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const previewed = await runOperator({
           phase: 'preview', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps, files: labelled.map(l => l.label), ...(typesLabel ? { typesLabel } : {}),
           adhoc: frameRun === null, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
-          cut, current, whyNot, conversation, neverReadFits, writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
+          cut, current, whyNot, conversation, neverReadFits, accountMarker: marker(), writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
           onEntered: seeAccountInPreview,
         })
         if (previewed.kind === 'refused') return said(previewed.words)
@@ -556,6 +556,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         frames: workFrames(run.frames), person: input.values ?? [], preview: plan ? workPlanPromiseValues(plan.values, input.values ?? []) : null, decisions: decided ? ['proceed'] : [], digest,
       })
       let promised: BrowserRunPromiseInput | null = null
+      const actions = { n: 0 }
       /** When the work's operator run stops operating (its deadline, set once it started). */
       const workUntil = { at: Number.POSITIVE_INFINITY }
       const added: BrowserRunPromiseAddition[] = []
@@ -589,7 +590,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const api = deps.api
         if (!api.framePressRegister || !api.framePress) return { kind: 'failed' }
         // Whom the site itself says it goes through, before the press is registered: a card already up is not changed under the person.
-        if (reminder) await reminder.page((await (q.page ? q.page.words() : win.words?.())?.catch(() => null)) ?? null).catch(() => {})
+        if (reminder) await reminder.page((await q.page?.words().catch(() => null)) ?? null, actions.n).catch(() => {})
         const reg = await api.framePressRegister(companyId, run.runId, { frame: q.frame, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         const r = reg.kind === 'ok' ? pressRegisteredOf(reg.value) : null
         if (!r) return { kind: 'failed' }
@@ -645,7 +646,6 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (a !== null && !befores.has(p)) await readBefore(p, a)
       }
       const workLog: BrowserRunLogStep[] = []
-      const actions = { n: 0 }
       /** The headings' values off the page after its last send and the one the work ended on, by the heading's place. */
       const pageValues = new Map<number, Pointed>()
       const sentPages = deps.carried && input.conversationId && !trial && input.items.length > 0 ? createSentPages(win) : null
@@ -679,7 +679,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         ...(runFiles ? { attachments: (files => () => files.approved())(runFiles) } : {}),
         // 事前テスト: the first fitting write goes to the server's judgment instead of a permit; the work ends with it.
         ...(trial ? {
-          trial: async (q: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck } | { frame: number; local: 'other-account' }) => {
+          trial: async (q: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck } | { frame: number; local: AccountStop }) => {
             if ('local' in q) tried.result = { outcome: 'refused', code: q.local, card: null }
             else {
               const a = deps.api.frameTrialCheck
@@ -694,7 +694,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
             cut.abort()
           },
         } : {}),
-        ...(marker() ? { sameAccount: async () => { const now = await readAccount(); return now !== null && now === account.first && (input.row?.sameAccount(now) ?? true) } } : {}),
+        ...(marker() ? { accountStop: async () => {
+          const now = await readAccount()
+          // Neither reading missing is another account: only two that were read and differ are.
+          if (now === null || !account.first) return 'account-unread' as const
+          return now === account.first && (input.row?.sameAccount(now) ?? true) ? null : 'other-account' as const
+        } } : {}),
       })
       // The plan the person approved on the card goes to the work as its material; none → no preview (a pre-approved Skill).
       const approvedPlan: WorkApprovedPlan | null = plan ? { summary: plan.summary, affects: plan.affects, values: plan.values } : null
@@ -706,7 +711,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         // A write to a `confirm: person` frame is held for the card only with these (frame-writes.ts); else it is refused.
         holdsForPerson: !trial && writerPromise !== null && !!deps.api.framePressRegister && !!deps.api.framePress,
-        neverReadFits, writer, confirmed: text => { confirmed.push(text) }, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
+        neverReadFits, accountMarker: marker(), writer, confirmed: text => { confirmed.push(text) }, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
         ...(runFiles && prepared.length > 0 ? { attach: attachOf(win, runFiles, prepared) } : {}),
         ...(typesLabel ? { typesLabel } : {}),
         // Read once the entered page has settled (a page still loading reads as none, and none sends nothing in this run).
@@ -766,7 +771,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       const unreadAddresses = reads.filter(r => !r.after).map(r => r.pattern)
       // What became of the run, said once (browser-work-outcome.ts): the card (its 催促 too) and the AI's words only read it.
-      const outcome = workOutcomeOf({ writes: records, ran: worked, locked: writer.locked(), leftUnrecorded: writer.leftUnrecorded(), landed: landed !== undefined, reads, personButtons: workPersonButtons(run.frames) })
+      const outcome = workOutcomeOf({ writes: records, ran: worked, inDoubt: writer.halted() === 'in-doubt', leftUnrecorded: writer.leftUnrecorded(), landed: landed !== undefined, reads, personButtons: workPersonButtons(run.frames) })
       const { end } = outcome
       input.row?.ended(outcome)
       const answer = worked.kind === 'answer' ? worked.answer : null

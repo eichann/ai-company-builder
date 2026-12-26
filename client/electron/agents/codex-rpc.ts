@@ -1,8 +1,8 @@
 import { createInterface } from 'node:readline'
-import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { isFullPath, stopHostProcess } from '../host-process'
+import { CODEX_NOT_FOUND_WORDS, CODEX_NOT_STARTED_WORDS } from '../../shared/agent'
+import { isProgramFile, neverRan, onInputRefused, stopHostProcess } from '../host-process'
 import { spawnAgentProcess } from './process'
 
 // Only the JSON-RPC envelope is shared here; provider payloads stay in codex.ts.
@@ -10,13 +10,12 @@ export type RpcMessage = { id?: string | number; method?: string; params?: Recor
 export function findCodex(env: Record<string, string>): string {
   const names = process.platform === 'win32' ? ['codex.exe', 'codex.cmd'] : ['codex']
   const dirs = [...(env.PATH || env.Path || '').split(path.delimiter), path.join(os.homedir(), '.local', 'bin'), '/usr/local/bin', '/opt/homebrew/bin']
-  // On Windows a folder of PATH that depends on the current one is passed over: the start would refuse what is in it.
-  for (const dir of dirs.filter(d => process.platform === 'win32' ? isFullPath(d) : d)) for (const name of names) {
-    const file = path.join(dir, name)
-    try { fs.accessSync(file, process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK); return file } catch { /* next candidate */ }
-  }
-  throw new Error('Codex CLIが見つかりません。npm install -g @openai/codex でインストールしてください。')
+  const found = dirs.flatMap(dir => names.map(name => path.join(dir, name))).find(isProgramFile)
+  if (!found) throw new Error(CODEX_NOT_FOUND_WORDS)
+  return found
 }
+
+const CODEX_CONNECTION_ENDED = 'Codexとの接続が終了しました。'
 
 /** A request that was sent but never answered (timed out, or the connection closed under it): Codex may have taken it. */
 export class CodexRpcUnanswered extends Error {}
@@ -48,9 +47,9 @@ export class CodexRpc {
         } else this.onMessage(message)
       } catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))) }
     })
-    this.child.on('error', error => this.fail(error))
-    this.child.on('exit', () => this.fail(new Error('Codexとの接続が終了しました。')))
-    this.child.stdin!.on('error', error => this.fail(error))
+    this.child.on('error', error => this.fail(neverRan(error) ? new Error(CODEX_NOT_STARTED_WORDS) : error))
+    this.child.on('exit', code => this.fail(new Error(neverRan(code) ? CODEX_NOT_STARTED_WORDS : CODEX_CONNECTION_ENDED)))
+    onInputRefused(this.child, () => this.fail(new Error(CODEX_CONNECTION_ENDED)))
   }
   async initialize(experimentalApi = false) {
     await this.request('initialize', { clientInfo: { name: 'ai_company_builder', title: 'AI Company Builder', version: '0.0.1' }, ...(experimentalApi ? { capabilities: { experimentalApi: true } } : {}) })

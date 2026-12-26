@@ -1,4 +1,4 @@
-import { startHostProcess, stopHostProcess } from './host-process'
+import { neverRan, onInputRefused, startHostProcess, stopHostProcess } from './host-process'
 import { agentEnv } from './agents/agent-env'
 
 /**
@@ -38,9 +38,10 @@ export function runClaudeOneShot(request: ClaudeOneShotRequest): Promise<string>
   const { cli, cwd, model, systemPrompt, input, signal, env = process.env, timeoutMs, messages } = request
   return new Promise((resolve, reject) => {
     if (signal.aborted) { reject(new Error(messages.cancelled)); return }
-    const child = startHostProcess({
+    let child: ReturnType<typeof startHostProcess>
+    try { child = startHostProcess({
       command: cli, args: ['-p', '--model', model, ...CLAUDE_ONESHOT_FLAGS, '--system-prompt', systemPrompt], cwd, env: agentEnv({ ...env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }),
-    })
+    }) } catch { reject(new Error(messages.spawnFailed)); return }
     let output = ''
     let settled = false
     let timeout: ReturnType<typeof setTimeout> | undefined
@@ -55,7 +56,7 @@ export function runClaudeOneShot(request: ClaudeOneShotRequest): Promise<string>
     timeout = setTimeout(() => finish(new Error(messages.timedOut)), timeoutMs)
     signal.addEventListener('abort', cancel, { once: true })
     child.on('error', () => finish(new Error(messages.spawnFailed)))
-    child.stdin.on('error', () => finish(new Error(messages.stdinFailed)))
+    onInputRefused(child, () => finish(new Error(messages.stdinFailed)))
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
       output += chunk
       if (output.length > 100_000) finish(new Error(messages.tooLong))
@@ -63,7 +64,7 @@ export function runClaudeOneShot(request: ClaudeOneShotRequest): Promise<string>
     // Drain without recording potentially sensitive CLI output.
     child.stderr.resume()
     child.on('close', code => {
-      if (code !== 0) { finish(new Error(messages.exitFailed)); return }
+      if (code !== 0) { finish(new Error(neverRan(code) ? messages.spawnFailed : messages.exitFailed)); return }
       try {
         const result = JSON.parse(output)
         if (result.is_error || typeof result.result !== 'string' || !result.result.trim()) throw new Error()

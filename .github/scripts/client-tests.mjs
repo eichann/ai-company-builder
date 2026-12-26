@@ -25,6 +25,7 @@ const MACOS = {
   // not a shipped platform). These tests spawn real children through them.
   'tests/agent-env.test.ts': 'spawns through the /bin/sh fd-closing wrapper',
   'tests/host-process.test.ts': 'the /bin/sh fd-closing wrapper itself',
+  'tests/program-start-run.test.ts': 'starts found programs of every use through the /bin/sh wrapper',
   'tests/disk-key.test.ts': 'compares diskKey with what the case-insensitive APFS volume does',
   'tests/commit-message.test.ts': 'spawns a fake CLI through claude-oneshot (the /bin/sh wrapper)',
   'tests/permission-mode.test.ts': 'spawns a /bin/sh CLI through the Claude Code wrapper',
@@ -57,6 +58,8 @@ const MACOS = {
   'tests/browser-write-detach-electron.test.ts': 'launches the real Electron app, which needs a display',
   // A page still loading while its form's send is held answers no question: only a real window shows it.
   'tests/browser-after-send-electron.test.ts': 'launches the real Electron app, which needs a display',
+  // What the app still reads of a page whose send is held: same reason.
+  'tests/browser-held-reads-electron.test.ts': 'launches the real Electron app, which needs a display',
   // What the app stops while the AI operates a page is told to it: same reason.
   'tests/browser-app-stopped-electron.test.ts': 'launches the real Electron app, which needs a display',
   // The page opened afresh when the AI takes the window and when it gives it back: same reason.

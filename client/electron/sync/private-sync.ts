@@ -93,10 +93,19 @@ async function treeExists(git: SimpleGit, rev: string, folder: string): Promise<
  * anywhere — the scope repository is gone), then remove the inner .git and
  * every file the scope tracked or the member added (ignored local files such
  * as .personal/ stay), so the company sync checks out the server's version.
+ * Null, with nothing touched, when git cannot say what they are.
  */
-async function releaseMadePublic(deps: SyncDeps, dir: string, scope: MyPrivateScope, backupPath: string): Promise<string[]> {
+async function releaseMadePublic(deps: SyncDeps, dir: string, scope: MyPrivateScope, backupPath: string): Promise<string[] | null> {
   const git = deps.createGit(dir)
-  const changed = await localChangesInClone(git, dir)
+  let changed: string[]
+  let tracked: string[]
+  try {
+    changed = await localChangesInClone(git, dir)
+    tracked = (await git.raw(['ls-files', '-z'])).split('\0').filter(Boolean)
+  } catch (error) {
+    deps.log.warn('Git sync: Could not tell what changed in a folder made public; it stays for now', { error: logErrorKind(error) })
+    return null
+  }
   const saved: string[] = []
   for (const file of changed) {
     const dest = path.join(backupPath, scope.path, file)
@@ -104,7 +113,6 @@ async function releaseMadePublic(deps: SyncDeps, dir: string, scope: MyPrivateSc
     fs.cpSync(path.join(dir, file), dest, { verbatimSymlinks: true })
     saved.push(`${scope.path}/${file}`)
   }
-  const tracked = (await git.raw(['ls-files', '-z']).catch(() => '')).split('\0').filter(Boolean)
   fs.rmSync(path.join(dir, '.git'), { recursive: true, force: true })
   for (const file of [...tracked, ...changed]) {
     const full = path.join(dir, file)
@@ -305,6 +313,7 @@ export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, co
       if (dir && state === 'clone') {
         const backupPath = path.join(privateBackupsDir(repoPath), `${stamp}_made_public`)
         const saved = await releaseMadePublic(deps, dir, scope, backupPath)
+        if (!saved) { pendingPublic.push(scope); continue }
         if (saved.length > 0) {
           const files = [...(prep.madePublicBackup?.files ?? []), ...saved]
           prep.madePublicBackup = { path: backupPath, files }
@@ -555,9 +564,9 @@ function newBackupFolder(parent: string, name: string): string {
 export async function removeExcludedClone(deps: SyncDeps, repoPath: string, dir: string, folder: string): Promise<ExcludedCloneRemoval> {
   const git = deps.createGit(dir)
   const unsynced = async () => {
-    if ((await localChangesInClone(git, dir, { strict: true })).length > 0) return true
-    const ahead = Number((await git.raw(['rev-list', '--count', 'origin/main..HEAD']).catch(() => '1')).trim()) || 0
-    return ahead > 0
+    if ((await localChangesInClone(git, dir)).length > 0) return true
+    // Only a plain 0 says that everything was sent.
+    return (await git.raw(['rev-list', '--count', 'origin/main..HEAD']).catch(() => '')).trim() !== '0'
   }
   if (await unsynced()) return { removed: false }
   let ignored: string[]

@@ -14,6 +14,8 @@ const OFFER: ReminderOffer = {
 test('an offer is read whole, and nothing beyond its shape comes with it', () => {
   assert.deepEqual(readReminderOffer({ ...OFFER, address: 'U123' }), OFFER)
   assert.deepEqual(readReminderCard({ is: 'offer', offer: OFFER }), { is: 'offer', offer: OFFER })
+  const unseen = { ...OFFER, on: false, notSeen: '確かめられませんでした。' }
+  assert.deepEqual(readReminderOffer(unseen), unseen)
 })
 
 test('an offer that does not show everyone each text they would get is no offer: nobody gets what was not shown', () => {

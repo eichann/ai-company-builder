@@ -192,9 +192,21 @@ test('a first row: what goes where, which column it came from, and its own press
   expectNoPageErrors(state)
 })
 
-test('signed out: one press opens the site, and coming back goes on by itself', async ({ page }) => {
+test('signed out with rows in, and nothing tells the account: coming back sends nothing, and the one main button then goes on', async ({ page }) => {
   await openPreview(page, 'browser-list-card', q({ at: 'live-login' }))
-  await expect(page.getByText(/前と同じアカウントでログインしてください/)).toBeVisible()
+  await expect(page.getByText(/違うアカウントだと、残りはそちらに入ります/)).toBeVisible()
+  await page.getByRole('button', { name: '開いてログインする' }).click()
+  await expect.poll(() => calls(page)).toEqual(['{"do":"open-site"}'])
+  await page.evaluate(() => { window.dispatchEvent(new Event('focus')) })
+  await expect(page.locator('[data-list-phase="stopped"]')).toBeVisible()
+  expect(await calls(page)).toEqual(['{"do":"open-site"}'])
+  await page.getByRole('button', { name: '同じアカウントで続ける' }).click()
+  await expect(page.locator('[data-list-phase="running"]')).toBeVisible()
+  expect(await calls(page)).toEqual(['{"do":"open-site"}', '{"do":"go-on","sameAccount":true}'])
+})
+
+test('signed out, and the app can tell the account: one press opens the site, and coming back goes on by itself', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ at: 'live-login-marked' }))
   await page.getByRole('button', { name: '開いてログインする' }).click()
   await expect.poll(() => calls(page)).toEqual(['{"do":"open-site"}'])
   await page.evaluate(() => { window.dispatchEvent(new Event('focus')) })
@@ -207,6 +219,20 @@ test('another account than the list\'s: why it stands still, and the site one pr
   await expect(page.getByText(/違うアカウントでログインしています/)).toBeVisible()
   await page.getByRole('button', { name: 'サイトを開く' }).click()
   expect(await calls(page)).toEqual(['open'])
+})
+
+test('the account could not be read: the words send the member to the site, and it is one press away beside the one main button', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ at: 'account-unread' }))
+  await expect(page.getByText(/読み取れませんでした（違うアカウントとは限りません）/)).toBeVisible()
+  await page.getByRole('button', { name: 'サイトを開く' }).click()
+  expect(await calls(page)).toEqual(['open'])
+  await expect(page.locator('button.bg-primary')).toHaveCount(1)
+})
+
+test('a list that stopped for a reason the site says nothing of offers no way there', async ({ page }) => {
+  await openPreview(page, 'browser-list-card', q({ at: 'refusals' }))
+  await expect(page.getByText(/サイトに続けて断られました/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'サイトを開く' })).toHaveCount(0)
 })
 
 test('stopped while a row is out: when nobody knows whether it went in, the card asks by itself', async ({ page }) => {

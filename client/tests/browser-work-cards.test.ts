@@ -20,8 +20,10 @@ import { createBrowserContext } from '../electron/features/browser/context'
 import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { wireBrowserWork } from '../electron/features/browser/work'
+import { doubtAskedAt, workCardView, type WorkCardShown } from '../electron/features/browser/work-cards'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserWorkHooks } from '../shared/browser-browse'
 import { BROWSER_TRIAL_WORDS as TW, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as W, workWordsForAi, type HeldPageWrite } from '../shared/browser-frame-writes'
+import { BROWSER_WRITE_CARD_WORDS } from '../shared/browser-line-writes'
 import type { WorkStopReason } from '../shared/browser-work-outcome'
 import { BROWSER_FRAME_RUN_TIMES } from '../../shared/core/browser-run-budget'
 import { BROWSER_PRESS_HOLD_MS } from '../../shared/core/browser-press'
@@ -82,6 +84,8 @@ interface World {
   noSiteAnswer?: true
   /** The server's start of the operator's run fails in a way nobody expects. */
   startThrows?: true
+  /** Told before each call to the server, while the run waits for its answer. */
+  onCall?: () => void
   /** An earlier request's write in doubt, which the server's start names for this run. */
   earlier?: true
   /** The server's id of the run made n-th for this Skill (default: always the Skill's own). */
@@ -174,7 +178,7 @@ function world(o: World) {
   const wire = () => wireBrowserWork({
     aiSwitch: () => true, userId: () => state.member, context, stopped: () => state.stopped,
     window: (_c, host) => surfaces.get(host) ?? null, reader: () => ({ async read() { return { status: 404, body: '' } }, closed: () => false }), registered: () => true,
-    api: api as never, operator: () => operator, cliPath: () => '/bin/operator', parentEnv: () => ({}), now, writeStartMs: 1, pressGapMs: 1, log: { info() {} }, onWaiting: c => told.push(c), ...(o.decisionMs ? { decisionMs: o.decisionMs } : {}),
+    api: new Proxy(api, { get: (all, name) => { o.onCall?.(); return Reflect.get(all, name) } }) as never, operator: () => operator, cliPath: () => '/bin/operator', parentEnv: () => ({}), now, writeStartMs: 1, pressGapMs: 1, log: { info() {} }, onWaiting: c => told.push(c), ...(o.decisionMs ? { decisionMs: o.decisionMs } : {}),
   })
   return { calls, sent, sure, told, heard, state, context, wire, wiring: wire() }
 }
@@ -525,6 +529,30 @@ test('another member, another company or the app started again has none of the c
   }
 })
 
+test('signed out while the run waits for the server, at any of its calls: nothing of it is left once signed in again, also as the same member', async () => {
+  const cases: Array<[string, Partial<World>]> = [...KINDS.map((k): [string, Partial<World>] => [k, { card: k }]),
+    ['a question', { answers: [ASKS] }], ['a login', { answers: [LOGIN] }], ['a preview that asks', { card: 'approve', answers: [ASKS] }], ['a write in doubt', { noSiteAnswer: true }], ['an earlier one', { earlier: true }]]
+  for (const [what, over] of cases) {
+    let calls = 0
+    for (let at = 1; calls === at - 1; at++) {
+      calls = 0
+      const w: ReturnType<typeof world> = world({ card: 'none', ...over, onCall: () => {
+        if (++calls !== at) return
+        // …and signed in again at once, as the same member: nobody can tell the old run by who it is of.
+        w.context.advance()
+        w.wiring.clear()
+      } })
+      const { words, stop } = request(w)
+      if (!await Promise.race([words.then(() => true), pause(30)])) { for (const kind of KINDS) await yes[kind](w.wiring); await w.wiring.confirm(COMPANY, RUN, 'not_done'); await pause(30) }
+      stop()
+      await words
+      calls = Math.min(calls, at)
+      if (calls === at) assert.deepEqual([w.wiring.waiting(COMPANY), w.wiring.card(COMPANY, RUN), w.wiring.previewCard('u-1', COMPANY, SKILLS.coupons.preview)], [[], null, undefined], `${what}, call ${at}`)
+    }
+    assert.ok(calls >= 5, `${what}: ${calls}`)
+  }
+})
+
 const DOUBT_LINE = 'POST /items'
 /** A run whose write got no answer from the site: its card offers ［済んでいた］／［されていなかった］. */
 async function inDoubt(over: Partial<World> = {}) {
@@ -548,7 +576,7 @@ test('not known whether a write was sent stays so until the person or the server
     stillUnknown(w)
   }
   // What the server holds that settles nothing: another write's state, a refusal nobody checked against the site.
-  for (const writes of [[{ write: 2, state: 'refused', checked: true }], [{ write: 1, state: 'refused', checked: false }], [{ write: 1, state: 'sending' }], 'x']) {
+  for (const writes of [[{ write: 2, state: 'refused', checked: true }], [{ write: 1, state: 'refused', checked: false }], [{ write: 1, state: 'refused' }], [{ write: 1, state: 'sending' }], 'x']) {
     const w = await inDoubt({ confirm: async () => LOST, held: () => ok({ writes }) })
     assert.equal((await w.wiring.confirm(COMPANY, RUN, 'not_done'))?.ok, false)
     stillUnknown(w)
@@ -569,6 +597,32 @@ test('not known whether a write was sent stays so until the person or the server
   const late = (write: Record<string, unknown>) => ({ confirm: async () => LOST, held: () => (++read % 2 === 1 ? LOST : ok({ writes: [{ write: 1, ...write }] })) })
   assert.deepEqual(await settled(late({ state: 'refused', checked: true }), 'done'), [CW.lateRefused, [], [DOUBT_LINE], [], []])
   assert.deepEqual(await settled(late({ state: 'done' }), 'not_done'), [CW.lateDone, [DOUBT_LINE], [], [], []])
+  // The app's own word that it did not send is not the site's: never said as an answer of the site.
+  assert.deepEqual(await settled(late({ state: 'not_sent' }), 'done'), [CW.confirmSettledElsewhere, [], [DOUBT_LINE], [], []])
+})
+
+test('a write in doubt may be answered from its time on, to the millisecond; at once when the server names none, never by a time nobody can read', () => {
+  const from = new Date(T0).toISOString()
+  const can = (of: string | null, at: number) => doubtAskedAt({ from: of, line: DOUBT_LINE }, at).canNow
+  assert.deepEqual([can(from, T0 - 1), can(from, T0), can(from, T0 + 1)], [false, true, true])
+  assert.deepEqual([can(null, 0), can('soon', T0)], [true, false])
+  assert.deepEqual(doubtAskedAt({ from, line: DOUBT_LINE }, T0), { from, canNow: true, line: DOUBT_LINE })
+})
+
+test('the card as shown, by its state alone: the buttons of its phase, the member\'s own value by its name, 催促 as they stand, the question by the time given', () => {
+  const shown = (over: Partial<WorkCardShown> = {}): WorkCardShown => ({
+    host: SKILLS.coupons.host, phase: 'ready', values: [{ label: '件名', value: '<<値1>>' }] as never, mine: [{ label: '名前', value: 'みほん' }], sentences: ['書く'], planHash: 'h', card: null, readAt: null, message: null,
+    result: null, inDoubt: null, trails: [], next: null, screen: null, ...over,
+  })
+  const ready = workCardView(shown(), T0, undefined)
+  assert.deepEqual([ready.contentHash, ready.cancellable, ready.values[0].value, 'reminders' in ready], ['h', true, BROWSER_WRITE_CARD_WORDS.ownValueRef('名前'), false])
+  const working = workCardView(shown({ phase: 'running' }), T0, { is: 'none' })
+  // The plan is pressed for only while it waits, and 「none」 is said only where the request is pressed for.
+  assert.deepEqual([working.contentHash, working.cancellable, 'reminders' in working], [null, undefined, false])
+  const pressing = shown({ phase: 'running', press: { seq: 1, does: '申請する', address: '/a', verb: '申請する', items: [] } })
+  assert.deepEqual(workCardView(pressing, T0, { is: 'none' }).reminders, { is: 'none' })
+  const doubt = shown({ phase: 'finished', result: { outcome: 'unknown', headline: '', done: [], notDone: [], unknown: [DOUBT_LINE], byHand: [], confirm: null }, inDoubt: { write: 1, from: new Date(T0).toISOString(), line: DOUBT_LINE } })
+  assert.deepEqual([T0 - 1, T0].map(at => workCardView(doubt, at, undefined).result?.confirm?.canNow), [false, true])
 })
 
 test('an earlier request\'s write in doubt is asked only while this run waits for it: once the run is over the card asks no more', async () => {

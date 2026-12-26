@@ -182,6 +182,16 @@ void test('a window that was closed no longer has a say in the one opened after 
   assert.deepEqual(told, ['cdn.test'], 'what the one open now was refused is told to its own')
 })
 
+void test('a window opened while another one still has the login starts without a gate: nothing its page sends leaves before its own is on', async () => {
+  const w = await operated()
+  const save = (contents: Fake.FakeContents) => w.ses.asks(w.from({ method: 'POST', url: 'https://op.test/save', webContentsId: contents.id, webContents: contents, frame: contents.mainFrame }))
+  assert.equal((await save(w.contents)).cancel, false, 'its gate holds it')
+  const look = w.shell.open({ partition: w.partition, site: SITE, openedBy: 'ai', look: { path: '/page' }, onClosed: () => {} }) as BrowserShellWindow
+  assert.equal((await save(look.webContents as unknown as Fake.FakeContents)).cancel, true)
+  look.close()
+  w.window.close()
+})
+
 void test('main\'s own requests: a session without a page, that lets out exactly the one asked for, with the login for that address only, and hands back no cookie', async () => {
   const w = await opened()
   const cookie = (name: string, path: string, domain = 'op.test') => ({ name, value: 'v', domain, path, hostOnly: true, secure: true, httpOnly: true, sameSite: 'lax' as const })
@@ -332,4 +342,14 @@ void test('a site\'s session and window are made in one file: the rest of the sh
   for (const f of others) {
     assert.deepEqual(code(f).match(/(?<!-)\bsession\b|\bfromPartition\b|\bwebRequest\b|\bsetProxy\b|\bset\w*Permission\w*\b|\bsetWindowOpenHandler\b|will-download|\brequire\s*\(|\bimport\s*\(/g) ?? [], [], f)
   }
+})
+
+void test('whether a page\'s gate is on is written in one place, whichever window and whoever ends it', () => {
+  const dir = new URL('../electron/', import.meta.url)
+  const files = fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.ts'))
+  // Naming it to read it is `.aiGateReady`; anything else (a write, a key handed to assign or defineProperty) is its owner's.
+  const writes = files.flatMap(f => (withoutComments(fs.readFileSync(new URL(f, dir), 'utf8'), f)
+    .match(/\.aiGateReady\s*(?:[-+*/%&|^?<>]*=(?!=)|\+\+|--)|(?<![.\w])aiGateReady\b/g) ?? []).map(m => `${f}: ${m.replace(/\s+/g, ' ')}`))
+  assert.deepEqual(writes.sort(), ['.aiGateReady =', 'aiGateReady', 'aiGateReady'].map(m => `browser-window-guards.ts: ${m}`),
+    'say it with gateIsOn (browser-window-guards.ts); its two other places make the state')
 })

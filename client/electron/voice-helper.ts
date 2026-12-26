@@ -1,10 +1,10 @@
 import { createInterface } from 'node:readline'
-import { startHostProcess, stopHostProcess } from './host-process'
-import { HELPER_TIMEOUT_MS } from './voice-probe'
+import { stopHostProcess } from './host-process'
+import { HELPER_TIMEOUT_MS, startVoiceHelper } from './voice-probe'
 import type { RecognitionEvent } from './voice-session'
 import { logCode, logInfo } from './app-log'
 
-type Helper = { child: ReturnType<typeof startHostProcess>; emit?: (event: RecognitionEvent) => void; finished: boolean; startedAt: number; ready: boolean }
+type Helper = { child: ReturnType<typeof startVoiceHelper>; emit?: (event: RecognitionEvent) => void; finished: boolean; startedAt: number; ready: boolean }
 
 // One idle executable, with no microphone or audio engine open. A fresh helper
 // owns each recording so cancellation still terminates all capture immediately.
@@ -19,7 +19,7 @@ export class VoiceHelperPool {
     this.idle = this.create()
   }
   private create(): Helper {
-    const child = startHostProcess({ command: this.binary, args: ['--standby'], env: process.env })
+    const child = startVoiceHelper(this.binary, ['--standby'])
     const helper: Helper = { child, finished: false, startedAt: 0, ready: false }
     this.helpers.add(helper)
     // Same launch budget as the one-shot probe: on a loaded Mac the exec alone

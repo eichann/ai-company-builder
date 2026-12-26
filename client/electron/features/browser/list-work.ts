@@ -18,12 +18,12 @@ import { BROWSER_REQUEST_LIST, BROWSER_REQUEST_PRESSES, browserRequestPartText }
 import type { BrowserFrameRunStart, BrowserFrameWriteView } from '../../../../shared/types/browser-frames'
 import type { BrowserRequestView } from '../../../../shared/types/browser-requests'
 import { LIST_WORDS as W, listAlone, listEdited, listTableProblem, type ListEdits, type ListPerson, type ListRowNow, type ListStop, type ListTable } from '../../../shared/browser-list'
-import { again, answered, goOn, itemOf, leftOutBefore, moved, nextRow, pressRest, putBack, rowEnded, sending, skipped, startList, stopped, takeBefore, waits, type ListRun } from '../../../shared/browser-list-run'
+import { accountUnchecked, again, answered, goOn, itemOf, leftOutBefore, moved, nextRow, pressRest, putBack, rowEnded, sending, skipped, startList, stopped, takeBefore, waits, type ListRun } from '../../../shared/browser-list-run'
 import { listBeside, listDiffers, listExpected, listPart, listUnplaced, listSame, listSent, listShown, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
 import { listRespelled } from '../../../shared/browser-list-spelling'
 import { BROWSER_LIST_TOOL_WORDS as T, LIST_VERB, type BrowserListAction, type BrowserListResult, type BrowserListView, type ListColumn } from '../../../shared/browser-list-card'
 import { BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS, WORK_WRITE_WHY_WORDS, pressValueShowable, type WorkAnswered } from '../../../shared/browser-frame-writes'
-import type { WorkOutcome, WorkStopReason } from '../../../shared/browser-work-outcome'
+import { doubtNow, type WorkOutcome, type WorkStopReason } from '../../../shared/browser-work-outcome'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
 import { logErrorKind, safeLog, type SafeLog } from '../../app-log'
 import type { FrameWriteRecord, WriterApplication } from './frame-writes'
@@ -208,19 +208,20 @@ interface RowRun {
  */
 function rowAfter(g: RowRun): { now: ListRowNow | null; stop: ListStop | null } {
   const end = g.ended?.end ?? null
-  // In doubt first; let go, and nobody says how it ended, is in doubt too.
-  if (g.ended ? g.ended.inDoubt.length > 0 : g.let) return { now: { state: 'unknown' }, stop: null }
-  if (g.ended?.done.length) return { now: { state: 'done', ...(end?.kind === 'done' && end.business === 'matched' ? {} : { unseen: true as const }) }, stop: end?.kind === 'done' && end.business === 'differs' ? { kind: 'could-not', why: T.differs(g.row) } : g.stop }
-  // The window lost the page, and a write of it may have gone out with nobody told: also after one the site refused.
-  if (end?.kind === 'unknown') return { now: { state: 'unknown' }, stop: null }
+  // Let go, and nobody says how it ended: in doubt too.
+  const standing = g.ended?.standing ?? (g.let ? 'in-doubt' : 'not-done')
+  if (standing === 'in-doubt') return { now: { state: 'unknown' }, stop: null }
+  if (standing === 'done') return { now: { state: 'done', ...(end?.kind === 'done' && end.business === 'matched' ? {} : { unseen: true as const }) }, stop: end?.kind === 'done' && end.business === 'differs' ? { kind: 'could-not', why: T.differs(g.row) } : g.stop }
   const bySite = g.ended?.notDone.find(r => r.outcome === 'site-refused')
   if (bySite) return { now: { state: 'refused', why: T.siteRefused(bySite.status) }, stop: null }
   const ofEnd: ListStop | null = end?.kind !== 'stopped' ? null
     : end.why === 'need-login' ? { kind: 'login', row: g.row }
+      : end.why === 'other-account' || end.why === 'account-unread' ? { kind: 'could-not', why: end.why === 'other-account' ? T.accountChanged : T.accountUnread, openSite: true }
       : NOT_THE_ROW.includes(end.why) ? { kind: 'could-not', why: end.why === 'earlier-unknown' ? T.inDoubt : fact(BROWSER_WORK_WORDS.stoppedBy[end.why]) } : null
   const stop = g.stop ?? ofEnd ?? (g.ended ? null : { kind: 'could-not', why: fact(g.words || BROWSER_WORK_WORDS.failed) })
   // Let in once, the server never takes this row under this name again.
-  if (g.let) return { now: { state: 'not-sent', why: T.notLeft }, stop }
+  // Said on the row too: the last row of a list leaves it through, with no stop to say why.
+  if (g.let) return { now: { state: 'not-sent', why: end?.kind === 'stopped' && (end.why === 'other-account' || end.why === 'account-unread') ? WORK_WRITE_WHY_WORDS[end.why] : T.notLeft }, stop }
   if (stop || g.halted) return { now: null, stop: g.halted ? null : stop }
   const refused = g.ended?.notDone.filter(r => r.why !== null).at(-1)
   const why = g.differs !== null ? W.heldOther(g.differs) : refused?.why ? WORK_WRITE_WHY_WORDS[refused.why] : end?.kind === 'stopped' ? fact(BROWSER_WORK_WORDS.stoppedBy[end.why]) : T.noWrite
@@ -456,7 +457,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       ;(deps.log ?? safeLog).warn('[browser] a row of a list ended without its end', { error: logErrorKind(e) })
     }
     if (skip) return { now: null, stop: null, skip: true }
-    return { ...rowAfter({ row, let: going.let, halted: halted(), ...got, words }), respell: respelling, ...(got.ended && !got.ended.unrecorded ? { recorded: true as const } : {}) }
+    return { ...rowAfter({ row, let: going.let, halted: halted(), ...got, words }), respell: respelling, ...(got.ended?.onRecord ? { recorded: true as const } : {}) }
   }
 
   /** Why one press cannot stand for the rows left, as the first rows' writes show it, or null. */
@@ -492,6 +493,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
       for (let row = nextRow(l.kept.run); row !== null && lists.get(l.owner.cardId) === l; row = nextRow(l.kept.run)) {
         l.kept = { ...l.kept, run: sending(l.kept.run, row) }
         tell(l)
+        const { account } = l.kept
         const got = await sendRow(l, row)
         l.going = null
         l.ask = null
@@ -501,7 +503,9 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
         // Written another way only before anything of this row left.
         const site = got.now === null ? got.respell : null
         if (site) run = { ...run, edits: site.edits }
-        set(l, run, { ...(got.now?.state !== 'unknown' ? { doubt: null } : got.recorded && l.kept.doubt ? { doubt: { ...l.kept.doubt, recorded: true as const } } : {}), ...(site ? { respelled: site.respelled } : {}) })
+        // Surely nothing of this row left: the account it brought is not the list's, and the member may still change it.
+        const none = got.now === null || got.now.state === 'not-sent'
+        set(l, run, { ...(none ? { account } : {}), ...(got.now?.state !== 'unknown' ? { doubt: null } : got.recorded && l.kept.doubt ? { doubt: { ...l.kept.doubt, recorded: true as const } } : {}), ...(site ? { respelled: site.respelled } : {}) })
         const open = run.phase === 'rest' ? openPlace(l) : null
         if (open !== null) set(l, stopped(run, { kind: 'each', why: open }))
       }
@@ -543,16 +547,21 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const { run, doubt } = l.kept
     if (run.stop?.kind !== 'unknown' || run.stop.row !== row) return T.notNow
     let is: boolean | 'taken' = was
+    // Their own earlier answer, kept though its reply was lost, when this one is another.
+    let saidBefore = false
     if (doubt && doubt.row === row) {
       const got = await deps.api.frameGet(l.owner.companyId, doubt.runId).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
       const writes = got.kind === 'ok' ? (got.value as { writes?: unknown } | null)?.writes : null
       if (!Array.isArray(writes)) return T.offline
       // None: the app closed before the site could have got anything of this run.
       const w = (writes as BrowserFrameWriteView[])[0]
-      const seen = was && doubt.recorded !== true
-      if (w && (w.state === 'done' || w.state === 'verified')) is = was || w.state === 'verified' || 'taken'
-      else if (w && (w.state === 'not_sent' || (w.state === 'refused' && w.checked === true))) is = seen
-      else if (w?.confirmed) is = w.confirmed.answer === 'done' || seen
+      const now = w ? doubtNow({ ...w }) : null
+      saidBefore = (now?.is === 'done' || now?.is === 'not_done') && now.by === 'person' && (now.is === 'done') !== was
+      // The site took it, and neither the app nor the member saw it there: in, and said so.
+      if (now?.is === 'done') is = was || now.by !== 'site' || 'taken'
+      // This write is not there; one nobody recorded may be, and then what the member saw stands. So does what they see now
+      // against their own earlier 「入っていなかった」: a row seen in is never one to send again.
+      else if (now?.is === 'not_done') is = was && (now.by === 'person' || doubt.recorded !== true)
       else if (w) {
         const a = await deps.api.frameConfirm(l.owner.companyId, doubt.runId, { write: w.write, answer: was ? 'done' : 'not_done' }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         if (a.kind !== 'ok') return a.kind === 'refused' && a.code === 'BROWSER_TOO_EARLY' ? T.tooEarly : T.offline
@@ -561,6 +570,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     set(l, answered(l.kept.run, row, is), { doubt: null })
     drive(l)
     // What is on the record goes before what was seen by eye: said, never quietly put otherwise.
+    if (saidBefore) return (was ? W.saidNotIn : W.saidIn)(W.rowName(row))
     return is === was ? null : (is === 'taken' ? W.wasTaken : is ? W.wasIn : W.wasNotIn)(W.rowName(row))
   }
 
@@ -589,10 +599,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const places = l.ask && l.ask.row === row
       ? Object.entries(l.ask.sent).map(([key, p]) => ({ column: task.columns.find(c => c.label === p.label)?.column ?? null, name: p.name, value: listShown(key, p) })) : null
     const beside = besideOf(l)
-    // The login ran out with rows already in, and the app cannot see whose the next one is.
-    const accountUnchecked = run.stop?.kind === 'login' && l.kept.account === undefined && Object.values(run.states).some(s => s.state === 'done' || s.state === 'unknown')
     return {
-      ...(accountUnchecked ? { accountUnchecked: true as const } : {}),
+      ...(accountUnchecked(run, l.kept.account) ? { accountUnchecked: true as const } : {}),
       ...(beside.length > 0 ? { beside } : {}), ...(task.file ? { file: task.file } : {}),
       title: task.task, siteLabel: task.site, verb: run.person?.verb ?? LIST_VERB, table: run.table, edits: run.edits, states: run.states, phase: run.phase, ...(run.person ? { person: run.person } : {}), ...(run.ended ? { ended: true as const } : {}), busy: l.acting, leftOut: [...task.leftOut],
       ...(run.stop ? { stop: run.stop } : {}), ...(l.message ? { message: l.message } : {}), ...(l.leaving ? { leaving: true as const } : {}),
@@ -712,6 +720,8 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
             await l.driving
             const { stop } = l.kept.run
             if (stop?.kind === 'each') break
+            // Coming back from the site alone says nothing of the account: a row under another one cannot be taken back.
+            if (accountUnchecked(l.kept.run, l.kept.account) && !action.sameAccount) break
             if (stop?.kind === 'person' || stop?.kind === 'login') set(l, goOn(l.kept.run))
             else set(l, again(l.kept.run), stop?.kind === 'could-not' && stop.firsts ? { seen: {} } : {})
             drive(l)

@@ -38,6 +38,8 @@ export interface WorkCardsDeps {
 
 /** The request a card is of: whose, where, what it follows (a Skill, or a draft by its id) and its words. */
 export interface WorkRequest {
+  /** Taken with `userId`, as the request begins (`WorkCards.signIn`). */
+  signIn: number
   userId: string; companyId: string; host: string; conversationId: string | null
   follows: string | null; trial: boolean; task: string
 }
@@ -203,9 +205,43 @@ function confirmableAt(permittedAt: string | null): string | null {
   return Number.isFinite(at) ? new Date(at + CONFIRM_AFTER_MS).toISOString() : null
 }
 
+/** What the card asks about a write in doubt, at the time `at`: its buttons work from the server's time on (it decides again at the press). */
+export const doubtAskedAt = (doubt: { from: string | null; line: string }, at: number): NonNullable<BrowserWriteResultView['confirm']> =>
+  ({ from: doubt.from, canNow: doubt.from === null || at >= Date.parse(doubt.from), line: doubt.line })
+
+/** A preview value given as the member's value N (`<<値N>>`) is shown as which of theirs it is, never as the number. */
+const ownValueShown = (value: string, mine: ReadonlyArray<{ label: string; value: string }>): string => {
+  const named = workValueNamed(value, mine)
+  return 'text' in named && named.text !== value ? BROWSER_WRITE_CARD_WORDS.ownValueRef(mine.find(m => m.value === named.text)?.label ?? '') : value
+}
+
+/** What of a card's state is shown; what it waits with (the approval value, the presses' answers) is not in it. */
+export type WorkCardShown = Pick<Entry, 'host' | 'phase' | 'values' | 'mine' | 'sentences' | 'addresses' | 'planHash' | 'card' | 'readAt' | 'message' | 'result' | 'inDoubt' | 'trails' | 'next' | 'screen' | 'fixDraft' | 'ask' | 'press'>
+
+/** The card as the member sees it at the time `at` (ms), with the 催促 as they stand. Pure: the card's owner reads both. */
+export function workCardView(e: WorkCardShown, at: number, reminders: ReminderCard | undefined): BrowserWriteView {
+  // A write in doubt: ［済んでいた］［されていなかった］. The one thing on a card that changes by the clock alone.
+  const result = e.result && e.inDoubt ? { ...e.result, confirm: doubtAskedAt(e.inDoubt, at) } : e.result
+  return {
+    title: CW.title, siteLabel: e.host, phase: e.phase, values: e.values.map((v, i) => ({ name: `v${i + 1}`, label: v.label, value: ownValueShown(v.value, e.mine), needsConfirm: false, confirmed: false })),
+    sentences: [...e.sentences], ...(e.addresses?.length ? { addresses: [...e.addresses] } : {}), card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,
+    result, ...(e.phase === 'ready' ? { cancellable: true } : {}), ...trailOf(e.trails), ...(e.next ? { next: e.next, ...(e.screen ? { screen: e.screen } : {}) } : {}),
+    ...(e.ask ? { ask: { does: e.ask.does, address: e.ask.address, items: [...e.ask.items] } } : {}), ...(e.fixDraft ? { fixDraft: true as const } : {}),
+    ...(e.press ? { press: { seq: e.press.seq, does: e.press.does, address: e.press.address, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })) } } : {}),
+    ...(e.mine.length > 0 ? { mine: e.mine.map(v => ({ ...v })) } : {}),
+    // That there are none is said where the request is pressed for, not again afterwards.
+    ...(reminders && (reminders.is !== 'none' || e.press) ? { reminders } : {}),
+  }
+}
+
 export function createWorkCards(deps: WorkCardsDeps) {
   const now = deps.now ?? Date.now
   const entries = new Map<string, Entry>()
+  /**
+   * The sign-in the cards kept now belong to; every sign-out (also the one before another server is saved) begins the next.
+   * A run still on its way then ends without leaving a card of it to whoever is signed in after.
+   */
+  let signIn = 0
   const key = (userId: string, companyId: string, runId: string) => `${userId}|${companyId}|${runId}`
   const keep = (e: Entry) => {
     const k = key(e.userId, e.companyId, e.runId)
@@ -227,32 +263,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
     deps.onWaiting?.(e.companyId)
   }
 
-  /** A preview value given as the member's value N (`<<値N>>`) is shown as which of theirs it is, never as the number. */
-  const ownValueShown = (value: string, mine: ReadonlyArray<{ label: string; value: string }>): string => {
-    const named = workValueNamed(value, mine)
-    return 'text' in named && named.text !== value ? BROWSER_WRITE_CARD_WORDS.ownValueRef(mine.find(m => m.value === named.text)?.label ?? '') : value
-  }
-
-  const remindersOf = (e: Entry): { reminders?: ReminderCard } => {
-    const card = e.reminder ? e.reminder.card() : e.noReminder ? { is: 'none' as const } : undefined
-    // That there are none is said where the request is pressed for, not again afterwards.
-    return card && (card.is !== 'none' || e.press) ? { reminders: card } : {}
-  }
-
-  function viewOf(e: Entry): BrowserWriteView {
-    // A write in doubt: ［済んでいた］［されていなかった］ from its time (the server decides at the press).
-    const result = e.result && e.inDoubt
-      ? { ...e.result, confirm: { from: e.inDoubt.from, canNow: e.inDoubt.from === null || now() >= Date.parse(e.inDoubt.from), line: e.inDoubt.line } }
-      : e.result
-    return {
-      title: CW.title, siteLabel: e.host, phase: e.phase, values: e.values.map((v, i) => ({ name: `v${i + 1}`, label: v.label, value: ownValueShown(v.value, e.mine), needsConfirm: false, confirmed: false })),
-      sentences: [...e.sentences], ...(e.addresses?.length ? { addresses: [...e.addresses] } : {}), card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,
-      result, ...(e.phase === 'ready' ? { cancellable: true } : {}), ...trailOf(e.trails), ...(e.next ? { next: e.next, ...(e.screen ? { screen: e.screen } : {}) } : {}),
-      ...(e.ask ? { ask: { does: e.ask.does, address: e.ask.address, items: [...e.ask.items] } } : {}), ...(e.fixDraft ? { fixDraft: true as const } : {}),
-      ...(e.press ? { press: { seq: e.press.seq, does: e.press.does, address: e.press.address, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })) } } : {}),
-      ...(e.mine.length > 0 ? { mine: e.mine.map(v => ({ ...v })) } : {}), ...remindersOf(e),
-    }
-  }
+  const viewOf = (e: Entry): BrowserWriteView => workCardView(e, now(), e.reminder ? e.reminder.card() : e.noReminder ? { is: 'none' } : undefined)
 
   /** Stopped cards that ask the member to decide, and their answers (main's memory, per member; agent-browser.md "The stopped card's answer"). */
   const decidables = new Map<string, Decidable>()
@@ -275,7 +286,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
   /** A stopped card whose answer can continue the request: its question, or the login (`stopAsks`). Anything else keeps nothing. */
   const keepDecidable = (of: WorkRequest, cardId: string, next: BrowserStopNext | null, signInAt: string | null | undefined, account: string | null) => {
     const asks = stopAsks(next)
-    if (asks === false) return
+    if (asks === false || of.signIn !== signIn) return
     const { userId, companyId, host, follows, conversationId, trial, task } = of
     const k = key(userId, companyId, cardId)
     decidables.delete(k)
@@ -337,7 +348,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
     if (!write) return
     const told = doubtNow(write)
     if (told?.is === 'open') doubt.from = told.from
-    else if (told) await settleDoubt(e, told.is, told.is === 'done' ? (told.by === 'person' ? CW.confirmedDone : CW.lateDone) : told.by === 'person' ? CW.confirmedNotDone : CW.lateRefused)
+    else if (told) await settleDoubt(e, told.is, told.is === 'done' ? (told.by === 'person' ? CW.confirmedDone : CW.lateDone) : told.by === 'person' ? CW.confirmedNotDone : told.by === 'app' ? CW.confirmSettledElsewhere : CW.lateRefused)
   }
 
   /** This member's card (the main window's IPC asks it; the renderer never gets the approval value). */
@@ -380,7 +391,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
       userId: of.userId, companyId: of.companyId, host: of.host, conversationId: of.conversationId,
       card: null, readAt: null, message: null, result: null, decide: null, inDoubt: null, doubtSettled: null, pressing: null, next: null, screen: null,
     }
-    keep(e)
+    if (of.signIn === signIn) keep(e)
     return {
       /** The labels of the buttons on it now (what the consultation AI is told stands there). */
       buttons: (): WorkCardButtons => workCardButtons(viewOf(e)),
@@ -533,7 +544,7 @@ export function createWorkCards(deps: WorkCardsDeps) {
   /** A preview that ended without a plan: its card says why, what it asks of the member first and what the operator tried. */
   function previewStopped(of: WorkRequest, runId: string, got: { end: WorkEnd; next: BrowserStopNext | null; trail: OperatorTrailRecorder; screen: BrowserOperatorImage | null | undefined; signInAt: string | null | undefined; account: string | null; fromDraft: boolean }): { buttons: WorkCardButtons } {
     const view = previewStoppedView(of.host, got.end, now(), got.trail, got.next, stopScreen(got.screen), got.fromDraft)
-    keepPreview(of.userId, of.companyId, runId, view)
+    if (of.signIn === signIn) keepPreview(of.userId, of.companyId, runId, view)
     keepDecidable(of, runId, got.next, got.signInAt, got.account)
     return { buttons: workCardButtons(view) }
   }
@@ -747,10 +758,10 @@ export function createWorkCards(deps: WorkCardsDeps) {
     previewCard(userId: string, companyId: string, runId: string): BrowserInspectionView | undefined {
       return previews.get(key(userId, companyId, runId))
     },
-    clear: () => { entries.clear(); previews.clear(); decidables.clear() },
+    clear: () => { signIn++; entries.clear(); previews.clear(); decidables.clear() },
   }
 
-  return { open, continued, previewStopped, memberSide }
+  return { signIn: () => signIn, open, continued, previewStopped, memberSide }
 }
 
 export type WorkCards = ReturnType<typeof createWorkCards>

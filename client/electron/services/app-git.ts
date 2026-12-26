@@ -6,9 +6,10 @@ import { logCode, logError, logId, logInfo, logWarn } from '../app-log'
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
-import { resolveGitBinary, resolveGitDir } from 'dugite'
+import { resolveGitBinary, resolveGitExecPath } from 'dugite'
 import type { SimpleGit } from 'simple-git'
 import { gitIdentityConfig } from '../client-identity'
+import { isProgramFile } from '../host-process'
 import { configuredGitCommand, createConfiguredGit } from '../sync/git-factory'
 import { originVerdict, type OriginVerdict } from '../sync/remote'
 
@@ -41,12 +42,12 @@ export interface AppGit {
 /** How long one answer of `originVerdict` is reused for a folder (git is asked synchronously). */
 const ORIGIN_VERDICT_TTL_MS = 5_000
 
-const ASKPASS_FILE = process.platform === 'win32' ? 'git-askpass.bat' : 'git-askpass.sh'
-// POSIX: the pass only when git asks for this computer's server ($GIT_TOKEN_SERVERS, `scheme://host[:port]`
-// each): git's prompt names the address it authenticates to ("Username for 'https://host': ", "Password for
-// 'https://user@host': "), so a rewritten address, a redirect or a clone elsewhere gets nothing. Windows' batch
-// helper still prints it unconditionally (sync-guards.md "The token goes only to this computer's server").
-const POSIX_ASKPASS = [
+const ASKPASS_FILE = 'git-askpass.sh'
+// The pass only when git asks for this computer's server ($GIT_TOKEN_SERVERS, `scheme://host[:port]` each):
+// git's prompt names the address it authenticates to ("Username for 'https://host': ", "Password for
+// 'https://user@host': "), so a rewritten address, a redirect or a clone elsewhere gets nothing. One helper for
+// every system: git for Windows brings its own sh and runs a `#!/bin/sh` file with it.
+const ASKPASS_CONTENT = [
   '#!/bin/sh',
   'for server in $GIT_TOKEN_SERVERS; do',
   '  case "$1" in',
@@ -58,7 +59,6 @@ const POSIX_ASKPASS = [
   'exit 1',
   '',
 ].join('\n')
-const ASKPASS_CONTENT = process.platform === 'win32' ? '@echo %GIT_TOKEN%\r\n' : POSIX_ASKPASS
 
 /** The addresses the helper answers for: the server's origin (this computer's own names count as one). */
 export function tokenServers(server: string): string {
@@ -111,6 +111,8 @@ function askPassIntact(scriptPath: string): boolean {
   try { return fs.readFileSync(scriptPath, 'utf8') === ASKPASS_CONTENT } catch { return false }
 }
 
+const SYSTEM_GIT = ['/usr/bin/git', '/usr/local/bin/git', '/opt/homebrew/bin/git']
+
 // Resolve git binary: try dugite's bundled git first, fall back to system git.
 // The mac build ships a universal (arm64 + x86_64) bundled git
 // (scripts/universal-git.mjs). The system-git fallback is a last resort only:
@@ -126,11 +128,11 @@ function resolveGitBinaryWithFallback(): { binary: string; envOverrides: Record<
       stdio: ['ignore', 'pipe', 'ignore'],
     }).trim()
     logInfo('git', 'using bundled git', { version: logId(/\d+(?:\.\d+)+/.exec(version)?.[0] ?? null), platform: logCode(process.platform), arch: logCode(process.arch) })
-    const gitDir = resolveGitDir()
     return {
       binary: dugiteBinary,
       envOverrides: {
-        GIT_EXEC_PATH: path.join(gitDir, 'libexec', 'git-core'),
+        // Where it is differs on Windows; '' = not the member's own GIT_EXEC_PATH.
+        GIT_EXEC_PATH: resolveGitExecPath(undefined, ''),
         // GIT_TEMPLATE_DIR is set by the git factory for every binary: an
         // empty app-owned directory, so init/clone copy no templates.
       },
@@ -139,17 +141,21 @@ function resolveGitBinaryWithFallback(): { binary: string; envOverrides: Record<
   } catch (error) {
     // Bundled git failed (e.g. arch mismatch) — fall back to system git
     logError('git', 'bundled git failed; falling back to system git', error, { platform: logCode(process.platform), arch: logCode(process.arch) })
-    const systemPaths = ['/usr/bin/git', '/usr/local/bin/git', '/opt/homebrew/bin/git']
-    for (const p of systemPaths) {
-      if (fs.existsSync(p)) {
-        logInfo('git', 'using system git', { at: logCode(p.replace(/\//g, '.').replace(/^\./, '')) })
-        return { binary: p, envOverrides: {}, fallback: true }
-      }
+    const system = findSystemGit(process.env.PATH ?? '')
+    if (system) {
+      logInfo('git', 'using system git', { at: logCode(SYSTEM_GIT.includes(system) ? system.slice(1).replace(/\//g, '.') : 'PATH') })
+      return { binary: system, envOverrides: {}, fallback: true }
     }
-    // Last resort: hope 'git' is in PATH
-    logWarn('git', 'no system git found, using PATH lookup')
-    return { binary: 'git', envOverrides: {}, fallback: true }
+    // None: every git then fails to start and says so.
+    logWarn('git', 'no system git found')
+    return { binary: dugiteBinary, envOverrides: {}, fallback: true }
   }
+}
+
+/** The computer's own git, always as the full path of a file (as host-process.ts asks of every program it starts). */
+export function findSystemGit(searchPath: string, known: readonly string[] = SYSTEM_GIT): string | undefined {
+  const name = process.platform === 'win32' ? 'git.exe' : 'git'
+  return [...known, ...searchPath.split(path.delimiter).map(dir => path.join(dir, name))].find(isProgramFile)
 }
 
 export function createAppGit(deps: AppGitDeps): AppGit {

@@ -6,6 +6,8 @@ import type { HandoffCompletion, HandoffView, HandoffRecovery } from '../../shar
 import { HandoffStore, fingerprint, matches, type Cursor, type HandoffState } from './store'
 import { handoffInputText, validateHandoff, type HandoffInput, type HandoffMetrics, type HandoffRequest } from './contract'
 import { agentCan, isAgentId, type AgentId } from '../../shared/agents/registry'
+import { CODEX_NOT_FOUND_WORDS, CODEX_NOT_STARTED_WORDS } from '../../shared/agent'
+import { CLAUDE_NOT_STARTED_WORDS } from '../../shared/claude-sign-in'
 
 /** Writes the memo with the agent that held the conversation (agents/registry.ts writeAgentHandoff). */
 type Writer = (provider: AgentId, request: Pick<HandoffRequest, 'input' | 'signal' | 'save'>) => Promise<HandoffMetrics>
@@ -15,6 +17,8 @@ interface Options {
   aiAllowed: () => boolean
 }
 const defaults: Options = { idleMs: 20_000, cooldownMs: 600_000, turns: 16, characters: 12_000, jobsPerHour: 4, now: Date.now, aiAllowed: () => true }
+/** Said as they are: they name what to install. */
+const AI_NOT_USABLE_HERE = [CLAUDE_NOT_STARTED_WORDS, CODEX_NOT_FOUND_WORDS, CODEX_NOT_STARTED_WORDS]
 /** How long a job waits before checking again whether the AI is still stopped. */
 const STOPPED_RETRY_MS = 60_000
 const keyOf = (company: string, id: string) => JSON.stringify([company, id])
@@ -217,6 +221,7 @@ export class HandoffService {
     const text = error instanceof Error ? error.message : ''
     if (/experimental|dynamicTools|not supported|unknown field/i.test(text)) return 'このCodexではメモ保存ツールを利用できません。Codex CLIを更新してください。通常の相談は続けられます。'
     if (/login|認証|ログイン|401/i.test(text)) return 'AIへのログインを確認してください。履歴と以前のメモは保持しています。'
+    if (AI_NOT_USABLE_HERE.includes(text)) return `${text}履歴と以前のメモは保持しています。`
     if (/上限|大きすぎ|8 KiB/.test(text)) return text
     return 'メモを更新できませんでした。履歴と以前のメモは保持しています。「メモを更新」で再試行できます。'
   }

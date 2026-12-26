@@ -20,7 +20,7 @@ import { BROWSER_NO_PRINT_SCRIPT, BROWSER_PRINT_SIGN } from '../shared/browser-b
 import { builtBodySendable, heldPartsOf, type HeldPart } from '../shared/browser-attach'
 import type { BrowserWorkHooks, HeldBody, HeldPageWriteAnswer, HeldWritePage } from '../shared/browser-frame-writes'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
-import type { SessionState } from './browser-window-guards'
+import { gateIsOn, type SessionState } from './browser-window-guards'
 import type { SessionRequest } from './features/browser/read-session'
 
 /** What the gate uses of the shell's page. */
@@ -66,6 +66,8 @@ export interface PageGate<Page extends GatedPage = GatedPage> {
   onDialog?: (kind: unknown, message: unknown, on: Page) => boolean
   /** A read of the operated host after an OK, asked last: false refuses it (`BrowserBrowseSurface.enter` says when). */
   readAfterOk?: BrowserReadDecider
+  /** No write of that page is held any more. */
+  heldOver?: (contents: Page) => void
   /** Told of each write the page makes (held or refused), so a press whose click was not told says whether the page wrote. */
   onPageWrite?: () => void
   /**
@@ -104,6 +106,8 @@ const FULFILL_DROPPED_HEADERS = new Set(['set-cookie', 'set-cookie2', 'content-e
 const RECORDING_ANSWER_MAX = 1024 * 1024
 /** How long a recording waits for the window's first page before it gives up (and is discarded). */
 const RECORDING_START_MS = 20_000
+/** Chromium's words for a paused request it does not have (any more). */
+const NO_SUCH_REQUEST = 'Invalid InterceptionId.'
 
 /**
  * The window's ONE DevTools connection (`webContents.debugger`) and who holds it (`createPageDebuggerOwner`): the
@@ -136,8 +140,6 @@ export function createPageDebugger<Page extends GatedPage>(
   const parked = new Map<string, { request: PausedRequest; hold: NonNullable<PageGate<Page>['hold']> }>()
   /** Parked writes whose `Fetch.continueRequest` Chromium has not answered yet (a detach now may let the original go). */
   const parking = new Set<string>()
-  /** A parking Chromium refused since the connection was made (the connection may be going: its original may have gone). */
-  let parkingFailed = false
   const endRecording = (reason: 'closed' | 'lost' | 'sign-in' | 'not-held') => {
     const r = recorder
     if (!r) return
@@ -261,11 +263,16 @@ export function createPageDebugger<Page extends GatedPage>(
       try {
         await contents.debugger.sendCommand('Fetch.continueRequest', { requestId, url: PARKED_WRITE_URL, interceptResponse: true })
         parking.delete(requestId)
-      } catch {
-        parking.delete(requestId)
+      } catch (error) {
         parked.delete(requestId)
-        parkingFailed = true
         try { await contents.debugger.sendCommand('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }) } catch { /* gone */ }
+        // Refused: the page gave the request up, or the connection is going and lets the original out. It counts as one that
+        // may have gone (`onDetach`) unless Chromium said that there is no such request (any more) and the connection still
+        // answers: then it was held to its end (measured: browser-write-detach-electron.test.ts). Any other words: not known.
+        if (!(error instanceof Error) || error.message !== NO_SUCH_REQUEST) return
+        // Asked of the browser itself: a page that is stuck answers nothing.
+        try { await contents.debugger.sendCommand('Page.getNavigationHistory') } catch { return }
+        parking.delete(requestId)
       }
       return
     }
@@ -311,6 +318,7 @@ export function createPageDebugger<Page extends GatedPage>(
     hold: NonNullable<PageGate<Page>['hold']>,
   ) {
     heldIds.add(requestId)
+    const over = gate?.heldOver
     const fail = async () => { try { await contents.debugger.sendCommand('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }) } catch { /* gone */ } }
     try {
       const headers = request.headers ?? {}
@@ -369,6 +377,7 @@ export function createPageDebugger<Page extends GatedPage>(
       } catch { /* the page went away meanwhile */ }
     } finally {
       heldIds.delete(requestId)
+      if (heldIds.size === 0) over?.(contents)
     }
   }
   /** Every write still held fails at once (the gate is about to let go, or the window goes). */
@@ -384,14 +393,14 @@ export function createPageDebugger<Page extends GatedPage>(
     // page made it. The run is told which (`BrowserWorkHooks.detached`): nothing more of it is sent either way, and a
     // write is counted unknown only when its original may have gone (independent review of #856; the parking since the
     // fix of the detach that let the original out).
-    const mayHaveGone = parking.size > 0 || parkingFailed
+    const mayHaveGone = parking.size > 0
     const hadWrite = heldIds.size > 0 || parked.size > 0 || mayHaveGone
     // Stopped before the run was handed it: said like any other stop.
     for (const { request } of parked.values()) refuse(state, hostForLog(request.url), 'ai-unchecked-write')
     heldIds.clear()
     parked.clear()
     parking.clear()
-    state.aiGateReady = false
+    gateIsOn(state, false)
     if (hadWrite) { try { gate?.hold?.hooks.detached?.(mayHaveGone) } catch { /* the run's own failure */ } }
     // Gone: the next attach adds the listeners again (never twice).
     try { contents.debugger.removeListener('message', onMessage); contents.debugger.removeListener('detach', onDetach) } catch { /* the window is gone */ }
@@ -434,14 +443,13 @@ export function createPageDebugger<Page extends GatedPage>(
     pendingAttach = false
     if (contents.isDestroyed() || state.mode !== 'ai' || owner.holder() !== 'ai') return
     const dbg = connect()
-    parkingFailed = false
     await dbg.sendCommand('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] })
     if (gate?.dismissDialogs) {
       await dbg.sendCommand('Page.enable')
       await dbg.sendCommand('Page.setInterceptFileChooserDialog', { enabled: true })
       await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: BROWSER_NO_PRINT_SCRIPT, runImmediately: true })
     }
-    state.aiGateReady = state.mode === 'ai'
+    gateIsOn(state, state.mode === 'ai')
   }
   const setMode = async (mode: BrowserWindowMode, next?: PageGate<Page>) => {
     if (mode === 'ai') {
@@ -456,7 +464,7 @@ export function createPageDebugger<Page extends GatedPage>(
       return
     }
     state.mode = 'human'
-    state.aiGateReady = false
+    gateIsOn(state, false)
     gate = null
     pendingAttach = false
     // A recording's connection is the recording's: `human` mode never takes it away.
@@ -530,7 +538,7 @@ export function createPageDebugger<Page extends GatedPage>(
     if (contents.isDestroyed() || owner.holder() !== 'ai' || state.mode !== 'ai' || !state.aiGateReady || !contents.debugger.isAttached()) return null
     try { return (await contents.debugger.sendCommand(method, params)) ?? {} } catch { return null }
   }
-  /** The same, saying only whether it was done. */
+  /** `commandAnswer`, saying only whether it was done. */
   const command = async (method: string, params: Record<string, unknown>): Promise<boolean> => (await commandAnswer(method, params)) !== null
   /** What the page reported before now has been heard: its answer comes by the same connection, after them. */
   const heard = async (): Promise<void> => { try { await contents.debugger.sendCommand('Runtime.evaluate', { expression: '0' }) } catch { /* gone */ } }
@@ -552,7 +560,7 @@ export function createPageDebugger<Page extends GatedPage>(
     contents.once('destroyed', onAbort)
     firstLoad.push(() => done(true))
   })
-  return { setMode, record, command, commandAnswer, heard, firstLoaded, windowClosed: () => endRecording('closed'), endForSignIn }
+  return { setMode, record, command, commandAnswer, holding: () => heldIds.size > 0, heard, firstLoaded, windowClosed: () => endRecording('closed'), endForSignIn }
 }
 
 export type PageDebugger<Page extends GatedPage> = ReturnType<typeof createPageDebugger<Page>>

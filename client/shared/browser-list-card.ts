@@ -26,7 +26,7 @@ export interface BrowserListView {
   /** Another list took its rows over: nothing more can be done here. */
   ended?: true
   stop?: ListStop
-  /** Stopped at a login with rows already in, and the app cannot tell the site's account: the member is told to sign in as before. */
+  /** Stopped at a login with rows already in, and the app cannot tell the site's account: it goes on only by the member's own press. */
   accountUnchecked?: true
   busy: boolean
   /** Columns rewritten the way the site writes a number or a day: one cell before and after. */
@@ -56,7 +56,9 @@ export type BrowserListAction =
   /** The rest, with exactly the edits the card showed. */
   | { do: 'press'; edits: ListEdits }
   | { do: 'answer'; row: number; was: boolean }
-  | { do: 'pause' } | { do: 'cancel' } | { do: 'go-on' } | { do: 'open-site' }
+  | { do: 'pause' } | { do: 'cancel' } | { do: 'open-site' }
+  /** `sameAccount`: the member's word that the site has the account of before, where the app cannot tell (`accountUnchecked`). */
+  | { do: 'go-on'; sameAccount?: true }
 
 const isRow = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0
 
@@ -78,8 +80,8 @@ export function readBrowserListAction(v: unknown): BrowserListAction | null {
     case 'take-before':
     case 'pause':
     case 'cancel':
-    case 'open-site':
-    case 'go-on': return { do: a.do }
+    case 'open-site': return { do: a.do }
+    case 'go-on': return { do: 'go-on', ...(a.sameAccount === true ? { sameAccount: true as const } : {}) }
     default: return null
   }
 }
@@ -106,6 +108,10 @@ export const BROWSER_LIST_TOOL_WORDS = Object.freeze({
   late: '任せてから時間がたちました',
   skillChanged: '作業の手順か承認が変わったので、最初の 2 件から確かめ直します',
   otherAccount: 'サイトに、この一覧を始めた時と違うアカウントでログインしています。前と同じアカウントでログインし直してください',
+  /** The site's account changed while a row was being filled in. */
+  accountChanged: '行を入れている間に、サイトにログインしているアカウントが変わりました。その行は送っていません。前と同じアカウントでログインし直してください',
+  /** Not another account: the page did not say whose it is. */
+  accountUnread: 'サイトにどのアカウントでログインしているか、読み取れませんでした（違うアカウントとは限りません）。その行は送っていません。サイトを開いて、ログインした後の画面が出るか確かめてください',
   notKept: 'どこまで入れたかを、この PC に残せませんでした',
   differs: (row: number) => `${row + 1}行目が、送った値と違って入っているかもしれません。サイトで見てください`,
   personSends: 'この手順は、1件ずつ中身を確かめて送る決まりです。管理者が管理画面の「Skill の承認」で「まとめて押せるようにする」を選ぶと、まとめて押せるようになります。',

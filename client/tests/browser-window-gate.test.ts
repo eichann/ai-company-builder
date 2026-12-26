@@ -9,11 +9,14 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { withoutComments } from '../../shared/testing/module-imports'
 import { engine, opened, until } from './browser-window-fake/window'
-import { createPageDebugger, type GatedPage } from '../electron/browser-window-gate'
+import type { GatedPage } from '../electron/browser-window-gate'
 import { BROWSER_PRINT_SIGN } from '../shared/browser-browse-script'
 import type { BrowserAiGate } from '../electron/browser-window'
 import type { BrowserWorkHooks, HeldPageWrite, HeldPageWriteAnswer } from '../shared/browser-frame-writes'
 import { BROWSER_RECORDING_BINDING, BROWSER_RECORDING_WORLD, type BrowserRecordingObservation } from '../shared/browser-recorder'
+
+// After the stand-in for Electron is there (browser-window-fake/window).
+const { createPageDebugger } = await import('../electron/browser-window-gate')
 
 const SAVE = { url: 'https://op.test/save', method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF': 'c', Cookie: 'sid=1', 'Sec-Fetch-Mode': 'cors' }, postData: '{"title":"a"}' }
 const STEPS = { ready: async () => true, beforeSend: () => true }
@@ -104,10 +107,36 @@ void test('the connection goes: a parked write cannot have left, one whose parki
   assert.deepEqual(early.gone, [true])
 
   const refused = await working(async () => ({ kind: 'fail' }))
-  refused.contents.debugger.answers = method => { if (method === 'Fetch.continueRequest') throw new Error('gone'); return {} }
+  refused.contents.debugger.answers = method => { throw new Error(method.startsWith('Fetch.') ? 'Invalid InterceptionId.' : 'gone') }
   assert.deepEqual((await sends(refused, SAVE)).map(c => c.method), ['Fetch.continueRequest', 'Fetch.failRequest'])
   refused.contents.debugger.goes()
   assert.deepEqual(refused.gone, [true])
+
+  // Refused for another reason than that there is no such request, the connection alive: what became of it is not known,
+  // failed here or not.
+  for (const refuses of [['Fetch.continueRequest', 'Fetch.failRequest'], ['Fetch.continueRequest']]) {
+    const other = await working(async () => ({ kind: 'fail' }))
+    other.contents.debugger.answers = method => { if (refuses.includes(method)) throw new Error('Internal error'); return {} }
+    await sends(other, SAVE)
+    other.contents.debugger.goes()
+    assert.deepEqual(other.gone, [true], String(refuses))
+  }
+
+  // Never answered any more: not known either.
+  const silent = await working(async () => ({ kind: 'fail' }))
+  silent.contents.debugger.answers = method => { if (method.startsWith('Fetch.')) throw new Error('Invalid InterceptionId.'); return new Promise(() => {}) }
+  await sends(silent, SAVE)
+  silent.contents.debugger.goes()
+  assert.deepEqual(silent.gone, [true])
+
+  // The page gave it up while the connection lives: nothing can have left, now or when the window goes.
+  for (const refuses of [['Fetch.continueRequest', 'Fetch.failRequest'], ['Fetch.continueRequest']]) {
+    const lives = await working(async () => ({ kind: 'fail' }))
+    lives.contents.debugger.answers = method => { if (refuses.includes(method)) throw new Error('Invalid InterceptionId.'); return {} }
+    await sends(lives, SAVE)
+    lives.contents.debugger.goes()
+    assert.deepEqual(lives.gone, [], String(refuses))
+  }
 
   // Held, its answer still open: the copy can no longer be sent.
   let send: HeldPageWrite['send'] | null = null
@@ -269,13 +298,16 @@ void test('the gate goes on with the window\'s first page, not before it, and no
   await page.loadURL('https://op.test/')
   await until(() => state.aiGateReady)
   assert.deepEqual(page.debugger.commands, ['Fetch.enable'])
+  const back = gate.setMode('human')
+  assert.equal(state.aiGateReady, false, 'not on any more from the moment the person has it, whatever is still being taken off')
+  await back
 
-  const back = alone()
-  await back.gate.setMode('ai', { stopped: () => false })
-  await back.gate.setMode('human')
-  await back.page.loadURL('https://op.test/')
+  const early = alone()
+  await early.gate.setMode('ai', { stopped: () => false })
+  await early.gate.setMode('human')
+  await early.page.loadURL('https://op.test/')
   await tick()
-  assert.deepEqual([back.page.debugger.attached, back.state.aiGateReady], [false, false])
+  assert.deepEqual([early.page.debugger.attached, early.state.aiGateReady], [false, false])
 })
 
 void test('a yes to a page\'s dialog is given to a confirm only', async () => {
