@@ -18,6 +18,11 @@ export interface AuthDeps {
   session: Session
   /** The server's base URL ('' when not configured). */
   serverUrl: () => string
+  /**
+   * A sign-out begins; this sign-in still holds until it answers. The work done for this person stops here, before the
+   * server is told: one that cannot be reached is waited for up to `SIGN_OUT_TIMEOUT_MS`.
+   */
+  onLeaving: () => void | Promise<void>
   /** After sign-out (also offline): drop everything cached for the old session. */
   onSignedOut: () => void
   /** The server confirmed who is signed in (/api/me, after sign-in and when the session is restored). */
@@ -52,7 +57,7 @@ export interface AuthControls {
 
 const SIGN_OUT_TIMEOUT_MS = 5_000
 
-export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSignedOut, onSignedIn, signInEnded }: AuthDeps): AuthControls {
+export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onLeaving, onSignedOut, onSignedIn, signInEnded }: AuthDeps): AuthControls {
   // A sign-in or sign-up answer is kept only for the sign-in it was asked in (electron/account-scope.ts, one rule):
   // after a sign-out — also before this computer's server changes — or on another server, its cookies are not kept.
   // No account in the pin: an /api/me confirming the earlier sign-in meanwhile does not end this one.
@@ -189,6 +194,8 @@ export function registerAuthIpc(ipc: IpcRegistrar, { session, serverUrl, onSigne
   // Signed out on this computer even when the server cannot be told (offline): nothing here may
   // keep using the old session. Also run before this computer's server changes (server-address-ipc.ts).
   async function signOut(): Promise<{ success: boolean; error?: string }> {
+    // Whatever fails here, the sign-out goes on.
+    try { await onLeaving() } catch (error) { logError('auth', 'stopping what was at work failed', error) }
     try {
       await fetch(`${serverUrl()}/api/auth/sign-out`, {
         method: 'POST',
