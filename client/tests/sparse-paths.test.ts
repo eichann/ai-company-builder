@@ -73,6 +73,9 @@ test('the agent message names the folder', () => {
 })
 
 // The patterns are only useful if git reads them the way isNotDownloaded does.
+// `*`, `[x]?`: names a Windows disk cannot hold (the plain ones below still go through git there).
+const DISK_HOLDS = (name: string) => process.platform !== 'win32' || !/[*?"<>|:]/.test(name)
+
 test('git checks out exactly what isNotDownloaded says is downloaded (real git, non-cone patterns)', () => {
   const root = fs.realpathSync(makeTempDir('acb-sparse-paths-'))
   try {
@@ -84,7 +87,7 @@ test('git checks out exactly what isNotDownloaded says is downloaded (real git, 
     const files = [
       'README.md', 'コンテンツ/top.md', 'コンテンツ/動画/a.md', 'コンテンツ/動画/編集/b.md', 'コンテンツ/動画編集/c.md',
       'a*b/[x]?/d.md', 'a*b/other/e.md', 'axb/[x]?/f.md', 'back/slash/g.md', '営業部/h.md', '.claude/skills/s.md',
-    ]
+    ].filter(DISK_HOLDS)
     for (const f of files) {
       fs.mkdirSync(path.join(root, path.dirname(f)), { recursive: true })
       fs.writeFileSync(path.join(root, f), f)

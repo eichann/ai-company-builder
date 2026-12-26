@@ -44,7 +44,8 @@ describe('a list kept on this PC', () => {
   it('its values do not lie on the disk as they are, and without a keychain nothing is written', () => {
     store().save(ME, midway())
     assert.doesNotMatch(fs.readFileSync(only(), 'utf8'), /見本の棚/)
-    assert.equal(fs.statSync(only()).mode & 0o077, 0)
+    // Windows has no such permissions; the app's folder there is the account's own (%APPDATA%).
+    if (process.platform !== 'win32') assert.equal(fs.statSync(only()).mode & 0o077, 0)
     fs.rmSync(lists, { recursive: true })
     assert.equal(store({ box: { ...box, available: () => false } }).save(ME, midway()), false)
     assert.equal(fs.existsSync(lists), false)

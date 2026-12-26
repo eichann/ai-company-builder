@@ -2,6 +2,7 @@
 // log line, and the final state of the server and of every member. Used to
 // characterize sync behaviour (tests/sync/characterization.test.ts).
 
+import { slashed } from '../../../shared/testing/paths'
 import fs from 'node:fs'
 import path from 'node:path'
 import { blobId, type Member, type SyncOutcome, type World } from './world'
@@ -34,7 +35,8 @@ export interface Transcript {
 /** Replace run-specific values (temp paths, wall-clock timestamps, hashes). */
 export function normalize(value: unknown, world: World, opts: { hashes: boolean }): unknown {
   const norm = (s: string) => {
-    let out = s.split(world.root).join('<ROOT>')
+    // A place in the world, with `/` whatever this computer writes between folders.
+    let out = s.split(world.root).join('<ROOT>').replace(/<ROOT>[^\s'"]*/g, slashed)
     out = out.replace(/\d{4}-\d{2}-\d{2}T\d{2}[-:]\d{2}[-:]\d{2}[-.]\d{3}Z?/g, '<TS>')
     if (opts.hashes) out = out.replace(/\b[0-9a-f]{40}\b/g, '<HASH>')
     return out

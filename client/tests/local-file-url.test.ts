@@ -77,7 +77,7 @@ test('acb-media:// URLs: the whole path is one segment, so no name (%, ?, #, ..,
 })
 
 test('acb-media:// reads videos inside the roots only, never another type', () => {
-  assert.deepEqual(localVideoTarget(localVideoUrl(`${ROOT}/動画/a.mov`), [ROOT]), { ok: true, path: `${ROOT}/動画/a.mov` })
+  assert.deepEqual(localVideoTarget(localVideoUrl(`${ROOT}/動画/a.mov`), [ROOT]), { ok: true, path: path.join(ROOT, '動画', 'a.mov') })
   assert.deepEqual(localVideoTarget(localVideoUrl(`${ROOT}/../other/a.mp4`), [ROOT]), { ok: false, status: 403 })
   assert.deepEqual(localVideoTarget(localVideoUrl(`${ROOT}/.env`), [ROOT]), { ok: false, status: 403 })
   assert.deepEqual(localVideoTarget(localVideoUrl(`${ROOT}/memo.mp4.txt`), [ROOT]), { ok: false, status: 403 })
