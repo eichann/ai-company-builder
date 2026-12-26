@@ -398,6 +398,8 @@ their id at `https://your-domain.com/api/me`) and restart the api service
 | `OPERATOR_USER_IDS` | No | — | Comma-separated user ids of the server operators: the only accounts that may create companies once the first company exists. |
 | `COMPANY_CREATION_POLICY` | No | `operator` | Who may create companies. Only `operator` exists today; `approved` and `self_serve` are planned and refused at startup. |
 | `BROKER_KEY_CHECK` | No | `on` | Check a key once when it is registered or replaced (one free, read-only request to the provider). `off` on a server without internet access (keys are saved unchecked). |
+| `APP_DOWNLOAD_URL` | No | — | Where members download the desktop app (https only). Shown on the invitation page; without it the page tells them to get the app from who invited them. |
+| `MIN_APP_VERSION` | No | — | The oldest desktop app the server still answers (e.g. `0.8.0`); older apps are told to update and can do nothing else. Unset = every app. Check each member's app version on the members page before setting it. |
 
 ### Key broker (optional)
 
