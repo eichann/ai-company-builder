@@ -364,10 +364,14 @@ ${audience}
     await refused(order(both, both))
   })
 
-  it('other roles, fewer, or the same in another order: refused, also when the same people hold them now', async () => {
+  it('the same roles in another order: refused, also when the same people hold them now', async () => {
     holders(PLUGIN, 'checker', 'u-legal')
-    const parent = order('audience: [{ role: legal }, { role: checker }]', 'audience: [{ role: checker }, { role: legal }]')
-    await refused(parent)
+    const both = 'audience: [{ role: legal }, { role: checker }]'
+    await refused(order(both, 'audience: [{ role: checker }, { role: legal }]'))
+  })
+
+  it('fewer roles than the parent: refused (the rule is the same list, said the same)', async () => {
+    await refused(order('audience: [{ role: legal }, { role: checker }]', 'audience: [{ role: legal }]'))
   })
 
   it.each(['audience: [{ role: checker }]', 'audience: [{ role: legal }, { role: checker }]', ''])('a parent of one role, a child of 「%s」: refused', async (child) => {
