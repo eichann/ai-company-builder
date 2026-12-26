@@ -3,6 +3,8 @@
 // keeping the file's version in the backup history; not kept, not written. ［元に戻す］ only while nothing else changed it.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -10,6 +12,7 @@ import { AllowedRoots } from '../electron/allowed-roots'
 import { createParagraphRewrites } from '../electron/features/plugins/paragraph-rewrites'
 import { documentVersion, paragraphSpans, paragraphsOf } from '../electron/features/plugins/documents'
 import { paragraphProposalProvider } from '../electron/records/paragraph-proposal-tool'
+import { isTempSaveFile } from '../shared/temp-save-file'
 import { markedChange, PARAGRAPH_PROPOSAL_PART_TYPE, readParagraphProposalCard, shownChange, type ParagraphProposalCardRef } from '../shared/paragraph-proposals'
 import type { RecordTurnAccess } from '../electron/records/api'
 
@@ -197,10 +200,104 @@ test('an editor that had the file open and writes to it during the swap: what it
   const w = world(); t.after(w.done)
   const p = await w.propose(1, '書き換えた段落')
   const fd = fs.openSync(w.file, 'r+')
-  t.after(() => fs.closeSync(fd))
+  t.after(() => { try { fs.closeSync(fd) } catch { /* closed below */ } })
   w.afterAside(() => { fs.writeSync(fd, Buffer.from(TEXT + '開いたままのエディタの保存\n'), 0, undefined, 0) })
   assert.deepEqual(await w.rewrites.apply('c1', (p as { card: ParagraphProposalCardRef }).card.id), { kind: 'done' })
   assert.deepEqual([...w.kept()].sort(), [TEXT, TEXT + '開いたままのエディタの保存\n'].sort(), 'the late write is in the backup history')
+  // Windows keeps the name of a file another app still holds, until that app closes it.
+  const beside = () => fs.readdirSync(path.dirname(w.file)).filter(name => name !== '提案書.md')
+  t.diagnostic(`beside the document while it is held: ${beside().length}`)
+  assert.ok(beside().every(isTempSaveFile), 'whatever is still there is a name sync never shares')
+  fs.closeSync(fd)
+  t.diagnostic(`once it is closed: ${beside().length}`)
+  await w.rewrites.read('c1', REC, DOC)
+  assert.deepEqual(beside(), [])
+})
+
+/** The PC lets go of no file beside the document for the length of `run` (Windows, while another app holds it). */
+async function withBesideHeld<T>(run: () => Promise<T>): Promise<T> {
+  const rm = fs.promises.rm
+  fs.promises.rm = (async (target: fs.PathLike, options?: fs.RmOptions) => {
+    if (isTempSaveFile(String(target))) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' })
+    return rm(target, options)
+  }) as typeof fs.promises.rm
+  try { return await run() } finally { fs.promises.rm = rm }
+}
+
+test('a file beside the document the PC does not let go: the press still says done, and the next look at the document takes it away', async t => {
+  const w = world(); t.after(w.done)
+  const p = await w.propose(1, '書き換えた段落')
+  const id = (p as { card: ParagraphProposalCardRef }).card.id
+  assert.deepEqual(await withBesideHeld(() => w.rewrites.apply('c1', id)), { kind: 'done' })
+  const beside = () => fs.readdirSync(path.dirname(w.file)).filter(name => name !== '提案書.md')
+  assert.equal(beside().length, 2)
+  assert.ok(beside().every(isTempSaveFile), 'names sync never shares')
+  // Something else of the member's with a name much like ours is not ours to take.
+  const theirs = ['.提案書.md.acb-tmp-old-a.b', '.別の書.md.acb-tmp-old-x1', '.提案書.md.acb-tmp-k3x9']
+  for (const name of theirs) fs.writeFileSync(path.join(path.dirname(w.file), name), 'x')
+  assert.deepEqual(await w.rewrites.undo('c1', id), { kind: 'undone' })
+  assert.deepEqual(beside().sort(), [...theirs].sort())
+})
+
+test('a file left beside the document whose words are nowhere else goes to the backup history before it goes; not kept, it stays', async t => {
+  const w = world(); t.after(w.done)
+  const left = path.join(path.dirname(w.file), '.提案書.md.acb-tmp-old-x1')
+  fs.writeFileSync(left, 'ここにしかない言葉\n')
+  fs.writeFileSync(path.join(w.root, '.backups'), 'not a folder')
+  await w.rewrites.read('c1', REC, DOC)
+  assert.equal(fs.readFileSync(left, 'utf8'), 'ここにしかない言葉\n')
+  fs.rmSync(path.join(w.root, '.backups'))
+  await w.rewrites.read('c1', REC, DOC)
+  assert.equal(fs.existsSync(left), false)
+  assert.deepEqual(w.kept(), ['ここにしかない言葉\n'])
+})
+
+test('the document read while a press is at work: what that press has beside it is left alone', async t => {
+  const w = world(); t.after(w.done)
+  const p = await w.propose(1, '書き換えた段落')
+  const rename = fs.promises.rename
+  fs.promises.rename = async (from, to) => { await w.rewrites.read('c1', REC, DOC); return rename(from, to) }
+  try {
+    assert.deepEqual(await w.rewrites.apply('c1', (p as { card: ParagraphProposalCardRef }).card.id), { kind: 'done' })
+  } finally { fs.promises.rename = rename }
+})
+
+test('on Windows, a file beside the document held by another app stays while it is held and goes once it is closed', { skip: process.platform !== 'win32' && 'how Windows holds a file' }, async t => {
+  const w = world(); t.after(w.done)
+  const left = path.join(path.dirname(w.file), '.提案書.md.acb-tmp-old-x1')
+  fs.writeFileSync(left, TEXT)
+  // Open for reading, letting others read only, as many Windows apps open a document.
+  const holder = spawn('powershell', ['-NoProfile', '-Command', "$f = [IO.File]::Open($env:HELD, 'Open', 'Read', 'Read'); 'held'; [Console]::In.ReadLine() | Out-Null; $f.Close()"], { env: { ...process.env, HELD: left }, stdio: ['pipe', 'pipe', 'inherit'] })
+  const closed = once(holder, 'exit')
+  t.after(() => { holder.kill() })
+  await once(holder.stdout, 'data')
+  assert.ok(await w.rewrites.read('c1', REC, DOC), 'the document is read all the same')
+  assert.equal(fs.existsSync(left), true)
+  holder.stdin.end('\n')
+  await closed
+  await w.rewrites.read('c1', REC, DOC)
+  assert.equal(fs.existsSync(left), false)
+})
+
+test('the app ended halfway, the document only in the file beside it: that file is never taken away', async t => {
+  const w = world(); t.after(w.done)
+  const p = await w.propose(1, '書き換えた段落')
+  const left = path.join(path.dirname(w.file), '.提案書.md.acb-tmp-old-x1')
+  fs.renameSync(w.file, left)
+  assert.equal(await w.rewrites.read('c1', REC, DOC), null)
+  assert.deepEqual(await w.rewrites.apply('c1', (p as { card: ParagraphProposalCardRef }).card.id), { kind: 'gone' })
+  assert.equal(fs.readFileSync(left, 'utf8'), TEXT)
+})
+
+test('a disk that makes no second name for a file: the document is back as it was, and nothing says done', async t => {
+  const w = world(); t.after(w.done)
+  const p = await w.propose(1, '書き換えた段落')
+  const link = fs.promises.link
+  fs.promises.link = async () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }) }
+  try {
+    assert.deepEqual(await w.rewrites.apply('c1', (p as { card: ParagraphProposalCardRef }).card.id), { kind: 'failed' })
+  } finally { fs.promises.link = link }
+  assert.equal(fs.readFileSync(w.file, 'utf8'), TEXT)
   assert.deepEqual(fs.readdirSync(path.dirname(w.file)), ['提案書.md'])
 })
 
