@@ -118,7 +118,7 @@ installElectronAPI({
   },
   getDefaultParentFolder: async () => {
     calls.push(['getDefaultParentFolder'])
-    return { success: true, folder: `${HOME}/AI Company Builder` }
+    return { success: true, folder: screenPath(`${HOME}/AI Company Builder`) }
   },
   createDirectory: async path => { calls.push(['createDirectory', path]); return true },
   openWorkingFolder: async (path, companyId) => {
