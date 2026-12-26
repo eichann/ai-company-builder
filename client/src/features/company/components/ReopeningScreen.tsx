@@ -17,7 +17,7 @@ export function ReopeningScreen({ onChoose }: { onChoose: () => void }) {
       {slow && (
         <>
           <p role="status" className="text-text-muted">前回の会社を開いています…</p>
-          <button onClick={onChoose} className="text-sm text-text-muted hover:text-text transition-colors">会社を選ぶ</button>
+          <button onClick={onChoose} className="text-body text-text-muted hover:text-text transition-colors">会社を選ぶ</button>
         </>
       )}
     </div>
