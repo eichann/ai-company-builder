@@ -65,7 +65,7 @@ export const REFERENCE_MEANINGS = {
     procedure: 'AI が読む手順書',
     tools: 'AI に渡す道具。書いていない道具は使えない（一覧は下の「手順の道具」）',
     connector_roles: '使うつなぎ先の役目',
-    actions: '自動で進む時に、AI が使える操作（<型>.<操作>）。省くと、手順の型の操作。画面（ui）のある版には、使う人が全員 0.8.14 以上のアプリの時に書く（0.8.13 までのアプリは、この項目のある版の画面を出さない）',
+    actions: '自動で進む時に、AI が使える操作（<型>.<操作>）。省くと、手順の型の操作（when の手順で tools に records がある時は、creates と一緒に必ず書く。させないなら []）。画面（ui）のある版には、使う人が全員 0.8.14 以上のアプリの時に書く（0.8.13 までのアプリは、この項目のある版の画面を出さない）',
     creates: '自動で進む時に、AI が作ってよい型。省くと、どの型でも。アプリの版の決まりは actions と同じ',
     computes: 'この手順の AI が呼んでよい業務の関数（compute）の名前。書かなければ1つも呼べない。tools に records が要る',
     sends: '自動で進んだ回に AI が準備した物を、人が確かめて1回押すと、書いた順に送る（中身は下の「sends[]」と「sends の使い方」）',
@@ -77,7 +77,7 @@ export const REFERENCE_MEANINGS = {
     slot: 'この送る物の名前（rests_on で指す）',
     kind: 'mail 準備したメール／operation つなぎ先の操作の、承認のお願い',
     operation: 'kind: operation の時だけ書く。このプラグインが使うつなぎ先の操作（読むだけの操作は書けない）',
-    rests_on: '前の物のうち、送れてからでないと送らない物。省くと前の全部（メールも、ほかの人の OK を待つ）。待たないなら []',
+    rests_on: '前の物のうち、送れてからでないと送らない物。省くと前の全部（メールも、ほかの人の OK を待つ）。待たないなら []。optional の物を AI が準備しなかった回は、それを待たずに送る',
     optional: 'true なら、AI が準備しない回があってよい。省くと、1つでも無い回はまとめて押せない',
   },
   step_procedure: { default: '手順書のファイル', overridable: 'true なら、会社が自分の Skill に置き換えられる' },
@@ -117,7 +117,7 @@ export const REFERENCE_MEANINGS = {
   operation_similar: { by: '何で似ているとみるか', search: 'つなぎ先の探す操作', status: '見せる状態の欄' },
   mapping: {
     people: '人の表。{ 表の名前: { 外の番号: メンバーの id } }。1人は1行だけ（書き戻す時の番号が決まるように）',
-    policy: '欄か、作る操作ごとの、書き方の決まり。auto そのまま書く／prior 先に OK をもらう／off 書かない。省くと、プラグインの field_policy_defaults、それも無ければ prior',
+    policy: '欄か、作る操作ごとの、書き方の決まり。auto そのまま書く／prior 先に OK をもらう／off 書かない。省いた時は、欄ならプラグインの field_policy_defaults、それも無ければ prior。作る操作なら operations の policy、それも無ければ連携の宣言のまま（auto の事がある）',
     approval_by: 'prior の時に、だれの OK で書くか。欄か、作る操作の名前: 人（省いた時は、下の「だれの OK になるか」）',
     closing_stages: '受注・失注になる段階。型の欄 stage（この名前だけ）の選択肢の並び。ここへ動かす・ここから戻す書き込みは、必ず先に OK をもらう。書くまで stage は auto にできない',
     unattended: '自動で進んだ回が、外へどこまで書くか',
@@ -309,7 +309,7 @@ export const SENDS_USE: readonly string[] = [
   '使える時: 1件の記録について、自動で進んだ回（人がいない回）が全部を準備し終えた時。その回の本人が、記録のカードで1回押す。',
   '使えない時: 人が始めた相談と、時刻で始まる手順（when）。準備した物は、1つずつ確かめて送る。',
   '書く決まり: メールには tools に outbound_draft、つなぎ先の操作には approvals が要る。メールは1つ、同じ操作も1つまで。',
-  '順番: 待つ相手が送れなかった・送れたか分からない時は、続きを送らずに止まる。分からない物は、もう一度送らない。',
+  '順番: 待つ相手が送れなかった・送れたか分からない時は、それを待つ物だけを送らない。待たない物（rests_on: []）は送る。分からない物は、もう一度送らない。',
   'ほかの人の OK が要る物（だれの OK かは reference mapping）: お願いのまま待ち、それを待つ物も送られない。待たない物だけが先に送られる。',
   '人が中身を直した後: 前に見た中身のままでは送れない。直した中身を見て、もう一度押す。［直す］で AI に頼むと、AI が準備し直した物が新しいまとまりになり、前のまとまりは押せなくなる。',
 ]
@@ -317,7 +317,7 @@ export const SENDS_USE: readonly string[] = [
 /** Who else may give an OK (`mayApprove`, shared/core/approvals.ts). */
 export const APPROVER_NOTES: readonly string[] = [
   '管理者とオーナーは、どのお願いにも OK を出せます。部署の管理役は、self のお願いにも出せます。役割（role:）には出せません。',
-  'いくつかの欄を一緒に書く時は、いちばんきびしい人になります（self、dept_manager、role:、admin の順にきびしい）。',
+  'いくつかの欄を一緒に書く時は、いちばんきびしい人になります（self、dept_manager、role:、admin の順にきびしい）。違う役割が2つ重なると、admin（管理者とオーナーだけ）になります。',
 ]
 
 export const FIELD_KIND_MEANINGS: Record<FieldKind, string> = {

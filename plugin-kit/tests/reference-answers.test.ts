@@ -81,6 +81,7 @@ test('OK を出せる人についての言葉は、本体の決まりと同じ',
   for (const r of [...APPROVER_RULES, 'role:x'] as const) assert.ok(mayApprove(r, { ...nobody, isAdmin: true }), r)
   assert.equal(mayApprove('self', { ...nobody, isDeptManager: true }), true)
   assert.equal(mayApprove('role:x', { ...nobody, isDeptManager: true }), false)
+  assert.equal(stricterApprover('role:x', 'role:y'), 'admin')
   const order = ['self', 'dept_manager', 'role:x', 'admin'] as const
   order.forEach((a, i) => order.slice(i).forEach(b => assert.equal(stricterApprover(a, b), b)))
 })
@@ -90,7 +91,7 @@ test('sends の見本は、言っているとおりに止まり、待つ', () =>
   assert.match(text, /- \{ slot: deal, kind: operation, operation: create_deal, optional: true \}\n {6}- \{ slot: thanks, kind: mail, rests_on: \[deal\] \}/)
   const slots = [{ slot: 'deal', kind: 'operation', operation: 'create_deal', optional: true }, { slot: 'thanks', kind: 'mail', restsOn: ['deal'], optional: false }] as const
   const next = (before: Parameters<typeof slotGate>[2][number], rest: string[] = ['deal']) => slotGate([slots[0], { ...slots[1], restsOn: rest }], 1, [before])
-  assert.deepEqual([next('sent'), next('not-sent'), next('unknown'), next('waiting'), next('absent'), next('waiting', [])], ['go', 'hold', 'hold', 'wait', 'go', 'go'])
+  assert.deepEqual([next('sent'), next('not-sent'), next('unknown'), next('waiting'), next('absent'), next('waiting', []), next('not-sent', [])], ['go', 'hold', 'hold', 'wait', 'go', 'go', 'go'])
 })
 
 test('一覧で取り込める連携だけが、取り込みの動く時を言う', () => {
