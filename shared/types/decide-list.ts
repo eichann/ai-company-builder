@@ -12,6 +12,7 @@
  * later slice; `returnKey` is already in the answer for it.)
  */
 import type { AiDoneWhy, ComeBack, DecideCoverage, DecideDetail, DecideKind } from '../core/decide-list'
+import type { MemberQuestions } from './run-questions'
 
 export type { AiDoneWhy, ComeBack, DecideCoverage, DecideDetail, DecideKind }
 
@@ -70,6 +71,8 @@ export interface DecideListAnswer {
    * shown or not; the rest is cut first, so more than the `handed` items here = open the rest in the やること list.
    */
   handed?: { total: number }
+  /** Only for `?questions=rows` (an older server leaves it out): beside the list, in neither `items` nor `total`. */
+  questions?: MemberQuestions
 }
 
 export interface DecideItemView {
@@ -120,6 +123,9 @@ export interface DecideItemView {
  * 決めること and leave the record's notices out of お知らせ.
  */
 export const DECIDE_SET_ROWS_QUERY = 'sets=rows&corrections=rows'
+
+/** The app draws questions (「人に聞いて続ける」): the answer holds `questions`. */
+export const DECIDE_QUESTIONS_QUERY = 'questions=rows'
 
 export interface DecideSetRef {
   /** `set:<run id>`. */

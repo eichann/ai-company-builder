@@ -352,6 +352,7 @@ contract.invoke relay:withdraw
 contract.invoke reminders:act
 contract.invoke reminders:onRecord
 contract.invoke replyPage:save
+contract.invoke runQuestions:card
 contract.invoke seenOnSite:keep
 contract.invoke seenOnSite:look
 contract.invoke shell:openExternal
@@ -777,6 +778,7 @@ main.handle relay:withdraw @ features/relay/ipc.ts (relayId: unknown, companyId:
 main.handle reminders:act @ features/reminders/ipc.ts (companyId, recordId, act)
 main.handle reminders:onRecord @ features/reminders/ipc.ts (companyId, recordId)
 main.handle replyPage:save @ features/reply-pages/ipc.ts (rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string)
+main.handle runQuestions:card @ features/run-questions/ipc.ts (companyId, questionId, press)
 main.handle seenOnSite:keep @ features/browser/seen-ipc.ts (companyId, heldId)
 main.handle seenOnSite:look @ features/browser/seen-ipc.ts (companyId, recordId, field)
 main.handle shell:openExternal @ features/shell/ipc.ts (url: string)
@@ -1275,6 +1277,7 @@ preload rewatchJob -> invoke jobs:rewatch($0, $1, $2, $3)
 preload rewriteParagraph -> invoke documents:rewriteParagraph($0, $1)
 preload runBrowserPlan -> invoke browserPlans:run($0, $1, $2)
 preload runBrowserWrite -> invoke browserLines:runWrite($0, $1, $2)
+preload runQuestion -> invoke runQuestions:card($0, $1, $2)
 preload sameAsApproval -> invoke approvals:sameAs($0, $1, $2, $3)
 preload saveChatSession -> invoke chatHistory:saveSession($0, $1)
 preload saveDocumentImage -> invoke editor:saveImage($0, $1)

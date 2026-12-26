@@ -22,11 +22,11 @@
  * work's person asks or looks by themselves and puts the answer in (`answerSelf`, `heard`): it is kept as put in by them,
  * never as the other's own. A wait has no time limit, and stays on its person's list (`waitedBy`) until it ends.
  *
- * An answer is a fact for the AI: it approves nothing and changes no record. No HTTP route reaches this yet.
+ * An answer is a fact for the AI: it approves nothing and changes no record.
  */
 import { openToEveryone } from '../../shared/core/permissions'
 import { goesOnWith, memberAsked, nameAsked, parseRunAsked, plainWords, RUN_ANSWER_MAX, RUN_QUESTION_MAX, RUN_QUESTIONS_PER_RUN, RUN_SO_FAR_MAX, type RunAsked, type RunQuestionAsk, type RunQuestionState } from '../../shared/core/run-questions'
-import type { AskedQuestionView, RunContinuation, WaitingQuestionView } from '../../shared/types/run-questions'
+import type { AskedQuestionView, MemberQuestions, RunContinuation, WaitingQuestionView } from '../../shared/types/run-questions'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { RunQuestionRow } from '../ports/run-questions'
@@ -47,6 +47,8 @@ export interface RunQuestionDeps {
   memberOf: (companyId: string, userId: string) => Member | null
   /** The work as the member reads it now; null: they do not. */
   workOf: (member: Member, recordId: string) => { title: string } | null
+  /** A person's name, a member still or not; null: no account. */
+  nameOf: (userId: string) => string | null
   /** Whom the member stands in for today. */
   actsFor: (companyId: string, userId: string) => string[]
   /** Who stood in for the member at a past moment; null: nobody did. */
@@ -165,16 +167,37 @@ export function createRunQuestions(deps: RunQuestionDeps) {
     const q = companyData.forCompany(member.companyId).runQuestions.ofWait(wait.id)
     if (!q || q.state === 'answered' || !handles(member, wait)) return null
     const question = textFor(member, q, wait)
+    const to = question === null && nameAsked(q.asked) !== null ? null : q.asked
+    const toMember = memberAsked(to)
     return {
-      id: q.id, recordId: wait.recordId, to: question === null && nameAsked(q.asked) !== null ? null : q.asked, state: q.state,
+      id: q.id, recordId: wait.recordId, workTitle: deps.workOf(member, wait.recordId)?.title ?? '', to, toName: toMember !== null ? deps.nameOf(toMember) : nameAsked(to), state: q.state,
       canSend: q.state === 'proposed' && question !== null && canSend(member, q.asked, question),
       canCopy: question !== null && !namesHidden(member.companyId, member, deps.memberOf(member.companyId, memberAsked(q.asked) ?? ''), question),
       question, soFar: wait.userId === member.userId ? wait.soFar : null, createdAt: q.createdAt, sentAt: q.sentAt,
     }
   }
 
-  /** Shown to the one asked once it was sent, and only to them. */
+  /**
+   * Shown to the one asked once it was sent, and only to them — while it names no folder closed to them since. Its person
+   * goes on seeing it with them, and answers or takes it back.
+   */
   const shownToAsked = (member: Member, q: RunQuestionRow): boolean => memberAsked(q.asked) === member.userId && q.question !== null && q.pressedBy !== null
+    && !namesHidden(member.companyId, deps.memberOf(member.companyId, q.askedBy), member, q.question)
+
+  /** The questions with the member now. */
+  function askedOf(member: Member): AskedQuestionView[] {
+    const handle = companyData.forCompany(member.companyId)
+    return handle.runQuestions.openTo(member.userId, LIST_MAX).flatMap((q) => {
+      const wait = handle.runWaits.byId(q.waitId)
+      if (!wait || wait.state !== 'waiting' || q.question === null || !shownToAsked(member, q)) return []
+      const work = deps.workOf(member, wait.recordId)
+      return [{ id: q.id, from: q.askedBy, fromName: deps.nameOf(q.askedBy), question: q.question, work: work ? { id: wait.recordId, title: work.title } : null, sentAt: q.sentAt ?? q.createdAt }]
+    })
+  }
+
+  /** Everything the member's works wait for, oldest first, however long it has been. */
+  const waitedBy = (member: Member): WaitingQuestionView[] =>
+    companyData.forCompany(member.companyId).runWaits.allWaiting().flatMap(wait => viewFor(member, wait) ?? [])
 
   function moved(companyId: string, q: RunQuestionRow, to: RunQuestionState, change: Parameters<ReturnType<CompanyDataSource['forCompany']>['runQuestions']['move']>[3]): void {
     if (!companyData.forCompany(companyId).runQuestions.move(q.id, q.state, to, change)) throw new Refused(over())
@@ -238,7 +261,8 @@ export function createRunQuestions(deps: RunQuestionDeps) {
     },
 
     /** ［分からない］［担当が違う］: back to the work's person; nobody else is asked, and the wait stays on. */
-    handBack(member: Member, by: By, id: unknown, why: 'unknown' | 'not_mine'): Outcome<{ state: 'unknown' | 'not_mine' }> {
+    handBack(member: Member, by: By, id: unknown, why: unknown): Outcome<{ state: 'unknown' | 'not_mine' }> {
+      if (why !== 'unknown' && why !== 'not_mine') return refuse('bad-request', '「分からない」か「担当が違う」のどちらかを選んでください', { code: 'HAND_BACK_INVALID' })
       const handle = companyData.forCompany(member.companyId)
       const done = byHand(by, () => {
         const q = typeof id === 'string' ? handle.runQuestions.byId(id) : null
@@ -290,29 +314,16 @@ export function createRunQuestions(deps: RunQuestionDeps) {
       return ok({ takenBack: true })
     },
 
-    /** The questions with the member now. */
-    askedOf(member: Member): Outcome<{ questions: AskedQuestionView[] }> {
-      const handle = companyData.forCompany(member.companyId)
-      const questions: AskedQuestionView[] = []
-      for (const q of handle.runQuestions.openTo(member.userId, LIST_MAX)) {
-        const wait = handle.runWaits.byId(q.waitId)
-        if (!wait || wait.state !== 'waiting' || q.question === null || !shownToAsked(member, q)) continue
-        const work = deps.workOf(member, wait.recordId)
-        questions.push({ id: q.id, from: q.askedBy, question: q.question, work: work ? { id: wait.recordId, title: work.title } : null, sentAt: q.sentAt ?? q.createdAt })
-      }
-      return ok({ questions })
-    },
-
     /** What a work waits for, for its person; null: nothing, or not theirs. */
     waitedOn(member: Member, recordId: string): WaitingQuestionView | null {
       const wait = companyData.forCompany(member.companyId).runWaits.waitingOn(recordId)
       return wait && viewFor(member, wait)
     },
 
-    /** Everything the member's works wait for, oldest first, however long it has been. */
-    waitedBy(member: Member): WaitingQuestionView[] {
-      return companyData.forCompany(member.companyId).runWaits.allWaiting().flatMap(wait => viewFor(member, wait) ?? [])
-    },
+    askedOf,
+    waitedBy,
+    /** Both lists at once. */
+    mine: (member: Member): MemberQuestions => ({ asked: askedOf(member), waiting: waitedBy(member) }),
 
     /** What a claim hands on with a run that waited (`RunContinuation`); null: it never did. */
     continuationOf(member: Member, runId: string): RunContinuation | null {

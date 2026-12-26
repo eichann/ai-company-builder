@@ -2,7 +2,7 @@
 // AppShell reaches this feature only here; the feature uses today's parts (the inbox's list, the cards, the task list)
 // through what AppShell hands in, and none of them knows this one (architecture-boundaries.test.ts).
 import { useMemo, useState, type ReactNode } from 'react'
-import { withAccessRows, withSetRows, decideOpenOf, decideRecordIds, noticeOpenOf, type DecideOpen, decideTakesHanded, fallsBackToToday, meetingsAskedOn, rowMarksOf, type DecideRow, type RowMark } from '../../../../shared/decide-inbox'
+import { withAccessRows, withQuestionRows, withSetRows, decideOpenOf, decideRecordIds, noticeOpenOf, type DecideOpen, decideTakesHanded, fallsBackToToday, meetingsAskedOn, rowMarksOf, type DecideRow, type RowMark } from '../../../../shared/decide-inbox'
 import type { NoticesState } from '../../../../shared/notifications-app'
 import { runCommand } from '../../../shared/commands/commands'
 import { useWorkThrough } from '../../../shared/hooks/useWorkThrough'
@@ -44,6 +44,8 @@ export interface DecideSlot {
   openFirst: () => void
   /** The meetings whose question is asked here now: nowhere else in 受け箱. */
   asksMeetings: ReadonlySet<string>
+  /** The question this work waits for with the member, for the top of its page. */
+  questionOn: (recordId: string) => string | undefined
   /** The new screens are drawn now: the switch on, and a server that has 決めること for the member. */
   on: boolean
   /** The member's menu's one item (あなたの丸 → 「表示・言語」); absent where it does nothing (no company, or やること off). */
@@ -93,7 +95,7 @@ export function useDecideSlot({ companyId, notices, store, onOpenRecord, activeR
   const reading = (switchOn || tasksOff) && !!companyId
   const read = useDecideState(companyId, reading, tasksOff)
   // The list as drawn: one set still to press is one row (what is left out elsewhere still names each of its items).
-  const state = useMemo(() => withAccessRows(withSetRows(read), notices), [read, notices])
+  const state = useMemo(() => withAccessRows(withQuestionRows(withSetRows(read)), notices), [read, notices])
   // An older server, or no 決めること for the member here: today's 受け箱 and やること, without a word.
   const on = reading && !fallsBackToToday(state)
   const aiDone = useAiDone(companyId, on)
@@ -132,20 +134,21 @@ export function useDecideSlot({ companyId, notices, store, onOpenRecord, activeR
     if (row) open(row.key)
     else show(where)
   }
-  if (!on) return { on: false, menu, asksMeetings: NO_MEETINGS, openNoticed, openFirst: () => {} }
+  if (!on) return { on: false, menu, asksMeetings: NO_MEETINGS, questionOn: () => undefined, openNoticed, openFirst: () => {} }
   const count = state.status === 'ready' ? state.answer.total : 0
   // やること off and left out of the screen (決めること takes 頼まれごと): no row names it.
   const tasksHidden = tasksOff && decideTakesHanded(state)
   return {
     openNoticed, openFirst: () => { if (tab === 'decide' && items.length > 0) open(items[0].key) },
     on, menu, count, takesHanded: tasksHidden, asksMeetings,
+    questionOn: recordId => (state.status === 'ready' ? state.answer.questions?.waiting.find(q => q.recordId === recordId)?.id : undefined),
     taskList: { marks },
     shownHere,
     placeFor: today => ({
       mark: count > 0 ? <span data-decide-count className={COUNT}>{count > 99 ? '99+' : count}</span> : undefined,
       render: () => (
         <DecideInbox title={today.title} tab={tab} onTab={setTab} state={state} noticesMark={today.mark} notices={today.render} top={today.top?.()}
-          listKey={DECIDE_WORK_KEY} currentKey={currentKey} onOpen={(item: DecideRow) => work.show(item.key)} below={belowList?.()} tasksHidden={tasksHidden} meetingQuestion={today.meetingQuestion}
+          listKey={DECIDE_WORK_KEY} currentKey={currentKey} onOpen={(item: DecideRow) => work.show(item.key)} onOpenAway={onOpenRecord} below={belowList?.()} tasksHidden={tasksHidden} meetingQuestion={today.meetingQuestion}
           aiDone={<AiDoneList state={aiDone.state}
             onOpen={item => { void runCommand('card.open', { kind: 'contact', id: item.recordId }).catch(() => {}) }}
             onPutBack={async item => {

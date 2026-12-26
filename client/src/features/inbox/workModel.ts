@@ -127,6 +127,8 @@ export type BesideCard =
   | { kind: 'job'; id: string }
   /** A 「サイトを使えるようにする」 request: an owner / admin decides on it. */
   | { kind: 'browserAccess'; id: string }
+  /** A question another's AI asks the member (opened from 決めること). */
+  | { kind: 'question'; id: string }
 
 export function besideCardOf(item: InboxItem): BesideCard | null {
   const a = item.action

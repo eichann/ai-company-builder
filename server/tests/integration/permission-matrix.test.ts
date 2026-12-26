@@ -124,6 +124,8 @@ interface World {
     group: string
     /** An execution run of the other company's member, with an operation of unknown result (records.md "Execution runs"). */
     aiRun: string
+    /** A question of the other company's member (run-questions.ts), open with this very caller: only the company keeps it from them. */
+    runQuestion: string
     /** A Skill on the other company's shelf (plugins.md "The Skill shelf"). */
     shelfItem: string
     shelfRequest: string
@@ -496,6 +498,13 @@ const MATRIX: Row[] = [
   // 「直す」 and its 「やめる」: the run's own person alone
   r('POST /api/companies/:companyId/ai-runs/:runId/correct', w => ({ path: `${C(w)}/ai-runs/no-such-run/correct`, body: { deviceId: 'device-aaaa' } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/ai-runs/:runId/stop-correcting', w => ({ path: `${C(w)}/ai-runs/no-such-run/stop-correcting`, body: {} }), [404, 404, 404, 404, 404, 401]),
+  // The body is a good one, so the answer is about the question: nobody but its two people learns of it (run-questions.test.ts has them).
+  r('GET /api/companies/:companyId/run-questions', w => ({ path: `${C(w)}/run-questions` }), MEMBERS),
+  r('POST /api/companies/:companyId/run-questions/:questionId/press', w => ({ path: `${C(w)}/run-questions/no-such-question/press`, body: { to: { member: 'pm-owner' }, question: 'どちらですか？' } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/run-questions/:questionId/answer-self', w => ({ path: `${C(w)}/run-questions/no-such-question/answer-self`, body: { text: '左です' } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/run-questions/:questionId/take-back', w => ({ path: `${C(w)}/run-questions/no-such-question/take-back` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/run-questions/:questionId/answer', w => ({ path: `${C(w)}/run-questions/no-such-question/answer`, body: { text: '左です' } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/run-questions/:questionId/hand-back', w => ({ path: `${C(w)}/run-questions/no-such-question/hand-back`, body: { why: 'unknown' } }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/me/agent-policy', w => ({ path: `${C(w)}/me/agent-policy` }), MEMBERS),
   r('GET /api/companies/:companyId/agent-stops', w => ({ path: `${C(w)}/agent-stops` }), [200, 200, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/agent-stops', w => ({ path: `${C(w)}/agent-stops`, body: { tool: 'no-such-tool' } }), [400, 400, 403, 403, 404, 401]),
@@ -1146,6 +1155,11 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/ai-runs/:runId/correct', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/correct`, body: { deviceId: 'device-aaaa', conversationId: 'conv-1' } }), w => w.other.aiRun),
   x('POST /api/companies/:companyId/ai-runs/:runId/stop-correcting', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/stop-correcting`, body: {} }), w => w.other.aiRun),
   x('POST /api/companies/:companyId/ai-runs/:runId/prepared/press', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/prepared/press`, body: { hash: 'sha256:x', slots: [] } }), w => w.other.aiRun),
+  x('POST /api/companies/:companyId/run-questions/:questionId/press', (w, id) => ({ path: `${C(w)}/run-questions/${id}/press`, body: { to: { member: 'pm-owner' }, question: 'どちらですか？' } }), w => w.other.runQuestion),
+  x('POST /api/companies/:companyId/run-questions/:questionId/answer-self', (w, id) => ({ path: `${C(w)}/run-questions/${id}/answer-self`, body: { text: '左です' } }), w => w.other.runQuestion),
+  x('POST /api/companies/:companyId/run-questions/:questionId/take-back', (w, id) => ({ path: `${C(w)}/run-questions/${id}/take-back` }), w => w.other.runQuestion),
+  x('POST /api/companies/:companyId/run-questions/:questionId/answer', (w, id) => ({ path: `${C(w)}/run-questions/${id}/answer`, body: { text: '左です' } }), w => w.other.runQuestion),
+  x('POST /api/companies/:companyId/run-questions/:questionId/hand-back', (w, id) => ({ path: `${C(w)}/run-questions/${id}/hand-back`, body: { why: 'unknown' } }), w => w.other.runQuestion),
 
   x('DELETE /api/companies/:companyId/me/record-tokens/:tokenId', (w, id) => ({ path: `${C(w)}/me/record-tokens/${id}` }), w => w.other.recordToken),
 
@@ -1678,6 +1692,11 @@ async function seed(): Promise<World> {
     VALUES (?, 'run-other-1', 'deal-other001', 'task-prep', ?, 'waiting_reconcile', 1, 'unknown-result', ?, ?)`).run(other, otherMember, expires, expires)
   db.prepare(`INSERT INTO ai_run_operations (company_id, run_id, key, fingerprint, kind, state, generation, created_at, updated_at)
     VALUES (?, 'run-other-1', 'k1', 'f', 'plugin-operation', 'unknown', 1, ?, ?)`).run(other, expires, expires)
+  // A question that member's work waits for, sent to this company's owner (rows as adapters/sqlite writes them).
+  db.prepare(`INSERT INTO run_waits (company_id, id, record_id, run_id, generation, user_id, state, created_at)
+    VALUES (?, 'wait-other-1', 'deal-other001', 'run-other-1', 1, ?, 'waiting', ?)`).run(other, otherMember, expires)
+  db.prepare(`INSERT INTO run_questions (company_id, id, wait_id, asked_by, asked_to, state, question, pressed_by, created_at, sent_at)
+    VALUES (?, 'question-other-1', 'wait-other-1', ?, ?, 'open', 'どちらですか？', ?, ?, ?)`).run(other, otherMember, USER.owner, otherMember, expires, expires)
   // A 「ブラウザ操作」 plan of the other company's member, claimed, and its permitted execution holding its target
   // (rows as adapters/sqlite/browser-plans.ts writes them).
   db.prepare(`INSERT INTO browser_plans (company_id, id, user_id, connector_id, connector_version, operation, declaration_hash, checker_hash, facts_version,
@@ -1808,6 +1827,7 @@ async function seed(): Promise<World> {
       absence: 'absence-other-1',
       group: 'group-other-1',
       aiRun: 'run-other-1',
+      runQuestion: 'question-other-1',
       shelfItem: 'shelf-other-1',
       shelfRequest: 'shelf-request-other-1',
       job: OTHER_JOB,

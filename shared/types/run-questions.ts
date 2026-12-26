@@ -25,6 +25,8 @@ export interface AskedQuestionView {
   id: string
   /** Whose AI asks. */
   from: string
+  /** Their name; null: no account any more. */
+  fromName: string | null
   question: string
   /** The work it is about, only while the member reads it. */
   work: { id: string; title: string } | null
@@ -36,8 +38,11 @@ export interface WaitingQuestionView {
   id: string
   /** The work. */
   recordId: string
+  workTitle: string
   /** null: for its person to find out — or, with `question` null, a name withheld with it. */
   to: RunAsked
+  /** The name of whom it asks, a member's or someone outside's; null: nobody named, or not known any more. */
+  toName: string | null
   state: Exclude<RunQuestionState, 'answered'>
   /** ［聞く］ would send it now; false: only ［自分で答える］ and ［取り下げる］ are left (the latter alone when `question` is null). */
   canSend: boolean
@@ -48,4 +53,13 @@ export interface WaitingQuestionView {
   soFar: string | null
   createdAt: string
   sentAt: string | null
+}
+
+/**
+ * `GET /run-questions`, and `questions` of 「決めること」 (`DECIDE_QUESTIONS_QUERY`): what others' AIs ask the member, and
+ * what the member's own works wait for.
+ */
+export interface MemberQuestions {
+  asked: AskedQuestionView[]
+  waiting: WaitingQuestionView[]
 }

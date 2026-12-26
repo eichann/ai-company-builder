@@ -36,7 +36,7 @@
 //             off line since 14:05, unchecked = on but never checked yet; the presses are recorded (markInsight)
 //   decide    (with inbox=1) the new 受け箱 switched on for the company (notifications.md "The new 受け箱"):
 //             1 = 決めること with an approval (④), a request to accept (③) and A社 提案書を仕上げる of tasks=1 come back with a
-//             draft (⑦); empty = nothing to decide; question = also 「議事録を確認する」 whose meeting asks which 案件 it is of; old = an older server without 決めること (404 NOT_FOUND: today's 受け箱);
+//             draft (⑦); empty = nothing to decide; asks = also 「人に聞いて続ける」 (one asked of the reader, one of their work RECORD_TASK to send, one with a colleague); question = also 「議事録を確認する」 whose meeting asks which 案件 it is of; old = an older server without 決めること (404 NOT_FOUND: today's 受け箱);
 //             with 「AI が済ませたもの」 4 (set aside, no reply, bulk, an unknown put-back; presses recorded as actOnTask / markNeedsReply); aidone=old = a
 //             server with 決めること but without 「AI が済ませたもの」 (its 404 hides the entry);
 //             offline = read once, then off line (what was shown stays, with its time); window.__acbLayout.goOffline();
@@ -100,6 +100,7 @@ import { NO_INSIGHTS, type InsightItem, type InsightMarkInput, type InsightsStat
 import { insightWords } from '../../shared/core/insight-words'
 import { ACCESS_ID, accessRequest, appliedBy } from './ui/fixtures/browser-access'
 import { aiDoneStateOf, DECIDE_NONE, nextDecideState } from '../shared/decide-inbox'
+import { askedQuestion, questionsWorld, waitingQuestion } from './ui/fixtures/run-questions'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { recordDetailOf } from '../shared/record-details'
 import { summaryView } from '../shared/record-views'
@@ -770,6 +771,10 @@ if (params.get('decide')) {
   const answeredNow = (name: string, args: unknown[]) => { record(name, args); asking = false; state = read(false); changed.emit({ companyId: COMPANY }) }
   decideHooks.askAgain = () => { asking = true; state = read(false); changed.emit({ companyId: COMPANY }) }
   const SET_DEAL = { key: 'set:run-deal01', recordId: 'deal-sets0001', title: 'みなと商事 研修導入', count: 3 }
+  const asks = questionsWorld({ asked: [], waiting: [], ...(mode === 'asks' ? {
+    asked: [askedQuestion({ sentAt: at })],
+    waiting: [waitingQuestion({ recordId: RECORD_TASK.id, workTitle: RECORD_TASK.title, createdAt: at }), waitingQuestion({ id: 'rq-2', recordId: 'task-accept01', workTitle: 'さくら商事 見積の準備', state: 'open', canSend: false, toName: '原 進', sentAt: at })],
+  } : {}) }, press => { record('runQuestion', [press]); setTimeout(() => { state = read(false); changed.emit({ companyId: COMPANY }) }, 0) })
   const items = () => mode === 'empty' ? [] : [
     ...(mode === 'question' ? [{ key: 'record:task-review01', kind: 'minutes_proposals', recordId: 'task-review01', recordType: 'task', title: 'B社 商談', at, due: null, ...(asking ? { askMeetingId: ASKING } : {}) }] : []),
     { key: 'record:approval-0000aa', kind: 'approval', recordId: 'approval-0000aa', recordType: 'approval', title: '金額の変更', at, due: null },
@@ -794,7 +799,7 @@ if (params.get('decide')) {
     ? { status: 404, json: { code: 'NOT_FOUND' } }
     : handed && mode !== 'nohanded'
       ? { status: 200, json: { data: { available: true, items: [...items(), ...handedItems], total: items().length + 1, coverage: [], checkedAt: at, handed: { total: 1 } } } }
-      : { status: 200, json: { data: { available: true, items: items(), total: items().length, coverage: [], checkedAt: at } } }, at)
+      : { status: 200, json: { data: { available: true, items: items(), total: items().length, coverage: [], checkedAt: at, ...(mode === 'asks' ? { questions: asks.all } : {}) } } }, at)
   let state = read(false)
   let holding = false
   const held: Array<() => void> = []
@@ -822,6 +827,7 @@ if (params.get('decide')) {
   const actOnTask = api.actOnTask
   const DEAL = { id: 'deal-bsha0001', title: 'B社 研修導入', typeLabel: '案件' }
   const readCard = api.getRecordCard!
+  Object.assign(api, { runQuestion: asks.card })
   if (mode === 'question') Object.assign(api, {
     getTaskList: async () => ({ success: true, data: { available: true, listDepartmentIds: null,
       // 案件 is this company's kind and プロジェクト is turned off: no word on screen may say プロジェクト.
