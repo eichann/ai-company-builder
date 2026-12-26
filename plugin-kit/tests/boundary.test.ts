@@ -58,6 +58,8 @@ const CORE_ALLOWED = [
   'client/electron/agents/codex-overrides.ts',
   // A made document's paragraphs and version (`documents.read`): the practice company answers in the app's own split.
   'client/shared/document-paragraphs.ts',
+  // The app's own AI tools in the app's own words, listed beside a connector's operations.
+  'client/shared/acb-tool-displays.ts',
 ]
 
 test('the kit imports only the core\'s public contracts', () => {

@@ -14,8 +14,8 @@
 export {
   validatePluginPackage, parsePluginManifest, settingValueProblem, PLUGIN_PACKAGE_DIR_RE, isPluginPackagePath,
 } from '../../shared/core/plugins'
-export type { PluginManifest, PluginPackage, PluginSetting, OperationUse } from '../../shared/core/plugin-declaration'
-export { roleOfWho, PLUGIN_ACTORS, isTriggeredStep } from '../../shared/core/plugin-declaration'
+export type { PluginCallRequest, PluginManifest, PluginPackage, PluginReturn, PluginSetting, OperationUse } from '../../shared/core/plugin-declaration'
+export { asksFirst, comparePluginVersions, roleOfWho, PLUGIN_ACTORS, isTriggeredStep } from '../../shared/core/plugin-declaration'
 export { combineUse } from '../../shared/core/plugin-package'
 export { stepRunNameProblems } from '../../shared/core/plugin-run-step-name'
 export { OK_REASONS_APP_VERSION } from '../../shared/core/approvals'
@@ -81,5 +81,7 @@ export {
 export type { RunEvent, RunEventKind, RunEventOf, RunEventKindSpec, RunEventWriter, ParsedRunEvent, RunOp } from '../../shared/core/run-events'
 // Which of those the app really sends today: the demo says so where it plays another.
 export { APP_KINDS_AFTER_CONFIRM, APP_RUN_EVENT_KINDS } from '../../client/shared/run-events-sent'
+// What the app calls its own AI tools: `acb-kit connectors` lists them beside a connector's operations.
+export { ACB_TOOL_DISPLAYS } from '../../client/shared/acb-tool-displays'
 /** A value as the record engine keeps it (the demo's outside window reads the practice company's writes in it). */
 export type { LedgerValue } from '../../shared/core/record-ledger'

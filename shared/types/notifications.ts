@@ -179,7 +179,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   approval_result: '承認のお願いの結果（承認・差し戻しなど）',
   due_changed: '頼んだことの期限が変わった',
   overdue: '頼んだことが期限を過ぎた',
-  ai_turn_stuck: '頼んだことの AI の番が 24 時間進んでいない',
+  ai_turn_stuck: '頼んだこと・自分の担当の AI の番が 24 時間進んでいない',
   wait_over: '待っている返事・届くものの見込みの日時が過ぎた（追いかけの番）',
   acceptance_waiting: '頼んだことが 1 営業日たっても引き受けられていない',
   delegate_stopped: '不在の人の代わりが受け持てないもの（部署の管理役へ）',
