@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { isProgramFile, neverRan, startHostProcess, stopHostProcess, type HostProcessStart } from '../electron/host-process'
+import { endOnceStopped, isProgramFile, neverRan, startHostProcess, stopHostProcess, type HostProcessStart } from '../electron/host-process'
 import { findCodex } from '../electron/agents/codex-rpc'
 import { runClaudeWebReader } from '../electron/agents/claude-web-reader'
 import { polishVoice, VOICE_MESSAGES } from '../electron/voice-polisher'
@@ -104,6 +104,43 @@ for (const [how, stop] of [
     } finally { process.chdir(before); if (alive()) process.kill(grandchild) }
   })
 }
+
+test('Windows: a program told to stop has a moment to end by itself, then ends with what it started; one nobody stopped works on', windows, async () => {
+  const dir = makeTempDir('acb-host-win-')
+  const marks = (name: string) => path.join(dir, name)
+  const size = (name: string) => (fs.existsSync(marks(name)) ? fs.statSync(marks(name)).size : 0)
+  const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
+  /** Its command writes on; the program itself ends only when its input is closed, 300 ms later, with 7. */
+  const start = (name: string, stopped: AbortSignal) => {
+    const command = `setInterval(() => require("fs").appendFileSync(${JSON.stringify(marks(name))}, "."), 40)`
+    const child = startHostProcess({ command: process.execPath, args: ['-e', `require("child_process").spawn(process.execPath, ["-e", ${JSON.stringify(command)}], { stdio: "ignore", windowsHide: true }); process.stdin.on("end", () => setTimeout(() => process.exit(7), 300)).resume()`], env })
+    endOnceStopped(child, stopped, 1000)
+    return child
+  }
+  const stop = new AbortController(), other = new AbortController()
+  const held = start('held', stop.signal), untouched = start('untouched', other.signal)
+  try {
+    for (let i = 0; i < 250 && !(size('held') && size('untouched')); i++) await wait(40)
+    stop.abort()
+    await wait(500)
+    assert.equal(held.exitCode, null, 'it has its moment')
+    await wait(2000)
+    const at = size('held'), others = size('untouched')
+    await wait(400)
+    assert.equal(size('held'), at, 'its command ended with it')
+    assert.ok(size('untouched') > others)
+  } finally { stopHostProcess(held); stopHostProcess(untouched) }
+  // Ending by itself in time, stopped or not, it is not cut off: its own exit code.
+  for (const abort of [true, false]) {
+    const ends = new AbortController()
+    const child = startHostProcess({ command: process.execPath, args: ['-e', 'process.stdin.on("end", () => setTimeout(() => process.exit(7), 300)).resume()'], env })
+    endOnceStopped(child, ends.signal, 1000)
+    const code = new Promise(resolve => child.on('exit', resolve))
+    child.stdin.end()
+    if (abort) ends.abort()
+    assert.equal(await code, 7)
+  }
+})
 
 /** The app's end, played by a plain parent: it starts a program that runs a command, ends, and the command's marks go on or not. */
 async function commandAfterQuit(atQuit: string): Promise<{ goesOn: boolean; quitMs: number }> {

@@ -170,6 +170,22 @@ export function stopHostProcess(child: ChildProcess, signal: NodeJS.Signals = 'S
   child.kill(signal)
 }
 
+/** How long a program that was told to stop has to end by itself. The Agent SDK gives it the same on a Mac. */
+const END_BY_ITSELF_MS = 2000
+
+/**
+ * Once `stopped` is aborted, the program has a moment to end by itself; then the app ends it with all it started. On
+ * Windows only: there the Agent SDK waits 5 s more before it asks for that, and the program works on meanwhile. On a Mac
+ * the SDK does it in time (SIGTERM). A program that ends without a stop is never touched.
+ */
+export function endOnceStopped(child: ChildProcess, stopped: AbortSignal | undefined, waitMs = END_BY_ITSELF_MS): void {
+  if (process.platform !== 'win32' || !stopped) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const end = () => { timer = setTimeout(() => stopHostProcess(child), waitMs) }
+  if (stopped.aborted) end(); else stopped.addEventListener('abort', end, { once: true })
+  child.once('exit', () => { clearTimeout(timer); stopped.removeEventListener('abort', end) })
+}
+
 /** How long quitting may wait for Windows to end what still runs; after it the app ends all the same. */
 const QUIT_WAIT_MS = 3000
 
