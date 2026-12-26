@@ -70,7 +70,7 @@ const SET_WORDS = {
   leftOver: (labels: readonly string[]) => `送っていません。残り：${labels.slice(0, 2).join('・')}${labels.length > 2 ? `、ほか${labels.length - 2}つ` : ''}`,
   isMine: (labels: string) => `あなたが先に変えた内容のまま：${labels}`,
   isSame: (labels: string) => `もう同じ内容：${labels}`,
-  isLeft: (labels: string) => `まだ変えていません：${labels}。要るときは、ご自分で変えるか、AI に頼んでください`,
+  isLeft: (labels: string) => `この案では変えていません：${labels}。要るときは、ご自分で変えるか、AI に頼んでください`,
   // A mail slot left empty: this press sends no mail (said as what is true of this set, not as something missing).
   noMail: 'この確かめで送るメールはありません',
   changed: '内容が変わったので、読み直しました。もう一度確かめてください',

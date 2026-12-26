@@ -956,7 +956,7 @@ describe('「直す」: a new run corrects what the step prepared, and only its 
     return services.approvals.approve(owner, id, { hash: card.value.approval.hash, reason: 'よい' })
   }
   /** The AI of `runId` asks for a change of the deal's next step (`meetingId`: for a new deal, from that meeting). */
-  async function ask(runId: string, next: string, meetingId: string | null = null) {
+  async function ask(runId: string, next: string, meetingId: string | null = null, fields: Json = { next_step: next }) {
     const run = companyData.forCompany(CO).aiRuns.byId(runId)
     const t = await as('POST', '/me/record-tokens', { conversationId: run.conversationId, agent: 'claude-code', scope: 'act', run: { id: runId, generation: run.generation } })
     expect(t.status, JSON.stringify(t.body)).toBe(201)
@@ -965,14 +965,14 @@ describe('「直す」: a new run corrects what the step prepared, and only its 
     currentUser.id = null
     const res: Response = await app.request(`/api/records-ai/plugins/sample-sales/${meetingId ? 'create/create_deal' : `records/${id}/operations/update_deal`}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t.body.data.token}`, 'Idempotency-Key': crypto.randomUUID() },
-      body: JSON.stringify({ ...(meetingId ? { title: '新しい研修（架空製作所）', basis: { meetingId, quote: '新しい研修も相談したい' } } : { expectedVersion: version }), fields: { next_step: next }, note: '会議で次の一歩が決まったため' }),
+      body: JSON.stringify({ ...(meetingId ? { title: '新しい研修（架空製作所）', basis: { meetingId, quote: '新しい研修も相談したい' } } : { expectedVersion: version }), fields, note: '会議で次の一歩が決まったため' }),
     })
     return { status: res.status, body: await res.json() as Json }
   }
   const finish = (runId: string, more: Json = {}) => as('POST', `/ai-runs/${runId}/finish`, { generation: companyData.forCompany(CO).aiRuns.byId(runId).generation, outcome: 'done', ...more })
   /** A finished run of the owner whose set holds one request. */
   let n = 0
-  async function prepared(next: string, meetingId: string | null = null): Promise<{ runId: string; approvalId: string }> {
+  async function prepared(next: string, meetingId: string | null = null, fields?: Json): Promise<{ runId: string; approvalId: string }> {
     const runId = `rg-fix-${++n}`
     // As the outside has it now.
     const now = await services.pluginOperations.run(owner, aiIn(null), 'sample-sales', recordOf('1000000001'), 'refresh_deal', {})
@@ -983,7 +983,7 @@ describe('「直す」: a new run corrects what the step prepared, and only its 
       conversationId: `conv-${runId}`, claimExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), failureClass: null, failureCode: null,
       retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at, updatedAt: at, closedAt: null,
     })
-    const asked = await ask(runId, next, meetingId)
+    const asked = await ask(runId, next, meetingId, fields)
     expect(asked.status, JSON.stringify(asked.body)).toBeLessThan(300)
     expect((await finish(runId)).status).toBe(200)
     await new Promise(r => setTimeout(r, 5))
@@ -1247,12 +1247,34 @@ describe('「直す」: a new run corrects what the step prepared, and only its 
       return { outcome: r.body.data.press.outcome, ...r.body.data.press.slots[0] }
     }
     /** The owner changes the deal themselves, with their own OK. */
-    const changeMyself = async (next: string) => {
+    const changeMyself = async (next: string, fields: Json = { next_step: next }) => {
       const { version } = db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, deal()) as Json
-      const mine = await services.approvals.runOrRequest(owner, { kind: 'human' }, 'sample-sales', deal(), 'update_deal', { expectedVersion: version, fields: { next_step: next }, note: '自分で' })
+      const mine = await services.approvals.runOrRequest(owner, { kind: 'human' }, 'sample-sales', deal(), 'update_deal', { expectedVersion: version, fields, note: '自分で' })
       expect((await approve(mine.value.approval.id)).ok).toBe(true)
-      expect(outside().hs_next_step).toBe(next)
+      if ('next_step' in fields) expect(outside().hs_next_step).toBe(next)
     }
+
+    it('someone else then set there a value ACB has no word for: the record still holds the presser\'s, but it is never said that theirs stayed', async () => {
+      const mapping = MAPPING.replace('rg-member', 'rg-owner')
+      const withStage = mapping.replace('    next_step:', '    stage:      { from: dealstage, write: true, values: { appointmentscheduled: first_meeting, qualifiedtobuy: proposal, presentationscheduled: quote } }\n    next_step:')
+      const save = async (text: string) => { const r = await services.plugins.saveMapping(owner, 'sample-sales', { text }); expect(r.ok, JSON.stringify(r)).toBe(true) }
+      await save(withStage)
+      const was = outside().dealstage
+      try {
+        fake.changeDealOutside('1000000001', { dealstage: 'appointmentscheduled' })
+        const a = await prepared('段階', null, { stage: 'proposal' })
+        await changeMyself('段階', { stage: 'quote' })
+        fake.changeDealOutside('1000000001', { dealstage: 'contractsent' })
+        const r = await slotOf(a.runId)
+        const held = db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, deal()) as Json
+        expect(JSON.parse(held.fields).stage).toBe('quote')
+        expect(r).toMatchObject({ outcome: 'stopped', state: 'not-sent', error: expect.stringContaining('側で変わっています') })
+        expect(r.overtaken).toBeUndefined()
+      } finally {
+        fake.changeDealOutside('1000000001', { dealstage: was })
+        await save(mapping)
+      }
+    })
 
     it('changed by the presser themselves since: not sent, their value stays, and nothing is left to do', async () => {
       const a = await prepared('AI の案')

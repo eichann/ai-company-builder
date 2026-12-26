@@ -568,7 +568,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     if (code === 'CHANGED_OUTSIDE' && !(writes && provenUnstarted(member, now, writes))) return { state: 'unknown', code }
     const state = now.state === 'pending' ? 'not-sent' : decided(member, now)
     if (state !== 'not-sent') return { state, code, error: null }
-    const overtaken = writes && overtakenOf(member, now, writes)
+    const overtaken = writes && overtakenOf(member, now, writes, answer.body.notHeld)
     return overtaken ? { state, code, error: overtakenWords(overtaken), overtaken } : { state, code, error: wordsOf(answer.body) }
   }
 
@@ -592,9 +592,11 @@ export function createPreparedPress(deps: PreparedPressDeps) {
   /**
    * The fields of a request overtaken since: the presser changed the record themselves (their own write, or one they gave
    * the OK to) and it holds that, or it holds what the request would write. Null when neither explains the refusal (someone
-   * else's change), or the request's content is not read.
+   * else's change), or the request's content is not read. `notHeld`: the fields whose value outside the record does not hold
+   * (`executeApproved`): the record says nothing of them, so they are always left. Not told of: nothing is known.
    */
-  function overtakenOf(member: Member, v: ApprovalView, writes: readonly PluginOperationRow[]): PressOvertaken | null {
+  function overtakenOf(member: Member, v: ApprovalView, writes: readonly PluginOperationRow[], notHeld: unknown): PressOvertaken | null {
+    if (!Array.isArray(notHeld)) return null
     const text = v.recordId ? deps.companyData.forCompany(member.companyId).records.states([v.recordId])[0]?.fields : undefined
     const now = parsed(text)
     if (now === null || v.changes.length === 0) return null
@@ -604,9 +606,9 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       return !!last && last.state === 'applied' && ((last.actorKind === 'human' && last.actorId === member.userId) || last.approvedBy === member.userId)
         && same(parsed(last.fields)![field], now[field])
     }
-    const mine = v.changes.filter(c => own(c.field))
+    const mine = v.changes.filter(c => !notHeld.includes(c.field) && own(c.field))
     const rest = v.changes.filter(c => !mine.includes(c))
-    const left = rest.filter(c => !same(now[c.field], c.after))
+    const left = rest.filter(c => notHeld.includes(c.field) || !same(now[c.field], c.after))
     if (mine.length === 0 && left.length > 0) return null
     const labels = (list: typeof rest) => list.map(c => c.label)
     return { mine: labels(mine), same: labels(rest.filter(c => !left.includes(c))), left: labels(left) }
