@@ -24,7 +24,8 @@ before(async () => {
   await h.startApp()
   chat = await h.invoke('chat-server:getInfo')
 })
-after(async () => { await h.shutdown(); fs.rmSync(home, { recursive: true, force: true }) })
+const asked: Array<() => void> = []
+after(async () => { asked.forEach(leave => leave()); await h.shutdown(); fs.rmSync(home, { recursive: true, force: true }) })
 
 let opened = 0
 async function open(who: string, companyId: string): Promise<string> {
@@ -47,12 +48,13 @@ function ask(folder: string, companyId: string, id: string): { leave(): void; bo
   })
   req.on('error', () => end())
   req.end(JSON.stringify({ messages: [{ id: 'm', role: 'user', parts: [{ type: 'text', text: '見積書を作って' }] }], companyId, companyRootPath: folder, workingDirectory: folder, appSessionId: id }))
+  asked.push(() => req.destroy())
   return { leave: () => req.destroy(), body: () => body, ended }
 }
 const files = (folder: string) => fs.readdirSync(folder).filter(f => f.startsWith('ai-'))
 const written = (folder: string) => files(folder).reduce((n, f) => n + fs.statSync(path.join(folder, f)).size, 0)
 async function works(folder: string, count: number, turns: Array<{ body(): string }>) {
-  for (let i = 0; i < 200; i++) { if (files(folder).length === count) return; await wait(50) }
+  for (let i = 0; i < 800; i++) { if (files(folder).length === count) return; await wait(50) }
   assert.fail(`the AI never wrote: ${turns.map(t => t.body()).join('\n')}`)
 }
 /** The Agent SDK gives the command 2 s to end by itself. */
@@ -78,6 +80,36 @@ test('signing out stops every AI at work, though the page that asked stays open,
   await h.invoke('auth:signOut')
   await stops(folder)
   for (const turn of turns) { await turn.ended; assert.match(turn.body(), /ログアウトしたか、ログインする人が変わったため、AI を止めました/) }
+})
+
+test('a server that does not answer the sign-out does not keep the AI at work meanwhile', async () => {
+  const { folder } = await twoAtWork()
+  let answered!: () => void
+  const held = new Promise<void>(r => { answered = r })
+  h.server.on('POST', '/api/auth/sign-out', async () => { await held; return { json: { success: true } } })
+  let over = false
+  const leaving = h.invoke('auth:signOut').then(() => { over = true })
+  await stops(folder)
+  assert.equal(over, false)
+  answered()
+  await leaving
+})
+
+test('a reply stopped by the sign-out is saved with the words that say why, and is there when the same person comes back', async () => {
+  h.server.reset()
+  const folder = await open('a', 'co-a')
+  const turn = ask(folder, 'co-a', 'conv-kept')
+  await works(folder, 1, [turn])
+  // The page ends the reply at main's word and saves it (ui/chat-panel.spec.ts "a reply main stopped is over and saved").
+  const told = async () => { while (!turn.body().includes('data-turn-stopped')) await wait(5) }
+  const saved = told().then(() => h.invoke('chatHistory:saveSession', 'co-a', {
+    id: 'conv-kept', companyId: 'co-a', title: '見積', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), writerId: 'w', writeSequence: 1, revision: 0,
+    messages: [{ id: 'm', role: 'user', content: '見積書を作って', timestamp: new Date().toISOString() }, { id: 'r', role: 'assistant', content: turn.body(), timestamp: new Date().toISOString() }],
+  }))
+  await h.invoke('auth:signOut')
+  await saved
+  await h.signInAs('a', ['co-a'])
+  assert.match(JSON.stringify(await h.invoke('chatHistory:getSession', 'co-a', 'conv-kept')), /AI を止めました/)
 })
 
 test('another person signed in without a sign-out first: the AI of the person before stops', async () => {

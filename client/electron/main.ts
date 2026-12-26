@@ -1593,12 +1593,16 @@ async function beforeOpening(companyId: string | null, folder: string): Promise<
   return session.generation() === at
 }
 
+/** How long a sign-out that stopped an AI waits for the page to save the reply (a save on this PC takes a few ms). */
+const STOPPED_REPLY_SAVE_MS = 500
 const auth = registerAuthIpc(ipc, {
   session,
   signInEnded,
   serverUrl: getServerApiUrl,
+  // Its pages save a stopped reply, with the words that say why, only while this sign-in holds.
+  onLeaving: async () => { if (chatTurns?.abortAll('signed-out')) await new Promise(resolve => setTimeout(resolve, STOPPED_REPLY_SAVE_MS)) },
   onSignedOut: () => {
-    // First, while everything it works with is still there: no AI works on for a person who left.
+    // One that began while the server was being told, or whose person was replaced without a sign-out.
     chatTurns?.abortAll('signed-out')
     // No company folder stays reachable through the file IPC (features/fs/company-roots.ts).
     allowedRoots.clear()
