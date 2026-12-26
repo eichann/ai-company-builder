@@ -47,7 +47,7 @@ function waitingOf(v: unknown): WaitingQuestionView[] {
   const notTo = Array.isArray(v.notTo) && v.notTo.every(id => text(id, 200)) ? { notTo: v.notTo as string[] } : {}
   return [{
     id: v.id, recordId: v.recordId, workTitle: v.workTitle.slice(0, 200), to, toName: v.toName, state, question: v.question, soFar: v.soFar, createdAt: v.createdAt, sentAt: v.sentAt,
-    canSend: v.canSend === true, canCopy: v.canCopy === true, ...notTo,
+    canSend: v.canSend === true, canCopy: v.canCopy === true, ...notTo, ...(v.aiGoesOn === true ? { aiGoesOn: true } : {}),
   }]
 }
 
@@ -115,7 +115,10 @@ export const RUN_QUESTION_WORDS = {
   putIn: '答えを入れる',
   stop: 'やめる',
   takeBack: '取り下げる',
-  takeBackNote: '担当が替わった時や不在の間は、取り下げると AI が続きを進めます',
+  // What a press of ［取り下げる］［やめる］ (`press`) does to the work: the AI goes on only when another than whom it stopped for presses.
+  aiGoesOn: (press: string) => `${press}と、AI が仕事の続きを進めます`,
+  ifTakenBack: '取り下げると',
+  staysStopped: 'AI は仕事の続きをしません。自分で進めるか、もう一度 AI に頼んでください。',
   back: '戻る',
   awayTitle: '返事を待っているもの',
   besideNote: '仕事の途中で、AI だけでは分からなかったことです。',

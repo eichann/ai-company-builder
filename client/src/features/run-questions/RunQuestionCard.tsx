@@ -21,6 +21,32 @@ const TextButton = ({ onClick, children }: { onClick: () => void; children: Reac
   <button type="button" onClick={onClick} className="shrink-0 rounded-small text-small text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{children}</button>
 )
 
+/** Whom to ask instead, chosen from a button that opens the members' names (a list as long as the company). Nothing is sent by choosing. */
+function AskAnother({ variant, members, disabled, onChoose }: { variant: 'primary' | 'ghost'; members: ReadonlyArray<{ id: string; name: string }>; disabled: boolean; onChoose: (id: string) => void }) {
+  return (
+    <span className="relative inline-flex">
+      <select aria-label={W.another} value="" disabled={disabled} onChange={e => onChoose(e.target.value)} className="peer absolute inset-0 w-full cursor-pointer opacity-0">
+        <option value="">{W.another}</option>
+        {members.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+      </select>
+      <Button aria-hidden tabIndex={-1} variant={variant} disabled={disabled}
+        className={`peer-focus-visible:ring-focus peer-focus-visible:ring-focus-ring peer-focus-visible:ring-offset-focus peer-focus-visible:ring-offset-bg ${variant === 'primary' ? 'peer-enabled:peer-hover:bg-primary-hover' : 'peer-enabled:peer-hover:bg-surface-sunken peer-enabled:peer-hover:text-text'}`}>
+        {W.another}
+      </Button>
+    </span>
+  )
+}
+
+/** A longer question than this reads as a paragraph: larger than the rest still, not bold. */
+const SHORT_QUESTION = 100
+
+/** What is asked: the one thing on the card to read first. */
+const Question = ({ children }: { children: string }) => (
+  <p data-question className={`mt-2 whitespace-pre-wrap break-words text-text ${children.length > SHORT_QUESTION ? 'text-title font-normal' : 'text-heading'}`}>{children}</p>
+)
+/** Who asks whom, or what became of it: over the question, quieter. */
+const Over = ({ children }: { children: ReactNode }) => <span className="text-body font-normal text-text-muted">{children}</span>
+
 interface CardProps {
   companyId: string
   /** The company's members, for its person to ask another than whom the AI named. */
@@ -84,7 +110,6 @@ export function RunQuestionCard({ companyId, questionId, members, onOpenRecord, 
   const field = useId()
   const alert = said && <div role="alert" className={`mt-3 rounded-control border px-2 py-1.5 text-small ${STATE_BOX.warn}`}>{said}</div>
   const wrap = (children: ReactNode) => <div ref={visibleRef} data-run-question className={className}>{children}</div>
-  const words = (question: string) => <p data-question className="mt-3 whitespace-pre-wrap break-words text-body text-text">{question}</p>
   const written = text.trim() !== '' ? [{ label: W.written, value: text, long: true }] : []
 
   if (shown === undefined) return wrap(<InfoCard label={W.label} state="plain" title={W.label} line={said ? undefined : W.loading} primary={said && <Button onClick={() => { void run({ kind: 'read' }) }}>{W.again}</Button>}>{alert}</InfoCard>)
@@ -109,14 +134,14 @@ export function RunQuestionCard({ companyId, questionId, members, onOpenRecord, 
     const from = W.someone(q.fromName)
     const back = (): Done => ({ title: W.handedBack(from) })
     return wrap(
-      <InfoCard label={W.label} state="ask" title={W.asked(from)}
+      <InfoCard label={W.label} state="ask" title={<Over>{W.asked(from)}</Over>}
         primary={<Button variant="primary" disabled={busy || !writable} onClick={() => { void run({ kind: 'answer', text }, answered) }}>{busy ? W.busy : W.answer}</Button>}
         others={<>
           <Press disabled={busy} onEarly={early} onPress={() => { void run({ kind: 'handBack', why: 'unknown' }, back) }}>{W.dontKnow}</Press>
           <Press disabled={busy} onEarly={early} onPress={() => { void run({ kind: 'handBack', why: 'not_mine' }, back) }}>{W.notMyPart}</Press>
         </>}
         note={W.whoReads}>
-        {words(q.question)}
+        <Question>{q.question}</Question>
         {work && <p className="mt-2 flex min-w-0 items-baseline gap-2 text-small text-text-muted"><span className="min-w-0 break-words">{W.work}：{work.title}</span><TextButton onClick={() => onOpenRecord(work.id)}>{W.open}</TextButton></p>}
         {box()}
         {alert}
@@ -130,7 +155,10 @@ export function RunQuestionCard({ companyId, questionId, members, onOpenRecord, 
   const { question } = q
   if (question === null) return wrap(<InfoCard label={W.label} state="attention" title={W.withheld} line={W.withheldLine} primary={takeBack(W.takeBack, true)}>{alert}</InfoCard>)
 
-  const more = q.soFar !== null && <MoreSection title={W.soFar}>{q.soFar}</MoreSection>
+  // What it does when it is not what one expects is in sight; else behind ［くわしく］, where the card has the press.
+  const goesOn = (press: string) => q.aiGoesOn && W.aiGoesOn(press)
+  const sofar = q.soFar !== null && <MoreSection title={W.soFar}>{q.soFar}</MoreSection>
+  const withStays = q.aiGoesOn ? sofar : <>{sofar}<MoreSection title={W.ifTakenBack}>{W.staysStopped}</MoreSection></>
   // Asked by themselves: what they put in is what they heard, unless they say otherwise. After 「分からない」 it is not.
   const byThemselves = q.state === 'proposed' && !q.canSend
   const fromThem = heard ?? byThemselves
@@ -145,8 +173,8 @@ export function RunQuestionCard({ companyId, questionId, members, onOpenRecord, 
   ))
   const back = <Button variant="ghost" disabled={busy} onClick={() => { setWriting(false); setAnother(null) }}>{W.back}</Button>
   const own = <Button variant={q.state === 'open' ? 'secondary' : 'ghost'} disabled={busy} onClick={() => setWriting(true)}>{W.answerSelf}</Button>
-  const card = (props: Omit<Parameters<typeof InfoCard>[0], 'label' | 'children' | 'more'>, children?: ReactNode) =>
-    wrap(<InfoCard label={W.label} more={more} {...props}>{words(question)}{children}{alert}</InfoCard>)
+  const card = ({ title, ...props }: Omit<Parameters<typeof InfoCard>[0], 'label' | 'children'>, children?: ReactNode) =>
+    wrap(<InfoCard label={W.label} title={<Over>{title}</Over>} more={sofar} {...props}><Question>{question}</Question>{children}{alert}</InfoCard>)
 
   const others = othersToAsk(q, members)
   const chosen = others.find(m => m.id === another)
@@ -154,23 +182,22 @@ export function RunQuestionCard({ companyId, questionId, members, onOpenRecord, 
     state: 'ask', title: W.ask(W.someone(chosen.name)), others: back,
     primary: <Press key={chosen.id} main disabled={busy} onEarly={early} onPress={() => { void run({ kind: 'sendTo', member: chosen.id, question }, () => ({ title: W.sent })) }}>{busy ? W.busy : W.send}</Press>,
   })
-  const askAnother = others.length > 0 && (
-    <select aria-label={W.another} value="" disabled={busy} onChange={e => setAnother(e.target.value)}
-      className="h-control-sm min-w-0 max-w-full rounded-control border border-border-control bg-bg px-2 text-small text-text">
-      <option value="">{W.another}</option>
-      {others.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-    </select>
-  )
 
-  if (writing && (q.canSend || q.state === 'open')) return card({ state: 'ask', title: W.answerSelf, primary: putIn, others: back }, answerBox)
-  if (q.state === 'open') return card({ state: 'awaiting', title: W.asking(to), line: W.since(monthDay(q.sentAt)), others: <>{own}{takeBack()}</>, note: W.takeBackNote })
-  if (q.state !== 'proposed') return card({ state: 'attention', title: q.state === 'unknown' ? W.unknown(to) : W.notMine(to), primary: putIn, others: <>{askAnother}{takeBack()}</>, note: W.takeBackNote }, answerBox)
+  if (writing && !byThemselves) return card({ state: 'ask', title: W.answerSelf, primary: putIn, others: back }, answerBox)
+  if (q.state === 'open') return card({ state: 'awaiting', title: W.asking(to), line: W.since(monthDay(q.sentAt)), others: <>{own}{takeBack()}</>, note: goesOn(W.takeBack), more: withStays })
+  if (q.state !== 'proposed') return card({
+    state: 'attention', title: q.state === 'unknown' ? W.unknown(to) : W.notMine(to), note: goesOn(W.takeBack), more: withStays,
+    ...(others.length > 0
+      ? { primary: <AskAnother variant="primary" members={others} disabled={busy} onChoose={setAnother} />, others: <>{own}{takeBack()}</> }
+      : { primary: <Button variant="primary" disabled={busy} onClick={() => setWriting(true)}>{W.answerSelf}</Button>, others: takeBack() }),
+  })
   if (q.canSend) return card({
-    state: 'ask', title: W.ask(to), others: <>{own}{takeBack(W.stop)}</>,
+    state: 'ask', title: W.ask(to), others: <>{own}{takeBack(W.stop)}</>, note: goesOn(W.stop),
     primary: <Press main disabled={busy} onEarly={early} onPress={() => { void run({ kind: 'send', to: q.to, question }, () => ({ title: W.sent })) }}>{busy ? W.busy : W.send}</Press>,
   })
   return card(
-    { state: 'ask', title: !named ? W.findOut : q.canCopy ? W.askYourself(to) : W.askInOwnWords(to), primary: putIn, others: <>{askAnother}{takeBack(W.stop)}</> },
+    { state: 'ask', title: !named ? W.findOut : q.canCopy ? W.askYourself(to) : W.askInOwnWords(to), primary: putIn, note: goesOn(W.stop),
+      others: <>{others.length > 0 && <AskAnother variant="ghost" members={others} disabled={busy} onChoose={setAnother} />}{takeBack(W.stop)}</> },
     <>{named && q.canCopy && <CopyText text={question} />}{answerBox}</>)
 }
 

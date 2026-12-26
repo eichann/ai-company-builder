@@ -34,10 +34,15 @@ test('ACB can ask: one press sends exactly what was read, then it waits, comes b
   await expect(card(page)).toContainText('田中 太郎さんに聞いています')
   expect(await calls(page)).toEqual([{ kind: 'send', to: { member: 'u-tanaka' }, question: QUESTION }])
   expect(await names(page)).toEqual(['自分で答える', '取り下げる'])
-  await expect(card(page)).toContainText('担当が替わった時や不在の間は、取り下げると AI が続きを進めます')
+  // What taking it back does is behind ［くわしく］, while it is what one expects.
+  const stays = card(page).getByText('AI は仕事の続きをしません')
+  await expect(stays).toBeHidden()
+  await card(page).getByText('くわしく').click()
+  await expect(stays).toBeVisible()
   await shot(pane(page), '5-waiting')
   await hook(page, 'back', 'unknown')
   await expect(card(page)).toContainText('田中 太郎さんは分からないとのことです')
+  await button(page, '自分で答える').click()
   // Not heard from the one who does not know.
   await expect(card(page).getByRole('checkbox')).not.toBeChecked()
   await card(page).getByRole('textbox').fill('入口の段差です')
@@ -191,6 +196,10 @@ test('it came back: its person asks another in the same place, and only then', a
   const choose = card(page).getByRole('combobox', { name: 'ほかの人に聞く…' })
   // Nobody is asked twice, and not oneself.
   expect(await choose.locator('option').allInnerTexts()).toEqual(['ほかの人に聞く…', '鈴木 健', '伊藤 めぐみ'])
+  // As light as the first ［聞く］: nothing to write in before ［自分で答える］.
+  expect(await names(page)).toEqual(['自分で答える', '取り下げる'])
+  await expect(card(page).getByRole('textbox')).toHaveCount(0)
+  await expect(card(page).getByRole('checkbox')).toHaveCount(0)
   await shot(pane(page), '11-came-back')
   await choose.selectOption('鈴木 健')
   await expect(card(page)).toContainText('鈴木 健さんに聞きたいことがあります')
@@ -211,6 +220,27 @@ test('it came back: its person asks another in the same place, and only then', a
     await expect(choose, which).toHaveCount(there)
   }
   expectNoPageErrors(errors)
+})
+
+test('nobody is left to ask: ［自分で答える］ is the main press; ［取り下げる］ that sets the AI going again says so in sight', async ({ page }) => {
+  await openPreview(page, 'run-questions', { case: 'nobody' })
+  await expect(card(page).getByRole('combobox')).toHaveCount(0)
+  expect(await names(page)).toEqual(['自分で答える', '取り下げる'])
+  await button(page, '自分で答える').click()
+  await card(page).getByRole('textbox').fill('資料にありました')
+  await button(page, '答えを入れる').click()
+  await expect.poll(() => calls(page)).toEqual([{ kind: 'answerSelf', text: '資料にありました', heard: false }])
+  await openPreview(page, 'run-questions', { case: 'handedover' })
+  await expect(card(page).getByText('取り下げると、AI が仕事の続きを進めます')).toBeVisible()
+  await expect(card(page).getByText('くわしく')).toHaveCount(0)
+})
+
+test('the question is the largest text on its card, short or long', async ({ page }) => {
+  const size = (what: Locator) => what.evaluate(el => parseFloat(getComputedStyle(el).fontSize))
+  for (const long of [{}, { long: '1' }]) for (const [which, line] of [['send', '聞きたいことがあります'], ['notmine', '担当ではないとのことです'], ['asked', 'AI からの質問です']]) {
+    await openPreview(page, 'run-questions', { case: which, ...long } as Record<string, string>)
+    expect(await size(card(page).locator('[data-question]')), which).toBeGreaterThan(await size(card(page).getByText(line)))
+  }
 })
 
 // Whichever 受け箱 the member has: its notice opens the question's own card, and one press there ends it everywhere.

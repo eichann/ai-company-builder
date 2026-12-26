@@ -14,6 +14,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { ensureCoreTypes } from '../../src/services/record-index'
+import { NOTIFICATION_LIST_MAX } from '../../../shared/types/notifications'
 import { insertRun } from '../helpers/run-move'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
@@ -383,7 +384,7 @@ describe('a folder’s name its reader or the one asked cannot see', () => {
     const back = away(boss, sato)
     try {
       const seen = Q().waitedOn(sato, id)
-      expect(seen).toMatchObject({ question: null, soFar: null, canSend: false })
+      expect(seen).toMatchObject({ question: null, soFar: null, canSend: false, aiGoesOn: true })
       const pressed = press(sato, q, { question })
       expect(pressed).toMatchObject({ ok: false, body: { code: 'QUESTION_WITHHELD' } })
       expect(JSON.stringify([seen, pressed])).not.toMatch(/特別な相談|フォルダ/)
@@ -638,6 +639,7 @@ describe('when it does not come to an answer', () => {
   it('taken back, or 「もう一度」 pressed meanwhile: a late answer is kept and starts nothing', async () => {
     const back = await askedMori()
     expect(Q().takeBack(mori, HAND, back.q)).toMatchObject({ ok: false, body: { code: 'QUESTION_NOT_FOUND' } })
+    expect(Q().waitedOn(ito, back.id)).toMatchObject({ aiGoesOn: false })
     expect(Q().takeBack(ito, HAND, back.q)).toEqual({ ok: true, value: { takenBack: true } })
     expect(askedOf(mori)).not.toContain(back.q)
     // Then it is a stopped work like any other.
@@ -803,6 +805,30 @@ describe('whose turn it is, is told', () => {
     expect([of(ito, q), of(ito, next), of(sato, next)]).toMatchObject([[], [], [{ read: false }]])
     Q().answer(sato, HAND, next, { text: '入口' })
     for (const m of [ito, mori, sato]) for (const one of [q, next]) expect(of(m, one)).toEqual([])
+  })
+
+  it('stays on the list while it is the member’s turn, however many newer notices and however old; then it goes', async () => {
+    const { q } = await askedMori()
+    const key = `run_question:${q}:open`
+    const row = db.prepare('SELECT * FROM notifications WHERE user_id = ? AND dedupe_key = ?').get(mori.userId, key)
+    const cols = Object.keys(row)
+    const add = (id: string, more: Json) => db.prepare(`INSERT INTO notifications (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map(c => ({ ...row, id, ...more })[c]))
+    const old = new Date(Date.now() - 200 * 86_400_000).toISOString()
+    db.prepare('UPDATE notifications SET created_at = ? WHERE id = ?').run(old, row.id)
+    add('rq-old-other', { dedupe_key: 'job_day_limit:none', kind: 'job_day_limit', created_at: old })
+    for (let i = 0; i < NOTIFICATION_LIST_MAX + 5; i++) {
+      const next = record('task', `あとの仕事 ${i}`, { assignee: mori.userId })
+      add(`rq-later-${i}`, { kind: 'request_done', record_id: next, dedupe_key: `rq-later:${i}`, created_at: ts() })
+    }
+    try {
+      for (let read = 0; read < 2; read++) expect(of(mori, q)).toHaveLength(1)
+      expect(services.notifications.list(mori).value.items.filter((i: Json) => i.kind === 'request_done')).toHaveLength(NOTIFICATION_LIST_MAX)
+      expect(db.prepare("SELECT 1 FROM notifications WHERE id = 'rq-old-other'").get()).toBeUndefined()
+      Q().answer(mori, HAND, q, { text: '入口' })
+      expect(of(mori, q)).toEqual([])
+      // Its turn over, it is forgotten with its age like any other.
+      expect(db.prepare('SELECT 1 FROM notifications WHERE id = ?').get(row.id)).toBeUndefined()
+    } finally { db.prepare("DELETE FROM notifications WHERE id LIKE 'rq-later-%'").run() }
   })
 
   it('says nothing of the question or the work, and is no Slack message', async () => {

@@ -58,8 +58,8 @@ export function sqliteNotificationRepository(conn: Database.Database, companyId:
         'UPDATE notifications SET read_at = ? WHERE company_id = ? AND user_id = ? AND read_at IS NULL AND id IN (SELECT value FROM json_each(?))',
       ).run(at, companyId, userId, JSON.stringify(ids)).changes
     },
-    prune(userId, before) {
-      conn.prepare('DELETE FROM notifications WHERE company_id = ? AND user_id = ? AND created_at < ?').run(companyId, userId, before)
+    prune(userId, before, but) {
+      conn.prepare('DELETE FROM notifications WHERE company_id = ? AND user_id = ? AND created_at < ? AND id NOT IN (SELECT value FROM json_each(?))').run(companyId, userId, before, JSON.stringify(but))
     },
     settings(userId) {
       const r = conn.prepare('SELECT kinds FROM notification_settings WHERE company_id = ? AND user_id = ?').get(companyId, userId) as { kinds: string } | undefined

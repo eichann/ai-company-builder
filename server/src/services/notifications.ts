@@ -1186,15 +1186,27 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         return { id: r.id, kind: 'browser_shape_changed', recordId: '', recordType: '', recordTitle: '', version: 0, text: deps.browserShapeNoticeOf?.(member, r.dedupeKey) as string, createdAt: r.createdAt, read: r.readAt !== null,
           ...(access ? { browserAccess: { requestId: access.requestId, state: access.state, words: access.words } } : {}) }
       }
-      // The newest, and every request still waiting for this member's decision: newer notices never push one off.
-      const listed = (rows: NotificationRow[]) => rows.filter((r, i) => i < NOTIFICATION_LIST_MAX || accessOf(r)?.state === 'pending')
+      // An AI's question while it is the member's turn, else null: asked once per row.
+      const questionTexts = new Map<string, { questionId: string; text: string } | null>()
+      const questionNotice = (r: NotificationRow) => {
+        if (!questionTexts.has(r.id)) questionTexts.set(r.id, r.kind === 'run_question' ? deps.runQuestionNoticeOf?.(member, r.dedupeKey) ?? null : null)
+        return questionTexts.get(r.id) ?? null
+      }
+      // A request or a question still waiting for this member: neither newer notices nor its age ever take it off the list.
+      const waits = (r: NotificationRow) => accessOf(r)?.state === 'pending' || questionNotice(r) !== null
+      const listed = (rows: NotificationRow[]) => rows.filter((r, i) => i < NOTIFICATION_LIST_MAX || waits(r))
+      // The member's rows, the ones past their days forgotten: a push refused every day while records are off must not pile up.
+      const kept = (): NotificationRow[] => {
+        const before = new Date(clock.nowMs() - NOTIFICATION_KEEP_DAYS * 86_400_000).toISOString()
+        const rows = handle.notifications.list(member.userId, ROWS_READ).filter(r => r.createdAt >= before || waits(r))
+        handle.notifications.prune(member.userId, before, rows.filter(r => r.createdAt < before).map(r => r.id))
+        return rows
+      }
       // Records off: only the company's own notices (a restore: deployment.md "After a restore") and a request for a site
       // (「ブラウザ操作」 works without records), never a record's.
       if (!handle.records.settings().enabled) {
-        // Kept 90 days, as below: a push refused every day while records are off must not pile up.
-        handle.notifications.prune(member.userId, new Date(clock.nowMs() - NOTIFICATION_KEEP_DAYS * 86_400_000).toISOString())
         const kinds = kindsOf(handle, member.userId)
-        const rows = handle.notifications.list(member.userId, ROWS_READ)
+        const rows = kept()
           .filter(r => isNotificationKind(r.kind) && kinds[r.kind] && r.recordId === ''
             && (accessOf(r) !== null || ((r.kind === 'company_restored' || r.kind === 'push_refused') && hasFullAccess(member.role))))
         const shown = listed(rows)
@@ -1204,9 +1216,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       }
       const reader = recordReader(member, handle.scopes.listWithRules(), deps.concerned)
       computeDue(member, handle, reader)
-      handle.notifications.prune(member.userId, new Date(clock.nowMs() - NOTIFICATION_KEEP_DAYS * 86_400_000).toISOString())
       const kinds = kindsOf(handle, member.userId)
-      const rows = handle.notifications.list(member.userId, ROWS_READ).filter(r => isNotificationKind(r.kind) && kinds[r.kind])
+      const rows = kept().filter(r => isNotificationKind(r.kind) && kinds[r.kind])
       const recordless = new Set<string>(RECORDLESS_NOTIFICATION_KINDS)
       const recs = new Map(handle.records.byIds([...new Set(rows.filter(r => r.recordId !== '').map(r => r.recordId))]).map(r => [r.id, r]))
       // Read access is checked now: a record the member can no longer read shows nothing.
@@ -1235,12 +1246,6 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const loginWaitNotice = (r: NotificationRow) => deps.browserLoginWaitNoticeOf?.(member, r.dedupeKey) ?? null
       const reminderNotice = (r: NotificationRow) => deps.reminderNoticeOf?.(member, r.dedupeKey) ?? null
       // 「OK を省く」: asked once per row (the filter and the words read the same answer).
-      // An AI's question: the same.
-      const questionTexts = new Map<string, { questionId: string; text: string } | null>()
-      const questionNotice = (r: NotificationRow) => {
-        if (!questionTexts.has(r.id)) questionTexts.set(r.id, deps.runQuestionNoticeOf?.(member, r.dedupeKey) ?? null)
-        return questionTexts.get(r.id) ?? null
-      }
       const waiverTexts = new Map<string, string | null>()
       const waiverNotice = (r: NotificationRow) => {
         if (!waiverTexts.has(r.id)) waiverTexts.set(r.id, deps.okWaiverNoticeOf?.(member, r.dedupeKey) ?? null)
