@@ -73,6 +73,10 @@ interface Over {
   /** What the operator leaves in the page for the n-th run (over the table's values). */
   hand?: (fields: Record<string, string>, n: number) => Record<string, string>
   end?: (n: number) => WorkEnd | null
+  /** The n-th run's window lost the page after its write: another may have left with no record. */
+  strays?: (n: number) => boolean
+  /** A refused write read again: found as it was before. */
+  unchanged?: true
   run?: Partial<BrowserFrameRunStart>
   /** The page's own names of its fields. */
   headings?: () => Awaited<ReturnType<NonNullable<HeldPageWrite['page']>['headings']>>
@@ -113,6 +117,7 @@ function world(subject: Subject, over: Over = {}) {
       const writer = createFrameWriter({
         companyId: COMPANY, runId: run.runId, host: subject.site, frames: run.frames.map(f => workFrameOf(f)), going: () => !input.signal.aborted, stepsSoFar: () => 0,
         application: () => input.row!,
+        ...(over.unchanged ? { readAgain: async () => 'unchanged' as const } : {}),
         // As work.ts makes it before the first permit: the row's own values, bound where the Skill binds them.
         promise: () => ({
           state: () => browserPromiseState({
@@ -138,7 +143,7 @@ function world(subject: Subject, over: Over = {}) {
       if (chosen === null || chosen.kind === 'done') await writer.hold(held)
       writer.close()
       const records = writer.records()
-      input.row!.ended({ end: chosen ?? (records.some(r => r.outcome === 'unknown') ? { kind: 'unknown' } : { kind: 'done' }), records })
+      input.row!.ended({ end: chosen ?? (over.strays?.(n) || records.some(r => r.outcome === 'unknown') ? { kind: 'unknown' } : { kind: 'done' }), records })
       return { words: 'x' }
     } finally { running-- }
   }
@@ -467,6 +472,14 @@ describe('what stops it', () => {
     await w.act({ do: 'answer', row, was: true })
     const end = await w.until(x => x.phase === 'finished')
     assert.deepEqual([states(end).every(s => s === 'done'), w.site.length], [true, 5])
+  })
+  it('refused by the site and found unchanged, but another try of the page may have left with no record: in doubt, not refused', async () => {
+    const w = world(FURNITURE, { site: n => (n === 3 ? 422 : 200), unchanged: true, strays: n => n === 3 })
+    await w.toRest()
+    await w.pressRest()
+    const v = await w.until(x => x.phase !== 'running')
+    assert.equal(v.stop?.kind, 'unknown')
+    assert.equal(states(v)[(v.stop as { row: number }).row], 'unknown')
   })
   it('two refused in a row stop it; the refused rows wait for the member', async () => {
     const w = world(FURNITURE, { site: n => (n > 2 ? 422 : 200) })
