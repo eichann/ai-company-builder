@@ -24,6 +24,14 @@ vi.mock('../../src/lib/auth', () => ({
   getUsersByIds: vi.fn().mockReturnValue(new Map()),
   auth: { handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })), api: { getSession: vi.fn().mockResolvedValue(null) } },
 }))
+/** The messages outside ACB, in the words the server makes, up to the moment one would go to Slack. */
+const messages = vi.hoisted(() => [] as Array<{ to: string; text: string }>)
+vi.mock('../../src/services/slack-notices', async original => {
+  const real = await original<typeof import('../../src/services/slack-notices')>()
+  return { ...real, createSlackNotices: (deps: Parameters<typeof real.createSlackNotices>[0]) => real.createSlackNotices({
+    ...deps, pause: async () => {}, sendNoticeDm: async (_companyId, to, text) => { messages.push({ to, text }); return { ok: true, json: {} } as never },
+  }) }
+})
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -505,7 +513,7 @@ describe('someone opens the list (the practice CRM)', () => {
  * number — read through the import service itself. Nothing in the read of lists knows either system.
  */
 describe('a help desk of another shape', () => {
-  interface Ticket { no: string; subject: string; prio: string; changed: string }
+  interface Ticket { no: string; subject: string; prio: string; changed: string; agent?: string }
   let tickets: Ticket[]
   let sent: ConnectorCall[]
   let imports: Json
@@ -516,11 +524,11 @@ describe('a help desk of another shape', () => {
     pluginId: 'desk-support', version: '1.0.0', connectorId: 'desk', connectorVersion: '1.0.0', connectionId: 'c-desk', accountId: '-', keyId: null, mappingVersion: 1, fingerprint: 'f', businessFingerprint: 'f',
     manifest: { label: '見本のヘルプデスク', service: 'desk', accountInfo: null, objects: { ticket: { recordType: 'ticket', endpoints: { get: { method: 'GET', path: '/t/{id}' }, search: { method: 'POST', path: '/t/query' } } } }, operations: {} },
     types: {} as Json,
-    mapping: { objects: { ticket: { visibleToFolder: null, import: { pipelines: [], updatedWithinDays: null, max: 500 }, fields: { title: { from: 'subject', write: false, values: null, people: null }, priority: { from: 'prio', write: false, values: { P1: 'high', P2: 'normal' }, people: null } }, links: {} } }, people: {}, policy: {}, approvalBy: {}, closingStages: [] },
+    mapping: { objects: { ticket: { visibleToFolder: null, import: { pipelines: [], updatedWithinDays: null, max: 500 }, fields: { title: { from: 'subject', write: false, values: null, people: null }, priority: { from: 'prio', write: false, values: { P1: 'high', P2: 'normal' }, people: null }, assignee: { from: 'agent', write: false, values: null, people: 'agents' } }, links: {} } }, people: { agents: { A7: 'lr-desk-owner' } }, policy: {}, approvalBy: {}, closingStages: [] },
   }
   const wire = {
     lastModified: 'changed', pipeline: 'queue',
-    objectOf: (b: Json) => (b?.no ? { id: b.no, properties: { subject: b.subject, prio: b.prio, changed: b.changed }, associations: {} } : null),
+    objectOf: (b: Json) => (b?.no ? { id: b.no, properties: { subject: b.subject, prio: b.prio, changed: b.changed, ...(b.agent ? { agent: b.agent } : {}) }, associations: {} } : null),
     getQuery: () => ({}),
     searchBody: (s: WireSearch) => ({ since: s.anyOf[0]?.find((f: WireFilter) => f.is === 'at-least'), size: 2, page: Number(s.after ?? 0) }),
     searchPage: (b: Json) => ({ items: b.rows, next: b.next, total: null }),
@@ -554,12 +562,16 @@ describe('a help desk of another shape', () => {
     const { readFileSync } = await import('fs')
     const { PLUGIN_FIXTURES } = await import('../helpers/plugin-packages')
     db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(DESK_CO, DESK_CO, DESK_CO, 'lr-desk-owner', ts(), ts())
+    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-desk', 'lr-desk-owner', DESK_CO, 'owner', ts(), ts())
     db.prepare('INSERT INTO record_settings (company_id, enabled, updated_at, updated_by) VALUES (?, 1, ?, ?)').run(DESK_CO, ts(), 'x')
     for (const [id, service] of [['desk-support', ''], ['desk', 'desk']]) {
       db.prepare('INSERT INTO plugin_installs (company_id, plugin_id, version, fingerprint, service, connection_id, enabled, key_id, mapping_version, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 1, ?, ?)')
         .run(DESK_CO, id, '1.0.0', 'f', service, 'c-desk' + (service ? '' : '-own'), null, ts(), 'x')
     }
-    const parsed = parseTypeFile('ticket', readFileSync(join(PLUGIN_FIXTURES, 'sample-support/types/ticket.md'), 'utf8'))
+    // The fixture's type, as a 仕事 somebody is in charge of.
+    const parsed = parseTypeFile('ticket', readFileSync(join(PLUGIN_FIXTURES, 'sample-support/types/ticket.md'), 'utf8')
+      .replace('storage: server\n', 'implements: [work]\nstorage: server\n').replace('fields:\n', `fields:\n${['assignee: 担当, person', 'requested_by: 頼んだ人, person', 'next_actor: 次の人, person', 'waiting_on: 待っている物, text', 'due: 期限, date']
+        .map(f => f.replace(/^(\w+): (.*), (\w+)$/, '  $1: { label: $2, kind: $3, source: server }\n')).join('')}`))
     if (!parsed.ok) throw new Error(JSON.stringify(parsed))
     plugin.types = { ticket: parsed.definition }
     const companyData = sqliteCompanyData(db)
@@ -567,12 +579,12 @@ describe('a help desk of another shape', () => {
     transactions.run(() => storeBusinessTypes(companyData, DESK_CO, 'desk-support', plugin.types, ts()))
     const base = { companyData, transactions, clock: systemClock, ids: randomIds, roleOf: () => 'owner' as const }
     imports = createPluginImportService({
-      ...base, wire, connector: connector as Json, readsSome: () => true, keyStamp: () => null,
+      ...base, wire, connector: connector as Json, readsSome: () => true, keyStamp: () => null, tellTogether: services.notifications.tellTogether,
       plugins: {
         active: async () => ({ ok: true, plugin }), outsideWordsFor: () => ({}),
         listSource: (_c: string, type: string) => (type === 'ticket' ? { pluginId: 'desk-support', name: '見本のヘルプデスク', connectionId: 'c-desk', accountId: '-', keyId: null, searched: ['ticket'], ofType: ['ticket'] } : null),
       } as Json,
-      writer: createExternalRecordWriter({ ...base, isMember: () => true, notify: () => {} } as Json),
+      writer: createExternalRecordWriter({ ...base, isMember: () => true, notify: (co: string, to: string[], change: Json) => services.notifications.recordChange(co, to, change) } as Json),
     })
   })
   beforeEach(() => {
@@ -614,5 +626,14 @@ describe('a help desk of another shape', () => {
     tickets[2] = { ...tickets[2], prio: 'P1', changed: at(MINUTE) }
     await open()
     expect(titles()).toEqual(['high', 'high', 'normal', 'normal'])
+  })
+
+  it('four or more newly one person\'s turn, brought in by the read behind a list: one message outside ACB, not one each', async () => {
+    later(30 * MINUTE)
+    messages.length = 0
+    for (const n of ['11', '12', '13', '14', '15']) tickets.push({ no: n, subject: `問い合わせ ${n}`, prio: 'P2', changed: at(MINUTE), agent: 'A7' })
+    await open()
+    await vi.waitFor(() => expect(messages.length).toBeGreaterThan(0))
+    expect(messages).toEqual([{ to: 'lr-desk-owner', text: expect.stringContaining('あなたの番になったものが 5 件あります。') }])
   })
 })

@@ -88,6 +88,7 @@ const BUILTIN: Record<string, ToolDisplay> = {
   },
   Task: { label: '手分けして作業しました', running: '手分けして作業しています', many: '{n} 件の作業を手分けしました', describe: input => shortText(input.description) },
   Agent: { label: '手分けして作業しました', running: '手分けして作業しています', many: '{n} 件の作業を手分けしました', describe: input => shortText(input.description) },
+  SubagentHandback: { label: '手分けの結果を受け取りました', running: '手分けの結果を受け取っています', many: '手分けの結果を {n} 件受け取りました' },
   TodoWrite: { label: '作業の段取りを立てました', running: '作業の段取りを立てています', many: '作業の段取りを {n} 回立てました' },
   Skill: { label: 'Skill を使いました', running: 'Skill を使っています', many: 'Skill を {n} 回使いました', describe: input => shortText(input.skill ?? input.command) },
   SlashCommand: { label: 'Skill を使いました', running: 'Skill を使っています', many: 'Skill を {n} 回使いました', describe: input => shortText(input.command) },

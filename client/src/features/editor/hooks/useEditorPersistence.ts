@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { fileExists } from '../api'
+import { screenPath } from '../../../../shared/pc-path'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { looksOfOpenTabs, parseRecordLooks, recordIdOfTab, viewOfTab, type RecordTabLook } from '../editorTabs'
 
@@ -27,19 +28,22 @@ export interface RestoredTabs {
   records: Record<string, RecordTabLook>
 }
 
-function safeReadEditorState(companyId: string, defaultLeftTab: string): PersistedEditorState | null {
+/** Tab ids as saved: a path in the spelling main gives it now, so a file opened again is the tab it has. */
+const savedPaths = (saved: unknown[]): string[] => [...new Set(saved.filter((p): p is string => typeof p === 'string').map(screenPath))]
+
+export function safeReadEditorState(companyId: string, defaultLeftTab: string): PersistedEditorState | null {
   try {
     const raw = localStorage.getItem(`${EDITOR_STATE_KEY_PREFIX}${companyId}`)
     if (!raw) return null
     const parsed = JSON.parse(raw)
     if (!parsed || !Array.isArray(parsed.openFiles)) return null
     return {
-      openFiles: parsed.openFiles.filter((p: unknown): p is string => typeof p === 'string'),
-      activeFilePath: typeof parsed.activeFilePath === 'string' ? parsed.activeFilePath : null,
+      openFiles: savedPaths(parsed.openFiles),
+      activeFilePath: typeof parsed.activeFilePath === 'string' ? screenPath(parsed.activeFilePath) : null,
       leftTab: typeof parsed.leftTab === 'string' && parsed.leftTab ? parsed.leftTab : defaultLeftTab,
       records: parseRecordLooks(parsed.records),
       // A screen tab is never restored, so its pin is not either.
-      pinned: Array.isArray(parsed.pinned) ? parsed.pinned.filter((p: unknown): p is string => typeof p === 'string' && !viewOfTab(p)) : [],
+      pinned: Array.isArray(parsed.pinned) ? savedPaths(parsed.pinned).filter(p => !viewOfTab(p)) : [],
     }
   } catch {
     return null

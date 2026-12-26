@@ -21,6 +21,7 @@
 import type { OutsideListRead } from '../../../shared/types/records'
 import type { Clock } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
+import type { NoticesTogether } from '../../ports/notifications'
 import type { PluginReadMarkRow } from '../../ports/plugins'
 import { logCode, logId, logWarn } from '../../lib/error-log'
 import type { Member } from '../access'
@@ -78,7 +79,7 @@ export interface ListReadSteps {
   precheckFor(companyId: string, plugin: ActivePlugin, who: null, stop: () => string | null): Precheck
   verifyAccount(companyId: string, plugin: ActivePlugin, precheck: Precheck, reuse?: boolean): Promise<{ ok: true; accountId: string } | { ok: false; reason: string }>
   /** One object read and applied as the import does; `stopped`: why it did not reach its end. */
-  readObject(companyId: string, plugin: ActivePlugin, accountId: string, object: string, precheck: Precheck, deadline: number, cache: ReadCache, pass: ObjectPass): Promise<{ truncated: boolean; stopped: string | null }>
+  readObject(companyId: string, plugin: ActivePlugin, accountId: string, object: string, precheck: Precheck, deadline: number, cache: ReadCache, pass: ObjectPass, together: NoticesTogether): Promise<{ truncated: boolean; stopped: string | null }>
 }
 
 export interface ListReadDeps {
@@ -91,6 +92,8 @@ export interface ListReadDeps {
   keyStamp(companyId: string, keyId: string): string | null
   /** The companies an import or a read is under way for: the import's own lock. */
   running: Set<string>
+  /** As `PluginImportDeps.tellTogether`: a read may bring in as many records as an import. */
+  tellTogether: <T>(companyId: string, run: (together: NoticesTogether) => Promise<T>) => Promise<T>
   steps: ListReadSteps
 }
 
@@ -151,18 +154,20 @@ export function createListReads(deps: ListReadDeps) {
     if (me.giveWay) return null
     if (!account.ok) return { holdMs: holdAfter(account.reason), failed: true, why: account.reason }
     const cache = newReadCache()
-    let why: string | null = null
-    for (const object of Object.keys(plugin.mapping.objects)) {
-      if (!plugin.manifest.objects[object]?.endpoints.search) continue
-      const mark = companyData.forCompany(companyId).plugins.readMarks(pluginId, plugin.connectionId, account.accountId).find(m => m.object === object)
-      const pass = newPass(changedSince(companyId, plugin, account.accountId, object, mark))
-      const r = await steps.readObject(companyId, plugin, account.accountId, object, precheck, startedMs + LIST_READ_LIMIT_MS, cache, pass)
-      if (me.giveWay) return null
-      if (r.stopped !== null) { why = r.stopped; break }
-      if (pass.held !== null) why = pass.held
-      moveMark(companyId, plugin, account.accountId, object, pass, r.truncated, startedMs)
-    }
-    return { holdMs: holdAfter(why), failed: why !== null, why }
+    return deps.tellTogether(companyId, async together => {
+      let why: string | null = null
+      for (const object of Object.keys(plugin.mapping.objects)) {
+        if (!plugin.manifest.objects[object]?.endpoints.search) continue
+        const mark = companyData.forCompany(companyId).plugins.readMarks(pluginId, plugin.connectionId, account.accountId).find(m => m.object === object)
+        const pass = newPass(changedSince(companyId, plugin, account.accountId, object, mark))
+        const r = await steps.readObject(companyId, plugin, account.accountId, object, precheck, startedMs + LIST_READ_LIMIT_MS, cache, pass, together)
+        if (me.giveWay) return null
+        if (r.stopped !== null) { why = r.stopped; break }
+        if (pass.held !== null) why = pass.held
+        moveMark(companyId, plugin, account.accountId, object, pass, r.truncated, startedMs)
+      }
+      return { holdMs: holdAfter(why), failed: why !== null, why }
+    })
   }
 
   /** `stamp`: the key as it is now; one put in its place meanwhile is asked with at once. */

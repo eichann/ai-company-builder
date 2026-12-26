@@ -89,6 +89,7 @@ const claude = params.get('claude') ?? 'ready'
 const claudeStatus: ClaudeCodeStatus = {
   available: claude !== 'missing', authenticated: claude === 'ready', cliPath: null, version: '2.1.0', error: null, checkedAt: 0,
   signIn: { state: claude === 'signin' ? 'signed-out' : 'signed-in' }, signInSupported: true,
+  ...(params.get('git') === 'missing' ? { gitMissing: true as const } : {}),
 }
 
 function Preview() {

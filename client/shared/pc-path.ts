@@ -39,11 +39,23 @@ export function isOwnPlace(base: string | undefined, written: string): boolean {
   return base !== undefined && isWindowsFolder(base) ? isWrittenFromTop(written) || /^[A-Za-z]:/.test(written) || isHome(written) : written.startsWith('/')
 }
 
-/** `written` from `base` (a command's `cd`, `git -C`): itself when it says its own place; `\a` keeps the drive of `base`. */
+/** `written` from `base` (a command's `cd`, `git -C`): itself when it says its own place, `/d/a` as `D:/a`; `\a` keeps the drive of `base`. */
 export function writtenFrom(base: string | undefined, written: string): string {
   if (!base) return written
   if (DRIVE.test(base) && /^\\(?![\\/])/.test(written)) return base.slice(0, 2) + written
+  const mounted = isWindowsFolder(base) ? /^\/([A-Za-z])\/(.*)$/s.exec(written) : null
+  if (mounted) return `${mounted[1].toUpperCase()}:/${mounted[2]}`
   return isOwnPlace(base, written) ? written : `${base}/${written}`
+}
+
+/** Whether `written` is a share (`\\name\share`, `\\?\UNC\name\share`) of the PC that has one of `names` (its name, its addresses). */
+export function isShareOf(names: readonly string[], written: string): boolean {
+  const server = /^\/\/(?:[?.]\/UNC\/+)?([^/?]+)\//i.exec(written.replace(/\\/g, '/'))?.[1]
+  if (!server) return false
+  const said = foldAsciiCase(serverName(server))
+  const label = (name: string) => /^[\d.]+$|:/.test(name) ? name : name.split('.')[0]
+  // Windows' older form of a name is its first 15 characters.
+  return names.map(foldAsciiCase).some(name => name !== '' && (label(said) === label(name) || (!/^[\d.]+$/.test(name) && label(said) === label(name).slice(0, 15))))
 }
 
 interface WindowsPath {
@@ -65,6 +77,17 @@ function windowsSegments(start: readonly string[], rest: string): string[] | nul
   return out
 }
 
+/** A server's name in one spelling: full-width letters as plain ones, without a port or the dots and spaces at its end. */
+const serverName = (server: string): string => server.normalize('NFKC').replace(/@.*$/s, '').replace(/[\s.]+$/, '')
+
+/** An ordinary name (letters, digits, `-`, `_`, joined by dots), or an address as four plain numbers; anything else may be this very PC. */
+function isPlainServer(server: string): boolean {
+  const host = serverName(server)
+  if (/^127\.|^localhost(\.|$)|\.ipv6-literal\.net$/i.test(host)) return false
+  if (/^(0x[\da-f]+|\d+)(\.(0x[\da-f]+|\d+))*$/i.test(host)) return /^(?!0\.)(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/.test(host)
+  return /^[\p{L}\p{M}0-9_-]+(\.[\p{L}\p{M}0-9_-]+)*$/u.test(host)
+}
+
 /** One spelling read as the AI's file tools and Git Bash read it, from `base`; null: not read, or they do not agree. */
 function readWindows(written: string, base: WindowsPath | null): WindowsPath | null {
   let p = written.normalize('NFC').replace(/\\/g, '/')
@@ -81,7 +104,7 @@ function readWindows(written: string, base: WindowsPath | null): WindowsPath | n
   }
   const share = /^\/\/([^/]+)\/+([^/]+)(.*)$/s.exec(p)
   // A drive's own share (`C$`) and this PC's name for itself lead back to its folders.
-  if (share) return share[2].endsWith('$') || /^(localhost|127\.|\[|::1|0--1)/i.test(share[1]) ? null : at(`//${share[1]}/${share[2]}`, [], share[3])
+  if (share) return share[2].endsWith('$') || !isPlainServer(share[1]) ? null : at(`//${share[1]}/${share[2]}`, [], share[3])
   if (/^\/\/[^/]/.test(p)) return null
   if (DRIVE.test(p)) return at(p.slice(0, 2).toUpperCase(), [], p.slice(3))
   if (/^[A-Za-z]:/.test(p)) return null
@@ -161,4 +184,17 @@ export function windowsFullPath(target: string, base: string, cwd?: string): str
   const top = readWindows(base, null)
   const path = readWindows(target, cwd ? readWindows(cwd, top) : top)
   return path && [path.top, ...path.segments].join('/') + (path.segments.length === 0 ? '/' : '')
+}
+
+declare const fullPath: unique symbol
+/** A full path as the screen gets it (`screenPath`): it may be read as any text, and only `screenPath` makes one. */
+export type FullPath = string & { readonly [fullPath]: true }
+
+/**
+ * A full path for the screen, which cuts a path at `/`: a Windows one with `/` (`C:/a`, `//server/share/a`). Anything
+ * else as it is — a Mac's full path starts with `/`, and a name there may hold a `\`. What the screen sends back goes
+ * through `AllowedRoots.validate`, which makes it the PC's own spelling again.
+ */
+export function screenPath(path: string): FullPath {
+  return (isWindowsFolder(path) ? path.replace(/\\/g, '/') : path) as FullPath
 }

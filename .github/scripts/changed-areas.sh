@@ -47,7 +47,7 @@ COMMON=(
 # for types are not followed: they cannot change what the tests run, and
 # Typecheck covers them.)
 SYNC=(
-  client/electron/sync/ client/electron/app-log.ts client/electron/protected-config.ts client/electron/write-guard.ts
+  client/electron/sync/ client/electron/app-log.ts client/electron/protected-config.ts client/electron/write-guard.ts client/electron/pc-place.ts
   client/shared/auto-sync.ts client/shared/sparse-paths.ts client/shared/temp-save-file.ts client/shared/office-lock-files.ts
   client/shared/skill-leftovers.ts client/shared/skill-shelf.ts client/shared/write-access.ts client/shared/sync-notice-text.ts
   client/shared/large-file-limit.ts client/shared/git-pathspec.ts client/shared/pc-path.ts
@@ -99,7 +99,7 @@ CLIENT_MAC=(
   client/tests/ipc-sign-out-stops-ai.test.ts
   client/tests/permission-mode.test.ts client/tests/program-start-run.test.ts client/tests/sandbox-claude.test.ts client/tests/fake-program.ts
   client/tests/voice-helper.test.ts client/tests/voice-polisher.test.ts client/tests/voice-probe.test.ts
-  client/tests/browser-fresh-page-electron.test.ts client/tests/browser-second-window-electron.test.ts
+  client/tests/browser-fresh-page-electron.test.ts client/tests/browser-second-window-electron.test.ts client/tests/browser-fill-electron.test.ts
   client/tests/browser-held-window-electron.test.ts client/tests/browser-held-window/
   client/tests/browser-window-electron.test.ts client/tests/browser-list-electron.test.ts client/tests/browser-sample-through-electron.test.ts client/tests/browser-window-harness/ client/tests/browser-operator.test.ts
   client/tests/browser-after-send-electron.test.ts client/tests/browser-look-electron.test.ts client/tests/browser-held-reads-electron.test.ts

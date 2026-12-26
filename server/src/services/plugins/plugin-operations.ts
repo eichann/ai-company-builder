@@ -198,7 +198,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
         const stop = precheck.now?.()
         if (stop) return conflict(words(member.companyId, pluginId).currentUnreadableNothingChanged, 'OUTSIDE_UNAVAILABLE', { reason: stop })
         // Someone changed it in the outside system: bring that in first, and refuse the stale request.
-        const seen = importer.applyOne(member.companyId, plugin, link.accountId, link.object, outside, {}, null)
+        const seen = importer.applyOne(member.companyId, plugin, link.accountId, link.object, outside, {}, null, null)
         const held = outside.settle()
         if (held) return held
         if (seen?.changed) {

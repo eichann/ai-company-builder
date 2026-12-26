@@ -64,7 +64,8 @@ import { osAbilities } from '../os-abilities'
 import { AGENTS, claudeCliEffort, claudeCliModel, claudeContextTokens, type AgentEffort } from '../../shared/agents/registry'
 import { claudeCompactionReport, compactionTokens, type CompactionSettingReport, type TurnContextCompaction } from '../../shared/agents/context-compaction'
 import { turnToolEvents } from './tool-events'
-import { hookAsToolReads, inputAsToolReads, createDeniedCallWatcher, recordCanUseTool, recordPreToolUse, recordToolEnd, verdict, type ToolVerdict } from './claude-tool-events'
+import { hookAsToolReads, createDeniedCallWatcher, recordCanUseTool, recordPreToolUse, recordToolEnd, verdict, type ToolVerdict } from './claude-tool-events'
+import { inputAsToolReads } from '../../shared/agents/claude-tool-input'
 import { withoutBrokerEnv } from '../../shared/broker-env'
 import { CLAUDE_LOGIN_REJECTED_WORDS, CLAUDE_NOT_FOUND_WORDS, isClaudeLoginRejected } from '../../shared/claude-sign-in'
 import { categorizeTool } from '../../shared/agent-events'
@@ -98,18 +99,32 @@ export const CLAUDE_BUILTIN_WEB_TOOLS = ['WebFetch', 'WebSearch'] as const
 export const CLAUDE_UNATTENDED_DENIED_TOOLS: readonly string[] = [
   'Bash', 'BashOutput', 'KillShell', 'WebFetch', 'WebSearch', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Task', 'Agent',
 ]
+const ONLY_BASH_REFUSAL = 'この道具は ACB では使えません。コマンドは Bash の道具で実行してください（時間のかかるものは run_in_background で）。後でやる約束はせず、決まった時間に動く仕事は、ACB の「自動の仕事」の案（job_proposal_create）にしてください。job_proposal_create が無ければ、できないと伝えてください。'
+const IN_THE_REPLY_REFUSAL = 'この道具は ACB では使えません。ユーザーに見せる物や知らせることは、この相談の返事に書いてください。ファイルを渡す時は、その場所を返事に書いてください。'
+const HELPER_ENDED_REFUSAL = 'この道具は ACB では使えません。前に頼んだ手伝いの AI には、続きを頼めません。続きが要る時は、要ることを全部書いて新しく頼むか、自分で進めてください。'
 /**
  * Taken off every turn: a command is given to the AI through Bash alone, whose calls the app reads (a long one goes on in
  * the background there too: `run_in_background`). And nothing that goes on or starts after the reply, when the app's
  * Claude Code has ended: the AI would promise the member what does not happen. Nor a schedule in the cloud
- * (`RemoteTrigger`), which the app can neither show nor stop: a job at a set time is ACB's own 「自動の仕事」.
+ * (`RemoteTrigger`), which the app can neither show nor stop: a job at a set time is ACB's own 「自動の仕事」. Nor what
+ * shows or sends something elsewhere than in the consultation, nor a word to a helper that ended (the app keeps none).
+ * Each with what the AI is told when it calls one.
  */
-export const CLAUDE_NEVER_GIVEN_TOOLS: readonly string[] = ['Monitor', 'Workflow', 'CronCreate', 'CronList', 'CronDelete', 'ScheduleWakeup', 'RemoteTrigger']
+const NOT_GIVEN: Readonly<Record<string, string>> = {
+  Monitor: ONLY_BASH_REFUSAL, Workflow: ONLY_BASH_REFUSAL, CronCreate: ONLY_BASH_REFUSAL, CronList: ONLY_BASH_REFUSAL, CronDelete: ONLY_BASH_REFUSAL,
+  ScheduleWakeup: ONLY_BASH_REFUSAL, RemoteTrigger: ONLY_BASH_REFUSAL,
+  Artifact: IN_THE_REPLY_REFUSAL, ShareOnboardingGuide: IN_THE_REPLY_REFUSAL, SendUserFile: IN_THE_REPLY_REFUSAL, PushNotification: IN_THE_REPLY_REFUSAL,
+  ListAgents: HELPER_ENDED_REFUSAL, SendMessage: HELPER_ENDED_REFUSAL,
+}
+export const CLAUDE_NEVER_GIVEN_TOOLS: readonly string[] = Object.keys(NOT_GIVEN)
 /** Built-in tools whose `command` is Bash's own, or a Skill's name (an older CLI). Another one's is not run: a newer CLI's too. */
 const COMMAND_READ_HERE: readonly string[] = ['Bash', 'Skill']
-const ONLY_BASH_REFUSAL = 'この道具は ACB では使えません。コマンドは Bash の道具で実行してください（時間のかかるものは run_in_background で）。後でやる約束はせず、決まった時間に動く仕事は、ACB の「自動の仕事」の案（job_proposal_create）にしてください。job_proposal_create が無ければ、できないと伝えてください。'
-const refusedTool = (tool: string, input: unknown): boolean => CLAUDE_NEVER_GIVEN_TOOLS.includes(tool)
-  || (!tool.startsWith('mcp__') && !COMMAND_READ_HERE.includes(tool) && (input as { command?: unknown } | null | undefined)?.command !== undefined)
+/** What the AI is told of a built-in tool no turn is given, or of another one with a command; undefined: not refused here. */
+const refusedTool = (tool: string, input: unknown): string | undefined => {
+  if (CLAUDE_NEVER_GIVEN_TOOLS.includes(tool)) return NOT_GIVEN[tool]
+  const command = !tool.startsWith('mcp__') && !COMMAND_READ_HERE.includes(tool) && (input as { command?: unknown } | null | undefined)?.command !== undefined
+  return command ? ONLY_BASH_REFUSAL : undefined
+}
 /**
  * The built-in tools of a turn where a command may run in another shell than sh (`commandsRunInShAlone`: Windows, whose
  * PowerShell tool is on by default). Only what the app's guards read, and what neither runs a command, writes a file nor
@@ -426,8 +441,9 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         const stopped = stoppedVerdict(String(input.tool_name))
         if (stopped) return stopped
         const toolName = String(input.tool_name)
-        const refusal = readToolsOnly && !toolName.startsWith('mcp__') && !CLAUDE_TOOLS_OF_SH.includes(toolName) ? NOT_READ_REFUSAL
-          : refusedTool(toolName, input.tool_input) ? ONLY_BASH_REFUSAL : undefined
+        // The words that say what to do instead come first: the same on every computer.
+        const refusal = refusedTool(toolName, input.tool_input)
+          ?? (readToolsOnly && !toolName.startsWith('mcp__') && !CLAUDE_TOOLS_OF_SH.includes(toolName) ? NOT_READ_REFUSAL : undefined)
         if (refusal) {
           logInfo('hooks', 'refused a tool this PC\'s AI is not given', { tool: logCode(toolName) })
           return verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: refusal } }, 'guard-denied')

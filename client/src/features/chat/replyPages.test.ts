@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { keepReplyPage, type ReplyPages } from './replyPages'
 import type { ReplyPageSaveResult } from '../../../shared/reply-pages'
+import { screenPath } from '../../../shared/pc-path'
 
 function folder(scope: string) {
   const saved: string[] = []
@@ -16,7 +17,7 @@ function folder(scope: string) {
       await hold
       const path = `/会社/営業部/.personal/ページ/AI の返事 (${saved.length}).html`
       onDisk.add(path)
-      return { success: true, path, name: path.slice(path.lastIndexOf('/') + 1) }
+      return { success: true, path: screenPath(path), name: path.slice(path.lastIndexOf('/') + 1) }
     },
     stillThere: async path => onDisk.has(path),
   }
