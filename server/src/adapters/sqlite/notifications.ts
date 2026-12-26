@@ -37,6 +37,9 @@ export function sqliteNotificationRepository(conn: Database.Database, companyId:
       return conn.prepare(`UPDATE notifications SET read_at = NULL, created_at = ?, action = ?
           WHERE company_id = ? AND user_id = ? AND dedupe_key = ? AND action = ''`).run(at, mark, companyId, userId, dedupeKey).changes === 1
     },
+    removeKey(dedupeKey) {
+      return (conn.prepare('DELETE FROM notifications WHERE company_id = ? AND dedupe_key = ? RETURNING user_id').all(companyId, dedupeKey) as Array<{ user_id: string }>).map(r => r.user_id)
+    },
     usersWithKey(dedupeKey) {
       return (conn.prepare('SELECT user_id FROM notifications WHERE company_id = ? AND dedupe_key = ?').all(companyId, dedupeKey) as Array<{ user_id: string }>).map(r => r.user_id)
     },
