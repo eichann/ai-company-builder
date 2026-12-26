@@ -116,7 +116,7 @@ export const AI_HANDS_BY_CARD = {
 } as const
 /**
  * The member's AI never makes what the whole company sees, whatever was said (`aiMayPlace`, shared/core/bundle-place.ts;
- * owner decision 2026-12-11, records.md "The AI never makes it company-wide"). Words the AI can pass on as they are;
+ * owner decision 2026-12-11), but a business's record whose readers an owner or admin chose (2026-12-12, 2026-12-27). Words the AI can pass on as they are;
  * the code is the one released apps' tools already explain (「どこに置くかメンバーに聞く」). One for a kind the member may
  * keep for themself, one for a business plugin's (never owner-only). Names no place and no title.
  */
