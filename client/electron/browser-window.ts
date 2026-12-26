@@ -30,7 +30,7 @@ import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { dialog, nativeImage, screen, type BrowserWindow, type WebContents } from 'electron'
-import { createSiteGuards, type SecondWindow, type SignInHooks } from './browser-window-guards'
+import { createSiteGuards, receiveFiles, type SecondWindow, type SignInHooks } from './browser-window-guards'
 import { createPageDebugger, type PageGate } from './browser-window-gate'
 import { createSitePages, EMPTY_PAGE, NOT_PUT, type OperatedPage } from './browser-window-pages'
 import { insertText, pressAt, pressKey } from './browser-window-input'
@@ -568,7 +568,7 @@ export function createBrowserWindowShell(options: {
         return { image, ...image.getSize() }
       }
       const browse: BrowserBrowseSurface = {
-        async enter(stopped, work) {
+        async enter(stopped, work, files) {
           finished = false
           if (closed() || pageDebugger.record.active()) return false
           if (!(await offSignIn())) return false
@@ -614,9 +614,12 @@ export function createBrowserWindowShell(options: {
             return false
           }
           browsing = opened === 'fresh' && browseReady()
+          // A run that may write has another use for the site's answers, and receives none.
+          if (browsing && files && !work) receiveFiles(state, files)
           return browsing
         },
         async leave() {
+          receiveFiles(state, null)
           pages.end()
           state.onRefused = null
           confirmed = null
@@ -699,12 +702,13 @@ export function createBrowserWindowShell(options: {
           /** Put in only when `said` is true: `lost` when it was never sent, failed when no answer came after it (it may be in). */
           const unsure = (said: unknown) => (said === NOT_PUT ? lost() : failed())
           if ((action.do === 'click' || action.do === 'type' || action.do === 'select' || action.do === 'scroll') && pages.changed()) return refused('moved')
-          if (action.do !== 'wait') actedOnPage = true
+          if (action.do !== 'wait') { actedOnPage = true; state.files?.over() }
           // A scroll is no new thing asked of the page: what a confirm's OK still holds back stays held back.
           if (action.do !== 'wait' && action.do !== 'scroll') okUnsent = null
           /** A press whose page may have its one confirm answered OK. */
           const press = (x: number, y: number): boolean => {
             pressMayOk = at.contents
+            state.files?.press(at.contents.id, 'mouse')
             return pressAt(at, x, y)
           }
           /** The element the click reached: asked a few times (the input reaches the page a moment later), before the page settles. */
@@ -794,6 +798,7 @@ export function createBrowserWindowShell(options: {
               if (!aimed.ok) return at.still() ? refused(aimed.why) : lost()
               const enter = action.key === 'Enter'
               if (enter) pressMayOk = at.contents
+              state.files?.press(at.contents.id, 'key')
               if (!pressKey(at, action.key)) return lost()
               // The button Enter pressed (a form's own too), when it pressed one.
               const clicked = enter ? await reached() : undefined
