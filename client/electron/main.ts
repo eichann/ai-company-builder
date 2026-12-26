@@ -1994,9 +1994,9 @@ app.whenReady().then(async () => {
         if (handle) tomariHandoffs.memberSpoke(handle, conversationId)
       },
       // A turn of とまり ended: its groups' 「全部終わった」 lines that are due now go in (stage 1).
-      turnEnded: (conversationId, completed) => {
+      turnEnded: (conversationId, said) => {
         pluginRuns.turnEnded(conversationId)
-        aiTurnClaims.turnEnded(conversationId, completed)
+        aiTurnClaims.turnEnded(conversationId, said)
         const companyId = tomariSession.companyOf(conversationId)
         const handle = companyId ? tomariStore.forSignedIn(companyId) : null
         if (handle) tomariHandoffs.groupsDue(handle)

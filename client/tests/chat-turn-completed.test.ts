@@ -1,4 +1,4 @@
-// Whether an AI ended its reply by itself, as main learns it (chat-turns.ts `responseEnded`): what a run that goes on from an
+// Whether an AI ended its reply by itself and what it said last, as main learns it (chat-turns.ts `responseEnded`): what a run that goes on from an
 // answer is judged by (features/ai-turns/claims.ts `turnEnded`). Through the real chat server: a limit, an error, a reply cut
 // off or a stop is never a reply that ended.
 import { test } from 'node:test'
@@ -13,8 +13,8 @@ const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0
 const said = [{ type: 'stream-start', warnings: [] }, { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: '作りました。' }, { type: 'text-end', id: 't' }]
 const finish = (unified: string) => ({ type: 'finish', finishReason: { unified, raw: unified }, usage })
 
-async function reply(chunks: unknown[], limit?: string, before?: string): Promise<Array<[string, boolean]>> {
-  const ended: Array<[string, boolean]> = []
+async function reply(chunks: unknown[], limit?: string, before?: string): Promise<Array<[string, string | null]>> {
+  const ended: Array<[string, string | null]> = []
   const { startChatServer } = await import('../electron/chat-server')
   const { createClaudeConnection } = await import('../electron/agents/claude')
   const host = {
@@ -22,7 +22,7 @@ async function reply(chunks: unknown[], limit?: string, before?: string): Promis
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
     getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),
-    turnEnded: (id: string, completed: boolean) => ended.push([id, completed]),
+    turnEnded: (id: string, words: string | null) => ended.push([id, words]),
   }
   let limitNow = limit
   const server = await startChatServer({
@@ -54,24 +54,24 @@ async function reply(chunks: unknown[], limit?: string, before?: string): Promis
   } finally { server.server.close() }
 }
 
-test('only a reply the AI ended by itself is told as completed: not one cut off, refused at the usage limit or failed', async () => {
-  assert.deepEqual(await reply([...said, finish('stop')], 'allowed'), [['conv-ended-01', true]])
+test('only a reply the AI ended by itself is told, with its last words: not one cut off, refused at the usage limit or failed', async () => {
+  assert.deepEqual(await reply([...said, finish('stop')], 'allowed'), [['conv-ended-01', '作りました。']])
   for (const [chunks, limit] of [
     [[...said, finish('stop')], 'rejected'], [[...said, finish('length')], undefined], [[...said, finish('other')], undefined],
     [[said[0], { type: 'error', error: new Error('529') }, finish('error')], undefined],
-  ] as const) assert.deepEqual(await reply([...chunks], limit), [['conv-ended-01', false]])
+  ] as const) assert.deepEqual(await reply([...chunks], limit), [['conv-ended-01', null]])
 })
 
 test('the limit is this turn\'s own: another conversation\'s refusal does not undo a reply that ended', async () => {
-  assert.deepEqual(await reply([...said, finish('stop')], undefined, 'rejected'), [['conv-ended-01', true]])
+  assert.deepEqual(await reply([...said, finish('stop')], undefined, 'rejected'), [['conv-ended-01', '作りました。']])
 })
 
 test('…nor one that was stopped, whatever is said when it is over', () => {
-  const ended: boolean[] = []
-  const turns = createChatTurns(undefined, { responseEnded: (_id, completed) => ended.push(completed) })
+  const ended: Array<string | null> = []
+  const turns = createChatTurns(undefined, { responseEnded: (_id, said) => ended.push(said) })
   const turn = turns.track({ appSessionId: 'c' }, new AbortController().signal)
   turns.abortAll()
-  turn.end(true)
+  turn.end('終わりました')
   turns.track({ appSessionId: 'c' }, new AbortController().signal).end()
-  assert.deepEqual(ended, [false, false])
+  assert.deepEqual(ended, [null, null])
 })
