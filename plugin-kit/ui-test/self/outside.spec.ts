@@ -40,8 +40,8 @@ const test = base.extend<{ failures: string[] }>({
 })
 
 /** A screen of the subject as a plugin's writer makes one. */
-async function open(page: Page, s: Subject, first: Stand | null, more: Partial<World> = {}): Promise<void> {
-  await page.clock.install({ time: new Date(NOW) })
+async function open(page: Page, s: Subject, first: Stand | null, more: Partial<World> = {}, now = NOW): Promise<void> {
+  await page.clock.install({ time: new Date(now) })
   await page.setContent(`<!doctype html><html lang="ja"><body><main id="app"></main>${js('acb/base.js')}${js('acb/outside.js')}</body></html>`)
   await page.evaluate(({ s, first, more }) => {
     const w = window as unknown as PartWindow
@@ -113,16 +113,15 @@ for (const s of SUBJECTS) {
 
 const [crm, desk] = SUBJECTS
 
-test('今日でない内容には日を、去年の内容には年も付ける。読んだ事がまだ無い時は時刻を言わない', async ({ page }) => {
-  await open(page, desk, at('not-read', '2026-12-26T05:02:00Z')(desk))
-  await load(page)
-  await expect(line(page)).toHaveText('見本デスク の 12/26 14:02 の内容です。新しい内容は、いまは読めませんでした')
-  await change(page, { outside: at('read', '2025-12-31T14:59:00Z')(desk) })
-  await load(page)
-  await expect(line(page)).toHaveText('見本デスク の 2025/12/31 23:59 の内容です')
-  await change(page, { outside: at('read', null)(desk) })
-  await load(page)
-  await expect(line(page)).toHaveText('見本デスク から前に取り込んだ内容です')
+test('1行の文は、本体の「記録の一覧」と同じ（同じ表を、両方の試験が読む）', async ({ page }) => {
+  const said = JSON.parse(readFileSync(resolve(PARTS, '..', '..', 'shared', 'testing', 'outside-line.json'), 'utf8')) as { now: string; lines: { state: Stand['state']; readAt: string | null; text: string }[] }
+  expect(said.lines.length).toBeGreaterThanOrEqual(8)
+  await open(page, desk, null, {}, said.now)
+  for (const { text, ...stand } of said.lines) {
+    await change(page, { outside: { name: desk.name, ...stand } })
+    await load(page)
+    await expect(line(page)).toHaveText(text.replace('{name}', desk.name))
+  }
 })
 
 test('計算の間に記録が変わったら、1回だけ計算し直す。2回続けば止まり、読み終わった後に自分で出し直す', async ({ page }) => {
