@@ -278,6 +278,22 @@ describe('a run\'s budget of steps (shared/core/browser-run-budget.ts)', () => {
     expect(now - otherAt).toBeLessThanOrEqual(BROWSER_RUN_BUDGETS.standard.runMs + BROWSER_RUN_LIMITS.leaseMs / 2)
   })
 
+  it('a database from before the count of missing steps: its runs read as whole, and their logs can still be written', () => {
+    const before = new Database(':memory:')
+    initDatabase(before)
+    // As the build before this one made it: the same table without the column, its trigger not naming it.
+    before.exec(`DROP TRIGGER browser_runs_fixed; ALTER TABLE browser_runs DROP COLUMN steps_left_out;`)
+    before.pragma('foreign_keys = OFF')
+    before.prepare("INSERT INTO browser_runs (company_id, id, user_id, host, state, started_at, lease_until) VALUES ('co-1', 'bo_old', 'u', ?, 'running', ?, ?)").run(HOST, iso(now), iso(now))
+    initDatabase(before)
+    const runsOf = sqliteCompanyData(before).forCompany('co-1').browserRuns
+    expect(runsOf.byId('bo_old')?.stepsLeftOut).toBe(0)
+    expect(runsOf.markLogWritten('bo_old', 3)).toBe(true)
+    expect(runsOf.byId('bo_old')?.stepsLeftOut).toBe(3)
+    // Fixed once written: the trigger was made again with the column.
+    expect(() => before.prepare('UPDATE browser_runs SET steps_left_out = 0').run()).toThrow(/only moves from running/)
+  })
+
   it('a database from before the budget: its running row reads as standard, and the trigger now keeps the budget', () => {
     const before = new Database(':memory:')
     // browser_runs as the build before this one made it (origin/main 7f6dcfc2), with a running row.
@@ -385,11 +401,42 @@ describe('the run log: what was done, never with what', () => {
       [{ page: '/orders', action: 'click', label: 'taro@example.com' }],
       [{ page: '/orders', action: 'type', label: '検索', value: '山田' }],
       [{ page: '/orders', action: 'post', label: null }],
-      Array.from({ length: BROWSER_RUN_LIMITS.steps + 1 }, () => ({ page: '/', action: 'wait', label: null })),
+      Array.from({ length: BROWSER_RUN_LIMITS.stepsKept + 1 }, () => ({ page: '/', action: 'wait', label: null })),
     ]
     for (const s of bad) expect(refusal(runs.finish(alice, r.runId, { outcome: 'done', steps: s }))).toBe('bad-request:BROWSER_BAD_RUN')
     expect(conn.prepare('SELECT COUNT(*) AS n FROM browser_run_log').get()).toEqual({ n: 0 })
     expect(runRow(r.runId).state).toBe('running')
+  })
+
+  it('a log with no room for every step says how many are missing; a whole one says nothing', () => {
+    const full = Array.from({ length: BROWSER_RUN_LIMITS.stepsKept }, () => ({ page: '/orders/{n}', action: 'type', label: '数量' }))
+    const r = value(start(alice))
+    // The app learns both here; an older server says neither, and gets at most `steps` and no count.
+    expect(r.logSteps).toBe(BROWSER_RUN_LIMITS.stepsKept)
+    for (const stepsLeftOut of [0, -1, 1.5, '12', null]) {
+      expect(refusal(runs.finish(alice, r.runId, { outcome: 'done', steps: full, stepsLeftOut }))).toBe('bad-request:BROWSER_BAD_RUN')
+    }
+    value(runs.finish(alice, r.runId, { outcome: 'done', steps: full, stepsLeftOut: 12, writes: [{ after: full.length, frame: 1, method: 'POST', page: '/orders', outcome: 'done' }] }))
+    const kept = value(runs.list(alice)).runs[0]
+    expect([kept.steps.length, kept.stepsLeftOut, kept.writes?.length]).toEqual([full.length, 12, 1])
+    expect(() => conn.prepare('UPDATE browser_runs SET steps_left_out = 0').run()).toThrow(/only moves from running/)
+    // What an app of today sends: as before, and no count in the answer.
+    now += 1
+    const old = value(start(alice))
+    value(runs.finish(alice, old.runId, { outcome: 'done', steps: full.slice(0, BROWSER_RUN_LIMITS.steps) }))
+    expect(value(runs.list(alice)).runs.find(x => x.id === old.runId)).not.toHaveProperty('stepsLeftOut')
+  })
+
+  it('the largest log the rules allow is under the size a finish may have', () => {
+    const page = `/${'{x}/'.repeat(74)}{x}`
+    const label = '欄'.repeat(60)
+    const body = {
+      outcome: 'stopped', reason: 'stopped-by-person', stepsLeftOut: 100_000,
+      steps: Array.from({ length: BROWSER_RUN_LIMITS.stepsKept }, () => ({ page, action: 'select', label })),
+      writes: Array.from({ length: BROWSER_RUN_LIMITS.writes }, () => ({ after: BROWSER_RUN_LIMITS.stepsKept, frame: 16, method: 'DELETE', page, outcome: 'site-refused' })),
+    }
+    expect(browserRunLogProblem(body.steps)).toBeNull()
+    expect(Buffer.byteLength(JSON.stringify(body))).toBeLessThan(BROWSER_RUN_LIMITS.finishBytes)
   })
 
   it('a run that already timed out still gets its log once (what was done is known afterwards)', () => {
