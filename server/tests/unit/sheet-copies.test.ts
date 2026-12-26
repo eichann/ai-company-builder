@@ -1321,7 +1321,7 @@ describe('who reads the record (createSheetCopyReach)', () => {
     expect(narrows({ removedAt: TS })).toBe(false)
     expect(narrows({ scopeId: 'scope-1', path: '経営/案件.md' }, [ROOT, { id: 'scope-1', path: '経営', kind: 'folder', departmentId: null, repoId: 'repo-1', rules: [] }])).toBe(false)
     expect(narrows({ folder: '営業' }, [{ ...ROOT, rules: [] }, { id: 'sales', path: '営業', kind: 'folder', departmentId: null, repoId: null, rules: [{ subjectType: 'user', subjectId: 'u-owner', canRead: true, canWrite: true }] }])).toBe(false)
-    expect(narrows({ typeAudience: [{ type: 'field', id: 'owner', memberIds: ['u-owner'] }] })).toBe(false)
+    expect(narrows({ typeAudience: { subjects: [{ type: 'field', id: 'owner', memberIds: ['u-owner'] }], draft: false } })).toBe(false)
   })
   it('a removed record, or a company without members, is not read by everyone', () => {
     expect(reach({ ...ROW, removedAt: TS }).everyoneReads(CO, 'rec-1')).toBe(false)
