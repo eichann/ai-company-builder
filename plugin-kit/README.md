@@ -166,7 +166,7 @@ node ../core/plugin-kit/bin/acb-kit.mjs create <id> --with <連携の id> --labe
 
 ```bash
 node ../core/plugin-kit/bin/acb-kit.mjs reference          # 全部
-node ../core/plugin-kit/bin/acb-kit.mjs reference type     # plugin / type / case / screen / step / sample のどれか
+node ../core/plugin-kit/bin/acb-kit.mjs reference type     # plugin / mapping（読み替え表） / type / case / screen / step / sample のどれか
 ```
 
 一覧は、check が実際に許す項目から作ります（手で書き写していません）。「書き方」は、間違えたときに check が言う言葉です。
@@ -220,6 +220,8 @@ hands:
 - `hands` を書いたプラグインは、それを読めない古いアプリ（0.8.10 まで）では画面が出ません。
 - `hands.bridge` を書くと、全部をこの宣言に合わせます: 画面から呼ぶ型の操作（`via: [… plugin …]`）や承認をお願いする操作が
   渡していない欄を使うと check で断られます。`linkedTo` / `link` は画面が読める記録から1段だけ。承認のお願いの答えは id だけです。
+- 画面から記録を作る（`records.create`）には、`hands.bridge.<型>.create` が要ります。書いた時から上の絞り込みも始まるので、見せる型も全部書きます。
+- `hands.bridge` を書いた画面には、承認待ちの中身（頼んだ金額など）は渡りません（`approvals.status` の `input` が `null`）。画面には「OK 待ち」とだけ出し、中身は ACB の承認の画面で見てもらいます。
 
 ## 一部の欄だけ直す操作（optional）
 
@@ -768,6 +770,8 @@ acb-kit run-step <手順> --record <見本の記録の id> --plugin <版のフ�
   ファイル・Web・ファイルのつなぎの道具も渡しません（要る手順なら、足りない道具の名前が出ます）。
 - メールの下書き（`outbound_draft`）も作れます。宛先の候補は、見本の会議の社外の人（`held.outside`）と、つなぎ先の連絡先です。できた下書きの宛先・件名・本文が最後に出ます。
   送ることはできません（アプリでも、送るのは本人の1押しだけ）。PDF は付けられません。
+- テスト会社の練習用の Google は、会議を読む許可だけで始まります。メールを送る所まで自分のプログラムで試す時は、`startRealWorld` に `keepGoogle: true` を渡し、
+  その人で `POST /api/companies/{company}/me/google/connect` を `{ features: ['minutes', 'mail'] }` で呼んで、返った `authorizeUrl` の宛先が `127.0.0.1` か `localhost` である事を確かめてから開きます（違えば止めます）。
 - 見本の記録が、手順の `for` の状態で、担当がいることが要ります。AI の答えは毎回変わるので、CI では動かしません。
 
 ## 下見で再現できない操作

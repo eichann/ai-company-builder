@@ -61,7 +61,7 @@
  *   acb-kit browser replica|try <site folder> [--skill f] [--values f] [--out d] [--words-ok] [--press]
  *                                                    the site sample (見本の画面) of a browser step and one run against it
  *                                                    with the core's rules, nothing sent outside (src/browser/)
- *   acb-kit reference [plugin|type|case|screen|step|sample|blocks]
+ *   acb-kit reference [plugin|mapping|type|case|screen|step|sample|blocks]
  *                                                    every key that may be written, read from the checks (src/reference.ts)
  *   acb-kit go-live <version folder> [browser.yaml...]  what is done, and by whom, before the plugin is used for real
  *                                                    (src/go-live.ts; a list only)
