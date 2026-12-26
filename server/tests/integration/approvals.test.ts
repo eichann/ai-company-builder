@@ -810,6 +810,70 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
   })
 })
 
+describe('someone the request names leaves the company before it is approved', () => {
+  const withOwner = MAPPING.replace('assignee:   { from: hubspot_owner_id, write: false, people: owners }', 'assignee:   { from: hubspot_owner_id, write: true, people: owners }')
+    .replace('"75123001": ap-member', '"75123001": ap-member\n    "75123009": ap-reader')
+  const writes = () => fake.requests.filter(r => r.method === 'PATCH' || (r.method === 'POST' && r.path.endsWith('/objects/deals'))).length
+  const leave = () => {
+    const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'ap-reader') as Json
+    db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, 'ap-reader')
+    return () => db.prepare(`INSERT OR IGNORE INTO memberships (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row))
+  }
+  const askChange = async () => {
+    const id = recordOf('1000000001')
+    await call({ user: 'ap-member', method: 'POST', path: `/api/companies/${CO}/plugins/sample-sales/records/${id}/operations/refresh_deal`, body: {} })
+    return call({ token: await tokenFor('ap-member'), method: 'POST', path: `/api/records-ai/plugins/sample-sales/records/${id}/operations/update_deal`, body: { expectedVersion: versionOf(id), fields: { assignee: 'ap-reader' }, note: '担当を替えるため' } })
+  }
+  const askNew = async () => call({
+    token: await tokenFor('ap-member'), method: 'POST', path: '/api/records-ai/plugins/sample-sales/create/create_deal',
+    body: { title: '担当の人がいなくなる案件', fields: { next_step: '提案書を送る', assignee: 'ap-reader' }, note: '新しい相談があったため', basis: { meetingId: meetingWith(customerOf('2000000001')), quote: '新しい相談' } },
+  })
+
+  beforeAll(async () => {
+    const saved = await services.plugins.saveMapping(owner, 'sample-sales', { text: withOwner, acknowledgeAuto: ACK })
+    expect(saved.ok, JSON.stringify(saved)).toBe(true)
+  })
+  afterAll(async () => { expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true) })
+
+  for (const [name, ask] of [['a change', askChange], ['a new record', askNew]] as const) {
+    it(`${name}: not sent, and the request is stale — ask again`, async () => {
+      const asked = await ask()
+      expect(asked.status, JSON.stringify(asked.body)).toBe(202)
+      const approval = asked.body.data.approval
+      const n = writes()
+      const back = leave()
+      try {
+        const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+        expect(r).toMatchObject({ status: 409, body: { code: 'APPROVAL_STALE', approval: { state: 'stale' } } })
+        expect(writes()).toBe(n)
+      } finally { back() }
+    })
+  }
+
+  it('they leave while the outside is read, right before the change goes: not sent either', async () => {
+    const asked = await askChange()
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202)
+    const approval = asked.body.data.approval
+    const n = writes()
+    let back: null | (() => unknown) = null
+    arrival.on = (method, path) => { if (method === 'GET' && path.endsWith('/deals/1000000001')) { arrival.on = null; back = leave() } }
+    try {
+      const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      expect(back).not.toBeNull()
+      expect(r).toMatchObject({ status: 409, body: { code: 'APPROVAL_STALE' } })
+      expect(writes()).toBe(n)
+    } finally { arrival.on = null; (back as null | (() => unknown))?.() }
+  })
+
+  it('still a member: sent as asked', async () => {
+    const asked = await askChange()
+    const approval = asked.body.data.approval
+    const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(fake.deal('1000000001')!.properties.hubspot_owner_id).toBe('75123009')
+  })
+})
+
 describe('the approver loses the record while it is sent (authorization review follow-up)', () => {
   it('the approval is settled, but its answer carries no operation — no values of a record the approver no longer reads', async () => {
     const { approval, deal } = await aiAsksAmount('1000000002', 2300000)

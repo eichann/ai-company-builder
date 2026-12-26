@@ -110,6 +110,21 @@ export function moneyPropertiesNotWholeYen(
 }
 
 /**
+ * The person fields among the outside properties about to be written whose number stands for nobody in the company now
+ * (their row's person left, or no row has it): what an approval request fixed while they were still a member.
+ */
+export function peopleGone(
+  mapping: PluginMapping, objectName: string, written: Readonly<Record<string, unknown>>, isMember: (id: string) => boolean,
+): string[] {
+  return Object.entries(mapping.objects[objectName]?.fields ?? {}).filter(([, rule]) => {
+    const raw = rule.people ? written[rule.from] : null
+    if (raw === undefined || raw === null || raw === '') return false
+    const member = mapping.people[rule.people as string]?.[String(raw)] ?? null
+    return member === null || !isMember(member)
+  }).map(([field]) => field)
+}
+
+/**
  * ACB field values → the outside properties to write. Only fields the
  * mapping writes; anything else is refused (no partial write).
  */

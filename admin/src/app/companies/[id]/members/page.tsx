@@ -452,7 +452,7 @@ export default function MembersPage() {
               {removing?.name}
               {hasCompanyFolder ? ' さんは、この会社のファイルやAIスキルを同期できなくなります。本人のPCにある会社のフォルダは残りますが、非公開フォルダは、本人が次に同期したときにPCから削除されます。そのとき、まだ届けていない変更も一緒に消えます。' : ` ${NO_FOLDER_WORDS.removeMember}`}
             </p>
-            {charged.length > 0 && <p className="mt-2">{charged.map((l) => `「${l}」`).join('')}の担当者の対応表に入っています。次に取り込むと、この人の分は担当者なしになります。</p>}
+            {charged.length > 0 && <p className="mt-2">{charged.map((l) => `「${l}」`).join('')}の担当者の対応表に入っています。この人の分は、次に取り込んだ物から担当者なしになります。</p>}
             <p className="mt-2">もう一度参加してもらうには、新しい招待リンクが必要です。</p>
           </>
         }
