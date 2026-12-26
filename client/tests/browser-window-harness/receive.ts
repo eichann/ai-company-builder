@@ -23,6 +23,13 @@ app.setPath('downloads', downloads)
 const certificate = new crypto.X509Certificate(fs.readFileSync(path.join(dir, 'cert.pem')))
 const fingerprint = `sha256/${crypto.createHash('sha256').update(certificate.raw).digest('base64')}`
 app.on('session-created', s => s.setCertificateVerifyProc((r, cb) => cb(HOSTS.includes(r.hostname) && r.certificate.fingerprint === fingerprint ? 0 : -3)))
+// What came in which order, for a failure's sake.
+const order: string[] = []
+app.on('web-contents-created', (_e, c) => {
+  const id = c.id
+  c.on('did-fail-load', (_e2, code) => { order.push(`${id} broken off ${code}`) })
+  c.once('destroyed', () => { order.push(`${id} gone`) })
+})
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 const writeResult = (value: unknown) => {
   const file = path.join(dir, 'result.json')
@@ -40,7 +47,7 @@ startDownloadsIn(store.first!)
 
 const MB = 1024 * 1024
 const CSV = 'no,name\r\n1,みほん商店\r\n'
-const make = (name: string) => `(()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['no,name\\r\\n1,${name}']));a.download='${name}.csv';document.body.append(a);a.click()})()`
+const make = (name: string) => `(()=>{const a=document.createElement('a');a.href=window.URL.createObjectURL(new Blob(['no,name\\r\\n1,${name}']));a.download='${name}.csv';document.body.append(a);a.click()})()`
 const PAGE = `<!doctype html><meta charset="utf-8"><title>一覧</title>
 <a href="/f/link.csv">リンク</a> <a href="/f/named.csv" download>名前つき</a> <a href="/r/1">転送</a> <a href="/f/tab.csv" target="_blank">別の窓</a>
 <a download="data.csv" href="data:text/csv,no%2Cname">データ</a> <a href="/f/slow.csv">遅い</a> <a href="/big/20">大きめ</a> <a href="/big/300">大きすぎ</a> <a href="/big/cut">途中で切れる</a> <a href="/drip">少しずつ</a>
@@ -91,6 +98,8 @@ app.whenReady().then(async () => {
   async function one(run: (hands: Hands) => Promise<unknown>, receives = true) {
     const win = shell.open({ partition: browserPartition(`user-${opened++}`, 'company-1', 'op.test'), site: { host: 'op.test', level: 'write', assetHosts: [] }, openedBy: 'ai', onClosed: () => {} })
     const contents = win.webContents
+    order.length = 0
+    contents.session.prependListener('will-download', (_e, _item, from) => { order.push(`file of ${from ? (from.isDestroyed() ? 'a gone window' : from.id) : 'no window'}`) })
     await new Promise<void>(resolve => { if (!contents.isLoading() && contents.getURL()) resolve(); else contents.once('did-stop-loading', () => resolve()) })
     const got: string[] = []
     const cut = new AbortController()
@@ -110,7 +119,7 @@ app.whenReady().then(async () => {
     }
     const more = await run({ win, press, person, got })
     const said = await outcome()
-    const seen = { said, got, more, left: under(root), downloads: under(downloads), windows: BrowserWindow.getAllWindows().length }
+    const seen = { said, got, more, left: under(root), downloads: under(downloads), windows: BrowserWindow.getAllWindows().length, order: [...order] }
     win.close()
     await wait(200)
     return seen

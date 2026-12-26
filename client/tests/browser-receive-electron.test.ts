@@ -14,7 +14,7 @@ import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
 import { electronPath, skip } from './real-electron'
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-interface Case { said: string | null; got: string[]; more: unknown; left: string[]; downloads: string[]; windows: number }
+interface Case { said: string | null; got: string[]; more: unknown; left: string[]; downloads: string[]; windows: number; order: string[] }
 let result: Record<string, Case> & { own?: unknown }
 
 function freePort(): Promise<number> {
@@ -55,6 +55,7 @@ before(async () => {
   const read = JSON.parse(text) as typeof result & { error?: string }
   assert.equal(read.error, undefined, read.error)
   result = read
+  for (const [name, r] of Object.entries(read as Record<string, Partial<Case>>)) console.log(`${name}: ${JSON.stringify([r.said, r.got, r.order])}`)
 })
 
 const seen = (names: string[]) => Object.fromEntries(names.map(n => [n, [result[n].said, ...result[n].got]]))

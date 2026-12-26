@@ -119,6 +119,25 @@ void test('a read that was let go is told with its window and its end; one refus
   w.window.close()
 })
 
+void test('a second window whose first page turns out to be a file stays until the file was asked for, so it is known whose it is', async () => {
+  const w = await reading()
+  w.contents.emit('input-event', {}, { type: 'mouseDown' })
+  const answer = w.contents.opens!({ url: 'https://op.test/tab.csv', referrer: '' })
+  const second = new engine.FakeContents(w.ses)
+  let brokenOff = false
+  second.loadURL = async () => { brokenOff = true; throw Object.assign(new Error('ERR_ABORTED (-3)'), { code: 'ERR_ABORTED' }) }
+  answer.createWindow!({ ...answer.overrideBrowserWindowOptions, webContents: second })
+  second.tells('will-frame-navigate', { isMainFrame: true, url: 'https://op.test/tab.csv' })
+  await w.ses.asks({ url: 'https://op.test/tab.csv', resourceType: 'mainFrame', method: 'GET', webContentsId: second.id, webContents: second, frame: second.mainFrame })
+  await until(() => brokenOff)
+  await new Promise(r => setTimeout(r, 50))
+  assert.equal(second.isDestroyed(), false)
+  assert.equal(downloads(w, second), true)
+  await until(() => second.isDestroyed())
+  assert.ok(!w.told.includes('end'))
+  w.window.close()
+})
+
 void test('the site\'s second window: told as it opens, received from only behind its own gate, and its going is not the run\'s end', async () => {
   const w = await reading()
   w.contents.emit('input-event', {}, { type: 'mouseDown' })

@@ -16,6 +16,8 @@ export const EMPTY_PAGE = 'about:blank'
 /** The site's own window opens within this long after a real press (Chromium's own span for one press), and its gate is on within the next. */
 const SECOND_WINDOW_PRESS_MS = 5_000
 const SECOND_WINDOW_GATE_MS = 10_000
+/** A first page broken off may be a file on its way: the browser says so within this long, and of a window gone by then it names none. */
+const SECOND_WINDOW_FILE_MS = 1_000
 /** How long a script of main's own world is waited for. */
 const SCRIPT_MS = 5_000
 
@@ -24,6 +26,7 @@ export const NOT_PUT = 'not-put'
 
 /** What is used of a page, beside what its gate does. */
 export type SitePage = GatedPage & {
+  readonly session: { once(event: 'will-download', listener: () => void): unknown; removeListener(event: 'will-download', listener: () => void): unknown }
   isLoading(): boolean
   isLoadingMainFrame(): boolean
   stop(): void
@@ -168,6 +171,14 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
           } catch {
             // The end of the move broken off may be taken for this one's: known once the window stops loading.
             if (!c.isDestroyed() && c.isLoading()) await new Promise<void>(resolve => { c.once('did-stop-loading', () => resolve()); c.once('destroyed', () => resolve()) })
+            // Whoever takes a file has to be told which window brought it: this one stays until then.
+            if (state.files && !c.isDestroyed()) await new Promise<void>(resolve => {
+              let timer: ReturnType<typeof setTimeout> | undefined
+              const over = () => { clearTimeout(timer); c.session.removeListener('will-download', over); resolve() }
+              timer = setTimeout(over, SECOND_WINDOW_FILE_MS)
+              c.session.once('will-download', over)
+              c.once('destroyed', over)
+            })
             // Its first page never came (refused, offline): no empty window is left in the operator's way.
             if (second === page && !page.shown && mine === opening) closeSecond()
           }
