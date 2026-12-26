@@ -4,8 +4,7 @@
  * way a client would open it (a file, no server), so a script that no longer matches the plugin's screens fails the
  * plugin's CI instead of failing in front of a client.
  */
-import { copyFileSync, cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, cpSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
@@ -15,6 +14,7 @@ import { readDemoScript } from '../src/demo/script'
 import { loadPlugin } from '../src/load'
 import { slotsOf } from '../src/preview-server'
 import { pluginUnderTest } from './fixtures'
+import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const script = process.env.ACB_KIT_DEMO
 if (!script) throw new Error('ACB_KIT_DEMO が要ります（acb-kit test-ui から動かしてください）')
@@ -32,7 +32,7 @@ test.beforeAll(() => { test.setTimeout(600_000); demoPieces() })
 
 /** Export the demo to a file and open it as a client would; every request and console error is kept. */
 async function openDemo(page: Page, from = { dir, data }) {
-  const out = join(mkdtempSync(join(tmpdir(), 'acb-kit-demo-')), 'demo.html')
+  const out = join(makeTempDir('acb-kit-demo-'), 'demo.html')
   writeFileSync(out, await buildDemo({ ...from, script: script! }))
   const requests: string[] = []
   const errors: string[] = []
@@ -269,7 +269,7 @@ test('感想は画面ごとに残り、JSON のファイルとして手元に書
 
 test('画面が外へつなごうとしても、デモの決まりが止めて外には何も出ない', async ({ page }) => {
   // Break it once: a copy of the plugin whose first screen fetches, loads an outside image and an outside script.
-  const work = mkdtempSync(join(tmpdir(), 'acb-kit-demo-leak-'))
+  const work = makeTempDir('acb-kit-demo-leak-')
   const copy = join(work, basename(dir))
   cpSync(dir, copy, { recursive: true })
   copyFileSync(data, join(work, basename(data)))
@@ -292,13 +292,13 @@ test('画面が外へつなごうとしても、デモの決まりが止めて�
 test('画面が台本と合わなくなったデモは、そこで止まって合わないところを言う', async ({ page }) => {
   // Break it once: a script whose first step expects a text the screen never shows.
   const first = read.ok ? read.script.steps[0] : null
-  const stale = join(mkdtempSync(join(tmpdir(), 'acb-kit-demo-stale-')), 'script.yaml')
+  const stale = join(makeTempDir('acb-kit-demo-stale-'), 'script.yaml')
   writeFileSync(stale, [
     'title: 古くなった台本', `plugin: ${read.ok ? read.script.plugin : ''}`, 'steps:',
     `  - { title: 開く, as: ${first!.as}, screen: "${first!.screen.label}", shows: [この文字はどの画面にも出ない] }`,
     '  - { title: つぎ }',
   ].join('\n'))
-  const out = join(mkdtempSync(join(tmpdir(), 'acb-kit-demo-')), 'demo.html')
+  const out = join(makeTempDir('acb-kit-demo-'), 'demo.html')
   writeFileSync(out, await buildDemo({ dir, data, script: stale }))
   await page.goto(pathToFileURL(out).href)
   await expect(page.locator('#check')).toHaveAttribute('data-state', 'ng', { timeout: 15_000 })

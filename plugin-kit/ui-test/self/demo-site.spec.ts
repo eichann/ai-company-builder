@@ -3,16 +3,16 @@
  * sites by their declarations alone, the person's press, ［次へ］ with no press added, the mark that says what the page was
  * made from, a send that is not the script's stopping the step, and nothing leaving the page. Run by the kit's `test:ui`.
  */
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
 import { buildDemo, DemoRefused } from '../../src/demo/export'
 import { playDemo } from '../../src/demo/play'
+import { makeTempDir } from '../../../shared/testing/temp-dirs'
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
-const root = mkdtempSync(join(tmpdir(), 'acb-kit-demo-site-'))
+const root = makeTempDir('acb-kit-demo-site-')
 test.afterAll(() => rmSync(root, { recursive: true, force: true }))
 test.setTimeout(240_000)
 

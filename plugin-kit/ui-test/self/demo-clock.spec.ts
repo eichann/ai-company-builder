@@ -3,14 +3,14 @@
  * that step only — an example of the timed step's run, never "it is now 08:00" — and hides it again on the next step.
  * Run by the kit's `test:ui` (with the other self specs).
  */
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../../src/create'
 import { buildDemo, demoScriptFor } from '../../src/demo/export'
 import { demoPieces } from '../../src/demo/pieces-built'
+import { makeTempDir } from '../../../shared/testing/temp-dirs'
 
 const roots: string[] = []
 test.afterAll(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }) })
@@ -19,7 +19,7 @@ test.beforeAll(() => { test.setTimeout(600_000); demoPieces() })
 
 /** The sample plugin with a step started at 08:00, and its script's 「AI が案を出す」 played as that step's run. */
 function timedSample(): { dir: string; script: string } {
-  const root = mkdtempSync(join(tmpdir(), 'acb-kit-demo-clock-'))
+  const root = makeTempDir('acb-kit-demo-clock-')
   roots.push(root)
   const dir = join(root, 'sample-corporate-sales@0.1.0')
   cpSync(SAMPLE_DIR, dir, { recursive: true })
