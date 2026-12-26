@@ -1345,12 +1345,13 @@ test('a page write outside the plan during the work is refused; the after-read c
   assert.equal(card.sections.find(s => s.heading === CW.writes)?.rows.length, 2)
 })
 
-test('all five tool sets: the same write task makes the same actions and the same one write within the frame; a write outside the frames is refused; a slip is asked again once in the set\'s own words (agent-browser.md "The operator\'s tool sets")', async () => {
+test('every tool set: the same write task makes the same actions and the same one write within the frame; a write outside the frames is refused; a slip is asked again once in the set\'s own words (agent-browser.md "The operator\'s tool sets")', async () => {
   // Each set presses the name field, types into it without naming it, goes back, slips once with another set's word, presses
   // 自動保存 (a write outside every frame) and 保存. The sets that type into "the field pressed just before" first slip by
   // typing before any press: asked again with their words, nothing typed.
   const answers: Record<BrowserOperatorToolset, string[]> = {
     current: ['{"do":"click","ref":3}', '{"do":"type","text":"冬のクーポン"}', '{"do":"back"}', '{"do":"set","ref":3,"value":"x"}', '{"do":"click","ref":2}', CLICK_SAVE, DONE_PLAIN],
+    get bulk() { return this.current },
     compact: ['{"do":"click","ref":3}', '{"do":"set","value":"冬のクーポン"}', '{"do":"go","path":"back"}', '{"do":"type","ref":3,"text":"x"}', '{"do":"click","ref":2}', CLICK_SAVE, DONE_PLAIN],
     playwright: [
       '{"do":"browser_type","text":"冬のクーポン"}', '{"do":"browser_click","target":3,"element":"名前"}', '{"do":"browser_type","text":"冬のクーポン"}', '{"do":"browser_navigate_back"}',
@@ -1372,7 +1373,7 @@ test('all five tool sets: the same write task makes the same actions and the sam
     assert.deepEqual(w.toolsets, Array(answers[toolset].length).fill(toolset), toolset)
     // Each slip was asked again once, in the words of the set (never acted on).
     const retries = w.materials.map(m => (m as { retry?: unknown }).retry).filter(r => typeof r === 'string')
-    const focus = toolset === 'current' || toolset === 'compact' ? [] : [workRetrySentence('focus', toolset)]
+    const focus = toolset === 'current' || toolset === 'bulk' || toolset === 'compact' ? [] : [workRetrySentence('focus', toolset)]
     assert.deepEqual(retries, [...focus, workRetrySentence('shape', toolset)], toolset)
     runs.push({ said, sent: w.site.requests.map(r => r.split(' ').slice(0, 2).join(' ')), acts: w.calls.filter(c => c.startsWith('act ') || c === 'framePermit') })
   }
