@@ -6,11 +6,13 @@ import { logCode, logError, logId, logInfo, logWarn } from '../app-log'
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
-import { resolveGitBinary, resolveGitDir } from 'dugite'
+import { resolveGitBinary, resolveGitExecPath } from 'dugite'
 import type { SimpleGit } from 'simple-git'
 import { gitIdentityConfig } from '../client-identity'
+import { ASK_FOLDER_AGAIN_MS } from '../../shared/company-folder'
+import { isProgramFile, neverRan } from '../host-process'
 import { configuredGitCommand, createConfiguredGit } from '../sync/git-factory'
-import { originVerdict, type OriginVerdict } from '../sync/remote'
+import { originRefusal, originVerdict, type OriginVerdict } from '../sync/remote'
 
 export interface AppGitDeps {
   /** The session token git presents to the server ('' when signed out). */
@@ -22,6 +24,10 @@ export interface AppGitDeps {
   serverUrl: () => string
   /** <userData>/git: the app-owned hooks/ and templates/ (empty). */
   appGitDir: () => string
+  /** Tests only: the computer's own gits. */
+  systemGits?: () => string[]
+  /** Tests only: other limits than `LIMITS_MS`. */
+  limitsMs?: Partial<typeof LIMITS_MS>
 }
 
 export interface AppGit {
@@ -34,19 +40,23 @@ export interface AppGit {
   /**
    * Whether the repository's origin is on this computer's server (sync/remote.ts originVerdict),
    * asked of git without the token; `no-origin` when no server is given (deps.serverUrl).
+   * What to do with it: originRefusal (sync/remote.ts).
    */
   originVerdict(repoPath: string): OriginVerdict
 }
 
-/** How long one answer of `originVerdict` is reused for a folder (git is asked synchronously). */
-const ORIGIN_VERDICT_TTL_MS = 5_000
+/** How long a git is waited for: whether it runs, and what a folder's origin is (both hold the app up). */
+const LIMITS_MS = { start: 3_000, origin: 5_000 }
 
-const ASKPASS_FILE = process.platform === 'win32' ? 'git-askpass.bat' : 'git-askpass.sh'
-// POSIX: the pass only when git asks for this computer's server ($GIT_TOKEN_SERVERS, `scheme://host[:port]`
-// each): git's prompt names the address it authenticates to ("Username for 'https://host': ", "Password for
-// 'https://user@host': "), so a rewritten address, a redirect or a clone elsewhere gets nothing. Windows' batch
-// helper still prints it unconditionally (sync-guards.md "The token goes only to this computer's server").
-const POSIX_ASKPASS = [
+/** How long one answer of `originVerdict` is reused for a folder (git is asked synchronously). */
+const ORIGIN_VERDICT_TTL_MS = ASK_FOLDER_AGAIN_MS - 1_000
+
+const ASKPASS_FILE = 'git-askpass.sh'
+// The pass only when git asks for this computer's server ($GIT_TOKEN_SERVERS, `scheme://host[:port]` each):
+// git's prompt names the address it authenticates to ("Username for 'https://host': ", "Password for
+// 'https://user@host': "), so a rewritten address, a redirect or a clone elsewhere gets nothing. One helper for
+// every system: git for Windows brings its own sh and runs a `#!/bin/sh` file with it.
+const ASKPASS_CONTENT = [
   '#!/bin/sh',
   'for server in $GIT_TOKEN_SERVERS; do',
   '  case "$1" in',
@@ -58,7 +68,6 @@ const POSIX_ASKPASS = [
   'exit 1',
   '',
 ].join('\n')
-const ASKPASS_CONTENT = process.platform === 'win32' ? '@echo %GIT_TOKEN%\r\n' : POSIX_ASKPASS
 
 /** The addresses the helper answers for: the server's origin (this computer's own names count as one). */
 export function tokenServers(server: string): string {
@@ -111,45 +120,70 @@ function askPassIntact(scriptPath: string): boolean {
   try { return fs.readFileSync(scriptPath, 'utf8') === ASKPASS_CONTENT } catch { return false }
 }
 
-// Resolve git binary: try dugite's bundled git first, fall back to system git.
+const SYSTEM_GIT = ['/usr/bin/git', '/usr/local/bin/git', '/opt/homebrew/bin/git']
+
+/** The computer's own gits, each the full path of a file (as host-process.ts asks of every program it starts). */
+export function systemGits(searchPath: string, known: readonly string[] = SYSTEM_GIT): string[] {
+  const name = process.platform === 'win32' ? 'git.exe' : 'git'
+  return [...known, ...searchPath.split(path.delimiter).map(dir => path.join(dir, name))].filter(isProgramFile)
+}
+
+/** The computer had no time or room for it: nothing is said about the program itself. */
+const wasBusy = (error: unknown): boolean =>
+  ['ETIMEDOUT', 'EAGAIN', 'EMFILE', 'ENFILE', 'ENOMEM', 'EBADF'].includes(String((error as NodeJS.ErrnoException).code))
+
+/** Whether this git runs. A busy computer is not an answer (a first start can take many times the limit). */
+function tryGit(binary: string, limitMs: number): { is: 'running'; version: string } | { is: 'busy' | 'broken'; error: unknown } {
+  try {
+    return { is: 'running', version: execFileSync(binary, ['--version'], { timeout: limitMs, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }) }
+  } catch (error) {
+    return { is: wasBusy(error) ? 'busy' : 'broken', error }
+  }
+}
+
+interface ResolvedGit {
+  binary: string
+  envOverrides: Record<string, string>
+  fallback: boolean
+  /** Neither the app's git nor the computer's runs: known, so nobody is asked anything. */
+  broken?: true
+}
+
+// Resolve git binary: dugite's bundled git, and the system git only when the bundled one is known not to run
+// (a Mac without the developer tools has a /usr/bin/git that does not run either, so that one is tried too).
 // The mac build ships a universal (arm64 + x86_64) bundled git
 // (scripts/universal-git.mjs). The system-git fallback is a last resort only:
 // Apple Git 2.39 at /usr/bin/git has a broken chunked HTTP push and known
 // CVEs, which is what Intel Macs ran while the bundled git was arm64-only.
-function resolveGitBinaryWithFallback(): { binary: string; envOverrides: Record<string, string>; fallback: boolean } {
-  const dugiteBinary = resolveGitBinary()
-  try {
-    // Quick check: can the bundled binary actually execute?
-    const version = execFileSync(dugiteBinary, ['--version'], {
-      timeout: 3000,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim()
-    logInfo('git', 'using bundled git', { version: logId(/\d+(?:\.\d+)+/.exec(version)?.[0] ?? null), platform: logCode(process.platform), arch: logCode(process.arch) })
-    const gitDir = resolveGitDir()
-    return {
-      binary: dugiteBinary,
-      envOverrides: {
-        GIT_EXEC_PATH: path.join(gitDir, 'libexec', 'git-core'),
-        // GIT_TEMPLATE_DIR is set by the git factory for every binary: an
-        // empty app-owned directory, so init/clone copy no templates.
-      },
-      fallback: false,
-    }
-  } catch (error) {
-    // Bundled git failed (e.g. arch mismatch) — fall back to system git
-    logError('git', 'bundled git failed; falling back to system git', error, { platform: logCode(process.platform), arch: logCode(process.arch) })
-    const systemPaths = ['/usr/bin/git', '/usr/local/bin/git', '/opt/homebrew/bin/git']
-    for (const p of systemPaths) {
-      if (fs.existsSync(p)) {
-        logInfo('git', 'using system git', { at: logCode(p.replace(/\//g, '.').replace(/^\./, '')) })
-        return { binary: p, envOverrides: {}, fallback: true }
-      }
-    }
-    // Last resort: hope 'git' is in PATH
-    logWarn('git', 'no system git found, using PATH lookup')
-    return { binary: 'git', envOverrides: {}, fallback: true }
+function resolveAppGit(ofThisComputer: () => string[], limitMs: number): ResolvedGit {
+  const machine = { platform: logCode(process.platform), arch: logCode(process.arch) }
+  const bundled: ResolvedGit = {
+    binary: resolveGitBinary(),
+    envOverrides: {
+      // Where it is differs on Windows; '' = not the member's own GIT_EXEC_PATH.
+      GIT_EXEC_PATH: resolveGitExecPath(undefined, ''),
+      // GIT_TEMPLATE_DIR is set by the git factory for every binary: an
+      // empty app-owned directory, so init/clone copy no templates.
+    },
+    fallback: false,
   }
+  const tried = tryGit(bundled.binary, limitMs)
+  if (tried.is === 'running') {
+    logInfo('git', 'using bundled git', { version: logId(/\d+(?:\.\d+)+/.exec(tried.version)?.[0] ?? null), ...machine })
+    return bundled
+  }
+  if (tried.is === 'busy') {
+    logWarn('git', 'bundled git was not tried to the end; using it', machine)
+    return bundled
+  }
+  logError('git', 'bundled git failed; falling back to system git', tried.error, machine)
+  const system = ofThisComputer().find(binary => tryGit(binary, limitMs).is !== 'broken')
+  if (system) {
+    logInfo('git', 'using system git', { at: logCode(SYSTEM_GIT.includes(system) ? system.slice(1).replace(/\//g, '.') : 'PATH') })
+    return { binary: system, envOverrides: {}, fallback: true }
+  }
+  logWarn('git', 'no system git runs')
+  return { ...bundled, broken: true }
 }
 
 export function createAppGit(deps: AppGitDeps): AppGit {
@@ -158,10 +192,12 @@ export function createAppGit(deps: AppGitDeps): AppGit {
     return ensureAskPass(deps.appGitDir())
   }
 
+  const limits = { ...LIMITS_MS, ...deps.limitsMs }
+
   // Cache the resolved git binary (checked once, on first use)
-  let resolvedGit: ReturnType<typeof resolveGitBinaryWithFallback> | null = null
+  let resolvedGit: ResolvedGit | null = null
   function getResolvedGit() {
-    if (!resolvedGit) resolvedGit = resolveGitBinaryWithFallback()
+    if (!resolvedGit) resolvedGit = resolveAppGit(deps.systemGits ?? (() => systemGits(process.env.PATH ?? '')), limits.start)
     return resolvedGit
   }
 
@@ -170,27 +206,31 @@ export function createAppGit(deps: AppGitDeps): AppGit {
   const verdicts = new Map<string, { verdict: OriginVerdict; at: number }>()
   function readOriginVerdict(repoPath: string): OriginVerdict {
     const server = deps.serverUrl()
+    if (getResolvedGit().broken) return 'git-not-started'
     // Only the folder's own repository: git would otherwise answer for a repository around it.
     if (!fs.existsSync(path.join(repoPath, '.git'))) return 'no-origin'
     const key = `${path.resolve(repoPath)}\0${server}`
     const cached = verdicts.get(key)
     if (cached && Date.now() - cached.at < ORIGIN_VERDICT_TTL_MS) return cached.verdict
     const { binary, configArgs, env } = searchCommand()
-    const urls = (push: boolean): string[] | 'no-origin' => {
+    const urls = (push: boolean): string[] | 'no-origin' | 'git-not-started' | 'no-answer' => {
       try {
         return execFileSync(binary, [...configArgs, '-C', repoPath, 'remote', 'get-url', ...(push ? ['--push'] : []), '--all', 'origin'], {
-          env: { ...env, LC_ALL: 'C', LANGUAGE: 'C' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000, windowsHide: true,
+          env: { ...env, LC_ALL: 'C', LANGUAGE: 'C' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: limits.origin, windowsHide: true,
         }).split(/\r?\n/).map(line => line.trim()).filter(Boolean)
       } catch (error) {
+        if (wasBusy(error)) return 'no-answer'
+        if (neverRan(error)) return 'git-not-started'
         const stderr = String((error as { stderr?: unknown }).stderr ?? '')
         // No repository here, or no origin: an address given on the command line (clone, ls-remote).
         if (/not a git repository|No such remote/i.test(stderr) || !fs.existsSync(repoPath)) return 'no-origin'
-        return [] // anything else: not known to be this server
+        return 'no-answer' // anything else: not known to be this server, nor another
       }
     }
     const fetchUrls = urls(false)
-    const verdict = fetchUrls === 'no-origin' ? 'no-origin' : (() => {
+    const verdict = typeof fetchUrls === 'string' ? fetchUrls : (() => {
       const pushUrls = urls(true)
+      if (typeof pushUrls === 'string' && pushUrls !== 'no-origin') return pushUrls
       return originVerdict(pushUrls === 'no-origin' ? fetchUrls : [...fetchUrls, ...pushUrls], server)
     })()
     verdicts.set(key, { verdict, at: Date.now() })
@@ -215,8 +255,8 @@ export function createAppGit(deps: AppGitDeps): AppGit {
     return createConfiguredGit(repoPath, {
       binary,
       askPassPath: getGitAskPassPath(),
-      // A folder of another server never gets this login's token (sync/remote.ts originVerdict).
-      token: readOriginVerdict(repoPath) === 'other-server' ? '' : deps.token(),
+      // A folder of another server, or of one not known, never gets this login's token (sync/remote.ts).
+      token: originRefusal(readOriginVerdict(repoPath)) ? '' : deps.token(),
       // App-owned hooks/ and templates/ (empty): the member's git hooks and
       // init.templateDir never run in the app (sync/git-factory.ts appGitDirs).
       appGitDir: deps.appGitDir(),

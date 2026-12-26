@@ -7,7 +7,7 @@
  */
 import { effectiveFieldPolicy } from '../../../shared/core/plugins'
 import { outsideWebhookPossible } from '../../../shared/core/outside-events'
-import type { PluginDetail, PluginFieldPolicyView, PluginInstallView, PluginListItem, PluginPackageView, PluginReadScopeView } from '../../../shared/types/plugins'
+import type { PluginDetail, PluginFieldPolicyView, PluginInstallView, PluginListItem, PluginMappingPerson, PluginPackageView, PluginReadScopeView } from '../../../shared/types/plugins'
 import type { PluginInstallRow, PluginReadScopeEntry } from '../../ports/plugins'
 import type { PluginKeyRefusals } from './plugin-key-refusals'
 import type { PluginEvaluation } from './plugin-evaluation'
@@ -49,7 +49,7 @@ const scopeView = (entries: PluginReadScopeEntry[]): PluginReadScopeView =>
   ({ departmentIds: entries.filter(e => e.type === 'department').map(e => e.id), userIds: entries.filter(e => e.type === 'user').map(e => e.id) })
 
 export function createPluginViews(
-  deps: Pick<PluginServiceDeps, 'companyData' | 'shelf'> & { keyRefused: PluginKeyRefusals['standing'] | null; evaluation: Pick<PluginEvaluation, 'evaluate' | 'useForEditing' | 'parseForCompany'> },
+  deps: Pick<PluginServiceDeps, 'companyData' | 'shelf'> & { keyRefused: PluginKeyRefusals['standing'] | null; evaluation: Pick<PluginEvaluation, 'evaluate' | 'useForEditing' | 'parseInForce'> },
 ) {
   const { companyData, shelf, evaluation } = deps
 
@@ -60,6 +60,15 @@ export function createPluginViews(
   /** The newest of the entries that turn it on or off, or choose another version (a mapping saved meanwhile does not hide why). */
   const lastSwitch = (companyId: string, pluginId: string): string | null =>
     companyData.forCompany(companyId).plugins.history(pluginId, 50).find(h => ['enable', 'disable', 'change', UNIQUE_OVERLAP_REFUSED].includes(h.action))?.action ?? null
+
+  /** Whom the people tables of the mapping in force name, or null (no mapping, or not readable now). */
+  function peopleOfMapping(companyId: string, install: PluginInstallRow): PluginMappingPerson[] | null {
+    const row = install.mappingVersion > 0 ? companyData.forCompany(companyId).plugins.mapping(install.pluginId, install.mappingVersion) : null
+    const found = row ? shelf.find(companyId, install.pluginId, install.version) : null
+    const editing = found ? evaluation.useForEditing(companyId, found) : null
+    const parsed = row && found && editing?.ok ? evaluation.parseInForce(companyId, found, editing.use, row.text) : null
+    return parsed?.ok ? parsed.people : null
+  }
 
   async function listItem(companyId: string, pluginId: string, install: PluginInstallRow | null): Promise<PluginListItem> {
     const versions: PluginPackageView[] = []
@@ -72,6 +81,7 @@ export function createPluginViews(
       const evaluated = await evaluation.evaluate(companyId, install)
       const uses = shelf.find(companyId, pluginId, install.version)?.pkg.manifest.uses
       const connector = uses ? companyData.forCompany(companyId).plugins.install(uses.connector.id) : install
+      const mappingPeople = peopleOfMapping(companyId, install)
       installView = {
         version: install.version, enabled: install.enabled, keyId: install.keyId, mappingVersion: install.mappingVersion,
         connectionId: install.connectionId, accountId: install.accountId, managedSince: install.managedSince,
@@ -79,6 +89,7 @@ export function createPluginViews(
         // Off because its first switch-on found records sharing a `unique` key: said as that, not as plainly off.
         problem: evaluated.problem === 'off' && lastSwitch(companyId, pluginId) === UNIQUE_OVERLAP_REFUSED ? 'unique-overlap' : evaluated.problem,
         ...(connector && deps.keyRefused?.(companyId, connector) ? { keyRefused: true as const } : {}),
+        ...(mappingPeople ? { mappingPeople } : {}),
       }
     }
     return { id: pluginId, versions, install: installView }
@@ -100,7 +111,7 @@ export function createPluginViews(
     let mappingErrors: string[] = []
     if (found && mappingRow) {
       const editing = evaluation.useForEditing(companyId, found)
-      const parsed = editing.ok ? evaluation.parseForCompany(companyId, editing.use, mappingRow.text) : null
+      const parsed = editing.ok ? evaluation.parseInForce(companyId, found, editing.use, mappingRow.text) : null
       if (!editing.ok) mappingErrors = [connectorRequired(editing.label, editing.minVersion)]
       else if (!parsed!.ok) mappingErrors = parsed!.errors
       else {

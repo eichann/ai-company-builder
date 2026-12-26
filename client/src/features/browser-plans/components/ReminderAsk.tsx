@@ -19,6 +19,7 @@ export function ReminderAsk({ card, on, onTurn, box, busy, ports }: {
       <input id={id} type="checkbox" className="mt-1 shrink-0" checked={on} disabled={busy} onChange={e => onTurn(e.target.checked)} />
       <div className="min-w-0 flex-1">
         <label htmlFor={id} className="font-strong">{W.entrust(offer)}</label>
+        {offer.notSeen && <p data-reminder-not-seen className="mt-1 text-small text-text-muted">{offer.notSeen}</p>}
         {on && <ReminderContent offer={offer} busy={busy || revising} onRevise={change => call(() => ports.revise(offer.hash, change))} />}
       </div>
     </div>

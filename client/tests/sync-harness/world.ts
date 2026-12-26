@@ -812,7 +812,7 @@ export class Member {
   private signInRefusal: string | null = null
   /** The app's git for this member; `listsThrough` puts a stand-in here. The test's own `git()` stays the real one. */
   private gitBinary = 'git'
-  private rawFaults: Array<{ matches: (args: string[]) => boolean; message: string }> = []
+  private rawFaults: Array<{ matches: (args: string[], dir: string) => boolean; message: string | null }> = []
   /** Paths written since they were last committed by a sync. */
   private readonly pending = new Set<string>()
   /** Latest committed content of every path this member wrote. */
@@ -1082,6 +1082,12 @@ export class Member {
     return this
   }
 
+  /** Drop the hooks no push has run yet. */
+  clearPushHooks(): this {
+    this.pushHooks.length = 0
+    return this
+  }
+
   /**
    * Make this member's next `times` `git push` calls throw. 'after-server':
    * the push really runs and the server accepts it, then the call fails the
@@ -1121,8 +1127,14 @@ exit $code`}
   }
 
   /** The next `git.raw` call whose arguments `matches` accepts fails with `message` (git's own words). */
-  failNextRaw(matches: (args: string[]) => boolean, message: string): this {
+  failNextRaw(matches: (args: string[], dir: string) => boolean, message: string): this {
     this.rawFaults.push({ matches, message })
+    return this
+  }
+
+  /** The next `git.raw` call whose arguments `matches` accepts ends well and says nothing. */
+  emptyNextRaw(matches: (args: string[], dir: string) => boolean): this {
+    this.rawFaults.push({ matches, message: null })
     return this
   }
 
@@ -1176,8 +1188,12 @@ exit $code`}
         if (prop === 'raw' && typeof value === 'function') {
           return async (...args: unknown[]) => {
             const flat = (args.flat() as unknown[]).filter((a): a is string => typeof a === 'string')
-            const i = this.rawFaults.findIndex(f => f.matches(flat))
-            if (i !== -1) throw new Error(this.rawFaults.splice(i, 1)[0].message)
+            const i = this.rawFaults.findIndex(f => f.matches(flat, repoPath))
+            if (i !== -1) {
+              const { message } = this.rawFaults.splice(i, 1)[0]
+              if (message === null) return ''
+              throw new Error(message)
+            }
             return (value as (...a: unknown[]) => Promise<unknown>).apply(target, args)
           }
         }

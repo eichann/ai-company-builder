@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import AgentBrowserPage from '@/app/companies/[id]/advanced/ai-safety/browser/page'
 import BrowserUsesPage from '@/app/companies/[id]/advanced/ai-safety/browser/uses/page'
-import { runResult, sendWords } from '@/lib/agent-browser-uses'
+import { runLines, runResult, sendWords } from '@/lib/agent-browser-uses'
 import type { BrowserRunSend, BrowserRunsList, BrowserRunView, Capabilities } from '@/lib/api'
 import { base, companyRoutes, renderInCompany } from './company-harness'
 import { managerCapabilities, ok, ownerCapabilities } from './fixtures'
@@ -49,6 +49,13 @@ const all: BrowserRunsList = {
 }
 
 describe('だれがどのサイトを使ったか', () => {
+  it('a log that ran out of room says so where it stops; the sends after it still follow', () => {
+    const texts = (more: Partial<BrowserRunView>) => runLines({ ...listed, ...more }).map((l) => l.text)
+    const whole = texts({})
+    expect(texts({ stepsLeftOut: 12 })).toEqual([...whole.slice(0, 2), '手順が多かったため、ここから先の12手は記録していません', ...whole.slice(2)])
+    expect(whole).toHaveLength(3)
+  })
+
   it('is linked from 「ブラウザ操作」', async () => {
     stubApi(ownerCapabilities, (url) => (url.pathname === `${base}/agent-browser` ? { body: ok({ settings: { mode: 'off', sites: [] }, overrides: [], updatedAt: null, updatedBy: null, history: [] }) } : undefined))
     renderInCompany(<AgentBrowserPage />)

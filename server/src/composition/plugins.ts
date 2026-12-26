@@ -102,7 +102,7 @@ export interface PluginServicesWiringDeps {
   /** Tells these members' apps to read their notices again. */
   noticesChanged: (companyId: string, userIds: string[]) => void
   /** Built later; called only after construction. */
-  records: () => Pick<ReturnType<typeof createRecordService>, 'settings' | 'updateSettings'>
+  records: () => Pick<ReturnType<typeof createRecordService>, 'settings' | 'updateSettings' | 'query'>
   identities: () => Pick<ReturnType<typeof createIdentityService>, 'sameActor'>
   aiRuns: () => Pick<AiRunService, 'claimOutsideWork' | 'writeFence'>
 }
@@ -127,7 +127,8 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
   const pluginShelf = createPluginShelf(diskPluginShelf(deps.pluginsDir))
   // The operator's stop list kept fresh for the synchronous checks (`stoppedNow`; unwatched, they fail closed once it ages).
   pluginShelf.watchStops()
-  const keyStamp = (companyId: string, keyId: string) => {
+  /** Which value a company key holds now (never the value): one for whoever asks, so that they mean the same value. */
+  const keyStamp = (companyId: string, keyId: string): string | null => {
     const key = brokerKeys.find(companyId, keyId)
     return key ? `${key.id}.${key.secretUpdatedAt}` : null
   }
@@ -187,7 +188,11 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
   const pluginUsers = createPluginUsersService({ ...shared, memberships, plugins, changed: deps.readAgain })
   const pluginImport = createPluginImportService({
     ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire, retiredType: typeRetired,
-    roleOf,
+    roleOf, keyStamp,
+    readsSome: (member, type) => {
+      const some = deps.records().query(member, { type, countOnly: true })
+      return some.ok && some.value.total > 0
+    },
   })
 
   const pluginOperations = createPluginOperationService({

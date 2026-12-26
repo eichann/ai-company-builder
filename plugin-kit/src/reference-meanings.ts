@@ -65,13 +65,20 @@ export const REFERENCE_MEANINGS = {
     procedure: 'AI が読む手順書',
     tools: 'AI に渡す道具。書いていない道具は使えない（一覧は下の「手順の道具」）',
     connector_roles: '使うつなぎ先の役目',
-    actions: '自動で進む時に、AI が使える操作（<型>.<操作>）。省くと、手順の型の操作。画面（ui）のある版には、まだ書かない（今のアプリが画面を出さない）',
-    creates: '自動で進む時に、AI が作ってよい型。省くと、どの型でも。画面（ui）のある版には、まだ書かない',
+    actions: '自動で進む時に、AI が使える操作（<型>.<操作>）。省くと、手順の型の操作（when の手順で tools に records がある時は、creates と一緒に必ず書く。させないなら []）。画面（ui）のある版には、使う人が全員 0.8.14 以上のアプリの時に書く（0.8.13 までのアプリは、この項目のある版の画面を出さない）',
+    creates: '自動で進む時に、AI が作ってよい型。省くと、どの型でも。アプリの版の決まりは actions と同じ',
     computes: 'この手順の AI が呼んでよい業務の関数（compute）の名前。書かなければ1つも呼べない。tools に records が要る',
-    sends: '人がいない回に AI が準備し、人が確かめて1回押すと送るもの（送る順）。{ slot, kind: mail } か { slot, kind: operation, operation }。rests_on で前の slot が送れた時だけ（書かないと前の slot 全部を待つ。メールも、ほかの人の OK を待つ。待たないものは rests_on: []）、optional で無くてもよい',
+    sends: '自動で進んだ回に AI が準備した物を、人が確かめて1回押すと、書いた順に送る（中身は下の「sends[]」と「sends の使い方」）',
     browser_skills: 'この手順が使うブラウザの手順（browser.yaml のある会社の Skill）の名前。start: person の手順だけ。サイトと書き込み先は Skill の browser.yaml に書く',
     opens_on: '手順の記録を、出来事から自動で1件作る（for と start: ai_turn の手順だけ）。{ minutes_read: { field: 会議を入れる欄 } } で、社外の人がいて、どの記録にもつながっていない会議の議事録が読まれた時に、読んだ人の担当で、1会議に1回だけ。その後つながりが選ばれたら動かない。型には会議を入れる欄（kind: record, target: meeting）と、人の欄だけの audience が要る。作られた記録は、担当の人が押す（お願いを承認する・メールを送る）か、記録の画面で部署に出すまで、本人だけに見える。その型の手順の tools に files_write は書けない',
     runs_as: 'この手順を動かす・使う人（[{ type: role, id: 役割の名前 }] か { type: user, id: … }。役割は roles に書いたもの）。会社の管理者が選ぶ時に、その人たちが先に選ばれた形で出る（決めるのは管理者）。when の手順には書いておく',
+  },
+  step_send: {
+    slot: 'この送る物の名前（rests_on で指す）',
+    kind: 'mail 準備したメール／operation つなぎ先の操作の、承認のお願い',
+    operation: 'kind: operation の時だけ書く。このプラグインが使うつなぎ先の操作（読むだけの操作は書けない）',
+    rests_on: '前の物のうち、送れてからでないと送らない物。省くと前の全部（メールも、ほかの人の OK を待つ）。待たないなら []。optional の物を AI が準備しなかった回は、それを待たずに送る',
+    optional: 'true なら、AI が準備しない回があってよい。省くと、1つでも無い回はまとめて押せない',
   },
   step_procedure: { default: '手順書のファイル', overridable: 'true なら、会社が自分の Skill に置き換えられる' },
   state_point: { type: '型の名前', state: 'その型の状態' },
@@ -108,6 +115,30 @@ export const REFERENCE_MEANINGS = {
     similar: '新しく作る前に、似た記録を承認の画面で見せる',
   },
   operation_similar: { by: '何で似ているとみるか', search: 'つなぎ先の探す操作', status: '見せる状態の欄' },
+  mapping: {
+    people: '人の表。{ 表の名前: { 外の番号: メンバーの id } }。1人は1行だけ（書き戻す時の番号が決まるように）',
+    policy: '欄か、作る操作ごとの、書き方の決まり。auto そのまま書く／prior 先に OK をもらう／off 書かない。省いた時は、欄ならプラグインの field_policy_defaults、それも無ければ prior。作る操作なら operations の policy、それも無ければ連携の宣言のまま（auto の事がある）',
+    approval_by: 'prior の時に、だれの OK で書くか。欄か、作る操作の名前: 人（省いた時は、下の「だれの OK になるか」）',
+    closing_stages: '受注・失注になる段階。型の欄 stage（この名前だけ）の選択肢の並び。ここへ動かす・ここから戻す書き込みは、必ず先に OK をもらう。書くまで stage は auto にできない',
+    unattended: '自動で進んだ回が、外へどこまで書くか',
+  },
+  mapping_object: {
+    visible_to_folder: '入れた記録を見られる部署のフォルダ。全社に見せるなら null と書く（省くと、保存の時に断られる）',
+    import: '取り込む範囲',
+    fields: '型の欄: 外の項目。書いた物だけを読む・書く。型の server の欄と、title・summary',
+    links: '型のつながり: { from_association: 外の結びつきの名前 }。相手の対象も、この表に要る',
+  },
+  mapping_import: {
+    pipelines: '取り込む外の「流れ」の番号の並び。省くと全部',
+    updated_within_days: '外で最後に変わった日時が、取り込む時から数えて何日前までの物か（作った日や予定日ではない）。省くと、いつの物でも',
+    max: '1回に見る件数の上限。外で変わったのが新しい順に見て、超えた古い物は入らない（管理画面に「途中まで」と出る）',
+  },
+  mapping_field: {
+    from: '外の項目の名前',
+    write: 'true なら、この欄を外へ書き戻せる。省くと読むだけ',
+    values: 'kind: choice の欄に要る。{ 外の値: ACB の値 }。書き戻す欄では、1対1にする',
+    people: 'kind: person の欄に要る。people にある表の名前',
+  },
   setting: {
     label: '画面に出す名前', kind: '値の種類', default: '会社が変えないときの値', min: '小さい方の限り', max: '大きい方の限り',
     options: 'kind: choice の選べる値', option_labels: '選べる値の画面での名前', connector_role: 'kind: connector の、つなぎ先の役目',
@@ -272,6 +303,22 @@ export const REFERENCE_MEANINGS = {
 } as const
 
 export type PlaceId = Exclude<keyof typeof REFERENCE_MEANINGS, 'case_step' | 'case_expect'>
+
+/** When one press sends everything, and when not (`sends`; server/src/services/prepared-press.ts). tests/reference-answers.test.ts holds each to the core. */
+export const SENDS_USE: readonly string[] = [
+  '使える時: 1件の記録について、自動で進んだ回（人がいない回）が全部を準備し終えた時。その回の本人が、記録のカードで1回押す。',
+  '使えない時: 人が始めた相談と、時刻で始まる手順（when）。準備した物は、1つずつ確かめて送る。',
+  '書く決まり: メールには tools に outbound_draft、つなぎ先の操作には approvals が要る。メールは1つ、同じ操作も1つまで。',
+  '順番: 待つ相手が送れなかった・送れたか分からない時は、それを待つ物だけを送らない。待たない物（rests_on: []）は送る。分からない物は、もう一度送らない。',
+  'ほかの人の OK が要る物（だれの OK かは reference mapping）: お願いのまま待ち、それを待つ物も送られない。待たない物だけが先に送られる。',
+  '人が中身を直した後: 前に見た中身のままでは送れない。直した中身を見て、もう一度押す。［直す］で AI に頼むと、AI が準備し直した物が新しいまとまりになり、前のまとまりは押せなくなる。',
+]
+
+/** Who else may give an OK (`mayApprove`, shared/core/approvals.ts). */
+export const APPROVER_NOTES: readonly string[] = [
+  '管理者とオーナーは、どのお願いにも OK を出せます。部署の管理役は、self のお願いにも出せます。役割（role:）には出せません。',
+  'いくつかの欄を一緒に書く時は、いちばんきびしい人になります（self、dept_manager、role:、admin の順にきびしい）。違う役割が2つ重なると、admin（管理者とオーナーだけ）になります。',
+]
 
 export const FIELD_KIND_MEANINGS: Record<FieldKind, string> = {
   text: '短い文字', long_text: '長い文章', number: '数', date: '日（2027-01-09。時刻つきは 2027-01-09T15:00）', datetime: '日時', boolean: 'はい／いいえ',

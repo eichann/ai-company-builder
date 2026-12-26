@@ -854,6 +854,30 @@ export function browseFileHeldScript(ref: number, name: string, size: number): s
 })()`
 }
 
+/**
+ * Readings of the page made ready before one is needed (browser-window-pages.ts `whileHeld`): each is waited for with `on`, and
+ * read the moment its name is called on the document, once. Kept with main's own globals, so the page sees neither the
+ * readings, nor that anything listens, nor what was read. Made ready anew, or `over`: whatever still waits is let go of.
+ */
+export const BROWSER_HELD_READS_SCRIPT = `(() => {
+  if (window.__acbHeld) window.__acbHeld.over()
+  const waits = new Map()
+  window.__acbHeld = {
+    reads: [],
+    on: (name, i) => new Promise(resolve => {
+      const hear = () => { waits.delete(name); let read = null; try { read = window.__acbHeld.reads[i]() } catch { /* not read */ } resolve(read) }
+      waits.set(name, () => { document.removeEventListener(name, hear, true); resolve(null) })
+      document.addEventListener(name, hear, { once: true, capture: true })
+    }),
+    over: () => { for (const go of waits.values()) go(); waits.clear() },
+  }
+})()`
+export const browserHeldReadScript = (code: string): string => `(() => { window.__acbHeld.reads.push(() => (${code})) })()`
+export const browserHeldWaitScript = (name: string, read: number): string => `window.__acbHeld.on(${JSON.stringify(name)}, ${read})`
+export const BROWSER_HELD_READS_OVER_SCRIPT = '(() => { if (window.__acbHeld) window.__acbHeld.over() })()'
+/** Run by the page itself, which may keep it, delay it or do it over: nothing it answers is ever used. */
+export const browserHeldCallScript = (name: string): string => `(() => { document.dispatchEvent(new Event(${JSON.stringify(name)})) })()`
+
 /** What a press's click reached (`{ el: { role, name } }` or `{ none: true }` as JSON); null when the page went away. */
 export const BROWSE_CLICKED_SCRIPT = `(() => {
   const a = window.__acbAim

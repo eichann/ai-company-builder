@@ -115,7 +115,12 @@ export interface PluginInstallView {
   problem: PluginProblem | null
   /** The outside service refuses the key in use (the connector's own, or a business's connector's), until a call goes through again. */
   keyRefused?: true
+  /** Whom the people tables of the mapping in force name; absent when there is none, or it cannot be read now. */
+  mappingPeople?: PluginMappingPerson[]
 }
+
+/** Someone a mapping's people table names; `gone`: not in the company any more (read as nobody until the row is fixed). */
+export interface PluginMappingPerson { id: string; gone: boolean }
 
 export interface PluginListItem {
   id: string

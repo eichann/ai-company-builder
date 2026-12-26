@@ -4,6 +4,11 @@
  *   acb-kit create <id> [--kind acb-only|connector] [--label 名前] [--dir .]
  *                                                    a new plugin <id>@0.1.0 and <id>.sample.json from a sample:
  *                                                    acb-only (records in ACB, no connector) or connector (default)
+ *   acb-kit connectors [<id>] [--connectors dir] [--json]
+ *                                                    what the connectors here can do and cannot, read from their plugin.yaml
+ *                                                    (src/connectors.ts); without an id, ACB's own tools for a step too
+ *   acb-kit create <id> --with <connector id> [--connectors dir] [--label 名前] [--dir .]
+ *                                                    a new plugin on that connector, a copy of it beside
  *   acb-kit try <version folder> [--data f] [--script f] [--out f] [--words-ok]
  *                                                    while making it, after each change (seconds): check --strict, then the
  *                                                    demo's script played once and written (<id>.demo.html)
@@ -56,7 +61,7 @@
  *   acb-kit browser replica|try <site folder> [--skill f] [--values f] [--out d] [--words-ok] [--press]
  *                                                    the site sample (見本の画面) of a browser step and one run against it
  *                                                    with the core's rules, nothing sent outside (src/browser/)
- *   acb-kit reference [plugin|type|case|screen|step|sample|blocks]
+ *   acb-kit reference [plugin|mapping|type|case|screen|step|sample|blocks]
  *                                                    every key that may be written, read from the checks (src/reference.ts)
  *   acb-kit go-live <version folder> [browser.yaml...]  what is done, and by whom, before the plugin is used for real
  *                                                    (src/go-live.ts; a list only)
@@ -78,8 +83,10 @@ import { goLiveCommand } from './go-live'
 import { casesApproveCommand } from './case-approve-command'
 import { runComputeSteps } from './compute-cases'
 import { DemoRefused, buildDemo, demoMark, demoScriptFor } from './demo/export'
+import { demoNotYetFindings, notYetLines } from './demo/not-yet-said'
 import { demoRunsFor } from './demo/runs-for'
-import { PLUGIN_KINDS, createPlugin, type PluginKind } from './create'
+import { acbToolLines, acbTools, connectorSpec, findConnectors, listLines, specLines } from './connectors'
+import { PLUGIN_KINDS, createPlugin, createPluginWith, type PluginKind } from './create'
 import { decidedCommand, rulesCommand, rulesNotes } from './lessons/command'
 import { lookCommand } from './look/command'
 import { partNames, syncParts } from './parts'
@@ -113,7 +120,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'again', 'propose', 'screen', 'stop', 'out', 'plugin', 'port', 'record', 'replace', 'script', 'server', 'shots', 'skill', 'specs', 'values', 'wait', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'connectors', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'again', 'propose', 'screen', 'stop', 'out', 'plugin', 'port', 'record', 'replace', 'script', 'server', 'shots', 'skill', 'specs', 'values', 'wait', 'waivers', 'with'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -256,7 +263,26 @@ async function run(argv: string[]): Promise<number> {
   // Before anything is started: a wrong ACB_KIT_WAIT too.
   setWait(flags.wait)
   switch (cmd) {
+    case 'connectors': {
+      const found = findConnectors(process.cwd(), typeof flags.connectors === 'string' ? flags.connectors : null)
+      const one = pos[0] ? found.found.find(c => c.id === pos[0]) : null
+      if (pos[0] && !one) { console.error(`「${pos[0]}」という連携は見つかりませんでした。`); for (const line of listLines(found)) console.error(line); return 1 }
+      if (flags.json) console.log(JSON.stringify(one ? connectorSpec(one.manifest) : { ...found, found: found.found.map(c => ({ dir: c.dir, ...connectorSpec(c.manifest) })), acbTools: acbTools() }, null, 2))
+      else console.log((one ? specLines(connectorSpec(one.manifest)) : [...listLines(found), '', ...acbToolLines()]).join('\n'))
+      return 0
+    }
     case 'create': {
+      if (flags.with !== undefined) {
+        if (!pos[0] || typeof flags.with !== 'string' || flags.kind !== undefined) { console.error('使い方: acb-kit create <id> --with <連携の id> [--connectors フォルダ] [--label 名前] [--dir .]（--kind とは一緒に使えません）'); return 2 }
+        const found = findConnectors(process.cwd(), typeof flags.connectors === 'string' ? flags.connectors : null)
+        const from = found.found.find(c => c.id === flags.with)
+        if (!from) { console.error(`「${flags.with}」という連携は見つかりませんでした。`); for (const line of listLines(found)) console.error(line); return 1 }
+        const made = createPluginWith(pos[0], typeof flags.label === 'string' ? flags.label : pos[0], typeof flags.dir === 'string' ? flags.dir : '.', from)
+        console.log(`作りました: ${made.dir}\n見本の会社: ${made.data}\n連携: ${made.connector}（${from.manifest.label}）`)
+        for (const line of made.next) console.log(line)
+        console.log(`この連携でできる事とできない事: acb-kit connectors ${from.id}\n次は acb-kit try ${made.dir}`)
+        return 0
+      }
       const kind = flags.kind === undefined ? 'connector' : flags.kind
       if (!pos[0] || typeof kind !== 'string' || !(PLUGIN_KINDS as readonly string[]).includes(kind)) {
         console.error('使い方: acb-kit create <id> [--kind acb-only|connector] [--label 名前] [--dir .]\n  acb-only: ACB の中だけ（つなぎ先なし）  connector: つなぎ先を使う（見本の法人営業。既定）')
@@ -264,6 +290,8 @@ async function run(argv: string[]): Promise<number> {
       }
       const made = createPlugin(pos[0], typeof flags.label === 'string' ? flags.label : pos[0], typeof flags.dir === 'string' ? flags.dir : '.', kind as PluginKind)
       console.log(`作りました: ${made.dir}\n見本の会社: ${made.data}\n次は acb-kit try ${made.dir}`)
+      // The one moment before anything is written: an AI that skipped the sheet is told here.
+      console.log('型を書き換える前に、仕事の流れの1枚（きっかけ → AI が終わらせる → 人が確かめる）を、頼んだ人に見せてください。まだなら、先に見せます')
       return 0
     }
     case 'try':
@@ -281,7 +309,8 @@ async function run(argv: string[]): Promise<number> {
       const data = dataFor(pos[0], flags.data)
       const r = checkFolder(pos[0], data)
       // Screens written with the kit's parts: the source's own rules, and whether ui/ is what it builds into.
-      for (const p of await (await import('./ui-build')).uiBuildFindings(pos[0])) r.findings.push({ rule: 'ui-build', severity: 'error', where: p.where, message: p.message })
+      for (const p of await (await import('./ui-build')).uiBuildFindings(pos[0])) r.findings.push({ rule: p.severity ? 'ui-class' : 'ui-build', severity: p.severity ?? 'error', where: p.where, message: p.message })
+      r.findings.push(...demoNotYetFindings(pos[0], data))
       const waiverPath = typeof flags.waivers === 'string' ? flags.waivers : waiversPathFor(pos[0])
       let findings = r.findings
       let waived: Waived[] = []
@@ -358,12 +387,15 @@ async function run(argv: string[]): Promise<number> {
       const folder = resolve(pos[0]).split(sep).pop()!
       const out = typeof flags.out === 'string' ? flags.out : `${folder.replace('@', '-')}.demo.html`
       let html: string
+      let notYet: string[][] = []
       try {
         html = await buildDemo({ dir: pos[0], data, script, wordsOk: flags['words-ok'] === true })
         if (flags['no-play']) console.log('台本は通していません（--no-play）。人に見せる前に、一度開いて［次へ］で最後まで進めてください')
         else {
-          const problems = await (await import('./demo/play')).playDemo(html)
+          const problems = await (await import('./demo/play')).playDemo(html, undefined, bySteps => { notYet = bySteps })
           if (problems.length) throw new DemoRefused(problems)
+          // Written again with what the trial saw, so the guide marks those steps from when they are entered.
+          if (notYet.some(w => w.length)) html = await buildDemo({ dir: pos[0], data, script, wordsOk: flags['words-ok'] === true, notYet })
           console.log('台本を最初から最後まで一度通しました（アプリの HTML の表示と同じ決まりで）')
         }
         mkdirSync(dirname(resolve(out)), { recursive: true })
@@ -373,6 +405,7 @@ async function run(argv: string[]): Promise<number> {
         throw err
       }
       console.log(`デモを書き出しました: ${out}（中身の指紋 ${demoMark(html)?.demo.slice(0, 12)}）\nブラウザでも、アプリの HTML の表示でも、開くだけで動きます（どこにもつながりません）。台本: ${script}`)
+      for (const line of notYetLines(notYet, { dir: pos[0], data, script })) console.log(line)
       await lookCommand(pos[0], data, { script, skip: flags['no-look'] === true })
       return 0
     }
@@ -404,6 +437,7 @@ async function run(argv: string[]): Promise<number> {
       if (!pos[0]) { console.error('使い方: acb-kit build-ui <版のフォルダ>'); return 2 }
       const r = await (await import('./ui-build')).writeUi(pos[0])
       if (r.problems.length) { for (const p of r.problems) console.error(`・ ${p.where}\n    ${p.message}`); return 1 }
+      for (const n of r.notices ?? []) console.log(`! ${n.where}\n    ${n.message}`)
       console.log(`画面を組み立てました: ${r.written.join('・')}\n画面のソース（ui-src）と、組み立てた ui/ の両方を残してください（check が、同じかを確かめます）`)
       return 0
     }

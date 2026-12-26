@@ -2,7 +2,11 @@
 // beside it. Which of the two is shown now is told here alone, and so is what goes with it: the second one's opening behind
 // its own gate and its end, what was last looked at (a number or a point of it counts on no other page), and the reading of a
 // page from main's own world. It takes the little it uses of a window and a page, and nothing of Electron.
-import { BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_BROWSE_WORLD, BROWSER_SNAPSHOT_SCRIPT } from '../shared/browser-browse-script'
+import { randomUUID } from 'node:crypto'
+import {
+  BROWSER_BROWSE_WORLD, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_HELD_READS_OVER_SCRIPT, BROWSER_HELD_READS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT,
+  browserHeldCallScript, browserHeldReadScript, browserHeldWaitScript,
+} from '../shared/browser-browse-script'
 import { joinFieldHeadings, readBrowserFieldHeadings, readBrowserPageSnapshot, type BrowserActResult, type BrowserFieldHeading, type BrowserPageSnapshot } from '../shared/browser-browse'
 import type { HeldWritePage } from '../shared/browser-frame-writes'
 import { isReadMethod, navigationAllowed } from '../shared/browser-operation'
@@ -18,6 +22,12 @@ const SECOND_WINDOW_PRESS_MS = 5_000
 const SECOND_WINDOW_GATE_MS = 10_000
 /** How long a script of main's own world is waited for. */
 const SCRIPT_MS = 5_000
+/**
+ * How long a reading of a page whose write is held is waited for (measured on a real window: 0.7 s for 2,000 lines and two
+ * frames), and how often each can be had for one action (the login is asked before the card, before the permit and in it).
+ */
+const HELD_READ_MS = 3_000
+const HELD_READS = 6
 
 /** The answer in place of the page's own: nothing was sent to it, so nothing was put in. */
 export const NOT_PUT = 'not-put'
@@ -29,6 +39,7 @@ export type SitePage = GatedPage & {
   stop(): void
   loadURL(url: string, options: { httpReferrer: PageReferrer }): Promise<void>
   executeJavaScriptInIsolatedWorld(world: number, scripts: Array<{ code: string }>): Promise<unknown>
+  readonly mainFrame: { executeJavaScript(code: string): Promise<unknown> }
   on(event: 'did-navigate', listener: (event: unknown, url: string) => void): unknown
   on(event: 'did-fail-load', listener: (event: unknown, code: number, words: string, url: string, isMainFrame: boolean) => void): unknown
   on(event: 'input-event', listener: (event: unknown, input: { type: string }) => void): unknown
@@ -73,6 +84,9 @@ export interface SecondPage<Page extends SitePage> extends OperatedPage<Page> {
   readonly settled: boolean
 }
 
+/** One reading made ready in a page: `name` is called once and known to nobody before; `came`: it was answered. */
+interface HeldReading { readonly code: string; readonly name: string; came: boolean; readonly said: Promise<unknown> }
+
 export function createSitePages<Window extends SiteWindow<Page>, Page extends SitePage>({ contents, debugger: pageDebugger, state, refuse, closed, touch, usable, title, opensSecond, visible }: {
   /** The window's own page and its gate. */
   contents: Page
@@ -109,12 +123,12 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
    * (`did-navigate`; to an error page, `did-fail-load`), and what was seen of the one before counts on it no more. A move within the page (the History API, a
    * `#`) keeps it: there each element is asked whether it is still what was seen (browser-browse-script.ts `same`).
    * `headings`: what it called its fields when the operator last looked (no value; memory only): a held write's card needs
-   * them once that page is gone or does not answer.
+   * them once that page is gone or does not answer. `ready`: what can still be read of it while its write is held.
    */
-  interface SeenDocument { headings: ReadonlyMap<string, BrowserFieldHeading> | null }
+  interface SeenDocument { headings: ReadonlyMap<string, BrowserFieldHeading> | null; ready: HeldReading[] }
   const documents = new WeakMap<Page, SeenDocument>()
   const documentOf = (on: Page): SeenDocument => {
-    const at = documents.get(on) ?? { headings: null }
+    const at = documents.get(on) ?? { headings: null, ready: [] }
     documents.set(on, at)
     return at
   }
@@ -238,30 +252,95 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
     })
     return on.isDestroyed() || !on.isLoadingMainFrame()
   }
-  const readFields = async (on: Page) => {
-    const text = await inWorld(BROWSER_FIELD_HEADINGS_SCRIPT, on)
+  /** What this use asks of a page while a write is held: told as it begins, so no order of asking matters. */
+  let heldCodes: readonly string[] = []
+  const holds = (on: Page): boolean => (on === contents ? pageDebugger : second?.contents === on ? second.debugger : null)?.holding() === true
+  /**
+   * Before an action: what will be asked of the page if a form of it is held then, made ready while the page still takes
+   * scripts. Not waited for: whatever the action asks of the page comes after it.
+   */
+  const makeReady = (on: Page) => {
+    if (!operatorGate?.hold || !usable() || on.isDestroyed() || on.isLoadingMainFrame()) return
+    const run = (code: string) => on.executeJavaScriptInIsolatedWorld(BROWSER_BROWSE_WORLD, [{ code }]).catch(() => null)
+    void run(BROWSER_HELD_READS_SCRIPT)
+    for (const code of heldCodes) void run(browserHeldReadScript(code))
+    documentOf(on).ready = heldCodes.flatMap((code, i) => Array.from({ length: HELD_READS }, () => {
+      const name = randomUUID()
+      const reading: HeldReading = { code, name, came: false, said: run(browserHeldWaitScript(name, i)).then(said => { reading.came = true; return said }) }
+      return reading
+    }))
+  }
+  const letGo = (on: Page) => {
+    const at = documents.get(on)
+    if (!at || at.ready.length === 0) return
+    at.ready = []
+    if (!on.isDestroyed()) void on.executeJavaScriptInIsolatedWorld(BROWSER_BROWSE_WORLD, [{ code: BROWSER_HELD_READS_OVER_SCRIPT }]).catch(() => {})
+  }
+  /** The page the operator does something in now. */
+  let acting: Page | null = null
+  /** Nothing stays ready in a page once the action is over and no write of it is held. */
+  const tidy = (on: Page) => { if (acting !== on && !holds(on)) letGo(on) }
+  /**
+   * A script that only reads, asked of a page whose write may be held: the one way to ask such a page. Electron keeps every
+   * script of its own until a page has loaded, and a page whose form is held counts as loading until it is answered: there
+   * the page is only given the name to call, and what was made ready in main's own world before answers. Null: not read (nothing
+   * ready, no answer in time, one that came before it was called for, another document by now), never "the same" or "none".
+   */
+  const whileHeld = async (code: string, on: Page): Promise<unknown> => {
+    if (!usable() || on.isDestroyed()) return null
+    if (!holds(on) || !on.isLoadingMainFrame()) return inWorld(code, on)
+    const at = documentOf(on)
+    const reading = at.ready.find(r => r.code === code)
+    if (!reading) return null
+    at.ready = at.ready.filter(r => r !== reading)
+    if (reading.came) return null
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // A frame that is gone is refused at once, not in its promise.
+    try { on.mainFrame.executeJavaScript(browserHeldCallScript(reading.name)).catch(() => {}) } catch { return null }
+    const said = await Promise.race([reading.said, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), HELD_READ_MS) })])
+    clearTimeout(timer)
+    return usable() && documents.get(on) === at ? said : null
+  }
+  const readFields = async (read: (code: string) => Promise<unknown>) => {
+    const text = await read(BROWSER_FIELD_HEADINGS_SCRIPT)
     return typeof text === 'string' ? readBrowserFieldHeadings(text) : null
   }
+  /** The page a held write came from. */
   const heldPage = (on: Page): HeldWritePage => {
     const at = documentOf(on)
+    const read = (code: string) => whileHeld(code, on)
     return {
       async headings() {
-        const now = await readFields(on)
+        const now = await readFields(read)
         // Gone, not answering, or another page by now: as that page was last seen.
         return now === null || documents.get(on) !== at ? at.headings : joinFieldHeadings(at.headings, now)
       },
       behind: () => !on.isDestroyed() && operated().contents !== on,
       gone: () => on.isDestroyed(),
       siteWindow: on !== contents,
-      snapshot: async () => { const text = await inWorld(BROWSER_SNAPSHOT_SCRIPT, on); return state.site ? readBrowserPageSnapshot(text, state.site.host) : null },
-      words: async () => readBrowserPageWords(await inWorld(BROWSER_POINT_SCRIPT, on)),
+      snapshot: async () => { const text = await read(BROWSER_SNAPSHOT_SCRIPT); return state.site ? readBrowserPageSnapshot(text, state.site.host) : null },
+      words: async () => readBrowserPageWords(await read(BROWSER_POINT_SCRIPT)),
       window: on,
     }
   }
   /** The document the operator was last shown: its numbers and points mean nothing on another one. */
   let shownDocument: SeenDocument | null = null
   return {
-    first, operated, inWorld, heldPage, closeSecond,
+    first, operated, inWorld, whileHeld, heldPage, closeSecond,
+    /** No write of that page is held any more. */
+    heldOver: tidy,
+    /** One action of the operator, with what may be asked of its page while a write is held made ready before it. */
+    async during<T>(action: () => Promise<T>): Promise<T> {
+      // A page still loading takes nothing yet, the action's own scripts neither.
+      if (operatorGate?.hold && usable()) await loaded(operated().contents)
+      const on = operated().contents
+      makeReady(on)
+      acting = on
+      try { return await action() } finally {
+        acting = null
+        tidy(on)
+      }
+    },
     beside: openSecond,
     /** The second window while there is one, its page there or not. */
     second: (): SecondPage<Page> | null => second,
@@ -275,9 +354,10 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
       const still = () => usable() && !signal?.aborted && operated().contents === on && documentOf(on) === at
       return { contents: on, debugger: held, still, ask: async code => (await loaded(on) && still() ? inWorld(code, on) : NOT_PUT) }
     },
-    /** The operator's use of the window begins, held by `gate`. */
-    begin(gate: PageGate<Page>) {
+    /** The operator's use of the window begins, held by `gate`; `asks`: what `whileHeld` is asked in it beside a held write's own page. */
+    begin(gate: PageGate<Page>, asks: readonly string[]) {
       operatorGate = gate
+      heldCodes = [BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_POINT_SCRIPT, ...asks]
       // A press before this use is not one in it.
       lastInput = -Infinity
       shownDocument = null
@@ -293,7 +373,7 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
       const read = async () => {
         const page = operated().contents
         const at = documentOf(page)
-        return { page, at, seen: await Promise.all([inWorld(BROWSER_SNAPSHOT_SCRIPT, page), readFields(page)]) }
+        return { page, at, seen: await Promise.all([inWorld(BROWSER_SNAPSHOT_SCRIPT, page), readFields(code => inWorld(code, page))]) }
       }
       let { page, at, seen } = await read()
       // Another page came while this one was read: which of them the words are of is not known, so once more.

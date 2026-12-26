@@ -46,6 +46,7 @@ let nowMs: number
 
 const m = (userId: string, co = 'a'): Member => ({ companyId: co, userId, role: userId === 'u-owner' ? 'owner' : 'member' })
 const HUMAN = { kind: 'human' as const }
+const AI = { kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-1' }
 
 function ok<T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T {
   if (!r.ok) throw new Error(JSON.stringify(r.body))
@@ -330,6 +331,106 @@ describe('notices computed when read', () => {
     nowMs += 48 * 3600_000
     expect(list('u-alice').items).toHaveLength(1)
     expect(list('u-bob').items.filter(i => i.kind !== 'asked')).toEqual([])
+  })
+})
+
+describe('a business record’s AI turn that is stuck and that nobody else asked for', () => {
+  const CASE = '---\nlabel: 案件\nversion: 1\nstorage: server\nfields:\n  assignee: { label: 担当, kind: person, source: server }\n  note: { label: メモ, kind: text, source: server }\nstates: [waiting, prep, done]\ninitial: waiting\nfinal: [done]\nactions:\n  hand: { label: AI に渡す, from: [waiting], to: prep, who: [assignee] }\n  memo: { label: メモを書く, who: [assignee], args: { note: text } }\n  finish: { label: 用意する, from: [prep], to: waiting, who: [ai] }\n---\n'
+  const stuck = (userId: string) => list(userId).items.filter(i => i.kind === 'ai_turn_stuck').map(i => i.text)
+  const at = (local: string) => { nowMs = Date.parse(`${local}:00+09:00`) }
+  const handed = async (title: string, assignee = 'u-bob', folder?: string) => {
+    const r = ok(engine.create(m('u-alice'), HUMAN, { type: 'case', title, fields: { assignee }, ...(folder ? { folder } : { place: 'company' }) })).record
+    ok(await engine.act(m(assignee), HUMAN, r.id, 'hand', { expectedVersion: 1 }))
+    return r.id as string
+  }
+  beforeEach(() => {
+    const t = parseTypeFile('case', CASE)
+    if (!t.ok) throw new Error(t.errors.join())
+    source.forCompany('a').records.insertTypeVersion({ name: 'case', version: 1, definition: canonicalTypeJson(t.definition), source: 'file', commitSha: null, createdAt: TS })
+  })
+
+  it('its person is told the next business morning, all of theirs in one notice, and never of the same stop again', async () => {
+    at('2026-11-04T10:00') // Wednesday
+    await handed('見本商店')
+    const second = await handed('見本物産')
+    notices.sweep('a', 500)
+    at('2026-11-05T09:30') // 23.5 hours: not yet
+    notices.sweep('a', 500)
+    expect(stuck('u-bob')).toEqual([])
+    // Written on meanwhile, still the same turn.
+    ok(await engine.act(m('u-bob'), HUMAN, second, 'memo', { expectedVersion: 2, args: { note: 'x' } }))
+    at('2026-11-06T08:30') // not morning yet
+    notices.sweep('a', 500)
+    expect(stuck('u-bob')).toEqual([])
+    at('2026-11-06T09:00')
+    notices.sweep('a', 500)
+    notices.sweep('a', 500)
+    expect(stuck('u-bob')).toEqual([expect.stringMatching(/^「見本(商店|物産)」など 2 件で、AI の番が 24 時間以上進んでいません。/)])
+    for (const later of ['2026-11-07T12:00', '2026-11-09T09:30', '2026-11-20T09:30']) { at(later); notices.sweep('a', 500) }
+    expect(stuck('u-bob')).toHaveLength(1)
+    expect(stuck('u-alice')).toEqual([])
+  })
+
+  it('one that moved on is not told; what had been stuck for days when nobody looked is not told all at once', async () => {
+    at('2026-11-04T10:00')
+    const id = await handed('進んだ案件')
+    ok(await engine.act(m('u-bob'), AI, id, 'finish', { expectedVersion: 2 }))
+    at('2026-11-06T09:30')
+    notices.sweep('a', 500)
+    expect(stuck('u-bob')).toEqual([])
+    await handed('ずっと前の案件')
+    at('2026-11-18T09:30')
+    notices.sweep('a', 500)
+    expect(stuck('u-bob')).toEqual([])
+  })
+
+  it('one that stopped at the very hour of the morning is told once, not on two mornings', async () => {
+    at('2026-11-04T09:00')
+    await handed('ちょうどの案件')
+    for (const later of ['2026-11-05T09:30', '2026-11-06T09:30']) { at(later); notices.sweep('a', 500) }
+    expect(stuck('u-bob')).toHaveLength(1)
+  })
+
+  it('not what no app takes up any more (its business turned off, its outside connection replaced), nor the core’s own types', async () => {
+    at('2026-11-04T10:00')
+    await handed('動いている案件')
+    const cut = await handed('つなぎ先が替わった案件')
+    conn.prepare("INSERT INTO plugin_external_links (company_id, plugin_id, connection_id, account_id, object, external_id, record_id, seen_at) VALUES ('a', 'biz', 'gone', 'x', 'deal', '1', ?, ?)").run(cut, TS)
+    const meeting = writer.create('a', { type: 'meeting', title: '読まれていない会議', folder: null, state: 'received', fields: { assignee: 'u-bob' }, actor: { id: 'u-bob', kind: 'human', source: null } })
+    if (!meeting.ok) throw new Error(meeting.reason)
+    const records = source.forCompany('a').records
+    const def = parseTypeFile('case', CASE)
+    if (!def.ok) throw new Error(def.errors.join())
+    records.insertTypeVersion({ name: 'case2', version: 1, definition: canonicalTypeJson({ ...def.definition, name: 'case2' }), source: 'plugin', commitSha: null, createdAt: TS, pluginId: 'biz' })
+    const install = conn.prepare("INSERT INTO plugin_installs (company_id, plugin_id, version, fingerprint, service, connection_id, enabled, updated_at, updated_by) VALUES ('a', 'biz', '1.0.0', 'x', '', 'c', ?, ?, 'u-owner')")
+    install.run(1, TS)
+    const off = ok(engine.create(m('u-carol'), HUMAN, { type: 'case2', title: '止めた業務の案件', fields: { assignee: 'u-carol' }, place: 'company' })).record
+    ok(await engine.act(m('u-carol'), HUMAN, off.id, 'hand', { expectedVersion: 1 }))
+    conn.prepare("UPDATE plugin_installs SET enabled = 0 WHERE plugin_id = 'biz'").run()
+    at('2026-11-06T09:30')
+    notices.sweep('a', 500)
+    expect(stuck('u-bob')).toEqual(['「動いている案件」で、AI の番が 24 時間以上進んでいません。開いて確かめてください'])
+    expect(rowsOf('ai_turn_stuck')).toHaveLength(1)
+  })
+
+  it('nothing to someone who cannot read it now', async () => {
+    at('2026-11-04T10:00')
+    await handed('見えない案件', 'u-bob', '経理')
+    closeAccounting('u-bob')
+    at('2026-11-06T09:30')
+    notices.sweep('a', 500)
+    expect(rowsOf('ai_turn_stuck')).toEqual([])
+  })
+
+  it('a request somebody else made stays theirs to be told of; one asked of oneself is its person’s', () => {
+    at('2026-11-04T10:00')
+    ok(engine.create(m('u-alice'), HUMAN, { type: 'job', title: '頼んだ仕事', fields: { assignee: 'u-bob' } }))
+    ok(engine.create(m('u-carol'), HUMAN, { type: 'job', title: '自分の仕事', fields: { assignee: 'u-carol' } }))
+    at('2026-11-06T09:30')
+    notices.sweep('a', 500)
+    expect(stuck('u-alice')).toHaveLength(1)
+    expect(stuck('u-bob')).toEqual([])
+    expect(stuck('u-carol')).toEqual(['「自分の仕事」で、AI の番が 24 時間以上進んでいません。開いて確かめてください'])
   })
 })
 

@@ -23,8 +23,19 @@ export const BROWSER_RUN_STATES = ['running', 'done', 'stopped', 'failed', 'time
 export type BrowserRunState = typeof BROWSER_RUN_STATES[number]
 
 export const BROWSER_RUN_LIMITS = Object.freeze({
-  /** Steps kept per run (at least the largest budget's steps: browser-run-budget.ts). */
+  /**
+   * Steps an app may send **without being told more** (at least the largest budget's steps: browser-run-budget.ts). A
+   * contract with servers already running: they refuse a longer list whole, so this number never grows.
+   */
   steps: 60,
+  /**
+   * Steps this server keeps per run, told at the run's start (`BrowserRunStarted.logSteps`). One answer of the operator
+   * may fill up to 40 fields, a step each: room for the largest budget's 60 answers of which six fill a whole page of 40
+   * (54 + 6 × 40 = 294). What does not fit is counted, never dropped in silence (`BrowserRunFinish.stepsLeftOut`).
+   */
+  stepsKept: 300,
+  /** The size of a `finish` request (bytes): above the largest log these rules allow, so none is refused for its size. */
+  finishBytes: 512 * 1024,
   /** The lock's lease: each step renews it; a run not heard from for this long is over (crash, sleep, lost network). */
   leaseMs: 2 * 60_000,
   /** Runs listed at most (newest first). */
@@ -56,7 +67,7 @@ export const isBrowserRunPage = (v: unknown): v is string => isBrowserAddressPat
 /** Why a step list may not be stored, or null. Every page a pattern, every label already in the kept form. */
 export function browserRunLogProblem(steps: unknown): string | null {
   if (!Array.isArray(steps)) return 'steps'
-  if (steps.length > BROWSER_RUN_LIMITS.steps) return 'too-many'
+  if (steps.length > BROWSER_RUN_LIMITS.stepsKept) return 'too-many'
   for (const s of steps) {
     if (!s || typeof s !== 'object' || Array.isArray(s)) return 'step'
     const o = s as Record<string, unknown>
@@ -67,6 +78,9 @@ export function browserRunLogProblem(steps: unknown): string | null {
   }
   return null
 }
+
+/** How many steps the app did not send because the log was full: a plain count, at least one (nothing left out: not sent). */
+export const isBrowserRunStepsLeftOut = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 1 && (v as number) <= 100_000
 
 /** Fixed reason words a run may end with (the app's; the server keeps only a word of this list, else none). */
 export const BROWSER_RUN_END_REASONS = [

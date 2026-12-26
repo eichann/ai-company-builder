@@ -117,6 +117,7 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
   const d = detail.data
   const current = d?.plugin ?? item
   const install = current.install
+  const gone = (install?.mappingPeople ?? []).filter((p) => p.gone)
   const latest = current.versions[current.versions.length - 1]
   const pkg = current.versions.find((v) => v.version === install?.version) ?? latest
   const uses = pkg?.connector ?? null
@@ -246,6 +247,16 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
       {/* What stops it beyond its connector (a changed package, a mapping no longer valid…), on every tab, enabled or not. */}
       {install?.problem && install.problem !== 'off' && !CONNECTOR_PROBLEMS.includes(install.problem) && (
         <Callout variant="warning" role="status" data-business-problem={install.problem}>いまは動いていません：{PROBLEM_TEXT[install.problem]}</Callout>
+      )}
+
+      {gone.length > 0 && (
+        <Callout variant="warning" role="status">
+          <p>担当者の対応表に、会社にいない人が {gone.length} 人います。その人の分は、担当者なしで取り込みます。</p>
+          {tab === 'mapping'
+            // The table names people by id only: these are the rows to give to someone else, or to take out.
+            ? <p className="text-small">対応表の {gone.map((p) => p.id).join('、')} を、いまの担当者に直してください。</p>
+            : <Link className="underline" href="?tab=mapping">対応表を直す</Link>}
+        </Callout>
       )}
 
       {tab === 'overview' && (

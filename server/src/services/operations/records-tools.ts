@@ -5,7 +5,7 @@
  * kept here, once for every entrance.
  */
 import { OUTSIDE_PAGE_NEEDS_UI_APP } from '../../../shared/types/plugin-bridge'
-import type { RecordDetail, RecordQueryResult, RecordSummary } from '../../../shared/types/records'
+import type { OutsideListRead, RecordDetail, RecordQueryResult, RecordSummary } from '../../../shared/types/records'
 import { callOf, implementsInterface, isMoneyField, reaches, type Call, type TypeDefinition } from '../../../shared/core/record-types'
 import type { HandedCreate } from '../../../shared/core/plugin-hands-declaration'
 import type { PluginManifest } from '../../../shared/core/plugins'
@@ -100,6 +100,8 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
     /** A type's definition now in the member's company (records.ts `typeOf`): its field kinds and money. */
     typeOf(member: Member, type: string): TypeDefinition | null
   }
+  /** Where a type's outside copy stands for the member, a read started when due (plugins/plugin-list-read.ts `listOnUse`). */
+  listOutside(member: Member, type: string, opts: { start: boolean; reads: boolean }): OutsideListRead | null
   /**
    * The outside page of a record the plugin brought in (services/plugins/plugin-pages.ts `outsidePage`); null: none to
    * open. `still()`: what it was built from holds now (no await).
@@ -338,13 +340,21 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
     return ok({ html: filled.html, name: `${d.label}_${record.title}`, from: { recordId: record.id, version: record.version, pluginVersion: plugin.version, compute: d.compute } })
   }
   // Every tool keeps to the call's scope itself: an operation cannot reach past it by leaving a check out.
+  /**
+   * The answer of a list, a count or a total, with where its outside copy stands (plugins/plugin-list-read.ts): a screen
+   * showing one is someone opening it, so what changed outside is read behind the answer.
+   */
+  const withOutside = <T extends object>(type: string, reads: boolean, value: T): Outcome<T & { outside?: OutsideListRead }> => {
+    const outside = deps.listOutside(caller.member, type, { start: who.kind === 'human' || !who.unattended, reads })
+    return ok(outside ? { ...value, outside } : value)
+  }
   const read: ReadTools = {
     query(body) {
       if (!plugin.types.has(body.type) || !asksHandedOnly(body)) return refused()
       const r = deps.records.query(caller.member, body)
       if (!r.ok) return r
       const fields = fieldsOf(body.type)
-      return ok({ ...r.value, records: r.value.records.map(x => handedRecord(x, fields)) })
+      return withOutside(body.type, r.value.total > 0, { ...r.value, records: r.value.records.map(x => handedRecord(x, fields)) })
     },
     // Only what the screen's scope covers: links to records of the handed types (no files), each as handed.
     record(recordId) {
@@ -356,7 +366,7 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
     },
     count(body) {
       const rows = handedRows(body, body.by !== undefined ? [body.by] : [])
-      return rows.ok ? ok(countRows(rows.value.rows, rows.value.complete, body.by)) : rows
+      return rows.ok ? withOutside(body.type, rows.value.rows.length > 0, countRows(rows.value.rows, rows.value.complete, body.by)) : rows
     },
     sum(body) {
       const rows = handedRows(body, [body.field, ...(body.by !== undefined ? [body.by] : [])])
@@ -365,7 +375,7 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       const def = deps.records.typeOf(caller.member, body.type)
       const f = def && Object.prototype.hasOwnProperty.call(def.fields, body.field) ? def.fields[body.field] : undefined
       if (!def || !f || f.kind !== 'number' || f.source !== 'server') return refused()
-      return ok(sumRows(rows.value.rows, rows.value.complete, body.field, isMoneyField(def, body.field), body.by))
+      return withOutside(body.type, rows.value.rows.length > 0, sumRows(rows.value.rows, rows.value.complete, body.field, isMoneyField(def, body.field), body.by))
     },
     // Names only for ids found in a handed person field of a record the caller reads now: never a member list.
     names(ids) {

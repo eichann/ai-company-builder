@@ -31,7 +31,7 @@ test.beforeEach(() => { test.setTimeout(hasRuns ? 240_000 : 60_000) })
 test.beforeAll(() => { test.setTimeout(600_000); demoPieces() })
 
 /** Export the demo to a file and open it as a client would; every request and console error is kept. */
-async function openDemo(page: Page, from = { dir, data }) {
+async function openDemo(page: Page, from: { dir: string; data: string; notYet?: string[][] } = { dir, data }) {
   const out = join(mkdtempSync(join(tmpdir(), 'acb-kit-demo-')), 'demo.html')
   writeFileSync(out, await buildDemo({ ...from, script: script! }))
   const requests: string[] = []
@@ -66,6 +66,16 @@ const stepIs = async (page: Page, i: number) => {
   await expect(page.locator('#step-count')).toHaveText(`${i + 1} / ${steps}`, { timeout: settleMs })
   await expect(page.locator('#check')).toHaveAttribute('data-state', 'ok', { timeout: settleMs })
 }
+
+test('今のアプリではまだ動かない手順にだけ、入った時から「これから使えるようになります」と出る', async ({ page }) => {
+  test.skip(!read.ok || steps < 2 || !!read.script.steps[0].already || hasRuns, '印を試せる台本ではない')
+  await openDemo(page, { dir, data, notYet: [['AI の一言']] })
+  await stepIs(page, 0)
+  await expect(page.locator('#not-yet')).toHaveText('これから使えるようになります')
+  await page.locator('#next').click()
+  await stepIs(page, 1)
+  await expect(page.locator('#not-yet')).toHaveCount(0)
+})
 
 test('台本どおりに［次へ］だけで最後まで進み、どの手順でも画面が台本と合う', async ({ page }) => {
   const { requests, errors } = await openDemo(page)

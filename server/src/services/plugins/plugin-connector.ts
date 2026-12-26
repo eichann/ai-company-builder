@@ -62,6 +62,8 @@ export interface ConnectorCall {
   id?: string
   query?: Record<string, string | string[]>
   body?: unknown
+  /** Nobody waits for it (a list read behind its answer): it leaves half of the pace to what people do meanwhile. */
+  behind?: boolean
 }
 
 /** One contract-3 call: a declared path with `{id}` not yet filled, the query or the body, and who acted. */
@@ -162,6 +164,7 @@ const MAX_RETRIES = 3
 const MAX_WAIT_MS = 15_000
 const RETRY_AFTER_CAP_MS = 10_000
 const PER_TEN_SECONDS = 80
+const BEHIND_PER_TEN_SECONDS = PER_TEN_SECONDS / 2
 const SEARCH_PER_SECOND = 4
 const ERROR_CODE_RE = /^[A-Za-z0-9_.-]{1,100}$/
 
@@ -176,7 +179,7 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
   const recent = new Map<string, number[]>()
 
   /** Null: the declaration's `limits` would keep this call waiting longer than a read may; nothing is sent. */
-  async function pace(key: string, isSearch: boolean, perMinute: number | null = null): Promise<number | null> {
+  async function pace(key: string, isSearch: boolean, perMinute: number | null = null, behind = false): Promise<number | null> {
     let waited = 0
     for (;;) {
       const now = deps.nowMs()
@@ -195,7 +198,8 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
       const searches = (recent.get(`${key}|search`) ?? []).filter(t => t > now - 1_000)
       recent.set(key, all)
       recent.set(`${key}|search`, searches)
-      const wait = all.length >= PER_TEN_SECONDS ? all[0] + 10_000 - now
+      const most = behind ? BEHIND_PER_TEN_SECONDS : PER_TEN_SECONDS
+      const wait = all.length >= most ? all[all.length - most] + 10_000 - now
         : isSearch && searches.length >= SEARCH_PER_SECOND ? searches[0] + 1_000 - now : 0
       if (wait <= 0) {
         all.push(now)
@@ -243,13 +247,13 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
   async function attempts(companyId: string, plugin: ActivePlugin, r: {
     method: string; path: string; isRead: boolean; isSearch: boolean; perMinute: number | null; body: unknown
     credential: PluginCredential; headers: Record<string, string>; errorCodes: boolean; onSend?: () => void
-    lastCheck?: () => string | null
+    lastCheck?: () => string | null; behind?: boolean
   }, precheck: () => Promise<string | null>): Promise<ConnectorResult> {
     const { method, path, isRead, credential } = r
     const body = r.body === undefined ? null : new TextEncoder().encode(JSON.stringify(r.body))
     let waitedInAll = 0
     for (let attempt = 0; ; attempt++) {
-      const paced = await pace(`${companyId}|${plugin.connectorId}|${plugin.connectionId}`, r.isSearch, r.perMinute)
+      const paced = await pace(`${companyId}|${plugin.connectorId}|${plugin.connectionId}`, r.isSearch, r.perMinute, r.behind)
       if (paced === null) return { ok: false, kind: 'rate-limited', reason: 'rate-limited' }
       waitedInAll += paced
       // The key first, the caller's check last (Codex round 1): nothing outside is awaited between the check and the send.
@@ -335,7 +339,7 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
       if (!credential) return { ok: false, kind: 'not-sent', reason: 'no-credential' }
       return attempts(companyId, plugin, {
         method, path, isRead: READ_ENDPOINTS.includes(call.endpoint), isSearch: call.endpoint === 'search', perMinute: null, body: call.body,
-        credential, headers: {}, errorCodes: false,
+        credential, headers: {}, errorCodes: false, behind: call.behind,
       }, precheck)
     },
 

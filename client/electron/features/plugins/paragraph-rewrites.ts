@@ -149,10 +149,12 @@ export function createParagraphRewrites(deps: ParagraphRewritesDeps) {
   }
 
   async function keep(root: string, real: string, bytes: Buffer): Promise<boolean> {
-    // The company folder spelled as the file's real place is (a link or another spelling of it would place it outside).
+    // Both spelled as the member opened the folder: the path check knows that name, not the real place of a folder
+    // reached through a link (or by Windows' short name of it).
     const realRoot = await fsp.realpath(root).catch(() => null)
     if (!realRoot) return false
-    const kept = await keepGivenVersion(deps.paths, realRoot, real, bytes, 'paragraph_rewrite', now())
+    const file = path.join(root, path.relative(realRoot, real))
+    const kept = await keepGivenVersion(deps.paths, root, file, bytes, 'paragraph_rewrite', now())
     return kept.success && typeof kept.backupPath === 'string'
   }
 

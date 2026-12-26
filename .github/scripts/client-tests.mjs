@@ -6,6 +6,8 @@
 //   node .github/scripts/client-tests.mjs macos          # only the MACOS list
 //   node .github/scripts/client-tests.mjs <os> --list    # print the files
 //   node .github/scripts/client-tests.mjs macos --part 1/2   # one of two parts, together all of them
+//   node .github/scripts/client-tests.mjs macos --only browser-list-electron.test.ts sync/scenarios.test.ts
+//                                    # these files alone (mac-tests-by-name.yml): any of client/tests/ and tests/sync/
 //
 // Most client tests are plain Node and run on Linux (cheap, plentiful
 // runners). The files in MACOS guard behaviour that only a Mac shows, so a
@@ -49,6 +51,8 @@ const MACOS = {
   'tests/browser-second-window-electron.test.ts': 'launches the real Electron app, which needs a display',
   // The same input for each row of a table, through the app's window to the last row: same reason.
   'tests/browser-list-electron.test.ts': 'launches the real Electron app, which needs a display',
+  // How far one job goes from a site's list to another site, stage by stage: same reason.
+  'tests/browser-sample-through-electron.test.ts': 'launches the real Electron app, which needs a display',
   // What a held window lets out (「送る前に止める」): the unit tests show the rules, only a real window shows that nothing gets past.
   'tests/browser-held-window-electron.test.ts': 'launches the real Electron app, which needs a display',
   'tests/pdf-pages-electron.test.ts': 'launches the real Electron app, which needs a display',
@@ -56,6 +60,8 @@ const MACOS = {
   'tests/browser-write-detach-electron.test.ts': 'launches the real Electron app, which needs a display',
   // A page still loading while its form's send is held answers no question: only a real window shows it.
   'tests/browser-after-send-electron.test.ts': 'launches the real Electron app, which needs a display',
+  // What the app still reads of a page whose send is held: same reason.
+  'tests/browser-held-reads-electron.test.ts': 'launches the real Electron app, which needs a display',
   // What the app stops while the AI operates a page is told to it: same reason.
   'tests/browser-app-stopped-electron.test.ts': 'launches the real Electron app, which needs a display',
   // The page opened afresh when the AI takes the window and when it gives it back: same reason.
@@ -82,6 +88,7 @@ const MACOS = {
 // The window tests run one at a time, so they decide how long a part takes: the slow ones, in seconds (GitHub's Intel
 // Mac, 2026-12-25). Only for an even split; a file not here counts as 35.
 const SECONDS = {
+  'tests/browser-sample-through-electron.test.ts': 670,
   'tests/browser-fresh-page-electron.test.ts': 300,
   'tests/browser-window-electron.test.ts': 200,
   'tests/browser-second-window-electron.test.ts': 160,
@@ -136,7 +143,20 @@ function partOf(files, n, of) {
   }
   return parts[n - 1].files.sort()
 }
-const wanted = os === 'macos' ? Object.keys(MACOS).sort() : all.filter(f => !(f in MACOS))
+/** The files named by hand after `--only`: every name must be a test, and there must be one, so a typo is never green. */
+function named(names) {
+  const known = [...all, ...walk('tests/sync')]
+  const files = names.map(n => n.replace(/^client\//, '')).map(n => known.find(f => f === n || f === `tests/${n}`) ?? { unknown: n })
+  const unknown = files.filter(f => f.unknown !== undefined).map(f => f.unknown)
+  if (os !== 'macos' || files.length === 0 || unknown.length > 0) {
+    console.error(`client-tests.mjs: macos --only takes test files of client/tests/${unknown.length > 0 ? ` (no such test: ${unknown.join(', ')})` : ''}`)
+    process.exit(2)
+  }
+  return [...new Set(files)].sort()
+}
+const onlyArg = process.argv.indexOf('--only')
+const only = onlyArg < 0 ? null : named(process.argv.slice(onlyArg + 1).filter(a => a !== '--list'))
+const wanted = only ?? (os === 'macos' ? Object.keys(MACOS).sort() : all.filter(f => !(f in MACOS)))
 const partArg = process.argv.indexOf('--part')
 const [, n, of] = partArg < 0 ? [null, 1, 1] : /^([1-9])\/([1-9])$/.exec(process.argv[partArg + 1] ?? '') ?? []
 if (!n || Number(n) > Number(of)) {

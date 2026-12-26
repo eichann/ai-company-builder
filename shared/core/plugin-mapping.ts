@@ -46,8 +46,11 @@ export interface MappingObject {
 
 export interface PluginMapping {
   objects: Record<string, MappingObject>
-  /** Outside person id → ACB member id, per table (names never, ids only: 13.10). */
-  people: Record<string, Record<string, string>>
+  /**
+   * Outside person id → ACB member id, per table (names never, ids only: 13.10). Null: the row's person is not in the
+   * company any more (`withoutLeavers`; never what a text says) — read as nobody, and nothing is written with the row.
+   */
+  people: Record<string, Record<string, string | null>>
   /**
    * The company's field policies (only where they differ from the
    * declaration's defaults); a create operation's name sets that operation's
@@ -298,6 +301,19 @@ export function parsePluginMapping(text: string, pkg: { manifest: PluginManifest
 
   if (errors.length > 0) return { ok: false, errors }
   return { ok: true, value: { objects, people, policy, approvalBy, closingStages, ...(unattended !== undefined ? { unattended } : {}) } }
+}
+
+/**
+ * `mapping` as it is used while `isMember` says who is in the company now: a row naming anyone else stands for nobody.
+ * The row stays (null) rather than going: a record the outside gives to someone who left is then in nobody's charge,
+ * instead of staying with whoever had it before.
+ */
+export function withoutLeavers(mapping: PluginMapping, isMember: (id: string) => boolean): PluginMapping {
+  return {
+    ...mapping,
+    people: Object.fromEntries(Object.entries(mapping.people).map(([table, rows]) =>
+      [table, Object.fromEntries(Object.entries(rows).map(([ext, member]) => [ext, member !== null && isMember(member) ? member : null]))])),
+  }
 }
 
 /** Top-level mapping keys that are not objects. */

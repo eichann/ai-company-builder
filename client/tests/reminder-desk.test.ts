@@ -84,7 +84,7 @@ test('a colleague called as the member is may be either of them: left for the me
   const w = world({ names: { a: NAMES.me } }), named: ReminderAskInput = { ...ASK, steps: [{ number: null, name: '1次承認', asks: 'all', people: [{ seenAs: NAMES.me }] }, ASK.steps[2]] }
   const r = await prepared(w, named)
   assert.deepEqual(offerOf(r).steps[0].people, [{ name: null, seenAs: NAMES.me }])
-  await r.page(drawn(['1次承認', NAMES.me], ['3次承認', '森下 葵']))
+  await r.page(drawn(['1次承認', NAMES.me], ['3次承認', '森下 葵']), 1)
   const o = offerOf(r)
   assert.deepEqual(o.steps.map(s => s.people[0].name), [null, '森下 葵'])
   // Picked by the member, whom they may pick from never includes themselves.
@@ -108,25 +108,80 @@ const drawn = (...rows: Array<[string, ...string[]]>): BrowserPageWords => {
 
 test('the site’s own table stands in the place of what the AI read; what it does not say in words stays the AI’s', async () => {
   const w = world(), r = await prepared(w)
-  await r.page(drawn(['1次承認', '森下 葵'], ['内容の確認／確認', '高梨 光'], ['2次承認', '森下 葵', '野々村 空'], ['3次承認', '柏木 透']))
+  await r.page(drawn(['1次承認', '森下 葵'], ['内容の確認／確認', '高梨 光'], ['2次承認', '森下 葵', '野々村 空'], ['3次承認', '柏木 透']), 1)
   const o = offerOf(r)
   assert.deepEqual(o.steps.map(s => [s.name, s.people.map(p => p.name), s.unnamed]), [['1次承認', ['森下 葵'], undefined], ['2次承認', ['森下 葵', '野々村 空'], { to: 0 }], ['3次承認', ['柏木 透'], undefined]])
   assert.equal(await r.press({ hash: o.hash }), null)
   assert.deepEqual(w.kept[0].content?.steps.map(s => s.number), [1, 2, 3, 4])
 })
 
-test('a page not read whole changes nothing; one that names no colleague takes the AI’s own list away', async () => {
+test('where the site’s own table cannot be read, what the AI read is not taken for it: the card says so and the box is off, for this request alone', async () => {
+  const w = world(), r = await prepared(w), first = offerOf(r)
+  assert.deepEqual([first.on, first.notSeen], [true, undefined])
+  await r.page(null, 1)
+  assert.deepEqual([offerOf(r).hash, offerOf(r).on, offerOf(r).notSeen], [first.hash, false, W.notSeen])
+  // Left off: nothing is entrusted, and the next one comes with its box on as ever.
+  assert.equal(await r.press(null), null)
+  assert.equal(w.kept.length, 0)
+  const next = await prepared(w)
+  assert.equal(offerOf(next).on, true)
+  // Ticked by the member, who has seen the people: entrusted. Read after all: as ever.
+  await next.page(null, 1)
+  assert.equal(await next.press({ hash: offerOf(next).hash }), null)
+  assert.equal(w.kept.length, 1)
+  const read = await prepared(world())
+  await read.page(null, 1)
+  await read.page(drawn(['1次承認', '森下 葵']), 1)
+  assert.deepEqual([offerOf(read).on, offerOf(read).notSeen], [true, undefined])
+  // Of the site from then on: a later look that reads less does not make them the AI's, and they stand while the AI did nothing.
+  const { hash } = offerOf(read)
+  const plain: BrowserPageWords = { lines: [{ row: true, places: ['件名', '見本'] }], truncated: false, frames: false, marks: { tables: [], lists: [] } }
+  for (const page of [null, plain]) {
+    await read.page(page, 1)
+    const o = offerOf(read)
+    assert.deepEqual([o.hash, o.on, o.notSeen, o.warnings.includes(W.noTable)], [hash, true, undefined, false])
+  }
+  // It did something since: whom it goes through may have changed with it, and nobody saw.
+  for (const page of [null, plain]) {
+    await read.page(page, 2)
+    const o = offerOf(read)
+    assert.deepEqual([o.on, o.notSeen, o.warnings.includes(W.noTable)], [false, W.notSeen, false])
+  }
+  await read.page(drawn(['1次承認', '柏木 透']), 3)
+  assert.deepEqual([offerOf(read).on, offerOf(read).notSeen, offerOf(read).steps.map(s => s.people[0].name)], [true, undefined, ['柏木 透']])
+})
+
+test('a page read whole that has no such table: the people stand as the AI gave them, the box as ever, and the card says where they are from', async () => {
+  const w = world(), r = await prepared(w), first = offerOf(r)
+  const plain = drawn(['件名', '見本'])
+  plain.marks!.tables = []
+  plain.lines = [{ row: true, places: ['件名', '見本'] }]
+  await r.page(plain, 1)
+  const o = offerOf(r)
+  assert.deepEqual([o.hash, o.on, o.warnings[0]], [first.hash, true, W.noTable])
+  // One of its headings is there, or the page has a frame or more than was read: that is not "none".
+  for (const page of [{ ...plain, lines: [{ row: true, places: ['人', '見本'] }] }, { ...plain, frames: true }, { ...plain, truncated: true }, { ...plain, marks: undefined }, { ...plain, lines: [] }]) {
+    await r.page(page, 1)
+    assert.deepEqual([offerOf(r).on, offerOf(r).notSeen], [false, W.notSeen], JSON.stringify(page).slice(0, 120))
+  }
+  // Turned off by the member on such a card is their own choice, kept for the next.
+  await r.page(plain, 1)
+  assert.equal(await r.press(null), null)
+  assert.equal(offerOf(await prepared(w)).on, false)
+})
+
+test('a page not read whole changes no one in it; one that names no colleague takes the AI’s own list away', async () => {
   const r = await prepared(world()), before = offerOf(r).hash
-  for (const page of [null, { ...drawn(['1次承認', '森下 葵']), frames: true }, { ...drawn(['1次承認', '森下 葵']), truncated: true }]) await r.page(page)
+  for (const page of [null, { ...drawn(['1次承認', '森下 葵']), frames: true }, { ...drawn(['1次承認', '森下 葵']), truncated: true }]) await r.page(page, 1)
   assert.equal(offerOf(r).hash, before)
-  await r.page(drawn(['1次承認', '知らない 人']))
+  await r.page(drawn(['1次承認', '知らない 人']), 1)
   assert.deepEqual(r.card(), { is: 'none' })
 })
 
 test('what the site shows and cannot be offered now is never replaced by what the AI read', async () => {
   const w = world(), r = await prepared(w)
   w.s.refuse = { ok: false, code: null, say: null }
-  await r.page(drawn(['1次承認', '森下 葵']))
+  await r.page(drawn(['1次承認', '森下 葵']), 1)
   assert.deepEqual(r.card(), { is: 'none' })
 })
 
@@ -245,7 +300,7 @@ for (const [name, offline] of [['', false], [', while the server does not answer
       if (card === 'permit') w.s.refuse = { ok: false, code: 'REMINDER_CANNOT_HEAR', say: 'x' }
       if (card === 'not prepared') w.s.offered = false
       const r = await w.desk.prepare('c1', ASK) as RunReminder | null
-      if (card === 'none') await r?.page(drawn(['1次承認', '知らない 人']))
+      if (card === 'none') await r?.page(drawn(['1次承認', '知らない 人']), 1)
       assert.equal(r?.card()?.is, card === 'not prepared' ? undefined : card)
       w.s.offline = offline
       if (r) assert.equal(await r.press(undefined), null, 'the request itself goes')

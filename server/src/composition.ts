@@ -642,6 +642,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     typeRetirement: retirementOf,
     ownAiMakes,
     typeAudience,
+    typePlace: (companyId, type) => plugins.typePlace(companyId, type),
     // 「AI に完了を頼めるようにする」: the member's own switch (records.md "The AI at the member's request").
     aiAskedOn: (companyId, userId) => workSwitches.isOn(companyId, userId, 'aiCompletes'),
     // The execution run's fence at the write (records.md "Execution runs"; built below, called only after construction).

@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { createBrowserListStore, type BrowserListStore } from '../electron/features/browser/list-store'
 import { LIST_ROWS_MAX, wireBrowserLists, type KeptList } from '../electron/features/browser/list-work'
@@ -30,11 +29,12 @@ import { BROWSER_LIST_TOOL_WORDS as T, type BrowserListView } from '../shared/br
 import { LIST_WORDS as W, listStateWords, listStopWords, listTableView } from '../shared/browser-list'
 import { rowsBesideCopy } from '../shared/own-rows'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
+import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const COMPANY = 'co-1'
 const digest = (v: string) => `hmac:${createHash('sha256').update(v).digest('hex')}`
 let dir: string
-beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-list-work-')) })
+beforeEach(() => { dir = makeTempDir('acb-list-work-') })
 /** The lists of the test, let go of at its end (a card waits ten minutes). */
 let open: Array<() => void> = []
 afterEach(() => { for (const close of open) close(); open = []; fs.rmSync(dir, { recursive: true, force: true }) })
@@ -695,7 +695,11 @@ describe('what stops it', () => {
         const v = await w.until(x => x.phase === 'stopped' || x.phase === 'finished')
         // The last row, once let go, leaves nothing to stand still for: the row says why itself.
         if (v.phase === 'finished') assert.match(v.states[3].why ?? '', /サイトに(入っている人が|だれが入っているか)/)
-        else assert.deepEqual(v.stop, { kind: 'could-not', why })
+        else {
+          assert.deepEqual(v.stop, { kind: 'could-not', why, openSite: true })
+          // The site is one press away, and that is all: asked for again, it is still this list that goes on.
+          assert.equal(w.lists().start({ companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: subject.site, skill: 'sample', task: '見本を登録する', said: [], table: subject.table, columns: subject.columns, onCard: () => {} }).words, T.unfinished)
+        }
         assert.deepEqual([w.site.length, states(v).filter(s => s === 'unknown' || s === 'sending')], [3, []])
         await new Promise(r => setTimeout(r, 20))
         assert.equal(w.site.length, 3, 'nothing goes on by itself')

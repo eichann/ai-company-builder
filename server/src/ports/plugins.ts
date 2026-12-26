@@ -129,6 +129,18 @@ export interface ExternalLinkRow {
   seenAt: string
 }
 
+/** How far an object's outside changes have been read (`plugin_read_marks`). */
+export interface PluginReadMarkRow {
+  pluginId: string
+  connectionId: string
+  accountId: string
+  object: string
+  /** The outside system's own time of the newest change read; null: it had none. */
+  through: string | null
+  /** When the read that got there started, by ACB's clock. */
+  readAt: string
+}
+
 export interface PluginPolicyAckRow {
   pluginId: string
   field: string
@@ -312,6 +324,11 @@ export interface PluginRepository {
   /** Every record the plugin brought in or made, through any connection of it, earlier ones too. */
   linkedRecordIds(pluginId: string): string[]
   saveLink(row: ExternalLinkRow): void
+  /** Whether the plugin brought anything in through this connection and account. */
+  hasLinks(pluginId: string, connectionId: string, accountId: string): boolean
+  /** How far each object of this connection and account has been read. */
+  readMarks(pluginId: string, connectionId: string, accountId: string): PluginReadMarkRow[]
+  saveReadMark(row: PluginReadMarkRow): void
 
   /** The audience the company chose for the plugin's records (plugins.md "Who sees its records"); null = none chosen yet. */
   audience(pluginId: string): PluginAudienceRow | null

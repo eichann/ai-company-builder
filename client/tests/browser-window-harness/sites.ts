@@ -313,6 +313,8 @@ const ROWS_SEATS_PAGE = `<!doctype html><meta charset="utf-8"><title>席</title>
   $('more').addEventListener('click', () => { $('said').textContent = ''; $('more').hidden = true; $('day').value = ''; $('who').value = '' })
 </script>`
 
+const ROWS_LOGIN_PAGE = `<!doctype html><meta charset="utf-8"><title>ログイン</title><p>ログインしてください</p><label for="pw">パスワード</label><input id="pw" type="password"><button>ログイン</button>`
+
 const RECORDING_PAGE = `<!doctype html><meta charset="utf-8"><title>orders</title>
 <label for="end">受付終了日</label><input id="end" name="end_date" type="text">
 <label for="pw">パスワード</label><input id="pw" name="login_pw" type="password">
@@ -448,6 +450,16 @@ export interface Sites {
   flow: Array<{ path: string; body: string }>
   /** A list's rows as the site received them (path and body). */
   rows: Array<{ path: string; body: string }>
+  /** What happens on the way of a list's rows (./sample-through.ts); nothing of it unless set. */
+  rowsWay: {
+    /** Whose account the site has, on every page of the rows. */
+    account: string
+    signedOut: boolean
+    /** The connection goes without an answer to the n-th row from now, saved or not. */
+    cut: { in: number; saved: boolean } | null
+    /** The login runs out once the n-th row from now is in. */
+    signOutIn: number
+  }
   /** Writes that carried a file, as the site received them (path and body). */
   attach: Array<{ path: string; body: string }>
   close(): void
@@ -455,7 +467,7 @@ export interface Sites {
 
 export async function startSites(certDir: string, ports: { site: number; evil: number; udp: number }): Promise<Sites> {
   const tls = { key: fs.readFileSync(path.join(certDir, 'key.pem')), cert: fs.readFileSync(path.join(certDir, 'cert.pem')) }
-  const state: Sites = { hits: [], lstep: { 201: ['300'], 202: [] }, evilConnections: 0, udpPackets: 0, work: [], flow: [], rows: [], attach: [], close: () => {} }
+  const state: Sites = { hits: [], lstep: { 201: ['300'], 202: [] }, evilConnections: 0, udpPackets: 0, work: [], flow: [], rows: [], rowsWay: { account: 'acct-1', signedOut: false, cut: null, signOutIn: 0 }, attach: [], close: () => {} }
   const record = (req: import('node:http').IncomingMessage, body: string) =>
     state.hits.push({ host: (req.headers.host ?? '').split(':')[0], method: req.method ?? '', path: req.url ?? '/', body })
 
@@ -540,10 +552,26 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
       }
       if (host === 'op.test' && (url === '/rows/goods' || url === '/rows/seats')) {
         const post = req.method === 'POST'
+        const way = state.rowsWay
+        if (way.signedOut) { res.writeHead(302, { location: `/rows/login${url.slice('/rows'.length)}` }); res.end(); return }
+        if (post && way.cut && --way.cut.in === 0) {
+          if (way.cut.saved) state.rows.push({ path: url, body })
+          way.cut = null
+          res.destroy()
+          return
+        }
         if (post) state.rows.push({ path: url, body })
+        if (post && way.signOutIn > 0 && --way.signOutIn === 0) way.signedOut = true
         const json = post && url === '/rows/seats'
         res.setHeader('content-type', json ? 'application/json' : 'text/html; charset=utf-8')
-        res.end(json ? '{"ok":true}' : url === '/rows/seats' ? ROWS_SEATS_PAGE : ROWS_GOODS_PAGE(post ? '登録しました' : ''))
+        const page = url === '/rows/seats' ? ROWS_SEATS_PAGE : ROWS_GOODS_PAGE(post ? '登録しました' : '')
+        res.end(json ? '{"ok":true}' : page.replace('<title>', `<meta name="rows-account" content="${way.account}"><title>`))
+        return
+      }
+      if (host === 'op.test' && url.startsWith('/rows/login/')) {
+        if (!state.rowsWay.signedOut) { res.writeHead(302, { location: `/rows${url.slice('/rows/login'.length)}` }); res.end(); return }
+        res.setHeader('content-type', 'text/html; charset=utf-8')
+        res.end(ROWS_LOGIN_PAGE)
         return
       }
       if (host === 'op.test' && url === '/attach') {

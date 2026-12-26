@@ -11,6 +11,7 @@ import type { AuthMode } from '../shared/agent'
 
 import { VoiceInputSession, type SpeechRecognitionProvider, type RecognitionEvent } from './voice-session'
 import { logInfo } from './app-log'
+import { osAbilities } from './os-abilities'
 
 class AppleSpeechProvider implements SpeechRecognitionProvider {
   private pool: VoiceHelperPool
@@ -32,7 +33,7 @@ class UnavailableSpeechProvider implements SpeechRecognitionProvider {
 }
 
 export function registerVoiceInput(getCli: () => string, getEnv: () => Record<string, string>, getSettings: () => { authMode: AuthMode; apiKey?: string }, aiAllowed?: () => boolean) {
-  const provider: SpeechRecognitionProvider & { devices(): Promise<VoiceDeviceList>; warmUp(): void; dispose(): void } = process.platform === 'darwin'
+  const provider: SpeechRecognitionProvider & { devices(): Promise<VoiceDeviceList>; warmUp(): void; dispose(): void } = osAbilities().recognizesSpeech
     ? new AppleSpeechProvider(app.isPackaged ? path.join(process.resourcesPath, 'voice/acb-speech') : path.join(app.getAppPath(), 'native/bin/acb-speech'))
     : new UnavailableSpeechProvider()
   // A definitive answer (available, or permanently unsupported) is cached for

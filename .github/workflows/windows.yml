@@ -2,13 +2,15 @@ name: Windows
 
 # The parts of the app that start another program differently on Windows, on GitHub's own Windows (windows-latest: a
 # standard runner, free for a public repository). Not a required check: a red run here holds no merge, it says the
-# Windows app would not start the browser operator. Runs for a pull request that touches these files and on every main.
+# Windows app would not start the browser operator or its git. Runs for a pull request that touches these files and on every main.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [main, 'next/**']
     paths:
       - client/electron/host-process.ts
+      - client/electron/services/app-git.ts
+      - client/electron/sync/git-factory.ts
       - client/electron/agents/claude-browser-operator.ts
       - client/electron/agents/process.ts
       - client/electron/services/claude-cli.ts
@@ -16,6 +18,8 @@ on:
       - client/electron/agents/codex-rpc.ts
       - client/tests/browser-operator-windows.test.ts
       - client/tests/host-process-windows.test.ts
+      - client/tests/app-git-askpass.test.ts
+      - client/tests/git-token-server.test.ts
       - .github/workflows/windows.yml
   push:
     branches: [main]
@@ -53,6 +57,23 @@ jobs:
         run: |
           npm install --global --prefix "$RUNNER_TEMP/claude" @anthropic-ai/claude-code@2.1.329
           echo "ACB_REAL_CLAUDE=$(cygpath -w "$RUNNER_TEMP/claude/node_modules/@anthropic-ai/claude-code/bin/claude.exe")" >> "$GITHUB_ENV"
+      - name: The app's own git
+        working-directory: client/node_modules/dugite
+        run: node ./script/download-git.js
+      # Without the tests that are about a Mac's permissions and links.
+      - name: The app's git, against servers on this computer
+        working-directory: client
+        shell: pwsh
+        # As on a member's computer: no Git for Windows, and the app under a user name with a space and Japanese.
+        run: |
+          $user = Join-Path $env:RUNNER_TEMP '利用者 名'
+          New-Item -ItemType Directory "$user\tmp" | Out-Null
+          Copy-Item -Recurse node_modules/dugite/git "$user\git"
+          $env:LOCAL_GIT_DIRECTORY = "$user\git"
+          $env:TEMP = $env:TMP = "$user\tmp"
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch '\\Git\\' }) -join ';'
+          if (Get-Command git, sh, bash -ErrorAction SilentlyContinue | Where-Object Source -notmatch 'System32|WindowsApps') { throw 'a git is still on PATH' }
+          npx tsx --test --test-reporter=tap tests/app-git-askpass.test.ts tests/git-token-server.test.ts
       # No test may be skipped here: a run that started nothing must not be green.
       - name: The operator's Windows tests
         working-directory: client

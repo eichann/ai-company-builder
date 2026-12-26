@@ -8,7 +8,7 @@ export type DeviceFailure = 'timeout' | 'failed'
 // rendered whenever `deviceFailure` is set — so neither names another button.
 export function deviceFailureMessage(failure: DeviceFailure) {
   return failure === 'timeout'
-    ? 'マイク一覧の取得に時間がかかりすぎたため中断しました。Macの負荷が高いと時間がかかることがあります'
+    ? 'マイク一覧の取得に時間がかかりすぎたため中断しました。PC の負荷が高いと時間がかかることがあります'
     : 'マイク一覧を取得できませんでした'
 }
 type State = {

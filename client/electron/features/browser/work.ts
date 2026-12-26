@@ -491,7 +491,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const previewed = await runOperator({
           phase: 'preview', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps, files: labelled.map(l => l.label), ...(typesLabel ? { typesLabel } : {}),
           adhoc: frameRun === null, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
-          cut, current, whyNot, conversation, neverReadFits, writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
+          cut, current, whyNot, conversation, neverReadFits, accountMarker: marker(), writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
           onEntered: seeAccountInPreview,
         })
         if (previewed.kind === 'refused') return said(previewed.words)
@@ -556,6 +556,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         frames: workFrames(run.frames), person: input.values ?? [], preview: plan ? workPlanPromiseValues(plan.values, input.values ?? []) : null, decisions: decided ? ['proceed'] : [], digest,
       })
       let promised: BrowserRunPromiseInput | null = null
+      const actions = { n: 0 }
       /** When the work's operator run stops operating (its deadline, set once it started). */
       const workUntil = { at: Number.POSITIVE_INFINITY }
       const added: BrowserRunPromiseAddition[] = []
@@ -589,7 +590,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const api = deps.api
         if (!api.framePressRegister || !api.framePress) return { kind: 'failed' }
         // Whom the site itself says it goes through, before the press is registered: a card already up is not changed under the person.
-        if (reminder) await reminder.page((await (q.page ? q.page.words() : win.words?.())?.catch(() => null)) ?? null).catch(() => {})
+        if (reminder) await reminder.page((await q.page?.words().catch(() => null)) ?? null, actions.n).catch(() => {})
         const reg = await api.framePressRegister(companyId, run.runId, { frame: q.frame, fingerprint: q.fingerprint }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         const r = reg.kind === 'ok' ? pressRegisteredOf(reg.value) : null
         if (!r) return { kind: 'failed' }
@@ -645,7 +646,6 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (a !== null && !befores.has(p)) await readBefore(p, a)
       }
       const workLog: BrowserRunLogStep[] = []
-      const actions = { n: 0 }
       /** The headings' values off the page after its last send and the one the work ended on, by the heading's place. */
       const pageValues = new Map<number, Pointed>()
       const sentPages = deps.carried && input.conversationId && !trial && input.items.length > 0 ? createSentPages(win) : null
@@ -711,7 +711,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         // A write to a `confirm: person` frame is held for the card only with these (frame-writes.ts); else it is refused.
         holdsForPerson: !trial && writerPromise !== null && !!deps.api.framePressRegister && !!deps.api.framePress,
-        neverReadFits, writer, confirmed: text => { confirmed.push(text) }, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
+        neverReadFits, accountMarker: marker(), writer, confirmed: text => { confirmed.push(text) }, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
         ...(runFiles && prepared.length > 0 ? { attach: attachOf(win, runFiles, prepared) } : {}),
         ...(typesLabel ? { typesLabel } : {}),
         // Read once the entered page has settled (a page still loading reads as none, and none sends nothing in this run).

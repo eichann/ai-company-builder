@@ -18,6 +18,8 @@ export const YOUR_EDITED_VERSION_IN_BACKUP_HISTORY = `あなたが編集した�
  * (offline, the server down, a teammate's push in between): the next sync sends it.
  */
 export const PUSH_FAILED_MESSAGE = 'このPCには保存しましたが、サーバーに届けられませんでした。インターネットにつながっているか確かめて、もう一度［サーバーと同期］を押してください。'
+/** A teammate's sync arrived first, every time this one tried: nothing is wrong with the connection. */
+export const PUSH_OVERTAKEN_MESSAGE = 'このPCには保存しましたが、ほかの人の同期と重なったため、サーバーに届けられませんでした。少し待ってから、もう一度［サーバーと同期］を押してください。'
 
 /**
  * The server refused what this sync sent because one push was over its size limit (push-check.md "Limits on
@@ -32,8 +34,8 @@ export const PUSH_TOO_LARGE_MESSAGE = 'このPCには保存しましたが、一
 export const SERVER_DISK_LOW_MESSAGE = 'このPCには保存しましたが、サーバーの空き容量が足りないため、サーバーに届けられませんでした。空きができたら、もう一度［サーバーと同期］を押すと届きます。しばらくしても届かないときは、管理者に相談してください。'
 
 /** Refused files were put back, then the rest did not reach the server. */
-export function refusedThenPushFailedMessage(refusedWhat: string, toServerVersion: boolean): string {
-  return `${refusedWhat}ファイルを${toServerVersion ? 'サーバーの状態に戻しました' : '元に戻しました'}。${PUSH_FAILED_MESSAGE}`
+export function refusedThenPushFailedMessage(refusedWhat: string, toServerVersion: boolean, whyNotSent: string): string {
+  return `${refusedWhat}ファイルを${toServerVersion ? 'サーバーの状態に戻しました' : '元に戻しました'}。${whyNotSent}`
 }
 
 /**
@@ -71,3 +73,9 @@ export function madePublicWaitingMessage(folder: string): string {
 /** New files whose size could not be read (the computer was busy): the next sync looks at them again. */
 export const unreadFilesNote = (count: number): string =>
   `${count}件の新しいファイルは大きさを読み取れなかったため、まだ共有していません（このPCに残っています）。次の同期でもう一度確かめます。`
+
+/** After 「非公開フォルダ『…』を同期できませんでした。」. Git could not say what is there: nothing was tried and nothing changed. */
+export const PRIVATE_FOLDER_UNKNOWN_MESSAGE = 'このフォルダの今の状態を確かめられなかったため、何も変えずに残してあります。もう一度同期しても直らないときは、管理者に連絡してください。'
+
+/** The same place. What is there could not be moved aside: the download was never tried. */
+export const PRIVATE_FOLDER_NOT_PLACED_MESSAGE = 'このフォルダを置く場所を用意できなかったため、ダウンロードしていません。もう一度同期しても直らないときは、管理者に連絡してください。'

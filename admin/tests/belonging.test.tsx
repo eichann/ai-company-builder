@@ -167,6 +167,25 @@ describe('the members table\'s 所属', () => {
     await waitFor(() => expect(writes(calls)).toEqual([['PUT', `${base}/department-memberships/u_member`, { add: ['d_dev'], remove: [] }]]))
   })
 
+  it('removing someone a business\'s 対応表 names says their imported records lose the 担当者; for anyone else, nothing more', async () => {
+    const install = { version: '1.0.0', enabled: true, keyId: null, mappingVersion: 1, connectionId: 'c', accountId: null, managedSince: null, updatedAt: '', updatedBy: '', problem: null, mappingPeople: [{ id: 'u_member', gone: false }] }
+    world({
+      [`GET ${base}/overview`]: { body: ok(quietOverview) },
+      [`GET ${base}/plugins`]: { body: ok({ plugins: [{ id: 'sales', versions: [{ version: '1.0.0', label: '法人営業' }], install }] }) },
+    })
+    renderInCompany(<MembersPage />)
+    const ask = async (name: string) => {
+      await userEvent.click(await screen.findByRole('button', { name: `${name} の操作` }))
+      await userEvent.click(await screen.findByRole('menuitem', { name: /会社から削除/ }))
+      return screen.findByRole('alertdialog').catch(() => screen.findByRole('dialog'))
+    }
+    const dialog = await ask('田中 太郎')
+    expect(await within(dialog).findByText(/「法人営業」の担当者の対応表に入っています/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: /キャンセル|やめる/ }))
+    const other = await ask('鈴木 一郎')
+    expect(other).not.toHaveTextContent('対応表')
+  })
+
   it('shows each member\'s departments, and 所属なし', async () => {
     world({ [`GET ${base}/overview`]: { body: ok(quietOverview) } })
     renderInCompany(<MembersPage />)

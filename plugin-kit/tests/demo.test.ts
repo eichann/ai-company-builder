@@ -5,8 +5,7 @@
  */
 import { strict as assert } from 'node:assert'
 import { createHash } from 'node:crypto'
-import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
@@ -14,10 +13,11 @@ import { checkFolder } from '../src/checker'
 import { DemoRefused, buildDemo, demoMark, demoScriptFor } from '../src/demo/export'
 import { dataSourceProblem, strayContacts } from '../src/demo/guard'
 import { existsSync } from 'node:fs'
+import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const roots: string[] = []
 after(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }) })
-const tmp = () => { const r = mkdtempSync(join(tmpdir(), 'acb-kit-demo-')); roots.push(r); return r }
+const tmp = () => { const r = makeTempDir('acb-kit-demo-'); roots.push(r); return r }
 const SCRIPT = demoScriptFor(SAMPLE_DIR, existsSync)!
 
 /** The sample's demo (script, AI outputs, data) copied, with `edit` applied to one file of the copy. */

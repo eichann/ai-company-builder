@@ -2,6 +2,7 @@ import { useCallback, useImperativeHandle, useMemo, useRef, type ReactNode, type
 import { ChatCircleText, PaperPlaneRight } from '@phosphor-icons/react'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { isTalkSendKey, TOMARI_TALK_LABEL, TOMARI_TALK_WAITING } from '../model'
+import { keyHints } from '../../../i18n/keyHints'
 
 /** What the box shows under itself: the turn under way, the reply's head, or why nothing was answered. */
 export type TalkAnswer = { state: 'waiting' } | { state: 'answered'; text: string } | { state: 'refused'; text: string }
@@ -86,7 +87,7 @@ export function TomariTalkBox({ place, draft, onDraft, onSend, answer, turn, onO
         <div className="flex items-start gap-1.5">
           <span aria-hidden className="mt-0.5 flex-shrink-0">{face}</span>
           <textarea ref={setArea} aria-label={TOMARI_TALK_LABEL} value={draft} rows={3} autoFocus={autoFocus}
-            placeholder={`${TOMARI_TALK_LABEL}…（⌘Enter で送る）`}
+            placeholder={keyHints(`${TOMARI_TALK_LABEL}…（⌘Enter で送る）`)}
             onChange={e => { onDraft(e.target.value); grow(e.target) }}
             onKeyDown={e => {
               if (!isTalkSendKey({ ...e, isComposing: e.nativeEvent.isComposing, keyCode: e.nativeEvent.keyCode })) return
@@ -98,7 +99,7 @@ export function TomariTalkBox({ place, draft, onDraft, onSend, answer, turn, onO
         <div className="flex items-center justify-end gap-1">
           {hint && <span className="mr-auto truncate text-caption font-normal text-text-subtle">{hint}</span>}
           {mic?.(editor)}
-          <button type="button" aria-label="送る" title="送る（⌘Enter）" disabled={!draft.trim()} onClick={send}
+          <button type="button" aria-label="送る" title={keyHints('送る（⌘Enter）')} disabled={!draft.trim()} onClick={send}
             className="rounded-control p-1 text-text-muted hover:bg-surface-sunken hover:text-text disabled:opacity-disabled">
             <PaperPlaneRight size={15} />
           </button>

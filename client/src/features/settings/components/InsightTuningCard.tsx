@@ -69,9 +69,9 @@ export function InsightTuningCard({ companyId }: { companyId: string }) {
         <span className="text-small text-text-muted">件まで（{INSIGHT_TUNING_LIMITS.freshPerDay.min}〜{INSIGHT_TUNING_LIMITS.freshPerDay.max}）</span>
       </div>
       <div className="flex flex-wrap items-center gap-2" data-insight-per-day="desktop">
-        <span className="text-body">Mac の通知は1日</span>
+        <span className="text-body">PC の通知は1日</span>
         <NumberField
-          label="Mac の通知の1日の数" value={tuning.desktopPerDay} min={INSIGHT_TUNING_LIMITS.desktopPerDay.min} max={INSIGHT_TUNING_LIMITS.desktopPerDay.max}
+          label="PC の通知の1日の数" value={tuning.desktopPerDay} min={INSIGHT_TUNING_LIMITS.desktopPerDay.min} max={INSIGHT_TUNING_LIMITS.desktopPerDay.max}
           disabled={busy} onCommit={n => change({ ...tuning, desktopPerDay: n })}
         />
         <span className="text-small text-text-muted">回まで（0 で出しません）</span>

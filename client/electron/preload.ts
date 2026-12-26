@@ -130,6 +130,10 @@ const api: ElectronAPI = {
     invoke('auth:signUp', email, password, name),
   signIn: (email: string, password: string, server: string) =>
     invoke('auth:signIn', email, password, server),
+  signInAgain: (email: string, password: string, server: string) =>
+    invoke('auth:signInAgain', email, password, server),
+  isSignInEnded: () => invoke('auth:isEnded'),
+  onSignInEnded: callback => subscribe('auth:ended', callback),
   signOut: () => invoke('auth:signOut'),
   getSession: () => invoke('auth:getSession'),
 
@@ -183,7 +187,7 @@ const api: ElectronAPI = {
   copyFromExternal: (file: File, destPath: string) => {
     let sourcePath = ''
     try { sourcePath = webUtils.getPathForFile(file) } catch { sourcePath = '' }
-    if (!sourcePath) return Promise.resolve({ success: false, error: 'Finder から入れたファイルではないため、取り込めません。' })
+    if (!sourcePath) return Promise.resolve({ success: false, error: 'アプリの外からドラッグしたファイルではないため、取り込めません。' })
     return invoke('fs:copyFromExternal', sourcePath, destPath)
   },
   copyItem: (sourcePath: string, destPath: string) => invoke('fs:copy', sourcePath, destPath),
