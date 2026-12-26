@@ -596,6 +596,8 @@ test('not known whether a write was sent stays so until the person or the server
   const late = (write: Record<string, unknown>) => ({ confirm: async () => LOST, held: () => (++read % 2 === 1 ? LOST : ok({ writes: [{ write: 1, ...write }] })) })
   assert.deepEqual(await settled(late({ state: 'refused', checked: true }), 'done'), [CW.lateRefused, [], [DOUBT_LINE], [], []])
   assert.deepEqual(await settled(late({ state: 'done' }), 'not_done'), [CW.lateDone, [DOUBT_LINE], [], [], []])
+  // The app's own word that it did not send is not the site's: never said as an answer of the site.
+  assert.deepEqual(await settled(late({ state: 'not_sent' }), 'done'), [CW.confirmSettledElsewhere, [], [DOUBT_LINE], [], []])
 })
 
 test('a write in doubt may be answered from its time on, to the millisecond; at once when the server names none, never by a time nobody can read', () => {
