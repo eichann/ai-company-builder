@@ -1626,7 +1626,7 @@ export function createApprovalService(deps: ApprovalDeps) {
             const staleText = code === 'APPROVAL_STALE' && typeof result.body.error === 'string' ? result.body.error : deps.outsideWords(member.companyId, payload.plugin.id).staleApproval
             const t = settle('mark_stale', {}, staleText, false)
             if (!t.ok) logError('approvals', 'Marking an approval stale failed', undefined, { company: logId(member.companyId), reason: logCode(t.reason) })
-            return refuse('conflict', staleText, { code, ...(await after().then(v => (v ? { approval: v } : {}))) })
+            return refuse('conflict', staleText, { code, ...(Array.isArray(result.body.notHeld) ? { notHeld: result.body.notHeld } : {}), ...(await after().then(v => (v ? { approval: v } : {}))) })
           }
           if (op) {
             // Sent and refused, or not known to have arrived: the approval is used (never retried automatically).
