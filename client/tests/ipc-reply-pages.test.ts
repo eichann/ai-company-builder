@@ -99,21 +99,27 @@ test('never outside the today folder: another root, another shape, a climb, the 
 test('a link put in place of the page folder while it is being made is refused, nothing written through it', async () => {
   const day = '営業部/.personal/日々/2026-11-29'
   const shared = path.join(root, '営業部', '共有')
+  fs.mkdirSync(shared, { recursive: true })
   const before = fs.readdirSync(shared)
   const mkdir = fs.promises.mkdir
+  let swapped = 0
   fs.promises.mkdir = (async (target: fs.PathLike, options?: fs.MakeDirectoryOptions) => {
     const made = await mkdir(target, options)
-    if (String(target).endsWith(path.join('2026-11-29', 'ページ'))) {
+    // Compared in the PC's own form of a path: Windows takes either separator.
+    if (path.normalize(String(target)).endsWith(path.join('2026-11-29', 'ページ'))) {
       fs.rmSync(String(target), { recursive: true })
-      fs.symlinkSync(shared, String(target))
+      fs.symlinkSync(shared, String(target), 'junction')
+      swapped++
     }
     return made
   }) as typeof fs.promises.mkdir
   try {
-    assert.equal((await save({ todayFolder: day })).success, false)
+    // Refused by that check, not failed by something else.
+    assert.match((await save({ todayFolder: day })).error ?? '', /今日のフォルダが見つかりません/)
   } finally {
     fs.promises.mkdir = mkdir
   }
+  assert.equal(swapped, 1, 'the check was really tried')
   assert.deepEqual(fs.readdirSync(shared), before)
 })
 
