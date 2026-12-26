@@ -61,11 +61,11 @@ import { useSkillsAutoRefresh } from '../features/skills/hooks/useSkillsAutoRefr
 import { skillCommands, skillLabels, skillPlacesOf } from '../features/skills/model'
 import { useSync } from '../features/sync/hooks/useSync'
 import { useAutoSync } from '../features/sync/hooks/useAutoSync'
-import { forgetNotices } from '../features/sync/lastingNotice'
 import { commandArea, runCommand, useCommandHandler, useKeybindings } from '../shared/commands/commands'
 import { isMacControlKey } from '../../shared/commands/define'
 import { useFilesFromChatWindows } from '../features/chat/hooks/useFilesFromChatWindows'
 import { useSaveBeforeLeaving } from '../features/editor/hooks/useSaveBeforeLeaving'
+import { useLogout } from './useLogout'
 import { LeaveConfirmDialog } from '../features/editor/components/LeaveConfirmDialog'
 import { useAuthStore } from '../stores/authStore'
 import { useMinutesSlots } from '../features/minutes/hooks/useMinutesSlots'
@@ -323,16 +323,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
 
   // Signing out closes this screen: every open tab is saved first (useSaveBeforeLeaving).
   const leaving = useSaveBeforeLeaving()
-  const signOut = useAuthStore(s => s.signOut)
-  const handleLogout = useCallback(async () => {
-    if (!await leaving.confirmLeave()) return
-    try {
-      await signOut()
-      if (signedInUserId) forgetNotices(signedInUserId)
-    } catch (error) {
-      console.error('Logout failed:', error)
-    }
-  }, [leaving, signOut, signedInUserId])
+  const handleLogout = useLogout(leaving.confirmLeave)
   const { handleSync } = sync
 
   // The title bar's company switch: waits for a running sync, asks before stopping an AI at work, saves every tab.
