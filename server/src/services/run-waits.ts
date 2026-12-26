@@ -25,7 +25,8 @@ export interface RunWaitDeps {
   aiStops: (member: Member) => AgentStopPolicy
 }
 
-const NOT_WAITABLE = { error: 'この仕事では、AI は人に質問できません', code: 'RUN_CANNOT_WAIT' }
+/** No question of this run is ever kept. */
+export const NOT_WAITABLE = { error: 'この仕事では、AI は人に質問できません', code: 'RUN_CANNOT_WAIT' }
 const ALREADY = { error: 'この仕事には、答えを待っている質問がもうあります', code: 'WORK_WAITS' }
 
 export function createRunWaits(deps: RunWaitDeps) {

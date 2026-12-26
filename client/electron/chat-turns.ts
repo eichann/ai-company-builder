@@ -84,6 +84,13 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
         turn.inject?.push({ type: 'text-delta', id, delta: '\n\n※ 始まるのが遅れたため、とまりがこの相談の作業を止めました。続けるときは、ここに書いて送ってください。' })
         turn.inject?.push({ type: 'text-end', id })
       }
+      // An automatic run that wrote a question to a colleague ends there.
+      if (reason === 'asked-person') {
+        const id = `turn-stopped-${crypto.randomUUID()}`
+        turn.inject?.push({ type: 'text-start', id })
+        turn.inject?.push({ type: 'text-delta', id, delta: '\n\n※ 分からないことがあり、質問を書いて止まりました。担当者が確かめて送り、答えが来たら、続きを進めます。' })
+        turn.inject?.push({ type: 'text-end', id })
+      }
       // A business plugin's run stopped from its screen, or its question went unanswered: said in the reply.
       if (reason === 'run-stopped') {
         const id = `turn-stopped-${crypto.randomUUID()}`

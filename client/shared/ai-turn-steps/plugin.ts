@@ -10,6 +10,7 @@
  * The run is named `<pluginId>__<step>` (the server's C4 gate allows its tokens only that
  * plugin's operations the step declares, and the connector roles it declares).
  */
+import { missingRule } from './ask-person'
 import { AI_TURN_START_LINE } from '../automatic-start'
 import { STEP_FILE_RE } from '../../../shared/core/plugin-flow-declaration'
 import { SERVICE_OWNED_TYPES } from '../../../shared/core/core-types'
@@ -127,6 +128,8 @@ export interface PluginStepToolAccess {
   /** The types records_create may make (absent: any). */
   createTypes?: readonly string[]
   builtinTools: string[]
+  /** Asked before each tool of the turn: the run is over, and why; null: it goes on. Absent: it ends with its turn. */
+  over?: () => string | null
 }
 
 const RECORD_TOOLS: Record<string, readonly string[]> = {
@@ -184,6 +187,8 @@ export function pluginStepFirstMessage(input: {
   deliverableFolder?: string; auto?: boolean
   /** The run waited for a person: what the turns before it did, and what came (goes-on.ts). */
   goesOn?: GoesOn
+  /** Its AI may ask a colleague (ask-person.ts). */
+  mayAsk?: boolean
 }): string {
   return [
     AI_TURN_START_LINE,
@@ -198,7 +203,7 @@ export function pluginStepFirstMessage(input: {
     '',
     ...(input.goesOn ? [goesOnWords(input.goesOn), ''] : []),
     '自動で進めるときの決まり：',
-    '- 使えるのはこの手順の道具だけです。使えない道具や足りない情報があっても止まらず、最後に私へのお願いとしてまとめてください。',
+    missingRule(input.mayAsk === true),
     '- 送る・承認するは人がします。下書きや承認のお願いまでにしてください。',
     '- 「ほかの人が先に変えました」と断られたら、その答えの version でもう一度だけ試してください。',
     AUTOMATIC_NO_SHELL_RULE,

@@ -26,6 +26,7 @@ import type { RunRegistry } from '../../records/runs'
 import { isOccurrenceId, type JobRunResult } from '../../../../shared/core/jobs'
 import { createSetWatchTools } from './set-watch-tools'
 import { createOutsideWorkRuns, isOutsideWorkCandidate } from './outside-work-runs'
+import { createAskPerson } from './ask-person'
 import { createCorrectionRuns } from './correction-runs'
 import { correctedRunOf } from '../../../shared/ai-turn-steps/correction'
 import { AI_RUN_RENEW_EVERY_MS, JOB_CONFIRM_MAX_AGE_MS, JOB_RENEW_TIMEOUT_MS, createJobRuns, jobRunGoneOnCall, jobRunGoneOnRenew, type ClockStamp, type HoldHandle, type JobRunDeps } from './job-runs'
@@ -160,6 +161,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     held.delete(heldKey(companyId, recordId))
     deps.runs.clear(companyId, h.conversationId)
     pluginTools.delete(h.conversationId)
+    asking?.ended(h.conversationId)
     return h
   }
 
@@ -314,11 +316,12 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
   }
 
   // lane C ▼
-  /** Whether the run stopped to wait for a person's answer, as the server has it now. */
-  async function waitsForAnswer(companyId: string, runId: string): Promise<boolean> {
+  /** Whether the run stopped to wait for a person's answer, as the server has it now; null: not known. */
+  async function waitsForAnswer(companyId: string, runId: string): Promise<boolean | null> {
     const r = await session(companyId, 'GET', `/ai-runs/${encodeURIComponent(runId)}`)
     const run = r?.status === 200 ? (r.data as { run?: { state?: unknown; failure?: { code?: unknown } | null } } | undefined)?.run : undefined
-    return run?.state === 'waiting_person' && run.failure?.code === WAITING_ANSWER_CODE
+    if (typeof run?.state !== 'string') return null
+    return run.state === 'waiting_person' && run.failure?.code === WAITING_ANSWER_CODE
   }
 
   /** Whether a やること linked to the record (its まとまり), with its preparation, was made or changed since `at`, or is one of `made`: what a step run by itself hands over. */
@@ -347,7 +350,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     if (!now) return { claimed: false, reason: 'unavailable' }
     const claimed = await session(companyId, 'POST', '/ai-run-claims', { recordId, step: turn.runStep, deviceId: deps.deviceId, conversationId, continues: true })
     if (!claimed || claimed.status >= 500) return { claimed: false, reason: 'unavailable' }
-    const given = claimed.status < 300 ? claimed.data as { run?: { id?: unknown; generation?: unknown; updatedAt?: unknown; operations?: unknown; procedure?: { pin?: unknown } | null }; continues?: unknown } | undefined : undefined
+    const given = claimed.status < 300 ? claimed.data as { run?: { id?: unknown; generation?: unknown; updatedAt?: unknown; operations?: unknown; procedure?: { pin?: unknown } | null }; continues?: unknown; questionsLeft?: unknown } | undefined : undefined
     const run = given?.run
     if (!run || typeof run.id !== 'string' || typeof run.generation !== 'number') {
       // A person answered for this turn: should the PC that has it stop halfway, this one still goes on once that claim ran out.
@@ -379,10 +382,12 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     const made = new Set((goesOn && Array.isArray(run.operations) ? run.operations as Array<{ kind?: unknown; state?: unknown; ref?: { id?: unknown } | null } | null> : [])
       .flatMap(o => (o?.kind === 'record-create' && o.state === 'done' && typeof o.ref?.id === 'string' ? [o.ref.id] : [])))
     pluginStarts.set(heldKey(companyId, recordId), { runId: run.id, conversationId, state: now.state, at, auto, made, completed: false })
-    pluginTools.set(conversationId, { step: turn.runStep, access: pluginStepToolAccess(step, now.type, { automatic: auto }), deliverableFolder })
+    const access = pluginStepToolAccess(step, now.type, { automatic: auto })
+    const mayAsk = !!asking && typeof given.questionsLeft === 'number' && given.questionsLeft > 0
+    pluginTools.set(conversationId, { step: turn.runStep, access: mayAsk ? asking.starts(conversationId, { companyId, recordId, runId: run.id, generation: run.generation }, access) : access, deliverableFolder })
     return {
       claimed: true, version: now.version,
-      message: pluginStepFirstMessage({ label: step.label, recordId, version: now.version, procedure: text, source: pin.source, deliverableFolder, auto, ...(goesOn ? { goesOn } : {}) }),
+      message: pluginStepFirstMessage({ label: step.label, recordId, version: now.version, procedure: text, source: pin.source, deliverableFolder, auto, mayAsk, ...(goesOn ? { goesOn } : {}) }),
     }
   }
   // lane C ▲
@@ -402,6 +407,10 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     return { ...company, enabled: company.enabled && readOwnAutoRun(mine?.status === 200 ? mine.data : undefined) }
   }
 
+  // A plugin step's AI asks a colleague (ask-person.ts). Only where a turn can be stopped (jobs' `stopTurn`).
+  const asking = deps.jobs ? createAskPerson({
+    session, waits: waitsForAnswer, stopTurn: deps.jobs.stopTurn, release: (companyId, recordId) => { release(companyId, recordId) },
+  }) : null
   // A scheduled job's run (job-runs.ts): this module's claim, hold and finish, with what only main knows.
   const jobs = deps.jobs ? createJobRuns({
     session, hold, finishRun, confirm, clockStamp: stamp, deviceId: deps.deviceId, log,
@@ -432,9 +441,9 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
   }) : null
 
   return {
-    /** `correction_report` for a correction's own consultation; null for any other. */
-    correctionTools(conversationId: string) {
-      return corrections?.reportTools(conversationId) ?? null
+    /** The one tool of the consultation's own run: `correction_report` of a correction, `ask_person` of a plugin step's; null for any other. */
+    runTools(conversationId: string) {
+      return corrections?.reportTools(conversationId) ?? asking?.toolsOf(conversationId) ?? null
     },
     /** ［直すのをやめる］ of the set `of` (`runId`: the open correction as the card read it). */
     async stopCorrection(companyId: string, key: string, runId: string | null): Promise<StopCorrectionResult> {

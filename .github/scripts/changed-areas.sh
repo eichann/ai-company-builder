@@ -153,14 +153,16 @@ UNIVERSAL=(client/scripts/universal-git.mjs client/package.json)
 # staging/: the staging kit's helpers, tested by server/tests/unit/staging-kit.test.ts.
 # runner/: the cloud runner's core and its Cloudflare host (their tests are server/tests/unit/cloud-runner*.test.ts).
 # The app's files are what browser-access-app-to-usable.test.ts runs against the real server (the steps of
-# 「サイトを使えるようにする」; what those import further runs with main), and run-questions.test.ts (the app's claim of a
-# run that waited for a person's answer).
+# 「サイトを使えるようにする」; what those import further runs with main), and run-questions.test.ts and
+# ask-person.test.ts (the app's claim and tools of a run that asks a person and goes on with the answer).
 SERVER=(
   server/ shared/ runner/ staging/ admin/Dockerfile docker-compose.yml docs/self-hosting/docker-compose.production.yml manual/ manual-admin/
   client/shared/browser-access.ts client/electron/features/browser/access.ts client/electron/features/browser/controller.ts
   client/electron/features/browser/device.ts client/electron/features/notifications/watcher.ts
   client/electron/services/agent-policy-store.ts client/electron/browser-request/pc-first.ts client/electron/browser-request/site-ask-tool.ts
   client/electron/features/ai-turns/claims.ts client/shared/ai-turn-steps/plugin.ts client/shared/ai-turn-steps/goes-on.ts
+  client/shared/ai-turn-steps/ask-person.ts client/electron/features/ai-turns/ask-person.ts
+  client/electron/records/tools.ts client/electron/records/tool-providers.ts client/electron/records/api.ts client/electron/records/runs.ts
 )
 # manual-admin/ and the app's screens (client/src, client/shared): admin-guide-pages.test.ts checks the
 # administrator guide's pictures and the ［names］ it cites against the admin console and the app.

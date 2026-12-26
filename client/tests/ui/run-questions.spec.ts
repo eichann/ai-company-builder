@@ -127,6 +127,19 @@ test('the one asked answers, or hands it back, on one card', async ({ page }) =>
   await expect(button(page, '開く')).toHaveCount(0)
 })
 
+test('wherever an answer is written, the card says to leave out personal data and who reads it later, once', async ({ page }) => {
+  const NOTE = 'お客さまなどの個人情報は書かないでください。答えは、この仕事を見られる人と AI が、あとからも読めます'
+  for (const [which, opens] of [['asked'], ['yourself'], ['ownwords'], ['findout'], ['send', '自分で答える'], ['open', '自分で答える']]) {
+    await openPreview(page, 'run-questions', { case: which })
+    if (opens) {
+      await expect(card(page)).not.toContainText(NOTE)
+      await button(page, opens).click()
+    }
+    await expect(card(page).getByRole('textbox')).toBeVisible()
+    await expect(card(page).getByText(NOTE), which).toHaveCount(1)
+  }
+})
+
 test('a click that was on its way when the card came up sends nothing, and says so', async ({ page }) => {
   for (const [which, name] of [['send', '聞く'], ['asked', '分からない'], ['open', '取り下げる']]) {
     await openPreview(page, 'run-questions', { case: which })

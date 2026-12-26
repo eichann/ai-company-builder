@@ -183,7 +183,7 @@ export function RunQuestionCard({ companyId, questionId, members, onOpenRecord, 
     primary: <Press key={chosen.id} main disabled={busy} onEarly={early} onPress={() => { void run({ kind: 'sendTo', member: chosen.id, question }, () => ({ title: W.sent })) }}>{busy ? W.busy : W.send}</Press>,
   })
 
-  if (writing && !byThemselves) return card({ state: 'ask', title: W.answerSelf, primary: putIn, others: back }, answerBox)
+  if (writing && !byThemselves) return card({ state: 'ask', title: W.answerSelf, primary: putIn, others: back, note: W.whoReads }, answerBox)
   if (q.state === 'open') return card({ state: 'awaiting', title: W.asking(to), line: W.since(monthDay(q.sentAt)), others: <>{own}{takeBack()}</>, note: goesOn(W.takeBack), more: withStays })
   if (q.state !== 'proposed') return card({
     state: 'attention', title: q.state === 'unknown' ? W.unknown(to) : W.notMine(to), note: goesOn(W.takeBack), more: withStays,
@@ -196,7 +196,7 @@ export function RunQuestionCard({ companyId, questionId, members, onOpenRecord, 
     primary: <Press main disabled={busy} onEarly={early} onPress={() => { void run({ kind: 'send', to: q.to, question }, () => ({ title: W.sent })) }}>{busy ? W.busy : W.send}</Press>,
   })
   return card(
-    { state: 'ask', title: !named ? W.findOut : q.canCopy ? W.askYourself(to) : W.askInOwnWords(to), primary: putIn, note: goesOn(W.stop),
+    { state: 'ask', title: !named ? W.findOut : q.canCopy ? W.askYourself(to) : W.askInOwnWords(to), primary: putIn, note: q.aiGoesOn ? `${W.whoReads}。${W.aiGoesOn(W.stop)}` : W.whoReads,
       others: <>{others.length > 0 && <AskAnother variant="ghost" members={others} disabled={busy} onChoose={setAnother} />}{takeBack(W.stop)}</> },
     <>{named && q.canCopy && <CopyText text={question} />}{answerBox}</>)
 }

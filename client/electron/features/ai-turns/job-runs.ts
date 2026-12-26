@@ -91,7 +91,7 @@ export interface JobRunDeps {
    */
   newFiles: (companyRoot: string | null, place: string, window: { since: string; until: string; sinceCommit: string | null; upto: string | null; offset: ClockOffset | null }) => Promise<string[] | null | 'not-synced'>
   /** Stop the consultation's AI now (main's chat turns), saying why in its reply. */
-  stopTurn: (conversationId: string) => void
+  stopTurn: (conversationId: string, reason?: 'job-ended' | 'asked-person') => void
   /**
    * A set watch's file work on this PC (4b-4 PR5, `set-watch-run.ts`): the pinned copy, the run folder, the images, the PC
    * record. Absent: set watches are not run here (their turns are not asked for, their claims never made).

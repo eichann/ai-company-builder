@@ -220,6 +220,8 @@ export interface AgentConnection {
      */
     unattended?: {
       builtinTools: readonly string[]
+      /** Asked live before each tool: the run is over, and why (every tool is refused); null: it goes on. */
+      over?: () => string | null
       /**
        * Folders outside the working folder its file tools may read (a set watch's pinned Skill copy, `jobs.md` "The set watch"
        * "The app runs it"); the write guard's `readOutside` still decides each read.

@@ -31,7 +31,7 @@
  * An answer is a fact for the AI: it approves nothing and changes no record.
  */
 import { openToEveryone } from '../../shared/core/permissions'
-import { calledPerson, goesOnWith, memberAsked, nameAsked, parseRunAsked, plainWords, RUN_ANSWER_MAX, RUN_QUESTION_MAX, RUN_QUESTIONS_PER_RUN, RUN_SO_FAR_MAX, runQuestionTold, type RunAsked, type RunQuestionAsk, type RunQuestionState } from '../../shared/core/run-questions'
+import { calledPerson, goesOnWith, memberAsked, membersNamed, nameAsked, parseRunAsked, plainWords, RUN_ANSWER_MAX, RUN_QUESTION_MAX, RUN_QUESTIONS_APP_VERSION, RUN_QUESTIONS_PER_RUN, RUN_SO_FAR_MAX, runMayAsk, runQuestionTold, type RunAsked, type RunQuestionAsk, type RunQuestionState } from '../../shared/core/run-questions'
 import type { AskedQuestionView, MemberQuestions, RunContinuation, WaitingQuestionView } from '../../shared/types/run-questions'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -41,7 +41,7 @@ import type { Transactions } from '../ports/transactions'
 import type { Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import { recordReader } from './record-access'
-import type { RunWaits } from './run-waits'
+import { NOT_WAITABLE, type RunWaits } from './run-waits'
 
 export interface RunQuestionDeps {
   companyData: CompanyDataSource
@@ -51,6 +51,8 @@ export interface RunQuestionDeps {
   waits: RunWaits
   /** The member as they are now; null: not (any more) in the company. */
   memberOf: (companyId: string, userId: string) => Member | null
+  /** The company's members now. */
+  membersOf: (companyId: string) => string[]
   /** The work as the member reads it now; null: they do not. */
   workOf: (member: Member, recordId: string) => { title: string } | null
   /** A person's name, a member still or not; null: no account. */
@@ -252,10 +254,33 @@ export function createRunQuestions(deps: RunQuestionDeps) {
     return tell(member.companyId, wait, { ...q, state: 'open' })
   }
 
+  /**
+   * Whom the AI named: it writes a member's id or a name in one place, so a name that is one member's is them (its person
+   * sees the full name before pressing). null: several have it, and who they are is not said.
+   */
+  function whom(companyId: string, asked: RunAsked): { asked: RunAsked } | null {
+    const name = nameAsked(asked)
+    if (name === null) return { asked }
+    if (deps.memberOf(companyId, name)) return { asked: { member: name } }
+    const found = membersNamed(name, deps.membersOf(companyId).map(id => ({ id, name: deps.nameOf(id) })))
+    return found.length > 1 ? null : { asked: found.length === 1 ? { member: found[0].id } : asked }
+  }
+
+  /** How many questions the AI of this run may still write; 0 while no app shows one (`RUN_QUESTIONS_APP_VERSION`). */
+  const leftFor = (companyId: string, run: { id: string; subject: { kind: string }; step: string; revises?: string | null }): number =>
+    (RUN_QUESTIONS_APP_VERSION === null || !runMayAsk(run) ? 0 : Math.max(0, RUN_QUESTIONS_PER_RUN - companyData.forCompany(companyId).runWaits.ofRun(run.id).length))
+
   return {
+    leftFor,
+
     /** The AI writes a question: its turn ends and the question is kept, together. It goes to nobody until its person presses. */
     ask(member: Member, run: { id: string; generation: number }, body: unknown): Outcome<{ id: string }> {
-      const a = parseAsk(body)
+      // While no app shows a question, nothing waits for one.
+      if (RUN_QUESTIONS_APP_VERSION === null) return refuse('forbidden', NOT_WAITABLE.error, { code: NOT_WAITABLE.code })
+      const parsed = parseAsk(body)
+      const named = parsed && whom(member.companyId, parsed.to)
+      if (parsed && !named) return refuse('bad-request', '同じ名前の人が複数います。記録で見た人の id にするか、名前なしにしてください', { code: 'QUESTION_WHICH_ONE' })
+      const a = parsed && named && { ...parsed, to: named.asked }
       if (!a) return refuse('bad-request', `question is 1–${RUN_QUESTION_MAX} characters; nothing but to, question and soFar`, { code: 'QUESTION_INVALID' })
       const to = memberAsked(a.to)
       if (to !== null && (to === member.userId || !deps.memberOf(member.companyId, to))) return refuse('bad-request', 'その人には聞けません。ほかのメンバーか、ACB を使っていない人の名前にしてください', { code: TO_WHOM.code })
