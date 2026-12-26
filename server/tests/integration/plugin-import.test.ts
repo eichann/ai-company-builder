@@ -560,6 +560,34 @@ describe('runs, stops and connections', () => {
     expect(versionOf()).toBe(before + 1)
   })
 
+  it('a person of the 対応表 leaves the company: the import goes on for everyone else, and their records are nobody\'s — not the last person\'s', async () => {
+    const text = MAPPING.replace('"75123001": im-member', '"75123001": im-member\n    "75123002": im-leaver')
+    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-im-leaver', 'im-leaver', CO, 'member', ts(), ts())
+    expect((await services.plugins.saveMapping(owner, 'sample-sales', { text, acknowledgeAuto: ['confidence', 'next_step', 'close_date'] })).ok).toBe(true)
+    const install = async () => (await services.plugins.get(owner, 'sample-sales')).value.plugin.install
+    expect((await install()).mappingPeople).toEqual([{ id: 'im-member', gone: false }, { id: 'im-leaver', gone: false }])
+    const fieldsOf = (id: string) => JSON.parse(db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id).fields)
+    const folderOf = (id: string) => deals().find(d => d.id === id).folder
+    const [one, two] = [recordOf('1000000001'), recordOf('1000000002')]
+    fake.changeDealOutside('1000000001', { hubspot_owner_id: '75123001' })
+    fake.changeDealOutside('1000000002', { hubspot_owner_id: '75123001' })
+    await services.pluginImport.run(owner, 'sample-sales')
+    expect([fieldsOf(one).assignee, fieldsOf(two).assignee]).toEqual(['im-member', 'im-member'])
+    const place = folderOf(two)
+
+    expect(services.companies.removeMember(owner, 'im-leaver').ok).toBe(true)
+    expect(await services.plugins.active(CO, 'sample-sales')).toMatchObject({ ok: true })
+    expect(await install()).toMatchObject({ problem: null, mappingPeople: [{ id: 'im-member', gone: false }, { id: 'im-leaver', gone: true }] })
+    fake.changeDealOutside('1000000001', { hs_next_step: '辞めた後の変更' })
+    fake.changeDealOutside('1000000002', { hubspot_owner_id: '75123002' })
+    expect(await services.pluginImport.run(owner, 'sample-sales')).toMatchObject({ ok: true, value: { status: 'complete' } })
+    expect(fieldsOf(one)).toMatchObject({ next_step: '辞めた後の変更', assignee: 'im-member' })
+    expect(fieldsOf(two).assignee).toBeNull()
+    expect(folderOf(two)).toBe(place)
+    // Saving stays strict: a text naming them is refused.
+    expect(await services.plugins.saveMapping(owner, 'sample-sales', { text })).toMatchObject({ ok: false, body: { code: 'MAPPING_INVALID' } })
+  })
+
   it('the plugin turned off while a new connection\'s account is read: the account is not bound (stillWrites)', async () => {
     const kept = db.prepare("SELECT connection_id, account_id FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-hub'").get(CO)
     expect(services.pluginImport.renewConnection(owner, 'sample-hub').ok).toBe(true)
