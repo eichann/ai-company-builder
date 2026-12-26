@@ -61,9 +61,12 @@ const DYNAMIC_TABLE_SQL: Record<string, string> = {
 
 const HANDLE_SOURCE = 'adapters/sqlite/company-data.ts'
 
-const AT_START = 'the second is a startup migration: rows from before a table or a column, once'
+const AT_START = 'the db/ file is a startup migration: rows from before a table or a column, once'
 const OLDER_BUILD = 'no writer: rows an older build wrote are still read'
-/** Every table whose writers are not exactly one file: all of them, with the reason. A new table never needs a line here. */
+/**
+ * Every table whose writers are not exactly one file: all of them, with the reason. A new table needs no line here.
+ * A trigger's own write (inside a CREATE TRIGGER in db/) is not a writer here: it runs with the statement that fires it.
+ */
 const WRITERS: Record<string, [files: string[], reason: string]> = {
   // Two adapters write it while the server runs.
   records: [['adapters/sqlite/record-contents.ts', 'adapters/sqlite/records.ts'], 'record-contents moves older texts into the content store once'],
@@ -94,24 +97,24 @@ const WRITERS: Record<string, [files: string[], reason: string]> = {
 }
 
 const NAMES_COMPANY = 'one repository over every company: each call is given its company'
-/** Files that write tables and are not part of the company handle. New storage goes behind the handle; this list only shrinks. */
-const WITHOUT_HANDLE: Record<string, string> = {
-  'adapters/sqlite/agent-browser.ts': NAMES_COMPANY,
-  'adapters/sqlite/agent-events.ts': NAMES_COMPANY,
-  'adapters/sqlite/agent-sandbox.ts': NAMES_COMPANY,
-  'adapters/sqlite/agent-stops.ts': NAMES_COMPANY,
-  'adapters/sqlite/browser-blocked-hosts.ts': NAMES_COMPANY,
-  'adapters/sqlite/client-activity.ts': NAMES_COMPANY,
-  'adapters/sqlite/cloud-deliveries.ts': 'a cloud runner is found by its pass alone, before a company is known',
-  'adapters/sqlite/companies.ts': 'the registry of companies itself',
-  'adapters/sqlite/compute-confirmations.ts': NAMES_COMPANY,
-  'adapters/sqlite/job-run-steps.ts': NAMES_COMPANY,
-  'adapters/sqlite/key-broker.ts': 'a broker token is found by its hash, before a company is known',
-  'adapters/sqlite/member-runners.ts': 'the removals belong to no company',
-  'adapters/sqlite/memberships.ts': 'who belongs where, read before a company is chosen',
-  'adapters/sqlite/push-rejections.ts': NAMES_COMPANY,
-  'adapters/sqlite/slack.ts': 'has a handle of its own (sqliteSlackData)',
-  'adapters/sqlite/works.ts': NAMES_COMPANY,
+/** Files that write tables and are not part of the company handle, with those tables. New storage goes behind the handle; this list only shrinks. */
+const WITHOUT_HANDLE: Record<string, [tables: string[], reason: string]> = {
+  'adapters/sqlite/agent-browser.ts': [['agent_browser_history', 'agent_browser_overrides', 'agent_browser_settings', 'agent_browser_sign_ins', 'agent_browser_site_parts'], NAMES_COMPANY],
+  'adapters/sqlite/agent-events.ts': [['agent_event_settings', 'agent_event_settings_history', 'agent_events'], NAMES_COMPANY],
+  'adapters/sqlite/agent-sandbox.ts': [['agent_sandbox_history', 'agent_sandbox_overrides', 'agent_sandbox_settings'], NAMES_COMPANY],
+  'adapters/sqlite/agent-stops.ts': [['agent_stop_clients', 'agent_stops'], NAMES_COMPANY],
+  'adapters/sqlite/browser-blocked-hosts.ts': [['browser_blocked_hosts'], NAMES_COMPANY],
+  'adapters/sqlite/client-activity.ts': [['client_activity'], NAMES_COMPANY],
+  'adapters/sqlite/cloud-deliveries.ts': [['ai_cloud_deliveries', 'ai_cloud_limits', 'ai_cloud_quota_waits'], 'a cloud runner is found by its pass alone, before a company is known'],
+  'adapters/sqlite/companies.ts': [['companies'], 'the registry of companies itself'],
+  'adapters/sqlite/compute-confirmations.ts': [['compute_confirmations'], NAMES_COMPANY],
+  'adapters/sqlite/job-run-steps.ts': [['ai_job_run_steps'], NAMES_COMPANY],
+  'adapters/sqlite/key-broker.ts': [['broker_history', 'broker_keys', 'broker_services', 'broker_settings', 'broker_tokens', 'broker_usage'], 'a broker token is found by its hash, before a company is known'],
+  'adapters/sqlite/member-runners.ts': [['ai_cloud_member_disconnects', 'ai_cloud_member_runners', 'ai_cloud_runner_removals'], 'the removals belong to no company'],
+  'adapters/sqlite/memberships.ts': [['memberships'], 'who belongs where, read before a company is chosen'],
+  'adapters/sqlite/push-rejections.ts': [['push_rejections'], NAMES_COMPANY],
+  'adapters/sqlite/slack.ts': [['slack_accounts', 'slack_apps', 'slack_events_seen', 'slack_history'], 'has a handle of its own (sqliteSlackData)'],
+  'adapters/sqlite/works.ts': [['ai_work_conversations', 'ai_work_turns', 'ai_works'], NAMES_COMPANY],
 }
 
 /** Repositories bound to one company that something besides the handle source builds: the only files that may, with the reason. */
@@ -327,9 +330,13 @@ describe('company-scoped SQL (案 A)', () => {
 
   it('a file that writes a table is part of the company handle, or is listed with its reason', () => {
     const handle = handleModules()
-    const outside = [...new Set([...writers().values()].flat())].filter(f => !f.startsWith('db/') && !handle.has(f)).sort()
-    // A new file here: build its repository in the handle source (forCompany).
-    expect(outside).toEqual(Object.keys(WITHOUT_HANDLE).sort())
+    const outside: Record<string, string[]> = {}
+    for (const [table, files] of writers()) {
+      for (const f of files) if (!f.startsWith('db/') && !handle.has(f)) (outside[f] ??= []).push(table)
+    }
+    // A new file or table here: build its repository in the handle source (forCompany).
+    expect(Object.fromEntries(Object.entries(outside).map(([f, ts]) => [f, ts.sort()])))
+      .toEqual(Object.fromEntries(Object.entries(WITHOUT_HANDLE).map(([f, [ts]]) => [f, [...ts].sort()])))
   })
 
   it('repositories bound to one company are built only by the handle source, or where listed', () => {

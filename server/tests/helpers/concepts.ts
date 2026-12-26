@@ -336,7 +336,7 @@ export function schemaTables(): { tables: string[]; rebuild: string[] } {
   return { tables: [...all].filter(t => !rebuild.includes(t)).sort(), rebuild: rebuild.sort() }
 }
 
-const WRITE = /\b(?:INSERT(?:\s+OR\s+[A-Za-z]+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+[A-Za-z]+)?|DELETE\s+FROM)\s+"?([a-z_][a-z0-9_]*)/g
+const WRITE = /\b(?:INSERT(?:\s+OR\s+[A-Za-z]+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+[A-Za-z]+)?(?=\s+\S+\s+(?:AS\s+\w+\s+)?SET\b)|DELETE\s+FROM)\s+"?([a-z_][a-z0-9_]*)/gi
 
 export interface Write { file: string; table: string }
 
