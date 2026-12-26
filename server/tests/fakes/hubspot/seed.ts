@@ -4,6 +4,8 @@
  * names — design 節目3 §3-1). Ids are numeric strings like HubSpot's.
  */
 
+import type { AskedDeals } from './company-properties'
+
 export interface SeedOwner {
   id: string
   email: string
@@ -36,6 +38,8 @@ export interface Seed {
   deals: SeedDeal[]
   /** Optional so hand-made seeds of milestone 3 tests stay valid. */
   contacts?: SeedContact[]
+  /** What the company's HubSpot has beyond the default one (company-properties.ts). */
+  company?: { deals: AskedDeals }
 }
 
 export const SEED_OWNER_IDS = ['75123001', '75123002', '75123003'] as const

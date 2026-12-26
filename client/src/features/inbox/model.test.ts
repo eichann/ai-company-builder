@@ -243,7 +243,7 @@ test('an AI\'s question: あなた待ち until the server says nothing of it, re
 })
 
 test('知らせの設定: the owner / admin-only kinds are offered to owners / admins only, never when the role is not known; a switch keeps that', () => {
-  const kinds = ['asked', 'job_paused', 'job_proposal', 'job_proposal_returned', 'company_restored', 'browser_shape_changed', 'push_refused'] as const
+  const kinds = ['asked', 'job_paused', 'job_proposal', 'job_proposal_returned', 'company_restored', 'browser_shape_changed', 'push_refused', 'connection_broken'] as const
   assert.deepEqual(noticeKindsForRole(kinds, false), ['asked', 'job_proposal_returned'])
   assert.deepEqual(noticeKindsForRole(kinds, null), ['asked', 'job_proposal_returned'])
   assert.deepEqual(noticeKindsForRole(kinds, true), [...kinds])

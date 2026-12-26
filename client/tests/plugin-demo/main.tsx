@@ -44,10 +44,12 @@ import { createRunPlayer, type SheetRequest } from '../../../plugin-kit/src/run-
 import { pageFunctions } from '../../../plugin-kit/src/demo/page-functions'
 import { clockBandText } from '../../../plugin-kit/src/demo/clock-band'
 import { aiBandBrief, aiBandFull, aiBandSource } from '../../../plugin-kit/src/demo/ai-band'
+import { createPreparedSets, mailPerson, NOT_SENT_NOTE } from '../../../plugin-kit/src/demo/prepared'
 import { OUTSIDE_NOTE, OUTSIDE_WAITING, outsideRows, outsideTitle } from '../../../plugin-kit/src/demo/outside-look'
 import { createConsultChannel } from '../../../plugin-kit/src/demo-consult'
 import { RUN_OPS } from '../../../plugin-kit/src/contract'
 import { createNotYetMarks, NOT_YET_MARK } from '../../../plugin-kit/src/demo/not-yet'
+import type { MailPress } from '../../../plugin-kit/src/demo/prepared'
 import type { DemoData } from '../../../plugin-kit/src/demo/data'
 import type { ConsultItem } from '../../../plugin-kit/src/demo/run-script'
 import type { DemoCheck, DemoStep } from '../../../plugin-kit/src/demo/script'
@@ -142,6 +144,25 @@ function sawRuns() {
   for (const l of notYetListeners) l()
 }
 
+// --- 「確かめて送る」: the app's own card over what the script says the AI prepared (plugin-kit/src/demo/prepared.ts) ----
+/** Something was pressed to go: from then on the guide says that nothing did, whatever step is on view. */
+const notSent = { said: false, listeners: new Set<() => void>() }
+const prepared = createPreparedSets({
+  world, now: storyNow, viewer: () => bridge.viewer, from: 'demo@example.com',
+  onPress: () => {
+    notSent.said = true
+    // The export's trial holds the page to it (demo/play.ts).
+    document.documentElement.dataset.acbDemoPressedSend = 'true'
+    for (const l of notSent.listeners) l()
+  },
+})
+/** The step's own press, once the practice company answered it (not a button pressed too early, which sends nothing). */
+function preparedPressed(step: number) {
+  if (step === guideStep) onPressed?.()
+  // The card folds what went, so its top may be above what is on view: what became of the press is brought back to it.
+  setTimeout(() => document.querySelector('.demo-acb [data-prepared-set]')?.scrollIntoView({ block: 'start' }), 150)
+}
+
 // Each answer takes a moment, as the server's does: a screen that asks many at once meets the app's turns here too.
 const answerAtOnce = bridge.serverCall
 bridge.serverCall = async (op, args, pressed) => { await sleep(30); return answerAtOnce(op, args, pressed) }
@@ -200,11 +221,10 @@ const draftOf = (s: SheetRequest, state: OutboundMailView['state'] = 'draft'): O
   const fields: Record<string, unknown> = got && got.ok ? got.value.record.fields : {}
   const put = (t: string) => t.replace(/\{\{([a-z][a-z0-9_]*)\}\}/g, (_m, f: string) => (fields[f] == null ? '' : String(fields[f])))
   const c = s.sheet
-  // `名前 <address>`, or the address alone.
-  const [, toName, to] = /^(?:(.*?)\s*<)?([^<>]*)>?$/.exec(c ? put(c.to) : '') ?? ['', '', '']
+  const to = c ? mailPerson(put(c.to)) : null
   return {
     id: `outbound_message-demo${`${s.runId}${s.waitId}`.replace(/\W/g, '')}`, state, version: edited?.version ?? 1, hash: `sha256:${'d'.repeat(64)}`, channel: 'email',
-    interactionId: null, from: 'demo@example.com', to: to ? [{ ref: `r${'1'.repeat(24)}`, email: to, name: toName || to, source: 'thread', firstTime: false }] : [], cc: [],
+    interactionId: null, from: 'demo@example.com', to: to ? [{ ref: `r${'1'.repeat(24)}`, email: to.email, name: to.name, source: 'thread', firstTime: false }] : [], cc: [],
     subject: edited?.subject ?? (c?.subject ? put(c.subject) : s.title), body: edited?.body ?? (c ? put(c.body) : ''), bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null,
     sentAt: state === 'sent' ? storyNow() : null, providerMessageId: null, lastChangedBy: edited ? 'human' : 'ai', updatedAt: storyNow(),
     ...(c?.attachments?.length ? { attachments: c.attachments.map((name, i) => ({ name, size: 120_000 + i, sha256: Array.from(name, ch => ch.charCodeAt(0).toString(16)).join('').padEnd(64, '0').slice(0, 64), bytesDeleted: false })) } : {}),
@@ -386,6 +406,9 @@ const recordCard = (recordId: string) => {
   return { record: { ...view, typeLabel: def?.label ?? got.value.record.type }, version: got.value.record.version, fields, history: [], links: [] }
 }
 const quietNotices: NoticesState = { available: true, myTurn: { total: 0, items: [], resting: 0 }, notices: { available: true, unread: 0, items: [] } } as NoticesState
+/** A change waiting in 「確かめて送る」, opened on its own card: that card's presses are not played here. */
+const ONLY_BY_THE_SET = { success: false as const, offline: false, code: null, error: 'デモでは、このカードからは押せません。記録の画面の［確かめて送る］から押してください。' }
+const mailAnswer = (r: MailPress) => (r.ok ? { success: true as const, draft: r.draft } : { success: false as const, offline: false, code: r.code, error: r.error })
 /** とまり's one conversation, kept for this page only. */
 let tomariSession: ChatSession = { id: 'tomari-demo0000000000000000000000', companyId: COMPANY, title: 'とまり', messages: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() } as unknown as ChatSession
 const api: Partial<ElectronAPI> = {
@@ -437,15 +460,32 @@ const api: Partial<ElectronAPI> = {
     } }
   },
   listPersonSteps: async () => [],
+  // 「確かめて送る」 on a record's page, and each of its things on its own card (nothing leaves the page).
+  getPreparedSet: async (_c, recordId) => ({ success: true, prepared: prepared.of(recordId), names: {} }),
+  pressPreparedSet: async (_c, runId, input) => {
+    const r = await prepared.press(runId, input)
+    if (!r.ok) return { success: false, offline: false, code: r.code, error: r.error }
+    await sleep(300)
+    preparedPressed(r.step)
+    return { success: true, press: r.press }
+  },
+  getApproval: async (_c, id) => {
+    const approval = prepared.approval(id)
+    return approval ? { success: true, approval, names: Object.fromEntries(data.sample.people.map(p => [p.id, p.name])) } : { success: false, offline: false, code: null, error: '（デモ）見本にないお願いです' }
+  },
+  approveApproval: async () => ONLY_BY_THE_SET,
+  sendBackApproval: async () => ONLY_BY_THE_SET,
+  withdrawApproval: async () => ONLY_BY_THE_SET,
   // The core's send confirmation answers from the run's draft; sending settles the run (nothing leaves the page).
-  getOutboundMail: async () => (sheets.current ? { success: true, draft: draftOf(sheets.current) } : { success: false, offline: false, code: null, error: '（デモ）' }),
-  getOutboundMailRecipients: async () => {
-    if (!sheets.current) return { success: false, offline: false, code: null, error: '（デモ）' }
-    const draft = draftOf(sheets.current)
-    return { success: true, draft, recipients: { recipients: draft.to } } as never
+  getOutboundMail: async (_c, id) => (prepared.mail(id) ? { success: true, draft: prepared.mail(id)! } : sheets.current ? { success: true, draft: draftOf(sheets.current) } : { success: false, offline: false, code: null, error: '（デモ）' }),
+  getOutboundMailRecipients: async (_c, id) => {
+    const draft = prepared.mail(id) ?? (sheets.current && draftOf(sheets.current))
+    if (!draft) return { success: false, offline: false, code: null, error: '（デモ）' }
+    return { success: true, draft, recipients: { recipients: [...draft.to, ...draft.cc] } } as never
   },
   addOutboundMailRecipient: async () => ({ success: false, offline: false, code: null, error: 'デモなので、宛先は足せません。' }),
-  updateOutboundMail: async (_c, _id, edit) => {
+  updateOutboundMail: async (_c, id, edit) => {
+    if (prepared.mail(id)) return mailAnswer(prepared.editMail(id, edit))
     const s = sheets.current
     if (!s) return { success: false, offline: false, code: null, error: '（デモ）' }
     const e = edit as { subject?: string; body?: string; toRefs?: string[] }
@@ -458,14 +498,20 @@ const api: Partial<ElectronAPI> = {
   removeOutboundMailAttachment: async () => {
     return { success: false, offline: false, code: null, error: 'デモなので、付いているファイルは外せません。' }
   },
-  sendOutboundMail: async () => {
+  sendOutboundMail: async (_c, id, hash) => {
+    if (prepared.mail(id)) {
+      const r = await prepared.sendMail(id, hash)
+      if (r.ok) preparedPressed(r.step)
+      return r.ok ? { success: true, draft: r.draft, outcome: 'sent', message: '（デモ）送ったことにしました。本物のメールは送りません。' } : mailAnswer(r)
+    }
     const s = sheets.current
     if (!s) return { success: false, offline: false, code: null, error: '（デモ）' }
     const sent = draftOf(s, 'sent')
     void settleSheet('sent')
     return { success: true, draft: sent, outcome: 'sent', message: '（デモ）送ったことにしました。本物のメールは送りません。' }
   },
-  discardOutboundMail: async () => {
+  discardOutboundMail: async (_c, id) => {
+    if (prepared.mail(id)) return { success: false, offline: false, code: null, error: 'デモなので、この下書きは捨てられません。' }
     const s = sheets.current
     if (!s) return { success: false, offline: false, code: null, error: '（デモ）' }
     void settleSheet('discarded')
@@ -555,7 +601,7 @@ function frameOf(step: DemoStep): HTMLIFrameElement | null {
 async function showScreen(step: DemoStep) {
   const ctx = step.screen.hello.context as { slot?: string; recordId?: string } | undefined
   if (ctx?.slot === 'record_section' && ctx.recordId) {
-    document.querySelector<HTMLButtonElement>('[data-destination-strip] button:not([data-destination^="plugin:"]):not([data-destination="tomari"])')?.click()
+    leavePluginTab()
     await runCommand('record.open', { recordId: ctx.recordId })
   } else document.querySelector<HTMLButtonElement>(`[data-destination="${pluginTabId(REF)}"]`)?.click()
 }
@@ -588,21 +634,35 @@ function sheetPressed(label: string) {
 }
 async function until(done: () => boolean, maxMs = 30_000) { const t = performance.now(); while (!done() && performance.now() - t < maxMs) await sleep(60) }
 const appButton = (name: string) => Array.from(document.querySelectorAll<HTMLElement>('.demo-acb button')).find(b => b.getClientRects().length > 0 && !b.hasAttribute('disabled') && (b.closest('[data-inbox-row]') ?? b).textContent?.includes(name) && b.textContent?.trim())
+/** A step on ACB's own page: one of its places, or a record with what the AI prepared for it. */
+const onAcbPage = (step: DemoStep) => !!step.app || !!step.prepared
+/** Out of the plugin's tab, to ACB's own first place (a record opens beside it). */
+const leavePluginTab = () => document.querySelector<HTMLButtonElement>('[data-destination-strip] button:not([data-destination^="plugin:"]):not([data-destination="tomari"])')?.click()
+/**
+ * In little room (a narrow window, or 「外のサービスでの見え方」 beside it) a record's page does not fit beside the list and the
+ * consultation: both are put away with the app's own buttons while the step is on view, and come back after it.
+ */
+function makeRoom(): () => void {
+  if ((document.querySelector('.demo-acb')?.clientWidth ?? 0) >= 1000) return noop
+  const put = Array.from(document.querySelectorAll<HTMLButtonElement>('.demo-acb [role="group"][aria-label="画面の形"] button[aria-pressed="true"]'))
+  for (const b of put) b.click()
+  return () => { for (const b of put) if (b.isConnected && b.getAttribute('aria-pressed') === 'false') b.click() }
+}
 /** What is seen in ACB's own place (a step with `app`), outside the plugin's frame. */
 const inApp = (c: DemoCheck) => Array.from(document.querySelectorAll<HTMLElement>('.demo-acb')).some(e => e.innerText.includes(c.text))
 async function checkIn(step: DemoStep, all: DemoCheck[]): Promise<string[]> {
   if (all.length === 0) return []
   let given = false
   // Seen around the screen, or in it (the frame looks for as long as the demo waits), whichever comes first.
-  const around = until(() => given || all.every(inApp), step.app ? 15_000 : data.checkWaitMs).then(() => (all.every(inApp) ? [] : null))
+  const around = until(() => given || all.every(inApp), onAcbPage(step) ? 15_000 : data.checkWaitMs).then(() => (all.every(inApp) ? [] : null))
   const inside = checkFrame(step, all).then(missing => (missing.length && all.every(inApp) ? [] : missing))
-  const first = await Promise.race(step.app ? [inside, around.then(r => r ?? inside)] : [inside])
+  const first = await Promise.race(onAcbPage(step) ? [inside, around.then(r => r ?? inside)] : [inside])
   given = true
   return first
 }
 async function checkFrame(step: DemoStep, list: DemoCheck[]): Promise<string[]> {
   // An entry of ACB's own opens the screen: its frame may still be on its way.
-  if (step.app) await until(() => !!frameOf(step)?.contentWindow && ready.has(frameOf(step)!.contentWindow!), 15_000)
+  if (onAcbPage(step)) await until(() => !!frameOf(step)?.contentWindow && ready.has(frameOf(step)!.contentWindow!), 15_000)
   const f = frameOf(step)
   if (!f?.contentWindow) return list.map(c => `「${c.text}」`)
   const id = ++checkSeq
@@ -618,15 +678,15 @@ function askFrame(step: DemoStep, m: Record<string, unknown>): Promise<string[]>
 const goTo = (step: DemoStep) => (step.go ? askFrame(step, { kind: 'go', names: step.go }) : Promise.resolve([]))
 /** The step's button of ACB itself glows; pressing it is the step's press. */
 let markedApp: HTMLElement | null = null
-function markApp(name: string | null) {
+function markApp(name: string | null, itsClick = true) {
   if (markedApp) { markedApp.removeAttribute('data-acb-demo-target'); markedApp.style.outline = ''; markedApp = null }
   const b = name ? appButton(name) : null
   if (!b) return
   markedApp = b
   b.setAttribute('data-acb-demo-target', '')
   Object.assign(b.style, { outline: '3px solid #f5a524', outlineOffset: '-2px' })
-  // A row of お知らせ tells it once its screen is open (above).
-  if (!b.closest('[data-inbox-row]')) b.addEventListener('click', () => { if (markedApp === b) { markApp(null); onPressed?.() } }, { once: true })
+  // A row of お知らせ tells it once its screen is open (above); 「確かめて送る」 once it is answered (`preparedPressed`).
+  if (itsClick && !b.closest('[data-inbox-row]')) b.addEventListener('click', () => { if (markedApp === b) { markApp(null); onPressed?.() } }, { once: true })
 }
 /** Ask the consult a scripted question in the real chat (typed into its input and sent, as a member would). */
 async function askInChat(q: string) {
@@ -667,7 +727,7 @@ async function applyAi(index: number): Promise<string | null> {
   return aiApplied.get(index)!
 }
 /** Whether the step keeps the screen the step before it left open (runs keep playing on it). */
-const keepsScreen = (i: number) => i > 0 && !data.steps[i].ai && data.steps[i - 1].screen.id === data.steps[i].screen.id && data.steps[i - 1].as === data.steps[i].as
+const keepsScreen = (i: number) => i > 0 && !data.steps[i].ai && !data.steps[i - 1].prepared && data.steps[i - 1].screen.id === data.steps[i].screen.id && data.steps[i - 1].as === data.steps[i].as
 let openedFor = 0
 
 function Guide() {
@@ -685,6 +745,7 @@ function Guide() {
   const context = useSyncExternalStore(watchScreenContext, screenContextNow)
   const step = data.steps[index]
   const press = step.press
+  const saidNotSent = useSyncExternalStore(cb => { notSent.listeners.add(cb); return () => { notSent.listeners.delete(cb) } }, () => notSent.said)
   useSyncExternalStore(cb => { notYetListeners.add(cb); return () => { notYetListeners.delete(cb) } }, () => notYetSeen)
   useEffect(() => { try { sessionStorage.setItem(NOTES_KEY, JSON.stringify(notes)) } catch { /* a file page may have none */ } }, [notes])
 
@@ -693,6 +754,7 @@ function Guide() {
   useEffect(() => {
     let live = true
     let wasPressed = false
+    let putBack = noop
     const afterPress = async () => {
       if (wasPressed || !live) return
       wasPressed = true
@@ -715,9 +777,14 @@ function Guide() {
       const problem = await applyAi(index)
       if (!live) return
       if (problem) { setState({ tone: 'ng', text: `AI の出力（記録）が、いまの見本に当てはまりません: ${problem}` }); return }
-      if (step.app) {
-        document.querySelector<HTMLButtonElement>(`[data-destination="${step.app}"]`)?.click()
+      if (onAcbPage(step)) {
         openedFor = index
+        if (step.prepared) {
+          prepared.open(index, step.prepared, step.as)
+          leavePluginTab()
+          await runCommand('record.open', { recordId: step.prepared.record }).catch(() => {})
+          if (live) putBack = makeRoom()
+        } else document.querySelector<HTMLButtonElement>(`[data-destination="${step.app}"]`)?.click()
         if (step.open) await runCommand('record.open', { recordId: step.open }).catch(() => {})
         // Its way in ACB's own place (お知らせ's tab), pressed as the member would.
         for (const name of step.go ?? []) { await until(() => !!appButton(name), 3000); appButton(name)?.click(); await sleep(300) }
@@ -726,7 +793,7 @@ function Guide() {
         if (missing.length && !strayed) { setState({ tone: 'ng', text: `台本と画面が合いません（開いたとき）: ${missing.join('、')} が見えません` }); return }
         await sleep(400)
         if (!live || wasPressed) return
-        if (press && 'app' in press) markApp(press.app)
+        if (press && 'app' in press) markApp(press.app, !step.prepared)
         setState({ tone: 'ok', text: press ? '光っている所を押すか、［次へ］で進みます' : '台本どおりです。［次へ］で進みます' })
         return
       }
@@ -755,7 +822,7 @@ function Guide() {
       if (sheetStep && ahead[0] === sheetStep) { ahead.shift(); void afterPress(); return }
       setState({ tone: 'ok', text: press ? '光っている所を押すか、［次へ］で進みます' : step.consult ? '光っている問いを押すか、［次へ］で進みます' : index === data.steps.length - 1 ? 'ここまでです。どの画面も、このまま触れます' : '台本どおりです。［次へ］で進みます' })
     })()
-    return () => { live = false; markApp(null); onPressed = null; onAnswered = null; sheetStep = null }
+    return () => { live = false; putBack(); markApp(null); onPressed = null; onAnswered = null; sheetStep = null }
   }, [index, step, press])
 
   async function next() {
@@ -768,6 +835,12 @@ function Guide() {
           await until(() => !!markedApp || pressedRef(), 8000)
           if (pressedRef()) return
           await until(() => !!appButton(press.app), 2000)
+          if (step.prepared) {
+            // The real button counts a press only once what it sends has been on screen a moment (useSettledPress.ts).
+            appButton(press.app)?.scrollIntoView({ block: 'center' })
+            await until(() => pressedRef() || appButton(press.app)?.getAttribute('aria-disabled') !== 'true', 5000)
+            if (pressedRef()) return
+          }
           appButton(press.app)?.click()
           await until(() => pressedRef(), 8000)
           if (!pressedRef()) { setState({ tone: strayed ? 'ok' : 'ng', text: strayed ? GO_ON : `台本の［${press.app}］が画面にありません` }); if (strayed) setPressed(true); return }
@@ -791,7 +864,8 @@ function Guide() {
       // What pressing changed is checked (and shown) before moving on, whoever pressed.
       if (press || step.consult) await until(() => document.getElementById('check')?.dataset.state !== 'wait' && pressedRef(), data.checkWaitMs + 5000)
       if (document.getElementById('check')?.dataset.state === 'ng') return
-      await sleep(600)
+      // What became of the set stays on view long enough to be read (it is the whole point of its step).
+      await sleep(step.prepared ? 2500 : 600)
       if (index < data.steps.length - 1) setIndex(index + 1)
       else { setDone(true); setState({ tone: 'ok', text: 'デモはここまでです' }) }
     } finally { setBusy(false) }
@@ -839,6 +913,8 @@ function Guide() {
       <div className="demo-bar-when"><span className="demo-bar-small">デモ {at?.day}</span>{at && <span className="demo-bar-clock">{at.time}</span>}</div>
       <div aria-live="polite">
         <p className="demo-bar-title"><span id="step-count" className="demo-bar-small">{index + 1} / {data.steps.length}</span>{'　'}<span id="step-title">{done ? 'おしまい' : step.title}</span>{!done && !step.already && notYetMarks.of(index).length > 0 && <span id="not-yet" className="demo-bar-later">{NOT_YET_MARK}</span>}</p>
+        {/* Beside a card that says 「送りました」, and on every step after it. */}
+        {saidNotSent && <p id="demo-not-sent" role="status" className="demo-bar-not-sent">{NOT_SENT_NOTE}</p>}
         <p id="step-say" className="demo-bar-say">{done ? '見てくださってありがとうございました。どの画面も、このまま触れます。' : step.say}</p>
         {/* A step started by a time: an example of that step's run (the demo's own clock does not move). */}
         {!done && clockBandText(step) !== null && <p id="clock" role="status" className="demo-bar-small">{clockBandText(step)}</p>}

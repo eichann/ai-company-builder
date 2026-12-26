@@ -142,6 +142,8 @@ export interface NotificationServiceDeps {
   browserLoginWaitNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
   /** 任せた催促 (`entrusted_reminder`, services/mail/entrusted-reminders.ts `noticeText`): its words for the member now, or null (not shown). Absent → never shown. */
   reminderNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
+  /** A connector whose key its service refuses (`connection_broken`, services/plugins/plugin-key-refusals.ts): its words while it stands, or null (not shown). Absent → never shown. */
+  keyRefusedNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
   /** 「OK を省く」 (`ok_waiver`, services/ok-waivers.ts `noticeText`): its words for the member now, or null (not shown). Absent → never shown. */
   okWaiverNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
   /** An AI's question whose turn is the member's (`run_question`, services/run-questions.ts): its words and which question, or null (not shown). Absent → never shown. */
@@ -1317,6 +1319,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const shapeNotice = (r: NotificationRow) => deps.browserShapeNoticeOf?.(member, r.dedupeKey) ?? null
       const pcReadyNotice = (r: NotificationRow) => deps.browserPcReadyNoticeOf?.(member, r.dedupeKey) ?? null
       const loginWaitNotice = (r: NotificationRow) => deps.browserLoginWaitNoticeOf?.(member, r.dedupeKey) ?? null
+      const keyRefusedNotice = (r: NotificationRow) => deps.keyRefusedNoticeOf?.(member, r.dedupeKey) ?? null
       const reminderNotice = (r: NotificationRow) => deps.reminderNoticeOf?.(member, r.dedupeKey) ?? null
       // 「OK を省く」: asked once per row (the filter and the words read the same answer).
       const waiverTexts = new Map<string, string | null>()
@@ -1387,6 +1390,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (r.kind === 'browser_shape_changed') return r.recordId === '' && shapeNotice(r) !== null
         if (r.kind === 'browser_pc_ready') return r.recordId === '' && pcReadyNotice(r) !== null
         if (r.kind === 'browser_login_waiting') return r.recordId === '' && loginWaitNotice(r) !== null
+        if (r.kind === 'connection_broken') return r.recordId === '' && keyRefusedNotice(r) !== null
         if (r.kind === 'entrusted_reminder') return r.recordId === '' && reminderNotice(r) !== null
         if (r.kind === 'run_question') return r.recordId === '' && questionNotice(r) !== null
         if (r.kind === 'ok_waiver') return r.recordId === '' && waiverNotice(r) !== null
@@ -1498,6 +1502,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         }
         if (r.kind === 'browser_login_waiting') {
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: loginWaitNotice(r) as string, createdAt: r.createdAt, read }
+        }
+        if (r.kind === 'connection_broken') {
+          return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: keyRefusedNotice(r) as string, createdAt: r.createdAt, read }
         }
         if (r.kind === 'entrusted_reminder') {
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: reminderNotice(r) as string, createdAt: r.createdAt, read }

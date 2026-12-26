@@ -41,6 +41,7 @@ import type { createRecordService } from '../services/records'
 import type { TaskSettingsService } from '../services/task-settings'
 import type { WorkSwitches } from '../services/work-switches'
 import type { CompositionShared } from './shared'
+import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
 import type { CompanyDataSource } from '../ports/company-data'
 import { sha256TokenDigest } from '../adapters/system'
 import { companySkillTree } from '../lib/skill-trees'
@@ -53,11 +54,11 @@ import { createPluginTrustService } from '../services/plugins'
 import { diskPluginTrustFiles } from '../adapters/plugin-trust-files'
 import { nodePluginTrustCrypto } from '../adapters/plugin-trust-crypto'
 import { createPluginRoleService } from '../services/plugins'
-import { parsePluginRunStep, type OperationRoleHolds, type RunStepOf } from '../services/plugins'
+import { type OperationRoleHolds, type RunStepOf } from '../services/plugins'
 import { createPluginStepService } from '../services/plugins'
 import { skillsTakenBySetWatches } from '../services/job-set-watch'
 import type { PluginShelf } from '../services/plugins'
-import type { Member } from '../services/access'
+import { hasFullAccess, type Member } from '../services/access'
 import type { Outcome } from '../services/outcome'
 import type { JobService } from '../services/jobs'
 import type { ActorInput, AfterActionListener, RoleHolders } from '../services/record-engine/types'
@@ -100,6 +101,8 @@ export interface PluginServicesWiringDeps {
   tellTogether: Parameters<typeof createPluginImportService>[0]['tellTogether']
   recordChanged: ExternalWriterDeps['recordChanged']
   recordWritten: ExternalWriterDeps['recordWritten']
+  /** Tells these members' apps to read their notices again. */
+  noticesChanged: (companyId: string, userIds: string[]) => void
   /** Built later; called only after construction. */
   records: () => Pick<ReturnType<typeof createRecordService>, 'settings' | 'updateSettings' | 'query'>
   identities: () => Pick<ReturnType<typeof createIdentityService>, 'sameActor'>
@@ -126,10 +129,19 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
   const pluginShelf = createPluginShelf(diskPluginShelf(deps.pluginsDir))
   // The operator's stop list kept fresh for the synchronous checks (`stoppedNow`; unwatched, they fail closed once it ages).
   pluginShelf.watchStops()
+  /** Which value a company key holds now (never the value): one for whoever asks, so that they mean the same value. */
+  const keyStamp = (companyId: string, keyId: string): string | null => {
+    const key = brokerKeys.find(companyId, keyId)
+    return key ? `${key.id}.${key.secretUpdatedAt}` : null
+  }
   const pluginUse = createPluginUse({ companyData: shared.companyData, shelf: pluginShelf })
   const plugins = createPluginService({
     ...shared,
     shelf: pluginShelf,
+    keyRefusals: {
+      fullAccessIds: companyId => memberships.listByCompany(companyId).filter(m => hasFullAccess(m.role)).map(m => m.user_id),
+      keyStamp, timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE, noticesChanged: deps.noticesChanged,
+    },
     retiredType: typeRetired,
     usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
     companyKey: (companyId, keyId) => {
@@ -163,6 +175,8 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
     },
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     nowMs: () => shared.clock.nowMs(),
+    keyStamp,
+    keyAnswered: plugins.keyAnswered,
   })
   const externalRecords = createExternalRecordWriter({
     ...shared,
@@ -174,10 +188,6 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
   })
   const pluginAudiences = createPluginAudienceService({ ...shared, memberships, plugins, changed: deps.readAgain, concerned })
   const pluginUsers = createPluginUsersService({ ...shared, memberships, plugins, changed: deps.readAgain })
-  const keyStamp = (companyId: string, keyId: string): string | null => {
-    const key = brokerKeys.find(companyId, keyId)
-    return key ? `${key.id}.${key.secretUpdatedAt}` : null
-  }
   const pluginImport = createPluginImportService({
     ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire, retiredType: typeRetired,
     roleOf, tellTogether, keyStamp,
@@ -322,13 +332,8 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
   })
   // A meeting read moves its まとまり to the business plugin's step for it (plan C5, plugin-steps.md).
   deps.recordEngine.useAfterAction((member, actor, done) => pluginSteps.afterAct(member, actor, done))
-  deps.runSubjects.usePluginSteps({
-    isPluginStep: step => parsePluginRunStep(step) !== null,
-    turnOf: (member, recordId, step) => pluginSteps.turnOf(member, recordId, step),
-    pinForRun: (member, recordId, step) => pluginSteps.pinForRun(member, recordId, step),
-    claimRefusal: (member, recordId, step) => pluginSteps.claimRefusal(member, recordId, step),
-    afterDoneRun: (member, run) => pluginSteps.afterDoneRun(member, run),
-  })
+  // The service itself, never a lambda per method: one that names fewer arguments than it is given still compiles, and drops the rest.
+  deps.runSubjects.usePluginSteps(pluginSteps)
   const runStepOf: RunStepOf = (companyId, run) => pluginSteps.stepOfRun(companyId, run)
   deps.pluginOperations.usePinnedSteps(runStepOf)
   // C2 「配る道」: the packages the members' apps keep, listed in their agent policy (pinned versions of open work too).

@@ -8,7 +8,7 @@
 // outside system through the relay is chosen by department / member and an
 // empty choice is said plainly (the server refuses turning on), and that the
 // page speaks without jargon.
-import { screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -17,6 +17,7 @@ import IntegrationsPage from '@/app/companies/[id]/integrations/page'
 import { ConnectorDetailPage } from '@/app/companies/[id]/integrations/connector-detail'
 import { BusinessDetailPage, BusinessListPage, BusinessesLeftCard } from '@/components/business/business-pages'
 import { SkillShelfPage } from '@/components/skill-shelf/skill-shelf-page'
+import { StatusBadge } from '@/components/plugins/plugin-parts'
 import { NAV_ITEMS } from '@/components/app/app-shell'
 import type { BrokerKeySummary, BrokerView, Capabilities, CoreConnectorsView, GoogleAdminView, GoogleGrantSummary, PluginDetail, PluginListItem, SlackAdminView, SlackGrantSummary } from '@/lib/api'
 import { autoUnavailable, changeMappingField, changeUnattended, closingNote, mappingRows, mappingToYaml, unattendedOf } from '@/lib/integrations'
@@ -821,6 +822,22 @@ describe('a business names its own outside service, and shows a mapping and an i
     ...salesPkg, id: 'sample-portal-care', label: '見本のお問い合わせ', version: '0.1.0', types: ['inquiry'],
     connector: { id: 'sample-portal', minVersion: '1.0.0', label: '見本のポータル', records: false },
   }
+
+  it('the service refuses the key: said on the business and on the connector, never 「動いています」; a stop said first is not replaced by it', async () => {
+    const business: PluginListItem = { ...salesItem, install: { ...salesItem.install!, keyRefused: true } }
+    const connector = (problem: null | 'off'): PluginListItem => ({ ...item, install: { ...item.install!, enabled: problem === null, problem, keyRefused: true } })
+    stubApi(ownerCapabilities, { [`GET ${base}/plugins/corporate-sales`]: { body: ok({ ...salesDetail, plugin: business }) } }, false, [business])
+    nav.search = 'tab=overview'
+    const page = renderInCompany(<BusinessDetailPage pluginId="corporate-sales" />)
+    expect(await screen.findByText('HubSpot の鍵が断られました。続くようなら、「つなぎ先」で新しい鍵にしてください。記録はそのまま使えます。')).toBeInTheDocument()
+    expect(screen.queryByText('HubSpot とつながっています。')).toBeNull()
+    page.unmount()
+    const badge = render(<StatusBadge item={connector(null)} />)
+    expect(badge.container).toHaveTextContent('鍵が断られました')
+    expect(badge.container).not.toHaveTextContent('動いています')
+    badge.rerender(<StatusBadge item={connector('off')} />)
+    expect(badge.container).not.toHaveTextContent('鍵が断られました')
+  })
 
   it('a business that only reads through calls (sample-portal-care): no mapping, no import, no HubSpot', async () => {
     const care: PluginListItem = { id: 'sample-portal-care', versions: [carePkg], install: { ...salesItem.install!, version: '0.1.0', mappingVersion: 0 } }

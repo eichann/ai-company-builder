@@ -188,7 +188,7 @@ test('a sign-in answer that arrives after leaving the server is not kept: the ol
     ? new Promise<Response>(resolve => { answer = resolve })
     : new Response('{}')) as typeof fetch
   try {
-    const auth = registerAuthIpc(ipc, { session, serverUrl: () => server, onSignedOut: () => {} })
+    const auth = registerAuthIpc(ipc, { session, serverUrl: () => server, onLeaving: () => {}, onSignedOut: () => {} })
     const signingIn = handlers.get('auth:signIn')!({}, 'me@example.com', 'pw', server) as Promise<{ success: boolean }>
     await new Promise(resolve => setImmediate(resolve))
     // The member confirmed another server meanwhile: main signs out, then saves it.

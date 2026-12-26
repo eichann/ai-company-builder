@@ -113,6 +113,8 @@ export function jobNoticeTarget(kind: string): 'jobs' | 'none' | null {
   if (kind === 'browser_shape_changed') return 'none'
   // The server refused a sync by its limits (push-check.md "Limits on receiving"): its text says who to ask.
   if (kind === 'push_refused') return 'none'
+  // A connected service refuses its key: put right in the admin console.
+  if (kind === 'connection_broken') return 'none'
   return null
 }
 
