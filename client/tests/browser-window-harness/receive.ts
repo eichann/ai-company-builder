@@ -125,7 +125,7 @@ app.whenReady().then(async () => {
     return seen
   }
   const out: Record<string, unknown> = {}
-  const done = async (name: string, run: Promise<unknown>) => { running = name; out[name] = await run }
+  const done = async (name: string, run: Promise<unknown>) => { running = name; out[name] = await run; console.log(`${name}: ${JSON.stringify(out[name])}`) }
   for (const name of ['リンク', '名前つき', '転送', '別の窓', 'データ', '遅い', '大きめ', '条件で出力', '移動', '窓で開く', '枠で開く', 'ページで作る', '大きすぎ', '途中で切れる', '表計算', 'よその枠が作る', '別の場所', 'よその置き場', '送信して出力']) {
     await done(name, one(async w => { const did = await w.press(name); return [did?.outcome, did?.appStopped ?? null] }))
   }

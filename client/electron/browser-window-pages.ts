@@ -171,10 +171,11 @@ export function createSitePages<Window extends SiteWindow<Page>, Page extends Si
           } catch {
             // The end of the move broken off may be taken for this one's: known once the window stops loading.
             if (!c.isDestroyed() && c.isLoading()) await new Promise<void>(resolve => { c.once('did-stop-loading', () => resolve()); c.once('destroyed', () => resolve()) })
-            // Whoever takes a file has to be told which window brought it: this one stays until then.
+            // Whoever takes a file has to be told which window brought it: this one stays until then, and goes only after the
+            // browser's own event for the file is over (closed inside it, the browser would go on with a window that is gone).
             if (state.files && !c.isDestroyed()) await new Promise<void>(resolve => {
               let timer: ReturnType<typeof setTimeout> | undefined
-              const over = () => { clearTimeout(timer); c.session.removeListener('will-download', over); resolve() }
+              const over = () => { clearTimeout(timer); c.session.removeListener('will-download', over); setImmediate(resolve) }
               timer = setTimeout(over, SECOND_WINDOW_FILE_MS)
               c.session.once('will-download', over)
               c.once('destroyed', over)

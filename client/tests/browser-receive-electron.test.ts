@@ -42,7 +42,7 @@ before(async () => {
     })
     stopWithTempDirs(child)
     let out = ''
-    child.stdout.on('data', chunk => { out += chunk })
+    child.stdout.on('data', chunk => { out += chunk; if (process.env.CI) process.stdout.write(chunk) })
     child.stderr.on('data', chunk => { out += chunk })
     let timedOut = false
     const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, 330_000)
@@ -55,7 +55,6 @@ before(async () => {
   const read = JSON.parse(text) as typeof result & { error?: string }
   assert.equal(read.error, undefined, read.error)
   result = read
-  for (const [name, r] of Object.entries(read as Record<string, Partial<Case>>)) console.log(`${name}: ${JSON.stringify([r.said, r.got, r.order])}`)
 })
 
 const seen = (names: string[]) => Object.fromEntries(names.map(n => [n, [result[n].said, ...result[n].got]]))

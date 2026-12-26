@@ -133,6 +133,8 @@ void test('a second window whose first page turns out to be a file stays until t
   await new Promise(r => setTimeout(r, 50))
   assert.equal(second.isDestroyed(), false)
   assert.equal(downloads(w, second), true)
+  for (let i = 0; i < 20; i++) await Promise.resolve()
+  assert.equal(second.isDestroyed(), false, 'not inside the browser\'s own event for the file')
   await until(() => second.isDestroyed())
   assert.ok(!w.told.includes('end'))
   w.window.close()
