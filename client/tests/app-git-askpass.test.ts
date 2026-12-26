@@ -84,10 +84,13 @@ test('the computer\'s own git is given as the full path of a file', () => withDi
   const bin = path.join(base, 'bin')
   mkdirSync(path.join(bin, 'folder', name), { recursive: true })
   writeFileSync(path.join(bin, name), '', { mode: 0o755 })
-  const relative = path.relative(process.cwd(), bin)
   const search = (...dirs: string[]) => findSystemGit(dirs.join(path.delimiter), [])
-  assert.equal(search('', '.', relative, path.join(bin, 'folder')), undefined)
-  assert.equal(search('', '.', relative, bin), path.join(bin, name))
+  const cwd = process.cwd()
+  process.chdir(bin)
+  try {
+    assert.equal(search('', '.', path.join('..', 'bin'), path.join(bin, 'folder')), undefined)
+    assert.equal(search('', '.', path.join('..', 'bin'), bin), path.join(bin, name))
+  } finally { process.chdir(cwd) }
 }))
 
 test('Windows: with no git to run at all, the app still names one by its full path', { skip: posix ? 'a Mac and Linux have /usr/bin/git' : false }, () => withDir(appGitDir => {
