@@ -10,7 +10,8 @@ import {
   BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browserAllUnread, browserPageAsksSignIn, browseLogStep, pageWithScreen,
   type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot,
 } from '../../../shared/browser-browse'
-import { workRetrySentence, workValueNamed, type WorkAnswer, type WorkEnd, type WorkStopReason } from '../../../shared/browser-frame-writes'
+import { workRetrySentence, workValueNamed, type WorkAnswer } from '../../../shared/browser-frame-writes'
+import type { WorkEnd, WorkStopReason } from '../../../shared/browser-work-outcome'
 import { answerProblemOf, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import { readToolsetAnswer, toolsetHistory, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import { BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep } from '../../../../shared/core/browser-run-log'

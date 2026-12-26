@@ -63,7 +63,7 @@ export const recordsRoute = new Hono()
 const HUMAN = { kind: 'human' } as const
 /** A person's action, with the provenance their app reports (informational only, never authorizes: record-engine.ts). */
 const humanWith = (body: unknown) => ({ ...HUMAN, ...selfReportedProvenance(body) })
-const { records, recordEngine, recordAiTokens, decisions, meetingOutputs, bundleKinds, recordFind, pluginImport } = services
+const { records, recordEngine, recordAiTokens, decisions, meetingOutputs, bundleKinds, recordFind, pluginImport, notifications } = services
 
 recordsRoute.get('/records/settings', companyMember, async (c) => {
   const member = c.var.member
@@ -127,7 +127,8 @@ recordsRoute.get('/records/my-turn', companyMember, async (c) => {
   // The person's turn, its count and the app's notices of what is new leave out what 決めること does (routes/decide.ts); the
   // AI's own look-up (`/records-ai/my-turn`) does not: it must know what waits already. A failed read hides nothing.
   const preparing = await services.preparedPress.preparing(member).catch(() => new Set<string>())
-  return answer(c, records.myTurn(member, preparing))
+  const turn = records.myTurn(member, preparing)
+  return answer(c, turn.ok ? { ...turn, value: notifications.markTurn(member.companyId, turn.value) } : turn)
 })
 
 recordsRoute.get('/records/ai-turn', companyMember, async (c) => {

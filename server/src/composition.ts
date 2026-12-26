@@ -566,7 +566,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   let followSheets: ((companyId: string, entry: RecordChange['entry']) => void) | null = null
   // What a sent mail finishes may have waited for this entry (mail/outbound-mail.ts `recordWritten`; built below too).
   let followSentMails: ((companyId: string, change: RecordChange) => void) | null = null
+  // A question of a turn the record has left ends with it (services/run-questions.ts `workMoved`; built below too).
+  let followQuestions: ((companyId: string, entry: RecordChange['entry']) => void) | null = null
   const recordWritten = (companyId: string, change: RecordChange) => {
+    try { followQuestions?.(companyId, change.entry) } catch (err) { logError('records', 'Ending a question of a moved work failed', err, { company: logId(companyId) }) }
     followSheets?.(companyId, change.entry)
     followSentMails?.(companyId, change)
   }
@@ -893,6 +896,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       && meetsMinimumAppVersion(repos.clientActivity.forCompany(companyId).get(userId)?.client_version, RUN_QUESTIONS_APP_VERSION),
     changed: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
   })
+  followQuestions = runQuestions.workMoved
   // 「もう一度」 of an occurrence (jobs.md, B PR 5b; composition/jobs.ts).
   const { jobRetry } = wireJobRetry({
     shared, jobs, agentStops, aiRuns, taskSettings,

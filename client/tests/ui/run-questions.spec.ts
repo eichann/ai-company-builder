@@ -81,7 +81,7 @@ test('their own answer is not said to be heard; the text is not offered when it 
   await button(page, '答えを入れる').click()
   await expect.poll(() => calls(page)).toEqual([{ kind: 'answerSelf', text: '資料にありました', heard: false }])
   await openPreview(page, 'run-questions', { case: 'findout' })
-  await expect(card(page)).toContainText('調べて、分かったら入れてください')
+  await expect(card(page)).toContainText('確かめて、分かったことを入れてください')
   expect(await names(page)).toEqual(['答えを入れる', 'やめる'])
   await expect(card(page).getByRole('checkbox')).toHaveCount(0)
   await shot(pane(page), '4-find-out')

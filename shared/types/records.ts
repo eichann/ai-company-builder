@@ -9,7 +9,7 @@
  *   GET  /records/types      any member    → { types: RecordTypeView[] }
  *   POST /records/query      any member    RecordQuery → RecordQueryResult (records of an old connection only with includeOldConnection)
  *   GET  /records/item/:recordId  any member  → RecordDetail
- *   GET  /records/my-turn    any member    → RecordQueryResult (「あなたの番」, 4-4)
+ *   GET  /records/my-turn    any member    → MyTurnResult (「あなたの番」, 4-4)
  *   POST /records/item       any member    CreateRecordRequest → 201 { record, entry, similar? } (server-only record;
  *                                          `similar` { id, title }: made from a meeting, a live item of it the
  *                                          caller reads has a close title — 「似ているやることがあります」, a hint only)
@@ -233,6 +233,12 @@ export interface RecordSummary {
    */
   waitCameBack?: { waitedSince: string | null; overAt: string }
 }
+
+/**
+ * `GET /records/my-turn`, the app's own read of 「あなたの番」: an approval request says whether what it holds up can wait for
+ * the next gathering of Mac notifications (as `NotificationItem.tellNow`). In no other answer: a type of its own.
+ */
+export type MyTurnResult = Omit<RecordQueryResult, 'records'> & { records: Array<RecordSummary & { tellNow?: boolean }> }
 
 export interface RecordQueryResult {
   /** Every match the caller may read (not only this page) — with `more`, only those found within the scan budget. */

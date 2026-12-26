@@ -32,9 +32,9 @@ export interface ChatTurnsOptions {
   cancelInteractions?: (appSessionId: string) => void
   /**
    * A response of the conversation ended and none of it runs now (asked after it left the running ones; must not throw).
-   * `completed`: the AI finished it by itself (`track`'s `end`).
+   * `said`: what it said, when the AI finished it by itself (`track`'s `end`); null otherwise.
    */
-  responseEnded?: (appSessionId: string, completed: boolean) => void
+  responseEnded?: (appSessionId: string, said: string | null) => void
 }
 
 /**
@@ -174,13 +174,13 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
       running.add(turn)
       return {
         signal: controller.signal,
-        /** `completed`: said only of a reply the AI ended by itself; a stop, an error or a limit is none. */
-        end(completed = false) {
+        /** `said`: the words of a reply the AI ended by itself; null for a stop, an error or a limit. */
+        end(said: string | null = null) {
           if (!running.delete(turn)) return
           requestSignal.removeEventListener('abort', follow)
           const id = info.appSessionId
           if (id && hooks.responseEnded && !isRunning(id)) {
-            try { hooks.responseEnded(id, completed && !controller.signal.aborted) } catch (error) { logError('chat-server', 'a turn\'s end listener failed', error) }
+            try { hooks.responseEnded(id, controller.signal.aborted ? null : said) } catch (error) { logError('chat-server', 'a turn\'s end listener failed', error) }
           }
         },
       }

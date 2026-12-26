@@ -121,9 +121,7 @@ import { createSeenOnSite } from './features/browser/seen'
 import { createConfirmedPlaces } from './features/browser/seen-confirmed'
 import { registerSeenOnSiteIpc } from './features/browser/seen-ipc'
 import { createReminderLooks, entrustedReminderOf, reminderLooksHttp } from './features/browser/reminder-looks'
-import { createToldOnce } from './features/notifications/told-once'
 import { createDecideWatch } from './features/inbox/decide-watch'
-import { SET_READY_NOTICE } from '../shared/decide-inbox'
 import type { DesktopTarget } from '../shared/notifications-app'
 import { createDecideReads } from './services/decide-reads'
 import { registerNotificationsIpc } from './features/notifications/ipc'
@@ -583,22 +581,16 @@ const notifyAndOpen = (title: string, body: string, click: { companyId: string; 
 // 「決めること」 of the new 受け箱 (notifications.md "The new 受け箱"): read through the shared reads, on the notices watcher's
 // own moments (`onLook` below) for the company whose switch is on; no clock of its own.
 const decideReads = createDecideReads({ baseUrl: getServerApiUrl, cookies: session.cookies, reads: inFlightReads })
-// A set ready to press and its request new in あなたの番 are one notification (features/notifications/told-once.ts).
-const toldOnce = createToldOnce()
 const decideWatch = createDecideWatch({
   reads: decideReads,
   onChanged: companyId => appWindow.send('inbox:decideChanged', { companyId }),
-  onSetReady: (companyId, recordId, itemIds) => {
-    if (toldOnce.claim('set', companyId, itemIds)) notifyAndOpen(SET_READY_NOTICE.title, SET_READY_NOTICE.body, { companyId, target: { recordId } })
-  },
 })
 lifecycle.beforeQuit(() => decideWatch.stop())
 const notices = createNotificationsWatcher({
   baseUrl: getServerApiUrl,
   cookies: session.cookies,
   onLook: companyId => decideWatch.look(companyId),
-  mayTell: (companyId, recordId) => toldOnce.claim('turn', companyId, [recordId]),
-  spokenFor: (companyId, recordId) => toldOnce.spoken('set', companyId, recordId),
+  sets: companyId => decideWatch.sets(companyId),
   onChanged: companyId => appWindow.send('notifications:changed', { companyId }),
   // 「あなたの番」 changed and no records signal had told the task list: it hears it once (records:changed).
   onTurnChanged: companyId => appWindow.send('records:changed', { companyId }),
@@ -1610,7 +1602,6 @@ const auth = registerAuthIpc(ipc, {
     minutes.stop()
     notices.stop()
     decideWatch.stop()
-    toldOnce.forget()
     insights.stop()
     // Signals still waiting were the previous account's.
     pushSignals.stop()
@@ -1995,9 +1986,9 @@ app.whenReady().then(async () => {
         if (handle) tomariHandoffs.memberSpoke(handle, conversationId)
       },
       // A turn of とまり ended: its groups' 「全部終わった」 lines that are due now go in (stage 1).
-      turnEnded: (conversationId, completed) => {
+      turnEnded: (conversationId, said) => {
         pluginRuns.turnEnded(conversationId)
-        aiTurnClaims.turnEnded(conversationId, completed)
+        aiTurnClaims.turnEnded(conversationId, said)
         const companyId = tomariSession.companyOf(conversationId)
         const handle = companyId ? tomariStore.forSignedIn(companyId) : null
         if (handle) tomariHandoffs.groupsDue(handle)

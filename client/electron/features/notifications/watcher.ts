@@ -15,7 +15,7 @@ import { RECORDLESS_NOTIFICATION_KINDS, type NotificationItem, type Notification
 import { BROWSER_ACCESS_REQUEST_STATES } from '../../../../shared/types/browser-access-requests'
 import { BROWSER_ACCESS_REQUEST_ID_RE } from '../../../shared/browser-access'
 import { RUN_QUESTION_ID_RE } from '../../../shared/run-questions'
-import type { DesktopTarget, NoticesActionResult, NoticesState, TurnItem } from '../../../shared/notifications-app'
+import type { DesktopTarget, NoticesActionResult, NoticesState, SetToPress, TurnItem } from '../../../shared/notifications-app'
 import { NO_NOTICES, NOTICES_OFFLINE_TEXT, thisWeeksTurn } from '../../../shared/notifications-app'
 import { companyNow, dayWindow, DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
 import { turnTiming } from '../../../../shared/core/turn-timing'
@@ -42,13 +42,11 @@ export interface NotificationsWatcherDeps {
   /**
    * A look of the company starts (its first, the 5-minute check, a push signal, the member's own write): what reads on the
    * same moments without a clock of its own (the new 受け箱's 決めること, main.ts) reads now. What it answers settles when
-   * that read is over: only then is an item new in あなたの番 told (`mayTell`), so that a set found by it speaks first.
+   * that read is over: only then is an item new in あなたの番 told, so that a set found by it (`sets`) speaks for its requests.
    */
   onLook?: (companyId: string) => void | Promise<void>
-  /** Asked right before an item new in あなたの番 is told: false = the same news was told already (told-once.ts). */
-  mayTell?: (companyId: string, recordId: string) => boolean
-  /** The set told of this record moments ago (told-once.ts): it is not gathered again. */
-  spokenFor?: (companyId: string, recordId: string) => boolean
+  /** The sets to press as that read found them; null: not read (inbox/decide-watch.ts). */
+  sets?: (companyId: string) => SetToPress[] | null
   /** What this PC told of あなたの番, kept across restarts (gather.ts), under the member signed in. */
   gathered?: { load(): unknown; save(all: Record<string, GatherMemory>): void }
   userId?: () => string | null
@@ -85,7 +83,7 @@ const PLUGIN_ID = /^[a-z][a-z0-9-]{0,63}$/
 type Answer = { status: number; body: { data?: unknown; error?: unknown } | null }
 
 function turnItemOf(r: unknown, today: string): TurnItem | null {
-  const x = r as { id?: unknown; type?: unknown; title?: unknown; state?: unknown; fields?: Record<string, unknown>; waitCameBack?: unknown } | null
+  const x = r as { id?: unknown; type?: unknown; title?: unknown; state?: unknown; fields?: Record<string, unknown>; waitCameBack?: unknown; tellNow?: unknown } | null
   if (!x || typeof x.id !== 'string' || !RECORD.test(x.id) || typeof x.type !== 'string' || typeof x.title !== 'string') return null
   const due = x.fields?.due
   const state = typeof x.state === 'string' ? x.state : null
@@ -96,6 +94,7 @@ function turnItemOf(r: unknown, today: string): TurnItem | null {
     id: x.id, type: x.type, title: x.title.slice(0, 200), state, due: typeof due === 'string' ? due : null,
     ...(cameBack ? { waitCameBack: true as const } : {}),
     ...(timing !== 'now' ? { timing } : {}),
+    ...(typeof x.tellNow === 'boolean' ? { tellNow: x.tellNow } : {}),
   }
 }
 
@@ -128,6 +127,8 @@ function noticeOf(i: NotificationItem): NotificationItem | null {
   }
   delete out.questionId
   if (typeof i.questionId === 'string' && RUN_QUESTION_ID_RE.test(i.questionId)) out.questionId = i.questionId
+  delete out.tellNow
+  if (typeof i.tellNow === 'boolean') out.tellNow = i.tellNow
   if (i.aiTurnOver === true) out.aiTurnOver = true
   if (typeof d === 'object' && d !== null && typeof d.title === 'string' && typeof d.body === 'string') {
     out.desktop = { title: d.title.slice(0, 200), body: d.body.slice(0, 200) }
@@ -223,7 +224,7 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
 
   const gather = createGather({
     notify: (companyId, n) => deps.desktopNotify?.(n.title, n.body, { companyId, target: n.target }),
-    day: dayOf, mayTell: deps.mayTell, spokenFor: deps.spokenFor, shownNotices: deps.shownNotices, memory: deps.gathered,
+    day: dayOf, shownNotices: deps.shownNotices, memory: deps.gathered,
   })
   /** One look's Mac notifications after another's, each once 決めること's own read of that look is over. */
   let telling: Promise<void> = Promise.resolve()
@@ -233,7 +234,7 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
     const asked = stops
     const userId = deps.userId?.() ?? ''
     const now = companyNow((deps.now ?? Date.now)(), DEFAULT_COMPANY_TIME_ZONE)
-    telling = telling.then(() => looked).then(() => gather.look({ companyId, userId, turn, notices, now }, () => asked !== stops))
+    telling = telling.then(() => looked).then(() => gather.look({ companyId, userId, turn, notices, sets: deps.sets?.(companyId) ?? null, now }, () => asked !== stops))
       .catch(error => { log.warn('[notifications] the Mac notifications of a look were not told', { error: logErrorKind(error) }) })
   }
 

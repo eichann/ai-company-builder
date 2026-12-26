@@ -32,6 +32,9 @@ export const THING_NAMES: Readonly<Record<Exclude<ThingKind, 'bundle' | 'other'>
   folder: 'フォルダ',
 }
 
+/** What waits for a person and is no record of its own, by its plain name (counted in a Mac notification). */
+export const WAITING_NAMES = Object.freeze({ question: 'AI からの質問', set: '確かめて送るもの' })
+
 /**
  * A 「決めたこと」 not confirmed yet (decision version 6, owner decision 2026-11-07): an AI's proposal,
  * not a decision until the person who decides says 「そうです」 — named apart on every screen.
