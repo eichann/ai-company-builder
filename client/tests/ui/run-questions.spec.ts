@@ -186,6 +186,82 @@ test('long words in a narrow pane stay inside the card, every button in reach', 
   }
 })
 
+test('it came back: its person asks another in the same place, and only then', async ({ page }) => {
+  const errors = await openPreview(page, 'run-questions', { case: 'notmine' })
+  const choose = card(page).getByRole('combobox', { name: 'ほかの人に聞く…' })
+  // Nobody is asked twice, and not oneself.
+  expect(await choose.locator('option').allInnerTexts()).toEqual(['ほかの人に聞く…', '鈴木 健', '伊藤 めぐみ'])
+  await shot(pane(page), '11-came-back')
+  await choose.selectOption('鈴木 健')
+  await expect(card(page)).toContainText('鈴木 健さんに聞きたいことがあります')
+  await expect(card(page).locator('[data-question]')).toHaveText(QUESTION)
+  expect(await names(page)).toEqual(['聞く', '戻る'])
+  expect(await calls(page)).toEqual([])
+  await shot(pane(page), '12-ask-another')
+  await button(page, '戻る').click()
+  await expect(card(page)).toContainText('田中 太郎さんの担当ではないとのことです')
+  await choose.selectOption('鈴木 健')
+  await press(page, '聞く')
+  await expect(card(page)).toContainText('聞きました')
+  expect(await calls(page)).toEqual([{ kind: 'sendTo', member: 'u-suzuki', question: QUESTION }])
+  // Not while ACB can take it to whom the AI named, or it is with somebody.
+  for (const [which, there] of [['send', 0], ['open', 0], ['withheld', 0], ['asked', 0], ['findout', 1]] as const) {
+    await openPreview(page, 'run-questions', { case: which })
+    await expect(card(page).getByRole('button').first(), which).toBeVisible()
+    await expect(choose, which).toHaveCount(there)
+  }
+  expectNoPageErrors(errors)
+})
+
+// Whichever 受け箱 the member has: its notice opens the question's own card, and one press there ends it everywhere.
+for (const [shape, params] of [['today’s 受け箱', { questions: '1' }], ['the new 受け箱', { decide: 'asks' }]] as Array<[string, Record<string, string>]>) {
+  const start = (page: Page) => openPreview(page, 'skill-layout', { inbox: '1', tasks: '1', ...params })
+  const clicked = (page: Page, id: string) => page.evaluate(q => (window as unknown as { __acbLayout: { questionNoticeClicked(id: string): void } }).__acbLayout.questionNoticeClicked(q), id)
+  const name = shape === 'the new 受け箱' ? 'new' : 'today'
+  const place = (page: Page, id: string) => page.locator(`[data-destination-strip] [data-destination="${id}"]`)
+  const beside = (page: Page) => page.locator('[data-inbox-beside="question"]')
+
+  test(`${shape}, the one asked: the notice opens the card; the やること list has the same question, and both are gone once answered`, async ({ page }) => {
+    const errors = await start(page)
+    await place(page, 'tasks').click()
+    const line = page.locator('[data-asked-questions] li')
+    await expect(line).toHaveCount(1)
+    await expect(line).toContainText('佐藤 花さんの AI からの質問です')
+    await expect(line.getByRole('checkbox')).toHaveCount(0)
+    await shot(page, `13-${name}-tasks`)
+    await line.getByRole('button').click()
+    await expect(beside(page).getByRole('button', { name: '答える', exact: true })).toBeVisible()
+    await place(page, 'tasks').click()
+    await clicked(page, 'rq-9')
+    await expect(beside(page)).toContainText('佐藤 花さんの AI からの質問です')
+    await shot(page, `14-${name}-asked`)
+    await beside(page).getByRole('textbox').fill('音が出ませんでした')
+    await beside(page).getByRole('button', { name: '答える', exact: true }).click()
+    await expect(beside(page)).toContainText('答えを入れました')
+    await place(page, 'tasks').click()
+    await expect(line).toHaveCount(0)
+    await place(page, 'inbox').click()
+    await expect(page.getByText('佐藤 花さんの AI からの質問です')).toHaveCount(0)
+    expectNoPageErrors(errors)
+  })
+
+  test(`${shape}, the work’s person: the notice opens the card, the work’s page has it too, and it is sent from there`, async ({ page }) => {
+    const errors = await start(page)
+    await place(page, 'inbox').click()
+    await clicked(page, 'rq-1')
+    await expect(beside(page)).toContainText('田中 太郎さんに聞きたいことがあります')
+    await shot(page, `15-${name}-person`)
+    await page.evaluate(() => (window as unknown as { __acbLayout: { macNotificationClicked(id: string): void } }).__acbLayout.macNotificationClicked('task-aaaaaa1'))
+    const work = page.locator('[data-work-card]')
+    await expect(work).toContainText('田中 太郎さんに聞きたいことがあります')
+    await press(page, '聞く')
+    await expect(work).toContainText('田中 太郎さんに聞いています')
+    // One question in one place of 受け箱: お知らせ does not repeat what 決めること has.
+    await expect(page.getByText('AI が田中 太郎さんに聞きたいことがあります')).toHaveCount(0)
+    expectNoPageErrors(errors)
+  })
+}
+
 test('on the main screen: 決めること has what is to be done, in its count; what a colleague has is under it, uncounted', async ({ page }) => {
   const errors = await openPreview(page, 'skill-layout', { inbox: '1', tasks: '1', decide: 'asks' })
   const place = page.locator('[data-destination-strip] [data-destination="inbox"]')

@@ -6,7 +6,12 @@ export function runQuestion(companyId: string, questionId: string, press: RunQue
   return port.runQuestion(companyId, questionId, press)
 }
 
-/** Main read 決めること again, and what it says changed: the questions are part of it. */
-export function onQuestionsChanged(listener: (change: { companyId: string }) => void, port: ElectronPort<'onDecideChanged'> = window.electronAPI) {
-  return port.onDecideChanged(listener)
+export function myQuestions(companyId: string, port: ElectronPort<'myRunQuestions'> = window.electronAPI) {
+  return port.myRunQuestions(companyId)
+}
+
+/** A question may have changed: the server's signal of the member's records, or a look that found other notices. */
+export function onQuestionsChanged(listener: (change: { companyId: string }) => void, port: ElectronPort<'onRecordsChanged' | 'onNotificationsChanged'> = window.electronAPI) {
+  const stops = [port.onRecordsChanged(listener), port.onNotificationsChanged(listener)]
+  return () => { stops.forEach(stop => stop?.()) }
 }

@@ -501,6 +501,7 @@ const MATRIX: Row[] = [
   // The body is a good one, so the answer is about the question: nobody but its two people learns of it (run-questions.test.ts has them).
   r('GET /api/companies/:companyId/run-questions', w => ({ path: `${C(w)}/run-questions` }), MEMBERS),
   r('POST /api/companies/:companyId/run-questions/:questionId/press', w => ({ path: `${C(w)}/run-questions/no-such-question/press`, body: { to: { member: 'pm-owner' }, question: 'どちらですか？' } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/run-questions/:questionId/ask-another', w => ({ path: `${C(w)}/run-questions/no-such-question/ask-another`, body: { to: { member: 'pm-owner' }, question: 'どちらですか？' } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/run-questions/:questionId/answer-self', w => ({ path: `${C(w)}/run-questions/no-such-question/answer-self`, body: { text: '左です' } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/run-questions/:questionId/take-back', w => ({ path: `${C(w)}/run-questions/no-such-question/take-back` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/run-questions/:questionId/answer', w => ({ path: `${C(w)}/run-questions/no-such-question/answer`, body: { text: '左です' } }), [404, 404, 404, 404, 404, 401]),
@@ -1156,6 +1157,7 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/ai-runs/:runId/stop-correcting', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/stop-correcting`, body: {} }), w => w.other.aiRun),
   x('POST /api/companies/:companyId/ai-runs/:runId/prepared/press', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/prepared/press`, body: { hash: 'sha256:x', slots: [] } }), w => w.other.aiRun),
   x('POST /api/companies/:companyId/run-questions/:questionId/press', (w, id) => ({ path: `${C(w)}/run-questions/${id}/press`, body: { to: { member: 'pm-owner' }, question: 'どちらですか？' } }), w => w.other.runQuestion),
+  x('POST /api/companies/:companyId/run-questions/:questionId/ask-another', (w, id) => ({ path: `${C(w)}/run-questions/${id}/ask-another`, body: { to: { member: 'pm-owner' }, question: 'どちらですか？' } }), w => w.other.runQuestion),
   x('POST /api/companies/:companyId/run-questions/:questionId/answer-self', (w, id) => ({ path: `${C(w)}/run-questions/${id}/answer-self`, body: { text: '左です' } }), w => w.other.runQuestion),
   x('POST /api/companies/:companyId/run-questions/:questionId/take-back', (w, id) => ({ path: `${C(w)}/run-questions/${id}/take-back` }), w => w.other.runQuestion),
   x('POST /api/companies/:companyId/run-questions/:questionId/answer', (w, id) => ({ path: `${C(w)}/run-questions/${id}/answer`, body: { text: '左です' } }), w => w.other.runQuestion),

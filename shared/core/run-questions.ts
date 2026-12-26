@@ -16,7 +16,7 @@ export const RUN_ANSWER_MAX = 1000
 export const RUN_ASKED_NAME_MAX = 60
 /** 「ここまでに済ませたこと」: the AI's note to its own next turn, which no person has seen off — for the run's own person alone. */
 export const RUN_SO_FAR_MAX = 2000
-/** Questions of one run: past this the AI hands the work to its person as before. */
+/** Questions the AI of one run writes (its person asking another in place of one is not counted: each is their own press, and nobody is asked twice): past this the AI hands the work to its person as before. */
 export const RUN_QUESTIONS_PER_RUN = 3
 /** The run's failure code while it waits for an answer: a run waiting with another code waits for something else. */
 export const WAITING_ANSWER_CODE = 'WAITING_ANSWER'
@@ -84,6 +84,15 @@ export function parseRunAsked(v: unknown): RunAsked | undefined {
 export const memberAsked = (asked: RunAsked): string | null => (asked !== null && 'member' in asked ? asked.member : null)
 /** The name of someone asked outside ACB; null: a member, or nobody. */
 export const nameAsked = (asked: RunAsked): string | null => (asked !== null && 'name' in asked ? asked.name : null)
+
+/** 「田中さん」; a name written with its own 「さん」「様」 stays as it is. */
+export const calledPerson = (name: string | null): string => (name === null ? 'ほかのメンバー' : /(さん|様|先生)$/.test(name) ? name : `${name}さん`)
+
+/** What a notice about a question says it is time for: its person to look at it, the one asked to answer, its person again once it came back. */
+export const RUN_QUESTION_TOLD = ['proposed', 'open', 'back'] as const
+export type RunQuestionTold = typeof RUN_QUESTION_TOLD[number]
+export const runQuestionTold = (state: RunQuestionState): RunQuestionTold | null =>
+  (state === 'proposed' || state === 'open' ? state : state === 'answered' ? null : 'back')
 
 export interface RunQuestionAsk {
   to: RunAsked

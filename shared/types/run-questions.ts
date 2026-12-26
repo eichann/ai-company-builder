@@ -50,6 +50,8 @@ export interface WaitingQuestionView {
   canCopy: boolean
   /** null: it cannot be shown to this member (the screen says no more than that): only ［取り下げる］ is left, and the AI goes on. */
   question: string | null
+  /** The members its person cannot ask next: asked already, and those the work is with. Absent: this server asks no other. */
+  notTo?: string[]
   soFar: string | null
   createdAt: string
   sentAt: string | null

@@ -20,9 +20,9 @@ export function useNotices(companyId: string | undefined) {
   return state.companyId === companyId ? state.value : NO_NOTICES
 }
 
-/** A Mac notification was clicked for this company: `open` shows the inbox, with the card of the record it is about (AppShell). */
-export function useOpenTasksRequest(companyId: string | undefined, open: (recordId: string | null) => void) {
-  const subscribe = useCallback((listener: (payload: string | null) => void) =>
+/** A Mac notification was clicked for this company: `open` shows the inbox, with the card of the record or the question it is about (AppShell). */
+export function useOpenTasksRequest(companyId: string | undefined, open: (target: { recordId?: string; questionId?: string }) => void) {
+  const subscribe = useCallback((listener: (payload: { recordId?: string; questionId?: string }) => void) =>
     companyId ? subscribeOpenTasks(companyId, listener) : undefined, [companyId])
   useIpcEvent(subscribe, open, !!companyId)
 }

@@ -140,6 +140,8 @@ export interface NotificationServiceDeps {
   reminderNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
   /** 「OK を省く」 (`ok_waiver`, services/ok-waivers.ts `noticeText`): its words for the member now, or null (not shown). Absent → never shown. */
   okWaiverNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
+  /** An AI's question whose turn is the member's (`run_question`, services/run-questions.ts): its words and which question, or null (not shown). Absent → never shown. */
+  runQuestionNoticeOf?: (member: Member, dedupeKey: string | null) => { questionId: string; text: string } | null
   /** The member's role in the company, or null (a notice goes only to someone who reads the record). */
   roleOf: (companyId: string, userId: string) => Role | null
   /** The company's time zone for a due without one (records.md "Due with a time"); Japan by default. */
@@ -1233,6 +1235,12 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const loginWaitNotice = (r: NotificationRow) => deps.browserLoginWaitNoticeOf?.(member, r.dedupeKey) ?? null
       const reminderNotice = (r: NotificationRow) => deps.reminderNoticeOf?.(member, r.dedupeKey) ?? null
       // 「OK を省く」: asked once per row (the filter and the words read the same answer).
+      // An AI's question: the same.
+      const questionTexts = new Map<string, { questionId: string; text: string } | null>()
+      const questionNotice = (r: NotificationRow) => {
+        if (!questionTexts.has(r.id)) questionTexts.set(r.id, deps.runQuestionNoticeOf?.(member, r.dedupeKey) ?? null)
+        return questionTexts.get(r.id) ?? null
+      }
       const waiverTexts = new Map<string, string | null>()
       const waiverNotice = (r: NotificationRow) => {
         if (!waiverTexts.has(r.id)) waiverTexts.set(r.id, deps.okWaiverNoticeOf?.(member, r.dedupeKey) ?? null)
@@ -1302,6 +1310,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (r.kind === 'browser_pc_ready') return r.recordId === '' && pcReadyNotice(r) !== null
         if (r.kind === 'browser_login_waiting') return r.recordId === '' && loginWaitNotice(r) !== null
         if (r.kind === 'entrusted_reminder') return r.recordId === '' && reminderNotice(r) !== null
+        if (r.kind === 'run_question') return r.recordId === '' && questionNotice(r) !== null
         if (r.kind === 'ok_waiver') return r.recordId === '' && waiverNotice(r) !== null
         // After a restore (deployment.md): only while the member is an owner / admin (they alone can resume).
         if (r.kind === 'company_restored') return r.recordId === '' && hasFullAccess(member.role)
@@ -1394,6 +1403,13 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           const job = proposalNotice(r) as { name: string }
           const text = `${personText(r.actorId, names)}から自動の仕事の案「${job.name}」が届いています。管理画面の「自動の仕事」で確かめてください`
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text, createdAt: r.createdAt, read }
+        }
+        if (r.kind === 'run_question') {
+          const { questionId, text } = questionNotice(r)!
+          return {
+            id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text, questionId, createdAt: r.createdAt, read,
+            ...(!read && nowMs - Date.parse(r.createdAt) < ASKED_DESKTOP_FRESH_MS ? { desktop: { title: text, body: '開いて確かめてください' } } : {}),
+          }
         }
         if (r.kind === 'ok_waiver') {
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: waiverNotice(r) as string, createdAt: r.createdAt, read }

@@ -1,7 +1,8 @@
-// 「人に聞いて続ける」 (client/shared/run-questions.ts), from main: one question read, or pressed by the person before the main
+// 「人に聞いて続ける」 (client/shared/run-questions.ts), from main: the member's questions, and one of them read, or pressed by the person before the main
 // window. The server decides everything, with the member's session; nothing is kept here. After a press the question is
 // read again: the card shows what it is, never what the press hoped for.
 import type { IpcInvokeEvent, IpcMessageEvent, IpcRegistrar } from '../../ipc/registrar'
+import type { MemberQuestions } from '../../../../shared/types/run-questions'
 import { questionIn, questionsOf, readQuestionPress, RUN_QUESTION_ID_RE, RUN_QUESTION_WORDS as W, type RunQuestionPress, type RunQuestionResult, type ShownQuestion } from '../../../shared/run-questions'
 
 export interface RunQuestionsDeps {
@@ -18,6 +19,7 @@ type Answer = { status: number; body: { data?: unknown; error?: unknown; code?: 
 
 const PRESSES: { [K in Exclude<RunQuestionPress['kind'], 'read'>]: (press: Extract<RunQuestionPress, { kind: K }>) => [path: string, body: unknown] } = {
   send: p => ['press', { to: p.to, question: p.question }],
+  sendTo: p => ['ask-another', { to: { member: p.member }, question: p.question }],
   answerSelf: p => ['answer-self', { text: p.text, heard: p.heard }],
   takeBack: () => ['take-back', {}],
   answer: p => ['answer', { text: p.text }],
@@ -39,13 +41,16 @@ export function createRunQuestionsHttp(deps: RunQuestionsDeps) {
     } catch { return null }
   }
   /** undefined: not read. */
-  async function now(companyId: string, id: string): Promise<ShownQuestion | null | undefined> {
+  async function mine(companyId: string): Promise<MemberQuestions | undefined> {
     const a = await call(companyId, 'GET', '')
-    const all = a?.status === 200 ? questionsOf(a.body?.data) : undefined
+    return a?.status === 200 ? questionsOf(a.body?.data) : undefined
+  }
+  async function now(companyId: string, id: string): Promise<ShownQuestion | null | undefined> {
+    const all = await mine(companyId)
     return all && questionIn(all, id)
   }
 
-  return async function card(companyId: string, id: string, press: RunQuestionPress): Promise<RunQuestionResult> {
+  async function card(companyId: string, id: string, press: RunQuestionPress): Promise<RunQuestionResult> {
     if (press.kind === 'read') {
       const q = await now(companyId, id)
       return q === undefined ? { ok: false, said: W.failed } : { ok: true, now: q }
@@ -64,12 +69,14 @@ export function createRunQuestionsHttp(deps: RunQuestionsDeps) {
     const said = typeof refused === 'string' && refused.length <= 300 ? refused : q === undefined ? W.failed : W.unsure
     return { ok: false, said, ...(q !== undefined ? { now: q } : {}) }
   }
+  return { card, mine }
 }
 
-export function registerRunQuestionsIpc<E extends IpcInvokeEvent>(ipc: IpcRegistrar<E, IpcMessageEvent>, deps: {
-  card: ReturnType<typeof createRunQuestionsHttp>
+export function registerRunQuestionsIpc<E extends IpcInvokeEvent>(ipc: IpcRegistrar<E, IpcMessageEvent>, deps: ReturnType<typeof createRunQuestionsHttp> & {
   fromMainWindow: (event: E) => boolean
 }): void {
+  ipc.handle('runQuestions:mine', async (event, companyId): Promise<MemberQuestions | null> =>
+    (typeof companyId === 'string' && COMPANY.test(companyId) && deps.fromMainWindow(event) ? await deps.mine(companyId) ?? null : null))
   ipc.handle('runQuestions:card', async (event, companyId, questionId, press): Promise<RunQuestionResult> => {
     const p = readQuestionPress(press)
     return typeof companyId === 'string' && COMPANY.test(companyId) && typeof questionId === 'string' && RUN_QUESTION_ID_RE.test(questionId) && p && deps.fromMainWindow(event)

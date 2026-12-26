@@ -577,8 +577,7 @@ lifecycle.beforeQuit(() => insights.stop())
 // A click brings the window forward and opens what the notification is about: 受け箱, a record's card beside it, or just the app.
 const notifyAndOpen = (title: string, body: string, click: { companyId: string; target: DesktopTarget }) => desktopShell.notify(title, body, () => {
   mainWindowHost.focus()
-  const recordId = typeof click.target === 'object' ? click.target.recordId : undefined
-  if (click.target !== 'app') appWindow.send('notifications:openTasks', { companyId: click.companyId, ...(recordId ? { recordId } : {}) })
+  if (click.target !== 'app') appWindow.send('notifications:openTasks', { companyId: click.companyId, ...(click.target === 'tasks' ? {} : click.target) })
 })
 // 「決めること」 of the new 受け箱 (notifications.md "The new 受け箱"): read through the shared reads, on the notices watcher's
 // own moments (`onLook` below) for the company whose switch is on; no clock of its own.
@@ -1309,7 +1308,11 @@ registerBrowserAccessIpc(ipc, {
   showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId),
 })
 registerRunQuestionsIpc(ipc, {
-  card: createRunQuestionsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, pressed: companyId => { void decideWatch.look(companyId) } }),
+  // Whichever 受け箱 the member has, what they pressed is gone from it, the やること list and the notices at once.
+  ...createRunQuestionsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, pressed: companyId => {
+    notices.signal(companyId, true)
+    appWindow.send('records:changed', { companyId })
+  } }),
   fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
 })
 const browserPlans = wireBrowserPlans(ipc, {

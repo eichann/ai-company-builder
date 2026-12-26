@@ -1,6 +1,6 @@
 // 「人に聞いて続ける」 on the app's side (rules: server services/run-questions.ts): a question another's AI asks the member, and
 // what the member's own works wait for. Pure: the words, the server's answer read strictly, the presses, the rows.
-import { RUN_ANSWER_MAX, RUN_ASKED_NAME_MAX, RUN_QUESTION_MAX, RUN_QUESTION_STATES, RUN_SO_FAR_MAX, parseRunAsked, plainWords, type RunAsked } from '../../shared/core/run-questions'
+import { RUN_ANSWER_MAX, RUN_ASKED_NAME_MAX, RUN_QUESTION_MAX, RUN_QUESTION_STATES, RUN_SO_FAR_MAX, calledPerson as called, parseRunAsked, plainWords, type RunAsked } from '../../shared/core/run-questions'
 import type { AskedQuestionView, MemberQuestions, WaitingQuestionView } from '../../shared/types/run-questions'
 
 /** One question as the member sees it now: asked of them, or one their own work waits for. */
@@ -10,6 +10,8 @@ export type RunQuestionPress =
   | { kind: 'read' }
   /** ［聞く］, on exactly what the card shows. */
   | { kind: 'send'; to: RunAsked; question: string }
+  /** ［聞く］ of another member, whom the work's person chose on the card. */
+  | { kind: 'sendTo'; member: string; question: string }
   | { kind: 'answerSelf'; text: string; heard: boolean }
   | { kind: 'takeBack' }
   | { kind: 'answer'; text: string }
@@ -42,9 +44,10 @@ function waitingOf(v: unknown): WaitingQuestionView[] {
   const state = RUN_QUESTION_STATES.find(s => s === v.state)
   if (to === undefined || !state || state === 'answered' || !orNull(v.toName, Math.max(NAME_MAX, RUN_ASKED_NAME_MAX)) || !orNull(v.question, RUN_QUESTION_MAX)
     || !orNull(v.soFar, RUN_SO_FAR_MAX) || !text(v.createdAt, 40) || !orNull(v.sentAt, 40)) return []
+  const notTo = Array.isArray(v.notTo) && v.notTo.every(id => text(id, 200)) ? { notTo: v.notTo as string[] } : {}
   return [{
     id: v.id, recordId: v.recordId, workTitle: v.workTitle.slice(0, 200), to, toName: v.toName, state, question: v.question, soFar: v.soFar, createdAt: v.createdAt, sentAt: v.sentAt,
-    canSend: v.canSend === true, canCopy: v.canCopy === true,
+    canSend: v.canSend === true, canCopy: v.canCopy === true, ...notTo,
   }]
 }
 
@@ -73,15 +76,13 @@ export function readQuestionPress(v: unknown): RunQuestionPress | null {
       const to = parseRunAsked(v.to)
       return to !== undefined && text(v.question, RUN_QUESTION_MAX) ? { kind: 'send', to, question: v.question } : null
     }
+    case 'sendTo': return text(v.member, 100) && text(v.question, RUN_QUESTION_MAX) ? { kind: 'sendTo', member: v.member, question: v.question } : null
     case 'answerSelf': return said !== null && typeof v.heard === 'boolean' ? { kind: 'answerSelf', text: said, heard: v.heard } : null
     case 'answer': return said !== null ? { kind: 'answer', text: said } : null
     case 'handBack': return v.why === 'unknown' || v.why === 'not_mine' ? { kind: 'handBack', why: v.why } : null
     default: return null
   }
 }
-
-/** 「田中さん」; a name written with its own 「さん」「様」 stays as it is. */
-const called = (name: string | null): string => (name === null ? 'ほかのメンバー' : /(さん|様|先生)$/.test(name) ? name : `${name}さん`)
 
 export const RUN_QUESTION_WORDS = {
   label: 'AI からの質問',
@@ -109,6 +110,7 @@ export const RUN_QUESTION_WORDS = {
   withheld: 'この質問は使えません',
   withheldLine: '取り下げると、仕事を先へ進められます。',
   send: '聞く',
+  another: 'ほかの人に聞く…',
   answerSelf: '自分で答える',
   putIn: '答えを入れる',
   stop: 'やめる',
@@ -140,6 +142,12 @@ export const RUN_QUESTION_WORDS = {
   stopped: '聞くのをやめました',
 } as const
 const W = RUN_QUESTION_WORDS
+
+/** Whom its person may ask instead, of the company's members: while it is with nobody, and the server asks another. */
+export function othersToAsk<M extends { id: string }>(q: WaitingQuestionView, members: readonly M[]): M[] {
+  const { notTo } = q
+  return notTo && q.state !== 'open' && q.question !== null && !q.canSend ? members.filter(m => !notTo.includes(m.id)) : []
+}
 
 /** What the next step of a question is, on its row. */
 export function questionLine(s: ShownQuestion): string {

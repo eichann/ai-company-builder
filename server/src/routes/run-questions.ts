@@ -6,6 +6,7 @@
  * Mounted at /api/companies/:companyId:
  *   GET  /run-questions                             MemberQuestions
  *   POST /run-questions/:questionId/press           { to, question } as on screen (the work's person)
+ *   POST /run-questions/:questionId/ask-another     { to: { member }, question }  (the work's person)
  *   POST /run-questions/:questionId/answer-self     { text, heard? }              (the work's person)
  *   POST /run-questions/:questionId/take-back                                     (the work's person)
  *   POST /run-questions/:questionId/answer          { text }                      (the one asked)
@@ -23,6 +24,7 @@ const BY = { kind: 'human' } as const
 
 runQuestionsRoute.get('/run-questions', companyMember, c => answerNoStore(c, { ok: true, value: runQuestions.mine(c.var.member) }))
 runQuestionsRoute.post('/run-questions/:questionId/press', companyMember, serviceBody, c => answer(c, runQuestions.press(c.var.member, BY, c.req.param('questionId'), c.var.body)))
+runQuestionsRoute.post('/run-questions/:questionId/ask-another', companyMember, serviceBody, c => answer(c, runQuestions.askAnother(c.var.member, BY, c.req.param('questionId'), c.var.body)))
 runQuestionsRoute.post('/run-questions/:questionId/answer-self', companyMember, serviceBody, c => answer(c, runQuestions.answerSelf(c.var.member, BY, c.req.param('questionId'), c.var.body)))
 runQuestionsRoute.post('/run-questions/:questionId/take-back', companyMember, c => answer(c, runQuestions.takeBack(c.var.member, BY, c.req.param('questionId'))))
 runQuestionsRoute.post('/run-questions/:questionId/answer', companyMember, serviceBody, c => answer(c, runQuestions.answer(c.var.member, BY, c.req.param('questionId'), c.var.body)))

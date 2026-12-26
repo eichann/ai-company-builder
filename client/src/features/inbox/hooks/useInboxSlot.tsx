@@ -340,7 +340,7 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
       case 'openJobs': onOpenJobs(); break
       case 'openOkWaivers': setOkWaiversOpen(true); break
       // Beside the list (`besideCardOf`): only the card's own buttons act.
-      case 'openApprovalCard': case 'openMailDraft': case 'openBrowserPlan': case 'openContact': case 'openJobAccept': case 'openBrowserAccess': break
+      case 'openApprovalCard': case 'openMailDraft': case 'openBrowserPlan': case 'openContact': case 'openJobAccept': case 'openBrowserAccess': case 'openQuestion': break
       case 'openAskedBrowserAccess': {
         // Asked on another PC: how it ended, on its card (unless the company on screen changed meanwhile).
         const era = currentCompanyEra()

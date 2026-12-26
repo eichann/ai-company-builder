@@ -275,6 +275,19 @@ test('the server’s fresh notices are Mac notifications once per PC — also on
   watcher.stop()
 })
 
+test('an AI’s question: its Mac notification opens that question; an id that is none is dropped, and the app just comes forward', async () => {
+  const question = { id: 'n-q1', kind: 'run_question', recordId: '', recordType: '', recordTitle: '', version: 0, text: '佐藤さんの AI からの質問です', createdAt: '2026-12-26T01:00:00Z', read: false, desktop: { title: '佐藤さんの AI からの質問です', body: '開いて確かめてください' }, questionId: 'rq-1' }
+  const server: Server = { turn: [], notices: { available: true, unread: 2, items: [question, { ...question, id: 'n-q2', questionId: '../x' }] }, calls: [] }
+  const shown: unknown[] = []
+  const watcher = createNotificationsWatcher({
+    baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], onChanged: () => {}, desktopNotify: (_title, _body, click) => shown.push(click.target),
+    fetch: fakeServer(server), log: quiet, setInterval: () => 0, clearInterval: () => {},
+  })
+  await watcher.watch('co')
+  assert.deepEqual(shown, [{ questionId: 'rq-1' }, 'app'])
+  watcher.stop()
+})
+
 test('a 「サイトを使えるようにする」 notice says which request a screen opens only as a plain id and a known state; else its text alone', async () => {
   const requestId = `bar_${'a'.repeat(32)}`
   const base = { kind: 'browser_shape_changed', recordId: '', recordType: '', recordTitle: '', version: 0, text: '確かめて決めてください', createdAt: '2026-12-26T01:00:00Z', read: false }
