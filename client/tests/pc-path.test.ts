@@ -115,13 +115,13 @@ test('a path without its drive is on the drive it is used from', () => {
 
 test('a network folder is another PC\'s only when its name says so plainly', () => {
   const names = ['Tokyo-Sales-Note-0123.example.local', '192.168.0.5', '']
-  for (const own of ['\\\\tokyo-sales-note-0123\\Users\\a.md', '//TOKYO-SALES-NOTE-0123/Users/a.md', '\\\\?\\UNC\\Tokyo-Sales-Note-0123\\Users\\a.md', '//tokyo-sales-note-0123.example.local/s/a', '//TOKYO-SALES-NOT/s/a', '//192.168.0.5/s/a', '//tokyo-sales-note-0123@80/s/a', '//tokyo-sales-note-0123./s/a'])
+  for (const own of ['\\\\tokyo-sales-note-0123\\Users\\a.md', '//TOKYO-SALES-NOTE-0123/Users/a.md', '\\\\?\\UNC\\Tokyo-Sales-Note-0123\\Users\\a.md', '//tokyo-sales-note-0123.example.local/s/a', '//TOKYO-SALES-NOT/s/a', '//192.168.0.5/s/a', '//tokyo-sales-note-0123@80/s/a', '//tokyo-sales-note-0123./s/a', '//ＴＯＫＹＯ-sales-note-0123 /s/a'])
     assert.equal(isShareOf(names, own), true, own)
   for (const other of ['//tokyo-sales-note/s/a', '//fileserver/s/a', '//192.168.0.6/s/a', '//192/s/a', '//?/C:/a', 'C:/tokyo-sales-note-0123/a', '/tokyo-sales-note-0123/a', '///s/a']) assert.equal(isShareOf(names, other), false, other)
 
-  // An address written any other way than four plain numbers may be this PC.
-  for (const odd of ['localhost', '127.0.0.1', '0.0.0.0', '3232235525', '0xc0a80005', '192.168.5', '192.168.000.005', 'fe80--1.ipv6-literal.net', '[::1]', '192']) assert.equal(placeInCompany(ROOT, `//${odd}/work/a.md`).kind, 'unknown', odd)
-  for (const plain of ['fileserver', '192.168.0.6', 'files.example.local', '3f-printer']) assert.equal(placeInCompany(ROOT, `//${plain}/work/a.md`).kind, 'outside', plain)
+  // Elsewhere: an ordinary name, or four plain numbers.
+  for (const odd of ['localhost', '127.0.0.1', '0.0.0.0', '3232235525', '0xc0a80005', '192.168.5', '192.168.000.005', 'fe80--1.ipv6-literal.net', '[::1]', '192', 'localhost ', '127.0.0.1..', '127.0.0.１', '127.0.0.1.nip.io', 'ｌｏｃａｌｈｏｓｔ', 'a b', '١٢٧.0.0.1']) assert.equal(placeInCompany(ROOT, `//${odd}/work/a.md`).kind, 'unknown', odd)
+  for (const plain of ['fileserver', '192.168.0.6', 'files.example.local', '3f-printer', '営業部サーバー', 'サーバー_2', 'fileserver.', 'fileserver@8080']) assert.equal(placeInCompany(ROOT, `//${plain}/work/a.md`).kind, 'outside', plain)
 
   const own = `\\\\${os.hostname()}\\work\\a.md`
   assert.deepEqual([own, '//fileserver.example/work/a.md'].map(w => placeOnThisPc(ROOT, w).kind), ['unknown', 'outside'])

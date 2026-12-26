@@ -52,7 +52,7 @@ export function writtenFrom(base: string | undefined, written: string): string {
 export function isShareOf(names: readonly string[], written: string): boolean {
   const server = /^\/\/(?:[?.]\/UNC\/+)?([^/?]+)\//i.exec(written.replace(/\\/g, '/'))?.[1]
   if (!server) return false
-  const said = foldAsciiCase(server.replace(/@.*$/, '').replace(/\.$/, ''))
+  const said = foldAsciiCase(serverName(server))
   const label = (name: string) => /^[\d.]+$|:/.test(name) ? name : name.split('.')[0]
   // Windows' older form of a name is its first 15 characters.
   return names.map(foldAsciiCase).some(name => name !== '' && (label(said) === label(name) || (!/^[\d.]+$/.test(name) && label(said) === label(name).slice(0, 15))))
@@ -77,14 +77,18 @@ function windowsSegments(start: readonly string[], rest: string): string[] | nul
   return out
 }
 
-/** One spelling read as the AI's file tools and Git Bash read it, from `base`; null: not read, or they do not agree. */
-/** An ordinary name, or an address as four plain numbers. Any other way to write an address may be this very PC. */
+/** A server's name in one spelling: full-width letters as plain ones, without a port or the dots and spaces at its end. */
+const serverName = (server: string): string => server.normalize('NFKC').replace(/@.*$/s, '').replace(/[\s.]+$/, '')
+
+/** An ordinary name (letters, digits, `-`, `_`, joined by dots), or an address as four plain numbers; anything else may be this very PC. */
 function isPlainServer(server: string): boolean {
-  const host = server.replace(/@.*$/, '').replace(/\.$/, '')
-  if (/^(0x[\da-f]+|\d+)(\.(0x[\da-f]+|\d+))*$/i.test(host)) return /^(?!0\.|127\.)(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/.test(host)
-  return !/[:[\]%]|^localhost(\.|$)|\.ipv6-literal\.net$/i.test(host)
+  const host = serverName(server)
+  if (/^127\.|^localhost(\.|$)|\.ipv6-literal\.net$/i.test(host)) return false
+  if (/^(0x[\da-f]+|\d+)(\.(0x[\da-f]+|\d+))*$/i.test(host)) return /^(?!0\.)(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/.test(host)
+  return /^[\p{L}\p{M}0-9_-]+(\.[\p{L}\p{M}0-9_-]+)*$/u.test(host)
 }
 
+/** One spelling read as the AI's file tools and Git Bash read it, from `base`; null: not read, or they do not agree. */
 function readWindows(written: string, base: WindowsPath | null): WindowsPath | null {
   let p = written.normalize('NFC').replace(/\\/g, '/')
   if (isHome(p)) return null
