@@ -280,16 +280,17 @@ export function creating(ctx: EngineContext) {
      * The member's AI (`POST /api/records-ai/item`, tool records_create): `create` after the
      * AI's defaults (`aiPlacement`, and a due for what comes from a message: `messageDue`). The
      * answer says where it went (`placed`), for the AI to tell. `call` (plugin-steps.ts `callOf`; not said: nobody asked) —
-     * `asked`: a person asked for it (`aiMayPlace`); `unpressed`: made by a run on a record that began by itself, its member's alone.
+     * `unpressed`: made by a run on a record that began by itself, its member's alone. The member asked for it (`aiMayPlace`)
+     * only in their own turn (`askedTurn`, their words in this very turn), never in a run, whoever's press began the run.
      */
-    createByAi(member: Member, actor: ActorInput, body: unknown, held?: HeldInWrite<Refusal>, call: { asked: boolean; unpressed: boolean } = { asked: false, unpressed: false }) {
+    createByAi(member: Member, actor: ActorInput, body: unknown, held?: HeldInWrite<Refusal>, call: { asked: boolean; inRun: boolean; unpressed: boolean } = { asked: false, inRun: true, unpressed: false }) {
       const outsideStep = builtInStepRefusal(member, actor, body)
       if (outsideStep) return outsideStep
       const others = othersNamedRefusal(member, body)
       if (others) return others
       const off = deps.ownAiMakes?.(member, actor, madeOf(body)) ?? null
       if (off) return off
-      return api.create(member, actor, messageDue(member, aiDefaults(member, body)), { ...(call.unpressed ? { alone: true as const } : {}), asked: call.asked && !call.unpressed }, held)
+      return api.create(member, actor, messageDue(member, aiDefaults(member, body)), { ...(call.unpressed ? { alone: true as const } : {}), asked: call.asked && !call.inRun && !!actor.askedTurn && !actor.runId }, held)
     },
 
     /**
@@ -554,9 +555,21 @@ export function creating(ctx: EngineContext) {
         const from = source ?? (fromMeeting && 'folder' in fromMeeting ? { folder: fromMeeting.folder, personalOwner: null, members: null } : null)
         // Of the links themselves, not of the place they gave: a meeting or a parent that gives none is still what it is made from.
         const targets = links.flatMap(l => (l.targetId === null ? [] : [{ link: l.name, id: l.targetId }]))
-        const fromRecord = targets.some(t => t.link === followLinkName(def)) || records.byIds(targets.map(t => t.id)).some(r => r.type === 'meeting')
+        // A type that follows a parent is made for one, also when none is named: without it nothing says who may read it.
+        const fromRecord = followLinkName(def) !== null || records.byIds(targets.map(t => t.id)).some(r => r.type === 'meeting')
         // A business plugin's 「見られる人」 (`ofType`) as read above for this write (plugins.md "Who sees its records").
-        if (!aiMayPlace({ folder, personalOwner, members }, from, { readers: isPluginType ? chosenReaders(ofType) : null, asked: chosen?.asked === true, fromRecord })) {
+        const made = { readers: isPluginType ? chosenReaders(ofType) : null, asked: chosen?.asked === true, fromRecord }
+        // Allowed for those chosen readers alone: it stands in the department the business's records are put in, when they
+        // are (`typePlace`), else the readers of the rest would be fewer than its own. One it cannot be put in: refused.
+        const ownPlace = aiMayPlace({ folder, personalOwner, members }, from, { ...made, asked: false })
+        let placed = ownPlace || aiMayPlace({ folder, personalOwner, members }, from, made)
+        if (placed && !ownPlace) {
+          const its = deps.typePlace ? deps.typePlace(member.companyId, def.name) : { folder: null }
+          const at = its?.folder ? placeFolder(member, def.name, its.folder, reader) : null
+          placed = its !== null && (its.folder === null || typeof at === 'string')
+          if (typeof at === 'string') folder = at
+        }
+        if (!placed) {
           const r = isPluginType ? AI_PLUGIN_PLACE_REQUIRED : AI_PLACE_REQUIRED
           return bad(r.error, r.code)
         }

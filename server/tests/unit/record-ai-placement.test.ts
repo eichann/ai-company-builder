@@ -352,7 +352,9 @@ describe('a business plugin whose 「見られる人」 is the whole company (ow
     expect(audience([{ type: 'everyone', id: '' }]).createByAi(m('u-alice'), AI, { type: 'task', title: 't', personal: false })).toMatchObject({ ok: false, body: { code: 'PLACE_REQUIRED' } })
   })
 
-  const ASKED = { asked: true, unpressed: false }
+  const ASKED = { asked: true, inRun: false, unpressed: false }
+  /** The member's own turn, as its token says (`memberTurn`). */
+  const TURN = { ...AI, askedTurn: { tokenId: 'tk-1' } }
   const refused = { ok: false, body: { code: 'PLACE_REQUIRED' } }
 
   it('set to some of the company: what the member asks their AI for is made exactly as their own create from the screen, seen by nobody more', async () => {
@@ -362,7 +364,7 @@ describe('a business plugin whose 「見られる人」 is the whole company (ow
     conn.prepare("INSERT INTO record_audience_subjects (company_id, audience_id, subject_type, subject_id, added_at, added_by) VALUES ('a', 'aud-1', 'department', 'd-1', ?, 'u-owner')").run(TS)
     const byHand = ok(e.create(m('u-alice'), HUMAN, { type: 'deal', title: '画面から', place: 'company' })).record.id
     for (const said of [{}, { place: 'company' }]) {
-      const made = ok(e.createByAi(m('u-alice'), AI, { type: 'deal', title: 'AI から', ...said }, undefined, ASKED))
+      const made = ok(e.createByAi(m('u-alice'), TURN, { type: 'deal', title: 'AI から', ...said }, undefined, ASKED))
       // Told as some people's, never as the whole company's.
       expect(made.placed).toEqual({ personal: false, folder: null, membersOnly: true })
       const [a, b] = source.forCompany('a').records.byIds([byHand, made.record.id].sort()).map(({ folder, personalOwner, members, audience: x, typeAudience, path, scopeId }) => ({ folder, personalOwner, members, x, typeAudience, path, scopeId }))
@@ -378,16 +380,20 @@ describe('a business plugin whose 「見られる人」 is the whole company (ow
     const body = { type: 'deal', title: 'x' }
     const count = () => (conn.prepare("SELECT COUNT(*) n FROM records WHERE company_id = 'a'").get() as { n: number }).n
     const before = count()
-    expect(some.createByAi(m('u-bob'), AI, body, undefined, ASKED).ok).toBe(false)
+    expect(some.createByAi(m('u-bob'), TURN, body, undefined, ASKED).ok).toBe(false)
     expect(some.create(m('u-bob'), HUMAN, { ...body, place: 'company' }).ok).toBe(false)
     expect(some.createByAi(m('u-alice'), AI, body)).toMatchObject(refused)
-    expect(some.createByAi(m('u-alice'), AI, body, undefined, { asked: false, unpressed: false })).toMatchObject(refused)
-    expect(some.createByAi(m('u-alice'), AI, body, undefined, { asked: true, unpressed: true })).toMatchObject(refused)
-    expect(none.createByAi(m('u-owner'), AI, body, undefined, ASKED)).toMatchObject(refused)
-    expect(engine.createByAi(m('u-owner'), AI, body, undefined, ASKED)).toMatchObject(refused)
+    expect(some.createByAi(m('u-alice'), AI, body, undefined, { asked: false, inRun: true, unpressed: false })).toMatchObject(refused)
+    // Asked for, but not in the member's own turn: a run their press on a button began, a token that is no turn's.
+    expect(some.createByAi(m('u-alice'), TURN, body, undefined, { asked: true, inRun: true, unpressed: false })).toMatchObject(refused)
+    expect(some.createByAi(m('u-alice'), AI, body, undefined, ASKED)).toMatchObject(refused)
+    expect(some.createByAi(m('u-alice'), { ...TURN, runId: 'run-1' }, body, undefined, ASKED)).toMatchObject(refused)
+    expect(some.createByAi(m('u-alice'), AI, body, undefined, { asked: true, inRun: true, unpressed: true })).toMatchObject(refused)
+    expect(none.createByAi(m('u-owner'), TURN, body, undefined, ASKED)).toMatchObject(refused)
+    expect(engine.createByAi(m('u-owner'), TURN, body, undefined, ASKED)).toMatchObject(refused)
     // A core type never counts, even where an audience were told for it.
     const every = withDeps({ typeAudience: () => ({ id: 'aud-1', subjects: [{ type: 'user' as never, id: 'u-alice' }] }) })
-    expect(every.createByAi(m('u-alice'), AI, { type: 'project', title: 'x', personal: false }, undefined, ASKED)).toMatchObject(refused)
+    expect(every.createByAi(m('u-alice'), TURN, { type: 'project', title: 'x', personal: false }, undefined, ASKED)).toMatchObject(refused)
     expect(count()).toBe(before)
   })
 
@@ -404,7 +410,7 @@ describe('a business plugin whose 「見られる人」 is the whole company (ow
     typed('part', 'place_follows: deal\nlinks:\n  deal: { label: 案件, target: deal, cardinality: one }\n')
     conn.prepare("INSERT OR IGNORE INTO record_audiences (company_id, id, created_at, created_by) VALUES ('a', 'aud-1', ?, 'u-owner')").run(TS)
     const e = withDeps({ typeAudience: () => ({ id: 'aud-1', subjects: [{ type: 'user' as never, id: 'u-alice' }] }) })
-    const make = (body: Record<string, unknown>) => e.createByAi(m('u-alice'), AI, { title: 'x', ...body }, undefined, ASKED)
+    const make = (body: Record<string, unknown>) => e.createByAi(m('u-alice'), TURN, { title: 'x', ...body }, undefined, ASKED)
     expect(make({ type: 'visit' })).toMatchObject({ ok: false, body: { code: 'CREATE_NOT_ALLOWED' } })
     expect(make({ type: 'call' }).ok).toBe(true)
     // The member's own meeting and a department's: what is made of them keeps today's rules, however wide it is asked for.
@@ -412,9 +418,34 @@ describe('a business plugin whose 「見られる人」 is the whole company (ow
       records.upsert({ id, type: 'meeting', typeVersion: 1, scopeId: null, path: null, folder, personalOwner: owner, members: null, audience: null, typeAudience: null, title: '会議', summary: '', createdAt: TS, updatedAt: TS, removedAt: null })
       expect(make({ type: 'talk', place: 'company', links: { meeting: id } })).toMatchObject(refused)
     }
+    // A type that follows a parent, the parent not named: refused as ever, however it is left out.
+    for (const said of [{}, { links: { deal: [] } }, { place: 'company' }, { place: 'company', links: { deal: [] } }, { links: { deal: null } }]) expect(make({ type: 'part', ...said }).ok, JSON.stringify(said)).toBe(false)
     const parent = ok(engine.create(m('u-alice'), HUMAN, { type: 'deal', title: '親', folder: 'コンテンツ' })).record.id
     expect(make({ type: 'part', place: 'company', links: { deal: parent } }).ok).toBe(false)
     expect(ok(make({ type: 'part', links: { deal: parent } })).placed).toMatchObject({ folder: 'コンテンツ' })
+  })
+})
+
+describe('a business whose records are put in a department (its mapping), its readers chosen', () => {
+  const at = (typePlace: { folder: string | null } | null) => {
+    conn.prepare("INSERT OR IGNORE INTO record_audiences (company_id, id, created_at, created_by) VALUES ('a', 'aud-1', ?, 'u-owner')").run(TS)
+    return withDeps({ typeAudience: (_c, type) => (type === 'deal' ? { id: 'aud-1', subjects: [{ type: 'user' as never, id: 'u-alice' }] } : null), typePlace: () => typePlace })
+  }
+  const make = (e: RecordEngine, body: Record<string, unknown> = {}, user = 'u-alice') =>
+    e.createByAi(m(user), { ...AI, askedTurn: { tokenId: 'tk-1' } }, { type: 'deal', title: 'x', ...body }, undefined, { asked: true, inRun: false, unpressed: false })
+
+  it('the AI’s stands there too, also when told the whole company: never seen by more than the others of the business', () => {
+    for (const said of [{}, { place: 'company' }]) expect(ok(make(at({ folder: 'コンテンツ' }), said)).placed).toEqual({ personal: false, folder: 'コンテンツ' })
+  })
+
+  it('a department it cannot be put in, or one that cannot be told → refused, nothing written', () => {
+    const before = (conn.prepare('SELECT COUNT(*) n FROM records').get() as { n: number }).n
+    for (const place of [{ folder: '経理部' }, null]) {
+      const r = make(at(place), { place: 'company' })
+      expect(r).toMatchObject({ ok: false, body: { code: 'PLACE_REQUIRED' } })
+      expect(JSON.stringify(r)).not.toContain('経理部')
+    }
+    expect((conn.prepare('SELECT COUNT(*) n FROM records').get() as { n: number }).n).toBe(before)
   })
 })
 

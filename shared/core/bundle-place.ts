@@ -61,9 +61,9 @@ export const chosenReaders = (audience: { readonly subjects: ReadonlyArray<{ rea
 export interface AiMade {
   /** The chosen readers of the record's type (`chosenReaders`), which the record will carry. */
   readers: ChosenReaders
-  /** The member asked for it: never a run that began by itself or by the clock. */
+  /** The member asked for it in their own turn: never a run, whether it began by itself, by the clock or by a button. */
   asked: boolean
-  /** Made for a parent or from a meeting, wherever that is: its own place decides, never the type's readers. */
+  /** Its type follows a parent (named or not), or it is made from a meeting: that place decides, never the type's readers. */
   fromRecord: boolean
 }
 
