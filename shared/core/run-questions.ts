@@ -22,10 +22,10 @@ export const RUN_QUESTIONS_PER_RUN = 3
 export const WAITING_ANSWER_CODE = 'WAITING_ANSWER'
 
 /**
- * The first app version that shows a question and takes its answer. null: none yet, so no question is ever sent; set
- * by the change that brings the card.
+ * The first app version that shows a question and takes its answer: the one after 0.9.0, which was built before the card.
+ * null switches it off: no AI may ask, and no question is sent; one waiting already is still answered or taken back.
  */
-export const RUN_QUESTIONS_APP_VERSION: string | null = null
+export const RUN_QUESTIONS_APP_VERSION: string | null = '0.10.0'
 
 /** A wait of a run: it ends once, by something to go on with (`resolved`) or without (`cancelled`). */
 export const RUN_WAIT_STATES = ['waiting', 'resolved', 'cancelled'] as const
