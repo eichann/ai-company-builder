@@ -48,7 +48,7 @@ export function AutoSyncSettings() {
     <div className="space-y-4">
       <Toggle
         title="自動で受け取る"
-        description="ほかのメンバーの変更を、決まった間隔で受け取ります。あなたの変更は送りません。あなたも変更しているファイルは、「サーバーと同期」を押したときに受け取ります。"
+        description="ほかのメンバーの変更を、決まった間隔で受け取ります。あなたの変更は送りません。同じファイルをあなたも変更しているときは、ほかのファイルも含めて受け取らずに、お知らせします。「サーバーと同期」を押すと受け取ります。"
         checked={receive.enabled}
         onChange={() => setReceive({ enabled: !receive.enabled })}
       >

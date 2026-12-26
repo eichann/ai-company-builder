@@ -284,6 +284,21 @@ describe('つなぎ先', () => {
     for (const word of ['プラグイン', 'オントロジー', '型']) expect(text).not.toContain(word)
   })
 
+  it('someone the 対応表 names has left the company: said on the business, whatever tab, with the row to fix on the mapping', async () => {
+    const left = { ...salesItem, install: { ...salesItem.install!, mappingPeople: [{ id: 'u_member', gone: false }, { id: 'u_left', gone: true }] } }
+    const extra = { [`GET ${base}/plugins/corporate-sales`]: { body: ok({ ...salesDetail, plugin: left }) } }
+    stubApi(ownerCapabilities, extra, false, [left])
+    nav.search = ''
+    const first = renderInCompany(<BusinessDetailPage pluginId="corporate-sales" />)
+    expect(await screen.findByText(/会社にいない人が 1 人います/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '対応表を直す' })).toHaveAttribute('href', '?tab=mapping')
+    expect(document.body.textContent).not.toContain('u_left')
+    first.unmount()
+    nav.search = 'tab=mapping'
+    renderInCompany(<BusinessDetailPage pluginId="corporate-sales" />)
+    expect(await screen.findByText(/対応表の u_left を/)).toBeInTheDocument()
+  })
+
   it("the business's mapping as a table: each field by its Japanese name, the stage not automatic without closing stages, no jargon", async () => {
     stubApi(ownerCapabilities, {}, false, [salesItem])
     nav.search = 'tab=mapping'
