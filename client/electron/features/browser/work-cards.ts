@@ -203,6 +203,10 @@ function confirmableAt(permittedAt: string | null): string | null {
   return Number.isFinite(at) ? new Date(at + CONFIRM_AFTER_MS).toISOString() : null
 }
 
+/** What the card asks about a write in doubt, at the time `at`: its buttons work from the server's time on (it decides again at the press). */
+export const doubtAskedAt = (doubt: { from: string | null; line: string }, at: number): NonNullable<BrowserWriteResultView['confirm']> =>
+  ({ from: doubt.from, canNow: doubt.from === null || at >= Date.parse(doubt.from), line: doubt.line })
+
 export function createWorkCards(deps: WorkCardsDeps) {
   const now = deps.now ?? Date.now
   const entries = new Map<string, Entry>()
@@ -240,10 +244,8 @@ export function createWorkCards(deps: WorkCardsDeps) {
   }
 
   function viewOf(e: Entry): BrowserWriteView {
-    // A write in doubt: ［済んでいた］［されていなかった］ from its time (the server decides at the press).
-    const result = e.result && e.inDoubt
-      ? { ...e.result, confirm: { from: e.inDoubt.from, canNow: e.inDoubt.from === null || now() >= Date.parse(e.inDoubt.from), line: e.inDoubt.line } }
-      : e.result
+    // A write in doubt: ［済んでいた］［されていなかった］. The one thing on a card that changes by the clock alone.
+    const result = e.result && e.inDoubt ? { ...e.result, confirm: doubtAskedAt(e.inDoubt, now()) } : e.result
     return {
       title: CW.title, siteLabel: e.host, phase: e.phase, values: e.values.map((v, i) => ({ name: `v${i + 1}`, label: v.label, value: ownValueShown(v.value, e.mine), needsConfirm: false, confirmed: false })),
       sentences: [...e.sentences], ...(e.addresses?.length ? { addresses: [...e.addresses] } : {}), card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,

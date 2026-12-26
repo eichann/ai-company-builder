@@ -20,6 +20,7 @@ import { createBrowserContext } from '../electron/features/browser/context'
 import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { wireBrowserWork } from '../electron/features/browser/work'
+import { doubtAskedAt } from '../electron/features/browser/work-cards'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface, type BrowserWorkHooks } from '../shared/browser-browse'
 import { BROWSER_TRIAL_WORDS as TW, BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_WORDS as W, workWordsForAi, type HeldPageWrite } from '../shared/browser-frame-writes'
 import type { WorkStopReason } from '../shared/browser-work-outcome'
@@ -569,6 +570,14 @@ test('not known whether a write was sent stays so until the person or the server
   const late = (write: Record<string, unknown>) => ({ confirm: async () => LOST, held: () => (++read % 2 === 1 ? LOST : ok({ writes: [{ write: 1, ...write }] })) })
   assert.deepEqual(await settled(late({ state: 'refused', checked: true }), 'done'), [CW.lateRefused, [], [DOUBT_LINE], [], []])
   assert.deepEqual(await settled(late({ state: 'done' }), 'not_done'), [CW.lateDone, [DOUBT_LINE], [], [], []])
+})
+
+test('a write in doubt may be answered from its time on, to the millisecond; at once when the server names none, never by a time nobody can read', () => {
+  const from = new Date(T0).toISOString()
+  const can = (of: string | null, at: number) => doubtAskedAt({ from: of, line: DOUBT_LINE }, at).canNow
+  assert.deepEqual([can(from, T0 - 1), can(from, T0), can(from, T0 + 1)], [false, true, true])
+  assert.deepEqual([can(null, 0), can('soon', T0)], [true, false])
+  assert.deepEqual(doubtAskedAt({ from, line: DOUBT_LINE }, T0), { from, canNow: true, line: DOUBT_LINE })
 })
 
 test('an earlier request\'s write in doubt is asked only while this run waits for it: once the run is over the card asks no more', async () => {
