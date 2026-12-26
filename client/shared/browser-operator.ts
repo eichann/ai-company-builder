@@ -39,16 +39,19 @@ export const BROWSER_OPERATOR_LIMITS = {
 
 /** Why the operator could not run, in fixed words (design memo §33 1-6). */
 export const BROWSER_OPERATOR_FAILURES = [
-  'cli-missing', 'cli-too-old', 'cli-unusable', 'not-signed-in', 'init-mismatch', 'tool-asked', 'timeout', 'bad-answer', 'start-failed',
+  'cli-missing', 'cli-too-old', 'cli-slow', 'cli-unusable', 'not-signed-in', 'init-mismatch', 'tool-asked', 'timeout', 'bad-answer', 'start-failed',
 ] as const
 export type BrowserOperatorFailure = typeof BROWSER_OPERATOR_FAILURES[number]
-/** Why it was refused before anything started (no code of a step under way): the member can put each right, and waiting never does. */
-export type BrowserOperatorRefusal = Extract<BrowserOperatorFailure, 'cli-missing' | 'cli-too-old' | 'cli-unusable'>
+/**
+ * Why it was refused before anything started (no code of a step under way): the member can put each right. Only
+ * `cli-slow` (the CLI did not say its version in time) may pass by waiting. */
+export type BrowserOperatorRefusal = Extract<BrowserOperatorFailure, 'cli-missing' | 'cli-too-old' | 'cli-slow' | 'cli-unusable'>
 
 /** What the consultation's AI passes on when the operator could not be started, by reason. */
 export const BROWSER_OPERATOR_REFUSED_WORDS: Readonly<Record<BrowserOperatorRefusal, string>> = {
   'cli-missing': `このパソコンに Claude Code が見つからないため、ブラウザ操作を始めませんでした（サイトは何も変えていません）。公式の案内（${CLAUDE_SETUP_GUIDE_URL}）のとおりに Claude Code を入れてから、もう一度頼むようユーザーに伝えてください。`,
   'cli-too-old': `このパソコンの Claude Code が古いか、新しさを確かめられなかったため、ブラウザ操作を始めませんでした（サイトは何も変えていません）。公式の案内（${CLAUDE_SETUP_GUIDE_URL}）を見て Claude Code を新しくしてから、もう一度頼むようユーザーに伝えてください。`,
+  'cli-slow': `このパソコンの Claude Code から時間内に返事がなかったため、ブラウザ操作を始めませんでした（サイトは何も変えていません）。少し待ってからもう一度頼み、それでもだめなら公式の案内（${CLAUDE_SETUP_GUIDE_URL}）を見て Claude Code を新しくするようユーザーに伝えてください。`,
   'cli-unusable': `このパソコンの Claude Code は、いまの入れ方ではブラウザ操作に使えないため、始めませんでした（サイトは何も変えていません）。公式の案内（${CLAUDE_SETUP_GUIDE_URL}）のとおりに Claude Code を入れ直してから、もう一度頼むようユーザーに伝えてください。`,
 }
 export const isBrowserOperatorRefusal = (code: string): code is BrowserOperatorRefusal => Object.prototype.hasOwnProperty.call(BROWSER_OPERATOR_REFUSED_WORDS, code)

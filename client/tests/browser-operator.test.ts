@@ -9,9 +9,11 @@
  */
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
 import {
   readOperatorMessage, resolveClaudeBrowserOperatorCli, runClaudeBrowserOperatorStep, type BrowserOperatorCli,
 } from '../electron/agents/claude-browser-operator'
@@ -200,6 +202,23 @@ test('below the version floor, a version that cannot be read, or no executable f
   fs.writeFileSync(plain, FAKE('x'))
   assert.deepEqual(await resolveClaudeBrowserOperatorCli(plain, FLOOR, PARENT), { ok: false, code: 'cli-missing' })
   assert.equal(calls().length, 0, 'only --version was ever asked')
+})
+
+test('a CLI that does not say its version in time is slow, not old; one that said it and then hung is judged by what it said', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const [said, expected] of [['', { ok: false, code: 'cli-slow' }], ['2.1.300 (Claude Code)', { ok: false, code: 'cli-too-old' }]] as const) {
+    let killed = 0
+    const hung = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(), exitCode: null, signalCode: null, kill: () => { killed++; return true } })
+    let started = () => {}
+    const start = new Promise<void>(resolve => { started = resolve })
+    const answer = resolveClaudeBrowserOperatorCli(cliLink, FLOOR, PARENT, (() => { started(); return hung }) as never)
+    await start
+    hung.stdout.write(said)
+    await new Promise(resolve => setImmediate(resolve))
+    t.mock.timers.tick(10_000)
+    assert.deepEqual(await answer, expected)
+    assert.equal(killed, 1, 'it is stopped')
+  }
 })
 
 test('every start is checked: an init that is not the closed one, a missing or second init, a tool request, an oversize or non-JSON stream, an error answer, a time-out — each stops the step', async () => {

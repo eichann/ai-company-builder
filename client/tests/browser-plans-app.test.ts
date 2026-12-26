@@ -169,7 +169,7 @@ test('no combination of its own in this build: nothing read, nothing registered'
 })
 
 test('an AI that cannot be started on this computer: no plan, and the chat AI is told why in fixed words', async () => {
-  for (const reason of ['cli-missing', 'cli-too-old', 'cli-unusable'] as const) {
+  for (const reason of ['cli-missing', 'cli-too-old', 'cli-slow', 'cli-unusable'] as const) {
     const { deps, calls } = registrationHarness({ preview: async () => ({ outcome: 'failed', reason }) })
     const made = createBrowserRequestTools(() => registerBrowserPlan(request(), deps), () => {})
     assert.equal(await made.execute({ site: 'lstep', operation: 'reminder_step_add_template', target_hints: {}, change_hints: {}, reason: 'x' }), BROWSER_OPERATOR_REFUSED_WORDS[reason])

@@ -116,28 +116,28 @@ async function nodeDirFor(script: string, original: string, parentPath: string |
   return null
 }
 
-function readVersion(cli: BrowserOperatorCli, parentEnv: BrowserOperatorStepJob['parentEnv'], cwd: string, start: Start): Promise<string> {
+function readVersion(cli: BrowserOperatorCli, parentEnv: BrowserOperatorStepJob['parentEnv'], cwd: string, start: Start): Promise<{ out: string; timedOut?: boolean }> {
   return new Promise(resolve => {
     let out = ''
     let settled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const env = browserOperatorEnv(parentEnv, { pathDirs: cli.pathDirs, tmpdir: cwd, windows: WINDOWS })
     let child: ReturnType<Start>
-    try { child = start({ command: cli.path, args: ['--version'], cwd, env, ownGroup: true }) } catch { resolve(''); return }
-    const done = () => { if (!settled) { settled = true; clearTimeout(timer); resolve(out) } }
-    timer = setTimeout(() => { stopHostProcess(child, 'SIGKILL'); done() }, VERSION_TIMEOUT_MS)
+    try { child = start({ command: cli.path, args: ['--version'], cwd, env, ownGroup: true }) } catch { resolve({ out: '' }); return }
+    const done = (timedOut = false) => { if (!settled) { settled = true; clearTimeout(timer); resolve({ out, timedOut }) } }
+    timer = setTimeout(() => { stopHostProcess(child, 'SIGKILL'); done(true) }, VERSION_TIMEOUT_MS)
     child.stdout.on('data', (chunk: Buffer) => { if (out.length < 4096) out += chunk.toString() })
     child.stderr.resume()
     child.stdin.end()
-    child.on('error', done)
-    child.on('close', done)
+    child.on('error', () => done())
+    child.on('close', () => done())
   })
 }
 
 /**
  * The CLI for one request (design memo §33 1-2, 1-5): the app's `claude` resolved to its real path,
  * a regular executable file (else `cli-missing`), at least the floor (`--version` unreadable or
- * older: `cli-too-old`). On Windows a program itself (`.exe`) only: a `.cmd` alone is an older package (services/claude-cli.ts),
+ * older: `cli-too-old`; no answer in time: `cli-slow`). On Windows a program itself (`.exe`) only: a `.cmd` alone is an older package (services/claude-cli.ts),
  * and cmd.exe would read the operator's fixed prompt as its own words (`cli-too-old`).
  */
 export async function resolveClaudeBrowserOperatorCli(
@@ -154,7 +154,9 @@ export async function resolveClaudeBrowserOperatorCli(
   const minimum = parseCliVersion(floor)
   const dir = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'acb-operator-')))
   try {
-    const version = parseCliVersion(await readVersion(cli, parentEnv, dir, start))
+    const answer = await readVersion(cli, parentEnv, dir, start)
+    const version = parseCliVersion(answer.out)
+    if (!version && answer.timedOut) return { ok: false, code: 'cli-slow' }
     if (!minimum || !version || compareCliVersions(version, minimum) < 0) return { ok: false, code: 'cli-too-old' }
   } finally {
     await removeFolder(dir)

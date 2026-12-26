@@ -236,14 +236,15 @@ test('a login page in the window: the AI hears the plain sentence to log in in t
   assert.match(r.kind === 'card' ? r.words : '', /サイトのログインが必要です。開いた窓でログインしてから、もう一度頼んでください/)
 })
 
-test('an AI that cannot be started on this computer: the words say what to put right, never to wait and ask again; no page is read', async () => {
-  for (const [refusedCli, next] of [['cli-missing', /見つからない.*を入れてから/], ['cli-too-old', /新しくしてから/], ['cli-unusable', /入れ直してから/]] as const) {
+test('an AI that cannot be started on this computer: the words say what to put right (to wait only for one that was slow); no page is read', async () => {
+  for (const [refusedCli, next] of [['cli-missing', /見つからない.*を入れてから/], ['cli-too-old', /新しくしてから/], ['cli-slow', /少し待ってからもう一度頼み、それでもだめなら.*新しくする/], ['cli-unusable', /入れ直してから/]] as const) {
     const { w, run, prompts } = world({ refusedCli })
     const r = await run()
     assert.deepEqual(r, { kind: 'refused', words: BROWSER_OPERATOR_REFUSED_WORDS[refusedCli] })
     assert.match(r.words, next)
     assert.deepEqual([prompts, w.acted], [[], []])
-    assert.doesNotMatch(r.words, /少し待って|\.cmd|\.exe|cli|PATH/i)
+    assert.equal(r.words.includes('少し待って'), refusedCli === 'cli-slow')
+    assert.doesNotMatch(r.words, /\.cmd|\.exe|cli|PATH/i)
   }
 })
 

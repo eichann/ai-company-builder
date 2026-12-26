@@ -796,7 +796,7 @@ test('the screen image reaches only the operator, in the preview and the work al
 })
 
 test('an AI that cannot be started on this computer: no card, nothing asked of the site, and the words say why', async () => {
-  for (const refusedCli of ['cli-missing', 'cli-too-old', 'cli-unusable'] as const) {
+  for (const refusedCli of ['cli-missing', 'cli-too-old', 'cli-slow', 'cli-unusable'] as const) {
     const { w, tool, cards } = workWorld({ refusedCli })
     assert.equal(await tool.execute({ site: HOST, task: 'クーポンを作って', items: [] }), BROWSER_OPERATOR_REFUSED_WORDS[refusedCli])
     assert.deepEqual([cards, w.site.requests, w.calls.filter(c => c.startsWith('step'))], [[], [], []])
