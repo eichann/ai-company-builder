@@ -29,7 +29,7 @@ import {
   workPlanAddresses, workPlanSentences, workWordsShown, workResultCard, workReceipts, workRefusedWords, workStopNext, type WorkCardButtons, workWordsForAi, workWriteLine,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen, type WorkAnswer, type WorkAnswered, type WorkApprovedPlan, type WorkFrame, type WorkPerson,
 } from '../../../shared/browser-frame-writes'
-import { workMayAskAgain, workOutcomeOf, type AfterReadResult, type WorkEnd, type WorkOutcome, type WorkStopReason } from '../../../shared/browser-work-outcome'
+import { workMayAskAgain, workOutcomeOf, type AccountStop, type AfterReadResult, type WorkEnd, type WorkOutcome, type WorkStopReason } from '../../../shared/browser-work-outcome'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
 import { browserSkillRef, parseBrowserSkillDeclaration } from '../../../../shared/core/browser-skill'
 import { BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftWriteBodyNotes, browserSkillDraftWriteHeld, browserSkillDraftWriteMarks } from '../../../../shared/core/browser-skill-draft'
@@ -382,7 +382,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         return card.askEarlier(doubts, { until: frameAskedAt + browserFrameApproveMs(run.source, draft !== null), signal: cut.signal }, () => (cut.signal.aborted || !current() ? whyNot() : null))
       }
       const stoppedBefore = (why: WorkStopReason) => {
-        input.row?.ended(workOutcomeOf({ writes: [], ran: { kind: 'end', end: { kind: 'stopped', why } }, locked: false, leftUnrecorded: false, landed: false, reads: [], personButtons: [] }))
+        input.row?.ended(workOutcomeOf({ writes: [], ran: { kind: 'end', end: { kind: 'stopped', why } }, inDoubt: false, leftUnrecorded: false, landed: false, reads: [], personButtons: [] }))
         card?.stopped(why)
         return said(workWordsForAi({ kind: 'stopped', why }, input.items, [], [], false, [], card?.buttons()))
       }
@@ -679,7 +679,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         ...(runFiles ? { attachments: (files => () => files.approved())(runFiles) } : {}),
         // 事前テスト: the first fitting write goes to the server's judgment instead of a permit; the work ends with it.
         ...(trial ? {
-          trial: async (q: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck } | { frame: number; local: 'other-account' }) => {
+          trial: async (q: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck } | { frame: number; local: AccountStop }) => {
             if ('local' in q) tried.result = { outcome: 'refused', code: q.local, card: null }
             else {
               const a = deps.api.frameTrialCheck
@@ -694,7 +694,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
             cut.abort()
           },
         } : {}),
-        ...(marker() ? { sameAccount: async () => { const now = await readAccount(); return now !== null && now === account.first && (input.row?.sameAccount(now) ?? true) } } : {}),
+        ...(marker() ? { accountStop: async () => {
+          const now = await readAccount()
+          // Neither reading missing is another account: only two that were read and differ are.
+          if (now === null || !account.first) return 'account-unread' as const
+          return now === account.first && (input.row?.sameAccount(now) ?? true) ? null : 'other-account' as const
+        } } : {}),
       })
       // The plan the person approved on the card goes to the work as its material; none → no preview (a pre-approved Skill).
       const approvedPlan: WorkApprovedPlan | null = plan ? { summary: plan.summary, affects: plan.affects, values: plan.values } : null
@@ -766,7 +771,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       const unreadAddresses = reads.filter(r => !r.after).map(r => r.pattern)
       // What became of the run, said once (browser-work-outcome.ts): the card (its 催促 too) and the AI's words only read it.
-      const outcome = workOutcomeOf({ writes: records, ran: worked, locked: writer.locked(), leftUnrecorded: writer.leftUnrecorded(), landed: landed !== undefined, reads, personButtons: workPersonButtons(run.frames) })
+      const outcome = workOutcomeOf({ writes: records, ran: worked, inDoubt: writer.halted() === 'in-doubt', leftUnrecorded: writer.leftUnrecorded(), landed: landed !== undefined, reads, personButtons: workPersonButtons(run.frames) })
       const { end } = outcome
       input.row?.ended(outcome)
       const answer = worked.kind === 'answer' ? worked.answer : null
