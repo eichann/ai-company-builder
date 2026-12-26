@@ -13,7 +13,7 @@
  * Pure (no Node, no Electron): used by the main process (chat guard) and the
  * renderer (閲覧のみ badges).
  */
-import { foldAsciiCase } from '../../shared/core/paths'
+import { placeInCompany } from './pc-path'
 
 export { foldAsciiCase, normalizeRepoPath } from '../../shared/core/paths'
 export {
@@ -25,33 +25,12 @@ export {
 } from '../../shared/core/write-access'
 
 /**
- * Lexically resolve `target` (absolute, or relative to `cwd`) and express it
- * relative to `root`. No filesystem access, so no symlink resolution: a path
- * is judged by how it is spelled, which is also how the edit reaches git.
- * Returns null when it is outside the root. Accepts '/' and '\\' and Windows
- * drive letters; the root prefix is compared after NFC and, failing that,
- * with A–Z folded (macOS/Windows default filesystems ignore case).
+ * The company-relative path of a file the app itself names (a row of its lists), or null when it is not in the folder.
+ * What an AI or a command wrote is asked of `placeInCompany`, which also says when a spelling is not read.
  */
 export function repoRelativePath(root: string, target: string, cwd?: string): string | null {
-  const isAbs = (p: string) => p.startsWith('/') || p.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(p)
-  const joined = isAbs(target) ? target : `${cwd && isAbs(cwd) ? cwd : root}/${target}`
-  const resolve = (p: string): string[] | null => {
-    const out: string[] = []
-    for (const seg of p.normalize('NFC').replace(/\\/g, '/').split('/')) {
-      if (seg === '' || seg === '.') continue
-      if (seg === '..') {
-        if (out.length === 0) return null
-        out.pop()
-      } else out.push(seg)
-    }
-    return out
-  }
-  const r = resolve(root)
-  const t = resolve(joined)
-  if (!r || !t || t.length < r.length) return null
-  const same = (a: string, b: string) => a === b || foldAsciiCase(a) === foldAsciiCase(b)
-  for (let i = 0; i < r.length; i++) if (!same(r[i], t[i])) return null
-  return t.slice(r.length).join('/')
+  const place = placeInCompany(root, target, cwd)
+  return place.kind === 'inside' ? place.rel : null
 }
 
 /** The message the AI sees when an edit is refused (it should tell the member, not retry). */
