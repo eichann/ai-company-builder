@@ -3,7 +3,7 @@
 import { AgentInteractions } from './agent-interactions'
 import { getCodexStatus } from './agents/codex'
 import { registerVoiceInput } from './voice-input'
-import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import path from 'path'
 import os from 'node:os'
 import fs, { existsSync } from 'node:fs'
@@ -27,7 +27,7 @@ import { spawnAgentProcess } from './agents/process'
 import { stopHostProcess } from './host-process'
 import { createClaudeCli } from './services/claude-cli'
 import { createClaudeSignIn } from './services/claude-sign-in'
-import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, personAtApp, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
+import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, keepAwake, personAtApp, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
 import { createDocViewShell, createDrivePlayerShell, createPdfPagesShell } from './doc-view'
 import { createDocFrames } from './features/doc-frames/protocol'
 import { createDocViews } from './features/doc-frames/views'
@@ -807,10 +807,7 @@ const aiTurnClaims = createAiTurnClaims({
   // place (a working folder by time, the shared folder by git's history); its AI stopped before the time runs out.
   jobs: {
     // A held run keeps the PC from sleeping (the display may still sleep); its release is the runner's, once.
-    keepAwake: () => {
-      const id = powerSaveBlocker.start('prevent-app-suspension')
-      return () => { if (powerSaveBlocker.isStarted(id)) powerSaveBlocker.stop(id) }
-    },
+    keepAwake,
     readShelfSkill: async (companyId, item, skill, version) => {
       const got = await shelfClient.content(companyId, { id: item, kind: 'skill', name: skill, department: null, version })
       const file = got.ok ? got.files.find(f => f.path === 'SKILL.md') : undefined
@@ -1993,6 +1990,7 @@ app.whenReady().then(async () => {
         const handle = tomariStore.forSignedIn(companyId)
         if (handle) tomariHandoffs.memberSpoke(handle, conversationId)
       },
+      keepAwake,
       // A turn of とまり ended: its groups' 「全部終わった」 lines that are due now go in (stage 1).
       turnEnded: (conversationId, said) => {
         pluginRuns.turnEnded(conversationId)

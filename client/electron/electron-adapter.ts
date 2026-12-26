@@ -5,7 +5,7 @@
 
 import path from 'path'
 import { pathToFileURL } from 'url'
-import { app, BrowserWindow, dialog, nativeImage, net, Notification, powerMonitor, protocol, safeStorage, screen, session, shell, type Session, type WebContents, type WebFrameMain, type WebPreferences } from 'electron'
+import { app, BrowserWindow, dialog, nativeImage, net, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, type Session, type WebContents, type WebFrameMain, type WebPreferences } from 'electron'
 import type { AllowedRoots } from './allowed-roots'
 import { localFileTarget, localVideoTarget, videoFileResponse } from './local-file-protocol'
 import { MEDIA_SCHEME } from '../shared/video-files'
@@ -32,6 +32,16 @@ const liveNotifications = new Set<Notification>()
 export const personAtApp = {
   inFront: () => BrowserWindow.getFocusedWindow() !== null,
   idleMs: () => powerMonitor.getSystemIdleTime() * 1000,
+}
+
+/**
+ * Keeps this PC from falling asleep by itself while an AI works (a consultation's turn, a job's run); returns the
+ * release. The display may still sleep, and a closed lid or 「スリープ」 still puts the PC to sleep. The same on
+ * battery: work cut off half-way costs the member more than the minutes it takes, and it ends with the work.
+ */
+export function keepAwake(): () => void {
+  const id = powerSaveBlocker.start('prevent-app-suspension')
+  return () => { if (powerSaveBlocker.isStarted(id)) powerSaveBlocker.stop(id) }
 }
 
 export const desktopShell: DesktopShell = {
