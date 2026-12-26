@@ -278,6 +278,8 @@ describe('a training whose minutes name something nobody wrote down', () => {
       const [q] = (await mine('ap-sato')).waiting.filter((w: Json) => w.recordId === id)
       await http('ap-sato', 'POST', `/run-questions/${q.id}/answer-self`, { text: `答え${i}` })
     }
+    // A request with nothing in it is refused, not a failure of the server.
+    expect((await http('ap-sato', 'POST', `/ai-runs/${runOf(id).id}/question`, null)).status).toBe(400)
     const last = await (await pc('ap-sato')).start(id) as Json
     expect(last.tools).not.toContain('ask_person')
     expect(last.message).not.toContain('ask_person')

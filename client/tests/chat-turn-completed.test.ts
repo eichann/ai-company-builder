@@ -13,7 +13,7 @@ const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0
 const said = [{ type: 'stream-start', warnings: [] }, { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: '作りました。' }, { type: 'text-end', id: 't' }]
 const finish = (unified: string) => ({ type: 'finish', finishReason: { unified, raw: unified }, usage })
 
-async function reply(chunks: unknown[], limit?: string): Promise<Array<[string, boolean]>> {
+async function reply(chunks: unknown[], limit?: string, before?: string): Promise<Array<[string, boolean]>> {
   const ended: Array<[string, boolean]> = []
   const { startChatServer } = await import('../electron/chat-server')
   const { createClaudeConnection } = await import('../electron/agents/claude')
@@ -24,23 +24,32 @@ async function reply(chunks: unknown[], limit?: string): Promise<Array<[string, 
     getWriteGuard: () => ({ root: os.tmpdir(), getAccess: () => undefined }),
     turnEnded: (id: string, completed: boolean) => ended.push([id, completed]),
   }
+  let limitNow = limit
   const server = await startChatServer({
     ...host,
     createConnection: () => ({
       ...createClaudeConnection(host as never),
       readMetadata: () => ({}),
       createChatModel: (request: { onEvent?: (e: unknown) => void }) => {
-        if (limit) request.onEvent?.({ type: 'rate-limits', update: () => ({ status: limit, updatedAt: 1 }) })
+        const status = limitNow
+        if (status) request.onEvent?.({ type: 'rate-limits', update: () => ({ status, updatedAt: 1 }) })
         return new MockLanguageModelV3({ doStream: async () => ({ stream: simulateReadableStream({ chunks: chunks as never }) }) })
       },
     }),
   } as never)
+  const send = async (id: string) => (await fetch(`http://127.0.0.1:${server.port}/api/chat`, {
+    method: 'POST', headers: { Authorization: `Bearer ${server.authToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages: [{ id: 'm', role: 'user', parts: [{ type: 'text', text: '続けて' }] }], companyId: 'co', companyRootPath: os.tmpdir(), workingDirectory: os.tmpdir(), appSessionId: id }),
+  })).text()
   try {
-    const response = await fetch(`http://127.0.0.1:${server.port}/api/chat`, {
-      method: 'POST', headers: { Authorization: `Bearer ${server.authToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: [{ id: 'm', role: 'user', parts: [{ type: 'text', text: '続けて' }] }], companyId: 'co', companyRootPath: os.tmpdir(), workingDirectory: os.tmpdir(), appSessionId: 'conv-ended-01' }),
-    })
-    await response.text()
+    // Another conversation's turn first, with what it was told of the limit.
+    if (before) {
+      limitNow = before
+      await send('conv-other-01')
+      ended.length = 0
+      limitNow = limit
+    }
+    await send('conv-ended-01')
     return ended
   } finally { server.server.close() }
 }
@@ -51,6 +60,10 @@ test('only a reply the AI ended by itself is told as completed: not one cut off,
     [[...said, finish('stop')], 'rejected'], [[...said, finish('length')], undefined], [[...said, finish('other')], undefined],
     [[said[0], { type: 'error', error: new Error('529') }, finish('error')], undefined],
   ] as const) assert.deepEqual(await reply([...chunks], limit), [['conv-ended-01', false]])
+})
+
+test('the limit is this turn\'s own: another conversation\'s refusal does not undo a reply that ended', async () => {
+  assert.deepEqual(await reply([...said, finish('stop')], undefined, 'rejected'), [['conv-ended-01', true]])
 })
 
 test('…nor one that was stopped, whatever is said when it is over', () => {

@@ -971,10 +971,13 @@ export async function startChatServer(config: ChatServerConfig) {
       ? chatTurns.open(appSessionId, injector, { suggestions: can.promptSuggestions && promptSuggestions !== false, wordsArrived: carryWordsFrom }) : undefined
     // Usage limits and subagent progress reach the renderer as transient data
     // parts (useChat onData), never stored in the transcript.
+    // What this turn's own events say of the limit: another conversation's, or an earlier turn's, is not its end.
+    let ownLimits: RateLimitSnapshot | undefined
     const onEvent = connection.ownsConversation && (can.rateLimits || can.subagentProgress)
       ? (event: AgentEvent) => {
         if (event.type === 'rate-limits') {
           if (!can.rateLimits) return
+          ownLimits = event.update(ownLimits) ?? ownLimits
           const snapshot = event.update(rateLimitSnapshots.get(authMode))
           if (!snapshot) return
           rateLimitSnapshots.set(authMode, snapshot)
@@ -1226,7 +1229,7 @@ export async function startChatServer(config: ChatServerConfig) {
       },
       onFinish: ({ finishReason }) => {
         // Ended by itself, and not at the AI's usage limit (which some agents answer as an ordinary reply).
-        release('finished', finishReason === 'stop' && rateLimitSnapshots.get(authMode)?.status !== 'rejected')
+        release('finished', finishReason === 'stop' && ownLimits?.status !== 'rejected')
         // A turn the provider answered: its sign-in works (a rejection remembered earlier is forgotten).
         if (!signInRejected && finishReason !== 'error') { try { connection.signInAccepted?.(signInTurn) } catch { /* side information only */ } }
       },

@@ -26,7 +26,7 @@ import type { RunRegistry } from '../../records/runs'
 import { isOccurrenceId, type JobRunResult } from '../../../../shared/core/jobs'
 import { createSetWatchTools } from './set-watch-tools'
 import { createOutsideWorkRuns, isOutsideWorkCandidate } from './outside-work-runs'
-import { createAskPerson } from './ask-person'
+import { createAskPerson, type RunNow } from './ask-person'
 import { createCorrectionRuns } from './correction-runs'
 import { correctedRunOf } from '../../../shared/ai-turn-steps/correction'
 import { AI_RUN_RENEW_EVERY_MS, JOB_CONFIRM_MAX_AGE_MS, JOB_RENEW_TIMEOUT_MS, createJobRuns, jobRunGoneOnCall, jobRunGoneOnRenew, type ClockStamp, type HoldHandle, type JobRunDeps } from './job-runs'
@@ -316,12 +316,15 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
   }
 
   // lane C ▼
-  /** Whether the run stopped to wait for a person's answer, as the server has it now; null: not known. */
-  async function waitsForAnswer(companyId: string, runId: string): Promise<boolean | null> {
+  /** The run as the server has it now (ask-person.ts); null: not known. */
+  async function runNow(companyId: string, runId: string): Promise<RunNow | null> {
     const r = await session(companyId, 'GET', `/ai-runs/${encodeURIComponent(runId)}`)
-    const run = r?.status === 200 ? (r.data as { run?: { state?: unknown; failure?: { code?: unknown } | null } } | undefined)?.run : undefined
+    const run = r?.status === 200 ? (r.data as { run?: { state?: unknown; generation?: unknown; failure?: { code?: unknown } | null } } | undefined)?.run : undefined
     if (typeof run?.state !== 'string') return null
-    return run.state === 'waiting_person' && run.failure?.code === WAITING_ANSWER_CODE
+    return {
+      waits: run.state === 'waiting_person' && run.failure?.code === WAITING_ANSWER_CODE,
+      running: run.state === 'running' && typeof run.generation === 'number' ? run.generation : null,
+    }
   }
 
   /** Whether a やること linked to the record (its まとまり), with its preparation, was made or changed since `at`, or is one of `made`: what a step run by itself hands over. */
@@ -408,7 +411,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
   }
 
   // A plugin step's AI asks a colleague (ask-person.ts). Only where a turn can be stopped (jobs' `stopTurn`).
-  const asking = deps.jobs ? createAskPerson({ session, waits: waitsForAnswer, stopTurn: deps.jobs.stopTurn }) : null
+  const asking = deps.jobs ? createAskPerson({ session, runNow, stopTurn: deps.jobs.stopTurn }) : null
   // A scheduled job's run (job-runs.ts): this module's claim, hold and finish, with what only main knows.
   const jobs = deps.jobs ? createJobRuns({
     session, hold, finishRun, confirm, clockStamp: stamp, deviceId: deps.deviceId, log,
@@ -680,7 +683,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
         const done = !!record && (started.auto ? await madeSince(companyId, recordId, started.at, started.completed ? started.made : new Set()) : record.state !== started.state)
         const ended = await finishRun(companyId, recordId, done ? null : { class: 'temporary', code: record ? 'UNFINISHED' : 'NOT_READABLE' })
         // No longer this PC's (a refusal now, or of a renewal before): it may have ended itself, to wait for an answer.
-        if ((!ended || ended.code === 'RUN_SUPERSEDED') && await waitsForAnswer(companyId, started.runId)) return settled('waits', record)
+        if ((!ended || ended.code === 'RUN_SUPERSEDED') && (await runNow(companyId, started.runId))?.waits) return settled('waits', record)
         if (done) return settled('done', record)
         return settled(record ? 'put-back' : 'unknown', record)
       }

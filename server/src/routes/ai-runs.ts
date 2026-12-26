@@ -65,7 +65,7 @@ aiRunsRoute.post('/ai-runs/:runId/finish', companyMember, serviceBody, async (c)
 
 // Written by the app holding the run, for its AI: it goes to nobody before a person presses (routes/run-questions.ts).
 aiRunsRoute.post('/ai-runs/:runId/question', companyMember, serviceBody, async (c) => {
-  const { generation, ...asked } = c.var.body as Record<string, unknown>
+  const { generation, ...asked } = (c.var.body ?? {}) as Record<string, unknown>
   return answer(c, runQuestions.ask(c.var.member, { id: c.req.param('runId'), generation: typeof generation === 'number' ? generation : -1 }, asked), 201)
 })
 

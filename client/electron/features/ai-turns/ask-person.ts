@@ -4,8 +4,9 @@
 // it goes to nobody before the work's person presses.
 //   - From the moment the question is on its way, the run does nothing new: every tool is refused (`over`), and once it is
 //     kept — or when it cannot be told whether it was — its AI is stopped here. The server refuses its record writes too.
-//   - No answer to the question's own request: the run is read. It waits → asked. It goes on → the AI is told it did not
-//     work. Not known → its AI stops; the settle after it (claims.ts) finds out which it was.
+//   - No answer to the question's own request: the run is read. It waits → asked. It still runs under this very claim →
+//     the AI is told it did not work. Anything else (answered already, another PC's, not known) → its AI stops; the settle
+//     after it (claims.ts) finds out which it was.
 import { z } from 'zod'
 import { plainWords, RUN_QUESTION_MAX } from '../../../../shared/core/run-questions'
 import type { PluginStepToolAccess } from '../../../shared/ai-turn-steps/plugin'
@@ -25,10 +26,13 @@ export interface AskingRun {
   generation: number
 }
 
+/** `waits`: for a person's answer. `running`: the generation whose claim it runs under, null when under none. */
+export interface RunNow { waits: boolean; running: number | null }
+
 export interface AskPersonDeps {
   session: (companyId: string, method: 'POST', path: string, body: unknown) => Promise<{ status: number; error?: string; code?: string } | null>
-  /** Whether the run waits for an answer, as the server has it now; null: not known. */
-  waits: (companyId: string, runId: string) => Promise<boolean | null>
+  /** The run as the server has it now; null: not known. */
+  runNow: (companyId: string, runId: string) => Promise<RunNow | null>
   /** Stops the consultation's AI; `asked`: it wrote a question. */
   stopTurn: (conversationId: string, reason: 'asked-person' | 'job-ended') => void
 }
@@ -45,14 +49,15 @@ export function createAskPerson(deps: AskPersonDeps) {
       generation: run.generation, to: to === null ? null : { name: to }, question: input.question, soFar: `探した所：${input.looked}\n済ませたこと：${input.done}`,
     })
     const refused = r !== null && r.status >= 400 && r.status < 500 && r.code !== 'RUN_SUPERSEDED'
-    const kept = r !== null && r.status < 300 ? true : refused ? false : await deps.waits(run.companyId, run.runId)
-    // Refused, or it never came there: the run goes on. Taken from this app meanwhile (`RUN_SUPERSEDED`): it does not.
-    if (kept === false && r?.code !== 'RUN_SUPERSEDED') {
+    const kept = r !== null && r.status < 300
+    const now = kept || refused ? null : await deps.runNow(run.companyId, run.runId)
+    // Refused, or it never came there: the run goes on, while it is still this claim's.
+    if (refused || now?.running === run.generation) {
       run.over = false
       return refused ? r.error ?? NOT_ASKED : NOT_ASKED
     }
     runs.delete(conversationId)
-    deps.stopTurn(conversationId, kept ? 'asked-person' : 'job-ended')
+    deps.stopTurn(conversationId, kept || now?.waits ? 'asked-person' : 'job-ended')
     return null
   }
 

@@ -18,7 +18,7 @@ test('while the question is on its way nothing else is asked, and what was on it
   const stopped: string[] = []
   const asking = createAskPerson({
     session: (_c, _m, _p, body) => { sent.push(body); return new Promise(resolve => { answer = resolve }) },
-    waits: async () => null, stopTurn: (c, why) => { stopped.push(`${c} ${why}`) },
+    runNow: async () => null, stopTurn: (c, why) => { stopped.push(`${c} ${why}`) },
   })
   const base = { allowsRecordTool: (n: string) => n === 'records_get', builtinTools: [] }
   const run = { companyId: 'c', runId: 'r', generation: 1 }
@@ -40,10 +40,23 @@ test('while the question is on its way nothing else is asked, and what was on it
 
 test('a run taken from this app meanwhile is stopped, not told to go on', async () => {
   const stopped: string[] = []
-  const asking = createAskPerson({ session: async () => ({ status: 409, code: 'RUN_SUPERSEDED' }), waits: async () => false, stopTurn: (_c, why) => { stopped.push(why) } })
+  const asking = createAskPerson({ session: async () => ({ status: 409, code: 'RUN_SUPERSEDED' }), runNow: async () => ({ waits: false, running: 2 }), stopTurn: (_c, why) => { stopped.push(why) } })
   const access = asking.starts('conv-1', { companyId: 'c', runId: 'r', generation: 1 }, { allowsRecordTool: () => false, builtinTools: [] })
   await asking.toolsOf('conv-1')!.execute('ask_person', ASKED)
   assert.deepEqual([stopped, access.over?.() !== null], [['job-ended'], true])
+})
+
+test('its request\'s answer lost: it goes on only while the run is still this claim\'s — not when it was answered already, or is another PC\'s', async () => {
+  for (const [now, ends] of [
+    [{ waits: false, running: 1 }, null], [{ waits: true, running: null }, 'asked-person'],
+    [{ waits: false, running: null }, 'job-ended'], [{ waits: false, running: 2 }, 'job-ended'], [null, 'job-ended'],
+  ] as const) {
+    const stopped: string[] = []
+    const asking = createAskPerson({ session: async () => null, runNow: async () => now, stopTurn: (_c, why) => { stopped.push(why) } })
+    const access = asking.starts('conv-1', { companyId: 'c', runId: 'r', generation: 1 }, { allowsRecordTool: () => false, builtinTools: [] })
+    const said = JSON.parse(await asking.toolsOf('conv-1')!.execute('ask_person', ASKED))
+    assert.deepEqual([stopped, access.over?.() === null, 'error' in said], [ends ? [ends] : [], ends === null, ends === null], JSON.stringify(now))
+  }
 })
 
 test('Claude: once the run is over, a file, a record and the question itself are refused before they run', async () => {
