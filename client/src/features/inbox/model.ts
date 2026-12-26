@@ -129,6 +129,8 @@ const STOP_NOTICES: Partial<Record<NotificationKind, StopMeaning>> = {
   browser_shape_changed: 'needsAction',
   // The server could not take members' syncs (push-check.md "Limits on receiving"): its text says who to ask.
   push_refused: 'needsAction',
+  // A connected service refuses its key: its text says where to put a new one.
+  connection_broken: 'needsAction',
   // What a business begins after a meeting did not begin: ［もう一度］ is on the meeting it opens.
   after_meeting_not_started: 'needsAction',
 }
@@ -566,10 +568,10 @@ export const countText = (n: number) => (n > 99 ? '99+' : String(n))
  * member's proposal arrived), `job_paused` (a job paused because its responsible person left or lost rights) and
  * `company_restored` (the company's data put back from a backup; owner decision 2026-11-22), `browser_shape_changed` (a browser
  * operation's site changed shape: agent-browser.md "The strict read's notice"), `push_refused` (the server refused a sync for
- * its size or its free disk: push-check.md "Limits on receiving"). A member's
+ * its size or its free disk: push-check.md "Limits on receiving"), `connection_broken` (a connector's key is refused). A member's
  * 「知らせの設定」 does not offer them; an owner / admin's does. Unknown role (offline) → not offered (the safe side).
  */
-export const ADMIN_ONLY_NOTICE_KINDS: readonly NotificationKind[] = ['job_proposal', 'job_paused', 'company_restored', 'browser_shape_changed', 'push_refused']
+export const ADMIN_ONLY_NOTICE_KINDS: readonly NotificationKind[] = ['job_proposal', 'job_paused', 'company_restored', 'browser_shape_changed', 'push_refused', 'connection_broken']
 
 export function noticeKindsForRole<K extends string>(kinds: readonly K[], fullAccess: boolean | null): K[] {
   return fullAccess === true ? [...kinds] : kinds.filter(k => !(ADMIN_ONLY_NOTICE_KINDS as readonly string[]).includes(k))

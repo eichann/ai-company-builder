@@ -363,8 +363,9 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
   /**
    * 「その場で直す」 (plugin-operations.ts `run`, updates only): who and the version as for a request, then every field must be
    * automatic (`field_policy_defaults: auto`, or `ai_prior` for a person's write; never money) — else `APPROVAL_REQUIRED` — and the values are written.
+   * `approved`: a person's press gave the OK (a demo's 「確かめて送る」); every other check stays.
    */
-  async function runUpdate(member: Member, actor: Actor, pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<unknown>> {
+  async function runUpdate(member: Member, actor: Actor, pluginId: string, recordId: string, operation: string, body: unknown, opts: { approved?: true } = {}): Promise<Outcome<unknown>> {
     const use = own(manifest.uses?.operations, operation)
     if (!use) return refuse('not-found', 'この操作はありません', 'OPERATION_NOT_FOUND')
     // Where it may be called from (the core's run checks `via`: plugin-operation-checks.ts); a read operation is not told apart here.
@@ -378,7 +379,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const def = types.get(row.rec.type)
     const auto = (f: string) => manifest.fieldPolicyDefaults[f] === 'auto' || (manifest.fieldPolicyDefaults[f] === 'ai_prior' && actor.kind !== 'ai')
     const prior = Object.keys(asked).filter(f => !auto(f) || def?.fields[f]?.money === true)
-    if (prior.length > 0) return refuse('conflict', '承認が要る欄があります', 'APPROVAL_REQUIRED', { fields: prior })
+    if (prior.length > 0 && !opts.approved) return refuse('conflict', '承認が要る欄があります', 'APPROVAL_REQUIRED', { fields: prior })
     if (b.expectedVersion !== row.version) return refuse('conflict', 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: row.version })
     const previous = Object.fromEntries(Object.keys(asked).map(f => [f, row.rec.fields?.[f] ?? null]))
     row.rec = { ...row.rec, fields: { ...row.rec.fields, ...asked as Record<string, string | number | boolean | null> } }

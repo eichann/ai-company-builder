@@ -9,6 +9,7 @@ import { effectiveFieldPolicy } from '../../../shared/core/plugins'
 import { outsideWebhookPossible } from '../../../shared/core/outside-events'
 import type { PluginDetail, PluginFieldPolicyView, PluginInstallView, PluginListItem, PluginMappingPerson, PluginPackageView, PluginReadScopeView } from '../../../shared/types/plugins'
 import type { PluginInstallRow, PluginReadScopeEntry } from '../../ports/plugins'
+import type { PluginKeyRefusals } from './plugin-key-refusals'
 import type { PluginEvaluation } from './plugin-evaluation'
 import { connectorRequired, UNIQUE_OVERLAP_REFUSED, type PluginServiceDeps } from './plugin-service-common'
 import { closesRelay } from './plugin-relay-scope'
@@ -48,7 +49,7 @@ const scopeView = (entries: PluginReadScopeEntry[]): PluginReadScopeView =>
   ({ departmentIds: entries.filter(e => e.type === 'department').map(e => e.id), userIds: entries.filter(e => e.type === 'user').map(e => e.id) })
 
 export function createPluginViews(
-  deps: Pick<PluginServiceDeps, 'companyData' | 'shelf'> & { evaluation: Pick<PluginEvaluation, 'evaluate' | 'useForEditing' | 'parseInForce'> },
+  deps: Pick<PluginServiceDeps, 'companyData' | 'shelf'> & { keyRefused: PluginKeyRefusals['standing'] | null; evaluation: Pick<PluginEvaluation, 'evaluate' | 'useForEditing' | 'parseInForce'> },
 ) {
   const { companyData, shelf, evaluation } = deps
 
@@ -78,6 +79,8 @@ export function createPluginViews(
     let installView: PluginInstallView | null = null
     if (install) {
       const evaluated = await evaluation.evaluate(companyId, install)
+      const uses = shelf.find(companyId, pluginId, install.version)?.pkg.manifest.uses
+      const connector = uses ? companyData.forCompany(companyId).plugins.install(uses.connector.id) : install
       const mappingPeople = peopleOfMapping(companyId, install)
       installView = {
         version: install.version, enabled: install.enabled, keyId: install.keyId, mappingVersion: install.mappingVersion,
@@ -85,6 +88,7 @@ export function createPluginViews(
         updatedAt: install.updatedAt, updatedBy: install.updatedBy,
         // Off because its first switch-on found records sharing a `unique` key: said as that, not as plainly off.
         problem: evaluated.problem === 'off' && lastSwitch(companyId, pluginId) === UNIQUE_OVERLAP_REFUSED ? 'unique-overlap' : evaluated.problem,
+        ...(connector && deps.keyRefused?.(companyId, connector) ? { keyRefused: true as const } : {}),
         ...(mappingPeople ? { mappingPeople } : {}),
       }
     }

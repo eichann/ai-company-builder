@@ -41,6 +41,7 @@ import type { createRecordService } from '../services/records'
 import type { TaskSettingsService } from '../services/task-settings'
 import type { WorkSwitches } from '../services/work-switches'
 import type { CompositionShared } from './shared'
+import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
 import type { CompanyDataSource } from '../ports/company-data'
 import { sha256TokenDigest } from '../adapters/system'
 import { companySkillTree } from '../lib/skill-trees'
@@ -57,7 +58,7 @@ import { type OperationRoleHolds, type RunStepOf } from '../services/plugins'
 import { createPluginStepService } from '../services/plugins'
 import { skillsTakenBySetWatches } from '../services/job-set-watch'
 import type { PluginShelf } from '../services/plugins'
-import type { Member } from '../services/access'
+import { hasFullAccess, type Member } from '../services/access'
 import type { Outcome } from '../services/outcome'
 import type { JobService } from '../services/jobs'
 import type { ActorInput, AfterActionListener, RoleHolders } from '../services/record-engine/types'
@@ -98,6 +99,8 @@ export interface PluginServicesWiringDeps {
   notify: ExternalWriterDeps['notify']
   recordChanged: ExternalWriterDeps['recordChanged']
   recordWritten: ExternalWriterDeps['recordWritten']
+  /** Tells these members' apps to read their notices again. */
+  noticesChanged: (companyId: string, userIds: string[]) => void
   /** Built later; called only after construction. */
   records: () => Pick<ReturnType<typeof createRecordService>, 'settings' | 'updateSettings' | 'query'>
   identities: () => Pick<ReturnType<typeof createIdentityService>, 'sameActor'>
@@ -124,10 +127,19 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
   const pluginShelf = createPluginShelf(diskPluginShelf(deps.pluginsDir))
   // The operator's stop list kept fresh for the synchronous checks (`stoppedNow`; unwatched, they fail closed once it ages).
   pluginShelf.watchStops()
+  /** Which value a company key holds now (never the value): one for whoever asks, so that they mean the same value. */
+  const keyStamp = (companyId: string, keyId: string): string | null => {
+    const key = brokerKeys.find(companyId, keyId)
+    return key ? `${key.id}.${key.secretUpdatedAt}` : null
+  }
   const pluginUse = createPluginUse({ companyData: shared.companyData, shelf: pluginShelf })
   const plugins = createPluginService({
     ...shared,
     shelf: pluginShelf,
+    keyRefusals: {
+      fullAccessIds: companyId => memberships.listByCompany(companyId).filter(m => hasFullAccess(m.role)).map(m => m.user_id),
+      keyStamp, timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE, noticesChanged: deps.noticesChanged,
+    },
     retiredType: typeRetired,
     usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
     companyKey: (companyId, keyId) => {
@@ -161,6 +173,8 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
     },
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     nowMs: () => shared.clock.nowMs(),
+    keyStamp,
+    keyAnswered: plugins.keyAnswered,
   })
   const externalRecords = createExternalRecordWriter({
     ...shared,
@@ -172,10 +186,6 @@ export function wirePluginServices(deps: PluginServicesWiringDeps) {
   })
   const pluginAudiences = createPluginAudienceService({ ...shared, memberships, plugins, changed: deps.readAgain, concerned })
   const pluginUsers = createPluginUsersService({ ...shared, memberships, plugins, changed: deps.readAgain })
-  const keyStamp = (companyId: string, keyId: string): string | null => {
-    const key = brokerKeys.find(companyId, keyId)
-    return key ? `${key.id}.${key.secretUpdatedAt}` : null
-  }
   const pluginImport = createPluginImportService({
     ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire, retiredType: typeRetired,
     roleOf, keyStamp,
