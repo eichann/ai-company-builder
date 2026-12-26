@@ -17,13 +17,17 @@
  * ssh_keys) are the control plane and listed in CONTROL_PLANE_TABLES. Every
  * other table must have a company_id column.
  *
- * A table behind the handle (HANDLE_TABLES) is written only by its handle
- * modules, and the handle repositories are built only by the handle source
- * (adapters/sqlite/company-data.ts), in src and in tests.
+ * A table is written by exactly one file (WRITERS lists the others, each with its
+ * reason); whose area that file is in, tests/unit/concepts.test.ts holds. A file that
+ * writes is part of the company handle (adapters/sqlite/company-data.ts builds it, or
+ * a module it builds uses it), or is listed in WITHOUT_HANDLE. The handle's
+ * repositories are found in the code and built only by the handle, in src and in tests.
+ * So a new table is named in one place only: tests/helpers/concepts.ts.
  */
 import { describe, expect, it } from 'vitest'
 import { readdirSync, readFileSync, statSync } from 'fs'
 import { join, relative, resolve } from 'path'
+import { withoutComments, writes } from '../helpers/concepts'
 
 const SRC = resolve(__dirname, '../../src')
 
@@ -55,260 +59,70 @@ const DYNAMIC_TABLE_SQL: Record<string, string> = {
 }
 
 
-/** Tables behind the company handle → the modules that write them (each statement limited to its company). */
-const HANDLE_TABLES: Record<string, string[]> = {
-  departments: ['adapters/sqlite/departments.ts'],
-  invitations: ['adapters/sqlite/invitations.ts'],
-  scopes: ['adapters/sqlite/permission-store.ts', 'adapters/private-folders.ts'],
-  // db/schema/permissions.ts: the company_id backfill of rows from before the column (MIGRATION below).
-  scope_rules: ['adapters/sqlite/permission-store.ts', 'adapters/private-folders.ts', 'db/schema/permissions.ts'],
-  department_managers: ['adapters/sqlite/permission-store.ts', 'db/schema/permissions.ts'],
-  scope_repos: ['adapters/private-folders.ts'],
-  private_folder_archives: ['adapters/private-folders.ts'],
-  // 見える人のまとまり and who changed groups / rules (server.md "Groups").
-  member_groups: ['adapters/sqlite/groups.ts'],
-  member_group_members: ['adapters/sqlite/groups.ts'],
-  permission_history: ['adapters/sqlite/groups.ts'],
-  // Who stopped reading which private folder (private-folders.md "Access removed: holding tickets").
-  holding_tickets: ['adapters/sqlite/holding.ts'],
-  // What members handed over with their tickets (private-folders.md "Holding: the member's upload").
-  holding_items: ['adapters/sqlite/holding.ts'],
-  holding_files: ['adapters/sqlite/holding.ts'],
-  orphaned_scopes: ['adapters/orphaned-scopes.ts'],
-  // The company map (records.md). record-contents.ts: the startup move of older texts into the content store.
-  meeting_findings: ['adapters/sqlite/meeting-findings.ts'],
-  record_settings: ['adapters/sqlite/records.ts', 'adapters/sqlite/record-contents.ts'],
-  record_types: ['adapters/sqlite/records.ts'],
-  records: ['adapters/sqlite/records.ts', 'adapters/sqlite/record-contents.ts'],
-  record_links: ['adapters/sqlite/records.ts'],
-  record_audiences: ['adapters/sqlite/records.ts'],
-  record_audience_subjects: ['adapters/sqlite/records.ts'],
-  record_state: ['adapters/sqlite/records.ts', 'adapters/sqlite/record-contents.ts'],
-  record_index_heads: ['adapters/sqlite/records.ts'],
-  record_index_problems: ['adapters/sqlite/records.ts'],
-  record_ledger: ['adapters/sqlite/records.ts', 'adapters/sqlite/record-contents.ts', 'adapters/sqlite/record-ledger-write.ts'],
-  record_ledger_seq: ['adapters/sqlite/record-ledger-write.ts'],
-  record_ai_tokens: ['adapters/sqlite/records.ts'],
-  // Moving records to new types (records.md "Moving records to new types").
-  record_migration_runs: ['adapters/sqlite/record-migrations.ts'],
-  record_migration_made: ['adapters/sqlite/record-migrations.ts'],
-  record_migration_destinations: ['adapters/sqlite/record-migrations.ts'],
-  // The content store (records.md "The content store"): written through the records adapter, erased by the eraser.
-  record_contents: ['adapters/sqlite/record-contents.ts'],
-  // Execution runs of 「AI の番」 (records.md "Execution runs").
-  ai_runs: ['adapters/sqlite/ai-runs.ts'],
-  ai_run_operations: ['adapters/sqlite/ai-runs.ts'],
-  ai_run_events: ['adapters/sqlite/ai-runs.ts'],
-  // 「人に聞いて続ける」: a run that waits, and its question.
-  run_waits: ['adapters/sqlite/run-waits.ts', 'adapters/sqlite/run-questions.ts'],
-  run_questions: ['adapters/sqlite/run-questions.ts'],
-  // Scheduled jobs (jobs.md): definitions, versions, occurrences (the clock and the runner, through the handle), the stop.
-  ai_jobs: ['adapters/sqlite/jobs.ts'],
-  ai_job_versions: ['adapters/sqlite/jobs.ts'],
-  // db/schema/jobs.ts: the startup migration that pins a watch generation on an occurrence whose watch is certain (stage 4b-0.5).
-  ai_job_occurrences: ['adapters/sqlite/jobs.ts', 'db/schema/jobs.ts'],
-  ai_job_settings: ['adapters/sqlite/jobs.ts'],
-  // Member proposals (jobs.md "Member proposals"): candidates and proposal records, through the handle only.
-  ai_job_candidates: ['adapters/sqlite/jobs.ts'],
-  ai_job_proposals: ['adapters/sqlite/jobs.ts'],
-  // The set watch's 「使った」 mark (jobs.md "The set watch (schema 5)"), through the handle only.
-  ai_job_meeting_reviews: ['adapters/sqlite/jobs.ts'],
-  ai_job_set_reports: ['adapters/sqlite/jobs.ts'],
-  ai_job_set_feedback: ['adapters/sqlite/jobs.ts'],
-  // Which Skill a consultation used (records.md "Which Skill"); copied by the records / Drive adapters through skillUsesJson.
-  consultation_skill_uses: ['adapters/sqlite/skill-uses.ts'],
-  // 気づき's marks and reviews (notifications.md "気づき"), through the handle only.
-  insight_marks: ['adapters/sqlite/insights.ts'],
-  insight_surfaces: ['adapters/sqlite/insights.ts'],
-  insight_daily_counts: ['adapters/sqlite/insights.ts'],
-  insight_daily_members: ['adapters/sqlite/insights.ts'],
-  // とまりの数 (notifications.md "とまりの数"), through the handle only.
-  tomari_daily_counts: ['adapters/sqlite/tomari-counts.ts'],
-  tomari_daily_reports: ['adapters/sqlite/tomari-counts.ts'],
-  // The Skill shelf of a company without the shared folder (plugins.md "The Skill shelf").
-  shelf_items: ['adapters/sqlite/skill-shelf.ts'],
-  shelf_versions: ['adapters/sqlite/skill-shelf.ts'],
-  shelf_history: ['adapters/sqlite/skill-shelf.ts'],
-  shelf_requests: ['adapters/sqlite/skill-shelf.ts'],
-  // Connector plugins (plugins.md).
-  plugin_installs: ['adapters/sqlite/plugins.ts'],
-  plugin_access_log: ['adapters/sqlite/plugins.ts'],
-  plugin_call_paced: ['adapters/sqlite/plugins.ts'],
-  plugin_mappings: ['adapters/sqlite/plugins.ts'],
-  plugin_history: ['adapters/sqlite/plugins.ts'],
-  plugin_external_links: ['adapters/sqlite/plugins.ts'],
-  plugin_policy_acks: ['adapters/sqlite/plugins.ts'],
-  plugin_read_scopes: ['adapters/sqlite/plugins.ts'],
-  plugin_audiences: ['adapters/sqlite/plugins.ts'],
-  plugin_users: ['adapters/sqlite/plugins.ts'],
-  plugin_operations: ['adapters/sqlite/plugins.ts'],
-  // The Google connection (google-connector.md).
-  google_oauth_clients: ['adapters/sqlite/connectors.ts'],
-  // db/schema/tasks.ts: read once when member_work_switches is made (MIGRATION below).
-  connector_grants: ['adapters/sqlite/connectors.ts', 'db/schema/tasks.ts'],
-  oauth_pending: ['adapters/sqlite/connectors.ts'],
-  connector_history: ['adapters/sqlite/connectors.ts'],
-  // Google Drive (google-drive.md).
-  google_drive_picks: ['adapters/sqlite/google-drive.ts'],
-  google_drive_puts: ['adapters/sqlite/google-drive.ts'],
-  google_drive_pick_tickets: ['adapters/sqlite/google-drive.ts'],
-  google_drive_doc_reads: ['adapters/sqlite/google-drive.ts'],
-  google_drive_overwrite_confirmations: ['adapters/sqlite/google-drive.ts'],
-  google_drive_folder_trust: ['adapters/sqlite/google-drive.ts'],
-  google_drive_view_picks: ['adapters/sqlite/google-drive.ts'],
-  // Outbound mail (outbound-mail.md).
-  // db/schema/outbound-mail.ts: each mail's 「やりとり」 found once when receipt_id is added (outbound-mail.md "Who reads a sent mail").
-  outbound_mails: ['adapters/sqlite/outbound-mail.ts', 'db/schema/outbound-mail.ts'],
-  outbound_mail_versions: ['adapters/sqlite/outbound-mail.ts'],
-  outbound_typed_recipients: ['adapters/sqlite/outbound-mail.ts'],
-  outbound_sends: ['adapters/sqlite/outbound-mail.ts'],
-  outbound_mail_attachments: ['adapters/sqlite/outbound-mail.ts'],
-  // Fixed content of approvals and outbound mail (approvals.md).
-  fixed_payloads: ['adapters/sqlite/fixed-payloads.ts'],
-  // Task settings and department membership (tasks.md).
-  task_settings: ['adapters/sqlite/task-settings.ts'],
-  company_features: ['adapters/sqlite/task-settings.ts'],
-  company_record_switches: ['adapters/sqlite/task-settings.ts'],
-  member_record_switches: ['adapters/sqlite/task-settings.ts'],
-  required_work: ['adapters/sqlite/task-settings.ts'],
-  department_members: ['adapters/sqlite/task-settings.ts'],
-  admin_setup_marks: ['adapters/sqlite/task-settings.ts'],
-  member_absences: ['adapters/sqlite/task-settings.ts'],
-  // Each member's own switches (tasks.md); db/schema/tasks.ts: the one-time carry-over when the table is made.
-  member_work_switches: ['adapters/sqlite/task-settings.ts', 'db/schema/tasks.ts'],
-  // 「もう一方の AI に聞く」 (chat-and-agents.md); db/schema/agents.ts: the one-time 'on' for the companies existing when the table is made.
-  second_opinion_settings: ['adapters/sqlite/second-opinion.ts', 'db/schema/agents.ts'],
-  // Who reads a sent mail (outbound-mail.md).
-  mail_visibility_settings: ['adapters/sqlite/mail-visibility.ts'],
-  // 「気になる動き」 (security-alerts.md).
-  security_alerts: ['adapters/sqlite/security-alerts.ts'],
-  security_alert_settings: ['adapters/sqlite/security-alerts.ts'],
-  member_download_hours: ['adapters/sqlite/security-alerts.ts'],
-  // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
-  // lane A ▼
-  // 「仕事の道具をつなぐ」: features already shown to a member (google-connector.md).
-  connector_setup_seen: ['adapters/sqlite/connectors.ts'],
-  // The admin's choice of a core connector per role (connector-roles.md).
-  connector_role_choices: ['adapters/sqlite/connectors.ts'],
-  // Webhooks (webhooks.md).
-  webhook_endpoints: ['adapters/sqlite/webhooks.ts'],
-  outside_events: ['adapters/sqlite/webhooks.ts', 'adapters/sqlite/outside-works.ts'],
-  // lane A ▲
-  // lane B ▼
-  // Matching people and companies (identity.md).
-  identities: ['adapters/sqlite/identities.ts'],
-  identity_members: ['adapters/sqlite/identities.ts'],
-  identity_proposals: ['adapters/sqlite/identities.ts'],
-  identity_history: ['adapters/sqlite/identities.ts'],
-  // The inbox (inbox.md).
-  inbox_settings: ['adapters/sqlite/inbox.ts'],
-  inbox_messages: ['adapters/sqlite/inbox.ts'],
-  inbox_connections: ['adapters/sqlite/inbox.ts'],
-  inbox_gaps: ['adapters/sqlite/inbox.ts'],
-  inbox_archived: ['adapters/sqlite/inbox.ts'],
-  inbox_message_reached: ['adapters/sqlite/inbox.ts'],
-  // lane B ▲
-  // lane C ▼
-  // A plugin step's pins and the company's Skill per step (plugin-steps.md).
-  plugin_step_pins: ['adapters/sqlite/plugin-steps.ts'],
-  plugin_step_skills: ['adapters/sqlite/plugin-steps.ts'],
-  plugin_step_consultations: ['adapters/sqlite/plugin-steps.ts'],
-  plugin_step_settings: ['adapters/sqlite/plugin-steps.ts'],
-  plugin_step_requests: ['adapters/sqlite/plugin-steps.ts'],
-  // Business roles (plugin-roles.md).
-  plugin_role_assignments: ['adapters/sqlite/plugin-roles.ts'],
-  plugin_role_overrides: ['adapters/sqlite/plugin-roles.ts'],
-  plugin_role_history: ['adapters/sqlite/plugin-roles.ts'],
-  // 「ブラウザ操作」 plans (agent-browser.md "Plans, executions, permits and locks").
-  browser_plans: ['adapters/sqlite/browser-plans.ts'],
-  browser_executions: ['adapters/sqlite/browser-plans.ts'],
-  browser_execution_reports: ['adapters/sqlite/browser-plans.ts'],
-  browser_target_locks: ['adapters/sqlite/browser-plans.ts'],
-  browser_type_grants: ['adapters/sqlite/browser-plans.ts'],
-  // Plans of opened lines (agent-browser.md "Plans of opened lines on the server").
-  browser_line_plans: ['adapters/sqlite/browser-lines.ts'],
-  browser_line_executions: ['adapters/sqlite/browser-lines.ts'],
-  browser_execution_steps: ['adapters/sqlite/browser-lines.ts'],
-  browser_line_reports: ['adapters/sqlite/browser-lines.ts'],
-  browser_line_locks: ['adapters/sqlite/browser-lines.ts'],
-  browser_line_grants: ['adapters/sqlite/browser-lines.ts'],
-  browser_site_grants: ['adapters/sqlite/browser-lines.ts'],
-  browser_site_grant_history: ['adapters/sqlite/browser-lines.ts'],
-  browser_shape_notices: ['adapters/sqlite/browser-lines.ts'],
-  browser_shape_report_counts: ['adapters/sqlite/browser-lines.ts'],
-  // The PCs used for 「ブラウザ操作」 (agent-browser.md "This PC's registration").
-  browser_devices: ['adapters/sqlite/browser-devices.ts'],
-  browser_device_asked: ['adapters/sqlite/browser-devices.ts'],
-  browser_device_history: ['adapters/sqlite/browser-devices.ts'],
-  browser_plan_devices: ['adapters/sqlite/browser-devices.ts'],
-  browser_recordings: ['adapters/sqlite/browser-recordings.ts'],
-  browser_skill_drafts: ['adapters/sqlite/browser-skill-drafts.ts'],
-  // db/schema/browser-skill-drafts.ts: drafts from before the table get a line of their own, once (MIGRATION below).
-  browser_skill_draft_recordings: ['adapters/sqlite/browser-skill-drafts.ts', 'db/schema/browser-skill-drafts.ts'],
-  browser_skill_requests: ['adapters/sqlite/browser-skill-requests.ts'],
-  browser_access_requests: ['adapters/sqlite/browser-access-requests.ts'],
-  browser_skill_approvals: ['adapters/sqlite/browser-skills.ts'],
-  browser_skill_text_editors: ['adapters/sqlite/browser-skills.ts'],
-  browser_skill_text_seen: ['adapters/sqlite/browser-skills.ts'],
-  browser_skill_approval_steps: ['adapters/sqlite/browser-skills.ts'],
-  // The operator's runs (agent-browser.md "The operator's window tools").
-  browser_runs: ['adapters/sqlite/browser-runs.ts'],
-  browser_run_log: ['adapters/sqlite/browser-runs.ts'],
-  browser_run_writes: ['adapters/sqlite/browser-runs.ts'],
-  // Writes within frames (agent-browser.md "Writes within frames").
-  browser_frame_runs: ['adapters/sqlite/browser-frames.ts'],
-  browser_frames: ['adapters/sqlite/browser-frames.ts'],
-  browser_frame_writes: ['adapters/sqlite/browser-frames.ts'],
-  // The write ledger across requests (agent-browser.md "The write ledger across requests").
-  browser_write_ledger: ['adapters/sqlite/browser-frames.ts'],
-  // Outside works (outside-works.md).
-  outside_works: ['adapters/sqlite/outside-works.ts'],
-  outside_poll_cursors: ['adapters/sqlite/webhooks.ts'],
-  outside_poll_runs: ['adapters/sqlite/webhooks.ts'],
-  // An event's state has one owner (structure scan 2026-12-18 §1): outside works mark it through the webhooks port.
-  outside_events: ['adapters/sqlite/webhooks.ts'],
-  outside_work_writes: ['adapters/sqlite/outside-works.ts'],
-  outside_work_routes: ['adapters/sqlite/outside-works.ts'],
-  // The ids a work's later reads may take (outside-works.md "Reads around a work").
-  outside_work_context_ids: ['adapters/sqlite/outside-works.ts'],
-  // lane C ▲
-}
-/** Handle repository factories (each bound to one company): only the handle source builds them. */
-const HANDLE_FACTORIES = [
-  'sqliteDepartmentRepository', 'sqliteInvitationRepository', 'sqliteScopeRepository', 'sqlitePrivateFolderRepository', 'gitOrphanedScopeReader', 'sqliteRecordRepository', 'sqlitePluginRepository', 'sqliteConnectorRepository', 'sqliteGoogleDriveRepository', 'sqliteOutboundMailRepository', 'sqliteFixedPayloadRepository',
-  'sqliteSecondOpinionSettingRepository',
-  'sqliteMailVisibilityRepository',
-  'sqliteSecurityAlertRepository',
-  'sqliteSkillShelfRepository',
-  'sqliteGroupRepository', 'sqlitePermissionHistoryRepository',
-  'sqliteHoldingTicketRepository', 'sqliteHoldingItemRepository',
-  'sqliteJobRepository', 'sqliteRecordLedgerReader',
-  'sqliteInsightRepository',
-  'sqliteTomariCountRepository',
-  'sqliteRecordMigrationRepository',
-  // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
-  // lane A ▼
-  'sqliteWebhookRepository',
-  // lane A ▲
-  // lane B ▼
-  'sqliteIdentityRepository',
-  'sqliteInboxRepository',
-  // lane B ▲
-  // lane C ▼
-  'sqlitePluginStepRepository',
-  'sqlitePluginRoleRepository',
-  'sqliteBrowserPlanRepository',
-  'sqliteBrowserLineRepository',
-  'sqliteBrowserDeviceRepository',
-  'sqliteBrowserRecordingRepository',
-  'sqliteBrowserSkillDraftRepository',
-  'sqliteBrowserSkillApprovalRepository',
-  'sqliteBrowserRunRepository',
-  'sqliteBrowserFrameRepository',
-  'sqliteOutsideWorkRepository',
-  // lane C ▲
-]
 const HANDLE_SOURCE = 'adapters/sqlite/company-data.ts'
+
+const AT_START = 'the db/ file is a startup migration: rows from before a table or a column, once'
+const OLDER_BUILD = 'no writer: rows an older build wrote are still read'
+/**
+ * Every table whose writers are not exactly one file: all of them, with the reason. A new table needs no line here.
+ * A trigger's own write (inside a CREATE TRIGGER in db/) is not a writer here: it runs with the statement that fires it.
+ */
+const WRITERS: Record<string, [files: string[], reason: string]> = {
+  // Two adapters write it while the server runs.
+  records: [['adapters/sqlite/record-contents.ts', 'adapters/sqlite/records.ts'], 'record-contents moves older texts into the content store once'],
+  record_state: [['adapters/sqlite/record-contents.ts', 'adapters/sqlite/records.ts'], 'the same move of older texts'],
+  record_settings: [['adapters/sqlite/record-contents.ts', 'adapters/sqlite/records.ts'], 'the same move marks the company as moved'],
+  record_ledger: [['adapters/sqlite/record-contents.ts', 'adapters/sqlite/record-ledger-write.ts'], 'the same move; a new entry is record-ledger-write alone (tests/unit/record-ledger-delivery.test.ts)'],
+  run_waits: [['adapters/sqlite/run-questions.ts', 'adapters/sqlite/run-waits.ts'], 'erasing a question erases what its wait kept so far, in one step'],
+  scopes: [['adapters/private-folders.ts', 'adapters/sqlite/permission-store.ts'], 'a private folder is made, given back and removed together with its scope'],
+  scope_rules: [['adapters/private-folders.ts', 'adapters/sqlite/permission-store.ts', 'db/schema/permissions.ts'], 'as scopes; and the startup backfill of company_id (MIGRATION below)'],
+  // One adapter, and a startup migration.
+  ai_cloud_member_runners: [['adapters/sqlite/member-runners.ts', 'db/schema/member-runners.ts'], AT_START],
+  ai_cloud_runner_removals: [['adapters/sqlite/member-runners.ts', 'db/schema/member-runners.ts'], AT_START],
+  ai_job_event_cursors: [['adapters/sqlite/jobs.ts', 'db/schema/jobs.ts'], AT_START],
+  ai_job_occurrences: [['adapters/sqlite/jobs.ts', 'db/schema/jobs.ts'], AT_START],
+  broker_services: [['adapters/sqlite/key-broker.ts', 'db/schema/broker.ts'], AT_START],
+  browser_skill_draft_recordings: [['adapters/sqlite/browser-skill-drafts.ts', 'db/schema/browser-skill-drafts.ts'], AT_START],
+  department_managers: [['adapters/sqlite/permission-store.ts', 'db/schema/permissions.ts'], AT_START],
+  meeting_auto_read: [['adapters/sqlite/records.ts', 'db/schema/meetings.ts'], AT_START],
+  member_work_switches: [['adapters/sqlite/task-settings.ts', 'db/schema/tasks.ts'], AT_START],
+  notifications: [['adapters/sqlite/notifications.ts', 'db/schema/jobs.ts'], AT_START],
+  outbound_mails: [['adapters/sqlite/outbound-mail.ts', 'db/schema/outbound-mail.ts'], AT_START],
+  second_opinion_settings: [['adapters/sqlite/second-opinion.ts', 'db/schema/agents.ts'], AT_START],
+  // Nobody writes it.
+  browser_frame_run_drafts: [[], OLDER_BUILD],
+  browser_draft_trial_results: [[], OLDER_BUILD],
+  company_path_salts: [[], 'unused: still created by db/schema/permissions.ts'],
+  ssh_keys: [[], 'unused since R1 (CONTROL_PLANE_TABLES)'],
+}
+
+const NAMES_COMPANY = 'one repository over every company: each call is given its company'
+/** Files that write tables and are not part of the company handle, with those tables. New storage goes behind the handle; this list only shrinks. */
+const WITHOUT_HANDLE: Record<string, [tables: string[], reason: string]> = {
+  'adapters/sqlite/agent-browser.ts': [['agent_browser_history', 'agent_browser_overrides', 'agent_browser_settings', 'agent_browser_sign_ins', 'agent_browser_site_parts'], NAMES_COMPANY],
+  'adapters/sqlite/agent-events.ts': [['agent_event_settings', 'agent_event_settings_history', 'agent_events'], NAMES_COMPANY],
+  'adapters/sqlite/agent-sandbox.ts': [['agent_sandbox_history', 'agent_sandbox_overrides', 'agent_sandbox_settings'], NAMES_COMPANY],
+  'adapters/sqlite/agent-stops.ts': [['agent_stop_clients', 'agent_stops'], NAMES_COMPANY],
+  'adapters/sqlite/browser-blocked-hosts.ts': [['browser_blocked_hosts'], NAMES_COMPANY],
+  'adapters/sqlite/client-activity.ts': [['client_activity'], NAMES_COMPANY],
+  'adapters/sqlite/cloud-deliveries.ts': [['ai_cloud_deliveries', 'ai_cloud_limits', 'ai_cloud_quota_waits'], 'a cloud runner is found by its pass alone, before a company is known'],
+  'adapters/sqlite/companies.ts': [['companies'], 'the registry of companies itself'],
+  'adapters/sqlite/compute-confirmations.ts': [['compute_confirmations'], NAMES_COMPANY],
+  'adapters/sqlite/job-run-steps.ts': [['ai_job_run_steps'], NAMES_COMPANY],
+  'adapters/sqlite/key-broker.ts': [['broker_history', 'broker_keys', 'broker_services', 'broker_settings', 'broker_tokens', 'broker_usage'], 'a broker token is found by its hash, before a company is known'],
+  'adapters/sqlite/member-runners.ts': [['ai_cloud_member_disconnects', 'ai_cloud_member_runners', 'ai_cloud_runner_removals'], 'the removals belong to no company'],
+  'adapters/sqlite/memberships.ts': [['memberships'], 'who belongs where, read before a company is chosen'],
+  'adapters/sqlite/push-rejections.ts': [['push_rejections'], NAMES_COMPANY],
+  'adapters/sqlite/slack.ts': [['slack_accounts', 'slack_apps', 'slack_events_seen', 'slack_history'], 'has a handle of its own (sqliteSlackData)'],
+  'adapters/sqlite/works.ts': [['ai_work_conversations', 'ai_work_turns', 'ai_works'], NAMES_COMPANY],
+}
+
+/** Repositories bound to one company that something besides the handle source builds: the only files that may, with the reason. */
+const BUILT_ELSEWHERE: Record<string, [files: string[], reason: string]> = {
+  sqliteContentStore: [['adapters/sqlite/record-contents.ts', 'adapters/sqlite/records.ts'], 'a part of the records repository, given its company'],
+  sqliteUniqueKeys: [['adapters/sqlite/records.ts'], 'a part of the records repository, given its company'],
+  sqliteSlackRepository: [['adapters/sqlite/slack.ts'], 'its own handle in the same file (sqliteSlackData)'],
+}
 
 const BUILT_WHERE = 'WHERE built by a helper in this file whose first clause is always `company_id = ?`'
 const MIGRATION = 'startup migration (migrateRuleAndManagerCompanies): only rows without company_id, i.e. from before the column — gives each the company of its parent, or removes it when the parent is gone (it belongs to no company)'
@@ -397,10 +211,6 @@ function tsFiles(dir: string): string[] {
   })
 }
 
-function withoutComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1')
-}
-
 /** Every string literal that is a DML statement, whitespace normalized. */
 function statements(source: string): string[] {
   const found: string[] = []
@@ -413,7 +223,7 @@ function statements(source: string): string[] {
 
 const tablesOf = (sql: string) => [...sql.matchAll(/\b(?:FROM|JOIN|INTO|UPDATE)\s+(?!SET\b)([A-Za-z_]+)/gi)].map(m => m[1])
 /** The table an INSERT / UPDATE / DELETE writes. */
-const writtenTable = (sql: string) => /^(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+([A-Za-z_]+)/i.exec(sql)?.[1]
+const writtenTable = (sql: string) => /^(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+"?([A-Za-z_]+)/i.exec(sql)?.[1]
 
 /**
  * A bound company: `company_id = ?` or `company_id IN (…)`, also inside a
@@ -441,6 +251,38 @@ function schema(): Map<string, Set<string>> {
 const tables = schema()
 const companyTables = new Set([...tables.keys()].filter(t => !(t in CONTROL_PLANE_TABLES)))
 const allStatements = tsFiles(SRC).map(file => ({ file: relative(SRC, file), sql: statements(readFileSync(file, 'utf8')) }))
+
+/** Table → the files that write it: a statement anywhere in the running code (concepts.ts), and one a literal starts with (db/ too). */
+function writers(): Map<string, string[]> {
+  const found = [...writes(new Set(tables.keys())), ...allStatements.flatMap(({ file, sql }) => sql.flatMap(s => {
+    const table = writtenTable(s)
+    return table && tables.has(table) ? [{ file, table }] : []
+  }))]
+  return new Map([...tables.keys()].map(t => [t, [...new Set(found.filter(w => w.table === t).map(w => w.file))].sort()]))
+}
+
+/** The adapters the handle source imports, and what those import. */
+function handleModules(): Set<string> {
+  const reached = new Set<string>()
+  const visit = (file: string) => {
+    if (reached.has(file)) return
+    reached.add(file)
+    for (const m of readFileSync(join(SRC, file), 'utf8').matchAll(/^import (?!type\b)[^'"]*?from ['"](\.[^'"]+)['"]/gm)) {
+      const to = `${relative(SRC, resolve(SRC, file, '..', m[1]))}.ts`
+      if (to.startsWith('adapters/')) visit(to)
+    }
+  }
+  visit(HANDLE_SOURCE)
+  return reached
+}
+
+/** Repositories bound to one company: each `sqlite…` / `git…` an adapter exports with (connection, company id), and each the handle builds. */
+function handleFactories(): string[] {
+  const exported = tsFiles(join(SRC, 'adapters')).flatMap(f =>
+    [...readFileSync(f, 'utf8').matchAll(/export (?:function|const) ((?:sqlite|git)\w+)(?: = )?\(\s*\w+: (?:Database\.Database|Conn),\s*\w+: string/g)].map(m => m[1]))
+  const built = [...readFileSync(join(SRC, HANDLE_SOURCE), 'utf8').matchAll(/\b((?:sqlite|git)\w+)\(conn, companyId/g)].map(m => m[1])
+  return [...new Set([...exported, ...built])].sort()
+}
 
 describe('company-scoped SQL (案 A)', () => {
   it('reads the schema and finds the statements', () => {
@@ -480,26 +322,37 @@ describe('company-scoped SQL (案 A)', () => {
     expect(found).toEqual(allowed)
   })
 
-  it('a table behind the company handle is written only by its handle modules', () => {
-    for (const { file, sql } of allStatements) {
-      for (const s of sql) {
-        const t = writtenTable(s)
-        if (t && t in HANDLE_TABLES) expect(HANDLE_TABLES[t], `${file} writes ${t}: go through the company handle`).toContain(file)
-      }
-    }
+  it('a table is written by one file; the others are listed with all their writers and the reason', () => {
+    const now = [...writers()].filter(([t, files]) => files.length !== 1 || t in WRITERS)
+    // A second writer: write through the first one's port. A table nobody writes: is its adapter missing?
+    expect(Object.fromEntries(now)).toEqual(Object.fromEntries(Object.entries(WRITERS).map(([t, [files]]) => [t, files])))
   })
 
-  it('handle repositories are built only by the handle source', () => {
-    const testsDir = resolve(__dirname, '..')
-    for (const file of [...tsFiles(SRC), ...tsFiles(testsDir)]) {
+  it('a file that writes a table is part of the company handle, or is listed with its reason', () => {
+    const handle = handleModules()
+    const outside: Record<string, string[]> = {}
+    for (const [table, files] of writers()) {
+      for (const f of files) if (!f.startsWith('db/') && !handle.has(f)) (outside[f] ??= []).push(table)
+    }
+    // A new file or table here: build its repository in the handle source (forCompany).
+    expect(Object.fromEntries(Object.entries(outside).map(([f, ts]) => [f, ts.sort()])))
+      .toEqual(Object.fromEntries(Object.entries(WITHOUT_HANDLE).map(([f, [ts]]) => [f, [...ts].sort()])))
+  })
+
+  it('repositories bound to one company are built only by the handle source, or where listed', () => {
+    const factories = handleFactories()
+    expect(factories.length).toBeGreaterThan(40)
+    const found: Record<string, string[]> = {}
+    for (const file of [...tsFiles(SRC), ...tsFiles(resolve(__dirname, '..'))]) {
       const rel = relative(SRC, file)
       if (rel === HANDLE_SOURCE || file === __filename) continue
       const source = withoutComments(readFileSync(file, 'utf8'))
-      for (const factory of HANDLE_FACTORIES) {
-        const defines = new RegExp(`export function ${factory}\\b`).test(source)
-        const uses = source.split(factory).length - 1
-        expect(uses - (defines ? 1 : 0), `${rel} uses ${factory}: open a handle (forCompany) instead`).toBe(0)
+      for (const factory of factories) {
+        const uses = [...source.matchAll(new RegExp(`(?<!export (?:function|const) )\\b${factory}\\b`, 'g'))].length
+        if (uses > 0) (found[factory] ??= []).push(rel)
       }
     }
+    // A new use here: open a handle (forCompany) instead.
+    expect(found).toEqual(Object.fromEntries(Object.entries(BUILT_ELSEWHERE).map(([f, [files]]) => [f, files])))
   })
 })

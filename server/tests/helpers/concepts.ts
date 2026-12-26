@@ -336,9 +336,13 @@ export function schemaTables(): { tables: string[]; rebuild: string[] } {
   return { tables: [...all].filter(t => !rebuild.includes(t)).sort(), rebuild: rebuild.sort() }
 }
 
-const WRITE = /\b(?:INSERT(?:\s+OR\s+[A-Za-z]+)?\s+INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+([a-z_][a-z0-9_]*)/g
+const WRITE = /\b(?:INSERT(?:\s+OR\s+[A-Za-z]+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+[A-Za-z]+)?(?=\s+\S+\s+(?:AS\s+\w+\s+)?SET\b)|DELETE\s+FROM)\s+"?([a-z_][a-z0-9_]*)/gi
 
 export interface Write { file: string; table: string }
+
+export function withoutComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1')
+}
 
 /** Every static write of a known table outside db/ (a table name built at run time is not seen). */
 export function writes(tables: ReadonlySet<string>): Write[] {
@@ -347,7 +351,7 @@ export function writes(tables: ReadonlySet<string>): Write[] {
     const file = relative(SRC, f)
     if (file.startsWith('db/')) continue
     const seen = new Set<string>()
-    for (const m of readFileSync(f, 'utf8').matchAll(WRITE)) {
+    for (const m of withoutComments(readFileSync(f, 'utf8')).matchAll(WRITE)) {
       if (tables.has(m[1]) && !seen.has(m[1])) { seen.add(m[1]); out.push({ file, table: m[1] }) }
     }
   }
