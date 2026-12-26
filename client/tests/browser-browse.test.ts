@@ -312,6 +312,16 @@ test('a good run: every step asked again, actions done in the window, a card for
   for (const s of ['山田花子', '古い順', '88123', '=x']) assert.ok(!JSON.stringify(fin.steps).includes(s), s)
 })
 
+test('the run\'s log goes to its server as long as that server said it keeps, with how many steps did not fit; one that said nothing gets no count', async () => {
+  const answers = [...Array(4).fill('{"do":"wait","seconds":1}'), done('済み')]
+  for (const [logSteps, sent, left] of [[undefined, 4, undefined], [300, 4, undefined], [3, 3, 1]] as const) {
+    const { w, run } = world({ answers, start: { kind: 'ok', value: { runId: RUN, leaseMs: 120_000, ...(logSteps ? { logSteps } : {}) } } })
+    await run()
+    const [body] = w.finished as Array<{ steps: unknown[]; stepsLeftOut?: number }>
+    assert.deepEqual([body.steps.length, body.stepsLeftOut, 'stepsLeftOut' in body], [sent, left, left !== undefined], String(logSteps))
+  }
+})
+
 test('only a run that came to its end lets its window be closed for a look, and only once it left it', async () => {
   const over = world({ answers: [done('読んだ', [])] })
   await over.run()
@@ -991,15 +1001,5 @@ test('two unlike subjects go through the same parts, nothing of either known to 
       values: refs.map((value, i) => ({ label: s.fields[i], value })),
     })
     assert.deepEqual(got, s.fields.map((label, i) => [label, s.typed[i], HOST]))
-  }
-})
-
-test('the run\'s log goes to its server as long as that server said it keeps, with how many steps did not fit; one that said nothing gets no count', async () => {
-  const answers = [...Array(4).fill('{"do":"wait","seconds":1}'), done('済み')]
-  for (const [logSteps, sent, left] of [[undefined, 4, undefined], [300, 4, undefined], [3, 3, 1]] as const) {
-    const { w, run } = world({ answers, start: { kind: 'ok', value: { runId: RUN, leaseMs: 120_000, ...(logSteps ? { logSteps } : {}) } } })
-    await run()
-    const [body] = w.finished as Array<{ steps: unknown[]; stepsLeftOut?: number }>
-    assert.deepEqual([body.steps.length, body.stepsLeftOut, 'stepsLeftOut' in body], [sent, left, left !== undefined], String(logSteps))
   }
 })
