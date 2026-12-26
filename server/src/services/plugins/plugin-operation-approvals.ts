@@ -329,12 +329,15 @@ export function createOperationApprovals(
         const precheck = asApproved(precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) !== 'off', { creates: op.object }))
         const asked = { title: payload.create.title, ...stripTitle(externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, payload.create.properties).values) }
         const sent = await sending.sendNewRecord(member, actor, plugin, operation, op, { fields: asked, properties: payload.create.properties }, precheck, { ...decided, approvedBy: approver.userId, author: () => approverWrites(place), approvalId: requestedFor.approvalId ?? null, newLinks }, payload.accountId)
-        if (sent.ok && sent.value.operation && stoppedForApprover(sent.value.operation)) return approverGone()
-        { const no = sent.ok && sent.value.operation ? stoppedStale(sent.value.operation) : null; if (no) return no }
+        // A new record's failed write is already answered as a refusal (`answerFor`), which would use the request up: why it
+        // stopped is read from there.
+        const settled = sent.ok ? sent.value.operation : sent.body.code === 'WRITE_FAILED' ? { state: 'failed', reason: typeof sent.body.reason === 'string' ? sent.body.reason : null } : null
+        if (settled && stoppedForApprover(settled)) return approverGone()
+        { const no = settled && stoppedStale(settled); if (no) return no }
         // The requester's AI stopped while the account was read or right before the send: nothing left, still pending.
         if (!sent.ok && aiStopped()) return aiStoppedRefusal()
-        if (sent.ok && sent.value.operation && stoppedForAi(sent.value.operation)) return aiStoppedRefusal()
-        // A new record's failed write is already answered as a refusal, which would use the request up.
+        if (settled && stoppedForAi(settled)) return aiStoppedRefusal()
+        // Also when the key store was busy while the account was read (another refusal than a failed write).
         if (!sent.ok && sent.body.reason === VAULT_UNAVAILABLE) return notSentVault()
         return sent.ok ? (sent.value.operation ? ok(sent.value.operation) : refuse('conflict', words(companyId, payload.plugin.id).notSent, { code: 'WRITE_FAILED' })) : sent
       }

@@ -810,13 +810,37 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
   })
 })
 
+const customerOf = (externalId: string) => (db.prepare("SELECT record_id FROM plugin_external_links WHERE company_id = ? AND external_id = ? AND object = 'company'").get(CO, externalId) as Json).record_id as string
+let writer: Json
+
+beforeAll(async () => {
+  const { createServiceRecordWriter } = await import('../../src/services/record-engine')
+  const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+  const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
+  const { systemClock, randomIds } = await import('../../src/adapters/system')
+  writer = createServiceRecordWriter({
+    companyData: sqliteCompanyData(db), transactions: sqliteTransactions(db), clock: systemClock, ids: randomIds,
+    isMember: () => true, roleOf: () => 'member', notify: () => {},
+  })
+})
+
+/** A sales meeting with a 相手 (as the minutes intake makes it), the member its assignee. */
+function meetingWith(counterpart: string, assignee = 'ap-member'): string {
+  const made = writer.create(CO, {
+    type: 'meeting', title: '初回の打ち合わせ', folder: '営業部', state: 'received', fields: { assignee, external_count: 1 },
+    links: { counterpart: [counterpart] }, actor: { id: 'ap-member', kind: 'human', source: null },
+  })
+  expect(made.ok, JSON.stringify(made)).toBe(true)
+  return made.record.id
+}
+
 describe('someone the request names leaves the company before it is approved', () => {
   const withOwner = MAPPING.replace('assignee:   { from: hubspot_owner_id, write: false, people: owners }', 'assignee:   { from: hubspot_owner_id, write: true, people: owners }')
-    .replace('"75123001": ap-member', '"75123001": ap-member\n    "75123009": ap-reader')
+    .replace('"75123001": ap-member', '"75123001": ap-member\n    "75123002": ap-reader')
   const writes = () => fake.requests.filter(r => r.method === 'PATCH' || (r.method === 'POST' && r.path.endsWith('/objects/deals'))).length
-  const leave = () => {
-    const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'ap-reader') as Json
-    db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, 'ap-reader')
+  const leave = (user = 'ap-reader') => {
+    const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, user) as Json
+    db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, user)
     return () => db.prepare(`INSERT OR IGNORE INTO memberships (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row))
   }
   const askChange = async () => {
@@ -850,13 +874,14 @@ describe('someone the request names leaves the company before it is approved', (
     })
   }
 
-  it('they leave while the outside is read, right before the change goes: not sent either', async () => {
-    const asked = await askChange()
+  // The account is the last thing read before a new record goes: only the check right before the send sees this leave.
+  for (const [name, ask, read] of [['a change, the record being read', askChange, '/deals/1000000001'], ['a new record, the account being read', askNew, '/account-info/']] as const) it(`they leave while it is being sent (${name}): not sent either`, async () => {
+    const asked = await ask()
     expect(asked.status, JSON.stringify(asked.body)).toBe(202)
     const approval = asked.body.data.approval
     const n = writes()
     let back: null | (() => unknown) = null
-    arrival.on = (method, path) => { if (method === 'GET' && path.endsWith('/deals/1000000001')) { arrival.on = null; back = leave() } }
+    arrival.on = (method, path) => { if (method === 'GET' && path.includes(read)) { arrival.on = null; back = leave() } }
     try {
       const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
       expect(back).not.toBeNull()
@@ -865,12 +890,33 @@ describe('someone the request names leaves the company before it is approved', (
     } finally { arrival.on = null; (back as null | (() => unknown))?.() }
   })
 
+  it('a new record whose approver leaves while the account is read: not sent, the request stays pending', async () => {
+    const asked = await askNew()
+    const approval = asked.body.data.approval
+    const n = writes()
+    let back: null | (() => unknown) = null
+    arrival.on = (method, path) => { if (method === 'GET' && path.includes('/account-info/')) { arrival.on = null; back = leave('ap-boss') } }
+    try {
+      await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      expect(back).not.toBeNull()
+      expect(writes()).toBe(n)
+      expect(stateOf(approval.id)).toMatchObject({ state: 'pending' })
+    } finally { arrival.on = null; (back as null | (() => unknown))?.() }
+  })
+
   it('still a member: sent as asked', async () => {
     const asked = await askChange()
     const approval = asked.body.data.approval
-    const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
-    expect(r.status, JSON.stringify(r.body)).toBe(200)
-    expect(fake.deal('1000000001')!.properties.hubspot_owner_id).toBe('75123009')
+    try {
+      const r = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      expect(fake.deal('1000000001')!.properties.hubspot_owner_id).toBe('75123002')
+    } finally {
+      // Back to its own 担当, here too: the tests below ask as them.
+      fake.changeDealOutside('1000000001', { hubspot_owner_id: '75123001' })
+      const id = recordOf('1000000001')
+      expect((await call({ user: 'ap-owner', method: 'POST', path: `/api/companies/${CO}/plugins/sample-sales/records/${id}/operations/refresh_deal`, body: {} })).status).toBe(200)
+    }
   })
 })
 
@@ -1060,32 +1106,8 @@ describe('the approver is absent (代わりの人, records.md "Absence and the d
 })
 
 describe('similar records before a new deal (plugins.md "Similar records")', () => {
-  const customerOf = (externalId: string) => (db.prepare("SELECT record_id FROM plugin_external_links WHERE company_id = ? AND external_id = ? AND object = 'company'").get(CO, externalId) as Json).record_id as string
   const dealPosts = () => fake.requests.filter(r => r.method === 'POST' && /\/deals$/.test(r.path)).length
   const searches = () => fake.requests.filter(r => r.method === 'POST' && /\/deals\/search$/.test(r.path))
-  let writer: Json
-
-  beforeAll(async () => {
-    const { createServiceRecordWriter } = await import('../../src/services/record-engine')
-    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
-    const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
-    const { systemClock, randomIds } = await import('../../src/adapters/system')
-    writer = createServiceRecordWriter({
-      companyData: sqliteCompanyData(db), transactions: sqliteTransactions(db), clock: systemClock, ids: randomIds,
-      isMember: () => true, roleOf: () => 'member', notify: () => {},
-    })
-  })
-
-  /** A sales meeting with a 相手 (as the minutes intake makes it), the member its assignee. */
-  function meetingWith(counterpart: string, assignee = 'ap-member'): string {
-    const made = writer.create(CO, {
-      type: 'meeting', title: '初回の打ち合わせ', folder: '営業部', state: 'received', fields: { assignee, external_count: 1 },
-      links: { counterpart: [counterpart] }, actor: { id: 'ap-member', kind: 'human', source: null },
-    })
-    expect(made.ok, JSON.stringify(made)).toBe(true)
-    return made.record.id
-  }
-
   /** The member's AI asks for a new deal from the meeting: an approval request (202). */
   async function aiAsksNewDeal(meetingId: string, title: string, fields: Json = {}) {
     const r = await call({
