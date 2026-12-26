@@ -191,7 +191,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   morning_summary: '営業日の朝の「今日のあなたの番」（件数だけ）',
   due_tomorrow: '担当していることの期限が次の営業日に来る（明日が期限）',
   // lane A ▼
-  connection_broken: 'つなぎ先のサービスに鍵を断られ、やり取りが止まっている（管理者だけ）',
+  connection_broken: 'つなぎ先のサービスに鍵を断られた（管理者だけ）',
   // ── lane A ▲
   // lane B ▼
   reply_arrived: '返事を待っていた連絡に、相手から返事が来た',

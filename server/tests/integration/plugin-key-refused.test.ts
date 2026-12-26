@@ -130,7 +130,7 @@ describe('a service that refuses the key', () => {
     expect(await refused()).toEqual([true, true])
     for (const m of [owner, as('kr-admin', 'admin')]) {
       expect(told(m)).toHaveLength(1)
-      expect(told(m)[0]).toMatchObject({ recordId: '', text: expect.stringContaining('鍵が断られ') })
+      expect(told(m)[0]).toMatchObject({ recordId: '', text: expect.stringMatching(/ の鍵が断られました。続くようなら、管理画面の「つなぎ先」で新しい鍵にしてください$/) })
     }
     expect(told(as('kr-member', 'member'))).toEqual([])
     // Someone who is an owner / admin no longer is not shown the row they were told by.

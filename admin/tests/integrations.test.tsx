@@ -829,14 +829,14 @@ describe('a business names its own outside service, and shows a mapping and an i
     stubApi(ownerCapabilities, { [`GET ${base}/plugins/corporate-sales`]: { body: ok({ ...salesDetail, plugin: business }) } }, false, [business])
     nav.search = 'tab=overview'
     const page = renderInCompany(<BusinessDetailPage pluginId="corporate-sales" />)
-    expect(await screen.findByText('HubSpot との行き来は止まっています：鍵が断られています。記録はそのまま使えます。')).toBeInTheDocument()
+    expect(await screen.findByText('HubSpot の鍵が断られました。続くようなら、「つなぎ先」で新しい鍵にしてください。記録はそのまま使えます。')).toBeInTheDocument()
     expect(screen.queryByText('HubSpot とつながっています。')).toBeNull()
     page.unmount()
     const badge = render(<StatusBadge item={connector(null)} />)
-    expect(badge.container).toHaveTextContent('鍵が断られています')
+    expect(badge.container).toHaveTextContent('鍵が断られました')
     expect(badge.container).not.toHaveTextContent('動いています')
     badge.rerender(<StatusBadge item={connector('off')} />)
-    expect(badge.container).not.toHaveTextContent('鍵が断られています')
+    expect(badge.container).not.toHaveTextContent('鍵が断られました')
   })
 
   it('a business that only reads through calls (sample-portal-care): no mapping, no import, no HubSpot', async () => {
