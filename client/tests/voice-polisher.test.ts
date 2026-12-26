@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { writeFileSync, rmSync } from 'node:fs'
-import path from 'node:path'
+import { rmSync } from 'node:fs'
 import { polishVoice } from '../electron/voice-polisher'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { writeFakeProgram } from './fake-program'
 function fakeCli(body: string) {
   const cwd = makeTempDir('acb-polisher-')
-  const cli = path.join(cwd, 'cli')
-  writeFileSync(cli, `#!${process.execPath}\n${body}`, { mode: 0o700 })
-  return { cwd, cli, dispose: () => rmSync(cwd, { recursive: true, force: true }) }
+  const cli = writeFakeProgram(cwd, 'cli', body)
+  return { cwd, cli, dispose: () => rmSync(cwd, { recursive: true, force: true, maxRetries: 10 }) }
 }
 test('voice text goes through stdin as data with isolated non-persistent CLI flags', async () => {
   const f = fakeCli(`

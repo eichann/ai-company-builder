@@ -9,12 +9,11 @@
  * - it runs only when the member asked: the tool exists only in a turn whose member message names
  *   the other agent;
  * - time and stop: the turn's stop kills it; the runner's time limit ends it.
- * The real CLIs are never started: a scripted child process and an injected Codex generator.
+ * The real CLIs are never started: a scripted program and an injected Codex generator.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { EventEmitter } from 'node:events'
-import { PassThrough } from 'node:stream'
+import { readFileSync } from 'node:fs'
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -31,33 +30,53 @@ import { createPrivateReadState, decidePrivateWrite } from '../electron/private-
 import { acbToolDisplay } from '../shared/acb-tool-displays'
 import { sessionMessageToUIMessage, uiMessageToSessionMessage } from '../src/features/chat/chatSessionMessages'
 import type { UIMessage } from 'ai'
+import { startHostProcess } from '../electron/host-process'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { writeFakeProgram } from './fake-program'
 
 // ---------------------------------------------------------------------------
-// A scripted `claude` process: it writes the given stream lines and records what it got.
+// A scripted `claude`, really started (fake-program.ts): it writes the given stream lines and records what it got.
 // ---------------------------------------------------------------------------
+
+interface ScriptedCall {
+  args: string[]
+  options: { cwd?: string; env?: Readonly<Record<string, string | undefined>> }
+  /** What it had read when it ended by itself. */
+  stdin: () => string
+  /** How it ended: only a stop ends one that does not close. */
+  ended: Promise<NodeJS.Signals | null>
+}
 
 function scriptedClaude(lines: unknown[], { close = true }: { close?: boolean } = {}) {
-  const calls: { args: string[]; options: { cwd?: string; env?: Record<string, string> }; stdin: string; killed?: string }[] = []
-  const spawn = (({ args, ...options }: { args: string[]; cwd?: string; env?: Record<string, string> }) => {
-    const child = new EventEmitter() as EventEmitter & { stdout: PassThrough; stderr: PassThrough; stdin: PassThrough; kill: (signal: string) => void }
-    child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.stdin = new PassThrough()
-    const call: (typeof calls)[number] = { args, options, stdin: '' }
-    calls.push(call)
-    child.stdin.on('data', chunk => { call.stdin += String(chunk) })
-    child.kill = signal => { call.killed = signal; child.stdout.end(); child.emit('close', null) }
-    setImmediate(() => {
-      for (const line of lines) if (!call.killed) child.stdout.write(`${JSON.stringify(line)}\n`)
-      if (close) { child.stdout.end(); setImmediate(() => { if (!call.killed) child.emit('close', 0) }) }
-    })
+  const calls: ScriptedCall[] = []
+  const dir = makeTempDir('acb-second-opinion-')
+  const read = path.join(dir, 'stdin.txt')
+  const command = writeFakeProgram(dir, 'claude', `
+let stdin = ''
+process.stdin.on('data', d => { stdin += d })
+process.stdin.on('end', () => { require('fs').writeFileSync(${JSON.stringify(read)}, stdin) })
+process.stdout.write(${JSON.stringify(lines.map(line => `${JSON.stringify(line)}\n`).join(''))})
+${close ? '' : 'setInterval(() => {}, 1000)'}
+`)
+  const spawn = (({ args, cwd, env }) => {
+    // The folder the job names is looked at below, not made.
+    const child = startHostProcess({ command, args, env })
+    const ended = new Promise<NodeJS.Signals | null>(resolve => { child.once('exit', (_, signal) => { resolve(signal) }) })
+    calls.push({ args: [...args], options: { cwd, env }, stdin: () => readFileSync(read, 'utf8'), ended })
     return child
-  }) as unknown as Parameters<typeof runClaudeSecondOpinion>[1]
+  }) as NonNullable<Parameters<typeof runClaudeSecondOpinion>[1]>
   return { spawn, calls }
+}
+
+/** It was stopped at once, not asked to end (Windows has no such signs: there that it ended says it). */
+async function assertStopped(call: ScriptedCall): Promise<void> {
+  const signal = await call.ended
+  if (process.platform !== 'win32') assert.equal(signal, 'SIGKILL')
 }
 
 const job = (over: Partial<SecondOpinionJob> = {}): SecondOpinionJob => ({
   material: { question: 'q' }, signal: new AbortController().signal, host: { getCli: () => '/bin/claude', env: { PATH: '/bin', OPENAI_API_KEY: 'sk-secret' } },
-  model: 'm', cwd: '/tmp/empty', timeoutMs: 5000, ...over,
+  model: 'm', cwd: '/tmp/empty', timeoutMs: 20_000, ...over,
 })
 const init = (tools: string[] = [], servers: unknown[] = []) => ({ type: 'system', subtype: 'init', tools, mcp_servers: servers })
 const result = (text: string) => ({ type: 'result', subtype: 'success', is_error: false, result: text })
@@ -81,7 +100,7 @@ test('a Claude that starts with a tool or an MCP server, or asks for a tool, is 
   ]) {
     const { spawn, calls } = scriptedClaude(lines, { close: false })
     await assert.rejects(runClaudeSecondOpinion(job(), spawn), (e: unknown) => e instanceof SecondOpinionError && e.code === 'failed')
-    assert.equal(calls[0].killed, 'SIGKILL')
+    await assertStopped(calls[0])
   }
   // The stream check itself: an init without the tool list is not accepted as tool-free.
   assert.ok(readClaudeSecondOpinionMessage({ type: 'system', subtype: 'init' }, {}))
@@ -91,7 +110,7 @@ test('Claude answers from the material on stdin, in the given folder, with the s
   const { spawn, calls } = scriptedClaude([init(), result('2つ気になりました。①…')])
   const answer = await runClaudeSecondOpinion(job({ material: { question: '見積書は？' } }), spawn)
   assert.equal(answer.answer, '2つ気になりました。①…')
-  assert.deepEqual(JSON.parse(calls[0].stdin), { question: '見積書は？' })
+  assert.deepEqual(JSON.parse(calls[0].stdin()), { question: '見積書は？' })
   assert.equal(calls[0].options.cwd, '/tmp/empty')
   assert.equal(calls[0].options.env?.OPENAI_API_KEY, undefined)
 })
@@ -106,11 +125,11 @@ test('Claude not signed in → unavailable without starting it; a stop kills it;
   const running = runClaudeSecondOpinion(job({ signal: stop.signal }), hanging.spawn)
   setTimeout(() => stop.abort(), 20)
   await assert.rejects(running, (e: unknown) => (e as SecondOpinionError).code === 'cancelled')
-  assert.equal(hanging.calls[0].killed, 'SIGKILL')
+  await assertStopped(hanging.calls[0])
 
   const slow = scriptedClaude([init()], { close: false })
   await assert.rejects(runClaudeSecondOpinion(job({ timeoutMs: 30 }), slow.spawn), (e: unknown) => (e as SecondOpinionError).code === 'timeout')
-  assert.equal(slow.calls[0].killed, 'SIGKILL')
+  await assertStopped(slow.calls[0])
 })
 
 test('Codex is asked through the locked one-shot: text items only, no web search, no shell', async () => {

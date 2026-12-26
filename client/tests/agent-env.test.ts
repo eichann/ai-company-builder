@@ -12,6 +12,7 @@ import { runClaudeOneShot } from '../electron/claude-oneshot'
 import { getCodexStatus } from '../electron/agents/codex'
 import { createClaudeConnection } from '../electron/agents/claude'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { writeFakeProgram } from './fake-program'
 
 afterEach(() => resetAgentEnvForTests())
 
@@ -125,14 +126,15 @@ function scratch() {
   return makeTempDir('acb-agent-env-')
 }
 
+const dumpEnv = (dump: string) => `require('fs').writeFileSync(${JSON.stringify(dump)}, JSON.stringify(process.env))`
+
 /** A fake CLI that writes its environment to `dump` and prints `stdout`. */
 function fakeCli(dir: string, name: string, dump: string, stdout = '') {
-  const file = path.join(dir, name)
-  fs.writeFileSync(file, `#!/bin/sh\nenv > '${dump}'\nprintf '%s' '${stdout}'\nexit 0\n`, { mode: 0o755 })
-  return file
+  return writeFakeProgram(dir, name, `${dumpEnv(dump)}\nprocess.stdout.write(${JSON.stringify(stdout)})`)
 }
 
-const readEnv = (dump: string) => Object.fromEntries(fs.readFileSync(dump, 'utf8').split('\n').filter(Boolean).map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]))
+/** The names in capitals on Windows, where `Path` and `PATH` are one. */
+const readEnv = (dump: string): Record<string, string> => Object.fromEntries(Object.entries(JSON.parse(fs.readFileSync(dump, 'utf8')) as Record<string, string>).map(([k, v]) => [posix ? k : k.toUpperCase(), v]))
 
 function withPlantedProcessEnv<T>(run: () => Promise<T>): Promise<T> {
   const saved = { ...process.env }
@@ -143,33 +145,33 @@ function withPlantedProcessEnv<T>(run: () => Promise<T>): Promise<T> {
   })
 }
 
-test('spawnAgentProcess: the child never sees a planted secret, from the caller or from process.env', { skip: !posix }, async () => {
+test('spawnAgentProcess: the child never sees a planted secret, from the caller or from process.env', async () => {
   configureAgentEnv({ passthroughNames: () => [], log: { log: () => {} } })
   const dir = scratch()
   const dump = path.join(dir, 'env.txt')
   await withPlantedProcessEnv(async () => {
-    const child = spawnAgentProcess({ command: '/bin/sh', args: ['-c', `env > '${dump}'`], env: { ...process.env, CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: 'true' } })
+    const child = spawnAgentProcess({ command: process.execPath, args: ['-e', dumpEnv(dump)], env: { ...process.env, CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: 'true' } })
     await new Promise(resolve => child.on('close', resolve))
     const env = readEnv(dump)
     for (const key of Object.keys(SECRETS)) assert.ok(!(key in env), key)
     assert.equal(env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, 'true')
     assert.ok(env.PATH)
     // No env from the caller at all: process.env is filtered too.
-    const bare = spawnAgentProcess({ command: '/bin/sh', args: ['-c', `env > '${dump}'`] })
+    const bare = spawnAgentProcess({ command: process.execPath, args: ['-e', dumpEnv(dump)] })
     await new Promise(resolve => bare.on('close', resolve))
     for (const key of Object.keys(SECRETS)) assert.ok(!(key in readEnv(dump)), key)
   })
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
-test('a child\'s stderr (the Claude sign-in\'s output, a prompt) never reaches the log: quiet logs nothing, otherwise only its size', { skip: !posix }, async () => {
+test('a child\'s stderr (the Claude sign-in\'s output, a prompt) never reaches the log: quiet logs nothing, otherwise only its size', async () => {
   configureAgentEnv({ passthroughNames: () => [], log: { log: () => {} } })
   const logged: string[] = []
   const original = { error: console.error, warn: console.warn, log: console.log }
   console.error = console.warn = console.log = (...args: unknown[]) => { logged.push(args.map(String).join(' ')) }
   try {
     const run = async (quiet: boolean) => {
-      const child = spawnAgentProcess({ command: '/bin/sh', args: ['-c', 'echo planted-sign-in-output >&2'], quiet })
+      const child = spawnAgentProcess({ command: process.execPath, args: ['-e', `console.error('planted-sign-in-output')`], quiet })
       await new Promise(resolve => child.on('close', resolve))
     }
     await run(true)
@@ -184,7 +186,7 @@ test('a child\'s stderr (the Claude sign-in\'s output, a prompt) never reaches t
   }
 })
 
-test('Claude Code chat through the real provider and SDK: the CLI gets no planted secret', { skip: !posix }, async () => {
+test('Claude Code chat through the real provider and SDK: the CLI gets no planted secret', async () => {
   configureAgentEnv({ passthroughNames: () => [], log: { log: () => {} } })
   const dir = scratch()
   const dump = path.join(dir, 'env.txt')
@@ -210,7 +212,7 @@ test('Claude Code chat through the real provider and SDK: the CLI gets no plante
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
-test('one-shot claude -p (commit messages, voice): no planted secret, process.env not merged back', { skip: !posix }, async () => {
+test('one-shot claude -p (commit messages, voice): no planted secret, process.env not merged back', async () => {
   configureAgentEnv({ passthroughNames: () => [], log: { log: () => {} } })
   const dir = scratch()
   const dump = path.join(dir, 'env.txt')
@@ -226,7 +228,7 @@ test('one-shot claude -p (commit messages, voice): no planted secret, process.en
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
-test('Codex app-server: no planted secret', { skip: !posix }, async () => {
+test('Codex app-server: no planted secret', { skip: posix ? false : 'Codex is not offered on Windows yet' }, async () => {
   configureAgentEnv({ passthroughNames: () => ['JAVA_HOME'], log: { log: () => {} } })
   const dir = scratch()
   const dump = path.join(dir, 'env.txt')
