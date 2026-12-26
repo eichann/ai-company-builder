@@ -7,7 +7,7 @@ import type { Finding } from '../checker'
 import { loadPlugin } from '../load'
 import { slotsOf } from '../slots'
 import { demoScriptFor } from './export'
-import { NOT_YET_MARK, notYetInScript } from './not-yet'
+import { NOT_YET_MARK, notYetInScript, type NotYetAt } from './not-yet'
 import { readDemoScript, type DemoStep } from './script'
 
 const HOW = `お客さんには、できると約束しないでください。デモの案内には、その手順だけに「${NOT_YET_MARK}」と出ます`
@@ -21,13 +21,20 @@ export function demoNotYetFindings(dir: string, data: string | null, script = de
   if (!read.ok) return []
   const { runs, steps } = read.script
   return [
-    ...notYetInScript(runs, steps).map((n): Finding => ({
-      rule: 'demo-not-yet', severity: 'info',
-      where: `デモの台本: ${n.steps.length ? n.steps.map(i => nameOf(steps, i - 1)).join('・') : `runs の ${n.run}`}`,
-      message: `${n.what.join('・')}は、今のアプリではまだ動きません。${HOW}${n.steps.length ? '' : '（どの手順かは、export-demo が台本を通した時に言います）'}`,
+    ...byPlace(notYetInScript(runs, steps), steps).map(([where, what]): Finding => ({
+      rule: 'demo-not-yet', severity: 'info', where: `デモの台本: ${where}`, message: `${[...what].join('・')}は、今のアプリではまだ動きません。${HOW}`,
     })),
     ...steps.flatMap((s, i): Finding[] => (s.already ? [{ rule: 'demo-not-yet', severity: 'info', where: `デモの台本: ${nameOf(steps, i)}`, message: `「${NOT_YET_MARK}」の印を外しています。理由: ${s.already}` }] : [])),
   ]
+}
+
+/** One line a step, in the script's order; then one a run for what no step names. */
+function byPlace(found: readonly NotYetAt[], steps: readonly DemoStep[]): Array<[string, Set<string>]> {
+  const at = new Map<string, Set<string>>()
+  const add = (where: string, what: readonly string[]) => at.set(where, new Set([...at.get(where) ?? [], ...what]))
+  steps.forEach((_, i) => { for (const n of found) if (n.steps.includes(i + 1)) add(nameOf(steps, i), n.what) })
+  for (const n of found) if (n.steps.length === 0) add(`runs の ${n.run}（どの手順かは、export-demo が台本を通した時に言います）`, n.what)
+  return [...at]
 }
 
 /** `export-demo`: the steps the trial marked. */

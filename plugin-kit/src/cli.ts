@@ -78,6 +78,7 @@ import { goLiveCommand } from './go-live'
 import { casesApproveCommand } from './case-approve-command'
 import { runComputeSteps } from './compute-cases'
 import { DemoRefused, buildDemo, demoMark, demoScriptFor } from './demo/export'
+import { demoNotYetFindings, notYetLines } from './demo/not-yet-said'
 import { demoRunsFor } from './demo/runs-for'
 import { PLUGIN_KINDS, createPlugin, type PluginKind } from './create'
 import { decidedCommand, rulesCommand, rulesNotes } from './lessons/command'
@@ -282,6 +283,7 @@ async function run(argv: string[]): Promise<number> {
       const r = checkFolder(pos[0], data)
       // Screens written with the kit's parts: the source's own rules, and whether ui/ is what it builds into.
       for (const p of await (await import('./ui-build')).uiBuildFindings(pos[0])) r.findings.push({ rule: 'ui-build', severity: 'error', where: p.where, message: p.message })
+      r.findings.push(...demoNotYetFindings(pos[0], data))
       const waiverPath = typeof flags.waivers === 'string' ? flags.waivers : waiversPathFor(pos[0])
       let findings = r.findings
       let waived: Waived[] = []
@@ -358,11 +360,12 @@ async function run(argv: string[]): Promise<number> {
       const folder = resolve(pos[0]).split(sep).pop()!
       const out = typeof flags.out === 'string' ? flags.out : `${folder.replace('@', '-')}.demo.html`
       let html: string
+      let later: string[] = []
       try {
         html = await buildDemo({ dir: pos[0], data, script, wordsOk: flags['words-ok'] === true })
         if (flags['no-play']) console.log('台本は通していません（--no-play）。人に見せる前に、一度開いて［次へ］で最後まで進めてください')
         else {
-          const problems = await (await import('./demo/play')).playDemo(html)
+          const problems = await (await import('./demo/play')).playDemo(html, undefined, bySteps => { later = notYetLines(bySteps, { dir: pos[0], data, script }) })
           if (problems.length) throw new DemoRefused(problems)
           console.log('台本を最初から最後まで一度通しました（アプリの HTML の表示と同じ決まりで）')
         }
@@ -373,6 +376,7 @@ async function run(argv: string[]): Promise<number> {
         throw err
       }
       console.log(`デモを書き出しました: ${out}（中身の指紋 ${demoMark(html)?.demo.slice(0, 12)}）\nブラウザでも、アプリの HTML の表示でも、開くだけで動きます（どこにもつながりません）。台本: ${script}`)
+      for (const line of later) console.log(line)
       await lookCommand(pos[0], data, { script, skip: flags['no-look'] === true })
       return 0
     }

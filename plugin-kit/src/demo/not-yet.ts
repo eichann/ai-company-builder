@@ -28,25 +28,30 @@ export function notYet(kind: string, afterSend: boolean): string | null {
 
 /** The steps' marks as the demo plays: what a press lets out belongs to the step it was made in, however long it takes. */
 export function createNotYetMarks() {
-  const runs = new Map<string, { read: number; step: number; afterSend: boolean }>()
+  const runs = new Map<string, { read: number; acts: number; step: number; sentAt: number | null }>()
   const marks = new Map<number, Set<string>>()
+  const mark = (step: number, what: string): boolean => {
+    const of = marks.get(step) ?? new Set<string>()
+    marks.set(step, of)
+    return !of.has(what) && !!of.add(what)
+  }
   return {
     /** Every run's full record so far, while the guide is at `step`; true when a mark was added. */
-    saw(all: ReadonlyArray<{ runId: string; events: ReadonlyArray<{ kind: string }> }>, step: number): boolean {
+    saw(all: ReadonlyArray<{ runId: string; events: ReadonlyArray<{ kind: string }>; acts?: readonly number[] }>, step: number): boolean {
       let added = false
-      for (const { runId, events } of all) {
-        const at = runs.get(runId) ?? { read: 0, step, afterSend: false }
+      for (const { runId, events, acts = [] } of all) {
+        const at = runs.get(runId) ?? { read: 0, acts: 0, step, sentAt: null }
         runs.set(runId, at)
-        for (const { kind } of events.slice(at.read)) {
+        events.slice(at.read).forEach(({ kind }, i) => {
           if (kind === 'answered' || kind === 'confirmed' || kind === 'cancelled') at.step = step
-          const what = notYet(kind, at.afterSend)
-          if (kind === 'confirmed' || kind === 'cancelled') at.afterSend = true
-          if (what === null) continue
-          const of = marks.get(at.step) ?? new Set<string>()
-          marks.set(at.step, of)
-          if (!of.has(what)) { of.add(what); added = true }
-        }
+          const what = notYet(kind, at.sentAt !== null)
+          if (kind === 'confirmed' || kind === 'cancelled') at.sentAt ??= at.read + i + 1
+          if (what !== null) added = mark(at.step, what) || added
+        })
+        // A change to a record leaves no event: after a send, it is the AI going on too.
+        for (const before of acts.slice(at.acts)) if (at.sentAt !== null && before >= at.sentAt) added = mark(at.step, AFTER_SEND) || added
         at.read = events.length
+        at.acts = acts.length
       }
       return added
     },
@@ -58,7 +63,7 @@ export interface NotYetAt { run: string; what: string[]; steps: number[] }
 
 /**
  * The same, read from the script without playing it (`check`): each run's stretches between a person's answers, and the
- * steps whose `shows` / `then` name a text of that stretch. A stretch no step names has no number (the export's trial has).
+ * steps whose `then` (what their press brings) names a text of that stretch. A stretch no step names has no number (the export's trial has).
  */
 export function notYetInScript(runs: readonly RunScript[], steps: readonly DemoStep[]): NotYetAt[] {
   const out: NotYetAt[] = []
@@ -69,8 +74,8 @@ export function notYetInScript(runs: readonly RunScript[], steps: readonly DemoS
       let after = afterSend
       const close = () => {
         if (what.size > 0) {
-          const at = steps.flatMap((s, i) => (!s.already && [...s.shows, ...s.then].some(c => texts.includes(c.text)) ? [i + 1] : []))
-          const waived = at.length === 0 && steps.some(s => s.already && [...s.shows, ...s.then].some(c => texts.includes(c.text)))
+          const at = steps.flatMap((s, i) => (!s.already && s.press && s.then.some(c => texts.includes(c.text)) ? [i + 1] : []))
+          const waived = at.length === 0 && steps.some(s => s.already && s.press && s.then.some(c => texts.includes(c.text)))
           if (!waived) out.push({ run: run.step, what: [...what], steps: at })
         }
         what = new Set(); texts = ''

@@ -37,9 +37,14 @@ test('送った後に AI が続きを進める所は、出来事の種類がア�
   assert.deepEqual(marks.of(1), [])
   marks.saw([{ runId: 'r2', events: [...sent, ...events('activity')] }], 3)
   assert.deepEqual(marks.of(3), [AFTER_SEND])
+  // A record changed after the send says so too, though it leaves no event; one before it does not.
+  marks.saw([{ runId: 'r3', events: sent, acts: [2] }, { runId: 'r4', events: sent, acts: [3] }], 4)
+  assert.deepEqual(marks.of(4), [AFTER_SEND])
+  marks.saw([{ runId: 'r5', events: sent, acts: [2] }], 5)
+  assert.deepEqual(marks.of(5), [])
 })
 
-const step = (title: string, then: string, already?: string) => ({ title, shows: [], then: [{ text: then }], ...(already ? { already } : {}) }) as unknown as DemoStep
+const step = (title: string, then: string, already?: string) => ({ title, press: { button: '次へ' }, shows: [], then: [{ text: then }], ...(already ? { already } : {}) }) as unknown as DemoStep
 const run = {
   step: 'plan', label: '企画', items: [
     { pause: 0, event: { kind: 'activity', text: 'しらべています' } },

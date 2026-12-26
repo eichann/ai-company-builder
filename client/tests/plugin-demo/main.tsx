@@ -26,7 +26,7 @@ import { useAuthStore } from '../../src/stores/authStore'
 import { AppShell } from '../../src/app/AppShell'
 import { MailDraftCard } from '../../src/features/chat/components/MailDraftCard'
 import { Dialog, DialogCloseButton, DialogTitle } from '../../src/shared/ui/Dialog'
-import { runCommand, useCommandHandler } from '../../src/shared/commands/commands'
+import { runCommand } from '../../src/shared/commands/commands'
 import { markAgentLogNoticeSeen } from '../../src/shared/lib/agentLogNotice'
 import { screenNow } from '../../src/shared/lib/screenContext'
 import { SCREEN_EVENT_PART_TYPE } from '../../shared/screen-events'
@@ -181,10 +181,12 @@ const makeOpening = () => {
     return urls.get(entry)!
   }
 }
-const openings = { current: { frameUrl: makeOpening(), demoStandIns }, listeners: new Set<() => void>() }
+/** The app opens a made document as a file; here there is none, so its page is shown (PaperView). */
+const openMade = (path: string) => showPaper(papers.made.get(path) ?? null)
+const openings = { current: { frameUrl: makeOpening(), demoStandIns, openMade }, listeners: new Set<() => void>() }
 const openAgain = () => {
   channel.openScreen()
-  openings.current = { frameUrl: makeOpening(), demoStandIns }; for (const l of openings.listeners) l() }
+  openings.current = { frameUrl: makeOpening(), demoStandIns, openMade }; for (const l of openings.listeners) l() }
 
 // --- The core's send confirmation: the real mail card over the draft the run made --------------------------------
 /** What the viewer changed in the card (the draft is the core's own: the plugin's screen does not see it). */
@@ -241,8 +243,6 @@ const papers = { made: new Map<string, Paper>(), open: null as Paper | null, lis
 const showPaper = (p: Paper | null) => { if (papers.open === p) return; papers.open = p; for (const l of papers.listeners) l() }
 function PaperView() {
   const paper = useSyncExternalStore(cb => { papers.listeners.add(cb); return () => { papers.listeners.delete(cb) } }, () => papers.open)
-  // The app opens a made document as a file; here there is none, so its page takes that command's place.
-  useCommandHandler('file.open', ({ path }) => showPaper(papers.made.get(path) ?? null))
   if (!paper) return null
   return (
     <Dialog onClose={() => showPaper(null)} labelledBy="demo-paper-title" size="lg">
