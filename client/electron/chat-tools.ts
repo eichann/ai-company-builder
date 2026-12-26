@@ -5,6 +5,7 @@ import * as path from 'path'
 import { exec } from 'child_process'
 import crypto from 'crypto'
 import { checkWritePath, decideGitDirWrite, decideRecordEdit, decideReservedWrite, decideToolWrite, keepBeforePersonalWrite, notePersonalWrite, type WriteGuard } from './write-guard'
+import { osAbilities } from './os-abilities'
 import { agentEnv } from './agents/agent-env'
 import { withoutBrokerEnv } from '../shared/broker-env'
 import { categorizeTool, type GuardReason, type ToolDecision, type ToolEventTracker } from '../shared/agent-events'
@@ -139,6 +140,9 @@ const listDirectorySchema = z.object({
     .describe('Directory path relative to working directory (default: ".")'),
 })
 
+/** The commands here are written for sh; Windows would run them in another shell. */
+export const NO_COMMANDS_HERE = 'Windows では、APIキーでの相談からコマンドを実行できません（ファイルの読み書きはできます）。コマンドが必要な仕事は、設定で Claude Code を選ぶとできます。別の方法を試さず、このことをユーザーに伝えてください。'
+
 const executeCommandSchema = z.object({
   command: z.string().describe('Shell command to execute'),
 })
@@ -232,6 +236,7 @@ export function createFileSystemTools(workingDirectory: string, requestApproval?
       execute: async ({ command }) => {
         const log = logCall(events, 'executeCommand', { command }, undefined, toolStop)
         log.refuseIfStopped()
+        if (!osAbilities().commandsRunInShAlone) { log.decide('guard-denied'); throw new Error(NO_COMMANDS_HERE) }
         let guarded = decideToolWrite(writeGuard, 'Bash', { command }, workingDirectory)
         if (!guarded.deny) guarded = await decideReservedWrite(writeGuard, 'Bash', { command }, workingDirectory)
         if (guarded.deny) { log.decide('guard-denied', guarded.code); throw new Error(guarded.message) }

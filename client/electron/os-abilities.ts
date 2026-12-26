@@ -12,6 +12,8 @@ export interface OsAbilities {
   enclosesCommands: boolean
   /** The app can run Codex: consultations, its text jobs and the hand-over memo. */
   runsCodex: boolean
+  /** An AI's commands run in sh alone, the one shell the app's guards read. Elsewhere a tool that runs them another way is not given. */
+  commandsRunInShAlone: boolean
   /** The app's own speech recognition runs. */
   recognizesSpeech: boolean
   /** A window can lie under every app's ordinary windows. */
@@ -23,6 +25,7 @@ export function osAbilities(platform: NodeJS.Platform = process.platform): OsAbi
   return {
     enclosesCommands: sandboxPlatform(platform),
     runsCodex: platform !== 'win32',
+    commandsRunInShAlone: platform !== 'win32',
     recognizesSpeech: platform === 'darwin',
     // Elsewhere the call that lowers a window would keep it on top of them all.
     keepsWindowBehind: platform === 'darwin',
