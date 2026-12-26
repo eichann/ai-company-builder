@@ -240,6 +240,19 @@ export interface RecordSummary {
  */
 export type MyTurnResult = Omit<RecordQueryResult, 'records'> & { records: Array<RecordSummary & { tellNow?: boolean }> }
 
+/**
+ * Where a list copied from an outside system stands (additive, 2026-12-27; a list, a count or a total of such a type).
+ * Opening one reads what changed outside since it was last read, behind the answer: `reading` = ask again shortly.
+ */
+export interface OutsideListRead {
+  /** The outside system's display name. */
+  name: string
+  /** `not-read`: it could not be read just now; the answer is what was read at `readAt`. */
+  state: 'read' | 'reading' | 'not-read'
+  /** When it was last read to the end (ISO); null = not since this was kept. */
+  readAt: string | null
+}
+
 export interface RecordQueryResult {
   /** Every match the caller may read (not only this page) — with `more`, only those found within the scan budget. */
   total: number
@@ -249,6 +262,8 @@ export interface RecordQueryResult {
    * 「あなたの番」 / 「AI の番」, more wait than the page holds); `total` is then not a full count. Absent = complete.
    */
   more?: true
+  /** Absent: not of an outside system, or an answer from before this was kept. */
+  outside?: OutsideListRead
 }
 
 /**

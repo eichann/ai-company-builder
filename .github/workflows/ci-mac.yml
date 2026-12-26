@@ -43,14 +43,14 @@ jobs:
     # FSEvents; the file-system guards assert the case- and normalization-insensitive volume; the
     # 「ブラウザ操作」 window runs in a real Electron (a window needs a display). Plus the AVFoundation
     # Swift tests. The Linux half is ci.yml's "Client tests 1/2 (Linux)".
-    # Two runners: one of GitHub's Intel Macs (macos-15-intel) took 21 to 25 minutes, nearly all of it the window
+    # Three runners (two until the sample's stages came, 2026-12-26): one of GitHub's Intel Macs (macos-15-intel) took 21 to 25 minutes, nearly all of it the window
     # tests, which run one at a time (measured 2026-12-25). Mac gate needs every part.
     runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup

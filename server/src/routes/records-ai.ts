@@ -130,10 +130,25 @@ recordsAiRoute.post('/minutes/:recordId/bundle', aiActs, serviceBody, async (c) 
 
 recordsAiRoute.post('/query', aiReads, serviceBody, async (c) => {
   const h = c.var.holder
-  return named(c, h.member, records.query(h.member, c.var.body))
+  const { type } = (c.var.body ?? {}) as { type?: unknown }
+  const first = records.query(h.member, c.var.body)
+  if (!first.ok || typeof type !== 'string') return named(c, h.member, first)
+  // A list copied from an outside system (plugin-list-read.ts): what changed there is read, only for a consultation — a
+  // run nobody is there for is no opening — and waited for a little; the answer says where it stands.
+  const outside = pluginImport.listOnUse(h.member, type, { start: h.run === null, reads: first.value.total > 0 })
+  if (outside === null) return named(c, h.member, first)
+  if (outside.state !== 'reading') return named(c, h.member, { ...first, value: { ...first.value, outside } })
+  await pluginImport.listRead(h.member.companyId, AI_READ_WAIT_MS)
+  // The token read again after the wait: revoked, fenced or stopped meanwhile → nothing is answered.
+  const now = holderAgain(c, h, 'read')
+  if (now instanceof Response) return now
+  const again = records.query(now.member, c.var.body)
+  if (!again.ok) return named(c, now.member, again)
+  const then = pluginImport.listOnUse(now.member, type, { start: false, reads: again.value.total > 0 })
+  return named(c, now.member, { ...again, value: { ...again.value, ...(then ? { outside: then } : {}) } })
 })
 
-/** How long the AI waits for a record copied from an outside system to be read again there before it goes on. */
+/** How long the AI waits for a record or a list copied from an outside system to be read again there before it goes on. */
 const AI_READ_WAIT_MS = 3000
 
 recordsAiRoute.get('/item/:recordId', aiReads, async (c) => {

@@ -66,7 +66,7 @@ export function useCompanySwitch({ currentId, userId, isSyncing, aiWorking, save
     return () => {
       if (!stillOn(from)) return
       if (reopened?.outcome === 'open') useAppStore.getState().setCurrentCompany(reopened.company)
-      else useAppStore.getState().chooseCompany(target.id)
+      else useAppStore.getState().chooseCompany(target.id, reopened?.why)
     }
   }
 

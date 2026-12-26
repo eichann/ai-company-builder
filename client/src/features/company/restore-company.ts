@@ -11,7 +11,10 @@
 export interface RestoreDeps {
   /** Ids of the companies the signed-in member can access; null when the server cannot be asked. */
   accessibleCompanyIds: () => Promise<string[] | null>
-  registerAllowedRoot: (folder: string) => Promise<unknown>
+  /** `notKnown`: main could not tell whose folder it is (git was busy or did not start). */
+  registerAllowedRoot: (folder: string) => Promise<{ notKnown?: boolean }>
+  /** Waits until asking `registerAllowedRoot` again can answer something else. */
+  beforeAskingAgain: () => Promise<void>
   exists: (target: string) => Promise<boolean>
   /**
    * A company the server answered `none` for (no shared company folder, asked after
@@ -26,7 +29,7 @@ export interface RestoreDeps {
 /**
  * 'open'   — open the remembered company directly.
  * 'forget' — access was revoked or the folder is gone: forget it, show the selector.
- * 'keep'   — could not tell (offline, IPC error): show the selector this time,
+ * 'keep'   — could not tell (offline, IPC error, git not answering): show the selector this time,
  *            remember the company for the next login.
  */
 export type RestoreOutcome = 'open' | 'forget' | 'keep'
@@ -39,7 +42,13 @@ export async function checkRememberedCompany(
     const ids = await deps.accessibleCompanyIds()
     if (!ids) return 'keep'
     if (!ids.includes(remembered.id)) return 'forget'
-    await deps.registerAllowedRoot(remembered.rootPath)
+    let opened = await deps.registerAllowedRoot(remembered.rootPath)
+    if (opened.notKnown) {
+      await deps.beforeAskingAgain()
+      opened = await deps.registerAllowedRoot(remembered.rootPath)
+    }
+    // Not registered, so `exists` would say no: that is not "gone".
+    if (opened.notKnown) return 'keep'
     // The folder may have been deleted or moved since the last session:
     // opening it anyway leaves no files, no git and no way back.
     if (!(await deps.exists(remembered.rootPath))) return 'forget'

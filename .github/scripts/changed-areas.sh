@@ -96,11 +96,11 @@ CLIENT_MAC=(
   client/electron/ client/shared/ client/connectors/ client/connector-maps/ client/browser-lines/ client/native/ ':(glob)client/tests/*.swift'
   client/tests/agent-env.test.ts client/tests/commit-message.test.ts client/tests/disk-key.test.ts
   client/tests/host-process.test.ts client/tests/company-watcher.test.ts client/tests/ipc-fs.test.ts client/tests/nested-repos.test.ts
-  client/tests/permission-mode.test.ts client/tests/program-start-run.test.ts client/tests/sandbox-claude.test.ts
+  client/tests/permission-mode.test.ts client/tests/program-start-run.test.ts client/tests/sandbox-claude.test.ts client/tests/fake-program.ts
   client/tests/voice-helper.test.ts client/tests/voice-polisher.test.ts client/tests/voice-probe.test.ts
   client/tests/browser-fresh-page-electron.test.ts client/tests/browser-second-window-electron.test.ts
   client/tests/browser-held-window-electron.test.ts client/tests/browser-held-window/
-  client/tests/browser-window-electron.test.ts client/tests/browser-list-electron.test.ts client/tests/browser-window-harness/ client/tests/browser-operator.test.ts
+  client/tests/browser-window-electron.test.ts client/tests/browser-list-electron.test.ts client/tests/browser-sample-through-electron.test.ts client/tests/browser-window-harness/ client/tests/browser-operator.test.ts
   client/tests/browser-after-send-electron.test.ts client/tests/browser-look-electron.test.ts client/tests/browser-held-reads-electron.test.ts
   client/tests/browser-write-detach-electron.test.ts client/tests/browser-receive-electron.test.ts client/tests/browser-app-stopped-electron.test.ts client/tests/browser-operator-tools-electron.test.ts
   client/tests/doc-frame-electron.test.ts client/tests/doc-frame-harness/

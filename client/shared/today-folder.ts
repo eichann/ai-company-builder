@@ -213,4 +213,4 @@ export function fileNameFromTitle(title: string): string {
 }
 
 /** A linked file inside a `.personal/` folder that is on this computer, on a link row (owner decision 2026-11-03). */
-export const PERSONAL_FILE_HERE = 'あなたの Mac だけにあるファイル'
+export const PERSONAL_FILE_HERE = 'あなたの PC だけにあるファイル'
