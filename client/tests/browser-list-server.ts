@@ -89,9 +89,10 @@ export function createListServer(over: {
         const w = writes.get(runId)
         if (!w || (w.state !== 'unknown' && !(w.state === 'refused' && !w.checked))) return no('BROWSER_FRAME_NOT_UNKNOWN')
         const other = over.confirm?.()
-        if (other && other.kind !== 'ok') return other
+        if (other?.kind === 'refused') return other
         w.confirmed = { answer: b.answer }
-        return ok({})
+        // Kept, though the app may not hear of it.
+        return other ?? ok({})
       },
     },
   }
