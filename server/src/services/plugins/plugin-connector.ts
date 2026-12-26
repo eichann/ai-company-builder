@@ -149,6 +149,10 @@ export interface PluginConnectorDeps {
   credential: (companyId: string, service: string) => PluginCredential | null
   sleep: (ms: number) => Promise<void>
   nowMs: () => number
+  /** Which value the key holds now (never the value): read before it is revealed, handed to `keyAnswered`. */
+  keyStamp: (companyId: string, keyId: string) => string | null
+  /** The service accepted (2xx) or refused (401) the key with this stamp; told of no other answer (plugin-key-refusals.ts). */
+  keyAnswered: (companyId: string, connectorId: string, stamp: string, accepted: boolean) => void
 }
 
 const READ_ENDPOINTS: readonly ConnectorEndpoint[] = ['get', 'search', 'properties_list', 'stages_list', 'account_info']
@@ -249,6 +253,7 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
       if (paced === null) return { ok: false, kind: 'rate-limited', reason: 'rate-limited' }
       waitedInAll += paced
       // The key first, the caller's check last (Codex round 1): nothing outside is awaited between the check and the send.
+      const stamp = deps.keyStamp(companyId, plugin.keyId)
       const opened = await openedNow(deps.reveal(companyId, plugin.keyId))
       if ('stop' in opened) return { ok: false, kind: 'not-sent', reason: opened.stop }
       const key = opened.value
@@ -283,8 +288,10 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
         if (!isRead || sent.reason === 'stopped') return failure
       } else {
         const { status } = sent.response
+        const accepted = status >= 200 && status < 300
+        if (stamp !== null && (accepted || status === 401)) deps.keyAnswered(companyId, plugin.connectorId, stamp, accepted)
         const bytes = await readLimited(sent.response.body, MAX_ANSWER_BYTES).catch(() => null)
-        if (status >= 200 && status < 300) {
+        if (accepted) {
           if (status === 204) return { ok: true, status, body: null }
           if (!bytes) return isRead ? { ok: false, kind: 'server-error', status, reason: 'unreadable-answer' } : { ok: false, kind: 'unknown', status, reason: 'unreadable-answer' }
           try {

@@ -48,7 +48,7 @@ const scopeView = (entries: PluginReadScopeEntry[]): PluginReadScopeView =>
   ({ departmentIds: entries.filter(e => e.type === 'department').map(e => e.id), userIds: entries.filter(e => e.type === 'user').map(e => e.id) })
 
 export function createPluginViews(
-  deps: Pick<PluginServiceDeps, 'companyData' | 'shelf'> & { evaluation: Pick<PluginEvaluation, 'evaluate' | 'useForEditing' | 'parseForCompany'> },
+  deps: Pick<PluginServiceDeps, 'companyData' | 'shelf' | 'keyRefused'> & { evaluation: Pick<PluginEvaluation, 'evaluate' | 'useForEditing' | 'parseForCompany'> },
 ) {
   const { companyData, shelf, evaluation } = deps
 
@@ -69,12 +69,15 @@ export function createPluginViews(
     let installView: PluginInstallView | null = null
     if (install) {
       const evaluated = await evaluation.evaluate(companyId, install)
+      const uses = shelf.find(companyId, pluginId, install.version)?.pkg.manifest.uses
+      const connector = uses ? companyData.forCompany(companyId).plugins.install(uses.connector.id) : install
       installView = {
         version: install.version, enabled: install.enabled, keyId: install.keyId, mappingVersion: install.mappingVersion,
         connectionId: install.connectionId, accountId: install.accountId, managedSince: install.managedSince,
         updatedAt: install.updatedAt, updatedBy: install.updatedBy,
         // Off because its first switch-on found records sharing a `unique` key: said as that, not as plainly off.
         problem: evaluated.problem === 'off' && lastSwitch(companyId, pluginId) === UNIQUE_OVERLAP_REFUSED ? 'unique-overlap' : evaluated.problem,
+        ...(connector && deps.keyRefused?.(companyId, connector) ? { keyRefused: true as const } : {}),
       }
     }
     return { id: pluginId, versions, install: installView }

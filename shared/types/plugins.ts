@@ -113,6 +113,8 @@ export interface PluginInstallView {
   updatedBy: string
   /** null = it runs; otherwise the first reason it does not. */
   problem: PluginProblem | null
+  /** The outside service refuses the key in use (the connector's own, or a business's connector's), until a call goes through again. */
+  keyRefused?: true
 }
 
 export interface PluginListItem {

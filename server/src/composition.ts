@@ -133,6 +133,7 @@ import { createMeetingOutputService } from './services/meeting-outputs'
 import { createMinutesReview } from './services/minutes-review'
 import { createDecisionService } from './services/decisions'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../shared/core/calendar'
+import { keyRefusedText } from '../shared/core/outside-words'
 import { BUILTIN_CONNECTORS } from '../shared/core/builtin-connectors'
 import { createFixedPayloads } from './services/fixed-payloads'
 import { googleRelayOffered } from './services/google-relay'
@@ -547,6 +548,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     hiddenFrom: createRecordSwitchNotices({ companyData: shared.companyData, hiddenKinds: recordSwitches.hiddenKinds }),
     // A restore's notice names the company's connectors (outside-words.ts); bound late: built below.
     connectorNamesOf: companyId => plugins.connectorNames(companyId),
+    // A connector whose key its service refuses, while it still does; built below too.
+    keyRefusedNoticeOf: (member, dedupeKey) => {
+      const connectorId = pluginServices.pluginKeyRefusals.noticeOf(member, dedupeKey)
+      return connectorId === null ? null : keyRefusedText(plugins.outsideLabel(member.companyId, connectorId))
+    },
     // 「AI が変えました」 says where the AI wrote (outside-words.ts); bound late too.
     outsideLabelOf: (companyId, pluginId) => plugins.outsideLabel(companyId, pluginId),
     // …and the company spreadsheets that already hold that version (sheet-copies.ts); built below, called only after construction.
@@ -675,6 +681,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     shared, repos, pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, upstream, brokerVault, keyBroker, agentStops, agentEvents, features, taskSettings, workSwitches, concerned,
     memberOf: access.memberOf, managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
     typeRetirement: retirementOf, readAgain, notify: notifyRecords, recordChanged, recordWritten,
+    noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
     // Built below; called only after construction.
     records: () => records, identities: () => inboxLane.identities, aiRuns: () => aiRuns,
   })
