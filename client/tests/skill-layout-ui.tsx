@@ -310,7 +310,7 @@ const fileChanges = emitter<Array<{ type: string; path: string }>>()
 const fileRequests = emitter<{ path: string }>()
 // The consultation's AI changed the task (records:changed): its version and linked files grow.
 const recordsChanged = emitter<{ companyId: string }>()
-const openTasksClicks = emitter<{ companyId: string; recordId?: string; questionId?: string }>()
+const openTasksClicks = emitter<{ companyId: string; recordId?: string; questionId?: string; first?: true }>()
 // The consultation AI running one of the app's commands here (shared/app-commands.ts), and the answers.
 const appCommandRequests = emitter<{ requestId: string; companyId: string; commandId: string; args: unknown }>()
 const appCommandAnswers = new Map<string, unknown>()
@@ -1471,6 +1471,8 @@ Object.assign(window, {
     calls,
     /** The morning's 「今日のあなたの番」 Mac notification was clicked (main's `notifications:openTasks`). */
     macNotificationClicked(recordId?: string) { openTasksClicks.emit({ companyId: COMPANY, ...(recordId ? { recordId } : {}) }) },
+    /** The one of several things told together. */
+    gatheredNoticeClicked() { openTasksClicks.emit({ companyId: COMPANY, first: true }) },
     /** The one of an AI's question. */
     questionNoticeClicked(questionId: string) { openTasksClicks.emit({ companyId: COMPANY, questionId }) },
     /** The AI (or a sync) writes a file: it lands on the fake disk and the watcher reports it. */

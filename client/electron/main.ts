@@ -127,7 +127,7 @@ import { SET_READY_NOTICE } from '../shared/decide-inbox'
 import type { DesktopTarget } from '../shared/notifications-app'
 import { createDecideReads } from './services/decide-reads'
 import { registerNotificationsIpc } from './features/notifications/ipc'
-import { fileShownStore } from './features/notifications/shown-store'
+import { fileGatherStore, fileShownStore } from './features/notifications/shown-store'
 import { createAiWriteKeeper } from './features/backups/ai-write-keeper'
 import { createOutboundMailApi, registerOutboundMailIpc } from './features/outbound-mail/ipc'
 import { originOfFile } from './private-origin'
@@ -577,7 +577,7 @@ lifecycle.beforeQuit(() => insights.stop())
 // A click brings the window forward and opens what the notification is about: 受け箱, a record's card beside it, or just the app.
 const notifyAndOpen = (title: string, body: string, click: { companyId: string; target: DesktopTarget }) => desktopShell.notify(title, body, () => {
   mainWindowHost.focus()
-  if (click.target !== 'app') appWindow.send('notifications:openTasks', { companyId: click.companyId, ...(click.target === 'tasks' ? {} : click.target) })
+  if (click.target !== 'app') appWindow.send('notifications:openTasks', { companyId: click.companyId, ...(click.target === 'tasks' ? {} : click.target === 'first' ? { first: true } : click.target) })
 })
 // 「決めること」 of the new 受け箱 (notifications.md "The new 受け箱"): read through the shared reads, on the notices watcher's
 // own moments (`onLook` below) for the company whose switch is on; no clock of its own.
@@ -597,6 +597,7 @@ const notices = createNotificationsWatcher({
   cookies: session.cookies,
   onLook: companyId => decideWatch.look(companyId),
   mayTell: (companyId, recordId) => toldOnce.claim('turn', companyId, [recordId]),
+  spokenFor: (companyId, recordId) => toldOnce.spoken('set', companyId, recordId),
   onChanged: companyId => appWindow.send('notifications:changed', { companyId }),
   // 「あなたの番」 changed and no records signal had told the task list: it hears it once (records:changed).
   onTurnChanged: companyId => appWindow.send('records:changed', { companyId }),
@@ -606,6 +607,8 @@ const notices = createNotificationsWatcher({
   onChangeFound: companyId => insights.noticesChanged(companyId),
   desktopNotify: notifyAndOpen,
   shownNotices: fileShownStore(path.join(userDataDir(), 'notices-shown.json')),
+  gathered: fileGatherStore(path.join(userDataDir(), 'notices-gathered.json')),
+  userId: session.userId,
 })
 // The task list re-reads on records signals (others' changes reaching this member; one burst = once), and
 // at once when the member's own AI wrote a record here (recordsChangedHere, given to the chat below). A

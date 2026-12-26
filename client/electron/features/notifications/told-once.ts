@@ -21,6 +21,14 @@ export function createToldOnce(now: () => number = Date.now) {
       for (const k of keys) told.set(k, { by, at })
       return true
     },
+    /** Whether `by` told of this record moments ago: said once, as a refused claim. */
+    spoken(by: ToldBy, companyId: string, recordId: string): boolean {
+      const k = `${companyId}/${recordId}`
+      const v = told.get(k)
+      if (!v || v.by !== by || now() - v.at > SAME_NEWS_MS) return false
+      told.delete(k)
+      return true
+    },
     /** Sign-out: another account's news is its own. */
     forget(): void { told.clear() },
   }
