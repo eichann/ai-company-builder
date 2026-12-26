@@ -26,6 +26,10 @@ export interface DemoData {
   consult: ConsultItem[]
   /** The 「外のサービスでの見え方」 looks the script declares (outside-look.ts); empty: none. */
   outside: OutsideLookSpec[]
+  /** The text of the package's pages that `documents` fills (a screen's documents.make shows the filled page). */
+  pages: Record<string, string>
+  /** What each step plays that today's app does not do yet, as the export's trial found it (not-yet.ts); absent: seen as it plays. */
+  notYet?: string[][]
   /** How long a check waits for the screen (longer when AI runs play between a press and what it shows). */
   checkWaitMs: number
 }
