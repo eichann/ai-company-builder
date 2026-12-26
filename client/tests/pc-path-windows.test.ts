@@ -30,11 +30,11 @@ test('the file a spelling makes is the file it is read as', { skip }, t => {
     const ran = spawnSync(BASH, ['-c', command], { cwd: root, encoding: 'utf8', windowsHide: true })
     assert.equal(ran.status, 0, `${command}: ${ran.stderr}`)
   }
-  for (const written of [`${slashed}/営業/a.md`, `/${drive}/${below}/営業/a.md`, `/${drive.toUpperCase()}/${below}/営業/a.md`, `${root}\\営業\\a.md`, '営業/a.md', './営業/../営業/a.md', `//?/${slashed}/営業/a.md`]) {
+  for (const written of [`${slashed}/営業/a.md`, `/${drive}/${below}/営業/a.md`, `/${drive.toUpperCase()}/${below}/営業/a.md`, `${root}\\営業\\a.md`, '営業/a.md', './営業/../営業/a.md', `\\${below}/営業/a.md`, `//?/${slashed}/営業/a.md`]) {
     lands(written, () => bash(`printf %s '${written}' > '${written}'`))
   }
-  for (const written of [`${slashed}/営業/a.md`, `${root}\\営業\\a.md`, `/${below}/営業/a.md`, `\\\\?\\${root}\\営業\\a.md`]) {
-    // As a file tool does: a program that works in the company folder (a leading `/` is that folder's drive).
+  for (const written of [`${slashed}/営業/a.md`, `${root}\\営業\\a.md`, `\\${below}/営業/a.md`, `\\\\?\\${root}\\営業\\a.md`]) {
+    // As a file tool does: a program that works in the company folder (a leading `\\` is that folder's drive).
     lands(written, () => {
       const ran = spawnSync(process.execPath, ['-e', 'require("fs").writeFileSync(process.argv[1], process.argv[1])', written], { cwd: root, encoding: 'utf8', windowsHide: true })
       assert.equal(ran.status, 0, `${written}: ${ran.stderr}`)
