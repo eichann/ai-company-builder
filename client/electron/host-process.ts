@@ -144,6 +144,6 @@ export function stopHostProcessesAtQuit(waitMs = QUIT_WAIT_MS): void {
   if (runningOnWindows.size === 0) return
   const pids = [...runningOnWindows].flatMap(child => ['/pid', String(child.pid)])
   runningOnWindows.clear()
-  const { error } = spawnSync(windowsSystemProgram('taskkill.exe'), [...pids, '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: waitMs })
-  if (error) logWarn('host-process', 'what still ran could not be ended before quitting', { error: logErrorKind(error) })
+  const { error, status } = spawnSync(windowsSystemProgram('taskkill.exe'), [...pids, '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: waitMs })
+  if (error || status !== 0) logWarn('host-process', 'what still ran could not be ended before quitting', error ? { error: logErrorKind(error) } : { exit: status })
 }
