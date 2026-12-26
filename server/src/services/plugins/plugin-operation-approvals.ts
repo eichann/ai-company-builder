@@ -417,7 +417,13 @@ export function createOperationApprovals(
         importer.applyOne(companyId, plugin, link.accountId, link.object, outside, {}, null)
         const now = rawOf(outside.properties, props)
         if (payload.changes.some(c => (c.rawBefore ?? '') !== now[c.property])) {
+          // The fields whose value there the record does not hold, though it was just brought in: ACB has no word for it, or
+          // the record could not be written. What the record says of them is not what is outside.
+          const there = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, link.object, outside.properties).values
+          const held = JSON.parse(companyData.forCompany(companyId).records.states([recordId])[0]?.fields ?? '{}') as Record<string, unknown>
+          const notHeld = names.filter(f => !Object.prototype.hasOwnProperty.call(there, f) || (held[f] ?? null) !== there[f])
           return conflict(words(companyId, payload.plugin.id).changedAfterApproval, 'CHANGED_OUTSIDE', {
+            notHeld,
             current: Object.fromEntries(payload.changes.map(c => [c.field, now[c.property] === '' ? null : now[c.property]])),
           })
         }

@@ -348,11 +348,11 @@ describe('a change refused because its fields hold something else now', () => {
   const request = approval('apr-1', { recordId: 'deal-abc123', createdAt: AT, changes: [change('amount', '金額', 950000), change('confidence', '確度', 'a'), change('next_step', '次の一歩', '見積りを送る')] })
   const mine = (fields: Record<string, unknown>, over: Partial<PluginOperationRow> = {}) =>
     ({ id: 'w', state: 'applied', actorId: 'u1', actorKind: 'human', approvedBy: null, approvalId: null, createdAt: LATER, fields: JSON.stringify(fields), ...over }) as Partial<PluginOperationRow> & { fields: string }
-  const pressed = async (o: { writes?: ReturnType<typeof mine>[]; dealNow?: Record<string, unknown>; sends?: PluginStepSend[]; request?: ApprovalView }) => {
+  const pressed = async (o: { writes?: ReturnType<typeof mine>[]; dealNow?: Record<string, unknown>; sends?: PluginStepSend[]; request?: ApprovalView; notHeld?: string[] | null }) => {
     const a = o.request ?? request
     const w = world({
       sends: o.sends ?? [AMOUNT, { ...MAIL, restsOn: [] }], approvals: [a], drafts: [draft('mail-1')], writes: o.writes, dealNow: o.dealNow,
-      approve: async id => { w.approvals.set(id, { ...a, state: 'stale' }); return refuse('conflict', '外で変わっています', { code: 'CHANGED_OUTSIDE' }) },
+      approve: async id => { w.approvals.set(id, { ...a, state: 'stale' }); return refuse('conflict', '外で変わっています', { code: 'CHANGED_OUTSIDE', ...(o.notHeld === null ? {} : { notHeld: o.notHeld ?? [] }) }) },
     })
     const r = await w.pressNow()
     if (!r.ok) throw new Error(JSON.stringify(r))
@@ -370,6 +370,14 @@ describe('a change refused because its fields hold something else now', () => {
     const r = await pressed({ writes: [mine({ amount: 900000 }, { actorKind: 'ai', actorId: 'u2', approvedBy: 'u1', approvalId: 'apr-9' })], dealNow: { amount: 900000, confidence: 'c', next_step: 'x' } })
     expect(r).toMatchObject({ outcome: 'stopped', state: 'not-sent', overtaken: { mine: ['金額'], same: [], left: ['確度', '次の一歩'] }, mail: 'sent' })
     expect(r.error).toContain('確度・次の一歩は変えていません')
+  })
+
+  it('a field whose value outside the record does not hold is left over, whatever the record says; not told which: nothing is said to have stayed', async () => {
+    const o = { writes: [mine({ amount: 900000, next_step: '電話する' })], dealNow: { amount: 900000, confidence: 'a', next_step: '電話する' } }
+    expect(await pressed({ ...o, notHeld: ['next_step', 'confidence'] })).toMatchObject({ outcome: 'stopped', overtaken: { mine: ['金額'], same: [], left: ['確度', '次の一歩'] } })
+    const r = await pressed({ ...o, notHeld: null })
+    expect(r).toMatchObject({ outcome: 'stopped', state: 'not-sent' })
+    expect(r.overtaken).toBeUndefined()
   })
 
   it('a mail that rests on it is held, though nothing of it is left to do', async () => {
