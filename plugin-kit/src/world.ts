@@ -11,6 +11,7 @@
  * record, and which folder one may be put in, it does not ask**: everyone in the sample reads everything.
  * tests/kit-vs-real.test.ts asks it and a real test company the same calls.
  */
+import { mayApprove, type ApproverSpec } from '../../shared/core/approvals'
 import { sampleNow } from './sample-clock'
 import {
   RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, ruleRefusal, SLOT_FIELDS, okByLabel, okNeededBy, rulesUnmetBy, setsRecordTitle, CREATE_NOT_ALLOWED, DUPLICATE_RECORD, UNIQUE_DEFAULT_SAY, uniqueKeysOf,
@@ -31,7 +32,15 @@ const own = <T>(o: Record<string, T> | undefined, k: string): T | undefined => (
 /** `touched`: the order records were changed in (0: as the sample has them) — the latest first, as the server lists them. */
 interface Row { rec: SampleRecord; version: number; updatedAt: string; touched: number }
 
-export interface ApprovalRequest { id: string; operation: string; recordId: string | null; input: Record<string, unknown>; requestedBy: string; requestedAt: string; state: 'pending' }
+export interface ApprovalRequest {
+  id: string; operation: string; recordId: string | null; input: Record<string, unknown>; requestedBy: string; requestedAt: string
+  state: 'pending' | 'approved' | 'stale'
+  /** Who gives the OK by the plugin's mapping; null: this practice company reads none (the department managers, as the core's rule when nothing names one). */
+  approver: ApproverSpec | null
+  /** The values of the fields asked, when it was asked. */
+  before: Record<string, LedgerValue>
+  outcome: { by: string; at: string; note: string | null } | null
+}
 
 /**
  * An OK asked from a screen for an action a type rule's `ok_by` holds (`records.request_ok`, services/approvals.ts
@@ -89,8 +98,11 @@ export interface KitOperation {
   at: string
 }
 
-export function createWorld(input: { manifest: PluginManifest; types: Map<string, TypeDefinition>; data: SampleData; now?: () => string }) {
-  const { manifest, types, data } = input
+/** Who approves a change asked for, by the plugin's mapping (the demo's: demo/approvals.ts `approverOfRequest`). */
+export type ApproverOfRequest = (operation: string, fields: Record<string, LedgerValue>, current: Record<string, LedgerValue>) => ApproverSpec
+
+export function createWorld(input: { manifest: PluginManifest; types: Map<string, TypeDefinition>; data: SampleData; now?: () => string; approverOf?: ApproverOfRequest }) {
+  const { manifest, types, data, approverOf } = input
   const now = input.now ?? (() => sampleNow(data.today))
   // One moment for the whole sample: records without `movedDaysAgo` all moved then, those with it that many days before.
   const opened = Date.parse(now())
@@ -346,12 +358,52 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       if (unmet) return unmet
     }
     // One pending request per operation, record and input: asking again answers the first (approvals.ts).
-    const same = [...approvals.values()].find(x => x.operation === operation && x.recordId === recordId && JSON.stringify(x.input) === JSON.stringify(input))
+    const same = [...approvals.values()].find(x => x.state === 'pending' && x.operation === operation && x.recordId === recordId && JSON.stringify(x.input) === JSON.stringify(input))
     if (same) return { ok: true, value: { outcome: 'approval-requested', approval: card(same), existing: true } }
     const id = `approval-${String(++approvalSeq).padStart(6, '0')}`
-    const a: ApprovalRequest = { id, operation, recordId, input, requestedBy: member.userId, requestedAt: now(), state: 'pending' }
+    const current = (row?.rec.fields ?? {}) as Record<string, LedgerValue>
+    const asked = (isPlain(input.fields) ? input.fields : {}) as Record<string, LedgerValue>
+    const a: ApprovalRequest = {
+      id, operation, recordId, input, requestedBy: member.userId, requestedAt: now(), state: 'pending', outcome: null,
+      approver: approverOf?.(operation, asked, current) ?? null, before: Object.fromEntries(Object.keys(asked).map(f => [f, current[f] ?? null])),
+    }
     approvals.set(id, a)
     return { ok: true, value: { outcome: 'approval-requested', approval: card(a), existing: false } }
+  }
+  /** Whether this person may give an OK that `requestedBy` asked for (shared/core/approvals.ts, the server's own question). */
+  function mayGiveOk(spec: ApproverSpec, requestedBy: string, userId: string): boolean {
+    const p = data.people.find(x => x.id === userId)
+    return !!p && mayApprove(spec, {
+      isRequester: userId === requestedBy, isDeptManager: p.deptManager === true, isAdmin: p.role === 'owner' || p.role === 'admin',
+      holdsRole: spec.startsWith('role:') && (data.roles?.[spec.slice('role:'.length)] ?? []).includes(userId),
+    })
+  }
+  /** The ones a request is put to: who the rule names (an owner / admin, who may give any, only when it names nobody else). */
+  function okGivers(spec: ApproverSpec, requestedBy: string): string[] {
+    const named = spec === 'self' ? [requestedBy] : spec === 'dept_manager' ? holdersOf('dept_manager', null, data) : spec === 'admin' ? [] : holdersOf(spec, null, data)
+    return named.length > 0 ? [...named].sort() : holdersOf('admin', null, data).sort()
+  }
+  /**
+   * An OK given to a change a screen asked for: written once, as the one who asked (plugin-operation-approvals.ts
+   * `executeApproved`). A value that moved since it was asked → stale, nothing written.
+   */
+  async function approveRequest(approvalId: string, by: string, reason: string): Promise<Outcome<unknown>> {
+    const a = approvals.get(approvalId)
+    if (!a || a.state !== 'pending') return refuse('conflict', 'このお願いはもう決まっています', 'NOT_PENDING')
+    if (!mayGiveOk(a.approver ?? 'dept_manager', a.requestedBy, by)) return refuse('forbidden', 'この承認のお願いを承認できるのは、決められた人だけです', 'NOT_APPROVER')
+    const row = a.recordId ? rows.get(a.recordId) : undefined
+    const requester = memberOf(a.requestedBy)
+    if (!row || !requester || !isPlain(a.input.fields)) return notReproduced('この操作の承認')
+    const outcome = { by, at: now(), note: reason }
+    if (Object.entries(a.before).some(([f, v]) => (row.rec.fields?.[f] ?? null) !== v)) {
+      Object.assign(a, { state: 'stale', outcome })
+      return refuse('conflict', 'お願いの後で値が変わったので、何も書きませんでした', 'APPROVAL_STALE')
+    }
+    // Marked before anything is awaited: one request, one write.
+    Object.assign(a, { state: 'approved', outcome })
+    const done = await runUpdate(requester, { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }, manifest.id, row.rec.id, a.operation, { expectedVersion: row.version, fields: a.input.fields }, { approved: true })
+    if (!done.ok) Object.assign(a, { state: 'pending', outcome: null })
+    return done
   }
   /** The practice company's typed writes (no outside tool here): the core's run of an update and its undo, as they answer. */
   /**
@@ -557,10 +609,6 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     okRequests: () => [...okRequests.values()],
     /** The writes to the outside service of one record (the demo's 「外のサービスでの見え方」 marks only these). */
     outsideWritesOf: (recordId: string) => outsideWrites.filter(w => w.recordId === recordId).map(w => ({ ...w, fields: { ...w.fields } })),
-    /** The fields of one record whose outside write waits for someone's approval (nothing written outside yet). */
-    waitingOutside: (recordId: string): Set<string> => new Set([...approvals.values()]
-      .filter(a => a.recordId === recordId)
-      .flatMap(a => (typeof a.input.fields === 'object' && a.input.fields !== null && !Array.isArray(a.input.fields) ? Object.keys(a.input.fields) : []))),
     /** The id of the record a screen's create makes for this request key (one per key, never one already taken). */
     madeFor: (key: string, type: string): string => {
       const known = madeIds.get(key)
@@ -606,12 +654,17 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
       .map(a => ({
         id: a.id, operation: a.operation, state: a.state, askedAt: a.requestedAt, requestedBy: a.requestedBy,
         asked: Object.entries(isPlain(a.input.fields) ? a.input.fields : {}).map(([field, after]) => ({ field, after: after as string | number | boolean | null })),
-        waitingFor: holdersOf('dept_manager', null, data).filter(id => id !== a.requestedBy).sort(),
-        outcome: null as { by: string; at: string; note: string | null } | null,
+        waitingFor: a.state !== 'pending' ? [] : a.approver === null ? holdersOf('dept_manager', null, data).filter(id => id !== a.requestedBy).sort() : okGivers(a.approver, a.requestedBy),
+        mayGive: a.approver !== null && mayGiveOk(a.approver, a.requestedBy, member.userId),
+        outcome: a.outcome,
       }))
       // Only to the request's people, as the core's card (approval-access.ts `involvedIn`): who asked, who may approve, an owner / admin.
-      .filter(a => a.requestedBy === member.userId || a.waitingFor.includes(member.userId) || member.role === 'owner' || member.role === 'admin')
+      .filter(a => a.requestedBy === member.userId || a.mayGive || a.waitingFor.includes(member.userId) || member.role === 'owner' || member.role === 'admin')
+      .map(({ mayGive: _mayGive, ...a }) => a)
       .reverse(),
+    /** Every change asked for from a screen, oldest first (the demo's approval cards). */
+    approvalRequests: (): readonly ApprovalRequest[] => [...approvals.values()],
+    mayGiveOk, okGivers, approveRequest,
     record: (id: string) => rows.get(id)?.rec ?? null,
     setting: (name: string) => settingValue(data, manifest, name),
   }

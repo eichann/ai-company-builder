@@ -17,6 +17,7 @@
 // First: the storage and the frames of a page the app's HTML viewer opens.
 import { HAS_ORIGIN, pageAddress, SHOWN_AT } from './closed-page'
 import { useEffect, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import '../../src/i18n'
 import '../../src/index.css'
@@ -45,6 +46,7 @@ import { pageFunctions } from '../../../plugin-kit/src/demo/page-functions'
 import { clockBandText } from '../../../plugin-kit/src/demo/clock-band'
 import { aiBandBrief, aiBandFull, aiBandSource } from '../../../plugin-kit/src/demo/ai-band'
 import { createPreparedSets, mailPerson, NOT_SENT_NOTE } from '../../../plugin-kit/src/demo/prepared'
+import { approverOfRequest, askedFromScreen, createDemoApprovals } from '../../../plugin-kit/src/demo/approvals'
 import { OUTSIDE_NOTE, OUTSIDE_WAITING, outsideRows, outsideTitle } from '../../../plugin-kit/src/demo/outside-look'
 import { createConsultChannel } from '../../../plugin-kit/src/demo-consult'
 import { RUN_OPS } from '../../../plugin-kit/src/contract'
@@ -79,7 +81,7 @@ if (story.at) {
     get: (D, k) => (k === 'now' ? appNow : Reflect.get(D, k)),
   })
 }
-const newWorld = () => createWorld({ manifest: data.manifest, types: new Map(data.types), data: data.sample, ...(story.at ? { now: storyNow } : {}) })
+const newWorld = () => createWorld({ manifest: data.manifest, types: new Map(data.types), data: data.sample, ...(data.mapping ? { approverOf: approverOfRequest({ manifest: data.manifest, types: Object.fromEntries(data.types), mapping: data.mapping }) } : {}), ...(story.at ? { now: storyNow } : {}) })
 const world = newWorld()
 const sheets = { current: null as SheetRequest | null, listeners: new Set<() => void>() }
 const setSheet = (s: SheetRequest | null) => { sheets.current = s; for (const l of sheets.listeners) l() }
@@ -147,15 +149,18 @@ function sawRuns() {
 // --- 「確かめて送る」: the app's own card over what the script says the AI prepared (plugin-kit/src/demo/prepared.ts) ----
 /** Something was pressed to go: from then on the guide says that nothing did, whatever step is on view. */
 const notSent = { said: false, listeners: new Set<() => void>() }
-const prepared = createPreparedSets({
-  world, now: storyNow, viewer: () => bridge.viewer, from: 'demo@example.com',
-  onPress: () => {
-    notSent.said = true
-    // The export's trial holds the page to it (demo/play.ts).
-    document.documentElement.dataset.acbDemoPressedSend = 'true'
-    for (const l of notSent.listeners) l()
-  },
-})
+const sayNotSent = () => {
+  notSent.said = true
+  // The export's trial holds the page to it (demo/play.ts).
+  document.documentElement.dataset.acbDemoPressedSend = 'true'
+  for (const l of notSent.listeners) l()
+}
+const prepared = createPreparedSets({ world, now: storyNow, viewer: () => bridge.viewer, from: 'demo@example.com', onPress: sayNotSent })
+/** What waits for someone's OK — asked for from the plugin's screen, or by a set's change — on the app's own card (approvals.ts). */
+const approvals = createDemoApprovals({ world, viewer: () => bridge.viewer, service: data.service, keepers: [askedFromScreen(world), prepared.asks], onPress: sayNotSent })
+/** 決めること is read again when the app's main process would tell it to. */
+const decideListeners = new Set<(change: { companyId: string }) => void>()
+const decideChanged = () => { for (const l of decideListeners) l({ companyId: COMPANY }) }
 /** The step's own press, once the practice company answered it (not a button pressed too early, which sends nothing). */
 function preparedPressed(step: number) {
   if (step === guideStep) onPressed?.()
@@ -165,7 +170,7 @@ function preparedPressed(step: number) {
 
 // Each answer takes a moment, as the server's does: a screen that asks many at once meets the app's turns here too.
 const answerAtOnce = bridge.serverCall
-bridge.serverCall = async (op, args, pressed) => { await sleep(30); return answerAtOnce(op, args, pressed) }
+bridge.serverCall = async (op, args, pressed) => { await sleep(30); const answer = await answerAtOnce(op, args, pressed); if (op === 'approvals.request') decideChanged(); return answer }
 
 /** The run contract's core ops (ui.confirm, consult.events…), answered by the kit's bridge where this app has none. */
 const demoStandIns = {
@@ -406,8 +411,9 @@ const recordCard = (recordId: string) => {
   return { record: { ...view, typeLabel: def?.label ?? got.value.record.type }, version: got.value.record.version, fields, history: [], links: [] }
 }
 const quietNotices: NoticesState = { available: true, myTurn: { total: 0, items: [], resting: 0 }, notices: { available: true, unread: 0, items: [] } } as NoticesState
-/** A change waiting in 「確かめて送る」, opened on its own card: that card's presses are not played here. */
-const ONLY_BY_THE_SET = { success: false as const, offline: false, code: null, error: 'デモでは、このカードからは押せません。記録の画面の［確かめて送る］から押してください。' }
+/** What the 「承認のお願い」 card offers besides ［承認する］. */
+const NOT_PLAYED = { success: false as const, offline: false, code: null, error: 'デモでは、ここは［承認する］だけが押せます。' }
+const peopleNames = () => Object.fromEntries(data.sample.people.map(p => [p.id, p.name]))
 const mailAnswer = (r: MailPress) => (r.ok ? { success: true as const, draft: r.draft } : { success: false as const, offline: false, code: r.code, error: r.error })
 /** とまり's one conversation, kept for this page only. */
 let tomariSession: ChatSession = { id: 'tomari-demo0000000000000000000000', companyId: COMPANY, title: 'とまり', messages: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() } as unknown as ChatSession
@@ -432,7 +438,9 @@ const api: Partial<ElectronAPI> = {
   watchNotifications: async () => {},
   onNotificationsChanged: (() => noop) as never,
   markNotificationsRead: async () => ({ success: true }) as never,
-  getDecideState: async () => ({ status: 'ready', checkedAt: storyNow(), answer: { items: [], total: 0 } }) as never,
+  getDecideState: async () => { const items = [...approvals.rows(), ...prepared.rows()]; return { status: 'ready', checkedAt: storyNow(), answer: { available: true, items, total: items.length, coverage: [], checkedAt: storyNow() } } },
+  watchDecide: async () => {},
+  onDecideChanged: (cb => { decideListeners.add(cb); return () => { decideListeners.delete(cb) } }) as ElectronAPI['onDecideChanged'],
   // The plugin's screens, read by the app's own reading of its declaration; every bridge call through the kit's gate.
   getPluginScreens: async () => {
     const s = screensOfPackage(REF, data.manifestText, new Set(data.packageFiles))
@@ -466,16 +474,28 @@ const api: Partial<ElectronAPI> = {
     const r = await prepared.press(runId, input)
     if (!r.ok) return { success: false, offline: false, code: r.code, error: r.error }
     await sleep(300)
+    decideChanged()
     preparedPressed(r.step)
     return { success: true, press: r.press }
   },
   getApproval: async (_c, id) => {
-    const approval = prepared.approval(id)
-    return approval ? { success: true, approval, names: Object.fromEntries(data.sample.people.map(p => [p.id, p.name])) } : { success: false, offline: false, code: null, error: '（デモ）見本にないお願いです' }
+    const approval = approvals.of(id)
+    return approval ? { success: true, approval, names: peopleNames() } : { success: false, offline: false, code: null, error: '（デモ）見本にないお願いです' }
   },
-  approveApproval: async () => ONLY_BY_THE_SET,
-  sendBackApproval: async () => ONLY_BY_THE_SET,
-  withdrawApproval: async () => ONLY_BY_THE_SET,
+  approveApproval: async (_c, id, hash, reason) => {
+    const r = await approvals.approve(id, hash, reason)
+    if (!r.ok) return { success: false, offline: false, code: r.code, error: r.error, ...(r.approval ? { approval: r.approval, names: peopleNames() } : {}) }
+    await sleep(300)
+    decideChanged()
+    const step = guideStep
+    // The app closes the card once it is answered: the record is opened, where what became of it is seen, and checked there.
+    if (data.steps[step]?.approval?.record === r.approval.recordId) setTimeout(() => {
+      void runCommand('record.open', { recordId: r.approval.recordId! }).catch(() => {}).then(() => { if (guideStep === step) onPressed?.() })
+    }, 200)
+    return { success: true, approval: r.approval, names: peopleNames() }
+  },
+  sendBackApproval: async () => NOT_PLAYED,
+  withdrawApproval: async () => NOT_PLAYED,
   // The core's send confirmation answers from the run's draft; sending settles the run (nothing leaves the page).
   getOutboundMail: async (_c, id) => (prepared.mail(id) ? { success: true, draft: prepared.mail(id)! } : sheets.current ? { success: true, draft: draftOf(sheets.current) } : { success: false, offline: false, code: null, error: '（デモ）' }),
   getOutboundMailRecipients: async (_c, id) => {
@@ -501,7 +521,7 @@ const api: Partial<ElectronAPI> = {
   sendOutboundMail: async (_c, id, hash) => {
     if (prepared.mail(id)) {
       const r = await prepared.sendMail(id, hash)
-      if (r.ok) preparedPressed(r.step)
+      if (r.ok) { decideChanged(); preparedPressed(r.step) }
       return r.ok ? { success: true, draft: r.draft, outcome: 'sent', message: '（デモ）送ったことにしました。本物のメールは送りません。' } : mailAnswer(r)
     }
     const s = sheets.current
@@ -559,6 +579,7 @@ function viewAs(userId: string) {
     markAgentLogNoticeSeen(p.id)
     useAuthStore.setState({ user: { id: p.id, email: `${p.id}@example.com`, name: p.name, image: null, emailVerified: true } })
   }
+  decideChanged()
   nextSheet()
 }
 viewAs(me.id)
@@ -634,8 +655,10 @@ function sheetPressed(label: string) {
 }
 async function until(done: () => boolean, maxMs = 30_000) { const t = performance.now(); while (!done() && performance.now() - t < maxMs) await sleep(60) }
 const appButton = (name: string) => Array.from(document.querySelectorAll<HTMLElement>('.demo-acb button')).find(b => b.getClientRects().length > 0 && !b.hasAttribute('disabled') && (b.closest('[data-inbox-row]') ?? b).textContent?.includes(name) && b.textContent?.trim())
-/** A step on ACB's own page: one of its places, or a record with what the AI prepared for it. */
-const onAcbPage = (step: DemoStep) => !!step.app || !!step.prepared
+/** A step on one of the app's own cards that write outside: 「確かめて送る」 on a record's page, or an approver's 「承認のお願い」. */
+const onAppCard = (step: DemoStep) => !!step.prepared || !!step.approval
+/** A step on ACB's own page: one of its places, or one of those cards. */
+const onAcbPage = (step: DemoStep) => !!step.app || onAppCard(step)
 /** Out of the plugin's tab, to ACB's own first place (a record opens beside it). */
 const leavePluginTab = () => document.querySelector<HTMLButtonElement>('[data-destination-strip] button:not([data-destination^="plugin:"]):not([data-destination="tomari"])')?.click()
 /**
@@ -647,6 +670,25 @@ function makeRoom(): () => void {
   const put = Array.from(document.querySelectorAll<HTMLButtonElement>('.demo-acb [role="group"][aria-label="画面の形"] button[aria-pressed="true"]'))
   for (const b of put) b.click()
   return () => { for (const b of put) if (b.isConnected && b.getAttribute('aria-pressed') === 'false') b.click() }
+}
+/** What waits for the one looking on the step's record, on its own card, their words in it (they can change them); a problem, or null. */
+async function openApproval({ record, reason }: NonNullable<DemoStep['approval']>, pressing: boolean): Promise<string | null> {
+  const asked = approvals.on(record)
+  const title = world.record(record)?.title ?? ''
+  if (!asked || (pressing && asked.state === 'pending' && !asked.viewerMayApprove)) {
+    const who = approvals.whoMay(record)
+    return who.length === 0 ? `「${title}」に、承認を待っているお願いがありません（前の手順で、お願いする操作を押してください）`
+      : `「${title}」のお願いを承認できるのは ${who.join('・')} です（as を合わせてください。だれが承認するかは、読み替え表の approval_by です）`
+  }
+  leavePluginTab()
+  await runCommand('card.open', { kind: 'approval', id: asked.id }).catch(() => {})
+  const words = () => document.querySelector<HTMLTextAreaElement>('.demo-acb [role="group"][aria-label="承認のお願い"] textarea')
+  if (!pressing || asked.state !== 'pending') return null
+  await until(() => !!words(), 5000)
+  const box = words()
+  // As typed: React hears its own setter's input only.
+  if (box && !box.value.trim()) { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, reason); box.dispatchEvent(new Event('input', { bubbles: true })) }
+  return null
 }
 /** What is seen in ACB's own place (a step with `app`), outside the plugin's frame. */
 const inApp = (c: DemoCheck) => Array.from(document.querySelectorAll<HTMLElement>('.demo-acb')).some(e => e.innerText.includes(c.text))
@@ -727,10 +769,13 @@ async function applyAi(index: number): Promise<string | null> {
   return aiApplied.get(index)!
 }
 /** Whether the step keeps the screen the step before it left open (runs keep playing on it). */
-const keepsScreen = (i: number) => i > 0 && !data.steps[i].ai && !data.steps[i - 1].prepared && data.steps[i - 1].screen.id === data.steps[i].screen.id && data.steps[i - 1].as === data.steps[i].as
+const keepsScreen = (i: number) => i > 0 && !data.steps[i].ai && !onAppCard(data.steps[i - 1]) && data.steps[i - 1].screen.id === data.steps[i].screen.id && data.steps[i - 1].as === data.steps[i].as
 let openedFor = 0
 
-function Guide() {
+/** What the guide says of a step: once pressed its `after`; `say` spoke of what was to be pressed on such a card, so it goes. */
+const lineOf = (step: DemoStep, pressed: boolean) => (!pressed ? step.say : step.after ?? (onAppCard(step) ? '' : step.say))
+
+function Guide({ side }: { side: HTMLElement | null }) {
   const [index, setIndex] = useState(0)
   const [state, setState] = useState<{ tone: 'wait' | 'ok' | 'ng'; text: string }>({ tone: 'wait', text: '画面を開いています…' })
   const [busy, setBusy] = useState(false)
@@ -781,9 +826,15 @@ function Guide() {
         openedFor = index
         if (step.prepared) {
           prepared.open(index, step.prepared, step.as)
+          decideChanged()
           leavePluginTab()
           await runCommand('record.open', { recordId: step.prepared.record }).catch(() => {})
           if (live) putBack = makeRoom()
+        } else if (step.approval) {
+          const problem = await openApproval(step.approval, !!press)
+          if (!live) return
+          if (problem) { setState({ tone: 'ng', text: problem }); return }
+          putBack = makeRoom()
         } else document.querySelector<HTMLButtonElement>(`[data-destination="${step.app}"]`)?.click()
         if (step.open) await runCommand('record.open', { recordId: step.open }).catch(() => {})
         // Its way in ACB's own place (お知らせ's tab), pressed as the member would.
@@ -793,7 +844,7 @@ function Guide() {
         if (missing.length && !strayed) { setState({ tone: 'ng', text: `台本と画面が合いません（開いたとき）: ${missing.join('、')} が見えません` }); return }
         await sleep(400)
         if (!live || wasPressed) return
-        if (press && 'app' in press) markApp(press.app, !step.prepared)
+        if (press && 'app' in press) markApp(press.app, !onAppCard(step))
         setState({ tone: 'ok', text: press ? '光っている所を押すか、［次へ］で進みます' : '台本どおりです。［次へ］で進みます' })
         return
       }
@@ -835,7 +886,7 @@ function Guide() {
           await until(() => !!markedApp || pressedRef(), 8000)
           if (pressedRef()) return
           await until(() => !!appButton(press.app), 2000)
-          if (step.prepared) {
+          if (onAppCard(step)) {
             // The real button counts a press only once what it sends has been on screen a moment (useSettledPress.ts).
             appButton(press.app)?.scrollIntoView({ block: 'center' })
             await until(() => pressedRef() || appButton(press.app)?.getAttribute('aria-disabled') !== 'true', 5000)
@@ -864,8 +915,8 @@ function Guide() {
       // What pressing changed is checked (and shown) before moving on, whoever pressed.
       if (press || step.consult) await until(() => document.getElementById('check')?.dataset.state !== 'wait' && pressedRef(), data.checkWaitMs + 5000)
       if (document.getElementById('check')?.dataset.state === 'ng') return
-      // What became of the set stays on view long enough to be read (it is the whole point of its step).
-      await sleep(step.prepared ? 2500 : 600)
+      // What became of the press stays on view long enough to be read (it is the whole point of its step).
+      await sleep(onAppCard(step) ? 2500 : 600)
       if (index < data.steps.length - 1) setIndex(index + 1)
       else { setDone(true); setState({ tone: 'ok', text: 'デモはここまでです' }) }
     } finally { setBusy(false) }
@@ -915,7 +966,7 @@ function Guide() {
         <p className="demo-bar-title"><span id="step-count" className="demo-bar-small">{index + 1} / {data.steps.length}</span>{'　'}<span id="step-title">{done ? 'おしまい' : step.title}</span>{!done && !step.already && notYetMarks.of(index).length > 0 && <span id="not-yet" className="demo-bar-later">{NOT_YET_MARK}</span>}</p>
         {/* Beside a card that says 「送りました」, and on every step after it. */}
         {saidNotSent && <p id="demo-not-sent" role="status" className="demo-bar-not-sent">{NOT_SENT_NOTE}</p>}
-        <p id="step-say" className="demo-bar-say">{done ? '見てくださってありがとうございました。どの画面も、このまま触れます。' : step.say}</p>
+        <p id="step-say" className="demo-bar-say">{done ? '見てくださってありがとうございました。どの画面も、このまま触れます。' : lineOf(step, pressed)}</p>
         {/* A step started by a time: an example of that step's run (the demo's own clock does not move). */}
         {!done && clockBandText(step) !== null && <p id="clock" role="status" className="demo-bar-small">{clockBandText(step)}</p>}
         {step.ai && !done && (
@@ -938,7 +989,7 @@ function Guide() {
         {skip}
         <button type="button" id="next" disabled={busy || done} className="demo-bar-next" onClick={() => void next()}>{index === data.steps.length - 1 ? 'おしまい' : '次へ'}</button>
       </div>
-      {!done && step.outside && <OutsideLook key={step.outside} recordId={step.outside} />}
+      {!done && step.outside && side && createPortal(<OutsideLook key={step.outside} recordId={step.outside} />, side)}
       {more && (
         <div className="demo-more">
           <section className="rounded-card border border-border bg-surface-raised p-3">
@@ -961,13 +1012,11 @@ function OutsideLook({ recordId }: { recordId: string }) {
   const [, tick] = useState(0)
   const [open, setOpen] = useState(true)
   useEffect(() => { const t = setInterval(() => tick(n => n + 1), 400); return () => clearInterval(t) }, [])
-  // The app gives the window its own strip on the right while it is shown, so it never covers the screen (12/23 trial).
-  useEffect(() => { document.documentElement.dataset.outside = 'shown'; return () => { delete document.documentElement.dataset.outside } }, [])
   const imported = data.sample.records.find(r => r.id === recordId)
   const look = imported && data.outside.find(l => l.type === imported.type)
   if (!imported || !look) return null
   const nameOf = (id: string) => data.sample.people.find(p => p.id === id)?.name ?? null
-  const rows = outsideRows(look, imported, world.outsideWritesOf(recordId), world.waitingOutside(recordId), world.types.get(look.type), nameOf)
+  const rows = outsideRows(look, imported, world.outsideWritesOf(recordId), approvals.waitingFields(recordId), world.types.get(look.type), nameOf)
   const time = (at: string) => new RealDate(at).toLocaleTimeString('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' })
   return (
     <aside id="outside-look" aria-label={outsideTitle(look.service)} className="demo-outside">
@@ -994,11 +1043,16 @@ function OutsideLook({ recordId }: { recordId: string }) {
 }
 
 function Page() {
+  const [side, setSide] = useState<HTMLElement | null>(null)
   const pluginPreview = useSyncExternalStore(cb => { openings.listeners.add(cb); return () => { openings.listeners.delete(cb) } }, () => openings.current)
   return (
     <div className="demo-page">
-      <Guide />
-      <div className="demo-acb"><AppShell pluginPreview={pluginPreview} /></div>
+      <Guide side={side} />
+      {/* 「外のサービスでの見え方」 has a column of its own beside the app while a step shows it, so it never covers the screen (12/23 trial). */}
+      <div className="demo-body">
+        <div className="demo-acb"><AppShell pluginPreview={pluginPreview} /></div>
+        <div ref={setSide} className="demo-side" />
+      </div>
       <SendSheet />
       <PaperView />
     </div>
