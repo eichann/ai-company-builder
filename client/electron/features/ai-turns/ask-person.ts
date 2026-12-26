@@ -21,7 +21,6 @@ const NOT_ASKED = '質問を書けませんでした。もう一度だけ試し�
 /** A run whose AI may ask. */
 export interface AskingRun {
   companyId: string
-  recordId: string
   runId: string
   generation: number
 }
@@ -30,8 +29,6 @@ export interface AskPersonDeps {
   session: (companyId: string, method: 'POST', path: string, body: unknown) => Promise<{ status: number; error?: string; code?: string } | null>
   /** Whether the run waits for an answer, as the server has it now; null: not known. */
   waits: (companyId: string, runId: string) => Promise<boolean | null>
-  /** The question is kept: the run is not this app's any more. */
-  release: (companyId: string, recordId: string) => void
   /** Stops the consultation's AI; `asked`: it wrote a question. */
   stopTurn: (conversationId: string, reason: 'asked-person' | 'job-ended') => void
 }
@@ -55,7 +52,6 @@ export function createAskPerson(deps: AskPersonDeps) {
       return refused ? r.error ?? NOT_ASKED : NOT_ASKED
     }
     runs.delete(conversationId)
-    if (kept) deps.release(run.companyId, run.recordId)
     deps.stopTurn(conversationId, kept ? 'asked-person' : 'job-ended')
     return null
   }

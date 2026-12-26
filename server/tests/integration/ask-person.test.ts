@@ -160,7 +160,8 @@ async function pc(user: string, lost: (method: string, path: string) => 'before'
       const tools = await createRecordTools(access!, undefined, { companyId: CO, conversationId, toolProviders: providers } as Json) as Json
       return {
         claimed, conversationId, message: claimed.message as string, ceiling,
-        tools: tools.specs.map((s: Json) => s.name).filter((name: string) => ceiling.allowsRecordTool(name)) as string[],
+        specs: tools.specs.filter((s: Json) => ceiling.allowsRecordTool(s.name)) as Json[],
+        get tools(): string[] { return this.specs.map(s => s.name) },
         async use(name: string, input: Json): Promise<string> {
           expect(ceiling.allowsRecordTool(name), name).toBe(true)
           return tools.execute(name, input)
@@ -249,7 +250,8 @@ describe('a training whose minutes name something nobody wrote down', () => {
 
   it('the app stops right after asking: nothing is lost, and the answer starts it on whichever PC is open', async () => {
     const id = training()
-    await ((await (await pc('ap-sato')).start(id)) as Json).use('ask_person', ASKED)
+    // By the id the AI read in a record, too.
+    await ((await (await pc('ap-sato')).start(id)) as Json).use('ask_person', { ...ASKED, to: 'ap-tanaka' })
     const [waiting] = (await mine('ap-sato')).waiting.filter((q: Json) => q.recordId === id)
     await http('ap-sato', 'POST', `/run-questions/${waiting.id}/answer-self`, { text: '回線が細かった', heard: true })
     const on = await (await pc('ap-sato')).start(id) as Json
@@ -301,9 +303,17 @@ describe('a training whose minutes name something nobody wrote down', () => {
     expect((await send()).status).toBe(201)
   })
 
-  it('an app that does not hand on what came is not told it may ask', async () => {
+  it('an app that does not hand on what came is not told it may ask, nor one that claims a step of ACB itself', async () => {
     const claim = await http('ap-sato', 'POST', '/ai-run-claims', { recordId: training(), step: 'sample-training__prepare', deviceId: 'device-ap-old', conversationId: 'conv-ap-old1' })
     expect(claim.status).toBe(201)
     expect(claim.body.data.questionsLeft).toBeUndefined()
+    const meeting = `meeting-ap${String(++n).padStart(8, '0')}`
+    const typeVersion = db.prepare("SELECT MAX(version) AS v FROM record_types WHERE company_id = ? AND name = 'meeting'").get(CO).v
+    handle.records.upsert({ id: meeting, type: 'meeting', typeVersion, scopeId: null, path: null, folder: null, personalOwner: null, members: ['ap-sato'], title: '打ち合わせ', summary: '', createdAt: ts(), updatedAt: ts(), removedAt: null })
+    handle.records.addMembers(meeting, ['ap-sato'], 'ap-sato', ts())
+    handle.records.writeState({ recordId: meeting, state: 'received', fields: JSON.stringify({ assignee: 'ap-sato' }), version: 1, updatedAt: ts() }, 0)
+    const core = await http('ap-sato', 'POST', '/ai-run-claims', { recordId: meeting, step: 'minutes-reading', deviceId: 'device-ap-core', conversationId: 'conv-ap-core1', continues: true })
+    expect(core.status, JSON.stringify(core.body)).toBe(201)
+    expect(core.body.data.questionsLeft).toBeUndefined()
   })
 })

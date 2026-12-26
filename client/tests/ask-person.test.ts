@@ -18,10 +18,10 @@ test('while the question is on its way nothing else is asked, and what was on it
   const stopped: string[] = []
   const asking = createAskPerson({
     session: (_c, _m, _p, body) => { sent.push(body); return new Promise(resolve => { answer = resolve }) },
-    waits: async () => null, release: () => {}, stopTurn: (c, why) => { stopped.push(`${c} ${why}`) },
+    waits: async () => null, stopTurn: (c, why) => { stopped.push(`${c} ${why}`) },
   })
   const base = { allowsRecordTool: (n: string) => n === 'records_get', builtinTools: [] }
-  const run = { companyId: 'c', recordId: 'visit-1', runId: 'r', generation: 1 }
+  const run = { companyId: 'c', runId: 'r', generation: 1 }
   const access = asking.starts('conv-1', run, base)
   assert.deepEqual(['records_get', 'ask_person', 'records_create'].map(access.allowsRecordTool), [true, true, false])
   assert.equal(access.over?.(), null)
@@ -40,8 +40,8 @@ test('while the question is on its way nothing else is asked, and what was on it
 
 test('a run taken from this app meanwhile is stopped, not told to go on', async () => {
   const stopped: string[] = []
-  const asking = createAskPerson({ session: async () => ({ status: 409, code: 'RUN_SUPERSEDED' }), waits: async () => false, release: () => assert.fail('nothing was asked'), stopTurn: (_c, why) => { stopped.push(why) } })
-  const access = asking.starts('conv-1', { companyId: 'c', recordId: 'visit-1', runId: 'r', generation: 1 }, { allowsRecordTool: () => false, builtinTools: [] })
+  const asking = createAskPerson({ session: async () => ({ status: 409, code: 'RUN_SUPERSEDED' }), waits: async () => false, stopTurn: (_c, why) => { stopped.push(why) } })
+  const access = asking.starts('conv-1', { companyId: 'c', runId: 'r', generation: 1 }, { allowsRecordTool: () => false, builtinTools: [] })
   await asking.toolsOf('conv-1')!.execute('ask_person', ASKED)
   assert.deepEqual([stopped, access.over?.() !== null], [['job-ended'], true])
 })

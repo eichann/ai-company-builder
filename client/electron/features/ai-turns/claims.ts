@@ -384,7 +384,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     pluginStarts.set(heldKey(companyId, recordId), { runId: run.id, conversationId, state: now.state, at, auto, made, completed: false })
     const access = pluginStepToolAccess(step, now.type, { automatic: auto })
     const mayAsk = !!asking && typeof given.questionsLeft === 'number' && given.questionsLeft > 0
-    pluginTools.set(conversationId, { step: turn.runStep, access: mayAsk ? asking.starts(conversationId, { companyId, recordId, runId: run.id, generation: run.generation }, access) : access, deliverableFolder })
+    pluginTools.set(conversationId, { step: turn.runStep, access: mayAsk ? asking.starts(conversationId, { companyId, runId: run.id, generation: run.generation }, access) : access, deliverableFolder })
     return {
       claimed: true, version: now.version,
       message: pluginStepFirstMessage({ label: step.label, recordId, version: now.version, procedure: text, source: pin.source, deliverableFolder, auto, mayAsk, ...(goesOn ? { goesOn } : {}) }),
@@ -408,9 +408,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
   }
 
   // A plugin step's AI asks a colleague (ask-person.ts). Only where a turn can be stopped (jobs' `stopTurn`).
-  const asking = deps.jobs ? createAskPerson({
-    session, waits: waitsForAnswer, stopTurn: deps.jobs.stopTurn, release: (companyId, recordId) => { release(companyId, recordId) },
-  }) : null
+  const asking = deps.jobs ? createAskPerson({ session, waits: waitsForAnswer, stopTurn: deps.jobs.stopTurn }) : null
   // A scheduled job's run (job-runs.ts): this module's claim, hold and finish, with what only main knows.
   const jobs = deps.jobs ? createJobRuns({
     session, hold, finishRun, confirm, clockStamp: stamp, deviceId: deps.deviceId, log,
