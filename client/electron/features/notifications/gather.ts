@@ -29,7 +29,7 @@ const NO_DUE_OF_ITS_OWN = new Set(['approval'])
 const AT_ONCE_PER_LOOK = 3
 /** Notice ids remembered as shown (the newest; older ones are no longer fresh anyway). */
 const SHOWN_KEEP = 300
-/** Sets remembered as told (the newest). */
+/** Sets remembered as told once they are gone (the newest). */
 const SETS_KEEP = 100
 /** The turn and the sets are read apart: a set found this long after one of its requests was told is that same news. */
 const SAME_NEWS_MINUTES = 10
@@ -150,7 +150,7 @@ export function createGather(deps: GatherDeps) {
   const quietly = <T>(fn: () => T, otherwise: T): T => { try { return fn() } catch { return otherwise } }
   let shown: Set<string> | null = null
   let memories: Record<string, GatherMemory> | null = null
-  /** Per member and company: the turn at this app's first look. What waited already waits for the gathering, unless known that it cannot. */
+  /** Per member and company: what of the turn was not told at this app's first look. It waits for the gathering, unless known that it cannot. */
   const late = new Map<string, ReadonlySet<string>>()
   /** When this run of the app told of a record by itself, in no set. */
   const toldAlone = new Map<string, number>()
@@ -163,13 +163,13 @@ export function createGather(deps: GatherDeps) {
       const who = `${l.userId}/${l.companyId}`
       const known = all[who]
       const turn = l.turn?.items ?? []
-      const present = new Set([...turn.map(turnItemKey), ...(l.sets ?? []).flatMap(s => s.itemIds)])
+      const present = new Set([...turn.map(turnItemKey), ...(l.sets ?? []).flatMap(s => [s.key, ...s.itemIds])])
       const whole = !l.turn || l.turn.total <= turn.length
       // An item that left the turn and comes back is news again (a list cut short says nothing of the rest); a set is not:
       // one read of the sets may miss it.
       const before = known?.told ?? []
-      const oldSets = new Set(before.filter(key => key.startsWith('set:')).slice(-SETS_KEEP))
-      const told = new Set(before.filter(key => (key.startsWith('set:') ? oldSets.has(key) : !l.turn || !whole || present.has(key))))
+      const oldSets = new Set(before.filter(key => key.startsWith('set:') && !present.has(key)).slice(-SETS_KEEP))
+      const told = new Set(before.filter(key => (key.startsWith('set:') ? present.has(key) || oldSets.has(key) : !l.turn || !whole || present.has(key))))
       // A clock set back by a day or more starts from now; within the day, no gathering comes twice.
       let at = known && known.at.slice(0, 10) <= l.now.slice(0, 10) ? known.at : known ? l.now : ''
 
@@ -185,7 +185,7 @@ export function createGather(deps: GatherDeps) {
       again()
       // This PC knows nothing of the member yet: what waited before is not news.
       if (!known && l.turn) for (const t of things) if (t.notices.length === 0) mark(t)
-      if (l.turn && !late.has(who)) late.set(who, new Set(turn.map(i => i.id)))
+      if (l.turn && !late.has(who)) late.set(who, new Set(things.flatMap(t => (t.turnKey ? [t.turnKey] : []))))
       again()
 
       const day = things.length > 0 ? await deps.day(l.companyId) : { holidays: [], absent: false }
@@ -217,7 +217,7 @@ export function createGather(deps: GatherDeps) {
       const tellNow = things.filter(t => {
         const must = mustTell(t, l.now, day.holidays)
         if (day.absent) return must === true && !t.recordId
-        return together || (must ?? !(t.set ? t.set.waited : late.get(who)?.has(t.key)))
+        return together || (must ?? !(t.set ? t.set.waited : !!t.turnKey && late.get(who)?.has(t.turnKey)))
       })
       for (const t of tellNow) mark(t)
       for (const t of tellNow) if (t.recordId && !t.set) toldAlone.set(`${who}/${t.recordId}`, minutesOf(l.now))

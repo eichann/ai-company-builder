@@ -13,7 +13,7 @@ import { companyNow } from '../../shared/core/calendar'
 import { cannotWait } from '../../shared/core/notice-timing'
 import type { TypeDefinition } from '../../shared/core/record-types'
 import type { DecideListAnswer } from '../../shared/types/decide-list'
-import type { RecordQueryResult } from '../../shared/types/records'
+import type { MyTurnResult, RecordQueryResult } from '../../shared/types/records'
 import type { Clock } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 
@@ -58,7 +58,7 @@ export function createNoticeMarks(deps: NoticeMarkDeps) {
 
   return {
     /** 「あなたの番」: its approval requests marked. Every other record there says its own due. */
-    markTurn(companyId: string, turn: RecordQueryResult): RecordQueryResult {
+    markTurn(companyId: string, turn: RecordQueryResult): MyTurnResult {
       const held = heldUpBy(companyId, turn.records.filter(r => r.type === APPROVAL_TYPE).map(r => r.id))
       if (held.size === 0) return turn
       const now = pressing(companyId, [...held.values()].flat())

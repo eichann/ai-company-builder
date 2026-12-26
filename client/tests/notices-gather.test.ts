@@ -352,6 +352,23 @@ test('a set found moments after its request was told is that same news; found la
   assert.equal(await found('09:50', ['approval-aaaa01']), 2)
 })
 
+test('an approval told before the app was started again is news at once when it leaves and comes back, where the server says nothing of it', async () => {
+  const p = await opened()
+  p.w.turn = [approval('approval-aaaa01')]
+  assert.equal(await p.at('09:30'), 1)
+  await p.restart('09:40')
+  p.w.turn = []
+  await p.at('09:45')
+  p.w.turn = [approval('approval-aaaa01')]
+  assert.equal(await p.at('09:50'), 2)
+})
+
+test('however many sets wait, each is told once', async () => {
+  const p = await opened()
+  p.w.sets = Array.from({ length: 130 }, (_, i) => ({ key: `set:run-${i}`, recordId: `visit-aaaa${100 + i}`, itemIds: [`approval-aaaa${100 + i}`], tellNow: true }))
+  for (const t of ['09:10', '09:15', '09:20', '11:00']) assert.equal(await p.at(t), 1)
+})
+
 test('only the kinds of the one list are told at once: a kind a later server brings waits', async () => {
   assert.deepEqual(Object.keys(AT_ONCE), ['company_restored', 'push_refused', 'run_question'])
   const p = await opened()
