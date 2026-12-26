@@ -1,4 +1,4 @@
-import { spawnVoiceProcess } from './voice-process'
+import { startHostProcess, stopHostProcess } from './host-process'
 import { agentEnv } from './agents/agent-env'
 
 /**
@@ -38,9 +38,9 @@ export function runClaudeOneShot(request: ClaudeOneShotRequest): Promise<string>
   const { cli, cwd, model, systemPrompt, input, signal, env = process.env, timeoutMs, messages } = request
   return new Promise((resolve, reject) => {
     if (signal.aborted) { reject(new Error(messages.cancelled)); return }
-    const child = spawnVoiceProcess(cli, ['-p', '--model', model, ...CLAUDE_ONESHOT_FLAGS, '--system-prompt', systemPrompt], {
-      cwd, env: agentEnv({ ...env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }),
-    }, { inheritEnv: false })
+    const child = startHostProcess({
+      command: cli, args: ['-p', '--model', model, ...CLAUDE_ONESHOT_FLAGS, '--system-prompt', systemPrompt], cwd, env: agentEnv({ ...env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }),
+    })
     let output = ''
     let settled = false
     let timeout: ReturnType<typeof setTimeout> | undefined
@@ -49,7 +49,7 @@ export function runClaudeOneShot(request: ClaudeOneShotRequest): Promise<string>
       settled = true
       clearTimeout(timeout)
       signal.removeEventListener('abort', cancel)
-      if (error) { child.kill('SIGKILL'); reject(error) } else resolve(text!)
+      if (error) { stopHostProcess(child, 'SIGKILL'); reject(error) } else resolve(text!)
     }
     function cancel() { finish(new Error(messages.cancelled)) }
     timeout = setTimeout(() => finish(new Error(messages.timedOut)), timeoutMs)

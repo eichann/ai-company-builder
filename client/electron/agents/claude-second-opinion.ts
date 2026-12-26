@@ -11,7 +11,7 @@
  * Nothing it reads or writes is logged.
  */
 import { createInterface } from 'node:readline'
-import { spawnVoiceProcess } from '../voice-process'
+import { startHostProcess, stopHostProcess } from '../host-process'
 import { agentEnv } from './agent-env'
 import { SECOND_OPINION_SYSTEM_PROMPT } from '../../shared/agents/second-opinion'
 import { SECOND_OPINION_MAX_ANSWER, SECOND_OPINION_MAX_OUTPUT, SecondOpinionError, type SecondOpinionJob, type SecondOpinionResult } from './second-opinion-runner'
@@ -63,9 +63,9 @@ export function readClaudeSecondOpinionMessage(message: unknown, state: { answer
   return undefined
 }
 
-type Spawn = typeof spawnVoiceProcess
+type Start = typeof startHostProcess
 
-export function runClaudeSecondOpinion(job: SecondOpinionJob, spawn: Spawn = spawnVoiceProcess): Promise<SecondOpinionResult> {
+export function runClaudeSecondOpinion(job: SecondOpinionJob, start: Start = startHostProcess): Promise<SecondOpinionResult> {
   return new Promise((resolve, reject) => {
     if (job.signal.aborted) { reject(new SecondOpinionError('cancelled', 'cancelled')); return }
     let ready = true
@@ -73,9 +73,9 @@ export function runClaudeSecondOpinion(job: SecondOpinionJob, spawn: Spawn = spa
     if (!ready) { reject(new SecondOpinionError('unavailable', 'Claude Code is not signed in')); return }
     let cli: string
     try { cli = job.host.getCli() } catch { reject(new SecondOpinionError('unavailable', 'no Claude Code CLI')); return }
-    const child = spawn(cli, claudeSecondOpinionArgs(job.model), {
-      cwd: job.cwd, env: agentEnv({ ...job.host.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }),
-    }, { inheritEnv: false })
+    const child = start({
+      command: cli, args: claudeSecondOpinionArgs(job.model), cwd: job.cwd, env: agentEnv({ ...job.host.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }),
+    })
     const state: { answer?: string } = {}
     let bytes = 0
     let settled = false
@@ -88,7 +88,7 @@ export function runClaudeSecondOpinion(job: SecondOpinionJob, spawn: Spawn = spa
       job.signal.removeEventListener('abort', cancel)
       lines.close()
       if (error) {
-        child.kill('SIGKILL')
+        stopHostProcess(child, 'SIGKILL')
         reject(error)
       } else if (state.answer === undefined) {
         reject(new SecondOpinionError('failed', 'second opinion ended without an answer'))
