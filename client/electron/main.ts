@@ -3,7 +3,7 @@
 import { AgentInteractions } from './agent-interactions'
 import { getCodexStatus } from './agents/codex'
 import { registerVoiceInput } from './voice-input'
-import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import path from 'path'
 import os from 'node:os'
 import fs, { existsSync } from 'node:fs'
@@ -27,7 +27,7 @@ import { spawnAgentProcess } from './agents/process'
 import { stopHostProcess } from './host-process'
 import { createClaudeCli } from './services/claude-cli'
 import { createClaudeSignIn } from './services/claude-sign-in'
-import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, personAtApp, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles, startDownloadsIn } from './electron-adapter'
+import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, keepAwake, personAtApp, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles, startDownloadsIn } from './electron-adapter'
 import { createDocViewShell, createDrivePlayerShell, createPdfPagesShell } from './doc-view'
 import { createDocFrames } from './features/doc-frames/protocol'
 import { createDocViews } from './features/doc-frames/views'
@@ -135,6 +135,7 @@ import { originOfFile } from './private-origin'
 import { createMadePdfs } from './features/outbound-mail/made-pdfs'
 import { createDocPdf, createDocUnchanged, createPagePdf } from './features/doc-frames/pdf'
 import type { AppLifecycle } from './features/ports'
+import { createSignOut } from './services/sign-out'
 import { createAppGit } from './services/app-git'
 import { createWorkingFolders, withoutWorkingFolders } from './services/working-folders'
 import { createMyAffiliationReader } from './services/my-affiliation'
@@ -285,12 +286,16 @@ const lifecycle: AppLifecycle = {
   beforeQuit: fn => { quitHooks.before.push(fn) },
   willQuit: fn => { quitHooks.will.push(fn) },
 }
+// Signing out: each part says where it is made what it stops, closes or forgets of the person (services/sign-out.ts).
+const { on: onSignOut, run: runSignOut } = createSignOut()
 
 // Allowed directory roots for file system access control
 // Paths are added when the user selects a directory via dialog or sets up a
 // company folder. A path must be inside one by name AND by its real location
 // (symbolic links resolved): ./allowed-roots.ts.
 const allowedRoots = new AllowedRoots()
+// No company folder stays reachable through the file IPC (features/fs/company-roots.ts).
+onSignOut.closeFolders(() => allowedRoots.clear())
 
 // ESM equivalent of __dirname
 const __filename = fileURLToPath(import.meta.url)
@@ -360,7 +365,9 @@ receiveAppLinks(APP_LINK_SCHEME, raw => { appLinks.offer(raw); mainWindowHost.fo
 // Chat server info (shared between app.whenReady and IPC handler)
 let chatServerInfo: { port: number; authToken: string } | null = null
 // Running chat turns (automatic sync waits while the AI works); set once the server started.
-let chatTurns: ({ runningCount(): number; isBusy(appSessionId: string): boolean; steerRelay: ChatTurns['steerRelay'] } & StoppableTurns) | null = null
+let chatTurns: ({ runningCount(): number; isBusy(appSessionId: string): boolean; steerRelay: ChatTurns['steerRelay']; abortAll: ChatTurns['abortAll'] } & StoppableTurns) | null = null
+// One that began while the server was being told, or whose person was replaced without a sign-out.
+onSignOut.stopWork(() => chatTurns?.abortAll('signed-out'))
 
 // No page may make the resolver look up a name (DNS prefetch), app-wide; before the first renderer
 // (electron-adapter.ts applyBlinkSettings, plugin-frame.md "What leaves the computer").
@@ -431,6 +438,8 @@ const chatWindows = registerChatWindowsIpc(ipc, {
   },
   onWindowClosed: context => startsInWindows?.windowClosed(context.companyId, context.sessionId),
 })
+// Another account must not find this one's consultations on screen.
+onSignOut.forget(() => chatWindows.closeAll())
 // Consultations main asks the main window to start behind the shown one (とまり's hand-offs, T7): 「AI の番」's opener.
 const hiddenStarts = registerHiddenStarts(ipc, {
   send: request => {
@@ -528,6 +537,8 @@ const pushSignals = createPushSignalFanout({
   noticesOnly: companyId => noticesSignal(companyId),
 })
 lifecycle.beforeQuit(() => pushSignals.stop())
+// Signals still waiting were this account's.
+onSignOut.forget(() => pushSignals.stop())
 
 // The AI policy, the emergency stop (M2) and the AI action log (M1): features/agent-control.
 const agentControl = wireAgentControl({
@@ -538,6 +549,7 @@ const agentControl = wireAgentControl({
   // Plugin trust P2: the signed lists, kept under <userData>/trust; nothing enforced yet (plugin-trust.md).
   pluginTrust: wirePluginTrust({ userDataDir, serverUrl: getServerApiUrl, session, packaged: app.isPackaged }),
 })
+onSignOut.forget(() => agentControl.signedOut())
 // 「議事録が届きました」 (features/minutes): checked with the session here, only while Google may read minutes.
 const minutes = createMinutesChecker({
   baseUrl: getServerApiUrl,
@@ -550,6 +562,7 @@ const minutes = createMinutesChecker({
   watchSignals: companyId => agentControl.watchSignals(companyId),
 })
 lifecycle.beforeQuit(() => minutes.stop())
+onSignOut.forget(() => minutes.stop())
 registerMinutesIpc(ipc, minutes, createMeetingsApi({
   baseUrl: getServerApiUrl, cookies: session.cookies,
   // ［AI に読ませる］ accepted: the runner's queue (received minutes) is read again at once.
@@ -580,6 +593,7 @@ const insights = createInsightsWatch({
 })
 onMainWindowFocus = () => insights.focus()
 lifecycle.beforeQuit(() => insights.stop())
+onSignOut.forget(() => insights.stop())
 // The title bar's 「あなたの番」 and bell (features/notifications): read with the session here; a Mac
 // notification only for an approval request, a new item in あなたの番 or a fresh notice the server marks (E-27).
 // A click brings the window forward and opens what the notification is about: 受け箱, a record's card beside it, or just the app.
@@ -595,6 +609,7 @@ const decideWatch = createDecideWatch({
   onChanged: companyId => appWindow.send('inbox:decideChanged', { companyId }),
 })
 lifecycle.beforeQuit(() => decideWatch.stop())
+onSignOut.forget(() => decideWatch.stop())
 const notices = createNotificationsWatcher({
   baseUrl: getServerApiUrl,
   cookies: session.cookies,
@@ -623,6 +638,7 @@ const recordsChangedHere = (companyId: string) => {
   appWindow.send('records:changed', { companyId })
 }
 lifecycle.beforeQuit(() => notices.stop())
+onSignOut.forget(() => notices.stop())
 registerNotificationsIpc(ipc, notices)
 
 // Local chat history and hand-off memos (features/chat-history).
@@ -668,8 +684,10 @@ const writeAccessStore = createWriteAccessStore({
   cookies: session.cookies,
   onChange: (companyId, access) => appWindow.send('writeAccess:changed', { companyId, access }),
 })
+onSignOut.forget(() => writeAccessStore.clear())
 // The key broker's tokens, the member's own keys and skills' tools (features/broker).
 const { tokens: brokerTokens } = wireKeyBroker(ipc, { serverUrl: getServerApiUrl, session, paths: allowedRoots })
+onSignOut.forget(() => brokerTokens.clear())
 // Links in the member's browser (http / https / mailto, a connector's declared app link: external-url.ts).
 registerShellIpc(ipc, { shell: desktopShell })
 // 「Google で許可」 (features/google): the session stays here; the sign-in page opens in the browser.
@@ -694,6 +712,8 @@ const drivePlayers = createDrivePlayers({
   notify: (_windowId, event) => appWindow.send('docView:event', event),
 })
 lifecycle.beforeQuit(() => drivePlayers.closeAll())
+// Their streams are aborted.
+onSignOut.forget(() => drivePlayers.closeAll())
 // 「今日の予定」 (features/calendar): the member's own meetings today, read by the server with the session here.
 // Asked once when the task list and 「確かめること」 ask at the same moment.
 const calendarApi = createCalendarApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
@@ -746,6 +766,7 @@ registerViewersIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // The chat AI's read-only company files (company-files/): the session stays
 // here in the main process; answers are cached briefly per member.
 const companyFilesApi = createCompanyFilesApi({ baseUrl: getServerApiUrl, cookies: session.cookies, log: appLog })
+onSignOut.forget(() => companyFilesApi.clear())
 // Execution runs (S10b): which consultation runs which claimed 「AI の番」; its record tokens are bound to the run.
 const aiRunRegistry = createRunRegistry()
 // Working folders of companies without the shared company folder (client/shared/company-folder.ts):
@@ -809,10 +830,7 @@ const aiTurnClaims = createAiTurnClaims({
   // place (a working folder by time, the shared folder by git's history); its AI stopped before the time runs out.
   jobs: {
     // A held run keeps the PC from sleeping (the display may still sleep); its release is the runner's, once.
-    keepAwake: () => {
-      const id = powerSaveBlocker.start('prevent-app-suspension')
-      return () => { if (powerSaveBlocker.isStarted(id)) powerSaveBlocker.stop(id) }
-    },
+    keepAwake,
     readShelfSkill: async (companyId, item, skill, version) => {
       const got = await shelfClient.content(companyId, { id: item, kind: 'skill', name: skill, department: null, version })
       const file = got.ok ? got.files.find(f => f.path === 'SKILL.md') : undefined
@@ -876,6 +894,8 @@ const relayMouth = createRelayMouth({
   },
 })
 registerRelayIpc(ipc, { mouth: relayMouth, showsConsultation: (event, companyId, sessionId) => chatWindows.showsConsultation(event, companyId, sessionId) })
+// Its runs are let go: renewed on, they would stay 「進めています」 for the same person signing in again.
+onSignOut.forget(() => aiTurnClaims.signedOut())
 jobRunRefused = aiTurnClaims.runRefused
 registerAiTurnsIpc(ipc, {
   claims: aiTurnClaims,
@@ -911,6 +931,8 @@ const writingStyles = createWritingStyles({
   }),
   aiAllowed: () => agentControl.stop.oneShotAiAllowed(),
 })
+// One still reading this account's messages (or summarizing them) stops at once.
+onSignOut.forget(() => writingStyles.signedOut())
 registerWritingStyleIpc(ipc, writingStyles)
 // lane A ▲
 // lane B ▼
@@ -929,6 +951,7 @@ const tomariGate = createTomariGate({
   // The role is kept a minute per member × company; sign-in and sign-out forget it (below, registerAuthIpc).
   userId: session.userId,
 })
+onSignOut.forget(() => tomariGate.forget())
 // Set once とまり's Mac notification exists (below): a state change may be one (T15).
 let tomariTurnMayNotify: (companyId: string) => void = () => {}
 const tomariStore = createTomariStore({
@@ -1192,10 +1215,6 @@ const cloneFacts = {
   originRefusal: folder => originRefusal(appGit.originVerdict(folder)),
 } satisfies Partial<CompanyRootCheckDeps>
 const companyRootOf = (companyId: string) => companyCloneAmong(cloneFacts, companyId, allowedRoots)
-const pluginDocuments = createPluginDocuments({
-  door: createPluginBridgeApi(pluginBridgeDeps).relay,
-  rootOf: companyRootOf,
-})
 // 「段落の書き換え案」: the consultation's AI proposes a paragraph of what a step made; the member's press on the card rewrites it.
 const paragraphRewrites = createParagraphRewrites({
   madeFiles: createMadeFilesReader({ baseUrl: getServerApiUrl, cookies: session.cookies }),
@@ -1204,6 +1223,11 @@ const paragraphRewrites = createParagraphRewrites({
   memberId: () => session.userId(),
 })
 registerParagraphRewritesIpc(ipc, paragraphRewrites)
+const pluginDocuments = createPluginDocuments({
+  door: createPluginBridgeApi(pluginBridgeDeps).relay,
+  rootOf: companyRootOf,
+  tidy: paragraphRewrites.tidy,
+})
 // The same bridge, for main's own question about a plugin screen's reads (the chat server's screen marks).
 const screenPluginBridge = createPluginBridgeApi({ ...pluginBridgeDeps, timeoutMs: 5_000 })
 // 「ブラウザ操作」 (agent-browser.md "The app's window"): the member opens a site the company allowed in a
@@ -1221,6 +1245,7 @@ const personsDownloads = app.getPath('downloads')
 const receiveStore = createReceiveStore({ root: path.join(userDataDir(), 'browser-received'), mine: hasInstanceLock })
 if (receiveStore.first) startDownloadsIn(receiveStore.first)
 lifecycle.willQuit(() => receiveStore.clear())
+onSignOut.forget(() => receiveStore.clear())
 const browserShell = createBrowserWindowShell({
   standInRoot: browserStandInRoot, appWindow: mainWindowHost.window,
   notify: (title, words) => desktopShell.notify(title, words, () => mainWindowHost.focus()),
@@ -1254,6 +1279,8 @@ const browser = createBrowserController({
   // What a window refused that the company's 「詳しい設定」 could add, for an owner / admin to decide (never added by itself).
   reportBlocked: createBrowserBlockedHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
 })
+// This account's site logins (「ブラウザ操作」).
+onSignOut.forget(() => browser.signedOut())
 agentControl.policy.onPolicy((companyId, policy) => browser.policyAnswered(companyId, policy))
 agentControl.policy.onRefreshFailed((companyId, detail) => browser.policyFailed(companyId, detail))
 registerBrowserIpc(ipc, {
@@ -1269,6 +1296,7 @@ registerBrowserIpc(ipc, {
 // (safeStorage through `secretBox`), sent only in the header of the PC routes and the plans' gated steps.
 const browserDeviceKey = createBrowserDeviceKey({ box: secretBox, dir: userDataDir, server: getServerApiUrl, log: safeLog })
 const browserDevice = createBrowserDevice({ key: browserDeviceKey, baseUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, computerName: () => os.hostname() })
+onSignOut.forget(() => browserDevice.clear())
 registerBrowserDeviceIpc(ipc, { device: browserDevice, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 agentControl.policy.onPolicy(companyId => browserDevice.refresh(companyId))
 // On only while this PC is registered and enabled for the signed-in member (D5: nothing on this PC turns it on by itself).
@@ -1287,6 +1315,7 @@ const browserRecordings = createBrowserRecordings({
   changed: companyId => { appWindow.send('browser:changed', { companyId }); cardsChanged(companyId) },
   settled: (companyId, outcome, startedBy) => recordingSettled(companyId, outcome, startedBy),
 })
+onSignOut.forget(() => browserRecordings.clear())
 registerBrowserRecordingIpc(ipc, { recordings: browserRecordings, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 // 「手順ができました」 → ［会社で使えるようにする］ (features/browser/show): the AI draws the card, the person presses it from any
 // window showing a consultation of that company; the member's session only.
@@ -1343,17 +1372,21 @@ const browserPlans = wireBrowserPlans(ipc, {
 agentControl.policy.onPolicy((companyId, policy) => browserPlans.context.policyAnswered(companyId, policy.browser))
 agentControl.policy.onRefreshFailed(() => browserPlans.context.advance())
 lifecycle.beforeQuit(() => browserPlans.context.quitting())
+onSignOut.forget(() => browserPlans.context.advance())
 // Its read task on a registered domain (agent-browser.md "The operator's window tools"): the chat's `browser_browse`, the
 // operator acting in the member's own window (reading only), the server's gate, lock and run log; the card through the
 // inspection card's IPC. The same switch, context and busy windows as the plans.
 // Ends of the operator's and frames runs the server did not hear (a network drop): retried until heard or the run's own
 // time is over, and sent again before this member's next browser task (agent-browser.md "Letting a domain go").
 const browserPendingEnds = createPendingEnds()
+onSignOut.forget(() => browserPendingEnds.clear())
 // Values read off a site, held for the same consultation's next write task (carried-values.ts).
 const browserCarried = createCarriedValues()
+onSignOut.forget(() => browserCarried.clear())
 const browserRunsHttp = createBrowserLinesHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header })
 // A run stopped at a sign-in while the member is away from ACB: the server tells them outside ACB, once (login-wait.ts).
 const browserLoginWaits = createLoginWaits({ userId: session.userId, person: personAtApp, tell: browserRunsHttp.runLoginWait })
+onSignOut.forget(() => browserLoginWaits.clear())
 const browserBrowses = wireBrowserBrowse({
   carried: browserCarried,
   aiSwitch: browserAiSwitch,
@@ -1373,6 +1406,7 @@ const browserBrowses = wireBrowserBrowse({
   // This PC's tool set for the operator (Settings → ブラウザ操作; agent-browser.md "The operator's tool sets").
   toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
 })
+onSignOut.forget(() => browserBrowses.clear())
 // What a site shows of a record's thing (features/browser/seen.ts): ［状況を見る］ on its card, and the looks at the times of a
 // 催促 the member entrusted. One page, in a hidden window that can write nothing, never beside the site's own window.
 const seenOnSite = createSeenOnSite({
@@ -1418,6 +1452,7 @@ const reminderDesk = createReminderDesk({
   },
   changed: companyId => remindersChanged(companyId),
 })
+onSignOut.forget(() => reminderDesk.clear())
 registerRemindersIpc(ipc, { desk: reminderDesk, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 const reminderLooks = createReminderLooks({
   api: {
@@ -1452,6 +1487,7 @@ const browserAttachments = (companyId: string, companyRoot: string | null) => {
 }
 // The tables a member gives by their own hand, beside what the AI says of them.
 const memberGiven = createMemberGiven({ files: browserAttachments, readTable: readCsvTable, makerOf: madeFiles.makerOf })
+onSignOut.forget(() => memberGiven.clear())
 const browserWorks = wireBrowserWork({
   reminders: reminderDesk,
   carried: browserCarried,
@@ -1481,6 +1517,7 @@ const browserWorks = wireBrowserWork({
   onWaiting: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
   attachments: browserAttachments,
 })
+onSignOut.forget(() => browserWorks.clear())
 // The same input for each row of a table (list-work.ts): each row one run of the write task above; its card's IPC beside it.
 // How far a list went is kept on this PC only, sealed by the OS keychain.
 const browserListStore = createBrowserListStore<KeptList>({ box: secretBox, dir: () => path.join(userDataDir(), 'browser-lists') })
@@ -1492,6 +1529,7 @@ const browserLists = wireBrowserLists({
   store: browserListStore,
   changed: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
 })
+onSignOut.forget(() => browserLists.clear())
 registerBrowserListIpc(ipc, {
   lists: browserLists,
   showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId),
@@ -1519,6 +1557,7 @@ const browserInspections = wireBrowserInspections(ipc, {
   // An operator run's card (`bo_…`) is the browse wiring's (above), or a write task's stopped preview (the work wiring's).
   runCard: (userId, companyId, runId) => browserBrowses.card(userId, companyId, runId) ?? browserWorks.previewCard(userId, companyId, runId),
 })
+onSignOut.forget(() => browserInspections.clear())
 // Its writes on the new path (agent-browser.md "Writing on the new path"): the chat's `browser_write` proposes, the member
 // confirms each value and presses ［任せる］ on the card, the write runner writes in order. No site has writers yet (they
 // come with the owner's test write, PR 7), so every line that writes is refused before anything is read.
@@ -1561,16 +1600,20 @@ const browserWrites = wireBrowserWriteLines(ipc, {
     placeOf: (companyId, cardId) => browserWorks.decidePlace(companyId, cardId),
   },
 })
+onSignOut.forget(() => browserWrites.clear())
 // lane C ▲
 
 // 所属 (tasks.md "Each member's affiliation"): one reader for the screen (IPC) and the chat's instruction texts; what it
 // kept is the signed-in member's alone.
 const myAffiliation = createMyAffiliationReader({ session, serverUrl: getServerApiUrl })
+onSignOut.forget(() => myAffiliation.forget())
 // The account the allowed roots were opened for (cleared when another one signs in).
 let rootsOwner: string | null = null
+onSignOut.closeFolders(() => { rootsOwner = null })
 // The signed-in account's email (/api/me), for telling whether an older app's files were this account's
 // (account-scope.ts `legacyOwnerIsMe`); null signed out.
 let signedInEmail: string | null = null
+onSignOut.closeFolders(() => { signedInEmail = null })
 const currentOwner = () => { const id = session.userId(); return id ? ownerFolderName(getServerApiUrl(), id) : null }
 // The working folders each account chose (companies without the shared folder: features/fs/company-roots.ts).
 const accountFolders = createAccountFolders(() => path.join(userDataDir(), 'account-folders'))
@@ -1600,50 +1643,15 @@ async function beforeOpening(companyId: string | null, folder: string): Promise<
   return session.generation() === at
 }
 
+/** How long a sign-out that stopped an AI waits for the page to save the reply (a save on this PC takes a few ms). */
+const STOPPED_REPLY_SAVE_MS = 500
 const auth = registerAuthIpc(ipc, {
   session,
   signInEnded,
   serverUrl: getServerApiUrl,
-  onSignedOut: () => {
-    // No company folder stays reachable through the file IPC (features/fs/company-roots.ts).
-    allowedRoots.clear()
-    rootsOwner = null
-    signedInEmail = null
-    myAffiliation.forget()
-    writeAccessStore.clear()
-    agentControl.signedOut()
-    brokerTokens.clear()
-    companyFilesApi.clear()
-    minutes.stop()
-    notices.stop()
-    decideWatch.stop()
-    insights.stop()
-    // Signals still waiting were the previous account's.
-    pushSignals.stop()
-    // Another account must not find this one's consultations on screen.
-    chatWindows.closeAll()
-    // …nor this one's site logins (「ブラウザ操作」).
-    browser.signedOut()
-    browserPlans.context.advance()
-    browserInspections.clear()
-    browserBrowses.clear()
-    browserCarried.clear()
-    browserWorks.clear()
-    reminderDesk.clear()
-    browserLists.clear()
-    memberGiven.clear()
-    browserPendingEnds.clear()
-    browserLoginWaits.clear()
-    browserWrites.clear()
-    browserDevice.clear()
-    browserRecordings.clear()
-    // …nor play this one's Drive videos (ACB's players over documents; their streams are aborted).
-    drivePlayers.closeAll()
-    // …nor be shown とまり on this one's role.
-    tomariGate.forget()
-    // A writing-style making still reading this account's messages (or summarizing them) stops at once.
-    writingStyles.signedOut()
-  },
+  // Its pages save a stopped reply, with the words that say why, only while this sign-in holds.
+  onLeaving: async () => { if (chatTurns?.abortAll('signed-out')) await new Promise(resolve => setTimeout(resolve, STOPPED_REPLY_SAVE_MS)) },
+  onSignedOut: runSignOut,
   onSignedIn: (userId, email) => {
     signedInEmail = email
     // Everything of the history is this account's from now on (features/chat-history/wire.ts).
@@ -1652,7 +1660,8 @@ const auth = registerAuthIpc(ipc, {
     accountFolders.claimUpdate(owner)
     chatHistory.signedIn(owner)
     // Another account than the folders were opened for: none of them stays reachable.
-    if (rootsOwner !== owner) { allowedRoots.clear(); rootsOwner = owner }
+    // Nor does an AI of the person before go on; the same person signing in again keeps theirs.
+    if (rootsOwner !== owner) { chatTurns?.abortAll('signed-out'); allowedRoots.clear(); rootsOwner = owner }
     myAffiliation.forget()
     tomariGate.forget()
     writingStyles.signedOut()
@@ -2000,6 +2009,7 @@ app.whenReady().then(async () => {
         const handle = tomariStore.forSignedIn(companyId)
         if (handle) tomariHandoffs.memberSpoke(handle, conversationId)
       },
+      keepAwake,
       // A turn of とまり ended: its groups' 「全部終わった」 lines that are due now go in (stage 1).
       turnEnded: (conversationId, said) => {
         pluginRuns.turnEnded(conversationId)

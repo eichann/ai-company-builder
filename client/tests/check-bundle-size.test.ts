@@ -65,7 +65,7 @@ test('a lazy chunk over its own ceiling fails even though the startup JS is with
   const r = check(dist, ...BUDGET)
   assert.equal(r.startup, 100 * KB, r.out)
   assert.equal(r.status, 1, r.out)
-  assert.match(r.out, /lazily loaded chunk assets\/Huge\.js .* over/)
+  assert.match(r.out, /lazily loaded chunk assets[\\/]Huge\.js .* over/)
 })
 
 test('the growth guard compares the startup JS: moving code behind import() is not growth, a static import is', () => {

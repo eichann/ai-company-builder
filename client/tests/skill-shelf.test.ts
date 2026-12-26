@@ -538,7 +538,7 @@ test('an app killed right after writing a first fetch: the Skill is the company\
   const realRename = fs.renameSync
   const spy = mock.method(fs, 'renameSync', ((from: fs.PathLike, to: fs.PathLike) => {
     realRename(from, to)
-    if (String(to).endsWith('.agents/skills/proposal')) atTheKill = exists(dir) ? read(path.join(dir, fs.readdirSync(dir)[0])) : null
+    if (String(to).endsWith(path.join('.agents', 'skills', 'proposal'))) atTheKill = exists(dir) ? read(path.join(dir, fs.readdirSync(dir)[0])) : null
   }) as typeof fs.renameSync)
   await w.open()
   spy.mock.restore()

@@ -82,6 +82,16 @@ async function opensAsFile(context: BrowserContext, html: string, startMs: numbe
   } finally { rmSync(home, { recursive: true, force: true }) }
 }
 
+const NOT_SAID = '［確かめて送る］を押した後に、案内の「デモなので送っていません」が画面に見えません（本物に送ったように見えるデモは書き出しません）'
+/** Something was pressed to go, and the guide's line that nothing did is not in plain sight. */
+const pressedUnsaid = (page: Page): Promise<boolean> => page.evaluate(() => {
+  if (document.documentElement.dataset.acbDemoPressedSend !== 'true') return false
+  const line = document.getElementById('demo-not-sent')
+  const r = line?.getBoundingClientRect()
+  if (!line || !r || r.width === 0 || !line.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || !line.textContent?.includes('送っていません')) return true
+  return [r.top + 2, r.bottom - 2].some(y => !line.contains(document.elementFromPoint(r.left + Math.min(20, r.width / 2), y)))
+})
+
 async function playThrough(context: BrowserContext, html: string, startMs: number, notYet: (bySteps: string[][]) => void): Promise<string[]> {
   const page = await context.newPage()
   const errors = errorsOf(page)
@@ -103,11 +113,13 @@ async function playThrough(context: BrowserContext, html: string, startMs: numbe
     const open = await settled(s => s.state === 'ok')
     const wrong = (s: typeof open) => [`手順 ${open.count}「${open.title}」: ${s.check}${s.check.startsWith('台本') ? '。台本のボタンと文字は、画面に見えている文字で書きます（読み上げ用の名前 aria-label では見つかりません）' : ''}`]
     if (open.state === 'ng') return wrong(open)
+    if (await pressedUnsaid(page)) return [NOT_SAID]
     const refused = framesRefused(page)
     if (refused.length > 0) return [`${IN_VIEWER}手順 ${open.count}「${open.title}」の画面が出ません（${refused.join('・')} の枠は開けません。srcdoc で入れます）`]
     await page.click('#next')
     const next = await settled(s => s.ended || s.count !== open.count)
     if (next.ended) {
+      if (await pressedUnsaid(page)) return [NOT_SAID]
       // The last press may still let things out after what the script checks is on the screen.
       await page.waitForFunction(() => document.documentElement.dataset.acbDemoRunning !== 'true', undefined, { timeout: STEP_MS }).catch(() => {})
       notYet(JSON.parse(await page.evaluate(() => document.documentElement.dataset.acbDemoNotYet ?? '[]')) as string[][])

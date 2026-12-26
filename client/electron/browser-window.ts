@@ -758,7 +758,7 @@ export function createBrowserWindowShell(options: {
                 if (!aimed.ok) return at.still() ? refused(aimed.why) : lost()
               } else {
                 const focused = await at.ask(browseFocusScript(action.ref))
-                if (focused === 'moved' || focused === 'disabled') return refused(focused)
+                if (focused === 'moved' || focused === 'disabled' || focused === 'not-editable' || focused === 'password' || focused === 'file') return refused(focused)
                 if (focused !== true) return lost()
               }
               // A date field takes no typing: the date the words name, in the field's own form; words that name no whole

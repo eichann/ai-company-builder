@@ -1,0 +1,46 @@
+{
+  "about": "The one line on records copied from an outside system. Written twice, because a plugin's screen reads nothing of the app: client/src/features/records-table/model.ts and plugin-kit/ui-parts/acb/outside.js. The tests of both read this table.",
+  "now": "2026-12-27T06:00:00Z",
+  "lines": [
+    {
+      "state": "read",
+      "readAt": "2026-12-27T05:02:00Z",
+      "text": "{name} の 14:02 の内容です"
+    },
+    {
+      "state": "read",
+      "readAt": "2026-12-26T15:05:00Z",
+      "text": "{name} の 0:05 の内容です"
+    },
+    {
+      "state": "read",
+      "readAt": "2026-12-26T14:59:00Z",
+      "text": "{name} の 12/26 23:59 の内容です"
+    },
+    {
+      "state": "read",
+      "readAt": "2025-12-26T15:05:00Z",
+      "text": "{name} の 2025/12/27 0:05 の内容です"
+    },
+    {
+      "state": "read",
+      "readAt": null,
+      "text": "{name} から前に取り込んだ内容です"
+    },
+    {
+      "state": "reading",
+      "readAt": "2026-12-27T05:02:00Z",
+      "text": "{name} の 14:02 の内容です。新しい内容を読んでいます"
+    },
+    {
+      "state": "reading",
+      "readAt": null,
+      "text": "{name} から前に取り込んだ内容です。新しい内容を読んでいます"
+    },
+    {
+      "state": "not-read",
+      "readAt": "2026-12-27T05:02:00Z",
+      "text": "{name} の 14:02 の内容です。新しい内容は、いまは読めませんでした"
+    }
+  ]
+}

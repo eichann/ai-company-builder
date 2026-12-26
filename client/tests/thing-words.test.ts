@@ -4,6 +4,7 @@ import { CORE_TYPE_FILES } from '../../shared/core/core-types'
 import { parseTypeFile, type TypeDefinition } from '../../shared/core/record-types'
 import { bundleWords, CALM, stateWord, thingKindOf, thingName } from '../shared/thing-words'
 import { summaryView } from '../shared/record-views'
+import { slashed } from '../../shared/testing/paths'
 
 // 言葉の決まり 1.: no 「型」, no category word, no machine name on a member's screen.
 const NEVER = ['タスク', 'やりとり', 'まとまり', '送るもの', '型']
@@ -112,9 +113,9 @@ test('the retired automation names (定期の仕事, 時刻で動く手順, 入�
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const p = join(dir, e.name)
       if (e.isDirectory()) { if (e.name !== 'node_modules' && e.name !== 'dist') walk(p); continue }
-      if (!/\.(ts|tsx|json)$/.test(e.name) || /\.test\.tsx?$/.test(e.name) || KEEPS_OLD.has(relative(root, p))) continue
+      if (!/\.(ts|tsx|json)$/.test(e.name) || /\.test\.tsx?$/.test(e.name) || KEEPS_OLD.has(slashed(relative(root, p)))) continue
       const text = readFileSync(p, 'utf8')
-      for (const name of RETIRED_AUTOMATION_NAMES) if (text.includes(name)) found.push(`${relative(root, p)}: ${name}`)
+      for (const name of RETIRED_AUTOMATION_NAMES) if (text.includes(name)) found.push(`${slashed(relative(root, p))}: ${name}`)
     }
   }
   for (const d of dirs) walk(join(root, d))

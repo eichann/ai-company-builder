@@ -50,6 +50,7 @@ const SAID: Record<BrowserOperatorToolset, string[]> = {
     '{"do":"click","ref":3,"reason":"登録"}', '{"do":"click","x":250,"y":150}', '{"do":"type","ref":0,"text":"冬の回"}', '{"do":"type","text":"冬の回","notes":"n"}',
     '{"do":"select","ref":1,"option":"B設定"}', '{"do":"go","path":"/b?c=1"}', '{"do":"back","unlisted":"u"}', '{"do":"wait","seconds":2}', '{"do":"done","result":"r","unread":[1]}',
   ],
+  get bulk() { return this.current },
   compact: [
     '{"do":"click","ref":3,"reason":"登録"}', '{"do":"click","x":250,"y":150}', '{"do":"set","ref":0,"value":"冬の回"}', '{"do":"set","value":"冬の回","notes":"n"}',
     '{"do":"set","ref":1,"value":"B設定"}', '{"do":"go","path":"/b?c=1"}', '{"do":"go","path":"back","unlisted":"u"}', '{"do":"wait","seconds":2}', '{"do":"done","result":"r","unread":[1]}',
@@ -84,7 +85,7 @@ test('scrolling, waiting for words and keys are the app\'s own words in every se
     ['{"do":"scroll","to":"down","ref":3,"x":1,"y":1}', 'scroll'], ['{"do":"scroll","to":"down","ref":9}', 'ref'], ['{"do":"scroll","to":"down","x":900,"y":1}', 'point'],
     ['{"do":"scroll","to":"down","by":3}', 'keys'], ['{"do":"key","key":"a"}', 'key'], ['{"do":"key","key":"Meta+w"}', 'key'], ['{"do":"key","key":"Enter","ref":3}', 'keys'], ['{"do":"wait","text":""}', 'seconds'], ['{"do":"wait","text":"a","seconds":2}', 'seconds'],
   ]
-  const typing = { compact: '{"do":"set","value":"冬"}', current: '{"do":"type","text":"冬"}', playwright: '{"do":"browser_type","text":"冬"}', openai: '{"type":"type","text":"冬"}', anthropic: '{"action":"type","text":"冬"}' }
+  const typing = { bulk: '{"do":"type","text":"冬"}', compact: '{"do":"set","value":"冬"}', current: '{"do":"type","text":"冬"}', playwright: '{"do":"browser_type","text":"冬"}', openai: '{"type":"type","text":"冬"}', anthropic: '{"action":"type","text":"冬"}' }
   for (const set of BROWSER_OPERATOR_TOOLSETS) {
     for (const [said, answer] of good) assert.deepEqual((parse(set, said) as { answer?: unknown }).answer, answer, `${set} ${said}`)
     for (const [said, problem] of slips) assert.deepEqual(parse(set, said), { problem }, `${set} ${said}`)
@@ -163,6 +164,7 @@ test('the one parser judges every set\'s answer: a password field, a wrong role,
 test('each set knows only its own words: the other sets\' words and the official actions the app cannot do are unknown', () => {
   const others: Record<BrowserOperatorToolset, string[]> = {
     current: ['{"do":"set","ref":0,"value":"a"}', '{"do":"browser_click","target":3}', '{"type":"click","x":1,"y":1}', '{"action":"left_click","coordinate":[1,1]}'],
+    bulk: ['{"do":"set","ref":0,"value":"a"}', '{"do":"browser_click","target":3}'],
     compact: ['{"do":"type","ref":0,"text":"a"}', '{"do":"select","ref":1,"option":"A設定"}', '{"do":"back"}', '{"do":"browser_navigate_back"}'],
     playwright: [
       '{"do":"click","ref":3}', '{"do":"type","ref":0,"text":"a"}', '{"do":"set","ref":0,"value":"a"}', '{"do":"browser_press_key","key":"Enter"}',
@@ -251,6 +253,7 @@ test('each set\'s prompts teach only its own words and keep every end and rule o
   assert.equal(browserToolsetPrompt('current', 'work-preview'), BROWSER_OPERATOR_WORK_PREVIEW_PROMPT)
   assert.equal(browserToolsetPrompt('current', 'work'), BROWSER_OPERATOR_WORK_PROMPT)
   const teaches: Record<Exclude<BrowserOperatorToolset, 'current'>, { has: RegExp[]; not: string[] }> = {
+    bulk: { has: [/"do":"fill","fields"/, /"do":"type"/, /"do":"select"/], not: ['"do":"set"'] },
     compact: { has: [/"do":"set"/], not: ['"do":"type"', '"do":"select"', '"do":"back"', 'ref なしで type'] },
     playwright: {
       has: [/"do":"browser_click","target"/, /"do":"browser_mouse_click_xy"/, /"do":"browser_select_option".*"values"/, /"do":"browser_navigate","url"/, /"do":"browser_wait_for","time"/],

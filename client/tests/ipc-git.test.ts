@@ -322,6 +322,36 @@ test('git:setupCompanyRemote offline on this company\'s clone: settled before th
   await h.allowRoot(root)
 })
 
+test('git:setupCompanyRemote where git asks for CRLF by itself (Windows): a new folder keeps line endings, an existing one is left as it is', async t => {
+  const url = serverRepo('endings', { '営業/run.sh': '#!/bin/sh\necho a\n', '営業/windows.txt': 'a\r\n' })
+  h.server.on('GET', '/api/git/repos/co-e', { json: { success: true, data: { companyId: 'co-e', httpsUrl: url } } })
+  h.server.on('GET', '/api/me', { json: { success: true, data: { email: 'me@example.com', name: 'Me' } } })
+  h.server.on('GET', '/api/companies/co-e/departments', { json: { success: true, data: [{ folder: '営業' }] } })
+  // One of the places git reads a computer's settings from.
+  const settings = path.join(h.base, 'windows-settings')
+  writeFiles(settings, { 'git/config': '[core]\n\tautocrlf = true\n' })
+  const before = process.env.XDG_CONFIG_HOME
+  process.env.XDG_CONFIG_HOME = settings
+  t.after(() => { if (before === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = before })
+  const setup = async (dir: string, selected?: string[]) => {
+    await h.allowRoot(dir)
+    assert.equal((await h.invoke<{ success: boolean }>('git:setupCompanyRemote', dir, 'co-e', selected)).success, true)
+  }
+  const read = (dir: string, name: string) => fs.readFileSync(path.join(dir, '営業', name), 'utf-8')
+
+  for (const [name, selected] of [['endings-full', undefined], ['endings-picked', ['営業']]] as const) {
+    const dir = h.companyDir(name)
+    await setup(dir, selected && [...selected])
+    assert.deepEqual([read(dir, 'run.sh'), read(dir, 'windows.txt')], ['#!/bin/sh\necho a\n', 'a\r\n'], name)
+  }
+
+  const old = h.companyDir('endings-old')
+  git(h.base, h.base, ['-c', 'core.autocrlf=true', 'clone', '-q', url, old])
+  await setup(old)
+  assert.equal(read(old, 'run.sh'), '#!/bin/sh\r\necho a\r\n')
+  assert.throws(() => git(h.base, old, ['config', '--local', '--get', 'core.autocrlf']))
+})
+
 test('git:setupCompanyRemote: join (full or picked departments), owner first push, refusals', async () => {
   const url = serverRepo('setup', { '営業/a.md': 'a', '開発/b.md': 'b', 'README.md': 'r' })
   h.server.on('GET', '/api/git/repos/co-x', { json: { success: true, data: { companyId: 'co-x', httpsUrl: url } } })
@@ -390,20 +420,24 @@ test('「元に戻す」 of a root _metadata.json keeps the member\'s version be
   assert.equal(fs.readFileSync(path.join(repo, '_metadata.json'), 'utf-8'), '{"mine":true}\n')
 })
 
+// A Windows disk holds no `*`: there the bracketed name alone is tried.
+const starred = process.platform !== 'win32'
+
 test('「元に戻す」 of a file whose name reads as a pattern puts back that file only (audit 2026-12-05 中18)', async () => {
   const repo = path.join(root, 'revert-pattern-name')
-  commitRepo(h.base, repo, { 'note[1].md': 'shared\n', 'note1.md': 'shared\n', 'a*.md': 'shared\n', 'ab.md': 'shared\n' })
+  commitRepo(h.base, repo, { 'note[1].md': 'shared\n', 'note1.md': 'shared\n', ...(starred ? { 'a*.md': 'shared\n' } : {}), 'ab.md': 'shared\n' })
   fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), '.backups/\n')
-  for (const name of ['note[1].md', 'note1.md', 'a*.md', 'ab.md']) fs.writeFileSync(path.join(repo, name), 'mine\n')
+  for (const name of ['note[1].md', 'note1.md', ...(starred ? ['a*.md'] : []), 'ab.md']) fs.writeFileSync(path.join(repo, name), 'mine\n')
   fs.rmSync(path.join(repo, 'ab.md'))
   assert.deepEqual(await h.invoke('git:revertFile', repo, 'note[1].md', 'modified'), { success: true })
-  assert.deepEqual(await h.invoke('git:revertFile', repo, 'a*.md', 'modified'), { success: true })
+  if (starred) assert.deepEqual(await h.invoke('git:revertFile', repo, 'a*.md', 'modified'), { success: true })
   assert.equal(fs.readFileSync(path.join(repo, 'note[1].md'), 'utf-8'), 'shared\n')
-  assert.equal(fs.readFileSync(path.join(repo, 'a*.md'), 'utf-8'), 'shared\n')
+  if (starred) assert.equal(fs.readFileSync(path.join(repo, 'a*.md'), 'utf-8'), 'shared\n')
   // The look-alikes keep the member's work: unchanged, and a deleted one stays deleted.
   assert.equal(fs.readFileSync(path.join(repo, 'note1.md'), 'utf-8'), 'mine\n')
   assert.equal(fs.existsSync(path.join(repo, 'ab.md')), false)
   // A new file named like a pattern, already staged: only it leaves the index, a shared look-alike stays shared.
+  if (!starred) return
   commitRepo(h.base, repo, { 'nx.md': 'shared\n' }, 'nx')
   fs.writeFileSync(path.join(repo, 'n*.md'), 'new\n')
   git(h.base, repo, ['add', '--', ':(literal)n*.md'])

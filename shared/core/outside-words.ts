@@ -78,6 +78,15 @@ export function restoreDoneExamples(connectors: readonly string[]): string {
 export const companyRestoredText = (connectors: readonly string[]) =>
   `会社のデータをバックアップから戻したため、自動の仕事と AI を止めました。戻す前にもう済んでいた仕事（${restoreDoneExamples(connectors)}）がないか確かめてから、管理画面で「自動の仕事」と「AI の緊急停止」を元に戻してください`
 
+/**
+ * A connector's service refused its key: the notice to owners / admins (`connection_broken`) and the admin console say it alike.
+ * Only what happened: one refusal may be the service's own passing fault, so never that the exchange has stopped. `connector`
+ * null: no name known.
+ */
+export const keyRefusedText = (connector: string | null, where = '管理画面の「つなぎ先」') =>
+  `${connector ?? OUTSIDE_FALLBACK} の鍵が断られました。${keyRefusedNext(where)}`
+export const keyRefusedNext = (where: string) => `続くようなら、${where}で新しい鍵にしてください`
+
 /** The emergency stop's reason after a restore (shown on the admin console's stop page; ≤ 500 characters). */
 export const restoreStopReason = (connectors: readonly string[]) =>
   `バックアップから戻したため、自動で止めました。戻す前にもう済んでいた仕事（${restoreDoneExamples(connectors)}）を確かめてから、止めるのをやめてください。`

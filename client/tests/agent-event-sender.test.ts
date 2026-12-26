@@ -131,8 +131,11 @@ test('events wait 60 s, then go out in one batch with the session cookie; sent e
   // Written to disk first (0600 file in a 0700 folder), nothing sent yet.
   const file = queueFile(dir, 'u1', 'c1')
   assert.deepEqual(readQueue(file).map(l => l.e.id), [a.id, b.id])
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600)
-  assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700)
+  // Windows has no such permissions; the app's folder there is the account's own (%APPDATA%).
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600)
+    assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700)
+  }
   assert.equal(server.calls.length, 0)
   await tick(sender, time, 58_000)
   assert.equal(server.calls.length, 0, 'not before the minute')

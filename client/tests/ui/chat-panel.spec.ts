@@ -1118,6 +1118,25 @@ test('a restored conversation is not saved back unchanged, and the conversation 
   await expect.poll(() => chat(page, c => c.requests.filter(r => r.path === 'saveChatSession').length), { timeout: 10_000 }).toBeGreaterThan(0)
 })
 
+// A sign-out stops the AI and closes the sign-in within half a second (main.ts STOPPED_REPLY_SAVE_MS), while the agent's
+// process, and so the stream, may go on for 2 s: the reply is over, and saved with why, at main's word.
+test('a reply main stopped is over and saved with the words that say why, before its stream closes', async ({ page }) => {
+  await openPreview(page, 'chat-header', { list: 'open', history: 'edit', turn: 'manual' })
+  await expect(page.getByText('見積書を作って', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await send(page, '続けて')
+  await turnStarted(page)
+  const within = await chat(page, async c => {
+    const at = performance.now()
+    for (const chunk of [{ type: 'text-start', id: 's' }, { type: 'text-delta', id: 's', delta: '※ AI を止めました。' }, { type: 'text-end', id: 's' }, { type: 'data-turn-stopped', data: { reason: 'signed-out' }, transient: true }]) c.send(chunk)
+    while (performance.now() - at < 3_000) {
+      if (c.requests.some(r => r.path === 'saveChatSession' && JSON.stringify(r.body).includes('AI を止めました'))) return performance.now() - at
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    return Infinity
+  })
+  expect(within).toBeLessThan(500)
+})
+
 test('editing a message resends it like a normal send: saved first without the later messages, its file references kept', async ({ page }) => {
   await openPreview(page, 'chat-header', { list: 'open', history: 'edit', turn: 'manual' })
   const first = page.getByText('見積書を作って', { exact: true })

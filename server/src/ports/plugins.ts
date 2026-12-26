@@ -264,6 +264,9 @@ export interface PluginRepository {
   /** The paced counts from `fromHour` on, newest first. */
   paced(pluginId: string, fromHour: string): Array<{ userId: string; hour: string; count: number }>
   prunePaced(beforeHour: string): void
+  /** The key value (its stamp) the connector's service refused last and since when, or null once it was accepted. */
+  keyRefusal(pluginId: string): { stamp: string; at: string } | null
+  setKeyRefusal(pluginId: string, refused: { stamp: string; at: string } | null): void
   install(pluginId: string): PluginInstallRow | null
   installs(): PluginInstallRow[]
   /**

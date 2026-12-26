@@ -23,6 +23,19 @@ test('ensureGitignoreUnionMerge declares the attribute once and keeps existing l
     assert.equal(lines[0], '*.pptx binary')
     assert.ok(lines.includes(GITIGNORE_UNION_ATTRIBUTE))
     assert.equal(ensureGitignoreUnionMerge(gitDir), false)
+
+    // A member's line in Shift_JIS (見積*.csv), with and without a line end after it, keeps its bytes.
+    const theirs = Buffer.concat([Buffer.from([0x8c, 0xa9, 0x90, 0xcf]), Buffer.from('*.csv binary')])
+    for (const end of ['', '\n', '\r\n']) {
+      const before = Buffer.concat([theirs, Buffer.from(end)])
+      fs.writeFileSync(file, before)
+      assert.equal(ensureGitignoreUnionMerge(gitDir), true)
+      const after = fs.readFileSync(file)
+      assert.deepEqual(after.subarray(0, before.length), before)
+      assert.match(after.subarray(before.length).toString(), end === '' ? /^\n# / : /^# /)
+      assert.ok(after.toString().split('\n').includes(GITIGNORE_UNION_ATTRIBUTE))
+      assert.equal(ensureGitignoreUnionMerge(gitDir), false)
+    }
   } finally {
     fs.rmSync(gitDir, { recursive: true, force: true })
   }

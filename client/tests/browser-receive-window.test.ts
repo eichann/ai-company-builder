@@ -8,7 +8,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type * as Fake from './browser-window-fake/electron'
 import { engine, opened, until } from './browser-window-fake/window'
-import { BROWSE_CLICKED_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browsePointScript } from '../shared/browser-browse-script'
+import { NO_PAGE_WRITES, operatePage } from '../electron/features/browser/page-operation'
+import { parseWorkAnswer } from '../shared/browser-frame-writes'
+import { BROWSE_CLICKED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFocusScript, browsePointScript } from '../shared/browser-browse-script'
+import { createOperatorTrail } from '../shared/browser-operator-trail'
 import type { BrowserFileDoor } from '../shared/browser-receive'
 import type { BrowserWorkHooks } from '../shared/browser-frame-writes'
 
@@ -121,6 +124,27 @@ void test('a press that did not go in is no press: what the person does next is 
     assert.deepEqual(w.told, ['over', `press ${w.contents.id} ${by}`, 'over'])
     w.window.close()
   }
+})
+
+void test('many fields filled in one answer end the press before like any other action, and are no press themselves', async () => {
+  const w = await reading()
+  const world = w.contents.world
+  const looked = JSON.stringify({ address: 'https://op.test/', elements: [{ ref: 1, role: 'button', name: '出力' }, { ref: 2, role: 'textbox', name: '店' }, { ref: 3, role: 'textbox', name: '品' }] })
+  w.contents.world = code => code === BROWSER_SNAPSHOT_SCRIPT ? looked
+    : code === browseFocusScript(2) || code === browseFocusScript(3) ? true
+      : code === BROWSE_TYPED_VALUE_SCRIPT ? JSON.stringify({ value: 'みほん' }) : world(code)
+  const answers = ['{"do":"click","ref":1}', '{"do":"fill","fields":[{"ref":2,"text":"みほん"},{"ref":3,"text":"みほん"}]}', '{"do":"wait","seconds":1}']
+  const trail = createOperatorTrail('browse', 'bulk')
+  await operatePage({
+    win: w.window.browse, writes: NO_PAGE_WRITES, record: { trail, log: [] },
+    operator: { toolset: 'bulk', ask: async () => ({ ok: true, text: answers.shift()! }) },
+    task: { host: 'op.test', items: 0, values: [], material: () => null, read: (text, snapshot) => parseWorkAnswer(text, { snapshot, items: 0, phase: 'work', adhoc: true, domain: 'op.test' }) },
+    going: { current: () => true, whyNot: () => 'context-changed', nextStep: async () => null, steps: 3, timeLeft: () => 60_000, signal: go() },
+  })
+  const steps = w.told.filter(t => /^(over|press|end)/.test(t))
+  assert.deepEqual(trail.view().steps.map(s => [s.action, s.fill?.names.length]), [['click', undefined], ['fill', 2], ['wait', undefined]])
+  assert.deepEqual(steps, ['over', `press ${w.contents.id} mouse`, 'over', 'over'])
+  w.window.close()
 })
 
 void test('a read that was let go is told with its window and its end; one refused, and a write, are not', async () => {

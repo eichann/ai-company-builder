@@ -790,7 +790,8 @@ export function browsePointScript(ref: number): string {
 
 /**
  * Focuses a text field and selects what is in it (what is typed next replaces it): true; `'moved'` when the element is not
- * what the snapshot showed (nothing focused); null when it could not be focused.
+ * what the snapshot showed (nothing focused); `'not-editable'`, `'password'`… when it
+ * is no text field once focused; null when it could not be focused.
  */
 export function browseFocusScript(ref: number): string {
   return `(() => {
@@ -802,7 +803,10 @@ export function browseFocusScript(ref: number): string {
   el.focus()
   if (typeof el.select === 'function') el.select()
   else if (el.isContentEditable) { const range = document.createRange(); range.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(range) }
-  return document.activeElement === el
+  if (document.activeElement !== el) return false
+  // Still a text field now that it has the focus: only then is it typed into.
+  const now = a.focus()
+  return now.ok ? true : now.why
 })()`
 }
 

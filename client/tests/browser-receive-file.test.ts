@@ -389,6 +389,51 @@ void test('one at a time in the whole app, and no other until the engine has let
   assert.equal(second.take(new Item(`${SITE}/c`)), true)
 })
 
+void test('signed out while one arrives: nothing of it stays, also when it can only be removed once the engine lets go', async t => {
+  for (const [windowFirst, heldOpen] of [[false, false], [true, false], [false, true], [true, true]]) {
+    const { w, item, store, door, outcome, left } = arriving()
+    fs.writeFileSync(item.file, 'a,b')
+    item.answersCancel = false
+    // As on Windows: a file the engine still writes cannot be removed.
+    const refusing = heldOpen ? t.mock.method(fs, 'rmSync', () => { throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }) }) : null
+    // The store's own turn and the window's closing, in either order.
+    if (windowFirst) { door.end(); store.clear() } else { store.clear(); door.end() }
+    refusing?.mock.restore()
+    await until(() => item.cancelled)
+    item.emit('done', {}, 'cancelled')
+    assert.equal(await outcome(), 'stopped')
+    await until(() => left().length === 0)
+    assert.deepEqual(w.got, [])
+    const next = world({ store })
+    next.press(); next.reads_()
+    const its = new Item()
+    assert.equal(next.take(its), true, 'the next person receives again')
+    its.whole()
+    assert.equal(await next.outcome(), 'file-received')
+  }
+})
+
+void test('what is still cleared away of the one who signed out leaves the next person\'s file alone', async () => {
+  const before = arriving()
+  before.item.answersCancel = false
+  before.store.clear()
+  before.door.end()
+  const next = world({ store: before.store })
+  next.press(); next.reads_()
+  const item = new Item()
+  assert.equal(next.take(item), true)
+  fs.writeFileSync(item.file, CSV)
+  before.item.emit('done', {}, 'cancelled')
+  assert.equal(await before.outcome(), 'stopped')
+  await wait(50)
+  assert.ok(fs.existsSync(item.file))
+  const third = world({ store: before.store })
+  third.press(); third.reads_()
+  assert.equal(third.take(new Item()), false, 'its place is still taken')
+  item.whole()
+  assert.deepEqual([await next.outcome(), next.got], ['file-received', [['在庫.csv', CSV]]])
+})
+
 void test('the folder is emptied as the app starts; when it cannot be, or another copy of the app has it, nothing is received', async () => {
   const root = path.join(makeTempDir('acb-receive-'), 'received')
   fs.mkdirSync(path.join(root, 'left'), { recursive: true })

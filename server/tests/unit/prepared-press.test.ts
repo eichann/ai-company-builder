@@ -18,6 +18,7 @@ import type { AiRunOperationRow, AiRunPress } from '../../src/ports/ai-runs'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import type { Member } from '../../src/services/access'
 import type { ApprovalView } from '../../../shared/types/approvals'
+import type { PluginOperationRow } from '../../src/ports/plugins'
 import type { OutboundMailView } from '../../../shared/types/outbound-mail'
 import type { AiRunView } from '../../../shared/types/ai-runs'
 import { ok, refuse, type Refusal } from '../../src/services/outcome'
@@ -55,7 +56,13 @@ describe('a slot goes only when what it rests on went (slotGate)', () => {
     expect(pressOutcome(['sent', 'held'])).toBe('stopped')
     expect(pressOutcome(['sent', 'unknown'])).toBe('stopped')
     expect(pressOutcome(['sent', 'waiting'])).toBe('waiting')
+    // One that waits never hides one that did not go.
+    expect(pressOutcome(['waiting', 'not-sent'])).toBe('stopped')
     expect(pressOutcome(['sent', 'absent'])).toBe('done')
+    // Settled is only ever read of what was surely not sent.
+    expect(pressOutcome(['not-sent', 'sent'], [true, false])).toBe('done')
+    expect(pressOutcome(['unknown'], [true])).toBe('stopped')
+    expect(pressOutcome(['held'], [true])).toBe('stopped')
   })
 })
 
@@ -129,6 +136,9 @@ function world(o: {
   pluginOps?: Record<string, string>
   approve?: (id: string) => ReturnType<PressApprovals['approve']>
   send?: (id: string) => ReturnType<PressMail['send']>
+  /** The writes started on the deal, newest first, and what the deal holds now. */
+  writes?: Array<Partial<PluginOperationRow> & { fields: string }>
+  dealNow?: Record<string, unknown>
   /** Why a mail may not go with its files now, by its id. */
   fileRefusals?: Record<string, Refusal>
   /** The run's record's meetings (`at`: when held) and the 案 of each; absent: the press is given no records. */
@@ -173,7 +183,9 @@ function world(o: {
       return true
     },
   }
-  const plugins = { operation: (id: string) => (o.pluginOps?.[id] ? { id, state: o.pluginOps[id] } : null) }
+  const plugins = { operation: (id: string) => (o.pluginOps?.[id] ? { id, state: o.pluginOps[id] } : null),
+    operationsOn: (_p: string, _r: string, limit: number) => (o.writes ?? []).slice(0, limit),
+    startedOperationOf: (id: string) => (o.writes ?? []).find(w => w.approvalId === id && w.state !== 'failed') ?? null }
   // The 案: each its state and version, moved only by `adopt` below (a proposed one at its version → todo).
   const props = new Map((o.proposals ?? []).map((p, i) => [p.id, { type: 'task', state: 'proposed', version: 1, title: `案${i}`, may: true, ...p }]))
   const meetings = new Map((o.meetings ?? []).map(m => [m.id, m]))
@@ -187,7 +199,7 @@ function world(o: {
       : [...props.values()].filter(p => p.meeting === id).map(p => ({ sourceId: p.id, name: 'meeting', targetId: id }))),
     byIds: (ids: string[]) => ids.flatMap(id => meetings.has(id) ? [{ id, type: 'meeting', removedAt: null, createdAt: 'x' }]
       : props.has(id) ? [{ id, type: props.get(id)!.type, title: props.get(id)!.title, removedAt: null, createdAt: `2026-12-20T07:00:0${[...props.keys()].indexOf(id)}Z` }] : []),
-    states: (ids: string[]) => ids.flatMap(id => meetings.has(id) ? [{ recordId: id, state: 'read', version: 1, fields: JSON.stringify({ meeting_at: meetings.get(id)!.at }) }]
+    states: (ids: string[]) => ids.flatMap(id => id === 'deal-abc123' && o.dealNow ? [{ recordId: id, state: 'open', version: 1, fields: JSON.stringify(o.dealNow) }] : meetings.has(id) ? [{ recordId: id, state: 'read', version: 1, fields: JSON.stringify({ meeting_at: meetings.get(id)!.at }) }]
       : props.has(id) ? [{ recordId: id, state: props.get(id)!.state, version: props.get(id)!.version, fields: JSON.stringify({ assignee: 'u1', due: '2027-01-08' }) }] : []),
   }
   const companyData = { forCompany: () => ({ aiRuns, plugins, records }) } as unknown as CompanyDataSource
@@ -319,8 +331,8 @@ describe('what is pressed is what was shown, slot by slot', () => {
     }
   })
 
-  it('a write left not settled (an earlier one still open, changed outside after ours) or a slot that throws is 分からない, never 送れていない', async () => {
-    for (const code of ['WRITE_UNSETTLED', 'CHANGED_OUTSIDE', 'THROWS']) {
+  it('a write left not settled (an earlier one still open) or a slot that throws is 分からない, never 送れていない', async () => {
+    for (const code of ['WRITE_UNSETTLED', 'THROWS']) {
       const w = world({
         sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1')],
         approve: async () => { if (code === 'THROWS') throw new Error('settle failed'); return refuse('conflict', '…', { code }) },
@@ -328,6 +340,70 @@ describe('what is pressed is what was shown, slot by slot', () => {
       const r = await w.pressNow()
       expect(r.ok && r.value.press.slots.find(x => x.slot === 'amount')!.state, code).toBe('unknown')
     }
+  })
+})
+
+describe('a change refused because its fields hold something else now', () => {
+  const AT = '2026-12-23T09:00:00.000Z'
+  const LATER = '2026-12-23T09:30:00.000Z'
+  const change = (field: string, label: string, after: unknown) => ({ field, label, before: null, after }) as unknown as ApprovalView['changes'][number]
+  const request = approval('apr-1', { recordId: 'deal-abc123', createdAt: AT, changes: [change('amount', '金額', 950000), change('confidence', '確度', 'a'), change('next_step', '次の一歩', '見積りを送る')] })
+  const mine = (fields: Record<string, unknown>, over: Partial<PluginOperationRow> = {}) =>
+    ({ id: 'w', state: 'applied', actorId: 'u1', actorKind: 'human', approvedBy: null, approvalId: null, createdAt: LATER, fields: JSON.stringify(fields), ...over }) as Partial<PluginOperationRow> & { fields: string }
+  const pressed = async (o: { writes?: ReturnType<typeof mine>[]; dealNow?: Record<string, unknown>; sends?: PluginStepSend[]; request?: ApprovalView }) => {
+    const a = o.request ?? request
+    const w = world({
+      sends: o.sends ?? [AMOUNT, { ...MAIL, restsOn: [] }], approvals: [a], drafts: [draft('mail-1')], writes: o.writes, dealNow: o.dealNow,
+      approve: async id => { w.approvals.set(id, { ...a, state: 'stale' }); return refuse('conflict', '外で変わっています', { code: 'CHANGED_OUTSIDE' }) },
+    })
+    const r = await w.pressNow()
+    if (!r.ok) throw new Error(JSON.stringify(r))
+    return { ...r.value.press.slots.find(x => x.slot === 'amount')!, outcome: r.value.press.outcome, mail: r.value.press.slots.find(x => x.slot === 'thanks')!.state }
+  }
+
+  it('every field is the presser\'s later value, or what it would have written: done, and never said to be sent', async () => {
+    expect(await pressed({ writes: [mine({ amount: 900000, next_step: '電話する' })], dealNow: { amount: 900000, confidence: 'a', next_step: '電話する' } }))
+      .toMatchObject({ outcome: 'done', state: 'not-sent', overtaken: { mine: ['金額', '次の一歩'], same: ['確度'], left: [] }, mail: 'sent' })
+    expect(await pressed({ writes: [], dealNow: { amount: 950000, confidence: 'a', next_step: '見積りを送る' } }))
+      .toMatchObject({ outcome: 'done', state: 'not-sent', error: 'もう同じ内容になっています', overtaken: { mine: [], same: ['金額', '確度', '次の一歩'], left: [] } })
+  })
+
+  it('a field left over is named, and the press is never done', async () => {
+    const r = await pressed({ writes: [mine({ amount: 900000 }, { actorKind: 'ai', actorId: 'u2', approvedBy: 'u1', approvalId: 'apr-9' })], dealNow: { amount: 900000, confidence: 'c', next_step: 'x' } })
+    expect(r).toMatchObject({ outcome: 'stopped', state: 'not-sent', overtaken: { mine: ['金額'], same: [], left: ['確度', '次の一歩'] }, mail: 'sent' })
+    expect(r.error).toContain('確度・次の一歩は変えていません')
+  })
+
+  it('a mail that rests on it is held, though nothing of it is left to do', async () => {
+    expect(await pressed({ sends: [AMOUNT, MAIL], writes: [mine({ amount: 900000 })], dealNow: { amount: 900000, confidence: 'a', next_step: '見積りを送る' } }))
+      .toMatchObject({ outcome: 'stopped', mail: 'held', overtaken: { left: [] } })
+  })
+
+  it('what is there is the presser\'s only when their own newest write put it there', async () => {
+    const dealNow = { amount: 900000, confidence: 'a', next_step: '見積りを送る' }
+    const theirs = mine({ amount: 900000 }, { actorId: 'u2' })
+    for (const [why, writes] of Object.entries({
+      'someone else wrote it': [theirs], 'someone else wrote it after': [theirs, mine({ amount: 900000 })],
+      'their AI wrote it': [mine({ amount: 900000 }, { actorKind: 'ai' })], 'changed again outside': [mine({ amount: 800000 })],
+      'not known to have arrived': [mine({ amount: 900000 }, { state: 'sent-unknown' })], 'before the change was prepared': [mine({ amount: 900000 }, { createdAt: '2026-12-23T08:00:00.000Z' })],
+    })) {
+      const r = await pressed({ writes, dealNow })
+      expect(r, why).toMatchObject({ outcome: 'stopped', state: 'not-sent', error: '外で変わっています' })
+      expect(r.overtaken, why).toBeUndefined()
+    }
+  })
+
+  it('分からない whenever a write of it may have left: one of its own, an approved one that names no request, or more writes than are looked through', async () => {
+    const own = mine({ amount: 900000 })
+    const dealNow = { amount: 900000, confidence: 'a', next_step: '見積りを送る' }
+    for (const state of ['pending', 'sent-unknown', 'external-ok', 'applied', 'observed'] as const) {
+      expect(await pressed({ writes: [own, mine({ amount: 950000 }, { state, approvalId: 'apr-1', approvedBy: 'u1' })], dealNow }), state).toMatchObject({ outcome: 'stopped', state: 'unknown' })
+      expect(await pressed({ writes: [own, mine({ amount: 950000 }, { state, approvedBy: 'u1' })], dealNow }), `${state}, unnamed`).toMatchObject({ outcome: 'stopped', state: 'unknown' })
+    }
+    expect(await pressed({ writes: Array.from({ length: 200 }, () => own), dealNow })).toMatchObject({ state: 'unknown' })
+    expect(await pressed({ request: { ...request, recordId: null }, writes: [own], dealNow })).toMatchObject({ state: 'unknown' })
+    // The control: one refused for sure never left.
+    expect(await pressed({ writes: [own, mine({ amount: 950000 }, { state: 'failed', approvalId: 'apr-1', approvedBy: 'u1' })], dealNow })).toMatchObject({ outcome: 'done', state: 'not-sent' })
   })
 })
 

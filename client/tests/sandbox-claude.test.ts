@@ -9,7 +9,7 @@ import { mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import type { claudeCode } from 'ai-sdk-provider-claude-code'
-import { createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
+import { CLAUDE_NEVER_GIVEN_TOOLS, createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
 import type { TurnSandbox } from '../electron/agents/connection'
 import type { WriteGuard } from '../electron/write-guard'
 import { SANDBOX_MESSAGES, decideTurnSandbox, resolveSandbox, sandboxPlatform } from '../shared/agents/sandbox-policy'
@@ -90,7 +90,7 @@ test('observe or off: the CLI runs exactly as before (no sandbox, no extra denie
   await text(connection.createChatModel({ appSessionId: 'o2' }))
   for (const options of calls) {
     assert.equal(options.sandbox, undefined)
-    assert.equal(options.settings?.permissions, undefined)
+    assert.deepEqual(options.settings.permissions.deny, [...CLAUDE_NEVER_GIVEN_TOOLS], 'only what no turn is given')
     assert.equal(options.settings?.sandbox, undefined)
   }
 })

@@ -72,6 +72,9 @@ export const connectionLineTone = (problem: PluginProblem) => (PROBLEM_STOP[prob
 /** What a business says while its exchange with the outside service is stopped (e.g. 「HubSpot との行き来は止まっています」). */
 export const connectionStopped = (label: string) => `${label} との行き来は止まっています`
 
+/** A connector whose service refused its key (`PluginInstallView.keyRefused`), on its badge; the sentences are `keyRefusedText`'s. */
+export const KEY_REFUSED_WORD = '鍵が断られました'
+
 /** The server's own sentence, when it names what is needed in plain words (the connector a business needs). */
 const serverSentence = (body: Record<string, unknown> | null) => (typeof body?.error === 'string' ? body.error : null)
 

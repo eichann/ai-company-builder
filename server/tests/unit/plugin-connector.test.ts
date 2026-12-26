@@ -32,6 +32,7 @@ type Scripted = { status: number; headers?: Array<[string, string]>; body?: stri
 function world(script: Scripted[]) {
   const sent: UpstreamRequest[] = []
   const waits: number[] = []
+  const ofKey: Array<[string, boolean]> = []
   let clock = 1_000_000
   const upstream: UpstreamClient = {
     async send(req) {
@@ -48,11 +49,13 @@ function world(script: Scripted[]) {
     credential: () => ({ header: 'authorization', format: 'Bearer {key}' }),
     sleep: async ms => { waits.push(ms); clock += ms },
     nowMs: () => clock,
+    keyStamp: () => 'k1.v1', keyAnswered: (_c, connectorId, stamp, accepted) => { ofKey.push([`${connectorId}/${stamp}`, accepted]) },
   })
-  return { connector, sent, waits }
+  return { connector, sent, waits, ofKey }
 }
 
 const go = async () => null
+const NO_KEY_NEWS = { keyStamp: () => null, keyAnswered: () => {} }
 
 describe('the connector', () => {
   it('sends only declared calls with a plain id, to the declared host, the key only in its header', async () => {
@@ -79,7 +82,7 @@ describe('the connector', () => {
     const connector = createPluginConnector({
       upstream: { async send(req) { sent.push(req); throw new KekUnavailableError('KEK_UNREACHABLE') } },
       reveal: async () => { if (down) throw new KekUnavailableError('KEK_UNREACHABLE'); return testSecret(KEY) },
-      credential: () => ({ header: 'authorization', format: 'Bearer {key}' }), sleep: async () => {}, nowMs: () => 1,
+      credential: () => ({ header: 'authorization', format: 'Bearer {key}' }), sleep: async () => {}, nowMs: () => 1, ...NO_KEY_NEWS,
     })
     const write = () => connector.call('co', plugin, { endpoint: 'update', object: 'deal', id: '1000000001', body: { properties: { amount: '1' } } }, go)
     expect(await write()).toEqual({ ok: false, kind: 'not-sent', reason: 'vault-unavailable' })
@@ -98,7 +101,7 @@ describe('the connector', () => {
       upstream: { async send(req) { sent.push(req); return { ok: false, reason: 'refused' } } },
       reveal: async () => { await Promise.resolve(); allowed = false; return testSecret(KEY) },
       credential: () => ({ header: 'authorization', format: 'Bearer {key}' }),
-      sleep: async () => {}, nowMs: () => 1,
+      sleep: async () => {}, nowMs: () => 1, ...NO_KEY_NEWS,
     })
     const r = await connector.call('co', plugin, { endpoint: 'get', object: 'deal', id: '1000000001', query: {} }, async () => (allowed ? null : 'not-allowed'))
     expect(r).toEqual({ ok: false, kind: 'not-sent', reason: 'not-allowed' })
@@ -120,7 +123,7 @@ describe('the connector', () => {
       },
       reveal: async () => testSecret(KEY),
       credential: () => ({ header: 'authorization', format: 'Bearer {key}' }),
-      sleep: async () => {}, nowMs: () => 1,
+      sleep: async () => {}, nowMs: () => 1, ...NO_KEY_NEWS,
     })
     const r = await connector.call('co', plugin, { endpoint: 'update', object: 'deal', id: '1000000001', body: { properties: {} } }, withNow(async () => null, () => (allowed ? null : 'not-allowed')))
     expect(r.ok).toBe(false)
@@ -184,7 +187,7 @@ describe('the connector', () => {
         return { ok: true, response: { status: 200, headers: [], body: (async function* () { yield new TextEncoder().encode('{}') })(), viaPrivateAddress: false } }
       },
     }
-    const connector = createPluginConnector({ upstream, reveal: async () => testSecret(KEY), credential: () => null, sleep: async () => {}, nowMs: () => 1 })
+    const connector = createPluginConnector({ upstream, reveal: async () => testSecret(KEY), credential: () => null, sleep: async () => {}, nowMs: () => 1, ...NO_KEY_NEWS })
     const call = { method: 'GET' as const, path: '/threads/{id}', id: 'T-1', actor: { member: 'acb_member_u1', email: null } }
     expect(await connector.callDeclared('co', inbox, { ...call, lastCheck: () => (moved ? 'work-moved' : null) }, go)).toEqual({ ok: false, kind: 'not-sent', reason: 'stopped' })
     expect(sent).toHaveLength(0)
@@ -194,6 +197,19 @@ describe('the connector', () => {
     expect(await connector.callDeclared('co', inbox, { ...call, lastCheck: () => { asked++; return 'work-moved' } }, go)).toEqual({ ok: false, kind: 'not-sent', reason: 'work-moved' })
     expect(moved).toBe(false)
     expect(asked).toBe(1)
+  })
+
+  it('only a 401 says the key is refused, only a 2xx that it is accepted; busy, broken, forbidden or lost says nothing of it', async () => {
+    const said = async (script: Scripted[]) => {
+      const { connector, ofKey } = world(script)
+      await connector.call('co', plugin, { endpoint: 'get', object: 'deal', id: '1', query: {} }, go)
+      return ofKey
+    }
+    expect(await said([{ status: 401 }])).toEqual([['sample-hub/k1.v1', false]])
+    expect(await said([{ status: 200, body: '{}' }])).toEqual([['sample-hub/k1.v1', true]])
+    for (const other of [{ status: 429 }, { status: 503 }, { status: 403 }, { status: 400 }, { fail: 'timeout' as const }]) {
+      expect(await said([other, other, other, other, other]), JSON.stringify(other)).toEqual([])
+    }
   })
 
   it('an error answer never carries the outside body or the key into the result', async () => {
