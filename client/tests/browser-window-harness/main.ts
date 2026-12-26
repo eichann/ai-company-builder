@@ -866,7 +866,7 @@ async function workScenarios(win: BrowserShellWindow, sites: Sites) {
   out.permitsForPastMax = calls.filter(c => c.kind === 'permit').length - permitsBefore
   // The answer lost: sent once, then nothing more in the run.
   out.lost = await js(`lost()`)
-  out.lockedAfterLost = writer.locked()
+  out.lockedAfterLost = writer.halted() === 'in-doubt'
   await wait(1500)
   out.afterLost = await js(`save('f')`)
   const ses = page.session
