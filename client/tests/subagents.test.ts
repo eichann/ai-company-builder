@@ -102,6 +102,8 @@ test('a read-only turn: inside a sub-agent only read tools run, whatever its def
     assert.equal(denied(await decide({ tool_name: tool, ...inside })), READER_TOOL_REFUSAL, tool)
   }
   for (const tool of ['Read', 'Grep', recordToolId('records_get')]) assert.equal(denied(await decide({ tool_name: tool, ...inside })), undefined, tool)
+  // Its report to the conversation that started it (auto mode; without it nothing comes back, seen on 2.1.358).
+  assert.equal(denied(await decide({ tool_name: 'SubagentHandback', tool_input: { message: 'x' }, ...inside })), undefined)
   // The parent's own calls are not the sub-agent rule's business (its tools are the turn's).
   assert.equal(denied(await decide({ tool_name: recordToolId('records_create') })), undefined)
 })

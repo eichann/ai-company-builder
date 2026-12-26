@@ -36,6 +36,9 @@ export function subagentLaunchInput(input: unknown): Record<string, unknown> {
 /** The built-in tools the read-only helper has (no AskUserQuestion: the parent asks the member). */
 export const CLAUDE_READER_BUILTIN_TOOLS: readonly string[] = ['Read', 'Glob', 'Grep']
 
+/** How a sub-agent hands its report to the conversation that started it (Claude Code's auto mode): refused, the report is lost. */
+const SUBAGENT_REPORT_TOOL = 'SubagentHandback'
+
 export const READER_REFUSAL = `この会話で手分けに使えるのは、読むだけの手伝い「${READER_SUBAGENT}」だけです。`
 export const READER_TOOL_REFUSAL = 'サブエージェントは読むことだけができます。書き込み・送信・カードの提案は、元の会話で行ってください。'
 
@@ -54,12 +57,12 @@ export function claudeReaderAgent(readerTools: ReadonlySet<string>): AgentDefini
 /**
  * A `read` turn's PreToolUse decision about sub-agents: the refusal, or undefined when the call may go on to the other
  * checks. A sub-agent launch must name `READER_SUBAGENT`; a call made inside a sub-agent (`agent_id`) must be one of
- * `readerTools`.
+ * `readerTools`, or its report.
  */
 export function readOnlySubagentRefusal(input: { tool_name?: unknown; tool_input?: unknown; agent_id?: unknown }, readerTools: ReadonlySet<string>): string | undefined {
   const tool = String(input.tool_name)
   const inside = typeof input.agent_id === 'string' && input.agent_id !== ''
-  if (inside) return readerTools.has(tool) ? undefined : READER_TOOL_REFUSAL
+  if (inside) return readerTools.has(tool) || tool === SUBAGENT_REPORT_TOOL ? undefined : READER_TOOL_REFUSAL
   if (!CLAUDE_SUBAGENT_TOOLS.includes(tool)) return undefined
   const type = (input.tool_input as { subagent_type?: unknown } | null | undefined)?.subagent_type
   return type === READER_SUBAGENT ? undefined : READER_REFUSAL
