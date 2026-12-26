@@ -15,7 +15,7 @@
  * logged.
  */
 import { createInterface } from 'node:readline'
-import { neverRan, startHostProcess, stopHostProcess } from '../host-process'
+import { neverRan, onInputRefused, startHostProcess, stopHostProcess } from '../host-process'
 import { agentEnv } from './agent-env'
 import { WEB_READER_SYSTEM_PROMPT, checkWebUrl, type WebResearchDepth } from '../../shared/web-research'
 import { WEB_READER_MAX_ANSWER, WEB_READER_MAX_OUTPUT, WebReaderError, type WebReaderJob, type WebReaderResult } from './web-reader'
@@ -116,7 +116,7 @@ export function runClaudeWebReader(job: WebReaderJob): Promise<WebReaderResult> 
     timer = setTimeout(() => finish(new WebReaderError('timeout', 'reader timed out')), job.timeoutMs)
     job.signal.addEventListener('abort', cancel, { once: true })
     child.on('error', () => finish(new WebReaderError('unavailable', 'could not start Claude Code')))
-    child.stdin.on('error', () => finish(new WebReaderError('unavailable', 'could not write to Claude Code')))
+    onInputRefused(child, () => finish(new WebReaderError('unavailable', 'could not write to Claude Code')))
     child.stdout.on('data', (chunk: Buffer) => {
       bytes += chunk.length
       if (bytes > WEB_READER_MAX_OUTPUT) finish(new WebReaderError('too-long', 'reader output too long'))
