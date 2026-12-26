@@ -1167,7 +1167,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // 「人に聞いて続ける」: what a run that waits asked a colleague. No route reaches it yet.
   const runQuestions = createRunQuestions({
     ...shared, waits: aiRuns.waits, memberOf: access.memberOf, actsFor,
-    reads: (member, recordIds, whole) => records.readsAll(member, recordIds, whole),
+    workOf: (member, recordId) => { const work = records.detailNow(member, recordId); return work.ok ? { title: work.value.record.title } : null },
     appAnswers: (companyId, userId) => RUN_QUESTIONS_APP_VERSION !== null
       && meetsMinimumAppVersion(repos.clientActivity.forCompany(companyId).get(userId)?.client_version, RUN_QUESTIONS_APP_VERSION),
     changed: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),

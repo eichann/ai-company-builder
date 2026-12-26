@@ -116,7 +116,7 @@ export interface CompanyData {
   readonly sheetCopies: SheetCopyRepository
   /** 「OK を省く」: waivers given, the writes through them, who declined (ports/ok-waivers.ts). */
   readonly okWaivers: OkWaiverRepository
-  /** A run that waits, and what it read (ports/run-waits.ts); the question it waits for (ports/run-questions.ts). */
+  /** A run that waits (ports/run-waits.ts); the question it waits for (ports/run-questions.ts). */
   readonly runWaits: RunWaitRepository
   readonly runQuestions: RunQuestionRepository
   /** 「任せた催促」: what a member entrusted, and what became of each round (ports/entrusted-reminders.ts). */

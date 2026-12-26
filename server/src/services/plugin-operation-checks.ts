@@ -5,7 +5,7 @@
  * is linked through the current connection, `who`; the policy gates; and the
  * precheck repeated right before every send. Nothing is sent or written here.
  */
-import { claimedInConversation } from '../../shared/core/ai-run-machine'
+import { claimedAt } from '../../shared/core/ai-run-machine'
 import { FULL_ACCESS_ROLES } from '../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
 import {
@@ -124,7 +124,7 @@ export function stepAllowsCall(step: Pick<PluginStep, 'tools' | 'start'>, manife
  */
 export function runClaimedIn(handle: Pick<CompanyData, 'aiRuns'>, userId: string, conversationId: string | null | undefined, nowMs: number): string | null {
   if (!conversationId) return null
-  return claimedInConversation(handle.aiRuns.openOf(userId), conversationId, nowMs)?.id ?? null
+  return handle.aiRuns.openOf(userId).find(r => r.conversationId === conversationId && claimedAt(r, nowMs))?.id ?? null
 }
 
 /** May a step use a connector role (`mail.send`): declared as is, or the bare role (`mail`) for all its operations. */

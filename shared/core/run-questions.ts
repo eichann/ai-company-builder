@@ -1,7 +1,7 @@
 /**
  * 「人に聞いて続ける」 (owner decision 2026-12-26): in the middle of a business plugin's step the AI meets something the
- * step does not say, asks one colleague one thing, ends its run, and the same work goes on once when the answer is
- * there. No plugin declares anything for it. The rules here are the server's (services/run-questions.ts) and the words
+ * step does not say, writes one question to one colleague and ends its run; the work's person reads it and presses
+ * ［聞く］ (always: the AI sends nothing by itself), and the same work goes on once when the answer is there. No plugin declares anything for it. The rules here are the server's (services/run-questions.ts) and the words
  * the app shows; the wait itself knows nothing of questions (services/run-waits.ts).
  *
  * A question only asks for a fact: it has no due date, no assignee, no approval — such a field is refused, not ignored.
@@ -12,7 +12,7 @@ import { PLUGIN_RUN_STEP_SEPARATOR } from './plugin-run-step-name'
 
 export const RUN_QUESTION_MAX = 300
 export const RUN_ANSWER_MAX = 1000
-/** 「ここまでに済ませたこと」: for whoever goes on with the work and their AI, never for the one who is asked. */
+/** 「ここまでに済ませたこと」: the AI's note to its own next turn, which no person has seen off — for the run's own person alone. */
 export const RUN_SO_FAR_MAX = 2000
 /** Questions of one run: past this the AI hands the work to its person as before. */
 export const RUN_QUESTIONS_PER_RUN = 3
@@ -65,8 +65,6 @@ export interface RunQuestionAsk {
   to: string
   question: string
   soFar: string | null
-  /** The app says nothing was read outside this server (`onlyHere`); absent from it, false. */
-  onlyHere: boolean
 }
 
 // Line breaks and tabs are writing; other control characters are not.

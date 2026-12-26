@@ -11,7 +11,7 @@ export interface RunQuestionRow {
   question: string | null
   answer: string | null
   answeredBy: string | null
-  /** Who sent it with a press; null: it went by itself. */
+  /** Who read it and pressed ［聞く］; null: it did not go. */
   pressedBy: string | null
   createdAt: string
   sentAt: string | null
@@ -23,11 +23,12 @@ export interface RunQuestionRepository {
   ofWait(waitId: string): RunQuestionRow | null
   /** With the member now, newest first, at most `limit`. */
   openTo(userId: string, limit: number): RunQuestionRow[]
-  insert(row: RunQuestionRow): void
+  /** A new one, not sent: only `move` takes it to anyone. */
+  propose(q: Pick<RunQuestionRow, 'id' | 'waitId' | 'askedBy' | 'askedTo' | 'createdAt'> & { question: string }): void
   /** Move it if it is still in `from`; false = it was not (nothing written). */
   move(id: string, from: RunQuestionState, to: RunQuestionState, change: Partial<Pick<RunQuestionRow, 'pressedBy' | 'sentAt' | 'answer' | 'answeredBy' | 'answeredAt'>>): boolean
   /** A member left the company: what is still with them goes back to the works' people. */
   giveBackFrom(userId: string): void
-  /** The words of a record's own waits, and of every run that opened it: questions, answers, what was done until then. */
+  /** The words of the waits of a record, and of the works linked with it: questions, answers, what was done until then. */
   eraseWordsAbout(recordId: string): void
 }

@@ -203,10 +203,8 @@ const LATER_TABLES = [
   'ok_waivers',
   'ok_waiver_uses',
   'ok_waiver_declines',
-  // 「人に聞いて続ける」 (services/run-questions.ts): a run that waits, what it read, its question.
+  // 「人に聞いて続ける」 (services/run-questions.ts): a run that waits, its question.
   'run_waits',
-  'run_reading',
-  'run_opened_records',
   'run_questions',
   // 「任せた催促」 (services/mail/entrusted-reminders.ts): what was entrusted, and its rounds.
   'entrusted_reminders',

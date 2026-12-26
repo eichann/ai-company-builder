@@ -24,9 +24,9 @@ export function sqliteRunQuestionRepository(conn: Database.Database, companyId: 
       return (conn.prepare(`SELECT ${COLUMNS} FROM run_questions WHERE company_id = ? AND asked_to = ? AND state = 'open' ORDER BY sent_at DESC, id LIMIT ?`)
         .all(companyId, userId, limit) as DbRow[]).map(toRow)
     },
-    insert(q) {
-      conn.prepare(`INSERT INTO run_questions (company_id, ${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(companyId, q.id, q.waitId, q.askedBy, q.askedTo, q.state, q.question, q.answer, q.answeredBy, q.pressedBy, q.createdAt, q.sentAt, q.answeredAt)
+    propose(q) {
+      conn.prepare("INSERT INTO run_questions (company_id, id, wait_id, asked_by, asked_to, state, question, created_at) VALUES (?, ?, ?, ?, ?, 'proposed', ?, ?)")
+        .run(companyId, q.id, q.waitId, q.askedBy, q.askedTo, q.question, q.createdAt)
     },
     move(id, from, to, c) {
       return conn.prepare(`UPDATE run_questions SET state = ?, pressed_by = COALESCE(?, pressed_by), sent_at = COALESCE(?, sent_at),
@@ -38,10 +38,11 @@ export function sqliteRunQuestionRepository(conn: Database.Database, companyId: 
       conn.prepare("UPDATE run_questions SET state = 'not_mine' WHERE company_id = ? AND asked_to = ? AND state = 'open'").run(companyId, userId)
     },
     eraseWordsAbout(recordId) {
-      const about = `SELECT w.id FROM run_waits w WHERE w.company_id = ? AND (w.record_id = ?
-        OR EXISTS (SELECT 1 FROM run_opened_records o WHERE o.company_id = w.company_id AND o.run_id = w.run_id AND o.record_id = ?))`
-      conn.prepare(`UPDATE run_questions SET question = NULL, answer = NULL WHERE company_id = ? AND wait_id IN (${about})`).run(companyId, companyId, recordId, recordId)
-      conn.prepare(`UPDATE run_waits SET so_far = NULL WHERE company_id = ? AND id IN (${about})`).run(companyId, companyId, recordId, recordId)
+      const about = `SELECT w.id FROM run_waits w WHERE w.company_id = ? AND (w.record_id = ? OR EXISTS (SELECT 1 FROM record_links l
+        WHERE l.company_id = w.company_id AND ((l.source_id = w.record_id AND l.target_id = ?) OR (l.source_id = ? AND l.target_id = w.record_id))))`
+      const at = [companyId, companyId, recordId, recordId, recordId]
+      conn.prepare(`UPDATE run_questions SET question = NULL, answer = NULL WHERE company_id = ? AND wait_id IN (${about})`).run(...at)
+      conn.prepare(`UPDATE run_waits SET so_far = NULL WHERE company_id = ? AND id IN (${about})`).run(...at)
     },
   }
 }

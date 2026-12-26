@@ -2,10 +2,12 @@
 import type { RunQuestionState } from '../core/run-questions'
 
 /** What a claim hands to the AI that goes on with a run which waited, at every claim until the run is done. */
-export type RunContinuation =
-  | { soFar: string | null; answers: Array<{ question: string; answer: string; by: string; at: string }> }
-  /** Its questions rest on something this member cannot read (or nobody can say they can): said, never shown. */
-  | { withheld: true }
+export interface RunContinuation {
+  /** Only for the member the run was for; null for a new person of the work or a stand-in. */
+  soFar: string | null
+  /** For whoever goes on with the work: a person read each question before it went, or before answering it. */
+  answers: Array<{ question: string; answer: string; by: string; at: string }>
+}
 
 /** A question with the member now. */
 export interface AskedQuestionView {
@@ -23,9 +25,9 @@ export interface WaitingQuestionView {
   id: string
   to: string
   state: Exclude<RunQuestionState, 'answered'>
-  /** ［聞く］ would send it now; false: only ［自分で答える］ and ［取り下げる］ are left. */
+  /** ［聞く］ would send it now; false: only ［自分で答える］ and ［取り下げる］ are left (the latter alone when `question` is null). */
   canSend: boolean
-  /** null: it rests on something this member cannot read. */
+  /** null: not sent yet, and the work changed hands: only the member whose AI wrote it (or their stand-in) reads and sends it. */
   question: string | null
   soFar: string | null
   createdAt: string

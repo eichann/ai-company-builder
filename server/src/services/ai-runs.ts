@@ -406,7 +406,6 @@ export function createAiRunService(deps: AiRunDeps) {
         const run = move.after
         event(r, run, { event: 'claimed', code: null }, at)
         taken(run)
-        waits.claimed(member.companyId, run, true)
         return ok({ run: view(r, run, member), created: true })
       }
       // A run that waited goes on with what came, or not at all: an app that would not hand it to the AI does not take it.
@@ -434,9 +433,8 @@ export function createAiRunService(deps: AiRunDeps) {
       if (!save(member.companyId, r, next.move)) return refuse('conflict', RUN_CLAIMED.error, { code: RUN_CLAIMED.code })
       event(r, run, { event: 'claimed', code: null }, at)
       taken(run)
-      waits.claimed(member.companyId, run, false)
       // At every claim until the run is done, not once: an app that stopped right after claiming gets it again.
-      const continues = goesOn ? deps.continuationOf?.(member, run.id) ?? { withheld: true as const } : null
+      const continues = goesOn ? deps.continuationOf?.(member, run.id) : null
       return ok({ run: view(r, run, member), created: false, ...(continues ? { continues } : {}) })
     }))
   }
@@ -483,7 +481,7 @@ export function createAiRunService(deps: AiRunDeps) {
   }
 
   return {
-    /** A run that waits, and what it read (services/run-waits.ts): the same runs, so the same rules hold them. */
+    /** A run that waits (services/run-waits.ts): the same runs, so the same rules hold them. */
     waits,
 
     /**

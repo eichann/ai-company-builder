@@ -99,10 +99,8 @@ const HANDLE_TABLES: Record<string, string[]> = {
   ai_runs: ['adapters/sqlite/ai-runs.ts'],
   ai_run_operations: ['adapters/sqlite/ai-runs.ts'],
   ai_run_events: ['adapters/sqlite/ai-runs.ts'],
-  // 「人に聞いて続ける」: a run that waits, what it read, and its question.
+  // 「人に聞いて続ける」: a run that waits, and its question.
   run_waits: ['adapters/sqlite/run-waits.ts', 'adapters/sqlite/run-questions.ts'],
-  run_reading: ['adapters/sqlite/run-waits.ts'],
-  run_opened_records: ['adapters/sqlite/run-waits.ts', 'adapters/sqlite/run-questions.ts'],
   run_questions: ['adapters/sqlite/run-questions.ts'],
   // Scheduled jobs (jobs.md): definitions, versions, occurrences (the clock and the runner, through the handle), the stop.
   ai_jobs: ['adapters/sqlite/jobs.ts'],

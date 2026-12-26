@@ -202,11 +202,6 @@ export function isWaiting(run: AiRunPhase & Pick<AiRunMoving, 'generation' | 'fa
   return run.state === 'waiting_person' && run.generation === generation && run.failureCode === code
 }
 
-/** Of a member's runs, the one held now in this conversation (a run waiting for a person is not: the person talking there is). */
-export function claimedInConversation<R extends AiRunPhase & { conversationId: string | null }>(runs: readonly R[], conversationId: string | null | undefined, nowMs: number): R | null {
-  return conversationId ? runs.find(r => r.conversationId === conversationId && claimedAt(r, nowMs)) ?? null : null
-}
-
 /** A new run (one per subject and step): claimed by `deviceId` until `expiresAt`, generation 1; the server's own run has no lease. */
 export function startRun<R extends RunLike>(
   fields: Omit<R, AiRunPhaseKey | keyof AiRunMoving>, holder: { deviceId: string; expiresAt: string | null }, at: string,
