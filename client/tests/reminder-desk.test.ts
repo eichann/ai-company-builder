@@ -135,6 +135,25 @@ test('where the site’s own table cannot be read, what the AI read is not taken
   assert.deepEqual([offerOf(read).on, offerOf(read).warnings.includes(W.notSeen)], [true, false])
 })
 
+test('a page read whole that has no such table: the people stand as the AI gave them, the box as ever, and the card says where they are from', async () => {
+  const w = world(), r = await prepared(w), first = offerOf(r)
+  const plain = drawn(['件名', '見本'])
+  plain.marks!.tables = []
+  plain.lines = [{ row: true, places: ['件名', '見本'] }]
+  await r.page(plain)
+  const o = offerOf(r)
+  assert.deepEqual([o.hash, o.on, o.warnings[0]], [first.hash, true, W.noTable])
+  // One of its headings is there, or the page has a frame or more than was read: that is not "none".
+  for (const page of [{ ...plain, lines: [{ row: true, places: ['人', '見本'] }] }, { ...plain, frames: true }, { ...plain, truncated: true }, { ...plain, marks: undefined }, { ...plain, lines: [] }]) {
+    await r.page(page)
+    assert.deepEqual([offerOf(r).on, offerOf(r).warnings[0]], [false, W.notSeen], JSON.stringify(page).slice(0, 120))
+  }
+  // Turned off by the member on such a card is their own choice, kept for the next.
+  await r.page(plain)
+  assert.equal(await r.press(null), null)
+  assert.equal(offerOf(await prepared(w)).on, false)
+})
+
 test('a page not read whole changes no one in it; one that names no colleague takes the AI’s own list away', async () => {
   const r = await prepared(world()), before = offerOf(r).hash
   for (const page of [null, { ...drawn(['1次承認', '森下 葵']), frames: true }, { ...drawn(['1次承認', '森下 葵']), truncated: true }]) await r.page(page)

@@ -34,7 +34,8 @@ export const REMINDER_DESK_WORDS = {
   // To the member.
   changed: '内容が変わりました。もう一度確かめて、押してください。まだ送っていません。',
   unsure: '催促を任せられたかを確かめられませんでした。もう一度押してください。催促なしで進めるときは、チェックを外してください。まだ送っていません。',
-  /** On the offer, when the site's own table of whom it goes through could not be read. */
+  /** On the offer, when whom it goes through is not the site's own table: the page has none, or it could not be read. */
+  noTable: '相手は、AI が用意したものです。送る画面に、だれを通るかの表は見つかりませんでした。',
   notSeen: 'だれを通るかを、サイトの画面で確かめられませんでした。相手が合っているときだけ、チェックを入れてください。',
   gone: 'この内容は、もう新しいものに替わっています。もう一度確かめてください。',
   failed: 'うまくいきませんでした。少し待ってから、もう一度押してください。',
@@ -218,8 +219,11 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
       let declined = false
       /** The site itself names nobody of the company: nothing is offered for this request. */
       let nobody = false
-      /** The site says whom it goes through, and it could not be read right before the request: what stands here is what the AI read. */
-      let notSeen = false
+      /**
+       * Whom the plan is of, once the page the request is sent from was asked: what the site's own table says (null: also when it
+       * was not asked), or still what the AI gave — the page has no such table (`none`), or it could not be read (`unread`).
+       */
+      let ofAi: 'none' | 'unread' | null = null
       /** A press went whose answer never came. */
       let unsure = false
       let askedAt = 0
@@ -269,8 +273,8 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
           if (!mine() || declined) return undefined
           if (on) { const reminder = onRecordOf(on, { via: deps.service.name, again: null }); return reminder ? { is: 'on', reminder } : undefined }
           if (here) {
-            const offer = offerOf(here.preview, { via: deps.service.name, on: !notSeen && !turnedOff.has(box), members, ownTexts: ask.texts === null, namesNoOne })
-            return { is: 'offer', offer: notSeen ? { ...offer, warnings: [REMINDER_DESK_WORDS.notSeen, ...offer.warnings] } : offer }
+            const offer = offerOf(here.preview, { via: deps.service.name, on: ofAi !== 'unread' && !turnedOff.has(box), members, ownTexts: ask.texts === null, namesNoOne })
+            return { is: 'offer', offer: ofAi === null ? offer : { ...offer, warnings: [ofAi === 'none' ? REMINDER_DESK_WORDS.noTable : REMINDER_DESK_WORDS.notSeen, ...offer.warnings] } }
           }
           if (!needs) return { is: 'none' }
           // The member may have allowed it in the browser meanwhile: the card is read again and again while it is up.
@@ -280,10 +284,10 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
         async page(words) {
           if (!mine() || on || unsure || declined || nobody || !route) return
           // A frame's words are not in it: its table may be another's.
-          const read = words && !words.frames ? readSeenRoute(route, pointPage(words)) : null
+          const read = words && !words.frames ? readSeenRoute(route, pointPage(words)) : { is: 'unread' as const }
           // Not read is not "as the AI read it": the member is told, and nothing is entrusted unless they tick it.
-          if (read?.is !== 'read') { notSeen = true; return }
-          notSeen = false
+          if (read.is !== 'read') { ofAi = read.is; return }
+          ofAi = null
           const steps = planSteps(stepsOnPage(read.steps, ask.steps), everybody, me)
           // The site itself says so: what the AI read of others is not offered.
           if (!steps.some(s => s.asks !== 'nobody' && s.people.some(p => p.member !== null))) { here = null; needs = null; nobody = true; return }
@@ -305,7 +309,7 @@ export function createReminderDesk(deps: ReminderDeskDeps) {
           if (choice === undefined) return null
           declined = true
           // Off because the site could not be read is not the member's own habit.
-          if (!notSeen) turnedOff.add(box)
+          if (ofAi !== 'unread') turnedOff.add(box)
           return null
         },
         async notSent() { if (await takeBack() !== null) leftOver.add(recordKey(companyId, plan.recordId)); declined = true },
