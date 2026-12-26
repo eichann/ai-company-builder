@@ -777,11 +777,17 @@ describe('a meeting read moves its まとまり to the business plugin\'s step (
     }
     // The business was on long before these meetings.
     let on: Json[] = []
+    let types: Json[] = []
     beforeAll(() => {
-      on = db.prepare("SELECT rowid, at FROM plugin_history WHERE company_id = ? AND plugin_id = 'sample-sales' AND action = 'enable'").all(CO) as Json[]
-      for (const h of on) db.prepare("UPDATE plugin_history SET at = '2025-01-01T00:00:00.000Z' WHERE rowid = ?").run(h.rowid)
+      on = db.prepare('SELECT rowid, at FROM plugin_history WHERE company_id = ?').all(CO) as Json[]
+      types = db.prepare('SELECT rowid, created_at FROM record_types WHERE company_id = ?').all(CO) as Json[]
+      db.prepare("UPDATE plugin_history SET at = '2025-01-01T00:00:00.000Z' WHERE company_id = ?").run(CO)
+      db.prepare("UPDATE record_types SET created_at = '2025-01-01T00:00:00.000Z' WHERE company_id = ?").run(CO)
     })
-    afterAll(() => { for (const h of on) db.prepare('UPDATE plugin_history SET at = ? WHERE rowid = ?').run(h.at, h.rowid) })
+    afterAll(() => {
+      for (const h of on) db.prepare('UPDATE plugin_history SET at = ? WHERE rowid = ?').run(h.at, h.rowid)
+      for (const t of types) db.prepare('UPDATE record_types SET created_at = ? WHERE rowid = ?').run(t.created_at, t.rowid)
+    })
     beforeEach(() => { setState(deal(), 'talking') })
     // Nothing of one test is left for the next one's clock.
     afterEach(() => {
@@ -874,6 +880,59 @@ describe('a meeting read moves its まとまり to the business plugin\'s step (
         expect(askedOn(deal()), String(via)).toBe(via === null)
         setState(deal(), 'talking')
       }
+    })
+
+    it('a version or a type that came after the meeting: the clock takes up none of the earlier ones, tells nobody, and does what comes later', async () => {
+      const at = (minutes: number) => new Date(Date.now() - minutes * MIN).toISOString()
+      const version = {
+        come: () => companyData.forCompany(CO).plugins.addHistory({ id: 'ps-later', pluginId: 'sample-sales', action: 'change', at: at(40), by: owner.userId, change: '{}' }),
+        gone: () => db.prepare("DELETE FROM plugin_history WHERE company_id = ? AND id = 'ps-later'").run(CO),
+      }
+      const type = {
+        come: () => db.prepare("UPDATE record_types SET created_at = ? WHERE company_id = ? AND name = 'deal' AND version = (SELECT MAX(version) FROM record_types WHERE company_id = ? AND name = 'deal')").run(at(40), CO, CO),
+        gone: () => db.prepare("UPDATE record_types SET created_at = '2025-01-01T00:00:00.000Z' WHERE company_id = ? AND name = 'deal'").run(CO),
+      }
+      for (const [what, later] of Object.entries({ version, type })) {
+        const m = meeting(null, 'read')
+        await linkOnly(m, deal())
+        ago(m, 60)
+        later.come()
+        try {
+          await tick()
+          expect(stateOf(deal()).state, what).toBe('talking')
+          expect(told(member, m), what).toEqual([])
+          // ［もう一度］ on the meeting is there as before.
+          expect(await services.pluginSteps.afterMeeting(member, m), what).toEqual({ ok: true, value: { notStarted: true } })
+          ago(m, 5)
+          await tick()
+          expect(stateOf(deal()).state, what).toBe('after_meeting')
+          setState(deal(), 'talking')
+          ago(m, 25 * 60)
+        } finally { later.gone() }
+      }
+    })
+
+    it('while the AI is stopped (everyone\'s, or a member\'s own) the clock begins nothing and tells nobody; released, it does', async () => {
+      const m = meeting(null, 'read')
+      await linkOnly(m, deal())
+      const theirs = await readByOwner()
+      const under = async (body: Json, during: () => Promise<void>) => {
+        const before = new Set((services.agentStops.get(owner).value.active as Json[]).map(s => s.id))
+        const mine = (services.agentStops.stop(owner, body).value.active as Json[]).filter(s => !before.has(s.id))
+        expect(mine).toHaveLength(1)
+        try { await during() } finally { for (const s of mine) services.agentStops.release(owner, s.id) }
+      }
+      for (const body of [{}, { userId: member.userId }]) {
+        await under(body, async () => {
+          ago(m, 60)
+          ago(theirs, 60)
+          await tick()
+          expect(stateOf(deal()).state).toBe('talking')
+          expect([m, theirs].flatMap(id => told(member, id))).toEqual([])
+        })
+      }
+      await tick()
+      expect(stateOf(deal()).state).toBe('after_meeting')
     })
 
     it('somebody goes on by hand while the clock looks: theirs stands, the clock moves nothing over it', async () => {

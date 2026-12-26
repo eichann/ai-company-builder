@@ -129,6 +129,8 @@ export interface PluginStepDeps {
   wouldAct?: (member: Member, actor: ActorInput, recordId: string, action: string, body: unknown) => Promise<boolean>
   /** The member as they are now (role included), null once they left: whose move the clock makes again (`startLate`). */
   memberOf?: (companyId: string, userId: string) => Member | null
+  /** Whether the emergency stop covers what the member's AI does with nobody present: the clock then begins and tells nothing. */
+  aiStopped?: (member: Member) => boolean
   /** What a step's `opens_on` needs. Absent: nothing opens by itself. */
   opening?: {
     /** The record engine's create (its `create_who`, places and audiences) under the id given; an id already taken makes nothing. */
@@ -157,6 +159,9 @@ const MEETING_READ_ACTIONS: readonly string[] = ['finish_reading', MEETING_BUNDL
 const NOT_STARTED_DAYS = 14
 /** How long after the meeting the clock begins what did not (`startLate`): from when, until when, and when it tells the person instead. */
 export const START_LATE = Object.freeze({ fromMs: 2 * 60_000, untilMs: 24 * 3_600_000, tellMs: 30 * 60_000 })
+
+/** The history of an install that may change which steps there are (services/plugins/plugins.ts). */
+const WAY_CHANGES: readonly string[] = ['install', 'change', 'enable', 'disable']
 
 /** Whom to tell that what follows a meeting has not begun, and the meeting's entry (read, or linked) it is about. */
 export interface LateStart { userId: string; meetingId: string; version: number }
@@ -489,6 +494,17 @@ export function createPluginStepService(deps: PluginStepDeps) {
   }
 
   /**
+   * Whether what follows a meeting is as it was at `at`: no business plugin installed anew, moved to another version, turned on
+   * or off since, nor its type changed. A step that came later never takes up the day's earlier meetings by itself.
+   */
+  function sameWaySince(companyId: string, type: string, at: string): boolean {
+    const { plugins, records } = companyData.forCompany(companyId)
+    const changed = plugins.installs().filter(i => shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest.role === 'business')
+      .map(i => plugins.history(i.pluginId, 100).find(h => WAY_CHANGES.includes(h.action))?.at ?? '')
+    return [...changed, ...records.typeVersions().filter(t => t.name === type).map(t => t.createdAt)].every(when => when <= at)
+  }
+
+  /**
    * One meeting of the clock's `startLate`: the move the reaction did not make, made again for the member who read or linked
    * it; still not made after `START_LATE.tellMs`, whom to tell — the person whose turn the まとまり is, only when their press
    * would pass — else null.
@@ -504,8 +520,9 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const { records } = companyData.forCompany(companyId)
     const row = records.byIds([bundleId])[0]
     const now = records.states([bundleId])[0]
-    if (!row || row.removedAt !== null || !now?.state || !wayStill(companyId, { row, state: now.state }, since)) return null
+    if (!row || row.removedAt !== null || !now?.state || !wayStill(companyId, { row, state: now.state }, since) || !sameWaySince(companyId, row.type, since.at)) return null
     const by = deps.memberOf?.(companyId, since.actorId) ?? null
+    if (by && deps.aiStopped?.(by)) return null
     if (by && readable(by, meetingId)) {
       const again = await startAfterMeeting(by, { kind: since.actorKind === 'human' ? 'human' : 'ai', conversationId: null, runId: null, via: since.via ?? null }, meetingId, since.at)
         .catch(() => null)
@@ -516,7 +533,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
     const person = [fields.next_actor, fields.assignee].find((p): p is string => typeof p === 'string' && p !== '')
     const member = person ? deps.memberOf?.(companyId, person) ?? null : null
     const theirs = member && notStarted(member, meetingId)
-    if (!member || !theirs || !await deps.wouldAct?.(member, aiFor({ kind: 'human' }), bundleId, theirs.move.action, { expectedVersion: theirs.bundle.version })) return null
+    if (!member || !theirs || deps.aiStopped?.(member) || !await deps.wouldAct?.(member, aiFor({ kind: 'human' }), bundleId, theirs.move.action, { expectedVersion: theirs.bundle.version })) return null
     return { userId: member.userId, meetingId, version: since.version }
   }
 

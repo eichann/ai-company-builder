@@ -278,6 +278,8 @@ export interface PluginsLaneDeps {
   actsFor: (companyId: string, userId: string) => string[]
   memberOf: (companyId: string, userId: string) => Member | null
   isMember: (companyId: string, userId: string) => boolean
+  /** The emergency stop covers what runs for the member with nobody present (services/ai-runs.ts `unattendedRunStopped`). */
+  aiStopped: (member: Member) => boolean
   /** The member uses the plugin (services/plugins/plugin-users.ts): what an ordinary consultation's AI may ask of it. */
   usesPlugin: (member: Member, pluginId: string) => boolean
   managedFolders: (companyId: string, userId: string) => string[]
@@ -301,7 +303,7 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
     companyData: deps.companyData, stepJobWrites: deps.stepJobWrites, membersOf: deps.membersOf, clock: deps.clock, shelf: deps.pluginShelf, skillTree: (companyId, name) => (deps.hasCompanyFolder(companyId) ? companySkillTree(companyId, name) : Promise.resolve(null)), actsFor: deps.actsFor,
     act: (member, actor, recordId, action, body) => deps.recordEngine.act(member, actor, recordId, action, body),
     wouldAct: async (member, actor, recordId, action, body) => (await deps.recordEngine.planAct(member, actor, recordId, action, body)).ok,
-    memberOf: deps.memberOf,
+    memberOf: deps.memberOf, aiStopped: deps.aiStopped,
     opening: {
       create: (member, actor, body, chosen) => deps.recordEngine.create(member, actor, body, chosen),
       share: (member, actor, recordId, body) => deps.recordEngine.share(member, actor, recordId, body),

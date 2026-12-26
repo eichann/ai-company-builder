@@ -105,7 +105,7 @@ import { createPeopleNames } from './services/people-names'
 import { createRecordEngine, type RecordChange } from './services/record-engine'
 import { createRecordSignal } from './services/record-signal'
 import { companyNow, createNotificationService } from './services/notifications'
-import { createAiRunService } from './services/ai-runs'
+import { createAiRunService, unattendedRunStopped } from './services/ai-runs'
 import { createRunQuestions } from './services/run-questions'
 import { createRecordRunSubjects, runSubjectsByKind } from './services/run-subjects'
 import { createJobRuns } from './services/job-runs'
@@ -992,7 +992,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const pluginsLane = wirePluginsLane({
     conn, companyData: shared.companyData, clock: shared.clock, ids: shared.ids, pluginShelf, agentPolicy, recordEngine, approvals, pluginOperations, runSubjects, actsFor,
     usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
-    memberOf: access.memberOf, isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
+    memberOf: access.memberOf, aiStopped: member => unattendedRunStopped(agentStops.policyFor(member)), isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
     hasCompanyFolder: companyFolders.has,
     switchStops: (companyId, userId, stepKey) => recordSwitchWork.stops(companyId, userId, 'tasks', { kind: 'plugin-step', id: stepKey }),
