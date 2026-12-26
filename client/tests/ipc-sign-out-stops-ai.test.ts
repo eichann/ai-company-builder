@@ -1,6 +1,7 @@
 // An AI works for the person who asked it: once they sign out, or another person signs in, it writes no more into the
 // company's folder, and main sees to that itself (the page that asked may still be open). Through the real main.ts and
 // chat server, with a stand-in for the Claude Code command (ipc-harness/fake-claude.mjs) that writes until it is stopped.
+// Runs on macOS; ipc-sign-out-turns.test.ts guards on every system that main stops the turns.
 import { test, after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
