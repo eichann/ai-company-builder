@@ -381,17 +381,39 @@ async function run() {
   result.focusAfterClick = clickedAndKeys.focusAfterClick
   result.keys = clickedAndKeys.keys
   // Full screen (the viewer's 「全画面」 is the app page's HTML full screen): Escape in the document leaves it.
+  // macOS moves a window in and out over a while of its own, and the page is told at its end: each is waited for, 15 s at most.
+  const told: string[] = []
+  let from = Date.now()
+  const tells = (what: string) => () => { told.push(`${what} at ${Date.now() - from} ms`) }
+  win.on('enter-full-screen', tells('window in'))
+  win.on('leave-full-screen', tells('window out'))
+  win.webContents.on('enter-html-full-screen', tells('page asked in'))
+  win.webContents.on('leave-html-full-screen', tells('page asked out'))
+  const within15 = async (what: string, done: Promise<unknown>) => tells(await Promise.race([done.then(() => what, () => `${what}: failed`), wait(15_000).then(() => `${what}: not in 15 s`)]))()
+  const pageIs = (full: boolean) => win.webContents.executeJavaScript(`new Promise(resolve => {
+    const look = () => { if (!!document.fullscreenElement === ${full}) { document.removeEventListener('fullscreenchange', look); resolve(0) } }
+    document.addEventListener('fullscreenchange', look)
+    look()
+  })`)
   win.webContents.focus()
+  const windowIn = new Promise<void>(resolve => { win.once('enter-full-screen', () => resolve()) })
   await win.webContents.executeJavaScript('document.documentElement.requestFullscreen()', true).catch(() => {})
-  await wait(1500)
+  await within15('in', Promise.all([windowIn, pageIs(true)]))
+  await wait(300)
   const fullScreenBefore = win.isFullScreen()
   doc.contents.sendInputEvent({ type: 'mouseDown', x: 20, y: 20, button: 'left', clickCount: 1 })
   doc.contents.focus()
   await wait(300)
+  told.push('Escape')
+  from = Date.now()
+  const windowOut = new Promise<void>(resolve => { win.once('leave-full-screen', () => resolve()) })
+  const pageOut = pageIs(false)
   doc.contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
   doc.contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
-  await wait(1500)
-  result.fullScreen = { before: fullScreenBefore, after: win.isFullScreen(), pageFullScreen: await win.webContents.executeJavaScript('!!document.fullscreenElement'), keyboard: keyboard() }
+  await within15('out', Promise.all([windowOut, pageOut]))
+  // What would still take the keyboard once it is out has had the time to.
+  await wait(500)
+  result.fullScreen = { told, before: fullScreenBefore, after: win.isFullScreen(), pageFullScreen: await win.webContents.executeJavaScript('!!document.fullscreenElement'), keyboard: keyboard() }
   // Hidden again (an overlay): hidden, muted, and the keyboard the document had goes back to the app.
   result.hiddenAgain = await whileFocused(async () => {
     views.place(doc.viewId, win.webContents.id, { x: 0, y: 0, width: 800, height: 600 })
