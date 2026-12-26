@@ -11,6 +11,7 @@
 import type { ChatSession } from './chat-history'
 import { outsideTitle } from '../../shared/core/outside-text'
 import { describePath, type TargetContext } from './agent-events'
+import { writtenFrom } from './pc-path'
 import { TOPIC_RECORD_RE as RECORD_ID_RE } from './task-consult'
 
 /** The chat part that says a new file was linked: `{ path, title }` (stored with the reply). */
@@ -74,7 +75,7 @@ export function newFilesOfCall(call: { tool: string; input?: unknown; cwd?: stri
   const input = record(call.input)
   const at = { ...ctx, cwd: call.cwd || ctx.cwd }
   const shell = (call.tool === 'Bash' || call.tool === 'executeCommand') && typeof input.command === 'string' ? leadingCd(input.command) : null
-  if (shell?.dir) at.cwd = shell.dir.startsWith('/') ? shell.dir : `${at.cwd ?? ctx.companyRoot}/${shell.dir}`
+  if (shell?.dir) at.cwd = writtenFrom(at.cwd ?? ctx.companyRoot, shell.dir)
   const companyPath = (target: unknown): string | null => {
     if (typeof target !== 'string' || !target) return null
     const d = describePath(target, at)

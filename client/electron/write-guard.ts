@@ -55,7 +55,8 @@
  * message. Sync's reserved-path hold-back
  * (sync/reserved-path.ts) stays the safety net.
  */
-import { evaluateWrite, readOnlyMessage, repoRelativePath, type WriteAccess } from '../shared/write-access'
+import { evaluateWrite, readOnlyMessage, type WriteAccess } from '../shared/write-access'
+import { isWindowsFolder, isWrittenFromTop, placeInCompany, windowsFullPath, writtenFrom } from '../shared/pc-path'
 import { excludedFolderOf, notDownloadedAgentMessage } from '../shared/sparse-paths'
 import { reservedPathMessage } from '../../shared/types/private-folders'
 import { isInstructionFile, mayChangeInstructionFile } from '../../shared/core/instruction-files'
@@ -178,11 +179,34 @@ export function realPathOf(target: string, hops = 0): string | undefined {
   }
 }
 
+/** The message the AI sees when the app cannot read a path: written another way, the same call goes on. */
+export function unreadPathMessage(target: string): string {
+  return `このパス（${target}）がどこを指すか、アプリには分かりませんでした。「C:/Users/…」の形の省略のないフルパスか、今のフォルダからのパスに書き直してください。`
+}
+
+/** A path nobody could place is refused before any rule asks where it lies (Windows spellings; a Mac's are all read). */
+function refuseUnread(root: string, target: string, cwd?: string): GuardDecision {
+  return placeInCompany(root, target, cwd).kind === 'unknown'
+    ? { deny: true, path: target, folder: '', message: unreadPathMessage(target), code: 'outside-folder' } : { deny: false }
+}
+
+/** Company-relative, or null when outside. One not read is null too: `refuseUnread` comes first where null would let it pass. */
+function relativeTo(root: string, target: string, cwd?: string): string | null {
+  const place = placeInCompany(root, target, cwd)
+  return place.kind === 'inside' ? place.rel : null
+}
+
+/** The file `target` names, for the disk: from `cwd`, else from `base`. */
+function onDisk(base: string, target: string, cwd?: string): string {
+  const full = isWindowsFolder(base) ? windowsFullPath(target, base, cwd) : null
+  return full === null ? path.resolve(cwd && path.isAbsolute(cwd) ? cwd : base, target) : path.win32.normalize(full)
+}
+
 /** Where a path really lands, relative to the company folder's real path ('/'-separated); null when outside it or unknown. */
 function realRelativePath(root: string, target: string, cwd?: string): string | null {
   try {
     const realRoot = realpathSync(root)
-    const real = realPathOf(path.resolve(cwd && path.isAbsolute(cwd) ? cwd : root, target))
+    const real = realPathOf(onDisk(root, target, cwd))
     if (real === undefined) return null
     const rel = path.relative(realRoot, real)
     if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return null
@@ -291,7 +315,7 @@ export function deliverableFolderMessage(folder: string, place?: string): string
 export function checkDeliverableFolder(guard: WriteGuard, target: string, cwd?: string): GuardDecision {
   const area = guard.writeArea
   if (area === undefined) return { deny: false }
-  const rel = repoRelativePath(guard.root, target, cwd)
+  const rel = relativeTo(guard.root, target, cwd)
   const refused = (message: string): GuardDecision => ({ deny: true, path: rel ?? target, folder: rel === null ? '' : rel.split('/').slice(0, -1).join('/'), message, code: 'deliverable-folder' })
   if ('nowhere' in area) return refused(NOWHERE_TO_WRITE_MESSAGE)
   const real = rel === null ? null : realRelativePath(guard.root, target, cwd)
@@ -387,13 +411,13 @@ export function personalWriteTargets(guard: Pick<WriteGuard, 'root'>, toolName: 
   const command = toolInput?.command
   // A shell command: its redirects, and every literal word that names something under `.personal` (rm, mv, cp, sed -i…
   // name the file; one that does not exist keeps nothing). Not seen: a path built at run time, or one after a `cd`.
-  const targets: unknown[] = key ? [toolInput?.[key]] : toolName === 'Bash' && typeof command === 'string' ? [...bashWriteTargets(command), ...personalWords(command)] : []
+  const targets: unknown[] = key ? [toolInput?.[key]] : toolName === 'Bash' && typeof command === 'string' ? [...bashWriteTargets(command, isWindowsFolder(guard.root)), ...personalWords(command, isWindowsFolder(guard.root))] : []
   const out: string[] = []
   for (const target of targets) {
     if (typeof target !== 'string' || target === '') continue
     // As written, and where it resolves on disk (a folder link may lead into `.personal` under another name): the file
     // kept is the one on disk.
-    const rel = repoRelativePath(guard.root, target, cwd)
+    const rel = relativeTo(guard.root, target, cwd)
     const real = realRelativePath(guard.root, target, cwd)
     if (!(rel !== null && inPersonalFolder(rel)) && !(real !== null && inPersonalFolder(real))) continue
     const file = path.join(guard.root, ...(real ?? rel ?? '').split('/'))
@@ -403,10 +427,11 @@ export function personalWriteTargets(guard: Pick<WriteGuard, 'root'>, toolName: 
 }
 
 /** The words of a command that name a `.personal` path, quotes removed (`a/.personal/b.md`, `'x/.PERSONAL/y'`). */
-function personalWords(command: string): string[] {
+function personalWords(command: string, windows: boolean): string[] {
   const out: string[] = []
   for (const m of command.matchAll(/"([^"]*)"|'([^']*)'|([^\s;&|<>()"']+)/g)) {
-    const word = m[1] ?? m[2] ?? m[3] ?? ''
+    const said = m[1] ?? m[2] ?? m[3] ?? ''
+    const word = windows ? said.replace(/\\+/g, '/') : said
     if (isPersonalFolderPath(word)) out.push(word)
   }
   return out
@@ -467,10 +492,10 @@ export function gitDirMessage(path: string): string {
  * next sync. A file named `.git` counts too (a gitfile points git elsewhere).
  */
 function checkGitDir(guard: WriteGuard, target: string, cwd?: string): GuardDecision {
-  const absolute = path.resolve(cwd && path.isAbsolute(cwd) ? cwd : guard.root, target)
+  const absolute = onDisk(guard.root, target, cwd)
   const real = realPathOf(absolute)
   if (!inGitDir(absolute) && !(real !== undefined && inGitDir(real))) return { deny: false }
-  const shown = repoRelativePath(guard.root, target, cwd) ?? absolute
+  const shown = relativeTo(guard.root, target, cwd) ?? absolute
   return { deny: true, path: shown, folder: '.git', message: gitDirMessage(shown), code: 'agent-config' }
 }
 
@@ -479,9 +504,11 @@ function checkGitDir(guard: WriteGuard, target: string, cwd?: string): GuardDeci
  * step (file tools, literal Bash redirects / tee), the paths judged from `cwd`.
  */
 export function decideGitDirWrite(toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): GuardDecision {
-  const base = cwd && path.isAbsolute(cwd) ? cwd : process.cwd()
+  const base = cwd && isWrittenFromTop(cwd) ? cwd : process.cwd()
   const guard: WriteGuard = { root: base, getAccess: () => undefined }
-  for (const target of toolWriteTargets(toolName, toolInput)) {
+  for (const target of toolWriteTargets(base, toolName, toolInput)) {
+    const unread = refuseUnread(base, target)
+    if (unread.deny) return unread
     const d = checkGitDir(guard, target, base)
     if (d.deny) return d
   }
@@ -491,13 +518,15 @@ export function decideGitDirWrite(toolName: string, toolInput: Record<string, un
 /** Decide for one absolute-or-relative target path. */
 export function checkWritePath(guard: WriteGuard, target: string, cwd?: string): GuardDecision {
   if (!target) return { deny: false }
+  const unread = refuseUnread(guard.root, target, cwd)
+  if (unread.deny) return unread
   // Git's own folder: before everything else, for everyone (owners and unknown access included).
   const gitDir = checkGitDir(guard, target, cwd)
   if (gitDir.deny) return gitDir
   // A step's run or consultation: only its deliverable folder (checked first, outside the company too).
   const area = checkDeliverableFolder(guard, target, cwd)
   if (area.deny) return area
-  const rel = repoRelativePath(guard.root, target, cwd)
+  const rel = relativeTo(guard.root, target, cwd)
   if (rel === null) return { deny: false } // outside the company: not ours to judge
   if (guard.folderKind === 'none') {
     const delivered = checkShelfFile(guard, rel, target, cwd)
@@ -582,8 +611,9 @@ function checkAgentConfig(guard: WriteGuard, rel: string): GuardDecision {
  * operators outside quotes, only words without expansions or globs, and
  * nothing after a heredoc starts. Returns [] when the command changes
  * directory (relative targets would be resolved against the wrong folder).
+ * `windows`: a backslash is part of a path there (`"C:\a"`), read as the shell reads it.
  */
-export function bashWriteTargets(command: string): string[] {
+export function bashWriteTargets(command: string, windows = false): string[] {
   const newline = command.indexOf('\n')
   const firstLine = command.includes('<<') && newline >= 0 ? command.slice(0, newline) : command
   if (/(^|[\s;&|(])(cd|pushd)(\s|$)/.test(command)) return []
@@ -614,8 +644,11 @@ export function bashWriteTargets(command: string): string[] {
         const end = s.indexOf('"', i + 1)
         if (end < 0) return []
         const inner = s.slice(i + 1, end)
-        if (/[$`\\]/.test(inner)) literal = false
-        word += inner; i = end + 1
+        // An odd backslash at its end belongs to the quote.
+        if (windows ? /[$`]/.test(inner) || /(^|[^\\])(\\\\)*\\$/.test(inner) : /[$`\\]/.test(inner)) literal = false
+        word += windows ? inner.replace(/\\\\/g, '\\') : inner; i = end + 1
+      } else if (windows && c === '\\' && i + 1 < s.length) {
+        word += s[i + 1]; i += 2
       } else {
         if (/[$`*?[\]{}~\\]/.test(c)) literal = false
         word += c; i++
@@ -646,13 +679,13 @@ export function bashWriteTargets(command: string): string[] {
  * The write targets of one tool call (absolute or relative), as
  * decideToolWrite judges them.
  */
-function toolWriteTargets(toolName: string, toolInput: Record<string, unknown> | undefined): string[] {
+function toolWriteTargets(root: string, toolName: string, toolInput: Record<string, unknown> | undefined): string[] {
   const key = FILE_TOOLS[toolName]
   if (key) {
     const target = toolInput?.[key]
     return typeof target === 'string' && target ? [target] : []
   }
-  if (toolName === 'Bash' && typeof toolInput?.command === 'string') return bashWriteTargets(toolInput.command)
+  if (toolName === 'Bash' && typeof toolInput?.command === 'string') return bashWriteTargets(toolInput.command, isWindowsFolder(root))
   return []
 }
 
@@ -666,8 +699,8 @@ function toolWriteTargets(toolName: string, toolInput: Record<string, unknown> |
 export async function decideReservedWrite(guard: WriteGuard | undefined, toolName: string, toolInput: Record<string, unknown> | undefined, cwd?: string): Promise<GuardDecision> {
   const view = guard?.getPrivateFolderView?.()
   if (!guard || !view) return { deny: false }
-  for (const target of toolWriteTargets(toolName, toolInput)) {
-    const rel = repoRelativePath(guard.root, target, cwd)
+  for (const target of toolWriteTargets(guard.root, toolName, toolInput)) {
+    const rel = relativeTo(guard.root, target, cwd)
     if (!rel) continue
     // Every target of these tools is a file.
     const reserved = await view.reservedFolderOf(rel, { file: true }).catch(() => null)
@@ -693,9 +726,9 @@ export function decideRecordEdit(
   if (!guard || !toolInput || !['Write', 'Edit', 'MultiEdit'].includes(toolName)) return { deny: false }
   const target = toolInput.file_path
   if (typeof target !== 'string' || !/\.md$/i.test(target)) return { deny: false }
-  const rel = repoRelativePath(guard.root, target, cwd)
+  const rel = relativeTo(guard.root, target, cwd)
   if (rel === null || isUnsharedPath(rel)) return { deny: false }
-  const absolute = path.resolve(cwd ?? guard.root, target)
+  const absolute = onDisk(guard.root, target, cwd)
   const before = read(absolute)
   let after: string | null = null
   if (toolName === 'Write') after = typeof toolInput.content === 'string' ? toolInput.content : null
@@ -732,11 +765,11 @@ export function checkReadArea(guard: WriteGuard, toolName: string, toolInput: Re
   const target = toolInput?.[key]
   if (typeof target !== 'string' || target === '') return refused('')
   // A Glob pattern that climbs out or is absolute reads outside whatever its path says.
-  if (toolName === 'Glob' && typeof toolInput?.pattern === 'string' && (toolInput.pattern.startsWith('/') || toolInput.pattern.split(/[\\/]/).includes('..'))) return refused(target)
+  if (toolName === 'Glob' && typeof toolInput?.pattern === 'string' && (writtenFrom(guard.root, toolInput.pattern) === toolInput.pattern || toolInput.pattern.split(/[\\/]/).includes('..'))) return refused(target)
   // A set watch's pinned copy (4b-4 PR5): the one folder outside the company folder it may read, as written and where it resolves.
   const outside = guard.writeArea?.readOutside
   if (outside !== undefined && insideReadOutside(outside, target, cwd)) return { deny: false }
-  const rel = repoRelativePath(guard.root, target, cwd)
+  const rel = relativeTo(guard.root, target, cwd)
   const real = rel === null ? null : realRelativePath(guard.root, target, cwd)
   if (rel === null || real === null) return refused(target)
   // A set watch reads its Skills from the pinned copy only (I9): never a Skill folder of the company folder, whatever its places.
@@ -756,7 +789,7 @@ export function checkReadArea(guard: WriteGuard, toolName: string, toolInput: Re
 /** Whether `target` is inside the folder `outside` (absolute), both as written and where it resolves on disk (links followed). */
 function insideReadOutside(outside: string, target: string, cwd?: string): boolean {
   if (!path.isAbsolute(outside)) return false
-  const written = path.resolve(cwd && path.isAbsolute(cwd) ? cwd : outside, target)
+  const written = onDisk(outside, target, cwd)
   const within = (base: string, p: string) => { const r = path.relative(base, p); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)) }
   if (!within(path.resolve(outside), written)) return false
   let realBase: string
@@ -783,7 +816,7 @@ export function decideToolWrite(guard: WriteGuard | undefined, toolName: string,
     // Nothing in a working folder is shared or synced: a repository there harms nobody.
     const clone = guard.folderKind === 'none' ? { deny: false as const } : checkGitClone(guard.root, command, cwd)
     if (clone.deny) return clone
-    for (const target of bashWriteTargets(command)) {
+    for (const target of bashWriteTargets(command, isWindowsFolder(guard.root))) {
       const d = checkWritePath(guard, target, cwd)
       if (d.deny) return d
     }
@@ -831,14 +864,13 @@ function gitInvocations(command: string, cwd?: string): Array<{ sub: string; res
   const found: Array<{ sub: string; rest: ShellWord[]; here?: string }> = []
   let dir = cwd
   let dirKnown = true
-  const join = (base: string | undefined, p: string) => (p.startsWith('/') || !base ? p : `${base}/${p}`)
   for (const segment of command.split(/&&|\|\||;|\n|\|/)) {
     const words = shellWords(segment.trim())
     if (words.length === 0) continue
     const head = words[0].word
     if (head === 'cd' || head === 'pushd') {
       const to = words[1]
-      if (to && to.literal && to.word !== '-') dir = join(dir, to.word)
+      if (to && to.literal && to.word !== '-') dir = writtenFrom(dir, to.word)
       else dirKnown = false
       continue
     }
@@ -850,7 +882,7 @@ function gitInvocations(command: string, cwd?: string): Array<{ sub: string; res
         const w = words[i].word
         if (w === '-C') {
           const to = words[++i]
-          if (to?.literal) here = join(here, to.word)
+          if (to?.literal) here = writtenFrom(here, to.word)
           else hereKnown = false
         } else if (w === '-c' || w === '--git-dir' || w === '--work-tree' || w === '--namespace') i++
       }
@@ -941,7 +973,9 @@ function inWorkspace(rel: string): boolean {
 export function checkGitClone(root: string, command: string, cwd?: string): GuardDecision {
   if (/\bclone\b/.test(command)) {
     for (const clone of gitCloneTargets(command, cwd)) {
-      const rel = repoRelativePath(root, clone.target, clone.cwd ?? root)
+      const unread = refuseUnread(root, clone.target, clone.cwd ?? root)
+      if (unread.deny) return unread
+      const rel = relativeTo(root, clone.target, clone.cwd ?? root)
       if (rel === null) continue // outside the company: not shared
       if (inWorkspace(rel)) continue
       return { deny: true, path: rel, folder: rel.normalize('NFC').split('/').slice(0, -1).join('/'), message: cloneMessage(clone.name), code: 'git-clone' }
@@ -949,7 +983,9 @@ export function checkGitClone(root: string, command: string, cwd?: string): Guar
   }
   if (/\binit\b/.test(command)) {
     for (const init of gitInitTargets(command, cwd)) {
-      const rel = repoRelativePath(root, init.target, init.cwd ?? root)
+      const unread = refuseUnread(root, init.target, init.cwd ?? root)
+      if (unread.deny) return unread
+      const rel = relativeTo(root, init.target, init.cwd ?? root)
       if (rel === null || rel === '') continue // outside the company, or the company folder itself
       if (inWorkspace(rel)) continue
       return { deny: true, path: rel, folder: rel.normalize('NFC').split('/').slice(0, -1).join('/'), message: initMessage(init.name), code: 'git-init' }

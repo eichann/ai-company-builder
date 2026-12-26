@@ -1,4 +1,5 @@
 import { normalizeRepoPath } from '../../shared/core/paths'
+import { isWindowsFolder, isWrittenFromTop, placeInCompany } from './pc-path'
 
 /**
  * 「確認をお願いする」: the app tool the chat AI calls to hand a piece of work
@@ -40,10 +41,14 @@ export interface ReviewRequest {
  */
 export function companyRelativePath(raw: string, companyRoot?: string): string | null {
   if (typeof raw !== 'string' || !raw.trim() || raw.length > REVIEW_LIMITS.path || raw.includes('\0')) return null
+  if (companyRoot && isWindowsFolder(companyRoot)) {
+    const place = placeInCompany(companyRoot, raw.trim())
+    return place.kind === 'inside' && place.rel ? place.rel : null
+  }
   let value = raw.trim().replace(/\\/g, '/')
   const root = companyRoot?.replace(/\\/g, '/').replace(/\/+$/, '')
   if (root && (value === root || value.startsWith(`${root}/`))) value = value.slice(root.length + 1)
-  else if (value.startsWith('/') || /^[A-Za-z]:\//.test(value) || value.startsWith('~')) return null
+  else if (isWrittenFromTop(value) || value.startsWith('~')) return null
   const normalized = normalizeRepoPath(value)
   return normalized ? normalized : null
 }

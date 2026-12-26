@@ -19,7 +19,8 @@
  * Pure (no Electron): the hooks in agents/claude.ts and chat-server.ts feed
  * it tool calls and results; tests drive it directly.
  */
-import { foldAsciiCase, repoRelativePath } from '../shared/write-access'
+import { foldAsciiCase } from '../shared/write-access'
+import { isWindowsFolder, placeInCompany } from '../shared/pc-path'
 import { excludedFolderOf } from '../shared/sparse-paths'
 import { bashWriteTargets } from './write-guard'
 import { WEB_RESEARCH_TOOL_ID } from '../shared/web-research'
@@ -126,13 +127,17 @@ export function forgetPrivateReads(appSessionId: string): void {
   conversations.delete(appSessionId)
 }
 
-/** The private folder `target` is in, or null (outside the company, public, or unknown). */
+/**
+ * The private folder `target` is in, or null (outside the company, public, or the private folders are not known). A
+ * spelling not read counts as a read of one (`CARRIED_PRIVATE_READ`: it names none).
+ */
 export function privateFolderOfPath(ctx: PrivateReadContext, target: string, cwd?: string): string | null {
   const folders = ctx.getPrivateFolders()
   if (!folders || folders.length === 0 || !target) return null
-  const rel = repoRelativePath(ctx.root, target, cwd)
-  if (rel === null || rel === '') return null
-  return excludedFolderOf(folders, rel)
+  const place = placeInCompany(ctx.root, target, cwd)
+  if (place.kind === 'unknown') return CARRIED_PRIVATE_READ
+  if (place.kind === 'outside' || place.rel === '') return null
+  return excludedFolderOf(folders, place.rel)
 }
 
 const READ_TOOLS: Record<string, string> = { Read: 'file_path', View: 'file_path', NotebookRead: 'notebook_path' }
@@ -170,7 +175,8 @@ export function noteToolInput(ctx: PrivateReadContext | undefined, state: Privat
 export function foldersNamedIn(ctx: PrivateReadContext, text: string): string[] {
   const folders = ctx.getPrivateFolders()
   if (!folders || folders.length === 0 || !text) return []
-  const hay = text.normalize('NFC').toLowerCase()
+  const said = isWindowsFolder(ctx.root) ? text.replace(/\\+/g, '/') : text
+  const hay = said.normalize('NFC').toLowerCase()
   return folders.filter(f => {
     const needle = f.normalize('NFC').toLowerCase()
     // The folder itself, or something inside it — not merely a longer name.
@@ -193,7 +199,8 @@ export function foldersNamedIn(ctx: PrivateReadContext, text: string): string[] 
  */
 export function foldersNamedFrom(ctx: PrivateReadContext, text: string, cwd?: string): string[] {
   const named = new Set(foldersNamedIn(ctx, text))
-  const from = cwd ? repoRelativePath(ctx.root, cwd) : null
+  const place = cwd ? placeInCompany(ctx.root, cwd) : null
+  const from = place?.kind === 'inside' ? place.rel : null
   const folders = ctx.getPrivateFolders()
   if (from && folders && text) {
     const base = `${from.normalize('NFC')}/`
@@ -368,8 +375,10 @@ const short = (command: string) => (command.length > 80 ? `${command.slice(0, 80
 
 /** A target that is public: inside the company, outside every private folder, and shared. */
 function publicPlace(ctx: PrivateReadContext, target: string, cwd?: string): string | null {
-  const rel = repoRelativePath(ctx.root, target, cwd)
-  if (rel === null) return null // outside the company: not shared by sync
+  const at = placeInCompany(ctx.root, target, cwd)
+  if (at.kind === 'unknown') return target // it may be public: asked
+  if (at.kind === 'outside') return null // not shared by sync
+  const rel = at.rel
   if (isUnsharedPath(rel)) return null
   const folders = ctx.getPrivateFolders() ?? []
   if (rel !== '' && excludedFolderOf(folders, rel)) return null
@@ -438,7 +447,7 @@ function askFor(ctx: PrivateReadContext, toolName: string, toolInput: Record<str
     const command = typeof toolInput?.command === 'string' ? toolInput.command : ''
     const { scan, tail } = splitHeredoc(command)
     if (SHELL_SENDS.test(scan)) return askSend(sendOutMessage(short(command)))
-    for (const target of bashWriteTargets(command)) {
+    for (const target of bashWriteTargets(command, isWindowsFolder(ctx.root))) {
       const place = publicPlace(ctx, target, cwd)
       if (place !== null) return askWrite(publicWriteMessage(place))
     }
