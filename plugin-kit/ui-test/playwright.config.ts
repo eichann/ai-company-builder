@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, devices } from '@playwright/test'
-import { enterRun } from './run-depth'
+import { enterRun, RUN_DEPTH } from './run-depth'
 
 enterRun(process.env, process.pid, process.ppid)
 
@@ -14,12 +14,19 @@ const here = dirname(fileURLToPath(import.meta.url))
 
 const specs = process.env.ACB_KIT_SPECS
 
+// Which run this is (enterRun wrote it; a run's workers read the same). A run started inside a test keeps its results
+// in a folder of its own under the outer one: a run empties its folder first, and two of them may go side by side.
+const [depth, run] = process.env[RUN_DEPTH]!.split(':')
+const outer = depth === '1'
+const results = join(tmpdir(), 'acb-kit-test-results')
+
 export default defineConfig({
   timeout: 30_000,
   retries: 0,
   // Results outside the kit and the plugin repository (a failure's page snapshot may hold sample data).
-  outputDir: join(tmpdir(), 'acb-kit-test-results'),
-  workers: 1,
+  outputDir: outer ? results : join(results, `inside-${run}`),
+  // CI gives the kit's own specs several (ACB_KIT_TEST_WORKERS). A run inside a test has one: its test holds a worker.
+  workers: outer ? Number(process.env.ACB_KIT_TEST_WORKERS) || 1 : 1,
   reporter: process.env.CI ? [['list'], ['github']] : 'list',
   use: { ...devices['Desktop Chrome'], trace: 'off' },
   projects: [
