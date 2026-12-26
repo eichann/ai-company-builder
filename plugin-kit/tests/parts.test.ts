@@ -164,6 +164,7 @@ test('部品を1つ頼むと、その部品が使う物も入る', () => {
 test('部品の中身を変えたら、版も上げる（同じ版の名前で違う中身を出さない）', () => {
   // On a change: raise the version in the part's first line, then write the new pair here.
   const RELEASED: Record<string, string> = {
+    'acb/outside.js': '1.0.0 fafe804c52a6',
     'acb/base.js': '1.0.0 3301767809a2',
     'acb/card.js': '1.0.0 7f751ed9f93c',
     'acb/copy.js': '1.0.0 394dd08f03aa',
