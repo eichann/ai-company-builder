@@ -2,7 +2,8 @@
 // tab, ［表で見る］ and ⌘K open the table; a row opens its record in a tab beside it. The preload
 // API is faked: `getRecordsTablePage` answers from the rows below (as the server would, already
 // filtered), and window.__acbAsked lists every question asked.
-// /tests/records-table-ui.html?theme=light|dark (&off=1: records turned off; &offline=1: the
+// /tests/records-table-ui.html?theme=light|dark (&outside=1: an outside system's list, being read again until
+// window.__acbOutsideRead is set; &off=1: records turned off; &offline=1: the
 // server unreachable; &many=1: 450 やること, read 200 at a time; &slow=task: やること answers late)
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -81,6 +82,12 @@ async function page(_companyId: string, q: RecordsTableQuery): Promise<RecordsTa
   if (params.get('slow') === q.kind && reads === 1) await new Promise(r => setTimeout(r, 800))
   if (params.get('offline')) return { success: false, offline: true, error: 'サーバーにつながらないため、表示できません。つながってから開き直してください。' }
   if (params.get('off')) return { success: true, available: false, kinds: [], kind: q.kind, columns: [], total: 0, offset: 0, rows: [] }
+  if (params.get('outside')) {
+    const over = (window as unknown as { __acbOutsideRead?: boolean }).__acbOutsideRead === true
+    const kept = TASKS.filter(r => !r.finished)
+    const rows = over ? [task('task-new', '新しく来た依頼', 'まだ', '田中', day(-9)), ...kept.slice(1).reverse(), { ...kept[0], title: `${kept[0].title}（変更あり）` }] : kept
+    return { success: true, available: true, kinds, kind: 'task', columns: COLUMNS.task, total: rows.length, offset: 0, rows, outside: { name: '見本CRM', state: over ? 'read' : 'reading', readAt: over ? new Date().toISOString() : '2020-01-05T05:02:00Z' } }
+  }
   const kind = q.kind === 'decision' ? 'decision' : 'task'
   const all = (kind === 'task' ? TASKS : DECISIONS).filter(r => !q.openOnly || !r.finished)
   return { success: true, available: true, kinds, kind, columns: COLUMNS[kind], total: all.length, offset: q.offset, rows: all.slice(q.offset, q.offset + 200) }

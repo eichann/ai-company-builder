@@ -168,3 +168,21 @@ test('main screen: a pin saved on the table tab is not restored (the tab opens u
   await expect(tableTab).not.toHaveAttribute('data-pinned', /.*/)
   await expect(page.locator('[data-pinned]')).toHaveCount(1)
 })
+
+test("an outside system's list: read again behind the open table, which changes in place under what the member is on", async ({ page }) => {
+  const state = await openPreview(page, 'records-table', { outside: '1' })
+  await page.getByRole('button', { name: '表で見る（やること）' }).click()
+  const line = table(page).getByTestId('records-table-outside')
+  await expect(line).toHaveText('見本CRM の 2020/1/5 14:02 の内容です。新しい内容を読んでいます')
+  const before = await titles(page)
+  const row = table(page).getByRole('row', { name: '森田さまへのお礼メールを確かめる' })
+  await row.focus()
+  const y = (await row.boundingBox())?.y
+  await page.evaluate(() => { (window as unknown as { __acbOutsideRead: boolean }).__acbOutsideRead = true })
+  await expect(line).toHaveText(/^見本CRM の \d+:\d\d の内容です。新しい 1 件は、いちばん下にあります$/, { timeout: 15_000 })
+  expect(await titles(page)).toEqual([`${before[0]}（変更あり）`, ...before.slice(1), '新しく来た依頼'])
+  await expect(row).toBeFocused()
+  expect((await row.boundingBox())?.y).toBe(y)
+  if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/records-table-outside.png` })
+  expectNoPageErrors(state)
+})

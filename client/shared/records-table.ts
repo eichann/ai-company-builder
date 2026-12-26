@@ -5,7 +5,7 @@
 // here decides who sees what. Pure: types and wording. Built to be removed easily (the owner is
 // not sure of this view): only `features/records-table` (main and renderer) uses this file.
 import type { FieldDef, FieldKind, TypeDefinition } from '../../shared/core/record-types'
-import type { RecordFieldValue, RecordSummary } from '../../shared/types/records'
+import type { OutsideListRead, RecordFieldValue, RecordSummary } from '../../shared/types/records'
 import { fieldText, MACHINERY_FIELDS, stateLabel } from './record-views'
 import { memberIds } from './record-details'
 import { thingName } from './thing-words'
@@ -67,6 +67,8 @@ export type RecordsTablePage =
     total: number
     offset: number
     rows: RecordsTableRow[]
+    /** A list copied from an outside system: as of when, as the server says it (`reading`: it is read again now). */
+    outside?: OutsideListRead
     /** Said above the rows when 「済み以外」 could not be asked of the server (every row is shown). */
     notice?: string
   }
