@@ -6,6 +6,8 @@
 //   node .github/scripts/client-tests.mjs macos          # only the MACOS list
 //   node .github/scripts/client-tests.mjs <os> --list    # print the files
 //   node .github/scripts/client-tests.mjs macos --part 1/2   # one of two parts, together all of them
+//   node .github/scripts/client-tests.mjs macos --only browser-list-electron.test.ts sync/scenarios.test.ts
+//                                    # these files alone (mac-tests-by-name.yml): any of client/tests/ and tests/sync/
 //
 // Most client tests are plain Node and run on Linux (cheap, plentiful
 // runners). The files in MACOS guard behaviour that only a Mac shows, so a
@@ -136,7 +138,20 @@ function partOf(files, n, of) {
   }
   return parts[n - 1].files.sort()
 }
-const wanted = os === 'macos' ? Object.keys(MACOS).sort() : all.filter(f => !(f in MACOS))
+/** The files named by hand after `--only`: every name must be a test, and there must be one, so a typo is never green. */
+function named(names) {
+  const known = [...all, ...walk('tests/sync')]
+  const files = names.map(n => n.replace(/^client\//, '')).map(n => known.find(f => f === n || f === `tests/${n}`) ?? { unknown: n })
+  const unknown = files.filter(f => f.unknown !== undefined).map(f => f.unknown)
+  if (os !== 'macos' || files.length === 0 || unknown.length > 0) {
+    console.error(`client-tests.mjs: macos --only takes test files of client/tests/${unknown.length > 0 ? ` (no such test: ${unknown.join(', ')})` : ''}`)
+    process.exit(2)
+  }
+  return [...new Set(files)].sort()
+}
+const onlyArg = process.argv.indexOf('--only')
+const only = onlyArg < 0 ? null : named(process.argv.slice(onlyArg + 1).filter(a => a !== '--list'))
+const wanted = only ?? (os === 'macos' ? Object.keys(MACOS).sort() : all.filter(f => !(f in MACOS)))
 const partArg = process.argv.indexOf('--part')
 const [, n, of] = partArg < 0 ? [null, 1, 1] : /^([1-9])\/([1-9])$/.exec(process.argv[partArg + 1] ?? '') ?? []
 if (!n || Number(n) > Number(of)) {
