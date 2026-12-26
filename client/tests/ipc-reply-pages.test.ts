@@ -104,10 +104,9 @@ test('a link put in place of the page folder while it is being made is refused, 
   let swapped = 0
   fs.promises.mkdir = (async (target: fs.PathLike, options?: fs.MakeDirectoryOptions) => {
     const made = await mkdir(target, options)
-    // The app may write the path with either separator on Windows.
+    // Compared in the PC's own form of a path: Windows takes either separator.
     if (path.normalize(String(target)).endsWith(path.join('2026-11-29', 'ページ'))) {
       fs.rmSync(String(target), { recursive: true })
-      // A folder's link as a Windows member's account can make one ('junction' means nothing on a Mac).
       fs.symlinkSync(shared, String(target), 'junction')
       swapped++
     }
