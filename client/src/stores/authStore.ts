@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import * as authApi from '../features/auth/api'
 import { useAppStore } from './appStore'
 import type { AuthUser } from '../../shared/ipc-contract'
+import { SIGN_IN_WORDS } from '../../shared/sign-in-words'
 
 interface AuthState {
   user: AuthUser | null
@@ -34,22 +35,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   setInitialized: (isInitialized) => set({ isInitialized }),
 
   signIn: async (email, password, server) => {
-    set({ isLoading: true })
+    // Not `isLoading`: the app shows its loading screen in place of the form then, and the form's words go with it.
     try {
       const result = await authApi.signIn(email, password, server)
       if (result.success) {
         // Fetch user info after sign in
         const session = await authApi.getSession()
-        if (session.success && session.user) {
-          set({ user: session.user })
-        }
+        // Signed in, but who it is could not be read: the login screen stays, so it says why.
+        if (!session.success || !session.user) return { success: false, error: SIGN_IN_WORDS.offline }
+        set({ user: session.user })
         return { success: true }
       }
       return { success: false, error: result.error }
-    } catch (error) {
-      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
-    } finally {
-      set({ isLoading: false })
+    } catch {
+      return { success: false, error: SIGN_IN_WORDS.other }
     }
   },
 
