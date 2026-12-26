@@ -410,6 +410,7 @@ describe('someone opens the list (the practice CRM)', () => {
     expect([written() > 0, noticesOf()]).toEqual([true, []])
     const before = written()
     for (let i = 0; i < 50; i++) await makeOutside(`休みの間の案件 ${i}`, { hubspot_owner_id: '75123001' })
+    later(1_000)
     // More than ten seconds' worth of reads: the clock goes on meanwhile, as the connector's pace waits on it.
     const clock = setInterval(() => later(1_000), 20)
     try { await openAndRead() } finally { clearInterval(clock) }
