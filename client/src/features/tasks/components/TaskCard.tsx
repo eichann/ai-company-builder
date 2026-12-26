@@ -572,7 +572,7 @@ function CardBody({ card, top, onEditText, jobPart, meetingTitle, team, rootPath
       {/* もとの連絡: only for a task that came from one (no read, no 「読み込んでいます」 on every task). */}
       <RecordSourcePanel record={record}>{card.fromIncoming ? renderSource(record) : null}</RecordSourcePanel>
       {renderSections?.(record)}
-      <InputDialog isOpen={naming !== null} title="新しいファイル（今日のフォルダ・あなたの Mac だけ）" defaultValue={fileNameFromTitle(record.title)}
+      <InputDialog isOpen={naming !== null} title="新しいファイル（今日のフォルダ・あなたの PC だけ）" defaultValue={fileNameFromTitle(record.title)}
         placeholder="メモ.md" error={naming?.error ?? null} onConfirm={makeFile} onCancel={() => setNaming(null)} />
     </RecordPage>
   )

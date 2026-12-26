@@ -7,6 +7,7 @@
  * an ```acb-html / ```acb-slide block and a link to an HTML file of the company folder in every reply
  * (chat-ui-and-history.md "Diagrams in a reply", "Rich replies", "Page cards in a reply").
  */
+import { isWrittenFromTop } from './pc-path'
 import { isTodayFolderPath } from './today-folder'
 
 export type ReplyStyle = 'plain' | 'rich'
@@ -83,7 +84,7 @@ export const REPLY_PAGE_FOLDER = 'ページ'
 export function replyPageFolderOf(companyRoot: unknown, todayFolder: unknown): string | null {
   if (typeof companyRoot !== 'string' || !isTodayFolderPath(todayFolder)) return null
   const root = companyRoot.replace(/[\\/]+$/, '')
-  if (!root || !(root.startsWith('/') || /^[A-Za-z]:[\\/]/.test(root))) return null
+  if (!root || !isWrittenFromTop(root)) return null
   return `${root}/${todayFolder}/${REPLY_PAGE_FOLDER}`
 }
 

@@ -48,6 +48,8 @@ const CORE_ALLOWED = [
   'shared/core/', 'shared/types/', 'client/shared/plugin-bridge.ts', 'client/shared/plugin-bridge-ops.ts',
   // run-step gives the AI the app's own first message and tool ceiling, so neither is written twice. This one file only.
   'client/shared/ai-turn-steps/plugin.ts',
+  // Which run events the app sends today: the demo marks the others, by the app's own list.
+  'client/shared/run-events-sent.ts',
   // The demo's consultation shows only what the app passes to a screen (the marks): one rule, read here.
   'client/shared/screen-events.ts',
   // A demo is tried under the rules of the app's HTML viewer, which it is opened in: the viewer's own, never a copy.
@@ -56,6 +58,8 @@ const CORE_ALLOWED = [
   'client/electron/agents/codex-overrides.ts',
   // A made document's paragraphs and version (`documents.read`): the practice company answers in the app's own split.
   'client/shared/document-paragraphs.ts',
+  // The app's own AI tools in the app's own words, listed beside a connector's operations.
+  'client/shared/acb-tool-displays.ts',
 ]
 
 test('the kit imports only the core\'s public contracts', () => {

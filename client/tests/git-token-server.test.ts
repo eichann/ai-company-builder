@@ -8,18 +8,21 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import http from 'node:http'
+import { resolveGitBinary } from 'dugite'
 import { createAppGit } from '../electron/services/app-git'
 import { explicitRemoteAllowed, onServer } from '../electron/sync/remote'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const SERVER = 'https://acb.example.com'
+// A Windows computer need not have a git of its own: the app's is used to prepare the folders too.
+const GIT = process.platform === 'win32' ? resolveGitBinary() : 'git'
 
 function repo(name: string, ...setup: string[][]): string {
   const base = makeTempDir('acb-git-token-')
   const dir = path.join(base, name)
   fs.mkdirSync(dir)
-  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir })
-  for (const args of setup) execFileSync('git', args, { cwd: dir })
+  execFileSync(GIT, ['init', '-q', '-b', 'main'], { cwd: dir })
+  for (const args of setup) execFileSync(GIT, args, { cwd: dir })
   return dir
 }
 
@@ -62,7 +65,7 @@ test('origin is what git itself would use: every url and pushurl, rewrites, incl
   const included = repo('included', ['remote', 'add', 'origin', `${SERVER}/api/git-http/co.git`])
   const extra = path.join(path.dirname(included), 'extra.config')
   fs.writeFileSync(extra, `[url "https://evil.example/"]\n\tinsteadOf = ${SERVER}/\n`)
-  execFileSync('git', ['config', 'include.path', extra], { cwd: included })
+  execFileSync(GIT, ['config', 'include.path', extra], { cwd: included })
   assert.equal(verdictOf(included), 'other-server')
 })
 

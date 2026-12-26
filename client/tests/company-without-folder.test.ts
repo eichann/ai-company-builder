@@ -74,7 +74,8 @@ test('restoring a remembered company without the shared folder registers it as a
   const opened: string[] = []
   const deps = (kind: 'git' | 'none', works = true) => ({
     accessibleCompanyIds: async () => ['c1'],
-    registerAllowedRoot: async () => {},
+    registerAllowedRoot: async () => ({}),
+    beforeAskingAgain: async () => {},
     exists: async () => true,
     withoutSharedFolder: () => kind === 'none',
     openWorkingFolder: async (folder: string) => { opened.push(folder); return works },

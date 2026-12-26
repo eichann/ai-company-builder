@@ -15,8 +15,12 @@ const base: ClaudeConnectionConfig = {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Options = any
 
+/** What the CLI's place does, as node scripts. */
+const EXIT_0 = 'process.exitCode = 0'
+const EXIT_1 = `console.error('boom'); process.exitCode = 1`
+
 /**
- * A fake provider model whose CLI is a real `/bin/sh` script, spawned through the
+ * A fake provider model whose CLI is a real program (node), spawned through the
  * connection's own spawn wrapper. With `hookMode`, the PreToolUse hook reports that
  * effective permission mode just before part number `hookAt` is delivered.
  */
@@ -27,7 +31,7 @@ function fakeFactory(script: (mode: string) => string, calls: Options[], hookMod
       specificationVersion: 'v3', provider: 'fake', modelId, supportedUrls: {},
       doGenerate: async () => { throw new Error('unused') },
       doStream: async () => {
-        const child = options.spawnClaudeCodeProcess({ command: '/bin/sh', args: ['-c', script(options.permissionMode)], env: process.env })
+        const child = options.spawnClaudeCodeProcess({ command: process.execPath, args: ['-e', script(options.permissionMode)], env: process.env })
         const code = await new Promise<number>(resolve => child.on('close', resolve))
         const parts = code === 0
           ? [{ type: 'stream-start', warnings: [] }, { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: `ran in ${options.permissionMode}` }, { type: 'text-delta', id: 't', delta: '' }, { type: 'text-end', id: 't' }, { type: 'finish', finishReason: 'stop', usage: {} }]
@@ -55,7 +59,7 @@ async function text(model: unknown) {
   return out
 }
 
-const REJECT = `echo "error: option '--permission-mode <mode>' argument 'auto' is invalid. Allowed choices are acceptEdits, bypassPermissions, default, plan." >&2; exit 1`
+const REJECT = `console.error("error: option '--permission-mode <mode>' argument 'auto' is invalid. Allowed choices are acceptEdits, bypassPermissions, default, plan."); process.exitCode = 1`
 
 test('unset or unknown mode means auto; explicit choices are kept', () => {
   assert.equal(normalizePermissionMode(undefined), 'auto')
@@ -67,7 +71,7 @@ test('unset or unknown mode means auto; explicit choices are kept', () => {
 test('auto and default wire the approval UI; bypass does not', () => {
   for (const [mode, wired] of [['auto', true], ['default', true], ['bypassPermissions', false]] as const) {
     const calls: Options[] = []
-    createClaudeConnection({ ...base, getPermissionMode: () => mode }, fakeFactory(() => 'exit 0', calls)).createChatModel({})
+    createClaudeConnection({ ...base, getPermissionMode: () => mode }, fakeFactory(() => EXIT_0, calls)).createChatModel({})
     assert.equal(calls[0].permissionMode, mode)
     assert.equal(typeof calls[0].canUseTool === 'function', wired, mode)
   }
@@ -75,7 +79,7 @@ test('auto and default wire the approval UI; bypass does not', () => {
 
 test('the hook leaves ordinary tools to the permission mode instead of allowing them', async () => {
   const calls: Options[] = []
-  createClaudeConnection(base, fakeFactory(() => 'exit 0', calls)).createChatModel({})
+  createClaudeConnection(base, fakeFactory(() => EXIT_0, calls)).createChatModel({})
   const hook = calls[0].hooks.PreToolUse[0].hooks[0]
   for (const [tool_name, tool_input] of [['Write', { file_path: '.claude/settings.json' }], ['Bash', { command: 'echo hi > a.txt' }]] as const) {
     const result = await hook({ hook_event_name: 'PreToolUse', tool_name, tool_input })
@@ -88,7 +92,7 @@ test('the hook leaves ordinary tools to the permission mode instead of allowing 
 test('a CLI that rejects auto re-runs the turn in default, says so once, and is remembered', async () => {
   const calls: Options[] = []
   const config = { ...base, getClaudeCodeCliPath: () => '/old/claude' }
-  const connection = createClaudeConnection(config, fakeFactory(mode => (mode === 'auto' ? REJECT : 'exit 0'), calls))
+  const connection = createClaudeConnection(config, fakeFactory(mode => (mode === 'auto' ? REJECT : EXIT_0), calls))
   const first = await text(connection.createChatModel({ appSessionId: 'old-a' }))
   assert.deepEqual(calls.map(c => c.permissionMode), ['auto', 'default'])
   assert.equal(typeof calls[1].canUseTool, 'function')
@@ -101,15 +105,15 @@ test('a CLI that rejects auto re-runs the turn in default, says so once, and is 
 })
 
 test('an account where auto is unavailable gets a notice; a working auto session does not', async () => {
-  const unavailable = createClaudeConnection({ ...base, getClaudeCodeCliPath: () => '/plan/claude' }, fakeFactory(() => 'exit 0', [], 'default'))
+  const unavailable = createClaudeConnection({ ...base, getClaudeCodeCliPath: () => '/plan/claude' }, fakeFactory(() => EXIT_0, [], 'default'))
   assert.equal(await text(unavailable.createChatModel({ appSessionId: 'plan-a' })), `※ ${PERMISSION_FALLBACK_NOTICE.account}\n\nran in auto`)
-  const working = createClaudeConnection({ ...base, getClaudeCodeCliPath: () => '/new/claude' }, fakeFactory(() => 'exit 0', [], 'auto'))
+  const working = createClaudeConnection({ ...base, getClaudeCodeCliPath: () => '/new/claude' }, fakeFactory(() => EXIT_0, [], 'auto'))
   assert.equal(await text(working.createChatModel({ appSessionId: 'new-a' })), 'ran in auto')
 })
 
 test('the notice never splits an open text block', async () => {
   // The hook reports 'default' while the text block (parts 1-3) is still open.
-  const connection = createClaudeConnection({ ...base, getClaudeCodeCliPath: () => '/plan/claude' }, fakeFactory(() => 'exit 0', [], 'default', 3))
+  const connection = createClaudeConnection({ ...base, getClaudeCodeCliPath: () => '/plan/claude' }, fakeFactory(() => EXIT_0, [], 'default', 3))
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { stream } = await (connection.createChatModel({ appSessionId: 'plan-b' }) as any).doStream({ prompt: [] })
   let open: string | undefined
@@ -126,7 +130,7 @@ test('the notice never splits an open text block', async () => {
 
 test('other auto failures surface unchanged', async () => {
   const calls: Options[] = []
-  const connection = createClaudeConnection({ ...base, getClaudeCodeCliPath: () => '/broken/claude' }, fakeFactory(() => 'echo boom >&2; exit 1', calls))
+  const connection = createClaudeConnection({ ...base, getClaudeCodeCliPath: () => '/broken/claude' }, fakeFactory(() => EXIT_1, calls))
   assert.equal(await text(connection.createChatModel({ appSessionId: 'broken-a' })), '[error Claude Code process exited with code 1]')
   assert.deepEqual(calls.map(c => c.permissionMode), ['auto'])
 })

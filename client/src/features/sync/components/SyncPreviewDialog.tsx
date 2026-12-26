@@ -4,6 +4,7 @@ import { DiffModal } from '../../../shared/ui/DiffViewer'
 import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
 import { Dialog, DialogCloseButton, DialogTitle } from '../../../shared/ui/Dialog'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
+import { keyHints } from '../../../i18n/keyHints'
 
 interface SyncPreviewDialogProps {
   isOpen: boolean
@@ -286,7 +287,7 @@ export function SyncPreviewDialog({
               className={`w-full px-3 py-2 text-xs rounded-control border border-border-control bg-bg text-text placeholder:text-text-subtle focus:outline-none focus:border-focus-border resize-none transition-[height] duration-200 ${commitBoxExpanded ? 'h-20 overflow-auto' : 'h-8 overflow-hidden'}`}
               disabled={isSyncing}
             />
-            <p className="text-[10px] text-text-subtle text-left">Enter で改行・⌘+Enterで同期</p>
+            <p className="text-[10px] text-text-subtle text-left">{keyHints('Enter で改行・⌘+Enterで同期')}</p>
             <button
               onClick={() => { onSync(commitMessage.trim() || undefined); setCommitBoxExpanded(false) }}
               disabled={isSyncing}

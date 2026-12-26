@@ -33,6 +33,7 @@ import { parseProcedurePin, pluginStepConsultationTitle, pluginStepPersonMessage
 import { PLUGIN_BRIDGE_REFUSED } from '../../../../shared/types/plugin-bridge'
 import { RUN_EVENTS_VERSION, RUN_OPS, parseRunOpArgs, runEventForScreen, type RunEvent, type RunOp } from '../../../../shared/core/run-events'
 import type { OutboundMailState } from '../../../../shared/core/outbound-words'
+import type { AppRunEventKind } from '../../../shared/run-events-sent'
 import type { AppCardPart } from '../../../shared/app-card'
 import { MAIL_DRAFT_PART_TYPE, readMailDraftCard } from '../../../shared/outbound-mail'
 import { safeLog, logCode, logId, type SafeLog } from '../../app-log'
@@ -179,7 +180,8 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     return null
   }
 
-  function write(run: Run, event: { kind: RunEvent['kind'] } & Record<string, unknown>): void {
+  /** A kind of event the app starts to write goes into run-events-sent.ts: the plugin kit's demo reads what the app sends there. */
+  function write(run: Run, event: { kind: AppRunEventKind } & Record<string, unknown>): void {
     if (event.kind === 'activity' && run.events.filter(e => e.kind === 'activity').length >= MAX_ACTIVITY) return
     run.events.push({ ...event, seq: run.events.length + 1, at: new Date(now()).toISOString(), runId: run.runId } as RunEvent)
   }

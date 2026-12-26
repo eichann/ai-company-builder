@@ -3,11 +3,12 @@ import { readCodexModels, requireChatGPT, type CodexTransport } from '../agents/
 import { CODEX_TEXT_OVERRIDES } from '../agents/codex-text'
 import { CODEX_WINDOWS_UNSUPPORTED } from '../../shared/agent'
 import { AGENTS } from '../../shared/agents/registry'
+import { osAbilities } from '../os-abilities'
 import { HANDOFF_SYSTEM, HANDOFF_TOOL, HANDOFF_TOOL_DESCRIPTION, HANDOFF_TIMEOUT_MS, handoffInputText, saveHandoffArguments, type HandoffRequest, type HandoffMetrics } from './contract'
 
 type Factory = (env: Record<string, string>, overrides: string[]) => CodexTransport
 export function writeCodexHandoff(request: HandoffRequest, createRpc: Factory = (env, overrides) => new CodexRpc(env, overrides)): Promise<HandoffMetrics> {
-  if (process.platform === 'win32') return Promise.reject(new Error(CODEX_WINDOWS_UNSUPPORTED))
+  if (!osAbilities().runsCodex) return Promise.reject(new Error(CODEX_WINDOWS_UNSUPPORTED))
   const input = handoffInputText(request.input)
   request.signal.throwIfAborted()
   return new Promise((resolve, reject) => {

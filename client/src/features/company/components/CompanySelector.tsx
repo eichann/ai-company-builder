@@ -22,6 +22,7 @@ import { CompanyList } from './CompanyList'
 import { CreateCompanyForm } from './CreateCompanyForm'
 import { DepartmentPicker } from './DepartmentPicker'
 import { JoinScreen, type JoinPlace } from './JoinScreen'
+import { ErrorNotice } from './SelectorParts'
 import { SetupProgress } from './SetupProgress'
 
 function hostOf(server: string | null): string | null {
@@ -31,6 +32,7 @@ function hostOf(server: string | null): string | null {
 
 export function CompanySelector() {
   const addCompany = useAppStore(s => s.addCompany)
+  const notReopenedWhy = useAppStore(s => s.notReopenedWhy)
   const { user, signOut, refreshUser } = useAuthStore()
   const canCreate = offersCompanyCreation(user)
   const list = useCompanies(companies => {
@@ -176,6 +178,8 @@ export function CompanySelector() {
             <span className="text-sm">ログアウト</span>
           </button>
         </div>
+
+        {view !== 'setup' && notReopenedWhy && <div className="mb-6"><ErrorNotice error={notReopenedWhy} /></div>}
 
         {view === 'list' && (
           <CompanyList

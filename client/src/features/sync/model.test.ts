@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { HELD_BACK_REASONS, type ReceiveWait } from '../../../shared/auto-sync'
 import type { GitResult } from '../../../shared/ipc-contract'
 import { autoSyncNoticeFor, receiveNoticeFor, syncNoticeFor, syncNoticeHidesItself } from './model'
 
@@ -114,13 +115,23 @@ test('a restored department is said whichever notice wins', () => {
   }
 })
 
+const said = (waits: ReceiveWait[], told: ReceiveWait[] = []) => receiveNoticeFor(waits, told).notice
+
 test('自動で受け取る names files held back because they are open in another app, once per set of files', () => {
-  const first = receiveNoticeFor({ success: true, received: 0, heldBack: 1, openFiles: ['営業部/見積.xlsx'] }, null)
-  assert.equal(first.notice?.type, 'warning')
-  assert.match(first.notice?.message ?? '', /『営業部\/見積\.xlsx』をほかのアプリで開いたまま/)
-  assert.equal(receiveNoticeFor({ success: true, received: 0, heldBack: 1, openFiles: ['営業部/見積.xlsx'] }, first.key).notice, null, 'not repeated every run')
-  const more = receiveNoticeFor({ success: true, received: 0, heldBack: 1, openFiles: ['営業部/見積.xlsx', '営業部/a.docx'] }, first.key)
-  assert.ok(more.notice, 'a new file is said')
-  const closed = receiveNoticeFor({ success: true, received: 3, heldBack: 0 }, more.key)
-  assert.deepEqual(closed, { notice: null, key: null }, 'closing resets: opening it again later is said again')
+  const sheet = { reason: 'file-open', folder: '', file: '営業部/見積.xlsx' } as const
+  const doc = { reason: 'file-open', folder: '', file: '営業部/a.docx' } as const
+  const first = said([sheet])
+  assert.equal(first?.type, 'warning')
+  assert.match(first?.message ?? '', /『営業部\/見積\.xlsx』をほかのアプリで開いたまま/)
+  assert.equal(said([sheet], [sheet]), null, 'not repeated every run')
+  assert.ok(said([sheet, doc], [sheet]), 'a new file is said')
+  assert.equal(said([sheet], [sheet, doc]), null, 'one file closed: nothing new')
+})
+
+test('自動で受け取る says why nothing arrived and what to press; a private folder is named, and the button comes before a file to close', () => {
+  for (const reason of HELD_BACK_REASONS.filter(r => r !== 'file-open' && r !== 'repository-busy')) {
+    assert.match(said([{ reason, folder: '' }])?.message ?? '', /ため、ほかの人の変更を受け取っていません。［サーバーと同期］を押すと受け取ります。$/, reason)
+  }
+  assert.match(said([{ reason: 'local-changes', folder: '人事/評価' }])?.message ?? '', /『人事\/評価』のほかの人の変更/)
+  assert.match(said([{ reason: 'file-open', folder: '', file: 'a.xlsx' }, { reason: 'unpushed', folder: '人事/評価' }])?.message ?? '', /サーバーと同期/)
 })

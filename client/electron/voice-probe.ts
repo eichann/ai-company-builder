@@ -34,7 +34,7 @@ const PERMANENT_HELPER_ERRORS = new Set([10 /* macOS < 26 */])
 
 export const PROBE_MESSAGES = {
   missing: '音声認識ヘルパーがありません。Mac用ビルドが必要です',
-  timeout: `日本語の音声認識の確認が${HELPER_TIMEOUT_MS / 1000}秒以内に終わりませんでした。Macの負荷が高いと時間がかかることがあります`,
+  timeout: `日本語の音声認識の確認が${HELPER_TIMEOUT_MS / 1000}秒以内に終わりませんでした。PC の負荷が高いと時間がかかることがあります`,
   failed: '日本語の音声認識を確認できませんでした',
 }
 

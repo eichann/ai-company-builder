@@ -869,6 +869,26 @@ describe('a leftover index.lock', { concurrency: CONCURRENCY }, () => {
     fs.rmSync(root, { recursive: true })
   })
 
+  scenario('Windows tells no place: no git runs only when a whole list names none, and one that goes on is unknown', async () => {
+    const list = (...names: string[]) => ({ code: 0, stdout: names.map(name => `"${name}","42","Console","1","9,000 K"\r\n`).join('') })
+    const on = (...answers: Answer[]) => {
+      let asked = 0
+      return gitRunningIn('C:\\会社', async command => {
+        assert.equal(command, 'tasklist')
+        return answers[Math.min(asked++, answers.length - 1)]
+      }, 'win32')
+    }
+    const none = list('explorer.exe', 'GitHubDesktop.exe', 'tasklist.exe')
+    assert.equal(await on(none), 'no')
+    assert.equal(await on(list('git.exe', 'tasklist.exe'), none), 'no', 'it ended')
+    assert.equal(await on(list('Git.exe', 'tasklist.exe')), 'unknown')
+    assert.equal(await on(list('git-remote-https.exe', 'tasklist.exe')), 'unknown')
+    for (const [what, answer] of Object.entries({
+      'no such command': { code: 'ENOENT', stdout: '' }, 'cut off': { ...none, code: null }, failed: { code: 1, stdout: '' },
+      'an empty list': { code: 0, stdout: '' }, 'a part of a list': list('explorer.exe'),
+    })) assert.equal(await on(answer), 'unknown', what)
+  })
+
   scenario('a leftover lock on the remote branch is cleared as well', async t => {
     const { world, a } = create(t)
     a.write('y.md', 'a\n')
@@ -970,7 +990,7 @@ describe('a leftover index.lock', { concurrency: CONCURRENCY }, () => {
     a.mayLeaveOperation = true
     const lock = leaveIndexLock(a, 1000)
     const held = await a.autoSync('receive')
-    assert.deepEqual(held, { status: 'received', result: { success: true, received: 0, heldBack: 1 } })
+    assert.deepEqual(held, { status: 'received', result: { success: true, received: 0, heldBack: 1, waits: [{ reason: 'repository-busy', folder: '' }] } })
     assert.ok(fs.existsSync(lock))
     a.mayLeaveOperation = false
 
