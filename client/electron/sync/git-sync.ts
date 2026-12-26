@@ -12,6 +12,7 @@
 import fs from 'fs'
 import path from 'path'
 import { createHash } from 'crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
 import type { SimpleGit } from 'simple-git'
 import {
   isProtectedConfigRejection,
@@ -40,7 +41,7 @@ import {
   untrackLocalOnlyPaths,
 } from '../protected-config'
 import { classifyConflicts } from './conflicts'
-import { pushLandedDespiteError } from './push-landed'
+import { overtakenByTeammate, pushLandedDespiteError } from './push-landed'
 import {
   backUpBeforeServerOverwrite,
   externalNestedRepoStopMessage,
@@ -92,7 +93,7 @@ import { findOpenFiles, openFilesStoppedMessage, removeLockFiles } from './open-
 import { isSkillLeftover, skillExcludeLines, SKILL_LEFTOVER_PATTERNS } from '../../shared/skill-leftovers'
 import { NEEDS_MEMBER_ERROR, type ReceiveResult } from '../../shared/auto-sync'
 import { pushRefusalOf } from '../../../shared/core/push-limits'
-import { LARGE_FILES_UNKNOWN_MESSAGE, madePublicWaitingMessage, PUSH_FAILED_MESSAGE, PUSH_TOO_LARGE_MESSAGE, SERVER_DISK_LOW_MESSAGE, refusedThenPushFailedMessage, SAME_FILE_UNRESOLVED_MESSAGE, sameFileChangedMessage, SERVER_UNREACHABLE_MESSAGE, SIGN_IN_REFUSED_MESSAGE, unreadFilesNote, YOUR_EDITED_VERSION_IN_BACKUP_HISTORY } from '../../shared/sync-notice-text'
+import { LARGE_FILES_UNKNOWN_MESSAGE, madePublicWaitingMessage, PUSH_FAILED_MESSAGE, PUSH_OVERTAKEN_MESSAGE, PUSH_TOO_LARGE_MESSAGE, SERVER_DISK_LOW_MESSAGE, refusedThenPushFailedMessage, SAME_FILE_UNRESOLVED_MESSAGE, sameFileChangedMessage, SERVER_UNREACHABLE_MESSAGE, SIGN_IN_REFUSED_MESSAGE, unreadFilesNote, YOUR_EDITED_VERSION_IN_BACKUP_HISTORY } from '../../shared/sync-notice-text'
 import type { BackupReason } from '../../shared/backup-reasons'
 import { receiveIntoRepo, type RepoReceiveOutcome } from './receive'
 import { literalPathspec, literalPathspecs } from '../../shared/git-pathspec'
@@ -187,7 +188,19 @@ interface SyncSideEffects {
   unreadFiles?: number
   /** What was on disk when an operation an earlier run left half-way was cleaned up. */
   beforeRecovery?: KeptBeforeRecovery | null
+  /**
+   * The run ended because a teammate's push arrived first, with nothing else wrong: worth running again (`runOne`).
+   * What it had already done to the member's files is told with the last run's outcome (`withOvertakenRun`).
+   */
+  overtaken?: { notes: string[]; fields: Partial<GitSyncResult> }
 }
+
+/** How often a run is made again after a teammate's push arrived first, and how long it waits before (ms, chosen at random so that two computers do not meet again). */
+const RUNS_AFTER_OVERTAKEN = 2
+const OVERTAKEN_PAUSE_MS = { least: 300, most: 1_500 }
+
+/** What to tell when a push did not arrive. */
+const whyNotSent = (pushError: unknown): string => overtakenByTeammate(pushError) ? PUSH_OVERTAKEN_MESSAGE : PUSH_FAILED_MESSAGE
 
 /**
  * Which repository runSync is syncing. The company repository is the
@@ -206,6 +219,8 @@ interface RunOptions {
   privatePaths?: string[]
   /** Company: may these new paths be used (POST …/paths/check, cached)? Unknown answers are absent. */
   checkUsable?: (paths: string[]) => Promise<Map<string, boolean>>
+  /** This run follows one a teammate's push overtook: theirs is taken in first, so nothing is sent before that. */
+  afterOvertaken?: boolean
   /** Scope: the company's .backups/ directory. */
   backupsDir?: string
   /** Scope: the folder's company-relative path (prefix of backed-up files). */
@@ -380,7 +395,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
     const delivered = () => {
       for (const marker of [pendingPushFile, tooLargeFile]) if (fs.existsSync(marker)) fs.unlinkSync(marker)
     }
-    if (fs.existsSync(pendingPushFile)) {
+    if (fs.existsSync(pendingPushFile) && !opts.afterOvertaken) {
       log.log('Git sync: Found pending push, retrying...')
       try {
         await pushToServer()
@@ -1531,7 +1546,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
             fs.writeFileSync(pendingPushFile, deps.now().toISOString())
             return {
               success: false,
-              error: PUSH_FAILED_MESSAGE,
+              error: whyNotSent(squashError),
               errorType: 'push_failed' as const,
               pushFailed: true,
             }
@@ -1604,7 +1619,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
             fs.writeFileSync(pendingPushFile, deps.now().toISOString())
             return {
               success: false,
-              error: refusedThenPushFailedMessage(refusedWhat, hasProtected && !hasWriteDenied),
+              error: refusedThenPushFailedMessage(refusedWhat, hasProtected && !hasWriteDenied, whyNotSent(retryError)),
               errorType: 'push_failed' as const,
               pushFailed: true,
               ...reverted,
@@ -1701,7 +1716,7 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
           fs.writeFileSync(pendingPushFile, deps.now().toISOString())
           return {
             success: false,
-            error: PUSH_FAILED_MESSAGE,
+            error: whyNotSent(squashError),
             errorType: 'push_failed' as const,
             pushFailed: true,
             hadConflicts,
@@ -1746,20 +1761,31 @@ async function runSync(deps: SyncDeps, repoPath: string, companyId: string, comm
         }
       } else {
         log.error('Git sync: Push to main failed', { error: logErrorKind(pushError) })
-        // Try master branch if main fails
+        // Try master branch if main fails. Not when a teammate was first: the server has main, and theirs is to be taken in.
         try {
+          if (overtakenByTeammate(pushError)) {
+            effects.overtaken = {
+              notes: [hadConflicts ? sameFileChangedMessage(conflictFiles.length - deletedConflictFiles.length, deletedConflictFiles.length) : '', personalNote(), secretNote()].filter(Boolean),
+              fields: {
+                ...(hadConflicts ? { hadConflicts, conflictFiles, deletedConflictFiles, backupPath } : {}),
+                restoredFolders, ignoredLargeFiles, excludedNestedRepos: newlyExcludedNestedRepos,
+                ...(personalUntrack ? { untrackedPersonalFiles: personalUntrack.untracked } : {}),
+              },
+            }
+            throw pushError
+          }
           await pushToServer('master')
         } catch (masterPushError) {
           // Check secret detection on master push too
           const masterErrorMsg = masterPushError instanceof Error ? masterPushError.message : String(masterPushError)
           if (masterErrorMsg.includes('SECRET_DETECTED')) return secretDetectedResult(masterErrorMsg)
-          log.error('Git sync: Push to master also failed', { error: logErrorKind(masterPushError) })
+          if (!effects.overtaken) log.error('Git sync: Push to master also failed', { error: logErrorKind(masterPushError) })
           // Record pending push for retry on next sync
           const pendingPushFile = path.join(repoPath, '.git', 'PENDING_PUSH')
           fs.writeFileSync(pendingPushFile, deps.now().toISOString())
           return {
             success: false,
-            error: PUSH_FAILED_MESSAGE,
+            error: whyNotSent(pushError),
             errorType: 'push_failed' as const,
             pushFailed: true,
             hadConflicts,
@@ -1896,8 +1922,8 @@ function withNotes(result: GitSyncResult | RunResult, notes: string[], fields: P
   return out
 }
 
-/** Report held-back files on whatever the sync ended with. */
-function withSideEffects(result: RunResult, effects: SyncSideEffects): GitSyncResult {
+/** The files a run held back or set aside: what to tell, and the result's fields. */
+function sideEffectNotes(effects: SyncSideEffects): { notes: string[]; fields: Partial<GitSyncResult> } {
   const notes: string[] = []
   const fields: Partial<GitSyncResult> = {}
   const recovered = effects.beforeRecovery
@@ -1926,8 +1952,26 @@ function withSideEffects(result: RunResult, effects: SyncSideEffects): GitSyncRe
     Object.assign(fields, { reservedPathFiles: reserved.files, reservedPathBackupPath: reserved.backupPath })
   }
   if (effects.unreadFiles) notes.push(unreadFilesNote(effects.unreadFiles))
-  if (notes.length === 0) return result
-  return withNotes(result, notes, fields)
+  return { notes, fields }
+}
+
+/** Report held-back files on whatever the sync ended with. */
+function withSideEffects(result: RunResult, effects: SyncSideEffects): GitSyncResult {
+  const { notes, fields } = sideEffectNotes(effects)
+  return notes.length === 0 ? result : withNotes(result, notes, fields)
+}
+
+/**
+ * `result` with what an earlier, overtaken run of the same press had already done to the member's files: its notes, its
+ * lists joined with the last run's, and its backup folder where the last run made none.
+ */
+function withOvertakenRun(result: GitSyncResult, effects: SyncSideEffects): GitSyncResult {
+  const side = sideEffectNotes(effects)
+  const now = result as Record<string, unknown>
+  const fields = Object.fromEntries(Object.entries({ ...effects.overtaken?.fields, ...side.fields }).map(([key, did]) => [
+    key, Array.isArray(did) && Array.isArray(now[key]) ? [...new Set([...did, ...now[key]])] : now[key] || did,
+  ])) as Partial<GitSyncResult>
+  return withNotes(result, [...effects.overtaken?.notes ?? [], ...side.notes], fields)
 }
 
 /**
@@ -2043,8 +2087,19 @@ export function createGitSync(deps: SyncDeps): GitSync {
 
   const runOne = async (runDeps: SyncDeps, repoPath: string, companyId: string, commitMessage: string, opts: RunOptions): Promise<GitSyncResult> => {
     if (await lockState(repoPath, runDeps) === 'busy') return repositoryBusy
-    const effects: SyncSideEffects = { outsideCheckout: null, reserved: null }
-    return withSideEffects(await runSync(runDeps, repoPath, companyId, commitMessage, effects, opts), effects)
+    const overtaken: SyncSideEffects[] = []
+    for (;;) {
+      const effects: SyncSideEffects = { outsideCheckout: null, reserved: null }
+      const run = await runSync(runDeps, repoPath, companyId, commitMessage, effects, overtaken.length > 0 ? { ...opts, afterOvertaken: true } : opts)
+      if (effects.overtaken && overtaken.length < RUNS_AFTER_OVERTAKEN) {
+        // The whole run again, never a push alone: what the teammate sent is taken in, and a conflict, a deletion or a
+        // refusal in it is handled where it always is.
+        runDeps.log.log('Git sync: A teammate sent first, running again', { run: overtaken.length + 2 })
+        await sleep(OVERTAKEN_PAUSE_MS.least + Math.random() * (OVERTAKEN_PAUSE_MS.most - OVERTAKEN_PAUSE_MS.least))
+        if (await lockState(repoPath, runDeps) !== 'busy') { overtaken.push(effects); continue }
+      }
+      return overtaken.reduceRight((result, earlier) => withOvertakenRun(result, earlier), withSideEffects(run, effects))
+    }
   }
 
   /** Sync one readable private folder's clone. */

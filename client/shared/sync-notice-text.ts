@@ -18,6 +18,8 @@ export const YOUR_EDITED_VERSION_IN_BACKUP_HISTORY = `あなたが編集した�
  * (offline, the server down, a teammate's push in between): the next sync sends it.
  */
 export const PUSH_FAILED_MESSAGE = 'このPCには保存しましたが、サーバーに届けられませんでした。インターネットにつながっているか確かめて、もう一度［サーバーと同期］を押してください。'
+/** A teammate's sync arrived first, every time this one tried: nothing is wrong with the connection. */
+export const PUSH_OVERTAKEN_MESSAGE = 'このPCには保存しましたが、ほかの人の同期と重なったため、サーバーに届けられませんでした。少し待ってから、もう一度［サーバーと同期］を押してください。'
 
 /**
  * The server refused what this sync sent because one push was over its size limit (push-check.md "Limits on
@@ -32,8 +34,8 @@ export const PUSH_TOO_LARGE_MESSAGE = 'このPCには保存しましたが、一
 export const SERVER_DISK_LOW_MESSAGE = 'このPCには保存しましたが、サーバーの空き容量が足りないため、サーバーに届けられませんでした。空きができたら、もう一度［サーバーと同期］を押すと届きます。しばらくしても届かないときは、管理者に相談してください。'
 
 /** Refused files were put back, then the rest did not reach the server. */
-export function refusedThenPushFailedMessage(refusedWhat: string, toServerVersion: boolean): string {
-  return `${refusedWhat}ファイルを${toServerVersion ? 'サーバーの状態に戻しました' : '元に戻しました'}。${PUSH_FAILED_MESSAGE}`
+export function refusedThenPushFailedMessage(refusedWhat: string, toServerVersion: boolean, whyNotSent: string): string {
+  return `${refusedWhat}ファイルを${toServerVersion ? 'サーバーの状態に戻しました' : '元に戻しました'}。${whyNotSent}`
 }
 
 /**
