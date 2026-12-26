@@ -1,0 +1,99 @@
+// The Electron side of tests/browser-fill-electron.test.ts: the operator's loop (page-operation.ts) in the app's real window
+// on fictional forms, with a scripted operator of the `bulk` set. Writes `<BROWSER_TEST_DIR>/result.json`.
+import { app } from 'electron'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import https from 'node:https'
+import path from 'node:path'
+import { createBrowserWindowShell } from '../../electron/browser-window'
+import { browserPartition } from '../../electron/features/browser/controller'
+import { operatePage } from '../../electron/features/browser/page-operation'
+import type { BrowserPageSnapshot } from '../../shared/browser-browse'
+import { parseWorkAnswer } from '../../shared/browser-frame-writes'
+import { createOperatorTrail } from '../../shared/browser-operator-trail'
+
+const dir = process.env.BROWSER_TEST_DIR!
+const port = Number(process.env.BROWSER_TEST_PORT)
+// Never the app in front on the Mac it runs on.
+if (process.platform === 'darwin') app.setActivationPolicy('prohibited')
+app.commandLine.appendSwitch('host-rules', `MAP op.test 127.0.0.1:${port}`)
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
+app.setPath('userData', path.join(dir, 'userData'))
+// Only this harness trusts its own certificate, for the test host only (production code never sets a certificate check).
+const certificate = new crypto.X509Certificate(fs.readFileSync(path.join(dir, 'cert.pem')))
+const fingerprint = `sha256/${crypto.createHash('sha256').update(certificate.raw).digest('base64')}`
+app.on('session-created', s => s.setCertificateVerifyProc((r, cb) => cb(r.hostname === 'op.test' && r.certificate.fingerprint === fingerprint ? 0 : -3)))
+const writeResult = (value: unknown) => {
+  const file = path.join(dir, 'result.json')
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value))
+  fs.renameSync(`${file}.tmp`, file)
+}
+const out: Record<string, unknown> = {}
+setTimeout(() => { writeResult({ ...out, error: 'the harness timed out' }); app.exit(1) }, 200_000)
+
+const letter = (i: number) => String.fromCodePoint(0x4e00 + i)
+const plain = (n: number, third = '') => Array.from({ length: n }, (_, i) => `<p><label>欄${letter(i)}<input class="f" ${i === 2 ? third : ''}></label></p>`).join('')
+const PAGES: Record<string, string> = {
+  // An estimate's rows: each amount changes its row's total and the sum, and is put in the page's own form when left.
+  '/rows': `<table>${Array.from({ length: 19 }, (_, i) => `<tr><td>品${letter(i)}</td><td><input class="f" aria-label="数${letter(i)}"></td><td><input class="f" aria-label="単価${letter(i)}"></td><td class="t"></td></tr>`).join('')}</table>
+<p><label>納期<input class="f" type="date"></label> <label>区分<select class="f"><option>新規</option><option>継続</option></select></label></p><p id="sum"></p><script>
+document.addEventListener('input', () => { let sum = 0; for (const r of document.querySelectorAll('tr')) { const [a, b] = [...r.querySelectorAll('input')].map(i => Number(i.value.replace(/,/g, ''))); r.querySelector('.t').textContent = a * b; sum += a * b } document.getElementById('sum').textContent = '合計 ' + sum })
+document.addEventListener('focusout', e => { if (/^単価/.test(e.target.getAttribute('aria-label') || '')) e.target.value = Number(e.target.value.replace(/,/g, '')).toLocaleString('en') })</script>`,
+  '/autosave': plain(6, `oninput="fetch('/save',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).catch(()=>{})"`),
+  '/turns': plain(6, `onfocus="this.type='password'"`),
+  '/asks': plain(6, `oninput="confirm('消しますか')"`),
+}
+let saved = 0
+https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')) }, (req, res) => {
+  if (req.method !== 'GET') saved++
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+  res.end(`<!doctype html><meta charset="utf-8"><title>架空の見積</title>${PAGES[String(req.url)] ?? ''}`)
+}).listen(port, '127.0.0.1')
+
+const shell = createBrowserWindowShell({ show: false, log: { warn: line => { console.log(String(line)) } } })
+async function scenario(at: string, value: (name: string) => string) {
+  const win = shell.open({ partition: browserPartition('user-1', 'company-1', 'op.test'), site: { host: 'op.test', level: 'write', assetHosts: [] }, openedBy: 'ai', onClosed: () => {} })
+  await win.whenLoaded!(new AbortController().signal)
+  await win.webContents.loadURL(`https://op.test${at}`)
+  let held = 0
+  const entered = await win.browse.enter(() => false, { holdWrite: async () => { held++; return { kind: 'fail' } }, neverRead: () => false })
+  const told: Array<{ history: unknown[] }> = []
+  const trail = createOperatorTrail('work')
+  const log: unknown[] = []
+  let page: BrowserPageSnapshot | null = null
+  let ms = 0
+  const end = await operatePage({
+    win: win.browse,
+    operator: {
+      toolset: 'bulk',
+      async ask(turn) {
+        told.push(turn.material as never)
+        if (told.length > 1) { ms = Date.now() - ms; return { ok: true, text: '{"do":"done","result":"入れました","unread":[]}' } }
+        ms = Date.now()
+        const fields = page!.elements.filter(e => e.role === 'textbox' || e.role === 'select').map(e => (e.role === 'select' ? { ref: e.ref, option: value(e.name) } : { ref: e.ref, text: value(e.name) }))
+        return { ok: true, text: JSON.stringify({ do: 'fill', fields }) }
+      },
+    },
+    task: {
+      host: 'op.test', items: 0, values: [],
+      material: turn => { page = turn.page; return { history: turn.history } },
+      read: (text, snapshot) => parseWorkAnswer(text, { snapshot, items: 0, phase: 'work', adhoc: false, domain: 'op.test', files: 0 }),
+    },
+    writes: { settle: async () => true, halted: () => null, sending: () => 0, heldCount: () => held, cameLate: async () => false, look: () => async () => {}, acting: () => {} },
+    going: { current: () => true, whyNot: () => 'timeout', nextStep: async () => null, steps: 5, timeLeft: () => 100_000, signal: new AbortController().signal },
+    record: { trail, log: log as never },
+  })
+  const values = await win.webContents.executeJavaScript(`[...document.querySelectorAll('.f')].map(e => e.value)`)
+  const totals = await win.webContents.executeJavaScript(`document.getElementById('sum')?.textContent ?? null`)
+  await win.browse.leave()
+  win.close()
+  return { entered, end: end.kind, history: told[1]?.history ?? null, values, totals, held, saved, ms, logged: log.length }
+}
+
+app.on('window-all-closed', () => {})
+app.whenReady().then(async () => {
+  out.rows = await scenario('/rows', name => (name.startsWith('数') ? '2' : name.startsWith('単価') ? '1500' : name === '納期' ? '2027/1/20' : '継続'))
+  for (const at of ['autosave', 'turns', 'asks']) out[at] = await scenario(`/${at}`, () => '見本')
+  writeResult(out)
+  app.exit(0)
+}).catch(error => { writeResult({ ...out, error: error instanceof Error ? error.stack : String(error) }); app.exit(1) })

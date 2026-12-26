@@ -914,13 +914,19 @@ export type BrowserOperatorHistoryEntry = Omit<BrowserBrowseHistoryEntry, 'do' |
 }
 
 export interface BrowserBrowseHistoryEntry {
-  do: BrowserBrowseAction['do'] | BrowserAttachAction['do']
+  /** `fill`: many fields in one answer (browser-operator-fill.ts); `ref` is then the field it stopped at. */
+  do: BrowserBrowseAction['do'] | BrowserAttachAction['do'] | 'fill'
   ref?: number
   /**
    * `refused`: an action the window's check before acting refused (`why`), nothing done; or, in a write run, an action the
    * app did not do while a held write was being sent (`sending`: it could have made a second write).
    */
-  outcome: 'ok' | 'failed' | 'refused'
+  /** `stopped`: a `fill` that did not go on after what this entry says. `failed` there: whether the field `ref` is in is not known. */
+  outcome: 'ok' | 'failed' | 'refused' | 'stopped'
+  /** A `fill`: how many fields are known to be in, of how many; and those the site keeps in another form than typed. */
+  filled?: number
+  of?: number
+  changed?: Array<{ ref: number; typed: BrowserTypedResult; value?: OutsideValue }>
   /** `label`: typing that held a file's label (`attachOperatorLabel`): what reaches the site is only what the person asked. */
   /** `no-value` / `value-mixed`: a write run's `<<値N>>` named no value of the person's, or stood among other text (nothing typed). */
   why?: BrowserAimRefusal | 'sending' | 'label' | 'no-value' | 'value-mixed'

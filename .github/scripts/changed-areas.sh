@@ -102,7 +102,7 @@ CLIENT_MAC=(
   client/tests/browser-held-window-electron.test.ts client/tests/browser-held-window/
   client/tests/browser-window-electron.test.ts client/tests/browser-list-electron.test.ts client/tests/browser-window-harness/ client/tests/browser-operator.test.ts
   client/tests/browser-after-send-electron.test.ts client/tests/browser-look-electron.test.ts client/tests/browser-held-reads-electron.test.ts
-  client/tests/browser-write-detach-electron.test.ts client/tests/browser-app-stopped-electron.test.ts client/tests/browser-operator-tools-electron.test.ts
+  client/tests/browser-write-detach-electron.test.ts client/tests/browser-app-stopped-electron.test.ts client/tests/browser-operator-tools-electron.test.ts client/tests/browser-fill-electron.test.ts
   client/tests/doc-frame-electron.test.ts client/tests/doc-frame-harness/
   client/tests/doc-player-electron.test.ts client/tests/doc-player-harness/
   client/tests/cookie-encryption-electron.test.ts client/tests/cookie-encryption-harness/

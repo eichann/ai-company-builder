@@ -13,6 +13,7 @@ import {
 import { workRetrySentence, workValueNamed, type WorkAnswer } from '../../../shared/browser-frame-writes'
 import type { WorkEnd, WorkStopReason, WriterHalt } from '../../../shared/browser-work-outcome'
 import { answerProblemOf, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
+import { readFillAnswer, type BrowserFillField } from '../../../shared/browser-operator-fill'
 import { readToolsetAnswer, toolsetHistory, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import { BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep } from '../../../../shared/core/browser-run-log'
 
@@ -166,6 +167,79 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
   let acted = false
   // The last such action actually done: the writes held so far then, and when (a later press waits for its write).
   let lastPress: { since: number; at: number } | null = null
+  /**
+   * Whether a held write must be shown to the operator before anything that could make another one is done: one is being
+   * sent (a press queued behind it would be sent as a second write: seen on a real window), or one the last action started
+   * came within `pressGapMs` after it (waited for here).
+   */
+  const writeFirst = async () => o.writes.sending() > 0 || (lastPress !== null && o.writes.heldCount() === lastPress.since && await o.writes.cameLate(lastPress.since, lastPress.at))
+  /**
+   * The action as it goes to the window, or why it does not. The person's value by its number (`<<値N>>`): typed exactly as
+   * they gave it — any length, its line breaks too; a number among other text, or one with no value, types nothing. A file's
+   * label is never typed into the site, nor sent in an address it goes to (the person asked for their values, not the app's
+   * words for a file); the card says the app held it back.
+   */
+  const forWindow = <A extends BrowserBrowseAction>(answer: A): { action: A } | { why: 'no-value' | 'value-mixed' | 'label' } => {
+    const typed = answer.do === 'type' ? workValueNamed(answer.text, o.task.values) : undefined
+    if (typed && 'refused' in typed) return { why: typed.refused }
+    const action: A = typed ? { ...answer, text: typed.text } : answer
+    if (o.task.typesLabel && ((action.do === 'type' && o.task.typesLabel(action.text)) || (action.do === 'go' && o.task.typesLabel(decodedPath(action.path))))) {
+      o.record.trail.labelHeld()
+      return { why: 'label' }
+    }
+    return { action }
+  }
+  const keepStep = (step: BrowserRunLogStep) => { if (o.record.log.length < BROWSER_RUN_LIMITS.steps) o.record.log.push(step) }
+  /**
+   * Many fields in one answer, each through the same `act` as a single one. No wait between them: a write the page makes
+   * meanwhile is held like any other, and the fields after it are left. It stops at the first field that is refused, empty,
+   * not surely in, or after which the page or the app did something the operator has not seen; nothing is tried again.
+   */
+  async function fill(fields: readonly BrowserFillField[], reason: string | undefined, page: BrowserPageSnapshot): Promise<void> {
+    const of = fields.length
+    const actions: BrowserFillField[] = []
+    // Every field before the first one goes in: a slip leaves nothing half done.
+    for (const f of fields) {
+      const p = forWindow(f)
+      if ('why' in p) { history.push({ do: 'fill', ref: f.ref, outcome: 'refused', why: p.why, filled: 0, of }); return }
+      actions.push(p.action)
+    }
+    if (await writeFirst()) { history.push({ do: 'fill', outcome: 'refused', why: 'sending', filled: 0, of }); return }
+    o.writes.acting(history.length + 1)
+    const since = o.writes.heldCount()
+    const changed: NonNullable<BrowserBrowseHistoryEntry['changed']> = []
+    let filled = 0
+    let seen: BrowserBrowseHistoryEntry = { do: 'fill', outcome: 'ok' }
+    let at = browseLogStep(actions[0], page, o.task.host)
+    try {
+      for (const action of actions) {
+        at = browseLogStep(action, page, o.task.host)
+        seen = { do: 'fill', ref: action.ref, outcome: 'stopped' }
+        if (!o.going.current() || o.going.timeLeft() <= 0 || o.writes.halted() || !o.win.pageClean()) break
+        keepStep(at)
+        // Not known to be in until the window says so (also when it throws).
+        seen.outcome = 'failed'
+        lastPress = { since, at: performance.now() }
+        acted = true
+        const done = await o.win.act(action, o.going.signal)
+        seen = { ...browseHistoryEntry(action, done), do: 'fill' }
+        if (done.outcome !== 'ok') break
+        const typed = action.do === 'type' ? seen.typed ?? 'value-unknown' : null
+        if (typed === 'value-unknown') { seen.outcome = 'failed'; break }
+        if (typed === 'value-empty' || typed === 'date-not-understood') { seen.outcome = 'stopped'; break }
+        filled++
+        if (typed && typed !== 'value-same') changed.push({ ref: action.ref, typed, ...(seen.value ? { value: seen.value } : {}) })
+        if (o.writes.heldCount() !== since || o.writes.sending() > 0) seen.pageWrite = 'page-wrote'
+        if (seen.dialogs || seen.appStopped || seen.window || seen.pageWrite) { seen.outcome = 'stopped'; break }
+      }
+    } finally {
+      const all = filled === of
+      // All in: no field it stopped at; what the page did after the last one is still told.
+      if (all) { seen.outcome = 'ok'; delete seen.ref; delete seen.typed; delete seen.value }
+      history.push({ ...seen, filled, of, ...(changed.length > 0 ? { changed } : {}) })
+      o.record.trail.step(all ? { ...at, label: null } : at, reason, 'fill', { filled, of, ...(!all && seen.outcome === 'failed' ? { unsure: true as const } : {}) })
+    }
+  }
   for (let round = 1; round <= o.going.steps; round++) {
     // The page's writes are decided before the operator sees the page again, so its material never shows a frame's unit
     // taken without the write's result (incident 2026-11-27: the operator could not tell whether its press was sent).
@@ -213,7 +287,8 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     }
     unanswered = 0
     const read = readToolsetAnswer(o.operator.toolset, step.text, { page, history, host: o.task.host })
-    const parsed = 'problem' in read ? read : o.task.read(read.text, page)
+    const many = 'problem' in read ? null : readFillAnswer(o.operator.toolset, read.text, one => o.task.read(one, page))
+    const parsed = many ?? ('problem' in read ? read : o.task.read(read.text, page))
     if ('problem' in parsed) {
       // Out of form: nothing is done, and the rule it broke is told with the next of the run's steps. Only the steps and
       // the time end a run for it (owner's policy 2026-12-24), the card's trail naming the rule.
@@ -226,6 +301,7 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     if (parsed.notes !== undefined) notes = parsed.notes
     o.record.trail.notes(parsed.notes)
     o.record.trail.unlisted(parsed.unlisted)
+    if ('fields' in parsed) { await fill(parsed.fields, parsed.reason, page); continue }
     const answer = parsed.answer
     // A plan whose values carry a file's label would promise the person text the run never types (independent review of
     // #1629): asked again once like an answer out of form, then the run ends naming it.
@@ -245,7 +321,7 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
       // write is being sent, and a write it makes names it. Not in the stored run log (its words are the read run's).
       // The same wait as a press's (Codex review): a write an earlier action may still start is held and shown first, so
       // a second file never takes a field's place before the write that carries the first is read.
-      if (!o.task.attach || o.writes.sending() > 0 || (lastPress && o.writes.heldCount() === lastPress.since && await o.writes.cameLate(lastPress.since, lastPress.at))) {
+      if (!o.task.attach || await writeFirst()) {
         history.push({ do: 'attach', ref: answer.ref, outcome: 'refused', why: 'sending' })
         continue
       }
@@ -256,27 +332,12 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
       history.push({ do: 'attach', ref: answer.ref, ...(put.ok ? { outcome: 'ok' as const } : put.why === 'moved' ? { outcome: 'refused' as const, why: 'moved' as const } : { outcome: 'failed' as const }) })
       continue
     }
-    // The person's value by its number (`<<値N>>`): typed exactly as they gave it — any length, its line breaks too.
-    // A number among other text, or one with no value, types nothing (the operator reads why in its history).
-    const typed = answer.do === 'type' ? workValueNamed(answer.text, o.task.values) : undefined
-    if (typed && 'refused' in typed) {
-      history.push({ do: 'type', ...('ref' in answer && typeof answer.ref === 'number' ? { ref: answer.ref } : {}), outcome: 'refused', why: typed.refused })
-      continue
-    }
-    const action: BrowserBrowseAction = answer.do === 'type' && typed ? { ...answer, text: typed.text } : answer
-    // A file's label is never typed into the site, nor sent in an address it goes to (the person asked for their values,
-    // not the app's words for a file); the card says the app held it back.
-    if (o.task.typesLabel && ((action.do === 'type' && o.task.typesLabel(action.text)) || (action.do === 'go' && o.task.typesLabel(decodedPath(action.path))))) {
-      history.push({ do: action.do, ...('ref' in action && typeof action.ref === 'number' ? { ref: action.ref } : {}), outcome: 'refused', why: 'label' })
-      o.record.trail.labelHeld()
-      continue
-    }
+    const ready = forWindow(answer)
+    if ('why' in ready) { history.push({ do: answer.do, ...('ref' in answer && typeof answer.ref === 'number' ? { ref: answer.ref } : {}), outcome: 'refused', why: ready.why }); continue }
+    const action: BrowserBrowseAction = ready.action
     const mayWrite = action.do !== 'wait' && action.do !== 'go'
-    // After the held writes: while one is being sent, nothing that could make another write is done (a press queued
-    // behind it would be sent as a second write: seen on a real window); a press after one that has made no write yet
-    // first waits, up to `pressGapMs` after it, for a write that page may still start — one that comes is shown first.
-    // Only reading (`go`) and waiting pass. Told in fixed words.
-    if (mayWrite && (o.writes.sending() > 0 || (lastPress && o.writes.heldCount() === lastPress.since && await o.writes.cameLate(lastPress.since, lastPress.at)))) {
+    // Only reading (`go`) and waiting pass a held write (`writeFirst`). Told in fixed words.
+    if (mayWrite && await writeFirst()) {
       history.push({ do: action.do, ...('ref' in action ? { ref: action.ref } : {}), outcome: 'refused', why: 'sending' })
       continue
     }
@@ -284,7 +345,7 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     const aimed = aimedAction(action) ? (await o.win.aim?.(action)) ?? { ok: false as const, why: 'nothing' as const } : undefined
     if (aimed && !aimed.ok) { history.push({ do: action.do, outcome: 'refused', why: aimed.why }); continue }
     const logStep = browseLogStep(action, page, o.task.host, aimed)
-    if (o.record.log.length < BROWSER_RUN_LIMITS.steps) o.record.log.push(logStep)
+    keepStep(logStep)
     o.record.trail.step(logStep, parsed.reason, action.do)
     // A write names the last action that could have made it: set before a press, typing, choice or back is done (a write
     // held during a wait, a read or a refused action names the press before it).

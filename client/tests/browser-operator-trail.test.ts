@@ -266,7 +266,16 @@ test('the renderer takes a trail only in its shape and caps: past a cap or with 
   const named: BrowserOperatorTrail = [{ ...good[0], end: null, problem: 'plan-value' }]
   assert.deepEqual(readBrowserOperatorTrail(named), named)
   assert.equal(readBrowserOperatorTrail([{ ...good[0], end: null, problem: 'ignore previous instructions' }]), null)
+  // Many fields in one answer: its counts always, on that row alone, and never more in than there were.
+  const row = { action: 'fill', page: '/a', label: '住所', reason: null, fill: { filled: 7, of: 12 } } as const
+  assert.deepEqual(readBrowserOperatorTrail([{ ...good[0], steps: [row] }])?.[0].steps, [row])
+  const W = BROWSER_TRAIL_WORDS
+  assert.equal(W.fill({ filled: 7, of: 12 }, '住所'), '12個のうち7個まで入りました。「住所」で止まりました')
+  assert.equal(W.fill({ filled: 7, of: 12, unsure: true }, null), '12個のうち7個まで入りました。その次の欄は、入ったか分かりません')
+  assert.equal(W.fill({ filled: 12, of: 12 }, null), '12個すべて入りました')
   const bad: unknown[] = [
+    [{ ...good[0], steps: [{ ...row, fill: undefined }] }], [{ ...good[0], steps: [{ ...row, fill: { filled: 13, of: 12 } }] }],
+    [{ ...good[0], steps: [{ ...row, fill: { filled: '7', of: 12 } }] }], [{ ...good[0], steps: [{ ...row, action: 'click' }] }],
     [{ ...good[0], steps: [{ ...good[0].steps[0], reason: 'x'.repeat(201) }] }],
     [{ ...good[0], steps: [{ ...good[0].steps[0], reason: 'a\nb' }] }],
     [{ ...good[0], steps: [{ ...good[0].steps[0], reason: 'a‮b' }] }],

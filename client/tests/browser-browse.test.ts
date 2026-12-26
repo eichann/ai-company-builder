@@ -471,7 +471,7 @@ test('answers that would act outside what is offered act on nothing; the operato
 })
 
 // The tool sets (agent-browser.md "The operator's tool sets"): every set's words reach the window as today's actions, so the
-// window, the log and every refusal are the same in all five. The run presses a field by position, types into it without
+// window, the log and every refusal are the same in all of them. The run presses a field by position, types into it without
 // naming it, chooses, presses by ref, goes, goes back and waits — each set saying it in its own words.
 const URL_OF = (path: string) => `https://${HOST}${path}`
 const SAME_RUN: Record<BrowserOperatorToolset, string[]> = {
@@ -479,6 +479,7 @@ const SAME_RUN: Record<BrowserOperatorToolset, string[]> = {
     '{"do":"click","x":100,"y":50}', '{"do":"type","text":"山田花子"}', '{"do":"select","ref":4,"option":"古い順"}', '{"do":"click","ref":1}',
     '{"do":"go","path":"/events?page=3"}', '{"do":"back"}', '{"do":"wait","seconds":2}', done('済み'),
   ],
+  get bulk() { return this.current },
   compact: [
     '{"do":"click","x":100,"y":50}', '{"do":"set","value":"山田花子"}', '{"do":"set","ref":4,"value":"古い順"}', '{"do":"click","ref":1}',
     '{"do":"go","path":"/events?page=3"}', '{"do":"go","path":"back"}', '{"do":"wait","seconds":2}', done('済み'),
@@ -509,9 +510,10 @@ function fieldWorld(toolset: BrowserOperatorToolset, answers: string[]) {
   return t
 }
 
-test('all five tool sets: the same run does the same actions in the window and logs them in today\'s words; each operator is started with its set and shown its history in its own words', async () => {
+test('every tool set: the same run does the same actions in the window and logs them in today\'s words; each operator is started with its set and shown its history in its own words', async () => {
   const shownAs: Record<BrowserOperatorToolset, unknown[]> = {
     current: ['click', 'type', 'select', 'click', 'go', 'back', 'wait'],
+    bulk: ['click', 'type', 'select', 'click', 'go', 'back', 'wait'],
     compact: ['click', 'set', 'set', 'click', 'go', 'go', 'wait'],
     playwright: ['browser_mouse_click_xy', 'browser_type', 'browser_select_option', 'browser_click', 'browser_navigate', 'browser_navigate_back', 'browser_wait_for'],
     openai: ['type:click', 'type:type', 'select', 'click', 'go', 'back', 'type:wait'],
@@ -535,12 +537,17 @@ test('all five tool sets: the same run does the same actions in the window and l
   ])
 })
 
-test('all five tool sets refuse the same answers with nothing done: a password field, a wrong role, an option not offered, another site, extra keys, typing with no field pressed — and each refuses the other sets\' words and the actions the app cannot do', async () => {
+test('every tool set refuses the same answers with nothing done: a password field, a wrong role, an option not offered, another site, extra keys, typing with no field pressed — and each refuses the other sets\' words and the actions the app cannot do', async () => {
   const bad: Record<BrowserOperatorToolset, string[]> = {
     current: [
       '{"do":"type","ref":3,"text":"x"}', '{"do":"type","ref":1,"text":"x"}', '{"do":"select","ref":4,"option":"ほかの順"}',
       '{"do":"go","path":"//evil.example/x"}', '{"do":"click","ref":1,"extra":1}', '{"do":"back","path":"/x"}',
       '{"do":"set","ref":0,"value":"x"}', '{"do":"browser_click","target":1}', '{"type":"click","x":1,"y":1}',
+    ],
+    bulk: [
+      '{"do":"type","ref":3,"text":"x"}', '{"do":"set","ref":0,"value":"x"}', '{"do":"fill"}', '{"do":"fill","fields":[]}',
+      '{"do":"fill","fields":[{"ref":0,"text":"山田"},{"ref":3,"text":"x"}]}', '{"do":"fill","fields":[{"ref":0,"text":"山田"},{"ref":4,"option":"ほかの順"}]}',
+      '{"do":"fill","fields":[{"ref":0,"text":"山田"},{"ref":0,"text":"鈴木"}]}',
     ],
     compact: [
       '{"do":"set","ref":3,"value":"x"}', '{"do":"set","ref":1,"value":"x"}', '{"do":"set","ref":4,"value":"ほかの順"}',

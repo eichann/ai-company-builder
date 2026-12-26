@@ -112,6 +112,7 @@ for (const stop of ['decide', 'work'] as const) {
     await expect(card.getByText('本人に決めてほしいことがある', { exact: false })).toHaveCount(1)
     await card.getByText('くわしく', { exact: true }).click()
     await card.getByText('係の AI のメモを見る').click()
+    await expect(card).toContainText('まとめて入力：12個のうち7個まで入りました。「色」は、入ったか分かりません')
     await expect(card.locator('[data-trail-stop]')).toHaveCount(0)
     await expect(card).not.toContainText('サイトから読み取った情報')
     await expect(card).not.toContainText('読み取れませんでした')

@@ -44,7 +44,10 @@ export interface BrowserTrailStep {
   label: string | null
   /** The operator's own words for the step (outside text), or null when it gave none. */
   reason: string | null
+  /** A `fill` (always there on one): how many fields are known to be in; `label` is then the field it stopped at, `unsure` when that one may be in. */
+  fill?: BrowserTrailFill
 }
+export interface BrowserTrailFill { filled: number; of: number; unsure?: true }
 
 /**
  * Why the app refused an operator's answer (`parseBrowseAnswer` / `parseWorkAnswer`'s problem), in fixed words: told back
@@ -52,7 +55,7 @@ export interface BrowserTrailStep {
  * words are the app's, never the operator's.
  */
 export const BROWSER_ANSWER_PROBLEMS = [
-  'not-json', 'shape', 'keys', 'notes', 'reason', 'unlisted', 'ref', 'point', 'text', 'option', 'path', 'seconds', 'scroll', 'key', 'focus', 'done', 'stop',
+  'not-json', 'shape', 'keys', 'notes', 'reason', 'unlisted', 'ref', 'point', 'text', 'option', 'path', 'seconds', 'scroll', 'key', 'focus', 'fill', 'done', 'stop',
   'plan', 'plan-keys', 'plan-summary', 'plan-affects', 'plan-unread', 'plan-values', 'plan-value', 'plan-writes', 'plan-label',
 ] as const
 export type BrowserAnswerProblem = typeof BROWSER_ANSWER_PROBLEMS[number]
@@ -72,6 +75,7 @@ export const BROWSER_ANSWER_PROBLEM_WORDS: Readonly<Record<BrowserAnswerProblem,
   scroll: 'scroll は "to":"down" か "up"、または "text":"<言葉>" のどちらか1つです',
   key: 'key は Enter・Escape・Tab・ArrowDown・ArrowUp・ArrowLeft・ArrowRight のどれか1つです',
   focus: '入力欄を指さずに入れる前に押したものが、入力欄ではありませんでした（先に入力欄を押す）',
+  fill: 'fill の fields が {"ref":…,"text":"…"} か {"ref":…,"option":"…"} の一覧（40個まで、同じ ref は1回だけ）ではありませんでした',
   done: 'done の形が決まりに合いませんでした',
   stop: 'stop の形が決まりに合いませんでした（why は決まった言葉のどれか）',
   plan: 'plan は、いまの段階では出せません',
@@ -90,6 +94,7 @@ export const BROWSER_ANSWER_PROBLEM_WORDS: Readonly<Record<BrowserAnswerProblem,
  */
 const SET_PROBLEM_WORDS: Readonly<Record<BrowserOperatorToolset, Partial<Record<BrowserAnswerProblem, string>>>> = {
   current: {},
+  bulk: {},
   compact: {
     text: 'set の value の文字が長すぎるか、使えない文字がありました',
     option: 'set の value が、その select の options にありませんでした',
@@ -129,7 +134,7 @@ export const answerProblemOf = (problem: string): BrowserAnswerProblem =>
   ((BROWSER_ANSWER_PROBLEMS as readonly string[]).includes(problem) ? problem as BrowserAnswerProblem : 'shape')
 
 /** What the card says was done: the stored log's words, and those only the card has. */
-const BROWSER_TRAIL_ACTIONS = [...BROWSER_RUN_ACTIONS, 'scroll', 'key'] as const
+const BROWSER_TRAIL_ACTIONS = [...BROWSER_RUN_ACTIONS, 'scroll', 'key', 'fill'] as const
 export type BrowserTrailAction = typeof BROWSER_TRAIL_ACTIONS[number]
 const trailAction = (v: unknown): BrowserTrailAction | null => ((BROWSER_TRAIL_ACTIONS as readonly unknown[]).includes(v) ? v as BrowserTrailAction : null)
 
@@ -161,7 +166,9 @@ export const BROWSER_TRAIL_WORDS = {
   heading: 'ブラウザ操作の係の AI のメモ（係の AI が書いたもの。確かめた事実ではありません）',
   open: '係の AI のメモを見る',
   phase: { browse: '読む作業', preview: '下見', work: '書く作業' } satisfies Record<BrowserTrailPhase, string>,
-  action: { click: '押した', type: '入力した', select: '選んだ', go: 'ページを開いた', back: '戻った', wait: '待った', scroll: '画面を送った', key: 'キーを押した' } satisfies Record<BrowserTrailAction, string>,
+  action: { click: '押した', type: '入力した', select: '選んだ', go: 'ページを開いた', back: '戻った', wait: '待った', scroll: '画面を送った', key: 'キーを押した', fill: 'まとめて入力' } satisfies Record<BrowserTrailAction, string>,
+  fill: ({ filled, of, unsure }: BrowserTrailFill, label: string | null) => (filled === of ? `${of}個すべて入りました`
+    : `${of}個のうち${filled}個まで入りました。${label ? `「${label}」` : 'その次の欄'}${unsure ? 'は、入ったか分かりません' : 'で止まりました'}`),
   end: { done: '終えた', plan: '計画をまとめた', stop: '止まった' } satisfies Record<BrowserTrailEnd, string>,
   // Not 「止まった理由」: the card's fixed words say why once; this is the operator's own line when it stopped.
   stopReason: '止めたときの係の AI の言葉',
@@ -207,10 +214,10 @@ export function createOperatorTrail(phase: BrowserTrailPhase, toolset?: BrowserO
   let labelHeld = false
   return {
     /** `did`: what was done when the stored log has no word for it. */
-    step(log: BrowserRunLogStep, reason: unknown, did: string = log.action): void {
+    step(log: BrowserRunLogStep, reason: unknown, did: string = log.action, fill?: BrowserTrailFill): void {
       if (steps.length >= L.steps) { more++; return }
       steps.push({
-        action: trailAction(did) ?? log.action, page: trailLine(log.page, L.label) ?? '', label: log.label === null ? null : trailLine(log.label, L.label), reason: trailLine(reason),
+        action: trailAction(did) ?? log.action, page: trailLine(log.page, L.label) ?? '', label: log.label === null ? null : trailLine(log.label, L.label), reason: trailLine(reason), ...(fill ? { fill: { ...fill } } : {}),
       })
     },
     end(kind: BrowserTrailEnd, reason: unknown): void { end = { kind, reason: trailLine(reason) } },
@@ -240,6 +247,13 @@ export function trailForCard(runs: readonly BrowserTrailRun[]): BrowserOperatorT
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const lineOrNull = (v: unknown, max: number): v is string | null => v === null || (typeof v === 'string' && v.length <= max && trailLine(v, max) === v)
 
+const readTrailFill = (v: unknown): BrowserTrailFill | null => {
+  if (!isMap(v)) return null
+  const { filled, of, unsure } = v
+  if (!Number.isSafeInteger(of) || !Number.isSafeInteger(filled) || (filled as number) < 0 || (filled as number) > (of as number)) return null
+  return { filled: filled as number, of: of as number, ...(unsure === true ? { unsure } : {}) }
+}
+
 /**
  * A trail as the renderer is handed it: every field checked for its shape and its cap (one line, no unsafe character) and
  * copied alone; null when any is off (the card then shows no memo).
@@ -254,7 +268,9 @@ export function readBrowserOperatorTrail(v: unknown): BrowserOperatorTrail | nul
     for (const s of r.steps) {
       if (!isMap(s) || trailAction(s.action) === null || typeof s.page !== 'string' || (s.page !== '' && !lineOrNull(s.page, L.label))) return null
       if (!lineOrNull(s.label, L.label) || !lineOrNull(s.reason, L.reason)) return null
-      steps.push({ action: s.action as BrowserTrailAction, page: s.page, label: s.label, reason: s.reason })
+      const fill = readTrailFill(s.fill)
+      if ((s.action === 'fill') !== (fill !== null)) return null
+      steps.push({ action: s.action as BrowserTrailAction, page: s.page, label: s.label, reason: s.reason, ...(fill ? { fill } : {}) })
     }
     let end: BrowserTrailRun['end'] = null
     if (r.end !== null) {
