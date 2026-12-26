@@ -200,15 +200,20 @@ export function createRunQuestions(deps: RunQuestionDeps) {
   /** Taken back by the member, the run is the AI's again: it stopped for another. Said on the card, done by `takeBack`. */
   const aiGoesOn = (member: Member, wait: RunWaitRow): boolean => wait.userId !== member.userId
 
+  /** The name of whom a question names; null: nobody, or not known any more. */
+  function nameOfAsked(asked: RunAsked): string | null {
+    const member = memberAsked(asked)
+    return member !== null ? deps.nameOf(member) : nameAsked(asked)
+  }
+
   /** What a wait waits for, as the work's person sees it; null: nothing, or not theirs. */
   function viewFor(member: Member, wait: RunWaitRow): WaitingQuestionView | null {
     const q = companyData.forCompany(member.companyId).runQuestions.ofWait(wait.id)
     if (!q || q.state === 'answered' || !handles(member, wait)) return null
     const question = textFor(member, q, wait)
     const to = question === null && nameAsked(q.asked) !== null ? null : q.asked
-    const toMember = memberAsked(to)
     return {
-      id: q.id, recordId: wait.recordId, workTitle: deps.workOf(member, wait.recordId)?.title ?? '', to, toName: toMember !== null ? deps.nameOf(toMember) : nameAsked(to), state: q.state,
+      id: q.id, recordId: wait.recordId, workTitle: deps.workOf(member, wait.recordId)?.title ?? '', to, toName: nameOfAsked(to), state: q.state,
       canSend: q.state === 'proposed' && question !== null && canSend(member, q.asked, question),
       canCopy: question !== null && !namesHidden(member.companyId, member, deps.memberOf(member.companyId, memberAsked(q.asked) ?? ''), question),
       question, notTo: notTo(member, wait), aiGoesOn: aiGoesOn(member, wait), soFar: wait.userId === member.userId ? wait.soFar : null, createdAt: q.createdAt, sentAt: q.sentAt,
@@ -426,10 +431,11 @@ export function createRunQuestions(deps: RunQuestionDeps) {
         if (!q || question === null || q.answer === null || !q.answeredBy || !q.answeredAt) return []
         // Written to the member it waited for: to another person of the work, as any words with a folder's name in them.
         if (w.userId !== member.userId && namesHidden(member.companyId, deps.memberOf(member.companyId, q.answeredBy), member, q.answer)) return []
-        return [{ question, answer: q.answer, by: q.answeredBy, heardFrom: q.heard ? q.asked : null, at: q.answeredAt }]
+        const heardFrom = q.heard ? q.asked : null
+        return [{ question, answer: q.answer, by: q.answeredBy, byName: deps.nameOf(q.answeredBy), heardFrom, heardFromName: nameOfAsked(heardFrom), at: q.answeredAt }]
       })
       const last = gone.at(-1)!
-      return { soFar: last.userId === member.userId ? last.soFar : null, answers }
+      return { soFar: last.userId === member.userId ? last.soFar : null, answers, withheld: gone.length - answers.length }
     },
   }
 }

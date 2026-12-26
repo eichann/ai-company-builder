@@ -120,8 +120,8 @@ export interface PluginStepDeps {
    * never claimed for them; a person's own start (［ボタン］, 「続きをする」) is theirs and unchanged. Absent: never stopped.
    */
   switchStops?: (companyId: string, userId: string, stepKey: string) => boolean
-  /** Whether the step's run on a record waits, and whom it waited for (services/run-waits.ts). Absent: it never does. */
-  standing?: (companyId: string, recordId: string, runStep: string) => { waiting: boolean; waitedFor: string | null }
+  /** Whether the step's run on a record waits, whom it waited for and what it goes on from (services/run-waits.ts). Absent: it never does. */
+  standing?: (companyId: string, recordId: string, runStep: string) => { waiting: boolean; waitedFor: string | null; goesOnFrom: string | null }
   /** The record engine's action (its `who`, `mayAct`, compare-and-set): how a meeting read moves its まとまり. */
   act?: (member: Member, actor: ActorInput, recordId: string, action: string, body: unknown) => Promise<Outcome<unknown>>
   /** What a step's `opens_on` needs. Absent: nothing opens by itself. */
@@ -283,6 +283,12 @@ export function createPluginStepService(deps: PluginStepDeps) {
     if (!s || (!s.waiting && s.waitedFor === null)) return true
     const holder = s.waitedFor === null ? null : goesOnWith(s.waitedFor, fields)
     return !s.waiting && holder !== null && turnPeople(member).includes(holder)
+  }
+
+  /** What the step's run on a record goes on from, as its turn says it (`PluginStepTurn.goesOnFrom`). */
+  function goesOnFrom(companyId: string, recordId: string, st: { pluginId: string; name: string }): { goesOnFrom?: string } {
+    const from = deps.standing?.(companyId, recordId, `${st.pluginId}__${st.name}`).goesOnFrom
+    return from ? { goesOnFrom: from } : {}
   }
 
   /** The one action that takes a まとまり to an `ai_turn` step, for the AI; null: already at one, or zero or two and more (no guessing). */
@@ -800,7 +806,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
           const rec = readable(member, recordId)
           if (!rec || !atStep(rec, st.step) || !isMine(member, rec.fields) || takenBy(member.companyId, recordId, st.pluginId, st.name, taken)
             || !goesOnHere(member, recordId, `${st.pluginId}__${st.name}`, rec.fields)) continue
-          asked.push({ recordId, version: rec.version, ...stepView(member.companyId, st.pluginId, st.name, automaticStepCeiling(st.step)), auto: true })
+          asked.push({ recordId, version: rec.version, ...stepView(member.companyId, st.pluginId, st.name, automaticStepCeiling(st.step)), auto: true, ...goesOnFrom(member.companyId, recordId, st) })
         }
       }
       if (steps.length === 0) return ok({ turns: asked.slice(0, TURNS_SHOWN) })
@@ -821,7 +827,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
           if (row.type !== st.step.for.type || (s?.state ?? '') !== st.step.for.state || takenBy(member.companyId, row.id, st.pluginId, st.name, taken)
             || !goesOnHere(member, row.id, `${st.pluginId}__${st.name}`, parseFields(s?.fields))) continue
           const pressed = pressedBy(member, arrived.get(row.id), uiAppIn(member.companyId))
-          turns.push({ recordId: row.id, version: s?.version ?? 0, ...stepView(member.companyId, st.pluginId, st.name, st.step), ...(pressed ? { pressed: true as const } : {}) })
+          turns.push({ recordId: row.id, version: s?.version ?? 0, ...stepView(member.companyId, st.pluginId, st.name, st.step), ...(pressed ? { pressed: true as const } : {}), ...goesOnFrom(member.companyId, row.id, st) })
         }
       }
       return ok({ turns: [...turns, ...asked].slice(0, TURNS_SHOWN) })

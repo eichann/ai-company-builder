@@ -106,12 +106,20 @@ export function createRunWaits(deps: RunWaitDeps) {
       return companyData.forCompany(companyId).runWaits.ofRun(runId).some(w => w.state === 'resolved')
     },
 
-    /** A record's step as the turns ask it: is it waiting now, and whom did it last wait for, answered or not (`goesOnWith`)? */
-    standing(companyId: string, recordId: string, step: string): { waiting: boolean; waitedFor: string | null } {
+    /**
+     * A record's step as the turns ask it: is it waiting now, whom did it last wait for, answered or not (`goesOnWith`), and
+     * which wait does it go on from (`goesOnFrom`: the last one it left, by an answer or a person's 「もう一度」; not one taken
+     * back while the run still stands where it stopped)? The record does not change by it: this is what makes it a new turn.
+     */
+    standing(companyId: string, recordId: string, step: string): { waiting: boolean; waitedFor: string | null; goesOnFrom: string | null } {
       const { aiRuns, runWaits } = companyData.forCompany(companyId)
       const run = aiRuns.openRun({ kind: 'record', id: recordId }, step)
       const waits = run ? runWaits.ofRun(run.id) : []
-      return { waiting: waits.some(w => holds(w, run)), waitedFor: waits.filter(w => w.state !== 'waiting').at(-1)?.userId ?? null }
+      const ended = waits.filter(w => w.state !== 'waiting')
+      return {
+        waiting: waits.some(w => holds(w, run)), waitedFor: ended.at(-1)?.userId ?? null,
+        goesOnFrom: ended.filter(w => run === null || !isWaiting(run, w.generation, WAITING_ANSWER_CODE)).at(-1)?.id ?? null,
+      }
     },
   }
 }

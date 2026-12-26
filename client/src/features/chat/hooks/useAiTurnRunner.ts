@@ -14,7 +14,7 @@ import { consultationHoldOf, rememberAutomaticConsultation } from '../automaticC
 import { claimAiTurn, deleteChatSession, getAiTurnStopConfirmed, getAutoTurnSettings, getChatSessionSummaries, patchChatSession, retryAiTurn, settleAiTurn } from '../api'
 import {
   AI_TURN_PASS_INTERVAL_MS, CLAIM_RETRY_MS, aiTurnItems, notDeferred, aiTurnNoticeText, askedAgain, canResumeAiTurns, handUrgent, handedOver, logForToday, movedOn,
-  closesWhenRunEnds, jobOutcome, mayStartAiTurns, nextAiTurn, recordOutcome, recordStarted, resumed, retitledConsultation, retried, usageLimitReached, usagePause, usagePauseLifted,
+  closesWhenRunEnds, isTurnOf, jobOutcome, mayStartAiTurns, nextAiTurn, recordOutcome, recordStarted, resumed, retitledConsultation, retried, turnKey, usageLimitReached, usagePause, usagePauseLifted,
   type AiTurnLog, type AiTurnOutcome,
 } from '../aiTurns'
 import { correctedRunOf } from '../../../../shared/ai-turn-steps/correction'
@@ -31,6 +31,8 @@ interface Running {
   recordId: string
   /** The record's version in the queue when this run started. */
   version: number
+  /** What its attempts count under, and its key as one another took (`turnKey`). */
+  attemptKey: string | undefined
   /** Its state then (a hand-off remembers it: back in another state, it is another turn — `movedOn`). */
   state: string | null
   tabId: string
@@ -113,12 +115,13 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
     const o = latest.current
     const snapshot = rateLimitsOf('claude-code')
     const result: AiTurnSettleResult = await settleAiTurn(o.companyId, run.recordId).catch(() => ({ outcome: 'unknown' }))
-    const outcome: AiTurnOutcome = result.outcome === 'done' ? 'done'
+    // A run that ended to wait for a person's answer ended well: no failure, nothing here for the member (its question has its own place).
+    const outcome: AiTurnOutcome = result.outcome === 'done' || result.outcome === 'waits' ? 'done'
       : usageLimitReached(snapshot) ? 'usage-limit' : result.outcome === 'failed' ? 'failed' : 'unfinished'
     if (settings.current) {
       saveLog(run.job
         ? jobOutcome(loadLog(now), outcome, settings.current.value, usagePause(snapshot, now))
-        : recordOutcome(loadLog(now), run.recordId, outcome, settings.current.value, usagePause(snapshot, now), run.version, run.state))
+        : recordOutcome(loadLog(now), run.recordId, outcome, settings.current.value, usagePause(snapshot, now), run.version, run.state, run.attemptKey))
     }
     running.current = null
     correctionEnded(o.companyId, run.recordId, run.version, result.outcome === 'done')
@@ -147,7 +150,7 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
     const titleFor = (recordTitle: string) => step ? step.consultationTitle({ ...notice, title: recordTitle }) : job ? jobConsultationTitle(recordTitle) : pluginStepConsultationTitle(recordTitle)
     const title = titleFor(notice.title)
     const tabId = o.openBackgroundTab()
-    const run: Running = { recordId: notice.id, version: notice.version, state: notice.state ?? null, tabId, phase: 'claiming', since: now, sawWorking: false, needsYou: false, conversationId: null, messageId: null, title, titleFor, job: !!job }
+    const run: Running = { recordId: notice.id, version: notice.version, attemptKey: notice.attemptKey, state: notice.state ?? null, tabId, phase: 'claiming', since: now, sawWorking: false, needsYou: false, conversationId: null, messageId: null, title, titleFor, job: !!job }
     running.current = run
     o.deliver(tabId, {
       kind: 'aiTurn',
@@ -172,7 +175,7 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
           return null
         }
         if (!result.claimed) {
-          if (result.reason === 'taken') taken.current.add(`${notice.id}@${notice.version}`)
+          if (result.reason === 'taken') taken.current.add(turnKey(notice))
           // Not a start: it does not count toward the pass cap, and waits before it is asked again.
           else deferred.current.set(notice.id, Date.now() + (result.retryAfterMs ?? CLAIM_RETRY_MS))
           running.current = null
@@ -209,7 +212,7 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
     if (companyId) await retryAiTurn(companyId, recordId).catch(() => undefined)
     saveLog(retried(loadLog(Date.now()), recordId))
     published.current = ''
-    for (const k of [...taken.current]) if (k.startsWith(`${recordId}@`)) taken.current.delete(k)
+    for (const k of [...taken.current]) if (isTurnOf(k, recordId)) taken.current.delete(k)
   }, [latest, loadLog, saveLog])
   const retry = useCallback((recordId: string) => { void giveBack(recordId) }, [giveBack])
   const handOver = useCallback((recordId: string) => {
@@ -250,7 +253,7 @@ export function useAiTurnRunner(options: AiTurnRunnerOptions): { notice: string 
         if (ended || (!run.sawWorking && now - run.since > START_TIMEOUT_MS)) await settle(run, now)
       }
       const current = running.current
-      const queue = notDeferred(o.queue.filter(n => !taken.current.has(`${n.id}@${n.version}`)), deferred.current, now)
+      const queue = notDeferred(o.queue.filter(n => !taken.current.has(turnKey(n))), deferred.current, now)
       // Asked for again after a failure: the same as 「もう一度」, without the member pressing twice.
       for (const id of askedAgain(loadLog(now), queue)) await giveBack(id)
       // Handed in one state and now waiting in another (a 返事のお願い drafted, then her reply came): a new turn.

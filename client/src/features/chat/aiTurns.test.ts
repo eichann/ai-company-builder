@@ -7,7 +7,7 @@ import {
   AI_TURN_PASS_CAP, AI_TURN_PASS_INTERVAL_MS, MAX_ATTEMPTS_PER_RECORD, freshLog, logForToday, nextAiTurn, orderAiTurns,
   FAILED_REASON, URGENT_WITHIN_MS, aiTurnItems, askedAgain, handUrgent, handedOver, movedOn, recordOutcome, recordStarted, resumed, retried, usagePauseUntil, type AiTurnDecisionInput,
   canResumeAiTurns, retitledConsultation, closesWhenRunEnds, closesWhenRecordEnds, rememberedAutomatic, forgottenAutomatic,
-  automaticConsultationsOf, readAutomaticConsultations, AUTOMATIC_CONSULTATIONS_KEPT, type ConsultationHold, usagePause, usagePauseLifted, aiTurnNoticeText, STOP_UNCONFIRMED_TEXT, mayStartAiTurns, jobOutcome, notDeferred, workConsultationStep, replyAsksTheMember,
+  automaticConsultationsOf, readAutomaticConsultations, AUTOMATIC_CONSULTATIONS_KEPT, type ConsultationHold, usagePause, usagePauseLifted, aiTurnNoticeText, STOP_UNCONFIRMED_TEXT, mayStartAiTurns, jobOutcome, notDeferred, workConsultationStep, replyAsksTheMember, turnKey, isTurnOf,
 } from './aiTurns'
 import type { AiTurnCandidate } from '../../../shared/ai-turn-steps/types'
 import { jobTurnCandidate, type QueuedJobTurn } from '../../../shared/ai-turn-steps/job'
@@ -276,6 +276,27 @@ test('handed in one state, back in the queue in another: a new turn of the AI, g
   // 「人に渡す」 is the member's: only 「もう一度」 undoes it. An older build's hand-off (no state) stays too.
   assert.deepEqual(movedOn(handedOver(freshLog(NOW), 'reply_request-bbbbbbbb', ''), [rr('checking', 3)]), [])
   assert.deepEqual(movedOn(recordOutcome(freshLog(NOW), 'reply_request-bbbbbbbb', 'unfinished', ON, null, 2), [rr('checking', 3)]), [])
+})
+
+// 「人に聞いて続ける」: the record does not change while a person is asked, so only the turn's key tells the new turn.
+test('a work whose answer came is a new turn: what stood in the way of the one before it (two tries, taken, handed over) does not', () => {
+  const id = 'deal-aaaaaaaa'
+  const turn = (from?: string): AiTurnCandidate => ({ id, title: 'x', version: 4, pluginStep: 'sample-sales__work', ...(from ? { attemptKey: `${id}#${from}` } : {}) })
+  const tried = recordStarted(recordStarted(freshLog(NOW), id), id)
+  assert.deepEqual(nextAiTurn(input({ log: tried, queue: [turn()] })), { wait: 'empty' })
+  assert.deepEqual(nextAiTurn(input({ log: tried, queue: [turn('w1')] })), { run: turn('w1') })
+  assert.notEqual(turnKey(turn('w1')), turnKey(turn()))
+  const failed = recordOutcome(tried, id, 'unfinished', ON, null, 4, null)
+  assert.deepEqual([movedOn(failed, [turn()]), movedOn(failed, [turn('w1')])], [[], [id]])
+  // The new turn's own failure holds that turn, also after a restart, until the next answer; the member's own hand-off stays.
+  const again = logForToday(JSON.parse(JSON.stringify(recordOutcome(freshLog(NOW), id, 'unfinished', ON, null, 4, null, `${id}#w1`))), NOW)
+  assert.deepEqual([movedOn(again, [turn('w1')]), movedOn(again, [turn('w2')])], [[], [id]])
+  assert.deepEqual(movedOn(handedOver(freshLog(NOW), id, ''), [turn('w1')]), [])
+  // Ended well, or 「もう一度」: nothing of any of its turns is left, and nothing of another record is touched.
+  const both = recordStarted(recordStarted(recordStarted(freshLog(NOW), id), `${id}#w1`), `${id}a`)
+  assert.deepEqual(Object.keys(recordOutcome(both, id, 'done', ON, null).attempts), [`${id}a`])
+  assert.deepEqual(Object.keys(retried(both, id).attempts), [`${id}a`])
+  assert.deepEqual([turnKey(turn()), turnKey(turn('w1')), `${id}a@4`].map(k => isTurnOf(k, id)), [true, true, false])
 })
 
 test('a meeting asked for again after the AI could not read it runs again; a hand-off is otherwise kept', () => {

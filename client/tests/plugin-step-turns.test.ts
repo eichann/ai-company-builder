@@ -16,6 +16,7 @@ import { createPersonStepBinder, registerPluginStepsIpc } from '../electron/feat
 import { buildChatRequestBody, type ChatRequestSources } from '../src/features/chat/chatRequestBody'
 import type { IpcRegistrar } from '../electron/ipc/registrar'
 import { parsePluginStepsOn, parsePluginStepTurns, pluginRunStep, pluginTurnCandidate, pluginStepToolAccess, type PluginStepProcedurePin } from '../shared/ai-turn-steps/plugin'
+import { goesOnWords, parseGoesOn } from '../shared/ai-turn-steps/goes-on'
 import { AI_RUN_STEP_RE } from '../../shared/core/ai-runs'
 import { stepRunNameProblems } from '../../shared/core/plugin-run-step-name'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
@@ -343,3 +344,22 @@ test('a turn the server says the member pressed is kept as pressed (only `true`)
   assert.deepEqual({ ...pressed, pressed: undefined }, { ...plain, pressed: undefined })
 })
 
+// 「人に聞いて続ける」 (goes-on.ts); the claim, its answer and the settle against the server's own rules: server/tests/integration/run-questions.test.ts.
+test('what came reaches the AI whole: an answer the app cannot read is counted, one that is no answer at all starts nothing', async () => {
+  const a = { question: '前回は何がありましたか？', answer: '入口の段差', by: 'u2', byName: '森', heardFrom: null, heardFromName: null, at: '2026-12-26T03:00:00Z' }
+  const words = (v: unknown) => goesOnWords(parseGoesOn(v)!)
+  assert.match(words({ soFar: '案を作った', answers: [a], withheld: 0 }), /案を作った[^]*質問：前回は何がありましたか？\n森さんの答え（2026\/12\/26）：入口の段差/)
+  assert.match(words({ soFar: null, answers: [{ ...a, heardFrom: { name: '原さん' }, heardFromName: '原さん' }] }), /森さんが原さんから聞いた答え/)
+  assert.match(words({ soFar: null, answers: [{ ...a, question: null }, a], withheld: 1 }), /済ませたことは、ここには渡されていません[^]*ほかに 2 件の答え/)
+  assert.deepEqual([undefined, null, {}, { answers: 'x' }].map(parseGoesOn), [null, null, null, null])
+
+  const server = fakeServer()
+  const fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    const r = await server.fetch(url, init)
+    return String(url).endsWith('/ai-run-claims') ? new Response(JSON.stringify({ data: { ...(await r.json()).data, continues: { answers: 'x' } } }), { status: 200 }) : r
+  }) as typeof globalThis.fetch
+  const claims = claimsFor(server, { fetch })
+  await claims.pluginTurns(COMPANY)
+  assert.deepEqual(await claims.claim(COMPANY, DEAL, 4, 'conv-plugin-0900'), { claimed: false, reason: 'unavailable' })
+  assert.deepEqual(server.finished, [{ generation: 1, outcome: 'failed', failure: { class: 'temporary', code: 'ANSWER_NOT_READABLE' } }])
+})

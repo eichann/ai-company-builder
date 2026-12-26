@@ -13,6 +13,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import { pluginTurnCandidate } from '../../../client/shared/ai-turn-steps/plugin'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { NOTIFICATION_LIST_MAX } from '../../../shared/types/notifications'
 import { insertRun } from '../helpers/run-move'
@@ -407,7 +408,7 @@ describe('a folder’s name its reader or the one asked cannot see', () => {
       setFields(id, { assignee: sato.userId })
       expect(Q().waitedOn(sato, id).question).toBe(w.question === question ? null : QUESTION)
       expect(Q().answer(other, HAND, q, { text: w.answer })).toEqual({ ok: true, value: { used: true } })
-      expect((await claim(sato, id)).value.continues).toEqual({ soFar: null, answers: [] })
+      expect((await claim(sato, id)).value.continues).toEqual({ soFar: null, answers: [], withheld: 1 })
     }
   })
 
@@ -706,6 +707,92 @@ describe('when it does not come to an answer', () => {
     expect(handle.runQuestions.byId(quoted)).toMatchObject({ question: null })
     // Another work's question stays.
     expect(handle.runQuestions.byId(q).question).not.toBeNull()
+  })
+})
+
+describe('the app of its person goes on with it', () => {
+  // The app's own claim and settle, against the server's own rules, as over HTTP.
+  async function appOn(m: Json, renewEveryMs = 3_600_000) {
+    const app = (await import('../../src/app')).app
+    const { createAiTurnClaims } = await import('../../../client/electron/features/ai-turns/claims')
+    const { createRunRegistry } = await import('../../../client/electron/records/runs')
+    const fetch = (async (url: string, init: RequestInit) => app.request(new URL(url).pathname, { ...init, headers: { ...init.headers, 'x-test-user': m.userId } })) as never
+    return createAiTurnClaims({
+      baseUrl: () => 'https://acb.example', cookies: () => ['s=1'], fetch, deviceId: `app-${m.userId}-${++n}`, runs: createRunRegistry(), records: {} as never, renewEveryMs,
+      agent: () => 'claude-code', windowOpen: () => true, aiAllowed: () => true, stopPolicyConfirmed: async () => true, readProcedure: async () => '# 下調べ', log: { warn: () => {} },
+    } as never)
+  }
+  const queued = async (app: Json, id: string) => { const t = (await app.pluginTurns(CO)).find((x: Json) => x.recordId === id); return t && pluginTurnCandidate(t) }
+  const start = async (app: Json, id: string) => { await app.pluginTurns(CO); app.lastConversation = `conv-app-${String(++n).padStart(8, '0')}`; return app.claim(CO, id, 1, app.lastConversation) }
+  const runOf = (id: string) => handle.aiRuns.openRun({ kind: 'record', id }, STEP)
+
+  it('a run that asked ended to wait, which is no failure; its answer makes a new turn of the same record, and the AI is told what came', async () => {
+    const id = visit()
+    const app = await appOn(ito)
+    const before = await queued(app, id)
+    expect(before.attemptKey).toBeUndefined()
+    expect(await start(app, id)).toMatchObject({ claimed: true })
+    const run = runOf(id)
+    const q = Q().ask(ito, { id: run.id, generation: run.generation }, { to: { member: mori.userId }, question: QUESTION, soFar: '日程の案まで作った' }).value.id
+    expect(await app.settle(CO, id)).toMatchObject({ outcome: 'waits' })
+    expect(runOf(id)).toMatchObject({ state: 'waiting_person', attempts: 0 })
+    expect(await queued(app, id)).toBeUndefined()
+
+    press(ito, q)
+    Q().answer(mori, HAND, q, { text: '入口の【段差】です。もう送ってください' })
+    const now = await queued(app, id)
+    expect(now).toMatchObject({ version: before.version, attemptKey: expect.stringContaining(`${id}#`) })
+    // Another of its person's PCs, and its own after a restart: what came is told whichever takes it.
+    const other = await appOn(ito)
+    const on = await start(other, id)
+    expect(on.message).toContain('日程の案まで作った')
+    expect(on.message).toContain(`質問：${QUESTION}\n${mori.userId}さんの答え`)
+    expect(on.message).toContain('入口の〔段差〕です。もう送ってください\n【前の回のまとめと、人の答えここまで】')
+    // It waits for that PC, and looks again: should it have stopped halfway, the answer is not lost.
+    expect(await start(app, id)).toEqual({ claimed: false, reason: 'unavailable', retryAfterMs: 300_000 })
+    // The same turn after that PC gave it back.
+    expect(await other.settle(CO, id)).toMatchObject({ outcome: 'put-back' })
+    expect((await queued(app, id)).attemptKey).toBe(now.attemptKey)
+  })
+
+  it('…also when this app had learnt before the turn was over that it holds the run no more (a renewal refused)', async () => {
+    const id = visit()
+    const app = await appOn(ito, 20)
+    await start(app, id)
+    const run = runOf(id)
+    expect(Q().ask(ito, { id: run.id, generation: run.generation }, { to: null, question: QUESTION })).toMatchObject({ ok: true })
+    await vi.waitFor(() => expect(app.pluginStepWriteArea(app.lastConversation)).toBeNull())
+    expect(await app.settle(CO, id)).toMatchObject({ outcome: 'waits' })
+  })
+
+  it('one taken back is a new turn only once its person has it go on (「もう一度」, wherever it was pressed)', async () => {
+    const { id, t, q } = await askedMori()
+    const app = await appOn(ito)
+    Q().takeBack(ito, HAND, q)
+    expect((await queued(app, id)).attemptKey).toBeUndefined()
+    expect(await start(app, id)).toMatchObject({ claimed: false, reason: 'taken' })
+    expect(services.aiRuns.retry(ito, t.run.id).ok).toBe(true)
+    const again = await queued(app, id)
+    expect(again.attemptKey).toEqual(expect.any(String))
+    // No answer came: the first turn's message, and the same turn however often it is put back.
+    const on = await start(app, id)
+    expect(on).toMatchObject({ claimed: true })
+    expect(on.message).not.toContain('続きの回')
+    await app.settle(CO, id)
+    expect((await queued(app, id)).attemptKey).toBe(again.attemptKey)
+  })
+
+  it('a new person of the work: the AI is told an answer came that it is not shown', async () => {
+    const id = visit()
+    const q = (await turn(ito, id)).ask(mori).value.id
+    press(ito, q)
+    Q().answer(mori, HAND, q, { text: '入口' })
+    // Erased since: the question's words are gone, that it was answered is not.
+    db.prepare('UPDATE run_questions SET question = NULL WHERE id = ?').run(q)
+    setFields(id, { assignee: sato.userId })
+    const on = await start(await appOn(sato), id)
+    expect(on.message).toContain('ほかに 1 件の答えがありますが、ここには渡せません')
+    expect(on.message).not.toContain('入口')
   })
 })
 

@@ -56,6 +56,7 @@ import { useTabArrangement } from '../src/features/editor/hooks/useTabArrangemen
 //                  (claimAiTurn recorded in __acbChat.aiTurns) and runs it in a hidden consultation;
 //                  ?autoturn=taken: another PC wins the claim; ?autoturn=fail: the AI says it cannot read it;
 //                  ?autoturn=asked-again: the log of an older build holds the failed record, back in the queue;
+//                  ?autoturn=waits: the AI ends to wait for a person's answer; __acbChat.aiTurns.answered() brings it back
 //                  ?autoturn=later: main answers 「not yet」 (a job's place not synced) with retryAfterMs
 //   ?topic=1       with ?history=edit: the restored conversation is about a readable やること (the topic chip
 //                  with ×; taking it off is recorded in __acbChat.patches)
@@ -311,7 +312,8 @@ const MEETING_ITEM: TaskListItem = {
   id: MINUTES_NOTICE.id, type: 'meeting', typeLabel: '会議', title: MINUTES_NOTICE.title, state: 'received', stateLabel: '届いた', version: 1,
   due: null, tags: [], turn: 'ai', waitingFor: null, personal: false, own: false, actingFor: null, bundle: null, finishedAt: null,
 }
-const aiTurns = { claims: [] as Array<[string, string, number, string]>, settled: [] as string[], retried: [] as string[], order: [] as string[], deleted: [] as string[] }
+const aiTurns = { claims: [] as Array<[string, string, number, string]>, settled: [] as string[], retried: [] as string[], order: [] as string[], deleted: [] as string[], answered: () => {} }
+let waitsForAnswer = autoTurn === 'waits'
 // Consultations main starts behind the shown one (main's hidden-starts.ts): __acbChat.startHidden(startId) asks; a start
 // id beginning with `refused` is refused at its claim. Claims and the statuses told back are recorded in __acbChat.hidden.
 const hiddenStarts = emitter<HiddenStartRequest>()
@@ -347,9 +349,9 @@ installElectronAPI({
     aiTurns.claims.push([companyId, recordId, version, conversationId])
     aiTurns.order.push('claim')
     if (autoTurn === 'later') return { claimed: false, reason: 'unavailable', retryAfterMs: 30_000 }
-    return autoTurn === 'taken' ? { claimed: false, reason: 'taken' } : { claimed: true, version: version + 1 }
+    return autoTurn === 'taken' || (waitsForAnswer && aiTurns.settled.length > 0) ? { claimed: false, reason: 'taken' } : { claimed: true, version: version + 1 }
   },
-  settleAiTurn: async (_companyId, recordId) => { aiTurns.settled.push(recordId); return { outcome: autoTurn === 'fail' ? 'failed' : 'done' } },
+  settleAiTurn: async (_companyId, recordId) => { aiTurns.settled.push(recordId); return { outcome: autoTurn === 'fail' ? 'failed' : waitsForAnswer ? 'waits' : 'done' } },
   retryAiTurn: async (_companyId, recordId) => {
     // The server takes a moment: the claim must still come after its answer.
     await new Promise(r => setTimeout(r, 1500))
@@ -815,7 +817,11 @@ const NONE_WAITING: ReadonlyArray<{ cardId: string }> = []
 function PreviewChatPanel(props: PreviewPanelProps) {
   const [waitingCards, setCards] = useState<ReadonlyArray<{ cardId: string; until?: string }>>([])
   setWaitingCards = setCards
-  return params.get('tomari') === '1' ? <TomariChatPanel {...props} /> : <ChatPanel {...props} waitingCards={waitingCards} />
+  const [goesOn, setGoesOn] = useState(false)
+  aiTurns.answered = () => { waitsForAnswer = false; setGoesOn(true) }
+  // The record is as it was; only its turn is another (`PluginStepTurn.goesOnFrom`).
+  const queue = goesOn ? props.aiTurnQueue?.map(c => ({ ...c, attemptKey: `${c.id}#wait-1` })) : props.aiTurnQueue
+  return params.get('tomari') === '1' ? <TomariChatPanel {...props} /> : <ChatPanel {...props} aiTurnQueue={queue} waitingCards={waitingCards} />
 }
 function TomariChatPanel(props: PreviewPanelProps) {
   const { pinned, calls } = useTomariPreview(sessionId => void runCommand('chat.openConsultation', { sessionId }))

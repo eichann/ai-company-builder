@@ -456,6 +456,12 @@ export interface PluginStepTurn extends PluginStepView {
    * by an older app.
    */
   pressed?: true
+  /**
+   * The step's run waited for a person and goes on from there now: which wait (an opaque id). A new turn of a record nobody
+   * changed, so what the app remembers of the turn before it (tried, taken, handed over) does not hold it. Added later:
+   * absent from an older server, ignored by an older app (which cannot claim such a run).
+   */
+  goesOnFrom?: string
 }
 
 /**
