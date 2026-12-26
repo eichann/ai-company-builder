@@ -11,7 +11,7 @@ import {
   type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot,
 } from '../../../shared/browser-browse'
 import { workRetrySentence, workValueNamed, type WorkAnswer } from '../../../shared/browser-frame-writes'
-import type { WorkEnd, WorkStopReason } from '../../../shared/browser-work-outcome'
+import type { WorkEnd, WorkStopReason, WriterHalt } from '../../../shared/browser-work-outcome'
 import { answerProblemOf, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import { readToolsetAnswer, toolsetHistory, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import { BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep } from '../../../../shared/core/browser-run-log'
@@ -63,8 +63,8 @@ export interface PageWrites {
    * one, a moment for the page's script to start it). The wait ran out: the writes still held were given up (`unknown`).
    */
   settle(afterAction: boolean): Promise<unknown>
-  /** A write may have been sent without an answer: nothing more is done in this run. */
-  unknown(): boolean
+  /** Nothing more is written in this run, so nothing more is done in it, and why (null: it goes on). */
+  halted(): WriterHalt | null
   /** How many held writes are being sent now. */
   sending(): number
   /** Every write held in the run so far (what a press's later write is told apart by). */
@@ -82,7 +82,7 @@ export interface PageWrites {
 }
 
 /** A task whose page writes nothing (reading, the preview: every write is refused), so there is none to wait for. */
-export const NO_PAGE_WRITES: PageWrites = { settle: async () => true, unknown: () => false, sending: () => 0, heldCount: () => 0, cameLate: async () => false, look: () => async () => {}, acting: () => {} }
+export const NO_PAGE_WRITES: PageWrites = { settle: async () => true, halted: () => null, sending: () => 0, heldCount: () => 0, cameLate: async () => false, look: () => async () => {}, acting: () => {} }
 
 /** How often in a row the operator is asked again after no answer (its service busy, its time out), and the wait before each. */
 const OPERATOR_AGAIN_MS = [1_000, 3_000] as const
@@ -156,6 +156,10 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
   /** The plan carried a label once already (`plan-label`): a second one ends the run. */
   let planLabelAsked = false
   const stopped = (why: WorkStopReason) => ({ kind: 'stopped' as const, why })
+  const writesHalted = (): PageOperationEnd => {
+    const why = o.writes.halted()
+    return why === null || why === 'in-doubt' ? { kind: 'end', reason: 'write-unknown', end: { kind: 'unknown' } } : { kind: 'end', reason: 'refused', end: stopped(why) }
+  }
   // In a window the site opened: it goes with this use, so logging in and coming back would meet it again without end.
   const siteWindowLogin = () => ({ kind: 'end' as const, reason: 'blocked' as const, end: stopped('site-window-login') })
   // Whether the last thing done was an action that may make the page write (a press, typing, a choice, back).
@@ -168,7 +172,7 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     await o.writes.settle(acted)
     acted = false
     // A write that may have been sent without an answer: nothing more in this run.
-    if (o.writes.unknown()) return { kind: 'end', reason: 'write-unknown', end: { kind: 'unknown' } }
+    if (o.writes.halted()) return writesHalted()
     if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
     if (!o.win.pageClean()) return { kind: 'end', reason: 'other-frames', end: stopped('blocked') }
     const refused = await o.going.nextStep()
@@ -178,7 +182,7 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
     // The page right after a send is what says whether the site took it: a sign-in page there is no success.
     await looked(shown)
-    if (o.writes.unknown()) return { kind: 'end', reason: 'write-unknown', end: { kind: 'unknown' } }
+    if (o.writes.halted()) return writesHalted()
     if (!shown) return { kind: 'end', reason: 'blocked', end: stopped('blocked') }
     // A sign-in page (a password field): stopped before its screen is taken — the person signs in in the window.
     if (browserPageAsksSignIn(shown)) {
@@ -198,7 +202,7 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
       material: o.task.material({ page, history: toolsetHistory(o.operator.toolset, history), notes, round, rounds: o.going.steps, retry }),
       image,
     })
-    if (o.writes.unknown()) return { kind: 'end', reason: 'write-unknown', end: { kind: 'unknown' } }
+    if (o.writes.halted()) return writesHalted()
     if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
     if (!step.ok) {
       // No answer (its service busy, its time out): nothing was done with the page, so it is asked again on a fresh look.

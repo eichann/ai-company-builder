@@ -84,7 +84,9 @@ interface Over {
   run?: Partial<BrowserFrameRunStart>
   /** The page's own names of its fields. */
   /** The account the site has for the n-th run's write (work.ts reads the Skill's marker right before it). */
-  account?: (n: number) => string
+  account?: (n: number) => string | null
+  /** The account is another by the time of the permit, the write let go already (true), or cannot be read by then (null). */
+  accountLate?: (n: number) => true | null | undefined
   headings?: () => Awaited<ReturnType<NonNullable<HeldPageWrite['page']>['headings']>>
   register?: () => BrowserLinesAnswer | null
   admit?: (n: number) => BrowserLinesAnswer | null
@@ -123,10 +125,16 @@ function world(subject: Subject, over: Over = {}) {
       const values = Object.fromEntries(input.values.map(v => [v.label, v.value]))
       const typed = Object.fromEntries(Object.entries(subject.bind).map(([field, label]) => [field, values[label]]))
       const body = new URLSearchParams({ ...typed, ...subject.page(values, n), ...over.hand?.(typed, n) }).toString()
+      let looks = 0
       const writer = createFrameWriter({
         companyId: COMPANY, runId: run.runId, host: subject.site, frames: run.frames.map(f => workFrameOf(f)), going: () => !input.signal.aborted, stepsSoFar: () => 0,
         application: () => input.row!,
-        ...(over.account ? { sameAccount: async () => input.row!.sameAccount(over.account!(n)) } : {}),
+        ...(over.account ? { accountStop: async () => {
+          const now = over.account!(n)
+          const late = ++looks > 1 ? over.accountLate?.(n) : undefined
+          if (now === null || late === null) return 'account-unread' as const
+          return late !== true && input.row!.sameAccount(now) ? null : 'other-account' as const
+        } } : {}),
         ...(over.unchanged ? { readAgain: async () => 'unchanged' as const } : {}),
         // As work.ts makes it before the first permit: the row's own values, bound where the Skill binds them.
         promise: () => ({
@@ -155,7 +163,10 @@ function world(subject: Subject, over: Over = {}) {
       if (over.lost?.(n)) throw new Error('lost')
       writer.close()
       const records = writer.records()
-      input.row!.ended(workOutcomeOf({ writes: records, ran: chosen ? { kind: 'end', end: chosen } : { kind: 'answer', answer: { do: 'done' } }, locked: writer.locked(), leftUnrecorded: over.strays?.(n) ?? false, landed: false, reads: [], personButtons: [] }))
+      // As the page's loop ends once the writer sends nothing more (page-operation.ts).
+      const halted = writer.halted()
+      const ran = chosen ? { kind: 'end', end: chosen } as const : halted ? { kind: 'end', end: halted === 'in-doubt' ? { kind: 'unknown' } : { kind: 'stopped', why: halted } } as const : { kind: 'answer', answer: { do: 'done' } } as const
+      input.row!.ended(workOutcomeOf({ writes: records, ran, inDoubt: writer.halted() === 'in-doubt', leftUnrecorded: over.strays?.(n) ?? false, landed: false, reads: [], personButtons: [] }))
       return { words: 'x' }
     } finally { running-- }
   }
@@ -668,6 +679,30 @@ describe('what stops it', () => {
         await w.until(x => x.phase === 'finished')
         assert.equal(new Set(w.site.map(s => JSON.stringify(s))).size, subject.table.rows.length)
         assert.equal(w.site.length, subject.table.rows.length)
+      })
+    }
+  }
+  for (const [name, subject] of [['a register of furniture', FURNITURE], ['bookings of a room', LECTURES]] as const) {
+    for (const [how, over, why] of [
+      ['not readable before it is let go', { account: (n: number) => (n === 4 ? null : 'mark-a') }, T.accountUnread],
+      ['not readable once let go', { account: () => 'mark-a', accountLate: (n: number) => (n === 4 ? null : undefined) }, T.accountUnread],
+      ['another once let go', { account: () => 'mark-a', accountLate: (n: number) => (n === 4 ? true : undefined) }, T.accountChanged],
+    ] as const) {
+      it(`${name}: the account ${how}: the row is not in, not in doubt, and nothing goes on by itself; pressed again, every row is in once`, async () => {
+        const w = world(subject, over)
+        await w.toRest()
+        await w.pressRest()
+        const v = await w.until(x => x.phase === 'stopped' || x.phase === 'finished')
+        // The last row, once let go, leaves nothing to stand still for: the row says why itself.
+        if (v.phase === 'finished') assert.match(v.states[3].why ?? '', /サイトに(入っている人が|だれが入っているか)/)
+        else assert.deepEqual(v.stop, { kind: 'could-not', why })
+        assert.deepEqual([w.site.length, states(v).filter(s => s === 'unknown' || s === 'sending')], [3, []])
+        await new Promise(r => setTimeout(r, 20))
+        assert.equal(w.site.length, 3, 'nothing goes on by itself')
+        await w.act({ do: 'go-on' })
+        await w.pressRest()
+        await w.until(x => x.phase === 'finished')
+        assert.deepEqual([w.site.length, new Set(w.site.map(s => JSON.stringify(s))).size], [subject.table.rows.length, subject.table.rows.length])
       })
     }
   }

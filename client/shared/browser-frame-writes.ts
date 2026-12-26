@@ -1052,7 +1052,8 @@ export const WORK_WRITE_WHY_WORDS = {
   'not-pressed': '人が ACB で押して送る書き込みを、本人が［やめる］を押したか、押す時間が過ぎました（送っていません）',
   'nothing-to-show': '人が ACB で押して送る書き込みに、カードで見せられる物がありませんでした（送っていません）',
   'not-all-shown': '人が ACB で押して送る書き込みに、元の画面で確かめられず、カードで見せられない欄がありました（送っていません）',
-  'other-account': 'サイトに入っている人を確かめられないか、作業を始めたときと違いました（送っていません）',
+  'other-account': 'サイトに入っている人が、作業を始めたときと違いました（送っていません）',
+  'account-unread': 'サイトにだれが入っているか、読み取れませんでした（送っていません）',
   trial: '事前テストなので、送る直前で止めました（送っていません）。作業はここで終わりです',
 } as const
 export type WorkWriteWhy = keyof typeof WORK_WRITE_WHY_WORDS
@@ -1311,6 +1312,8 @@ export const BROWSER_WORK_WORDS = {
     'draft-steps-missing': '始めませんでした：手順の下書きを読めませんでした（サーバーに届かなかった、または下書きが消えた）。サイトには何も書いていません。少しあとで、もう一度頼んでください。',
     'draft-steps-changed': '始めませんでした：頼んだあとで、手順の下書きが直されました。サイトには何も書いていません。今の下書きを読んで、その版でもう一度頼んでください。',
     'site-window-login': '止まりました：サイトが開いた小窓での確認（ログインなど）が要るため、AI はここから先へ進めません。サイトにログインし直してから、もう一度頼んでください。それでも同じなら、いつものブラウザで続きを進めてください。',
+    'other-account': '止まりました：サイトに入っている人が、作業を始めたときと違っていたので、送る前に止めました。元の人でサイトにログインし直してから、もう一度頼んでください。',
+    'account-unread': '止まりました：サイトにだれが入っているかを読み取れなかったので、送る前に止めました（違う人とは限りません）。サイトを開いて、ログインした後の画面が出るか確かめてから、もう一度頼んでください。',
   } satisfies Record<WorkStopReason, string>,
   /** Beside the operator's own reason (`refusedWrite`), on the card and to the AI. */
   alsoRefused: 'その前に、承認した範囲に合わない書き込みがあり、送らずに止めています。',
@@ -1767,7 +1770,8 @@ const TRIAL_REFUSED_WHY: Readonly<Record<string, string>> = {
   BROWSER_SKILL_DRAFT_CHANGED: '試している間に、手順の下書きが直されたか、消されました。',
   BROWSER_DEVICE_ELSEWHERE: '試しを始めた PC と違う PC から、確かめようとしました。',
   BROWSER_DEVICE_NOT_REGISTERED: 'この PC は、まだブラウザ操作に使えるようになっていません。',
-  'other-account': 'サイトに入っている人が、試しを始めたときと違うか、確かめられませんでした。',
+  'other-account': 'サイトに入っている人が、試しを始めたときと違いました。',
+  'account-unread': 'サイトにだれが入っているか、読み取れませんでした。',
 }
 
 /** Why the run ended before a write fit a frame (the app's stop, or the server's end reason), in the member's words. */

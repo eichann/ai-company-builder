@@ -12,7 +12,7 @@ const write = (outcome: BrowserRunWriteOutcome, over: Partial<WorkWrite> = {}): 
 const done = { kind: 'answer', answer: { do: 'done' } } as const
 const stop = { kind: 'answer', answer: { do: 'stop', why: 'blocked' } } as const
 const of = (writes: WorkWrite[], over: Partial<WorkOutcomeInput<WorkWrite>> = {}) =>
-  workOutcomeOf({ writes, ran: done, locked: writes.some(w => w.outcome === 'unknown'), leftUnrecorded: false, landed: false, reads: [], personButtons: [], ...over })
+  workOutcomeOf({ writes, ran: done, inDoubt: writes.some(w => w.outcome === 'unknown'), leftUnrecorded: false, landed: false, reads: [], personButtons: [], ...over })
 
 test('however the run ended, a write that may have been saved is in doubt: the result, the 催促 and the onward turn all say so', () => {
   // The standing of each outcome alone; an outcome added to the core has no row here, and does not compile there.
@@ -39,9 +39,9 @@ test('however the run ended, a write that may have been saved is in doubt: the r
   }
 })
 
-test('no write is known, and one may have left unseen (the window lost, whatever else is recorded; or the writer locked): in doubt, never "nothing was sent"', () => {
+test('no write is known, and one may have left unseen (the window lost, whatever else is recorded; or the writer stopped in doubt): in doubt, never "nothing was sent"', () => {
   for (const ran of [done, stop]) {
-    for (const lost of [{ leftUnrecorded: true }, { locked: true }]) assert.deepEqual([of([], { ran, ...lost }).end, of([], { ran, ...lost }).result], [{ kind: 'unknown' }, 'unknown'])
+    for (const lost of [{ leftUnrecorded: true }, { inDoubt: true }]) assert.deepEqual([of([], { ran, ...lost }).end, of([], { ran, ...lost }).result], [{ kind: 'unknown' }, 'unknown'])
   }
   assert.deepEqual(of([], { leftUnrecorded: true }).request, { is: 'in-doubt', writes: null }, 'nobody can be asked about it')
   // Another write's record says nothing of the one nobody was told of.
@@ -55,10 +55,24 @@ test('no write is known, and one may have left unseen (the window lost, whatever
   assert.deepEqual(of([]).request, { is: 'not-taken' })
   // A write nobody heard of is enough by itself, whatever else is told of the writer.
   for (const writes of [[write('unknown')], [write('unknown'), write('site-refused', { path: '/b', write: 2 })], [write('done', { write: 2 }), write('unknown')]]) {
-    for (const ran of [done, stop]) assert.equal(of(writes, { ran, locked: false }).end.kind, 'unknown')
+    for (const ran of [done, stop]) assert.equal(of(writes, { ran, inDoubt: false }).end.kind, 'unknown')
   }
   assert.deepEqual(of([], { ran: stop }).end, { kind: 'stopped', why: 'blocked', nothingWritten: true })
   assert.deepEqual(of([], { personButtons: ['申請する'] }).end, { kind: 'done', business: 'nothing-sent', notReached: ['申請する'] })
+})
+
+test('stopped for the site\'s account: "not sent" only when there is a record, every one was kept back and nothing left unseen; else in doubt', () => {
+  const some = [[], ...BROWSER_RUN_WRITE_OUTCOMES.map(a => [a]), ...BROWSER_RUN_WRITE_OUTCOMES.flatMap(a => BROWSER_RUN_WRITE_OUTCOMES.map(b => [a, b]))]
+  for (const why of ['other-account', 'account-unread'] as const) {
+    for (const outcomes of some) {
+      for (const lost of [{}, { inDoubt: true }, { leftUnrecorded: true }]) {
+        const o = of(outcomes.map((x, i) => write(x, { path: `/${i}` })), { ran: { kind: 'end', end: { kind: 'stopped', why } }, inDoubt: false, ...lost })
+        const proven = outcomes.length > 0 && outcomes.every(x => x === 'refused' || x === 'not-sent') && Object.keys(lost).length === 0
+        assert.deepEqual([o.end.kind, o.standing], proven ? ['stopped', 'not-done'] : ['unknown', 'in-doubt'], JSON.stringify([outcomes, lost]))
+        if (proven) assert.deepEqual(o.end, { kind: 'stopped', why, nothingWritten: true })
+      }
+    }
+  }
 })
 
 test('the site\'s error is settled only by reading it again unchanged, or by a later done write of the same line to the very same address', () => {
