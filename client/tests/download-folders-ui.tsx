@@ -49,6 +49,8 @@ import type { BrowserOperatorToolset } from '../shared/browser-operator-toolset-
 import { DEFAULT_VOICE_INSTRUCTIONS } from '../shared/voice-prompt'
 import { recordSwitchesApi } from './ui/fixtures/record-switches'
 import { featuresFrom } from '../../shared/core/features'
+import { screenPath } from '../shared/pc-path'
+import { diskListing } from './ui/fixtures/screen-files'
 
 const params = new URLSearchParams(location.search)
 const view = params.get('view') ?? 'settings'
@@ -176,19 +178,16 @@ const DISK: Record<string, Array<{ name: string; isDirectory: boolean }>> = {
   [`${ROOT}/コンテンツ/動画/2026年度`]: [{ name: '撮影素材', isDirectory: true }, { name: '編集済み', isDirectory: true }],
   [`${ROOT}/コンテンツ/記事`]: [{ name: '2026-10-連載.md', isDirectory: false }, { name: '入稿ルール.md', isDirectory: false }],
 }
-const listDir = (dir: string) => (DISK[dir] ?? []).map(e => ({ ...e, path: `${dir}/${e.name}` }))
+const { listDir, tree } = diskListing(DISK)
 // Simulate a file the AI writes: __acbAddFile('コンテンツ/記事', 'new.md') adds it to the
 // fake disk and delivers the watcher event, as the main process would.
 Object.assign(window, {
   __acbAddFile: (dirRel: string, name: string) => {
     const dir = `${ROOT}/${dirRel}`
     ;(DISK[dir] ??= []).push({ name, isDirectory: false })
-    dispatchFileChanges([{ type: 'add', path: `${dir}/${name}` }])
+    dispatchFileChanges([{ type: 'add', path: screenPath(`${dir}/${name}`) }])
   },
 })
-type TreeNode = { name: string; isDirectory: boolean; path: string; children?: TreeNode[] }
-const tree = (dir: string, depth: number, max: number): TreeNode[] =>
-  listDir(dir).map(e => (e.isDirectory && depth < max ? { ...e, children: tree(e.path, depth + 1, max) } : e))
 
 type PcState = 'none' | 'pending' | 'enabled' | 'revoked' | 'unavailable' | 'unknown'
 let pc: { state: PcState; label: string | null } = (() => {

@@ -24,6 +24,7 @@ import { NewSkillWizard } from '../src/features/skills/components/NewSkillWizard
 import { CopySkillModal } from '../src/features/skills/components/CopySkillModal'
 import { DiffModal } from '../src/shared/ui/DiffViewer'
 import { installElectronAPI } from './ui/fixtures/electron-api'
+import { screenPath } from '../shared/pc-path'
 
 if (new URLSearchParams(location.search).get('theme') === 'dark') document.documentElement.classList.add('dark')
 
@@ -91,7 +92,7 @@ installElectronAPI({
     success: true,
     skills: folder !== '営業部' ? [{
       id: 'd-hr-interview', name: '面接メモ', description: '面接のメモをまとめる', departmentId: 'd-hr',
-      skillPath: `${ROOT}/人事部/.claude/skills/interview`, files: { skillMd: `${ROOT}/人事部/.claude/skills/interview/SKILL.md` },
+      skillPath: screenPath(`${ROOT}/人事部/.claude/skills/interview`), files: { skillMd: screenPath(`${ROOT}/人事部/.claude/skills/interview/SKILL.md`) },
     }] : [],
   }),
 })
