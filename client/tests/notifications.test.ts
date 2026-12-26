@@ -12,7 +12,8 @@
  * - a Mac notification only for an item new in 「あなたの番」 (the first look
  *   notifies nothing), approval requests in their own words, or a notice the
  *   server marks fresh (`desktop`) — once per PC, kept across a restart, the
- *   morning summary opening the task list; being asked speaks for its turn item;
+ *   morning summary opening the task list; being asked speaks for its turn item
+ *   (which wait for the day's gatherings: notices-gather.test.ts);
  * - the title bar counts and lists only this week's turn — a task not started with no due or due
  *   after this week rests in the list (the server's morning summary counts the same);
  * - sign-out forgets everything;
@@ -133,8 +134,9 @@ test('a notice of a kind this app does not know (a colleague\'s nudge to an olde
   await watcher.watch('co')
   const state = watcher.state('co')
   assert.deepEqual(state.notices.items.map(i => [i.id, i.text]), [[nudge.id, nudge.text], [later.id, later.text]])
-  // The server's fresh mark becomes one Mac notification, in the server's words.
-  assert.deepEqual(shown, [['Aliceさんから催促が届きました', '提案書を作る']])
+  // The server's fresh mark is told with the others of the day (11:00 here; notices-gather.test.ts).
+  await tick()
+  assert.deepEqual(shown, [['確かめてほしいことが 1 件あります', 'やること 1件']])
   // The inbox: a 新着 row per record, its line the server's text, opening the record (never dropped, never a stop).
   const v = inboxView(state)
   for (const n of [nudge, later]) {
@@ -173,11 +175,12 @@ test('the watcher reads with the session in a header; a Mac notification only fo
   assert.equal(server.calls.length, before, 'a signal for a company not on screen asks nothing')
   watcher.signal('co')
   await tick(); await tick()
-  assert.deepEqual(shown, [['承認のお願いが来ました', '値引きの承認'], ['あなたの番に新しく来ました', '議事録を読む']])
+  // Both cannot wait (one's due is past, an approval's is not known): one notification for the look.
+  assert.deepEqual(shown, [['確かめてほしいことが 2 件あります', '承認のお願い 1件・やること 1件']])
   // Asked again with nothing new: nothing more.
   watcher.signal('co')
   await tick(); await tick()
-  assert.equal(shown.length, 2)
+  assert.equal(shown.length, 1)
 
   watcher.stop()
   assert.deepEqual(watcher.state('co'), NO_NOTICES)
@@ -204,7 +207,7 @@ test('a request the turn leaves out while its set is prepared has no row and no 
 })
 
 test('a 返事待ち task the clock gave back is news once (Mac notification), though it was in the list while it waited', async () => {
-  const waiting = { id: 'task-aaaaaa01', type: 'task', title: '見積の返事', state: 'waiting', fields: {} }
+  const waiting = { id: 'task-aaaaaa01', type: 'task', title: '見積の返事', state: 'waiting', fields: { due: '2026-11-05' } }
   const server: Server = { turn: [waiting], notices: NOTICES, calls: [] }
   const shown: Array<[string, string]> = []
   const watcher = createNotificationsWatcher({
@@ -243,6 +246,7 @@ test('the server’s fresh notices are Mac notifications once per PC — also on
   await watcher.watch('co')
   // The record-less morning summary is kept (it opens the task list); only the fresh one is shown.
   assert.deepEqual(watcher.state('co').notices.items.map(i => i.id), ['n-morning', 'n-old'])
+  await tick()
   assert.deepEqual(shown, [['今日のあなたの番 2件（期限が今日 1件）', 'やることの一覧で確かめてください', 'tasks']])
   watcher.signal('co')
   await tick(); await tick()
@@ -251,6 +255,7 @@ test('the server’s fresh notices are Mac notifications once per PC — also on
   watcher.stop()
   watcher = start()
   await watcher.watch('co')
+  await tick()
   assert.equal(shown.length, 1)
 
   // Asked: the notice speaks for the new turn item — one notification, the asker's words.
@@ -284,6 +289,7 @@ test('an AI’s question: its Mac notification opens that question; an id that i
     fetch: fakeServer(server), log: quiet, setInterval: () => 0, clearInterval: () => {},
   })
   await watcher.watch('co')
+  await tick()
   assert.deepEqual(shown, [{ questionId: 'rq-1' }, 'app'])
   watcher.stop()
 })

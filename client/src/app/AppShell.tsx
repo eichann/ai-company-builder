@@ -937,8 +937,10 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   // The morning's 「今日のあなたの番」 Mac notification and ⌘K 「受け箱」 choose 受け箱 (I2); without one, the task list.
   const showInbox = () => { if (!inbox) openTasks(); else inbox.show() }
   // A clicked Mac notification about a record opens that record's card, 受け箱 beside it.
-  useOpenTasksRequest(currentCompany?.id, ({ recordId, questionId }) => {
+  useOpenTasksRequest(currentCompany?.id, ({ recordId, questionId, first }) => {
     if (questionId) { openQuestion(questionId); return }
+    // Several things told together: 決めること with the first of them, whatever the middle shows.
+    if (first && inbox) { choosePlace(INBOX_DESTINATION_ID); decide.openGathered(); return }
     if (!recordId) { showInbox(); return }
     if (inbox) choosePlace(INBOX_DESTINATION_ID)
     decide.openNoticed(recordId)

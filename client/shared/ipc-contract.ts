@@ -1289,8 +1289,8 @@ export interface IpcEventChannels {
    * No content: the list asks the server again (tasks-ui.md).
    */
   'records:changed': [data: { companyId: string }]
-  /** A Mac notification was clicked: show 受け箱 (the morning's 「今日のあなたの番」), a record's card, or an AI's question. */
-  'notifications:openTasks': [data: { companyId: string; recordId?: string; questionId?: string }]
+  /** A Mac notification was clicked: show 受け箱 (the morning's 「今日のあなたの番」), `first` with what waits first in it, a record's card, or an AI's question. */
+  'notifications:openTasks': [data: { companyId: string; recordId?: string; questionId?: string; first?: true }]
   'setup:progress': [data: DownloadProgress]
   'sparse:progress': [data: DownloadProgress]
   'agent-interaction:request': [request: AgentInteractionRequest]

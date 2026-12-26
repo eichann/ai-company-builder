@@ -3,6 +3,8 @@
 // ids (no text, no record); a missing or broken file reads as none (shown again at worst).
 
 import fs from 'node:fs'
+import { atomicWrite } from '../../chat-history-store'
+import type { GatherMemory } from './gather'
 
 export function fileShownStore(file: string): { load(): string[]; save(ids: string[]): void } {
   return {
@@ -17,5 +19,13 @@ export function fileShownStore(file: string): { load(): string[]; save(ids: stri
     save(ids) {
       fs.writeFileSync(file, JSON.stringify(ids), { mode: 0o600 })
     },
+  }
+}
+
+/** What was told of あなたの番, per member and company (gather.ts): ids and a time, no text. */
+export function fileGatherStore(file: string): { load(): unknown; save(all: Record<string, GatherMemory>): void } {
+  return {
+    load: () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) as unknown } catch { return null } },
+    save: all => { atomicWrite(file, JSON.stringify(all)) },
   }
 }

@@ -461,6 +461,18 @@ test('受け箱 opened with nothing in the middle opens what waits first; someth
   expectNoPageErrors(state)
 })
 
+test('the clicked Mac notification of several things opens the first of 決めること, over what is open and from お知らせ', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', tasks: '1', decide: '1' })
+  await inboxPlace(page).click()
+  await decideList(page).locator('[data-decide-row="record:task-accept01"] button').first().click()
+  await expect(page.getByRole('region', { name: '承認のお願い' })).toBeHidden()
+  await page.getByRole('tab', { name: /^お知らせ/ }).click()
+  await page.evaluate(() => (window as unknown as { __acbLayout: { gatheredNoticeClicked(): void } }).__acbLayout.gatheredNoticeClicked())
+  await expect(decideList(page).locator('[data-decide-row="record:approval-0000aa"] button').first()).toHaveAttribute('aria-current', 'true')
+  await expect(page.getByRole('region', { name: '承認のお願い' })).toBeVisible()
+  expectNoPageErrors(state)
+})
+
 test('a clicked Mac notification opens the card it is about: the meeting that still asks, the set\'s record, over what is open', async ({ page }) => {
   const state = await openPreview(page, 'skill-layout', { inbox: '1', tasks: '1', decide: 'question' })
   await clickNotice(page, 'task-review01')

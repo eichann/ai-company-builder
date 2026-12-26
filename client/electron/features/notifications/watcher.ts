@@ -6,7 +6,7 @@
 //
 // The push channel's `records` / `notifications` signals carry no content: they
 // only make this module ask the server again (「かもしれない運転」). A Mac
-// notification (E-27) goes out only for an approval request, a new item in
+// notification (E-27, gather.ts: at once or with the others of the day) goes out only for an approval request, a new item in
 // 「あなたの番」 or a notice the server marks fresh (`desktop`: the morning's
 // 「今日のあなたの番」, 「明日が期限」, being asked) — only from what the server
 // answered, never from a signal; each notice once per PC (`shownNotices`).
@@ -15,15 +15,16 @@ import { RECORDLESS_NOTIFICATION_KINDS, type NotificationItem, type Notification
 import { BROWSER_ACCESS_REQUEST_STATES } from '../../../../shared/types/browser-access-requests'
 import { BROWSER_ACCESS_REQUEST_ID_RE } from '../../../shared/browser-access'
 import { RUN_QUESTION_ID_RE } from '../../../shared/run-questions'
-import type { DesktopNotice, DesktopTarget, NoticesActionResult, NoticesState, TurnItem } from '../../../shared/notifications-app'
-import { desktopNoticesOf, NO_NOTICES, NOTICES_OFFLINE_TEXT, thisWeeksTurn, turnItemKey } from '../../../shared/notifications-app'
-import { dayWindow, DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
+import type { DesktopTarget, NoticesActionResult, NoticesState, TurnItem } from '../../../shared/notifications-app'
+import { NO_NOTICES, NOTICES_OFFLINE_TEXT, thisWeeksTurn } from '../../../shared/notifications-app'
+import { companyNow, dayWindow, DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
 import { turnTiming } from '../../../../shared/core/turn-timing'
 import type { MyTurnReads } from '../../services/turn-reads'
 import type { NudgeOutcome } from '../../../shared/nudge-proposals'
 import { nudgeOutcomeOf } from '../../../shared/nudge-proposal-press'
 import { MEMBER_ID_RE } from '../../../shared/ask-proposals'
-import { safeLog, type SafeLog } from '../../app-log'
+import { createGather, type GatherDay, type GatherMemory } from './gather'
+import { logErrorKind, safeLog, type SafeLog } from '../../app-log'
 
 export interface NotificationsWatcherDeps {
   baseUrl: () => string
@@ -46,6 +47,11 @@ export interface NotificationsWatcherDeps {
   onLook?: (companyId: string) => void | Promise<void>
   /** Asked right before an item new in あなたの番 is told: false = the same news was told already (told-once.ts). */
   mayTell?: (companyId: string, recordId: string) => boolean
+  /** The set told of this record moments ago (told-once.ts): it is not gathered again. */
+  spokenFor?: (companyId: string, recordId: string) => boolean
+  /** What this PC told of あなたの番, kept across restarts (gather.ts), under the member signed in. */
+  gathered?: { load(): unknown; save(all: Record<string, GatherMemory>): void }
+  userId?: () => string | null
   /** Keep the company's push channel open, so its signals arrive. */
   watchSignals?: (companyId: string) => void
   /** The company on screen changed (null: none) — 気づき follows the same company (main.ts). */
@@ -68,8 +74,8 @@ export interface NotificationsWatcherDeps {
 }
 
 export const NOTICES_CHECK_INTERVAL_MS = 5 * 60_000
-/** Notice ids remembered as shown (the newest; older ones are no longer fresh anyway). */
-const SHOWN_KEEP = 300
+/** How long the company's holidays and the member's absence are kept as read. */
+const DAY_KEEP_MS = 30 * 60_000
 
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
 const RECORD = /^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/
@@ -157,8 +163,6 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
   let stops = 0
   let timer: unknown = null
   const known = new Map<string, NoticesState>()
-  /** Per company: the turn items already seen (null until the first answer). */
-  const seenTurn = new Map<string, Set<string>>()
   /** A look running per company: `again` = asked once more meanwhile; `untold` = one of the askers was not a records signal. */
   const refreshing = new Map<string, { again: boolean; untold: boolean; done: Promise<void> }>()
   /** Looks are numbered as they start; per company, the look whose answer `known` holds (`refreshNow`: a look started after the ask). */
@@ -199,36 +203,38 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
     return shared.value ? { status: shared.value.status, body: shared.value.json } : null
   }
 
-  let shown: Set<string> | null = null
-  const shownIds = (): Set<string> => {
-    if (shown === null) {
-      try { shown = new Set(deps.shownNotices?.load() ?? []) } catch { shown = new Set() }
+  /** The company's own holidays and whether the member is away (gather.ts); unreadable: at work, on any business day. */
+  const days = new Map<string, { at: number; day: GatherDay }>()
+  async function dayOf(companyId: string): Promise<GatherDay> {
+    const at = (deps.now ?? Date.now)()
+    const kept = days.get(companyId)
+    if (kept && at >= kept.at && at - kept.at < DAY_KEEP_MS) return kept.day
+    const asked = stops
+    const [settings, away] = await Promise.all([call(companyId, 'GET', '/task-settings'), call(companyId, 'GET', '/absences')])
+    const own = (settings?.body?.data as { settings?: { companyHolidays?: unknown } } | undefined)?.settings?.companyHolidays
+    const absences = (away?.body?.data as { absences?: unknown } | undefined)?.absences
+    const day: GatherDay = {
+      holidays: Array.isArray(own) ? own.map(h => (h as { date?: unknown } | null)?.date).filter((d): d is string => typeof d === 'string') : [],
+      absent: Array.isArray(absences) && absences.some(a => (a as { active?: unknown } | null)?.active === true),
     }
-    return shown
+    if (asked === stops && settings?.status === 200 && away?.status === 200) days.set(companyId, { at, day })
+    return day
   }
 
-  function notifyDesktop(companyId: string, items: TurnItem[], notices: NotificationItem[], looked: Promise<void>) {
-    const before = seenTurn.get(companyId) ?? null
-    seenTurn.set(companyId, new Set(items.map(turnItemKey)))
-    const ids = shownIds()
-    const out = desktopNoticesOf(before, items, notices, ids)
-    const tell = (n: DesktopNotice) => {
-      try { deps.desktopNotify?.(n.title, n.body, { companyId, target: n.target }) } catch { /* no notification: the title bar still shows it */ }
-    }
-    for (const n of out.filter(n => !n.key.startsWith('turn:'))) { tell(n); ids.add(n.key) }
-    const fromTurn = out.filter(n => n.key.startsWith('turn:'))
-    if (fromTurn.length > 0) {
-      const asked = stops
-      void looked.then(() => {
-        // Signed out since: not the next account's news. (Another company on screen since: still told — found while this one
-        // was, and never news again.)
-        if (asked !== stops) return
-        for (const n of fromTurn) if (typeof n.target !== 'object' || !('recordId' in n.target) || (deps.mayTell?.(companyId, n.target.recordId) ?? true)) tell(n)
-      })
-    }
-    if (out.some(n => !n.key.startsWith('turn:'))) {
-      try { deps.shownNotices?.save([...ids].slice(-SHOWN_KEEP)) } catch { /* shown again after a restart at worst */ }
-    }
+  const gather = createGather({
+    notify: (companyId, n) => deps.desktopNotify?.(n.title, n.body, { companyId, target: n.target }),
+    day: dayOf, mayTell: deps.mayTell, spokenFor: deps.spokenFor, shownNotices: deps.shownNotices, memory: deps.gathered,
+  })
+  /** One look's Mac notifications after another's, each once 決めること's own read of that look is over. */
+  let telling: Promise<void> = Promise.resolve()
+  function tellDesktop(companyId: string, turn: { items: TurnItem[]; total: number } | null, notices: NotificationItem[], looked: Promise<void>) {
+    // Signed out since: not the next account's news. (Another company on screen since: still told — found while this one
+    // was, and never news again.)
+    const asked = stops
+    const userId = deps.userId?.() ?? ''
+    const now = companyNow((deps.now ?? Date.now)(), DEFAULT_COMPANY_TIME_ZONE)
+    telling = telling.then(() => looked).then(() => gather.look({ companyId, userId, turn, notices, now }, () => asked !== stops))
+      .catch(error => { log.warn('[notifications] the Mac notifications of a look were not told', { error: logErrorKind(error) }) })
   }
 
   /** `told`: a records signal started it, and the task list has been told already. */
@@ -263,7 +269,7 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
             // Records off: nothing of a record — only the company's own notices (a restore), with the bell alone.
             const list = noticeListOf(notices.body?.data)
             if (!list || list.items.length === 0) { publish(NO_NOTICES); return }
-            if (companyId === current) notifyDesktop(companyId, [], list.items, looked)
+            if (companyId === current) tellDesktop(companyId, null, list.items, looked)
             publish({ available: true, bellOnly: true, myTurn: { total: 0, items: [] }, notices: list })
             return
           }
@@ -275,7 +281,7 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
         const items = (data?.records ?? []).map(r => turnItemOf(r, today)).filter((i): i is TurnItem => i !== null)
         const list = noticeListOf(notices.body?.data)
         if (!list) return
-        if (companyId === current) notifyDesktop(companyId, items, list.items, looked)
+        if (companyId === current) tellDesktop(companyId, { items, total: typeof data?.total === 'number' ? data.total : items.length }, list.items, looked)
         publish({
           available: list.available,
           myTurn: thisWeeksTurn(items, typeof data?.total === 'number' ? data.total : items.length),
@@ -374,8 +380,8 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
       if (timer !== null) { stopEvery(timer); timer = null }
       known.clear()
       answeredBy.clear()
-      seenTurn.clear()
-      shown = null
+      days.clear()
+      gather.forget()
     },
   }
 }

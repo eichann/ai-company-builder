@@ -101,17 +101,6 @@ export function shortDue(due: string): string {
   return m ? `${Number(m[2])}/${Number(m[3])}${m[4] ? ` ${m[4]}` : ''}` : due
 }
 
-/**
- * The Mac notifications (E-27): only an approval request or a new item in
- * 「あなたの番」 — the items in `next` that were not in `before`. The first
- * look at a company (`before` null) notifies nothing: what was already waiting
- * is not news.
- */
-export function newTurnItems(before: ReadonlySet<string> | null, next: TurnItem[]): TurnItem[] {
-  if (before === null) return []
-  return next.filter(i => !before.has(turnItemKey(i)))
-}
-
 /** The Mac notification's words for one new item (the app's own words; no other content). */
 export function desktopNoticeFor(item: TurnItem): { title: string; body: string } {
   return item.type === 'approval'
@@ -121,41 +110,25 @@ export function desktopNoticeFor(item: TurnItem): { title: string; body: string 
       : { title: 'あなたの番に新しく来ました', body: item.title }
 }
 
-/** What clicking a Mac notification opens: 受け箱 (the morning summary), a record's card with 受け箱 beside it, an AI's question, else just the app. */
-export type DesktopTarget = 'tasks' | 'app' | { recordId: string } | { questionId: string }
+/** What clicking a Mac notification opens: 受け箱 (the morning summary), 受け箱 with what waits first (several told together), a record's card with 受け箱 beside it, an AI's question, else just the app. */
+export type DesktopTarget = 'tasks' | 'first' | 'app' | { recordId: string } | { questionId: string }
 
 export interface DesktopNotice {
-  /** The notice's id (kept as shown on this PC), or `turn:<item key>` for a new item in あなたの番. */
+  /** The notice's id, `turn:<item key>` for a new item in あなたの番, or `gathered`. */
   key: string
   title: string
   body: string
   target: DesktopTarget
 }
 
-/** At most this many Mac notifications per check. */
+/** At most this many Mac notifications of one kind per check. */
 export const DESKTOP_NOTICES_PER_CHECK = 3
 
-/**
- * The Mac notifications of one check (E-27, owner decision 2026-11-03), all
- * from what the server answered (never from a signal):
- * - the server's fresh notices (`desktop`: 「今日のあなたの番」, 「明日が期限」,
- *   「〇〇さんから頼まれました」) not yet shown on this PC (`shown`, kept across
- *   restarts) — also on the first look, since the server decides freshness;
- * - the items new in 「あなたの番」 (`newTurnItems`: never on the first look),
- *   except a record whose `asked` notice speaks for it — one notification for
- *   one request, in the asker's words.
- */
-export function desktopNoticesOf(before: ReadonlySet<string> | null, turn: TurnItem[], notices: readonly NotificationItem[], shown: ReadonlySet<string>): DesktopNotice[] {
-  const fresh = notices.filter(n => n.desktop && !n.read)
-  const askedFor = new Set(fresh.filter(n => n.kind === 'asked').map(n => n.recordId))
-  const out: DesktopNotice[] = fresh.filter(n => !shown.has(n.id)).map(n => ({
-    key: n.id, title: n.desktop!.title, body: n.desktop!.body, target: n.kind === 'morning_summary' ? 'tasks' as const : n.recordId ? { recordId: n.recordId } : n.questionId ? { questionId: n.questionId } : 'app' as const,
-  }))
-  for (const item of newTurnItems(before, turn)) {
-    if (askedFor.has(item.id) && !item.waitCameBack) continue
-    out.push({ key: `turn:${turnItemKey(item)}`, ...desktopNoticeFor(item), target: { recordId: item.id } })
-  }
-  return out.slice(0, DESKTOP_NOTICES_PER_CHECK)
+/** Several things told together, by their plain names: how many and what they are, never a name, a title or an amount. */
+export function gatheredNotice(names: readonly string[]): { title: string; body: string } {
+  const counts = new Map<string, number>()
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1)
+  return { title: `確かめてほしいことが ${names.length} 件あります`, body: [...counts].map(([name, n]) => `${name} ${n}件`).join('・') }
 }
 
 /**
