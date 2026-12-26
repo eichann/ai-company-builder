@@ -143,7 +143,7 @@ export function createOperatorRuns(deps: OperatorDeps) {
 
   /**
    * Until every write the writer holds is recorded, at most `idleMaxMs`. A write still on its way when the wait runs out:
-   * kept as unknown (the card, the AI's words, the run log) and the run locked and closed — never counted as done or left
+   * kept as unknown (the card, the AI's words, the run log) and the run halted and closed — never counted as done or left
    * out, never sent again (independent review of #856).
    */
   async function idleOrGiveUp(writer: FrameWriter): Promise<boolean> {
@@ -166,7 +166,7 @@ export function createOperatorRuns(deps: OperatorDeps) {
    * (`writeStartMs`, one value for every site) for the page's script to start it; every held write recorded; after the
    * page got its answers, the same moment again for a write it makes next (and its record), as long as it goes on; then
    * the page settles (the window's rule after an action). A write that came and went between two looks counts as one
-   * (`heldCount`: Codex review). Past the limit: a write still on its way is given up (unknown, the run locked: false);
+   * (`heldCount`: Codex review). Past the limit: a write still on its way is given up (unknown, the run halted: false);
    * none on its way → the operator looks at the page as it is.
    */
   async function settleWrites(writer: FrameWriter, win: BrowserBrowseSurface, afterAction: boolean, signal: AbortSignal): Promise<boolean> {
@@ -200,7 +200,7 @@ export function createOperatorRuns(deps: OperatorDeps) {
       answered = true
       watch = left() > 0
     }
-    // Past the limit or cut by a stop with a write still on its way: given up as at the end (unknown, the run locked).
+    // Past the limit or cut by a stop with a write still on its way: given up as at the end (unknown, the run halted).
     if (writer.sending() > 0 && (ranOut || signal.aborted)) { writer.abandon('timeout'); return false }
     if ((answered || writer.unlooked()) && !signal.aborted) await win.settled?.(signal)
     return true
@@ -288,7 +288,7 @@ export function createOperatorRuns(deps: OperatorDeps) {
         },
         writes: writer ? {
           settle: afterAction => settleWrites(writer, o.win, afterAction, o.cut.signal),
-          unknown: () => writer.locked(), sending: () => writer.sending() + (writer.unlooked() ? 1 : 0), heldCount: () => writer.heldCount(),
+          halted: () => writer.halted(), sending: () => writer.sending() + (writer.unlooked() ? 1 : 0), heldCount: () => writer.heldCount(),
           cameLate: (since, at) => writeCameLate(writer, since, at, o.cut.signal),
           look: () => {
             const told = writer.look()

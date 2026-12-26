@@ -32,9 +32,18 @@ import type { BrowserRunWriteOutcome } from '../../shared/core/browser-run-log'
 export const WORK_STOP_REASONS = [
   'not-found', 'need-login', 'need-person', 'blocked', 'refused', 'not-approved', 'network', 'stop-button', 'ai-stopped', 'timeout',
   'rounds', 'window-closed', 'context-changed', 'operator', 'server-refused', 'earlier-done', 'earlier-unknown', 'read-back',
-  'steps-unsealed', 'steps-too-large', 'steps-missing', 'steps-changed', 'draft-steps-missing', 'draft-steps-changed', 'site-window-login',
+  'steps-unsealed', 'steps-too-large', 'steps-missing', 'steps-changed', 'draft-steps-missing', 'draft-steps-changed', 'site-window-login', 'other-account', 'account-unread',
 ] as const
 export type WorkStopReason = typeof WORK_STOP_REASONS[number]
+
+/**
+ * The site's account (a Skill's `account_marker`) kept a write from being sent: it is another than the work began with, or
+ * it could not be read. Never one said for the other: nobody is told of another account because a page was not readable.
+ */
+export type AccountStop = Extract<WorkStopReason, 'other-account' | 'account-unread'>
+/** Why a run's writer sends nothing more: something may have reached the site unknown (or is not on record), or the account. */
+export type WriterHalt = 'in-doubt' | AccountStop
+const isAccountStop = (end: WorkEnd): boolean => end.kind === 'stopped' && (end.why === 'other-account' || end.why === 'account-unread')
 
 /**
  * The stops of a run from the member's own draft that the draft itself can mend (where its steps or writes did not fit the
@@ -208,14 +217,16 @@ function standingOf(writes: readonly WorkWrite[], i: number): WriteStanding {
 
 /** Whether a write with this outcome may have reached the site, whatever the site did with it. */
 const MAY_HAVE_REACHED: Readonly<Record<BrowserRunWriteOutcome, boolean>> = { done: true, unknown: true, 'site-refused': true, refused: false, 'not-sent': false }
+/** Proof that nothing left: writes on record, and every one kept back before it was sent. No record is no proof. */
+export const allKeptBack = (outcomes: readonly BrowserRunWriteOutcome[]): boolean => outcomes.length > 0 && !outcomes.some(o => MAY_HAVE_REACHED[o])
 
 export interface WorkOutcomeInput<W extends WorkWrite> {
   /** Every write the page made and the app held, in order, each kept once. */
   writes: readonly W[]
   /** How the operator's run ended by itself. */
   ran: { kind: 'refused'; why: WorkStopReason } | { kind: 'end'; end: WorkEnd } | { kind: 'answer'; answer: { do: 'plan' | 'done' } | { do: 'stop'; why: WorkStopReason } }
-  /** The writer sends nothing more (`FrameWriter.locked`). */
-  locked: boolean
+  /** The writer stopped with something in doubt (`FrameWriter.halted`). */
+  inDoubt: boolean
   /** The window lost the page, and a write of it may have gone out that is not among `writes` (`FrameWriter.leftUnrecorded`). */
   leftUnrecorded: boolean
   /** A write of `writes` whose answer was lost was read back and found saved, and the server took that (it is `done` there). */
@@ -263,8 +274,11 @@ export function workOutcomeOf<W extends WorkWrite>(input: WorkOutcomeInput<W>): 
   const outcomes = writes.map(w => w.outcome)
   const reached = writes.filter(w => MAY_HAVE_REACHED[w.outcome]).length
   const refusals = writes.filter((w, i) => w.outcome === 'site-refused' && stillRefused(writes, i)).length
+  // Stopped for the site's account: told so only where nothing can have left; anything short of that proof stays in doubt.
+  const forAccount = ran.kind === 'end' && isAccountStop(ran.end)
   const own = (): WorkEnd => {
     if (outcomes.includes('unknown')) return { kind: 'unknown', ...(writes.some(w => w.signedOut) ? { signedOut: true as const } : {}) }
+    if (forAccount && (input.inDoubt || !allKeptBack(outcomes))) return { kind: 'unknown' }
     if (ran.kind === 'refused') return { kind: 'stopped', why: ran.why }
     // The work stopped at the lost answer; the read-back found that write landed.
     if (input.landed && ran.kind === 'end' && ran.end.kind === 'unknown') return { kind: 'stopped', why: 'read-back' }
@@ -275,8 +289,8 @@ export function workOutcomeOf<W extends WorkWrite>(input: WorkOutcomeInput<W>): 
     return { kind: 'done', business: workBusinessOf(writes.filter(w => w.outcome === 'done' && w.path !== null).length, input.reads, reached, refusals), ...(notReached.length > 0 ? { notReached } : {}) }
   }
   // A write may have gone out with nobody told: it hides behind no other write's record, and nobody can be asked about it.
-  const unseen = input.leftUnrecorded || (input.locked && writes.length === 0)
-  const end = workEndOfRun(own(), writes.length, unseen)
+  const unseen = input.leftUnrecorded || (input.inDoubt && writes.length === 0)
+  const end = workEndOfRun(own(), forAccount ? 0 : writes.length, unseen)
   const pressed = told.filter(t => t.w.pressed)
   const asked = pressed.length > 0 ? pressed : told
   const askedInDoubt = asked.filter(t => t.is === 'in-doubt').map(t => t.w)
