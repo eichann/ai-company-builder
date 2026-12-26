@@ -11,6 +11,7 @@ import { LAST_COMPANY_KEY_PREFIX, parseRememberedCompany, rememberCompanyFolder 
 import { reopenRememberedCompany } from './features/company/reopen'
 import { getServerUrl } from './features/auth/api'
 import { startupMark } from './shared/lib/startupTimeline'
+import { SignInEndedBanner } from './app/SignInEndedBanner'
 import { AppUpdateBanner } from './features/app-update/components/AppUpdateBanner'
 
 
@@ -164,6 +165,7 @@ function App() {
   return (
     <>
       <AppScreens />
+      <SignInEndedBanner />
       <AppUpdateBanner />
     </>
   )

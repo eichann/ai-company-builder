@@ -38,9 +38,13 @@
  * - `prior-on-action`   `approval: prior` on a type's action: no approval request comes of it (warning; waiting-states.ts).
  * - `asked-ai-judges`   `ai_on_request` on an action a person should press: a decision, `approval: prior`, or one that
  *                       hands or tells another person (warning; asked-ai.ts).
+ * - `asked-ai-left-out` an action with none of those reasons and no `ai_on_request` (info; asked-ai.ts).
  * - `open-create`       a field only a role (or a manager) may set by an action, which anyone may give when making the
  *                       record, and a state only they may move it to, in `create_states`: `who` guards changes, not
  *                       creates (warning).
+ * - `ai-make-range`     a type the AI may make (`create_who` with `ai`), and when it is still refused (info; ai-make-range.ts).
+ * - `parent-audience`   a type following a parent whose type says who reads it: the server links nothing to it (server-refusals.ts).
+ * - `ui-class`          a class or a token a built screen names and nothing defines (warning; ui-build.ts).
  * - `sheet-words`       a choice copied into a company spreadsheet whose word on screen is another option's word or code:
  *                       the sheet's formulas cannot tell the two apart (warning).
  * - `seen-number`       `seen_on_site` without `key_heading`: a person looks at every one of them (info).
@@ -48,6 +52,8 @@
  * - `left-out-choice`   an option or state added since the version beside it, which a 業務の関数 or a table names the
  *                       others of but not this one (left-out-choices.ts): a table certain to send it to `otherwise`
  *                       (warning), anything else to look at (info). Said, too, when that earlier version cannot be read.
+ * - `connector-use`     an object, operation or call the connector beside it (`real.connector`) does not declare, or one used in a
+ *                       way it does not allow: the shelf refuses to put the two together (connector-use.ts).
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
@@ -55,22 +61,27 @@ import {
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { basename, posix } from 'node:path'
+import { aiMakeFindings } from './ai-make-range'
 import { askedAiFindings } from './asked-ai'
+import { connectorFindings } from './connector-use'
 import { leftOutChoices, versionBefore } from './left-out-choices'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
 import { procedureFindings } from './procedure-tools'
 import { redPresses } from './screen-look'
 import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } from './sample-data'
+import { serverRefusalFindings } from './server-refusals'
 import { unreachableNeeds } from './type-rules'
 import { waitingFindings } from './waiting-states'
 import { writtenBackFindings } from './written-back'
 
 export type Severity = 'error' | 'warning' | 'info'
-export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'ui-look' | 'sample-data' | 'open-create'
+export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'ui-look' | 'sample-data' | 'open-create' | 'ai-make-range'
   | 'sheet-words' | 'seen-number' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'asked-ai-judges' | 'type-rule' | 'unique' | 'left-out-choice'
-  | 'outside-no-approvals'
+  | 'outside-no-approvals' | 'parent-audience' | 'asked-ai-left-out' | 'ui-class'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
+  /** Something the connector beside it does not declare (connector-use.ts). */
+  | 'connector-use'
 
 export interface Finding {
   rule: RuleId
@@ -100,7 +111,7 @@ export function checkFolder(dir: string, samplePath?: string | null): CheckResul
     }
   }
   const result = checkPackage(pkg, data)
-  return { ...result, findings: [...findings, ...result.findings, ...leftOutFindings(dir, result)] }
+  return { ...result, findings: [...findings, ...result.findings, ...leftOutFindings(dir, result), ...connectorFindings(result, samplePath ?? null)] }
 }
 
 /** Against the version just before this one in the same repository (none: a first version, nothing to say). */
@@ -137,10 +148,11 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
 
   findings.push(...flowFindings(manifest, types))
   findings.push(...waitingFindings(manifest, types))
-  findings.push(...askedAiFindings(types))
+  findings.push(...aiMakeFindings(types), ...askedAiFindings(types))
   findings.push(...procedureFindings(manifest, types, pkg.steps))
   findings.push(...writtenBackFindings(manifest, types, pkg.mapping))
   findings.push(...createFindings(types))
+  findings.push(...serverRefusalFindings(manifest, types))
   findings.push(...sheetWordFindings(manifest, types))
   findings.push(...seenNumberFindings(types))
   findings.push(...ruleFindings(manifest, types))

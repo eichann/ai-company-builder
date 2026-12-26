@@ -69,9 +69,9 @@
  *   plugin-settings.ts               contract 2: a business plugin's settings (parameters only), settingValueProblem
  *   plugin-fingerprint.ts            fingerprint v2 and the signature slot (signature.yaml)
  *   plugin-package.ts                validatePluginPackage, combineUse
- *   plugin-mapping.ts                the mapping: parsePluginMapping, checkMappingAgainstProperties
+ *   plugin-mapping.ts                the mapping: parsePluginMapping, withoutLeavers, checkMappingAgainstProperties
  *   plugin-policies.ts               approverFor, effectiveFieldPolicy, effectiveOperationPolicy, closingMoveFields, closingFieldsOf, notAuto
- *   plugin-values.ts                 externalToAcb, acbToExternal, moneyNotWholeYen, moneyPropertiesNotWholeYen
+ *   plugin-values.ts                 externalToAcb, acbToExternal, moneyNotWholeYen, moneyPropertiesNotWholeYen, peopleGone
  */
 export {
   CREATE_CONTENT_SLOTS, DECLARED_FIELD_POLICIES, FIELD_POLICIES, asksFirst, moneyField, writeAsksFirst, PLUGIN_ACTORS, PLUGIN_CONTRACT, PLUGIN_CONTRACTS, PLUGIN_CONTRACT_V2, PLUGIN_CONTRACT_V3, PLUGIN_ENDPOINTS, ROLE_WHO_PREFIX, roleOfWho, PLUGIN_ID_RE, PLUGIN_VERSION_RE, CLOSING_FIELDS,
@@ -113,11 +113,11 @@ export { combineUse, validatePluginPackage } from './plugin-package'
 export { contextIdSeen, ownerMatches, sourceKey, workContextIds, workContextLimits, workContextProblems, workWhose, type WorkContextId } from './plugin-work-context'
 export {
   DEFAULT_APPROVERS, MAPPING_IMPORT_MAX, MAPPING_SECTIONS, checkMappingAgainstProperties, mappingInterfaceLinkProblems, mappingPlaceProblems,
-  newMappingProblems, parsePluginMapping,
+  newMappingProblems, parsePluginMapping, withoutLeavers,
   type ExternalPropertyInfo, type MappingField, type MappingObject, type PluginMapping,
 } from './plugin-mapping'
 export { approverFor, closingFieldsOf, closingMoveFields, closingMoveProperties, effectiveFieldPolicy, effectiveOperationPolicy, notAuto, type WriteWhen } from './plugin-policies'
 export type { PolicyPlugin, WriteValues } from './plugin-policies'
-export { acbToExternal, externalToAcb, moneyNotWholeYen, moneyPropertiesNotWholeYen, writeViews, type AcbValue, type ExternalProperties } from './plugin-values'
+export { acbToExternal, externalToAcb, moneyNotWholeYen, moneyPropertiesNotWholeYen, peopleGone, writeViews, type AcbValue, type ExternalProperties } from './plugin-values'
 export { companyExtensionConflicts, withCompanyChoices } from './plugin-type-upgrade'
 export { PLUGIN_PACKAGE_DIR_RE, isPluginPackagePath } from './plugin-package-paths'

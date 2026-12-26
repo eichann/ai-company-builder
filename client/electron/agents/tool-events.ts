@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import { createToolEventTracker, type ToolCall, type ToolDecision, type ToolEventTracker } from '../../shared/agent-events'
 import { newFilesOfCall } from '../../shared/consultation-task'
 import { bashWriteTargets } from '../write-guard'
+import { isWindowsFolder } from '../../shared/pc-path'
 import type { AuthMode } from '../../shared/agent'
 import { sandboxConcern } from '../../shared/agents/sandbox-policy'
 import type { AgentHostConfig, ToolEventContextInput, TurnSandbox } from './connection'
@@ -69,7 +70,7 @@ export function watchNewFiles(
   const note = (callId: string, call: ToolCall) => {
     if (pending.has(callId)) return
     try {
-      const paths = newFilesOfCall(call, ctx, exists, bashWriteTargets)
+      const paths = newFilesOfCall(call, ctx, exists, command => bashWriteTargets(command, isWindowsFolder(ctx.companyRoot ?? '')))
       if (paths.length > 0) pending.set(callId, paths)
     } catch { /* not a write the app can read */ }
   }

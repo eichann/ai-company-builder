@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { AllowedRoots } from '../electron/allowed-roots'
 import { createParagraphRewrites } from '../electron/features/plugins/paragraph-rewrites'
 import { documentVersion, paragraphSpans, paragraphsOf } from '../electron/features/plugins/documents'
 import { paragraphProposalProvider } from '../electron/records/paragraph-proposal-tool'
@@ -30,10 +31,13 @@ function world(listed: string[] = [DOC], viaLink = false) {
   let member: string | null = 'u-sato'
   let onId: (() => void) | null = null
   let onAside: (() => void) | null = null
+  // The app's own check, knowing the folder as the member opened it.
+  const allowed = new AllowedRoots()
+  allowed.add(root)
   const rewrites = createParagraphRewrites({
     madeFiles: async (companyId, recordId) => (companyId === 'c1' && recordId === REC ? files : null),
     rootOf: async companyId => (companyId === 'c1' ? root : null),
-    paths: { validate: (p: string) => { if (!p.startsWith(real)) throw new Error('outside'); return p }, add: () => {}, rootOf: () => root },
+    paths: allowed,
     memberId: () => member,
     onMovedAside: () => onAside?.(),
     newId: () => { onId?.(); return `card-${++n}` },

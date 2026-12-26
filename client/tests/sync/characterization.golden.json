@@ -459,13 +459,8 @@
       {
         "member": "a",
         "result": {
-          "success": false,
-          "error": "このPCには保存しましたが、サーバーに届けられませんでした。インターネットにつながっているか確かめて、もう一度［サーバーと同期］を押してください。",
-          "errorType": "push_failed",
-          "pushFailed": true,
-          "hadConflicts": false,
-          "conflictFiles": [],
-          "deletedConflictFiles": [],
+          "success": true,
+          "message": "同期が完了しました",
           "restoredFolders": [],
           "ignoredLargeFiles": [],
           "excludedNestedRepos": []
@@ -480,7 +475,13 @@
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin...",
           "error: Git sync: Push to main failed",
-          "error: Git sync: Push to master also failed"
+          "log: Git sync: A teammate sent first, running again",
+          "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
+          "log: Git sync: Checked for large files",
+          "log: Git sync: Fetching from origin...",
+          "log: Git sync: Local commit",
+          "log: Git sync: Pulling with rebase...",
+          "log: Git sync: Pushing to origin..."
         ]
       },
       {
@@ -494,14 +495,11 @@
         },
         "dialogs": [],
         "logs": [
-          "log: Git sync: Found pending push, retrying...",
-          "warn: Git sync: Pending push retry failed, will try again later",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Checked for large files",
           "log: Git sync: Fetching from origin...",
           "log: Git sync: Local commit",
-          "log: Git sync: Pulling with rebase...",
-          "log: Git sync: Pushing to origin..."
+          "log: Git sync: Pulling with rebase..."
         ]
       }
     ],

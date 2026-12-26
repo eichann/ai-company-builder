@@ -15,6 +15,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { reopened, type ListRun } from '../../../shared/browser-list-run'
 import type { SecretBox } from '../../services/api-key-store'
+import { openItselfSync } from '../../verified-files'
 
 export interface ListOwner { server: string; userId: string; companyId: string; cardId: string }
 
@@ -79,7 +80,7 @@ export function createBrowserListStore<K extends ListKept>(deps: { box: SecretBo
   /** What lies in a file, whoever's: only under the name its own owner gives it. */
   function read(file: string): { owner: ListOwner; kept: K; shown: boolean } | null {
     try {
-      const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
+      const fd = openItselfSync(file)
       let sealed: Buffer
       try {
         const st = fs.fstatSync(fd)

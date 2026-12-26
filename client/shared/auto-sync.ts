@@ -59,10 +59,38 @@ export function autoSyncSkipReason(renderer: AutoSyncRendererState, main: AutoSy
   return null
 }
 
+/** Why a receive left a repository as it is (electron/sync/receive.ts decides). */
+export const HELD_BACK_REASONS = [
+  /** The member changed a file a teammate changed. */
+  'local-changes',
+  /** Something on this computer sits where a teammate added a file. */
+  'in-the-way',
+  /** The member's own changes have not reached the server yet. */
+  'unpushed',
+  /** An earlier sync stopped halfway. */
+  'unfinished',
+  /** Git refused to bring the files up to date. */
+  'refused',
+  /** A file a teammate changed is open in another app (Excel…). */
+  'file-open',
+  /** Git is working on it right now: over by itself, so nobody has to act. */
+  'repository-busy',
+] as const
+export type HeldBackReason = typeof HELD_BACK_REASONS[number]
+
+/** One thing that kept teammates' changes from arriving. */
+export interface ReceiveWait {
+  reason: HeldBackReason
+  /** The private folder that waits, company-relative ('' = the company folder). */
+  folder: string
+  /** `file-open`: the open file, company-relative. */
+  file?: string
+}
+
 /**
  * 「受け取る」's outcome. `received` counts files changed on this computer;
- * `heldBack` names repositories whose update waits because the member's own
- * changes (or a file in the way) touch what teammates changed: the next
+ * `heldBack` counts repositories whose update waits, and `waits` says why: the
+ * whole repository waits for one reason, so the member has to hear it. The next
  * manual sync handles them with its backups.
  */
 export interface ReceiveResult {
@@ -71,8 +99,8 @@ export interface ReceiveResult {
   heldBack: number
   /** The company repository's server could not be reached: nothing was checked. */
   offline?: boolean
-  /** Company-relative files a teammate changed that another app (Excel…) has open: their repository waits until they are closed. */
-  openFiles?: string[]
+  /** Present when `heldBack` is not 0. */
+  waits?: ReceiveWait[]
 }
 
 export type AutoSyncResult<SyncResult> =
